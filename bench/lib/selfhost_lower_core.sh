@@ -64,7 +64,7 @@ quoted_callee_check() {
 # to match the hosted module exactly, and the context checks to hold. It returns 0 only
 # on the unmutated behaviour.
 CORE_CHECK_FIXTURES="lower_nil lower_int lower_bool lower_assign lower_if lower_char lower_while lower_while_true lower_break lower_unless lower_fold lower_cond_int lower_return lower_return_bare lower_return_last lower_typedecl lower_typedecl_nil lower_fun_nil lower_fun_unused lower_implicit_self lower_fun_iyi lower_uint64_big lower_proc_literal lower_uninitialized lower_uninitialized_value lower_class_new lower_cast lower_assign_param lower_isa_union lower_trait lower_nilable_reference_union_assign lower_union_consumers lower_union_block_jumps"
-CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a lower_folded_nil_branch lower_proc_return_upcast lower_dispatch_block lower_yield_captured_block lower_sizeof_generic lower_symbol_order lowconst_path_scope lowconst_path_scope_fold lowconst_runtime_init"
+CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a lower_folded_nil_branch lower_proc_return_upcast lower_dispatch_block lower_yield_captured_block lower_sizeof_generic lower_symbol_order lowconst_path_scope lowconst_path_scope_fold lowconst_runtime_init lower_declared_local_autocast"
 # The mutation check: the driver rebuilt from the patched source must still lower each identical fixture to the hosted
 # module (known divergences are left out, so the unmutated check passes and a mutation is caught by a real difference).
 lower_core_check() {

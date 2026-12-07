@@ -282,10 +282,19 @@ begin
   end
 rescue ex : Iyi::TypeException
   first_line = ex.message.to_s.lines.first? || ""
-  # An error in an imported file arrives wrapped in `while importing "X"`; the port
-  # is compared with the diagnostic itself, as `iyi doc` reports it.
-  if first_line.starts_with?("while importing ")
-    first_line = Iyi.deepest_error(ex).message.to_s.lines.first? || ""
+  # An error in an imported file arrives wrapped in `while importing "X"`, and one in a def's body or a yielded
+  # block in `instantiating 'f()'` frames; the port is compared with the diagnostic itself, as `iyi doc` reports it.
+  # Iyi.deepest_error would go one step further on a frozen-type refusal: hosted's set_type_from hangs the owner
+  # trace on it (a MethodTraceException, which has no message), so the walk stops at the error carrying a trace.
+  if first_line.starts_with?("while importing ") || first_line.starts_with?("instantiating ")
+    diagnostic : Exception = ex
+    loop do
+      nested = diagnostic.responds_to?(:inner) ? diagnostic.inner : nil
+      nested ||= diagnostic.cause
+      break unless nested.is_a?(Iyi::Error | Iyi::CodeError) && !nested.is_a?(Iyi::MethodTraceException)
+      diagnostic = nested
+    end
+    first_line = diagnostic.message.to_s.lines.first? || ""
   end
   puts "ERROR: #{first_line}"
 rescue ex : Exception
@@ -314,7 +323,7 @@ compare_all() {
       sem_expr_*)
         continue
         ;;
-      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*|sem_err_static_array_*)
+      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*|sem_err_static_array_*|sem_err_local_*)
         continue
         ;;
       sem_err_*)
@@ -348,6 +357,11 @@ compare_all() {
 
 # Return the first behavioral divergence (1). A failed oracle or a mutant
 # that only crashes is invalid (2); a matching mutant returns 0.
+# Each run of the mutant is bounded in time, as the port types every one of these fixtures in well under a second: a
+# mutant can type without end, and growing as it goes it takes the machine's memory (the mutant that leaves a pass's
+# writes in place reached 3 GB in 5 s on sem_expr_declared_chain, and the gate was killed at its 7 GB cap). A run the
+# bound ends is a death, not evidence, so a later fixture may still tell the mutant apart.
+MUTANT_EXPR_SECONDS=5
 compare_expr_all() {
   local fixture err_fixture name rc died=""
   for fixture in "$REPO"/bench/fixtures/sem_expr_*.iyi; do
@@ -356,8 +370,12 @@ compare_expr_all() {
       echo "hosted dump failed on $name: $(awk 'NR == 1 { print; exit }' "$WORK/b_expr.err")"
       return 2
     fi
-    "$1" "$(native_path "$fixture")" --expr > "$WORK/a_expr.ast" 2> "$WORK/a_expr.err"
-    rc=$?
+    rc=0
+    timeout -k 5 "$MUTANT_EXPR_SECONDS" "$1" "$(native_path "$fixture")" --expr > "$WORK/a_expr.ast" 2> "$WORK/a_expr.err" || rc=$?
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+      [ -n "$died" ] || died="$name: not typed within ${MUTANT_EXPR_SECONDS}s"
+      continue
+    fi
     if [ "$rc" -eq 0 ]; then
       cmp -s "$WORK/a_expr.ast" "$WORK/b_expr.ast" && continue
       echo "decisive: $name: the typed trees differ from the hosted dump"
@@ -373,8 +391,8 @@ compare_expr_all() {
   done
   for err_fixture in "$REPO"/bench/fixtures/sem_err_*.iyi; do
     case "$(basename "$err_fixture")" in
-      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*|sem_err_static_array_*)
-        if "$1" "$(native_path "$err_fixture")" --expr >/dev/null 2>&1; then
+      sem_err_wrong_arg_count*|sem_err_type_mismatch*|sem_err_undefined_method*|sem_err_cvar_*|sem_err_recursive_*|sem_err_ivar_*|sem_err_top_level_*|sem_err_ambiguous_call*|sem_err_no_overload_matches*|sem_err_class_nil*|sem_err_class_symbol*|sem_err_static_array_*|sem_err_local_*)
+        if timeout -k 5 "$MUTANT_EXPR_SECONDS" "$1" "$(native_path "$err_fixture")" --expr >/dev/null 2>&1; then
           echo "decisive: $(basename "$err_fixture"): the mutant accepts a program the port rejects"
           return 1
         fi
@@ -470,6 +488,77 @@ for err_fixture in "$REPO"/bench/fixtures/sem_err_*.iyi; do
 done
 echo "  Parity summary: $matched_err_count/$total_err_count error fixtures rejected with identical errors"
 
+# Hosted check_automatic_cast turns a symbol written to a local of an enum type into the member; the port does not,
+# and refuses by name rather than with the mismatch text hosted never gives.
+SYMBOL_ENUM_REFUSAL="a symbol literal written to a local of type Color is autocast to its enum member by hosted check_automatic_cast, not ported"
+"$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/sem_local_symbol_enum.iyi" --expr > "$WORK/symbol_enum.out" 2>&1
+symbol_enum_err=$(grep "iyi: panic:" "$WORK/symbol_enum.out" | head -1 | sed 's/.*iyi: panic: //')
+if [ "$symbol_enum_err" = "$SYMBOL_ENUM_REFUSAL" ]; then
+  echo "  bench/fixtures/sem_local_symbol_enum.iyi: refused by name ($symbol_enum_err)"
+else
+  echo "  bench/fixtures/sem_local_symbol_enum.iyi: NOT REFUSED BY NAME: ${symbol_enum_err:-accepted}"
+  status=1
+fi
+
+# A write to a declared local that only a macro expanded while typing makes, after a read: hosted types the read with
+# every value written to the local; the port meets the write too late to type the read again, and refuses by name.
+DECLARED_MACRO_REFUSAL="local 'c' is read as Int32 before a write the port met only while typing widens it to (Int32 | String) (hosted types the reads its declaration reaches with every value written to it), not ported"
+"$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/sem_local_declared_macro_write.iyi" --expr > "$WORK/declared_macro.out" 2>&1
+declared_macro_err=$(grep "iyi: panic:" "$WORK/declared_macro.out" | head -1 | sed 's/.*iyi: panic: //')
+if [ "$declared_macro_err" = "$DECLARED_MACRO_REFUSAL" ]; then
+  echo "  bench/fixtures/sem_local_declared_macro_write.iyi: refused by name ($declared_macro_err)"
+else
+  echo "  bench/fixtures/sem_local_declared_macro_write.iyi: NOT REFUSED BY NAME: ${declared_macro_err:-accepted}"
+  status=1
+fi
+
+# 35 locals each widened by the next one's write need more passes than the port types, and are refused by name.
+DECLARED_UNSETTLED_REFUSAL="the types of the locals declared from here did not settle after 32 passes"
+for named in "sem_local_declared_unsettled:$DECLARED_UNSETTLED_REFUSAL"; do
+  named_fixture=${named%%:*}
+  named_reason=${named#*:}
+  "$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/$named_fixture.iyi" --expr > "$WORK/$named_fixture.out" 2>&1
+  named_err=$(grep "iyi: panic:" "$WORK/$named_fixture.out" | head -1 | sed 's/.*iyi: panic: //')
+  if [ "$named_err" = "$named_reason" ]; then
+    echo "  bench/fixtures/$named_fixture.iyi: refused by name ($named_err)"
+  else
+    echo "  bench/fixtures/$named_fixture.iyi: NOT REFUSED BY NAME: ${named_err:-accepted}"
+    status=1
+  fi
+done
+
+# Each level of sem_expr_declared_chain declares a local its block writes and calls the next level, inside the block
+# or with a block of its own, which yields, reads a local of its writer, writes the widening local or reads it, or
+# inside a block that reads the widening local; a pass thrown away whose call the next pass typed again with a fresh
+# clone doubled the time per level.
+# The port types the 20 levels of each chain in milliseconds; 60 seconds leave room for any machine and fail on the
+# doubling.
+DECLARED_CHAIN_SECONDS=60
+# check_declared_chain_time EXE: 1 when EXE does not type sem_expr_declared_chain within the bound.
+check_declared_chain_time() {
+  local rc=0
+  timeout -k 5 "$DECLARED_CHAIN_SECONDS" "$1" "$REPO_NATIVE/bench/fixtures/sem_expr_declared_chain.iyi" --expr > "$WORK/declared_chain.out" 2>&1 || rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    echo "decisive: sem_expr_declared_chain.iyi: not typed within ${DECLARED_CHAIN_SECONDS}s"
+    return 1
+  fi
+  return 0
+}
+if check_declared_chain_time "$WORK/exercise$EXE"; then
+  echo "  bench/fixtures/sem_expr_declared_chain.iyi: typed within ${DECLARED_CHAIN_SECONDS}s"
+else
+  status=1
+fi
+
+check_declared_chain_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-exercise$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >"$WORK/mut-build.log" 2>&1; then
+    echo "INVALID MUTANT: semantic driver did not build"
+    cat "$WORK/mut-build.log"
+    return 0
+  fi
+  check_declared_chain_time "$WORK/mut-exercise$EXE"
+}
+
 # A build or oracle failure is not a behavioral catch. Each comparison runs even when the
 # other could not decide, so one input the mutant dies on does not hide another that tells it apart.
 # check_decl_outputs_diverge [SOURCE MESSAGE-ERE]: the refusal compare_all may read as decisive.
@@ -524,25 +613,28 @@ check_wrong_arity_diverge() {
   [ "$actual" = "$expected" ]
 }
 
-# check_err_text_diverge NAME: decisive (1) when the mutant refuses bench/fixtures/NAME.iyi with other text than
-# hosted's, read as section 4 reads both (expression mode first, then declarations).
+# check_err_text_diverge NAME [TEXT]: decisive (1) when the mutant does not refuse bench/fixtures/NAME(.iyi) with TEXT,
+# by default hosted's error of the fixture, read as section 4 reads both (expression mode first, then declarations);
+# a mutant that accepts the fixture is caught too.
 check_err_text_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-error$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
     return 0
   fi
-  local fixture="$REPO/bench/fixtures/$1.iyi"
-  local expected actual
-  expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
+  local fixture="$REPO/bench/fixtures/${1%.iyi}.iyi"
+  local expected="${2:-}" actual
+  if [ -z "$expected" ]; then
+    expected=$("$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr 2>&1 | grep "^ERROR:" | head -1 | sed 's/^ERROR: //')
+  fi
+  [ -n "$expected" ] || return 0
   "$WORK/mut-error$EXE" "$(native_path "$fixture")" --expr > "$WORK/mut-error.out" 2>&1
   actual=$(grep "iyi: panic:" "$WORK/mut-error.out" | head -1 | sed 's/.*iyi: panic: //')
   if [ -z "$actual" ]; then
     "$WORK/mut-error$EXE" "$(native_path "$fixture")" > "$WORK/mut-error.out" 2>&1
     actual=$(grep "iyi: panic:" "$WORK/mut-error.out" | head -1 | sed 's/.*iyi: panic: //')
   fi
-  [ -n "$expected" ] && [ -n "$actual" ] || return 0
   [ "$actual" = "$expected" ] && return 0
-  echo "decisive: $1: refused with \"$actual\", hosted \"$expected\""
+  echo "decisive: ${1%.iyi}: refused with \"${actual:-nothing (accepted)}\", expected \"$expected\""
   return 1
 }
 
@@ -1566,6 +1658,274 @@ prove_mutation "a StaticArray of a negative size is accepted" "$REPO/src/compile
   "    if size < 0 # static-array-negative-size" \
   "    if false # static-array-negative-size" \
   -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Locals with a written type (hosted MetaVar#freeze_type): sem_err_local_* carry hosted's refusals,
+# sem_expr_declared_locals what hosted types, sem_local_symbol_enum the refusal by name.
+prove_mutation "an assignment to a declared local is not held to its written type" "$SEM_MAIN" \
+  "    unless merged.subtype_of?(frozen)" \
+  "    unless true || merged.subtype_of?(frozen)" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a number literal written to a declared local keeps its own type" "$SEM_MAIN" \
+  "    cast = assign_autocast(value, val_type, frozen)" \
+  "    cast = val_type" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a number literal declared to a float type keeps its own type" "$SEM_MAIN" \
+  "        autocast = autocast_number_literal(val, decl_type)" \
+  "        autocast = nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a local declared over an existing one is accepted" "$SEM_MAIN" \
+  "    if node.var.is_a?(Var) && local_already_declared?(node.var.as(Var).name, node)" \
+  "    if false && node.var.is_a?(Var) && local_already_declared?(node.var.as(Var).name, node)" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a declaration a loop types again counts as a second one" "$SEM_MAIN" \
+  "      return existing.node.object_id != node.object_id" \
+  "      return true" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# visit(Var) refuses a declared local with no value on this path, and since 045d58371 its last line refuses every read
+# no local holds with the same words: disabling only the first refusal is an equivalent mutant, so both go.
+prove_mutation_all "a declared local read before any assignment is left untyped, not refused" "$SEM_MAIN" \
+  "refuse(node, \"read before assignment to local variable '#{node.name}'\")" \
+  "untyped(node, \"a variable no local holds\")" \
+  -- check_err_text_diverge sem_err_local_unassigned.iyi || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a Nil a branch merge adds to a declared local is accepted" "$SEM_MAIN" \
+  "      unless declared.type.nilable?" \
+  "      unless true || declared.type.nilable?" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a yielded block writes a captured declared local unchecked" "$SEM_MAIN" \
+  "        writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets, old_var_declared)" \
+  "        writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets, Hash(String, DeclaredLocal).new)" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a proc literal writes a captured declared local unchecked" "$SEM_MAIN" \
+  "    inner.var_declared = proc_declared" \
+  "    inner.var_declared = Hash(String, DeclaredLocal).new" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an uninitialized local takes any later value" "$SEM_MAIN" \
+  "    declare_local(name, node, declared.as(Type), declared, var)" \
+  "    nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a declaration's value of another type is refused without hosted's text" "$SEM_MAIN" \
+  "        return refuse(node.var, \"type must be #{decl_type.full_name}, not #{val_type.full_name}\") if node.var.is_a?(Var)" \
+  "        nil" \
+  -- check_err_text_diverge sem_err_local_value.iyi || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a symbol declared to an enum local is refused with a mismatch hosted never gives" "$SEM_MAIN" \
+  "    return nil unless value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
+  "    return nil unless false && value.is_a?(SymbolLiteral) && has_enum_type?(frozen)" \
+  -- check_err_text_diverge sem_local_symbol_enum.iyi "$SYMBOL_ENUM_REFUSAL" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A local declared without a value is in no flow until written; a yielded block's first write must still reach its
+# written type (sem_err_local_block_unassigned, sem_err_local_block_redeclared, sem_expr_declared_widened).
+prove_mutation "a block's write to a local declared without a value is not held to its written type" "$SEM_MAIN" \
+  "        old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }" \
+  "        nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an uninitialized local over a local declared without a value is accepted" "$SEM_MAIN" \
+  "    stored = @program.no_return_type if stored.nil? && !existing.nil? && !revisit" \
+  "    nil" \
+  -- check_err_text_diverge sem_err_local_uninitialized_declared.iyi || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an integer literal one past Int64's maximum overflows while it is checked" "$REPO/src/compiler/semantic/match.iyi" \
+  "      return nil if n < -922337203685477580_i64 || (n == -922337203685477580_i64 && digit > last_digit)" \
+  "      return nil if n < -922337203685477580_i64" \
+  -- check_err_text_diverge sem_err_local_overflow.iyi || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Reads a declaration with a value reaches have every value the scope writes to the local (hosted MetaVar binding;
+# sem_expr_declared_widened).
+prove_mutation "a declaration typed again starts its reads from its value's type" "$SEM_MAIN" \
+  "            flow = merge_flow(before, stored)" \
+  "            flow = stored" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the statements after a declaration a later write widens are not typed again" "$SEM_MAIN" \
+  "      settle_from = declared_settle_index(node)" \
+  "      settle_from = -1" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a declaration a write met only while typing widens is accepted" "$SEM_MAIN" \
+  "      if unforeseen = declared_widened(log_mark, unforeseen_to)" \
+  "      if unforeseen = declared_widened(log_mark, 0)" \
+  -- check_err_text_diverge sem_local_declared_macro_write.iyi "$DECLARED_MACRO_REFUSAL" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Hosted types a statement once and reports what fails there; a later widening write does not undo the refusal
+# (sem_err_local_declared_{return,first_visit}).
+prove_mutation "a refusal in statements typed again after a widening declaration is dropped" "$SEM_MAIN" \
+  "        settled_refusal = kept_to > pass.refusal_mark" \
+  "        settled_refusal = false" \
+  -- check_err_text_diverge sem_err_local_declared_return.iyi || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Hosted checks a value written to a declared instance variable before binding it, and names the value's type alone
+# (sem_err_local_declared_ivar).
+prove_mutation "an instance variable's refusal names the declared type joined to the value's" "$SEM_MAIN" \
+  "must be #{ivar.type.full_name}, not #{val_type.full_name}\")"$'\n'"          end"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  -- check_err_text_diverge sem_err_local_declared_ivar.iyi || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# What hosted types after the widening write sees the wider type: a refusal the narrower pass met there is not
+# hosted's (sem_expr_declared_later_write).
+prove_mutation "a refusal met after the widening write in a pass thrown away is kept" "$SEM_MAIN" \
+  "        kept_to = declared_widened_at(pass.log_mark, @declared_log.size, kept_to) if widened" \
+  "        nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A pass thrown away takes back what it yielded, returned and wrote (sem_expr_declared_escape: Box(Int32 | String)
+# only, as hosted widens them with the local).
+prove_mutation "a pass thrown away leaves its writes in block parameters, storage and return values" "$SEM_MAIN" \
+  "          undo_settle_writes(pass.undo_mark)" \
+  "          nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a yield in a pass thrown away keeps its argument in the block's parameter" "$SEM_MAIN" \
+  "            note_settle_type(b_arg) if @own_settle_depth > 0" \
+  "            nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A yield in an instance typed with the local's earlier type is hosted's earlier instantiation: the block parameter
+# keeps its type (sem_expr_declared_block_param: (Box(Int32 | String) | Box(Int32))).
+prove_mutation "a pass thrown away takes back what a callee's yield gave a block parameter" "$SEM_MAIN" \
+  "            note_settle_type(b_arg) if @own_settle_depth > 0" \
+  "            note_settle_type(b_arg) if @settle_depth > 0" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a return in a pass thrown away keeps its value in the def's type" "$SEM_MAIN" \
+  "      note_settle_list(rts)"$'\n'"      rts << value_t" \
+  "      rts << value_t" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A pass thrown away keeps the instances it typed, and the next pass reuses one typed with a block whose flow still
+# holds, a block that reads a local of its writer too (c1..c20): each level of sem_expr_declared_chain is typed once.
+prove_mutation "a pass thrown away throws away every instance it typed with a block" "$SEM_MAIN" \
+  "      keep_settle_redo(k, undo_mark) if !tainted && block && @settle_depth > 0" \
+  "      entry.dirty = true if entry && block && @settle_depth > 0" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A call whose block's flow no longer holds (d1..d20 write the widening local, e1..e20 and f1..f20 read it) types the
+# callee's clone again in place: the calls in it keep their nodes and their keys, and their blocks' flows name the
+# clone's storage, which it keeps; each takes the instance typed for its entry before, so each level is typed twice.
+prove_mutation "a call whose instance does not hold types a fresh clone" "$SEM_MAIN" \
+  "        if latest.block_flow && @speculation.block_records.has_key?(latest.definition)" \
+  "        if false" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a call takes only the instance its key was typed for last" "$SEM_MAIN" \
+  "            held = held_variant(k, latest)" \
+  "            held = nil" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a clone typed again in place starts from new storage" "$SEM_MAIN" \
+  "    reused_unions = (block && @speculation.block_records.has_key?(target_def)) ? @def_var_unions[target_def]? : nil" \
+  "    reused_unions = nil" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A settled pass that took an instance typed for an earlier entry, after its clone was typed for another, is typed
+# again with fresh clones (sem_expr_declared_variant: `h`'s yield and the block's `r` are (Int32 | String | Nil)).
+prove_mutation "a settled pass keeps an instance whose clone holds another typing's types" "$SEM_MAIN" \
+  "        retype_stale = !widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark" \
+  "        retype_stale = false" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The block given to `run` in b1..b20 writes the widening local, so the next pass types `run`'s clone again and the
+# block in it, with its own new storage; the call in the block, whose block names no local, still takes its instance.
+prove_mutation "a block typed again in a pass misses the instances its calls typed with a block naming no local" "$SEM_MAIN" \
+  "    return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)" \
+  "    return false unless flow.storage.object_id == @var_unions.object_id" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A forwarding block (`fa1 { yield }` in `fa0`'s clone) names no local, but its yields run the block the clone was
+# given, whose flow widens: when the clone is typed again in place, the instance holds only for the entry of that block
+# (sem_expr_declared_forward: every level's call and yield are (Int32 | String), as hosted's).
+prove_mutation "a forwarding block's instance holds whatever the block its yields run reads" "$SEM_MAIN" \
+  "    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil)" \
+  "    BlockFlow.new(storage, walk.names, entry, delta, nil)" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# b1..b20 forward with `{ yield }` up to the block `b1 { 2 }`, which names no local: the entry their yields run holds
+# in every pass, so each level takes its instance, and is typed once.
+prove_mutation "a forwarding block's instance never holds in a pass typed again" "$SEM_MAIN" \
+  "      return false unless now.size == recorded.size" \
+  "      return false" \
+  -- check_declared_chain_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The instance a pass thrown away typed with a block is reused with the writes its typing made, a return from the
+# block among them (`early` in sem_expr_declared_escape: (Int32 | String)).
+prove_mutation "a reused instance does not make again the writes a pass thrown away took back" "$SEM_MAIN" \
+  "          redo_settle_writes(writes)" \
+  "          nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A proc literal reading a declared local before the widening write is typed again with the wider type
+# (sem_expr_declared_proc: Proc((Int32 | String)), as hosted binds the captured read to the MetaVar).
+prove_mutation "a proc literal typed in a pass thrown away keeps its narrower type" "$SEM_MAIN" \
+  "      note_settle_type(node)"$'\n'"      set_type(node, ProcInstanceType.new" \
+  "      set_type(node, ProcInstanceType.new" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A literal in a literal is typed by the outer one's visitor, which journals into the same list (`nested` in
+# sem_expr_declared_proc: Proc(Proc((Bool | Int32)))).
+prove_mutation "a proc literal's body keeps its own journal" "$SEM_MAIN" \
+  "    inner.settle_undo = @settle_undo" \
+  "    inner.settle_undo = [] of SettleUndo" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# An instance typed without a block in a pass thrown away is kept, so its own writes stay (`in_def` in
+# sem_expr_declared_proc).
+prove_mutation "a pass thrown away takes back the writes of an instance it keeps" "$SEM_MAIN" \
+  "    @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark" \
+  "    nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "declarations still widening after 32 passes are accepted" "$SEM_MAIN" \
+  "          refuse(widened.node, \"the types of the locals declared from here did not settle after 32 passes\")" \
+  "          nil" \
+  -- check_err_text_diverge sem_local_declared_unsettled.iyi "$DECLARED_UNSETTLED_REFUSAL" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"
 

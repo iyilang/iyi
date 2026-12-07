@@ -3497,6 +3497,46 @@ prove_mutation "a file that is one macro site is not wrapped for the declaration
   '      if ast.is_a?(MacroIf) || ast.is_a?(MacroFor) || ast.is_a?(MacroExpression)' \
   '      if false' -- lone_site_mutation_check || status=1
 
+# visit(Expressions) types the statements after a declaration a later write widens again, in passes. The normalizer
+# drops an unrestricted `&` the body never names, so a yielding def has no block parameter and, as in hosted, no
+# instance of it is cached: without the key def_instance_key gives such a call while a pass settles, every pass types
+# every call again, and a chain of them doubles per level. pipeline_declared_chain has six chain shapes of 24 levels,
+# sem_expr_declared_chain six of 20 (the semantic gate times them in its driver, which does not normalize); the tool
+# types each in well under a second, and over the bound when each level is typed twice per pass.
+DECLARED_CHAIN_SECONDS=60
+# declared_chain_time_check TOOL: 1 when TOOL does not type a declared chain within the bound, 2 when it refuses one.
+declared_chain_time_check() {
+  local fixture rc
+  for fixture in pipeline_declared_chain sem_expr_declared_chain; do
+    rc=0
+    timeout -k 5 "$DECLARED_CHAIN_SECONDS" "$1" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" \
+      -o "$WORK_NATIVE/declared_chain.ll" --pipeline typed --emit ir > "$WORK/declared_chain.log" 2>&1 || rc=$?
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+      echo "decisive: $fixture.iyi: not typed within ${DECLARED_CHAIN_SECONDS}s"
+      return 1
+    fi
+    if [ "$rc" -ne 0 ]; then
+      echo "  $fixture.iyi: refused (exit $rc)"
+      cat "$WORK/declared_chain.log"
+      return 2
+    fi
+  done
+  return 0
+}
+declared_chain_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/declared_chain_tool" || return 2
+  declared_chain_time_check "$WORK/declared_chain_tool$EXE"
+}
+echo "  the declared chains are typed within ${DECLARED_CHAIN_SECONDS}s:"
+if declared_chain_time_check "$WORK/tool$EXE"; then
+  echo "    unmutated: pass"
+  prove_mutation "a yielding def's call is not keyed while a pass settles" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      return nil if @settle_depth == 0' '      return nil' -- declared_chain_mutation_check || status=1
+else
+  echo "    unmutated: FAIL"
+  status=1
+fi
+
 echo
 if [ "$status" -eq 0 ]; then
   echo "== ALL CHECKS PASSED"

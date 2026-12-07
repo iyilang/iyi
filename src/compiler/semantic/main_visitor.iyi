@@ -149,13 +149,16 @@ end
 
 # A cached yielded block's caller storage, referenced entry types and flow writes.
 # Storage identity keeps a retyped block from reusing writes into an old owner.
+# A block that yields runs the block of the def it is written in: `yield_entry` is what that block's names held in its
+# writer's flow, and on up while that block yields too (MainVisitor#yield_entry), nil for a block that does not yield.
 pub class BlockFlow
   getter storage : Hash(String, Type)
   getter names : Array(String)
   getter entry : Hash(String, Type)
   getter delta : Hash(String, Type)
+  getter yield_entry : Array(Type?)?
 
-  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type))
+  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type), @yield_entry : Array(Type?)? = nil)
   end
 end
 
@@ -167,6 +170,10 @@ pub class DefInstance
   getter definition : Def
   getter return_type : Type?
   getter block_flow : BlockFlow?
+  # The writes its typing made while a pass of visit(Expressions) was typing, when it was typed with a block
+  # (MainVisitor#keep_settle_redo): a pass thrown away takes them back but keeps the instance, and the next pass's call
+  # that reuses it makes them again.
+  property redo : Array(SettleRedo)? = nil
 
   def initialize(@definition : Def, @return_type : Type?, @block_flow : BlockFlow? = nil)
   end
@@ -235,8 +242,10 @@ end
 
 # Locals a written block can read or write, including nested blocks and macro
 # expansions. Receiverless calls can represent local reads after expansion.
+# `yields` is whether the block, or a block in it, yields: what that runs is the block of the def it is written in.
 pub class BlockNames < Visitor
   getter names : Array(String)
+  getter yields : Bool = false
 
   def initialize(@visitor : MainVisitor)
     @names = [] of String
@@ -253,6 +262,7 @@ pub class BlockNames < Visitor
 
   def visit_any(node : ASTNode) : Bool
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    @yields = true if node.is_a?(Yield)
     if expanded = @visitor.expansions[node]?
       expanded.accept(self)
       return false
@@ -275,6 +285,43 @@ pub class BlockNames < Visitor
   end
 end
 
+# The locals a statement declares with a value (`c : T = v`) and the locals it writes (an assignment, an operator
+# assignment, a multiple assignment, an `out` argument), its blocks, procs and macro expansions included, not the
+# defs and types written in it. visit(Expressions) reads them to find a declaration a later write can widen.
+pub class DeclaredWrites < Visitor
+  getter declared : Array(String) = [] of String
+  getter written : Set(String) = Set(String).new
+
+  def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    if node.is_a?(ProcLiteral)
+      node.as(ProcLiteral).def.body.accept(self)
+      return false
+    elsif node.is_a?(TypeDeclaration)
+      decl = node.as(TypeDeclaration)
+      @declared << decl.var.as(Var).name if decl.var.is_a?(Var) && decl.value
+    elsif node.is_a?(Assign)
+      add_target(node.as(Assign).target)
+    elsif node.is_a?(OpAssign)
+      add_target(node.as(OpAssign).target)
+    elsif node.is_a?(MultiAssign)
+      node.as(MultiAssign).targets.each { |target| add_target(target) }
+    elsif node.is_a?(Out)
+      add_target(node.as(Out).exp)
+    elsif node.is_a?(Call)
+      if macro_expansion = node.as(Call).expanded
+        macro_expansion.accept(self)
+      end
+    end
+    true
+  end
+
+  def add_target(target : ASTNode) : Nil
+    @written.add(target.as(Var).name) if target.is_a?(Var)
+    nil
+  end
+end
+
 pub class SpeculationLedger
   property depth : Int32 = 0
   property taint : Int32 = 0
@@ -282,6 +329,18 @@ pub class SpeculationLedger
   getter dirty_keys : Hash(String, Bool) = Hash(String, Bool).new
   getter recursive_frames : Array(RecursiveFrame) = [] of RecursiveFrame
   getter recursive_cache_writes : Array(String) = [] of String
+  # While visit(Expressions) settles (MainVisitor#settle_depth > 0): each key's instances typed with a block, one per
+  # entry of the block's flow, the latest last (MainVisitor#held_variant), and the TypedInstance of each clone typed
+  # with a block, which a call typing that clone again keeps (MainVisitor#reusable_clone).
+  getter variants : Hash(String, Array(DefInstance)) = Hash(String, Array(DefInstance)).new
+  getter block_records : NodeMap(TypedInstance) = NodeMap(TypedInstance).new
+  # The keys of calls to a def without a block parameter given a block, which are keyed only while visit(Expressions)
+  # settles (MainVisitor#def_instance_key): their instances are forgotten when the settle ends.
+  getter settle_keys : Hash(String, Bool) = Hash(String, Bool).new
+  # How many calls took an instance whose clone was last typed for another entry (held_variant), and whether a settled
+  # pass that took one is being typed again with neither reuse (visit(Expressions)).
+  property stale_hits : Int32 = 0
+  property fresh : Bool = false
 end
 
 # The def a block is written in, and the return values of its body (hosted: a `return` in a
@@ -314,7 +373,7 @@ pub class BlockOwner
   getter reach_owner : UInt64
 
   def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false, @reach_owner : UInt64 = 0_u64)
-    @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new)
+    @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new, Hash(String, DeclaredLocal).new)
     @exits = [] of Hash(String, Type)
   end
 end
@@ -323,8 +382,92 @@ pub class LocalStorage
   getter unions : Hash(String, Type)
   getter nil_candidates : Set(String)
   getter nil_resets : Set(String)
+  getter declared : Hash(String, DeclaredLocal)
 
-  def initialize(@unions : Hash(String, Type), @nil_candidates : Set(String), @nil_resets : Set(String))
+  def initialize(@unions : Hash(String, Type), @nil_candidates : Set(String), @nil_resets : Set(String), @declared : Hash(String, DeclaredLocal))
+  end
+end
+
+# A local with a written type (`c : Int32 = 1`, `c = uninitialized Int32`): hosted MetaVar#freeze_type
+# (main_visitor.cr visit(TypeDeclaration), visit(UninitializedVar)). `assigned` is the hosted MetaVar's type, the
+# union of the values written to it, which an assignment must keep inside `type` (bindings.cr set_type,
+# raise_frozen_type: "type must be T, not U"); `site` is the MetaVar's location, its first written target, where a
+# Nil the flow adds is reported. A block or a proc literal sees its writer's entries (hosted `@meta_vars.dup`), and
+# its own declarations stay its own.
+pub class DeclaredLocal
+  getter type : Type
+  getter node : ASTNode
+  property assigned : Type?
+  property site : ASTNode?
+  # A local declared with a value: the type its declaration gave the reads it reaches, when it was last typed. Hosted
+  # binds those reads to the MetaVar (visit(TypeDeclaration), var.bind_to(meta_var)), whose type is every value the
+  # scope writes to the local; `assigned` different from it after the scope is typed means the reads were too narrow.
+  property flow : Type?
+  # The refusal count when a write first took `assigned` past `flow` in the pass typing the declaration, -1 before:
+  # hosted typed every statement before that write with what the local held there, and reported what failed.
+  property widened_at : Int32
+
+  def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?)
+    @flow = nil
+    @widened_at = -1
+  end
+end
+
+# The state visit(Expressions) types its statements again from, while a declaration in them widens (DeclaredLocal#flow).
+pub class DeclaredSettle
+  getter vars : Hash(String, Type)
+  getter untyped : Hash(String, String)
+  getter unreachable : Bool
+  getter flow_dead : Bool
+  getter dead_here : Bool
+  getter cut_here : Bool
+  getter dead_depth : Int32
+  getter inert_depth : Int32
+  getter refusal_mark : Int32
+  getter entry_mark : Int32
+  getter log_mark : Int32
+  getter undo_mark : Int32
+  property passes : Int32
+  # SpeculationLedger#stale_hits when this pass started, and #fresh before the list started settling.
+  property stale_mark : Int32 = 0
+  property fresh_before : Bool = false
+
+  def initialize(@vars : Hash(String, Type), @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
+    @passes = 1
+  end
+end
+
+# A write a pass of visit(Expressions) made where the next pass adds to what it finds instead of replacing it: a block
+# parameter's type (each yield joins its argument to it), a local's storage, a block's writes back to its caller's
+# flow or to an exception handler's locals, a def's return values, a block's or loop's break and next values. Hosted
+# widens these with the binding, so the values of a pass the port throws away are not in them; the pass's writes are
+# taken back, last first (MainVisitor#undo_settle_writes). One of `node`, `types`, `list` and `states` is set.
+pub class SettleUndo
+  getter node : ASTNode?
+  getter types : Hash(String, Type)?
+  getter name : String
+  getter before : Type?
+  getter list : Array(Type?)?
+  getter states : Array(Hash(String, Type))?
+  getter size : Int32
+
+  def initialize(@node : ASTNode?, @types : Hash(String, Type)?, @name : String, @before : Type?, @list : Array(Type?)?, @states : Array(Hash(String, Type))?, @size : Int32)
+  end
+end
+
+# A write a pass of visit(Expressions) journaled (SettleUndo), with what it left: `value` in `node`'s type or in
+# `types[name]` (merged into what is there when made again), or the element `value` or `state` it appended to `list` or
+# `states`.
+pub class SettleRedo
+  getter node : ASTNode?
+  getter types : Hash(String, Type)?
+  getter name : String
+  getter value : Type?
+  getter list : Array(Type?)?
+  getter states : Array(Hash(String, Type))?
+  getter state : Hash(String, Type)?
+
+  def initialize(@node : ASTNode?, @types : Hash(String, Type)?, @name : String, @value : Type?, @list : Array(Type?)?, @states : Array(Hash(String, Type))?, @state : Hash(String, Type)?)
   end
 end
 
@@ -546,6 +689,12 @@ pub class MainVisitor < TypeNodeHost
   # Optional live event stream for a probe that may be interrupted.
   property refusal_stream : IyiIO? = nil
   property speculation : SpeculationLedger
+  # The writes the passes of visit(Expressions) being typed made (SettleUndo), and how many such lists are typing.
+  # Shared with a fun body's visitor, so a discarded pass takes back what a proc literal's body wrote.
+  property settle_undo : Array(SettleUndo)
+  property settle_depth : Int32
+  # How many of those lists belong to the def body being typed (an instance's body starts at none).
+  property own_settle_depth : Int32 = 0
   # Every instantiation whose body typing started with all its parameters typed,
   # in order (see TypedInstance). Shared with a fun body's visitor.
   property typed_instances : Array(TypedInstance)
@@ -608,6 +757,7 @@ pub class MainVisitor < TypeNodeHost
     @handler_writes.each { |writes| writes.add(name) }
     unless @handler_vars.empty?
       vars = @handler_vars.last
+      note_settle_entry(vars, name)
       if old = vars[name]?
         vars[name] = @program.type_merge(old, type)
       else
@@ -658,6 +808,12 @@ pub class MainVisitor < TypeNodeHost
   property def_var_unions : NodeMap(Hash(String, Type))
   property nil_candidates : Set(String)
   property nil_resets : Set(String)
+  # The locals of the storage being typed that have a written type (see DeclaredLocal), routed as var_unions is.
+  property var_declared : Hash(String, DeclaredLocal)
+  # Every local declared with a value, in the order first typed (DeclaredLocal#flow), and the first statement of each
+  # statement list from which a later write can widen one of its declarations (declared_settle_index, -1 for none).
+  getter declared_log : Array(DeclaredLocal)
+  getter declared_settle_from : NodeMap(Int32)
   property def_nil_resets : NodeMap(Set(String))
   property var_owners : Hash(String, LocalStorage)
   # The free variables of each instantiated def as its call's arguments bound them (hosted
@@ -693,6 +849,11 @@ pub class MainVisitor < TypeNodeHost
     @def_var_unions = NodeMap(Hash(String, Type)).new
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
+    @var_declared = Hash(String, DeclaredLocal).new
+    @declared_log = [] of DeclaredLocal
+    @declared_settle_from = NodeMap(Int32).new
+    @settle_undo = [] of SettleUndo
+    @settle_depth = 0
     @def_nil_resets = NodeMap(Set(String)).new
     @var_owners = Hash(String, LocalStorage).new
     @def_free_types = NodeMap(Hash(String, Type)).new
@@ -716,6 +877,53 @@ pub class MainVisitor < TypeNodeHost
     end
     @node_types[node] = type
     type
+  end
+
+  # While a pass of visit(Expressions) is typing, what a write it is about to make replaces (SettleUndo): `node`'s
+  # type, `types[name]`, or the size of `list` or `states`.
+  def note_settle_type(node : ASTNode) : Nil
+    @settle_undo << SettleUndo.new(node, nil, "", type_of?(node), nil, nil, 0) if @settle_depth > 0
+    nil
+  end
+
+  def note_settle_entry(types : Hash(String, Type), name : String) : Nil
+    @settle_undo << SettleUndo.new(nil, types, name, types[name]?, nil, nil, 0) if @settle_depth > 0
+    nil
+  end
+
+  def note_settle_list(list : Array(Type?)) : Nil
+    @settle_undo << SettleUndo.new(nil, nil, "", nil, list, nil, list.size) if @settle_depth > 0
+    nil
+  end
+
+  def note_settle_states(states : Array(Hash(String, Type))) : Nil
+    @settle_undo << SettleUndo.new(nil, nil, "", nil, nil, states, states.size) if @settle_depth > 0
+    nil
+  end
+
+  # Takes back the writes recorded from `mark` on, last first, so each finds what was there when it was made.
+  def undo_settle_writes(mark : Int32) : Nil
+    while @settle_undo.size > mark
+      undo = @settle_undo.pop
+      if node = undo.node
+        if before = undo.before
+          @node_types[node] = before
+        else
+          @node_types.delete(node)
+        end
+      elsif types = undo.types
+        if before = undo.before
+          types[undo.name] = before
+        else
+          types.delete(undo.name)
+        end
+      elsif list = undo.list
+        list.truncate(0, undo.size)
+      elsif states = undo.states
+        states.truncate(0, undo.size)
+      end
+    end
+    nil
   end
 
   def type_of?(node : ASTNode) : Type?
@@ -1135,6 +1343,14 @@ pub class MainVisitor < TypeNodeHost
     else
       @program.int32_type
     end
+  end
+
+  # The literal kind of a number type, nil for another type: hosted check_automatic_cast writes it on the literal it
+  # casts (`value.kind = restricted.kind`), so `c = 2` to a Float64 local prints and reads as `2_f64`.
+  def literal_kind_of(type : Type) : NumberKind?
+    kinds = [NumberKind::I8, NumberKind::I16, NumberKind::I32, NumberKind::I64, NumberKind::I128, NumberKind::U8,
+             NumberKind::U16, NumberKind::U32, NumberKind::U64, NumberKind::U128, NumberKind::F32, NumberKind::F64]
+    kinds.find { |kind| type_from_literal_kind(kind) == type }
   end
 
   def visit(node : NilLiteral) : Bool
@@ -1750,14 +1966,17 @@ pub class MainVisitor < TypeNodeHost
     elsif block = @jump_block
       node.target = @jump_block_calls[block]?
       if exits = @jump_block_exits
+        note_settle_states(exits)
         exits << @vars.dup
       end
     elsif @jump_proc
       return refuse(node, "can't break from captured block, try using `next`.")
     end
     if bts = @break_types
+      note_settle_list(bts)
       bts << value_t
     elsif !@while_break_vars.empty?
+      note_settle_states(@while_break_vars.last)
       @while_break_vars.last << @vars.dup
     end
     @unreachable = true
@@ -1777,7 +1996,10 @@ pub class MainVisitor < TypeNodeHost
     end
     if target = @jump_whiles.last?
       node.target = target
-      @while_next_vars.last << @vars.dup unless @while_next_vars.empty?
+      unless @while_next_vars.empty?
+        note_settle_states(@while_next_vars.last)
+        @while_next_vars.last << @vars.dup
+      end
     elsif block = @jump_block
       node.target = block
       if ctx = @jump_block_context
@@ -1787,6 +2009,7 @@ pub class MainVisitor < TypeNodeHost
       node.target = proc_def
     end
     if nts = @next_types
+      note_settle_list(nts)
       nts << value_t
     end
     @unreachable = true
@@ -2124,6 +2347,10 @@ pub class MainVisitor < TypeNodeHost
       return untyped(node, reason)
     end
 
+    # Hosted visit(Var) (main_visitor.cr 424): a declared local with no value on this path yet.
+    if declared_local(node.name)
+      return refuse(node, "read before assignment to local variable '#{node.name}'")
+    end
     if node.name == "self"
       if sc = @scope
         set_type(node, sc)
@@ -2460,6 +2687,11 @@ pub class MainVisitor < TypeNodeHost
 
     if node.target.is_a?(Var)
       v = node.target.as(Var)
+      if declared = declared_local(v.name)
+        kept_type = assign_declared(declared, v, node.value, val_type)
+        return false if kept_type.nil?
+        val_type = kept_type.as(Type)
+      end
       # The target and the later reads take the type of this assignment: the
       # oracle prints flow types (bench/fixtures/sem_bodies_union.iyi). The
       # variable's storage type is the union over the body's assignments, kept
@@ -2489,8 +2721,10 @@ pub class MainVisitor < TypeNodeHost
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type)
           return false if val_type.nil?
+          # Hosted bind (bindings.cr 212-214) checks the value against the frozen type before binding it, and names
+          # the value's type alone.
           unless val_type.subtype_of?(ivar.type)
-            return refuse(node, "instance variable '#{ivar_node.name}' of #{mod_type.full_name} must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})")
+            return refuse(node, "instance variable '#{ivar_node.name}' of #{mod_type.full_name} must be #{ivar.type.full_name}, not #{val_type.full_name}")
           end
           set_type(ivar_node, ivar.type)
         else
@@ -2505,7 +2739,7 @@ pub class MainVisitor < TypeNodeHost
           val_type = assign_autocast(node.value, val_type, ivar.type)
           return false if val_type.nil?
           unless val_type.subtype_of?(ivar.type)
-            return refuse(node, "instance variable '#{ivar_node.name}' of #{gen_type.full_name} must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})")
+            return refuse(node, "instance variable '#{ivar_node.name}' of #{gen_type.full_name} must be #{ivar.type.full_name}, not #{val_type.full_name}")
           end
           set_type(ivar_node, ivar.type)
         else
@@ -2584,6 +2818,7 @@ pub class MainVisitor < TypeNodeHost
     if owner = @var_owners[name]?
       unions = owner.unions
     end
+    note_settle_entry(unions, name)
     if previous = unions[name]?
       unions[name] = @program.type_merge(previous, type)
     else
@@ -2597,12 +2832,105 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The written type of local `name` in the storage being typed (hosted MetaVar#freeze_type), routed as
+  # merge_var_union routes the storage.
+  def declared_local(name : String) : DeclaredLocal?
+    if owner = @var_owners[name]?
+      return owner.declared[name]?
+    end
+    @var_declared[name]?
+  end
+
+  # Hosted visit(TypeDeclaration) and visit(UninitializedVar) record the written type on the MetaVar; typing the
+  # same declaration again (a loop's next pass, a block's next yield) keeps the entry, as hosted visits it once.
+  def declare_local(name : String, node : ASTNode, type : Type, assigned : Type?, site : ASTNode?) : Nil
+    if existing = declared_local(name)
+      if existing.node.object_id == node.object_id
+        if written = assigned
+          existing.assigned = (before = existing.assigned) ? @program.type_merge(before, written) : written
+        end
+        return nil
+      end
+    end
+    declared = @var_declared
+    if owner = @var_owners[name]?
+      declared = owner.declared
+    end
+    declared[name] = DeclaredLocal.new(type, node, assigned, site)
+    nil
+  end
+
+  # Hosted visit(TypeDeclaration) of a local (main_visitor.cr 432-434): a name the scope already has, an argument or
+  # a local written before, cannot be declared ("variable 'x' already declared"). The declaration typed again is not
+  # another one.
+  def local_already_declared?(name : String, node : ASTNode) : Bool
+    if existing = declared_local(name)
+      return existing.node.object_id != node.object_id
+    end
+    unions = @var_unions
+    if owner = @var_owners[name]?
+      unions = owner.unions
+    end
+    @vars.has_key?(name) || unions.has_key?(name) || @untyped_locals.has_key?(name)
+  end
+
+  # Hosted type_assign of a local with a written type (main_visitor.cr 958-1015, bindings.cr bind/set_type): a
+  # number literal takes the written type where it fits (check_automatic_cast); the MetaVar's type, every value
+  # written to the local so far and this one, must stay inside the written type, or the target reports
+  # "type must be T, not U". A proc of the written proc type's arguments keeps the written type
+  # (restrict_type_to_freeze_type), and reads see it. The type later reads see, nil after a refusal.
+  def assign_declared(declared : DeclaredLocal, target : ASTNode, value : ASTNode, val_type : Type) : Type?
+    frozen = declared.type
+    cast = assign_autocast(value, val_type, frozen)
+    return nil if cast.nil?
+    written = cast.as(Type)
+    return written if written.is_a?(NoReturnType)
+    if refusal = symbol_enum_autocast_refusal(value, written, frozen)
+      refuse(value, refusal)
+      return nil
+    end
+    if written.is_a?(ProcInstanceType) && frozen.is_a?(ProcInstanceType) &&
+       TypeIntersect.compatible_proc?(written.as(ProcInstanceType), frozen.as(ProcInstanceType))
+      declared.assigned = frozen
+      declared.site = target if declared.site.nil?
+      return frozen
+    end
+    merged = (before = declared.assigned) ? @program.type_merge(before, written) : written
+    unless merged.subtype_of?(frozen)
+      refuse(target, "type must be #{frozen.full_name}, not #{merged.full_name}")
+      return nil
+    end
+    if (flow = declared.flow) && declared.widened_at < 0 && merged != flow
+      declared.widened_at = @refusals.size
+    end
+    declared.assigned = merged
+    declared.site = target if declared.site.nil?
+    written
+  end
+
+  # Hosted check_automatic_cast also turns a symbol literal into the member of a written enum type
+  # (`c : Color = :red`); the port does not, and says so rather than refuse with the mismatch text hosted never gives.
+  def symbol_enum_autocast_refusal(value : ASTNode, written : Type, frozen : Type) : String?
+    return nil unless value.is_a?(SymbolLiteral) && has_enum_type?(frozen) && !written.subtype_of?(frozen)
+    "a symbol literal written to a local of type #{frozen.full_name} is autocast to its enum member by hosted check_automatic_cast, not ported"
+  end
+
   def storage_owner(name : String) : LocalStorage?
     @var_owners[name]?
   end
 
   def observe_nil_if_read(name : String, flow : Type) : Nil
     return unless flow.nilable?
+    # Hosted binds the MetaVar to Nil where a read finds the local unassigned on a path (nil_if_read): a written
+    # type without Nil refuses that at the MetaVar's location, its first written target.
+    if declared = declared_local(name)
+      unless declared.type.nilable?
+        merged = (before = declared.assigned) ? @program.type_merge(before, @program.nil_type) : @program.nil_type
+        site = declared.site || declared.node
+        refuse(site, "type must be #{declared.type.full_name}, not #{merged.full_name}")
+        return nil
+      end
+    end
     if owner = storage_owner(name)
       unions = owner.unions
       candidates = owner.nil_candidates
@@ -2614,6 +2942,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if stored = unions[name]?
       unless stored.nilable?
+        note_settle_entry(unions, name)
         unions[name] = @program.type_merge(stored, @program.nil_type)
       end
     end
@@ -2690,6 +3019,9 @@ pub class MainVisitor < TypeNodeHost
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
     type_node_system(@program)
+    if node.var.is_a?(Var) && local_already_declared?(node.var.as(Var).name, node)
+      return refuse(node, "variable '#{node.var.as(Var).name}' already declared")
+    end
     if node.var.is_a?(Var) && (unbound = unbound_type_parameter?(node.declared_type))
       return refuse(node, "undefined constant #{unbound}")
     end
@@ -2749,16 +3081,34 @@ pub class MainVisitor < TypeNodeHost
                         end
           return refuse(node, "instance variable '#{node.var.as(InstanceVar).name}' of #{target_type.full_name} must be #{decl_type.full_name}, not (#{decl_type.full_name} | #{val_type.full_name})")
         end
+        if node.var.is_a?(Var) && (refusal = symbol_enum_autocast_refusal(val, val_type, decl_type))
+          return refuse(val, refusal)
+        end
+        # Hosted type_assign: the fresh MetaVar's type is the value's (bindings.cr raise_frozen_type).
+        return refuse(node.var, "type must be #{decl_type.full_name}, not #{val_type.full_name}") if node.var.is_a?(Var)
         return refuse(node, "expected type #{decl_type.full_name}, got #{val_type.full_name}")
       end
       if node.var.is_a?(Var)
         v = node.var.as(Var)
         stored = proc_compatible ? decl_type : val_type
-        @vars[v.name] = stored
-        # The declaration node keeps its written type; flow and storage start
-        # at the initializer's type, as hosted type_assign does.
+        # Typed again (a loop's next pass, a block's next yield, a settling pass of visit(Expressions)), the
+        # declaration's reads start from every value written to the local so far, as hosted's MetaVar holds them.
+        flow = stored
+        if (existing = declared_local(v.name)) && existing.node.object_id == node.object_id
+          if before = existing.assigned
+            flow = merge_flow(before, stored)
+          end
+        end
+        @vars[v.name] = flow
+        # The declaration node keeps its written type; storage starts at the initializer's type.
         set_type(v, decl_type)
         merge_var_union(v.name, stored) unless stored.is_a?(NoReturnType)
+        declare_local(v.name, node, decl_type, stored.is_a?(NoReturnType) ? nil : stored, v)
+        if (declared = declared_local(v.name)) && !flow.is_a?(NoReturnType)
+          @declared_log << declared if declared.flow.nil?
+          declared.flow = flow
+          declared.widened_at = -1
+        end
       elsif node.var.is_a?(InstanceVar)
         ivar_node = node.var.as(InstanceVar)
         if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
@@ -2804,10 +3154,13 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, val_type)
     else
       if node.var.is_a?(Var)
+        # Hosted declares the MetaVar only: the local has no value to read until it is assigned ("read before
+        # assignment"), its storage is what is written to it, and the declaration is Nil.
         v = node.var.as(Var)
-        @vars[v.name] = decl_type
         set_type(v, decl_type)
-        merge_var_union(v.name, decl_type)
+        declare_local(v.name, node, decl_type, nil, nil)
+        set_type(node, @program.nil_type)
+        return false
       elsif node.var.is_a?(InstanceVar)
         ivar_node = node.var.as(InstanceVar)
         if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
@@ -3221,6 +3574,7 @@ pub class MainVisitor < TypeNodeHost
         @untyped_locals.keys.each { |name| @untyped_locals.delete(name) if name.starts_with?("__iyi_dt_") }
         @nil_candidates.to_a.each { |name| @nil_candidates.delete(name) if name.starts_with?("__iyi_dt_") }
         @nil_resets.to_a.each { |name| @nil_resets.delete(name) if name.starts_with?("__iyi_dt_") }
+        @var_declared.keys.each { |name| @var_declared.delete(name) if name.starts_with?("__iyi_dt_") }
       end
       # What follows an `if` whose one branch ends the flow and whose other the filters left unreachable is dead
       # (`if type.is_a?(A); return; end` with `type` already an A): the hosted pass types it, with the variable the
@@ -3231,41 +3585,129 @@ pub class MainVisitor < TypeNodeHost
       # Hosted flatten_collect (cleanup_transformer.cr 308-321): the cleanup stops at a
       # `break`, `next`, `return` or NoReturn expression, and never walks what follows.
       cut_here = false
-      while i < node.expressions.size
-        if @flow_dead && !dead_here
-          @dead_depth = @dead_depth + 1
-          dead_here = true
-        end
-        if i > 0 && !cut_here
-          ended = node.expressions[i - 1]
-          if ended.is_a?(Break) || ended.is_a?(Next) || ended.is_a?(Return) || type_of?(ended).is_a?(NoReturnType)
-            @inert_depth = @inert_depth + 1
-            cut_here = true
+      # Hosted binds the reads a declaration with a value reaches to the local's MetaVar, whose type is every value
+      # the scope writes to it, later writes too. The port types forward, so from the first statement whose
+      # declaration a later write can widen, the rest of the list is typed in passes, as a loop body is, each pass's
+      # declarations starting from what the last one wrote, until none widens.
+      settle_from = declared_settle_index(node)
+      log_mark = @declared_log.size
+      settle : DeclaredSettle? = nil
+      while true
+        while i < node.expressions.size
+          if i == settle_from && settle.nil?
+            started = DeclaredSettle.new(@vars.dup, @untyped_locals.dup, @unreachable, @flow_dead, dead_here, cut_here, @dead_depth, @inert_depth, @refusals.size, @speculation.entries.size, @declared_log.size, @settle_undo.size)
+            started.stale_mark = @speculation.stale_hits
+            started.fresh_before = @speculation.fresh
+            settle = started
+            @speculation.depth = @speculation.depth + 1
+            @settle_depth = @settle_depth + 1
+            @own_settle_depth = @own_settle_depth + 1
           end
-        end
-        @flow_dead = false
-        exp = node.expressions[i]
-        # iyi: an annotation sits beside the def it annotates and is neither typed
-        # nor walked (the hosted pass does not), so it does not end the list's type.
-        unless exp.is_a?(Annotation)
-          # Code outside a def reads its own file's imports (SPEC.md R-2b).
-          # declare_unit restores the prior table, so none is in force at the root.
-          outer_imports = @program.current_imports
-          outer_import_defs = @program.current_import_defs
-          enter_file_scope(exp) if @current_def.nil?
-          if i == node.expressions.size - 1
-            exp.accept(self)
-            last_type = child_type(exp)
-          else
-            saved_ntf = @needs_type_filters
-            @needs_type_filters = 0
-            exp.accept(self)
-            @needs_type_filters = saved_ntf
+          if @flow_dead && !dead_here
+            @dead_depth = @dead_depth + 1
+            dead_here = true
           end
-          @program.current_imports = outer_imports
-          @program.current_import_defs = outer_import_defs
+          if i > 0 && !cut_here
+            ended = node.expressions[i - 1]
+            if ended.is_a?(Break) || ended.is_a?(Next) || ended.is_a?(Return) || type_of?(ended).is_a?(NoReturnType)
+              @inert_depth = @inert_depth + 1
+              cut_here = true
+            end
+          end
+          @flow_dead = false
+          exp = node.expressions[i]
+          # iyi: an annotation sits beside the def it annotates and is neither typed
+          # nor walked (the hosted pass does not), so it does not end the list's type.
+          unless exp.is_a?(Annotation)
+            # Code outside a def reads its own file's imports (SPEC.md R-2b).
+            # declare_unit restores the prior table, so none is in force at the root.
+            outer_imports = @program.current_imports
+            outer_import_defs = @program.current_import_defs
+            enter_file_scope(exp) if @current_def.nil?
+            if i == node.expressions.size - 1
+              exp.accept(self)
+              last_type = child_type(exp)
+            else
+              saved_ntf = @needs_type_filters
+              @needs_type_filters = 0
+              exp.accept(self)
+              @needs_type_filters = saved_ntf
+            end
+            @program.current_imports = outer_imports
+            @program.current_import_defs = outer_import_defs
+          end
+          i = i + 1
         end
-        i = i + 1
+        break unless pass = settle
+        @speculation.depth = @speculation.depth - 1
+        widened = declared_widened(pass.log_mark, @declared_log.size)
+        # Hosted types a statement once, with what its locals hold when it is reached, and reports what fails there;
+        # a later write widens the binding, and what hosted types after that write sees the wider type. A refusal
+        # met before the pass's first widening write is hosted's, and the pass keeps it; a later one is typed again.
+        kept_to = @refusals.size
+        kept_to = declared_widened_at(pass.log_mark, @declared_log.size, kept_to) if widened
+        settled_refusal = kept_to > pass.refusal_mark
+        # A pass that settled but took an instance its clone was last typed for with another entry of its block's flow
+        # (held_variant) left the clone that typing's node types: it is typed again, each call typing a clone of its own.
+        retype_stale = !widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark
+        if (widened && !settled_refusal && pass.passes < 32) || retype_stale
+          # The pass is thrown away with what it added to storage, returns, breaks and nexts. The instances it typed
+          # are kept, so a callee is typed once: the next pass's call reuses one typed with a block when the block's
+          # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
+          discard_loop_pass(pass.entry_mark, pass.refusal_mark)
+          undo_settle_writes(pass.undo_mark)
+          @vars = pass.vars.dup
+          @untyped_locals = pass.untyped.dup
+          @unreachable = pass.unreachable
+          @type_filters = nil
+          @flow_dead = pass.flow_dead
+          dead_here = pass.dead_here
+          cut_here = pass.cut_here
+          @dead_depth = pass.dead_depth
+          @inert_depth = pass.inert_depth
+          last_type = nil
+          pass.passes = pass.passes + 1
+          @speculation.fresh = true if retype_stale
+          pass.stale_mark = @speculation.stale_hits
+          @speculation.depth = @speculation.depth + 1
+          i = settle_from
+          next
+        end
+        truncate_refusals(kept_to) if kept_to < @refusals.size
+        @speculation.fresh = pass.fresh_before
+        @settle_depth = @settle_depth - 1
+        @own_settle_depth = @own_settle_depth - 1
+        if @settle_depth == 0
+          @settle_undo.truncate(0, 0)
+          @speculation.variants.clear
+          @speculation.block_records.clear
+          # The calls keyed only while settling (def_instance_key) are typed again from here, as hosted types each.
+          @speculation.settle_keys.each_key do |settled_key|
+            @def_instances.delete(settled_key)
+            @speculation.dirty_keys.delete(settled_key)
+          end
+          @speculation.settle_keys.clear
+        end
+        if widened && !settled_refusal
+          refuse(widened.node, "the types of the locals declared from here did not settle after 32 passes")
+        elsif @speculation.depth == 0
+          if !@total && @refusals.size > pass.refusal_mark
+            reason = @refusals[pass.refusal_mark].reason
+            raise(reason)
+          end
+          @speculation.entries.each { |entry| @speculation.dirty_keys.delete(entry.key) }
+          @speculation.entries.truncate(0, 0)
+        end
+        break
+      end
+      # A declaration no write in this list was found to widen, widened by one the port met only while typing (a
+      # macro expanded then): its reads were typed narrower than hosted's, and are not typed again.
+      unforeseen_to = @declared_log.size
+      if settled = settle
+        unforeseen_to = settled.log_mark
+      end
+      if unforeseen = declared_widened(log_mark, unforeseen_to)
+        refuse(unforeseen.node, "local '#{unforeseen.node.as(TypeDeclaration).var.as(Var).name}' is read as #{unforeseen.flow.as(Type).full_name} before a write the port met only while typing widens it to #{unforeseen.assigned.as(Type).full_name} (hosted types the reads its declaration reaches with every value written to it), not ported")
       end
       @dead_depth = @dead_depth - 1 if dead_here
       @inert_depth = @inert_depth - 1 if cut_here
@@ -3278,6 +3720,52 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     false
+  end
+
+  # The first statement of `node` that declares a local with a value which the statement itself or a later one
+  # writes (DeclaredWrites), or -1. Computed once per list.
+  def declared_settle_index(node : Expressions) : Int32
+    if cached = @declared_settle_from[node]?
+      return cached
+    end
+    found = -1
+    written = Set(String).new
+    j = node.expressions.size - 1
+    while j >= 0
+      scan = DeclaredWrites.new
+      node.expressions[j].accept(scan)
+      scan.written.each { |name| written.add(name) }
+      found = j if scan.declared.any? { |name| written.includes?(name) }
+      j = j - 1
+    end
+    @declared_settle_from[node] = found
+    found
+  end
+
+  # The first declaration logged in [from, to) whose writes went past the type its reads were given.
+  def declared_widened(from : Int32, to : Int32) : DeclaredLocal?
+    i = from
+    while i < to
+      declared = @declared_log[i]
+      if (flow = declared.flow) && (assigned = declared.assigned)
+        return declared if assigned != flow
+      end
+      i = i + 1
+    end
+    nil
+  end
+
+  # The refusal count at the first widening write to a declaration logged in [from, to) (DeclaredLocal#widened_at),
+  # `mark` when none was written past its reads' type.
+  def declared_widened_at(from : Int32, to : Int32, mark : Int32) : Int32
+    first = mark
+    i = from
+    while i < to
+      at = @declared_log[i].widened_at
+      first = at if at >= 0 && at < first
+      i = i + 1
+    end
+    first
   end
 
   # The type where two branches meet. A branch that never completes (NoReturn) adds
@@ -3722,6 +4210,7 @@ pub class MainVisitor < TypeNodeHost
       end
       if i < through
         @def_instances.delete(entry.key)
+        @speculation.variants.delete(entry.key)
         @speculation.dirty_keys.delete(entry.key)
         removed[entry.instance.object_id] = true
       end
@@ -3899,6 +4388,7 @@ pub class MainVisitor < TypeNodeHost
       if value_t.nil?
         # An untyped value makes the def's type untyped (see type_method_body).
         if rts = @return_types
+          note_settle_list(rts)
           rts << nil
         end
         @unreachable = true
@@ -3924,6 +4414,7 @@ pub class MainVisitor < TypeNodeHost
     end
     node.target = @current_def
     if rts = @return_types
+      note_settle_list(rts)
       rts << value_t
     end
     @unreachable = true
@@ -4054,6 +4545,10 @@ pub class MainVisitor < TypeNodeHost
                           arg_t
                         end
             blk_vars[b_arg.name] = new_arg_t
+            # A yield the pass's own body makes is typed again with the wider local, and hosted binds the parameter
+            # to the yielded value; a yield in an instance a call made with the local's earlier type is hosted's
+            # earlier instantiation, whose type the parameter keeps.
+            note_settle_type(b_arg) if @own_settle_depth > 0
             set_type(b_arg, new_arg_t)
           end
         end
@@ -4080,6 +4575,7 @@ pub class MainVisitor < TypeNodeHost
       callee_var_unions = @var_unions
       callee_nil_candidates = @nil_candidates
       callee_nil_resets = @nil_resets
+      callee_var_declared = @var_declared
       callee_untyped_locals = @untyped_locals
       callee_return_owner = @return_owner
       if owner = @block_owners[blk]?
@@ -4095,6 +4591,7 @@ pub class MainVisitor < TypeNodeHost
         @var_unions = owner.local_storage.unions
         @nil_candidates = owner.local_storage.nil_candidates
         @nil_resets = owner.local_storage.nil_resets
+        @var_declared = owner.local_storage.declared
         blk.args.each do |arg|
           if arg_type = type_of?(arg)
             merge_var_union(arg.name, arg_type)
@@ -4180,6 +4677,7 @@ pub class MainVisitor < TypeNodeHost
       @var_unions = callee_var_unions
       @nil_candidates = callee_nil_candidates
       @nil_resets = callee_nil_resets
+      @var_declared = callee_var_declared
       @untyped_locals = callee_untyped_locals
       @jump_block = saved_jump_block
       @jump_block_context = saved_jump_block_context
@@ -4210,6 +4708,7 @@ pub class MainVisitor < TypeNodeHost
           blk.args.each { |arg| shadowed = true if arg.name == k }
           next if shadowed
           if new_v = @vars[k]?
+            note_settle_entry(ctx, k)
             ctx[k] = @program.type_merge(ctx[k], new_v)
           end
         end
@@ -5391,7 +5890,16 @@ pub class MainVisitor < TypeNodeHost
   # its per-call wrapper, is the cache identity.
   def def_instance_key(origin : Def, rec_type : Type, call_node : Call) : String?
     block = call_node.block
-    return nil if block && origin.block_arg.nil?
+    # Hosted caches no instance of a def without a block parameter given a block (call.cr `use_cache`), and the
+    # normalizer drops an unrestricted `&` the body never names, so in the pipeline every yielding def is one: each call
+    # types its body. While visit(Expressions) settles, a pass thrown away types its calls again, and a chain of them
+    # doubles per level; such a call is keyed until the settle ends, so the next pass reuses its instance as it reuses
+    # one of a def with a block parameter (SpeculationLedger#settle_keys).
+    settle_only = false
+    if block && origin.block_arg.nil?
+      return nil if @settle_depth == 0
+      settle_only = true
+    end
     parts = [] of String
     i = 0
     while i < call_node.args.size
@@ -5424,6 +5932,7 @@ pub class MainVisitor < TypeNodeHost
     # A generated `new` expanded on the bare generic allocates through `Cell(T)` and on an instance through a bare
     # `allocate` (expand_new_default_arguments): hosted's two defs (owners Cell.class and Cell(Int32).class).
     key = key + "|generic" if new_expansion?(call_node, origin) && @call_receivers.has_key?(call_node)
+    @speculation.settle_keys[key] = true if settle_only
     key
   end
 
@@ -5460,25 +5969,34 @@ pub class MainVisitor < TypeNodeHost
   # then merge its recorded writes into the caller's current flow.
   def cached_instance(key : String?) : DefInstance?
     if k = key
-      if instance = @def_instances[k]?
+      if latest = @def_instances[k]?
         @speculation.recursive_frames.each do |frame|
           if frame.key == k && frame.definition.return_type.nil?
             unless frame.cyclic
               frame.cyclic = true
               @speculation.depth = @speculation.depth + 1
             end
-            return DefInstance.new(instance.definition, nil) unless frame.estimating
+            return DefInstance.new(latest.definition, nil) unless frame.estimating
             break
           end
         end
-        if flow = instance.block_flow
-          return nil unless block_flow_holds?(flow)
+        instance : DefInstance = latest
+        if flow = latest.block_flow
+          unless block_flow_holds?(flow)
+            held = held_variant(k, latest)
+            return nil if held.nil?
+            instance = held.as(DefInstance)
+            @speculation.stale_hits = @speculation.stale_hits + 1
+          end
         end
         if @speculation.dirty_keys[k]?
           @speculation.taint = @speculation.taint + 1
         end
         if flow = instance.block_flow
           replay_block_flow(flow)
+        end
+        if writes = instance.redo
+          redo_settle_writes(writes)
         end
         reach_instance(instance.definition)
         return instance
@@ -5487,9 +6005,94 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # While visit(Expressions) settles, the instance of `key` typed for an earlier entry of its block's flow, when that
+  # flow holds again: the pass of a caller typed again reaches the call with the narrower locals of its first pass.
+  # The latest typing left its node types in the clone and its BlockOwner on the caller's block, so a pass that
+  # settles after taking one is typed again (SpeculationLedger#stale_hits).
+  def held_variant(key : String, latest : DefInstance) : DefInstance?
+    return nil if @settle_depth == 0 || @speculation.fresh
+    if list = @speculation.variants[key]?
+      i = list.size - 1
+      while i >= 0
+        variant = list[i]
+        if variant.object_id != latest.object_id
+          if flow = variant.block_flow
+            return variant if block_flow_holds?(flow)
+          end
+        end
+        i = i - 1
+      end
+    end
+    nil
+  end
+
+  # While visit(Expressions) settles, a call whose instance does not hold for its block's flow types again the clone
+  # its key was last typed in, not a fresh one: the blocks in it keep their nodes, so the calls they make find the
+  # instances typed for them before (held_variant), and a chain of such calls is typed a bounded number of times per
+  # level, as hosted's bindings type each once.
+  def reusable_clone(key : String?) : Def?
+    return nil if @settle_depth == 0 || @speculation.fresh
+    if k = key
+      return nil if @speculation.dirty_keys[k]?
+      if latest = @def_instances[k]?
+        if latest.block_flow && @speculation.block_records.has_key?(latest.definition)
+          return latest.definition
+        end
+      end
+    end
+    nil
+  end
+
+  # A block that names no local writes no storage, so while a pass of visit(Expressions) retypes the block it is
+  # written in (with a fresh BlockOwner, whose storage is new), the instance it was typed for still holds.
+  # A block that yields holds only for the entry of the block its yields run: a clone typed again in place
+  # (reusable_clone) keeps its calls' keys, but is given its own block with another flow (`f1 { yield }` in `f0`'s clone
+  # while the local `f0 { k }` reads widens).
   def block_flow_holds?(flow : BlockFlow) : Bool
-    return false unless flow.storage.object_id == @var_unions.object_id
-    block_entry_holds?(flow)
+    return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)
+    return false unless block_entry_holds?(flow)
+    if recorded = flow.yield_entry
+      now = yield_entry(@current_call_block, @current_block_context_vars)
+      return false unless now.size == recorded.size
+      i = 0
+      while i < now.size
+        was = recorded[i]
+        if held_now = now[i]
+          return false if was.nil? || was.as(Type) != held_now
+        else
+          return false unless was.nil?
+        end
+        i = i + 1
+      end
+    end
+    true
+  end
+
+  # What the names of `call_block`, the block a yield in the def being typed runs, hold in its writer's flow
+  # `context`, in order; while that block yields too, the same for its own writer's block (BlockOwner#call_block).
+  def yield_entry(call_block : Block?, context : Hash(String, Type)?) : Array(Type?)
+    entry = [] of Type?
+    blk = call_block
+    ctx = context
+    while b = blk
+      walk = BlockNames.new(self)
+      b.body.accept(walk)
+      walk.names.each do |name|
+        held : Type? = nil
+        if vars = ctx
+          held = vars[name]?
+        end
+        entry << held
+      end
+      blk = nil
+      if walk.yields
+        if owner = @block_owners[b]?
+          blk = owner.call_block
+          ctx = owner.context_vars
+        end
+      end
+    end
+    entry
   end
 
   def block_entry_holds?(flow : BlockFlow) : Bool
@@ -5515,7 +6118,8 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  def capture_block_flow(blk : Block, caller_vars : Hash(String, Type), storage : Hash(String, Type), ctx : Hash(String, Type)) : BlockFlow
+  # `outer_block` and `outer_context` are the caller's block and its writer's flow, which the block's yields run.
+  def capture_block_flow(blk : Block, caller_vars : Hash(String, Type), storage : Hash(String, Type), ctx : Hash(String, Type), outer_block : Block?, outer_context : Hash(String, Type)?) : BlockFlow
     walk = BlockNames.new(self)
     blk.body.accept(walk)
     entry = Hash(String, Type).new
@@ -5530,7 +6134,58 @@ pub class MainVisitor < TypeNodeHost
         delta[name] = left if before != left
       end
     end
-    BlockFlow.new(storage, walk.names, entry, delta)
+    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil)
+  end
+
+  # Makes again, journaled, the writes a reused instance's typing made in a pass thrown away (DefInstance#redo).
+  def redo_settle_writes(writes : Array(SettleRedo)) : Nil
+    writes.each do |write|
+      if node = write.node
+        note_settle_type(node)
+        set_type(node, write.value.as(Type))
+      elsif types = write.types
+        value = write.value.as(Type)
+        now = types[write.name]?
+        if now.nil? || now.as(Type) != value
+          note_settle_entry(types, write.name)
+          types[write.name] = now ? @program.type_merge(now.as(Type), value) : value
+        end
+      elsif list = write.list
+        note_settle_list(list)
+        list << write.value
+      elsif states = write.states
+        note_settle_states(states)
+        states << write.state.as(Hash(String, Type))
+      end
+    end
+    nil
+  end
+
+  # Keeps on the instance cached under `key` the writes its typing journaled from `undo_mark` (DefInstance#redo).
+  def keep_settle_redo(key : String, undo_mark : Int32) : Nil
+    instance = @def_instances[key]?
+    return nil if instance.nil?
+    writes = [] of SettleRedo
+    i = undo_mark
+    while i < @settle_undo.size
+      undo = @settle_undo[i]
+      if node = undo.node
+        if t = type_of?(node)
+          writes << SettleRedo.new(node, nil, "", t, nil, nil, nil)
+        end
+      elsif types = undo.types
+        if t = types[undo.name]?
+          writes << SettleRedo.new(nil, types, undo.name, t, nil, nil, nil)
+        end
+      elsif list = undo.list
+        writes << SettleRedo.new(nil, nil, "", list[undo.size], list, nil, nil) if undo.size < list.size
+      elsif states = undo.states
+        writes << SettleRedo.new(nil, nil, "", nil, nil, states, states[undo.size]) if undo.size < states.size
+      end
+      i = i + 1
+    end
+    instance.as(DefInstance).redo = writes
+    nil
   end
 
   # Only captured names leave a yielded block; its arguments own their slots.
@@ -5540,7 +6195,10 @@ pub class MainVisitor < TypeNodeHost
       blk.args.each { |arg| shadowed = true if arg.name == name }
       next if shadowed
       if left = state[name]?
-        flow[name] = @program.type_merge(before, left) unless before == left
+        unless before == left
+          note_settle_entry(flow, name)
+          flow[name] = @program.type_merge(before, left)
+        end
       end
     end
     nil
@@ -5553,7 +6211,16 @@ pub class MainVisitor < TypeNodeHost
       unless @speculation.recursive_frames.empty? || @def_instances.has_key?(k)
         @speculation.recursive_cache_writes << k
       end
-      @def_instances[k] = DefInstance.new(definition, return_type, block_flow)
+      instance = DefInstance.new(definition, return_type, block_flow)
+      @def_instances[k] = instance
+      # Each instance typed with a block while visit(Expressions) settles is one of its key's variants (held_variant).
+      if block_flow && @settle_depth > 0
+        if list = @speculation.variants[k]?
+          list << instance
+        else
+          @speculation.variants[k] = [instance] of DefInstance
+        end
+      end
     end
     nil
   end
@@ -5591,24 +6258,45 @@ pub class MainVisitor < TypeNodeHost
     enter_owner_scope(lookup_owner)
     entry_mark = @speculation.entries.size
     taint_mark = @speculation.taint
+    undo_mark = @settle_undo.size
+    own_settle = @own_settle_depth
+    @own_settle_depth = 0
     result = type_method_body_in_file(target_def, body_receiver, args, block, site, cache_key, old_current_type, call_node, retyping)
+    @own_settle_depth = own_settle
+    # An instance typed without a block wrote only to its own body: a pass of visit(Expressions) thrown away keeps the
+    # instance (it is keyed by its argument types), so the pass must not take those writes back.
+    @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark
     # A failed inference must not leave the recursive seed in the cache.
     if result.nil? && target_def.return_type.nil?
       if abandoned = cache_key
         @def_instances.delete(abandoned)
+        @speculation.variants.delete(abandoned)
         @speculation.dirty_keys.delete(abandoned)
       end
     end
     if k = cache_key
       entries = @speculation.entries
-      if entries.size > entry_mark && entries[entry_mark].key == k
-        entry = entries[entry_mark]
-        entry.window_end = entries.size
-        if @speculation.taint > taint_mark
-          entry.dirty = true
-          @speculation.dirty_keys[k] = true
+      # A typing that met a refusal or took a dirty instance keeps no redo, whether or not it finds its own entry below
+      # (a call typing its dispatch arms again, `retyping`, made none).
+      tainted = @speculation.taint > taint_mark
+      if @speculation.depth > 0 && !retyping
+        # The instance's own entry, which an entry made before the instance was registered may precede.
+        index = entry_mark
+        while index < entries.size && entries[index].key != k
+          index = index + 1
+        end
+        if index < entries.size
+          entry = entries[index]
+          entry.window_end = entries.size
+          if tainted
+            entry.dirty = true
+            @speculation.dirty_keys[k] = true
+          end
         end
       end
+      # A pass thrown away takes back the writes the instance's typing journaled (a defer's proc literal type) but keeps
+      # the instance unless it is dirty, so the call that reuses it must make them again (DefInstance#redo).
+      keep_settle_redo(k, undo_mark) if !tainted && block && @settle_depth > 0
     end
     @current_type = old_current_type
     @program.current_imports = old_imports
@@ -5816,6 +6504,7 @@ pub class MainVisitor < TypeNodeHost
                 saved_proc_var_unions = @var_unions
                 saved_proc_nil_candidates = @nil_candidates
                 saved_proc_nil_resets = @nil_resets
+                saved_proc_var_declared = @var_declared
                 saved_proc_whiles = @jump_whiles
                 saved_proc_next_types = @next_types
                 saved_proc_break_types = @break_types
@@ -5834,6 +6523,8 @@ pub class MainVisitor < TypeNodeHost
                 @var_unions = Hash(String, Type).new
                 @nil_candidates = Set(String).new
                 @nil_resets = Set(String).new
+                # Hosted visit(ProcLiteral) types the body with `@meta_vars.dup`.
+                @var_declared = @var_declared.dup
                 @jump_whiles = [] of While
                 @next_types = proc_nexts
                 @break_types = nil
@@ -5855,6 +6546,7 @@ pub class MainVisitor < TypeNodeHost
                 @var_unions = saved_proc_var_unions
                 @nil_candidates = saved_proc_nil_candidates
                 @nil_resets = saved_proc_nil_resets
+                @var_declared = saved_proc_var_declared
                 @jump_whiles = saved_proc_whiles
                 @next_types = saved_proc_next_types
                 @break_types = saved_proc_break_types
@@ -6003,12 +6695,22 @@ pub class MainVisitor < TypeNodeHost
     old_var_unions = @var_unions
     old_nil_candidates = @nil_candidates
     old_nil_resets = @nil_resets
+    old_var_declared = @var_declared
     old_var_owners = @var_owners
     old_untyped_locals = @untyped_locals
     @untyped_locals = Hash(String, String).new
-    @var_unions = Hash(String, Type).new
+    # A clone typed again in place (reusable_clone) keeps its storage object, which the flows of its blocks' cached
+    # instances name (block_flow_holds?); it starts empty, as a fresh one.
+    reused_unions = (block && @speculation.block_records.has_key?(target_def)) ? @def_var_unions[target_def]? : nil
+    if unions = reused_unions
+      unions.clear
+      @var_unions = unions
+    else
+      @var_unions = Hash(String, Type).new
+    end
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
+    @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
     old_break_types = @break_types
     old_next_types = @next_types
@@ -6033,8 +6735,10 @@ pub class MainVisitor < TypeNodeHost
       @current_yield_nodes = [] of Yield
       if blk = block
         writer_owners = old_var_owners.dup
-        writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets)
+        writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets, old_var_declared)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
+        # A local declared without a value is not in @vars until its first write, which may be the block's.
+        old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, @reach_owner)
       end
     end
@@ -6139,7 +6843,14 @@ pub class MainVisitor < TypeNodeHost
       unless rec_type.is_a?(SemanticProgram)
         self_t = rec_type
       end
-      @typed_instances << TypedInstance.new(target_def, self_t, inst_args) unless retyping
+      # A clone typed again in place (reusable_clone) keeps its TypedInstance and its place among them.
+      typed_instance = block ? @speculation.block_records[target_def]? : nil
+      if typed_instance.nil?
+        made = TypedInstance.new(target_def, self_t, inst_args)
+        @typed_instances << made unless retyping
+        @speculation.block_records[target_def] = made if block && cache_key && @settle_depth > 0 && !retyping
+        typed_instance = made
+      end
       # Hosted Call#instantiate registers the typed def before visiting its body
       # (semantic/call.cr 628-630, body at 714). A recursive call must target this
       # object, whose parameters already carry their instantiated types, not a fresh clone.
@@ -6152,7 +6863,7 @@ pub class MainVisitor < TypeNodeHost
       if k = cache_key
         if @speculation.depth > 0 && !retyping
           entries = @speculation.entries
-          entries << SpeculativeEntry.new(k, @typed_instances.last, entries.size + 1)
+          entries << SpeculativeEntry.new(k, typed_instance.as(TypedInstance), entries.size + 1)
         end
       end
     end
@@ -6197,6 +6908,7 @@ pub class MainVisitor < TypeNodeHost
         index = recursive_cache_mark
         while index < writes.size
           @def_instances.delete(writes[index])
+          @speculation.variants.delete(writes[index])
           @speculation.dirty_keys.delete(writes[index])
           index += 1
         end
@@ -6208,6 +6920,7 @@ pub class MainVisitor < TypeNodeHost
         @var_unions = Hash(String, Type).new
         @nil_candidates = Set(String).new
         @nil_resets = Set(String).new
+        @var_declared = Hash(String, DeclaredLocal).new
         @var_owners = Hash(String, LocalStorage).new
         @untyped_locals = Hash(String, String).new
         @return_types = [] of Type?
@@ -6283,7 +6996,7 @@ pub class MainVisitor < TypeNodeHost
           exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk) }
         end
         if cache_key && !target_def.uses_block_arg?
-          block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars)
+          block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars)
         end
       end
       ctx_vars.each do |k, new_v|
@@ -6328,6 +7041,7 @@ pub class MainVisitor < TypeNodeHost
     @var_unions = old_var_unions
     @nil_candidates = old_nil_candidates
     @nil_resets = old_nil_resets
+    @var_declared = old_var_declared
     @var_owners = old_var_owners
     @untyped_locals = old_untyped_locals
     @type_filters = old_type_filters
@@ -6491,6 +7205,7 @@ pub class MainVisitor < TypeNodeHost
     saved_var_unions = @var_unions
     saved_nil_candidates = @nil_candidates
     saved_nil_resets = @nil_resets
+    saved_var_declared = @var_declared
     saved_var_owners = @var_owners
     saved_untyped_locals = @untyped_locals
     saved_while_break_vars = @while_break_vars
@@ -6516,6 +7231,7 @@ pub class MainVisitor < TypeNodeHost
     @var_unions = Hash(String, Type).new
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
+    @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
     @untyped_locals = Hash(String, String).new
     @while_break_vars = [] of Array(Hash(String, Type))
@@ -6546,6 +7262,7 @@ pub class MainVisitor < TypeNodeHost
     @var_unions = saved_var_unions
     @nil_candidates = saved_nil_candidates
     @nil_resets = saved_nil_resets
+    @var_declared = saved_var_declared
     @var_owners = saved_var_owners
     @untyped_locals = saved_untyped_locals
     @while_break_vars = saved_while_break_vars
@@ -7652,11 +8369,15 @@ pub class MainVisitor < TypeNodeHost
       instantiated_def = hit.definition
       ret_t = hit.return_type
     else
-      instantiated_def = target_def.clone
-      # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).
-      instantiated_def.origin = original_def
-      defaults_bind_splat(original_def, instantiated_def, supplied_args)
-      @program.copy_def_owner(target_def, instantiated_def)
+      if reused = reusable_clone(dkey)
+        instantiated_def = reused
+      else
+        instantiated_def = target_def.clone
+        # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).
+        instantiated_def.origin = original_def
+        defaults_bind_splat(original_def, instantiated_def, supplied_args)
+        @program.copy_def_owner(target_def, instantiated_def)
+      end
       @call_target_defs[node] = instantiated_def
       ret_t = type_method_body(instantiated_def, union_instance_owner, arguments, node.block, node, dkey, node)
       instantiated_def = @call_target_defs[node]? || instantiated_def
@@ -8111,10 +8832,14 @@ pub class MainVisitor < TypeNodeHost
       @call_target_defs[node] = instantiated_def
       body_ret = hit.return_type
     else
-      instantiated_def = target_def.clone
-      instantiated_def.origin = original_def
-      defaults_bind_splat(original_def, instantiated_def, node.args)
-      @program.copy_def_owner(target_def, instantiated_def)
+      if reused = reusable_clone(dkey)
+        instantiated_def = reused
+      else
+        instantiated_def = target_def.clone
+        instantiated_def.origin = original_def
+        defaults_bind_splat(original_def, instantiated_def, node.args)
+        @program.copy_def_owner(target_def, instantiated_def)
+      end
       @call_target_defs[node] = instantiated_def
       if blk = node.block
         @block_breaks[blk] = [] of Type?
@@ -8366,6 +9091,14 @@ pub class MainVisitor < TypeNodeHost
     declared = proc_literal_return(def_node)
     body = def_node.body
     inner = sub_visitor(fun_vars).as(MainVisitor)
+    # Hosted types the body with `@meta_vars.dup`: a captured local keeps its written type.
+    proc_declared = @var_declared.dup
+    @var_owners.each do |name, owner|
+      if routed = owner.declared[name]?
+        proc_declared[name] = routed
+      end
+    end
+    inner.var_declared = proc_declared
     inner.reach_owner = @reach_owner
     # Unlike a fun body, the literal's body inherits its enclosing scope
     # (hosted main_visitor.cr 1416-1423).
@@ -8393,6 +9126,8 @@ pub class MainVisitor < TypeNodeHost
     end
     if final = ret
       set_type(def_node, final)
+      # A pass of visit(Expressions) thrown away types the literal again, with the captured locals' wider types.
+      note_settle_type(node)
       set_type(node, ProcInstanceType.new(@program, arg_types, final))
     else
       return refuse(node, "the body of the Proc literal was not typed")
@@ -8536,7 +9271,30 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : UninitializedVar) : Bool
     var = node.var
     return visit_uninitialized_ivar(node, var.as(InstanceVar)) if var.is_a?(InstanceVar)
+    return visit_uninitialized_var(self, node) unless var.is_a?(Var)
+    # Hosted visit(UninitializedVar) of a local (main_visitor.cr 490-524): the MetaVar takes the written type as
+    # its freeze_type, and one that already has another type refuses. Typed again (a loop's next pass), it is the
+    # same declaration, which hosted visits once.
+    name = var.as(Var).name
+    existing = declared_local(name)
+    revisit = !existing.nil? && existing.as(DeclaredLocal).node.object_id == node.object_id
+    @vars.delete(name) if revisit
+    unions = @var_unions
+    if owner = @var_owners[name]?
+      unions = owner.unions
+    end
+    stored = unions[name]?
+    # Hosted visit(TypeDeclaration) starts the MetaVar at NoReturn (main_visitor.cr 448-449): a local declared without
+    # a value and not written since has that type.
+    stored = @program.no_return_type if stored.nil? && !existing.nil? && !revisit
     visit_uninitialized_var(self, node)
+    declared = type_of?(var)
+    return false if declared.nil?
+    if !revisit && (existing_type = stored) && existing_type != declared
+      return refuse(node, "variable '#{name}' already declared with type #{existing_type.full_name}")
+    end
+    declare_local(name, node, declared.as(Type), declared, var)
+    false
   end
 
   # `@got = uninitialized T` (hosted main_visitor.cr 537-567). In a def being typed the
@@ -8592,6 +9350,9 @@ pub class MainVisitor < TypeNodeHost
     inner.target_consts = @target_consts
     inner.call_receivers = @call_receivers
     inner.total = @total
+    inner.settle_undo = @settle_undo
+    inner.settle_depth = @settle_depth
+    inner.own_settle_depth = @own_settle_depth
     inner.typing_stack = @typing_stack
     inner.inert_ledger = @inert_ledger
     inner.inert_depth = @inert_depth
@@ -8873,7 +9634,15 @@ pub def dump_typed_node(node : ASTNode, visitor : MainVisitor, sb : String::Buil
   elsif node.is_a?(NumberLiteral)
     num = node.as(NumberLiteral)
     sb << indent << "  value: " << num.value
-    case num.kind
+    # A literal a written type cast (check_automatic_cast) has that type's kind in hosted, which writes the kind
+    # on the node; the port keeps the node and records the type.
+    kind = num.kind
+    if literal_type = visitor.type_of?(num)
+      if cast_kind = visitor.literal_kind_of(literal_type)
+        kind = cast_kind
+      end
+    end
+    case kind
     when NumberKind::I32
       # no suffix
     when NumberKind::F64
@@ -8888,10 +9657,10 @@ pub def dump_typed_node(node : ASTNode, visitor : MainVisitor, sb : String::Buil
         dot_i = dot_i + 1
       end
       unless has_dot
-        sb << "_" << num.kind.to_s
+        sb << "_" << kind.to_s
       end
     else
-      sb << "_" << num.kind.to_s
+      sb << "_" << kind.to_s
     end
     sb << "\n"
   elsif node.is_a?(StringLiteral) || node.is_a?(BoolLiteral) || node.is_a?(CharLiteral) || node.is_a?(SymbolLiteral) || node.is_a?(NilLiteral)

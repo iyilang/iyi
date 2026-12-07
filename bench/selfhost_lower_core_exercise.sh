@@ -1249,6 +1249,12 @@ prove_mutation "two generic instance metaclasses stay a union" "$REPO/src/compil
   '      return common.as(GenericClassInstanceType).metaclass if common.is_a?(GenericClassInstanceType)' '      nil' \
   -- fixture_mutant_check lower_generic_merge_metaclass src/compiler/lower/pending.iyi \
   '^lower: visit\(a dispatched call on unsupported receiver GKid\(Int32\)\.class\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+# Base.class and Box(Int32).class (lower_generic_merge_metaclass_base) merge into Base+.class; Box(Int32)'s arm is
+# matched against the virtual metaclass Box(Int32)+.class, each member compared by its metaclass id, as hosted.
+prove_mutation "a virtual metaclass's member is matched by its instance's type id" "$REPO/src/compiler/lower/cast.iyi" \
+  '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
+  '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, sub_type), param_tid)' \
+  -- fixture_mutant_check lower_generic_merge_metaclass_base || status=1
 
 nested_case_block_check() {
   "$IYI" build -o "$WORK_NATIVE/nested-case-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/nested-case.build.log" 2>&1 || { cat "$WORK/nested-case.build.log"; return 2; }

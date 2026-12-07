@@ -1785,6 +1785,29 @@
 
 ### Gates
 
+- **The compiler written in iyi builds and runs the std exercise programs
+  (#307).** `bench/selfhost_std_programs_exercise.sh` builds stage one,
+  then builds and runs each `bench/std_*_exercise.iyi` with it on macOS,
+  Linux and Windows. `bench/selfhost_std_programs.floor` holds one row per
+  program and host: `passes` (built, exit 0, its success line; such a row
+  never falls), `fails` (stage one builds it and the program fails its own
+  checks while the hosted build passes them) or `refused` (its first
+  diagnostic). Linux passes 56 of 113, macOS 55 and Windows 39. Four
+  programs are built wrong by the port: `std_big`, `std_indexable`,
+  `std_kernel` and `std_time`. A program with no row is printed as
+  `UNLISTED` and does not fail the gate.
+
+- **CI counts the examples iyi still writes as Crystal specs, per file
+  (#306).** `bench/spec_census.py` compares every `spec/**/*.cr` file with
+  Crystal at the commit iyi took its library from and counts the examples
+  iyi added: 1,615 on the compiler side, held per file in
+  `bench/spec_census.ceiling`, and 159 in the library, printed only. The
+  docs job fails on an added example (`ABOVE CEILING`), a removed one
+  (`LOWER THE CEILING`), a new spec file (`NO CEILING`) or a deleted one
+  (`STALE ROW`); `SPEC_CENSUS_WRITE=1 python3 bench/spec_census.py`
+  rewrites the rows. `--prove` adds one example and drops another in
+  memory and needs both lines.
+
 - **The fixed-point gate measures Linux x86_64 too.**
   `bench/selfhost_fixed_point_exercise.sh` now runs its three stages on
   Linux x86_64 hosts with 12 GB, building static ELF executables

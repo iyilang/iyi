@@ -7854,12 +7854,19 @@ pub class MainVisitor < TypeNodeHost
     if msg = target.error
       return refuse(node, msg)
     end
-    @lib_call_targets[node] = target
-    i = 0
-    while i < target.out_index.size
-      out_node = target.arg_nodes[target.out_index[i]].as(Out)
-      declare_out(out_node, target.out_type[i])
-      i += 1
+    if target.untyped_args
+      # An argument with no type: live, its own refusal is the program's and the call is refused with it. In a
+      # narrowed-out branch hosted gives the call the fun's declared type (lib.cr 14-19), which what it assigns
+      # reaches, and refuses nothing. No record: the lowering never emits a narrowed-out branch.
+      return refuse(node, "can't deduce argument type") unless @dead_depth > 0
+    else
+      @lib_call_targets[node] = target
+      i = 0
+      while i < target.out_index.size
+        out_node = target.arg_nodes[target.out_index[i]].as(Out)
+        declare_out(out_node, target.out_type[i])
+        i += 1
+      end
     end
     set_type(node, target.result_type.as(Type))
     @unreachable = true if target.result_type.as(Type).is_a?(NoReturnType)

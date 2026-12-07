@@ -117,8 +117,10 @@ end
 
 # The receiver's name in a symbol, then `^` and the defining owner when the hosted compiler writes
 # that segment (codegen/ast.cr: original_owner != self_type). A class method compares instance types.
+# A metaclass receiver (Class, the one class owner that is a metaclass: `metaclass_class_owner`) is spelled by its
+# instance type, as hosted writes `self_type.instance_type.llvm_name`.
 def owner_segment(receiver : Type, name : String, class_method : Bool, defining : Type? = nil) : String
-  shown = owner_spell(receiver)
+  shown = owner_spell(class_method && receiver.is_a?(MetaclassType) ? receiver.as(MetaclassType).instance_type : receiver)
   if class_method && receiver.is_a?(ModuleType) && receiver.as(ModuleType).iyi_unit
     if recorded = defining
       return shown + "^" + owner_spell(recorded) if recorded.object_id == receiver.object_id
@@ -137,7 +139,9 @@ def owner_segment(receiver : Type, name : String, class_method : Bool, defining 
     defined = defined.as(MetaclassType).instance_type
   end
   defined_spell = owner_spell(defined)
-  return shown if defined_spell == shown
+  # Hosted writes the segment when original_owner != self_type. A class method reached from Object or Class is
+  # spelled `Object^Object` (`Object == Object`, `Class.hash`), apart from Class's own `*Object::==` (`Class == Object`).
+  return shown if defined_spell == shown && !(class_method && found.object_id != start.as(Type).object_id)
   shown + "^" + defined_spell
 end
 
@@ -585,6 +589,15 @@ pub def def_context_type(self_type : Type?, class_owner : Type?) : Type?
     end
   end
   class_owner
+end
+
+# The class owner a call on a metaclass receiver names its method after, when no self is passed (hosted
+# passed_as_self? is false for every MetaclassType). It is the instance type, except for Class: Class is Object's
+# metaclass (program.cr 1551), and Object as owner means Object.class's methods, whose self is Object.class's id.
+# Class is its own owner, spelled `Object` (owner_segment), and its body's self is Class's id.
+pub def metaclass_class_owner(meta : MetaclassType) : Type
+  return meta if TypeQueries.class_itself?(meta)
+  meta.instance_type
 end
 
 # Whether the block the builder is in already ends (its last instruction is a terminator,

@@ -3074,6 +3074,8 @@ pub class MainVisitor < TypeNodeHost
       # A class method called through the bare generic name (`Box.who` inside `Box(T)`) is typed with the
       # uninstantiated generic as its scope, which `@type` and `Class#to_s` (`{{ @type.name.stringify }}`)
       # name `Box(T)`, as hosted does (Type#macro_scope_name).
+      # Class itself is its own `@type` (`Int32.class.to_s` prints "Class"), not its instance type Object.
+      return scope.macro_scope_name if TypeQueries.class_itself?(scope)
       return TypeQueries.instance_type(scope).devirtualize.macro_scope_name
     end
     @current_type.macro_scope_name

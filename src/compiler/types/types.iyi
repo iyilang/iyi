@@ -929,6 +929,12 @@ pub class TypeQueries
     type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
   end
 
+  # Whether *type* is Class itself: Object's metaclass (program.cr 1551), the one metaclass that is its own
+  # metaclass (types.cr 3327). Hosted treats it as its own instance type where an owner is asked for.
+  def self.class_itself?(type : Type) : Bool
+    type.is_a?(MetaclassType) && type.as(MetaclassType).metaclass.object_id == type.object_id
+  end
+
   # Hosted Type#replace_type_parameters (types.cr): the type with each type parameter replaced by the
   # instance argument of that name, rebuilt only where something changed. A generic instance
   # is rebuilt through the type system's hook, since its arguments may name other instances.

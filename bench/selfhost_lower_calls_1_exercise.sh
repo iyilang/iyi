@@ -1110,12 +1110,12 @@ block_cache_check() {
 prove_mutation "a reused block instance drops its writes" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          replay_block_flow(flow)' '          flow' -- block_cache_check lowcall_block_cached_writes || status=1
 prove_mutation "a reused block instance ignores its entry flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    block_entry_holds?(flow)' '    true' -- block_cache_check lowcall_block_cached_entry || status=1
+  '    return false unless block_entry_holds?(flow)' '    return false unless true' -- block_cache_check lowcall_block_cached_entry || status=1
 prove_mutation "a reused block instance ignores its writer storage" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return false unless flow.storage.object_id == @var_unions.object_id' \
   '    return false unless true' -- block_cache_check lowcall_block_cached_entry '^lower: visit\(assign Int32 to Nil \(hosted assign_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "a while next carries no flow to its loop head" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      @while_next_vars.last << @vars.dup unless @while_next_vars.empty?' '      nil' -- block_cache_check lowcall_while_next_flow || status=1
+  '        @while_next_vars.last << @vars.dup' '        nil' -- block_cache_check lowcall_while_next_flow || status=1
 prove_mutation "a revisited literal is expanded again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    tree = @expansions[node]?' '    tree = nil' -- block_cache_check lowcall_while_next_flow || status=1
 prove_mutation "a block next carries no flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \

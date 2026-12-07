@@ -686,13 +686,14 @@ body_prove prove_mutation "previous_def types the def its enclosing def redefine
 body_prove prove_mutation "a def previous_def reaches is not a recursive call of the def that redefined it" "$MAIN_VISITOR" \
   '    key = key + "|redefines=#{redefined}" if redefined > 0' \
   '    nil' -- typecheck_at_expected bodies_previous_def_private_new.iyi || status=1
-# The two places a def instance is made record the written def it came from; previous_def asks that def.
+# The two places a def instance is made record the written def it came from; previous_def asks that def. Both sit in
+# the `else` of a reusable clone (local-decl), one level deeper than on train6.
 body_prove prove_mutation "a dispatched call's def instance keeps its written def" "$MAIN_VISITOR" \
-  "$(printf '%s\n' '      # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).' '      instantiated_def.origin = original_def')" \
-  '      nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+  "$(printf '%s\n' '        # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).' '        instantiated_def.origin = original_def')" \
+  '        nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a call's def instance keeps its written def" "$MAIN_VISITOR" \
-  "$(printf '%s\n' '      instantiated_def.origin = original_def' '      defaults_bind_splat(original_def, instantiated_def, node.args)')" \
-  '      defaults_bind_splat(original_def, instantiated_def, node.args)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+  "$(printf '%s\n' '        instantiated_def.origin = original_def' '        defaults_bind_splat(original_def, instantiated_def, node.args)')" \
+  '        defaults_bind_splat(original_def, instantiated_def, node.args)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def in a default-argument expansion asks the written def" "$MAIN_VISITOR" \
   '    enclosing = current.origin || current' \
   '    enclosing = current' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1

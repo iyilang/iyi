@@ -147,6 +147,7 @@ bench/fixtures/formatter_macro_if_def.iyi
 bench/fixtures/formatter_macro_if_nested.iyi
 bench/fixtures/formatter_proc_literal.iyi
 bench/fixtures/formatter_string_continuation.fixture
+bench/fixtures/formatter_trailing_comments.fixture
 bench/fixtures/formatter_tuple_type.iyi
 bench/fixtures/formatter_when_values.fixture
 bench/fixtures/formatter_wrapping_operators.iyi
@@ -1276,6 +1277,7 @@ bench/fixtures/semcall_errors.iyi
 bench/fixtures/semcall_forward_order.iyi
 bench/fixtures/semcall_free_pointer.iyi
 bench/fixtures/semcall_free_vars.iyi
+bench/fixtures/semcall_generic_class_method.iyi
 bench/fixtures/semcall_generic_ret.iyi
 bench/fixtures/semcall_instance.iyi
 bench/fixtures/semcall_interpolation.iyi

@@ -7140,6 +7140,13 @@ pub class MainVisitor < TypeNodeHost
         rec_type = concrete
         trait_receiver = true
       end
+      # A value narrowed to a generic class (`o.is_a?(GB)` on a `Base+`) is typed GB itself (hosted
+      # type_intersect.cr 196: GB.virtual_type). Hosted call.cr lookup_matches_in(GenericType) looks it up over
+      # GB#including_types, its instances and subclasses, so the call dispatches over them.
+      if rec_type.is_a?(GenericClassType)
+        including = TypeIndirection.remove_indirection(rec_type)
+        rec_type = including unless including.object_id == rec_type.object_id
+      end
     end
 
     if node.obj.nil? && node.name != "super" && !node.expansion

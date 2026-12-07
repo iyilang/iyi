@@ -53,7 +53,18 @@ pub class LowerTypeIds
 
   # The hosted `min_max_type_id`: the pair of a numbered type, or nil.
   def min_max(type : Type) : Tuple(Int32, Int32)?
-    @ids[type.full_name]?
+    @ids[id_key(type)]?
+  end
+
+  # The key a type is numbered under. Hosted keys its ids by the type object; the port keys them by name, which
+  # holds except for a generic class's metaclass and its unbound instance's metaclass: both print `GB(T).class`,
+  # and hosted numbers them apart (the metaclass walk numbers GB's, a dispatch over GB#including_types that holds
+  # the instance GB(T) numbers the instance's own when its `.class` is asked).
+  def id_key(type : Type) : String
+    if type.is_a?(MetaclassType) && type.as(MetaclassType).instance_type.is_a?(GenericClassType)
+      return "#{type.full_name} (generic)"
+    end
+    type.full_name
   end
 
   # The hosted `type_id` (llvm_id.cr:50-66): typedefs delegate, virtual types are
@@ -102,7 +113,7 @@ pub class LowerTypeIds
   # The hosted `assign_id`: a type already numbered answers its max, otherwise the
   # type is numbered by its own rule (`assign_id_impl`).
   def assign_id(type : Type) : Int32
-    if pair = @ids[type.full_name]?
+    if pair = @ids[id_key(type)]?
       return pair[1]
     end
     assign_id_impl(type)
@@ -232,8 +243,9 @@ pub class LowerTypeIds
   end
 
   def put(type : Type, min : Int32, max : Int32) : Nil
-    @types << type unless @ids[type.full_name]?
-    @ids[type.full_name] = {min, max}
+    key = id_key(type)
+    @types << type unless @ids[key]?
+    @ids[key] = {min, max}
     @names[max] = type.full_name
     nil
   end

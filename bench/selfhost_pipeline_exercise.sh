@@ -1678,9 +1678,10 @@ fi
 # Class and the metaclasses of generic instances (pipeline_class_metaclass: `==`, is_a? of a metaclass and of an
 # uninstantiated generic, Class and virtual metaclasses as Object and Value, method calls on Class itself, Class's id),
 # the ids of generic instances made in hosted's declaration order (pipeline_generic_ids: aliases, `uninitialized`,
-# prelude instances the program alone names), and matches against an uninstantiated generic class (pipeline_generic_match:
-# `as?`, `when`, a restricted def; the ids they number). Each prints what hosted's prints; its header says why.
-PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match"
+# prelude instances the program alone names), matches against an uninstantiated generic class (pipeline_generic_match:
+# `as?`, `when`, a restricted def; the ids they number), and calls on a value narrowed to a generic class
+# (pipeline_generic_narrow: they dispatch over its including types). Each prints what hosted's prints; its header says why.
+PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -2105,6 +2106,19 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     'llvm_type(TypeIndirection.remove_indirection(type.as(NilableType).not_nil_type), wants_size)' \
     'llvm_type(type.as(NilableType).not_nil_type, wants_size)' \
     -- prelude_mutation pipeline_generic_match || status=1
+  # A value narrowed to GB is typed GB; its calls are looked up over GB's including types, so they print the
+  # object's own `name` and `.class`, not GB(T)'s.
+  prove_mutation "a call on a generic class value takes the generic's own defs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        rec_type = including unless including.object_id == rec_type.object_id' '        nil' \
+    -- prelude_mutation pipeline_generic_narrow || status=1
+  # `when GB`'s subject, read by `it`, is a temporary typed GB: laid out as an i1 it is no pointer.
+  prove_mutation "a generic class with implementors is laid out as an i1" "$REPO/src/compiler/lower/typer.iyi" \
+    '      return llvm_type(including, wants_size) unless including.object_id == type.object_id' '      nil' \
+    -- prelude_mutation pipeline_generic_narrow || status=1
+  # GB's metaclass and its unbound instance GB(T)'s both print `GB(T).class`: numbered as one, Class's id is one less.
+  prove_mutation "a generic class's metaclass is numbered under its instance's name" "$REPO/src/compiler/lower/type_id.iyi" \
+    '      return "#{type.full_name} (generic)"' '      return type.full_name' \
+    -- prelude_mutation pipeline_generic_narrow || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the prelude fixture mutations have no passing baseline" >&2
   status=1

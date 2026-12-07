@@ -347,7 +347,11 @@ pub class LowerTyper
       return mixed_union_struct(type, wants_size)
     end
     if type.is_a?(GenericClassType)
-      # This can only be reached if the generic class has no implementors.
+      # Hosted llvm_type removes the indirection first (llvm_typer.cr 143): a value typed GB (narrowed by
+      # `when GB` into a temporary) is laid out as GB's including union. Only a generic class without
+      # implementors reaches `create_llvm_type(GenericClassType)`, which answers `i1`.
+      including = TypeIndirection.remove_indirection(type)
+      return llvm_type(including, wants_size) unless including.object_id == type.object_id
       return @table.int1
     end
     if type.is_a?(TraitType)

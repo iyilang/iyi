@@ -381,7 +381,8 @@ dead_isa_jump_at_expected() {
 }
 
 # A callee first typed from a branch a type filter narrowed out is typed on its own, as hosted types it: its live
-# return widens it, and its error is the program's even when only the narrowed-out branch reaches it.
+# return widens it, its error is the program's even when only the narrowed-out branch reaches it, and its exhaustive
+# case gets the `raise "Unhandled case: ..."` arm hosted's cleanup adds (an unreachable branch's own case gets none).
 dead_first_callee_at_expected() {
   "$IYI" build -o "$WORK_NATIVE/dead_first_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_first_build.log" 2>&1 || { body_build_failed "$WORK/dead_first_build.log"; return $?; }
   if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_first_compiler$EXE"; then
@@ -389,7 +390,7 @@ dead_first_callee_at_expected() {
     return 2
   fi
   local name fixture rc side
-  for name in bodies_dead_first_widen bodies_dead_first_error bodies_dead_only_error; do
+  for name in bodies_dead_first_widen bodies_dead_first_case bodies_dead_first_error bodies_dead_only_error; do
     fixture="$REPO/bench/fixtures/$name.iyi"
     rm -f "$WORK/${name}_hosted.ll" "$WORK/${name}_port.ll"
     # A program both compile is compared on the functions they emit for it (the port's default output is not this
@@ -410,6 +411,16 @@ dead_first_callee_at_expected() {
       if ! cmp -s "$WORK/$name.hosted.names" "$WORK/$name.port.names"; then
         echo "decisive: $name's functions differ from hosted's"
         return 1
+      fi
+      # The live call reuses the instance the narrowed-out branch typed; its arm for a value outside the members
+      # must call the raise, not end in the bare `unreachable` a dead case keeps.
+      if [ "$name" = bodies_dead_first_case ]; then
+        for side in hosted port; do
+          awk '/^define .*first_number/ { f = 1 } f && /Unhandled case/ { found = 1 } f && /^}/ { f = 0 } END { exit !found }' "$WORK/${name}_$side.ll" && continue
+          [ "$side" = hosted ] && { echo "INVALID PROOF: hosted's first_number does not raise the unhandled case" >&9; return 2; }
+          echo "decisive: the port's first_number has no unhandled-case raise"
+          return 1
+        done
       fi
     else
       grep -Fq "Error: undefined method 'nope' for Int32" "$WORK/$name.hosted.err" || { echo "INVALID PROOF: hosted $name failed otherwise" >&9; cat "$WORK/$name.hosted.err" >&9; return 2; }

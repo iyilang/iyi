@@ -49,6 +49,11 @@ pub class TypeInstances
     inst.tracks_includes = true
     inst.included_modules
     generic_type.instantiated_types << inst
+    # Hosted GenericClassType#instantiate copies the generic's declared instance variables onto the new instance,
+    # each with its type parameters replaced, so `Array(String)` makes `Pointer(String)` right after it, used or
+    # not. Before the declarations are resolved the generic holds none yet (hosted declares them on each existing
+    # instance as it processes them); the port's copy is then made when the variables are first read.
+    inst.instance_vars if @program.declarations_resolved
     inst
   end
 

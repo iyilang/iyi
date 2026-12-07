@@ -1331,8 +1331,8 @@ pub class MetaclassType < ClassType
     super(program, namespace, name)
     # The hosted rule: a class's metaclass inherits from its superclass's metaclass, an
     # enum's from Enum's, and anything else (a class with no superclass, Object) from Class.
-    # iyi: Class itself is the metaclass of Value (program.cr 1423). Its parent, Object's metaclass,
-    # is set by the program once Class is registered, since building it needs types["Class"].
+    # iyi: Class itself is Object's metaclass with Value as its superclass (program.cr 1551). Its parent is set
+    # by the program once Class is registered, since building it needs types["Class"].
     if name == "Class"
       # superclass and parent set after registration
     elsif @instance_type.is_a?(ClassType)
@@ -1365,6 +1365,12 @@ pub class MetaclassType < ClassType
 
   def type_desc : String
     "metaclass"
+  end
+
+  # Hosted MetaclassType#metaclass (types.cr 3327): a metaclass's own metaclass is Class, so `Int32.class.class`,
+  # `Box(Int32).class.class` and `Class.class` are Class and print its id.
+  def metaclass : ModuleType
+    @program.types["Class"].as(ModuleType)
   end
 end
 
@@ -2181,6 +2187,12 @@ pub class SemanticProgram < NonGenericModuleType
   getter deferred_cvars : Array(DeferredClassVar) = [] of DeferredClassVar
   # The written types hosted's TypeDeclarationVisitor reads, in source order, for `resolve_declared_types`.
   getter type_declaration_sites : Array(TypeDeclarationSite) = [] of TypeDeclarationSite
+  # The sites of the aliases' values by alias, and the aliases a top-level path call resolved, in the order met.
+  @alias_sites : Hash(UInt64, TypeDeclarationSite) = Hash(UInt64, TypeDeclarationSite).new
+  @early_alias_sites : Array(TypeDeclarationSite) = [] of TypeDeclarationSite
+  # Set once `resolve_declared_types` typed the declared variables: a generic instance made after it copies its
+  # generic's instance variables as it is made (TypeInstances#instantiate_generic), as hosted instantiate does.
+  property declarations_resolved : Bool = false
   # iyi: the `@[SafeReach]`/`@[UnsafeReach]` reasons written on class variables, by name, each with the type
   # whose body declares it (hosted MetaTypeVar#iyi_safe_reach, set by iyi_mark_class_var_reach).
   getter class_var_claims : Hash(String, Array(ClassVarClaim)) = Hash(String, Array(ClassVarClaim)).new
@@ -2829,8 +2841,26 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   # Records a declaration's written types where the declarations pass reads them (see TypeDeclarationSite).
-  def record_type_declaration(owner : ModuleType, types : Array(ASTNode), result : ASTNode? = nil) : Nil
-    @type_declaration_sites << TypeDeclarationSite.new(owner, @current_imports, types, result)
+  def record_type_declaration(owner : ModuleType, types : Array(ASTNode), result : ASTNode? = nil) : TypeDeclarationSite
+    site = TypeDeclarationSite.new(owner, @current_imports, types, result)
+    @type_declaration_sites << site
+    site
+  end
+
+  # Hosted's top-level pass looks a call's path receiver up (`PA.crystal_type_id`, expand_macro's first pass), and the
+  # lookup resolves an alias (type_lookup.cr 168-174, `remove_alias`) before any declaration is: the generic instances
+  # that alias names are made ahead of the declarations walk, in the order the calls are met. The alias's own site
+  # is resolved again in the walk, where its instances are already made.
+  def record_top_level_alias(alias_type : AliasType) : Nil
+    site = @alias_sites[alias_type.object_id]?
+    return if site.nil?
+    @early_alias_sites << site.as(TypeDeclarationSite) unless @early_alias_sites.includes?(site.as(TypeDeclarationSite))
+    nil
+  end
+
+  # Records the site of an alias's value (visit(Alias)), for `record_top_level_alias`.
+  def record_alias_site(alias_type : AliasType, site : TypeDeclarationSite) : Nil
+    @alias_sites[alias_type.object_id] = site
     nil
   end
 
@@ -2841,8 +2871,12 @@ pub class SemanticProgram < NonGenericModuleType
   def resolve_declared_types : Nil
     resolve_impl_traits
     saved = @current_imports
+    @early_alias_sites.each do |site|
+      @current_imports = site.imports
+      site.types.each { |written| lookup_type_node?(written, site.owner) }
+    end
     # Hosted resolves every written type of the declarations in one source-order walk (TypeDeclarationVisitor:
-    # funs, external variables, C struct fields, instance and class variables together), and the generic
+    # funs, external variables, C struct fields, aliases, instance and class variables together), and the generic
     # instances it names are made, and numbered by the type-id walk, in that order: hash.iyi's
     # `@index : Pointer(Int32)` before the concurrency lib's `Void*`. The loops below go kind by kind, so the
     # instances are made here first, in the recorded order; the loops find them made. A fun's result is looked
@@ -2931,6 +2965,7 @@ pub class SemanticProgram < NonGenericModuleType
       end
     end
     @current_imports = saved
+    @declarations_resolved = true
     nil
   end
 
@@ -3202,9 +3237,11 @@ pub class SemanticProgram < NonGenericModuleType
     @enum_type = en
     @types["Enum"] = en
 
-    # iyi: Class is the metaclass of Value, as the hosted program makes it (program.cr 1423). Its parent
-    # is Value itself: the hosted chain prints Object.class under Class under Value (bench oracle --chain).
-    klass = MetaclassType.new(self, self, "Class", val)
+    # iyi: Class is a metaclass of Object whose superclass is Value, as the hosted program makes it
+    # (program.cr 1551, `MetaclassType.new(self, object, value, "Class")`): the hosted chain prints Object.class
+    # under Class under Value (bench oracle --chain), and a generic instance's metaclass meets Class through
+    # its instance type, Object (type_intersect.cr), so `Box(Int32) == Box(Int32)` takes Class#==.
+    klass = MetaclassType.new(self, self, "Class", obj)
     @types["Class"] = klass
     klass.superclass = val
     klass.superclass_display = val.full_name
@@ -3855,8 +3892,8 @@ pub class InstanceVarInitializer
 end
 
 # A declaration whose written types hosted's TypeDeclarationVisitor resolves (type_declaration_visitor.cr): a fun's
-# parameter types then its result, an external variable's, a C struct field's, an explicit instance variable's or a
-# class variable's. The declarations pass records each where it reads it, in source order, with the imports of its
+# parameter types then its result, an external variable's, a C struct field's, an alias's value, an explicit instance
+# variable's or a class variable's. The declarations pass records each where it reads it, in source order, with the imports of its
 # file, so `resolve_declared_types` makes the generic instances they name in hosted's order.
 pub class TypeDeclarationSite
   getter owner : ModuleType
@@ -4559,7 +4596,7 @@ pub class TopLevelVisitor < Visitor
       if ex.is_a?(AliasType)
         ex = ex.as(AliasType).process_value
       end
-      # iyi: `class Class` reopens the metaclass of Value (primitives.iyi; hosted program.cr 1423), so
+      # iyi: `class Class` reopens Object's metaclass Class (primitives.iyi; hosted program.cr 1551), so
       # its methods (==, ===, self.|) are added to that metaclass, as the hosted program adds them.
       if ex.is_a?(MetaclassType) && name == "Class"
         meta = ex.as(MetaclassType)
@@ -6821,6 +6858,9 @@ pub class TopLevelVisitor < Visitor
       alias_type.visibility = Visibility::Private
     end
     scope.add_type(name, alias_type)
+    # Hosted TypeDeclarationVisitor#visit(Alias) resolves the value (`process_value`) in the same source-order walk
+    # as the funs, fields and variables, so the generic instances an alias names are made in that order.
+    @program.record_alias_site(alias_type, @program.record_type_declaration(scope, [node.value] of ASTNode))
 
     false
   end
@@ -7880,7 +7920,10 @@ pub class TopLevelVisitor < Visitor
       a_macro = @current_type.lookup_call_macro?(node)
     elsif obj.is_a?(Path)
       macro_scope = @program.lookup_type_path?(obj.as(Path), @current_type)
-      macro_scope = @program.remove_alias(macro_scope) if macro_scope.is_a?(AliasType)
+      if macro_scope.is_a?(AliasType)
+        @program.record_top_level_alias(macro_scope.as(AliasType))
+        macro_scope = @program.remove_alias(macro_scope)
+      end
       if macro_scope.is_a?(ModuleType)
         found = macro_scope.as(ModuleType).lookup_path_macro_in_scope?(node)
         if found.is_a?(Macro)
@@ -7949,9 +7992,13 @@ pub class TopLevelVisitor < Visitor
   end
 
   # Hosted visit(UninitializedVar), visit(MultiAssign), visit(Rescue) and visit(Out) (2746-2770, 2955-2976): each
-  # declares its variables before its parts are read.
+  # declares its variables before its parts are read. An instance or class variable's `uninitialized T` in a type's
+  # body is a declaration hosted's TypeDeclarationVisitor reads in its source-order walk (visit(UninitializedVar)).
   def visit(node : UninitializedVar) : Bool
     declare_local(node.var)
+    if (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && !@current_type.is_a?(SemanticProgram)
+      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
+    end
     true
   end
 

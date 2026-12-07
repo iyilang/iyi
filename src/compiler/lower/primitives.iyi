@@ -141,6 +141,18 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
       low.needs_value = wants
       return
     end
+    if sv.nil? && name == "object_crystal_type_id"
+      # Hosted codegen_primitive_object_crystal_type_id with the owner as self (call.cr 84-96): a class method
+      # called on a non-generic metaclass gets no self argument (passed_as_self? is false), so self is that
+      # metaclass and its id is type_id(type), as `Kid == Kid` reads it in Class#==.
+      ct = low.current_context.type
+      raise "BUG: crystal_type_id has no enclosing type (hosted llvm_self)" if ct.nil?
+      meta = TypeQueries.metaclass?(ct.as(Type)) ? ct : TypeUnification.metaclass_of(ct.as(Type))
+      raise "BUG: no metaclass for #{ct.as(Type).full_name}" if meta.nil?
+      low.last = type_id_value(low, meta.as(Type))
+      low.needs_value = wants
+      return
+    end
     raise "BUG: a primitive call has no receiver (hosted call.cr: codegen_primitive)" if sv.nil?
     recv = sv.as(LowerVar).pointer
     t1 = sv.as(LowerVar).type

@@ -1786,10 +1786,10 @@
 - **The fixed-point gate measures Windows x86_64 too.** On Windows hosts
   with 12 GB it builds PE32+ executables (`--target
   x86_64-pc-windows-msvc`), and stage two and stage three are
-  byte-identical: on tssh at 79c032852, 14,281,728 bytes (md5
-  ca72157865f24c16579b42b88e1c07b0). The stages peaked at 2,522, 3,678
-  and 4,717 MB working set in 15, 76 and 79 s; stage two builds each of
-  the 28 samples byte-identically to stage one, and the gate took 436 s.
+  byte-identical: on tssh at e469cad44, 14,354,432 bytes (md5
+  30cc26717fb436581cc68abd3fc84e1f). The stages peaked at 2,774, 3,485
+  and 4,797 MB working set in 29, 75 and 87 s; stage two builds each of
+  the 28 samples byte-identically to stage one, and the gate took 459 s.
   The mutation proof runs there too: the running compiler's path comes
   from `IYI_FP_SELF`, which each stage sets, since iyi's prelude has no
   executable path. An interrupt stops the running stage's compiler, which

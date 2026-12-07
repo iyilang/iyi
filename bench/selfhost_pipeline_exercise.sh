@@ -890,6 +890,11 @@ nested_import_check() { target_fixture_check "$1" pipeline_import_nested nested_
 emptied_branch_check() { target_fixture_check "$1" pipeline_emptied_branch_call emptied_branch "${2:-}" "${3:-}"; }
 trait_late_check() { target_fixture_check "$1" pipeline_trait_late_implementer trait_late "${2:-}" "${3:-}"; }
 virtual_late_check() { target_fixture_check "$1" pipeline_virtual_late_subclass virtual_late "${2:-}" "${3:-}"; }
+virtual_twice_check() { target_fixture_check "$1" pipeline_virtual_late_twice virtual_twice "${2:-}" "${3:-}"; }
+virtual_twice_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/virtual_twice_tool" || return 2
+  virtual_twice_check "$WORK/virtual_twice_tool$EXE" "${1:-}" "${2:-}"
+}
 array_baseline=0
 virtual_baseline=0
 nested_baseline=0
@@ -965,6 +970,21 @@ else
   echo "  FAIL: a call on a virtual receiver whose subclasses grew after it was typed"
   echo "  hosted:"; cat "$WORK/virtual_late.hosted" "$WORK/virtual_late.hosted.err"
   [ -f "$WORK/virtual_late.run.out" ] && { echo "  native:"; cat "$WORK/virtual_late.run.out"; }
+  status=1
+fi
+# A late subclass's new lookup meets BoxKid (a subclass of Box(Int32) and of the generic Box) twice with the same def:
+# one class met twice, which hosted's dispatch also tests twice. Counted as two defs it is refused as dispatch on an
+# argument.
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_twice.iyi" > "$WORK/virtual_twice.hosted" 2> "$WORK/virtual_twice.hosted.err" && virtual_twice_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/virtual_twice.hosted" "$WORK/virtual_twice.run.out"; }; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a class met twice dispatches once, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  prove_mutation "a class met twice with the same def is dispatch on an argument" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        next if known.object_id == arm.definition.object_id' '        next if false && known.object_id == arm.definition.object_id' -- virtual_twice_mutation_check \
+    src/compiler/semantic/main_visitor.iyi '^not ported: the call tag dispatched on an argument on Base\+, whose subclass Box\(Int8\)\+ is made after the call was typed \(hosted semantic/call\.cr Call#on_new_subclass\)$' || status=1
+else
+  echo "  FAIL: a late subclass's call that meets one class twice"
+  echo "  hosted:"; cat "$WORK/virtual_twice.hosted" "$WORK/virtual_twice.hosted.err"
+  [ -f "$WORK/virtual_twice.run.out" ] && { echo "  native:"; cat "$WORK/virtual_twice.run.out"; }
   status=1
 fi
 echo "== 4f2. Folded branch values keep their joined type"
@@ -2482,6 +2502,43 @@ if [ "$generic_parent_baseline" -eq 1 ]; then
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the generic-parent mutations have no passing baseline" >&2
   status=1
+fi
+
+echo
+echo "== 4m. Generic class instances merge as hosted"
+# Two values of classes under one generic instance merge into the instance's virtual type (hosted type_merge.cr
+# least_common_ancestor): a generic class instance is as deep as its generic class (hosted GenericClassInstanceType
+# delegates depth to it), so `GKid(Int32)` (`GKid(T) < Gen(T)`) and `Box(Int32)` (`Box(T) < Base`) walk up to
+# `Gen(Int32)` and `Base`, and `Plain < Gen(Int32)` walks up to the instance. Before the port read depth this way and
+# held Plain's superclass as the instance (generic-parent), the three of lower_generic_merge_three merged into a union
+# holding the bare generic Gen, and its executable died with an illegal instruction. The depth rule itself is proved
+# by the lower_core gate (lower_generic_merge_box): at run time a union of the two dispatches to the same defs as the
+# virtual type, so no run here tells them apart (a depth-0 mutant ran lower_generic_merge_three as hosted).
+# Under `abstract struct PS` the merge is the virtual struct PS+, laid out as the union of its concrete types
+# (lower_generic_merge_struct, _struct_pair); `BoxKid | Box(Int8)` dispatches BoxKid's def before Box(Int32)'s
+# (_box_pair); two generic instance metaclasses merge into the virtual metaclass (_metaclass).
+GENERIC_MERGE_RUNS="lower_generic_merge_kid:21 lower_generic_merge_plain:31 lower_generic_merge_box:41 lower_generic_merge_three:21 lower_generic_merge_struct:111 lower_generic_merge_struct_pair:149 lower_generic_merge_box_pair:122 lower_generic_merge_metaclass:21"
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for pair in $GENERIC_MERGE_RUNS; do
+    fixture="${pair%%:*}"
+    want="${pair##*:}"
+    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
+       ! run_fixture "$WORK/$fixture.gp.hosted$EXE" "$fixture.gp.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
+      echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
+      cat "$WORK/$fixture.gp.hosted.log"
+      status=1; continue
+    fi
+    rc=0; generic_parent_run "$WORK/tool$EXE" "$fixture" "$want" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture exits $want, as hosted"
+    else
+      echo "  FAIL: $fixture does not exit $want as hosted does (rc $rc)"
+      cat "$WORK/$fixture.gp.log"
+      status=1
+    fi
+  done
+else
+  host_limited "selfhost_pipeline: the generic-merge programs run on macOS arm64 and Linux x86_64 only"
 fi
 
 echo

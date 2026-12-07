@@ -8806,14 +8806,17 @@ pub class MainVisitor < TypeNodeHost
       refuse_call(node, "not ported: the call #{node.name} with a block #{late} (hosted semantic/call.cr Call#on_new_subclass)")
       return false
     end
-    # Targets are kept per owner below; arms that share an owner dispatch on an argument.
-    owners = Set(String).new
+    # Targets are kept per owner below; arms that share an owner with different defs dispatch on an argument. The
+    # same owner and def twice is one class met twice (`class BoxKid < Box(Int32)` is a subclass of the instance
+    # and of the generic Box), which hosted's dispatch also tests twice.
+    owner_defs = Hash(String, Def).new
     arms.as(Array(Match)).each do |arm|
-      if owners.includes?(arm.owner.full_name)
+      if known = owner_defs[arm.owner.full_name]?
+        next if known.object_id == arm.definition.object_id
         refuse_call(node, "not ported: the call #{node.name} dispatched on an argument #{late} (hosted semantic/call.cr Call#on_new_subclass)")
         return false
       end
-      owners.add(arm.owner.full_name)
+      owner_defs[arm.owner.full_name] = arm.definition
     end
     previous = @call_arguments[node]?
     if previous.nil?

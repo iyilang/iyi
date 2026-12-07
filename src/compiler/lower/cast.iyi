@@ -1011,21 +1011,16 @@ private def match_any_type_id_with_function(low : Lowerer, type : Type, tid : Va
       upper = low.builder.icmp(IntPredicate::SLE, param_tid, max_id)
       acc = low.builder.bitwise_and(lower, upper)
     elsif type.is_a?(VirtualMetaclassType)
-      # Hosted create_match_fun_body (match.cr 173-180) over VirtualMetaclassType#each_concrete_type (types.cr
-      # 3962-3966): the metaclass of each subtype of the instance type, the base first, then its subclasses depth
-      # first, abstract ones included and generic types and unbound instances left out (collect_subtypes).
-      base = type.as(VirtualMetaclassType).instance_type.base_type
-      subtypes = [base] of Type
-      TypeQueries.all_subclasses(base).each { |sub| subtypes << sub }
-      subtypes.each do |sub|
-        next if sub.is_a?(GenericClassType) || TypeQueries.unbound?(sub)
-        meta = sub.is_a?(GenericClassInstanceType) ? sub.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(sub)
-        raise "BUG: no metaclass for #{sub.full_name} in a virtual metaclass match" if meta.nil?
-        is_meta = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)
-        if prior = acc
-          acc = low.builder.bitwise_or(prior, is_meta)
+      # Hosted create_match_fun_body(type): VirtualMetaclassType#each_concrete_type yields the metaclass of each
+      # subtype of its instance, abstract ones too, each compared by its id.
+      TypeIndirection.concrete_types(type.as(VirtualMetaclassType).instance_type.base_type, true).each do |sub_type|
+        meta = sub_type.is_a?(GenericClassInstanceType) ? sub_type.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(sub_type)
+        raise "BUG: concrete type #{sub_type.full_name} has no metaclass" if meta.nil?
+        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)
+        if cur = acc
+          acc = low.builder.bitwise_or(cur, cond)
         else
-          acc = is_meta
+          acc = cond
         end
       end
     else

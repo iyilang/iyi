@@ -507,8 +507,10 @@ prove_mutation "an assigned parameter's local copy starts at zero" "$REPO/src/co
   "          store_aligned(low, val, pointer)" "          store_aligned(low, low.builder.const_zero(val.type), pointer)" -- lower_core_check || status=1
 prove_mutation "is_a? on NilableType tests non-null instead of null" "$REPO/src/compiler/lower/cast.iyi" \
   "    is_null = low.builder.icmp(IntPredicate::EQ, value, low.builder.const_null_pointer)" "    is_null = low.builder.icmp(IntPredicate::NE, value, low.builder.const_null_pointer)" -- lower_core_check || status=1
+# Anchored on the union branch's own member test: the virtual metaclass branch above it has the same `acc =` line.
 prove_mutation "union match function combines members with AND instead of OR" "$REPO/src/compiler/lower/cast.iyi" \
-  "        acc = low.builder.bitwise_or(cur, cond)" "        acc = low.builder.bitwise_and(cur, cond)" -- lower_core_check || status=1
+  $'cond = match_any_type_id(low, sub_type, param_tid)\n        if cur = acc\n          acc = low.builder.bitwise_or(cur, cond)' \
+  $'cond = match_any_type_id(low, sub_type, param_tid)\n        if cur = acc\n          acc = low.builder.bitwise_and(cur, cond)' -- lower_core_check || status=1
 # A symbol is its index in the order typing first numbers it (lower_symbol_order: the definition-site probes number
 # `:picked` and `:early` before the program's own code reads `:early` again).
 prove_mutation "every symbol is numbered 0" "$REPO/src/compiler/semantic/top_level.iyi" \

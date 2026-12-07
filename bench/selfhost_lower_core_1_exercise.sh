@@ -88,7 +88,9 @@ passed=0
 # hosted virtual type (NEEDS.md, lowering core).
 # lower_recursive_declared_flow differs in one metaclass type id only (NEEDS.md, lowering core: a proc's instance
 # shifts `Holder(Bool).class`, fixed on class-order-generic); 2c2b still holds its 21 functions.
-KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_recursive_declared_flow"
+# lower_generic_merge_struct_pair runs equal (pipeline exit 149) but its __crystal_main tests the `PS+` members in
+# another order and declares two type-id constants in another order (NEEDS.md, lowering core).
+KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_recursive_declared_flow lower_generic_merge_struct_pair"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -1230,6 +1232,31 @@ prove_mutation "a def inherited through a generic superclass is named without it
 prove_mutation "a yielding def replaces a non-yielding one of the same parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return false unless DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' '    nil' -- fixture_mutant_check lower_new_block_overload \
   src/compiler/semantic/main_visitor.iyi "^no overload matches '(Blk\\(Int32\\)|Box)\\.new' with type Int32\$" || status=1
+# Base and Box(Int32) (`Box(T) < Base`, lower_generic_merge_box) merge into Base+ because a generic class instance is as
+# deep as its generic class (hosted delegates depth to it); at depth 0 they stay a union and the call on them is
+# lowered as a union dispatch.
+prove_mutation "a generic class instance is at depth 0 in the merge" "$REPO/src/compiler/types/merge.iyi" \
+  '      return class_depth(t.as(GenericClassInstanceType).generic_type)' '      return 0' \
+  -- fixture_mutant_check lower_generic_merge_box || status=1
+# A virtual struct (`PS+` of `abstract struct PS`, lower_generic_merge_struct) is laid out as the union of its
+# concrete types, as hosted VirtualType#remove_indirection gives it; held as a virtual reference, a struct value has
+# no assign into it.
+prove_mutation "a virtual struct is not the union of its concrete types" "$REPO/src/compiler/types/indirection.iyi" \
+  '    if type.is_a?(VirtualType) && type.struct?' '    if false && type.is_a?(VirtualType)' \
+  -- fixture_mutant_check lower_generic_merge_struct src/compiler/lower/pending.iyi \
+  '^lower: visit\(assign PG\(Int32\) to PS\+ \(virtual target, hosted assign_distinct\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+# Gen(Int32).class and GKid(Int32).class (lower_generic_merge_metaclass) merge into Gen(Int32)+.class: the merge takes
+# the instance's own metaclass. Without it they stay a union, whose dispatch on a metaclass member is not ported.
+prove_mutation "two generic instance metaclasses stay a union" "$REPO/src/compiler/types/merge.iyi" \
+  '      return common.as(GenericClassInstanceType).metaclass if common.is_a?(GenericClassInstanceType)' '      nil' \
+  -- fixture_mutant_check lower_generic_merge_metaclass src/compiler/lower/pending.iyi \
+  '^lower: visit\(a dispatched call on unsupported receiver GKid\(Int32\)\.class\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+# Base.class and Box(Int32).class (lower_generic_merge_metaclass_base) merge into Base+.class; Box(Int32)'s arm is
+# matched against the virtual metaclass Box(Int32)+.class, each member compared by its metaclass id, as hosted.
+prove_mutation "a virtual metaclass's member is matched by its instance's type id" "$REPO/src/compiler/lower/cast.iyi" \
+  '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
+  '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, sub_type), param_tid)' \
+  -- fixture_mutant_check lower_generic_merge_metaclass_base || status=1
 
 nested_case_block_check() {
   "$IYI" build -o "$WORK_NATIVE/nested-case-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/nested-case.build.log" 2>&1 || { cat "$WORK/nested-case.build.log"; return 2; }

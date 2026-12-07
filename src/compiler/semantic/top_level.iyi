@@ -3893,8 +3893,8 @@ end
 
 # A declaration whose written types hosted's TypeDeclarationVisitor resolves (type_declaration_visitor.cr): a fun's
 # parameter types then its result, an external variable's, a C struct field's, an alias's value, an explicit instance
-# variable's or a class variable's. The declarations pass records each where it reads it, in source order, with the imports of its
-# file, so `resolve_declared_types` makes the generic instances they name in hosted's order.
+# variable's or a class variable's. The declarations pass records each where it reads it, in source order, with the
+# imports of its file, so `resolve_declared_types` makes the generic instances they name in hosted's order.
 pub class TypeDeclarationSite
   getter owner : ModuleType
   getter imports : Hash(String, Type)

@@ -1431,6 +1431,8 @@ bench/fixtures/lowprim_malloc_program_fallback.iyi@windows-x86_64 declarations
 bench/fixtures/lowprim_malloc_program_full.iyi declarations
 bench/fixtures/lowprim_malloc_program_full.iyi@linux-x86_64 declarations
 bench/fixtures/lowprim_malloc_program_full.iyi@windows-x86_64 declarations
+bench/fixtures/lowprim_malloc_virtual_struct_atomic.iyi@linux-x86_64 declarations
+bench/fixtures/lowprim_malloc_virtual_struct_full.iyi@linux-x86_64 declarations
 bench/fixtures/lowprim_mix_narrow_left.iyi declarations
 bench/fixtures/lowprim_mix_narrow_left.iyi@linux-x86_64 declarations
 bench/fixtures/lowprim_mix_narrow_left.iyi@windows-x86_64 declarations

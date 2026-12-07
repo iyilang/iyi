@@ -6146,13 +6146,11 @@ jobs:
   # that cannot fit beside the largest measured peak under the default memory
   # budget, then places the other gates by weight. The weights and their
   # measurement limits are in bench/selfhost_gates.weights.
-  # The body-typing gate is split into four and the calls gate into two. Dealt
-  # by bench/selfhost_gates.weights, with each host's lanes and setup, the
-  # median-runner seconds measured in train5's and master 6bf71ee29's runs
-  # hold the slowest shard to 49 of 90 minutes on Linux (85 in a job 1.75
-  # times slower than the medians, the slowest seen), 99 of 150 on Windows and
-  # 49 of 120 on darwin. The deal before them put bodies_3 and bodies_4 in one
-  # lane of Linux shard 9, 65 minutes at the medians, cancelled at 90.
+  # The body-typing gate is split into four and the calls gate into two. A
+  # weight is a gate's largest share of any host's limit, so one deal holds
+  # on three hosts. By the median-runner seconds in bench/selfhost_gates.weights,
+  # each host's lanes, before setup, the largest shard takes 53 of 90 minutes
+  # on Linux, 84 of 150 on Windows and 56 of 120 on darwin.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build]

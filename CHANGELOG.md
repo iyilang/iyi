@@ -2124,6 +2124,22 @@
   while the declarations pass read hosted's.
   `bench/fixtures/loader_late_import.iyi` holds the program
 
+- **wasm32's mark queue grows past its second page (#271).** The queue of
+  objects still to scan starts with room for 7,936. When it filled it took
+  one page and called that 8,192 entries; the second time it took one page
+  again, copied 8,192 entries into it and wrote the next one past the
+  page, which is the end of linear memory. A program holding more than
+  8,192 objects in one array trapped in `IyiMark::push_queue` at its next
+  collection: `keep << i.to_s` 100,000 times did. The queue now doubles
+  each time it fills, and a growth the host refuses ends the program with
+  `iyi: out of memory`; the object used to stay marked and unscanned, and
+  what it alone held was swept while in use. `bench/wasm32_exercise.sh`
+  holds 40,000 nodes in one array, each holding another, across a
+  collection, and catches a queue grown a page at a time and a refused
+  growth. Native targets are unchanged: the code is the wasm32
+  collector's. The pages a smaller queue leaves are not reused. The cause
+  and the patch are @cagataycali's, from the report.
+
 - **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
   `fptosi`/`fptoui` to i128, and the saturating form it expands around
   them, to compiler-rt's `__fixsfti`, `__fixdfti`, `__fixunssfti` and
@@ -32105,7 +32121,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,353-line library and nothing else. Every other
+  written against iyi's own 37,361-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

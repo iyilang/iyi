@@ -57,6 +57,7 @@ CORPUS=(
   "bench/fixtures/formatter_string_continuation.fixture"
   "bench/fixtures/formatter_when_values.fixture"
   "bench/fixtures/formatter_lib_macro.fixture"
+  "bench/fixtures/formatter_literal_lines.fixture"
   "samples/iyi/calc.iyi"
   "samples/iyi/collections.iyi"
   "samples/iyi/derive.iyi"
@@ -303,6 +304,7 @@ sources.append("bench/fixtures/formatter_binop_wrap.fixture")
 sources.append("bench/fixtures/formatter_control_values.fixture")
 sources.append("bench/fixtures/formatter_backslash_assign.fixture")
 sources.append("bench/fixtures/formatter_args_comments.fixture")
+sources.append("bench/fixtures/formatter_literal_lines.fixture")
 sources.append("bench/fixtures/formatter_heredoc_lines.fixture")
 sources.append("bench/fixtures/formatter_string_continuation.fixture")
 sources.append("bench/fixtures/formatter_when_values.fixture")
@@ -1143,21 +1145,22 @@ run_fixture_proof "empty parameter parentheses are kept" \
   "    if args.empty? && block_arg.nil? && double_splat.nil?" \
   "    if false" \
   "$CV"
-run_fixture_proof "a nested tuple's { opens {{" \
-  "    space_at_end = write_space_before_brace(!node.elements.empty?)" \
-  "    space_at_end = false" \
-  "$CV"
-run_fixture_proof "a hash's nested { opens {{" \
-  "    space_at_end = write_space_before_brace(!node.entries.empty?)" \
-  "    space_at_end = false" \
+run_fixture_proof "a nested tuple's or hash's { opens {{" \
+  '        write(" ")
+        write_space_at_end = true' \
+  "        write_space_at_end = true" \
   "$CV"
 run_fixture_proof "a %-literal after { opens {%" \
-  '       type == TokenKind::OP_PERCENT || @token.raw.starts_with?("%")' \
-  "       type == TokenKind::OP_PERCENT" \
+  '         @token.type == TokenKind::OP_PERCENT || @token.raw.starts_with?("%"))
+        write(" ")' \
+  '         @token.type == TokenKind::OP_PERCENT)
+        write(" ")' \
   "$CV"
 run_fixture_proof "a {{ after a tuple's { is written against it" \
-  "    if type == TokenKind::OP_LCURLY || type == TokenKind::OP_LCURLY_LCURLY || type == TokenKind::OP_LCURLY_PERCENT ||" \
-  "    if type == TokenKind::OP_LCURLY || type == TokenKind::OP_LCURLY_PERCENT ||" \
+  "      if prefix == TokenKind::OP_LCURLY && i == 0 && !wrote_newline &&
+         (@token.type == TokenKind::OP_LCURLY || @token.type == TokenKind::OP_LCURLY_LCURLY ||" \
+  "      if prefix == TokenKind::OP_LCURLY && i == 0 && !wrote_newline &&
+         (@token.type == TokenKind::OP_LCURLY ||" \
   "$CV"
 # Backslash line continuations and a setter's or an index's value (formatter_backslash_assign.fixture).
 run_fixture_proof "a backslash line continuation is joined" \
@@ -1408,6 +1411,20 @@ run_fixture_proof "a C struct takes no blank line around it" \
   "    when Def, ClassDef, LibDef, CStructOrUnionDef, TraitDef, EnumDef, ImplDef, Macro" \
   "    when Def, ClassDef, LibDef, TraitDef, EnumDef, ImplDef, Macro" \
   "$LM"
+# Literals over several lines (formatter_literal_lines.fixture), as hosted's format_literal_elements.
+LL="bench/fixtures/formatter_literal_lines.fixture"
+run_fixture_proof "a literal's elements after a newline are joined onto one line" \
+  "        if @token.type == TokenKind::NEWLINE
+          if last && !found_comment && !wrote_comma" \
+  "        if false
+          if last && !found_comment && !wrote_comma" \
+  "$LL"
+run_fixture_proof "a literal's newline after the opener is dropped" \
+  "    if found_comment || @token.type == TokenKind::NEWLINE
+      offset = @indent + 2" \
+  "    if found_comment
+      offset = @indent + 2" \
+  "$LL"
 # `with <scope> yield` (bodies_with_yield.iyi), a metaclass restriction `T.class`
 # (bodies_undefined_virtual_metaclass.iyi) and a generic module's type variables (bodies_module_getter_generic.iyi),
 # as hosted's visit(Yield), visit(Metaclass) and format_type_vars.

@@ -6976,7 +6976,7 @@ pub class MainVisitor < TypeNodeHost
     contract_retype = false
     if !recursive_frame.answers.empty? && !recursive_frame.cyclic
       if rt = target_def.return_type
-        contract = return_contract(rt, contract_owner, target_def)
+        contract = return_contract(rt, rec_type, target_def)
         if first = body_type
           if return_fits?(first, contract)
             answered = retained_return(first, contract)
@@ -7102,7 +7102,7 @@ pub class MainVisitor < TypeNodeHost
       # An enclosing frame's next pass drops this instance from the cache and types it again. A body
       # the port cannot type settles at the declared type (see contract_retype).
       if (k = cache_key) && (rt = target_def.return_type)
-        seed_contract = return_contract(rt, contract_owner, target_def)
+        seed_contract = return_contract(rt, rec_type, target_def)
         if settled_type = body_type
           if return_fits?(settled_type, seed_contract)
             @speculation.recursive_seeds[k] = retained_return(settled_type, seed_contract)

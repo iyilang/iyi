@@ -1675,6 +1675,62 @@ if [ "$prelude_ids_baseline" -eq 1 ]; then
     status=1
   fi
 fi
+# Class and the metaclasses of generic instances (pipeline_class_metaclass: `==`, is_a? of a metaclass and of an
+# uninstantiated generic, method calls on Class itself) and the ids of generic instances made in hosted's declaration
+# order (pipeline_generic_ids: aliases, `uninitialized`, prelude instances the program alone names). Each prints what
+# hosted's prints; its header says why.
+PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids"
+# prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
+# ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
+# fails another way.
+prelude_run() {
+  local tool="$1" fixture="$2" rc=0
+  rm -f "$WORK/$fixture.prelude$EXE"
+  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.prelude$EXE" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/$fixture.prelude.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.prelude$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.prelude.log"; then
+      echo "decisive: $fixture refused: $(grep '^iyi-compile-native: ' "$WORK/$fixture.prelude.log" | head -1 | cut -c1-160)"
+      return 1
+    fi
+    return 2
+  fi
+  run_fixture "$WORK/$fixture.prelude$EXE" "$fixture.prelude" || return 2
+  if [ "$RUN_KIND" = signal ]; then
+    echo "decisive: $fixture ends by signal $RUN_STATUS, hosted's exits 0"
+    return 1
+  fi
+  [ "$RUN_KIND" = exit ] || return 2
+  pipeline_outputs_equal "$RUN_STATUS" 0 "$WORK/$fixture.prelude.out" "$WORK/$fixture.prelude.hosted.out" && return 0
+  echo "decisive: $fixture prints $(tr '\n' ' ' < "$WORK/$fixture.prelude.out" | cut -c1-160)"
+  return 1
+}
+# prelude_mutation FIXTURE: prelude_run with the tool rebuilt from the patched source.
+prelude_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/prelude_tool" || return 2
+  prelude_run "$WORK/prelude_tool$EXE" "$1"
+}
+prelude_runs_baseline=0
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  prelude_runs_baseline=1
+  for fixture in $PRELUDE_RUNS; do
+    if ! (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/$fixture.prelude.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
+         > "$WORK/$fixture.prelude.hosted.log" 2>&1 || ! run_fixture "$WORK/$fixture.prelude.hosted$EXE" "$fixture.prelude.hosted" ||
+       [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != 0 ]; then
+      echo "  FAIL: the hosted build of $fixture does not run ($RUN_KIND $RUN_STATUS)"
+      cat "$WORK/$fixture.prelude.hosted.log"
+      status=1; prelude_runs_baseline=0; continue
+    fi
+    rc=0; prelude_run "$WORK/tool$EXE" "$fixture" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture prints what hosted prints"
+    else
+      echo "  FAIL: $fixture does not print what hosted prints (rc $rc)"
+      cat "$WORK/$fixture.prelude.log"
+      status=1; prelude_runs_baseline=0
+    fi
+  done
+fi
 
 # R-3 (SPEC.md): a `.iyi` file may not replace a method or a macro another file or the prelude wrote. Each refusal
 # fixture is refused by hosted and by the port with one sentence: hosted's first `Error:` line is the port's
@@ -1951,6 +2007,67 @@ if [ "$prelude_class_baseline" -eq 1 ]; then
     '      meta = t1.is_a?(GenericClassInstanceType) ? t1.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(t1)' \
     '      meta = t1.is_a?(GenericClassInstanceType) ? TypeUnification.metaclass_of(t1.as(GenericClassInstanceType).generic_type) : TypeUnification.metaclass_of(t1)' \
     -- prelude_class_mutation || status=1
+fi
+if [ "$prelude_runs_baseline" -eq 1 ]; then
+  # Class is Object's metaclass with Value as its superclass; made Value's metaclass, a generic instance's class
+  # does not meet it and `Box(Int32) == Box(Int32)` takes Object#== (false).
+  prove_mutation "Class is Value's metaclass" "$TOP_LEVEL_SRC" \
+    '    klass = MetaclassType.new(self, self, "Class", obj)' '    klass = MetaclassType.new(self, self, "Class", val)' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # A metaclass's own metaclass is Class: without it `Int32.class` is a metaclass of its own, with another id.
+  prove_mutation "a metaclass's metaclass is not Class" "$TOP_LEVEL_SRC" \
+    '    @program.types["Class"].as(ModuleType)' '    super' \
+    -- prelude_mutation pipeline_generic_ids || status=1
+  # A metaclass's parents are hosted's (MetaclassType#parents: the superclass's metaclass, Class, Value for Class):
+  # without them no metaclass is a Class, and `Class.same_as?` finds no overload for Object.class. (A generic
+  # instance's metaclass against a virtual metaclass takes the generic branch first, and a restricted generic instance
+  # takes its own metaclass, as hosted; each alone gives the other's answer, so neither is a mutation here.)
+  prove_mutation "a metaclass has no parents" "$REPO/src/compiler/types/intersect.iyi" \
+    '      return t.as(MetaclassType).parents' '      return [] of Type' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # `par(i).is_a?(K1)` (K1(T) < Par(T)) searches K1's instantiations, and an `if` narrows `o` by it; `base(i).is_a?(GB)`
+  # is GB's instances and subclasses. Without the search the `if`'s branch is unreachable (the program traps); without
+  # GB's instances the test is false for every receiver.
+  prove_mutation "a virtual receiver's is_a? of a generic does not search its instantiations" "$REPO/src/compiler/types/intersect.iyi" \
+    '    if base.is_a?(GenericInstanceType) && t2.is_a?(GenericClassType)' '    if false' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  prove_mutation "a generic class does not stand for its instances and subclasses" "$REPO/src/compiler/types/indirection.iyi" \
+    '    if type.is_a?(GenericClassType)' '    if false' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # A class method on a non-generic metaclass reads its own id for an implicit crystal_type_id (`Kid == Kid`).
+  prove_mutation "an implicit crystal_type_id in a class method reads the instance type's id" "$REPO/src/compiler/lower/primitives.iyi" \
+    '      meta = TypeQueries.metaclass?(ct.as(Type)) ? ct : TypeUnification.metaclass_of(ct.as(Type))' '      meta = ct' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # A method called on Class itself is Class's: named after Object, Class == Object reads Object.class's id twice.
+  prove_mutation "a method called on Class is owned by Object" "$REPO/src/compiler/lower/fun.iyi" \
+    '  return meta if TypeQueries.class_itself?(meta)' '  return meta if false' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  prove_mutation "a class method reached from Object or Class is named without its defining owner" "$REPO/src/compiler/lower/fun.iyi" \
+    '  return shown if defined_spell == shown && !(class_method && found.object_id != start.as(Type).object_id)' \
+    '  return shown if defined_spell == shown' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  prove_mutation "a receiverless call in a method of Class is refused" "$REPO/src/compiler/lower/call.iyi" \
+    ' || TypeQueries.class_itself?(ct)' '' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  prove_mutation "@type in a def typed on Class is Object" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      return scope.macro_scope_name if TypeQueries.class_itself?(scope)' '      nil' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # Array(String) copies Array's instance variables as it is made, so Pointer(String) is made right after it.
+  prove_mutation "a generic instance made after the declarations copies its generic's instance variables late" "$REPO/src/compiler/types/instances.iyi" \
+    '    inst.instance_vars if @program.declarations_resolved' '    nil' \
+    -- prelude_mutation pipeline_generic_ids || status=1
+  prove_mutation "an alias's value is not a declaration site" "$TOP_LEVEL_SRC" \
+    '    @program.record_alias_site(alias_type, @program.record_type_declaration(scope, [node.value] of ASTNode))' '    nil' \
+    -- prelude_mutation pipeline_generic_ids || status=1
+  prove_mutation "an alias a top-level path call names is not made ahead of the declarations" "$TOP_LEVEL_SRC" \
+    '        @program.record_top_level_alias(macro_scope.as(AliasType))' '        nil' \
+    -- prelude_mutation pipeline_generic_ids || status=1
+  prove_mutation "an instance variable's uninitialized type is not a declaration site" "$TOP_LEVEL_SRC" \
+    '      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)' '      nil' \
+    -- prelude_mutation pipeline_generic_ids || status=1
+elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  echo "  INVALID: the prelude fixture mutations have no passing baseline" >&2
+  status=1
 fi
 if [ "$pointer_baseline" -eq 1 ]; then
   prove_mutation "a proc pointer's call is not placed at the pointer" "$REPO/src/compiler/semantic/literal_expander.iyi" \

@@ -1,0 +1,122 @@
+# Class and the metaclasses of generic instances under the iyi prelude (bench/selfhost_pipeline_exercise.sh, 4k). Class
+# is Object's metaclass with Value as its superclass (program.cr 1551): a generic instance's class meets it, so
+# `Box(Int32) == Box(Int32)` takes Class#== (true, not Object#=='s false), and a metaclass's own metaclass is Class
+# (types.cr 3327), so `Int32.class.crystal_type_id` is Class's id. A generic instance's metaclass is tested before the
+# plain metaclass pairs in is_a? (type_intersect.cr), a virtual receiver's `is_a?(K1)` searches K1's instantiations, and
+# `is_a?(GB)` stands for GB's instances and subclasses (GenericClassType#including_types); an `if` narrows `o` to the
+# K1 instances (`K1(Int32)+`). A method called on Class itself is named `*Object::` with Class as its self
+# (`Class == Object` is false, `Object == Object` true, `same_as?` calls `own_id` with no receiver), and its `@type` is
+# Class (interpreter.cr 736: `puts Int32.class` prints "Class").
+class Class
+  def own_id : Int32
+    crystal_type_id
+  end
+
+  def same_as?(other : Class) : Bool
+    own_id == other.own_id
+  end
+end
+
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+class Par(T)
+end
+
+class K1(T) < Par(T)
+end
+
+class K2 < Par(Int32)
+end
+
+class K3 < Par(Int32)
+end
+
+class Base
+end
+
+class Kid < Base
+end
+
+class GB(T) < Base
+end
+
+class GD(T) < GB(T)
+end
+
+def par(i : Int32) : Par(Int32)
+  i == 0 ? K1(Int32).new : (i == 1 ? K2.new : K3.new)
+end
+
+def base(i : Int32) : Base
+  i == 0 ? Kid.new : (i == 1 ? GB(Int32).new : (i == 2 ? GB(String).new : GD(Int32).new))
+end
+
+# `==` on a generic instance's class, a generic parent's subclass and a non-generic base.
+b = Box.new(1)
+puts b.class == Box(Int32)
+puts Box(Int32) == Box(Int32)
+puts [1].class == Array(Int32)
+puts b.class != Box(Int32)
+puts par(1).class == K2
+puts par(2).class == K2
+c = base(1).class
+puts c == Kid
+puts c == GB(Int32)
+puts Kid == Kid
+puts 1.class == Int32
+
+# is_a? of a metaclass, against Class, Object.class and Reference.class too.
+puts GB(Int32).is_a?(Base.class)
+puts GB(Int32).is_a?(Class)
+puts Array(Int32).is_a?(Object.class)
+puts Array(Int32).is_a?(Reference.class)
+puts base(1).class.is_a?(GB(Int32).class)
+puts base(0).class.is_a?(GB(Int32).class)
+puts Kid.is_a?(Base.class)
+
+# is_a? of an uninstantiated generic on a virtual receiver.
+i = 0
+while i < 3
+  puts par(i).is_a?(K1)
+  i += 1
+end
+i = 0
+while i < 4
+  o = base(i)
+  puts o.is_a?(GB)
+  puts o.is_a?(GD)
+  i += 1
+end
+i = 0
+while i < 3
+  o = par(i)
+  if o.is_a?(K1)
+    puts o.class == K1(Int32)
+  else
+    puts "not K1"
+  end
+  i += 1
+end
+
+# Methods called on Class itself.
+puts Class == Object
+puts Object == Object
+puts Class == Class
+puts Int32.class
+puts Class
+puts Box(Int32).class
+puts Box(Int32).class == Box(Int32).class
+puts Int32.class == Class
+puts Class.same_as?(Object)
+puts Class.same_as?(Class)
+puts Int32.same_as?(Int32)
+puts Class === Int32
+
+# A metaclass's metaclass is Class. (Class's own id is not printed here: hosted's match for `o.is_a?(GB)` numbers the
+# unbound GB(T), which the port's leaves out; pipeline_generic_ids prints it.)
+puts Int32.class.crystal_type_id == Class.crystal_type_id
+puts Box(Int32).class.crystal_type_id == Class.crystal_type_id
+puts Class.crystal_type_id == Object.crystal_type_id

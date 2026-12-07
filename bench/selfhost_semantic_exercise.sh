@@ -1726,8 +1726,8 @@ prove_mutation "a number literal declared to a float type keeps its own type" "$
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a local declared over an existing one is accepted" "$SEM_MAIN" \
-  "       (local_already_declared?(target.as(Var).name, node) || ((outside = @declared_outside) && outside.includes?(target.as(Var).name)))" \
-  "       (false || ((outside = @declared_outside) && outside.includes?(target.as(Var).name)))" \
+  "    if (target = node.var).is_a?(Var) && local_already_declared?(target.as(Var).name, node)" \
+  "    if (target = node.var).is_a?(Var) && false" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

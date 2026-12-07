@@ -3,6 +3,7 @@ module compiler/semantic/closures
 import compiler/syntax/ast::{ASTNode, Assign, Block, Break, Call, Def, FunDef, InstanceVar, Next, NodeMap, ProcLiteral, Return, Self, TypeDeclaration, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
+import compiler/types/types::{ProcInstanceType}
 import compiler/semantic/main_visitor::{MainVisitor}
 
 pub enum FrameKind
@@ -216,16 +217,21 @@ pub class ClosureWalk < Visitor
 
   # A local declared with a type binds in its frame as an assignment does (hosted visit(TypeDeclaration) and
   # visit(UninitializedVar) declare the meta var in the scope). Unbound, a proc's write to the name made a local of
-  # the proc's own, and the declared variable never saw it.
+  # the proc's own, and the declared variable never saw it. Its type is the value's: hosted's meta var holds every
+  # value the scope assigns, which the declared type only bounds; a proc value of the declared proc type takes that
+  # type (restrict_type_to_freeze_type), as one with no value does.
   def visit(node : TypeDeclaration) : Bool
     var_node = node.var
     return true unless var_node.is_a?(Var)
     variable = var_node.as(Var)
+    declared = @visitor.type_of?(variable)
     if value = node.value
       value.accept(self)
-      bind_local(variable.name, @visitor.type_of?(value), @visitor.type_of?(variable))
+      value_type = @visitor.type_of?(value)
+      value_type = declared if value_type.is_a?(ProcInstanceType) && declared.is_a?(ProcInstanceType)
+      bind_local(variable.name, value_type, value_type || declared)
     else
-      bind_local(variable.name, nil, @visitor.type_of?(variable))
+      bind_local(variable.name, nil, declared)
     end
     false
   end
@@ -375,7 +381,7 @@ pub class ClosureWalk < Visitor
   def bound_cleanup_read?(reader : ClosureFrame, name : String) : Bool
     return false unless cleanup?(reader)
     if reads = @visitor.defer_reads[reader.node]?
-      return reads.has_key?(name)
+      return reads.includes?(name)
     end
     false
   end

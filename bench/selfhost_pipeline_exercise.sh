@@ -1429,14 +1429,13 @@ prove_mutation "a generic class's new made from its parent's initialize forwards
   "$REPO/src/compiler/semantic/new.iyi" \
   '    made.block_arg = init.block_arg if init.uses_block_arg?' '    made.block_arg = init.block_arg' -- \
   builds_mutation_check pipeline_block_forward "$FORWARD_REFUSED" || status=1
-prove_mutation "a generated new made when called never takes its initialize's block" \
+prove_mutation "a new's lookup walks past the class's own news, so a call without a block finds a parent's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if name == "new" && rec_type.is_a?(MetaclassType)' '    if false' -- \
+  '      return if initializer && !result.empty?' '      return if false' -- \
   refuses_with_mutation_check pipeline_unyielded_block_new_broken "'Needs.new' is expected to be invoked with a block" || status=1
-prove_mutation "a generic instance's new is not made from its generic type's initialize" \
+prove_mutation "a generic instance's new lookup walks past its generic type's own news" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      own = own.as(GenericClassInstanceType).generic_type if own.is_a?(GenericClassInstanceType)' \
-  '      own = own.as(GenericClassInstanceType).generic_type if false' -- \
+  '      return if initializer && !result.empty?' '      return if false' -- \
   refuses_with_mutation_check pipeline_unyielded_block_new_generic_broken "'Holds(Int32).new' is expected to be invoked with a block" || status=1
 prove_mutation "a lone tuple input is not unpacked across an unread block's parameters" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -1522,10 +1521,10 @@ prove_mutation "a closured variable's type is its last assignment, not the merge
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      @variable.type = program.type_merge(@assigned_types)' '      @variable.type = @assigned_types.last' -- \
   builds_mutation_check pipeline_closure_widen "not ported: variable 'z' is captured" || status=1
-prove_mutation "a declared local a later proc literal writes is read at its value's type" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          stored = decl_type if uses.proc_write' '          stored = decl_type if false' -- \
-  builds_mutation_check pipeline_closure_widen "not ported: variable 'd' is captured" || status=1
+prove_mutation "a declared local's closured type is its declared type, not the union of its values" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      bind_local(variable.name, value_type, value_type || declared)' '      bind_local(variable.name, value_type, declared)' -- \
+  builds_mutation_check pipeline_closure_widen "not ported: variable 'wide' is captured" || status=1
 prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
   '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
   builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
@@ -1587,10 +1586,6 @@ closure_panic_check() {
   echo "  $stem: $CLOSURE_PANIC"
   return 1
 }
-closure_panic_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/closure_panic_tool" || return 2
-  closure_panic_check "$WORK/closure_panic_tool$EXE"
-}
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_closure_widen; then
     echo "  pipeline_closure_widen runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_widen.runcheck.typed.out")"
@@ -1611,8 +1606,9 @@ fi
 # variable only cleanups close over keeps the scope's narrowing, since a cleanup runs as the scope is left, and a
 # cleanup's own reads take every type the scope assigns the variable (iyi_defer_read?). The port refused each shape of
 # pipeline_closure_defer by name; it builds it, and the run check compares its output with hosted's. Its broken copy
-# reads a declared local a later cleanup assigns before the scope assigns it again, as the declared union, which both
-# refuse. pipeline_closure_defer_panic panics, so the cleanup's proc runs and reports what it read by its exit status.
+# reads a declared local a later cleanup assigns before the scope assigns it again, as the union of the values it is
+# assigned, which both refuse. pipeline_closure_defer_panic panics, so the cleanup's proc runs and reports what it read
+# by its exit status.
 # pipeline_proc_redeclare_broken declares in a proc literal a name its scope binds (hosted's proc visitor starts with
 # the scope's meta vars), which both refuse.
 for pair in "closure_defer:undefined method 'size' for Int32 (compile-time type is (Int32 | String))" \
@@ -1648,19 +1644,17 @@ prove_mutation "a defer cleanup closes over a variable as an ordinary proc does"
   builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
 prove_mutation "a defer cleanup reads a declared local at the scope's type where it stands" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          if uses.mutably' '          if false' -- \
+  '        if (uses = later_proc_uses(node, v.name, statements, statement_index)) && uses.mutably' \
+  '        if (uses = later_proc_uses(node, v.name, statements, statement_index)) && false' -- \
   builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
 prove_mutation "a defer cleanup's own narrowing of a local is checked as the scope's type" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '      return reads.has_key?(name)' '      return false' -- \
+  '      return reads.includes?(name)' '      return false' -- \
   builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
-prove_mutation "a declared local a later defer cleanup writes is read at its value's type" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          stored = decl_type if uses.proc_write' '          stored = decl_type if false' -- \
-  refuses_with_mutation_check pipeline_closure_defer_broken "undefined method 'size' for Int32" || status=1
 prove_mutation "a proc literal's body may declare a name its scope binds" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    inner.declared_outside = fun_vars.keys.to_set' '    inner.declared_outside = nil' -- \
+  '    if (target = node.var).is_a?(Var) && local_already_declared?(target.as(Var).name, node)' \
+  '    if (target = node.var).is_a?(Var) && false' -- \
   refuses_with_mutation_check pipeline_proc_redeclare_broken "variable 'x' already declared" || status=1
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer; then
@@ -1675,10 +1669,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_closure_defer_panic does not exit as hosted's"
     status=1
   fi
-  prove_mutation "a defer cleanup's proc reads a local the scope assigns after it at the scope's type at the defer" \
-    "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        fun_vars[name] = read_type if fun_vars.has_key?(name)' '        nil' -- \
-    closure_panic_mutation_check || status=1
 else
   host_limited "selfhost_pipeline: pipeline_closure_defer's run checks need a host that runs the programs it builds"
 fi

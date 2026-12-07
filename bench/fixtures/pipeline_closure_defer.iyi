@@ -43,8 +43,19 @@ def cleanup_reads
   puts d
 end
 
+# The variable's type is the union of the values it is assigned, which its declared type only bounds: no read takes
+# the Nil the declaration allows.
+def wide_declared
+  w : Int32 | String | Nil = 1
+  defer puts [w].class
+  defer w = "zz"
+  puts [w].class
+  w = 2
+end
+
 narrowed
 reassigned
 nilable
 undeclared
 cleanup_reads
+wide_declared

@@ -1,8 +1,8 @@
 # Closured variables whose every read has the type of all their assignments, so the port's flow types agree with
 # hosted's: a captured block writing the type the variable has, a variable assigned twice before a proc captures
 # it, a proc reading a variable a loop assigns, a captured block that a later call runs again, a union assigned one
-# of its own members in a closure, declared locals a proc writes (the declared union is every read's type), and
-# `+=` in a proc literal.
+# of its own members in a closure, declared locals a proc writes (every read's type is the union of the values the
+# local is assigned, which its declared type only bounds: `[wide].class` names it), and `+=` in a proc literal.
 # pipeline_closure_widen_refused writes a new type, which the port refuses by name.
 def cap(&block)
   block.call
@@ -56,6 +56,11 @@ pd = -> { d = "s" }
 puts d
 pd.call
 puts d
+wide : Int32 | String | Nil = 1
+pwide = -> { wide = "s" }
+puts [wide].class
+pwide.call
+puts wide
 n = 0
 pn = -> { n += 2 }
 pn.call

@@ -79,7 +79,7 @@ selfhost_default_values_exercise             34    # linux 28 (n=2, host-limited
 selfhost_diagnostic_total_exercise           10    # linux 8 (n=2, host-limited); darwin 2 (n=2); windows 16 (n=2, host-limited)
 selfhost_enum_primitive_exercise             75    # linux 75 (n=2); darwin 26 (n=3); windows 73 (n=2)
 selfhost_external_address_exercise           73    # linux 63 (n=2); darwin 23 (n=3); windows 121 (n=2)
-selfhost_fixed_point_exercise                437   # linux 437 on tasus (20 cores, 2026-12-05: three stages, the proof's three, samples; not yet a CI run); darwin 183 (n=4); windows host-limited
+selfhost_fixed_point_exercise                437   # linux 437 (n=1, tasus, 20 cores, 2026-12-05: three stages, the proof's three, samples; not yet a CI run); darwin 183 (n=4); windows host-limited
 selfhost_formatter_exercise                  485   # linux 403 (n=2); darwin 184 (n=3); windows 808 (n=2)
 selfhost_iyimod_exercise                     147   # linux 147 (n=2); darwin 52 (n=2); windows 165 (n=2)
 selfhost_lexer_exercise                      22    # linux 14 (n=2); darwin 10 (n=2); windows 37 (n=2)

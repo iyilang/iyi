@@ -518,6 +518,37 @@ check("a deal that drops one gate is refused", bool(deal_problems(rows[1:], on_d
 check("a deal that puts one gate in two shards is refused", bool(deal_problems(rows + rows[:1], on_disk, shards)),
       "the check accepted a gate in two shards")
 
+# A weight is the largest of a gate's host shares, as the weights file's header
+# says; a row left at one host's seconds deals by that host alone.
+weights_text = (ROOT / "bench" / "selfhost_gates.weights").read_text(encoding="utf-8")
+formula = re.search(r"max\(linux, darwin \* (\d+) / (\d+),\s*#\s*windows \* (\d+) / (\d+)\)", weights_text)
+
+
+def share_problems(text):
+    problems = []
+    darwin, windows = int(formula.group(1)) / int(formula.group(2)), int(formula.group(3)) / int(formula.group(4))
+    for found in re.finditer(r"^(\S+)\s+(\d+)\s+#\s*(.*)$", text, re.M):
+        gate, weight, note = found.group(1), int(found.group(2)), found.group(3)
+        hosts = {host: int(n.group(1)) for host in ("linux", "darwin", "windows")
+                 for n in [re.search(rf"\b{host} (\d+) \(n=", note)] if n}
+        if gate not in on_disk or not hosts:
+            continue
+        share = round(max(hosts.get("linux", 0), hosts.get("darwin", 0) * darwin, hosts.get("windows", 0) * windows))
+        # The rows round each host's median, so a share may differ by one.
+        if abs(weight - share) > 1:
+            problems.append(f"{gate}: weight {weight}, largest host share {share}")
+    return problems
+
+
+check("each measured weight is its gate's largest host share",
+      formula is not None and not share_problems(weights_text),
+      "\n".join(share_problems(weights_text)) if formula else "no max(linux, darwin * A / B, windows * C / D) in the header")
+linux_only = re.sub(r"^(selfhost_macros_exercise\s+)\d+(\s+#.*\blinux (\d+) \(n=)",
+                    lambda m: m.group(1) + m.group(3) + m.group(2), weights_text, count=1, flags=re.M)
+check("a weight left at its Linux seconds is refused",
+      formula is not None and linux_only != weights_text and bool(share_problems(linux_only)),
+      "the check accepted selfhost_macros_exercise weighed by Linux alone")
+
 # The lanes hold a memory limit. bench/selfhost_gates.memory is each gate's largest process, and what a shard's
 # lanes can hold at one moment, the largest gate of each lane, is within SELFHOST_LANE_MEMORY_MB.
 memory_file = ROOT / "bench" / "selfhost_gates.memory"

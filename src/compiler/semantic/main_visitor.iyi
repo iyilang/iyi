@@ -537,6 +537,10 @@ pub class MainVisitor < TypeNodeHost
   # Set while a definition-site probe (definition_typing.iyi) is typed: a top-level statement the top-level pass
   # never saw, so a macro its call names is one hosted's main pass meets unexpanded (expand_macro).
   @in_definition_probe = false
+  # The statement list being typed and the index of the statement in it (visit(Expressions)), so a declaration can
+  # look at the statements after it (proc_written_later?).
+  @statements : Array(ASTNode)? = nil
+  @statement_index : Int32 = 0
   # The instantiations whose body typing is in progress, by key (receiver, def
   # name, argument types). A key typed again is a recursive call: it takes the
   # declared return type, or is refused. Shared with a fun body's visitor.
@@ -2688,7 +2692,24 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Whether a proc literal in a statement after `declaration`, in the statement list it heads, assigns the local
+  # `name` (ProcWrites).
+  def proc_written_later?(declaration : TypeDeclaration, name : String, statements : Array(ASTNode)?, at : Int32) : Bool
+    list = statements
+    return false if list.nil? || at >= list.size || list[at].object_id != declaration.object_id
+    writes = ProcWrites.new(name)
+    i = at + 1
+    while i < list.size
+      list[i].accept(writes)
+      return true if writes.found
+      i += 1
+    end
+    false
+  end
+
   def visit(node : TypeDeclaration) : Bool
+    statements = @statements
+    statement_index = @statement_index
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
     type_node_system(@program)
@@ -2768,6 +2789,10 @@ pub class MainVisitor < TypeNodeHost
       if node.var.is_a?(Var)
         v = node.var.as(Var)
         stored = proc_compatible ? decl_type : val_type
+        # Hosted check_mutably_closured: a declared local that a later proc literal assigns is mutably closured, and
+        # every read of it takes its meta var's type, the declared one (freeze_type). Read at the value's type, the
+        # proc's write of another member of the union was read back as the first value.
+        stored = decl_type if proc_written_later?(node, v.name, statements, statement_index)
         @vars[v.name] = stored
         # The declaration node keeps its written type; flow and storage start
         # at the initializer's type, as hosted type_assign does.
@@ -3251,6 +3276,8 @@ pub class MainVisitor < TypeNodeHost
           outer_imports = @program.current_imports
           outer_import_defs = @program.current_import_defs
           enter_file_scope(exp) if @current_def.nil?
+          @statements = node.expressions
+          @statement_index = i
           if i == node.expressions.size - 1
             exp.accept(self)
             last_type = child_type(exp)
@@ -9060,6 +9087,50 @@ class TypeOfFinder < Visitor
 
   def visit(node : TypeOf) : Bool
     @found = true
+    false
+  end
+end
+
+# Whether a proc literal assigns the local `name` in the walked statements: not one of its own parameters, nor a
+# block parameter's name, and not in a nested def or type, whose locals are their own.
+class ProcWrites < Visitor
+  getter found : Bool = false
+  @inside : Int32 = 0
+
+  def initialize(@name : String)
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    return false if node.def.args.any? { |arg| arg.name == @name }
+    @inside += 1
+    node.def.body.accept(self)
+    @inside -= 1
+    false
+  end
+
+  def visit(node : Block) : Bool
+    !node.args.any? { |arg| arg.name == @name }
+  end
+
+  def visit(node : Assign) : Bool
+    target = node.target
+    @found = true if @inside > 0 && target.is_a?(Var) && target.as(Var).name == @name
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : FunDef) : Bool
+    false
+  end
+
+  def visit(node : ClassDef) : Bool
+    false
+  end
+
+  def visit(node : ModuleDef) : Bool
     false
   end
 end

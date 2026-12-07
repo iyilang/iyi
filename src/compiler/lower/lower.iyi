@@ -40,7 +40,7 @@ import compiler/ir/inst::{Block, CallConv}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/typer::{LowerTyper, passed_by_value?}
-import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualType}
+import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar}
 import compiler/lower/locals::{preallocate_locals}
 import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun}
@@ -1814,14 +1814,22 @@ pub def codegen_is_a(low : Lowerer, node : IsA) : Nil
   if const_t.nil?
     refuse_port("lower: is_a? of #{ot.full_name}: the restriction has no analysed type (hosted codegen.cr: codegen_type_filter)")
   end
-  ct = TypeIndirection.remove_indirection(const_t.as(Type))
-  if ct.is_a?(MetaclassType)
-    ct = ct.as(MetaclassType).instance_type
+  # Hosted codegen_type_filter (codegen.cr 2185-2203): the value's type filtered by the restriction (`filter_by`,
+  # common_descendent) is matched against the value's type id. A restriction written `Kid.class` is typed Kid.class or
+  # Kid+.class, so a metaclass value (`c.is_a?(Kid.class)` on a Base+.class, `Kid.is_a?(Base.class)`) is filtered as one.
+  # The restriction is filtered as written and its indirection removed by the match (match.cr 4-5): `o.is_a?(GB)`
+  # on a Base+ filters to GB, whose including types (GB(T) among them) the match function compares one by one.
+  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, const_t.as(Type))
+  # No common descendent: hosted cleanup folds the test to false (cleanup_transformer.cr transform_is_a_or_responds_to).
+  if filtered.nil?
+    low.last = int1(low, 0_i64)
+    return
   end
-  ct = TypeQueries.virtual_type(ct)
-  is_union_or_virtual = mixed_union_type?(ot) || ot.is_a?(ReferenceUnionType) || ot.is_a?(NilableType) || ot.is_a?(NilableReferenceUnionType) || ot.is_a?(NilableProcType) || ot.is_a?(VirtualType)
-  if !is_union_or_virtual && !ct.is_a?(VirtualType) && !ct.is_a?(UnionType)
-    if low.type_ids.type_id(ct) == low.type_ids.type_id(ot)
+  ft = filtered.as(Type)
+  fr = TypeIndirection.remove_indirection(ft)
+  is_union_or_virtual = mixed_union_type?(ot) || ot.is_a?(ReferenceUnionType) || ot.is_a?(NilableType) || ot.is_a?(NilableReferenceUnionType) || ot.is_a?(NilableProcType) || ot.is_a?(VirtualType) || ot.is_a?(VirtualMetaclassType)
+  if !is_union_or_virtual && !fr.is_a?(VirtualType) && !fr.is_a?(UnionType) && !fr.is_a?(VirtualMetaclassType)
+    if low.type_ids.type_id(fr) == low.type_ids.type_id(ot)
       low.last = int1(low, 1_i64)
     else
       low.last = int1(low, 0_i64)
@@ -1829,7 +1837,7 @@ pub def codegen_is_a(low : Lowerer, node : IsA) : Nil
     return
   end
   tid = type_id_of_value(low, node.obj, obj_val, ot)
-  low.last = match_type_id(low, ot, ct, tid)
+  low.last = match_type_id(low, ot, ft, tid)
 end
 
 # Evaluates a cast's operand. For a stored by-value union variable, returns its storage pointer
@@ -1938,7 +1946,9 @@ pub def codegen_nilable_cast(low : Lowerer, node : NilableCast) : Nil
   resulting_type = TypeIndirection.remove_indirection(res_t.as(Type))
   nil_t = low.analysed.program.nil_type
 
-  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_type)
+  # Hosted filters by the written type (`obj_type.filter_by(to_type)`); the match and the casts remove its indirection:
+  # `o.as?(GB)` on a Base+ is GB, matched as GB's including union member by member (GB(T) among them).
+  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_raw.as(Type))
   if filtered.nil?
     low.last = upcast(low, llvm_nil(low), nil_t, resulting_type)
     return

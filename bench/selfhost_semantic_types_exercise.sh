@@ -201,8 +201,8 @@ prove_mutation "left alias removal bypassed in intersect" "$INTERSECT_FILE" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "Void return cast to Nil bypassed in proc_of" "$REPO/src/compiler/types/instances.iyi" \
-  "    ret = @program.nil_type if return_type.is_a?(VoidType)" \
+prove_mutation "Void return cast to Nil bypassed in proc_of" "$REPO/src/compiler/types/types.iyi" \
+  "    ret = program.nil_type if return_type.is_a?(VoidType)" \
   "    ret = return_type if false" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -313,8 +313,10 @@ prove_mutation "unbound? true on a generic instance" "$REPO/src/compiler/types/t
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module with includers stands for itself" "$REPO/src/compiler/types/indirection.iyi" \
-  "        return including" \
-  "        return type" \
+  "      if including = TypeIntersect.including_union(type.program, type)
+        return including" \
+  "      if including = TypeIntersect.including_union(type.program, type)
+        return type" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

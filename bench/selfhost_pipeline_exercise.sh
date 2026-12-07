@@ -2017,7 +2017,7 @@ echo "== 4k. Declarations in the order hosted reads the program, and R-3"
 # other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
 # sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
 # below are caught on Linux as on darwin.
-DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179"
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179 lower_virtual_metaclass_generic:148 lower_metaclass_is_a:117 lower_restrict_splat_self:43 lower_generic_subclass_order:71 lower_builtin_instance_ids:109"
 DECL_TARGET=()
 [ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
 # decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
@@ -2068,6 +2068,155 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   done
 else
   host_limited "selfhost_pipeline: the declaration-order programs run on macOS arm64 and Linux x86_64 only"
+fi
+# The type ids under the iyi prelude (llvm_id.cr): pipeline_prelude_type_ids prints the ids of a named tuple, a static
+# array, a proc, classes, structs, generic instances and metaclasses (a virtual one too), the prelude's pointer
+# instances and a named tuple's metaclass, and the metaclass tests, which the prelude's own named tuples, static arrays,
+# procs and pointers decide with the program's. Its output must be hosted's.
+# prelude_ids_run TOOL: 0 when TOOL's executable prints what hosted's prints ($WORK/prelude_ids.hosted.out); 1 when
+# TOOL refuses the program by name or its executable prints otherwise; 2 when either fails another way.
+prelude_ids_run() {
+  local tool="$1" rc=0
+  rm -f "$WORK/prelude_ids$EXE"
+  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_ids$EXE" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/prelude_ids.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/prelude_ids$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/prelude_ids.log"; then
+      echo "decisive: pipeline_prelude_type_ids refused: $(grep '^iyi-compile-native: ' "$WORK/prelude_ids.log" | head -1 | cut -c1-160)"
+      return 1
+    fi
+    return 2
+  fi
+  run_fixture "$WORK/prelude_ids$EXE" prelude_ids || return 2
+  [ "$RUN_KIND" = exit ] || return 2
+  pipeline_outputs_equal "$RUN_STATUS" 0 "$WORK/prelude_ids.out" "$WORK/prelude_ids.hosted.out" && return 0
+  echo "decisive: pipeline_prelude_type_ids prints $(tr '\n' ' ' < "$WORK/prelude_ids.out" | cut -c1-160)"
+  return 1
+}
+# prelude_ids_mutation: prelude_ids_run with the tool rebuilt from the patched source.
+prelude_ids_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/prelude_ids_tool" || return 2
+  prelude_ids_run "$WORK/prelude_ids_tool$EXE"
+}
+# A non-virtual `.class` lowers to a load of its metaclass's type-id global, and no program the port builds reads
+# that value apart from its static type: `crystal_type_id` and `==` on such a metaclass fold, and storing it in a
+# union or a wider metaclass is not ported. So its lowering is checked in the module: the tuple and named tuple
+# metaclass ids pipeline_prelude_type_ids loads (each global, with its count) are hosted's (--single-module
+# --emit llvm-ir).
+prelude_class_loads() { grep -o 'load i32, ptr @"[^"]*Tuple[^"]*\.class:type_id"' "$1" | sort | uniq -c; }
+prelude_class_run() {
+  local tool="$1"
+  rm -f "$WORK/prelude_class.ll"
+  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi" -o "$WORK_NATIVE/prelude_class.ll" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --emit ir) > "$WORK/prelude_class.log" 2>&1 || return 2
+  prelude_class_loads "$WORK/prelude_class.ll" > "$WORK/prelude_class.port.loads"
+  cmp -s "$WORK/prelude_class.port.loads" "$WORK/prelude_class.hosted.loads" && return 0
+  echo "decisive: pipeline_prelude_type_ids's module loads$(tr -s ' \n' ' ' < "$WORK/prelude_class.port.loads" | cut -c1-200)"
+  return 1
+}
+prelude_class_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/prelude_class_tool" || return 2
+  prelude_class_run "$WORK/prelude_class_tool$EXE"
+}
+prelude_ids_baseline=0
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/prelude_ids.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi") \
+       > "$WORK/prelude_ids.hosted.log" 2>&1 && run_fixture "$WORK/prelude_ids.hosted$EXE" prelude_ids.hosted &&
+     [ "$RUN_KIND" = exit ] && [ "$RUN_STATUS" = 0 ]; then
+    rc=0; prelude_ids_run "$WORK/tool$EXE" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      prelude_ids_baseline=1
+      echo "  pipeline_prelude_type_ids prints the type ids hosted prints"
+    else
+      echo "  FAIL: pipeline_prelude_type_ids does not print what hosted prints (rc $rc)"
+      cat "$WORK/prelude_ids.log"
+      status=1
+    fi
+  else
+    echo "  FAIL: the hosted build of pipeline_prelude_type_ids does not run ($RUN_KIND $RUN_STATUS)"
+    cat "$WORK/prelude_ids.hosted.log"
+    status=1
+  fi
+fi
+prelude_class_baseline=0
+if [ "$prelude_ids_baseline" -eq 1 ]; then
+  mkdir -p "$WORK/prelude_class_h"
+  if (cd "$REPO" && "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/prelude_class_h/hosted$EXE" \
+       "$REPO_NATIVE/bench/fixtures/pipeline_prelude_type_ids.iyi") > "$WORK/prelude_class.hosted.log" 2>&1 &&
+     prelude_class_loads "$WORK/prelude_class_h/hosted.ll" > "$WORK/prelude_class.hosted.loads" &&
+     grep -Fq '@"NamedTuple(a: Int32, b: Char).class:type_id"' "$WORK/prelude_class.hosted.loads"; then
+    rc=0; prelude_class_run "$WORK/tool$EXE" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      prelude_class_baseline=1
+      echo "  pipeline_prelude_type_ids's module loads the tuple and named tuple metaclass ids hosted's loads"
+    else
+      echo "  FAIL: pipeline_prelude_type_ids's module does not load hosted's tuple metaclass ids (rc $rc)"
+      cat "$WORK/prelude_class.hosted.loads" "$WORK/prelude_class.port.loads" "$WORK/prelude_class.log" 2>/dev/null | awk 'NR<=20'
+      status=1
+    fi
+  else
+    echo "  FAIL: hosted's module of pipeline_prelude_type_ids loads no NamedTuple(a: Int32, b: Char).class id"
+    awk 'NR<=12' "$WORK/prelude_class.hosted.log"
+    status=1
+  fi
+fi
+# Class and the metaclasses of generic instances (pipeline_class_metaclass: `==`, is_a? of a metaclass and of an
+# uninstantiated generic, Class and virtual metaclasses as Object and Value, method calls on Class itself, Class's id),
+# the ids of generic instances made in hosted's declaration order (pipeline_generic_ids: aliases, `uninitialized`,
+# prelude instances the program alone names), matches against an uninstantiated generic class (pipeline_generic_match:
+# `as?`, `when`, a restricted def; the ids they number), and calls on a value narrowed to a generic class
+# (pipeline_generic_narrow: they dispatch over its including types). Each prints what hosted's prints; its header says why.
+PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow"
+# prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
+# ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
+# fails another way.
+prelude_run() {
+  local tool="$1" fixture="$2" rc=0
+  rm -f "$WORK/$fixture.prelude$EXE"
+  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.prelude$EXE" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/$fixture.prelude.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.prelude$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.prelude.log"; then
+      echo "decisive: $fixture refused: $(grep '^iyi-compile-native: ' "$WORK/$fixture.prelude.log" | head -1 | cut -c1-160)"
+      return 1
+    fi
+    return 2
+  fi
+  run_fixture "$WORK/$fixture.prelude$EXE" "$fixture.prelude" || return 2
+  if [ "$RUN_KIND" = signal ]; then
+    echo "decisive: $fixture ends by signal $RUN_STATUS, hosted's exits 0"
+    return 1
+  fi
+  [ "$RUN_KIND" = exit ] || return 2
+  pipeline_outputs_equal "$RUN_STATUS" 0 "$WORK/$fixture.prelude.out" "$WORK/$fixture.prelude.hosted.out" && return 0
+  echo "decisive: $fixture prints $(tr '\n' ' ' < "$WORK/$fixture.prelude.out" | cut -c1-160)"
+  return 1
+}
+# prelude_mutation FIXTURE: prelude_run with the tool rebuilt from the patched source.
+prelude_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/prelude_tool" || return 2
+  prelude_run "$WORK/prelude_tool$EXE" "$1"
+}
+prelude_runs_baseline=0
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  prelude_runs_baseline=1
+  for fixture in $PRELUDE_RUNS; do
+    if ! (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/$fixture.prelude.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
+         > "$WORK/$fixture.prelude.hosted.log" 2>&1 || ! run_fixture "$WORK/$fixture.prelude.hosted$EXE" "$fixture.prelude.hosted" ||
+       [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != 0 ]; then
+      echo "  FAIL: the hosted build of $fixture does not run ($RUN_KIND $RUN_STATUS)"
+      cat "$WORK/$fixture.prelude.hosted.log"
+      status=1; prelude_runs_baseline=0; continue
+    fi
+    rc=0; prelude_run "$WORK/tool$EXE" "$fixture" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture prints what hosted prints"
+    else
+      echo "  FAIL: $fixture does not print what hosted prints (rc $rc)"
+      cat "$WORK/$fixture.prelude.log"
+      status=1; prelude_runs_baseline=0
+    fi
+  done
 fi
 
 # R-3 (SPEC.md): a `.iyi` file may not replace a method or a macro another file or the prelude wrote. Each refusal
@@ -2283,8 +2432,179 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a macro def returning its type's name is not copied onto a subclass's metaclass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    copies_macro_defs = base_matches.matches.any?' '    copies_macro_defs = !metaclass && base_matches.matches.any?' \
     -- decl_mutation lower_virtual_metaclass_name 179 || status=1
+  # `is_a?` with a metaclass restriction filters the value's type by the metaclass (codegen.cr codegen_type_filter);
+  # restricted by its instance type instead, Own.class leaves no common descendent with Base+.class and the test is
+  # false, both where an `if` folds it (static_is_a) and where it is lowered (codegen_is_a).
+  prove_mutation "an if folds is_a? with a metaclass restriction as its instance type" "$REPO/src/compiler/lower/call.iyi" \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct)' \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct.is_a?(MetaclassType) ? ct.as(MetaclassType).instance_type : ct)' \
+    -- decl_mutation lower_metaclass_is_a 117 || status=1
+  prove_mutation "is_a? with a metaclass restriction is lowered as its instance type" "$REPO/src/compiler/lower/lower.iyi" \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, const_t.as(Type))' \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, const_t.is_a?(MetaclassType) ? const_t.as(MetaclassType).instance_type : const_t.as(Type))' \
+    -- decl_mutation lower_metaclass_is_a 117 || status=1
+  # `self` in a splatted restriction of a macro def copied onto Kid is Base, as outside a splat; read as the copy's
+  # owner, the tuple does not match on Kid and the other overload answers (49).
+  prove_mutation "a splatted restriction reads self as the copy's owner" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '        inner = ArgRestriction.restrict_argument(ts, scope, type_var, types[i], owner, free, bound, self_type)' \
+    '        inner = ArgRestriction.restrict_argument(ts, scope, type_var, types[i], owner, free, bound)' \
+    -- decl_mutation lower_restrict_splat_self 43 || status=1
+  # A class written under a generic instance joins the instance's subclasses when its superclass is resolved; left
+  # out, it is numbered after the generic family.
+  prove_mutation "a class written under a generic instance does not join the instance's subclasses" "$TOP_LEVEL_SRC" \
+    '      owner.set_superclass(resolved, owner.superclass_display) unless old == resolved' \
+    '      owner.set_superclass(resolved, owner.superclass_display, false) unless old == resolved' \
+    -- decl_mutation lower_generic_subclass_order 71 || status=1
+  # A proc literal's type and a named tuple are the program's one instance of their spelling, recorded under their
+  # generic (hosted program.proc_of, named_tuple_of); made apart, each is numbered after Object in the metaclass walk.
+  prove_mutation "a proc literal's type is made apart from Proc's instances" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      set_type(node, TypeQueries.proc_of(@program, arg_types, final))' \
+    '      set_type(node, ProcInstanceType.new(@program, arg_types, final))' \
+    -- decl_mutation lower_builtin_instance_ids 109 || status=1
+  prove_mutation "a named tuple is made apart from NamedTuple's instances" "$REPO/src/compiler/types/instances.iyi" \
+    '    TypeQueries.named_tuple_of(@program, entries)' \
+    '    NamedTupleInstanceType.new(@program, entries)' \
+    -- decl_mutation lower_builtin_instance_ids 109 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
+  status=1
+fi
+if [ "$prelude_ids_baseline" -eq 1 ]; then
+  prove_mutation "a built-in instance is not recorded among its generic's instances" "$REPO/src/compiler/types/types.iyi" \
+    '    generic.instantiated_types << inst' \
+    '    generic.builtin_instances[key] = inst' \
+    -- prelude_ids_mutation || status=1
+  # Hosted's declarations walk makes the pointer instances the prelude's written types name in source order; made
+  # kind by kind (every fun, then every instance variable), the concurrency lib's Void* comes before hash.iyi's
+  # Pointer(Int32), and every later pointer id and Pointer(Int32).class move.
+  prove_mutation "the declarations' written types are not resolved in source order" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    @type_declaration_sites << site' \
+    '    nil' \
+    -- prelude_ids_mutation || status=1
+  # `.class` on a named tuple is the metaclass of its instance (hosted scope.metaclass): typed as a module type's only,
+  # the primitive has no type and the program is refused; lowered as the generic's, the module loads
+  # NamedTuple(T)'s metaclass id where hosted's loads the instance's (prelude_class_run).
+  prove_mutation "a generic instance's class primitive is typed only for a module type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        if meta = type_node_metaclass(sc)' \
+    '        if (meta = type_node_metaclass(sc)) && !sc.is_a?(GenericInstanceType)' \
+    -- prelude_ids_mutation || status=1
+fi
+if [ "$prelude_class_baseline" -eq 1 ]; then
+  prove_mutation "a generic instance's class primitive is lowered to its generic's metaclass" "$REPO/src/compiler/lower/primitives.iyi" \
+    '      meta = t1.is_a?(GenericClassInstanceType) ? t1.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(t1)' \
+    '      meta = t1.is_a?(GenericClassInstanceType) ? TypeUnification.metaclass_of(t1.as(GenericClassInstanceType).generic_type) : TypeUnification.metaclass_of(t1)' \
+    -- prelude_class_mutation || status=1
+fi
+if [ "$prelude_runs_baseline" -eq 1 ]; then
+  # Class is Object's metaclass with Value as its superclass; made Value's metaclass, a generic instance's class
+  # does not meet it and `Box(Int32) == Box(Int32)` takes Object#== (false).
+  prove_mutation "Class is Value's metaclass" "$TOP_LEVEL_SRC" \
+    '    klass = MetaclassType.new(self, self, "Class", obj)' '    klass = MetaclassType.new(self, self, "Class", val)' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # A metaclass's own metaclass is Class: without it `Int32.class` is a metaclass of its own, with another id.
+  prove_mutation "a metaclass's metaclass is not Class" "$TOP_LEVEL_SRC" \
+    '    @program.types["Class"].as(ModuleType)' '    super' \
+    -- prelude_mutation pipeline_generic_ids || status=1
+  # A metaclass's parents are hosted's (MetaclassType#parents: the superclass's metaclass, Class, Value for Class):
+  # without them no metaclass is a Class, and `Class.same_as?` finds no overload for Object.class. (A generic
+  # instance's metaclass against a virtual metaclass takes the generic branch first, and a restricted generic instance
+  # takes its own metaclass, as hosted; each alone gives the other's answer, so neither is a mutation here.)
+  prove_mutation "a metaclass has no parents" "$REPO/src/compiler/types/intersect.iyi" \
+    '      return t.as(MetaclassType).parents' '      return [] of Type' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # `par(i).is_a?(K1)` (K1(T) < Par(T)) searches K1's instantiations, and an `if` narrows `o` by it; `base(i).is_a?(GB)`
+  # is GB's instances and subclasses. Without the search the `if`'s branch is unreachable (the program traps); without
+  # GB's instances the test is false for every receiver.
+  prove_mutation "a virtual receiver's is_a? of a generic does not search its instantiations" "$REPO/src/compiler/types/intersect.iyi" \
+    '    if base.is_a?(GenericInstanceType) && t2.is_a?(GenericClassType)' '    if false' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  prove_mutation "a generic class does not stand for its instances and subclasses" "$REPO/src/compiler/types/indirection.iyi" \
+    '    if type.is_a?(GenericClassType)' '    if false' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # A class method on a non-generic metaclass reads its own id for an implicit crystal_type_id (`Kid == Kid`).
+  prove_mutation "an implicit crystal_type_id in a class method reads the instance type's id" "$REPO/src/compiler/lower/primitives.iyi" \
+    '      meta = TypeQueries.metaclass?(ct.as(Type)) ? ct : TypeUnification.metaclass_of(ct.as(Type))' '      meta = ct' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # A method called on Class itself is Class's: named after Object, Class == Object reads Object.class's id twice.
+  prove_mutation "a method called on Class is owned by Object" "$REPO/src/compiler/lower/fun.iyi" \
+    '  return meta if TypeQueries.class_itself?(meta)' '  return meta if false' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  prove_mutation "a class method reached from Object or Class is named without its defining owner" "$REPO/src/compiler/lower/fun.iyi" \
+    '  return shown if defined_spell == shown && !(class_method && found.object_id != start.as(Type).object_id)' \
+    '  return shown if defined_spell == shown' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  prove_mutation "a receiverless call in a method of Class is refused" "$REPO/src/compiler/lower/call.iyi" \
+    ' || TypeQueries.class_itself?(ct)' '' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  prove_mutation "@type in a def typed on Class is Object" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      return scope.macro_scope_name if TypeQueries.class_itself?(scope)' '      nil' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # Array(String) copies Array's instance variables as it is made, so Pointer(String) is made right after it.
+  prove_mutation "a generic instance made after the declarations copies its generic's instance variables late" "$REPO/src/compiler/types/instances.iyi" \
+    '    inst.instance_vars if @program.declarations_resolved' '    nil' \
+    -- prelude_mutation pipeline_generic_ids || status=1
+  prove_mutation "an alias's value is not a declaration site" "$TOP_LEVEL_SRC" \
+    '    @program.record_alias_site(alias_type, @program.record_type_declaration(scope, [node.value] of ASTNode))' '    nil' \
+    -- prelude_mutation pipeline_generic_ids || status=1
+  prove_mutation "an alias a top-level path call names is not made ahead of the declarations" "$TOP_LEVEL_SRC" \
+    '        @program.record_top_level_alias(macro_scope.as(AliasType))' '        nil' \
+    -- prelude_mutation pipeline_generic_ids || status=1
+  # Anchored on its guard: the same record line also stands in visit(TypeDeclaration) for instance and class variables.
+  prove_mutation "an instance variable's uninitialized type is not a declaration site" "$TOP_LEVEL_SRC" \
+    $'    if (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && !@current_type.is_a?(SemanticProgram)\n      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)' \
+    $'    if (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && !@current_type.is_a?(SemanticProgram)\n      nil' \
+    -- prelude_mutation pipeline_generic_ids || status=1
+  # Class is among Value's subclasses: without it Object+.class and Value+.class leave Class out, and
+  # `Class.is_a?(Object.class)` is false.
+  prove_mutation "Class is not among Value's subclasses" "$TOP_LEVEL_SRC" \
+    '    val.register_subclass(klass)' '    nil' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # A virtual metaclass's parent is its base's superclass's metaclass: without it `Base+.class` is no Object and no
+  # Value, and `Object === k` is false.
+  prove_mutation "a virtual metaclass has no parents" "$REPO/src/compiler/types/intersect.iyi" \
+    '      return [meta.nil? ? t.program.types["Class"] : meta.as(Type)] of Type' '      return [] of Type' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  # A generic class's including types keep its unbound instances: the match numbers GB(T) before Class.
+  prove_mutation "a generic class's including types leave its unbound instances out" "$REPO/src/compiler/types/indirection.iyi" \
+    '    generic.instantiated_types.each { |instance| members << instance }' \
+    '    generic.instantiated_types.each { |instance| members << instance unless TypeQueries.unbound?(instance) }' \
+    -- prelude_mutation pipeline_generic_match || status=1
+  # is_a? and as? filter by the written type; filtered by its including types, GB(T) becomes GB(T)+, which has no ids.
+  prove_mutation "is_a? filters by the restriction's including types" "$REPO/src/compiler/lower/lower.iyi" \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, const_t.as(Type))' \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, TypeIndirection.remove_indirection(const_t.as(Type)))' \
+    -- prelude_mutation pipeline_class_metaclass || status=1
+  prove_mutation "as? filters by the target's including types" "$REPO/src/compiler/lower/lower.iyi" \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_raw.as(Type))' \
+    '  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_type)' \
+    -- prelude_mutation pipeline_generic_match || status=1
+  # `o.as?(GB)` is a nilable GB laid out and identified as GB's including union: the id numbers that union before
+  # Class; as a nilable reference union it numbers nothing, and laid out as GB itself it is an i1.
+  prove_mutation "a generic class with Nil is a nilable reference union" "$REPO/src/compiler/types/unification.iyi" \
+    ' && !not_nil_t.is_a?(GenericClassType) && ' ' && ' \
+    -- prelude_mutation pipeline_generic_match || status=1
+  prove_mutation "a nilable generic class's id is its generic's" "$REPO/src/compiler/lower/cast.iyi" \
+    'type_id_value(low, TypeIndirection.remove_indirection(rt.as(NilableType).not_nil_type))' \
+    'type_id_value(low, rt.as(NilableType).not_nil_type)' \
+    -- prelude_mutation pipeline_generic_match || status=1
+  # A value narrowed to GB, alone or in a union, is looked up over GB's including types, and the call observes GB:
+  # an instance made after `show` is typed adds its arm, so GM(String) prints its own `name`, not GN(T)'s.
+  prove_mutation "a call on a generic class value is not recalculated for a later instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver)' '        nil' \
+    -- prelude_mutation pipeline_generic_narrow || status=1
+  prove_mutation "a generic class in a union receiver takes the generic's own defs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)' '      members << member' \
+    -- prelude_mutation pipeline_generic_narrow || status=1
+  # `when GB`'s subject, read by `it`, is a temporary typed GB: laid out as an i1 it is no pointer.
+  prove_mutation "a generic class with implementors is laid out as an i1" "$REPO/src/compiler/lower/typer.iyi" \
+    '      return llvm_type(including, wants_size) unless including.object_id == type.object_id' '      nil' \
+    -- prelude_mutation pipeline_generic_narrow || status=1
+  # GB's metaclass and its unbound instance GB(T)'s both print `GB(T).class`: numbered as one, Class's id is one less.
+  prove_mutation "a generic class's metaclass is numbered under its instance's name" "$REPO/src/compiler/lower/type_id.iyi" \
+    '      return "#{type.full_name} (generic)"' '      return type.full_name' \
+    -- prelude_mutation pipeline_generic_narrow || status=1
+elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  echo "  INVALID: the prelude fixture mutations have no passing baseline" >&2
   status=1
 fi
 if [ "$pointer_baseline" -eq 1 ]; then

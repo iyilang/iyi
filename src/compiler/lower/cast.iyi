@@ -935,7 +935,8 @@ def nonmixed_type_id_of_value(low : Lowerer, value : Value, rt : Type) : Value
   if rt.is_a?(NilableType)
     is_null = low.builder.icmp(IntPredicate::EQ, value, low.builder.const_null_pointer)
     nil_id = type_id_value(low, low.analysed.program.nil_type)
-    other_id = type_id_value(low, rt.as(NilableType).not_nil_type)
+    # Hosted type_id(type.not_nil_type) removes its indirection: `GB | Nil` answers GB's including union's id.
+    other_id = type_id_value(low, TypeIndirection.remove_indirection(rt.as(NilableType).not_nil_type))
     return low.builder.select(is_null, nil_id, other_id)
   end
   if rt.is_a?(ReferenceUnionType) || rt.is_a?(VirtualType)

@@ -512,6 +512,8 @@ bench/fixtures/lower_bool.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_break.iyi run-equal
 bench/fixtures/lower_break.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_break.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_builtin_instance_ids.iyi run-equal
+bench/fixtures/lower_builtin_instance_ids.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_call.iyi run-equal
 bench/fixtures/lower_call.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_call.iyi@windows-x86_64 run-equal
@@ -734,6 +736,8 @@ bench/fixtures/lower_generic_parent_virtual.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_generic_parent_wrap.iyi run-equal
 bench/fixtures/lower_generic_parent_wrap.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_parent_wrap.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_generic_subclass_order.iyi run-equal
+bench/fixtures/lower_generic_subclass_order.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_headed_late.iyi run-equal
 bench/fixtures/lower_headed_late.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_headed_late.iyi@windows-x86_64 run-equal
@@ -875,6 +879,8 @@ bench/fixtures/lower_macro_type_subclass.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_match_generic_virtual_arg.iyi run-equal
 bench/fixtures/lower_match_generic_virtual_arg.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_match_generic_virtual_arg.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_metaclass_is_a.iyi run-equal
+bench/fixtures/lower_metaclass_is_a.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_module_order.iyi run-equal
 bench/fixtures/lower_module_order.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_module_order.iyi@windows-x86_64 run-equal
@@ -1004,6 +1010,8 @@ bench/fixtures/lower_responds_receiver.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_responds_union.iyi run-equal
 bench/fixtures/lower_responds_union.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_responds_union.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_restrict_splat_self.iyi run-equal
+bench/fixtures/lower_restrict_splat_self.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_return.iyi run-equal
 bench/fixtures/lower_return.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_return.iyi@windows-x86_64 run-equal
@@ -1145,6 +1153,8 @@ bench/fixtures/lower_unless.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_virtual_ivar_read.iyi run-equal
 bench/fixtures/lower_virtual_ivar_read.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_virtual_ivar_read.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_virtual_metaclass_generic.iyi run-equal
+bench/fixtures/lower_virtual_metaclass_generic.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_virtual_metaclass_macro.iyi run-equal
 bench/fixtures/lower_virtual_metaclass_macro.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_virtual_metaclass_macro.iyi@windows-x86_64 run-equal

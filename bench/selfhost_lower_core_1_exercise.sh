@@ -86,11 +86,9 @@ passed=0
 # instance does not have. Its functions are checked in section 2c5.
 # lower_macro_type_generic: the port types a class's family with a generic instance below it as a union, not as the
 # hosted virtual type (NEEDS.md, lowering core).
-# lower_recursive_declared_flow differs in one metaclass type id only (NEEDS.md, lowering core: a proc's instance
-# shifts `Holder(Bool).class`, fixed on class-order-generic); 2c2b still holds its 21 functions.
 # lower_generic_merge_struct_pair runs equal (pipeline exit 149) but its __crystal_main tests the `PS+` members in
 # another order and declares two type-id constants in another order (NEEDS.md, lowering core).
-KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_recursive_declared_flow lower_generic_merge_struct_pair"
+KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_generic_merge_struct_pair"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -416,21 +414,40 @@ fi
 
 # Hosted match.cr create_match_fun_body over VirtualMetaclassType#each_concrete_type: `~match<Base+.class>` compares
 # the runtime id with the metaclass id of Base, then of each subclass depth first. The dispatch on `pick(i).klass` calls
-# it for its last (Base's) arm, so the program's status cannot tell; the module can.
+# it for its last (Base's) arm, so the program's status cannot tell; the module can. lower_virtual_metaclass_generic puts
+# a generic family below Base (`Mid(T) < Base`, `Leaf(T) < Mid(T)`): the match takes the generic instances' metaclasses
+# and leaves out the generic types and the unbound Mid(T) (types.cr collect_subtypes).
+# virtual_metaclass_match_check FIXTURE: 0 when the port's module for FIXTURE is the hosted one, 1 when it differs.
 virtual_metaclass_match_check() {
+  local fixture="${1:-lower_virtual_metaclass_macro}"
   "$IYI" build -o "$WORK_NATIVE/port-vmeta$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/vmeta.build.log" 2>&1 || { cat "$WORK/vmeta.build.log"; return 2; }
-  "$WORK/port-vmeta$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_virtual_metaclass_macro.iyi" "$WORK_NATIVE/lower_virtual_metaclass_macro.oracle.ll" > "$WORK/vmeta.out" 2> "$WORK/vmeta.err" || { cat "$WORK/vmeta.err"; return 2; }
-  grep -Eq '^define .*@"~match<Base\+\.class>"' "$WORK/lower_virtual_metaclass_macro.oracle.ll" || { echo "INVALID: the hosted module has no ~match<Base+.class>"; return 2; }
+  "$WORK/port-vmeta$EXE" lower "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/$fixture.oracle.ll" > "$WORK/vmeta.out" 2> "$WORK/vmeta.err" || { cat "$WORK/vmeta.err"; return 2; }
+  grep -Eq '^define .*@"~match<Base\+\.class>"' "$WORK/$fixture.oracle.ll" || { echo "INVALID: the hosted module of $fixture has no ~match<Base+.class>"; return 2; }
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/vmeta.out"
 }
 echo "== 2c1. A virtual metaclass match is each subtype's metaclass id, identical to hosted"
-if virtual_metaclass_match_check; then
+if virtual_metaclass_match_check lower_virtual_metaclass_macro; then
   echo "  lower_virtual_metaclass_macro: IR identical to hosted"
   prove_mutation "a virtual metaclass match compares the metaclass ids for inequality" "$REPO/src/compiler/lower/cast.iyi" \
     '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
-    '        cond = low.builder.icmp(IntPredicate::NE, type_id_value(low, meta.as(Type)), param_tid)' -- virtual_metaclass_match_check || status=1
+    '        cond = low.builder.icmp(IntPredicate::NE, type_id_value(low, meta.as(Type)), param_tid)' -- virtual_metaclass_match_check lower_virtual_metaclass_macro || status=1
 else
   echo "FAIL: the virtual metaclass fixture differs from hosted"
+  awk 'NR<=12' "$WORK/vmeta.err" "$WORK/vmeta.out" "$WORK/vmeta.build.log"
+  status=1
+fi
+if virtual_metaclass_match_check lower_virtual_metaclass_generic; then
+  echo "  lower_virtual_metaclass_generic: IR identical to hosted"
+  prove_mutation "a virtual metaclass match keeps the unbound instances" "$REPO/src/compiler/types/indirection.iyi" \
+    '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type) || (type.abstract? && !with_abstract)' \
+    '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || (type.abstract? && !with_abstract)' \
+    -- virtual_metaclass_match_check lower_virtual_metaclass_generic || status=1
+  prove_mutation "a virtual metaclass match keeps the generic types" "$REPO/src/compiler/types/indirection.iyi" \
+    '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type) || (type.abstract? && !with_abstract)' \
+    '    unless type.is_a?(GenericModuleType) || TypeQueries.unbound?(type) || (type.abstract? && !with_abstract)' \
+    -- virtual_metaclass_match_check lower_virtual_metaclass_generic || status=1
+else
+  echo "FAIL: the generic virtual metaclass fixture differs from hosted"
   awk 'NR<=12' "$WORK/vmeta.err" "$WORK/vmeta.out" "$WORK/vmeta.build.log"
   status=1
 fi

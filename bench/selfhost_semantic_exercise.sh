@@ -1946,8 +1946,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A proc literal reading a declared local before the widening write is typed again with the wider type
 # (sem_expr_declared_proc: Proc((Int32 | String)), as hosted binds the captured read to the MetaVar).
 prove_mutation "a proc literal typed in a pass thrown away keeps its narrower type" "$SEM_MAIN" \
-  "      note_settle_type(node)"$'\n'"      set_type(node, ProcInstanceType.new" \
-  "      set_type(node, ProcInstanceType.new" \
+  "      note_settle_type(node)"$'\n'"      set_type(node, TypeQueries.proc_of" \
+  "      set_type(node, TypeQueries.proc_of" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

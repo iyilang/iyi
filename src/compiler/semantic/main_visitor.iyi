@@ -115,15 +115,18 @@ end
 # value of a trait type, whose implementers can grow (*trait_type* is set and *receiver* is
 # the trait), or a call on a virtual receiver (`Ref+`, `Ref+.class`, or a union holding one),
 # whose concrete subclasses can grow. *subclasses* counts the virtual receiver's subclasses when its arms
-# were last looked up (virtual_subclass_count); a trait call is recalculated every time.
+# were last looked up (virtual_subclass_count); a trait call is recalculated every time. A call on a generic
+# class or a union holding one keeps the receiver as written in *generic_receiver*, *receiver* being its
+# including types when last looked up; the call is recalculated when they grew.
 pub class SubclassCallSite
   getter call : Call
   getter trait_type : TraitType?
-  getter receiver : Type
+  property receiver : Type
   property subclasses : Int32
   getter caller : CallerScope
+  getter generic_receiver : Type?
 
-  def initialize(@call : Call, @trait_type : TraitType?, @receiver : Type, @subclasses : Int32, @caller : CallerScope)
+  def initialize(@call : Call, @trait_type : TraitType?, @receiver : Type, @subclasses : Int32, @caller : CallerScope, @generic_receiver : Type? = nil)
   end
 end
 
@@ -2209,14 +2212,12 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
+    # Hosted `node.type = scope.metaclass`: a virtual scope's virtual metaclass, a module type's metaclass, and a
+    # generic instance's own (a tuple, a named tuple, `Box(Int32)`).
     if node.name == "class"
       if sc = @scope
-        if sc.is_a?(VirtualType)
-          set_type(node, sc.as(VirtualType).metaclass)
-          return false
-        end
-        if sc.is_a?(ModuleType)
-          set_type(node, sc.as(ModuleType).metaclass)
+        if meta = type_node_metaclass(sc)
+          set_type(node, meta)
           return false
         end
       end
@@ -3585,6 +3586,8 @@ pub class MainVisitor < TypeNodeHost
       # A class method called through the bare generic name (`Box.who` inside `Box(T)`) is typed with the
       # uninstantiated generic as its scope, which `@type` and `Class#to_s` (`{{ @type.name.stringify }}`)
       # name `Box(T)`, as hosted does (Type#macro_scope_name).
+      # Class itself is its own `@type` (`Int32.class.to_s` prints "Class"), not its instance type Object.
+      return scope.macro_scope_name if TypeQueries.class_itself?(scope)
       return TypeQueries.instance_type(scope).devirtualize.macro_scope_name
     end
     @current_type.macro_scope_name
@@ -7041,7 +7044,7 @@ pub class MainVisitor < TypeNodeHost
                   if call = call_node
                     literal.at(call)
                   end
-                  captured_block_type = ProcInstanceType.new(@program, input_types, result_type)
+                  captured_block_type = TypeQueries.proc_of(@program, input_types, result_type)
                   set_type(literal_def, result_type)
                   set_type(literal, captured_block_type.as(Type))
                   blk.fun_literal = literal
@@ -8447,6 +8450,15 @@ pub class MainVisitor < TypeNodeHost
         rec_type = concrete
         trait_receiver = true
       end
+      # A value narrowed to a generic class (`o.is_a?(GB)` on a `Base+`) is typed GB itself (hosted
+      # type_intersect.cr 196: GB.virtual_type), alone or in a union (`o.is_a?(GB) || o.is_a?(Kid)`). Hosted call.cr
+      # lookup_matches_in(GenericType) looks it up over GB#including_types, its instances and subclasses, so the call
+      # dispatches over them; it observes GB, so an instance made later adds its arm (recalculate_subclass_calls).
+      if generic_class_member?(rec_type)
+        written_receiver = rec_type
+        rec_type = generic_class_receiver(rec_type)
+        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver)
+      end
     end
 
     if node.obj.nil? && node.name != "super" && !node.expansion
@@ -9041,6 +9053,15 @@ pub class MainVisitor < TypeNodeHost
             changed = true
             counts.clear
           end
+        elsif written = site.generic_receiver
+          receiver = generic_class_receiver(written)
+          next if receiver.full_name == site.receiver.full_name
+          seen.add(site.call.object_id)
+          site.receiver = receiver
+          if recalculate_subclass_call(site.call, receiver, nil, site.caller)
+            changed = true
+            counts.clear
+          end
         else
           count = virtual_subclass_count(site.receiver, counts)
           next if count == site.subclasses
@@ -9054,6 +9075,23 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     nil
+  end
+
+  # Whether *receiver* is a generic class (GB) or a union holding one.
+  def generic_class_member?(receiver : Type) : Bool
+    members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
+    members.any? { |member| member.is_a?(GenericClassType) }
+  end
+
+  # *receiver* with each generic class in it replaced by its including types as they are now (hosted
+  # lookup_matches_in(GenericType) over `including_types`); a generic class without any stays itself.
+  def generic_class_receiver(receiver : Type) : Type
+    return TypeIndirection.remove_indirection(receiver) unless receiver.is_a?(UnionType)
+    members = [] of Type
+    receiver.as(UnionType).union_types.each do |member|
+      members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)
+    end
+    @program.type_merge(members)
   end
 
   # A receiver whose concrete types can grow by subclassing: a virtual type or a virtual
@@ -9697,7 +9735,7 @@ pub class MainVisitor < TypeNodeHost
       set_type(def_node, final)
       # A pass of visit(Expressions) thrown away types the literal again, with the captured locals' wider types.
       note_settle_type(node)
-      set_type(node, ProcInstanceType.new(@program, arg_types, final))
+      set_type(node, TypeQueries.proc_of(@program, arg_types, final))
     else
       return refuse(node, "the body of the Proc literal was not typed")
     end

@@ -11,11 +11,22 @@ LEDGER = ROOT / "test" / "MOVED.tsv"
 FIELDS = ["spec_file", "example", "class", "test_file", "case"]
 
 
+def spec_lines():
+    """Every stripped line of every spec file, by its path relative to the root."""
+    lines = {}
+    for path in sorted((ROOT / "spec").rglob("*.cr")):
+        if path.is_file():
+            texts = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            lines[path.relative_to(ROOT).as_posix()] = [text.strip() for text in texts]
+    return lines
+
+
 def main():
     errors = []
     counts = Counter()
     seen_examples = set()
     seen_cases = set()
+    specs = spec_lines()
     with LEDGER.open(encoding="utf-8", newline="") as stream:
         reader = csv.DictReader(stream, delimiter="\t")
         if reader.fieldnames != FIELDS:
@@ -45,9 +56,12 @@ def main():
                            if text.startswith(f'test "{case}"')]
                 if len(matches) != 1 or "skip:" in matches[0]:
                     errors.append(f"{label}: expected one unskipped case in {test_file}")
-            old = ROOT / spec_file
-            if old.exists() and any(text.strip() == example for text in old.read_text(encoding="utf-8").splitlines()):
-                errors.append(f"{label}: example remains in {spec_file}")
+            # The example's opening, `it "<description>"`, anywhere under spec/: moved back, to another file, or
+            # with other arguments (`, tags: ...`) it still runs twice.
+            opening = example[:-len(" do")] if example.endswith(" do") else example
+            for spec, texts in specs.items():
+                if any(text == opening or text.startswith((opening + " ", opening + ",")) for text in texts):
+                    errors.append(f"{label}: example remains in {spec}")
     if errors:
         for error in errors:
             print(error, file=sys.stderr)

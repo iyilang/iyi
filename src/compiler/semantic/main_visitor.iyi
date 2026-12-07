@@ -538,7 +538,7 @@ pub class MainVisitor < TypeNodeHost
   # never saw, so a macro its call names is one hosted's main pass meets unexpanded (expand_macro).
   @in_definition_probe = false
   # The statement list being typed and the index of the statement in it (visit(Expressions)), so a declaration can
-  # look at the statements after it (proc_written_later?).
+  # look at the statements after it (later_proc_uses).
   @statements : Array(ASTNode)? = nil
   @statement_index : Int32 = 0
   # The instantiations whose body typing is in progress, by key (receiver, def
@@ -667,6 +667,12 @@ pub class MainVisitor < TypeNodeHost
   # The free variables of each instantiated def as its call's arguments bound them (hosted
   # MatchContext free_vars), kept per def: a macro site in the body names them (def_inline_bindings).
   property def_free_types : NodeMap(Hash(String, Type))
+  # The declared locals a `defer` cleanup proc reads as their meta var's type, keyed by the cleanup's def
+  # (visit(TypeDeclaration), hosted iyi_defer_read?).
+  property defer_reads : NodeMap(Hash(String, Type))
+  # In a proc literal's body, the names its enclosing scope and its parameters bind (hosted's proc visitor starts
+  # with `@meta_vars.dup`): declaring one of them is refused, as hosted visit(TypeDeclaration) refuses it.
+  property declared_outside : Set(String)? = nil
   # The locals of the body being typed whose value has no type, by name, with the
   # reason their reads are reported with. Saved and restored per body.
   property untyped_locals : Hash(String, String)
@@ -700,6 +706,7 @@ pub class MainVisitor < TypeNodeHost
     @def_nil_resets = NodeMap(Set(String)).new
     @var_owners = Hash(String, LocalStorage).new
     @def_free_types = NodeMap(Hash(String, Type)).new
+    @defer_reads = NodeMap(Hash(String, Type)).new
     @untyped_locals = Hash(String, String).new
     @current_def = nil
     @fun_inline_file = nil
@@ -2692,19 +2699,18 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # Whether a proc literal in a statement after `declaration`, in the statement list it heads, assigns the local
-  # `name` (ProcWrites).
-  def proc_written_later?(declaration : TypeDeclaration, name : String, statements : Array(ASTNode)?, at : Int32) : Bool
+  # How the proc literals in the statements after `declaration`, in the statement list it heads, use the local `name`
+  # (ProcWrites), or nil when the declaration heads no list being typed.
+  def later_proc_uses(declaration : TypeDeclaration, name : String, statements : Array(ASTNode)?, at : Int32) : ProcWrites?
     list = statements
-    return false if list.nil? || at >= list.size || list[at].object_id != declaration.object_id
-    writes = ProcWrites.new(name)
+    return nil if list.nil? || at >= list.size || list[at].object_id != declaration.object_id
+    uses = ProcWrites.new(name)
     i = at + 1
     while i < list.size
-      list[i].accept(writes)
-      return true if writes.found
+      list[i].accept(uses)
       i += 1
     end
-    false
+    uses
   end
 
   def visit(node : TypeDeclaration) : Bool
@@ -2713,6 +2719,9 @@ pub class MainVisitor < TypeNodeHost
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
     type_node_system(@program)
+    if (target = node.var).is_a?(Var) && (outside = @declared_outside) && outside.includes?(target.as(Var).name)
+      return refuse(node, "variable '#{target.as(Var).name}' already declared")
+    end
     if node.var.is_a?(Var) && (unbound = unbound_type_parameter?(node.declared_type))
       return refuse(node, "undefined constant #{unbound}")
     end
@@ -2789,10 +2798,22 @@ pub class MainVisitor < TypeNodeHost
       if node.var.is_a?(Var)
         v = node.var.as(Var)
         stored = proc_compatible ? decl_type : val_type
-        # Hosted check_mutably_closured: a declared local that a later proc literal assigns is mutably closured, and
-        # every read of it takes its meta var's type, the declared one (freeze_type). Read at the value's type, the
-        # proc's write of another member of the union was read back as the first value.
-        stored = decl_type if proc_written_later?(node, v.name, statements, statement_index)
+        # Hosted visit(TypeDeclaration) binds the declared variable to its meta var, whose type is every value the
+        # scope assigns it, so the reads before the next assignment take that union; the port reads the declared type
+        # where a later proc literal assigns the local (a `defer` cleanup's too), and the value's type otherwise. Hosted
+        # check_mutably_closured: a local a proc assigns, or one the scope assigns after a proc closed over it, is
+        # mutably closured, and a `defer` cleanup's reads of it are bound to the meta var (iyi_defer_read?), since the
+        # cleanup may run at any point of the scope (visit(ProcLiteral)).
+        if uses = later_proc_uses(node, v.name, statements, statement_index)
+          stored = decl_type if uses.proc_write
+          if uses.mutably
+            uses.defer_procs.each do |cleanup|
+              reads = @defer_reads[cleanup]? || Hash(String, Type).new
+              reads[v.name] = decl_type
+              @defer_reads[cleanup] = reads
+            end
+          end
+        end
         @vars[v.name] = stored
         # The declaration node keeps its written type; flow and storage start
         # at the initializer's type, as hosted type_assign does.
@@ -6146,6 +6167,9 @@ pub class MainVisitor < TypeNodeHost
     @handler_direct_exit = false
     old_scope = @scope
     old_def = @current_def
+    # A def's locals are its own: a proc literal's outer names (declared_outside) do not reach the body it calls.
+    old_declared_outside = @declared_outside
+    @declared_outside = nil
     old_in_new = @current_in_new
     old_reach_owner = @reach_owner
     old_block_call = @current_call_block
@@ -6485,6 +6509,7 @@ pub class MainVisitor < TypeNodeHost
     @scope = old_scope
     @return_owner = old_return_owner
     @current_def = old_def
+    @declared_outside = old_declared_outside
     @current_in_new = old_in_new
     @reach_owner = old_reach_owner
     @inert_depth = old_inert_depth
@@ -8421,9 +8446,15 @@ pub class MainVisitor < TypeNodeHost
       fun_vars[arg.name] = t
       i = i + 1
     end
+    if def_node.iyi_defer? && (cleanup_reads = @defer_reads[def_node]?)
+      cleanup_reads.each do |name, read_type|
+        fun_vars[name] = read_type if fun_vars.has_key?(name)
+      end
+    end
     declared = proc_literal_return(def_node)
     body = def_node.body
     inner = sub_visitor(fun_vars).as(MainVisitor)
+    inner.declared_outside = fun_vars.keys.to_set
     inner.reach_owner = @reach_owner
     # Unlike a fun body, the literal's body inherits its enclosing scope
     # (hosted main_visitor.cr 1416-1423).
@@ -8661,6 +8692,7 @@ pub class MainVisitor < TypeNodeHost
     inner.def_var_unions = @def_var_unions
     inner.def_nil_resets = @def_nil_resets
     inner.def_free_types = @def_free_types
+    inner.defer_reads = @defer_reads
     inner.untyped_locals = Hash(String, String).new
     inner.fun_inline_file = @fun_inline_file
     inner
@@ -9091,20 +9123,36 @@ class TypeOfFinder < Visitor
   end
 end
 
-# Whether a proc literal assigns the local `name` in the walked statements: not one of its own parameters, nor a
-# block parameter's name, and not in a nested def or type, whose locals are their own.
+# How the proc literals in the walked statements use the local `name`: not where one of a proc's own parameters or a
+# block parameter's name shadows it, and not in a nested def or type, whose locals are their own. A `defer`'s cleanup
+# proc (Def#iyi_defer?) is told apart from an ordinary one: its reads are bound to the meta var (iyi_defer_read?).
 class ProcWrites < Visitor
-  getter found : Bool = false
+  # A proc assigns the variable.
+  getter proc_write : Bool = false
+  # The scope assigns it after a proc referred to it (hosted assign_to_meta_var: a closured variable assigned again).
+  getter scope_write_after_ref : Bool = false
+  # The cleanup procs that refer to it.
+  getter defer_procs : Array(Def) = [] of Def
   @inside : Int32 = 0
+  @referred : Bool = false
+  @cleanup : Def? = nil
 
   def initialize(@name : String)
   end
 
+  # Hosted check_mutably_closured: a variable a proc assigns, or one the scope assigns after a proc closed over it.
+  def mutably : Bool
+    @proc_write || @scope_write_after_ref
+  end
+
   def visit(node : ProcLiteral) : Bool
     return false if node.def.args.any? { |arg| arg.name == @name }
+    saved = @cleanup
+    @cleanup = node.def.iyi_defer? ? node.def : nil
     @inside += 1
     node.def.body.accept(self)
     @inside -= 1
+    @cleanup = saved
     false
   end
 
@@ -9112,9 +9160,24 @@ class ProcWrites < Visitor
     !node.args.any? { |arg| arg.name == @name }
   end
 
+  def visit(node : Var) : Bool
+    return false unless @inside > 0 && node.name == @name
+    @referred = true
+    if cleanup = @cleanup
+      @defer_procs << cleanup unless @defer_procs.any? { |known| known.object_id == cleanup.object_id }
+    end
+    false
+  end
+
   def visit(node : Assign) : Bool
     target = node.target
-    @found = true if @inside > 0 && target.is_a?(Var) && target.as(Var).name == @name
+    if target.is_a?(Var) && target.as(Var).name == @name
+      if @inside > 0
+        @proc_write = true
+      elsif @referred
+        @scope_write_after_ref = true
+      end
+    end
     true
   end
 

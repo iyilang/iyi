@@ -26,12 +26,18 @@ pub class ClosureBinding
   getter variable : ClosureVar
   property captured : Bool = false
   getter assigned_types : Array(Type)
-  # The types the variable's reads were given, each once.
+  # The types the variable's reads were given, each once: the scope's and ordinary closures' (read_types), and those
+  # inside a `defer` cleanup proc of a variable from outside it (defer_read_types, hosted iyi_defer_read?).
   getter read_types : Array(Type)
+  getter defer_read_types : Array(Type)
+  # An ordinary proc or captured block closes over the variable, not only `defer` cleanups (hosted
+  # MetaVar#iyi_defer_only? is false).
+  property ordinary : Bool = false
 
   def initialize(@variable : ClosureVar)
     @assigned_types = [@variable.type] of Type
     @read_types = [] of Type
+    @defer_read_types = [] of Type
   end
 
   # The variable's type is the merge of its assignments the typing pass uses (program.type_merge), so a union
@@ -43,8 +49,9 @@ pub class ClosureBinding
     end
   end
 
-  def record_read(type : Type) : Nil
-    @read_types << type unless @read_types.any? { |item| item.full_name == type.full_name }
+  def record_read(type : Type, cleanup : Bool) : Nil
+    reads = cleanup ? @defer_read_types : @read_types
+    reads << type unless reads.any? { |item| item.full_name == type.full_name }
   end
 end
 
@@ -103,7 +110,10 @@ pub class ClosureFrame
   # Hosted check_mutably_closured (main_visitor.cr 4180-4190): once a captured variable is assigned inside a
   # closure, after it was captured, or in a loop, every read of it, before and after, takes the union of all
   # its assignments. The port types each read by the flow instead; where one read's type differs from that
-  # union, it refuses rather than read the closure's slot as the wrong type.
+  # union, it refuses rather than read the closure's slot as the wrong type. A variable only `defer` cleanups close
+  # over (MetaVar#iyi_defer_only?) keeps the scope's narrowing, since a cleanup runs as the scope is left: only the
+  # cleanups' own reads take the union, and the scope's reads, flow-typed as hosted's, read the slot as a narrowed
+  # local reads its union.
   def finish : Nil
     @closured.clear
     visible_names.each do |name|
@@ -116,7 +126,11 @@ pub class ClosureFrame
         end
         if binding.variable.mutably && @refusal.nil?
           whole = binding.variable.type.full_name
-          if odd = binding.read_types.find { |type| type.full_name != whole }
+          odd = binding.defer_read_types.find { |type| type.full_name != whole }
+          if odd.nil? && binding.ordinary
+            odd = binding.read_types.find { |type| type.full_name != whole }
+          end
+          if odd
             @refusal = "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again; hosted types every read of it as #{whole}, the port typed one as #{odd.full_name} (hosted check_mutably_closured)"
           end
         end
@@ -324,19 +338,24 @@ pub class ClosureWalk < Visitor
     owner : ClosureFrame? = @frame
     while current = owner
       if binding = current.local?(name)
-        if read_type = read
-          binding.record_read(read_type)
-        end
         reader_context = closure_context(@frame)
         owner_context = closure_context(current)
+        crossing = reader_context.node.node_id != owner_context.node.node_id
+        # A cleanup's read of a declared local the typing pass gave its meta var's type (MainVisitor#defer_reads) is
+        # hosted's, and a narrower one there is the cleanup's own narrowing or assignment (hosted iyi_defer_entries).
+        if (read_type = read) && !bound_cleanup_read?(reader_context, name)
+          binding.record_read(read_type, crossing && cleanup?(reader_context))
+        end
         binding.variable.mutably = true if assignment && @frame.kind == FrameKind::Block && @frame.node.node_id != current.node.node_id
-        if reader_context.node.node_id != owner_context.node.node_id
+        if crossing
           binding.captured = true
           binding.variable.mutably = true if assignment
           context : ClosureFrame? = @frame
           while part = context
             break if part.node.node_id == owner_context.node.node_id
             part.closure = true if part.kind == FrameKind::Proc
+            # Hosted mark_as_closured's `by_defer`: every proc on the way is a `defer`'s cleanup.
+            binding.ordinary = true if part.kind == FrameKind::Proc && !cleanup?(part)
             context = part.parent
           end
         elsif assignment && binding.captured
@@ -346,6 +365,19 @@ pub class ClosureWalk < Visitor
       end
       owner = current.parent
     end
+  end
+
+  # A `defer`'s cleanup proc (Def#iyi_defer?, made by Normalizer#apply_defers).
+  def cleanup?(frame : ClosureFrame) : Bool
+    frame.kind == FrameKind::Proc && frame.node.as(Def).iyi_defer?
+  end
+
+  def bound_cleanup_read?(reader : ClosureFrame, name : String) : Bool
+    return false unless cleanup?(reader)
+    if reads = @visitor.defer_reads[reader.node]?
+      return reads.has_key?(name)
+    end
+    false
   end
 
   def closure_context(frame : ClosureFrame) : ClosureFrame

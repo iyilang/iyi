@@ -1502,42 +1502,76 @@ prove_mutation "a closured variable's type is its last assignment, not the merge
   builds_mutation_check pipeline_closure_widen "not ported: variable 'z' is captured" || status=1
 prove_mutation "a declared local a later proc literal writes is read at its value's type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        stored = decl_type if proc_written_later?(' '        stored = decl_type if false && proc_written_later?(' -- \
+  '          stored = decl_type if uses.proc_write' '          stored = decl_type if false' -- \
   builds_mutation_check pipeline_closure_widen "not ported: variable 'd' is captured" || status=1
 prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
   '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
   builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
-# closure_widen_check TOOL: 0 when TOOL builds pipeline_closure_widen for a target this host runs and it prints as
+# closure_run_check TOOL STEM: 0 when TOOL builds bench/fixtures/STEM.iyi for a target this host runs and it prints as
 # hosted's build does, 1 when it prints otherwise, 2 when either compiler fails.
-closure_widen_check() {
-  local out="$WORK/closure_widen.own$EXE" rc=0 target=()
+closure_run_check() {
+  local out="$WORK/$2.runcheck$EXE" rc=0 target=()
   [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
   rm -f "$out"
-  "$1" "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
-    ${target[@]+"${target[@]}"} > "$WORK/closure_widen.own.log" 2>&1 || rc=$?
+  "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
+    ${target[@]+"${target[@]}"} > "$WORK/$2.runcheck.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ] || [ ! -f "$out" ]; then
-    echo "  INVALID: the typed pipeline did not build pipeline_closure_widen (exit $rc)" >&2
-    cat "$WORK/closure_widen.own.log" >&2
+    echo "  INVALID: the typed pipeline did not build $2 (exit $rc)" >&2
+    cat "$WORK/$2.runcheck.log" >&2
     return 2
   fi
-  if [ ! -x "$WORK/closure_widen.hosted$EXE" ] &&
-     ! "$IYI" build -o "$WORK_NATIVE/closure_widen.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen.iyi" \
-       > "$WORK/closure_widen.hosted.log" 2>&1; then
-    echo "  INVALID: the hosted compiler does not build pipeline_closure_widen" >&2
-    cat "$WORK/closure_widen.hosted.log" >&2
+  if [ ! -x "$WORK/$2.runcheck.hosted$EXE" ] &&
+     ! "$IYI" build -o "$WORK_NATIVE/$2.runcheck.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$2.iyi" \
+       > "$WORK/$2.runcheck.hosted.log" 2>&1; then
+    echo "  INVALID: the hosted compiler does not build $2" >&2
+    cat "$WORK/$2.runcheck.hosted.log" >&2
     return 2
   fi
-  own_run_equal "$out" "$WORK/closure_widen.hosted$EXE" closure_widen.own && return 0
-  echo "  pipeline_closure_widen: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/closure_widen.own.typed.out")and hosted $(tr '\n' ' ' < "$WORK/closure_widen.own.hosted.out")"
+  own_run_equal "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  echo "  $2: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$2.runcheck.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$2.runcheck.hosted.out")"
   return 1
 }
-closure_widen_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/closure_widen_tool" || return 2
-  closure_widen_check "$WORK/closure_widen_tool$EXE"
+closure_run_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1"
+}
+# closure_panic_check TOOL: 0 when TOOL builds pipeline_closure_defer_panic for a target this host runs and it exits as
+# hosted's build does, with the same stdout (a panic's report names the executable and its addresses, so stderr is not
+# compared), 1 when it exits otherwise, 2 when either compiler fails.
+closure_panic_check() {
+  local stem=pipeline_closure_defer_panic out="$WORK/closure_panic$EXE" rc=0 target=() tkind tstat
+  [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
+  rm -f "$out"
+  "$1" "$REPO_NATIVE/bench/fixtures/$stem.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
+    ${target[@]+"${target[@]}"} > "$WORK/closure_panic.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -f "$out" ]; then
+    echo "  INVALID: the typed pipeline did not build $stem (exit $rc)" >&2
+    cat "$WORK/closure_panic.log" >&2
+    return 2
+  fi
+  if [ ! -x "$WORK/closure_panic.hosted$EXE" ] &&
+     ! "$IYI" build -o "$WORK_NATIVE/closure_panic.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
+       > "$WORK/closure_panic.hosted.log" 2>&1; then
+    echo "  INVALID: the hosted compiler does not build $stem" >&2
+    cat "$WORK/closure_panic.hosted.log" >&2
+    return 2
+  fi
+  run_fixture "$out" closure_panic.typed || return 2
+  tkind="$RUN_KIND"; tstat="$RUN_STATUS"
+  run_fixture "$WORK/closure_panic.hosted$EXE" closure_panic.hosted || return 2
+  CLOSURE_PANIC="typed $tkind $tstat, hosted $RUN_KIND $RUN_STATUS"
+  [ "$RUN_KIND" = exit ] && [ "$RUN_STATUS" = 7 ] || { echo "  INVALID: hosted's $stem: $CLOSURE_PANIC" >&2; return 2; }
+  [ "$tkind" = exit ] && [ "$tstat" = 7 ] && cmp -s "$WORK/closure_panic.typed.out" "$WORK/closure_panic.hosted.out" && return 0
+  echo "  $stem: $CLOSURE_PANIC"
+  return 1
+}
+closure_panic_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_panic_tool" || return 2
+  closure_panic_check "$WORK/closure_panic_tool$EXE"
 }
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  if closure_widen_check "$WORK/tool$EXE"; then
-    echo "  pipeline_closure_widen runs as hosted's: $(tr '\n' ' ' < "$WORK/closure_widen.own.typed.out")"
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_widen; then
+    echo "  pipeline_closure_widen runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_widen.runcheck.typed.out")"
   else
     echo "  FAIL: pipeline_closure_widen does not run as hosted's"
     status=1
@@ -1546,9 +1580,85 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/closures.iyi" \
     $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \
     $'    return true unless var_node.is_a?(Var) && false\n    variable = var_node.as(Var)' -- \
-    closure_widen_mutation_check || status=1
+    closure_run_mutation_check pipeline_closure_widen || status=1
 else
   host_limited "selfhost_pipeline: pipeline_closure_widen's run check needs a host that runs the program it builds"
+fi
+
+# A `defer` whose cleanup writes a local the scope reads (hosted MetaVar#iyi_defer_only?, main_visitor.cr 4183): a
+# variable only cleanups close over keeps the scope's narrowing, since a cleanup runs as the scope is left, and a
+# cleanup's own reads take every type the scope assigns the variable (iyi_defer_read?). The port refused each shape of
+# pipeline_closure_defer by name; it builds it, and the run check compares its output with hosted's. Its broken copy
+# reads a declared local a later cleanup assigns before the scope assigns it again, as the declared union, which both
+# refuse. pipeline_closure_defer_panic panics, so the cleanup's proc runs and reports what it read by its exit status.
+# pipeline_proc_redeclare_broken declares in a proc literal a name its scope binds (hosted's proc visitor starts with
+# the scope's meta vars), which both refuse.
+for pair in "closure_defer:undefined method 'size' for Int32 (compile-time type is (Int32 | String))" \
+            "proc_redeclare:variable 'x' already declared"; do
+  bad="pipeline_${pair%%:*}_broken"
+  expected="${pair#*:}"
+  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+if port_builds_fixture "$WORK/tool$EXE" pipeline_closure_defer "not ported: variable 'd' is captured"; then
+  echo "  pipeline_closure_defer built by native"
+else
+  echo "  FAIL: the port did not build pipeline_closure_defer"
+  status=1
+fi
+CLOSURE_DEFER_REFUSED="not ported: variable 'd' is captured"
+prove_mutation "a variable only defer cleanups close over loses the scope's narrowing" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '          if odd.nil? && binding.ordinary' '          if odd.nil?' -- \
+  builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
+prove_mutation "a defer cleanup closes over a variable as an ordinary proc does" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  'binding.ordinary = true if part.kind == FrameKind::Proc && !cleanup?(part)' \
+  'binding.ordinary = true if part.kind == FrameKind::Proc' -- \
+  builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
+prove_mutation "a defer cleanup reads a declared local at the scope's type where it stands" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if uses.mutably' '          if false' -- \
+  builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
+prove_mutation "a defer cleanup's own narrowing of a local is checked as the scope's type" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      return reads.has_key?(name)' '      return false' -- \
+  builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
+prove_mutation "a declared local a later defer cleanup writes is read at its value's type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          stored = decl_type if uses.proc_write' '          stored = decl_type if false' -- \
+  refuses_with_mutation_check pipeline_closure_defer_broken "undefined method 'size' for Int32" || status=1
+prove_mutation "a proc literal's body may declare a name its scope binds" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    inner.declared_outside = fun_vars.keys.to_set' '    inner.declared_outside = nil' -- \
+  refuses_with_mutation_check pipeline_proc_redeclare_broken "variable 'x' already declared" || status=1
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer; then
+    echo "  pipeline_closure_defer runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_defer does not run as hosted's"
+    status=1
+  fi
+  if closure_panic_check "$WORK/tool$EXE"; then
+    echo "  pipeline_closure_defer_panic exits as hosted's: $CLOSURE_PANIC"
+  else
+    echo "  FAIL: pipeline_closure_defer_panic does not exit as hosted's"
+    status=1
+  fi
+  prove_mutation "a defer cleanup's proc reads a local the scope assigns after it at the scope's type at the defer" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        fun_vars[name] = read_type if fun_vars.has_key?(name)' '        nil' -- \
+    closure_panic_mutation_check || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_closure_defer's run checks need a host that runs the programs it builds"
 fi
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"

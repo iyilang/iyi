@@ -412,9 +412,12 @@ else:
             print('  caught: a program listed as %s passes and needs a raise' % old)
 
     # Remove one actual host row from a scratch copy. On a host with no rows
-    # yet, seed the copy from these results so the same check can run.
+    # yet, seed the copy from these results so the same check can run. A raise
+    # starts from the floor it is about to write, or no moved row could ever
+    # be raised: the old rows would fail the scratch check first.
     missing_name = next((item for item in passing if item in previous), None)
-    lines = floor_path.read_text(encoding='utf-8').splitlines(keepends=True)
+    scratch_source = next_floor if status and raise_mode == '1' else floor_path
+    lines = scratch_source.read_text(encoding='utf-8').splitlines(keepends=True)
     if missing_name is None:
         missing_name = passing[0]
         state, note = results[missing_name]

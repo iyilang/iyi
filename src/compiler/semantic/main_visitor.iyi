@@ -1021,6 +1021,18 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Appends a refusal an earlier speculative pass recorded and then rolled back, with its log line.
+  def restore_refusal(refusal : Refusal) : Nil
+    if stream = @refusal_stream
+      site = "#{refusal.file || "<no location>"}:#{refusal.line}:#{refusal.column}"
+      stream.puts("record\t#{@refusals.size}\t#{site.inspect}\t#{(refusal.def_name || "<top level>").inspect}\t#{refusal.reason.inspect}\t#{@speculation.depth}\t#{@speculation.recursive_frames.size}\t#{refusal.node.node_id}")
+      stream.flush
+    end
+    @refusals << refusal
+    @speculation.taint = @speculation.taint + 1
+    nil
+  end
+
   # The type a declared type names, or nil when it names none. A declared type never
   # raises here (the trunk's lookup raises on an unresolved name): the caller records
   # the refusal on its node. Generic receivers bind their type parameters as lookup_under does.
@@ -4249,6 +4261,10 @@ pub class MainVisitor < TypeNodeHost
     body_vars = before_cond_vars_copy
     break_vars_list = [] of Hash(String, Type)
 
+    # Hosted types the body once and widens its variables through bindings, raising the first error any
+    # intermediate type meets (a `return [x]` checked while `x` is still Int32). A pass this loop discards
+    # keeps its refusals here; they come back, first, when the loop settles.
+    earlier_refusals = [] of Refusal
     pass = 0
     settled = false
     settled_refusal : String? = nil
@@ -4314,6 +4330,14 @@ pub class MainVisitor < TypeNodeHost
       end
       unless changed
         settled = true
+        unless earlier_refusals.empty?
+          final_refusals = @refusals[refusal_mark, @refusals.size - refusal_mark]
+          truncate_refusals(refusal_mark)
+          earlier_refusals.each { |r| restore_refusal(r) }
+          final_refusals.each do |r|
+            restore_refusal(r) unless earlier_refusals.any? { |e| e.node.node_id == r.node.node_id && e.reason == r.reason }
+          end
+        end
         if @speculation.depth == 0
           if !@total && @refusals.size > refusal_mark
             settled_refusal = @refusals[refusal_mark].reason
@@ -4322,6 +4346,12 @@ pub class MainVisitor < TypeNodeHost
           @speculation.entries.truncate(0, 0)
         end
         break
+      end
+      i = refusal_mark
+      while i < @refusals.size
+        r = @refusals[i]
+        earlier_refusals << r unless earlier_refusals.any? { |e| e.node.node_id == r.node.node_id && e.reason == r.reason }
+        i = i + 1
       end
       discard_loop_pass(entry_mark, refusal_mark)
       @vars = next_vars

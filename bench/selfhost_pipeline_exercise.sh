@@ -1455,6 +1455,10 @@ echo "== 4i-d. Variables a proc literal or captured block captures and assigns a
 # check_mutably_closured); the port types reads by the flow. pipeline_closure_widen holds shapes where the two agree,
 # built by both; pipeline_closure_widen_refused writes a new type in a captured block, which hosted builds and the
 # port refuses by name instead of reading the closure's slot as the old type (it printed garbage before).
+# pipeline_closure_widen also holds a union assigned one of its own members in a closure (refused while the port
+# compared an unmerged `((Int32 | Nil) | Int32)` with its reads), declared locals a proc writes (the proc wrote a
+# local of its own, and the program printed the first value), and `+=` in a proc literal (its body was never
+# normalized). The run check builds it for a target this host runs and compares its output with hosted's.
 if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen.iyi" > "$WORK/closure_widen.hosted" 2> "$WORK/closure_widen.hosted.err" &&
    target_fixture_check "$WORK/tool$EXE" pipeline_closure_widen closure_widen; then
   if [ "$CAN_RUN_MACHO" -eq 1 ] && ! cmp -s "$WORK/closure_widen.hosted" "$WORK/closure_widen.run.out"; then
@@ -1492,6 +1496,60 @@ prove_mutation "a closured variable assigned before its capture is refused as if
   "$REPO/src/compiler/semantic/closures.iyi" \
   '        if binding.variable.mutably && @refusal.nil?' '        if @refusal.nil?' -- \
   builds_mutation_check pipeline_closure_widen "not ported: variable 's' is captured" || status=1
+prove_mutation "a closured variable's type is its last assignment, not the merge of all of them" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      @variable.type = program.type_merge(@assigned_types)' '      @variable.type = @assigned_types.last' -- \
+  builds_mutation_check pipeline_closure_widen "not ported: variable 'z' is captured" || status=1
+prove_mutation "a declared local a later proc literal writes is read at its value's type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        stored = decl_type if proc_written_later?(' '        stored = decl_type if false && proc_written_later?(' -- \
+  builds_mutation_check pipeline_closure_widen "not ported: variable 'd' is captured" || status=1
+prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
+  '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
+  builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
+# closure_widen_check TOOL: 0 when TOOL builds pipeline_closure_widen for a target this host runs and it prints as
+# hosted's build does, 1 when it prints otherwise, 2 when either compiler fails.
+closure_widen_check() {
+  local out="$WORK/closure_widen.own$EXE" rc=0 target=()
+  [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
+  rm -f "$out"
+  "$1" "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
+    ${target[@]+"${target[@]}"} > "$WORK/closure_widen.own.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -f "$out" ]; then
+    echo "  INVALID: the typed pipeline did not build pipeline_closure_widen (exit $rc)" >&2
+    cat "$WORK/closure_widen.own.log" >&2
+    return 2
+  fi
+  if [ ! -x "$WORK/closure_widen.hosted$EXE" ] &&
+     ! "$IYI" build -o "$WORK_NATIVE/closure_widen.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen.iyi" \
+       > "$WORK/closure_widen.hosted.log" 2>&1; then
+    echo "  INVALID: the hosted compiler does not build pipeline_closure_widen" >&2
+    cat "$WORK/closure_widen.hosted.log" >&2
+    return 2
+  fi
+  own_run_equal "$out" "$WORK/closure_widen.hosted$EXE" closure_widen.own && return 0
+  echo "  pipeline_closure_widen: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/closure_widen.own.typed.out")and hosted $(tr '\n' ' ' < "$WORK/closure_widen.own.hosted.out")"
+  return 1
+}
+closure_widen_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_widen_tool" || return 2
+  closure_widen_check "$WORK/closure_widen_tool$EXE"
+}
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_widen_check "$WORK/tool$EXE"; then
+    echo "  pipeline_closure_widen runs as hosted's: $(tr '\n' ' ' < "$WORK/closure_widen.own.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_widen does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a declared local is no binding of its frame, so a proc's write to it makes a local of the proc's own" \
+    "$REPO/src/compiler/semantic/closures.iyi" \
+    $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \
+    $'    return true unless var_node.is_a?(Var) && false\n    variable = var_node.as(Var)' -- \
+    closure_widen_mutation_check || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_closure_widen's run check needs a host that runs the program it builds"
+fi
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

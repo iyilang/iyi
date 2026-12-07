@@ -460,6 +460,13 @@ pub class Normalizer < Transformer
     res
   end
 
+  # Hosted transformer.cr 387-390: a proc literal's body is normalized with the program, so `n += 1` in it is the
+  # assignment the typing pass knows (the port's base Transformer leaves a proc literal whole).
+  def transform(node : ProcLiteral) : ASTNode
+    node.def.body = node.def.body.transform(self)
+    node
+  end
+
   def transform(node : Macro) : ASTNode
     node
   end

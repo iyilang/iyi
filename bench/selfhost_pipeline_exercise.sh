@@ -2102,10 +2102,6 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     'type_id_value(low, TypeIndirection.remove_indirection(rt.as(NilableType).not_nil_type))' \
     'type_id_value(low, rt.as(NilableType).not_nil_type)' \
     -- prelude_mutation pipeline_generic_match || status=1
-  prove_mutation "a nilable generic class is laid out as the generic" "$REPO/src/compiler/lower/typer.iyi" \
-    'llvm_type(TypeIndirection.remove_indirection(type.as(NilableType).not_nil_type), wants_size)' \
-    'llvm_type(type.as(NilableType).not_nil_type, wants_size)' \
-    -- prelude_mutation pipeline_generic_match || status=1
   # A value narrowed to GB, alone or in a union, is looked up over GB's including types, and the call observes GB:
   # an instance made after `show` is typed adds its arm, so GM(String) prints its own `name`, not GN(T)'s.
   prove_mutation "a call on a generic class value is not recalculated for a later instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \

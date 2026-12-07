@@ -666,11 +666,11 @@ body_prove prove_mutation "an abstract virtual base's undefined method names its
   '      if owner.abstract?' \
   '      if false' -- typecheck_at_expected bodies_undefined_virtual_abstract.iyi || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its compile-time type" "$MAIN_VISITOR" \
-  '    if obj_t.is_a?(UnionType) || obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)' \
-  '    if obj_t.is_a?(UnionType)' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
+  '    elsif obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)' \
+  '    elsif obj_t.is_a?(VirtualMetaclassType)' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
 body_prove prove_mutation "a virtual metaclass receiver's undefined method names its compile-time type" "$MAIN_VISITOR" \
-  '    if obj_t.is_a?(UnionType) || obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)' \
-  '    if obj_t.is_a?(UnionType) || obj_t.is_a?(VirtualType)' -- typecheck_at_expected bodies_undefined_virtual_metaclass.iyi || status=1
+  '    elsif obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)' \
+  '    elsif obj_t.is_a?(VirtualType)' -- typecheck_at_expected bodies_undefined_virtual_metaclass.iyi || status=1
 body_prove prove_mutation "a module's body expands Object's macros" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if scope_instance.is_a?(NonGenericModuleType) || scope_instance.is_a?(GenericModuleType) || scope_instance.is_a?(TraitType)' \
   '    if false' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1

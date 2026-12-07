@@ -175,8 +175,8 @@ body_prove prove_mutation "lib call result type" "$MAIN_VISITOR" \
   "set_type(node, target.result_type.as(Type))" \
   "set_type(node, @program.nil_type)" -- bodies_at_floor || status=1
 body_prove prove_mutation "next value joins the block type" "$MAIN_VISITOR" \
-  "blk_type = merge_jump_values(child_type(blk.body), @next_types)" \
-  "blk_type = child_type(blk.body)" -- bodies_at_floor || status=1
+  "blk_type = merge_jump_values(body_type, @next_types)" \
+  "blk_type = body_type" -- bodies_at_floor || status=1
 body_prove prove_mutation "return value joins the def type" "$MAIN_VISITOR" \
   "body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)" \
   "body_type = child_type(body.as(ASTNode))" -- bodies_at_floor || status=1

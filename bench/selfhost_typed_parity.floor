@@ -226,7 +226,7 @@ src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
 src/compiler/semantic/top_level.iyi 915
 src/compiler/semantic/type_node_host.iyi 23
-src/compiler/semantic/type_nodes.iyi 42
+src/compiler/semantic/type_nodes.iyi 43
 src/compiler/semantic/typed.iyi 198
 # file shrank: the file holds 79 nodes and every one matches; this row was 81 while the file held more
 src/compiler/semantic/unsafe_check.iyi 79

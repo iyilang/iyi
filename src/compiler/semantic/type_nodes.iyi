@@ -112,6 +112,16 @@ pub def visit_generic(visitor : TypeNodeHost, node : Generic) : Bool
   false
 end
 
+# Refuses a generic whose type argument *arg* the visitor left untyped, with the reason its lookup gives. An
+# untyped `typeof` is one whose expressions have no type: what they met is theirs to refuse (an unreachable
+# branch's narrowed-out variable meets nothing), and hosted leaves the typeof and the generic untyped. A literal's
+# expansion names its elements so: `[t, t]` is `Array(typeof(t, t))`, `{k => v}` `Hash(typeof(k), typeof(v))`.
+def refuse_untyped_type_arg(visitor : TypeNodeHost, lookup : TypeLookup, node : Generic, arg : ASTNode) : Nil
+  return if arg.is_a?(TypeOf)
+  err = lookup.lookup(visitor.current_type, arg)
+  visitor.refuse(node, err.as(LookupError).message) if err.is_a?(LookupError)
+end
+
 # Instantiates a generic node from its base name and the arguments the visitor
 # has already typed, as hosted `Generic#update` (bindings.cr 649-765) does after
 # `visit(node : Generic)` (main_visitor.cr 259-335). `T` bound in a generic
@@ -150,8 +160,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     elem_node = node.type_vars[0]
     elem_t = visitor.child_type(elem_node)
     if elem_t.nil?
-      err = lookup.lookup(visitor.current_type, elem_node)
-      visitor.refuse(node, err.as(LookupError).message) if err.is_a?(LookupError)
+      refuse_untyped_type_arg(visitor, lookup, node, elem_node)
       return nil
     end
     counted = lookup.static_array_size(visitor.current_type, node.type_vars[1])
@@ -179,8 +188,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       exp = arg.as(Splat).exp
       spliced = visitor.child_type(exp)
       if spliced.nil?
-        err = lookup.lookup(visitor.current_type, exp)
-        visitor.refuse(node, err.as(LookupError).message) if err.is_a?(LookupError)
+        refuse_untyped_type_arg(visitor, lookup, node, exp)
         return nil
       end
       spliced_type = spliced.as(Type)
@@ -197,8 +205,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     else
       t = visitor.child_type(arg)
       if t.nil?
-        err = lookup.lookup(visitor.current_type, arg)
-        visitor.refuse(node, err.as(LookupError).message) if err.is_a?(LookupError)
+        refuse_untyped_type_arg(visitor, lookup, node, arg)
         return nil
       end
       arg_type = t.as(Type)

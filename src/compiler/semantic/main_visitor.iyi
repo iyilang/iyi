@@ -7523,22 +7523,20 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
-    # A block given to a def whose untyped block parameter the normalizer dropped, and that never yields, is never
-    # typed (hosted types such a block only at a `yield`), and there are no yields to give its type; one that was
-    # typed or refused answers here.
     if blk = block
-      if type_of?(blk) || untyped_reason?(blk)
-        # A block a narrowed-out branch writes may have no type: its yields bind nothing, also where the callee
-        # yields it from a block of its own (`each { |v| return true if yield v }`), whose flow is not this body's.
-        written_dead = false
-        if owner = @block_owners[blk]?
-          written_dead = owner.dead_depth > 0
-        end
-        if final_blk_t = (written_dead ? type_of?(blk) : child_type(blk))
-          if y_nodes = @current_yield_nodes
-            y_nodes.each do |ynode|
-              set_type(ynode, final_blk_t)
-            end
+      # A block given to a def whose untyped block parameter the normalizer dropped, and that never yields, is never
+      # typed (hosted types such a block only at a `yield`), and there are no yields to give its type; one that was
+      # typed or refused answers here. A block a narrowed-out branch writes may have no type either, refused or not:
+      # its yields bind nothing, also where the callee yields it from a block of its own
+      # (`each { |v| return true if yield v }`), whose flow is not this body's.
+      written_dead = false
+      if owner = @block_owners[blk]?
+        written_dead = owner.dead_depth > 0
+      end
+      if final_blk_t = ((written_dead || untyped_reason?(blk).nil?) ? type_of?(blk) : child_type(blk))
+        if y_nodes = @current_yield_nodes
+          y_nodes.each do |ynode|
+            set_type(ynode, final_blk_t)
           end
         end
       end

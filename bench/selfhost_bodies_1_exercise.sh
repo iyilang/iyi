@@ -683,7 +683,7 @@ body_prove prove_mutation "the tail after a narrowed-out branch's returning if s
   "        surface_dead_refusals(dead_mark)" \
   "        nil" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a narrowed-out block a callee yields from its own block may stay untyped" "$MAIN_VISITOR" \
-  "      if final_blk_t = (written_dead ? type_of?(blk) : child_type(blk))" \
+  "      if final_blk_t = ((written_dead || untyped_reason?(blk).nil?) ? type_of?(blk) : child_type(blk))" \
   "      if final_blk_t = child_type(blk)" -- dead_typed_literals_at_expected || status=1
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \

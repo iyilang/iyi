@@ -1384,7 +1384,7 @@ prove_mutation_all "a block parameter the normalizer drops leaves its def taking
   '        res.macro_yields = true' '        res.macro_yields = false' -- \
   builds_mutation_check pipeline_unyielded_block "is not expected to be invoked with a block" || status=1
 prove_mutation "a block the def never yields is read as typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if type_of?(blk) || untyped_reason?(blk)' '      if true' -- \
+  '      if final_blk_t = ((written_dead || untyped_reason?(blk).nil?) ? type_of?(blk) : child_type(blk))' '      if final_blk_t = (written_dead ? type_of?(blk) : child_type(blk))' -- \
   builds_mutation_check pipeline_unyielded_block "BUG: node has no type" || status=1
 prove_mutation "a block given to a def that takes none is refused as no overload" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

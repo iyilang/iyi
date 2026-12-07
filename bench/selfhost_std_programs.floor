@@ -62,7 +62,7 @@ bench/std_named_tuple_exercise.iyi	refused	iyi: panic: a restricted double splat
 bench/std_netip_exercise.iyi	refused	iyi: panic: undefined method 'blocks' for Std::Netip::NetipBits
 bench/std_number_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'StringLiteral#split' is not ported
 bench/std_number_format_exercise.iyi	passes
-bench/std_observe_exercise.iyi	refused	Error: -D is not in the self-hosted compiler yet
+bench/std_observe_exercise.iyi	refused	iyi: panic: lower: @[ThreadLocal] on class variable @@thread_depth: the body pass does not flag an untyped declaration (main_visitor.iyi replace_class_var), so its global would not be thread-local (hosted class_var.cr declare_thread_local)
 bench/std_ocsp_exercise.iyi	passes
 bench/std_option_parser_exercise.iyi	passes
 bench/std_otp_exercise.iyi	passes
@@ -175,7 +175,7 @@ bench/std_named_tuple_exercise.iyi@linux-x86_64	refused	iyi: panic: a restricted
 bench/std_netip_exercise.iyi@linux-x86_64	refused	iyi: panic: undefined method 'blocks' for Std::Netip::NetipBits
 bench/std_number_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'StringLiteral#split' is not ported
 bench/std_number_format_exercise.iyi@linux-x86_64	passes
-bench/std_observe_exercise.iyi@linux-x86_64	refused	Error: -D is not in the self-hosted compiler yet
+bench/std_observe_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: @[ThreadLocal] on class variable @@thread_depth: the body pass does not flag an untyped declaration (main_visitor.iyi replace_class_var), so its global would not be thread-local (hosted class_var.cr declare_thread_local)
 bench/std_ocsp_exercise.iyi@linux-x86_64	passes
 bench/std_option_parser_exercise.iyi@linux-x86_64	passes
 bench/std_otp_exercise.iyi@linux-x86_64	passes

@@ -1,6 +1,7 @@
 # Newly matching files are reported as notices, not failures.
 # Once listed here, a file's continued parity is required.
 bench/fixtures/aggregate_cvar_atomic.iyi
+bench/fixtures/arg_arms_generic_extend.iyi
 bench/fixtures/backend_select_exit.iyi
 bench/fixtures/bodies_capture_wildcard.iyi
 bench/fixtures/bodies_const_owner_lib.iyi
@@ -628,7 +629,9 @@ bench/fixtures/lowglob_cvar_tls_uint64.iyi
 bench/fixtures/lowglob_cvar_tuple.iyi
 bench/fixtures/lowglob_nested_body_scope.iyi
 bench/fixtures/lowglob_type_path.iyi
+bench/fixtures/lowhead_builtins.iyi
 bench/fixtures/lowhead_census.iyi
+bench/fixtures/lowhead_string.iyi
 bench/fixtures/lowpool_generic_group_forward.iyi
 bench/fixtures/lowpre_cover.iyi
 bench/fixtures/lowprim_add.iyi
@@ -684,9 +687,12 @@ bench/fixtures/lowprim_runtime_type_id.iyi
 bench/fixtures/lowprim_tuple_call.iyi
 bench/fixtures/lowprim_tuple_metaclass.iyi
 bench/fixtures/lowprim_virtual_class_identity.iyi
+bench/fixtures/lowty_class_assigned.iyi
 bench/fixtures/lowty_class_explicit.iyi
+bench/fixtures/lowty_class_layout.iyi
 bench/fixtures/lowty_class_pointers.iyi
 bench/fixtures/lowty_composites.iyi
+bench/fixtures/lowty_enums.iyi
 bench/fixtures/lowty_generic_struct.iyi
 bench/fixtures/lowty_modules.iyi
 bench/fixtures/lowty_pointers.iyi
@@ -696,8 +702,10 @@ bench/fixtures/lowty_ref_union.iyi
 bench/fixtures/lowty_refunions.iyi
 bench/fixtures/lowty_traits.iyi
 bench/fixtures/lowty_union_modules.iyi
+bench/fixtures/lowty_unions.iyi
 bench/fixtures/lowtyid_builtin_instances.iyi
 bench/fixtures/lowtyid_builtin_order.iyi
+bench/fixtures/lowtyid_generic.iyi
 bench/fixtures/lowtyid_hierarchy.iyi
 bench/fixtures/lowtyid_lazy.iyi
 bench/fixtures/lowtyid_metaclass.iyi

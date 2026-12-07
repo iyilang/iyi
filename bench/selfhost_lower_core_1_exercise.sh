@@ -499,9 +499,15 @@ else
 fi
 if recursive_untyped_check; then
   echo "  lower_recursive_untyped_return: bound:(Err | Ty+), union:(A | Err), from the declared type of an untypeable body"
-  prove_mutation "a call that read the values returned so far keeps them although the body settles at its declared type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        elsif recursive_frame.answers.any? { |read| read.full_name != contract.full_name }' \
-    '        elsif false' -- recursive_untyped_check || status=1
+  # No mutation proves main_visitor's `elsif recursive_frame.answers.any? { |read| read.full_name != contract.full_name }`
+  # (a declared recursive def whose body is untyped settles at its declared type): gap-e-isa-filter made this
+  # fixture's only reaching shape, `return inner if inner.is_a?(Err)` after a recursive call that read the values
+  # returned so far, flow-dead (a narrowed-out branch binds nothing), so `elsif false` leaves every function as
+  # hosted. Probes that kept the fixture identical to hosted and did not reach it either (base == `elsif false`):
+  # `while inner.is_a?(Err); return inner; end`, `return inner if self_type.nil?` (a live runtime flag),
+  # `case inner when Err then return inner end`, `return inner if self_type.nil? && inner.is_a?(Err)`, and the
+  # recursive call made before any return. `unless inner.is_a?(Err); return SplatT.new; end; return inner` reaches
+  # it but differs from hosted with or without it (NEEDS.md). The fixture stays as a hosted-identical check.
 else
   echo "FAIL: recursive untyped return fixture differs from hosted"
   awk 'NR<=12' "$WORK/recursive-untyped.err" "$WORK/recursive-untyped.out" "$WORK/recursive-untyped.build.log"

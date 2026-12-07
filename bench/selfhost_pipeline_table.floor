@@ -4,4 +4,4 @@ hello 994 994 811 811
 # compile_native 42932/38941 came from gap-fh's own tree, which still held the legacy codegen, by the floor merge's max per
 # column; the merged head measures 42220/37851 on Linux and darwin, above train6's 41067/36796.
 parse 5269 5269 4556 4556
-compile_native 42220 42220 37851 37851
+compile_native 42347 42347 37952 37952

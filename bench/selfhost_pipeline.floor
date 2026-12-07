@@ -685,6 +685,8 @@ bench/fixtures/lower_generic_merge_kid.iyi run-equal
 bench/fixtures/lower_generic_merge_kid.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_merge_metaclass.iyi run-equal
 bench/fixtures/lower_generic_merge_metaclass.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_generic_merge_metaclass_base.iyi run-equal
+bench/fixtures/lower_generic_merge_metaclass_base.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_merge_plain.iyi run-equal
 bench/fixtures/lower_generic_merge_plain.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_merge_struct.iyi run-equal

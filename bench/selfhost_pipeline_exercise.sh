@@ -968,8 +968,8 @@ if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_twice.iyi" > "$
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/virtual_twice.hosted" "$WORK/virtual_twice.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a class met twice dispatches once, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
   prove_mutation "a class met twice with the same def is dispatch on an argument" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        next if known.object_id == arm.definition.object_id' '        known = known' -- virtual_twice_mutation_check \
-    src/compiler/semantic/main_visitor.iyi '^not ported: the call tag dispatched on an argument on Base\+, whose subclass Box\(Int8\) is made after the call was typed \(hosted semantic/call\.cr Call#on_new_subclass\)$' || status=1
+    '        next if known.object_id == arm.definition.object_id' '        next if false && known.object_id == arm.definition.object_id' -- virtual_twice_mutation_check \
+    src/compiler/semantic/main_visitor.iyi '^not ported: the call tag dispatched on an argument on Base\+, whose subclass Box\(Int8\)\+ is made after the call was typed \(hosted semantic/call\.cr Call#on_new_subclass\)$' || status=1
 else
   echo "  FAIL: a late subclass's call that meets one class twice"
   echo "  hosted:"; cat "$WORK/virtual_twice.hosted" "$WORK/virtual_twice.hosted.err"

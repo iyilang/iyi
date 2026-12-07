@@ -79,7 +79,9 @@ for directory, dirs, names in os.walk("test", followlinks=False):
                 seen.add(real)
 if not files:
     sys.exit("no test files discovered")
-Path(sys.argv[1]).write_text("".join(path + "\n" for path in files), encoding="utf-8")
+# Bytes, not text: a Windows Python writes "\r\n" for "\n" in text mode, and
+# the shell loop that reads this file would then ask for "name.iyi\r".
+Path(sys.argv[1]).write_bytes("".join(path + "\n" for path in files).encode("utf-8"))
 PY
 files_count=$(wc -l < "$WORK/files" | tr -d '[:space:]')
 printf '%s passed, 0 failed\n' "$files_count" > "$WORK/expected"
@@ -191,6 +193,8 @@ echo '== 8. Negative controls'
 check_range_mutation() {
   local compiler rc ok_count expected_ok
   expected_ok=$("$PY" -c 'from pathlib import Path; print(sum(line.startswith("test ") for line in Path("test/language/case_equality_test.iyi").read_text(encoding="utf-8").splitlines()) - 1)') || return 2
+  # A Windows Python ends the line it prints with "\r\n", and `$(...)` drops only the "\n".
+  expected_ok=${expected_ok%$'\r'}
   for compiler in hosted port; do
     [ "$compiler" != port ] || [ "$port_runs" -eq 1 ] || continue
     rc=0

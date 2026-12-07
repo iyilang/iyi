@@ -1413,7 +1413,8 @@ prove_mutation "a generated new made when called never takes its initialize's bl
   refuses_with_mutation_check pipeline_unyielded_block_new_broken "'Needs.new' is expected to be invoked with a block" || status=1
 prove_mutation "a generic instance's new is not made from its generic type's initialize" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      own = own.as(GenericClassInstanceType).generic_type if own.is_a?(GenericClassInstanceType)' '      own = own' -- \
+  '      own = own.as(GenericClassInstanceType).generic_type if own.is_a?(GenericClassInstanceType)' \
+  '      own = own.as(GenericClassInstanceType).generic_type if false' -- \
   refuses_with_mutation_check pipeline_unyielded_block_new_generic_broken "'Holds(Int32).new' is expected to be invoked with a block" || status=1
 prove_mutation "a lone tuple input is not unpacked across an unread block's parameters" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

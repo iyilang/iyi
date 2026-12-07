@@ -543,7 +543,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
       if ret.full_name != node_t.as(Type).full_name
         pending_visit_node("a getter #{node.name} whose variable is #{node_t.as(Type).full_name} and whose call is #{ret.full_name} (hosted upcast, inline_call_return_value)")
       end
-      field = address && self_by_pointer?(node_t) ? instance_var_receiver_pointer(low, st.as(Type), body.name, sv.as(Value), node_t.as(Type)) : nil
+      field = address ? instance_var_receiver_pointer(low, st.as(Type), body.name, sv.as(Value), node_t.as(Type)) : nil
       low.last = field.nil? ? read_instance_var(low, node_t.as(Type), st.as(Type), body.name, sv.as(Value)) : field.as(Value)
     else
       low.last = llvm_nil(low)
@@ -724,7 +724,12 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       if storage = slot
         receiver = storage
       else
+        # Hosted try_inline_call of a getter leaves the field's address (read_instance_var keeps a union unloaded),
+        # so a dispatch over the getter's union or virtual struct result changes the field.
+        prev_address = low.address_node
+        low.address_node = receiver_node.object_id if passed_by_value?(runtime_type) && receiver_node.is_a?(Compiler::Syntax::Ast::Call)
         receiver = lower_receiver(low, node)
+        low.address_node = prev_address
         if block_ended?(low)
           low.last = llvm_nil(low)
           return
@@ -918,9 +923,19 @@ def dispatch_autocast?(node : ASTNode, type : Type) : Bool
   kind == "int" || (kind == "float" && type.full_name == "Float32")
 end
 
-# Hosted reads an aggregate local as its storage, rather than loading it.
+# Hosted reads an aggregate local as its storage, rather than loading it, and a union or virtual struct `@x` or `obj.@x`
+# as its address (to_rhs leaves a union unloaded), so a mutating method dispatched over it changes the variable, not a
+# copy. A class variable's read is its address already.
 def dispatch_receiver_storage(low : Lowerer, obj : ASTNode, runtime_type : Type) : Value?
-  return nil unless passed_by_value?(runtime_type) && obj.is_a?(Var)
+  return nil unless passed_by_value?(runtime_type)
+  if obj.is_a?(InstanceVar)
+    owner = low.current_context.type
+    self_var = low.current_context.vars["self"]?
+    return nil if owner.nil? || self_var.nil?
+    return instance_var_receiver_pointer(low, owner.as(Type), obj.as(InstanceVar).name, self_var.as(LowerVar).pointer, runtime_type)
+  end
+  return read_instance_var_receiver(low, obj.as(ReadInstanceVar), runtime_type) if obj.is_a?(ReadInstanceVar)
+  return nil unless obj.is_a?(Var)
   slot = low.current_context.vars[obj.as(Var).name]?
   return nil if slot.nil?
   lv = slot.as(LowerVar)
@@ -1949,7 +1964,7 @@ def read_instance_var_receiver(low : Lowerer, read : ReadInstanceVar, st : Type)
   field = vars.as(Hash(String, MetaTypeVar))[read.name]?
   return nil if field.nil?
   field_type = field.as(MetaTypeVar).var_type
-  return nil if field_type.nil? || field_type.as(Type).full_name != st.full_name
+  return nil if field_type.nil? || TypeIndirection.remove_indirection(field_type.as(Type)).full_name != TypeIndirection.remove_indirection(st).full_name
   pointer = struct_address(low, read.obj, owner)
   return pointer if block_ended?(low)
   instance_var_receiver_pointer(low, owner, read.name, pointer, st)

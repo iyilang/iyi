@@ -1681,11 +1681,11 @@ fi
 # prelude instances the program alone names), matches against an uninstantiated generic class (pipeline_generic_match:
 # `as?`, `when`, a restricted def; the ids they number), calls on a value narrowed to a generic class
 # (pipeline_generic_narrow: they dispatch over its including types), the same narrowing of a Base+ a merge makes
-# (pipeline_generic_merge_narrow), a generic struct merged into a virtual struct (pipeline_virtual_generic_struct) and
-# responds_to? answered by generic classes (pipeline_responds_unbound). Each prints what hosted's prints; its header
-# says why.
+# (pipeline_generic_merge_narrow), a generic struct merged into a virtual struct (pipeline_virtual_generic_struct),
+# responds_to? answered by generic classes (pipeline_responds_unbound) and mutating calls dispatched over a union or
+# virtual struct field (pipeline_union_storage_dispatch). Each prints what hosted's prints; its header says why.
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
-pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound"
+pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -2137,6 +2137,24 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a virtual struct stands for itself" "$REPO/src/compiler/types/indirection.iyi" \
     '      return TypeIntersect.union_or_nil(type.program, concrete) || virtual.base_type' '      return type' \
     -- prelude_mutation pipeline_virtual_generic_struct || status=1
+  # A union or virtual struct `@s`, `obj.@s` and inlined getter `b.s` are the receiver's storage: a dispatched `bump`
+  # changes the field (hosted 205); read as a copy, the field keeps 5.
+  prove_mutation "a dispatched union instance variable is a copy" "$REPO/src/compiler/lower/call.iyi" \
+    '    return instance_var_receiver_pointer(low, owner.as(Type), obj.as(InstanceVar).name, self_var.as(LowerVar).pointer, runtime_type)' \
+    '    return nil' \
+    -- prelude_mutation pipeline_union_storage_dispatch || status=1
+  prove_mutation "a virtual struct field's storage is compared as SB+" "$REPO/src/compiler/lower/instance_var.iyi" \
+    '  return nil unless TypeIndirection.remove_indirection(instance_var_type(owner, name)).full_name == TypeIndirection.remove_indirection(st).full_name' \
+    '  return nil unless instance_var_type(owner, name).full_name == st.full_name' \
+    -- prelude_mutation pipeline_union_storage_dispatch || status=1
+  prove_mutation "a dispatched union obj.@x is a copy" "$REPO/src/compiler/lower/call.iyi" \
+    '  return read_instance_var_receiver(low, obj.as(ReadInstanceVar), runtime_type) if obj.is_a?(ReadInstanceVar)' \
+    '  return nil if obj.is_a?(ReadInstanceVar)' \
+    -- prelude_mutation pipeline_union_storage_dispatch || status=1
+  prove_mutation "a dispatched union getter result is a copy" "$REPO/src/compiler/lower/call.iyi" \
+    '        low.address_node = receiver_node.object_id if passed_by_value?(runtime_type) && receiver_node.is_a?(Compiler::Syntax::Ast::Call)' \
+    '        low.address_node = prev_address' \
+    -- prelude_mutation pipeline_union_storage_dispatch || status=1
   # GB(T) < GA(T) makes the unbound GA(T), which answers `m`: kept, the filter is GA(T)+, which has no type ids.
   prove_mutation "responds_to? keeps an unbound generic instance that answers" "$REPO/src/compiler/types/filtering.iyi" \
     '      if !sub.is_a?(GenericClassType) && !TypeQueries.unbound?(sub) && has_def?(sub, name)' \

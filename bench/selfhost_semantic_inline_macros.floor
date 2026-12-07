@@ -100,7 +100,7 @@ src/compiler/lower/cond.iyi 3
 src/compiler/lower/const.iyi 57
 src/compiler/lower/context.iyi 192
 src/compiler/lower/ensure.iyi 13
-src/compiler/lower/fun.iyi 42
+src/compiler/lower/fun.iyi 43
 src/compiler/lower/gc_table.iyi 7
 src/compiler/lower/globals.iyi 55
 src/compiler/lower/headed.iyi 6
@@ -224,7 +224,7 @@ src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 184
-src/compiler/semantic/top_level.iyi 911
+src/compiler/semantic/top_level.iyi 916
 src/compiler/semantic/type_node_host.iyi 14
 src/compiler/semantic/type_nodes.iyi 26
 src/compiler/semantic/typed.iyi 197
@@ -258,7 +258,7 @@ src/compiler/tools/typed_dump.iyi 22
 src/compiler/types.iyi 1
 src/compiler/types/filtering.iyi 3
 src/compiler/types/filters.iyi 14
-src/compiler/types/indirection.iyi 4
+src/compiler/types/indirection.iyi 5
 src/compiler/types/instances.iyi 13
 src/compiler/types/intersect.iyi 19
 src/compiler/types/lookup.iyi 36
@@ -267,7 +267,7 @@ src/compiler/types/rendering.iyi 8
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 252
+src/compiler/types/types.iyi 253
 src/compiler/types/unification.iyi 7
 src/iyi/array.iyi 104
 src/iyi/atomic.iyi 9

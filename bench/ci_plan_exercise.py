@@ -130,6 +130,8 @@ check("a change to CI whose base workflow cannot be read runs everything",
 for files, what in [
     (["src/compiler/compiler.iyi"], "a self-host compiler source"),
     (["bench/selfhost_lexer_exercise.sh"], "a self-host gate"),
+    (["bench/selfhost_std_programs_exercise.sh"], "the stage-one standard library program gate"),
+    (["bench/selfhost_std_programs.floor"], "the stage-one standard library program floor"),
     (["bench/native_elf_run.sh"], "the native Linux ELF execution gate"),
     (["bench/native_pe_exercise.sh"], "the native PE linker gate"),
     (["bench/native_win64_codegen_exercise.sh"], "the x86_64 Windows codegen gate"),
@@ -183,6 +185,21 @@ for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
     check(f"a change to {changed} does not select component-only jobs",
           not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
           f"{reason}: {sorted(jobs)}")
+
+# The parser gate already reads std exercises on master. This set holds the
+# selection a change to one such exercise had before the program floor.
+reason, jobs = planned("bench/" + "std_base32" + "_exercise.iyi")
+std_exercise_before = {
+    "build", "darwin", "darwin-build", "darwin-std", "darwin-std-siblings",
+    "docs", "iyi", "samples", "samples-surfaces", "selfhost", "selfhost-darwin",
+    "selfhost-ir-oracle", "selfhost-windows", "stale-callpath", "stale-darwin",
+    "stale-darwin-fresh", "stale-darwin-gates", "stale-equivalence", "stale-fresh",
+    "stale-rg3", "stale-windows", "stale-windows-fresh", "stale-windows-gates",
+    "std", "std-platforms", "std-siblings", "windows-gates", "windows-native",
+    "windows-native-gates", "windows-std", "windows-std-platforms", "windows-std-siblings",
+}
+check("a std exercise change selects what it selected before",
+      jobs == std_exercise_before, f"{reason}: {sorted(jobs)}")
 
 stale_jobs = {
     "iyi", "compiler-specs", "stale-rg3", "stale-callpath", "stale-equivalence", "stale-fresh",

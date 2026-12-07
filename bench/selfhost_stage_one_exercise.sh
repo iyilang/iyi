@@ -746,7 +746,8 @@ make_test_fixtures() {
   mkdir -p "$WORK/base" "$WORK/htmp" "$WORK/tests/mixed/sub" "$WORK/tests/mixed/lib" \
     "$WORK/tests/mixed/.hidden" "$WORK/tests/mixed/mod" "$WORK/tests/runs" "$WORK/tests/flags" \
     "$WORK/tests/dups" "$WORK/tests/stored" "$WORK/tests/miscased" "$WORK/tests/empty" \
-    "$WORK/tests/hung" "$WORK/tests/sig" "$WORK/tests/sigself" "$WORK/tests/reports" "$WORK/tests/plain/sub"
+    "$WORK/tests/hung" "$WORK/tests/sig" "$WORK/tests/sigself" "$WORK/tests/winexit" "$WORK/tests/reports" \
+    "$WORK/tests/plain/sub"
   cat >"$WORK/tests/mixed/a_pass_test.iyi" <<'IYI'
 test "first" do
   assert_eq 1, 1
@@ -880,6 +881,13 @@ sleep(10)
 puts "the signal did not end the test"
 IYI
   done
+  # Windows ends no test by a signal, and iyi's runtime prints its own memory-fault line and exits 1 there, so the
+  # mixed walk's fault test gets no sentence from the runner. A test that exits with an NTSTATUS error code ends
+  # abnormally for the hosted command (status.cr exit_reason), and the report gives that status's sentence:
+  # STATUS_FATAL_APP_EXIT, STATUS_ACCESS_VIOLATION, and a code status.cr does not name (STATUS_STACK_BUFFER_OVERRUN).
+  printf 'puts "aborting"\nexit(0x40000015)\n' >"$WORK/tests/winexit/aborted_test.iyi"
+  printf 'puts "faulting"\nexit(-1073741819)\n' >"$WORK/tests/winexit/fault_test.iyi"
+  printf 'puts "overrunning"\nexit(-1073740791)\n' >"$WORK/tests/winexit/unknown_test.iyi"
 }
 
 check_test_bench() {
@@ -953,6 +961,16 @@ check_test_self_signals() {
     grep -Fq "killed by signal USR1 (received and didn't handle signal USR1)" "$WORK/base/sigself.out" &&
     grep -Fq 'killed by signal TERM (terminated abnormally)' "$WORK/base/sigself.out" ||
     { echo "  the hosted report lacks a signal's sentence"; cat "$WORK/base/sigself.out"; return 1; }
+}
+
+# The sentence for each abnormal Windows exit status is the hosted command's.
+check_test_windows_exits() {
+  same_as_hosted winexit "$WORK/tests" winexit/ || return 1
+  grep -q '^0 passed, 3 failed' "$WORK/base/winexit.out" &&
+    grep -q 'Process terminated abnormally$' "$WORK/base/winexit.out" &&
+    grep -Fq 'the program died of a memory fault' "$WORK/base/winexit.out" &&
+    grep -Fq 'Process terminated abnormally, the cause is unknown (status 0xc0000409)' "$WORK/base/winexit.out" ||
+    { echo "  the hosted report lacks an exit status's sentence"; cat "$WORK/base/winexit.out"; return 1; }
 }
 
 check_test_refusal() {
@@ -1078,6 +1096,8 @@ if [ "$STAGE1_FLOOR" = run ]; then
     fi
     if [ "$HOST_OS" != windows ]; then
       case_run "test reports a test a signal ended" check_test_self_signals
+    else
+      case_run "test reports a test that exits with an abnormal status" check_test_windows_exits
     fi
     case_run "test refuses unsupported options and environments" check_test_refusals
     if check_define_flag; then
@@ -1302,9 +1322,12 @@ if [ "$STAGE1_FLOOR" = run ]; then
   prove_test_mutation "test selection omitted" "$RUNNER" \
     '    environment["IYI_TEST_RUN"] = only if only' '    nil' \
     -- check_test_mutant run_good "$WORK/tests" --run good runs/r_cases_test.iyi
+  # On Windows the mixed walk's fault test exits 1 and gets no sentence; the abnormal exit statuses do.
+  death_fixture=(walk_abs "$WORK/tests" "$WORK/tests/mixed")
+  [ "$HOST_OS" != windows ] || death_fixture=(winexit "$WORK/tests" winexit/)
   prove_test_mutation "test death sentence omitted" "$RUNNER" \
     '      evidence += sentence + "\n"' '      evidence += ""' \
-    -- check_test_mutant walk_abs "$WORK/tests" "$WORK/tests/mixed"
+    -- check_test_mutant "${death_fixture[@]}"
   prove_test_mutation "nilable type answered false" "$REPO/src/compiler/macros/methods.iyi" \
     '          return BoolLiteral.new(answer) unless answer.nil?' '          return BoolLiteral.new(false) unless answer.nil?' \
     -- check_test_mutant bench "$WORK/tests" "$REPO/bench/std_bool_test.iyi" "$REPO/bench/std_box_test.iyi" \

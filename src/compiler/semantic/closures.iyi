@@ -4,7 +4,6 @@ import compiler/syntax/ast::{ASTNode, Assign, Block, Break, Call, Def, FunDef, I
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/types/unification::{TypeUnification}
 
 pub enum FrameKind
   Program
@@ -35,10 +34,12 @@ pub class ClosureBinding
     @read_types = [] of Type
   end
 
+  # The variable's type is the merge of its assignments the typing pass uses (program.type_merge), so a union
+  # assigned one of its own members stays that union, `(Int32 | Nil)`, not `((Int32 | Nil) | Int32)`.
   def record_type(type : Type, program : SemanticProgram) : Nil
     unless @assigned_types.any? { |item| item.full_name == type.full_name }
       @assigned_types << type
-      @variable.type = TypeUnification.union_of(program, @assigned_types)
+      @variable.type = program.type_merge(@assigned_types)
     end
   end
 

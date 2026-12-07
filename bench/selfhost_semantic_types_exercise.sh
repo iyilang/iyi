@@ -207,9 +207,11 @@ prove_mutation "Void return cast to Nil bypassed in proc_of" "$REPO/src/compiler
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# A class written under a generic instance joins the generic type's subclasses at its declaration (hosted
+# top_level_visitor.cr 222-226); the semty fixtures' classes take that path since 9638a9429, not register_subclass's.
 prove_mutation "generic instances stop registering with their generic type" "$TYPES_FILE" \
-  "    @generic_type.register_subclass(sub)" \
-  "    nil" \
+  $'  def register_declared_subclass(sub : Type) : Nil\n    @generic_type.register_subclass(sub)' \
+  $'  def register_declared_subclass(sub : Type) : Nil\n    nil' \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

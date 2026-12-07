@@ -234,6 +234,16 @@ for label, files, expected in [
     check(f"{label} selects exactly its readers and their needs", selected == expected,
           f"{reason}: got {sorted(selected)}, expected {sorted(expected)}")
 
+# A path built from parts writes no `bench/<directory>`: bench/build_speed.py puts its
+# own place and "build_speed" together to import generate_pair.py. A change to a file
+# in that directory selects every job that runs the script.
+build_speed_reason, build_speed_jobs = planned("bench/build_speed.py")
+for nested_file in ["bench/build_speed/generate_pair.py", "bench/build_speed/hello.go"]:
+    reason, selected = planned(nested_file)
+    check(f"A13: {nested_file} selects every job that runs the script that builds its path from parts",
+          bool(build_speed_jobs - {"docs"}) and build_speed_jobs <= selected,
+          f"{reason}: got {sorted(selected)}; bench/build_speed.py is run by {sorted(build_speed_jobs)} ({build_speed_reason})")
+
 for module, driver in [
     ("bool", "std_bool_exercise.sh"),
     ("tls", "std_tls_exercise.sh"),
@@ -614,10 +624,77 @@ else:
          "bench/lib/mutation.sh", set()),
         ("a Windows library path", r'call bench\lib\host.sh',
          "bench/lib/host.sh", {"alpha"}),
+        ("a path built from the script's own place",
+         'sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "build_speed"))',
+         "bench/build_speed/generate_pair.py", {"alpha"}),
+        ("a path built from bench, which reaches the whole directory",
+         'hello_go = ROOT / "bench" / "build_speed" / "hello.go"',
+         "bench/build_speed/generate_pair.py", {"alpha"}),
+        ("a work directory with a bench directory's name",
+         'os.makedirs(os.path.join(work, "lib"), exist_ok=True)',
+         "bench/lib/host.sh", set()),
     ]:
         nested = planner.Reach(nested_jobs, {"runner.sh": script})
         found = nested.running_jobs(path)
         check(f"nested reach: {what}", found == expected, f"got {sorted(found)}")
+
+    # The planner follows two shapes of a path built from parts: a bench directory's
+    # name in quotes on a line that starts from `__file__` or from "bench". Any other
+    # shape (`HERE / "fixtures"`, `os.path.join(here, "lib")`) is a read it cannot
+    # follow, and a change to the directory would skip the jobs that run the script.
+    # Each such line in this tree is followed, or is listed here as a directory of
+    # the same name somewhere else.
+    not_a_bench_directory = {
+        ("agent_loop.py", "lib"): "the work directory's lib",
+        ("stale_chmod_failure.sh", "lib"): "the scratch repository's lib",
+        ("stale_dir_exists.sh", "lib"): "the scratch repository's lib",
+    }
+
+    def unfollowed_parts(reach, directories, listed):
+        """The scripts that build a path with a bench directory's name as a quoted part and
+        whose jobs a change to that directory's files would not select, and the listed rows
+        that a line still meets."""
+        unfollowed, met = [], set()
+        for directory, files in sorted(directories.items()):
+            part = re.compile(rf"""(?:/[ \t]*|\bjoin\([^()\n]*,[ \t]*)(["']){re.escape(directory)}\1""")
+            for name, text in sorted(reach.scripts.items()):
+                if not part.search(text):
+                    continue
+                if (name, directory) in listed:
+                    met.add((name, directory))
+                    continue
+                owners = reach.running_jobs("bench/" + name)
+                for path in dict.fromkeys(files[:1] + files[-1:]):
+                    lost = owners - reach.running_jobs(path)
+                    if lost:
+                        unfollowed.append(f'bench/{name} builds a path with "{directory}": '
+                                          f"{path} changes without {sorted(lost)}")
+        return unfollowed, met
+
+    real_reach = planner.Reach(real_jobs, planner.bench_texts(ROOT / "bench"))
+    directories = {}
+    for found_file in sorted((ROOT / "bench").rglob("*")):
+        if (found_file.is_file() and found_file.parent != ROOT / "bench"
+                and "__pycache__" not in found_file.parts):
+            relative = found_file.relative_to(ROOT).as_posix()
+            directories.setdefault(relative.split("/")[1], []).append(relative)
+    unfollowed, met = unfollowed_parts(real_reach, directories, not_a_bench_directory)
+    check("every path built from parts into a bench directory is one the planner follows",
+          not unfollowed, "\n".join(unfollowed))
+    check("every row listed as another directory of the same name is still such a line",
+          met == set(not_a_bench_directory), f"rows no line meets: {sorted(set(not_a_bench_directory) - met)}")
+    parts_jobs = planner.parse_jobs("jobs:\n  alpha:\n    steps:\n      - run: python3 bench/runner.py\n")
+    for what, script, expected in [
+        ("a path from a name set on another line is reported",
+         'HERE = pathlib.Path(__file__).resolve().parent\nsys.path.insert(0, str(HERE / "data"))\n', 1),
+        ("a path joined from a name set on another line is reported",
+         'here = os.path.dirname(os.path.abspath(__file__))\nopen(os.path.join(here, "data", "x.txt"))\n', 1),
+        ("a path from the script's own place on one line is followed",
+         'sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "data"))\n', 0),
+    ]:
+        planted, _ = unfollowed_parts(planner.Reach(parts_jobs, {"runner.py": script}),
+                                      {"data": ["bench/data/x.txt"]}, {})
+        check(f"parts: {what}", len(planted) == expected, "\n".join(planted) or "nothing reported")
 
     selected, reason = planner.plan(planner.parse_jobs(workflow), "pull_request", "", ["bench/std_one.eiy"], bench)
     check("a plan of one bench file is its jobs, what they need, and the docs gates",

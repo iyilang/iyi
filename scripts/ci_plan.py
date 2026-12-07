@@ -303,7 +303,12 @@ class Reach:
         """The jobs whose steps or scripts reach `bench/...` *path*.
 
         A nested file is reached by a reference to its directory or a matching
-        path within that directory, then by the callers of that reference.
+        path within that directory, then by the callers of that reference. A
+        reference is `bench/<directory>` as written, or the directory's name in
+        quotes on a line that builds a path from the script's own place or from
+        `bench` (`Path(__file__).resolve().parent / "build_speed"`,
+        `ROOT / "bench" / "build_speed" / "hello.go"`). What such a line puts
+        after the name is not read, so it reaches every file in the directory.
         """
         parts = path.split("/")
         nested = None
@@ -315,8 +320,13 @@ class Reach:
                 r"(?:[/\\]([A-Za-z0-9_*${}./\\-]+))?"
             )
             rest = "/".join(parts[2:])
+            from_parts = re.compile(
+                rf"""(?:__file__|["']bench["'])[^\n]*["']{re.escape(parts[1])}["']"""
+            )
 
             def nested(text):
+                if from_parts.search(text):
+                    return True
                 for match in directory.finditer(text):
                     token = match.group(1)
                     if token is None:

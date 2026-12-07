@@ -867,9 +867,9 @@ end
 LibC.abort
 IYI
   # Tests a signal ends, each sending it to itself through /bin/sh, so no C call is linked and stage one builds them
-  # on Linux too: a signal the hosted Signal enum names, one it reads as an abnormal end, and one it reads as a
-  # memory fault.
-  for sig in USR1 TERM BUS; do
+  # on Linux too: a signal the hosted Signal enum names, and one it reads as an abnormal end. (A SIGBUS sent by kill
+  # is not a fault: the runtime's handler lets the test go on, under both compilers.)
+  for sig in USR1 TERM; do
     sed "s/SIGNAL/$sig/" >"$WORK/tests/sigself/$(printf %s "$sig" | tr 'A-Z' 'a-z')_test.iyi" <<'IYI'
 import std/process::{Process}
 
@@ -949,10 +949,9 @@ check_test_signal() {
 # The sentence for each signal is the hosted command's, on every POSIX host.
 check_test_self_signals() {
   same_as_hosted sigself "$WORK/tests" sigself/ || return 1
-  grep -q '^0 passed, 3 failed' "$WORK/base/sigself.out" &&
+  grep -q '^0 passed, 2 failed' "$WORK/base/sigself.out" &&
     grep -Fq "killed by signal USR1 (received and didn't handle signal USR1)" "$WORK/base/sigself.out" &&
-    grep -Fq 'killed by signal TERM (terminated abnormally)' "$WORK/base/sigself.out" &&
-    grep -Fq 'the program died of a memory fault' "$WORK/base/sigself.out" ||
+    grep -Fq 'killed by signal TERM (terminated abnormally)' "$WORK/base/sigself.out" ||
     { echo "  the hosted report lacks a signal's sentence"; cat "$WORK/base/sigself.out"; return 1; }
 }
 

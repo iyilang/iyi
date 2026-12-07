@@ -91,7 +91,8 @@ src/compiler/loader.iyi 71
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 59
+# file shrank: the file holds 57 declarations and every one agrees; this row was 59 while the file held more
+src/compiler/lower/call.iyi 57
 src/compiler/lower/cast.iyi 49
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 34
@@ -209,7 +210,7 @@ src/compiler/semantic/instance_vars.iyi 95
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 9
-src/compiler/semantic/main_visitor.iyi 572
+src/compiler/semantic/main_visitor.iyi 573
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 32
@@ -253,7 +254,7 @@ src/compiler/tools/obj_macho.iyi 12
 src/compiler/tools/parse.iyi 5
 src/compiler/tools/typed_dump.iyi 27
 src/compiler/types.iyi 1
-src/compiler/types/filtering.iyi 5
+src/compiler/types/filtering.iyi 6
 src/compiler/types/filters.iyi 15
 src/compiler/types/indirection.iyi 4
 src/compiler/types/instances.iyi 15

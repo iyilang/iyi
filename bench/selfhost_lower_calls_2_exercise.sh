@@ -317,7 +317,7 @@ prove_mutation "virtual field writes lose their base scope" "$REPO/src/compiler/
   '      target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)' \
   '      target_type = target_type.as(VirtualType).base_type if false' -- lower_calls_check "^can't use instance variables in Base\\+$" lowcall_dispatch_virtual_self_fields src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "virtual class primitive loses its metaclass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        if sc.is_a?(VirtualType)' '        if false' -- lower_calls_check '^primitive class without a declared return type$' lowcall_dispatch_virtual_class src/compiler/semantic/main_visitor.iyi || status=1
+  '        if meta = type_node_metaclass(sc)' '        if meta = (sc.is_a?(VirtualType) ? nil : type_node_metaclass(sc))' -- lower_calls_check '^primitive class without a declared return type$' lowcall_dispatch_virtual_class src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "virtual methods lose priority over global functions" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if rec_type.is_a?(VirtualType)
       collect_candidate_defs(rec_type.as(VirtualType).base_type, name, result, visited)' \

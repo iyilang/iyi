@@ -54,6 +54,15 @@ export LC_ALL=C
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 . "$REPO/bench/lib/host.sh" || exit 2
 require_test_host || exit 2
+# The stages' peak RSS and wall time: macOS's /usr/bin/time -l; on Linux, Python's wait4 (GNU time is not in every
+# image: CI's crystallang/crystal build image has none). wait4 reports the stage's peak RSS, its waited-for children's
+# included, as GNU time -v does, and the script writes it and the wall time to stderr as one `wait4:` line.
+WAIT4_PY='import os, sys, time
+start = time.monotonic()
+pid = os.posix_spawnp(sys.argv[1], sys.argv[1:], os.environ)
+_, status, usage = os.wait4(pid, 0)
+sys.stderr.write("wait4: peak_rss_kb=%d wall_s=%.2f\n" % (usage.ru_maxrss, time.monotonic() - start))
+sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))'
 case "$HOST_ID" in
   darwin-arm64)
     TARGET_ARGS=()
@@ -61,7 +70,7 @@ case "$HOST_ID" in
     HOST_BYTES="$({ /usr/sbin/sysctl -n hw.memsize 2>/dev/null || sysctl -n hw.memsize; })" ;;
   linux-x86_64)
     TARGET_ARGS=(--target x86_64-unknown-linux-gnu)
-    TIME=(/usr/bin/time -v)
+    TIME=("$PY" -c "$WAIT4_PY")
     HOST_BYTES="$(awk '/^MemTotal:/ { print $2 * 1024 }' /proc/meminfo)" ;;
   *)
     host_limited "selfhost_fixed_point: stages two and three are darwin arm64 or Linux x86_64 executables; they build and run on those hosts only"
@@ -82,6 +91,7 @@ NAME=iyi-compile-native
 PROOF_BAK="$REPO/$PROOF_FILE.fixed-point-proof"
 
 setup_fail() { echo "selfhost_fixed_point: SETUP FAILURE: $*"; exit 2; }
+[ -n "${TIME[0]}" ] || setup_fail "Python is required to measure the stages' peak RSS and wall time"
 
 # The proof's patch: the source line it replaces and the line it writes.
 PROOF_OLD='  File.write(temp, String.new(image.executable))'
@@ -130,15 +140,15 @@ export IYI_PATH="$SRC/src"
 mkdir -p "$WORK/s1" "$WORK/s2" "$WORK/s3" "$WORK/m1" "$WORK/m2" "$WORK/m3" || setup_fail "cannot create $WORK"
 
 md5_of() { if command -v md5 >/dev/null 2>&1; then md5 -q "$1"; else md5sum "$1" | awk '{print $1}'; fi; }
-# rss_mb TIMELOG / wall_s TIMELOG: from the /usr/bin/time lines at the end of TIMELOG: macOS's `-l` reports bytes and
-# `real` seconds, GNU's `-v` kbytes and an elapsed [h:]m:ss.ss.
+# rss_mb TIMELOG / wall_s TIMELOG: from the measurement at the end of TIMELOG: macOS's `-l` reports bytes and `real`
+# seconds, the Linux `wait4:` line kbytes and seconds. "?" when TIMELOG has none.
 rss_mb() {
-  awk '/maximum resident set size/ { r = int($1 / 1048576) } /Maximum resident set size \(kbytes\):/ { r = int($NF / 1024) }
+  awk '/maximum resident set size/ { r = int($1 / 1048576) }
+    /^wait4: peak_rss_kb=[0-9]+ / { sub(/^wait4: peak_rss_kb=/, ""); r = int($1 / 1024) }
     END { print (r == "" ? "?" : r) }' "$1"
 }
 wall_s() {
-  awk '$2 == "real" && $4 == "user" { w = $1 }
-    /Elapsed \(wall clock\) time/ { n = split($NF, t, ":"); w = 0; for (i = 1; i <= n; i++) w = w * 60 + t[i] }
+  awk '$2 == "real" && $4 == "user" { w = $1 } /^wait4: peak_rss_kb=[0-9]+ wall_s=/ { sub(/.* wall_s=/, ""); w = $1 }
     END { print (w == "" ? "?" : w) }' "$1"
 }
 phase_of() { awk '/^reached:/ { r = $2 } END { print (r == "" ? "none" : r) }' "$1"; }
@@ -150,7 +160,7 @@ echo "   IYI_PATH=$IYI_PATH, work $WORK"
 # being s (the default) for the stages and m for the mutation proof's. The build runs as a background job in its own
 # process group, so a signal reaches the traps at once and the cleanup stops the whole build.
 stage() {
-  local n=$1 tool=$2 p=${3:-s} rc=0 phase
+  local n=$1 tool=$2 p=${3:-s} rc=0 phase rss wall
   local out="$WORK/$p$n/$NAME" log="$WORK/$p$n.log"
   set -m
   if [ "$n" = 1 ]; then
@@ -168,12 +178,15 @@ stage() {
   else
     phase=$(phase_of "$WORK/$p$n.probe")
   fi
+  rss=$(rss_mb "$log") wall=$(wall_s "$log")
   printf "%s %s: rc=%s phase=%s peak_rss=%s MB time=%s s md5=%s\n" "$([ "$p" = s ] && echo stage || echo "proof stage")" \
-    "$n" "$rc" "$phase" "$(rss_mb "$log")" "$(wall_s "$log")" "$([ -f "$out" ] && md5_of "$out" || echo none)"
+    "$n" "$rc" "$phase" "$rss" "$wall" "$([ -f "$out" ] && md5_of "$out" || echo none)"
   if [ "$rc" != 0 ] || [ ! -x "$out" ]; then
     tail -20 "$log"
     setup_fail "$([ "$p" = s ] || echo "proof ")stage $n did not build (log $log)"
   fi
+  [ "$rss" != "?" ] && [ "$wall" != "?" ] ||
+    setup_fail "$([ "$p" = s ] || echo "proof ")stage $n's peak RSS or wall time was not measured (log $log)"
 }
 
 # compare TWO THREE: the gate's verdict on two stages: 0 and FIXED POINT when they are byte-identical, else 1 and NO

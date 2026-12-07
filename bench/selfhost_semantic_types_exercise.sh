@@ -311,8 +311,10 @@ prove_mutation "unbound? true on a generic instance" "$REPO/src/compiler/types/t
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module with includers stands for itself" "$REPO/src/compiler/types/indirection.iyi" \
-  "        return including" \
-  "        return type" \
+  "      if including = TypeIntersect.including_union(type.program, type)
+        return including" \
+  "      if including = TypeIntersect.including_union(type.program, type)
+        return type" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

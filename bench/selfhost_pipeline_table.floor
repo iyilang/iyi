@@ -1,4 +1,7 @@
 # selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal> <defs the lowering probes>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh.
 hello 994 994 811 811
-parse 5270 5270 4556 4556
-compile_native 42932 42932 38941 36796
+# train7 (approved fall): parse 5270 -> 5269 is gap-fh's owner-approved -1 (5270 was train6's row kept by the floor merge);
+# compile_native 42932/38941 came from gap-fh's own tree, which still held the legacy codegen, by the floor merge's max per
+# column; the merged head measures 42220/37851 on Linux and darwin, above train6's 41067/36796.
+parse 5269 5269 4556 4556
+compile_native 42220 42220 37851 37851

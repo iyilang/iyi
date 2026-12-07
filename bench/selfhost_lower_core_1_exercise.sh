@@ -1251,10 +1251,11 @@ prove_mutation "a def inherited through a generic superclass is named without it
   '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType) && !parent.is_a?(GenericClassInstanceType)' -- fixture_mutant_check lower_new_inherited_generic || status=1
 # A written yielding `new` beside the one an initialize made (lower_new_block_overload): neither replaces the other.
 # Under the mutant the made `new(x)` is gone, so the written one's `new(x)` finds only itself (the lookup stops at the
-# class whose initialize made a `new`) and the call without a block is refused.
+# class whose initialize made a `new`) and the call without a block is refused: as no overload, or, where every `new`
+# left yields, as hosted's block mismatch (call_error.cr check_block_mismatch).
 prove_mutation "a yielding def replaces a non-yielding one of the same parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return false unless DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' '    nil' -- fixture_mutant_check lower_new_block_overload \
-  src/compiler/semantic/main_visitor.iyi "^no overload matches '(Blk\\(Int32\\)|Box)\\.new' with type Int32\$" || status=1
+  src/compiler/semantic/main_visitor.iyi "^(no overload matches '(Blk\\(Int32\\)|Box)\\.new' with type Int32|'Blk\\(Int32\\)\\.new' is expected to be invoked with a block, but no block was given)\$" || status=1
 # Base and Box(Int32) (`Box(T) < Base`, lower_generic_merge_box) merge into Base+ because a generic class instance is as
 # deep as its generic class (hosted delegates depth to it); at depth 0 they stay a union and the call on them is
 # lowered as a union dispatch.

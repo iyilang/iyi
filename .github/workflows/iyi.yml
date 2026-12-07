@@ -310,6 +310,11 @@ jobs:
           make -o .build/crystal iyi
           echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
 
+      - name: iyi's own tests, in iyi
+        run: |
+          python3 bench/test_ledger.py
+          ./bin/iyi test test/
+
       # Stale tests are a separate proof, not an assertion over YAML. The
       # acceptance suite includes the local rows; stale-fresh below owns the
       # cross-run audit rows.

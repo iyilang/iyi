@@ -41,6 +41,10 @@
   fixture of `bench/selfhost_compile_exercise.sh` runs equal to the hosted
   build there. A `--stub-refused` build's stub writes its message with
   ucrtbase's `_write` on Windows, where there is no `write`.
+
+- **iyi's tests live in `test/`.** The language's own named tests run with
+  `iyi test test/`, including on the self-hosted compiler where supported.
+
 - **The self-hosted compiler runs `iyi test`.** `iyi test [--release]
   [-D NAME]... [--run TEXT] [paths]` finds the test files as the hosted
   command does, builds each with this compiler, runs it, and prints the

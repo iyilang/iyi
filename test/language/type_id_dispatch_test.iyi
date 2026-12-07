@@ -1,0 +1,64 @@
+module test/language/type_id_dispatch_test
+
+import std/process::{Process, ProcessResult}
+
+class TypeIdAny
+  getter raw : Nil | Bool | Int64 | Float64 | String | Array(TypeIdAny) | Hash(TypeIdAny, TypeIdAny)
+
+  def initialize(@raw : Nil | Bool | Int64 | Float64 | String | Array(TypeIdAny) | Hash(TypeIdAny, TypeIdAny))
+  end
+end
+
+class TypeIdFoo(T)
+  def initialize(@v : T)
+  end
+
+  def name
+    "foo"
+  end
+end
+
+class TypeIdBar(T) < TypeIdFoo(T)
+  def name
+    "bar"
+  end
+end
+
+if Program.env("TYPE_ID_STREAMS_CHILD") == "1"
+  stderr.write("")
+  stdout.write("out\n")
+  exit(0)
+end
+
+test "dispatches a case over a recursive union once the value arms narrow it to generic instances" do
+  seen = [] of String
+  [TypeIdAny.new([TypeIdAny.new(1_i64)] of TypeIdAny), TypeIdAny.new({} of TypeIdAny => TypeIdAny), TypeIdAny.new(nil)].each do |any|
+    case any.raw
+    when Nil                        then seen << "nil"
+    when Bool                       then seen << "bool"
+    when Int64                      then seen << "int"
+    when Float64                    then seen << "float"
+    when String                     then seen << "string"
+    when Array(TypeIdAny)           then seen << "array"
+    when Hash(TypeIdAny, TypeIdAny) then seen << "hash"
+    end
+  end
+  assert_eq ["array", "hash", "nil"], seen
+end
+
+test "dispatches a virtual call over an instantiated generic's subclass" do
+  xs = [TypeIdBar(Int32).new(1), TypeIdFoo(Int32).new(2)] of TypeIdFoo(Int32)
+  names = [] of String
+  matches = [] of Bool
+  xs.each { |x| names << x.name }
+  xs.each { |x| matches << x.is_a?(TypeIdBar(Int32)) }
+  assert_eq ["bar", "foo"], names
+  assert_eq [true, false], matches
+end
+
+test "writes nothing ahead of a program's output when it names both streams" do
+  result = Process.run(Process.executable || "", env: {"TYPE_ID_STREAMS_CHILD" => "1"}).as(ProcessResult)
+  assert_eq "out\n", result.stdout
+  assert_eq "", result.stderr
+  assert_eq true, result.success?
+end

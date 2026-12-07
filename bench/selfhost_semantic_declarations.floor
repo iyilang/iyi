@@ -120,7 +120,7 @@ src/compiler/lower/proc.iyi 18
 src/compiler/lower/program.iyi 60
 # file shrank: the file holds 4 declarations and every one agrees; this row was 10 while the file held more
 src/compiler/lower/symbols.iyi 4
-src/compiler/lower/type_id.iyi 30
+src/compiler/lower/type_id.iyi 31
 src/compiler/lower/typer.iyi 53
 src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
@@ -209,7 +209,7 @@ src/compiler/semantic/instance_vars.iyi 95
 src/compiler/semantic/lib_call.iyi 39
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 561
+src/compiler/semantic/main_visitor.iyi 564
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 33

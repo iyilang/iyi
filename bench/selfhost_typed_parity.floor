@@ -91,7 +91,7 @@ src/compiler/loader.iyi 77
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 46
-src/compiler/lower/call.iyi 135
+src/compiler/lower/call.iyi 136
 src/compiler/lower/cast.iyi 88
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
 src/compiler/lower/class_var.iyi 70
@@ -109,7 +109,7 @@ src/compiler/lower/helpers.iyi 64
 src/compiler/lower/instance_var.iyi 44
 src/compiler/lower/layouts.iyi 31
 src/compiler/lower/locals.iyi 31
-src/compiler/lower/lower.iyi 197
+src/compiler/lower/lower.iyi 198
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 31
 src/compiler/lower/preempt.iyi 75

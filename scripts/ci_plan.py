@@ -416,13 +416,24 @@ def plan(jobs, event, ref, files, bench, ci_jobs=None):
         return close_over_needs(jobs, selected), "only docs changed"
 
     changed_bench = [f for f in code_files if f.startswith("bench/")]
+    std_drivers = []
+    for path in code_files:
+        if path.startswith("src/std/") and path.endswith(".iyi"):
+            module = path[len("src/std/"):-len(".iyi")]
+            if not module or "/" in module:
+                continue
+            driver = f"std_{module}_exercise.sh" if module not in ("format", "socket") else f"{module}_exercise.sh"
+            if driver in bench:
+                std_drivers.append("bench/" + driver)
     helper_changed = any(f.startswith("tools/iyi-fetch/") for f in code_files)
-    reach = Reach(jobs, bench) if changed_bench or helper_changed else None
+    reach = Reach(jobs, bench) if changed_bench or helper_changed or std_drivers else None
     running = {f: reach.running_jobs(f) for f in changed_bench}
     for found in running.values():
         selected |= found
     if helper_changed:
         selected |= reach.running_jobs("bench/fetch_helper.sh")
+    for driver in std_drivers:
+        selected |= reach.running_jobs(driver)
     for path in code_files:
         for _, matches, readers in READ_BY:
             if matches(path):

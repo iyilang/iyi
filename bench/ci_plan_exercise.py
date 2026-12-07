@@ -234,6 +234,22 @@ for label, files, expected in [
     check(f"{label} selects exactly its readers and their needs", selected == expected,
           f"{reason}: got {sorted(selected)}, expected {sorted(expected)}")
 
+for module, driver in [
+    ("bool", "std_bool_exercise.sh"),
+    ("tls", "std_tls_exercise.sh"),
+    ("format", "format_exercise.sh"),
+    ("socket", "socket_exercise.sh"),
+]:
+    driver_reason, driver_jobs = planned("bench/" + driver)
+    reason, selected = planned(f"src/std/{module}.iyi")
+    expected = fast_jobs | driver_jobs
+    check(f"std {module}: a module selects its exercise's jobs and the fast tier",
+          selected == expected, f"{reason}: got {sorted(selected)}, expected {sorted(expected)}; {driver_reason}")
+reason, selected = planned("src/std/list.iyi")
+check("std list: a module without its own driver selects only the fast tier",
+      not (ROOT / "bench" / "std_list_exercise.sh").is_file() and selected == fast_jobs,
+      f"{reason}: {sorted(selected)}")
+
 reason, selected = planned("src/iyi/string.iyi")
 check("A8: a prelude source selects the fast tier and no self-host jobs",
       fast_jobs <= selected and not selected & selfhost_jobs, f"{reason}: {sorted(selected)}")

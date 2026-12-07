@@ -194,11 +194,18 @@ jobs:
       - name: The numbers the docs quote from a measurement
         run: python3 bench/measured_numbers.py
 
-      # A gate that nothing runs can pass without exercising its behavior.
+      # A gate nothing runs passes on the machine that wrote it. Three did
+      # exactly that in one release: `format_exercise`, `io_exercise` and
+      # `socket_exercise`. `panics.sh` was a fourth in a narrower form: it
+      # ran on Linux and darwin while its sentence was Windows' own.
+      # This check needs no compiler, so it runs with the tree-only gates.
       - name: Every gate is reached by something that runs it
         run: python3 bench/gates_reachable.py
 
-      # Each parse needs a language name because the lexer cannot infer it.
+      # The lexer cannot infer a source's language from its text, and a parse
+      # built without a name reads by the other language's rules. That defect
+      # appeared in stdin, the token scanner, macro expansions and a macro
+      # body's formatter, so the seam is checked rather than remembered.
       - name: Every parse names the language it reads
         run: python3 bench/language_is_named.py
 

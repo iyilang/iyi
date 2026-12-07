@@ -61,6 +61,16 @@ REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 . "$REPO/bench/lib/host.sh" || exit 2
 require_test_host || exit 2
 SELF_SIZE=""
+# The stages' peak RSS and wall time: macOS's /usr/bin/time -l; on Linux, Python's wait4 (GNU time is not in every
+# image: CI's crystallang/crystal build image has none). wait4 reports the stage's peak RSS, its waited-for children's
+# included, as GNU time -v does, and the script writes it and the wall time to stderr as one `wait4:` line. Windows
+# measures with bench/lib/peak_working_set.ps1 instead (TIME stays empty there).
+WAIT4_PY='import os, sys, time
+start = time.monotonic()
+pid = os.posix_spawnp(sys.argv[1], sys.argv[1:], os.environ)
+_, status, usage = os.wait4(pid, 0)
+sys.stderr.write("wait4: peak_rss_kb=%d wall_s=%.2f\n" % (usage.ru_maxrss, time.monotonic() - start))
+sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))'
 case "$HOST_ID" in
   darwin-arm64)
     TARGET_ARGS=()
@@ -68,7 +78,7 @@ case "$HOST_ID" in
     HOST_BYTES="$({ /usr/sbin/sysctl -n hw.memsize 2>/dev/null || sysctl -n hw.memsize; })" ;;
   linux-x86_64)
     TARGET_ARGS=(--target x86_64-unknown-linux-gnu)
-    TIME=(/usr/bin/time -v)
+    TIME=("$PY" -c "$WAIT4_PY")
     SELF_SIZE='File.size("/proc/self/exe")'
     HOST_BYTES="$(awk '/^MemTotal:/ { print $2 * 1024 }' /proc/meminfo)" ;;
   windows-x86_64)
@@ -95,6 +105,7 @@ NAME=iyi-compile-native$EXE
 PROOF_BAK="$REPO/$PROOF_FILE.fixed-point-proof"
 
 setup_fail() { echo "selfhost_fixed_point: SETUP FAILURE: $*"; exit 2; }
+[ "$HOST_OS" = windows ] || [ -n "${TIME[0]}" ] || setup_fail "Python is required to measure the stages' peak RSS and wall time"
 
 # The proof's patch: the source line it replaces and the line it writes (SELF_SIZE: the running compiler's size).
 PROOF_OLD='  File.write(temp, String.new(image.executable))'
@@ -164,7 +175,7 @@ md5_of() { if command -v md5 >/dev/null 2>&1; then md5 -q "$1"; else md5sum "$1"
 # native PATH: PATH as the compilers take it (a mixed C:/... path on Windows).
 native() { if [ "$HOST_OS" = windows ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
 # timed OUT ERR CMD...: runs CMD with its output in OUT and its errors in ERR, and its peak memory and wall time in
-# ERR.time: from /usr/bin/time (written to ERR, copied) or, on Windows, bench/lib/peak_working_set.ps1.
+# ERR.time: from TIME (written to ERR, copied) or, on Windows, bench/lib/peak_working_set.ps1.
 timed() {
   local out=$1 err=$2 rc=0
   shift 2
@@ -179,15 +190,16 @@ timed() {
   fi
   return $rc
 }
-# rss_mb TIMELOG / wall_s TIMELOG: from the lines at the end of TIMELOG: macOS's `-l` reports bytes and `real`
-# seconds, GNU's `-v` kbytes and an elapsed [h:]m:ss.ss, bench/lib/peak_working_set.ps1 MB and seconds.
+# rss_mb TIMELOG / wall_s TIMELOG: from the measurement at the end of TIMELOG: macOS's `-l` reports bytes and `real`
+# seconds, the Linux `wait4:` line kbytes and seconds, bench/lib/peak_working_set.ps1 MB and seconds. "?" when
+# TIMELOG has none.
 rss_mb() {
-  awk '/maximum resident set size/ { r = int($1 / 1048576) } /Maximum resident set size \(kbytes\):/ { r = int($NF / 1024) }
+  awk '/maximum resident set size/ { r = int($1 / 1048576) }
+    /^wait4: peak_rss_kb=[0-9]+ / { sub(/^wait4: peak_rss_kb=/, ""); r = int($1 / 1024) }
     /^peak working set: / { r = $4 } END { print (r == "" ? "?" : r) }' "$1"
 }
 wall_s() {
-  awk '$2 == "real" && $4 == "user" { w = $1 }
-    /Elapsed \(wall clock\) time/ { n = split($NF, t, ":"); w = 0; for (i = 1; i <= n; i++) w = w * 60 + t[i] }
+  awk '$2 == "real" && $4 == "user" { w = $1 } /^wait4: peak_rss_kb=[0-9]+ wall_s=/ { sub(/.* wall_s=/, ""); w = $1 }
     /^wall time: / { w = $3 } END { print (w == "" ? "?" : w) }' "$1"
 }
 phase_of() { awk '/^reached:/ { r = $2 } END { print (r == "" ? "none" : r) }' "$1"; }
@@ -200,7 +212,7 @@ echo "   IYI_PATH=$IYI_PATH, work $WORK"
 # proof's patch reads it). The build runs as a background job in its own process group, so a signal reaches the traps
 # at once and the cleanup stops the build.
 stage() {
-  local n=$1 tool=$2 p=${3:-s} rc=0 phase
+  local n=$1 tool=$2 p=${3:-s} rc=0 phase rss wall
   local out="$WORK/$p$n/$NAME" log="$WORK/$p$n.log"
   IYI_FP_SELF="$(native "$tool")"
   export IYI_FP_SELF
@@ -220,12 +232,15 @@ stage() {
   else
     phase=$(phase_of "$WORK/$p$n.probe")
   fi
+  rss=$(rss_mb "$log.time") wall=$(wall_s "$log.time")
   printf "%s %s: rc=%s phase=%s peak_rss=%s MB time=%s s md5=%s\n" "$([ "$p" = s ] && echo stage || echo "proof stage")" \
-    "$n" "$rc" "$phase" "$(rss_mb "$log.time")" "$(wall_s "$log.time")" "$([ -f "$out" ] && md5_of "$out" || echo none)"
+    "$n" "$rc" "$phase" "$rss" "$wall" "$([ -f "$out" ] && md5_of "$out" || echo none)"
   if [ "$rc" != 0 ] || [ ! -x "$out" ]; then
     tail -20 "$log" "$WORK/$p$n.out" 2>/dev/null
     setup_fail "$([ "$p" = s ] || echo "proof ")stage $n did not build (log $log)"
   fi
+  [ "$rss" != "?" ] && [ "$wall" != "?" ] ||
+    setup_fail "$([ "$p" = s ] || echo "proof ")stage $n's peak RSS or wall time was not measured (log $log)"
 }
 
 # compare TWO THREE: the verdict on two stages: 0 and FIXED POINT when they are byte-identical, else 1 and NO FIXED

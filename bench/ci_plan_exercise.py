@@ -76,7 +76,7 @@ check("and not the job that only mentions it in a comment",
 
 reason, jobs = planned("bench/std_base64_exercise.sh")
 check("an exercise no step names is still run, through the siblings",
-      "std-siblings" in jobs and reason.startswith("only bench files changed"), f"{reason}: {sorted(jobs)}")
+      "std-siblings" in jobs and reason.startswith("only the compiler written in iyi"), f"{reason}: {sorted(jobs)}")
 
 reason, jobs = planned("bench/panics.sh")
 check("a gate a job runs selects that job", "windows-native" in jobs, f"{reason}: {sorted(jobs)}")
@@ -370,7 +370,7 @@ else:
 
     selected, reason = planner.plan(planner.parse_jobs(workflow), "pull_request", "", ["bench/std_one.eiy"], bench)
     check("a plan of one bench file is its jobs, what they need, and the docs gates",
-          selected == {"alpha", "docs"} and reason.startswith("only bench files changed"), f"{reason}: {sorted(selected)}")
+          selected == {"alpha", "docs"} and reason.startswith("only the compiler written in iyi"), f"{reason}: {sorted(selected)}")
 
     # The Windows native loop selects every bench/*.iyi except its named
     # exclusions. A wasm-only fixture must remain reached by its wasm driver

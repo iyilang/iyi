@@ -19,6 +19,7 @@ name: iyi
 # What each job is for:
 #
 #   iyi              the rules, artifact, import path, and stale receipt producer
+#   format           every tracked .cr and .iyi file, checked by the formatter
 #   compiler-specs   Crystal's compiler suite. Every rule iyi adds is a change
 #                    to the parser, the semantic passes or the codegen
 #   stdlib-specs     Crystal's library suite. The compiler is still a Crystal
@@ -193,6 +194,14 @@ jobs:
       - name: The numbers the docs quote from a measurement
         run: python3 bench/measured_numbers.py
 
+      # A gate that nothing runs can pass without exercising its behavior.
+      - name: Every gate is reached by something that runs it
+        run: python3 bench/gates_reachable.py
+
+      # Each parse needs a language name because the lexer cannot infer it.
+      - name: Every parse names the language it reads
+        run: python3 bench/language_is_named.py
+
       # What a pull request is tested by is the planner's answer, and it was
       # checked by nothing: it credited a gate to the job a comment about it
       # sat in, and ran no module exercise a script finds by a glob. Here,
@@ -229,6 +238,30 @@ jobs:
           path: .build/crystal
           retention-days: 1
 
+  format:
+    needs: [plan, build]
+    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'format') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: {contents: read, id-token: write}
+    container:
+      image: crystallang/crystal:1.21.0-build
+    name: "Every tracked .cr and .iyi file is formatted"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: crystal
+          path: .build
+      - run: chmod +x .build/crystal
+      - uses: jwaldrip/stoop@f2ab95ad580f942b5666125c54469ccce980796d # v0.6.1
+        with:
+          scope: format
+      # The formatter reads tracked source and the bootstrap compiler without network access.
+      - run: stoop run -- make format check=1
+
   iyi:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'iyi') }}
@@ -251,39 +284,6 @@ jobs:
           path: .build
       - run: chmod +x .build/crystal
 
-      # Caught by hand once already, on files this fork wrote. `samples` is
-      # checked because the formatter knows iyi now: before that it refused
-      # every `.iyi` file, so checking them would have checked nothing, and
-      # `bench` because it was the one tree of `.iyi` files nothing checked
-      # and it had drifted.
-      #
-      # `make format check=1` rather than the directory list this step used
-      # to spell out, so the command a developer runs and the command that
-      # gates the branch are one command. The list behind it is what git
-      # says the repository owns — which is also the fix for a developer
-      # who followed `samples/crystal/kemal`'s own instructions: the
-      # `shards install` that produces put other projects' source in a
-      # `lib/` one directory down, past the formatter's top-level `-e lib`,
-      # and `make format` then failed on code nobody here wrote.
-      - name: Formatted
-        run: make format check=1
-
-      # A gate nothing runs passes on the machine that wrote it. Three did
-      # exactly that in one release — `format_exercise`, `io_exercise` and
-      # `socket_exercise`, nine seconds between them — and `panics.sh` was
-      # a fourth in a narrower form: it ran on Linux and darwin and the
-      # sentence it asserts is Windows' own. This is that lesson as a
-      # check, and it needs no compiler, which is why it is here.
-      - name: Every gate is reached by something that runs it
-        run: python3 bench/gates_reachable.py
-
-      # Which language a source is in is the one thing the lexer cannot read
-      # out of its text, and a parse built without a name reads by the other
-      # language's rules. That was a defect four separate times in one
-      # release — stdin, the token scanner, macro expansions and a macro
-      # body's formatter — so the seam is checked rather than remembered.
-      - name: Every parse names the language it reads
-        run: python3 bench/language_is_named.py
 
       - name: iyi's own specs
         run: |
@@ -6536,7 +6536,7 @@ jobs:
   # left out may be skipped. The planner must succeed and supply its job
   # list; scripts/ci_plan.py also checks that needs includes every job.
   result:
-    needs: [plan, docs, build, iyi, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
+    needs: [plan, docs, build, format, iyi, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
             stale-darwin, stale-darwin-gates, stale-darwin-fresh, stale-windows, stale-windows-gates, stale-windows-fresh, compiler-specs, stdlib-specs, lsp-positions, samples, samples-surfaces, std,
             std-platforms, std-siblings, targets, cross-objects, cross-run, darwin,
             darwin-std-siblings, darwin-std, windows-probe, windows-collector, windows-runtime,

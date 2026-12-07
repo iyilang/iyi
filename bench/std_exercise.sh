@@ -444,7 +444,10 @@ for source in "$REPO"/src/std/*.iyi; do
   name="$(basename "$source" .iyi)"
   case "$name" in traits|cmp|enumerable|list|derives) continue ;; esac # this file's own
   gate="$REPO/bench/std_${name}_exercise.sh"
-  case "$name" in format|socket) gate="$REPO/bench/${name}_exercise.sh" ;; esac # named before the prefix
+  case "$name" in
+    format) gate="$REPO/bench/format_exercise.sh" ;;
+    socket) gate="$REPO/bench/socket_exercise.sh" ;;
+  esac
   [ -f "$gate" ] || ungated="$ungated $name"
 done
 if [ -n "$ungated" ]; then

@@ -371,8 +371,8 @@ if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: virtual struct all
 # The baseline: the unmutated port must pass the check, or every mutation below is caught for the wrong reason.
 lower_primitives_check || { echo "  baseline: the unmutated primitives do not pass the check"; status=1; }
 prove_mutation "a concrete metaclass type id is replaced by zero" "$REPO/src/compiler/lower/primitives.iyi" \
-  '    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
-      low.last = recv' '    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
+  '    elsif t1.is_a?(MetaclassType)
+      low.last = obj.is_a?(Path) ? recv : type_id_value(low, t1)' '    elsif t1.is_a?(MetaclassType)
       low.last = low.builder.const_zero(recv.type)' -- lower_primitives_check || status=1
 prove_mutation "binary union operand is not refused" "$REPO/src/compiler/lower/primitives.iyi" \
   '    if p1.type.key != low.typer.llvm_type(t1).key || p2.type.key != low.typer.llvm_type(t2).key' '    if false' -- lower_primitives_check || status=1

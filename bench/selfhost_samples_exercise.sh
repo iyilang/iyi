@@ -528,9 +528,9 @@ if [ "$HOST_ID" != linux-x86_64 ]; then
 else
   if ! prove_mutation 'IyiThread.program_calls_c? answers yes, so the runtime calls libc for its threads' "$REPO/src/compiler/lower/lower.iyi" \
     '    # could not link (bench/fixtures/calls_c_threads.iyi, lower/NEEDS.md). Darwin and Windows never ask.
-    codegen_folded_branch(low, node, else_node)' \
+    codegen_folded_branch(low, node, else_node, join_address)' \
     '    # could not link (bench/fixtures/calls_c_threads.iyi, lower/NEEDS.md). Darwin and Windows never ask.
-    codegen_folded_branch(low, node, then_node)' \
+    codegen_folded_branch(low, node, then_node, join_address)' \
     -- mutation_refuses_hello_and_calls_c; then
     status=1
   fi

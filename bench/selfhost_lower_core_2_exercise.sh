@@ -778,17 +778,17 @@ echo "== 2e. A folded branch gives its kept arm the type of the whole expression
 if folded_branch_check lower_folded_paths lower_folded_shapes lower_folded_effects lower_folded_logic; then
   echo "  lower_folded_paths, lower_folded_shapes, lower_folded_effects, lower_folded_logic: IR identical to hosted"
   prove_mutation "a branch folded by a literal keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
-    $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_folded_branch(low, node, taken ? then_node : else_node, join_address)' \
     $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_shapes || status=1
   prove_mutation "a branch folded by a type test keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
-    $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_folded_branch(low, node, taken ? then_node : else_node, join_address)' \
     $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_effects || status=1
   prove_mutation "a branch folded by a settled condition keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
-    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' \
+    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node, join_address)' \
     '    codegen_node(low, settled.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_logic || status=1
   prove_mutation "the dropped arm of a settled condition is lowered ahead of the kept one" "$REPO/src/compiler/lower/lower.iyi" \
-    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' \
-    $'    codegen_node(low, settled.as(Bool) ? else_node : then_node)\n    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_effects lower_folded_logic || status=1
+    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node, join_address)' \
+    $'    codegen_node(low, settled.as(Bool) ? else_node : then_node)\n    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node, join_address)' -- folded_branch_check lower_folded_effects lower_folded_logic || status=1
   prove_mutation "a folded type test runs its receiver twice" "$REPO/src/compiler/lower/lower.iyi" \
     $'        codegen_node(low, folded_obj)\n' \
     $'        codegen_node(low, folded_obj)\n        codegen_node(low, folded_obj)\n' -- folded_branch_check lower_folded_effects || status=1
@@ -803,7 +803,7 @@ if folded_branch_check lower_responds_receiver; then
     '  return if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
     '  return' -- folded_branch_check lower_responds_receiver || status=1
   prove_mutation "a branch folded by responds_to? keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
-    '      codegen_folded_branch(low, node, folded.as(Bool) ? then_node : else_node)' \
+    '      codegen_folded_branch(low, node, folded.as(Bool) ? then_node : else_node, join_address)' \
     '      codegen_node(low, folded.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_responds_receiver || status=1
 else
   echo "FAIL: responds_to? of a receiver that is not a variable does not match the hosted module"

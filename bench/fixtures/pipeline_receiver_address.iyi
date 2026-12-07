@@ -1,0 +1,127 @@
+# A mutating method called on a struct field read through a parenthesized expression, an `if`, ternary, `unless`,
+# `case`, `&&` or assignment, or through a getter dispatched over a union of owners (one of them included from a
+# module), changes the field, as hosted does: hosted carries a struct value as the address it lives at, its
+# Expressions, If and phi pass that address through, and an assignment leaves its value's (codegen_assign), so the
+# receiver is the field (bench/selfhost_pipeline_exercise.sh). A copy stays a copy: an assigned local, a getter whose
+# body is not the bare field, an array element, an argument and an `||` temporary.
+abstract struct SB
+  abstract def val : Int32
+  abstract def bump : Nil
+end
+
+struct SA < SB
+  def initialize(@n : Int32)
+  end
+
+  def val : Int32
+    @n
+  end
+
+  def bump : Nil
+    @n += 1
+    nil
+  end
+end
+
+struct SC < SB
+  def initialize(@n : Int32)
+  end
+
+  def val : Int32
+    @n
+  end
+
+  def bump : Nil
+    @n += 100
+    nil
+  end
+end
+
+module HasS
+  def s
+    @s
+  end
+end
+
+class Box
+  include HasS
+  @s : SB
+  @t : SA
+
+  def initialize(@s : SB, @t : SA)
+  end
+
+  def t
+    @t
+  end
+
+  def tcopy
+    v = @t
+    v
+  end
+end
+
+class Other
+  include HasS
+  @s : SB
+  @t : SA
+
+  def initialize(@s : SB, @t : SA)
+  end
+
+  def t
+    @t
+  end
+end
+
+def noise : Int32
+  3
+end
+
+def take(x : SA) : Int32
+  x.bump
+  x.val
+end
+
+b = Box.new(SC.new(0), SA.new(0))
+c = Box.new(SA.new(0), SA.new(10))
+(b.t).bump
+(noise; b.s).bump
+puts "paren #{b.t.val} #{b.s.val}"
+2.times do |i|
+  (i == 0 ? b.t : c.t).bump
+  (i == 0 ? b.@s : c.@s).bump
+end
+(unless noise == 3
+  c.t
+else
+  b.t
+end).bump
+puts "if #{b.t.val} #{c.t.val} #{b.s.val} #{c.s.val}"
+2.times do |i|
+  case i
+  when 0 then b.t
+  else        c.s
+  end.bump
+end
+puts "case #{b.t.val} #{c.s.val}"
+(b.t && c.t).bump
+(b.t || c.t).bump
+puts "and #{b.t.val} #{c.t.val}"
+(x = b.t).bump
+puts "assign #{b.t.val} #{x.val}"
+o1 = Box.new(SC.new(0), SA.new(0))
+o2 = Other.new(SA.new(0), SA.new(5))
+[o1, o2].each do |o|
+  o.s.bump
+  o.t.bump
+end
+puts "owners #{o1.s.val} #{o2.s.val} #{o1.t.val} #{o2.t.val}"
+y = b.t
+y.bump
+b.tcopy.bump
+(noise == 3 ? b.tcopy : c.t).bump
+puts take(b.t)
+arr = [b.t]
+(true ? arr[0] : c.t).bump
+puts "copies #{b.t.val} #{y.val} #{arr[0].val}"

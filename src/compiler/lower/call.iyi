@@ -662,6 +662,10 @@ def virtual_arm_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call, concret
 end
 
 def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Type, targets : Array(DispatchTarget)) : Nil
+  # This dispatch is a receiver whose storage is wanted (visit_address): as hosted's arms do, an arm inlining a getter
+  # or `self` body leaves that address, which the join keeps where the arm's type is the call's.
+  address = low.address_node == node.object_id
+  low.address_node = 0_u64
   obj = node.obj
   runtime_type : Type = low.analysed.program
   if receiver_node = obj
@@ -720,23 +724,17 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     elsif runtime_type.is_a?(GenericClassInstanceMetaclassType)
       receiver = type_id_value(low, runtime_type)
     elsif receiver_dynamic
-      slot = dispatch_receiver_storage(low, receiver_node, runtime_type)
-      if storage = slot
-        receiver = storage
-      else
-        # Hosted try_inline_call of a getter leaves the field's address (read_instance_var keeps a union unloaded),
-        # so a dispatch over the getter's union or virtual struct result changes the field.
-        prev_address = low.address_node
-        low.address_node = receiver_node.object_id if passed_by_value?(runtime_type) && receiver_node.is_a?(Compiler::Syntax::Ast::Call)
-        receiver = lower_receiver(low, node)
-        low.address_node = prev_address
-        if block_ended?(low)
-          low.last = llvm_nil(low)
-          return
-        end
-        if passed_by_value?(runtime_type)
-          receiver = pointer_of_value(low, receiver_node, receiver.as(Value), runtime_type)
-        end
+      # Hosted reads a union or virtual struct receiver as the address it lives at: a local, `@x` or `obj.@x` is its
+      # storage, an inlined getter leaves the field's address (read_instance_var keeps a union unloaded), and an `if`,
+      # `case` or parenthesized receiver over them leaves theirs, so a dispatched mutating method changes the variable,
+      # not a copy (visit_address).
+      receiver = lower_receiver(low, node, passed_by_value?(runtime_type))
+      if block_ended?(low)
+        low.last = llvm_nil(low)
+        return
+      end
+      if passed_by_value?(runtime_type)
+        receiver = pointer_of_value(low, receiver_node, receiver.as(Value), runtime_type)
       end
     elsif runtime_type.is_a?(NilType)
       lower_receiver(low, node)
@@ -890,7 +888,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, self_value, params, arm_values, arm_class_owner)
     else
       self_type = self_value.nil? ? nil : arm.receiver
-      emit_single_call(low, node, arm.definition, arm_ret, self_type, self_value, arm_class_owner, params, arm_values, false)
+      emit_single_call(low, node, arm.definition, arm_ret, self_type, self_value, arm_class_owner, params, arm_values, address)
     end
     unless block_ended?(low)
       if phi_wants
@@ -1161,8 +1159,8 @@ def checked_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call, owner : 
 end
 
 # The receiver's value, evaluated as the hosted `request_value(obj)` does: the value the receiver
-# expression left, with its value wanted.
-pub def lower_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Value
+# expression left, with its value wanted; with *address*, the address it lives at (visit_address).
+pub def lower_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call, address : Bool = false) : Value
   obj = node.obj
   raise "BUG: lower_receiver on a call with no receiver (hosted call.cr: prepare_call_args)" if obj.nil?
   wants = low.needs_value
@@ -1170,7 +1168,11 @@ pub def lower_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Valu
   low.spill_node = 0_u64
   prev_receiver = low.receiver_node
   low.receiver_node = obj.object_id
-  visit_node(low, obj.as(ASTNode))
+  if address
+    visit_address(low, obj.as(ASTNode))
+  else
+    visit_node(low, obj.as(ASTNode))
+  end
   low.receiver_node = prev_receiver
   low.needs_value = wants
   v = low.last
@@ -1947,6 +1949,30 @@ def struct_address(low : Lowerer, obj : ASTNode, st : Type) : Value
   raise "BUG: a struct receiver left no value (hosted call.cr: prepare_call_args)" if value.nil?
   return value.as(Value) if block_ended?(low)
   self_argument(low, obj, value.as(Value), st)
+end
+
+# Visits *node*, whose value is wanted, as the address it lives at: hosted carries a by-value value as that address
+# (visit(Var), read_instance_var and to_rhs never load it), and only a call's result, an assignment or an upcast copies
+# it. A local, `@x` and `obj.@x` are their storage (struct_storage, dispatch_receiver_storage); any other node is
+# visited as the `address_node`, so an inlined getter or `self` body (emit_single_call), a dispatch over them
+# (codegen_dispatch), and the parenthesized, `if`, `case`, `&&` and `||` forms over them (codegen_node,
+# codegen_branch) leave the storage's address. A node of another type, or one with no address, leaves its value.
+pub def visit_address(low : Lowerer, node : ASTNode) : Nil
+  t = low.analysed.type_of?(node)
+  if t.nil? || !passed_by_value?(t.as(Type))
+    visit_node(low, node)
+    return
+  end
+  nt = t.as(Type)
+  storage = self_by_pointer?(nt) ? struct_storage(low, node, nt) : dispatch_receiver_storage(low, node, TypeIndirection.remove_indirection(nt))
+  unless storage.nil?
+    low.last = storage
+    return
+  end
+  prev_address = low.address_node
+  low.address_node = node.object_id
+  visit_node(low, node)
+  low.address_node = prev_address
 end
 
 # `obj.@x.call`: the owner is evaluated as hosted `end_visit(ReadInstanceVar)` evaluates it, as its address when it

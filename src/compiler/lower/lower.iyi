@@ -47,7 +47,7 @@ import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_al
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?}
+import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, visit_address}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
@@ -498,7 +498,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # (cleanup_transformer.cr:345-357). The body typer already ran the check and the
     # Unreachable replacement on that expansion (MainVisitor#check_exhaustive_case).
     if expanded = low.analysed.expansions[node]?
-      codegen_node(low, expanded)
+      codegen_part(low, low.address_node == node.object_id, expanded)
       return
     end
   end
@@ -529,10 +529,11 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   if node.is_a?(Expressions)
     exprs = node.as(Expressions).expressions
     wants = low.needs_value
+    last_address = low.address_node == node.object_id
     i = 0
     while i < exprs.size
       low.needs_value = wants && i == exprs.size - 1
-      codegen_node(low, exprs[i])
+      codegen_part(low, last_address && low.needs_value, exprs[i])
       break if at_terminator?(low)
       i += 1
     end
@@ -1117,6 +1118,9 @@ end
 # which is made the first time the variable is assigned. The value of the assignment is the value
 # assigned.
 pub def codegen_assign(low : Lowerer, node : Assign) : Nil
+  # Hosted codegen_assign leaves the value's own `@last`: with the assignment's address wanted (visit_address), the value
+  # is lowered for its address, so `(x = b.t).bump` changes `b`'s field and `x` holds the copy.
+  value_address = low.address_node == node.object_id
   # Hosted codegen.cr:1511-1513 evaluates a discarded assignment's value
   # without allocating a variable; multi-assignment expansion can emit this.
   if node.target.is_a?(Underscore)
@@ -1128,7 +1132,7 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
       low.last = llvm_nil(low)
       return
     end
-    codegen_instance_var_assign(low, node)
+    codegen_instance_var_assign(low, node, value_address)
     return
   end
   if !node.target.is_a?(Var)
@@ -1149,7 +1153,7 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
   end
   wants = low.needs_value
   low.needs_value = true
-  codegen_node(low, node.value)
+  codegen_part(low, value_address, node.value)
   low.needs_value = wants
   return if block_ended?(low)
   value = low.last
@@ -1185,8 +1189,9 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
 end
 
 # The hosted `codegen_assign` for an instance variable target (codegen.cr:1525): the value is evaluated
-# first, as the hosted `request_value(value)` does, then stored at the field (instance_var.iyi).
-pub def codegen_instance_var_assign(low : Lowerer, node : Assign) : Nil
+# first, as the hosted `request_value(value)` does, then stored at the field (instance_var.iyi). With *address*, the
+# value is lowered for its address, which the assignment leaves (codegen_assign).
+pub def codegen_instance_var_assign(low : Lowerer, node : Assign, address : Bool) : Nil
   target = node.target.as(InstanceVar)
   value_type = low.analysed.type_of?(node.value)
   raise "BUG: the analysed program has no type for the assigned value (hosted codegen.cr: codegen_assign)" if value_type.nil?
@@ -1203,7 +1208,7 @@ pub def codegen_instance_var_assign(low : Lowerer, node : Assign) : Nil
   if value.nil?
     wants = low.needs_value
     low.needs_value = true
-    codegen_node(low, node.value)
+    codegen_part(low, address, node.value)
     low.needs_value = wants
     value = low.last
   end
@@ -1255,7 +1260,7 @@ end
 pub def lower_expanded_bool(low : Lowerer, node : ASTNode) : Nil
   recorded = low.analysed.expansions[node]?
   if expanded = recorded
-    codegen_node(low, expanded)
+    codegen_part(low, low.address_node == node.object_id, expanded)
     return
   end
   refuse_port("lower: a typed && or || has no recorded expansion (hosted cleanup_transformer.cr: transform(ExpandableNode))")
@@ -1309,6 +1314,9 @@ end
 
 # The branch shared by `if`, `unless`, `&&` and `||`. `node` gives the merged type.
 pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_node : ASTNode, else_node : ASTNode) : Nil
+  # A branch's value is the address it lives at when the join's is wanted (codegen_part); asked before the condition,
+  # whose calls clear `address_node`.
+  join_address = low.address_node == node.object_id
   if calls_c_question?(low, cond_node)
     # No, on every target, where hosted answers yes for a program whose own code calls C (Program#iyi_calls_c?). A
     # deliberate difference: the question is whether the program's C needs libc's thread state, which only a thread
@@ -1316,13 +1324,13 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     # (native/rt/libc_linux_x86_64.ir), which keeps no per-thread state and has no pthread_create, and any other C name
     # is refused at the link by its name. So a raw clone runs that C as libc's thread runs glibc's, and the libc branch
     # could not link (bench/fixtures/calls_c_threads.iyi, lower/NEEDS.md). Darwin and Windows never ask.
-    codegen_folded_branch(low, node, else_node)
+    codegen_folded_branch(low, node, else_node, join_address)
     return
   end
   if cond_node.is_a?(BoolLiteral) || cond_node.is_a?(NilLiteral)
     # The condition emits nothing; the selected arm supplies the joined value.
     taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value
-    codegen_folded_branch(low, node, taken ? then_node : else_node)
+    codegen_folded_branch(low, node, taken ? then_node : else_node, join_address)
     return
   end
   if cond_node.is_a?(RespondsTo)
@@ -1330,7 +1338,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     unless folded.nil?
       codegen_responds_to_receiver(low, cond_node.as(RespondsTo))
       return if block_ended?(low)
-      codegen_folded_branch(low, node, folded.as(Bool) ? then_node : else_node)
+      codegen_folded_branch(low, node, folded.as(Bool) ? then_node : else_node, join_address)
       return
     end
   end
@@ -1354,7 +1362,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
         return if block_ended?(low)
       end
       taken = negated ? !decided.as(Bool) : decided.as(Bool)
-      codegen_folded_branch(low, node, taken ? then_node : else_node)
+      codegen_folded_branch(low, node, taken ? then_node : else_node, join_address)
       return
     end
   end
@@ -1369,7 +1377,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     codegen_node(low, cond_node)
     low.needs_value = wants
     return if block_ended?(low)
-    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)
+    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node, join_address)
     return
   end
 
@@ -1377,7 +1385,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   if nil_condition?(low, cond_node)
     codegen_node(low, cond_node)
     return if block_ended?(low)
-    codegen_folded_branch(low, node, else_node)
+    codegen_folded_branch(low, node, else_node, join_address)
     return
   end
   if low.analysed.type_of?(cond_node).nil?
@@ -1416,11 +1424,11 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   phi = LowerPhi.new(wants, merge_type, merged_t)
 
   low.builder.position_at_end(then_block)
-  codegen_node(low, then_node)
+  codegen_part(low, join_address && wants, then_node)
   branch_value(low, phi, then_node, merged_t, union_join, false)
 
   low.builder.position_at_end(else_block)
-  codegen_node(low, else_node)
+  codegen_part(low, join_address && wants, else_node)
   branch_value(low, phi, else_node, merged_t, union_join, true)
 
   # By-value joins stay address-valued until a consumer needs the aggregate.
@@ -1433,8 +1441,8 @@ end
 # lowers the condition and the taken branch, then upcasts the branch's value to the `if`'s type. Converted
 # here as `branch_value` converts a branch at the join: a `nil` branch reaching a consumer of
 # `(Node+ | Nil)` is the null pointer, not the nil value.
-def codegen_folded_branch(low : Lowerer, node : ASTNode, branch : ASTNode) : Nil
-  codegen_node(low, branch)
+def codegen_folded_branch(low : Lowerer, node : ASTNode, branch : ASTNode, address : Bool) : Nil
+  codegen_part(low, address && low.needs_value, branch)
   return unless low.needs_value
   return if at_terminator?(low) || low.last.nil?
   merged = low.analysed.type_of?(node)
@@ -1580,6 +1588,18 @@ pub def branch_value(low : Lowerer, phi : LowerPhi, branch : ASTNode, merged : T
     end
   end
   phi.add(low, low.last, last)
+end
+
+# Lowers *part*, whose value is its parent's (an expansion, the last expression, a branch), as the address it lives at
+# when *address*, the parent's address being wanted (visit_address): hosted's Expressions, If and its phi pass that
+# address through, so `(b.s).bump`, `(c ? b.s : d.s).bump` and a `case` over getters change the field. Otherwise as
+# its value.
+def codegen_part(low : Lowerer, address : Bool, part : ASTNode) : Nil
+  if address
+    visit_address(low, part)
+  else
+    codegen_node(low, part)
+  end
 end
 
 # The hosted `visit(Not)`: the condition's value, inverted with an `xor` against true.

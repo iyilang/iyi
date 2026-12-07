@@ -71,19 +71,29 @@ pub def has_inner_pointers?(type : Type) : Bool
     return has_inner_pointers?(type.as(TypeDefType).typedef)
   end
   if type.is_a?(VirtualType)
-    raise "BUG: has_inner_pointers? of a virtual struct is not ported (hosted types.cr, subtypes)" if type.struct?
-    return true
+    # A virtual struct (`SB+` from `SG(Int32) | SA`) holds a pointer when one of its subtypes does.
+    return true unless type.struct?
+    return type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }
   end
   if type.is_a?(NonGenericClassType)
     return true unless type.struct?
-    type.as(ClassType).all_instance_vars.each_value do |ivar|
-      vt = ivar.var_type
-      raise "BUG: has_inner_pointers? of an untyped instance variable #{ivar.name} (NEEDS.md row 15)" if vt.nil?
-      return true if has_inner_pointers?(vt.as(Type))
-    end
-    return false
+    return instance_vars_have_inner_pointers?(type.as(ClassType).all_instance_vars)
+  end
+  if type.is_a?(GenericClassInstanceType)
+    # Hosted InstanceVarContainer: a generic struct instance (`SG(Int32)`) is searched by its instance variables.
+    return true unless type.struct?
+    return instance_vars_have_inner_pointers?(type.as(GenericClassInstanceType).all_instance_vars)
   end
   true
+end
+
+def instance_vars_have_inner_pointers?(ivars : Hash(String, MetaTypeVar)) : Bool
+  ivars.each_value do |ivar|
+    vt = ivar.var_type
+    raise "BUG: has_inner_pointers? of an untyped instance variable #{ivar.name} (NEEDS.md row 15)" if vt.nil?
+    return true if has_inner_pointers?(vt.as(Type))
+  end
+  false
 end
 
 pub class GcLayouts

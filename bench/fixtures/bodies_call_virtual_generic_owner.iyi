@@ -1,0 +1,27 @@
+# An undefined method on an abstract Base+ is named for Base's first concrete subtype in hosted subtypes order, which
+# leaves the generic class out (types.cr collect_subtypes): `Gen(Int32) | A | Nil` is `Base+ | Nil`, Gen is declared
+# first, and hosted names A (bodies_1, hosted's sentence).
+abstract class OwnerBase
+  def tag : String
+    "?"
+  end
+end
+class OwnerGen(T) < OwnerBase
+  def tag : String
+    "gen"
+  end
+end
+class OwnerA < OwnerBase
+  def tag : String
+    "a"
+  end
+end
+3.times do |n|
+  x = n == 0 ? OwnerGen(Int32).new : (n == 1 ? OwnerA.new : nil)
+  if x
+    puts x.tag
+  else
+    puts "nil"
+  end
+  puts(x.try(&.tag) || "none")
+end

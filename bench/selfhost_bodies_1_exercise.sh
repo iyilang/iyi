@@ -545,8 +545,8 @@ body_prove prove_mutation "a call with a block rebinds every variable" "$MAIN_VI
   '*blockcall_subs_a<BlockCallTy+>:Array(BlockCallTy+)' || status=1
 # Hosted codegen_type_filter: an is_a? test matches the object's type filtered by the tested type.
 body_prove prove_mutation "an is_a? test matches the object's filtered type" "$REPO/src/compiler/lower/lower.iyi" \
-  "  low.last = match_type_id(low, ot, filtered || ct, tid)" \
-  "  low.last = match_type_id(low, ot, ct, tid)" -- emitted_names_at_expected bodies_isa_filter_match '^(\*isa_filter_|~match<)' \
+  "  low.last = match_type_id(low, ot, ft, tid)" \
+  "  low.last = match_type_id(low, ot, const_t.as(Type), tid)" -- emitted_names_at_expected bodies_isa_filter_match '^(\*isa_filter_|~match<)' \
   '~match<(IsaFilterGMeta | IsaFilterMeta+)>' || status=1
 body_prove prove_mutation "a callee first typed from a narrowed-out branch is typed on its own" "$MAIN_VISITOR" \
   "    @dead_depth = 0" \
@@ -785,6 +785,8 @@ CALL_PARTIAL_LINE="expected argument #1 to 'partial_only' to be PartialTy, not P
 CALL_SENTENCE_LINE="expected argument #1 to 'sentence_take' to be Array(SentenceTy), Int32, SentenceC or String, not Float64"
 CALL_OVERLOAD_LINE="expected argument #1 to 'partial_ov' to be PartialOvC, not PartialOvTy"
 CALL_SECOND_LINE="expected argument #2 to 'partial_sec' to be PartialSecTy, not PartialSecTy"
+CALL_OWNER_LINE="undefined method 'try' for OwnerA (compile-time type is (OwnerBase | Nil))"
+CALL_ALIAS_EXPECTED_LINE="expected argument #1 to 'alias_take' to be AliasTy or String, not Int32"
 for call_case in \
   "bodies_call_partial_union;$CALL_PARTIAL_LINE" \
   "bodies_call_partial_nilable;expected argument #1 to 'nilable_take' to be (NilableTy | Nil) or NilableC, not (NilableTy | Nil)" \
@@ -793,7 +795,9 @@ for call_case in \
   "bodies_call_alias_chain;$CALL_CHAIN_LINE" \
   "bodies_call_expected_sentence;$CALL_SENTENCE_LINE" \
   "bodies_call_partial_overload;$CALL_OVERLOAD_LINE" \
-  "bodies_call_partial_second;$CALL_SECOND_LINE"; do
+  "bodies_call_partial_second;$CALL_SECOND_LINE" \
+  "bodies_call_virtual_generic_owner;$CALL_OWNER_LINE" \
+  "bodies_call_alias_expected;$CALL_ALIAS_EXPECTED_LINE"; do
   IFS=';' read -r call_fixture call_line <<< "$call_case"
   if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$call_fixture.iyi" > "$WORK/$call_fixture.hosted.log" 2>&1 ||
      ! grep -Fxq "Error: $call_line" "$WORK/$call_fixture.hosted.log"; then
@@ -843,6 +847,21 @@ prove_mutation "a def restricted by an alias of a union keeps its declaration-pa
   '    @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }' \
   '    nil' -- call_refusal_mutant_at_expected \
   bodies_call_alias_redefine "$CALL_ALIAS_LINE" || status=1
+# An abstract Base+'s undefined method names Base's first concrete subtype in hosted subtypes order, which leaves the
+# generic class out (types.cr collect_subtypes): OwnerGen is declared first, OwnerA is named.
+prove_mutation "an abstract base's undefined method names the port walk's first subtype" "$MAIN_VISITOR" \
+  '        if concrete = virtual.hosted_subtypes.find { |t| !t.abstract? }' \
+  '        if concrete = virtual.subtypes.first?' -- call_refusal_mutant_at_expected \
+  bodies_call_virtual_generic_owner "$CALL_OWNER_LINE" || status=1
+prove_mutation "hosted subtypes keep a generic class" "$REPO/src/compiler/types/types.iyi" \
+  '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)' \
+  '    unless TypeQueries.unbound?(type)' -- call_refusal_mutant_at_expected \
+  bodies_call_virtual_generic_owner "$CALL_OWNER_LINE" || status=1
+# The expected type of an alias restriction is named resolved (call_error.cr:967 lookup_type?), not by the alias.
+prove_mutation "an alias restriction is named by the alias" "$MAIN_VISITOR" \
+  '            e_expected << @program.remove_alias(exp_t)' \
+  '            e_expected << exp_t' -- call_refusal_mutant_at_expected \
+  bodies_call_alias_expected "$CALL_ALIAS_EXPECTED_LINE" || status=1
 class_self_return_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   fixture="$REPO/bench/fixtures/sem_bodies_class_self_return.iyi"

@@ -4542,16 +4542,16 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted raise_undefined_method (call_error.cr:1611-1626) for a call with a receiver: the owner is the type the lookup
-  # ran in (`matches.owner`, a virtual receiver's base type, or for an abstract base its first concrete subtype,
-  # method_lookup.cr:497-585), and the receiver's compile-time type follows when it is another type: a union, a
-  # virtual type or a virtual metaclass.
+  # ran in (`matches.owner`, a virtual receiver's base type, or for an abstract base its first concrete subtype in
+  # hosted subtypes order, generic types left out, method_lookup.cr:497-585), and the receiver's compile-time type
+  # follows when it is another type: a union, a virtual type or a virtual metaclass.
   def undefined_method_text(name : String, rec_type : Type, obj_t : Type?) : String
     owner = rec_type
     if rec_type.is_a?(VirtualType)
       virtual = rec_type.as(VirtualType)
       owner = virtual.base_type
       if owner.abstract?
-        if concrete = virtual.subtypes.first?
+        if concrete = virtual.hosted_subtypes.find { |t| !t.abstract? }
           owner = concrete
         end
       end
@@ -5430,7 +5430,9 @@ pub class MainVisitor < TypeNodeHost
           unless arg_t.subtype_of?(exp_t) && whole
             e_def << di
             e_index << i
-            e_expected << exp_t
+            # Hosted reads the restriction with lookup_type? (call_error.cr:967), which resolves an alias: `t : AB2`
+            # of `alias AB2 = AB`, `alias AB = A | B` is named Ty, not AB2.
+            e_expected << @program.remove_alias(exp_t)
             e_extra << (r.is_a?(Union) ? !union_keeps_none?(r.as(Union), arg_t, rec_type, d) : !ts.restrict(arg_t, exp_t).nil?)
           end
         end

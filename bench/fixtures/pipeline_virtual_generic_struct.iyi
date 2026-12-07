@@ -1,0 +1,29 @@
+# A generic struct merged with a sibling struct under an abstract struct is the virtual struct `SB+` (a generic instance
+# is as deep as its generic class), in an array literal and in a conditional (bench/selfhost_pipeline_exercise.sh, 4k).
+# Its layout asks whether SB+ holds a pointer: hosted has_inner_pointers? of a virtual struct asks each of its subtypes
+# (codegen/types.cr), and a generic struct instance by its instance variables.
+abstract struct SB
+  def tag : String
+    "?"
+  end
+end
+
+struct SG(T) < SB
+  def tag : String
+    "sg"
+  end
+end
+
+struct SA < SB
+  def tag : String
+    "sa"
+  end
+end
+
+xs = [SG(Int32).new, SA.new]
+xs.each { |e| puts e.tag }
+n = Program.args.size
+x = n == 0 ? SG(Int32).new : SA.new
+puts x.tag
+y = n == 1 ? SG(Int32).new : SA.new
+puts y.tag

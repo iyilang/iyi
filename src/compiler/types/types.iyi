@@ -62,6 +62,8 @@ pub class VirtualType < Type
     end
   end
 
+  # The port's virtual lookup walk (MethodLookup.lookup_virtual, Cover): the non-abstract classes below the base,
+  # a generic class among them (the walk looks up its defs for its instances).
   def subtypes : Array(Type)
     result = [] of Type
     collect_subtypes(@base_type, result)
@@ -76,6 +78,24 @@ pub class VirtualType < Type
       type.as(ClassType).subclasses.each do |sub|
         collect_subtypes(sub, result)
       end
+    end
+  end
+
+  # Hosted VirtualType#subtypes (types.cr:3869-3888): the base and every type below it, an abstract one too,
+  # leaving out a generic type and an unbound one (`GA(T)`) but searching below them and below a generic
+  # instance (`GD(String)` is a subclass of `GB(String)`).
+  def hosted_subtypes : Array(Type)
+    result = [] of Type
+    collect_hosted_subtypes(@base_type, result)
+    result
+  end
+
+  private def collect_hosted_subtypes(type : Type, result : Array(Type)) : Nil
+    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)
+      result << type
+    end
+    TypeQueries.subclasses(type).each do |sub|
+      collect_hosted_subtypes(sub, result)
     end
   end
 

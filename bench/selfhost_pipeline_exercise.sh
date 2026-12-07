@@ -1679,9 +1679,13 @@ fi
 # uninstantiated generic, Class and virtual metaclasses as Object and Value, method calls on Class itself, Class's id),
 # the ids of generic instances made in hosted's declaration order (pipeline_generic_ids: aliases, `uninitialized`,
 # prelude instances the program alone names), matches against an uninstantiated generic class (pipeline_generic_match:
-# `as?`, `when`, a restricted def; the ids they number), and calls on a value narrowed to a generic class
-# (pipeline_generic_narrow: they dispatch over its including types). Each prints what hosted's prints; its header says why.
-PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow"
+# `as?`, `when`, a restricted def; the ids they number), calls on a value narrowed to a generic class
+# (pipeline_generic_narrow: they dispatch over its including types), the same narrowing of a Base+ a merge makes
+# (pipeline_generic_merge_narrow), a generic struct merged into a virtual struct (pipeline_virtual_generic_struct) and
+# responds_to? answered by generic classes (pipeline_responds_unbound). Each prints what hosted's prints; its header
+# says why.
+PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
+pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -2122,6 +2126,21 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a generic class's metaclass is numbered under its instance's name" "$REPO/src/compiler/lower/type_id.iyi" \
     '      return "#{type.full_name} (generic)"' '      return type.full_name' \
     -- prelude_mutation pipeline_generic_narrow || status=1
+  # A Base+ made by merging A with GB(Int32) and GD(String) narrowed by `when GB` keeps the subject in a temporary
+  # typed GB: laid out as an i1 it is no pointer.
+  prove_mutation "a merged Base+ narrowed by a generic class is laid out as an i1" "$REPO/src/compiler/lower/typer.iyi" \
+    '      return llvm_type(including, wants_size) unless including.object_id == type.object_id' '      nil' \
+    -- prelude_mutation pipeline_generic_merge_narrow || status=1
+  # SB+'s layout asks each subtype whether it holds a pointer; refused, the virtual struct cannot be laid out.
+  prove_mutation "has_inner_pointers? of a virtual struct is refused" "$REPO/src/compiler/lower/layouts.iyi" \
+    '    return type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' \
+    '    raise "BUG: has_inner_pointers? of a virtual struct is not ported"' \
+    -- prelude_mutation pipeline_virtual_generic_struct || status=1
+  # GB(T) < GA(T) makes the unbound GA(T), which answers `m`: kept, the filter is GA(T)+, which has no type ids.
+  prove_mutation "responds_to? keeps an unbound generic instance that answers" "$REPO/src/compiler/types/filtering.iyi" \
+    '      if !sub.is_a?(GenericClassType) && !TypeQueries.unbound?(sub) && has_def?(sub, name)' \
+    '      if !sub.is_a?(GenericClassType) && has_def?(sub, name)' \
+    -- prelude_mutation pipeline_responds_unbound || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the prelude fixture mutations have no passing baseline" >&2
   status=1

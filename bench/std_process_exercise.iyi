@@ -85,6 +85,13 @@ args = Program.args
 if mode = args[0]?
   is_child = true
   case mode
+  when "interleave"
+    stdout.write("out one\n")
+    stdout.flush
+    stderr.write("err two\n")
+    stderr.flush
+    stdout.write("out three\n")
+    stdout.flush
   when "lines"
     # Answers each line as it comes, so its parent can talk to it while it
     # runs, and says when its input has ended.
@@ -717,6 +724,13 @@ group do |g|
   fail("the flood ended badly") unless waited(flooder.wait, "flood").success?
   fail("read #{out_bytes} of stdout and #{err_bytes} of stderr") unless out_bytes == 1048576 && err_bytes == 1048576
   puts "  #{out_bytes} bytes of stdout and #{err_bytes} of stderr, read on two tasks while the child wrote both"
+
+  puts "== errors joined to output"
+  joined = started_child(Process.spawn(me, ["interleave"], output: Redirect::Pipe, error: Redirect::Output), "interleave")
+  combined = text_of(joined.stdout.read_all, "interleave")
+  joined_status = waited(joined.wait, "interleave")
+  fail("joined output did not preserve write order") unless combined == "out one\nerr two\nout three\n" && joined_status.success?
+  puts "  stdout and stderr arrived together in write order"
 
   puts "== the null device, both ways"
   nulled = started_child(Process.spawn(me, ["stdin"], input: Redirect::Null, output: Redirect::Pipe), "stdin")

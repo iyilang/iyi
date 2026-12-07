@@ -39,9 +39,10 @@ src/compiler/backend/llvm/translate.iyi 0
 src/compiler/backend/native.iyi 4
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
-src/compiler/command/driver.iyi 249
-src/compiler/command/execute.iyi 11
-src/compiler/compiler.iyi 60
+src/compiler/command/driver.iyi 263
+src/compiler/command/execute.iyi 15
+src/compiler/command/test_runner.iyi 24
+src/compiler/compiler.iyi 62
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
@@ -130,13 +131,13 @@ src/compiler/macros/ast.iyi 38
 src/compiler/macros/confinement.iyi 25
 src/compiler/macros/engine.iyi 45
 src/compiler/macros/interpreter.iyi 105
-src/compiler/macros/interpreter.iyi@windows 89
+src/compiler/macros/interpreter.iyi@windows 106
 src/compiler/macros/macro_parser.iyi 31
 src/compiler/macros/methods.iyi 24
 src/compiler/macros/site_scan.iyi 49
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
-src/compiler/macros/type_facts.iyi 39
+src/compiler/macros/type_facts.iyi 41
 src/compiler/native/aarch64/abi.iyi 2
 src/compiler/native/aarch64/asm.iyi 69
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
@@ -395,9 +396,9 @@ src/std/password.iyi 32
 src/std/path.iyi 73
 src/std/path.iyi@windows 76
 src/std/png.iyi 117
-src/std/process.iyi 149
-src/std/process.iyi@linux 156
-src/std/process.iyi@windows 152
+src/std/process.iyi 151
+src/std/process.iyi@linux 158
+src/std/process.iyi@windows 154
 src/std/qpack.iyi 91
 src/std/quic.iyi 384
 src/std/random.iyi 67

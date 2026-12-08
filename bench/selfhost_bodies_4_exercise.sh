@@ -280,5 +280,5 @@ body_prove prove_mutation "an inner if that does not keep a variable rebinds it 
 # ucol_dead: the then branch's filter leaves `t` no type and neither branch rebinds it, so hosted keeps the union.
 body_prove prove_mutation "a variable one branch's filter left no type keeps its type from before the if" "$MAIN_VISITOR" \
   "          if cond_var && !then_unreachable && !then_frame.rebound?(name) && else_frame.kept?(name, else_var, cond_var)" \
-  "          if false" -- typed_fixture_at_floor "$union_fixture" || status=1
+  "          if cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1
 bodies_verdict

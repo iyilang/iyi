@@ -408,8 +408,8 @@ pub class GenericModuleInstanceType < GenericInstanceType
   end
 
   # Hosted GenericInstanceType#implements? (types.cr:2457-2460): `super || generic_type.implements?(other)`.
-  # Type#implements? (types.cr:430-450) also walks the instance's own parents, so `Named(Int32)` is a
-  # `Named`, and a `Named(Int32)` whose generic includes `Base` is a `Base`.
+  # Type#implements? (types.cr:430-450) also walks the instance's own parents at its arguments, so `Named(Int32)` is
+  # a `Named`, a `Plain` when Named includes Plain, and a `Cmp(Int32)` when Named includes `Cmp(T)`.
   def subtype_of?(other : Type) : Bool
     return true if super
     target = other.devirtualize

@@ -1,11 +1,12 @@
 # `is_a?`, `case`/`when` and a def restriction against a generic module written without its arguments (`Named`, a
 # `module Named(T)` included as `Named(Int32)` or `Named(T)`). Hosted: an instance of a generic type implements what
-# its generic type implements (types.cr GenericInstanceType#implements?, 2457-2460) and its own parents (Plain, through
-# `include Plain` in Named); a virtual Base+ narrowed by a module, generic or not, is the subclasses that meet it
-# (type_intersect.cr 200 `type2.module?`). Per value of a Base+ and of a Lone | Int32 union: 1 for `is_a?(Named)`, 2 for
-# `is_a?(Plain)`, 4 for the `when Named` arm, 8 for the restricted `tag` overload; each folded as h * 7 + bits.
+# its generic type implements (types.cr GenericInstanceType#implements?, 2457-2460: Plain, through `include Plain` in
+# Named) and its own parents with its arguments (Type#implements?, 430-450: Cmp(Int32), through `include Cmp(T)`); a
+# virtual Base+ narrowed by a module, generic or not, is the subclasses that meet it (type_intersect.cr 200
+# `type2.module?`). Per value of a Base+ and of a Lone | Int32 union: 1 for `is_a?(Named)`, 2 for `is_a?(Plain)`, 4 for
+# the `when Named` arm, 8 for the restricted `tag` overload, 16 for `is_a?(Cmp(Int32))`; each folded as h * 7 + bits.
 # Hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k); taking Named as matching no instance
-# answers 0 for every value (bench/selfhost_pipeline_exercise.sh, 4k).
+# answers 0 for every value.
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
   fun exit(status : Int32) : NoReturn
@@ -14,8 +15,12 @@ end
 module Plain
 end
 
+module Cmp(T)
+end
+
 module Named(T)
   include Plain
+  include Cmp(T)
 end
 
 module Other(T)
@@ -78,6 +83,7 @@ while i < 4
   bits = 0
   bits = bits &+ 1 if o.is_a?(Named)
   bits = bits &+ 2 if o.is_a?(Plain)
+  bits = bits &+ 16 if o.is_a?(Cmp(Int32))
   bits = bits &+ arm(o) &+ tag(o)
   h = h &* 7 &+ bits
   i = i &+ 1
@@ -88,6 +94,7 @@ while i < 2
   bits = 0
   bits = bits &+ 1 if u.is_a?(Named)
   bits = bits &+ 2 if u.is_a?(Plain)
+  bits = bits &+ 16 if u.is_a?(Cmp(Int32))
   bits = bits &+ arm(u) &+ tag(u)
   h = h &* 7 &+ bits
   i = i &+ 1

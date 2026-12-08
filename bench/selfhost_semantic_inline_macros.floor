@@ -227,7 +227,7 @@ src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 184
-src/compiler/semantic/top_level.iyi 916
+src/compiler/semantic/top_level.iyi 922
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197
@@ -366,7 +366,7 @@ src/std/ini.iyi 14
 src/std/int.iyi 2156
 src/std/io.iyi 147
 src/std/iterator.iyi 143
-src/std/json.iyi 295
+src/std/json.iyi 297
 src/std/kernel.iyi 10
 src/std/lazy.iyi 15
 src/std/levenshtein.iyi 21
@@ -439,7 +439,7 @@ src/std/time.iyi 360
 src/std/time.iyi@darwin 362
 src/std/time.iyi@windows 367
 src/std/tls.iyi 664
-src/std/toml.iyi 211
+src/std/toml.iyi 213
 src/std/traits.iyi 115
 src/std/tuple.iyi 32
 src/std/udp.iyi 95
@@ -458,6 +458,6 @@ src/std/webtransport.iyi 83
 src/std/x509.iyi 280
 src/std/xml.iyi 421
 src/std/xz.iyi 117
-src/std/yaml.iyi 177
+src/std/yaml.iyi 179
 src/std/zip.iyi 108
 src/std/zstd.iyi 141

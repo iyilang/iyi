@@ -2538,15 +2538,15 @@ if [ "$decl_baseline" -eq 1 ]; then
     -- decl_mutation lower_generic_module_is_a 33 || status=1
   # A Base+ narrowed by a module a generic class includes holds Gb itself; a call looks each member up on its own (hosted
   # call.cr lookup_matches_in(UnionType), Gb over its including types), not on the members merged into Base+; it
-  # dispatches when Gb's including types are one instance (Hb(Int8)); a metaclass id is stored into a union (`Int32 |
+  # dispatches over Gb's including types in Gb's place (Hb(Int8) alone too); a metaclass id is stored into a union (`Int32 |
   # Kid.class`). A restriction `Named(T)` with a free T is met through a
   # type's parents (restrictions.cr 1006-1013), T bound to the ancestor instance's argument.
   prove_mutation "a call on a narrowed union holding a generic class merges its members into the superclass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    TypeIntersect.union_or_nil(@program, members).as(Type)' '    @program.type_merge(members)' \
     -- decl_mutation lower_generic_module_virtual_call 130 || status=1
-  prove_mutation "a union receiver whose generic class expands to one instance does not dispatch" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if matches.size > 1 || (!node.expansion && (generic_union_receiver || rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)))' \
-    '    if matches.size > 1 || (!node.expansion && (rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)))' \
+  prove_mutation "a union receiver's generic class is looked up as itself, not over its including types in its place" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      return receiver_dispatch_arms(node, expanded, infer_class_vars) unless expanded.object_id == receiver.object_id' \
+    '      nil' \
     -- decl_mutation lower_generic_module_virtual_call 130 || status=1
   prove_mutation "a generic restriction with a free variable is not met through a type's parents" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '      return ArgRestriction.restrict_generic_parents(ts, scope, node.as(Generic), arg_type, owner, free, bound, self_type)' \

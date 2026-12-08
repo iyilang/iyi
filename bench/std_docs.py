@@ -283,7 +283,10 @@ end
 def block_module(root: str, index: int, block: Block, source: pathlib.Path) -> str:
     imports: list[str] = []
     body: list[str] = []
-    path = str(source).replace("\\", "/")
+    # Relative to the repository, not absolute: a file under IYI_PATH is the
+    # module that path names, and an example's `enum` declared "in" the std
+    # file was refused as that module's type, not imported here (R-1).
+    path = (source.relative_to(REPO) if source.is_relative_to(REPO) else pathlib.Path(source.name)).as_posix()
     for number, column, text in block.lines:
         stripped = text.strip()
         if IMPORT.match(stripped) and text == stripped:
@@ -534,7 +537,8 @@ MUTANTS = [
     ("a def without its doc", "# Doubles *x*.\n#\n# ```iyi\n# import docgate/demo::{twice}\n#\n# twice(21) # => 42\n"
      "# words = [\"a\", \"b\"].map { |w| w * 2 } # => [\"aa\", \"bb\"]\n# words.size # => 2\n# ```\npub def twice",
      "pub def twice", "have no doc comment"),
-    ("a method without its doc", "  # Starts at zero.\n", "", "have no doc comment"),
+    ("a method without its doc", "  # How many times `bump` was called.\n  #\n  # ```iyi compile\n"
+     "  # import docgate/demo::{Counter}\n  #\n  # Counter.new.count # => 0\n  # ```\n", "", "have no doc comment"),
     ("a module without its header", "# Demo: a module the gate's self-test documents.\n#\n# ```iyi\n"
      "# import docgate/demo::{twice}\n#\n# twice(2) # => 4\n# ```\n", "", "no header comment"),
     ("a wrong `# =>`", "twice(21) # => 42", "twice(21) # => 41", "expected 41, got 42"),

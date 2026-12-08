@@ -3,12 +3,15 @@
 # module to the subclasses that meet it, the generic class Gb itself among them (type_intersect.cr 193-212), and looks
 # a call up on each member of that union on its own (call.cr lookup_matches_in(UnionType), Gb over its including types),
 # so `o.nm`, `o.pl` and `o.id` dispatch over Gb(Int32), Gb(Int64), Sub and Kid. `Kid` (include Named(Int32)), `Sub`
-# (< Gb(UInt8)) and a `Kid | Pl` union's Kid meet `Named(T)` through their parents, T bound to the ancestor's argument
+# (< Gb(UInt8)) and a `P2 | Solo` union's Solo meet `Named(T)` through their parents, T bound to the ancestor's argument
 # (restrictions.cr Type#restrict(Generic) 1006-1013, UnionType#restrict 1135-1148). Per value: 1 from `nm`, 2 from `pl`,
-# the narrowed `id` times 4, then `wt`'s binding of T (1 Int32, 2 Int64, 3 UInt8, 0 for no match) times 32, and `wu`
-# on the union (1 for its Kid) times 32; folded as h * 5 + bits. (`wt`, which reads T, is not called with the union:
-# hosted then refuses `w(T)` for T.class.) In the Named branch a Sub's class, kept in a local (a union of metaclass ids), adds 64; a Base2+ whose one generic
-# subclass has one instance (Hb(Int8)) narrowed by Plain adds its `pl`. Hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k).
+# the narrowed `id` times 4, and 64 for a Sub's class kept in a local (the metaclasses merge into Base+.class, as
+# hosted's VirtualMetaclassType#devirtualize gives a generic instance's own metaclass). Then `wt`'s binding of T (1 Int32,
+# 2 Int64, 3 UInt8, 0 for no match) times 32, `wu` on the union (1 for its Solo) times 32 (`wt`, which reads T, is not
+# called with a union: hosted then refuses `w(T)` for T.class), a Base2+ whose one generic subclass has one instance
+# (Hb(Int8)) narrowed by Plain adds its `pl`, and a Kid.class kept in an `Int32 | Kid.class` local adds 2 (hosted
+# store_value stores a metaclass id into the union). Folded as h * 5 + bits; hosted exits with the status in
+# bench/selfhost_pipeline_exercise.sh (4k).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
   fun exit(status : Int32) : NoReturn
@@ -62,6 +65,10 @@ class Kid < Base
 end
 
 class Pl < Base
+end
+
+class Solo
+  include Named(Int32)
 end
 
 class Base2
@@ -148,6 +155,8 @@ h = h &* 5 &+ wt(Kid.new) &* 32
 h = h &* 5 &+ wt(Gb(Int64).new) &* 32
 h = h &* 5 &+ wt(Sub.new) &* 32
 h = h &* 5 &+ wt(Pl.new) &* 32
-u = h == 0 ? Pl.new : Kid.new
+u = h == 0 ? P2.new : Solo.new
 h = h &* 5 &+ wu(u) &* 32
+mk = h == 0 ? 1 : Kid
+h = h &* 5 &+ (mk.is_a?(Int32) ? 1 : 2)
 LibC.exit(h & 255)

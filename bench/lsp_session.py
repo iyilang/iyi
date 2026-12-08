@@ -4327,20 +4327,22 @@ def main():
          all(item.get("error", {}).get("code") == -32601 for item in denied)
          and names == ["legitimate"], f"outline {names}")
 
-    # EOF after already-received shutdown and exit preserves the session
-    # exit code even if the worker still has queued work.
+    # EOF after shutdown and exit still owes the shutdown response.
     eof_client = Client()
     eof_client.send("initialize", {"rootUri": file_uri(work), "capabilities": {}})
     eof_client.send("initialized", {}, wait=False)
-    eof_client.write_batch([
+    eof_ids = eof_client.write_batch([
         ("textDocument/hover", {"textDocument": {"uri": private_uri},
                                 "position": {"line": 0, "character": 0}}, True),
         ("shutdown", {}, True),
         ("exit", {}, False),
     ])
     eof_client.proc.stdin.close()
+    shutdown_reply = answer_within(eof_client, eof_ids[1], 5)
     status = eof_client.proc.wait(timeout=10)
-    step("74e", "EOF after shutdown and exit keeps a clean exit", status == 0, f"exit {status}")
+    step("74e", "EOF after shutdown and exit returns the shutdown response",
+         status == 0 and shutdown_reply is not None and "result" in shutdown_reply,
+         f"exit {status}, shutdown {shutdown_reply}")
     # 53. shutdown/exit: the server leaves when told, not before — and
     # between the two it answers a request with the code the protocol has
     # for it rather than an empty result.

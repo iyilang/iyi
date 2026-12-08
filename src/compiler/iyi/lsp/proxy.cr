@@ -43,6 +43,13 @@ require "json"
 require "./text"
 require "./reader"
 
+{% if flag?(:linux) %}
+  require "c/signal"
+  lib LibC
+    fun waitid(idtype : Int, id : UInt32, info : SiginfoT*, options : Int) : Int
+  end
+{% end %}
+
 module Iyi::Lsp
   class Proxy
     # What a worker may cost before it is replaced, in resident
@@ -180,6 +187,8 @@ module Iyi::Lsp
     @private_id = 0
     @proxy_requests = Set(String).new
     @received_shutdown = false
+    @received_exit = false
+    @shutdown_pending : String?
     @death_check = Time.instant + RETIRE_IDLE
     getter exit_code = 0
 
@@ -205,6 +214,7 @@ module Iyi::Lsp
     # Here → editor. One fiber writes, so a header cannot land inside a
     # body.
     @outbox = Channel(Bytes).new(64)
+    @outbox_done = Channel(Nil).new(1)
     # Frames read off the wire while gathering a burst, waiting for
     # their turn, and whether the client's side has ended.
     @pending = Deque(Bytes).new
@@ -230,10 +240,15 @@ module Iyi::Lsp
 
     def run : Nil
       spawn do
-        while body = @outbox.receive?
-          @output << "Content-Length: " << body.bytesize << "\r\n\r\n"
-          @output.write body
-          @output.flush
+        begin
+          while body = @outbox.receive?
+            @output << "Content-Length: " << body.bytesize << "\r\n\r\n"
+            @output.write body
+            @output.flush
+          end
+        rescue IO::Error
+        ensure
+          @outbox_done.send(nil)
         end
       end
       frames = @frames
@@ -342,10 +357,25 @@ module Iyi::Lsp
         end
       end
     ensure
+      @running = false
       if worker = @worker
+        @worker = nil
         stop(worker)
       end
+      if @eof && @received_exit && @received_shutdown && (key = @shutdown_pending)
+        @shutdown_pending = nil
+        # The client closed its input after the ordered controls, but
+        # may still be reading the shutdown response from stdout.
+        select
+        when @outbox.send(shutdown_reply(key))
+        when timeout(250.milliseconds)
+        end
+      end
       @outbox.close
+      select
+      when @outbox_done.receive
+      when timeout(250.milliseconds)
+      end
     end
 
     # ── The editor's frames ──────────────────────────────────────────────
@@ -379,8 +409,13 @@ module Iyi::Lsp
         refuse_private(id) if id
         return
       end
-      @received_shutdown = true if method == "shutdown" && id
-      @exit_code = @received_shutdown ? 0 : 1 if method == "exit"
+      if method == "shutdown" && id
+        @received_shutdown = true
+        @shutdown_pending = id.to_json
+      elsif method == "exit"
+        @received_exit = true
+        @exit_code = @received_shutdown ? 0 : 1
+      end
       if method == "$/cancelRequest" &&
          (cancel_id = table.try(&.["params"]?).try(&.as_h?).try(&.["id"]?))
         key = cancel_id.to_json
@@ -501,6 +536,7 @@ module Iyi::Lsp
     end
 
     private def cancelled(key : String) : Nil
+      @shutdown_pending = nil if @shutdown_pending == key
       @outbox.send(JSON.build do |json|
         json.object do
           json.field "jsonrpc", "2.0"
@@ -822,6 +858,7 @@ module Iyi::Lsp
     private def post(body : Bytes, id : JSON::Any?, request : Bool = true, fence : Bool = true,
                      method : String? = nil, verdict : {String, Int64}? = nil,
                      recovery : Bool = false) : Nil
+      return unless @running
       key = request ? id.try(&.to_json) : nil
       if key && @queued_cancels.delete(key)
         @dispatch_key = nil
@@ -983,12 +1020,16 @@ module Iyi::Lsp
       # all the same, so it goes through: the rule below is about ids,
       # and this is the absence of one.
       if id.raw.nil?
+        if worker.outstanding.delete("null") && @shutdown_pending == "null"
+          @shutdown_pending = nil
+        end
         @outbox.send body
         return
       end
 
       key = id.to_json
       waited = worker.outstanding.delete(key)
+      @shutdown_pending = nil if @shutdown_pending == key && waited
       internal = worker.internal.delete(key)
       if waited && (pull = @pulls.delete(key))
         return unless merged = pulled(worker, key, pull, table, body)
@@ -1159,19 +1200,16 @@ module Iyi::Lsp
       true
     end
 
-    # Whether the worker has exited, asked of the process rather than of
-    # its pipe. The end of the worker's stdout is how its death usually
-    # arrives, and it does not arrive while another process holds that
-    # pipe: a macro's `system` starts one, and on Windows every handle
-    # the worker could hand on is inherited by it, the worker's own stdin
-    # and stdout among them. A worker killed during a macro's `ping` left
-    # the proxy with no worker and a request written into the dead one's
-    # stdin, unanswered for the 180 s the session gate waited (Windows
-    # CI, step 73c); reproduced on Linux by a `sleep` that opens the
-    # worker's two pipes through `/proc`, it was unanswered until the
-    # `sleep` ended. One probe of the process a frame: `kill(pid, 0)`, or
-    # `GetExitCodeProcess` on Windows.
+    # Probe a Linux child without reaping it. `Process#terminated?` uses
+    # kill(pid, 0), which also says a zombie exists until SIGCHLD runs.
+    # A successful WNOWAIT check leaves its status to Process#wait.
     private def dead?(worker : Worker) : Bool
+      {% if flag?(:linux) %}
+        info = LibC::SiginfoT.new
+        # P_PID, WNOHANG | WEXITED | WNOWAIT.
+        checked = LibC.waitid(1, worker.process.pid.to_u32, pointerof(info), 0x01000005)
+        return info.si_signo != 0 if checked == 0
+      {% end %}
       worker.process.terminated?
     end
 
@@ -1434,6 +1472,16 @@ module Iyi::Lsp
         end
       end.to_slice
     end
+    private def shutdown_reply(key : String) : Bytes
+      JSON.build do |json|
+        json.object do
+          json.field "jsonrpc", "2.0"
+          json.field "id" { json.raw key }
+          json.field "result" { json.null }
+        end
+      end.to_slice
+    end
+
 
     private def refuse_private(id : JSON::Any) : Nil
       @outbox.send(JSON.build do |json|
@@ -1454,6 +1502,7 @@ module Iyi::Lsp
     # the message because "the server broke" without a signal number is
     # a bug report nobody can act on.
     private def refuse(key : String, status : Process::Status?) : Nil
+      @shutdown_pending = nil if @shutdown_pending == key
       @pulls.delete(key)
       how =
         if status.nil?
@@ -1485,6 +1534,7 @@ module Iyi::Lsp
     # is the honest answer for the window in between. Restoring the
     # binary is all it takes: the next request spawns again.
     private def unstartable(id : JSON::Any) : Nil
+      @shutdown_pending = nil if @shutdown_pending == id.to_json
       frame = JSON.build do |json|
         json.object do
           json.field "jsonrpc", "2.0"

@@ -1,3 +1,60 @@
+# UDP sockets: send and receive datagrams over IPv4 and IPv6.
+#
+# ```iyi compile
+# import std/udp::{UdpSocket}
+#
+# server = UdpSocket.bind("127.0.0.1", 0) # port 0: the system picks one
+# port = server.local_port
+#
+# client = UdpSocket.client
+# client.send_to("ping", "127.0.0.1", port)
+#
+# data, host, from_port = server.receive_from.or_panic # parks until a datagram comes
+# server.send_to(data, host, from_port)                 # echo it back
+# reply = client.receive_datagram.or_panic
+# reply.text # "ping"
+# client.close
+# server.close
+# ```
+#
+# * `UdpSocket.bind(host, port)`, `bind(port)`, `bind6(port)`: a socket
+#   that receives on an address; `bind?` answers a `SocketError` where
+#   `bind` panics.
+# * `UdpSocket.client` (IPv4) and `client_v6`: an unbound socket to send
+#   from; the system gives it a port on the first send.
+# * `send_to` and `receive_from` (or `receive_datagram`, a `Datagram`):
+#   one datagram to or from any peer.
+# * `connect`, then `send` and `receive`: one fixed peer.
+# * `poll_read(ms)`: wait for a datagram with a bound.
+#
+# Addresses are numeric: IPv4 dotted decimal, IPv6 (with or without
+# brackets), or `localhost` (127.0.0.1). A host name is not looked up:
+# find its address first with std/socket's `Resolver`. An IPv4 socket
+# talks to IPv4 addresses and an IPv6 socket to IPv6 ones; giving the
+# other family panics with a message saying so.
+#
+# Blocking: `receive_from`, `receive_datagram` and `receive` park the
+# calling task (not the thread) until a datagram arrives, and answer
+# `Cancelled` when the task is cancelled or another task closes the
+# socket. The `?` forms (`receive_from?`, `receive_datagram?`,
+# `receive?`) never wait: they answer nil when nothing is queued. There
+# are no socket timeouts; to wait at most some time, call `poll_read(ms)`
+# and then a `?` form. Sends do not park.
+#
+# How it fails: a send, a bind with `bind`, a `connect` or a receive that
+# the system refuses panics with the reason (a broadcast address without
+# SO_BROADCAST, a datagram past 65,507 bytes, the wrong family, an
+# address that is not one). `bind?` answers the refusal as a
+# `SocketError` instead, for a port that may be taken. A datagram longer
+# than the buffer is cut to it, on every platform. On a connected socket,
+# an ICMP "port unreachable" from the peer is ignored.
+#
+# Not here: multicast group membership, broadcast (SO_BROADCAST),
+# per-socket timeouts, and DNS. For TCP, use std/socket.
+
+@[Unsafe("datagrams are sent and received through the platform's raw calls, from and into byte buffers it allocates or the caller hands it")]
+module std/udp
+
 # Datagram sockets: UDP networking for iyi
 #
 # A native UDP socket with numeric IP resolution (IPv4 dotted-decimal, IPv6, and localhost).
@@ -21,34 +78,55 @@
 # There are no kernel timeouts and no non-blocking flag: a wait that must
 # end is `poll_read(ms)` followed by `receive_from?`.
 
-@[Unsafe("datagrams are sent and received through the platform's raw calls, from and into byte buffers it allocates or the caller hands it")]
-module std/udp
-
 pub import std/slice
 import std/slice::{Bytes, Slice}
 import std/socket::{IPv4Address, IPv6Address, IyiSocket, SocketError}
 
+# A slice of bytes, `Slice(UInt8)`: what a datagram carries.
 pub alias Bytes = Std::Slice::Bytes
 # The address types, their parsers and the `sockaddr_in`/`sockaddr_in6`
 # writers are `std/socket`'s; this module had copies, and the copies had
 # drifted: its IPv6 parser read no dotted tail and its printer compressed
 # only `::` and `::1`.
+
+# std/socket's IPv4 address, `IPv4Address.parse("192.0.2.1")`.
 pub alias IPv4Address = Std::Socket::IPv4Address
+# std/socket's IPv6 address, `IPv6Address.parse("::1")`.
 pub alias IPv6Address = Std::Socket::IPv6Address
 
 # An incoming datagram with payload bytes and remote peer origin.
+#
+# `UdpSocket#receive_datagram` answers one.
+#
+# ```iyi
+# import std/udp::{Bytes, Datagram}
+#
+# datagram = Datagram.new(Bytes.of("hi"), "192.0.2.1", 5353)
+# datagram.text # => "hi"
+# datagram.host # => "192.0.2.1"
+# datagram.port # => 5353
+# datagram[2]   # => 5353
+# ```
 pub struct Datagram
+  # The payload, as many bytes as arrived (or as fit the buffer).
   getter data : Bytes
+  # The sender's address as text: `192.0.2.1` or `2001:db8::1`, no
+  # brackets.
   getter host : String
+  # The sender's port.
   getter port : Int32
 
+  # A datagram of *data* from *host* and *port*.
   def initialize(@data : Bytes, @host : String, @port : Int32)
   end
 
+  # `{data, host, port}`, the shape `receive_from` answers.
   def to_tuple : Tuple(Bytes, String, Int32)
     {@data, @host, @port}
   end
 
+  # The part at *i* as in `to_tuple`: 0 the data, 1 the host, 2 the port.
+  # Panics for any other index.
   def [](i : Int32) : Bytes | String | Int32
     if i == 0
       @data
@@ -61,23 +139,45 @@ pub struct Datagram
     end
   end
 
-  # Decodes payload bytes as a String.
+  # The payload as a String, its bytes copied as they are (not checked to
+  # be UTF-8).
   def text : String
     String.new(@data.size) do |target|
       target.copy_from(@data.to_unsafe, @data.size)
     end
   end
 
+  # The payload as text: `text`.
   def to_s : String
     text
   end
 end
 
+# A UDP socket: one datagram at a time to and from IPv4 or IPv6 peers.
+#
+# Make one with `bind` (to receive on a known port) or `client` (to send);
+# close it with `close`. See the module overview for blocking and errors.
+#
+# ```iyi compile
+# import std/udp::{UdpSocket}
+#
+# socket = UdpSocket.bind6(0)
+# socket.connect("::1", 9999)
+# socket.send("hello")
+# if socket.poll_read(500)
+#   reply = socket.receive?
+# end
+# socket.close
+# ```
 pub class UdpSocket
+  # The platform's descriptor (a SOCKET on Windows); -1 once closed.
   getter fd : Int32
+  # The address family: 2 (AF_INET) for IPv4, `AF_INET6` for IPv6.
   getter family : Int32
   @closed : ::Bool
 
+  # Wraps descriptor *fd*, or makes a new socket of *family* when *fd* is
+  # negative (panics when the system refuses). Prefer `client` and `bind`.
   def initialize(fd : Int32 = -1, @family : Int32 = 2)
     if fd < 0
       @fd = UdpSocket.__sys_socket(@family)
@@ -88,6 +188,7 @@ pub class UdpSocket
     @closed = false
   end
 
+  # The descriptor, for a call into the platform.
   def to_unsafe : Int32
     @fd
   end
@@ -98,7 +199,8 @@ pub class UdpSocket
 
   # --- Factory Constructors ---
 
-  # Creates an unbound UDP client socket.
+  # Creates an unbound UDP client socket of *family* (2, IPv4, by
+  # default). Panics when the system refuses.
   def self.client(family : Int32 = 2) : UdpSocket
     fd = __sys_socket(family)
     raise "cannot create UDP socket" if fd < 0
@@ -110,19 +212,16 @@ pub class UdpSocket
     client(AF_INET6)
   end
 
-  # Creates an unbound UDP socket.
+  # Creates an unbound UDP socket: `client`.
   def self.open(family : Int32 = 2) : UdpSocket
     client(family)
   end
 
-  # Creates an unbound UDP socket.
+  # Creates an unbound UDP socket: `client`.
   def self.unbound(family : Int32 = 2) : UdpSocket
     client(family)
   end
 
-  # Binds a UDP socket to the specified host and port.
-  # Automatically detects whether host is an IPv4 or IPv6 address.
-  #
   # Without SO_REUSEADDR, on every platform. It waives TIME_WAIT for a
   # listener, and a datagram port never has one; what it does to a
   # datagram socket on Linux is let a second socket bind the same address
@@ -130,6 +229,15 @@ pub class UdpSocket
   # of them. The POSIX arms asked for it and the win32 arm did not, so a
   # second bind of a held port failed on Windows, measured, and went
   # through on Linux [INFERENCE: not run here].
+
+  # Binds a UDP socket to the specified host and port.
+  # Automatically detects whether host is an IPv4 or IPv6 address.
+  #
+  # *host* is numeric (or `localhost`); `0.0.0.0` and `::` take every
+  # address. Port 0 lets the system pick one: read it with `local_port`.
+  # Panics when the bind is refused (a port in use, an address not this
+  # machine's); `bind?` answers that instead. A second bind of a port in
+  # use is refused on every platform (no SO_REUSEADDR).
   def self.bind(host : String, port : Int32) : UdpSocket
     bound = bind?(host, port)
     raise bound.message if bound.is_a?(SocketError)
@@ -139,7 +247,15 @@ pub class UdpSocket
   # `bind`, with a refused bind answered rather than raised: the port
   # held, reserved (Windows' excluded ranges answer "access denied"), or
   # the address not this machine's - so a program can pick another. An
-  # error's `message` is the sentence `bind` raises.
+  # error's `message` is the sentence `bind` panics with.
+  #
+  # ```iyi compile
+  # import std/udp::{UdpSocket}
+  # import std/socket::{SocketError}
+  #
+  # socket = UdpSocket.bind?("0.0.0.0", 5353)
+  # socket = UdpSocket.bind("0.0.0.0", 0) if socket.is_a?(SocketError)
+  # ```
   def self.bind?(host : String, port : Int32) : UdpSocket | SocketError
     addr, addrlen, family = make_sockaddr(host, port)
     fd = __sys_socket(family)
@@ -169,7 +285,10 @@ pub class UdpSocket
 
   # --- Sending Datagrams ---
 
-  # Sends bytes to a destination host and port.
+  # Sends bytes to a destination host and port as one datagram, and
+  # answers the bytes sent (all of them). Does not wait for the peer.
+  # Panics when the system refuses: an address of the other family, a
+  # broadcast address, a datagram past 65,507 bytes, a closed socket.
   def send_to(bytes : Bytes, host : String, port : Int32) : Int32
     send_to(bytes.to_unsafe, bytes.size, host, port)
   end
@@ -179,7 +298,8 @@ pub class UdpSocket
     send_to(Bytes.new(str.to_unsafe, str.bytesize), host, port)
   end
 
-  # Sends a raw buffer to a destination host and port.
+  # Sends *count* bytes at *buffer* to a destination host and port, as
+  # the `Bytes` form does. Panics for a negative *count*.
   def send_to(buffer : Pointer(UInt8), count : Int32, host : String, port : Int32) : Int32
     check_open
     raise "negative count: #{count}" if count < 0
@@ -252,6 +372,11 @@ pub class UdpSocket
 
   # Receives a datagram into a newly allocated Bytes slice up to max_bytes.
   # Answers {payload, peer_host, peer_port}, parking until one arrives.
+  #
+  # A longer datagram is cut to *max_bytes* and the rest dropped. Answers
+  # `Cancelled` when the task is cancelled or another task closes the
+  # socket. Panics on a closed socket, a negative *max_bytes*, or an
+  # unbound socket on Windows (bind or send first).
   def receive_from(max_bytes : Int32 = 65536) : Tuple(Bytes, String, Int32) | Cancelled
     check_open
     raise "negative count: #{max_bytes}" if max_bytes < 0
@@ -267,6 +392,9 @@ pub class UdpSocket
 
   # Receives a datagram into a caller-supplied Bytes buffer.
   # Answers {subslice_of_received_bytes, peer_host, peer_port}.
+  #
+  # Parks as the other form does; the answer's bytes are *buffer*'s own,
+  # overwritten by the next receive into it.
   def receive_from(buffer : Bytes) : Tuple(Bytes, String, Int32) | Cancelled
     check_open
     addr = Pointer(UInt8).malloc(28_u64)
@@ -276,7 +404,18 @@ pub class UdpSocket
     {buffer[0, count], host, port}
   end
 
-  # What is queued now, or nil. Never parks.
+  # What is queued now, or nil. Never parks. Nil on an unbound socket too.
+  #
+  # ```iyi compile
+  # import std/udp::{UdpSocket}
+  #
+  # socket = UdpSocket.bind(0)
+  # while socket.poll_read(1000)
+  #   if got = socket.receive_from?
+  #     data, host, port = got
+  #   end
+  # end
+  # ```
   def receive_from?(max_bytes : Int32 = 65536) : Tuple(Bytes, String, Int32)?
     raise "negative count: #{max_bytes}" if max_bytes < 0
     buffer = Pointer(UInt8).malloc(max_bytes.to_u64)
@@ -315,6 +454,9 @@ pub class UdpSocket
   # --- Connected Socket Helpers ---
 
   # Connects the UDP socket to a remote host and port (sets default peer).
+  #
+  # Sends nothing: it fixes where `send` goes, and the system then drops
+  # datagrams from any other peer. Panics when refused.
   def connect(host : String, port : Int32) : Nil
     check_open
     addr, addrlen, _ = UdpSocket.make_sockaddr(host, port)
@@ -322,7 +464,8 @@ pub class UdpSocket
     raise "cannot connect UDP socket to #{IyiSocket.endpoint(host, port)}: #{UdpSocket.refusal(res.to_i64, false)}" if res < 0
   end
 
-  # Sends bytes to the connected peer.
+  # Sends bytes to the connected peer, answering the bytes sent. Panics as
+  # `send_to` does, and when the socket is not connected.
   def send(bytes : Bytes) : Int32
     check_open
     res = UdpSocket.__sys_send(@fd, bytes.to_unsafe, bytes.size.to_u64)
@@ -339,6 +482,7 @@ pub class UdpSocket
   end
 
   # Receives payload bytes from the connected peer, parking until some arrive.
+  # `receive_from` without the sender.
   def receive(max_bytes : Int32 = 65536) : Bytes | Cancelled
     res = receive_from(max_bytes)
     return res if res.is_a?(Cancelled)
@@ -354,7 +498,8 @@ pub class UdpSocket
 
   # --- Metadata and Lifecycle ---
 
-  # Reads back the locally bound port assigned by the OS.
+  # Reads back the locally bound port assigned by the OS; 0 before the
+  # socket is bound or has sent.
   def local_port : Int32
     check_open
     addr = Pointer(UInt8).malloc(28_u64)
@@ -366,7 +511,8 @@ pub class UdpSocket
     (addr[2].to_i32 << 8) | addr[3].to_i32
   end
 
-  # Reads back the locally bound IP address.
+  # Reads back the locally bound IP address; the family's any-address
+  # (`0.0.0.0` or `::`) before the socket is bound or has sent.
   def local_address : String
     check_open
     addr = Pointer(UInt8).malloc(28_u64)
@@ -382,7 +528,9 @@ pub class UdpSocket
     host
   end
 
-  # Closes the socket file descriptor.
+  # Closes the socket file descriptor. A task parked in a receive on it
+  # wakes with `Cancelled`. Closing twice does nothing; any other call
+  # after it panics.
   def close : Nil
     if @fd >= 0
       fd = @fd
@@ -397,6 +545,7 @@ pub class UdpSocket
     end
   end
 
+  # Whether `close` has been called.
   def closed? : ::Bool
     @fd < 0 || @closed
   end
@@ -409,7 +558,9 @@ pub class UdpSocket
     UdpSocket.__sys_get_buffer_size(@fd, SOL_SOCKET, SO_RCVBUF)
   end
 
-  # Sets the receive buffer size (SO_RCVBUF).
+  # Sets the receive buffer size (SO_RCVBUF). The system may round or
+  # double it (Linux doubles it); read it back. Panics for a negative
+  # size or a refusal.
   def receive_buffer_size=(size : Int32) : Nil
     check_open
     raise "negative buffer size: #{size}" if size < 0
@@ -423,7 +574,7 @@ pub class UdpSocket
     UdpSocket.__sys_get_buffer_size(@fd, SOL_SOCKET, SO_SNDBUF)
   end
 
-  # Sets the send buffer size (SO_SNDBUF).
+  # Sets the send buffer size (SO_SNDBUF), as `receive_buffer_size=` does.
   def send_buffer_size=(size : Int32) : Nil
     check_open
     raise "negative buffer size: #{size}" if size < 0
@@ -435,6 +586,9 @@ pub class UdpSocket
 
   # Polls whether the socket is readable within timeout_ms milliseconds.
   # Returns true if a datagram is ready to be read, false on timeout.
+  #
+  # Blocks the calling thread (not only the task) for up to *timeout_ms*;
+  # 0 asks without waiting. Panics for a negative timeout.
   def poll_read(timeout_ms : Int32 = 0) : ::Bool
     check_open
     raise "negative timeout: #{timeout_ms}" if timeout_ms < 0
@@ -443,6 +597,9 @@ pub class UdpSocket
 
   # --- Address Parsing and Formatting ---
 
+  # The platform's socket address for *host* and *port*, its length and its
+  # family. *host* is IPv4, `localhost`, or IPv6 with or without brackets.
+  # Panics for a port outside 0 to 65535 or a host that is not an address.
   def self.make_sockaddr(host : String, port : Int32) : Tuple(Pointer(UInt8), SockLen, Int32)
     raise "port #{port} is not a port: 0 to 65535" if port < 0 || port > 65535
     # An IPv6 literal in its brackets too, as `IyiSocket.connect` reads
@@ -463,6 +620,10 @@ pub class UdpSocket
   # number, so a broadcast, a datagram past 65,507 bytes, a port in use
   # and an IPv6 address from an IPv4 socket all said only "cannot send to
   # H:P" or "cannot bind UDP socket to H:P" - measured on Windows.
+
+  # The sentence for a failed call's result *res*: a broadcast refused
+  # (when *sending*), a datagram too large, an address of the other
+  # family, or `SocketError#reason` for any other number.
   def self.refusal(res : Int64, sending : ::Bool) : String
     code = IyiSocket.__sys_code(res)
     # EACCES, EMSGSIZE and EAFNOSUPPORT, in the platform's numbers.
@@ -483,6 +644,8 @@ pub class UdpSocket
     SocketError.new("", code).reason
   end
 
+  # The address text and port of the socket address at *addr*, as
+  # `Datagram#host` and `Datagram#port` hold them.
   def self.format_address(addr : Pointer(UInt8)) : Tuple(String, Int32)
     port = (addr[2].to_i32 << 8) | addr[3].to_i32
     family = {% if flag?(:darwin) %} addr[1].to_i32 {% else %} addr[0].to_i32 {% end %}
@@ -506,6 +669,7 @@ pub class UdpSocket
     MSG_DONTWAIT      =   0x80
     SOCKADDR_IN_SIZE  = 16_u32
     SOCKADDR_IN6_SIZE = 28_u32
+    # The platform's socklen_t, the width of a socket address length.
     alias SockLen = UInt32
 
     lib LibC
@@ -524,47 +688,60 @@ pub class UdpSocket
       fun __error : Int32*
     end
 
+    # A new datagram socket of family *domain*: its descriptor, or a negative
+    # error. Platform binding; use `UdpSocket.client`.
     @[Effect(:network)]
     def self.__sys_socket(domain : Int32 = 2) : Int32
       LibC.socket(domain, 2, 0)
     end
 
+    # bind(2): 0, or a negative error. Platform binding.
     @[Effect(:network)]
     def self.__sys_bind(fd : Int32, addr : Pointer(UInt8), len : UInt32) : Int32
       LibC.bind(fd, addr.as(Void*), len)
     end
 
+    # connect(2): 0, or a negative error. Platform binding.
     @[Effect(:network)]
     def self.__sys_connect(fd : Int32, addr : Pointer(UInt8), len : UInt32) : Int32
       LibC.connect(fd, addr.as(Void*), len)
     end
 
+    # send(2) to the connected peer: the bytes sent, or a negative error.
+    # Platform binding.
     @[Effect(:network)]
     def self.__sys_send(fd : Int32, buf : Pointer(UInt8), len : UInt64) : Int64
       LibC.send(fd, buf.as(Void*), len, 0)
     end
 
+    # sendto(2): the bytes sent, or a negative error. Platform binding.
     @[Effect(:network)]
     def self.__sys_sendto(fd : Int32, buf : Pointer(UInt8), len : UInt64, flags : Int32, addr : Pointer(UInt8), addrlen : UInt32) : Int64
       LibC.sendto(fd, buf.as(Void*), len, flags, addr.as(Void*), addrlen)
     end
 
+    # recvfrom(2): the bytes received, or a negative error. Platform binding.
     @[Effect(:network)]
     def self.__sys_recvfrom(fd : Int32, buf : Pointer(UInt8), len : UInt64, flags : Int32, addr : Pointer(UInt8), addrlen : Pointer(UInt32)) : Int64
       LibC.recvfrom(fd, buf.as(Void*), len, flags, addr.as(Void*), addrlen)
     end
 
+    # getsockname(2): 0, or a negative error. Platform binding.
     @[Effect(:network)]
     def self.__sys_getsockname(fd : Int32, addr : Pointer(UInt8), addrlen : Pointer(UInt32)) : Int32
       LibC.getsockname(fd, addr.as(Void*), addrlen)
     end
 
+    # setsockopt(2) of an Int32 option: 0, or a negative error. Platform
+    # binding.
     @[Effect(:network)]
     def self.__sys_set_buffer_size(fd : Int32, level : Int32, optname : Int32, size : Int32) : Int32
       val = size
       LibC.setsockopt(fd, level, optname, pointerof(val).as(Void*), 4_u32)
     end
 
+    # getsockopt(2) of an Int32 option; panics when refused. Platform
+    # binding.
     @[Effect(:network)]
     def self.__sys_get_buffer_size(fd : Int32, level : Int32, optname : Int32) : Int32
       val = 0_i32
@@ -574,6 +751,8 @@ pub class UdpSocket
       val
     end
 
+    # Whether *fd* turns readable within *timeout_ms*. Platform binding; use
+    # `UdpSocket#poll_read`.
     @[Effect(:network)]
     def self.__sys_poll_read(fd : Int32, timeout_ms : Int32) : ::Bool
       kq = LibC.kqueue
@@ -613,20 +792,26 @@ pub class UdpSocket
       nev > 0
     end
 
+    # Whether *res* says nothing is queued (EAGAIN or EWOULDBLOCK).
     @[Effect(:network)]
     def self.__is_eagain(res : Int64) : ::Bool
       res < 0_i64 && LibC.__error.value == 35
     end
 
+    # Whether *res* says a signal interrupted the call (EINTR).
     @[Effect(:network)]
     def self.__is_eintr(res : Int64) : ::Bool
       res < 0_i64 && LibC.__error.value == 4
     end
 
+    # Whether *res* is the platform's refusal of a receive on a socket with no
+    # address yet (Windows only).
     def self.__is_unbound(res : Int64) : ::Bool
       false
     end
 
+    # Whether the last call failed because the socket has no address yet
+    # (Windows only).
     def self.__unbound_now? : ::Bool
       false
     end
@@ -650,6 +835,7 @@ pub class UdpSocket
     MSG_DONTWAIT       = 0x40
     SOCKADDR_IN_SIZE   = 16_i64
     SOCKADDR_IN6_SIZE  = 28_i64
+    # The platform's socklen_t, the width of a socket address length.
     alias SockLen = Int64
 
     {% if flag?(:x86_64) %}
@@ -680,6 +866,7 @@ pub class UdpSocket
       EPOLL_DATA_OFFSET =   8_u64
     {% end %}
 
+    # A raw system call of three arguments; platform binding, not for callers.
     @[Effect(:primitive)]
     def self.__sys3(number : Int64, a : Int64, b : Int64, c : Int64) : Int64
       result = uninitialized Int64
@@ -697,6 +884,7 @@ pub class UdpSocket
       result
     end
 
+    # A raw system call of five arguments; platform binding, not for callers.
     @[Effect(:primitive)]
     def self.__sys5(number : Int64, a : Int64, b : Int64, c : Int64, d : Int64, e : Int64) : Int64
       result = uninitialized Int64
@@ -714,6 +902,7 @@ pub class UdpSocket
       result
     end
 
+    # A raw system call of six arguments; platform binding, not for callers.
     @[Effect(:primitive)]
     def self.__sys6(number : Int64, a : Int64, b : Int64, c : Int64, d : Int64, e : Int64, f : Int64) : Int64
       result = uninitialized Int64
@@ -731,39 +920,52 @@ pub class UdpSocket
       result
     end
 
+    # A new datagram socket of family *domain*: its descriptor, or a negative
+    # error. Platform binding; use `UdpSocket.client`.
     def self.__sys_socket(domain : Int32 = 2) : Int32
       __sys3(SYS_SOCKET, domain.to_i64, 2_i64, 0_i64).to_i32
     end
 
+    # bind(2): 0, or a negative error. Platform binding.
     def self.__sys_bind(fd : Int32, addr : Pointer(UInt8), len : Int64) : Int32
       __sys3(SYS_BIND, fd.to_i64, addr.address.to_i64, len).to_i32
     end
 
+    # connect(2): 0, or a negative error. Platform binding.
     def self.__sys_connect(fd : Int32, addr : Pointer(UInt8), len : Int64) : Int32
       __sys3(SYS_CONNECT, fd.to_i64, addr.address.to_i64, len).to_i32
     end
 
+    # send(2) to the connected peer: the bytes sent, or a negative error.
+    # Platform binding.
     def self.__sys_send(fd : Int32, buf : Pointer(UInt8), len : UInt64) : Int64
       __sys6(SYS_SENDTO, fd.to_i64, buf.address.to_i64, len.to_i64, 0_i64, 0_i64, 0_i64)
     end
 
+    # sendto(2): the bytes sent, or a negative error. Platform binding.
     def self.__sys_sendto(fd : Int32, buf : Pointer(UInt8), len : UInt64, flags : Int32, addr : Pointer(UInt8), addrlen : Int64) : Int64
       __sys6(SYS_SENDTO, fd.to_i64, buf.address.to_i64, len.to_i64, flags.to_i64, addr.address.to_i64, addrlen)
     end
 
+    # recvfrom(2): the bytes received, or a negative error. Platform binding.
     def self.__sys_recvfrom(fd : Int32, buf : Pointer(UInt8), len : UInt64, flags : Int32, addr : Pointer(UInt8), addrlen : Pointer(UInt32)) : Int64
       __sys6(SYS_RECVFROM, fd.to_i64, buf.address.to_i64, len.to_i64, flags.to_i64, addr.address.to_i64, addrlen.address.to_i64)
     end
 
+    # getsockname(2): 0, or a negative error. Platform binding.
     def self.__sys_getsockname(fd : Int32, addr : Pointer(UInt8), addrlen : Pointer(UInt32)) : Int32
       __sys3(SYS_GETSOCKNAME, fd.to_i64, addr.address.to_i64, addrlen.address.to_i64).to_i32
     end
 
+    # setsockopt(2) of an Int32 option: 0, or a negative error. Platform
+    # binding.
     def self.__sys_set_buffer_size(fd : Int32, level : Int32, optname : Int32, size : Int32) : Int32
       val = size
       __sys5(SYS_SETSOCKOPT, fd.to_i64, level.to_i64, optname.to_i64, pointerof(val).address.to_i64, 4_i64).to_i32
     end
 
+    # getsockopt(2) of an Int32 option; panics when refused. Platform
+    # binding.
     def self.__sys_get_buffer_size(fd : Int32, level : Int32, optname : Int32) : Int32
       val = 0_i32
       len = 4_u32
@@ -772,6 +974,8 @@ pub class UdpSocket
       val
     end
 
+    # Whether *fd* turns readable within *timeout_ms*. Platform binding; use
+    # `UdpSocket#poll_read`.
     def self.__sys_poll_read(fd : Int32, timeout_ms : Int32) : ::Bool
       epfd = __sys3(SYS_EPOLL_CREATE1, 0_i64, 0_i64, 0_i64)
       return false if epfd < 0_i64
@@ -794,18 +998,24 @@ pub class UdpSocket
       count > 0_i64
     end
 
+    # Whether *res* says nothing is queued (EAGAIN or EWOULDBLOCK).
     def self.__is_eagain(res : Int64) : ::Bool
       res == -11_i64 # -EAGAIN / -EWOULDBLOCK on Linux
     end
 
+    # Whether *res* says a signal interrupted the call (EINTR).
     def self.__is_eintr(res : Int64) : ::Bool
       res == -4_i64 # -EINTR on Linux
     end
 
+    # Whether *res* is the platform's refusal of a receive on a socket with no
+    # address yet (Windows only).
     def self.__is_unbound(res : Int64) : ::Bool
       false
     end
 
+    # Whether the last call failed because the socket has no address yet
+    # (Windows only).
     def self.__unbound_now? : ::Bool
       false
     end
@@ -840,6 +1050,7 @@ pub class UdpSocket
     MSG_DONTWAIT      =      0
     SOCKADDR_IN_SIZE  =     16
     SOCKADDR_IN6_SIZE =     28
+    # The platform's socklen_t, the width of a socket address length.
     alias SockLen = Int32
 
     SOCK_DGRAM  =  2
@@ -1088,6 +1299,7 @@ pub class UdpSocket
       LibWs2_32.WSAPoll(pointerof(entry).as(Void*), 1, timeout_ms) > 0
     end
 
+    # Whether *res* says nothing is queued (EAGAIN or EWOULDBLOCK).
     def self.__is_eagain(res : Int64) : ::Bool
       res == -10035_i64 # -WSAEWOULDBLOCK, Winsock's own number
     end
@@ -1128,60 +1340,82 @@ pub class UdpSocket
     MSG_DONTWAIT      =   0x40
     SOCKADDR_IN_SIZE  = 16_i64
     SOCKADDR_IN6_SIZE = 28_i64
+    # The platform's socklen_t, the width of a socket address length.
     alias SockLen = Int64
 
+    # A new datagram socket of family *domain*: its descriptor, or a negative
+    # error. Platform binding; use `UdpSocket.client`.
     def self.__sys_socket(domain : Int32 = 2) : Int32
       raise "UdpSocket is not supported on this platform"
     end
 
+    # bind(2): 0, or a negative error. Platform binding.
     def self.__sys_bind(fd : Int32, addr : Pointer(UInt8), len) : Int32
       -1
     end
 
+    # connect(2): 0, or a negative error. Platform binding.
     def self.__sys_connect(fd : Int32, addr : Pointer(UInt8), len) : Int32
       -1
     end
 
+    # send(2) to the connected peer: the bytes sent, or a negative error.
+    # Platform binding.
     def self.__sys_send(fd : Int32, buf : Pointer(UInt8), len : UInt64) : Int64
       -1_i64
     end
 
+    # sendto(2): the bytes sent, or a negative error. Platform binding.
     def self.__sys_sendto(fd : Int32, buf : Pointer(UInt8), len : UInt64, flags : Int32, addr : Pointer(UInt8), addrlen) : Int64
       -1_i64
     end
 
+    # recvfrom(2): the bytes received, or a negative error. Platform binding.
     def self.__sys_recvfrom(fd : Int32, buf : Pointer(UInt8), len : UInt64, flags : Int32, addr : Pointer(UInt8), addrlen : Pointer(UInt32)) : Int64
       -1_i64
     end
 
+    # getsockname(2): 0, or a negative error. Platform binding.
     def self.__sys_getsockname(fd : Int32, addr : Pointer(UInt8), addrlen : Pointer(UInt32)) : Int32
       -1
     end
 
+    # setsockopt(2) of an Int32 option: 0, or a negative error. Platform
+    # binding.
     def self.__sys_set_buffer_size(fd : Int32, level : Int32, optname : Int32, size : Int32) : Int32
       -1
     end
 
+    # getsockopt(2) of an Int32 option; panics when refused. Platform
+    # binding.
     def self.__sys_get_buffer_size(fd : Int32, level : Int32, optname : Int32) : Int32
       -1
     end
 
+    # Whether *fd* turns readable within *timeout_ms*. Platform binding; use
+    # `UdpSocket#poll_read`.
     def self.__sys_poll_read(fd : Int32, timeout_ms : Int32) : ::Bool
       false
     end
 
+    # Whether *res* says nothing is queued (EAGAIN or EWOULDBLOCK).
     def self.__is_eagain(res : Int64) : ::Bool
       false
     end
 
+    # Whether *res* says a signal interrupted the call (EINTR).
     def self.__is_eintr(res : Int64) : ::Bool
       false
     end
 
+    # Whether *res* is the platform's refusal of a receive on a socket with no
+    # address yet (Windows only).
     def self.__is_unbound(res : Int64) : ::Bool
       false
     end
 
+    # Whether the last call failed because the socket has no address yet
+    # (Windows only).
     def self.__unbound_now? : ::Bool
       false
     end

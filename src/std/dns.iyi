@@ -1,3 +1,53 @@
+# The DNS wire format and the resolver's two configuration files, as
+# values: build a query, read an answer, read `/etc/resolv.conf` and
+# `/etc/hosts`. Nothing here touches the network.
+#
+# ```iyi
+# import std/dns::{DnsMessage, DnsName, DnsRecord, HostsFile, ResolvConf}
+#
+# DnsName.valid?("example.com")                 # => true
+# DnsName.why("-bad.example")                   # => "a label starts with '-'"
+# DnsName.candidates("db", ["corp.example"], 1) # => ["db.corp.example", "db"]
+#
+# query = DnsMessage.query(0x1234_u16, "example.com", DnsRecord::A)
+# query.size # => 29
+# message = DnsMessage.parse(query).or_panic
+# message.question_name # => "example.com"
+# message.response?     # => false
+#
+# conf = ResolvConf.parse("nameserver 192.0.2.53\nsearch corp.example\noptions ndots:2 timeout:3\n")
+# conf.nameservers                                                      # => ["192.0.2.53"]
+# conf.timeout_ms                                                       # => 3000
+# HostsFile.lookup("127.0.0.1 localhost\n::1 localhost\n", "LOCALHOST") # => ["127.0.0.1", "::1"]
+# ```
+#
+# To look a name up, use std/socket's `Resolver` (`Resolver.system.resolve`,
+# or `IyiSocket.connect` with a host name), which asks name servers with
+# this module's messages; std/secure_dns carries them over TLS or HTTPS.
+#
+# * `DnsError`: why a name was not resolved, with a question per kind
+#   (`not_found?`, `timed_out?`, ...), as every lookup answers it.
+# * `DnsName`: what a host name may be, and the names a short one stands
+#   for under a search list.
+# * `DnsMessage`: a query (`DnsMessage.query`) and the reading of an
+#   answer (`DnsMessage.parse`, `addresses`).
+# * `DnsRecord`: one resource record and the record type numbers.
+# * `SvcbRecord`, `SvcbAnswer`: SVCB and HTTPS records (RFC 9460).
+# * `ResolvConf`, `HostsFile`: the two configuration files.
+#
+# How it fails: reading bytes answers a `DnsError` with `malformed?` for
+# anything that does not fit them (a compression loop, a pointer or record
+# past the end), never a read past the bytes and never a panic. The text
+# readers (`ResolvConf.parse`, `HostsFile.lookup`) ignore what they do
+# not understand, as glibc does.
+#
+# What it does not do: no EDNS(0) over UDP (a large answer comes back
+# truncated and is asked again over TCP), no cache (every lookup asks, and
+# TTLs go unread), no DNSSEC validation, no reverse lookups.
+
+@[Unsafe("names and messages are parsed by walking their bytes through a raw pointer")]
+module std/dns
+
 # DNS: the wire format, the resolver's configuration file and the hosts
 # file, read by iyi itself.
 #
@@ -53,9 +103,6 @@
 # asked to (`use_https_records`): to the endpoint they name, under the ECH
 # configuration (RFC 9848) they carry.
 
-@[Unsafe("names and messages are parsed by walking their bytes through a raw pointer")]
-module std/dns
-
 import std/slice::{Bytes, Slice}
 import std/base64::{Base64}
 
@@ -64,7 +111,20 @@ import std/base64::{Base64}
 # (`not_found?`, NXDOMAIN - authoritative, not worth asking again) from a
 # server that failed (`server_failure?`, SERVFAIL - maybe worth asking
 # again later) without reading a sentence.
+#
+# `message` is the sentence for a person: the name, what went wrong and
+# the server asked.
+#
+# ```iyi
+# import std/dns::{DnsError}
+#
+# error = DnsError.new(DnsError::NOT_FOUND, "nope.example", "192.0.2.53:53")
+# error.not_found? # => true
+# error.timed_out? # => false
+# error.message    # => "cannot resolve nope.example: the name does not exist (NXDOMAIN); asked 192.0.2.53:53"
+# ```
 pub struct DnsError
+  # The `kind` of each failure; ask with the predicates below.
   NOT_FOUND      = 1
   NO_ADDRESS     = 2
   SERVER_FAILURE = 3
@@ -74,14 +134,18 @@ pub struct DnsError
   UNREACHABLE    = 7
   INVALID_NAME   = 8
 
+  # Which failure this is: one of the constants above.
   getter kind : Int32
   # The name as the caller wrote it.
   getter name : String
   # The server whose answer this is, `address:port`; empty when no server
   # was asked.
   getter server : String
+  # More about the failure: why an answer was malformed, which refusal
+  # code came, what could not be reached; often empty.
   getter detail : String
 
+  # A failure of *kind* for *name*, from *server*, with *detail*.
   def initialize(@kind : Int32, @name : String, @server : String = "", @detail : String = "")
   end
 
@@ -136,6 +200,14 @@ pub struct DnsError
     @kind == INVALID_NAME
   end
 
+  # What went wrong, as a phrase, with the server asked after it when there
+  # is one; `message` puts the name in front.
+  #
+  # ```iyi
+  # import std/dns::{DnsError}
+  #
+  # DnsError.new(DnsError::TIMED_OUT, "x.example").reason # => "no name server answered in time"
+  # ```
   def reason : String
     said = case @kind
            when NOT_FOUND      then "the name does not exist (NXDOMAIN)"
@@ -153,14 +225,23 @@ pub struct DnsError
 end
 
 impl Error for DnsError
+  # `cannot resolve NAME: ` and the `reason`.
   def message : String
     "cannot resolve #{name}: #{reason}"
   end
 end
 
 # What a host name may be, and the names a short one stands for.
+# ```iyi
+# import std/dns::{DnsName}
+#
+# DnsName.valid?("my_host.example.")           # => true
+# DnsName.valid?("1.2.3")                      # => false
+# DnsName.same?("Example.COM.", "example.com") # => true
+# ```
 pub struct DnsName
-  # RFC 1035's 255 bytes on the wire are 253 characters written out.
+  # The longest host name, in characters: RFC 1035's 255 bytes on the wire
+  # are 253 characters written out.
   MAX_LENGTH = 253
 
   # A host name as RFC 1123 and glibc's `res_hnok` read one: labels of 1 to
@@ -169,11 +250,21 @@ pub struct DnsName
   # all digits (RFC 3696 2: no top-level domain is), so `999.1.1.1` and
   # `1.2.3` stay what the numeric parser refuses rather than becoming
   # questions to a name server.
+  #
+  # `why` says what is wrong.
   def self.valid?(name : String) : ::Bool
     why(name).nil?
   end
 
   # Why *name* is not a host name, or nil when it is.
+  #
+  # ```iyi
+  # import std/dns::{DnsName}
+  #
+  # DnsName.why("example.com") # => nil
+  # DnsName.why("a..b")        # => "an empty label"
+  # DnsName.why("999.1.1.1")   # => "the last label is all digits, which no domain is"
+  # ```
   def self.why(name : String) : String?
     size = name.bytesize
     raw = name.to_unsafe
@@ -205,7 +296,13 @@ pub struct DnsName
     nil
   end
 
-  # *name* without the trailing dot that makes it absolute.
+  # *name* without the trailing dot that makes it absolute; `"."` stays.
+  #
+  # ```iyi
+  # import std/dns::{DnsName}
+  #
+  # DnsName.relative("example.com.") # => "example.com"
+  # ```
   def self.relative(name : String) : String
     size = name.bytesize
     size > 1 && name.to_unsafe[size - 1] == 46_u8 ? name[0, size - 1] : name
@@ -236,6 +333,15 @@ pub struct DnsName
   # least *ndots* dots is tried as it is first and then under each search
   # domain; one with fewer is tried under each search domain first and as
   # it is last. A candidate longer than a name can be is left out.
+  #
+  # ```iyi
+  # import std/dns::{DnsName}
+  #
+  # search = ["a.example", "b.example"]
+  # DnsName.candidates("www", search, 1)    # => ["www.a.example", "www.b.example", "www"]
+  # DnsName.candidates("www.x", search, 1)  # => ["www.x", "www.x.a.example", "www.x.b.example"]
+  # DnsName.candidates("www.x.", search, 1) # => ["www.x"]
+  # ```
   def self.candidates(name : String, search : Array(String), ndots : Int32) : Array(String)
     size = name.bytesize
     return [relative(name)] if size > 1 && name.to_unsafe[size - 1] == 46_u8
@@ -260,8 +366,24 @@ pub struct DnsName
   end
 end
 
-# One resource record from an answer section.
+# One resource record from an answer section, and the record type and
+# class numbers.
+#
+# `DnsMessage#answers` holds them; `DnsMessage#addresses` reads the
+# address records for a name.
+#
+# ```iyi
+# import std/dns::{DnsRecord}
+# import std/slice::{Bytes}
+#
+# raw = [5_u8, 104_u8, 101_u8, 108_u8, 108_u8, 111_u8, 2_u8, 104_u8, 105_u8]
+# data = Bytes.new(raw.size) { |i| raw[i] }
+# DnsRecord.character_strings(data) # => ["hello", "hi"]
+# DnsRecord::AAAA                   # => 28
+# ```
 pub struct DnsRecord
+  # The record types this module reads: an IPv4 address, an alias, text,
+  # an IPv6 address.
   A     =  1
   CNAME =  5
   TXT   = 16
@@ -273,11 +395,17 @@ pub struct DnsRecord
   # and https schemes, whose data `SvcbRecord` reads.
   SVCB  = 64
   HTTPS = 65
-  IN    =  1
+  # The Internet class, the only one asked.
+  IN = 1
 
+  # The name the record is for (its owner), without a trailing dot.
   getter name : String
+  # The record type: `A`, `AAAA`, `CNAME`, ... or any other number.
   getter type : Int32
+  # The record class, `IN` in practice.
   getter record_class : Int32
+  # How many seconds the record may be kept, as the server said. Nothing
+  # here caches, so nothing reads it.
   getter ttl : UInt32
   # The record's data as it came: four bytes for an A record, sixteen for
   # an AAAA, the encoded name for a CNAME.
@@ -285,6 +413,7 @@ pub struct DnsRecord
   # A CNAME's target, read with compression; empty for any other type.
   getter target : String
 
+  # A record from its parts, as `DnsMessage.parse` makes one.
   def initialize(@name : String, @type : Int32, @record_class : Int32, @ttl : UInt32, @data : Bytes, @target : String)
   end
 
@@ -335,6 +464,39 @@ end
 # `to_s` is the record's data in presentation format as dig 9.20 prints it,
 # for reading the record while debugging: bench/std_dns_exercise.sh holds
 # the two to the same text, record by record.
+
+# One SVCB or HTTPS record's data (RFC 9460 section 2.2): its SvcPriority,
+# its TargetName, and its SvcParams by key.
+#
+# A priority of 0 is AliasMode: the service is at *target*'s records of
+# the same type, and the params mean nothing. Any other is ServiceMode:
+# *target* is an endpoint and the params say how to reach it, a smaller
+# priority preferred. The target is written without its trailing dot, and
+# is "." for the root, which in ServiceMode stands for the record's owner
+# (`endpoint`) and in AliasMode says the service is not there.
+#
+# `parse` answers a `DnsError` with `malformed?` for what RFC 9460 has a
+# client refuse: a param cut short, keys out of strictly increasing order
+# or repeated, a compressed target or a label holding a dot, a value not
+# of its key's form (mandatory, alpn, no-default-alpn, port, ipv4hint,
+# ipv6hint, ech), a key `mandatory` lists and the record lacks, or
+# no-default-alpn without alpn. A key past ech is kept as its bytes.
+#
+# `to_s` is the record's data in presentation format as dig 9.20 prints
+# it, for reading while debugging.
+#
+# ```iyi
+# import std/dns::{SvcbRecord}
+# import std/slice::{Bytes}
+#
+# raw = [0_u8, 1_u8, 0_u8, 0_u8, 1_u8, 0_u8, 3_u8, 2_u8, 104_u8, 50_u8, 0_u8, 3_u8, 0_u8, 2_u8, 32_u8, 251_u8]
+# record = SvcbRecord.parse(Bytes.new(raw.size) { |i| raw[i] }, "example.com").or_panic
+# record.alias?   # => false
+# record.endpoint # => "example.com"
+# record.alpn     # => ["h2"]
+# record.port     # => 8443
+# record.to_s     # => "1 . alpn=\"h2\" port=8443"
+# ```
 pub struct SvcbRecord
   # The SvcParamKeys this module reads (RFC 9460 section 14.3.2, and RFC
   # 9848's ech).
@@ -351,13 +513,18 @@ pub struct SvcbRecord
   # The name the record was found at: what a ServiceMode target of "."
   # stands for.
   getter owner : String
+  # The SvcPriority: 0 for AliasMode, else a ServiceMode preference, lower
+  # first.
   getter priority : Int32
+  # The TargetName without its trailing dot; "." for the root.
   getter target : String
   # The keys in their order, which is increasing, and each one's value as
   # it came.
   getter keys : Array(Int32)
+  # Each key's value, as it came, at the same index as its key in `keys`.
   getter values : Array(Bytes)
 
+  # A record from its parts, unchecked; `parse` reads and checks one.
   def initialize(@owner : String, @priority : Int32, @target : String, @keys : Array(Int32), @values : Array(Bytes))
   end
 
@@ -431,6 +598,7 @@ pub struct SvcbRecord
     SvcbRecord.split(value(IPV4HINT), 4)
   end
 
+  # The addresses of `ipv6hint`, sixteen bytes each; none without it.
   def ipv6hint : Array(Bytes)
     SvcbRecord.split(value(IPV6HINT), 16)
   end
@@ -566,6 +734,13 @@ pub struct SvcbRecord
   # quoted, or alone when it is empty. Inside quotes a byte outside
   # printable ASCII is `\DDD`, in decimal; alpn's ids take a space so too,
   # and the generic form takes it as it is (dig 9.20.24, measured).
+
+  # The record's data in presentation format (RFC 9460 section 2.1), as
+  # dig 9.20 writes it: the priority, the target with a trailing dot, then
+  # each param by name in the order it came (`alpn="h2,h3"`, `port=8443`,
+  # the hints as addresses, `ech` in Base64, an unknown key as `keyNNNNN`
+  # and its value quoted). Bytes outside printable ASCII are written
+  # `\DDD` inside quotes. For reading a record while debugging.
   def to_s : String
     text = String::Builder.new
     text << @priority.to_s << ' '
@@ -718,6 +893,13 @@ end
 # endpoint; where `aliases` is above 0 the name is still one to connect
 # to (section 3's last endpoint), and "." says the service is not there
 # (section 2.5.1). `Resolver#https_records` answers one.
+#
+# ```iyi
+# import std/dns::{SvcbAnswer, SvcbRecord}
+#
+# answer = SvcbAnswer.new(".", 1, [] of SvcbRecord)
+# answer.unavailable? # => true
+# ```
 pub struct SvcbAnswer
   # The most AliasMode records one resolution follows. Section 2.4.2 asks
   # for a bound and at least one; AliasMode is there for the zone apex,
@@ -727,10 +909,15 @@ pub struct SvcbAnswer
   # malformed, which section 3.1 has a client treat as no record at all.
   MAX_ALIASES = 2
 
+  # The name the records were found at: the service's own, the last
+  # AliasMode target followed, or "." when the service is not there.
   getter name : String
+  # How many AliasMode records were followed to reach `name`.
   getter aliases : Int32
+  # The ServiceMode records found, most preferred (lowest priority) first.
   getter records : Array(SvcbRecord)
 
+  # An answer from its parts.
   def initialize(@name : String, @aliases : Int32, @records : Array(SvcbRecord))
   end
 
@@ -741,12 +928,29 @@ pub struct SvcbAnswer
 end
 
 # A query, and the reading of an answer to one.
+#
+# `query` writes the bytes to send; `parse` reads the bytes that came
+# back; `answers?` says whether they answer the query; `addresses` reads
+# the addresses, following CNAMEs.
+#
+# ```iyi
+# import std/dns::{DnsMessage, DnsRecord}
+#
+# query = DnsMessage.query(7_u16, "example.com.", DnsRecord::AAAA)
+# DnsMessage.id_of(query)   # => 7
+# DnsMessage.ends_at(query) # => 29
+# message = DnsMessage.parse(query).or_panic
+# message.question_type                                   # => 28
+# message.answers?(7_u16, "EXAMPLE.com", DnsRecord::AAAA) # => false
+# ```
 pub struct DnsMessage
   # The aliases one lookup follows, in one answer and across the queries a
   # dangling chain needs: glibc and musl both stop well short of this, and
   # a longer chain is a loop or an attack.
   MAX_CNAMES = 8
 
+  # The response codes (RCODE) `rcode` answers: no error, format error,
+  # server failure, no such name, not implemented, refused.
   RCODE_NOERROR  = 0
   RCODE_FORMERR  = 1
   RCODE_SERVFAIL = 2
@@ -775,25 +979,33 @@ pub struct DnsMessage
   # length: what a padded query adds before its padding bytes.
   PADDING_OVERHEAD = 11 + 4
 
+  # The message ID, which an answer repeats from its query.
   getter id : UInt16
+  # The header's sixteen flag bits: QR, opcode, AA, TC, RD, RA, Z, RCODE.
   getter flags : Int32
   # The question the answer repeats; empty with `question_type` 0 when it
   # repeats none.
   getter question_name : String
+  # The type asked about, `DnsRecord::A` and the rest; 0 with no question.
   getter question_type : Int32
+  # The class asked about, `DnsRecord::IN`; 0 with no question.
   getter question_class : Int32
+  # The answer section's records, in order; empty for a truncated answer.
   getter answers : Array(DnsRecord)
 
-  # *extended_rcode* is the upper eight bits of the RCODE, from the
+  # A message from its parts, as `parse` makes one. *extended_rcode* is
+  # the upper eight bits of the RCODE, from the
   # answer's OPT record (RFC 6891 6.1.3); 0 without one.
   def initialize(@id : UInt16, @flags : Int32, @question_name : String, @question_type : Int32,
                  @question_class : Int32, @answers : Array(DnsRecord), @extended_rcode : Int32 = 0)
   end
 
+  # Whether this is a response (QR set), not a query.
   def response? : ::Bool
     @flags & 0x8000 != 0
   end
 
+  # The opcode: 0 for a standard query.
   def opcode : Int32
     (@flags >> 11) & 15
   end
@@ -824,6 +1036,13 @@ pub struct DnsMessage
   # it over TCP (RFC 8467 3), so a question pads to the same length over
   # TLS as over HTTPS. With no *block* there is no OPT record: that is the
   # query that goes out in the clear, where RFC 7830 6 forbids padding.
+  #
+  # ```iyi
+  # import std/dns::{DnsMessage, DnsRecord}
+  #
+  # DnsMessage.query(1_u16, "example.com", DnsRecord::A).size                            # => 29
+  # DnsMessage.query(1_u16, "example.com", DnsRecord::A, DnsMessage::PADDING_BLOCK).size # => 128
+  # ```
   def self.query(id : UInt16, name : String, type : Int32, block : Int32 = 0) : Bytes
     relative = DnsName.relative(name)
     question = 12 + relative.bytesize + 2 + 4
@@ -927,6 +1146,13 @@ pub struct DnsMessage
   # the bytes too; one OPT record at most (RFC 6891 6.1.1), owned by the
   # root. Anything that does not fit the bytes is `DnsError` with
   # `malformed?`, never a read past them.
+  #
+  # ```iyi
+  # import std/dns::{DnsError, DnsMessage}
+  # import std/slice::{Bytes}
+  #
+  # DnsMessage.parse(Bytes.new(5)).as(DnsError).malformed? # => true
+  # ```
   def self.parse(packet : Bytes) : DnsMessage | DnsError
     size = packet.size
     raw = packet.to_unsafe
@@ -1099,6 +1325,8 @@ pub struct DnsMessage
     {text.to_s, ends}
   end
 
+  # A `DnsError` with `malformed?` that says *why*, about no name and no
+  # server yet (`DnsError#about` adds them).
   def self.malformed(why : String) : DnsError
     DnsError.new(DnsError::MALFORMED, "", "", why)
   end
@@ -1109,6 +1337,17 @@ pub struct DnsMessage
 end
 
 # `/etc/resolv.conf`, as resolv.conf(5) describes it and glibc reads it.
+#
+# ```iyi
+# import std/dns::{ResolvConf}
+#
+# conf = ResolvConf.parse("# comment\nnameserver 192.0.2.1\nnameserver 2001:db8::53\nsearch a.example b.example\noptions ndots:3 attempts:9\n")
+# conf.nameservers # => ["192.0.2.1", "2001:db8::53"]
+# conf.search      # => ["a.example", "b.example"]
+# conf.ndots       # => 3
+# conf.attempts    # => 5
+# conf.timeout_ms  # => 5000
+# ```
 pub struct ResolvConf
   # glibc's MAXNS: a fourth `nameserver` line is ignored there too.
   MAX_NAMESERVERS = 3
@@ -1117,11 +1356,19 @@ pub struct ResolvConf
   # with a port (`192.0.2.1:5353`, `[2001:db8::1]:5353`), which
   # resolv.conf itself never has and a resolver built in a program may.
   getter nameservers : Array(String)
+  # The domains a short name is tried under, in order (`DnsName.candidates`).
   getter search : Array(String)
+  # How many dots make a name tried as it is before the search list; 1 by
+  # default, at most 15.
   getter ndots : Int32
+  # How long to wait for one server, in milliseconds; 5000 by default
+  # (`timeout:` is in seconds, 1 to 30).
   getter timeout_ms : Int32
+  # How many rounds of the servers a lookup makes; 2 by default, 1 to 5.
   getter attempts : Int32
 
+  # A configuration from its parts, glibc's defaults for the ones not
+  # given. Nothing is checked.
   def initialize(@nameservers : Array(String) = [] of String, @search : Array(String) = [] of String,
                  @ndots : Int32 = 1, @timeout_ms : Int32 = 5000, @attempts : Int32 = 2)
   end
@@ -1171,6 +1418,14 @@ pub struct ResolvConf
 end
 
 # The hosts file: an address, then the names it answers for.
+#
+# ```iyi
+# import std/dns::{HostsFile}
+#
+# hosts = "127.0.0.1 localhost\n192.0.2.7 db db.corp. # primary\n"
+# HostsFile.lookup(hosts, "db.corp") # => ["192.0.2.7"]
+# HostsFile.lookup(hosts, "primary") # => []
+# ```
 pub struct HostsFile
   # The addresses *text* gives *name*, as written and in the file's order:
   # every line whose names include it, in any case and with or without a

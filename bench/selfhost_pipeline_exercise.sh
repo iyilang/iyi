@@ -1781,11 +1781,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    if owner.is_a?(GenericClassInstanceMetaclassType) || owner.is_a?(UnionMetaclassType)' \
     '    if owner.is_a?(GenericClassInstanceMetaclassType)' -- \
     closure_run_mutation_check pipeline_typeof_value || status=1
-  prove_mutation "an alias of a union names the union's metaclass in an expression" \
-    "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    elsif @in_type_args == 0 && (t.is_a?(GenericInstanceType) || t.is_a?(UnionType)) && (meta = type_node_metaclass(t))' \
-    '    elsif @in_type_args == 0 && t.is_a?(GenericInstanceType) && (meta = type_node_metaclass(t))' -- \
-    closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "an alias of a union of generic instances is not cached before the type system resolves it" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     '        @aliased_type = t unless @program.merge_hook.nil? && @value.is_a?(Union) && union_has_unresolved_member?(@value.as(Union))' \
@@ -1803,6 +1798,12 @@ TYPEOF_UNION_REFUSED="doesn't have a metaclass"
 prove_mutation "a union has a metaclass" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" '  if type.is_a?(UnionType)' '  if false' -- \
   builds_mutation_check pipeline_typeof_value "$TYPEOF_UNION_REFUSED" || status=1
+# Typed as the union itself, the alias's value is passed where its metaclass's id is expected; the IR verifier refuses it.
+prove_mutation "an alias of a union names the union's metaclass in an expression" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif @in_type_args == 0 && (t.is_a?(GenericInstanceType) || t.is_a?(UnionType)) && (meta = type_node_metaclass(t))' \
+  '    elsif @in_type_args == 0 && t.is_a?(GenericInstanceType) && (meta = type_node_metaclass(t))' -- \
+  builds_mutation_check pipeline_typeof_value "the IR verifier refused the module" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

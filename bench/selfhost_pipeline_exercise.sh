@@ -1702,6 +1702,44 @@ else
   host_limited "selfhost_pipeline: pipeline_closure_defer's run checks need a host that runs the programs it builds"
 fi
 
+# A lib call in a branch the type filters narrowed out, whose argument reads the narrowed-out local (std/process.iyi's
+# darwin ProcessChild#start: `if directory = chdir` in the instance whose chdir is Nil). Hosted gives the call its
+# fun's declared type and refuses nothing (lib.cr, `unless obj_and_args_types_set?`), and the lib is not used, so its
+# library is not linked. The port refused it as "can't deduce argument type" once a narrowed-out branch surfaced what
+# it refused, and compile_native's self-build stopped at execute.iyi. pipeline_dead_lib_call builds and runs as
+# hosted's; each mutation below undoes one part, and the port refuses the fixture.
+DEAD_LIB_REFUSED="can't deduce argument type"
+if port_builds_fixture "$WORK/tool$EXE" pipeline_dead_lib_call "$DEAD_LIB_REFUSED"; then
+  echo "  pipeline_dead_lib_call built by native"
+else
+  echo "  FAIL: the port did not build pipeline_dead_lib_call"
+  status=1
+fi
+prove_mutation "a narrowed-out lib call whose argument has no type is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      return refuse(node, \"can't deduce argument type\") unless @dead_depth > 0" \
+  "      return refuse(node, \"can't deduce argument type\")" -- \
+  builds_mutation_check pipeline_dead_lib_call "$DEAD_LIB_REFUSED" || status=1
+prove_mutation "a narrowed-out lib call whose argument has no type has no type either" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      return refuse(node, \"can't deduce argument type\") unless @dead_depth > 0" \
+  "      return untyped(node, \"can't deduce argument type\")" -- \
+  builds_mutation_check pipeline_dead_lib_call "read before assignment to local variable 'length'" || status=1
+prove_mutation "a narrowed-out lib call whose argument has no type uses its lib" \
+  "$REPO/src/compiler/semantic/lib_call.iyi" \
+  '    if target.error.nil? && !target.untyped_args' '    if target.error.nil?' -- \
+  builds_mutation_check pipeline_dead_lib_call "the program links the library iyi_dead_call_absent" || status=1
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_dead_lib_call; then
+    echo "  pipeline_dead_lib_call runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_dead_lib_call.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_dead_lib_call does not run as hosted's"
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: pipeline_dead_lib_call's run check needs a host that runs the program it builds"
+fi
+
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
 # one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence

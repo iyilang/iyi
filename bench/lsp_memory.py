@@ -794,6 +794,7 @@ def admission_controls(argv):
                  priority and names == ["anchor"],
                  f"pull {error.get('code')}, outline {names}")
 
+            pull_trace_start = len(client.stderr_tail)
             reply = client.send("workspace/diagnostic", {"previousResultIds": []})
             items = (reply.get("result") or {}).get("items", [])
             uris = [item.get("uri") for item in items]
@@ -877,15 +878,24 @@ def admission_controls(argv):
             step("admission control session exits after shutdown",
                  client.proc.wait(timeout=30) == 0)
             client.stderr_reader.join(5)
-            trace = list(client.stderr_tail)
-            partial = next((i for i, line in enumerate(trace)
-                            if "event=workspace_partial" in line), None)
-            replay = (partial is not None and
-                      any("kind=replay method=initialize" in line
-                          for line in trace[partial + 1:]))
-            step("workspace continuation exercised a successor",
-                 replay, "partial and successor replay observed" if replay
-                 else "partial or successor replay missing")
+            # Only a file walk can emit file_start. The first file after
+            # each partial must be the one it deferred, on another PID.
+            yielded = None
+            partials = resumed = 0
+            for line in list(client.stderr_tail)[pull_trace_start:]:
+                if "lsp-memory-event " not in line:
+                    continue
+                fields = dict(part.split("=", 1) for part in line.split() if "=" in part)
+                if fields.get("event") == "workspace_partial":
+                    partials += 1
+                    yielded = fields["pid"], fields["next_uri"]
+                elif yielded and fields.get("event") == "file_start":
+                    old_pid, next_uri = yielded
+                    resumed += fields["pid"] != old_pid and fields["uri"] == next_uri
+                    yielded = None
+            step("workspace continuation resumes the deferred file on a successor",
+                 partials > 0 and resumed == partials,
+                 f"{resumed} of {partials} partials continued on a new worker")
             admission_trace(client)
         finally:
             if client.proc.poll() is None:
@@ -1141,7 +1151,10 @@ def open_tabs_session(argv, direct):
             text = "\n".join(lines) + "\n"
             path = root / f"tab{number:02}.iyi"
             path.write_text(text, encoding="utf-8")
-            documents.append((path.as_uri(), text))
+            # On disk every tab calls value_0. Only its unsaved buffer
+            # declares this signature; losing or swapping a tab is visible.
+            symbol = f"unsaved_tab_{number:02}"
+            documents.append((path.as_uri(), text.replace("value_0", symbol), symbol))
         client = Client(argv, env={**os.environ, "IYI_LSP_MEMORY_TRACE": "1"})
         client.stderr_tail = collections.deque(client.stderr_tail)
         stopped, state = threading.Event(), threading.Condition()
@@ -1204,14 +1217,14 @@ def open_tabs_session(argv, direct):
                 ("textDocument/didOpen",
                  {"textDocument": {"uri": uri, "languageId": "iyi",
                                    "version": 1, "text": text}}, False)
-                for uri, text in documents
+                for uri, text, _ in documents
             ]
             client.write_batch(frames)
             ids = [
                 client.request_nowait("textDocument/hover",
                                       {"textDocument": {"uri": uri},
                                        "position": {"line": 93, "character": 8}})
-                for uri, _ in documents
+                for uri, _, _ in documents
             ]
             sent_at = time.monotonic()
             deadline = sent_at + 180
@@ -1227,7 +1240,7 @@ def open_tabs_session(argv, direct):
                 saved_peak, saved_proxy, seen = peak[0], proxy_peak[0], set(pids)
             step("opening 25 tabs at once is bounded",
                  saved_peak > 0 and (direct or worker_samples[0] > 0) and saved_peak <= ceiling,
-                 f"25 files, {sum(text.count(chr(10)) for _, text in documents)} lines, "
+                 f"25 files, {sum(text.count(chr(10)) for _, text, _ in documents)} lines, "
                  f"tree peak {saved_peak} MiB, bound {ceiling} MiB, "
                  f"proxy {proxy_start} to {saved_proxy} MiB, {len(seen)} worker(s), "
                  f"sent in {sent_at - opened_at:.2f}s, answered in {elapsed:.2f}s")
@@ -1236,7 +1249,7 @@ def open_tabs_session(argv, direct):
                 fresh.send("initialize", {"processId": None, "rootUri": root.as_uri(),
                                           "capabilities": {}})
                 fresh.send("initialized", {}, wait=False)
-                uri, text = documents[0]
+                uri, text, _ = documents[0]
                 fresh.send("textDocument/didOpen",
                            {"textDocument": {"uri": uri, "languageId": "iyi",
                                              "version": 1, "text": text}}, wait=False)
@@ -1255,11 +1268,12 @@ def open_tabs_session(argv, direct):
             valid = not fresh_verdict.get("diagnostics") and all(
                 verdicts[uri].get("version") == 1 and
                 verdicts[uri].get("diagnostics") == fresh_verdict.get("diagnostics")
-                for uri, _ in documents)
-            step("all tab verdicts and hovers match a fresh session",
-                 valid and bool(fresh_hover) and all(value == fresh_hover for value in values)
+                for uri, _, _ in documents)
+            matches = sum(symbol in value for (_, _, symbol), value in zip(documents, values))
+            step("each restored tab answers for its own unsaved buffer",
+                 valid and values[0] == fresh_hover and matches == len(documents)
                  and all("error" not in answers[rid] for rid in ids),
-                 f"{len(verdicts)} verdicts, {len(values)} hovers, fresh hover {len(fresh_hover)} chars")
+                 f"{len(verdicts)} verdicts, {matches} distinct unsaved signatures")
             time.sleep(RETIRE_IDLE + 1.5)
             rested = tree_mb(client.proc.pid)
             step("opening tabs gives memory back after a pause",

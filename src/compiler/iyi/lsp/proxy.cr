@@ -674,10 +674,8 @@ module Iyi::Lsp
       when "initialized"
         @initialized_frame = body
         watch_files
-      # A shutdown is kept for replay only after `post` queues it.
       end
     end
-
 
     # iyi: asks the client to say when a file a verdict reads changes on
     # disk, where it can be asked (dynamic registration, LSP 3.17). A
@@ -1006,6 +1004,7 @@ module Iyi::Lsp
         @outbox.send body
       end
     end
+
     private def fenced(worker : Worker, token : String) : Nil
       if ENV["IYI_LSP_MEMORY_TRACE"]?
         kind = worker.hydration ? "replay" : "turn"

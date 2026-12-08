@@ -807,19 +807,71 @@ def admission_controls(argv):
             import signal
             image = os.path.normcase(process_binary(client.proc.pid))
             victims = workers(client.proc.pid, {image})
-            for pid in victims:
-                os.kill(pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
-            client.send("textDocument/didChange",
-                        {"textDocument": {"uri": uri, "version": 4},
-                         "contentChanges": [{"range": {
-                             "start": {"line": 0, "character": 10},
-                             "end": {"line": 0, "character": 10}}, "text": "s"}]},
-                        wait=False)
-            reply = client.send("textDocument/documentSymbol", doc)
-            names = [item["name"] for item in reply.get("result") or []]
-            step("a worker death preserves the following incremental edit",
-                 len(victims) == 1 and names == ["anchors"],
-                 f"{len(victims)} worker killed, outline {names}")
+            change = {"textDocument": {"uri": uri},
+                      "contentChanges": [{"range": {
+                          "start": {"line": 0, "character": 10},
+                          "end": {"line": 0, "character": 10}}, "text": "s"}]}
+            if sys.platform.startswith("linux") and len(victims) == 1:
+                # Keep the dead worker's stdout open so the proxy must
+                # discover the death when it tries to post the change.
+                marker = root / "holder-ready"
+                holder = subprocess.Popen(
+                    ["sh", "-c",
+                     'exec 3>"/proc/$1/fd/1"; printf ready > "$2"; IFS= read -r hold',
+                     "sh", str(victims[0]), str(marker)],
+                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                suspended = False
+                try:
+                    deadline = time.monotonic() + 10
+                    while not marker.exists() and holder.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    if not marker.exists():
+                        raise RuntimeError("worker pipe holder did not start")
+                    os.kill(client.proc.pid, signal.SIGSTOP)
+                    suspended = True
+                    os.kill(victims[0], signal.SIGKILL)
+                    stat = Path(f"/proc/{victims[0]}/stat")
+                    deadline = time.monotonic() + 10
+                    while (stat.exists() and
+                           stat.read_text().rsplit(")", 1)[1].split()[0] != "Z" and
+                           time.monotonic() < deadline):
+                        time.sleep(0.01)
+                    if stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] != "Z":
+                        raise RuntimeError("worker did not exit after SIGKILL")
+                    ids = client.write_batch([
+                        ("textDocument/didChange", change, False),
+                        ("textDocument/documentSymbol", doc, True),
+                    ])
+                    os.kill(client.proc.pid, signal.SIGCONT)
+                    suspended = False
+                    verdict = client.diagnostics(uri)
+                    reply = collect(ids)[ids[0]]
+                finally:
+                    if suspended:
+                        os.kill(client.proc.pid, signal.SIGCONT)
+                    holder.stdin.close()
+                    try:
+                        holder.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        holder.kill()
+                        holder.wait(timeout=5)
+                names = [item["name"] for item in reply.get("result") or []]
+                step("a dead worker's deferred incremental edit applies once",
+                     names == ["anchors"] and verdict.get("version") == 4,
+                     f"outline {names}, verdict version {verdict.get('version')}")
+            else:
+                for pid in victims:
+                    os.kill(pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
+                client.send("textDocument/didChange", change, wait=False)
+                reply = client.send("textDocument/documentSymbol", doc)
+                names = [item["name"] for item in reply.get("result") or []]
+                step("a worker death preserves the following incremental edit",
+                     len(victims) == 1 and names == ["anchors"],
+                     f"{len(victims)} worker killed, outline {names}")
+            client.send("textDocument/didSave", doc, wait=False)
+            saved = client.diagnostics(uri)
+            step("a save after worker recovery keeps the buffer version",
+                 saved.get("version") == 4, f"version {saved.get('version')}")
             client.send("shutdown", {})
             client.send("exit", {}, wait=False)
             step("admission control session exits after shutdown",

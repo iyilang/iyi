@@ -552,6 +552,13 @@ module Iyi::Lsp
           @documents[uri] = text
           @versions[uri] = newest.dig?("textDocument", "version").try(&.as_i64?) ||
                            (@versions[uri]? || 0_i64) + 1
+          if deferred = @retry
+            # The successor adopts this dispatched snapshot. Replaying
+            # its incremental ranges against that snapshot applies them
+            # twice, so a deferred change replaces it with the same text
+            # and version instead.
+            @retry = {full_change(uri, text, @versions[uri]), deferred[1], deferred[2], deferred[3]}
+          end
           owe(uri, newest.dig?("textDocument", "version").try(&.as_i64?))
           return
         end
@@ -728,6 +735,30 @@ module Iyi::Lsp
               json.field "textDocument" { params["textDocument"].to_json(json) }
               json.field "contentChanges" do
                 json.array { changes.each(&.to_json(json)) }
+              end
+            end
+          end
+        end
+      end.to_slice
+    end
+
+    # A deferred change follows an adoption of the resulting buffer.
+    # Its full text and version make that replay idempotent.
+    private def full_change(uri : String, text : String, version : Int64) : Bytes
+      JSON.build do |json|
+        json.object do
+          json.field "jsonrpc", "2.0"
+          json.field "method", "textDocument/didChange"
+          json.field "params" do
+            json.object do
+              json.field "textDocument" do
+                json.object do
+                  json.field "uri", uri
+                  json.field "version", version
+                end
+              end
+              json.field "contentChanges" do
+                json.array { json.object { json.field "text", text } }
               end
             end
           end

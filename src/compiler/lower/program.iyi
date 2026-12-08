@@ -142,6 +142,9 @@ def validate_aliases(program : SemanticProgram, root : NamedType, seen : Set(UIn
           program.current_imports = program.file_imports[filename]? || program.file_imports[normalize_path(filename)]? || saved
         end
       end
+      if message = program.not_generic_error?(written.value, written.namespace || program)
+        raise message
+      end
       program.remove_alias(written)
       program.current_imports = saved
     elsif type.is_a?(NamedType)
@@ -165,6 +168,12 @@ end
 # it is lowered. A module's unsafe operation is refused unless the module is marked `@[Unsafe]`.
 pub def check_unsafe(typed : TypedProgram) : Nil
   UnsafeCheck.run(typed.prog, typed.visitor, typed.root)
+end
+
+# What hosted's cleanup checks of the typed program (semantic.cr 75, after the unsafe check): a class
+# named by a name the entry's imports make ambiguous (SemanticProgram#check_class_def_names).
+pub def check_cleanup(typed : TypedProgram) : Nil
+  typed.prog.check_class_def_names
 end
 
 # Match hosted gc_layouts.cr:40-44: the iyi prelude and its runtime lock select the layout.

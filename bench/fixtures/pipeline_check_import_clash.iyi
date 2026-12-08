@@ -1,0 +1,7 @@
+# Broken: both units export Shape, and a file with no module header imports both, so their names are the
+# program's. Hosted's cleanup looks the name of every class up from the program (cleanup_transformer.cr
+# transform(ClassDef)), and Shape is ambiguous there even though nothing here names it.
+import import_clash/left::*
+import import_clash/right::*
+
+puts 1

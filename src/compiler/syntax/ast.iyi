@@ -2899,6 +2899,10 @@ pub class IsA < ASTNode
   property const : ASTNode
   property nil_check : Bool
   property error_construct : String? = nil
+  # `xs.uniq!`: the method and the receiver of a `!` written right after a call with no arguments
+  # and no block (hosted IsA#iyi_bang_call), for the refusal of a `!` with no error to propagate.
+  property bang_call_name : String? = nil
+  property bang_call_receiver : String? = nil
 
   def initialize(@obj : ASTNode, @const : ASTNode, @nil_check : Bool = false)
   end
@@ -2906,6 +2910,8 @@ pub class IsA < ASTNode
   def clone_without_location : self
     isa = IsA.new(@obj.clone, @const.clone, @nil_check)
     isa.error_construct = @error_construct
+    isa.bang_call_name = @bang_call_name
+    isa.bang_call_receiver = @bang_call_receiver
     isa
   end
 

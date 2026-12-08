@@ -1322,6 +1322,72 @@ prove_mutation "a type body's class variable initializer is checked as an assign
   '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?' '    return false if false' -- \
   builds_mutation_check pipeline_self_assign_type_body "expression has no effect" || status=1
 
+echo "== 4i-b2. Checks hosted makes of code nothing uses, and an instance variable's declaration is no unsafe value"
+# Each fixture below is refused by hosted with the sentence after it, though nothing in it uses what is wrong:
+#   - an alias's value: TypeDeclarationVisitor#visit(Alias) resolves every alias (type_lookup.cr 310);
+#   - `private` on a trait: top_level_visitor.cr visit(VisibilityModifier);
+#   - a selective import of a name its module does not mark `pub`: top_level_visitor.cr visit(UsingDecl), R-2b;
+#   - a name two imports of a file with no header export, written as a class's name in an imported unit: the
+#     cleanup looks every class's name up from the program (cleanup_transformer.cr transform(ClassDef));
+#   - `.or` and `!` on a value with no error member, in a def nothing calls: check_error_union_operand.
+# The port refuses each with the same sentence. Each mutation below accepts one again.
+while IFS='|' read -r bad text; do
+  [ -n "$bad" ] || continue
+  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$text" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$text'"
+    head -8 "$WORK/$bad.hosted"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$bad" "$text"; then
+    echo "  $bad refused by hosted and native: $text"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$text'"
+    status=1
+  fi
+done <<'UNUSED_CHECKS'
+pipeline_check_alias_not_generic|Int32 is not a generic type, it's a struct
+pipeline_check_private_trait|can't apply visibility modifier
+pipeline_check_import_unexported|PipelineCheckExports::Lib does not export `Inner`. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)
+pipeline_check_import_clash|'Shape' is ambiguous here: it is exported by both ImportClash::Left and ImportClash::Right. Qualify it, or narrow one of the imports' name lists.
+pipeline_check_or_no_error|`.or` has no error to recover: no member of Int32 implements `Error`. `.or` is for a union with an error member — see SPEC.md III.1.3
+pipeline_check_bang_no_error|`!` has no error to propagate: no member of Int32 implements `Error`. `!` is for a union with an error member — see SPEC.md III.1
+UNUSED_CHECKS
+prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "          return \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\"" '          return nil' -- \
+  after_typing_mutation_check pipeline_check_alias_not_generic "Int32 is not a generic type, it's a struct" || status=1
+prove_mutation "a visibility modifier applies to anything" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "    raise(\"can't apply visibility modifier\")" '    false' -- \
+  after_typing_mutation_check pipeline_check_private_trait "can't apply visibility modifier" || status=1
+prove_mutation "a selective import reaches a name its module does not export" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return if unexported.empty?' '    return' -- \
+  after_typing_mutation_check pipeline_check_import_unexported 'PipelineCheckExports::Lib does not export `Inner`.' || status=1
+prove_mutation "a class's name is not looked up from the program" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      imported_type?(name) unless @types.has_key?(name)' '      nil' -- \
+  after_typing_mutation_check pipeline_check_import_clash "'Shape' is ambiguous here" || status=1
+prove_mutation "\`!\` and \`.or\` on a value with no error member are typed as any other" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      verb = construct == "!" ? "propagate" : "recover"' '      return nil' -- \
+  after_typing_mutation_check pipeline_check_bang_no_error '`!` has no error to propagate' || status=1
+# Instance and class variables declared with a Pointer type and never read or written hold no value the unsafe check
+# refuses (hosted types the declaration Nil and leaves its `@p` or `@@p` untyped, main_visitor.cr 474-492): both
+# build pipeline_unsafe_ivar_decl. Each mutation reads one of the two declarations as a value again.
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_unsafe_ivar_decl.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_unsafe_ivar_decl.iyi" > "$WORK/pipeline_unsafe_ivar_decl.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_unsafe_ivar_decl"
+  cat "$WORK/pipeline_unsafe_ivar_decl.hosted"
+  status=1
+elif port_builds_fixture "$WORK/tool$EXE" pipeline_unsafe_ivar_decl "is not marked unsafe"; then
+  echo "  pipeline_unsafe_ivar_decl built by hosted and native"
+else
+  echo "  FAIL: the port did not build pipeline_unsafe_ivar_decl"
+  status=1
+fi
+prove_mutation "an instance variable's declaration is read as an unsafe value" "$REPO/src/compiler/semantic/unsafe_check.iyi" \
+  '    return true unless node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)' '    return true unless node.var.is_a?(ClassVar)' -- \
+  builds_mutation_check pipeline_unsafe_ivar_decl "\`@p\` is a \`(Pointer(Int32) | Nil)\`" || status=1
+prove_mutation "a class variable's declaration is read as an unsafe value" "$REPO/src/compiler/semantic/unsafe_check.iyi" \
+  '    return true unless node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)' '    return true unless node.var.is_a?(InstanceVar)' -- \
+  builds_mutation_check pipeline_unsafe_ivar_decl "\`@@registry\` is a \`(Pointer(Int64) | Nil)\`" || status=1
+
 echo "== 4i-c. Blocks never yielded, typed block parameters never read, captured blocks forwarded, a block given to a def that takes none or none to one that needs it, typeof in a declared type"
 # Section 4i runs pipeline_unyielded_block, pipeline_unread_typed_block, pipeline_block_forward and
 # pipeline_typeof_declaration and refuses their broken copies. The other shapes below are refused by both: a typed

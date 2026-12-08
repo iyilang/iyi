@@ -1997,10 +1997,93 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Hosted check_error_union_operand (main_visitor.cr 2193-2283): `expr!`, `.or` and `.or_panic`
+  # expand to an `is_a?(::Error)` (the normalizer marks it with its construct), and their operand is
+  # judged here. The refusal of an operand with no error member, of a `!` whose enclosing def's
+  # declared type has no room for the error, or of an operand that is nothing but errors; nil when
+  # the operand is fine or untyped.
+  def error_union_operand_refusal(node : IsA, construct : String) : String?
+    typed = child_type(node.obj)
+    return nil if typed.nil?
+    type = typed.as(Type)
+    error_type = @program.types["Error"]?
+    return nil if error_type.nil?
+    error = error_type.as(Type)
+    members = type.is_a?(UnionType) ? type.as(UnionType).union_types : [type]
+    errors = members.select { |member| member.implements?(error) }
+    values = members.reject { |member| member.implements?(error) }
+    if construct == "end!"
+      if errors.empty?
+        return "`end!` has no error to propagate: this group answers its block's last expression, #{type.full_name}, and no member of it implements `Error`. " \
+               "Only a block that ends in a `spawn` answers its tasks' tuple and their errors — see SPEC.md III.4.9"
+      end
+      construct = "!"
+    end
+    if errors.empty?
+      verb = construct == "!" ? "propagate" : "recover"
+      section = construct == "!" ? "III.1" : "III.1.3"
+      message = "`#{construct}` has no error to #{verb}: no member of #{type.full_name} implements `Error`. `#{construct}` is for a union with an error member — see SPEC.md #{section}"
+      # `xs.uniq!`: the other library's in-place spelling of a method whose plain name is here.
+      if construct == "!" && (name = node.bang_call_name) && (receiver = node.bang_call_receiver)
+        in_place = "#{name}_in_place"
+        instead = type_has_def?(type, in_place) ? "call `#{receiver}.#{in_place}`, which changes it" : "reassign the copy, `#{receiver} = #{receiver}.#{name}`"
+        message += "\n`#{name}!` is the other library's in-place spelling, and `!` cannot end a name here (SPEC.md III.1.7a): #{instead}"
+      end
+      return message
+    end
+    # `!` hands the error to the caller, so the enclosing def's declared type needs room for it.
+    if construct == "!" && (enclosing = @current_def)
+      if restriction = enclosing.return_type
+        declared = return_contract(restriction, @scope, enclosing)
+        declared_members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
+        unless declared_members.any? { |member| member.implements?(error) }
+          return "`!` propagates #{errors.map(&.full_name).join(" or ")} out of `#{enclosing.name}`, and `#{enclosing.name}` returns " \
+                 "#{declared.full_name}, which has no error member. Give it one (`#{declared.full_name} | #{errors.first.full_name}`), " \
+                 "or handle the error here with `case` — see SPEC.md III.1"
+        end
+        missing = errors.reject { |member| member.implements?(declared) }
+        unless missing.empty?
+          return "`!` propagates #{missing.map(&.full_name).join(" or ")} out of `#{enclosing.name}`, and `#{enclosing.name}` returns " \
+                 "#{declared.full_name}, which does not include #{missing.size == 1 ? "it" : "them"}. There is no implicit conversion: " \
+                 "add #{missing.size == 1 ? "it" : "them"} to the signature (an alias keeps a long one short), or handle the error here " \
+                 "with `case` — see SPEC.md III.1.2 and III.1.6"
+        end
+      end
+    end
+    if values.empty?
+      if construct == "!"
+        return "`!` can never produce a value: every member of #{type.full_name} implements `Error`. A function that never succeeds returns `NoReturn` — see SPEC.md III.1.1"
+      elsif construct == ".or"
+        return "`.or` can only ever return its default: every member of #{type.full_name} implements `Error`. A function that never succeeds returns `NoReturn` — see SPEC.md III.1.3"
+      else
+        return "`.or_panic` can never produce a value: every member of #{type.full_name} implements `Error`. A function that never succeeds returns `NoReturn` — see SPEC.md III.1.3"
+      end
+    end
+    nil
+  end
+
+  # Hosted Type#has_def? (types.cr 622-628): a def of *name* in the type or any of its ancestors.
+  def type_has_def?(type : Type, name : String) : Bool
+    if type.is_a?(GenericInstanceType)
+      generic = type.as(GenericInstanceType)
+      return true if type_has_def?(generic.generic_type, name)
+      return generic.parents.any? { |parent| type_has_def?(parent, name) }
+    end
+    return false unless type.is_a?(ModuleType)
+    owner = type.as(ModuleType)
+    return true if owner.defs.has_key?(name)
+    owner.parents.any? { |parent| type_has_def?(parent, name) }
+  end
+
   # iyi: `x.is_a?(T)` and `x.nil?` are Bool and record a SimpleTypeFilter
   # when the enclosing condition requests type filters (hosted main_visitor.cr 2251-2284).
   def visit(node : IsA) : Bool
     node.obj.accept(self)
+    if construct = node.error_construct
+      if message = error_union_operand_refusal(node, construct)
+        return refuse(node, message)
+      end
+    end
     @in_type_args = @in_type_args + 1
     saved_ntf = @needs_type_filters
     @needs_type_filters = 0

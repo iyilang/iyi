@@ -2448,6 +2448,9 @@ pub class SemanticProgram < NonGenericModuleType
   # names it may write are its own file's (the hosted pass keeps a scope per file).
   getter file_imports : Hash(String, Hash(String, Type)) = Hash(String, Hash(String, Type)).new
   getter file_import_defs : Hash(String, Hash(String, Array(Def))) = Hash(String, Hash(String, Array(Def))).new
+  # The first name of every `class`/`struct` the program writes (`A` of `class A::B`), in the order
+  # they are declared: hosted's cleanup looks each one up (`check_class_def_names`).
+  getter class_def_heads : Set(String) = Set(String).new
   # The impl each def written directly in an impl body came from, and the trait each impl
   # names (hosted TopLevelVisitor @iyi_impl_defs, @iyi_impl_traits), by object id.
   getter impl_def_origins : Hash(UInt64, ImplOrigin) = Hash(UInt64, ImplOrigin).new
@@ -2862,6 +2865,36 @@ pub class SemanticProgram < NonGenericModuleType
   # Records the site of an alias's value (visit(Alias)), for `record_top_level_alias`.
   def record_alias_site(alias_type : AliasType, site : TypeDeclarationSite) : Nil
     @alias_sites[alias_type.object_id] = site
+    nil
+  end
+
+  # Hosted TypeLookup#lookup_generic (type_lookup.cr 310): a written generic whose base is not a
+  # generic type, `Int32(String)`, raises "Int32 is not a generic type, it's a struct" where it is
+  # looked up, and TypeDeclarationVisitor#visit(Alias) looks every alias's value up. The declaration
+  # pass's lookup answers such a node with its base, so an alias nothing uses read as Int32. The
+  # message of the first such node, base before arguments and union members in order, as hosted
+  # meets them; nil when there is none.
+  def not_generic_error?(node : ASTNode, scope : ModuleType) : String?
+    if node.is_a?(Generic)
+      g = node.as(Generic)
+      if base = lookup_type_node?(g.name, scope)
+        base_type = remove_alias(base)
+        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)
+          return "#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}"
+        end
+      end
+      g.type_vars.each do |arg|
+        if message = not_generic_error?(arg, scope)
+          return message
+        end
+      end
+    elsif node.is_a?(Union)
+      node.as(Union).types.each do |member|
+        if message = not_generic_error?(member, scope)
+          return message
+        end
+      end
+    end
     nil
   end
 
@@ -3662,6 +3695,26 @@ pub class SemanticProgram < NonGenericModuleType
     found
   end
 
+  # Hosted CleanupTransformer#transform(ClassDef) (cleanup_transformer.cr 291) looks every class's
+  # name up from its node's type, Nil, whose namespace is the program: past the program's own types,
+  # that lookup reaches the imports of an entry file with no module header, which are the program's
+  # (path_lookup.cr 163-166). So a name two of those imports export is ambiguous there once any class
+  # anywhere is written with it, even when nothing uses the name (path_lookup.cr 195-222).
+  def check_class_def_names : Nil
+    return if @entry_file.empty?
+    entry = normalize_path(@entry_file)
+    return if @loaded_units.has_key?(entry)
+    imports = @file_imports[@entry_file]? || @file_imports[entry]?
+    return if imports.nil?
+    saved = @current_imports
+    @current_imports = imports.as(Hash(String, Type))
+    @class_def_heads.each do |name|
+      imported_type?(name) unless @types.has_key?(name)
+    end
+    @current_imports = saved
+    nil
+  end
+
   def import_unit_name(found : Type) : String
     if found.is_a?(NamedType)
       if ns = found.as(NamedType).namespace
@@ -4303,10 +4356,29 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted top_level_visitor.cr 2622-2657: a visibility modifier applies to a def, a type, a
+  # constant, a macro or a macro call; on anything else (a `trait`, an `impl`, a `fun`) it is
+  # refused, after what it modifies is visited.
   def visit(node : VisibilityModifier) : Bool
     node.exp.visibility = node.modifier
     node.exp.accept(self)
-    false
+    exp = node.exp
+    is_private = node.modifier == Visibility::Private
+    if exp.is_a?(ClassDef) || exp.is_a?(ModuleDef) || exp.is_a?(EnumDef) || exp.is_a?(Alias) || exp.is_a?(LibDef)
+      return false if is_private
+      raise("can only use 'private' for types")
+    elsif exp.is_a?(Assign)
+      if exp.as(Assign).target.is_a?(Path)
+        return false if is_private
+        raise("can only use 'private' for constants")
+      end
+    elsif exp.is_a?(Def) || exp.is_a?(Call)
+      return false
+    elsif exp.is_a?(Macro)
+      return false if is_private
+      raise("can only use 'private' for macros")
+    end
+    raise("can't apply visibility modifier")
   end
 
   # A `require "./x"` reads that file, relative to this one, as the hosted pass
@@ -4344,6 +4416,7 @@ pub class TopLevelVisitor < Visitor
       if unit.nil?
         refuse_port("import '#{written}' names types of a file that is still being read")
       end
+      check_import_exports(unit.as(ModuleType), names)
       names.each do |name|
         found = unit.as(ModuleType).types[name]?
         if found
@@ -4377,6 +4450,34 @@ pub class TopLevelVisitor < Visitor
       unit.as(ModuleType).macros.each_key { |name| import_macro(unit.as(ModuleType), name) }
     end
     false
+  end
+
+  # Hosted visit(UsingDecl) (top_level_visitor.cr 447-465, R-2b): a selective import of names the module
+  # declares and does not mark `pub` is refused where the import is written, every such name in one
+  # sentence. A name the module does not declare at all keeps its own refusal below.
+  def check_import_exports(unit : ModuleType, names : Array(String)) : Nil
+    return unless unit.iyi_unit
+    unexported = [] of String
+    names.each do |name|
+      declared = false
+      exported = false
+      if found = unit.types[name]?
+        declared = true
+        exported = true unless found.private?
+      end
+      if defs = unit.defs[name]?
+        declared = true
+        defs.each { |d| exported = true unless d.visibility == Visibility::Private }
+      end
+      if list = unit.macros[name]?
+        declared = true
+        list.each { |item| exported = true unless iyi_unexported?(unit, item.visibility) }
+      end
+      return unless declared
+      unexported << name unless exported
+    end
+    return if unexported.empty?
+    raise("#{unit.to_s} does not export #{unexported.map { |name| "`#{name}`" }.join(", ")}. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)")
   end
 
   # The modules whose exported macro of each name this file imported (hosted
@@ -4593,6 +4694,7 @@ pub class TopLevelVisitor < Visitor
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)
+    @program.class_def_heads.add(node.name.names.first)
 
     created_new_type = false
     type : ClassType

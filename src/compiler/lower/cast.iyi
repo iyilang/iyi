@@ -617,7 +617,8 @@ pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, 
     return
   end
   field = union_value_ptr(low, struct_ir, union_pointer)
-  if kind == "int" || kind == "char" || kind == "symbol" || kind == "float" || value_type.is_a?(EnumType)
+  # A metaclass is its type id, an Int32 (hosted llvm_typer.cr create_llvm_type(MetaclassType), store_value's plain store).
+  if kind == "int" || kind == "char" || kind == "symbol" || kind == "float" || value_type.is_a?(EnumType) || value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType)
     store_aligned(low, value, field)
     clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(low.typer.llvm_type(value_type)))
     return

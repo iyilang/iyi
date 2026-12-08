@@ -2560,6 +2560,10 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      ancestor = FreeBindings.named_ancestor(arg_type, generic_node, Set(UInt64).new)' \
     '      ancestor = arg_type.is_a?(GenericInstanceType) ? arg_type.as(GenericInstanceType) : nil' \
     -- decl_mutation lower_generic_module_virtual_call 96 || status=1
+  prove_mutation "a metaclass is not stored into a union of metaclasses" "$REPO/src/compiler/lower/cast.iyi" \
+    '  if kind == "int" || kind == "char" || kind == "symbol" || kind == "float" || value_type.is_a?(EnumType) || value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType)' \
+    '  if kind == "int" || kind == "char" || kind == "symbol" || kind == "float" || value_type.is_a?(EnumType)' \
+    -- decl_mutation lower_generic_module_virtual_call 96 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1

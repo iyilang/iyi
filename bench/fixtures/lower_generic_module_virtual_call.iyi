@@ -7,7 +7,7 @@
 # (restrictions.cr Type#restrict(Generic) 1006-1013, UnionType#restrict 1135-1148). Per value: 1 from `nm`, 2 from `pl`,
 # the narrowed `id` times 4, then `wt`'s binding of T (1 Int32, 2 Int64, 3 UInt8, 0 for no match) times 32, and `wu`
 # on the union (1 for its Kid) times 32; folded as h * 5 + bits. (`wt`, which reads T, is not called with the union:
-# hosted then refuses `w(T)` for T.class.) In the Named branch a Sub's class adds 64; a Base2+ whose one generic
+# hosted then refuses `w(T)` for T.class.) In the Named branch a Sub's class, kept in a local (a union of metaclass ids), adds 64; a Base2+ whose one generic
 # subclass has one instance (Hb(Int8)) narrowed by Plain adds its `pl`. Hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
@@ -129,7 +129,8 @@ while i < 6
   bits = 0
   if o.is_a?(Named)
     bits = bits &+ o.nm &+ o.id &* 4
-    bits = bits &+ 64 if o.klass.is_a?(Sub.class)
+    c = o.klass
+    bits = bits &+ 64 if c.is_a?(Sub.class)
   end
   if o.is_a?(Plain)
     bits = bits &+ o.pl

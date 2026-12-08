@@ -370,6 +370,8 @@ pub class BlockOwner
   getter writer_type : ModuleType?
   getter var_owners : Hash(String, LocalStorage)?
   getter untyped_locals : Hash(String, String)?
+  # The with_scope of the visitor the block is written in (hosted `block_visitor.with_scope = node.scope || with_scope`).
+  property with_scope : Type? = nil
   getter jump_proc : Def?
   # The owner a `return` in the block names in a return-type refusal: the def the block is written in, not
   # the yielding method's receiver (hosted: `method ::f` for a block passed to `[1].each` in `f`).
@@ -742,6 +744,12 @@ pub class MainVisitor < TypeNodeHost
   # The break values of each block's call, and the def and return list each block is written in.
   property block_breaks : NodeMap(Array(Type?)) = NodeMap(Array(Type?)).new
   property block_owners : NodeMap(BlockOwner) = NodeMap(BlockOwner).new
+  # Hosted MainVisitor#with_scope (main_visitor.cr:61, 1324): the type of the `with <scope> yield` whose block is being
+  # typed, or the one of the block this block is written in. A receiverless call there is looked up in it first.
+  property with_scope : Type? = nil
+  # Hosted Block#scope: set by the first yield that types the block (main_visitor.cr:1254-1256, under `block.visited?`).
+  property block_with_scopes : NodeMap(Type) = NodeMap(Type).new
+  property block_with_scope_seen : NodeMap(Bool) = NodeMap(Bool).new
   # Jump boundaries are AST identities, not the value-collection stacks.
   property jump_block_calls : NodeMap(Call) = NodeMap(Call).new
   property jump_block : Block? = nil
@@ -2326,6 +2334,19 @@ pub class MainVisitor < TypeNodeHost
       elsif lookup_type.is_a?(ModuleType)
         a_macro = lookup_type.as(ModuleType).lookup_call_macro?(node)
       end
+      # Hosted in_macro_target (call.cr:1216-1219) asks a with ... yield's scope first; a macro it answers that the
+      # scope of the call does not is not expanded here yet.
+      if ws = @with_scope
+        ws_lookup = ws.is_a?(VirtualType) ? ws.as(VirtualType).base_type : ws
+        if ws_lookup.is_a?(ModuleType)
+          if ws_macro = ws_lookup.as(ModuleType).lookup_call_macro?(node)
+            if a_macro.nil? || a_macro.object_id != ws_macro.object_id
+              refuse(node, "not ported: a macro call in a with ... yield block that the scope #{ws.full_name} answers (hosted call.cr:1216 in_macro_target)")
+              return true
+            end
+          end
+        end
+      end
     elsif obj.is_a?(Path)
       # Hosted semantic_visitor.cr:2087-2094: a macro called on a type's path (`Foo.mac`) is looked up in that
       # type's macros and its ancestors', not in the scope the call is written in.
@@ -2437,6 +2458,14 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Var) : Bool
+    # The receiver of a receiverless call a with ... yield's scope answers (with_scope_call): hosted codegen passes the
+    # yield's scope value, `context.vars["%scope"]`, as that call's self (codegen/call.cr:94, 428).
+    if node.name == "%scope"
+      ws = @with_scope
+      raise "BUG: a with ... yield scope read outside its block" if ws.nil?
+      set_type(node, ws.as(Type))
+      return false
+    end
     if t = @vars[node.name]?
       set_type(node, t)
       observe_nil_if_read(node.name, t)
@@ -4702,9 +4731,6 @@ pub class MainVisitor < TypeNodeHost
     if reason = @fun_literal_context
       return refuse(node, reason)
     end
-    if node.scope
-      return refuse(node, "not ported: with ... yield (hosted call.cr with_scope: the block's receiverless calls and macros are looked up in the scope first, and codegen passes the scope as their receiver)")
-    end
     # Hosted main_visitor.cr visit(Yield): a yield in a def whose block is captured (a def that names `&block` in its
     # body) calls that block, `block.call(exps)`, and the yield is that call, as typed and as lowered.
     if ba = captured_block_param
@@ -4719,11 +4745,34 @@ pub class MainVisitor < TypeNodeHost
       end
       return false
     end
+    # Hosted main_visitor.cr visit(Yield): the scope is typed before the yield's expressions, and the first yield that
+    # types the block gives it its scope (`block.scope = node_scope.type` under `unless block.visited?`).
+    scope_type : Type? = nil
+    if sc = node.scope
+      sc.accept(self)
+      scope_type = child_type(sc)
+      return untyped(node, "the scope of a with ... yield was not typed: #{sc}") if scope_type.nil?
+    end
     if yn = @current_yield_nodes
       yn << node
     end
     node.exps.each do |exp|
       exp.accept(self)
+    end
+    if blk = @current_call_block
+      if @block_with_scope_seen.has_key?(blk)
+        # The port types a block again at every yield, hosted once at the first: a later yield whose scope type
+        # differs would type the block's calls against another receiver than hosted's, so it is refused.
+        recorded = @block_with_scopes[blk]?
+        if recorded.nil? != scope_type.nil? || (recorded && scope_type && recorded.as(Type).full_name != scope_type.as(Type).full_name)
+          return refuse(node, "not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope)")
+        end
+      else
+        @block_with_scope_seen[blk] = true
+        if st = scope_type
+          @block_with_scopes[blk] = st
+        end
+      end
     end
     if blk = @current_call_block
       yielded = [] of Type?
@@ -4741,6 +4790,14 @@ pub class MainVisitor < TypeNodeHost
   def type_yielded_block(node : ASTNode, blk : Block, yielded : Array(Type?), unbound : Array(String)? = nil) : Bool
     old_vars = @vars
     old_scope = @scope
+    old_with_scope = @with_scope
+    # Hosted main_visitor.cr:1324: `block_visitor.with_scope = node.scope || with_scope`, the second the with_scope of
+    # the visitor the block is written in.
+    writer_with_scope : Type? = nil
+    if ws_owner = @block_owners[blk]?
+      writer_with_scope = ws_owner.with_scope
+    end
+    @with_scope = @block_with_scopes[blk]? || writer_with_scope
     blk_vars = if ctx = @current_block_context_vars
                  ctx.dup
                else
@@ -4964,6 +5021,7 @@ pub class MainVisitor < TypeNodeHost
     @jump_proc = old_jump_proc
     @vars = old_vars
     @scope = old_scope
+    @with_scope = old_with_scope
 
     if bt = blk_type
       if cd = @current_def
@@ -5277,7 +5335,12 @@ pub class MainVisitor < TypeNodeHost
     scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : undefined_owner_name(rec_type)
     bare = args_size == 0 && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"
     bare = similar_def_name?(rec_type, name, !call_node.block.nil?) if bare && @vars.has_key?(name)
-    "#{bare ? "undefined local variable or method" : "undefined method"} '#{name}' for #{scope_name}"
+    verb = bare ? "undefined local variable or method" : "undefined method"
+    # Hosted call_error.cr:1615-1616: in a with ... yield block the sentence names the scope it asked first.
+    if (ws = @with_scope) && call_node.obj.nil? && ws.full_name != rec_type.full_name
+      return "#{verb} '#{name}' for #{ws.full_name} (with ... yield) and #{scope_name} (current scope)"
+    end
+    "#{verb} '#{name}' for #{scope_name}"
   end
 
   # Whether hosted finds a name near *name* before the locals (call_error.cr raise_undefined_method): a def of the
@@ -5567,7 +5630,7 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  def lookup_call_arms(lookup_in : Type, owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, infer_class_vars : Bool = false) : Matches
+  def lookup_call_arms(lookup_in : Type, owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, infer_class_vars : Bool = false, scope_fallback : Bool = true) : Matches
     arg_types = [] of Type
     args.each do |arg|
       found = child_type(arg)
@@ -5597,7 +5660,7 @@ pub class MainVisitor < TypeNodeHost
     signature.infer_class_vars = infer_class_vars
     levels = declared_arm_levels(lookup_in, name, walk)
     # No level declares the name: a receiverless call looks in its scope's defs instead.
-    if call_node.obj.nil? && levels.empty?
+    if call_node.obj.nil? && levels.empty? && scope_fallback
       scoped = [] of Def
       collect_scope_defs(lookup_in, name, scoped, Set(String).new)
       unless scoped.empty?
@@ -5609,7 +5672,7 @@ pub class MainVisitor < TypeNodeHost
     end
     # A file's private defs come before the program's; the program's are asked when none of those matches, and with
     # none of the name, the private lookup's answer stands (hosted then finds nothing more).
-    private_level = file_private_level(lookup_in, levels, name, call_node)
+    private_level = scope_fallback ? file_private_level(lookup_in, levels, name, call_node) : nil
     found = Matches.new([] of Match, false)
     if file_level = private_level
       found = lookup_arm_levels([file_level.as(Type)] of Type, @program, name, args, call_node, walk, signature)
@@ -7114,6 +7177,9 @@ pub class MainVisitor < TypeNodeHost
     old_in_new = @current_in_new
     old_reach_owner = @reach_owner
     old_block_call = @current_call_block
+    # Hosted types a def's body with a visitor of its own, whose with_scope is nil (main_visitor.cr:61).
+    old_with_scope = @with_scope
+    @with_scope = nil
     old_return_owner = @return_owner
     old_block_context_vars = @current_block_context_vars
     old_yield_nodes = @current_yield_nodes
@@ -7170,7 +7236,9 @@ pub class MainVisitor < TypeNodeHost
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         # A local declared without a value is not in @vars until its first write, which may be the block's.
         old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
-        @block_owners[blk] = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, old_dead_depth, @reach_owner)
+        writer_owner = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, old_dead_depth, @reach_owner)
+        writer_owner.with_scope = old_with_scope
+        @block_owners[blk] = writer_owner
       end
     end
 
@@ -7534,6 +7602,7 @@ pub class MainVisitor < TypeNodeHost
     @current_in_new = old_in_new
     @reach_owner = old_reach_owner
     @inert_depth = old_inert_depth
+    @with_scope = old_with_scope
     @current_call_block = old_block_call
     @current_block_context_vars = old_block_context_vars
     @current_yield_nodes = old_yield_nodes
@@ -8415,6 +8484,18 @@ pub class MainVisitor < TypeNodeHost
     if node.obj.nil? && node.name == "previous_def"
       return visit_previous_def(node)
     end
+    if node.obj.nil? && !node.expansion
+      if ws = @with_scope
+        answered = with_scope_answers?(node, ws)
+        return false if answered.nil?
+        return with_scope_call(node) if answered
+      end
+    end
+    # A typing of this call outside a with ... yield's block (or one the scope no longer answers) drops the expansion
+    # an earlier typing made, so the lowering does not take it.
+    if node.obj.nil? && (stale = @expansions[node]?)
+      @expansions.delete(node) if with_scope_expansion?(stale)
+    end
     # Lib calls type `out` from the formal parameter in record_lib_call,
     # rather than from the argument walk (hosted semantic/call.cr:77-92).
     if rec_type.is_a?(LibType)
@@ -8563,6 +8644,55 @@ pub class MainVisitor < TypeNodeHost
     result = instantiate_call_target(node, rec_type, instance_owner, original_def, trait_receiver)
     @matched_call_args.delete(node)
     result
+  end
+
+  # Hosted Call#lookup_matches_with_scope_in (call.cr:285-301): a receiverless call in a with ... yield's block looks in
+  # the scope's own lookup first (lookup_matches_checking_expansion, no program or file-private defs; an abstract class
+  # asks its virtual type). True when that finds a match, so the scope is the receiver; false when the call falls back
+  # to the lookup in its own scope; nil when the call was refused.
+  def with_scope_answers?(node : Call, ws : Type) : Bool?
+    if ws.is_a?(UnionType) || ws.is_a?(VirtualMetaclassType)
+      refuse(node, "not ported: a receiverless call in a with ... yield block whose scope is #{ws.full_name} (hosted call.cr:285 lookup_matches_with_scope_in on a #{ws.is_a?(UnionType) ? "union" : "virtual metaclass"})")
+      return nil
+    end
+    lookup_in = ws.is_a?(VirtualType) ? ws.as(VirtualType).base_type : ws
+    infer = node.named_args.nil? && node.block_arg.nil?
+    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false)
+    return true unless found.matches.empty?
+    if !ws.is_a?(VirtualType) && lookup_in.is_a?(ModuleType) && lookup_in.as(ModuleType).abstract?
+      TypeQueries.all_subclasses(lookup_in).each do |sub|
+        if sub.is_a?(ModuleType) && sub.as(ModuleType).defs.has_key?(node.name)
+          refuse(node, "not ported: a receiverless call in a with ... yield block that the abstract scope #{ws.full_name}'s subclasses answer (hosted call.cr:291-293, owner.virtual_type.lookup_matches)")
+          return nil
+        end
+      end
+    end
+    false
+  end
+
+  # Hosted types the call with the scope as owner and codegen passes the yield's scope value as its self (codegen/
+  # call.cr:94 `downcast(yield_scope.pointer, ...)`, :428 dispatch on `context.vars["%scope"]`). Here the call is
+  # typed and lowered as its expansion `%scope.name(args)`, synthetic so a private def answers as it does receiverless.
+  def with_scope_call(node : Call) : Bool
+    expanded = @expansions[node]?
+    if expanded.nil? || !with_scope_expansion?(expanded.as(ASTNode))
+      call = Call.new(Var.new("%scope").at(node), node.name, node.args, node.block, nil, node.named_args, node.has_parentheses, node.name_location)
+      call.iyi_synthetic = true
+      call.at(node)
+      @expansions[node] = call
+      expanded = call
+    end
+    expanded.as(ASTNode).accept(self)
+    if et = child_type(expanded.as(ASTNode))
+      set_type(node, et)
+    end
+    false
+  end
+
+  def with_scope_expansion?(expanded : ASTNode) : Bool
+    return false unless expanded.is_a?(Call)
+    obj = expanded.as(Call).obj
+    obj.is_a?(Var) && obj.as(Var).name == "%scope"
   end
 
   # The shared block is typed incrementally, so an earlier arm could bind its

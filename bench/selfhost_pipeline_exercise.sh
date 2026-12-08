@@ -1761,6 +1761,43 @@ else
   host_limited "selfhost_pipeline: pipeline_dead_lib_call's run check needs a host that runs the program it builds"
 fi
 
+# `with <scope> yield` (hosted call.cr:285-301 lookup_matches_with_scope_in, main_visitor.cr:1324/1682, codegen/call.cr:94,
+# 428): a receiverless call in the block is looked up in the scope first and passed the yield's scope value as self;
+# one the scope does not answer falls back to the writer's scope. pipeline_with_yield covers a scope method that wins
+# over self's of the same name, a private one, arguments, a scope with no such def (program and writer fallbacks), a
+# struct, a class method, a virtual scope, nested with blocks and a block nested in a with block; bodies_with_yield is
+# the bodies_3 fixture it once refused. Both run as hosted's; each mutation undoes one rule.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for wy in pipeline_with_yield bodies_with_yield; do
+    if closure_run_check "$WORK/tool$EXE" "$wy"; then
+      echo "  $wy runs as hosted's: $(tr '\n' ' ' < "$WORK/$wy.runcheck.typed.out")"
+    else
+      echo "  FAIL: $wy does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a receiverless call the with scope answers takes the scope as receiver" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        return with_scope_call(node) if answered' '        nil' -- \
+    closure_run_mutation_check pipeline_with_yield || status=1
+  prove_mutation "the with scope's lookup does not fall back to the program's defs" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false)' \
+    '    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, true)' -- \
+    closure_run_mutation_check pipeline_with_yield || status=1
+  prove_mutation "a block written in a with block looks in the same scope" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        writer_owner.with_scope = old_with_scope' '        nil' -- \
+    closure_run_mutation_check pipeline_with_yield || status=1
+  prove_mutation "a block written in a with block reaches the yield's scope value" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    '      block_vars[name] = var if name == "self" || name == "%scope" || writer_vars.has_key?(name)' \
+    '      block_vars[name] = var if name == "self" || writer_vars.has_key?(name)' -- \
+    builds_mutation_check pipeline_with_yield "variable %scope is read before it is assigned" || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_with_yield's run checks need a host that runs the programs it builds"
+fi
+
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
 # one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence

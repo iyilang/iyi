@@ -17,8 +17,11 @@ module compiler/lower/block
 # a phi that merges (`branch_to_phi`); and a block or yield whose type is NoReturn, whose phi is a
 # `NoReturnPhi` (hosted `Phi#add` with a NoReturn node type: every value is `unreachable`).
 # Refused by name, at the yield that reaches them: a splat, a tuple unpacked into several block
-# arguments, a block with a splat argument, a yield with a scope (`with ... yield`), and a yield with no
-# block in scope.
+# arguments, a block with a splat argument, and a yield with no block in scope.
+#
+# A yield with a scope (`with <scope> yield`, hosted codegen.cr visit(Yield) node_scope) evaluates the scope before
+# its expressions into the block context's `%scope`, the receiver of the block's calls the scope answers (typing
+# expanded each to `%scope.name(args)`); the previous `%scope` comes back after the body, as hosted.
 #
 # The AST `Block` is written in full: inside this module the name `Block` means the module.
 
@@ -101,9 +104,6 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   if caller.nil?
     raise "BUG: a yield's frame has no block context (hosted codegen.cr: visit(Yield))"
   end
-  unless node.scope.nil?
-    pending_visit_node("yield with a scope (hosted codegen.cr: visit(Yield), node_scope)")
-  end
   unless block.splat_index.nil?
     pending_visit_node("a block with a splat argument (hosted codegen.cr: visit(Yield), splat_index)")
   end
@@ -115,6 +115,25 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
     low.context = caller
     allocate_closure(low, own, caller.closure_parent_context)
     low.context = frame
+  end
+  old_scope_var = caller.vars["%scope"]?
+  if sc = node.scope
+    wants_scope = low.needs_value
+    low.needs_value = true
+    visit_node(low, sc)
+    low.needs_value = wants_scope
+    if block_ended?(low)
+      low.last = nil
+      return
+    end
+    sv = low.last
+    raise "BUG: a with ... yield's scope left no value (hosted codegen.cr: visit(Yield), request_value(node_scope))" if sv.nil?
+    st = low.analysed.type_of?(sc)
+    raise "BUG: the analysed program has no type for a with ... yield's scope" if st.nil?
+    scope_slot = low.alloca(low.typer.llvm_type(st.as(Type)), "scope")
+    scope_var = LowerVar.new(scope_slot, st.as(Type), false)
+    caller.vars["%scope"] = scope_var
+    store_local(low, scope_var, st.as(Type), sv.as(Value))
   end
 
   wants = low.needs_value
@@ -218,6 +237,9 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
     phi.add(low, low.last, true)
   end
   low.context = frame
+  if old = old_scope_var
+    caller.vars["%scope"] = old
+  end
   low.loop_next = saved_next
   low.loop_break = saved_break
   low.loop_target = saved_target

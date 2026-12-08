@@ -747,9 +747,11 @@ pub struct Any
     !(self == other)
   end
 
+  # Mixed as std/yaml's `Any` mixes, for the spread that file measured.
+
   # Agrees with `==`: a table's hash does not depend on its order, `0.0`
   # and `-0.0` share one and so do all NaNs. Mixed as std/yaml's `Any`
-  # mixes, for the spread that file measured.
+  # mixes.
   def hash : Int32
     k = kind
     if k == KIND_ARRAY

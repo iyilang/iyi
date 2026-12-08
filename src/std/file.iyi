@@ -2148,7 +2148,7 @@ class ::File
   # separator as well, and a pattern's `\` is one too rather than an
   # escape: `Dir.glob` answers with either.
   #
-  # The other library's algorithm (a port of the glob-match crate, after
+  # Crystal's algorithm (a port of the glob-match crate, after
   # research.swtch.com/glob), linear in the name but for braces. This
   # had `*` and `?` alone, byte by byte: `*` crossed separators, `?` took
   # half of a two-byte character, `[a]` and `{a,b}` were literal text,
@@ -2767,7 +2767,7 @@ class ::IyiIO
     seek(position, Seek::Set)
   end
 
-  # Advisory locks on the whole file, the other library's `flock_*`: a
+  # Advisory locks on the whole file, Crystal's `flock_*`: a
   # shared one many holders may have at once, an exclusive one a single
   # holder. The holder is this open file - another `File.open` of the same
   # path, in this process or another, is another holder - until

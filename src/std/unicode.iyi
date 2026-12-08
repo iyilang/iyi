@@ -3388,7 +3388,7 @@ pub struct Unicode
   # has to take `K` as well, and only the folding read backwards says so.
   #
   # The simple folding here is CaseFolding.txt's C and S rows, which is
-  # RE2's. `foldcase` answers the other library's, which has no S rows:
+  # RE2's. `foldcase` answers Crystal's, which has no S rows:
   # there `ẞ` folds to itself.
   def self.case_orbit(char : Char) : Array(Char)
     chars = [] of Char
@@ -4174,7 +4174,7 @@ pub struct Unicode
   end
 end
 
-# The other library's names for the same questions, on the string.
+# Crystal's names for the same questions, on the string.
 # `import std/unicode` brings them.
 class ::String
   # `Unicode.graphemes(self)`: the extended grapheme clusters.

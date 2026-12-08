@@ -217,7 +217,7 @@ pub trait ToJSON
   abstract def to_json(json : Builder) : Nil
 end
 
-# `derive serializable` is what the other library's `include
+# `derive serializable` is what Crystal's `include
 # JSON::Serializable` writes, and the derive runs once, in the type's own
 # module (SPEC.md II.4), so a consumer calls the methods without the macro.
 #
@@ -401,7 +401,7 @@ pub macro serializable(declaration)
                 {% else %}
                   # A `null` for a field with a default whose type does not
                   # admit nil is no value, and the field keeps its default, as
-                  # the other library's derive reads it; it was refused as not
+                  # Crystal's derive reads it; it was refused as not
                   # the type.
                   \{% if json_default_{{ field[:name][1..].id }} %}
                     \{% if json_converter_{{ field[:name][1..].id }} %}
@@ -884,8 +884,8 @@ pub struct Any
   # A string was its JSON text too, so `"hello #{doc["name"]}"`
   # printed `hello "Ada"`, and null printed `null`.
 
-  # A string as itself and null as nothing, as `YAML::Any#to_s` and the
-  # other library answer them; a number, a boolean or a collection as its
+  # A string as itself and null as nothing, as `YAML::Any#to_s` and
+  # Crystal answer them; a number, a boolean or a collection as its
   # JSON text.
   #
   # ```iyi
@@ -2769,7 +2769,7 @@ pub struct JSON
   #   written, `ignore_deserialize: true` not read - a field that is not
   #   read keeps its default, or is nil, and needs one or the other;
   # * `emit_null: false` a nil field left out of the object. A nil field is
-  #   written as `null` otherwise, where the other library leaves it out
+  #   written as `null` otherwise, where Crystal leaves it out
   #   unless asked;
   # * `converter:` a type whose `self.to_json(value, json : Builder)` writes
   #   the field and `self.from_json(pull : PullParser)` reads it.
@@ -3261,7 +3261,7 @@ pub struct JSON
   # member - an enum, an `Any`, a derived type - which refuses it in its
   # own words when it is not its kind.
   #
-  # The other library tries each member in turn and takes the first that
+  # Crystal tries each member in turn and takes the first that
   # reads without raising. There is no rescue to go back with here, so a
   # union where that would choose - two other members, two arrays, two
   # hashes - is refused when it is compiled instead of guessed at. Its nil

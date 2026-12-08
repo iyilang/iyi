@@ -236,7 +236,7 @@ pub struct Colorize
       Object(T).new(@target, @fore, @back, @mode, enabled)
     end
 
-    # A name that is no colour raises, as the other library's `fore(:purple)`
+    # A name that is no colour raises, as Crystal's `fore(:purple)`
     # does: answering `Default` painted a typo in no colour at all, and
     # `on(:purpel)` quietly cleared a background already set.
     private def parse_color(symbol : Symbol) : ColorANSI
@@ -554,7 +554,7 @@ pub struct Colorize
     end
 
     # The target written down, painted: `"hi".colorize.red.inspect` is the
-    # escape around `"\"hi\""`, the way the other library has it. It was
+    # escape around `"\"hi\""`, the way Crystal has it. It was
     # `to_s`, so a coloured string inspected lost its quotes and read as a
     # name.
     #

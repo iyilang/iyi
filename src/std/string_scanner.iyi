@@ -1,4 +1,4 @@
-# The other library's `StringScanner` is Ruby's `strscan`.
+# Crystal's `StringScanner` is Ruby's `strscan`.
 
 # A lexical scanner over one string: an offset that moves forward as
 # patterns match at it, and the last match kept for its groups, for the
@@ -34,7 +34,7 @@
 # A regex is matched at the offset by std/regex's own machine,
 # `Regex#match_at`: no thread starts after the offset, so a failed `scan`
 # costs what the pattern read, not the rest of the text. The text before
-# the offset is still the text, as in the other library and in Python's
+# the offset is still the text, as in Crystal and in Python's
 # `pattern.match(text, pos)`: `^` and `\A` mean its start, so `/^b/` does
 # not match at offset 1 of `ab`, and `\b` sees the byte before the offset.
 #
@@ -275,7 +275,7 @@ pub class StringScanner
     forget
   end
 
-  # `#<StringScanner 5/16 …s ‣is …>`, as the other library writes it: the
+  # `#<StringScanner 5/16 …s ‣is …>`, as Crystal writes it: the
   # offset, the length, and five characters around the offset, two before
   # it where there are, with `‣` at the offset and `…` where the string
   # goes on. The two numbers are bytes here, as `offset` is.

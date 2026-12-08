@@ -19,7 +19,7 @@
 # `compare_and_set`, all sequentially consistent: every thread sees every
 # such operation in one total order. That is the right default, and the
 # only one most programs need. This module adds the weaker orderings for
-# the code that has measured a need for them. Each name carries its
+# code that needs them. Each name carries its
 # ordering as a suffix — `add_relaxed`, `get_acquire`, `set_release`,
 # `swap_acq_rel`, `compare_and_set_acq_rel` — so the ordering is a constant
 # the compiler emits as that one instruction, never a runtime branch, and a

@@ -66,7 +66,7 @@ pub class Box(T)
   # Unboxes a Void* into an object of type T.
   #
   # Specifying T is required: `Box(T).unbox(data)`. A null pointer is nil
-  # when T admits nil, as the other library answers it for `String?` and
+  # when T admits nil, as Crystal answers it for `String?` and
   # every other union of references and nil, and panics with
   # `Unboxing null pointer` otherwise. A pointer that did not come from
   # `Box(T).box` is undefined behaviour.

@@ -1,3 +1,17 @@
+# A full handshake with this server, measured here (--release; Python's ssl
+# over loopback, the median of 100, its own side's work included), in
+# X25519MLKEM768, which Python's OpenSSL 3.5.5 offers first: 0.76 ms with
+# an Ed25519 key, 0.72 with P-256, 1.62 with RSA-2048 and 6.57 with
+# RSA-4096; pinned to X25519, 0.61, 0.60, 1.48 and 6.40. In the run that
+# added P-384 (the median of 200, in X25519): 1.24 ms with a P-384 key
+# (0.70 with P-256 in that run), and 1.94 with the key exchange in
+# secp384r1 too.
+#
+# A full 1.2 handshake measured as the 1.3 ones above, in one run here
+# beside 1.3's under other load: 0.67 ms with an Ed25519 key (1.3: 0.74),
+# 0.71 with P-256 (0.81), 1.79 with RSA-2048 (1.88), 7.85 with RSA-4096
+# (7.76).
+
 # TLS 1.3 (RFC 8446) clients and servers, with TLS 1.2 (RFC 5246) at
 # either end when a config asks for it, written in iyi over std/socket.
 #
@@ -208,53 +222,45 @@
 #
 # The server. `TlsServerConfig.from_pem` takes the chain, leaf first, and
 # the leaf's private key: PKCS #8 (an Ed25519 key, RFC 8410 section 7, a
-# P-256 or P-384 one, or an RSA one), SEC 1 or PKCS #1; the key must be
-# the leaf's (a `TlsIdentity`, which a client presents the same way).
+# P-256 or P-384 one, or an RSA one), SEC 1 or PKCS #1; the key must be the
+# leaf's (a `TlsIdentity`, which a client presents the same way).
 # CertificateVerify is signed by the key's kind: ed25519,
 # ecdsa_secp256r1_sha256 or ecdsa_secp384r1_sha384 with std/curve25519,
-# std/p256 or std/p384, and for an RSA key rsa_pss_rsae_sha256, -384
-# or -512 - the first of those the client's signature_algorithms lists -
-# with std/rsa, whose CRT runs through std/big's `pow_mod_secret` on a
-# blinded message and is checked before it goes out. Each is constant-time:
-# the key does not leak through how long a handshake takes. PKCS #1 v1.5
-# is never signed with, as RFC 8446 section 4.2.3 says, and an RSA key
-# under 2048 bits is refused (std/rsa's floor). A full handshake with this
-# server, measured here (--release; Python's ssl over loopback, the median
-# of 100, its own side's work included), in X25519MLKEM768, which Python's
-# OpenSSL 3.5.5 offers first: 0.76 ms with an Ed25519 key, 0.72 with
-# P-256, 1.62 with RSA-2048 and 6.57 with RSA-4096; pinned to X25519,
-# 0.61, 0.60, 1.48 and 6.40. In the run that added P-384 (the median of
-# 200, in X25519): 1.24 ms with a P-384 key (0.70 with P-256 in that
-# run), and 1.94 with the key exchange in secp384r1 too. A client must take
-# the key's schemes: RFC 8446 section 9.1 makes ecdsa_secp256r1_sha256 and
-# rsa_pss_rsae_sha256 mandatory for every client; OpenSSL, Python, curl
-# and Node take those, ed25519 and ecdsa_secp384r1_sha384.
-# The client's suite order chooses the suite; the server's ALPN order
-# chooses the protocol, and a client that offers protocols and none of the
-# server's is refused (no_application_protocol, RFC 7301). X25519MLKEM768
-# is taken whenever the client lists it (above); otherwise a share in
-# X25519, secp256r1 or secp384r1, in that order of preference - the
-# elliptic curves' by std/p256's and std/p384's constant-time ECDH, the
-# point checked to be on the curve. A ClientHello with a share in none of
-# them is asked again (HelloRetryRequest, no cookie) for the first of
-# X25519, secp256r1 and secp384r1 among its groups, in that order.
-# Early data a server does not take - none unless asked for, below - is
-# passed over, up to sixteen of the largest records, as section 4.2.10
-# says.
-# An `identity_source` on the config, when set, is asked first, on each
-# ClientHello with signature_algorithms, for the identity to show: given
-# the server_name, the ALPN protocols the client offered and the
-# milliseconds left of the handshake's deadline, it answers an identity,
-# nil for the config's own choice, or an error that refuses the
-# handshake with the alert it names. std/autocert's manager is one,
-# answering certificates it gets from an ACME CA as they are asked for,
-# and tls-alpn-01's challenge certificate (RFC 8737) on the same listener.
-# With `client_roots` the server asks for a client's certificate, checks
-# its chain for clientAuth and its CertificateVerify, and refuses a client
-# that sends none (certificate_required) unless `client_required` is
-# false; `peer_certificates` is the chain. A handshake that fails sends the
-# client the alert its `TlsError` names - in the clear before the server's
-# keys, under them after.
+# std/p256 or std/p384, and for an RSA key rsa_pss_rsae_sha256, -384 or
+# -512 - the first of those the client's signature_algorithms lists - with
+# std/rsa, whose CRT runs through std/big's `pow_mod_secret` on a blinded
+# message and is checked before it goes out. Each is constant-time: the key
+# does not leak through how long a handshake takes. PKCS #1 v1.5 is never
+# signed with, as RFC 8446 section 4.2.3 says, and an RSA key under 2048
+# bits is refused (std/rsa's floor). A client must take the key's schemes:
+# RFC 8446 section 9.1 makes ecdsa_secp256r1_sha256 and rsa_pss_rsae_sha256
+# mandatory for every client; OpenSSL, Python, curl and Node take those,
+# ed25519 and ecdsa_secp384r1_sha384. The client's suite order chooses the
+# suite; the server's ALPN order chooses the protocol, and a client that
+# offers protocols and none of the server's is refused
+# (no_application_protocol, RFC 7301). X25519MLKEM768 is taken whenever the
+# client lists it (above); otherwise a share in X25519, secp256r1 or
+# secp384r1, in that order of preference - the elliptic curves' by
+# std/p256's and std/p384's constant-time ECDH, the point checked to be on
+# the curve. A ClientHello with a share in none of them is asked again
+# (HelloRetryRequest, no cookie) for the first of X25519, secp256r1 and
+# secp384r1 among its groups, in that order. Early data a server does not
+# take - none unless asked for, below - is passed over, up to sixteen of
+# the largest records, as section 4.2.10 says. An `identity_source` on the
+# config, when set, is asked first, on each ClientHello with
+# signature_algorithms, for the identity to show: given the server_name,
+# the ALPN protocols the client offered and the milliseconds left of the
+# handshake's deadline, it answers an identity, nil for the config's own
+# choice, or an error that refuses the handshake with the alert it names.
+# std/autocert's manager is one, answering certificates it gets from an
+# ACME CA as they are asked for, and tls-alpn-01's challenge certificate
+# (RFC 8737) on the same listener. With `client_roots` the server asks for
+# a client's certificate, checks its chain for clientAuth and its
+# CertificateVerify, and refuses a client that sends none
+# (certificate_required) unless `client_required` is false;
+# `peer_certificates` is the chain. A handshake that fails sends the client
+# the alert its `TlsError` names - in the clear before the server's keys,
+# under them after.
 #
 # Resumption (RFC 8446 section 2.2), both ends, by tickets. The server
 # sends `tickets` NewSessionTickets (two by default, eight at most) once
@@ -294,8 +300,8 @@
 # TLS 1.2 at the server, and only when asked: `config.min_version =
 # TlsVersion::TLS12` on a `TlsServerConfig`, for the clients that never
 # moved past 1.2. A client that offers 1.3 is answered in it either way;
-# one whose ClientHello offers 1.2 and not 1.3 - in supported_versions,
-# or by legacy_version with none - is answered in 1.2, held to what the
+# one whose ClientHello offers 1.2 and not 1.3 - in supported_versions, or
+# by legacy_version with none - is answered in 1.2, held to what the
 # client's 1.2 is held to. The extended master secret is required, the
 # refusal naming it. The key exchange is ECDHE alone, in the first of
 # X25519, secp256r1 and secp384r1 the client lists - X25519MLKEM768 is
@@ -303,58 +309,54 @@
 # 8422 section 4 leaves the curve to the server then). The suites are the
 # six above, by the client's order among those of the key's kind:
 # ECDHE_ECDSA for an Ed25519 key (RFC 8422), a P-256 or a P-384 one,
-# ECDHE_RSA for RSA. The ServerKeyExchange is signed over both randoms
-# and the parameters, under ed25519, ecdsa_secp256r1_sha256,
+# ECDHE_RSA for RSA. The ServerKeyExchange is signed over both randoms and
+# the parameters, under ed25519, ecdsa_secp256r1_sha256,
 # ecdsa_secp384r1_sha384, or for an RSA key RSA-PSS by the client's order
 # whenever it takes any and PKCS #1 v1.5 by its order only when it takes
 # none - which 1.2 permits there, and which the oldest clients need. An
 # ECDSA key needs its curve, secp256r1 or secp384r1, among the client's
-# groups when it names any (section 5.1.1). The random ends with RFC
-# 8446's downgrade sentinel, so a client that offered 1.3 and had it
-# taken out on the way refuses it; a client that says it is falling back
+# groups when it names any (section 5.1.1). The random ends with RFC 8446's
+# downgrade sentinel, so a client that offered 1.3 and had it taken out on
+# the way refuses it; a client that says it is falling back
 # (TLS_FALLBACK_SCSV, RFC 7507) is refused, inappropriate_fallback, since
-# this server speaks 1.3. renegotiation_info (RFC 5746) is answered to a client that signals
-# it by the extension or the SCSV, and refused when not empty; a
-# ClientHello after the handshake - a renegotiation - is answered with the
-# no_renegotiation warning, and the connection ends with it. No session
-# id and no ticket: no resumption. ALPN is answered in the ServerHello,
-# server_name chooses the identity as in 1.3, and with `client_roots` a
-# 1.2 CertificateRequest asks for ecdsa_sign or rsa_sign, the client's
-# CertificateVerify is checked over the handshake to its
+# this server speaks 1.3. renegotiation_info (RFC 5746) is answered to a
+# client that signals it by the extension or the SCSV, and refused when not
+# empty; a ClientHello after the handshake - a renegotiation - is answered
+# with the no_renegotiation warning, and the connection ends with it. No
+# session id and no ticket: no resumption. ALPN is answered in the
+# ServerHello, server_name chooses the identity as in 1.3, and with
+# `client_roots` a 1.2 CertificateRequest asks for ecdsa_sign or rsa_sign,
+# the client's CertificateVerify is checked over the handshake to its
 # ClientKeyExchange, PKCS #1 v1.5 taken there as 1.2 allows, and a client
 # that sends no certificate is refused with handshake_failure, 1.2's word
 # for it. The client's ChangeCipherSpec and Finished are read before this
-# side's go; the exporter is RFC 5705's, and there is no KeyUpdate. A full
-# 1.2 handshake measured as the 1.3 ones above, in one run here beside
-# 1.3's under other load: 0.67 ms with an Ed25519 key (1.3: 0.74), 0.71
-# with P-256 (0.81), 1.79 with RSA-2048 (1.88), 7.85 with RSA-4096 (7.76).
-# Early data (0-RTT, RFC 8446 sections 2.3, 4.2.10 and 8), opt-in at both
-# ends. A server whose `max_early_data` is set (0 unless set, at most 256
-# KiB) says so in its tickets, and takes a resumed ClientHello's early
-# data only for its first identity, under the ticket's own suite and
-# protocol, with no HelloRetryRequest, while the ticket age the client
-# gives is within 10 s of the server's own count since the ticket went,
-# and once: `TlsReplayGuard` records each ClientHello whose early data is
-# taken by its binder for two windows, and refuses one it holds, or any
-# when it is full (65,536 by default). Taken, the handshake answers once
-# the server's Finished is out: `TlsServer#read_early` reads the early
-# data - never `read`, so a program can tell what may be a replay - a
-# write goes at once (0.5-RTT), and `finish`, which `read` calls, reads
-# EndOfEarlyData and the client's Finished; past the ticket's allowance
-# is unexpected_message, a record that does not open bad_record_mac.
-# What the guard does not do is in its own comment: chiefly, a client
-# that sends a request again after a broken connection runs it twice, so
-# only what is safe twice may come early. Nor is early data that was
-# passed over gone: the client sends it again after the handshake, where
-# `read` reads it, and when it was passed over because a copy of its
-# ClientHello had been taken, the server has then had it twice;
-# `TlsServer#early_declined?` says a connection is one where that may be.
-# A client given `early_data:` sends it with the ClientHello when its
-# ticket allows that much, EndOfEarlyData after the server's flight when it
-# was taken, and
-# otherwise sends it after the handshake - unless the server chose
-# another protocol than the ticket's, for which section 4.2.10 forbids
-# that; `TlsClient#early_data` says which. std/http takes and sends none.
+# side's go; the exporter is RFC 5705's, and there is no KeyUpdate. Early
+# data (0-RTT, RFC 8446 sections 2.3, 4.2.10 and 8), opt-in at both ends. A
+# server whose `max_early_data` is set (0 unless set, at most 256 KiB) says
+# so in its tickets, and takes a resumed ClientHello's early data only for
+# its first identity, under the ticket's own suite and protocol, with no
+# HelloRetryRequest, while the ticket age the client gives is within 10 s
+# of the server's own count since the ticket went, and once:
+# `TlsReplayGuard` records each ClientHello whose early data is taken by
+# its binder for two windows, and refuses one it holds, or any when it is
+# full (65,536 by default). Taken, the handshake answers once the server's
+# Finished is out: `TlsServer#read_early` reads the early data - never
+# `read`, so a program can tell what may be a replay - a write goes at once
+# (0.5-RTT), and `finish`, which `read` calls, reads EndOfEarlyData and the
+# client's Finished; past the ticket's allowance is unexpected_message, a
+# record that does not open bad_record_mac. What the guard does not do is
+# in its own comment: chiefly, a client that sends a request again after a
+# broken connection runs it twice, so only what is safe twice may come
+# early. Nor is early data that was passed over gone: the client sends it
+# again after the handshake, where `read` reads it, and when it was passed
+# over because a copy of its ClientHello had been taken, the server has
+# then had it twice; `TlsServer#early_declined?` says a connection is one
+# where that may be. A client given `early_data:` sends it with the
+# ClientHello when its ticket allows that much, EndOfEarlyData after the
+# server's flight when it was taken, and otherwise sends it after the
+# handshake - unless the server chose another protocol than the ticket's,
+# for which section 4.2.10 forbids that; `TlsClient#early_data` says which.
+# std/http takes and sends none.
 #
 # OCSP stapling (RFC 6066's status_request; RFC 8446 section 4.4.2.1),
 # both ends. Every ClientHello asks for a staple - OCSP, no responder

@@ -50,7 +50,7 @@
 # `é` or `中`. A byte that begins no character is one U+FFFD, as
 # `String#each_char` reads it. Positions stay byte offsets, as everywhere
 # in iyi: `find`, `=~`, `index` and `MatchData#byte_begin` answer bytes,
-# and `MatchData#begin` the character index the other library answers.
+# and `MatchData#begin` the character index Crystal answers.
 #
 # The surface is RE2's: `.`, `^` `$` `\A` `\z`, `\b` `\B`, `\d` `\w` `\s`
 # and their negations (ASCII, as in RE2: `\w` is `[0-9A-Za-z_]` and `\b`
@@ -64,7 +64,7 @@
 # and `$` at each line), `s` (`.` takes a newline), `U` (greedy and lazy
 # swap) and `x` (whitespace and `#` comments are not the pattern), inline
 # as `(?i)` and `(?i-s)` or scoped as `(?i:..)`. `Options` gives a whole
-# pattern its flags; `MULTILINE` is the other library's, `m` and `s` at
+# pattern its flags; `MULTILINE` is Crystal's, `m` and `s` at
 # once, and `MULTILINE_ONLY` and `DOTALL` are each half.
 #
 # `match?` is the whole string; `find` the first match; `match` its
@@ -326,14 +326,14 @@ end
 # ```
 pub struct Regex
   # The flags a whole pattern is compiled with, combined with `|`. The
-  # numbers are the other library's, which is what lets a literal's flags
+  # numbers are Crystal's, which is what lets a literal's flags
   # (`/a/i`, `/a/mx`) reach this type unchanged.
   @[Flags]
   pub enum Options
     # `i`: letters match in either case, by Unicode simple case folding.
     IGNORE_CASE = 1
 
-    # `m` as the other library means it: `^` and `$` at every line, and `.`
+    # `m` as Crystal means it: `^` and `$` at every line, and `.`
     # takes a newline too. The pattern's own `(?m)` is only the first half,
     # as in RE2 and PCRE; `(?ms)` is both.
     MULTILINE = 6
@@ -411,7 +411,7 @@ pub struct Regex
       @slots[2 * matched_group(n) + 1]
     end
 
-    # Where group *n* begins, in characters, as the other library counts:
+    # Where group *n* begins, in characters, as Crystal counts:
     # `"クリスタル".match(/リ(ス)/).begin(0)` is 1 where `byte_begin` is 3.
     def begin(n : Int32 = 0) : Int32
       @string[0, byte_begin(n)].size
@@ -467,7 +467,7 @@ pub struct Regex
     end
 
     # What each unnamed group matched, in order, nil for one that took no
-    # part; the named ones are `named_captures`, as in the other library.
+    # part; the named ones are `named_captures`, as in Crystal.
     def captures : Array(String?)
       found = [] of String?
       n = 1
@@ -507,7 +507,7 @@ pub struct Regex
       self[0]
     end
 
-    # `Regex::MatchData("ab" 1:"a" name:"b")`, as the other library writes it.
+    # `Regex::MatchData("ab" 1:"a" name:"b")`, as Crystal writes it.
     def inspect : String
       String.build do |io|
         io << "Regex::MatchData("
@@ -535,7 +535,7 @@ pub struct Regex
 
     # *replacement* with its references filled from this match: `\0` to
     # `\9` are groups, `\k<name>` a named one, `\\` one backslash, and any
-    # other `\` is itself - how the other library reads the replacement
+    # other `\` is itself - how Crystal reads the replacement
     # `String#sub` and `gsub` are given. A group that took no part is
     # empty; a name the pattern does not have panics.
     #
@@ -645,7 +645,7 @@ pub struct Regex
     new(nfa, literal, runs, pattern, options, List(String?).new(compiler.names))
   end
 
-  # The other library's name for `compile`.
+  # Crystal's name for `compile`.
   def self.new(pattern : String, options : Options = Options::None) : Regex
     compile(pattern, options)
   end
@@ -720,7 +720,7 @@ pub struct Regex
     escape(pattern)
   end
 
-  # The pattern as written, the other library's `Regex#source`: what a
+  # The pattern as written, Crystal's `Regex#source`: what a
   # literal was compiled from, for a program that prints its patterns.
   def source : String
     @source
@@ -831,7 +831,7 @@ pub struct Regex
     pattern
   end
 
-  # Whether the pattern spans the whole of *text*. The other library's
+  # Whether the pattern spans the whole of *text*. Crystal's
   # `match?` asks whether it occurs anywhere, which is `===` and
   # `String#matches?` here.
   def match?(text : String) : Bool
@@ -881,7 +881,7 @@ pub struct Regex
   end
 
   # The match that begins exactly at byte *pos*, with its groups, or nil:
-  # the other library's `match_at_byte_index` with `MatchOptions::ANCHORED`,
+  # Crystal's `match_at_byte_index` with `MatchOptions::ANCHORED`,
   # Python's `pattern.match(text, pos)`, what a scanner asks at its
   # offset. As there, the text before *pos* is still the text: `^` and
   # `\A` mean its start, not *pos*, and `\b` sees the byte before *pos*.
@@ -893,8 +893,8 @@ pub struct Regex
     slots ? MatchData.new(self, text, slots) : nil
   end
 
-  # Where the first match begins, in bytes, or nil. It sets nothing: the
-  # other library's `=~` also fills `$~`, which iyi does not have, and a
+  # Where the first match begins, in bytes, or nil. It sets nothing:
+  # Crystal's `=~` also fills `$~`, which iyi does not have, and a
   # program that wants the groups asks `match`.
   def =~(text : String) : Int32?
     byte_index(text)
@@ -980,7 +980,7 @@ pub struct Regex
   end
 
   # Every match replaced by what the block answers for it — the per-match
-  # substitution (`gsub(pattern, hash)` in the other library) that a fixed
+  # substitution (`gsub(pattern, hash)` in Crystal) that a fixed
   # replacement cannot say.
   def replace(text : String, & : String -> String) : String
     last = 0
@@ -2442,14 +2442,14 @@ class RxCompiler
   end
 end
 
-# The other library's spellings on the text side. `text.match(pattern)`,
+# Crystal's spellings on the text side. `text.match(pattern)`,
 # `text =~ pattern` and `text.index(pattern)` ask `Regex`; `sub` and `gsub`
 # replace the first and every match, a string replacement read for `\1`
 # and `\k<name>` and a block given the matched text and its groups;
-# `scan` answers each match with its groups, as the other library's does -
+# `scan` answers each match with its groups, as Crystal's does -
 # `Regex#scan` answers the matched texts alone, and which a program meant
 # is said by which side it starts from. `text.matches?(pattern)` asks
-# whether the pattern occurs anywhere, as the other library's `match?`
+# whether the pattern occurs anywhere, as Crystal's `match?`
 # does - `Regex#match?` asks whether it spans the whole text, and is a
 # different question. Positions are bytes, as every iyi `index` is.
 class ::String
@@ -2542,7 +2542,7 @@ class ::String
   end
 
   # Each match replaced by its entry in *table*; a match the table has no
-  # entry for is dropped, as the other library drops it.
+  # entry for is dropped, as Crystal drops it.
   def gsub(pattern : Std::Regex::Regex, table : Hash(String, String)) : String
     pattern.replace(self) { |match| table[match]? || "" }
   end

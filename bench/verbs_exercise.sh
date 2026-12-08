@@ -1394,9 +1394,10 @@ else
 fi
 # The edit is printed in backticks, the way messages write code. In single
 # quotes the Char an edit writes was quoted a second time: `fixed
-# split.iyi:4:14: '" "' -> '' ''`, which reads as two empty strings.
+# split.iyi:4:14: '" "' -> '' ''`, which reads as two empty strings. On
+# `chomp`, which takes only a Char: `split` takes a string too since #319.
 mkdir -p "$WORK/splitfix"
-printf 'module t\n\ns = "a b"\nputs s.split(" ").size\n' > "$WORK/splitfix/split.iyi"
+printf 'module t\n\ns = "a b"\nputs s.chomp(" ").size\n' > "$WORK/splitfix/split.iyi"
 (cd "$WORK/splitfix" && "$IYI" fix split.iyi) > "$WORK/splitfix.txt" 2>&1
 if grep -qF "fixed split.iyi:4:14: \`\" \"\` -> \`' '\`" "$WORK/splitfix.txt"; then
   echo "  fix prints a string-to-char edit as \`\" \"\` -> \`' '\`"

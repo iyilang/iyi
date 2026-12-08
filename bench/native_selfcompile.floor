@@ -124,6 +124,7 @@ src/compiler/native/link/codesign.iyi verify
 src/compiler/native/link/elf_exe.iyi verify
 src/compiler/native/link/host_exports.iyi verify
 src/compiler/native/link/imports.iyi verify
+src/compiler/native/link/libc_link.iyi verify
 src/compiler/native/link/link.iyi verify
 src/compiler/native/link/macho_exe.iyi verify
 src/compiler/native/link/pe_exe.iyi verify

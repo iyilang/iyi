@@ -1779,12 +1779,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a receiverless call the with scope answers takes the scope as receiver" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '        return with_scope_call(node) if answered' '        nil' -- \
-    closure_run_mutation_check pipeline_with_yield || status=1
+    builds_mutation_check pipeline_with_yield "undefined local variable or method 'v' for WyScope (with ... yield) and top-level (current scope)" || status=1
   prove_mutation "the with scope's lookup does not fall back to the program's defs" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false)' \
     '    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, true)' -- \
-    closure_run_mutation_check pipeline_with_yield || status=1
+    builds_mutation_check pipeline_with_yield "undefined method 'u' for WyScope" || status=1
   prove_mutation "a block written in a with block looks in the same scope" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '        writer_owner.with_scope = old_with_scope' '        nil' -- \

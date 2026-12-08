@@ -1,15 +1,24 @@
 # Numbers as people read them: digits in groups, and quantities with a
 # prefix.
 #
-#     import std/number_format::{BinaryPrefixFormat}
+# ```iyi
+# import std/number_format::{BinaryPrefixFormat}
 #
-#     1234567.format                          # => "1,234,567"
-#     1234.5678.format(decimal_places: 2)     # => "1,234.57"
-#     1234.5.format(',', '.')                 # => "1.234,5"
-#     1_234_567.humanize                      # => "1.23M"
-#     0.000_012.humanize                      # => "12µ"
-#     1536.humanize_bytes                     # => "1.5KiB"
-#     1536.humanize_bytes(format: BinaryPrefixFormat::JEDEC)   # => "1.5KB"
+# 1234567.format                          # => "1,234,567"
+# 1234.5678.format(decimal_places: 2)     # => "1,234.57"
+# 1234.5.format(',', '.')                 # => "1.234,5"
+# 1_234_567.humanize                      # => "1.23M"
+# 0.000_012.humanize                      # => "12µ"
+# 1536.humanize_bytes                     # => "1.5KiB"
+# 1536.humanize_bytes(format: BinaryPrefixFormat::JEDEC) # => "1.5KB"
+# ```
+#
+# * `format`, on every number: grouped digits, a chosen separator and
+#   delimiter, rounding to places;
+# * `humanize`, on every number: scaled to an SI prefix, k, M, µ and the
+#   rest;
+# * `humanize_bytes`, on integers: scaled by 1024, with `BinaryPrefixFormat`
+#   choosing KiB or KB.
 #
 # **Exact.** Every rounding is of the value the number holds, half to
 # even, on `std/format`'s bignum: `1.005.format(decimal_places: 2)` is
@@ -27,15 +36,12 @@
 #
 # **`humanize_bytes`** divides by 1024: IEC's KiB, MiB, ... EiB by
 # default, JEDEC's KB, MB, ... EB on request. Under 1024 a count is whole
-# bytes, "1023B".
-#
-# Two differences from the other library's methods of these names: IEC's
-# kilo is written `KiB`, as IEC 80000-13 writes it, where the other
-# library writes `kiB`; and the trimmed zeros take the point with them,
-# "1k" where it writes "1.0k".
+# bytes, "1023B". IEC's kilo is written `KiB`, as IEC 80000-13 writes it,
+# and trimmed zeros take the point with them: "1k", not "1.0k".
 #
 # What each refuses, by panic: a group under 1, negative decimal places,
-# a precision under 1 significant digit or under 0 places.
+# a precision under 1 significant digit or under 0 places. None of them
+# answers an error value; check arguments that come from input first.
 
 @[Unsafe("digits are printed from the raw buffer the prelude's float printer fills")]
 module std/number_format
@@ -43,6 +49,11 @@ module std/number_format
 import std/int
 import std/float
 import std/format
+
+# Two differences from the other library's methods of these names: IEC's
+# kilo is written `KiB`, as IEC 80000-13 writes it, where the other
+# library writes `kiB`; and the trimmed zeros take the point with them,
+# "1k" where it writes "1.0k".
 
 # Which binary prefixes `humanize_bytes` writes.
 pub enum BinaryPrefixFormat
@@ -57,14 +68,38 @@ struct ::Number
   # between them and *separator* before the fraction. *decimal_places*
   # rounds to that many places, half to even; nil keeps an integer whole
   # and a float's shortest digits. *only_significant* drops the fraction's
-  # trailing zeros, and the separator if nothing is left.
+  # trailing zeros, and the separator if nothing is left. Panics when
+  # *group* is under 1 or *decimal_places* is negative.
+  #
+  # ```iyi
+  # import std/number_format
+  #
+  # 1234567.format(group: 4, delimiter: '_')                    # => "123_4567"
+  # 12.format(decimal_places: 2)                                # => "12.00"
+  # 12.5.format(decimal_places: 3, only_significant: true)      # => "12.5"
+  # 12.0.format(decimal_places: 2, only_significant: true)      # => "12"
+  # (-0.001).format(decimal_places: 2)                          # => "0.00"
+  # 1.005.format(decimal_places: 2)                             # => "1.00"
+  # ```
   def format(separator : ::Char = '.', delimiter : ::Char = ',', decimal_places : Int32? = nil, *, group : Int32 = 3, only_significant : ::Bool = false) : ::String
     Std::NumberFormat::NumberText.format(self, separator, delimiter, decimal_places, group, only_significant)
   end
 
   # The number scaled to an SI prefix, with *precision* significant
   # digits (or, with `significant: false`, places), *unit_separator*
-  # between it and the prefix.
+  # between it and the prefix. Panics when *precision* is under 1
+  # significant digit, or under 0 places.
+  #
+  # ```iyi
+  # import std/number_format
+  #
+  # 1000.humanize                           # => "1k"
+  # 999_999.humanize                        # => "1M"
+  # -1234.humanize                          # => "-1.23k"
+  # 1234.humanize(2, significant: false)    # => "1.23k"
+  # 1234.humanize(unit_separator: " ")      # => "1.23 k"
+  # 1e40.humanize                           # => "10,000,000,000Q"
+  # ```
   def humanize(precision : Int32 = 3, separator : ::Char = '.', delimiter : ::Char = ',', *, significant : ::Bool = true, unit_separator : ::String = "") : ::String
     Std::NumberFormat::NumberText.humanize(self, precision, separator, delimiter, significant, unit_separator)
   end
@@ -72,7 +107,16 @@ end
 
 struct ::Int
   # A count of bytes scaled by powers of 1024, as `humanize` scales by
-  # 1000.
+  # 1000: B under 1024, then KiB, MiB, ... EiB, or with
+  # `format: BinaryPrefixFormat::JEDEC` KB, MB, ... EB. *precision* and
+  # *significant* are those of `humanize`.
+  #
+  # ```iyi
+  # import std/number_format
+  #
+  # 1023.humanize_bytes              # => "1023B"
+  # 1_500_000.humanize_bytes(2)      # => "1.4MiB"
+  # ```
   def humanize_bytes(precision : Int32 = 3, separator : ::Char = '.', *, significant : ::Bool = true, unit_separator : ::String = "", format : Std::NumberFormat::BinaryPrefixFormat = Std::NumberFormat::BinaryPrefixFormat::IEC) : ::String
     Std::NumberFormat::NumberText.humanize_bytes(self, precision, separator, significant, unit_separator, format)
   end

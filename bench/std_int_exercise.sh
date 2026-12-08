@@ -213,10 +213,10 @@ PY
   "$PY" - <<PY
 from pathlib import Path
 src = Path("$REPO/src/std/int.iyi").read_text()
-old = '{% unless from[0] == "Int32" || from[0] == "Int64" %}\n        def /(other : Float64) : Float64'
+old = '{% unless from[0] == "Int32" || from[0] == "Int64" %}\n        # The value divided by the double *other*, as a `Float64`. Dividing'
 if old not in src:
     raise SystemExit("patch site missing")
-Path("$WORK/udiv/std/int.iyi").write_text(src.replace(old, '{% unless prelude.includes?(from[0]) %}\n        def /(other : Float64) : Float64', 1))
+Path("$WORK/udiv/std/int.iyi").write_text(src.replace(old, '{% unless prelude.includes?(from[0]) %}\n        # The value divided by the double *other*, as a `Float64`. Dividing', 1))
 PY
   if [ $? -ne 0 ]; then
     echo "  the division patch did not apply"

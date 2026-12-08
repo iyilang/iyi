@@ -1,36 +1,70 @@
-# The whole integer tower: `Int8`, `Int16`, `UInt16`, `UInt32`, `Int128` and
-# `UInt128` made as usable as the prelude's `Int32`, `Int64`, `UInt8` and
-# `UInt64`.
+# Every integer type made whole: `Int8`, `Int16`, `UInt16`, `UInt32`,
+# `Int128` and `UInt128` as usable as the prelude's `Int32`, `Int64`,
+# `UInt8` and `UInt64`, and the conversions, bit operations and helpers
+# every integer shares.
 #
+# ```iyi
+# import std/int
+#
+# x = 1_u16 + 2_u16          # => 3
+# -100_i8 + 200              # => 100
+# 100_i8 &+ 100_i8           # => -56
+# 300.to_u8?                 # => nil
+# 300.unsafe_to_u8           # => 44
+# 127.9.to_i8                # => 127
+# 0b1011_u8.popcount         # => 3
+# 1234.digits                # => [4, 3, 2, 1]
+# 12.gcd(18)                 # => 6
+# 255_u16.to_s(16)           # => "ff"
+# -1_i8 == 255_u8            # => false
+# ```
+#
+# Every pair of integer types adds, subtracts, multiplies, compares and
+# converts; each type has `//`, `%`, `<<`, `>>`, `abs`, unary `-` and a
+# printer; and every integer has:
+#
+# * the conversions `to_i8` ... `to_u128` (and `to_i`, `to_u`), each in
+#   three forms: checked, `?` and `unsafe_`;
+# * the wrapping operators `&+`, `&-`, `&*`;
+# * the bit counts `popcount`, `leading_zeros_count`,
+#   `trailing_zeros_count`, `bit_length`, `bit`, `bits_set?`, `~`;
+# * `gcd`, `lcm`, `digits`, `<=>` against any integer, and `chr`.
+#
+# Mixed arithmetic is computed on the two exact values and answers the
+# receiver's type: `-100_i8 + 200` is the `Int8` 100. Comparisons between
+# types are exact too, signed against unsigned included.
+#
+# **How it fails.** Arithmetic whose answer leaves the type panics with
+# "arithmetic overflow"; the `&+` family wraps instead, keeping the low
+# bits. A conversion that does not fit panics the same way; the `to_i8?`
+# family answers nil instead, and the `unsafe_to_i8` family keeps the low
+# bits. A double converts by truncating first, so `127.9.to_i8` is 127 and
+# `(-0.5).to_u16` is 0, and what is refused is a truncation the type does
+# not hold, NaN and the infinities. `//` and `%` by zero panic "division by
+# zero" / "modulo by zero". `digits` of a negative number or in a base
+# under 2, `chr` of a surrogate or past 0x10FFFF, and `to_s` in a base
+# outside 2..36 panic with a sentence. For values that come from input,
+# use the `?` conversions and check before dividing.
+#
+# Integer `//` rounds toward zero and `%` takes the receiver's sign
+# (`-7 // 2` is -3, `-7 % 2` is -1), unlike `Float64`'s floored `//` and
+# `%` in std/float.
+#
+# There is no `Int32::MAX`: the edges of a type are its literals, and that
+# holds for every type here. Against a double every integer compares
+# exactly, `<=>` included: `9007199254740993_i128 == 9007199254740992.0` is
+# false. For integers of any size, see `BigInt` in std/big.
+
+@[Unsafe("conversions between the integer widths are compiler primitives")]
+module std/int
+
 # The prelude declares arithmetic, comparison and conversion primitives for
 # its four integer types and `Float64` only; a literal `1_u16` exists, but
 # `1_u16 + 1_u16` has no method to land on. This module declares the rest of
 # the matrix the same way the prelude does - `@[Primitive]` annotations the
-# compiler lowers to instructions, no library underneath - so every pair of
-# integer types adds, subtracts, multiplies, compares and converts; then
-# gives each type the operators the prelude writes by hand (`//`, `%`, `<<`,
-# `>>`, `abs`, unary `-`) and a printer, and every integer the bit counts
-# (`popcount`, `leading_zeros_count`, `trailing_zeros_count`, `bit_length`,
-# `bit`), `gcd`/`lcm`, `digits`, `<=>`, and `chr` with the prelude's contract.
-#
-# What it refuses: arithmetic that leaves the type panics with "arithmetic
-# overflow" (the `&+` family wraps instead); a conversion that does not fit
-# panics the same way, the `to_i8?` family answers nil instead, and the
-# `unsafe_to_i8` family keeps the low bits; a double
-# converts by truncating first, so `127.9.to_i8` is 127 and `(-0.5).to_u16`
-# is 0, and what is refused is a truncation the type does not hold; `//` and
-# `%` by zero panic "division by zero" / "modulo by zero"; `digits` of a
-# negative number, a base under 2, a `chr` of a surrogate or past
-# 0x10FFFF, and a `to_s` base outside 2..36 are refused with a sentence.
-# There is no `Int32::MAX`: the edges of a type are its literals, and that
-# holds for every type here.
-#
-# Against a double every integer compares exactly, `<=>` included:
-# `9007199254740993_i128 == 9007199254740992.0` is false. The prelude's own
+# compiler lowers to instructions, no library underneath. The prelude's own
 # four (`Int32`, `Int64`, `UInt8`, `UInt64`) keep the prelude's `==` family,
 # which is exact as well and agrees with their `<=>` here.
-@[Unsafe("conversions between the integer widths are compiler primitives")]
-module std/int
 
 {% begin %}
   {% types = [
@@ -110,15 +144,40 @@ module std/int
       # form is the instruction - truncated, or extended by the sign of the
       # type it leaves - as the prelude's `unsafe_to_u8` is. A pair the
       # prelude already declares is not declared twice.
+
       {% for conv in convs %}
         {% to_name = conv[1] %}
         {% to = types.find { |t| t[0] == to_name } %}
         {% unless prelude.includes?(from[0]) && prelude_convs.includes?(conv[0]) %}
+          # The value as an `{{ to_name.id }}`. Panics with "arithmetic
+          # overflow" when it does not fit; `{{ conv[0].id }}?` answers nil
+          # instead, and `unsafe_{{ conv[0].id }}` keeps the low bits.
+          #
+          # ```iyi
+          # import std/int
+          #
+          # 300.to_i16        # => 300
+          # 1_u64.to_i8       # => 1
+          # ```
           @[::Primitive(:convert)]
           @[Raises]
           def {{ conv[0].id }} : {{ to_name.id }}
           end
 
+          # The value as an `{{ to_name.id }}`, unchecked: a narrower type
+          # keeps the low bits, a wider one is filled with the sign of the
+          # receiver's type, so a negative value becomes a large unsigned
+          # one. Never panics; use `{{ conv[0].id }}` or `{{ conv[0].id }}?`
+          # when a value that does not fit is a mistake.
+          #
+          # ```iyi
+          # import std/int
+          #
+          # 300.unsafe_to_u8        # => 44
+          # -1.unsafe_to_u8         # => 255
+          # 255_u8.unsafe_to_i8     # => -1
+          # -1_i8.unsafe_to_u32     # => 4294967295
+          # ```
           @[::Primitive(:unchecked_convert)]
           def unsafe_{{ conv[0].id }} : {{ to_name.id }}
           end
@@ -126,6 +185,15 @@ module std/int
 
         {% need_low = from[2] && (!to[2] || to[1] < from[1]) %}
         {% need_high = to[1] < from[1] || (to[1] == from[1] && to[2] && !from[2]) %}
+        # The value as an `{{ to_name.id }}`, or nil when it does not fit.
+        #
+        # ```iyi
+        # import std/int
+        #
+        # 200.to_u8?       # => 200
+        # 300.to_u8?       # => nil
+        # (-1).to_u32?     # => nil
+        # ```
         def {{ conv[0].id }}? : {{ to_name.id }}?
           {% if need_low %}
             return nil if self < {{ (to[2] ? mins[to_name] : "0").id }}_{{ from[3].id }}
@@ -138,14 +206,20 @@ module std/int
       {% end %}
 
       {% unless prelude.includes?(from[0]) %}
+        # The value as a `Float64`: exact for every width up to 64 bits'
+        # 53 significant ones; a wider value rounds to the nearest double.
         @[::Primitive(:convert)]
         def to_f : Float64
         end
 
+        # The value as a `Float64`; the same as `to_f`.
         @[::Primitive(:convert)]
         def to_f64 : Float64
         end
 
+        # The `Char` with this code point, unchecked: a surrogate or a value
+        # past 0x10FFFF makes a `Char` that is not a character. `chr` panics
+        # on those instead.
         @[::Primitive(:unchecked_convert)]
         def unsafe_chr : Char
         end
@@ -159,8 +233,18 @@ module std/int
         # here and the arithmetic below is not. Redefining a prelude
         # method is refused by name (SPEC.md R-3), which is how the split
         # announced itself.
+
         {% unless prelude_comparables.includes?(from[0]) && prelude_comparables.includes?(other[0]) %}
           {% for op in %w(== != < <= > >=) %}
+            # Compares the value `{{ op.id }}` *other*, a `{{ other[0].id }}`,
+            # as numbers, exactly, whatever the two widths and signs.
+            #
+            # ```iyi
+            # import std/int
+            #
+            # -1_i8 < 1_u64     # => true
+            # -1_i8 == 255_u8   # => false
+            # ```
             @[::Primitive(:binary)]
             def {{ op.id }}(other : {{ other[0].id }}) : Bool
             end
@@ -170,17 +254,56 @@ module std/int
         {% unless prelude.includes?(from[0]) && prelude.includes?(other[0]) %}
 
           {% for op in %w(+ - *) %}
+            # The value `{{ op.id }}` *other*, a `{{ other[0].id }}`, computed
+            # on the two exact values and answered in the receiver's type.
+            # Panics with "arithmetic overflow" when the answer does not fit;
+            # `&{{ op.id }}` wraps instead.
+            #
+            # ```iyi
+            # import std/int
+            #
+            # 1_u16 + 2_u16    # => 3
+            # -100_i8 + 200    # => 100
+            # ```
             @[::Primitive(:binary)]
             @[Raises]
             def {{ op.id }}(other : {{ other[0].id }}) : self
             end
 
+            # The value `{{ op.id }}` *other*, wrapped: the low bits of the
+            # exact answer, in the receiver's type. Never panics; for hashes,
+            # checksums and other arithmetic modulo a power of two.
+            #
+            # ```iyi
+            # import std/int
+            #
+            # 100_i8 &+ 100_i8    # => -56
+            # 0_u8 &- 1_u8        # => 255
+            # 16_u16 &* 4096_u16  # => 0
+            # ```
             @[::Primitive(:binary)]
             def &{{ op.id }}(other : {{ other[0].id }}) : self
             end
           {% end %}
 
           {% for op in %w(| & ^ unsafe_shl unsafe_shr unsafe_div unsafe_mod) %}
+            # `{{ op.id }}` of the value and *other*, a `{{ other[0].id }}`, in
+            # the receiver's type, with no check. `|`, `&` and `^` are
+            # bitwise or, and, exclusive or. `unsafe_shl` and `unsafe_shr`
+            # shift by *other* bits (`unsafe_shr` brings in the sign bit on a
+            # signed type); a count of the width or more is whatever the
+            # processor answers, so use `<<` and `>>`. `unsafe_div` and
+            # `unsafe_mod` divide toward zero with no zero or overflow check:
+            # a zero divisor is a processor fault, so use `//` and `%`.
+            #
+            # ```iyi
+            # import std/int
+            #
+            # 12_u16 | 3_u16           # => 15
+            # 12_u16 & 4_u16           # => 4
+            # 12_u16 ^ 4_u16           # => 8
+            # 7_i8.unsafe_div(2_i8)    # => 3
+            # ```
             @[::Primitive(:binary)]
             def {{ op.id }}(other : {{ other[0].id }}) : self
             end
@@ -192,7 +315,17 @@ module std/int
         {% if from[1] < 64 %}
           # Every value of the type is a double exactly, so the double's own
           # comparison is the exact one.
+
           {% for op in %w(== != < <= > >=) %}
+            # Compares the value `{{ op.id }}` the double *other*, exactly.
+            # Against NaN only `!=` is true.
+            #
+            # ```iyi
+            # import std/int
+            #
+            # 1_i8 == 1.0            # => true
+            # 2_i16 < (0.0 / 0.0)    # => false
+            # ```
             def {{ op.id }}(other : Float64) : Bool
               to_f64 {{ op.id }} other
             end
@@ -203,28 +336,47 @@ module std/int
           # before the comparison. `<=>` below compares exactly.
           # IEEE against NaN: only `!=` is true. `<=>` places NaN for
           # sorting and would answer `<` here.
+
+          # Whether the value equals the double *other* exactly, with no
+          # rounding of either; never against NaN.
+          #
+          # ```iyi
+          # import std/int
+          #
+          # 9007199254740993_i128 == 9007199254740992.0 # => false
+          # ```
           def ==(other : Float64) : Bool
             !(other != other) && (self <=> other) == 0
           end
 
+          # Whether the value differs from the double *other*, compared exactly;
+          # always against NaN.
           def !=(other : Float64) : Bool
             (other != other) || (self <=> other) != 0
           end
 
+          # Whether the value is below the double *other*, compared exactly;
+          # never against NaN.
           def <(other : Float64) : Bool
             !(other != other) && (self <=> other) == -1
           end
 
+          # Whether the value is at most the double *other*, compared exactly;
+          # never against NaN.
           def <=(other : Float64) : Bool
             return false if other != other
             c = self <=> other
             c == -1 || c == 0
           end
 
+          # Whether the value is above the double *other*, compared exactly;
+          # never against NaN.
           def >(other : Float64) : Bool
             !(other != other) && (self <=> other) == 1
           end
 
+          # Whether the value is at least the double *other*, compared exactly;
+          # never against NaN.
           def >=(other : Float64) : Bool
             return false if other != other
             c = self <=> other
@@ -233,6 +385,15 @@ module std/int
         {% end %}
 
         {% for op in %w(+ - *) %}
+          # The value `{{ op.id }}` the double *other*, as a `Float64`; the
+          # value is converted to the nearest double first.
+          #
+          # ```iyi
+          # import std/int
+          #
+          # 3_i8 + 0.5     # => 3.5
+          # 3_u16 - 1.0    # => 2.0
+          # ```
           @[::Primitive(:binary)]
           def {{ op.id }}(other : Float64) : Float64
           end
@@ -244,7 +405,16 @@ module std/int
       # prelude does not write: `x / 3.0` did not type for them, and with a
       # literal divisor the `Float32` overload took it, so `1_u8 / 3.0` was a
       # single, 0.33333334.
+
       {% unless from[0] == "Int32" || from[0] == "Int64" %}
+        # The value divided by the double *other*, as a `Float64`. Dividing
+        # by zero answers an infinity or NaN, not a panic.
+        #
+        # ```iyi
+        # import std/int
+        #
+        # 1_u8 / 3.0 # => 0.3333333333333333
+        # ```
         def /(other : Float64) : Float64
           to_f64 / other
         end
@@ -255,6 +425,19 @@ module std/int
       # the value, then its fraction decides a tie. NaN is after every
       # number, as `Float64#<=>` places it. The prelude's `Int64 == Float64`
       # is exact too, and agrees with this on every number.
+
+      # -1, 0 or 1 as the value is below, equal to or above the double
+      # *other*, compared exactly even where the integer has no double of
+      # its own. NaN counts as above every number, so against NaN the
+      # answer is -1.
+      #
+      # ```iyi
+      # import std/int
+      #
+      # 3_i8 <=> 2.5                                   # => 1
+      # 9007199254740993_i128 <=> 9007199254740992.0   # => 1
+      # 3_i8 <=> (0.0 / 0.0)                           # => -1
+      # ```
       def <=>(other : Float64) : Int32
         return -1 if other != other
         return -1 if other >= {{ float_limits[from[0]].id }}
@@ -273,18 +456,44 @@ module std/int
     {% for from in types %}
       {% unless prelude.includes?(from[0]) %}
         # The integer's comparison, exact, with the sides swapped.
+
         {% for pair in [{"==", "=="}, {"!=", "!="}, {"<", ">"}, {"<=", ">="}, {">", "<"}, {">=", "<="}] %}
+          # Compares the double `{{ pair[0].id }}` the integer *other*, a
+          # `{{ from[0].id }}`, exactly. Against NaN only `!=` is true.
+          #
+          # ```iyi
+          # import std/int
+          #
+          # 2.0 > 1_i128 # => true
+          # ```
           def {{ pair[0].id }}(other : {{ from[0].id }}) : Bool
             other {{ pair[1].id }} self
           end
         {% end %}
 
         {% for op in %w(+ - *) %}
+          # The double `{{ op.id }}` the integer *other*, a
+          # `{{ from[0].id }}`, as a `Float64`; *other* is converted to the
+          # nearest double first.
+          #
+          # ```iyi
+          # import std/int
+          #
+          # 1.5 + 2_i8 # => 3.5
+          # ```
           @[::Primitive(:binary)]
           def {{ op.id }}(other : {{ from[0].id }}) : self
           end
         {% end %}
 
+        # The double divided by the integer *other*, as a `Float64`.
+        # Dividing by zero answers an infinity or NaN, not a panic.
+        #
+        # ```iyi
+        # import std/int
+        #
+        # 1.5.fdiv(2_i16) # => 0.75
+        # ```
         @[::Primitive(:binary)]
         def fdiv(other : {{ from[0].id }}) : self
         end
@@ -300,6 +509,7 @@ module std/int
     # once checked on the untruncated value and both were refused. NaN and
     # the infinities are refused. The prelude's own five (`to_i`, `to_i32`,
     # `to_i64`, `to_u8`, `to_u64`) are the compiler's and say the same.
+
     {% for conv in convs %}
       {% if conv[1] == "Int128" || conv[1] == "UInt128" %}
         # Not the instruction: a double to a 128-bit integer is a call
@@ -307,6 +517,17 @@ module std/int
         # (SPEC.md III.9) does not link. The mantissa and exponent are
         # read off the bits and shifted into place instead; the caller
         # has already refused what does not fit.
+
+        # The double as an `{{ conv[1].id }}`, truncated toward zero with no
+        # check. Only a value whose truncation fits has a meaningful answer:
+        # past the range, NaN and the infinities answer an arbitrary value,
+        # not the nearest bound. Use `{{ conv[0].id }}`, which panics.
+        #
+        # ```iyi
+        # import std/int
+        #
+        # 2.7.unsafe_to_i128 # => 2
+        # ```
         def unsafe_{{ conv[0].id }} : {{ conv[1].id }}
           bits = IyiFloatText.bits_of(self)
           biased = ((bits >> 52) & 0x7ff_u64).to_i32
@@ -329,12 +550,37 @@ module std/int
         # The prelude declares the unchecked form for its own five, as it
         # declares the checked one, so declaring it here too would be R-3's
         # duplicate.
+
+        # The double as an `{{ conv[1].id }}`, truncated toward zero with no
+        # check: past the type's range it is the nearest bound, and NaN is
+        # 0. Never panics; use `{{ conv[0].id }}` when an out-of-range
+        # value is a mistake.
+        #
+        # ```iyi
+        # import std/int
+        #
+        # (-2.7).unsafe_to_i8        # => -2
+        # 1e10.unsafe_to_i8          # => 127
+        # (-1e10).unsafe_to_i8       # => -128
+        # (0.0 / 0.0).unsafe_to_i16  # => 0
+        # ```
         @[::Primitive(:unchecked_convert)]
         def unsafe_{{ conv[0].id }} : {{ conv[1].id }}
         end
       {% end %}
 
       {% unless prelude_convs.includes?(conv[0]) %}
+        # The double as an `{{ conv[1].id }}`, truncated toward zero. Panics
+        # with "arithmetic overflow" when the truncation does not fit, and
+        # for NaN and the infinities; check `finite?` and the range first
+        # for a value from input, or use `unsafe_{{ conv[0].id }}`.
+        #
+        # ```iyi
+        # import std/int
+        #
+        # 127.9.to_i8     # => 127
+        # (-0.5).to_u16   # => 0
+        # ```
         def {{ conv[0].id }} : {{ conv[1].id }}
           if self != self || {{ float_refuse_low[conv[1]].id }} || self >= {{ float_limits[conv[1]].id }}
             raise "arithmetic overflow"
@@ -355,6 +601,19 @@ module std/int
       {% unless name == "Int32" || name == "Int64" || name == "UInt64" %}
         # The zero is checked here rather than left to the processor, which
         # reports an integer division by zero as a floating-point fault.
+
+        # The quotient rounded toward zero; `%` is the remainder that goes
+        # with it. Unlike `Float64#//`, which floors, `-7_i8 // 2_i8` is
+        # -3. Panics with "division by zero" when *other* is zero, and with
+        # "arithmetic overflow" for the smallest value divided by -1, whose
+        # answer does not fit.
+        #
+        # ```iyi
+        # import std/int
+        #
+        # 7_u16 // 2_u16    # => 3
+        # -7_i8 // 2_i8     # => -3
+        # ```
         def //(other : {{ name.id }}) : {{ name.id }}
           raise "division by zero" if other == 0
           {% if signed %}
@@ -365,6 +624,16 @@ module std/int
           unsafe_div(other)
         end
 
+        # The remainder of `//`, with the sign of the receiver:
+        # `-7_i8 % 2_i8` is -1. Panics with "modulo by zero" when *other* is
+        # zero; the smallest value modulo -1 is 0.
+        #
+        # ```iyi
+        # import std/int
+        #
+        # 7_i8 % 3_i8     # => 1
+        # -7_i8 % 2_i8    # => -1
+        # ```
         def %(other : {{ name.id }}) : {{ name.id }}
           raise "modulo by zero" if other == 0
           {% if signed %}
@@ -379,10 +648,34 @@ module std/int
         # A shift by the width or more answers zero (or the sign, shifting a
         # negative value right), which the processor does not promise, and a
         # negative count shifts the other way, as the prelude's `Int32` does.
+
+        # The value shifted left by *count* bits, kept to the type's width:
+        # bits shifted out are lost, never a panic. A count of the width or
+        # more answers 0; a negative count shifts right.
+        #
+        # ```iyi
+        # import std/int
+        #
+        # 1_u16 << 3     # => 8
+        # 1_u16 << 16    # => 0
+        # 4_u16 << -1    # => 2
+        # ```
         def <<(count : Int32) : {{ name.id }}
           count < 0 ? self >> (0 - count) : (count >= {{ bits }} ? 0_{{ suffix.id }} : unsafe_shl(count))
         end
 
+        # The value shifted right by *count* bits. A signed value brings in
+        # its sign, so a negative value stays negative. A count of the width
+        # or more answers 0, or -1 for a negative value; a negative count
+        # shifts left.
+        #
+        # ```iyi
+        # import std/int
+        #
+        # -8_i16 >> 1    # => -4
+        # -8_i16 >> 20   # => -1
+        # 4_u16 >> -1    # => 8
+        # ```
         def >>(count : Int32) : {{ name.id }}
           {% if signed %}
             count < 0 ? self << (0 - count) : (count >= {{ bits }} ? (self < 0 ? -1_{{ suffix.id }} : 0_{{ suffix.id }}) : unsafe_shr(count))
@@ -392,14 +685,20 @@ module std/int
         end
 
         {% if signed %}
+          # The value negated. Panics with "arithmetic overflow" for the
+          # smallest value of the type, `-(-128_i8)`, which has no positive
+          # twin.
           def - : {{ name.id }}
             0_{{ suffix.id }} - self
           end
 
+          # The value without its sign. Panics with "arithmetic overflow"
+          # for the smallest value of the type, which has no positive twin.
           def abs : {{ name.id }}
             self < 0 ? -self : self
           end
         {% else %}
+          # The value itself: an unsigned value has no sign.
           def abs : {{ name.id }}
             self
           end
@@ -409,14 +708,27 @@ module std/int
       {% unless prelude.includes?(name) %}
         {% if bits < 64 %}
           # Fits an `Int64`: the prelude's printer.
+
+          # The value in decimal.
           def to_s : String
             to_i64.to_s
           end
 
+          # The value in *base*, 2 to 36, digits past 9 as lowercase
+          # letters and a negative value with a leading `-`. Panics with
+          # "base out of range" for any other base.
+          #
+          # ```iyi
+          # import std/int
+          #
+          # 255_u16.to_s(16)      # => "ff"
+          # (-255_i16).to_s(16)   # => "-ff"
+          # ```
           def to_s(base : Int32) : String
             to_i64.to_s(base)
           end
 
+          # A hash code for the value: equal values hash alike.
           def hash : Int32
             {% if bits < 32 || signed %} to_i32 {% else %} unsafe_shr(1).to_i32 ^ (self & 1).to_i32 {% end %}
           end
@@ -424,10 +736,22 @@ module std/int
           # Digits backward, the negative magnitude divided rather than
           # negated so the smallest value prints (its negation is not one of
           # the type).
+
+          # The value in decimal, the smallest value of a signed type
+          # included.
           def to_s : String
             to_s(10)
           end
 
+          # The value in *base*, 2 to 36, digits past 9 as lowercase
+          # letters and a negative value with a leading `-`. Panics with
+          # "base out of range" for any other base.
+          #
+          # ```iyi
+          # import std/int
+          #
+          # 340282366920938463463374607431768211455_u128.to_s(16) # => "ffffffffffffffffffffffffffffffff"
+          # ```
           def to_s(base : Int32) : String
             raise "base out of range" if base < 2 || base > 36
             return "0" if self == 0
@@ -463,6 +787,7 @@ module std/int
             end
           end
 
+          # A hash code for the value: equal values hash alike.
           def hash : Int32
             mix = (self ^ unsafe_shr(64)) & 18446744073709551615_u64
             mix = mix ^ mix.unsafe_shr(32)
@@ -474,6 +799,17 @@ module std/int
       # --- the bits, counted with a logical shift for every type ----------
       # A negative value has its sign bits counted: `(-1).popcount` is 32,
       # one loop of the type's width.
+
+      # The number of 1 bits in the value. A negative value is counted in
+      # two's complement across the type's width: `(-1_i16).popcount` is
+      # 16.
+      #
+      # ```iyi
+      # import std/int
+      #
+      # 0b1011_u8.popcount   # => 3
+      # (-1_i16).popcount    # => 16
+      # ```
       def popcount : Int32
         count = 0
         i = 0
@@ -484,6 +820,15 @@ module std/int
         count
       end
 
+      # The number of 0 bits above the highest 1 bit, in the type's width;
+      # the whole width for zero, and 0 for a negative value.
+      #
+      # ```iyi
+      # import std/int
+      #
+      # 1_u32.leading_zeros_count   # => 31
+      # 0_u8.leading_zeros_count    # => 8
+      # ```
       def leading_zeros_count : Int32
         i = {{ bits }} - 1
         while i >= 0
@@ -493,6 +838,15 @@ module std/int
         {{ bits }}
       end
 
+      # The number of 0 bits below the lowest 1 bit; the type's width for
+      # zero.
+      #
+      # ```iyi
+      # import std/int
+      #
+      # 8_u32.trailing_zeros_count   # => 3
+      # 0_u32.trailing_zeros_count   # => 32
+      # ```
       def trailing_zeros_count : Int32
         i = 0
         while i < {{ bits }}
@@ -513,6 +867,15 @@ module std/int
         {% end %}
       end
 
+      # The bitwise complement, every bit flipped: `-x - 1` on a signed
+      # type, the largest value less `x` on an unsigned one.
+      #
+      # ```iyi
+      # import std/int
+      #
+      # ~5_u8    # => 250
+      # ~5_i8    # => -6
+      # ```
       def ~ : {{ name.id }}
         {% if signed %}
           self ^ -1_{{ suffix.id }}
@@ -530,15 +893,42 @@ struct ::Int
   # `Int64` beside an `Int32` did not type, and once `std/traits` added
   # `Int32#<=>(Int32)` the literal in `1 <=> 1_i64` cast to that and to
   # `Float64` both: "ambiguous call" where the other library answers 0.
+
+  # -1, 0 or 1 as the value is below, equal to or above *other*, an
+  # integer of any type, compared exactly.
+  #
+  # ```iyi
+  # import std/int
+  #
+  # 5 <=> 7_i64      # => -1
+  # 255_u8 <=> -1_i8 # => 1
+  # ```
   def <=>(other : ::Int) : Int32
     self < other ? -1 : (self > other ? 1 : 0)
   end
 
-  # Bit `n`, 0 or 1; a bit past the width is 0 (or the sign).
+  # Bit *n* of the value, 0 or 1, counting from the least significant
+  # bit, 0; a bit past the width is 0, or 1 for a negative value.
+  #
+  # ```iyi
+  # import std/int
+  #
+  # 6.bit(1)            # => 1
+  # 6.bit(0)            # => 0
+  # (-1_i8).bit(100)    # => 1
+  # ```
   def bit(n : Int32) : Int32
     ((self >> n) & 1).to_i32
   end
 
+  # Whether every bit set in *mask* is set in the value.
+  #
+  # ```iyi
+  # import std/int
+  #
+  # 0b1110.bits_set?(0b0110)  # => true
+  # 0b1010.bits_set?(0b0110)  # => false
+  # ```
   def bits_set?(mask : self) : Bool
     (self & mask) == mask
   end
@@ -548,6 +938,19 @@ struct ::Int
   # Taking `abs` first refused the minimum, and `(-2147483648).gcd(6)`
   # panicked "arithmetic overflow" where `Math.gcd` answered 2. Only
   # gcd(minimum, 0), whose answer does not fit, overflows.
+
+  # The greatest common divisor of the value and *other*, never negative;
+  # `x.gcd(0)` is `x.abs` and `0.gcd(0)` is 0. The smallest value of a
+  # signed type works too, except with 0, whose answer does not fit and
+  # panics with "arithmetic overflow".
+  #
+  # ```iyi
+  # import std/int
+  #
+  # 12.gcd(18)           # => 6
+  # (-12).gcd(18)        # => 6
+  # (-128_i8).gcd(6_i8)  # => 2
+  # ```
   def gcd(other : self) : self
     zero = self - self
     signed = zero &- 1 < zero
@@ -561,13 +964,32 @@ struct ::Int
     signed ? zero - a : a
   end
 
+  # The least common multiple of the value and *other*, never negative;
+  # 0 when either is 0. Panics with "arithmetic overflow" when it does not
+  # fit the type.
+  #
+  # ```iyi
+  # import std/int
+  #
+  # 4.lcm(6)      # => 12
+  # (-4).lcm(6)   # => 12
+  # ```
   def lcm(other : self) : self
     return self - self if self == 0 || other == 0
     (abs // gcd(other)) * other.abs
   end
 
-  # The digits, least significant first: `1234.digits` is `[4, 3, 2, 1]`.
-  # A negative number has no digits in this sense and is refused.
+  # The digits of the value in *base*, least significant first: `[0]` for
+  # zero. Panics with "base out of range" for a base under 2, and with
+  # "digits of a negative number" for a negative value.
+  #
+  # ```iyi
+  # import std/int
+  #
+  # 1234.digits        # => [4, 3, 2, 1]
+  # 255.digits(16)     # => [15, 15]
+  # 0.digits           # => [0]
+  # ```
   def digits(base : Int32 = 10) : Array(Int32)
     raise "base out of range: #{base}" if base < 2
     raise "digits of a negative number: #{self}" if self < 0
@@ -585,6 +1007,17 @@ struct ::Int
   # for every integer type, every code point but the surrogates. It stopped
   # at ASCII after the prelude's had moved on, so `233.chr` was 'é' and
   # `233_i64.chr` panicked "233 is out of char range".
+
+  # The character with this code point. Panics with "N is out of char
+  # range" for a negative value, a surrogate (0xD800 to 0xDFFF) or a value
+  # past 0x10FFFF.
+  #
+  # ```iyi
+  # import std/int
+  #
+  # 233_i64.chr    # => 'é'
+  # 65_u8.chr      # => 'A'
+  # ```
   def chr : Char
     raise "#{self} is out of char range" if self < 0 || self > 0x10FFFF || (self >= 0xD800 && self <= 0xDFFF)
     to_i32.unsafe_chr

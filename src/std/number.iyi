@@ -1,5 +1,56 @@
+# Rounding modes, and the arithmetic every number type shares: its zero
+# and one, `abs`, `sign`, `divmod` and the sign tests.
+#
+# ```iyi
+# import std/number::{RoundingMode}
+#
+# 2.5.round(RoundingMode::TiesEven)        # => 2.0
+# 2.5.round(RoundingMode::TiesAway)        # => 3.0
+# (-2.7).round(RoundingMode::ToZero)       # => -2.0
+# 2.675.round(2, RoundingMode::TiesAway)   # => 2.68
+# 1250.0.round(-2, RoundingMode::TiesEven) # => 1200.0
+# (-5).abs                                 # => 5
+# (-2.5).sign                              # => -1
+# 7.divmod(2)                              # => {3, 1}
+# Int64.multiplicative_identity            # => 1
+# ```
+#
+# * `RoundingMode`: how `Float64#round` breaks ties or which way it rounds;
+# * `Float64#round(mode)` and `Float64#round(digits, mode)`: rounding to a
+#   whole number or to places in a chosen mode;
+# * on every `Number`: `zero`, `additive_identity`,
+#   `multiplicative_identity`, `abs`, `abs2`, `sign`, `zero?`, `positive?`,
+#   `negative?`, `divmod`.
+#
+# Nothing here answers an error. Rounding a NaN or an infinity answers it
+# unchanged. Integer arithmetic past the type's range panics, as
+# everywhere in iyi: `abs` of the smallest `Int32`, -2147483648, has no
+# `Int32` and panics.
+#
+# This module gives `Float64` its modes; `Float32` gets `round(mode)` from
+# std/float. The integer and float operators themselves are in the prelude,
+# std/int and std/float.
+
 module std/number
 
+# How a float is rounded to a whole number or to places.
+#
+# * `TiesEven`: to the nearest, a half to the even neighbour (the
+#   prelude's `round`);
+# * `TiesAway`: to the nearest, a half away from zero;
+# * `ToZero`: towards zero, dropping the fraction;
+# * `ToPositive`: up, towards positive infinity (`ceil`);
+# * `ToNegative`: down, towards negative infinity (`floor`).
+#
+# ```iyi
+# import std/number::{RoundingMode}
+#
+# (-1.5).round(RoundingMode::TiesEven)   # => -2.0
+# (-1.5).round(RoundingMode::TiesAway)   # => -2.0
+# (-1.5).round(RoundingMode::ToZero)     # => -1.0
+# (-1.5).round(RoundingMode::ToPositive) # => -1.0
+# (-1.5).round(RoundingMode::ToNegative) # => -2.0
+# ```
 pub enum RoundingMode
   TiesEven
   TiesAway
@@ -16,61 +67,122 @@ end
 # file. The prelude's zeros (src/iyi/number.iyi) and std/traits' are the
 # type's own and come first.
 struct ::Number
+  # The type's zero, `0` of its own width: `Int8.zero` is `0_i8`.
+  #
+  # ```iyi
+  # import std/number
+  #
+  # Int32.zero         # => 0
+  # Float64.zero       # => 0.0
+  # ```
   def self.zero : self
     {{ ("0_" + @type.name.stringify[0..0].downcase + @type.name.stringify.split("t").last).id }}
   end
 
+  # The value that adding leaves a number unchanged by: the type's `zero`.
   def self.additive_identity : self
     zero
   end
 
+  # The value that multiplying leaves a number unchanged by: the type's
+  # one, `1_i64` for `Int64`.
   def self.multiplicative_identity : self
     {{ ("1_" + @type.name.stringify[0..0].downcase + @type.name.stringify.split("t").last).id }}
   end
 
+  # The number itself: unary plus, so `+x` reads as `-x` does.
   def + : self
     self
   end
 
+  # The number without its sign. On an integer type the most negative
+  # value has no positive twin and panics, `-2147483648.abs` for `Int32`.
   def abs : self
     self < 0 ? -self : self
   end
 
+  # The number times itself, the square of its absolute value.
   def abs2 : self
     self * self
   end
 
+  # -1 for a negative number, 0 for zero, 1 for a positive one. A NaN is
+  # neither below nor equal to zero and answers 1.
+  #
+  # ```iyi
+  # import std/number
+  #
+  # (-3).sign        # => -1
+  # 0.0.sign         # => 0
+  # (0.0 / 0.0).sign # => 1
+  # ```
   def sign : Int32
     self < 0 ? -1 : (self == 0 ? 0 : 1)
   end
 
+  # Whether the number equals zero; `-0.0` does.
   def zero? : ::Bool
     self == 0
   end
 
+  # Whether the number is above zero. Zero and NaN are not.
   def positive? : ::Bool
     self > 0
   end
 
+  # Whether the number is below zero. `-0.0` and NaN are not.
   def negative? : ::Bool
     self < 0
   end
 
+  # The quotient `self // number` and the remainder `self % number`, as a
+  # tuple. On integers both are the prelude's, which round the quotient
+  # towards zero, so the remainder takes the sign of the receiver. On a
+  # float, `//` needs std/float. A zero integer *number* panics.
+  #
+  # ```iyi
+  # import std/number
+  #
+  # 7.divmod(2)    # => {3, 1}
+  # (-7).divmod(2) # => {-3, -1}
+  # ```
   def divmod(number)
     q = (self // number)
     r = self % number
     {q, r}
   end
 
-  # An integer is already whole: every mode answers self. `Float64` names
-  # the mode below; `round` with no arguments is the prelude's, a tie to
-  # the even one, which is `TiesEven`.
+  # The number rounded to a whole number in *mode*. An integer is already
+  # whole, so on an integer every mode answers self. `Float64` and (with
+  # std/float) `Float32` round in the mode asked for; `round` with no
+  # arguments is the prelude's, a tie to the even one, which is
+  # `TiesEven`.
+  #
+  # ```iyi
+  # import std/number::{RoundingMode}
+  #
+  # 5.round(RoundingMode::ToZero) # => 5
+  # ```
   def round(mode : Std::Number::RoundingMode = Std::Number::RoundingMode.new(0)) : self
     self
   end
 end
 
 struct ::Float64
+  # The number rounded to a whole number in *mode* (see `RoundingMode`).
+  # A NaN, an infinity, a zero (with its sign) and a number of 2^53 or more,
+  # already whole, answer themselves.
+  #
+  # ```iyi
+  # import std/number::{RoundingMode}
+  #
+  # 2.5.round(RoundingMode::TiesEven)       # => 2.0
+  # 3.5.round(RoundingMode::TiesEven)       # => 4.0
+  # (-2.5).round(RoundingMode::TiesAway)    # => -3.0
+  # 2.1.round(RoundingMode::ToPositive)     # => 3.0
+  # (-2.1).round(RoundingMode::ToNegative)  # => -3.0
+  # (-0.0).round(RoundingMode::TiesAway)    # => -0.0
+  # ```
   def round(mode : Std::Number::RoundingMode) : Float64
     return self if self != self || abs >= 9007199254740992.0
     # A zero is its own answer in every mode, sign and all: `-0.0 < 0.0`
@@ -114,6 +226,27 @@ struct ::Float64
   # tens, hundreds, ..., dividing by the scale first as the prelude's
   # `round(digits)` does.
   # Past a double's range the answer is at hand, as for the prelude's.
+
+  # The number rounded to *digits* places after the point in *mode*. A
+  # negative *digits* rounds to tens, hundreds and so on; zero is
+  # `round(mode)`. The number is multiplied by a power of ten and the
+  # product rounded: `2.675` is stored just under 2.675, but times 100 the
+  # product rounds to exactly 267.5, so `TiesAway` takes it up. A NaN or
+  # infinity answers itself, and so does a number too large to have places
+  # left. Rounding to a power of ten past a double's range
+  # (`round(-400, ...)`) answers a zero with the number's sign, except that
+  # `ToPositive` takes a positive number to infinity and `ToNegative` a
+  # negative one to minus infinity.
+  #
+  # ```iyi
+  # import std/number::{RoundingMode}
+  #
+  # 2.675.round(2, RoundingMode::TiesAway)      # => 2.68
+  # 1250.0.round(-2, RoundingMode::TiesEven)    # => 1200.0
+  # 1250.0.round(-2, RoundingMode::TiesAway)    # => 1300.0
+  # 1.5e300.round(-400, RoundingMode::ToPositive) # => Infinity
+  # 1.5e300.round(-400, RoundingMode::ToZero)   # => 0.0
+  # ```
   def round(digits : Int32, mode : Std::Number::RoundingMode) : Float64
     return round(mode) if digits == 0
     if digits < 0

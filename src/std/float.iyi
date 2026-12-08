@@ -1,18 +1,35 @@
-# `Float32`, made a number, and what `Float64` still lacked.
+# `Float32` as a full number type, and what `Float64` lacks in the prelude:
+# floored `%` and `//`, `remainder`, `trunc`, a total order, the NaN and
+# infinity tests, and the limits as constants.
 #
-# The prelude's float is `Float64`: `1.5`, arithmetic, comparisons, `floor`,
-# `ceil`, `round`, `abs`, `**` and the shortest decimal that reads back as
-# the same double. A `Float32` literal, `1.5_f32`, exists but had no method
-# to land on. This module declares the `@[Primitive]` matrix for it the way
-# the prelude does for `Float64` - arithmetic, comparisons and conversions
-# against every numeric type, instructions and nothing underneath - and
-# gives it `abs`, `floor`, `ceil`, `round`, `trunc`, unary `-`, `%`, `//`,
-# `remainder`, `<=>` (a total order, NaN last), `nan?`, `infinite?`, `finite?`, the constants `NAN`,
-# `INFINITY`, `MIN`, `MAX`, `EPSILON`, `MIN_POSITIVE`, and a printer of its
-# own: the shortest decimal that reads back as the same *single*, on the
-# prelude's exact bignum, so `0.1_f32` prints `0.1` and `Float32::MAX`
-# prints `3.4028235e+38`. `Float64` gets the same constants, `trunc`, unary
-# `-`, `%`, `//`, `remainder`, `<=>` and the three predicates.
+# ```iyi
+# import std/float
+#
+# x = 1.5_f32 * 3              # => 4.5
+# 0.1_f32                      # => 0.1
+# 0.1_f32.to_f64               # => 0.10000000149011612
+# (-7.5) % 2.0                 # => 0.5
+# (-7.5).remainder(2.0)        # => -1.5
+# (-7.5) // 2.0                # => -4.0
+# 255.5_f32.to_u8              # => 255
+# 1e300.to_f32                 # => Infinity
+# Float64::INFINITY.infinite?  # => 1
+# 7 / 2                        # => 3.5
+# ```
+#
+# The prelude's float is `Float64`: `1.5`, arithmetic, comparisons,
+# `floor`, `ceil`, `round`, `abs`, `**` and the shortest decimal that reads
+# back as the same double. This module adds:
+#
+# * on `Float32`: arithmetic, comparisons and conversions against every
+#   numeric type, `abs`, `floor`, `ceil`, `round`, `trunc`, `**`, and a
+#   printer of its own, the shortest decimal that reads back as the same
+#   single: `0.1_f32` prints `0.1`, `Float32::MAX` prints `3.4028235e+38`;
+# * on both floats: unary `-`, `%`, `//`, `remainder`, `trunc`, `<=>` (a
+#   total order, NaN last), `nan?`, `infinite?`, `finite?`, and
+#   the constants `NAN`, `INFINITY`, `MIN`, `MAX`, `EPSILON`, `MIN_POSITIVE`;
+# * on every integer: `to_f32`, arithmetic and comparisons with a
+#   `Float32`, and `/` by any integer, which answers a `Float64`.
 #
 # Mixed arithmetic answers the receiver's type, as the prelude's does:
 # `1_u16 + 1.5_f32` is a `Float32`, `1.5 + 1.5_f32` a `Float64`, and
@@ -20,18 +37,28 @@
 # compared with an integer is compared exactly, on the double it is:
 # `16777217 == 16777216.0_f32` is false.
 #
-# `%` is the floored modulo, its sign the divisor's, as `Float#%` has meant
-# where the name comes from, and so is the zero it answers: `-0.0 % 1.0` is
-# `0.0`; `remainder` is the truncated one, its sign the dividend's; `//` is
-# the floored quotient, so `divmod` answers what Python's does. All exact:
-# no `x - y * q` that rounds. Either by zero panics "modulo by zero" or
-# "division by zero". A conversion to an integer truncates and then refuses
-# what the truncation does not hold ("arithmetic overflow"): `255.5_f32.to_u8`
-# is 255, NaN and the infinities are refused. Narrowing a double to a
-# single overflows to the infinity of its sign, as the single's own
-# arithmetic does, and so does `2.0_f32 ** 128`.
+# `%` is the floored modulo, its sign the divisor's, and so is the zero it
+# answers: `-0.0 % 1.0` is `0.0`; `remainder` is the truncated one, its
+# sign the dividend's; `//` is the floored quotient, so `divmod` answers
+# what Python's does. All exact: no `x - y * q` that rounds.
+#
+# What panics: `%`, `//` and `remainder` by zero ("modulo by zero",
+# "division by zero"), and a conversion to an integer whose truncation the
+# integer does not hold ("arithmetic overflow"): `255.5_f32.to_u8` is 255,
+# `256.0_f32.to_u8`, NaN and the infinities panic. Check `finite?` and the
+# range before converting a float that comes from input. Plain `/` and
+# `fdiv` by zero answer an infinity or NaN, as IEEE says. Narrowing a
+# double to a single overflows to the infinity of its sign, as the single's
+# own arithmetic does, and so does `2.0_f32 ** 128`.
+
 @[Unsafe("conversions between the float widths and the integers are compiler primitives")]
 module std/float
+
+# A `Float32` literal, `1.5_f32`, exists but had no method to land on. This
+# module declares the `@[Primitive]` matrix for it the way the prelude does
+# for `Float64` - arithmetic, comparisons and conversions against every
+# numeric type, instructions and nothing underneath. `%` is the floored
+# modulo as `Float#%` has meant where the name comes from.
 
 import std/int
 import std/number
@@ -76,14 +103,24 @@ import std/number
   {% wide_ints = %w(Int64 UInt64 Int128 UInt128) %}
 
   struct ::Float32
+    # The single as a `Float64`, exactly: every single is a double. The
+    # digits a double prints may be more than the single's.
+    #
+    # ```iyi
+    # import std/float
+    #
+    # 0.1_f32.to_f # => 0.10000000149011612
+    # ```
     @[::Primitive(:convert)]
     def to_f : Float64
     end
 
+    # The single as a `Float64`, exactly; the same as `to_f`.
     @[::Primitive(:convert)]
     def to_f64 : Float64
     end
 
+    # The single itself.
     @[::Primitive(:convert)]
     def to_f32 : Float32
     end
@@ -92,6 +129,17 @@ import std/number
     # `255.5_f32.to_u8` is 255 and `(-0.5_f32).to_u8` is 0. The instruction
     # is std/int's, on the double every single is exactly.
     {% for conv in int_convs %}
+      # The single as an `{{ conv[1].id }}`, truncated toward zero. Panics
+      # with "arithmetic overflow" when the truncation does not fit in
+      # `{{ conv[1].id }}`, and for NaN and the infinities.
+      #
+      # ```iyi
+      # import std/float
+      #
+      # 255.5_f32.to_u8     # => 255
+      # (-0.5_f32).to_u8    # => 0
+      # (-2.7_f32).to_i32   # => -2
+      # ```
       def {{ conv[0].id }} : {{ conv[1].id }}
         wide = to_f64
         if wide != wide || {{ float_refuse_low[conv[1]].id }} || wide >= {{ float_limits[conv[1]].id }}
@@ -103,6 +151,10 @@ import std/number
 
     {% for num in %w(Float64 Float32) %}
       {% for op in %w(== != < <= > >=) %}
+        # Compares the single `{{ op.id }}` *other*, a `{{ num.id }}`, by
+        # IEEE's rules: exactly, on the double the single is, and false
+        # against NaN except for `!=`. `0.1 == 0.1_f32` is false: the two
+        # are different numbers near a tenth.
         @[::Primitive(:binary)]
         def {{ op.id }}(other : {{ num.id }}) : Bool
         end
@@ -117,6 +169,15 @@ import std/number
     {% for int in ints %}
       {% if wide_ints.includes?(int) %}
         {% for pair in [{"==", "c == 0"}, {"!=", "c != 0"}, {"<", "c == 1"}, {"<=", "c == 1 || c == 0"}, {">", "c == -1"}, {">=", "c == -1 || c == 0"}] %}
+          # Compares the single `{{ pair[0].id }}` the integer *other*
+          # exactly, without rounding *other* to a float first. Against
+          # NaN only `!=` is true.
+          #
+          # ```iyi
+          # import std/float
+          #
+          # 9007199254740993_i64 == 9007199254740992.0_f32 # => false
+          # ```
           def {{ pair[0].id }}(other : {{ int.id }}) : Bool
             # IEEE against NaN: only `!=` is true. `<=>` places NaN for
             # sorting and would answer the wrong way here.
@@ -127,6 +188,16 @@ import std/number
         {% end %}
       {% else %}
         {% for op in %w(== != < <= > >=) %}
+          # Compares the single `{{ op.id }}` the integer *other* exactly:
+          # both as doubles, which hold them without rounding. Against NaN
+          # only `!=` is true.
+          #
+          # ```iyi
+          # import std/float
+          #
+          # 16777217 == 16777216.0_f32 # => false
+          # 1.5_f32 < 2                # => true
+          # ```
           def {{ op.id }}(other : {{ int.id }}) : Bool
             to_f64 {{ op.id }} other.to_f64
           end
@@ -136,16 +207,44 @@ import std/number
 
     {% for num in nums + %w(Float32) %}
       {% for op in %w(+ - *) %}
+        # The single `{{ op.id }}` *other*, a `{{ num.id }}`, answered as
+        # a `Float32`. Past the single's range the answer is an infinity.
+        #
+        # ```iyi
+        # import std/float
+        #
+        # 1.5_f32 + 2     # => 3.5
+        # 0.1_f32 + 0.1   # => 0.2
+        # 0.1_f32 * 3     # => 0.3
+        # ```
         @[::Primitive(:binary)]
         def {{ op.id }}(other : {{ num.id }}) : self
         end
       {% end %}
 
+      # The single divided by *other*, a `{{ num.id }}`, as a `Float32`.
+      # Dividing by zero answers an infinity or NaN, not a panic.
+      #
+      # ```iyi
+      # import std/float
+      #
+      # 1.5_f32.fdiv(2) # => 0.75
+      # 1.5_f32.fdiv(0) # => Infinity
+      # ```
       @[::Primitive(:binary)]
       def fdiv(other : {{ num.id }}) : self
       end
     {% end %}
 
+    # The single divided by *other*. Dividing by zero answers an infinity
+    # or NaN, not a panic.
+    #
+    # ```iyi
+    # import std/float
+    #
+    # 1.0_f32 / 3.0_f32 # => 0.33333334
+    # 1.5_f32 / 0.0_f32 # => Infinity
+    # ```
     @[::Primitive(:binary)]
     def /(other : Float32) : Float32
     end
@@ -157,26 +256,60 @@ import std/number
         # The instruction, unchecked: a double past the single's range
         # narrows to the infinity of its sign, as `Float32::MAX * 2.0_f32`
         # answers. It used to panic "arithmetic overflow" here alone.
+
+        # The double rounded to the nearest single. A double past the
+        # single's range becomes the infinity of its sign; NaN stays NaN.
+        #
+        # ```iyi
+        # import std/float
+        #
+        # 0.1.to_f32    # => 0.1
+        # 1e300.to_f32  # => Infinity
+        # ```
         @[::Primitive(:unchecked_convert)]
         def to_f32 : Float32
         end
 
         {% for op in %w(== != < <= > >=) %}
+          # Compares the double `{{ op.id }}` the single *other* by IEEE's
+          # rules, exactly: the single is widened, not the double narrowed.
+          # False against NaN except for `!=`.
           @[::Primitive(:binary)]
           def {{ op.id }}(other : Float32) : Bool
           end
         {% end %}
 
         {% for op in %w(+ - *) %}
+          # The double `{{ op.id }}` the single *other*, as a `Float64`:
+          # the single is widened exactly first.
+          #
+          # ```iyi
+          # import std/float
+          #
+          # 0.1 + 0.1_f32 # => 0.20000000149011612
+          # ```
           @[::Primitive(:binary)]
           def {{ op.id }}(other : Float32) : self
           end
         {% end %}
 
+        # The double divided by the single *other*, as a `Float64`.
+        # Dividing by zero answers an infinity or NaN.
         @[::Primitive(:binary)]
         def fdiv(other : Float32) : self
         end
       {% else %}
+        # The integer as the nearest `Float32`. Integers past 2^24 may not
+        # have a single of their own and round: `16777217.to_f32` is
+        # `16777216.0`. Panics with "arithmetic overflow" when the integer
+        # is past the single's range (a `UInt128` near its maximum).
+        #
+        # ```iyi
+        # import std/float
+        #
+        # 300.to_f32      # => 300.0
+        # 16777217.to_f32 # => 16777216.0
+        # ```
         @[::Primitive(:convert)]
         @[Raises]
         def to_f32 : Float32
@@ -184,17 +317,37 @@ import std/number
 
         # The single's exact comparison, with the sides swapped.
         {% for pair in [{"==", "=="}, {"!=", "!="}, {"<", ">"}, {"<=", ">="}, {">", "<"}, {">=", "<="}] %}
+          # Compares the integer `{{ pair[0].id }}` the single *other*
+          # exactly, as the single's own comparison with an integer does.
+          # Against NaN only `!=` is true.
           def {{ pair[0].id }}(other : Float32) : Bool
             other {{ pair[1].id }} self
           end
         {% end %}
 
         {% for op in %w(+ - *) %}
+          # The integer `{{ op.id }}` the single *other*, as a `Float32`.
+          #
+          # ```iyi
+          # import std/float
+          #
+          # 3 + 1.5_f32    # => 4.5
+          # 3_u8 - 0.5_f32 # => 2.5
+          # ```
           @[::Primitive(:binary)]
           def {{ op.id }}(other : Float32) : Float32
           end
         {% end %}
 
+        # The integer divided by the single *other*, as a `Float32`. The
+        # integer is rounded to a single first, so past 2^24 it may lose
+        # its last digits. Dividing by zero answers an infinity or NaN.
+        #
+        # ```iyi
+        # import std/float
+        #
+        # 7 / 2.0_f32 # => 3.5
+        # ```
         def /(other : Float32) : Float32
           to_f32 / other
         end
@@ -204,6 +357,19 @@ import std/number
         # without a cast: beside `/(Float64)` and the `/(Float32)` above,
         # the literal in `7 / 2` cast to both, and importing this module
         # made that line "ambiguous call" where it had printed 3.5.
+
+        # The integer divided by the integer *other*, as a `Float64`: both
+        # are converted to doubles and divided, so `7 / 2` is 3.5. Use `//`
+        # for the floored whole quotient. Dividing by zero answers an
+        # infinity or NaN.
+        #
+        # ```iyi
+        # import std/float
+        #
+        # 7 / 2        # => 3.5
+        # 7_u8 / 2     # => 3.5
+        # 1 / 0        # => Infinity
+        # ```
         def /(other : ::Int) : Float64
           to_f64 / other.to_f64
         end
@@ -230,11 +396,21 @@ import std/number
         MIN_POSITIVE =  2.2250738585072014e-308
       {% end %}
 
+      # Whether the value is NaN, "not a number", the answer of `0.0 / 0.0`.
+      # NaN is the one value not equal to itself.
       def nan? : Bool
         self != self
       end
 
       # 1 for +Infinity, -1 for -Infinity, nil for anything finite or NaN.
+      #
+      # ```iyi
+      # import std/float
+      #
+      # Float64::INFINITY.infinite?     # => 1
+      # (-Float32::INFINITY).infinite?  # => -1
+      # 1.0.infinite?                   # => nil
+      # ```
       def infinite? : Int32?
         if self == INFINITY
           1
@@ -245,11 +421,15 @@ import std/number
         end
       end
 
+      # Whether the value is neither NaN nor an infinity: the test to make
+      # before converting a float to an integer.
       def finite? : Bool
         !nan? && infinite?.nil?
       end
 
       # Multiplied rather than subtracted from zero, so `-(0.0)` is `-0.0`.
+
+      # The value with its sign flipped; `-(0.0)` is `-0.0`.
       def - : {{ name.id }}
         -1.0{{ sfx.id }} * self
       end
@@ -257,6 +437,20 @@ import std/number
       # A total order, so `Comparable` holds and a list of floats sorts:
       # NaN is after everything and equal to NaN. `<` and `==` keep IEEE's
       # answer, false against NaN; this is the one place NaN is placed.
+
+      # -1, 0 or 1 as the value is below, equal to or above *other*, with
+      # NaN after every number and equal to NaN, so the order is total.
+      # `<`, `==` and the other operators keep IEEE's answers, false
+      # against NaN, and the prelude's `sorted` compares with `<`: to sort
+      # floats that may hold NaN, pass this order to `sorted`.
+      #
+      # ```iyi
+      # import std/float
+      #
+      # nan = 0.0 / 0.0
+      # (nan <=> 1.0)                                 # => 1
+      # [3.0, nan, 1.0].sorted { |a, b| a <=> b }     # => [1.0, 3.0, NaN]
+      # ```
       def <=>(other : {{ name.id }}) : Int32
         if nan?
           other.nan? ? 0 : 1
@@ -270,6 +464,21 @@ import std/number
       # The remainder of the truncated division, the dividend's sign (C's
       # `fmod`), computed exactly: the divisor is doubled up to the dividend
       # and subtracted, and every such difference is exact.
+
+      # The remainder of the division truncated toward zero, with the sign
+      # of the receiver, computed exactly (C's `fmod`). A zero receiver
+      # answers itself, sign and all; an infinite *other* answers the
+      # receiver; NaN in either, or an infinite receiver, answers NaN.
+      # Panics with "modulo by zero" when *other* is zero; see `%` for the
+      # floored modulo.
+      #
+      # ```iyi
+      # import std/float
+      #
+      # 7.5.remainder(2.0)      # => 1.5
+      # (-7.5).remainder(2.0)   # => -1.5
+      # 7.5.remainder(-2.0)     # => 1.5
+      # ```
       def remainder(other : {{ name.id }}) : {{ name.id }}
         raise "modulo by zero" if other == 0.0{{ sfx.id }}
         return NAN if nan? || other.nan? || !infinite?.nil?
@@ -292,6 +501,19 @@ import std/number
       # The floored modulo, the divisor's sign: `-7.5 % 2.0` is 0.5,
       # `7.5 % -2.0` is -0.5, and a zero takes the divisor's sign too -
       # `-0.0 % 1.0` is `0.0` - where it used to keep the dividend's.
+
+      # The floored modulo, which takes the sign of *other*, zero included,
+      # computed exactly; with `//` it makes `divmod`. Panics with "modulo
+      # by zero" when *other* is zero; NaN in either answers NaN. See
+      # `remainder` for the one that takes the receiver's sign.
+      #
+      # ```iyi
+      # import std/float
+      #
+      # (-7.5) % 2.0  # => 0.5
+      # 7.5 % -2.0    # => -0.5
+      # (-0.0) % 1.0  # => 0.0
+      # ```
       def %(other : {{ name.id }}) : {{ name.id }}
         r = remainder(other)
         if r == 0.0{{ sfx.id }}
@@ -314,6 +536,20 @@ import std/number
       # floored to the next integer: `-170277296.0_f32 // -13.303335_f32`
       # was 12799595.0 for 12799594.0, and `divmod`'s q * y + r missed x by
       # 13.3.
+
+      # The floored quotient: the largest whole number not above
+      # `self / other`, as a float. With `%` it makes `divmod`. A zero
+      # quotient has the sign of the division. Panics with "division by
+      # zero" when *other* is zero; NaN in either answers NaN.
+      #
+      # ```iyi
+      # import std/float
+      #
+      # 7.5 // 2.0       # => 3.0
+      # (-7.5) // 2.0    # => -4.0
+      # 0.0 // -1.0      # => -0.0
+      # 7.5.divmod(2.0)  # => {3.0, 1.5}
+      # ```
       def //(other : {{ name.id }}) : {{ name.id }}
         {% if name == "Float32" %}
           (to_f64 // other.to_f64).to_f32
@@ -335,6 +571,19 @@ import std/number
       # answered as it is; NaN and the infinities likewise. A zero keeps the
       # sign of what was truncated - `(-0.5).trunc` is -0.0, as `floor` and
       # `ceil` answer - where the conversion through an integer lost it.
+
+      # The value with its fraction dropped, rounded toward zero; still a
+      # float. NaN, the infinities and values past 2^{{ f[2] }}, which are
+      # whole already, answer themselves; a zero keeps the sign of what was
+      # truncated.
+      #
+      # ```iyi
+      # import std/float
+      #
+      # 2.7.trunc       # => 2.0
+      # (-2.7).trunc    # => -2.0
+      # (-0.5).trunc    # => -0.0
+      # ```
       def trunc : {{ name.id }}
         return self if self != self || abs >= {{ f[3].id }}
         {% if name == "Float32" %}
@@ -353,34 +602,77 @@ struct ::Float32
   # single: the prelude's `Float64` roundings are exact for it.
   # The sign cleared, by `Float64#abs`: a single widens to a double and
   # back exactly, and a comparison left `(-0.0_f32).abs` at `-0.0`.
+
+  # The single without its sign; `(-0.0_f32).abs` is `0.0`.
   def abs : Float32
     to_f64.abs.to_f32
   end
 
+  # The largest whole number not above the single, as a `Float32`.
   def floor : Float32
     to_f64.floor.to_f32
   end
 
+  # The smallest whole number not below the single, as a `Float32`.
   def ceil : Float32
     to_f64.ceil.to_f32
   end
 
+  # The nearest whole number, as a `Float32`, a half to the even one, as
+  # `Float64#round` rounds.
+  #
+  # ```iyi
+  # import std/float
+  #
+  # 2.5_f32.round # => 2.0
+  # 3.5_f32.round # => 4.0
+  # ```
   def round : Float32
     to_f64.round.to_f32
   end
 
+  # The single rounded to *digits* places after the point, as
+  # `Float64#round(digits)` rounds the double it is, then narrowed.
+  #
+  # ```iyi
+  # import std/float
+  #
+  # 1.2345_f32.round(2) # => 1.23
+  # ```
   def round(digits : Int32) : Float32
     to_f64.round(digits).to_f32
   end
 
+  # The single raised to the whole *exponent*, computed in double and
+  # narrowed: past the single's range it is an infinity.
+  #
+  # ```iyi
+  # import std/float
+  #
+  # 1.5_f32 ** 2    # => 2.25
+  # 2.0_f32 ** -1   # => 0.5
+  # 2.0_f32 ** 128  # => Infinity
+  # ```
   def **(exponent : Int32) : Float32
     (to_f64 ** exponent).to_f32
   end
 
+  # The shortest decimal that reads back as the same single, in the
+  # notation `Float64#to_s` uses; `NaN`, `Infinity` and `-Infinity` for
+  # the special values.
+  #
+  # ```iyi
+  # import std/float
+  #
+  # 0.1_f32.to_s     # => "0.1"
+  # 1e20_f32.to_s    # => "1.0e+20"
+  # ```
   def to_s : String
     Std::Float::Float32Text.text(Std::Float::Float32Text.bits_of(self))
   end
 
+  # A hash code that agrees with `==` for zeros: `0.0_f32` and
+  # `-0.0_f32` hash alike.
   def hash : Int32
     bits = Std::Float::Float32Text.bits_of(self == 0.0_f32 ? 0.0_f32 : self)
     (bits & 2147483647_u32).to_i32 ^ (bits.unsafe_shr(31)).to_i32
@@ -517,6 +809,15 @@ module Float32Text
 end
 
 struct ::Float32
+  # The single rounded to a whole number in *mode*, as
+  # `Float64#round(mode)` rounds the double it is.
+  #
+  # ```iyi
+  # import std/number::{RoundingMode}
+  # import std/float
+  #
+  # 2.5_f32.round(RoundingMode::TiesAway) # => 3.0
+  # ```
   def round(mode : Std::Number::RoundingMode) : Float32
     to_f64.round(mode).to_f32
   end

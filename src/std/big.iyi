@@ -1,5 +1,63 @@
-# Arbitrary precision numbers: BigInt, BigDecimal, BigRational and BigFloat.
+# Numbers without a size limit: `BigInt` for integers, `BigDecimal` for
+# exact decimal fractions, `BigRational` for fractions, and `BigFloat` for
+# binary floating point at any precision.
 #
+# ```iyi
+# import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+#
+# BigInt.new(2) ** 100                          # => 1267650600228229401496703205376
+# "123456789012345678901234567890".to_big_i * 3 # => 370370367037037036703703703670
+# BigDecimal.new("0.1") + BigDecimal.new("0.2") # => 0.3
+# BigDecimal.new(1) / 3                         # => 0.33333333333333333333
+# BigRational.new(1, 3) + BigRational.new(1, 6) # => 1/2
+# BigFloat.new(2, 256).sqrt.to_s.size           # => 78
+# ```
+#
+# * `BigInt`: `+ - * // % **`, `divmod`, `gcd`, `lcm`, bit operations with
+#   two's complement meaning, `pow_mod` and the constant-time
+#   `pow_mod_secret` and `inverse_mod_secret`, `to_s(base)`, byte strings
+#   (`from_bytes`, `to_bytes`);
+# * `BigDecimal`: a `BigInt` and a decimal scale; `+ - *` exact, `/` to 20
+#   places, `div` to as many as asked;
+# * `BigRational`: a reduced numerator and denominator, every operation
+#   exact;
+# * `BigFloat`: a binary float of any precision, each result rounded once,
+#   ties to even;
+# * `to_big_i`, `to_big_d`, `to_big_r` on `Int32`, `Int64` and `String`,
+#   and `+ - * == <=>` between `Int32`/`Int64` and `BigInt`.
+#
+# **How it fails.** Nothing here answers an error value except
+# `BigFloat.parse?` (nil for a string that is no number),
+# `BigInt#to_i32?`/`to_i64?` (nil when the value does not fit),
+# `BigInt#to_bytes` (nil when the bytes cannot hold it) and
+# `inverse_mod_secret` (nil when there is no inverse). Everything else
+# panics with a sentence on what it cannot answer: division and modulo by
+# zero, a negative exponent, a base outside 2..36, a digit the base does
+# not have, a string that is no number, a value that does not fit the
+# integer asked for. Parse input with these only where a bad string is a
+# bug, or check it first.
+#
+# Integer division of a `BigInt` or `BigDecimal` (`//`) truncates toward
+# zero and `%` takes the dividend's sign, as the built-in integers do.
+#
+# BigDecimal is `value * 10^-scale` with an exact BigInt value. `+ - *` are
+# exact. `/` is the one operation that can be inexact: `div(other, precision)`
+# answers the quotient rounded half away from zero to `precision` fractional
+# digits, and an exact quotient is answered with the fewest digits that write
+# it (`1/4` is `0.25`, `6/3` is `2`); `a / b` is `a.div(b, DIVISION_PRECISION)`
+# with 20 fractional digits. `==` and `hash` agree: `1.10 == 1.1` and both
+# hash alike. Zero prints as `0` whatever its scale.
+#
+# BigRational is a reduced numerator/denominator pair with a positive
+# denominator; every operation reduces, so `==` and `hash` are structural.
+#
+# BigFloat is a binary float of any precision, `±mantissa · 2^exponent`
+# with the mantissa exactly `precision` bits, each result rounded once to
+# the nearest, ties to even, from its exact value (see `BigFloat`).
+
+@[Unsafe("a number's digits are read and parsed straight out of the string's buffer, for speed")]
+module std/big
+
 # Everything here is iyi all the way down: no GMP, no libc, no `lib` (SPEC.md
 # III.9, III.10). The module refuses what it cannot answer with a sentence and
 # exits 1: division and modulo by zero, a negative exponent, a base outside
@@ -46,30 +104,31 @@
 # leak seen), where the extended Euclid's algorithm std/rsa had reached
 # |t| = 317 to 403 on 2,000 to 5,000.
 #
-# BigDecimal is `value * 10^-scale` with an exact BigInt value. `+ - *` are
-# exact. `/` is the one operation that can be inexact: `div(other, precision)`
-# answers the quotient rounded half away from zero to `precision` fractional
-# digits, and an exact quotient is answered with the fewest digits that write
-# it (`1/4` is `0.25`, `6/3` is `2`); `a / b` is `a.div(b, DIVISION_PRECISION)`
-# with 20 fractional digits. `==` and `hash` agree: `1.10 == 1.1` and both
-# hash alike. Zero prints as `0` whatever its scale.
-#
-# BigRational is a reduced numerator/denominator pair with a positive
-# denominator; every operation reduces, so `==` and `hash` are structural.
-#
-# BigFloat is a binary float of any precision, `±mantissa · 2^exponent`
-# with the mantissa exactly `precision` bits, each result rounded once to
-# the nearest, ties to even, from its exact value (see `BigFloat`).
-
-@[Unsafe("a number's digits are read and parsed straight out of the string's buffer, for speed")]
-module std/big
 
 import std/int
 import std/traits::{Comparable, Num, Hashable}
 import std/digest::{ValueBarrier}
 
+# An integer of any size, positive or negative. A value: arithmetic answers
+# a new `BigInt` and never changes the receiver.
+#
+# Make one with `BigInt.new` from an integer or a string, or `to_big_i` on
+# `Int32`, `Int64` and `String`.
+#
+# ```iyi
+# import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+#
+# a = BigInt.new("123456789012345678901234567890")
+# a * a                  # => 15241578753238836750495351562536198787501905199875019052100
+# BigInt.new(-7) // 2    # => -3
+# BigInt.new(255).to_s(16) # => "ff"
+# ```
 pub struct BigInt
+  # -1 for a negative value, 0 for zero, 1 for a positive one.
   getter sign : Int32
+  # The magnitude's 32-bit digits, least significant first, each in a
+  # `UInt64`, with no leading zeros; empty for zero. Do not change the array:
+  # it is the value's own.
   getter limbs : Array(UInt64)
 
   # Crossover point above which Karatsuba multiplication is used.
@@ -77,8 +136,10 @@ pub struct BigInt
   # due to zero allocation overhead in its flat result buffer.
   KARATSUBA_THRESHOLD = 64
 
-  # Raw constructor from sign and limbs. Trims leading zero limbs to enforce
-  # the canonical representation invariant: zero has empty limbs and sign 0.
+  # A value from its sign and its magnitude's 32-bit digits, least
+  # significant first (see `limbs`). The array becomes the value's own, and
+  # its leading zero limbs are removed from it; zero limbs make zero whatever
+  # *sign* says.
   def initialize(sign : Int32, limbs : Array(UInt64))
     while limbs.size > 0 && limbs.last == 0_u64
       limbs.pop
@@ -92,7 +153,7 @@ pub struct BigInt
     end
   end
 
-  # Constructs a BigInt from an Int64.
+  # The value of *val*.
   def self.new(val : Int64) : BigInt
     return BigInt.zero if val == 0_i64
     if val < 0_i64
@@ -109,26 +170,46 @@ pub struct BigInt
     BigInt.new(sign, limbs)
   end
 
-  # Constructs a BigInt from an Int32.
+  # The value of *val*.
   def self.new(val : Int32) : BigInt
     new(val.to_i64)
   end
 
-  # Parses a BigInt from a string in the given base (2..36, default 10).
-  # Supports leading whitespace, optional sign ('+' or '-'), and base prefixes
-  # (0x/0X for hex, 0b/0B for binary, 0o/0O for octal).
+  # Parses *str* as an integer in *base*; the same as `BigInt.parse`, which
+  # says what it accepts and when it panics.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new("ff", 16)    # => 255
+  # BigInt.new("0xff")      # => 255
+  # BigInt.new(" -1_000 ")  # => -1000
+  # ```
   def self.new(str : String, base : Int32 = 10) : BigInt
     parse(str, base)
   end
 
-  # Parses a hexadecimal string (with or without '0x' prefix).
+  # Parses *str* as hexadecimal, with or without a `0x` prefix. Panics as
+  # `parse` does on a byte that is not a hex digit.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.from_hex("0xFF") # => 255
+  # ```
   def self.from_hex(str : String) : BigInt
     parse(str, 16)
   end
 
   # The big-endian *bytes* as a non-negative BigInt: a key, a signature, a
-  # coordinate as cryptography writes them. Four bytes a limb, the low
-  # limb from the last four.
+  # coordinate as cryptography writes them, four bytes a limb, the low limb
+  # from the last four. An empty array is zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.from_bytes([1_u8, 0_u8]) # => 256
+  # ```
   def self.from_bytes(bytes : Array(UInt8)) : BigInt
     limbs = Array(UInt64).new((bytes.size + 3) // 4, 0_u64)
     n = bytes.size
@@ -144,6 +225,13 @@ pub struct BigInt
   # inverse of `from_bytes` at a fixed width, which is how a signature or a
   # coordinate is written. Nil for a negative value or one that does not
   # fit, never a value cut short.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(256).to_bytes(4) # => [0, 0, 1, 0]
+  # BigInt.new(256).to_bytes(1) # => nil
+  # ```
   def to_bytes(size : Int32) : Array(UInt8)?
     return nil if negative? || size < 0
     bytes = Array(UInt8).new(size, 0_u8)
@@ -166,7 +254,24 @@ pub struct BigInt
     bytes
   end
 
-  # Parses a string with full error checking.
+  # Parses *str* as an integer in *base*, 2 to 36 (letters for the digits
+  # past 9, either case). Spaces, tabs and line breaks around the number, a
+  # leading `+` or `-`, and `_` between digits are allowed. In base 10 a
+  # `0x`, `0b` or `0o` prefix (either case) switches to hexadecimal, binary
+  # or octal; in base 16, 2 or 8 its own prefix is allowed.
+  #
+  # Panics with a sentence for a base outside 2..36, an empty string, a sign
+  # or a prefix with no digits, and a byte that is not a digit of the base:
+  # "invalid BigInt digit: a". There is no `parse?`: check text from outside
+  # the program first.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.parse("-42")          # => -42
+  # BigInt.parse("z", 36)        # => 35
+  # BigInt.parse("0b1010")       # => 10
+  # ```
   def self.parse(str : String, base : Int32 = 10) : BigInt
     raise "invalid base: #{base} (must be 2..36)" if base < 2 || base > 36
 
@@ -258,6 +363,8 @@ pub struct BigInt
   # one multiply-add per chunk in place. This had shifted or multiplied a
   # whole new BigInt per digit - per nine digits in decimal - and 80,000
   # hex digits took more than a second.
+
+  # The value of *digits*, digit values most significant first, in *base*.
   protected def self.from_digits(digits : Array(UInt8), base : Int32) : BigInt
     count = digits.size
     return BigInt.zero if count == 0
@@ -296,6 +403,8 @@ pub struct BigInt
 
   # The value of `count` digits from `from`: the high part times the power
   # of the chunk that the low part's digits stand for, plus the low part.
+
+  # The value of *count* digits from index *from*, for `from_digits`.
   protected def self.value_of_digits(digits : Array(UInt8), from : Int32, count : Int32, base : UInt64, per : Int32, powers : Array(BigInt)) : BigInt
     if count > per * DIGITS_SPLIT_LIMBS
       level = powers.size - 1
@@ -335,57 +444,72 @@ pub struct BigInt
     BigInt.new(1, limbs)
   end
 
-  # Number of limbs currently allocated.
+  # The number of 32-bit limbs the magnitude takes; 0 for zero. A measure
+  # of size and cost, not of digits.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # (BigInt.new(2) ** 64).size # => 3
+  # ```
   def size : Int32
     @limbs.size
   end
 
-  # Returns true if this number is zero.
+  # Whether the value is zero.
   def zero? : Bool
     @sign == 0
   end
 
-  # Returns true if this number is strictly positive (> 0).
+  # Whether the value is above zero.
   def positive? : Bool
     @sign > 0
   end
 
-  # Returns true if this number is strictly negative (< 0).
+  # Whether the value is below zero.
   def negative? : Bool
     @sign < 0
   end
 
-  # Returns true if this number is even.
+  # Whether the value is even; zero is.
   def even? : Bool
     @limbs.empty? || (@limbs[0] & 1_u64) == 0_u64
   end
 
-  # Returns true if this number is odd.
+  # Whether the value is odd.
   def odd? : Bool
     !even?
   end
 
-  # Returns the absolute value of self.
+  # The value without its sign.
   def abs : BigInt
     @sign < 0 ? BigInt.new(1, @limbs.dup) : self
   end
 
-  # Returns the negated value of self (-self).
+  # The value with its sign turned; zero stays zero.
   def negate : BigInt
     return self if zero?
     BigInt.new(-@sign, @limbs.dup)
   end
 
+  # The value with its sign turned, as `negate`.
   def - : BigInt
     negate
   end
 
+  # The value itself (unary plus).
   def + : BigInt
     self
   end
 
-  # Magnitude comparison: compares |self| and |other|.
-  # Returns -1 if |self| < |other|, 0 if |self| == |other|, 1 if |self| > |other|.
+  # Compares the magnitudes, ignoring both signs: -1, 0 or 1 as |self| is
+  # below, equal to or above |*other*|.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(3).cmp_abs(BigInt.new(-5)) # => -1
+  # ```
   def cmp_abs(other : BigInt) : Int32
     if @limbs.size != other.limbs.size
       return @limbs.size < other.limbs.size ? -1 : 1
@@ -400,69 +524,88 @@ pub struct BigInt
     0
   end
 
-  # Three-way comparison is `<=>`, from `impl Comparable` below.
+  # Whether the two values differ. `==`, `<` and the rest come from `<=>`.
   def !=(other : BigInt) : Bool
     (self <=> other) != 0
   end
 
-  # Comparison overloads for Int64 and Int32
+  # -1, 0 or 1 as the value is below, equal to or above *other*.
   def <=>(other : Int64) : Int32
     (self <=> BigInt.new(other))
   end
 
+  # Whether the value equals *other*.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(5) == 5 # => true
+  # ```
   def ==(other : Int64) : Bool
     (self <=> other) == 0
   end
 
+  # Whether the value differs from *other*.
   def !=(other : Int64) : Bool
     (self <=> other) != 0
   end
 
+  # Whether the value is below *other*.
   def <(other : Int64) : Bool
     (self <=> other) < 0
   end
 
+  # Whether the value is at most *other*.
   def <=(other : Int64) : Bool
     (self <=> other) <= 0
   end
 
+  # Whether the value is above *other*.
   def >(other : Int64) : Bool
     (self <=> other) > 0
   end
 
+  # Whether the value is at least *other*.
   def >=(other : Int64) : Bool
     (self <=> other) >= 0
   end
 
+  # -1, 0 or 1 as the value is below, equal to or above *other*.
   def <=>(other : Int32) : Int32
     (self <=> other.to_i64)
   end
 
+  # Whether the value equals *other*.
   def ==(other : Int32) : Bool
     (self <=> other) == 0
   end
 
+  # Whether the value differs from *other*.
   def !=(other : Int32) : Bool
     (self <=> other) != 0
   end
 
+  # Whether the value is below *other*.
   def <(other : Int32) : Bool
     (self <=> other) < 0
   end
 
+  # Whether the value is at most *other*.
   def <=(other : Int32) : Bool
     (self <=> other) <= 0
   end
 
+  # Whether the value is above *other*.
   def >(other : Int32) : Bool
     (self <=> other) > 0
   end
 
+  # Whether the value is at least *other*.
   def >=(other : Int32) : Bool
     (self <=> other) >= 0
   end
 
-  # Addition
+  # The sum.
   def +(other : BigInt) : BigInt
     return other if zero?
     return self if other.zero?
@@ -483,15 +626,19 @@ pub struct BigInt
     end
   end
 
+  # The sum.
   def +(other : Int64) : BigInt
     self + BigInt.new(other)
   end
 
+  # The sum.
   def +(other : Int32) : BigInt
     self + BigInt.new(other.to_i64)
   end
 
   # Subtraction: the sum with the other's sign turned, without copying it.
+
+  # The difference.
   def -(other : BigInt) : BigInt
     return self if other.zero?
     return other.negate if zero?
@@ -509,10 +656,12 @@ pub struct BigInt
     end
   end
 
+  # The difference.
   def -(other : Int64) : BigInt
     self - BigInt.new(other)
   end
 
+  # The difference.
   def -(other : Int32) : BigInt
     self - BigInt.new(other.to_i64)
   end
@@ -573,7 +722,7 @@ pub struct BigInt
     res
   end
 
-  # Multiplication
+  # The product. Long values are multiplied by Karatsuba's method.
   def *(other : BigInt) : BigInt
     return BigInt.zero if zero? || other.zero?
     sign = @sign == other.sign ? 1 : -1
@@ -586,6 +735,7 @@ pub struct BigInt
     BigInt.new(sign, res_limbs)
   end
 
+  # The product.
   def *(other : Int64) : BigInt
     return BigInt.zero if zero? || other == 0_i64
     magnitude = other == -9223372036854775808_i64 ? 0x8000000000000000_u64 : (other < 0_i64 ? -other : other).to_u64
@@ -593,6 +743,7 @@ pub struct BigInt
     BigInt.new(other < 0_i64 ? -@sign : @sign, mul_limb(@limbs, magnitude))
   end
 
+  # The product.
   def *(other : Int32) : BigInt
     self * other.to_i64
   end
@@ -757,6 +908,18 @@ pub struct BigInt
   # value twice a divisor of 524,288 bits took 282 ms in a release build
   # and one of 2,097,152 bits 4,929 ms, four times over per doubling,
   # where these take 179 and 1,964.
+
+  # The quotient and the remainder, as a tuple. The quotient is truncated
+  # toward zero and the remainder takes the sign of the receiver, as `//`
+  # and `%` answer them. Panics with "division by zero" when *other* is
+  # zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(7).divmod(BigInt.new(2))  # => {3, 1}
+  # BigInt.new(-7).divmod(BigInt.new(2)) # => {-3, -1}
+  # ```
   def divmod(other : BigInt) : Tuple(BigInt, BigInt)
     raise "division by zero" if other.zero?
     divisor_bits = BigInt.bit_length(other)
@@ -768,6 +931,8 @@ pub struct BigInt
   end
 
   # Knuth's Algorithm D, with the signs `divmod` gives.
+
+  # Long division of the value by *other*, with the signs `divmod` gives.
   protected def divmod_long(other : BigInt) : Tuple(BigInt, BigInt)
     raise "division by zero" if other.zero?
     return {BigInt.zero, BigInt.zero} if zero?
@@ -932,6 +1097,8 @@ pub struct BigInt
   # quotient and short of it by less than A / B^2 + 1, at most three; a - q
   # b is taken in one pass and the divisor taken off what is left while it
   # is not below it.
+
+  # The quotient and remainder for a quotient under 2^32, for `divmod`.
   protected def divmod_one_limb(other : BigInt, shift : Int32, q_sign : Int32, r_sign : Int32) : Tuple(BigInt, BigInt)
     q = BigInt.window(@limbs, shift) // (BigInt.window(other.limbs, shift) + 1_u64)
     n = @limbs.size
@@ -980,7 +1147,7 @@ pub struct BigInt
     {BigInt.new(q_sign, q_limbs), BigInt.new(r_sign, res)}
   end
 
-  # |value| over 2^shift, for one under 2^64: the limbs from bit *shift*.
+  # The magnitude in *limbs* from bit *shift* up, for a value under 2^64.
   protected def self.window(limbs : Array(UInt64), shift : Int32) : UInt64
     i = shift >> 5
     s = (shift & 31).to_u64
@@ -1004,27 +1171,48 @@ pub struct BigInt
     true
   end
 
+  # The quotient truncated toward zero: `-7 // 2` is -3. Panics with
+  # "division by zero" when *other* is zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(-7) // 2 # => -3
+  # ```
   def //(other : BigInt) : BigInt
     divmod(other)[0]
   end
 
+  # The quotient truncated toward zero, as `//(BigInt)`.
   def //(other : Int64) : BigInt
     self // BigInt.new(other)
   end
 
+  # The quotient truncated toward zero, as `//(BigInt)`.
   def //(other : Int32) : BigInt
     self // BigInt.new(other.to_i64)
   end
 
+  # The remainder of `//`, with the sign of the receiver: `-7 % 2` is -1.
+  # Panics with "modulo by zero" when *other* is zero. For a remainder in
+  # 0...m whatever the sign, add *other* to a negative answer.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(-7) % 2 # => -1
+  # ```
   def %(other : BigInt) : BigInt
     raise "modulo by zero" if other.zero?
     divmod(other)[1]
   end
 
+  # The remainder of `//`, as `%(BigInt)`.
   def %(other : Int64) : BigInt
     self % BigInt.new(other)
   end
 
+  # The remainder of `//`, as `%(BigInt)`.
   def %(other : Int32) : BigInt
     self % BigInt.new(other.to_i64)
   end
@@ -1072,11 +1260,19 @@ pub struct BigInt
     res
   end
 
-  # Exponentiation by squaring: a ** exp
+  # The value raised to *exp*, by repeated squaring; `x ** 0` is 1.
+  # Panics with "negative exponent" for an *exp* under zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(2) ** 100 # => 1267650600228229401496703205376
+  # ```
   def **(exp : Int32) : BigInt
     self ** exp.to_i64
   end
 
+  # The value raised to *exp*, as `**(Int32)`.
   def **(exp : Int64) : BigInt
     raise "negative exponent: #{exp}" if exp < 0_i64
     return BigInt.one if exp == 0_i64
@@ -1093,6 +1289,7 @@ pub struct BigInt
     res
   end
 
+  # The value raised to *exp*, as `**(Int32)`.
   def **(exp : BigInt) : BigInt
     raise "negative exponent: #{exp}" if exp.negative?
     return BigInt.one if exp.zero?
@@ -1109,7 +1306,14 @@ pub struct BigInt
     res
   end
 
-  # Greatest Common Divisor (Euclidean algorithm)
+  # The greatest common divisor by Euclid's algorithm, never negative;
+  # `x.gcd(0)` is `x.abs`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(12).gcd(18) # => 6
+  # ```
   def gcd(other : BigInt) : BigInt
     a = self.abs
     b = other.abs
@@ -1121,37 +1325,55 @@ pub struct BigInt
     a
   end
 
+  # The greatest common divisor, as `gcd(BigInt)`.
   def gcd(other : Int64) : BigInt
     gcd(BigInt.new(other))
   end
 
+  # The greatest common divisor, as `gcd(BigInt)`.
   def gcd(other : Int32) : BigInt
     gcd(BigInt.new(other.to_i64))
   end
 
-  # Least Common Multiple
+  # The least common multiple, never negative; 0 when either is 0.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(-4).lcm(6) # => 12
+  # ```
   def lcm(other : BigInt) : BigInt
     return BigInt.zero if zero? || other.zero?
     (self.abs // gcd(other)) * other.abs
   end
 
+  # The least common multiple, as `lcm(BigInt)`.
   def lcm(other : Int64) : BigInt
     lcm(BigInt.new(other))
   end
 
+  # The least common multiple, as `lcm(BigInt)`.
   def lcm(other : Int32) : BigInt
     lcm(BigInt.new(other.to_i64))
   end
 
-  # Bitwise NOT (~a = -a - 1 in two's complement)
+  # The bitwise complement in two's complement, `-x - 1`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # ~BigInt.new(5) # => -6
+  # ```
   def ~ : BigInt
     -(self + 1_i64)
   end
 
+  # The value squared.
   def abs2 : BigInt
     self * self
   end
 
+  # The value itself.
   def to_big_i : BigInt
     self
   end
@@ -1167,6 +1389,18 @@ pub struct BigInt
   # bits: 63.2 and 42.3, 4096: 168.7 and 100.3). Montgomery's takes 2.5 ms,
   # 8.5 and 20.6 in the run of bench/std_big_exercise.sh that measured
   # Python at 13.7, 45.4 and 102.1, which prints these each run.
+
+  # The value raised to *exp*, modulo *mod*: `(self ** exp) % mod` without
+  # the huge power, in 0...mod whatever the base's sign. Panics when *mod* is
+  # zero or negative and when *exp* is negative; any value modulo 1 is 0.
+  # Its time depends on *exp*: for a secret exponent use `pow_mod_secret`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(4).pow_mod(BigInt.new(13), BigInt.new(497))  # => 445
+  # BigInt.new(-4).pow_mod(13, 497)                         # => 52
+  # ```
   def pow_mod(exp : BigInt, mod : BigInt) : BigInt
     raise "modulo by zero" if mod.zero?
     raise "modulus must be positive" if mod.negative?
@@ -1213,6 +1447,22 @@ pub struct BigInt
   # depends on the base and the modulus, so a caller with a secret base
   # (RSA's CRT halves of a message) blinds it first, as std/rsa's signing
   # does.
+
+  # `pow_mod` for an exponent that is a secret, a private key's: neither a
+  # branch nor a memory address depends on the exponent's bits, and an
+  # exponent no longer than the modulus costs the same whatever its value.
+  # *mod* must be odd, as every RSA, Diffie-Hellman and DSA modulus is; an
+  # even one panics, as a zero or negative *mod* and a negative *exp* do.
+  #
+  # What it does not hide: the exponent's length in limbs and bits, and the
+  # base, which is reduced by `%` in a time that depends on it. A caller with
+  # a secret base blinds it first.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(4).pow_mod_secret(BigInt.new(13), BigInt.new(497)) # => 445
+  # ```
   def pow_mod_secret(exp : BigInt, mod : BigInt) : BigInt
     raise "modulo by zero" if mod.zero?
     raise "modulus must be positive" if mod.negative?
@@ -1234,6 +1484,20 @@ pub struct BigInt
   # misuse, refused. As with `pow_mod_secret`, self is reduced by `%`
   # first, whose time depends on it: a caller hands in a value below the
   # modulus.
+
+  # The inverse of the value modulo an odd *mod*, in 0...mod, or nil when
+  # the two share a factor: the x for which `self * x % mod` is 1. The steps
+  # taken, their branches and the words they read depend on the modulus'
+  # length alone, so the value may be a secret; reduce it below *mod* first,
+  # since the `%` that does so takes a time that depends on it. Panics for a
+  # zero, negative or even *mod*.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(3).inverse_mod_secret(BigInt.new(7)) # => 5
+  # BigInt.new(3).inverse_mod_secret(BigInt.new(9)) # => nil
+  # ```
   def inverse_mod_secret(mod : BigInt) : BigInt?
     raise "modulo by zero" if mod.zero?
     raise "modulus must be positive" if mod.negative?
@@ -1244,15 +1508,24 @@ pub struct BigInt
     Montgomery.new(mod, false).inverse(x)
   end
 
+  # The value raised to *exp* modulo *mod*, as `pow_mod(BigInt, BigInt)`.
   def pow_mod(exp : Int64, mod : Int64) : BigInt
     pow_mod(BigInt.new(exp), BigInt.new(mod))
   end
 
+  # The value raised to *exp* modulo *mod*, as `pow_mod(BigInt, BigInt)`.
   def pow_mod(exp : Int32, mod : Int32) : BigInt
     pow_mod(BigInt.new(exp.to_i64), BigInt.new(mod.to_i64))
   end
 
-  # Bitwise Left Shift: a << count
+  # The value shifted left by *count* bits, multiplied by 2^count; a
+  # negative *count* shifts right.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(1) << 70 # => 1180591620717411303424
+  # ```
   def <<(count : Int32) : BigInt
     return self >> (-count) if count < 0
     return self if count == 0 || zero?
@@ -1279,7 +1552,15 @@ pub struct BigInt
     BigInt.new(@sign, res_limbs)
   end
 
-  # Bitwise Right Shift (arithmetic): a >> count
+  # The value shifted right by *count* bits, rounding toward negative
+  # infinity as two's complement does: `-5 >> 1` is -3. A negative *count*
+  # shifts left.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(-5) >> 1 # => -3
+  # ```
   def >>(count : Int32) : BigInt
     return self << (-count) if count < 0
     return self if count == 0 || zero?
@@ -1343,12 +1624,19 @@ pub struct BigInt
     end
   end
 
-  # Helper: bitwise magnitude operation with sign inversion
+  # The magnitude less one, which a negative value's two's complement bits are the complement of.
   protected def twos_mag : BigInt
     abs - BigInt.one
   end
 
-  # Bitwise AND (&) with two's complement semantics
+  # Bitwise and, reading a negative value as two's complement with its sign
+  # extended without end.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(-6) & BigInt.new(3) # => 2
+  # ```
   def &(other : BigInt) : BigInt
     if positive? && other.positive?
       n = @limbs.size < other.limbs.size ? @limbs.size : other.limbs.size
@@ -1392,7 +1680,14 @@ pub struct BigInt
     end
   end
 
-  # Bitwise OR (|) with two's complement semantics
+  # Bitwise or, reading a negative value as two's complement with its sign
+  # extended without end.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(-6) | BigInt.new(3) # => -5
+  # ```
   def |(other : BigInt) : BigInt
     return other if zero?
     return self if other.zero?
@@ -1438,7 +1733,14 @@ pub struct BigInt
     end
   end
 
-  # Bitwise XOR (^) with two's complement semantics
+  # Bitwise exclusive or, reading a negative value as two's complement with
+  # its sign extended without end.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(-6) ^ BigInt.new(3) # => -7
+  # ```
   def ^(other : BigInt) : BigInt
     return other if zero?
     return self if other.zero?
@@ -1498,6 +1800,17 @@ pub struct BigInt
   # a fresh one-limb BigInt per chunk, or per digit outside bases 2, 10
   # and 16: 3 ** 400000 took a second in decimal and in binary, and nine
   # and a half in base 7.
+
+  # The value in *base*, 2 to 36, digits past 9 as lowercase letters, a
+  # negative value with a leading `-`. Panics with "invalid base" for any
+  # other base.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(255).to_s(16)  # => "ff"
+  # BigInt.new(-255).to_s(2)  # => "-11111111"
+  # ```
   def to_s(base : Int32) : String
     raise "invalid base: #{base} (must be 2..36)" if base < 2 || base > 36
     return "0" if zero?
@@ -1555,6 +1868,8 @@ pub struct BigInt
   # The bits one digit of a power-of-two base takes; for any other base,
   # the fewest bits a digit can carry, so that a limb's worth of bits
   # bounds how many digits it makes.
+
+  # The bits one digit of *base* carries at least, for `to_s`.
   protected def self.bits_per_digit(base : Int32) : Int32
     bits = 1
     while (1 << (bits + 1)) <= base
@@ -1563,6 +1878,7 @@ pub struct BigInt
     bits
   end
 
+  # The byte that writes the digit *value*, `0` to `9` then `a` to `z`.
   protected def self.digit_byte(value : UInt64) : UInt8
     value < 10_u64 ? (48_u64 + value).to_u8 : (87_u64 + value).to_u8
   end
@@ -1580,6 +1896,8 @@ pub struct BigInt
   # limb per nine digits, n^2 / 9 of them; the split does that only for the
   # short pieces at the bottom and multiplies its way through the rest,
   # dividing by `divmod_recursive`.
+
+  # The digits of the value's magnitude, least significant first, onto *sink*, for `to_s`.
   protected def append_digits(radix : UInt64, chunk : UInt64, per : Int32, powers : Array(BigInt), level : Int32, width : Int32, sink : Array(UInt8)) : Nil
     if level >= 0 && @limbs.size >= DIGITS_SPLIT_LIMBS
       if cmp_abs(powers[level]) < 0
@@ -1642,6 +1960,8 @@ pub struct BigInt
   # first, as long division takes a digit at a time; the rest is shifted so
   # that the divisor's length halves evenly down to where long division is
   # the faster, and the remainder shifted back.
+
+  # The quotient and remainder of the value, not negative, by a positive *divisor*, by recursive division.
   protected def divmod_recursive(divisor : BigInt) : Tuple(BigInt, BigInt)
     n = BigInt.bit_length(divisor)
     high = self >> n
@@ -1666,6 +1986,8 @@ pub struct BigInt
   # `n + n/2` bits by the divisor, then the remainder and the next `n/2`.
   # Each is a division by the divisor's top half, a product by its bottom
   # half, and at most two corrections, the divisor's top bit being set.
+
+  # One step of `divmod_recursive`: the value, under `divisor * 2^n`, by *divisor*.
   protected def div_two_by_one(divisor : BigInt, n : Int32) : Tuple(BigInt, BigInt)
     return divmod_long(divisor) if BigInt.bit_length(self) - n <= DIVIDE_SPLIT_BITS
     half = n >> 1
@@ -1676,8 +1998,7 @@ pub struct BigInt
     {(high << half) + low, r}
   end
 
-  # This value's `2n` bits and `low`'s `n` by `b`, `top` and `bottom` its
-  # halves of `n` bits each.
+  # One step of `divmod_recursive`: the value's `2n` bits and *low*'s `n` by *b*, *top* and *bottom* its halves.
   protected def div_three_by_two(low : BigInt, b : BigInt, top : BigInt, bottom : BigInt, n : Int32) : Tuple(BigInt, BigInt)
     if (self >> n).cmp_abs(top) == 0
       q = (BigInt.one << n) - BigInt.one
@@ -1693,8 +2014,7 @@ pub struct BigInt
     {q, r}
   end
 
-  # `count` bits of this value, not negative, from bit `from` up, in one
-  # copy.
+  # *count* bits of the value, not negative, from bit *from* up, in one copy.
   protected def bits(from : Int32, count : Int32) : BigInt
     size = (count + 31) >> 5
     res = Array(UInt64).new(size)
@@ -1712,7 +2032,7 @@ pub struct BigInt
     BigInt.new(1, res)
   end
 
-  # The bits |value| takes to write.
+  # The bits *value*'s magnitude takes to write; 0 for zero.
   protected def self.bit_length(value : BigInt) : Int32
     return 0 if value.zero?
     top = value.limbs.last
@@ -1724,11 +2044,18 @@ pub struct BigInt
     bits
   end
 
+  # The value in decimal, with a leading `-` when negative.
   def to_s : String
     to_s(10)
   end
 
-  # Converts to Int64 if the value fits, or nil if it overflows.
+  # The value as an `Int64`, or nil when it does not fit.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # (BigInt.new(2) ** 64).to_i64? # => nil
+  # ```
   def to_i64? : Int64?
     return 0_i64 if zero?
     return nil if @limbs.size > 2
@@ -1756,12 +2083,13 @@ pub struct BigInt
     end
   end
 
-  # Converts to Int64, raising an overflow error if the value exceeds Int64 range.
+  # The value as an `Int64`. Panics with "BigInt overflow: N does not fit
+  # in Int64" when it does not fit; `to_i64?` answers nil instead.
   def to_i64 : Int64
     to_i64? || raise "BigInt overflow: #{self} does not fit in Int64"
   end
 
-  # Converts to Int32 if the value fits, or nil if it overflows.
+  # The value as an `Int32`, or nil when it does not fit.
   def to_i32? : Int32?
     return 0 if zero?
     return nil if @limbs.size > 1
@@ -1777,23 +2105,28 @@ pub struct BigInt
     end
   end
 
-  # Converts to Int32, raising an overflow error if the value exceeds Int32 range.
+  # The value as an `Int32`. Panics with "BigInt overflow: N does not fit
+  # in Int32" when it does not fit; `to_i32?` answers nil instead.
   def to_i32 : Int32
     to_i32? || raise "BigInt overflow: #{self} does not fit in Int32"
   end
 
+  # The value as an `Int32`, as `to_i32`, panicking when it does not fit.
   def to_i : Int32
     to_i32
   end
 
+  # The value itself.
   def to_big : BigInt
     self
   end
 
+  # The value as a `BigDecimal` with no fractional digits.
   def to_big_d : BigDecimal
     BigDecimal.new(self, 0)
   end
 
+  # The value as a `BigRational` over 1.
   def to_big_r : BigRational
     BigRational.new(self, BigInt.one)
   end
@@ -1801,6 +2134,8 @@ pub struct BigInt
   # FNV-1a over the sign and every limb, folded to 31 bits. Wrapping
   # multiplication (`&*`) is the point: a checked product would overflow on
   # the second limb, and a hash has to answer for any size.
+
+  # A hash code that agrees with `==`, for a value of any size.
   def hash : Int32
     h = 14695981039346656037_u64
     h = (h ^ (@sign + 1).to_u64) &* 1099511628211_u64
@@ -1814,6 +2149,13 @@ pub struct BigInt
 end
 
 impl Comparable for BigInt
+  # -1, 0 or 1 as the value is below, equal to or above *other*; it gives `BigInt` `==`, `<`, `>`, sorting and the rest of `Comparable`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigInt.new(3) <=> BigInt.new(4) # => -1
+  # ```
   def <=>(other : self) : Int32
     if @sign != other.sign
       return @sign < other.sign ? -1 : 1
@@ -1825,26 +2167,31 @@ impl Comparable for BigInt
 end
 
 impl Num for BigInt
+  # The `BigInt` zero.
   def self.zero : self
     BigInt.new(0, Array(UInt64).new)
   end
 
+  # The `BigInt` one.
   def self.one : self
     arr = Array(UInt64).new(1)
     arr << 1_u64
     BigInt.new(1, arr)
   end
 
+  # The sum, `self + other`, for code written against `Num`.
   def add(other : self) : self
     self + other
   end
 
+  # The product, `self * other`, for code written against `Num`.
   def mul(other : self) : self
     self * other
   end
 end
 
 impl Hashable for BigInt
+  # The `hash`, so a `BigInt` can key a `Hash`.
   def hash_key : Int32
     hash
   end
@@ -2643,24 +2990,69 @@ struct Montgomery
   end
 end
 
+# An exact decimal number: an integer `value` and a `scale`, standing for
+# `value * 10^-scale`. `+`, `-` and `*` are exact; `/` keeps 20 fractional
+# digits when the quotient does not end sooner, and `div` as many as asked,
+# rounding half away from zero.
+#
+# Values that differ only in trailing zeros are equal and hash alike
+# (`1.10 == 1.1`), but print with the digits their scale gives: `1.10`
+# stays `1.10`. Zero prints as `0` whatever its scale.
+#
+# ```iyi
+# import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+#
+# price = BigDecimal.new("19.99")
+# price * 3                                     # => 59.97
+# BigDecimal.new("1.10") == BigDecimal.new("1.1") # => true
+# BigDecimal.new(2).div(BigDecimal.new(3), 5)   # => 0.66667
+# ```
 pub struct BigDecimal
+  # The digits as an integer: `1.10` is 110 at scale 2.
   getter value : BigInt
+  # The number of digits after the point; negative for a value with zeros
+  # the digits leave out, as `1e3` (value 1, scale -3).
   getter scale : Int32
 
+  # `value * 10^-scale`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new(BigInt.new(125), 2) # => 1.25
+  # ```
   def initialize(@value : BigInt, @scale : Int32 = 0)
   end
 
+  # `num * 10^-scale`; `BigDecimal.new` is zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new(125, 2) # => 1.25
+  # ```
   def initialize(num : Int32 = 0, scale : Int32 = 0)
     @value = BigInt.new(num.to_i64)
     @scale = scale
   end
 
+  # `num * 10^-scale`.
   def initialize(num : Int64, scale : Int32 = 0)
     @value = BigInt.new(num)
     @scale = scale
   end
 
-  # Parses `[+-]digits[.digits][e[+-]digits]`; anything else is refused.
+  # Parses `[+-]digits[.digits][e[+-]digits]`, the exponent in either case;
+  # either side of the point may be empty but not both. Panics with "not a
+  # decimal" for anything else, spaces included.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new("-12.50")  # => -12.50
+  # BigDecimal.new("12.5E-1") # => 1.25
+  # BigDecimal.new("1e3")     # => 1000
+  # ```
   def initialize(str : String)
     raise "not a decimal: \"#{str}\"" if str.empty?
     negative = false
@@ -2734,34 +3126,42 @@ pub struct BigDecimal
   # Fractional digits `/` keeps when the quotient is not exact.
   DIVISION_PRECISION = 20
 
+  # Whether the value is zero, at any scale.
   def zero? : Bool
     @value.zero?
   end
 
+  # Whether the value is above zero.
   def positive? : Bool
     @value.positive?
   end
 
+  # Whether the value is below zero; `-0.0` is not.
   def negative? : Bool
     @value.negative?
   end
 
+  # The value without its sign, at the same scale.
   def abs : BigDecimal
     BigDecimal.new(@value.abs, @scale)
   end
 
+  # The value with its sign turned, at the same scale.
   def negate : BigDecimal
     BigDecimal.new(-@value, @scale)
   end
 
+  # The value with its sign turned, as `negate`.
   def - : BigDecimal
     negate
   end
 
+  # The value itself (unary plus).
   def + : BigDecimal
     self
   end
 
+  # *a*'s and *b*'s values brought to the larger of their scales, and that scale.
   protected def self.align(a : BigDecimal, b : BigDecimal) : Tuple(BigInt, BigInt, Int32)
     if a.scale == b.scale
       {a.value, b.value, a.scale}
@@ -2776,36 +3176,77 @@ pub struct BigDecimal
     end
   end
 
+  # The exact sum, at the larger of the two scales.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new("0.1") + BigDecimal.new("0.2") # => 0.3
+  # ```
   def +(other : BigDecimal) : BigDecimal
     tup = BigDecimal.align(self, other)
     BigDecimal.new(tup[0] + tup[1], tup[2])
   end
 
+  # The exact sum, at the receiver's scale.
   def +(other : Int32 | Int64) : BigDecimal
     self + BigDecimal.new(other)
   end
 
+  # The exact difference, at the larger of the two scales.
   def -(other : BigDecimal) : BigDecimal
     tup = BigDecimal.align(self, other)
     BigDecimal.new(tup[0] - tup[1], tup[2])
   end
 
+  # The exact difference, at the receiver's scale.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new("1.5") - 2 # => -0.5
+  # ```
   def -(other : Int32 | Int64) : BigDecimal
     self - BigDecimal.new(other)
   end
 
+  # The exact product, its scale the sum of the two.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new("1.5") * BigDecimal.new("1.5") # => 2.25
+  # ```
   def *(other : BigDecimal) : BigDecimal
     BigDecimal.new(@value * other.value, @scale + other.scale)
   end
 
+  # The exact product, at the receiver's scale.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new("1.5") * 2 # => 3.0
+  # ```
   def *(other : Int32 | Int64) : BigDecimal
     self * BigDecimal.new(other)
   end
 
-  # `self / other` rounded to `precision` fractional digits, half away from
-  # zero. A quotient that is exact within `precision` digits is answered with
+  # `self / other` rounded to *precision* fractional digits, half away from
+  # zero. A quotient that is exact within *precision* digits is answered with
   # the fewest digits that write it: `1/4` is `0.25`, `6/3` is `2`. One that
-  # is not keeps all `precision` digits, so the reader sees where it was cut.
+  # is not keeps all *precision* digits, so the reader sees where it was cut.
+  # Panics with "division by zero" when *other* is zero, and for a negative
+  # *precision*.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new(2).div(BigDecimal.new(3), 5)        # => 0.66667
+  # BigDecimal.new(-2).div(BigDecimal.new(3), 5)       # => -0.66667
+  # BigDecimal.new("1.25").div(BigDecimal.new(1), 1)   # => 1.3
+  # BigDecimal.new(1).div(BigDecimal.new(4), 10)       # => 0.25
+  # ```
   def div(other : BigDecimal, precision : Int32) : BigDecimal
     raise "division by zero" if other.zero?
     raise "negative precision: #{precision}" if precision < 0
@@ -2830,20 +3271,53 @@ pub struct BigDecimal
     BigDecimal.new(q, precision)
   end
 
+  # The quotient to 20 fractional digits, `div(other, 20)`: exact quotients
+  # end sooner. Panics with "division by zero" when *other* is zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new(1) / BigDecimal.new(3) # => 0.33333333333333333333
+  # BigDecimal.new(6) / BigDecimal.new(3) # => 2
+  # ```
   def /(other : BigDecimal) : BigDecimal
     div(other, DIVISION_PRECISION)
   end
 
+  # The quotient to 20 fractional digits, as `/(BigDecimal)`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new(1) / 4 # => 0.25
+  # ```
   def /(other : Int32 | Int64) : BigDecimal
     div(BigDecimal.new(other), DIVISION_PRECISION)
   end
 
+  # The whole quotient, truncated toward zero, at scale 0. Panics with
+  # "division by zero" when *other* is zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new("7.5") // BigDecimal.new(2)  # => 3
+  # BigDecimal.new("-7.5") // BigDecimal.new(2) # => -3
+  # ```
   def //(other : BigDecimal) : BigDecimal
     raise "division by zero" if other.zero?
     tup = BigDecimal.align(self, other)
     BigDecimal.new(tup[0] // tup[1], 0)
   end
 
+  # The remainder of `//`, with the sign of the receiver, at the larger of
+  # the two scales. Panics with "modulo by zero" when *other* is zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new("-7.5") % BigDecimal.new(2) # => -1.5
+  # ```
   def %(other : BigDecimal) : BigDecimal
     raise "modulo by zero" if other.zero?
     tup = BigDecimal.align(self, other)
@@ -2852,6 +3326,13 @@ pub struct BigDecimal
 
   # The same value with the smallest non-negative scale: trailing zeros of
   # the fraction are dropped and a negative scale is multiplied out.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new("1.500").normalized         # => 1.5
+  # BigDecimal.new("1e3").normalized.scale     # => 0
+  # ```
   def normalized : BigDecimal
     return BigDecimal.zero if zero?
     if @scale < 0
@@ -2866,6 +3347,8 @@ pub struct BigDecimal
   # by ten per zero was quadratic, and the hash of `1.` and 40,000 zeros, or
   # `3.div(3, 40000)`, took 725 ms. A value that does not end in zero is
   # answered by one division by ten, without printing it.
+
+  # The value without its trailing zeros, at most *limit* of them, and how many went.
   protected def strip_zeros(limit : Int32) : Tuple(BigInt, Int32)
     return {@value, 0} if limit <= 0 || !(@value % BigInt.new(10_i64)).zero?
     digits = @value.abs.to_s
@@ -2879,12 +3362,22 @@ pub struct BigDecimal
     {@value // (BigInt.new(10_i64) ** count), count}
   end
 
+  # Whether the two values differ, whatever their scales. `==`, `<` and the rest come from `<=>`.
   def !=(other : BigDecimal) : Bool
     (self <=> other) != 0
   end
 
-  # Zero is `0` whatever its scale; every other value prints every digit of
-  # its scale, so `1.10` stays `1.10`.
+  # The value in decimal, every digit its scale gives: `1.10` stays `1.10`,
+  # a negative scale writes its zeros out. Zero is `0` whatever its scale.
+  # Never an exponent.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new("1.10").to_s  # => "1.10"
+  # BigDecimal.new("0.000").to_s # => "0"
+  # BigDecimal.new(5, -2).to_s   # => "500"
+  # ```
   def to_s : String
     return "0" if @value.zero?
     v_str = @value.abs.to_s
@@ -2907,30 +3400,43 @@ pub struct BigDecimal
     end
   end
 
+  # The same as `to_s`.
   def inspect : String
     to_s
   end
 
+  # The value itself.
   def to_big_d : BigDecimal
     self
   end
 
+  # The whole part, truncated toward zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new("-2.99").to_big_i # => -2
+  # ```
   def to_big_i : BigInt
     @scale <= 0 ? @value * (BigInt.new(10_i64) ** (-@scale)) : @value // (BigInt.new(10_i64) ** @scale)
   end
 
+  # The nearest `Float64`, read from the decimal text.
   def to_f64 : Float64
     to_s.to_f
   end
 
+  # The nearest `Float64`, as `to_f64`.
   def to_f : Float64
     to_f64
   end
 
+  # The whole part, truncated toward zero, as an `Int64`. Panics with "BigInt overflow" when it does not fit.
   def to_i64 : Int64
     to_big_i.to_i64
   end
 
+  # The whole part, truncated toward zero, as an `Int32`. Panics with "BigInt overflow" when it does not fit.
   def to_i32 : Int32
     to_big_i.to_i32
   end
@@ -2938,6 +3444,8 @@ pub struct BigDecimal
   # Bounds on the place of the leading digit, from the limb count alone:
   # 10^(lo - 1) <= |self| < 10^hi. 30102 and 30103 in 100,000 bracket
   # log10(2) for each 32-bit limb.
+
+  # Bounds on the place of the leading digit, `10^(lo - 1) <= |self| < 10^hi`, from the limb count alone.
   protected def magnitude_bounds : Tuple(Int64, Int64)
     limbs = @value.limbs.size.to_i64
     lo = (32_i64 * (limbs - 1_i64) * 30102_i64) // 100000_i64 + 1_i64 - @scale.to_i64
@@ -2949,6 +3457,9 @@ pub struct BigDecimal
   # `11e-1` hash alike because `==` says they are equal. The digits without
   # their trailing zeros and the exponent that goes with them name the value;
   # multiplying a negative scale out made `1e1000000.hash` take 2.6 s.
+
+  # A hash code that agrees with `==`: `1.10`, `1.1` and `11e-1` hash alike
+  # because they are equal.
   def hash : Int32
     return BigInt.zero.hash if zero?
     stripped = strip_zeros(2147483647)
@@ -2957,6 +3468,13 @@ pub struct BigDecimal
 end
 
 impl Comparable for BigDecimal
+  # -1, 0 or 1 as the value is below, equal to or above *other*, whatever the two scales; it gives `==`, `<`, sorting and the rest of `Comparable`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigDecimal.new("1.5") <=> BigDecimal.new("1.50") # => 0
+  # ```
   def <=>(other : self) : Int32
     if @value.sign != other.value.sign
       return @value.sign < other.value.sign ? -1 : 1
@@ -2976,33 +3494,60 @@ impl Comparable for BigDecimal
 end
 
 impl Num for BigDecimal
+  # Zero, at scale 0.
   def self.zero : self
     BigDecimal.new(BigInt.zero, 0)
   end
 
+  # One, at scale 0.
   def self.one : self
     BigDecimal.new(BigInt.one, 0)
   end
 
+  # The sum, `self + other`, for code written against `Num`.
   def add(other : self) : self
     self + other
   end
 
+  # The product, `self * other`, for code written against `Num`.
   def mul(other : self) : self
     self * other
   end
 end
 
 impl Hashable for BigDecimal
+  # The `hash`, so a `BigDecimal` can key a `Hash`.
   def hash_key : Int32
     hash
   end
 end
 
+# An exact fraction of two `BigInt`s, kept reduced with a positive
+# denominator, so equal values have equal parts. Every operation is exact.
+#
+# ```iyi
+# import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+#
+# r = BigRational.new(6, 4)
+# r                                              # => 3/2
+# BigRational.new(1, 3) + BigRational.new(1, 6)  # => 1/2
+# BigRational.new(2, 3) ** -2                    # => 9/4
+# BigRational.new(1, 3).to_f64                   # => 0.3333333333333333
+# ```
 pub struct BigRational
+  # The numerator, carrying the sign.
   getter numerator : BigInt
+  # The denominator, always positive.
   getter denominator : BigInt
 
+  # *numerator* over *denominator*, reduced, the sign moved to the
+  # numerator. Panics with "division by zero" when *denominator* is zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigRational.new(BigInt.new(2), BigInt.new(-4)) # => -1/2
+  # ```
   def initialize(numerator : BigInt, denominator : BigInt)
     raise "division by zero" if denominator.zero?
     if denominator.negative?
@@ -3019,14 +3564,26 @@ pub struct BigRational
     end
   end
 
+  # *num* over *den*, reduced; `BigRational.new` is zero. Panics when *den* is zero.
   def initialize(num : Int64 = 0_i64, den : Int64 = 1_i64)
     initialize(BigInt.new(num), BigInt.new(den))
   end
 
+  # *num* over *den*, reduced. Panics when *den* is zero.
   def initialize(num : Int32, den : Int32 = 1)
     initialize(BigInt.new(num.to_i64), BigInt.new(den.to_i64))
   end
 
+  # Parses `n/d` or `n`, each part as `BigInt.new` parses it. Panics as
+  # `BigInt.parse` does on a part that is no integer, and with "division by
+  # zero" for a zero denominator.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigRational.new("3/-6") # => -1/2
+  # BigRational.new("5")    # => 5
+  # ```
   def initialize(str : String)
     slash_idx = str.index('/')
     if slash_idx
@@ -3038,72 +3595,120 @@ pub struct BigRational
     end
   end
 
+  # Whether the value is zero.
   def zero? : Bool
     @numerator.zero?
   end
 
+  # Whether the value is above zero.
   def positive? : Bool
     @numerator.positive?
   end
 
+  # Whether the value is below zero.
   def negative? : Bool
     @numerator.negative?
   end
 
+  # The value without its sign.
   def abs : BigRational
     BigRational.new(@numerator.abs, @denominator)
   end
 
+  # The value with its sign turned.
   def negate : BigRational
     BigRational.new(-@numerator, @denominator)
   end
 
+  # The value with its sign turned, as `negate`.
   def - : BigRational
     negate
   end
 
+  # The value itself (unary plus).
   def + : BigRational
     self
   end
 
+  # The reciprocal, `1 / self`. Panics with "division by zero" for zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigRational.new(2, 3).inv # => 3/2
+  # ```
   def inv : BigRational
     raise "division by zero" if @numerator.zero?
     BigRational.new(@denominator, @numerator)
   end
 
+  # The exact sum.
   def +(other : BigRational) : BigRational
     BigRational.new(@numerator * other.denominator + other.numerator * @denominator, @denominator * other.denominator)
   end
 
+  # The exact sum with an integer.
   def +(other : Int32 | Int64 | BigInt) : BigRational
     self + BigRational.new(other.to_big_i, BigInt.one)
   end
 
+  # The exact difference.
   def -(other : BigRational) : BigRational
     BigRational.new(@numerator * other.denominator - other.numerator * @denominator, @denominator * other.denominator)
   end
 
+  # The exact difference with an integer.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigRational.new(1, 3) - 1 # => -2/3
+  # ```
   def -(other : Int32 | Int64 | BigInt) : BigRational
     self - BigRational.new(other.to_big_i, BigInt.one)
   end
 
+  # The exact product.
   def *(other : BigRational) : BigRational
     BigRational.new(@numerator * other.numerator, @denominator * other.denominator)
   end
 
+  # The exact product with an integer.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigRational.new(1, 3) * 3 # => 1
+  # ```
   def *(other : Int32 | Int64 | BigInt) : BigRational
     self * BigRational.new(other.to_big_i, BigInt.one)
   end
 
+  # The exact quotient. Panics with "division by zero" when *other* is zero.
   def /(other : BigRational) : BigRational
     raise "division by zero" if other.zero?
     BigRational.new(@numerator * other.denominator, @denominator * other.numerator)
   end
 
+  # The exact quotient by an integer. Panics with "division by zero" when *other* is zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigRational.new(1, 3) / 2 # => 1/6
+  # ```
   def /(other : Int32 | Int64 | BigInt) : BigRational
     self / BigRational.new(other.to_big_i, BigInt.one)
   end
 
+  # The value raised to *exp*; a negative *exp* raises the reciprocal.
+  # Panics with "division by zero" for zero to a negative power.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigRational.new(2, 3) ** -2 # => 9/4
+  # ```
   def **(exp : Int32) : BigRational
     if exp == 0
       BigRational.one
@@ -3114,26 +3719,50 @@ pub struct BigRational
     end
   end
 
+  # Whether the two values differ. `==`, `<` and the rest come from `<=>`.
   def !=(other : BigRational) : Bool
     (self <=> other) != 0
   end
 
+  # `n/d`, or just `n` when the denominator is 1.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigRational.new(4, 2).to_s # => "2"
+  # ```
   def to_s : String
     @denominator == 1_i64 ? @numerator.to_s : "#{@numerator}/#{@denominator}"
   end
 
+  # The same as `to_s`.
   def inspect : String
     to_s
   end
 
+  # The value itself.
   def to_big_r : BigRational
     self
   end
 
+  # The whole part of the quotient, truncated toward zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigRational.new(-7, 2).to_big_i # => -3
+  # ```
   def to_big_i : BigInt
     @numerator // @denominator
   end
 
+  # The value as a `BigDecimal`, the quotient to 20 fractional digits as `BigDecimal#/` keeps it.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigRational.new(1, 3).to_big_d # => 0.33333333333333333333
+  # ```
   def to_big_d : BigDecimal
     BigDecimal.new(@numerator) / BigDecimal.new(@denominator)
   end
@@ -3146,6 +3775,9 @@ pub struct BigRational
   # low bit for a nonzero remainder, rounded to the bits a Float64 keeps (53,
   # fewer as a subnormal), and scaled by the power of two it was shifted by,
   # which is exact: a value past the largest Float64 is Infinity.
+
+  # The `Float64` nearest the value, ties to even; a value past the largest
+  # double is an infinity.
   def to_f64 : Float64
     return 0.0 if zero?
     a = @numerator.abs
@@ -3175,86 +3807,118 @@ pub struct BigRational
     negative? ? f * -1.0 : f
   end
 
-  # A rational is stored reduced, so equal values have equal parts.
+  # A hash code that agrees with `==`: a rational is stored reduced, so equal values have equal parts.
   def hash : Int32
     @numerator.hash &* 31 &+ @denominator.hash
   end
 end
 
 impl Comparable for BigRational
+  # -1, 0 or 1 as the value is below, equal to or above *other*; it gives `==`, `<`, sorting and the rest of `Comparable`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigRational.new(1, 3) <=> BigRational.new(1, 2) # => -1
+  # ```
   def <=>(other : self) : Int32
     ((@numerator * other.denominator) <=> other.numerator * @denominator)
   end
 end
 
 impl Num for BigRational
+  # Zero, `0/1`.
   def self.zero : self
     BigRational.new(BigInt.zero, BigInt.one)
   end
 
+  # One, `1/1`.
   def self.one : self
     BigRational.new(BigInt.one, BigInt.one)
   end
 
+  # The sum, `self + other`, for code written against `Num`.
   def add(other : self) : self
     self + other
   end
 
+  # The product, `self * other`, for code written against `Num`.
   def mul(other : self) : self
     self * other
   end
 end
 
 impl Hashable for BigRational
+  # The `hash`, so a `BigRational` can key a `Hash`.
   def hash_key : Int32
     hash
   end
 end
 
+# The other library's BigFloat is GMP's `mpf`, which truncates and keeps
+# more bits than it was asked for; this one answers what MPFR does.
+
 # A binary floating-point number of any precision: `±mantissa · 2^exponent`,
 # the mantissa exactly *precision* bits long (128 unless asked), every
 # result rounded once, to the nearest value of that many bits, ties to even
-# - the rounding IEEE 754 gives a double, at any width. The other library's
-# BigFloat is GMP's `mpf`, which truncates and keeps more bits than it was
-# asked for; this one answers what MPFR does.
+# - the rounding IEEE 754 gives a double, at any width.
 #
-#     a = BigFloat.new(2, 256)
-#     a.sqrt.to_s
-#     # => "1.4142135623730950488016887242096980785696718753769480731766797379907324784621"
-#     BigFloat.new("0.1", 24).to_f64   # => 0.10000000149011612
+# ```iyi
+# import std/big::{BigFloat}
+#
+# a = BigFloat.new(2, 256)
+# a.sqrt.to_s # => "1.4142135623730950488016887242096980785696718753769480731766797379907324784621"
+# BigFloat.new("0.1", 24).to_f64 # => 0.10000000149011612
+# BigFloat.new(1) / 3            # => 0.333333333333333333333333333333333333334
+# ```
 #
 # An operation between two answers at the larger precision; with an
 # integer, at the BigFloat's. `to_s` writes the fewest decimal digits that
 # read back to the same value at its precision, positional from 1e-4 to
 # below 1e15 and with an exponent outside, as `Float64#to_s` writes. There
-# is no NaN or infinity: dividing by zero, the square root of a negative
-# number, a NaN or an infinite double, a precision under 1 and a string
-# that is no number are refused.
+# is no NaN or infinity, and zero has no sign: dividing by zero, the square
+# root of a negative number, a NaN or an infinite double, a precision under
+# 1 and a string that is no number panic, each with a sentence.
 pub struct BigFloat
   DEFAULT_PRECISION = 128
 
+  # The bits of mantissa the value keeps, and rounds each result to.
   getter precision : Int32
   @negative : Bool
   # 0, or exactly *precision* bits.
   @mantissa : BigInt
   @exponent : Int64
 
+  # `±mantissa · 2^exponent` as given, not rounded: *mantissa* must already
+  # be 0 or exactly *precision* bits.
   protected def initialize(@negative : Bool, @mantissa : BigInt, @exponent : Int64, @precision : Int32)
   end
 
+  # *value* rounded to *precision* bits (128 by default). Panics for a precision under 1.
   def self.new(value : Int32, precision : Int32 = DEFAULT_PRECISION) : BigFloat
     new(BigInt.new(value.to_i64), precision)
   end
 
+  # *value* rounded to *precision* bits. Panics for a precision under 1.
   def self.new(value : Int64, precision : Int32 = DEFAULT_PRECISION) : BigFloat
     new(BigInt.new(value), precision)
   end
 
+  # *value* rounded to *precision* bits. Panics for a precision under 1.
   def self.new(value : BigInt, precision : Int32 = DEFAULT_PRECISION) : BigFloat
     rounded(value.negative?, value.abs, BigInt.one, 0_i64, precision)
   end
 
-  # The double's exact value, rounded to *precision* bits.
+  # The double's exact value, rounded to *precision* bits: `0.1` is the
+  # double nearest a tenth, not a tenth. Panics for NaN and the infinities;
+  # `-0.0` is zero, which has no sign here.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(0.1)       # => 0.100000000000000005551115123125782702118
+  # BigFloat.new(0.1, 53)   # => 0.1
+  # ```
   def self.new(value : Float64, precision : Int32 = DEFAULT_PRECISION) : BigFloat
     holder = Pointer(Float64).malloc(1_u64)
     holder.value = value
@@ -3267,10 +3931,18 @@ pub struct BigFloat
     rounded(bits.unsafe_shr(63_u64) != 0_u64, BigInt.new(f.to_i64), BigInt.one, e, precision)
   end
 
+  # *value* rounded once to *precision* bits.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(BigRational.new(1, 3), 53).to_f64 # => 0.3333333333333333
+  # ```
   def self.new(value : BigRational, precision : Int32 = DEFAULT_PRECISION) : BigFloat
     rounded(value.numerator.negative?, value.numerator.abs, value.denominator, 0_i64, precision)
   end
 
+  # *value* rounded once to *precision* bits.
   def self.new(value : BigDecimal, precision : Int32 = DEFAULT_PRECISION) : BigFloat
     if value.scale >= 0
       rounded(value.value.negative?, value.value.abs, BigInt.new(10_i64) ** value.scale, 0_i64, precision)
@@ -3280,12 +3952,27 @@ pub struct BigFloat
   end
 
   # A decimal - `-12.5`, `1e-30`, `6.02214076E23` - rounded to *precision*
-  # bits; anything else is refused.
+  # bits. Panics with "BigFloat: not a number" for anything else; use
+  # `parse?` for text from outside the program.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new("0.1")       # => 0.1
+  # ```
   def self.new(text : String, precision : Int32 = DEFAULT_PRECISION) : BigFloat
     parse?(text, precision) || raise "BigFloat: not a number: #{text.inspect}"
   end
 
-  # As `new`, nil for a string that is no number.
+  # A decimal rounded to *precision* bits as `new` reads it, or nil for a
+  # string that is no number. Still panics for a precision under 1.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.parse?("1e-30") # => 1.0e-30
+  # BigFloat.parse?("x")     # => nil
+  # ```
   def self.parse?(text : String, precision : Int32 = DEFAULT_PRECISION) : BigFloat?
     check(precision)
     bytes = text.to_unsafe
@@ -3343,6 +4030,9 @@ pub struct BigFloat
   # *num*/*den* · 2^*shift* (both non-negative, *den* not zero), rounded to
   # *precision* bits, ties to even: every value here is made by this, from
   # an exact one.
+
+  # *num*/*den* · 2^*shift* (both non-negative, *den* not zero), rounded to
+  # *precision* bits, ties to even.
   protected def self.rounded(negative : Bool, num : BigInt, den : BigInt, shift : Int64, precision : Int32) : BigFloat
     check(precision)
     return new(false, BigInt.zero, 0_i64, precision) if num.zero?
@@ -3368,26 +4058,32 @@ pub struct BigFloat
     end
   end
 
+  # Panics when *precision* is under 1 bit.
   protected def self.check(precision : Int32) : Nil
     raise "BigFloat: a precision of #{precision} bits; it is at least 1" if precision < 1
   end
 
+  # Whether the value is zero.
   def zero? : Bool
     @mantissa.zero?
   end
 
+  # Whether the value is below zero; zero never is.
   def negative? : Bool
     @negative
   end
 
+  # Whether the value is above zero.
   def positive? : Bool
     !@negative && !zero?
   end
 
+  # The mantissa: 0, or exactly `precision` bits.
   protected def mantissa : BigInt
     @mantissa
   end
 
+  # The power of two the mantissa is scaled by.
   protected def exponent : Int64
     @exponent
   end
@@ -3397,53 +4093,94 @@ pub struct BigFloat
     @exponent + BigInt.bit_length(@mantissa).to_i64
   end
 
-  # This value at another precision, rounded if it is fewer bits.
+  # The value at a precision of *bits*, rounded once, ties to even, when
+  # that is fewer bits than it has.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # third = BigFloat.new(1) / 3
+  # third.with_precision(8)          # => 0.334
+  # third.with_precision(8).to_big_r # => 171/512
+  # ```
   def with_precision(bits : Int32) : BigFloat
     BigFloat.rounded(@negative, @mantissa, BigInt.one, @exponent, bits)
   end
 
+  # The value with its sign turned; zero stays zero.
   def - : BigFloat
     BigFloat.new(zero? ? false : !@negative, @mantissa, @exponent, @precision)
   end
 
+  # The value itself (unary plus).
   def + : BigFloat
     self
   end
 
+  # The value without its sign.
   def abs : BigFloat
     @negative ? -self : self
   end
 
+  # The sum, rounded once at the larger of the two precisions.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # (BigFloat.new(1, 10) + BigFloat.new(1, 100)).precision # => 100
+  # ```
   def +(other : BigFloat) : BigFloat
     sum(other, @precision > other.precision ? @precision : other.precision)
   end
 
+  # The difference, rounded once at the larger of the two precisions.
   def -(other : BigFloat) : BigFloat
     sum(-other, @precision > other.precision ? @precision : other.precision)
   end
 
+  # The product, rounded once at the larger of the two precisions.
   def *(other : BigFloat) : BigFloat
     BigFloat.rounded(@negative != other.negative?, @mantissa * other.mantissa, BigInt.one, @exponent + other.exponent, @precision > other.precision ? @precision : other.precision)
   end
 
+  # The quotient, rounded once at the larger of the two precisions. Panics
+  # with "BigFloat: division by zero" when *other* is zero.
   def /(other : BigFloat) : BigFloat
     raise "BigFloat: division by zero" if other.zero?
     BigFloat.rounded(@negative != other.negative?, @mantissa, other.mantissa, @exponent - other.exponent, @precision > other.precision ? @precision : other.precision)
   end
 
+  # The sum with an exact integer, rounded once at this value's precision.
   def +(other : Int32 | Int64 | BigInt) : BigFloat
     sum(BigFloat.exactly(other), @precision)
   end
 
+  # The difference with an exact integer, rounded once at this value's precision.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(10) - 3 # => 7.0
+  # ```
   def -(other : Int32 | Int64 | BigInt) : BigFloat
     sum(-BigFloat.exactly(other), @precision)
   end
 
+  # The product with an exact integer, rounded once at this value's precision.
   def *(other : Int32 | Int64 | BigInt) : BigFloat
     exact = BigFloat.exactly(other)
     BigFloat.rounded(@negative != exact.negative?, @mantissa * exact.mantissa, BigInt.one, @exponent + exact.exponent, @precision)
   end
 
+  # The quotient by an exact integer, rounded once at this value's
+  # precision. Panics with "BigFloat: division by zero" when *other* is
+  # zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(1, 4) / 3 # => 0.34
+  # ```
   def /(other : Int32 | Int64 | BigInt) : BigFloat
     exact = BigFloat.exactly(other)
     raise "BigFloat: division by zero" if exact.zero?
@@ -3461,6 +4198,8 @@ pub struct BigFloat
   # below the other cannot move it - it is under a quarter of the larger's
   # last place, even where that place halves below a power of two - and
   # is not shifted out to a size it would only be rounded away from.
+
+  # The exact sum with *other*, rounded once to *precision* bits.
   protected def sum(other : BigFloat, precision : Int32) : BigFloat
     return other.with_precision(precision) if zero?
     return with_precision(precision) if other.zero?
@@ -3478,6 +4217,15 @@ pub struct BigFloat
   # 2·precision + 4 bits over an even power of two, so the integer root
   # has two bits past the ones kept, and a root that is not exact carries a
   # half below its last bit into the rounding, which no tie can be.
+
+  # The square root, rounded once at this value's precision. Panics with
+  # "BigFloat: the square root of a negative number" for a value below zero.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(2, 64).sqrt # => 1.4142135623730950488
+  # ```
   def sqrt : BigFloat
     raise "BigFloat: the square root of a negative number" if @negative
     return self if zero?
@@ -3503,7 +4251,15 @@ pub struct BigFloat
   end
 
   # The power, its exact value rounded once; a negative exponent is the
-  # reciprocal of the power, rounded once.
+  # reciprocal of the power, rounded once. Panics with "BigFloat: division by
+  # zero" for zero to a negative power.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(2) ** 10 # => 1024.0
+  # BigFloat.new(2) ** -2 # => 0.25
+  # ```
   def **(exponent : Int32) : BigFloat
     odd = exponent % 2 != 0
     if exponent < 0
@@ -3515,6 +4271,12 @@ pub struct BigFloat
   end
 
   # The exact value as a fraction.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(0.75).to_big_r # => 3/4
+  # ```
   def to_big_r : BigRational
     if @exponent >= 0_i64
       BigRational.new(signed(@mantissa << @exponent.to_i32), BigInt.one)
@@ -3541,21 +4303,44 @@ pub struct BigFloat
   end
 
   # Toward zero, floor, ceiling, and to the nearest integer, ties to even.
+
+  # The whole part, truncated toward zero, as a `BigInt`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(-2.7).to_big_i # => -2
+  # ```
   def to_big_i : BigInt
     trunc_whole
   end
 
+  # The value rounded toward zero to a whole number, at its precision.
   def trunc : BigFloat
     whole = trunc_whole
     BigFloat.rounded(whole.negative?, whole.abs, BigInt.one, 0_i64, @precision)
   end
 
+  # The largest whole number not above the value, at its precision.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(-2.5).floor # => -3.0
+  # ```
   def floor : BigFloat
     whole = trunc_whole
     whole = whole - BigInt.one if @negative && !exact_whole?
     BigFloat.rounded(whole.negative?, whole.abs, BigInt.one, 0_i64, @precision)
   end
 
+  # The smallest whole number not below the value, at its precision.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(-2.5).ceil # => -2.0
+  # ```
   def ceil : BigFloat
     whole = trunc_whole
     whole = whole + BigInt.one if !@negative && !zero? && !exact_whole?
@@ -3564,6 +4349,16 @@ pub struct BigFloat
 
   # Under one half is zero; from there the fraction is at most
   # *precision* bits, compared with one half exactly.
+
+  # The nearest whole number, a half to the even one, at the value's
+  # precision.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(2.5).round # => 2.0
+  # BigFloat.new(3.5).round # => 4.0
+  # ```
   def round : BigFloat
     return self if exact_whole?
     return BigFloat.rounded(false, BigInt.zero, BigInt.one, 0_i64, @precision) if top < 0_i64
@@ -3575,6 +4370,7 @@ pub struct BigFloat
     BigFloat.rounded(@negative && !whole.zero?, whole, BigInt.one, 0_i64, @precision)
   end
 
+  # The whole part, truncated toward zero.
   protected def trunc_whole : BigInt
     return signed(@mantissa << @exponent.to_i32) if @exponent >= 0_i64
     return BigInt.zero if top <= 0_i64
@@ -3590,7 +4386,14 @@ pub struct BigFloat
 
   # The fewest decimal digits that read back as this value at its
   # precision, the nearest such when there are two; written as
-  # `Float64#to_s` writes a double.
+  # `Float64#to_s` writes a double, positional from 1e-4 to below 1e15.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(1e20).to_s  # => "1.0e+20"
+  # BigFloat.new(0.5).to_s   # => "0.5"
+  # ```
   def to_s : String
     return "0.0" if zero?
     lead = decimal_lead
@@ -3617,6 +4420,7 @@ pub struct BigFloat
     (@negative ? "-" : "") + BigFloat.place(text[0, stop], point)
   end
 
+  # The same as `to_s`.
   def inspect : String
     to_s
   end
@@ -3704,6 +4508,9 @@ pub struct BigFloat
 
   # Equal values hash alike whatever their precision: the mantissa without
   # its trailing zero bits.
+
+  # A hash code that agrees with `==`: equal values hash alike whatever
+  # their precision.
   def hash : Int32
     return 0 if zero?
     m = @mantissa
@@ -3715,12 +4522,20 @@ pub struct BigFloat
     (m.hash &* 31 &+ e.to_i32) &* (@negative ? -1 : 1)
   end
 
+  # Whether the two values are equal, whatever their precisions.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # BigFloat.new(1, 10) == BigFloat.new(1, 100) # => true
+  # ```
   def ==(other : BigFloat) : Bool
     (self <=> other) == 0
   end
 end
 
 impl Comparable for BigFloat
+  # -1, 0 or 1 as the value is below, equal to or above *other*, compared exactly whatever the precisions; it gives `<`, sorting and the rest of `Comparable`.
   def <=>(other : self) : Int32
     return 0 if zero? && other.zero?
     return (other.negative? ? 1 : -1) if zero?
@@ -3737,96 +4552,160 @@ impl Comparable for BigFloat
 end
 
 impl Hashable for BigFloat
+  # The `hash`, so a `BigFloat` can key a `Hash`.
   def hash_key : Int32
     hash
   end
 end
 
 struct ::Int64
+  # The integer as a `BigInt`.
   def to_big : Std::Big::BigInt
     Std::Big::BigInt.new(self)
   end
 
+  # The integer as a `BigInt`, as `to_big`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # 5.to_big_i * 2 # => 10
+  # ```
   def to_big_i : Std::Big::BigInt
     to_big
   end
 
+  # The integer as a `BigDecimal` with no fractional digits.
   def to_big_d : Std::Big::BigDecimal
     Std::Big::BigDecimal.new(self, 0)
   end
 
+  # The integer as a `BigRational` over 1.
   def to_big_r : Std::Big::BigRational
     Std::Big::BigRational.new(self, 1_i64)
   end
 
+  # The sum with a `BigInt`, as a `BigInt`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # 2 + BigInt.new(3) # => 5
+  # ```
   def +(other : Std::Big::BigInt) : Std::Big::BigInt
     to_big + other
   end
 
+  # The difference with a `BigInt`, as a `BigInt`.
   def -(other : Std::Big::BigInt) : Std::Big::BigInt
     to_big - other
   end
 
+  # The product with a `BigInt`, as a `BigInt`.
   def *(other : Std::Big::BigInt) : Std::Big::BigInt
     to_big * other
   end
 
+  # Whether the integer equals the `BigInt` *other*.
   def ==(other : Std::Big::BigInt) : Bool
     other == self
   end
 
+  # -1, 0 or 1 as the integer is below, equal to or above the `BigInt` *other*.
   def <=>(other : Std::Big::BigInt) : Int32
     to_big <=> other
   end
 end
 
 struct ::Int32
+  # The integer as a `BigInt`.
   def to_big : Std::Big::BigInt
     Std::Big::BigInt.new(self.to_i64)
   end
 
+  # The integer as a `BigInt`, as `to_big`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # 5.to_big_i * 2 # => 10
+  # ```
   def to_big_i : Std::Big::BigInt
     to_big
   end
 
+  # The integer as a `BigDecimal` with no fractional digits.
   def to_big_d : Std::Big::BigDecimal
     Std::Big::BigDecimal.new(self, 0)
   end
 
+  # The integer as a `BigRational` over 1.
   def to_big_r : Std::Big::BigRational
     Std::Big::BigRational.new(self, 1)
   end
 
+  # The sum with a `BigInt`, as a `BigInt`.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # 2 + BigInt.new(3) # => 5
+  # ```
   def +(other : Std::Big::BigInt) : Std::Big::BigInt
     to_big + other
   end
 
+  # The difference with a `BigInt`, as a `BigInt`.
   def -(other : Std::Big::BigInt) : Std::Big::BigInt
     to_big - other
   end
 
+  # The product with a `BigInt`, as a `BigInt`.
   def *(other : Std::Big::BigInt) : Std::Big::BigInt
     to_big * other
   end
 
+  # Whether the integer equals the `BigInt` *other*.
   def ==(other : Std::Big::BigInt) : Bool
     other == self
   end
 
+  # -1, 0 or 1 as the integer is below, equal to or above the `BigInt` *other*.
   def <=>(other : Std::Big::BigInt) : Int32
     to_big <=> other
   end
 end
 
 class ::String
+  # The string parsed as a decimal `BigInt`, as `BigInt.new` parses it; panics on text that is no integer.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # "42".to_big_i # => 42
+  # ```
   def to_big_i : Std::Big::BigInt
     Std::Big::BigInt.new(self)
   end
 
+  # The string parsed as a `BigDecimal`, as `BigDecimal.new` parses it; panics on text that is no decimal.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # "3.14".to_big_d # => 3.14
+  # ```
   def to_big_d : Std::Big::BigDecimal
     Std::Big::BigDecimal.new(self)
   end
 
+  # The string parsed as a `BigRational`, `n/d` or `n`; panics on text that is neither.
+  #
+  # ```iyi
+  # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+  #
+  # "2/6".to_big_r # => 1/3
+  # ```
   def to_big_r : Std::Big::BigRational
     Std::Big::BigRational.new(self)
   end

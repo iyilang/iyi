@@ -113,7 +113,7 @@ prove_mutation 'captured variable is omitted' "$REPO/src/compiler/semantic/closu
 prove_mutation 'literal parameter does not shadow its outer variable' "$REPO/src/compiler/semantic/closures.iyi" \
   'proc_def.args.each do |arg|' '([] of Compiler::Syntax::Ast::Arg).each do |arg|' -- mutation_check || status=1
 prove_mutation 'assignment does not declare a local' "$REPO/src/compiler/semantic/closures.iyi" \
-  '@frame.bindings << ClosureBinding.new(ClosureVar.new(name, type))' 'nil' -- mutation_check || status=1
+  'bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))' 'bound = ClosureBinding.new(ClosureVar.new(name, type))' -- mutation_check || status=1
 prove_mutation 'blocks are independent closure contexts' "$REPO/src/compiler/semantic/closures.iyi" \
   'while current.kind == FrameKind::Block' 'while false && current.kind == FrameKind::Block' -- mutation_check || status=1
 prove_mutation 'instance variable does not capture self' "$REPO/src/compiler/semantic/closures.iyi" \
@@ -128,7 +128,7 @@ prove_mutation 'reassignment after capture is not mutable' "$REPO/src/compiler/s
 prove_mutation 'changing captured variable is not refused' "$REPO/src/compiler/semantic/closures.iyi" \
   'if binding.assigned_types.size > 1' 'if false && binding.assigned_types.size > 1' -- mutation_check || status=1
 prove_mutation 'shadowed parameters lose outer insertion order' "$REPO/src/compiler/semantic/closures.iyi" \
-  'parent.visible_names' '[] of String' -- mutation_check || status=1
+  'frame = @parent' 'frame = (false ? @parent : nil)' -- mutation_check || status=1
 prove_mutation 'loop assignment is not mutable' "$REPO/src/compiler/semantic/closures.iyi" \
   'binding.variable.mutably = true if @inside_while' 'binding.variable.mutably = false if @inside_while' -- mutation_check || status=1
 prove_mutation 'captured block argument is omitted from its def frame' "$REPO/src/compiler/semantic/closures.iyi" \

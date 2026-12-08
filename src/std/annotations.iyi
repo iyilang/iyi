@@ -22,8 +22,8 @@
 # * `Flags`: numbers an enum's members as bits (1, 2, 4, ...) and adds
 #   `None` and `All`.
 # * `Link`: names a library the linker adds for a `lib` block
-#   (`@[Link("advapi32")]`, `@[Link(framework: "Security")]`,
-#   `@[Link(ldflags: "...")]`).
+#   (`@[Link("advapi32")]`, `@[Link(framework: "Security")]`), or raw
+#   linker flags with `ldflags:`.
 # * `Experimental`: marks a def or type as still under development, for
 #   documentation; the compiler checks its one optional message and
 #   otherwise ignores it.

@@ -28,7 +28,7 @@ samples/iyi/std_time.iyi 138
 samples/iyi/visited.iyi 77
 samples/iyi/webapp.iyi 75
 samples/iyi/workers.iyi 94
-src/compiler/artifact/iyimod.iyi 424
+src/compiler/artifact/iyimod.iyi 425
 # file shrank: the file holds 8 nodes and every one matches; this row was 22 while the file held more
 src/compiler/backend/backend.iyi 8
 src/compiler/backend/llvm/emit.iyi 18

@@ -1,11 +1,11 @@
-# The program's last expression never returns: `__iyi_main` is typed NoReturn, and the program exits with 7.
+# The program's last expression never returns: the program's entry is typed NoReturn, and the program exits with 7.
 lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-def wide_then_exit(n : Int64)
+def wide_then_exit(n : Int32)
   t = {n, n, n, n, n, n, n}
-  LibC.exit((t[6] &- 33_i64).to_i32!)
+  LibC.exit(t[6] &- 33)
 end
 
-wide_then_exit(40_i64)
+wide_then_exit(40)

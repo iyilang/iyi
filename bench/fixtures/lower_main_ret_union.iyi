@@ -1,4 +1,4 @@
-# The program's last expression is a union of Int32 and a tuple of seven Int64, the root type of `__iyi_main`.
+# The program's last expression is a union of Int32 and a tuple of seven Int64, the root type of the program's entry.
 def pick(n : Int32)
   if n > 2
     n

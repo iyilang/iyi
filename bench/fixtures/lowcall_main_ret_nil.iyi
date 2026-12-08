@@ -1,0 +1,7 @@
+# The program's last expression is nil after a wide tuple: `__iyi_main` is typed Nil.
+def seven(base : Int64)
+  {base, base, base, base, base, base, base}
+end
+
+t = seven(3_i64)
+nil

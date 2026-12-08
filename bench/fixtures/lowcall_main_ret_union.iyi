@@ -1,0 +1,10 @@
+# The program's last expression is a union of Int32 and a tuple of seven Int64, the root type of `__iyi_main`.
+def pick(n : Int32)
+  if n > 2
+    n
+  else
+    {1_i64, 2_i64, 3_i64, 4_i64, 5_i64, 6_i64, 7_i64}
+  end
+end
+
+pick(1)

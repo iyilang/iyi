@@ -1,0 +1,8 @@
+# The program's last expression is a tuple of seven Int64: `__iyi_main` returns it, and the entry that calls
+# `__iyi_main` must call it as defined (hosted codegen.cr:315-316 and call.cr codegen_call_or_invoke, `call func`).
+def seven(base : Int64)
+  {base, base &+ 1, base &+ 2, base &+ 3, base &+ 4, base &+ 5, base &+ 6}
+end
+
+t = seven(40_i64)
+t

@@ -268,7 +268,7 @@ src/compiler/types/rendering.iyi 8
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 20
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 274
+src/compiler/types/types.iyi 276
 src/compiler/types/unification.iyi 7
 src/iyi/array.iyi 108
 src/iyi/atomic.iyi 11

@@ -3712,7 +3712,7 @@ pub struct Math
       t = with_high_word(1.0, 0x3ff00000_i64 - (0x200000_i64 >> k))
       y = t - (e - x)
     else
-      t = with_high_word(1.0, (0x3ff_i64 - k) << 20)
+      t = with_high_word(1.0, (0x3ff_i64 - k.to_i64) << 20)
       y = x - (e + t)
       y = y + 1.0
     end

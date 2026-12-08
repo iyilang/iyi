@@ -7035,6 +7035,153 @@ pub class MainVisitor < TypeNodeHost
     true
   end
 
+  # Hosted call.cr iyi_check_integer_operands (SPEC.md, "0.1.0", item 3): in an iyi file, integer operands of two
+  # different types have no winner in an arithmetic or bitwise operator. A literal takes the other operand's type, a
+  # literal right of a union only has to fit each member, and two typed operands are refused with the conversion
+  # named. Shifts and comparisons are not checked. False after a refusal.
+  def integer_operands_agree(node : Call) : Bool
+    obj = node.obj
+    return true if obj.nil? || node.args.size != 1 || node.named_args || node.block || node.block_arg
+    return true unless integer_operator?(node.name)
+    arg = node.args[0]
+    obj_found = child_type(obj)
+    arg_found = child_type(arg)
+    return true if obj_found.nil? || arg_found.nil?
+    obj_type = obj_found.as(Type)
+    obj_type = @program.remove_alias(obj_type) if obj_type.is_a?(AliasType)
+    arg_type = arg_found.as(Type)
+    arg_type = @program.remove_alias(arg_type) if arg_type.is_a?(AliasType)
+    return true if obj_type.object_id == arg_type.object_id
+    plain = integer_type?(obj_type) && integer_type?(arg_type)
+    return true unless plain || obj_type.is_a?(UnionType) || arg_type.is_a?(UnionType)
+    return true unless @program.iyi_prelude?
+    loc = node.location
+    return true if loc.nil? || !loc.filename.ends_with?(".iyi")
+
+    obj_literal = unsuffixed_literal(obj)
+    arg_literal = unsuffixed_literal(arg)
+    unless plain
+      return integer_union_operands_agree(node, obj_type, arg_literal, arg_type)
+    end
+    # Two literals: the right one takes the left's type where it fits, so `3000000000 * 2` and `2 * 3000000000` are
+    # both `Int64`.
+    if lit = arg_literal
+      if obj_literal.nil? || NumericAutocast.value_fits?(lit, obj_type)
+        return adopt_integer_type(node, lit, obj_type)
+      end
+    end
+    if lit = obj_literal
+      return adopt_integer_type(node, lit, arg_type)
+    end
+    refuse(node, mixed_integer_message(node, obj, obj_type, arg, arg_type))
+  end
+
+  # The prelude's integer types are named, as NumericAutocast reads them.
+  def integer_type?(type : Type) : Bool
+    NumericAutocast.integer_bits(type) > 0
+  end
+
+  # Hosted NumberKind#to_s of an integer type's kind: `i64`, `u8`.
+  def integer_suffix(type : Type) : String
+    "#{type.full_name.starts_with?("U") ? "u" : "i"}#{NumericAutocast.integer_bits(type)}"
+  end
+
+  # The literal kind of an integer type, the inverse of `type_from_literal_kind`.
+  def integer_kind(type : Type) : NumberKind
+    case type.full_name
+    when "Int8"    then NumberKind::I8
+    when "Int16"   then NumberKind::I16
+    when "Int64"   then NumberKind::I64
+    when "Int128"  then NumberKind::I128
+    when "UInt8"   then NumberKind::U8
+    when "UInt16"  then NumberKind::U16
+    when "UInt32"  then NumberKind::U32
+    when "UInt64"  then NumberKind::U64
+    when "UInt128" then NumberKind::U128
+    else                NumberKind::I32
+    end
+  end
+
+  # A suffix is a type: only a literal written without one takes the other operand's.
+  def unsuffixed_literal(node : ASTNode) : NumberLiteral?
+    return nil unless node.is_a?(NumberLiteral)
+    literal = node.as(NumberLiteral)
+    literal.suffixed ? nil : literal
+  end
+
+  def integer_operator?(name : String) : Bool
+    case name
+    when "+", "-", "*", "/", "//", "%", "**", "&+", "&-", "&*", "&", "|", "^"
+      true
+    else
+      false
+    end
+  end
+
+  # The literal becomes a value of the other operand's type, or it is refused where it was written.
+  def adopt_integer_type(node : Call, literal : NumberLiteral, type : Type) : Bool
+    unless NumericAutocast.value_fits?(literal, type)
+      return refuse(literal, "#{literal.value} doesn't fit in an #{type.full_name}, the type of the other operand of `#{node.name}`")
+    end
+    literal.kind = integer_kind(type)
+    set_type(literal, type)
+    true
+  end
+
+  def mixed_integer_message(node : Call, obj : ASTNode, left : Type, arg : ASTNode, right : Type) : String
+    left_text = integer_operand_text(obj)
+    right_text = integer_operand_text(arg)
+    to_left = "#{left_text} #{node.name} #{right_text}.to_#{integer_suffix(left)}"
+    to_right = "#{left_text}.to_#{integer_suffix(right)} #{node.name} #{right_text}"
+    first = to_left
+    second = to_right
+    if NumericAutocast.integer_bits(left) < NumericAutocast.integer_bits(right)
+      first = to_right
+      second = to_left
+    end
+    "`#{left.full_name} #{node.name} #{right.full_name}`: integer operands of different types; convert one: `#{first}`, or `#{second}`\n\n" \
+    "iyi does not choose a type for mixed integer arithmetic: Crystal took the left operand's, " \
+    "so swapping the operands changed the result's type and `2 * big` overflowed where `big * 2` did not (SPEC.md, \"0.1.0\", item 3)"
+  end
+
+  def integer_operand_text(node : ASTNode) : String
+    text = node.to_s
+    text.includes?(" ") ? "(#{text})" : text
+  end
+
+  # A union reaches each of its members' methods, so `Int32 | Int64` plus an `Int64` is an `Int32 + Int64` on one
+  # path. A literal right operand is one node and cannot take each member's type; every member's method answers its
+  # own type, so the literal has only to fit each of them.
+  def integer_union_operands_agree(node : Call, obj_type : Type, arg_literal : NumberLiteral?, arg_type : Type) : Bool
+    lefts = integer_members(obj_type)
+    return true if lefts.empty?
+    if literal = arg_literal
+      lefts.each do |left|
+        unless NumericAutocast.value_fits?(literal, left)
+          return refuse(literal, "#{literal.value} doesn't fit in an #{left.full_name}, a type of the other operand of `#{node.name}`")
+        end
+      end
+      return true
+    end
+    rights = integer_members(arg_type)
+    return true unless lefts.any? { |left| rights.any? { |right| left.object_id != right.object_id } }
+    refuse(node, "`#{obj_type.full_name} #{node.name} #{arg_type.full_name}`: integer operands of different types; narrow the union to one integer type first, then convert one where they differ\n\n" \
+                 "iyi does not choose a type for mixed integer arithmetic, and a union reaches each of its members' methods (SPEC.md, \"0.1.0\", item 3)")
+  end
+
+  def integer_members(type : Type) : Array(Type)
+    members = [] of Type
+    if integer_type?(type)
+      members << type
+    elsif type.is_a?(UnionType)
+      type.as(UnionType).union_types.each do |member|
+        member = @program.remove_alias(member) if member.is_a?(AliasType)
+        members << member if integer_type?(member)
+      end
+    end
+    members
+  end
+
   # The call being resolved, for `collect_scope_defs`: two imports supplying its name are
   # told apart by its arguments (`resolve_import_clash`).
   def visit(node : Call) : Bool
@@ -7132,6 +7279,17 @@ pub class MainVisitor < TypeNodeHost
           @type_filters = nil
           return false
         end
+      end
+    end
+    unless integer_operands_agree(node)
+      @needs_type_filters = saved_call_ntf
+      @type_filters = nil
+      return false
+    end
+    # A literal receiver may have taken the argument's type (`2 * big`).
+    if (receiver = node.obj) && receiver.is_a?(NumberLiteral)
+      if adopted = child_type(receiver)
+        rec_type = adopted
       end
     end
     # Hosted call.cr:125-126,1055-1070 turns &proc into a block before

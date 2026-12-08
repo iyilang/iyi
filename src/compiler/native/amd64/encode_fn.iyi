@@ -422,7 +422,7 @@ pub class FnEncoder
       end
       i = 0
       while i < 4
-        @bytes[(f.at + i).to_i32] = ((delta >> (i * 8)) & 255_i64).to_u8
+        @bytes[(f.at + i.to_i64).to_i32] = ((delta >> (i * 8)) & 255_i64).to_u8
         i = i + 1
       end
     end

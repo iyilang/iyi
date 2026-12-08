@@ -1568,7 +1568,7 @@ module Iyi
         parse_annotation
       when .number?
         @wants_regex = false
-        node_and_next_token NumberLiteral.new(@token.value.to_s, @token.number_kind)
+        node_and_next_token NumberLiteral.new(@token.value.to_s, @token.number_kind, @token.number_suffixed?)
       when .char?
         node_and_next_token CharLiteral.new(@token.value.as(Char))
       when .string?, .delimiter_start?
@@ -7329,7 +7329,7 @@ module Iyi
 
     def parse_type_arg
       if @token.type.number?
-        num = NumberLiteral.new(@token.value.to_s, @token.number_kind).at(@token.location)
+        num = NumberLiteral.new(@token.value.to_s, @token.number_kind, @token.number_suffixed?).at(@token.location)
         next_token_skip_space
         return num
       end
@@ -8064,7 +8064,7 @@ module Iyi
                  InstanceVar.new(@token.value.to_s)
                when .number?
                  raise "expecting an integer offset, not '#{@token}'", @token if !@token.number_kind.i32?
-                 NumberLiteral.new(@token.value.to_s, @token.number_kind)
+                 NumberLiteral.new(@token.value.to_s, @token.number_kind, @token.number_suffixed?)
                else
                  raise "expecting an instance variable or a integer offset, not '#{@token}'", @token
                end

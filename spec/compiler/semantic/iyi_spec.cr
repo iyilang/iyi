@@ -642,6 +642,86 @@ describe "Semantic: iyi" do
     end
   end
 
+  # iyi: integer arithmetic took the left operand's type, so `2 * big` was an
+  # `Int32` that overflowed at run time where `big * 2` was the `Int64` (#320).
+  # A literal written without a suffix takes the other operand's type; two
+  # typed operands of different types are refused, the conversion named.
+  describe "integer operands of different types (SPEC.md 0.1.0 item 3)" do
+    it "gives an unsuffixed literal the other operand's type, on either side" do
+      assert_type("big = 3_000_000_000_i64; big * 2", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("big = 3_000_000_000_i64; 2 * big", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("small = 1_u8; 1 + small", inject_primitives: true, filename: "prog.iyi") { uint8 }
+    end
+
+    it "gives an unsuffixed literal past Int32 the other operand's type" do
+      assert_type("x = 1_u64; x &+ 3000000000", inject_primitives: true, filename: "prog.iyi") { uint64 }
+    end
+
+    it "takes the wider of two unsuffixed literals" do
+      assert_type("2 * 3000000000", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("3000000000 * 2", inject_primitives: true, filename: "prog.iyi") { int64 }
+    end
+
+    it "refuses an unsuffixed literal the other operand's type does not hold" do
+      assert_error "small = 1_u8; small + 300", "300 doesn't fit in an UInt8, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "small = 1_u8; -1 * small", "-1 doesn't fit in an UInt8, the type of the other operand of `*`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "refuses typed operands of different types, naming the conversion" do
+      assert_error "a = 1; b = 2_i64; a * b",
+        "`Int32 * Int64`: integer operands of different types; convert one: `a.to_i64 * b`, or `a * b.to_i32`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "counts a suffix as a type" do
+      assert_error "rounds = 3; 9_i64 * rounds",
+        "`Int64 * Int32`: integer operands of different types; convert one: `9_i64 * rounds.to_i64`, or `9_i64.to_i32 * rounds`",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "2_i32 * 3_i64", "`Int32 * Int64`: integer operands of different types",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "refuses a compound assignment of another type" do
+      assert_error "total = 0; n = 1_i64; total += n",
+        "`Int32 + Int64`: integer operands of different types; convert one: `total.to_i64 + n`, or `total + n.to_i32`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "refuses signed and unsigned operands of one width" do
+      assert_error "a = 1_u32; b = 1; a &+ b",
+        "`UInt32 &+ Int32`: integer operands of different types; convert one: `a &+ b.to_u32`, or `a.to_i32 &+ b`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "refuses a union with an integer member of another type, and lets a literal through" do
+      assert_error "x = 1 || 1_i64; y = 2_i64; x + y", "integer operands of different types; narrow the union",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_type("x = 1 || 1_i64; x + 1", inject_primitives: true, filename: "prog.iyi") { union_of(int32, int64) }
+    end
+
+    it "leaves comparisons and shifts alone" do
+      assert_type("a = 1; b = 2_i64; a < b", inject_primitives: true, filename: "prog.iyi") { bool }
+      assert_type(<<-CODE, inject_primitives: true, filename: "prog.iyi") { int32 }
+        struct Int32
+          def <<(count : Int64) : Int32
+            unsafe_shl(count)
+          end
+        end
+
+        a = 1
+        n = 2_i64
+        a << n
+        CODE
+    end
+
+    it "keeps a Crystal file's left operand" do
+      assert_type("big = 3_000_000_000_i64; 2 * big", inject_primitives: true, filename: "prog.cr") { int32 }
+      assert_type("a = 1; b = 2_i64; a * b", inject_primitives: true, filename: "prog.cr") { int32 }
+    end
+  end
+
   describe "import name conflicts (SPEC.md II.3)" do
     it "reports an ambiguous function at the point of use" do
       assert_error <<-CODE, "'title' is ambiguous here"

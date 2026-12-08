@@ -1473,6 +1473,9 @@ module Iyi
         next_char
       end
 
+      # iyi: whether a suffix was written, which the kind cannot say: `2` and
+      # `2_i32` are both `i32`, and `3000000000` is `i64` with none.
+      @token.number_suffixed = suffix_size > 0
       set_token_raw_from_start(start)
 
       # Sanitize string (or convert to decimal unless number is in base 10)

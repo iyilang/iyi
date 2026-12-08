@@ -572,7 +572,7 @@ pub class AcmeClient
       return object unless waiting.includes?(status)
       return AcmeError.new("#{what} is still #{status} after #{polls} polls") if polls >= @max_polls
       wait = AcmeClient.delay(response.retry_after, @poll_ms, Time.utc)
-      left = started + @wait_ms - AcmeClock.ms
+      left = started + @wait_ms.to_i64 - AcmeClock.ms
       if wait > left
         return AcmeError.new("#{what} is still #{status}, and the next poll would come #{wait} ms from now, past the #{@wait_ms} ms the wait has")
       end

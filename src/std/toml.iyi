@@ -270,9 +270,9 @@ pub struct TOMLDateTime
     yoe = y - era * 400
     mp = @month > 2 ? @month - 3 : @month + 9
     doy = (153 * mp + 2) // 5 + @day - 1
-    doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    doe = yoe * 365 + yoe // 4 - yoe // 100 + doy.to_i64
     days = era * 146097 + doe - 719468
-    days * 86400 + @hour * 3600 + @minute * 60 + @second - @offset_minutes.to_i64 * 60
+    days * 86400 + @hour.to_i64 * 3600 + @minute.to_i64 * 60 + @second.to_i64 - @offset_minutes.to_i64 * 60
   end
 
   # As TOML writes it (RFC 3339 for an offset date-time): `T` between
@@ -1461,7 +1461,7 @@ class Reader
       return -1_i64 unless at + i < @size
       d = radix_digit(@bytes[at + i], 16)
       return -1_i64 if d < 0
-      value = value * 16 + d
+      value = value * 16 + d.to_i64
       i = i + 1
     end
     value

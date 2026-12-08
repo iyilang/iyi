@@ -1662,6 +1662,8 @@ pub class Lexer
       next_char
     end
 
+    # Hosted lexer.cr: whether a suffix was written, which the kind cannot say (`2` and `2_i32` are both `i32`).
+    @token.number_suffixed = suffix_size > 0
     set_token_raw_from_start(start_pos)
     pos_before_suffix = current_pos - suffix_size
     raw_num = string_range(pos_after_prefix, pos_before_suffix)

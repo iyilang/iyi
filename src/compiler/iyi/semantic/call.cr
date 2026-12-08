@@ -114,6 +114,7 @@ class Iyi::Call
     return if named_args.try &.any? &.value.type?.try &.no_return?
 
     return unless obj_and_args_types_set?
+    iyi_check_integer_operands
 
     block = @block
 
@@ -146,6 +147,112 @@ class Iyi::Call
         end
       end
     end
+  end
+
+  # iyi: the operators whose result an integer operand's type decides
+  # (SPEC.md, "0.1.0", item 3). Shifts are not here, since the count may be
+  # any integer, and neither are comparisons, which answer a `Bool` and
+  # cannot overflow.
+  IYI_INTEGER_OPERATORS = %w(+ - * / // % ** &+ &- &* & | ^)
+
+  # iyi: integer operands of two different types have no winner. Crystal gave
+  # the left one the result, so `2 * big` was an `Int32` that overflowed at run
+  # time while `big * 2` was the `Int64` it was meant to be. A literal written
+  # without a suffix takes the other operand's type, as Go's untyped constants
+  # and Rust's unsuffixed literals do; a suffix is a type, so `9_i64 * n` is two
+  # typed operands like any other pair, and two typed operands are a compile
+  # error that names the conversion. A `.cr` file keeps Crystal's rule.
+  private def iyi_check_integer_operands : Nil
+    return unless args.size == 1 && !named_args && !block && !block_arg
+    return unless IYI_INTEGER_OPERATORS.includes?(name)
+    obj = @obj || return
+    arg = args.first
+    obj_type = obj.type.remove_alias
+    arg_type = arg.type.remove_alias
+    return if obj_type == arg_type
+    plain = obj_type.is_a?(IntegerType) && arg_type.is_a?(IntegerType)
+    return unless plain || obj_type.is_a?(UnionType) || arg_type.is_a?(UnionType)
+    return unless program.iyi_prelude? && location.try(&.original_read_from.try(&.ends_with?(".iyi")))
+
+    obj_literal = iyi_unsuffixed_literal(obj)
+    arg_literal = iyi_unsuffixed_literal(arg)
+    unless obj_type.is_a?(IntegerType) && arg_type.is_a?(IntegerType)
+      return iyi_check_integer_union_operands(obj_type, arg_literal, arg_type)
+    end
+    # Two literals: the right one takes the left's type where it fits, so
+    # `3000000000 * 2` and `2 * 3000000000` are both `Int64`.
+    if arg_literal && (!obj_literal || arg_literal.representable_in?(obj_type))
+      iyi_adopt_integer_type(arg_literal, obj_type)
+    elsif obj_literal
+      iyi_adopt_integer_type(obj_literal, arg_type)
+    else
+      raise iyi_mixed_integer_message(obj, obj_type, arg, arg_type)
+    end
+  end
+
+  private def iyi_unsuffixed_literal(node : ASTNode) : NumberLiteral?
+    node.as?(NumberLiteral).try { |literal| literal unless literal.suffixed? }
+  end
+
+  # A union reaches each of its members' methods, so `Int32 | Int64` plus an
+  # `Int64` is an `Int32 + Int64` on one path. A literal right operand is one
+  # node and cannot take each member's type, and it needs none: every member's
+  # method answers its own type, so it has only to fit each of them.
+  private def iyi_check_integer_union_operands(obj_type : Type, arg_literal : NumberLiteral?, arg_type : Type) : Nil
+    lefts = iyi_integer_members(obj_type)
+    return if lefts.empty?
+    if arg_literal
+      if narrow = lefts.find { |left| !arg_literal.representable_in?(left) }
+        arg_literal.raise "#{arg_literal.value} doesn't fit in an #{narrow}, a type of the other operand of `#{name}`"
+      end
+      return
+    end
+    rights = iyi_integer_members(arg_type)
+    return unless lefts.any? { |left| rights.any? { |right| left != right } }
+    raise "`#{obj_type} #{name} #{arg_type}`: integer operands of different types; narrow the union to one integer type first, then convert one where they differ\n\n" \
+          "iyi does not choose a type for mixed integer arithmetic, and a union reaches each of its members' methods (SPEC.md, \"0.1.0\", item 3)"
+  end
+
+  private def iyi_integer_members(type : Type) : Array(IntegerType)
+    case type
+    when IntegerType
+      [type] of IntegerType
+    when UnionType
+      type.union_types.compact_map(&.remove_alias.as?(IntegerType))
+    else
+      [] of IntegerType
+    end
+  end
+
+  # The literal becomes a value of the other operand's type, or the program
+  # is refused where it was written, in the lexer's own sentence for a
+  # suffixed literal that does not fit.
+  private def iyi_adopt_integer_type(literal : NumberLiteral, type : IntegerType) : Nil
+    unless literal.representable_in?(type)
+      literal.raise "#{literal.value} doesn't fit in an #{type}, the type of the other operand of `#{name}`"
+    end
+    program.layout_fold_use(literal, Iyi::LayoutFoldUseKind::Typing, self, adopted: true)
+    literal.kind = type.kind
+    # Set without notifying: this call is the literal's only observer, and it
+    # is being typed now.
+    literal.set_type(type)
+  end
+
+  private def iyi_mixed_integer_message(obj, obj_type : IntegerType, arg, arg_type : IntegerType) : String
+    left = iyi_operand_text(obj)
+    right = iyi_operand_text(arg)
+    widen_left = obj_type.kind.bytesize < arg_type.kind.bytesize
+    to_left = "#{left} #{name} #{right}.to_#{obj_type.kind}"
+    to_right = "#{left}.to_#{arg_type.kind} #{name} #{right}"
+    first, second = widen_left ? {to_right, to_left} : {to_left, to_right}
+    "`#{obj_type} #{name} #{arg_type}`: integer operands of different types; convert one: `#{first}`, or `#{second}`\n\n" \
+    "iyi does not choose a type for mixed integer arithmetic: Crystal took the left operand's, " \
+    "so swapping the operands changed the result's type and `2 * big` overflowed where `big * 2` did not (SPEC.md, \"0.1.0\", item 3)"
+  end
+
+  private def iyi_operand_text(node : ASTNode) : String
+    text = node.to_s
+    text.includes?(' ') ? "(#{text})" : text
   end
 
   def lookup_matches

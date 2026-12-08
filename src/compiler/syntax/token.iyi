@@ -548,6 +548,9 @@ pub class Token
   property value : String
   property keyword : Keyword?
   property number_kind : NumberKind
+  # A number written with a suffix (`2_i32`, `9_i64`), which its kind alone does not tell from one written without
+  # (hosted Token#number_suffixed?).
+  property number_suffixed : Bool
   property line_number : Int32
   property column_number : Int32
   property filename : String
@@ -566,6 +569,7 @@ pub class Token
     @value = ""
     @keyword = nil
     @number_kind = NumberKind::I32
+    @number_suffixed = false
     @line_number = 0
     @column_number = 0
     @filename = ""
@@ -597,6 +601,7 @@ pub class Token
     @value = other.value
     @keyword = other.keyword
     @number_kind = other.number_kind
+    @number_suffixed = other.number_suffixed
     @line_number = other.line_number
     @column_number = other.column_number
     @filename = other.filename

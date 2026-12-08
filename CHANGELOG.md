@@ -931,6 +931,25 @@
 
 ### Changed
 
+- **Integers of two different types no longer take the left one's type:
+  `2 * big` is an `Int64` when `big` is one (#320).** Arithmetic and bitwise
+  operators (`+ - * / // % ** &+ &- &* & | ^` and their compound
+  assignments) used Crystal's rule, so `2 * big` was an `Int32` that compiled
+  and then panicked with "arithmetic overflow" while `big * 2` was fine. In
+  an iyi file a literal written without a suffix now takes the other
+  operand's type on either side, and a literal that type does not hold is a
+  compile error (`300 doesn't fit in an UInt8`). Two typed operands of
+  different types, a suffixed literal included (`9_i64 * rounds`), are a
+  compile error that names both conversions; a union is checked member by
+  member. Shifts, comparisons, integer-float mixing, `.cr` files and
+  `--prelude empty` programs are unchanged. The printer writes a literal back
+  the way it was written (`2_i32` keeps its suffix, `3000000000` gains none),
+  which is how a body travels in an artifact. Migration: convert one operand
+  where the compiler asks, as its message spells (`total + n.to_i64`); the
+  repository needed 69 such lines, and the rule fixed `samples/iyi/cores.iyi`'s
+  `collatz_steps` and `std/debug`'s 64-bit DWARF unit check (SPEC.md, "0.1.0",
+  item 3). Reported by @Lillevang.
+
 - **The body-typing checks run as three independently runnable gates.**
   The second gate's checks and mutation proofs are split between parts 2
   and 3, with the same shared setup and only part 1 writing the fixture

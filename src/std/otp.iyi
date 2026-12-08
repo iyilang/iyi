@@ -209,7 +209,7 @@ pub struct TOTP
       floor = last
     end
     matched = nil.as(Int64?)
-    k = -window
+    k = -window.to_i64
     while k <= window
       # Steps before the epoch have no code; the first ones after it have
       # fewer neighbours to check.

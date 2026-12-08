@@ -118,7 +118,7 @@ def fetch(start : URI, partial : Partial, cap : Int64, idle : Int32, deadline : 
           break
         end
         break if chunk.empty?
-        total += chunk.bytesize
+        total += chunk.bytesize.to_i64
         # fetch-gate: size-cap
         if total > cap
           result = FetchResult.new(3, "body exceeds #{cap} bytes")

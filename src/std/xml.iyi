@@ -2218,7 +2218,7 @@ pub class Parser
     end
     # Counting expansions alone let one large entity used a thousand times
     # make a thousand times the document: 1 MB of input read as 1 GB of text.
-    @expanded_bytes = @expanded_bytes + value.bytesize
+    @expanded_bytes = @expanded_bytes + value.bytesize.to_i64
     if @expanded_bytes > @max_expanded_bytes
       fail_at(line, col, "entity expansion past #{@max_expanded_bytes} bytes at &#{name};")
       return ""
@@ -4164,8 +4164,8 @@ class XPathRun
       place = @order[n.node.object_id]
     end
     sub = case n.kind
-          when XPathKind::Namespace then 1_i64 + n.index
-          when XPathKind::Attribute then 0x40000000_i64 + n.index
+          when XPathKind::Namespace then 1_i64 + n.index.to_i64
+          when XPathKind::Attribute then 0x40000000_i64 + n.index.to_i64
           else                           0_i64
           end
     (place.to_i64 << 32) | sub

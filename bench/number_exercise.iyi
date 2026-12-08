@@ -353,4 +353,18 @@ assert_str((10.0 ** 100).to_s, "1.0e+100", "number: 10.0 ** 100")
 assert_str((1.0000001 ** 1000000).to_s, "1.1051709126143208", "number: 1.0000001 ** 1000000")
 assert_str((0.9999999 ** 10000000).to_s, "0.367879422971105", "number: 0.9999999 ** 10000000")
 
+# ---- 9. A literal takes the other operand's type, on either side
+#
+# Integer arithmetic took the left operand's type, so `2 * big` was an
+# `Int32` that panicked with "arithmetic overflow" where `big * 2` was the
+# `Int64` (#320). Two typed operands of different types are a compile error
+# now, which `spec/compiler/semantic/iyi_spec.cr` holds; this is the answer.
+big = 3_000_000_000_i64
+assert_str("#{typeof(2 * big)}", "Int64", "number: a literal on the left takes the right's type")
+assert_true(2 * big == 6_000_000_000_i64, "number: 2 * big does not overflow")
+assert_true(big * 2 == 2 * big, "number: the operands swap")
+small = 200_u8
+assert_str("#{typeof(55 + small)}", "UInt8", "number: a literal takes a byte's type")
+assert_true(18446744073709551615_u64 & 4294967295 == 4294967295_u64, "number: a literal past Int32 takes a UInt64's type")
+
 puts "all number checks passed"

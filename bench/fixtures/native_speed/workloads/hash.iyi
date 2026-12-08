@@ -8,7 +8,7 @@ def run(n : Int32) : Int64
   sum = 0_i64
   key = 0
   while key < n
-    sum = sum + counts[key]
+    sum = sum + counts[key].to_i64
     key = key + 1
   end
   sum

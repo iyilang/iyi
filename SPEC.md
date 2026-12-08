@@ -353,6 +353,44 @@ Both are panics with names now, and the minimum `% -1` answers the zero it
 mathematically is. `bench/number_exercise.sh` holds all of it, with a proof
 that asks for SIGFPE itself to show the guard is load-bearing.
 
+**And integers of two types have no winner.** Crystal gives the left operand's
+type to `+`, `-`, `*` and the rest, so swapping the operands of a commutative
+operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
+`Int64` and `2 * big` an `Int32` that type-checked and then panicked with
+"arithmetic overflow" (#320). In an iyi file the rule is Go's and Rust's:
+
+- An integer literal written without a suffix takes the other operand's
+  integer type, on either side: `2 * big` and `big * 2` are both `Int64`, and
+  `small_u8 + 1` is a `UInt8`. A literal that type does not hold is a compile
+  error naming both (`300 doesn't fit in an UInt8`). Of two such literals the
+  right one takes the left's type where it fits, so `2 * 3000000000` is an
+  `Int64`.
+- A suffix is a type. `9_i64 * rounds`, with `rounds` an `Int32`, is two typed
+  operands, as it is in Rust; taking the literal as untyped would have made it
+  an `Int32`, the very overflow this rule removes, and two lines of the bench
+  (`parallel_exercise`, `ct_timing`) were written exactly so. The lexer keeps
+  whether a suffix was written, so `2_i32` is typed and `3000000000`, an
+  `Int64` with no suffix, is not, and the printer writes a literal back the
+  way it was written, which is how a body travels in an artifact.
+- Two typed operands of different types, in width or in signedness, are a
+  compile error in `+ - * / // % ** &+ &- &* & | ^` and their compound
+  assignments, naming both types and both conversions: "`Int32 * Int64`:
+  integer operands of different types; convert one: `a.to_i64 * b`, or `a *
+  b.to_i32`". A union is checked member by member, since it reaches each
+  member's method: `(Int32 | Int64) + Int64` is refused, and a literal on its
+  right only has to fit every integer member.
+
+Shifts are left alone, because the count may be any integer and does not
+decide the result; so are comparisons, which answer a `Bool` and cannot
+overflow, and mixing an integer with a float. A `.cr` file, and a program
+built with `--prelude empty`, keep Crystal's rule, as the refusals of
+`rescue` and `ensure` do. Moving the repository to the rule changed 69 lines,
+each an explicit conversion; the samples' `collatz_steps` was one of the
+programs the old rule broke (`3 * n + 1` was an `Int32` for an `Int64` `n`),
+and `std/debug`'s DWARF reader masked an `Int32` with `0xffffffff_i64`, which
+left it an `Int32`, so the 64-bit unit's marker never matched and a length
+past 2 GiB read negative.
+
 **And a value type owes an `==` before it owes a `hash`.** The requirement
 runs one way: equal values must hash equally, because a `Hash` finds a key
 by its slot and only then compares. A *coarser* hash keeps that requirement,

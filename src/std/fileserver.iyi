@@ -1,30 +1,66 @@
-# Files served from a directory: what a server's block answers with
-# `FileServer.serve(root, request)` for the requests it means to be
-# files. Go's `http.FileServer`, and the same RFC 9110 rules.
+# Serves the files under a directory as answers to std/http requests,
+# with types, caching validators and byte ranges, as Go's `http.FileServer`
+# does.
+#
+# ```iyi compile
+# import std/http::{Server}
+# import std/socket::{IyiSocket}
+# import std/fileserver::{FileServer}
+#
+# Server.serve(IyiSocket.listen("127.0.0.1", 8080)) do |request|
+#   FileServer.serve("public", request)
+# end
+# ```
+#
+# What reaches the disk is only ever below the root; a request that would
+# leave it is an ordinary 404, and a method that does not read is a 405:
+#
+# ```iyi
+# import std/http::{Request}
+# import std/fileserver::{FileServer}
+#
+# none = {} of String => String
+# FileServer.serve("public", Request.new("GET", "/../etc/passwd", nil, none, "")).status # => 404
+# FileServer.serve("public", Request.new("GET", "/%2e%2e/secret", nil, none, "")).status # => 404
+# post = FileServer.serve("public", Request.new("POST", "/a.txt", nil, none, ""))
+# post.status          # => 405
+# post.header("Allow") # => "GET, HEAD"
+# FileServer.byte_range("bytes=-500", 1000_i64) # => {500, 999}
+# ```
+#
+# The names to reach for: `FileServer.serve(root, request)` is the whole
+# module; `FileServer.byte_range` reads a `Range` header by itself. To
+# serve a directory under a prefix, route the prefix with std/router and
+# give `serve` a root that matches the path the request carries.
 #
 # The type is std/mime's for the extension, text and JSON with
 # `charset=utf-8`. Caching is `Last-Modified` and an `ETag` made of the
 # modification time and the size in hex: `If-None-Match` (weakly
-# compared) and, without it, `If-Modified-Since` answer 304 (§13.2.2
-# orders them so). One `Range: bytes=` range is a 206 with its
+# compared) and, without it, `If-Modified-Since` answer 304, as RFC 9110
+# §13.2.2 orders them. One `Range: bytes=` range is a 206 with its
 # `Content-Range`, a suffix range included; one that starts past the end
 # is 416 with `bytes */size`; several ranges, another unit, or a range
 # under an `If-Range` that names another version is the whole file, which
-# §14.2 allows. The file is copied out by the server as it is read, never
-# whole, from where the range starts.
+# RFC 9110 §14.2 allows. The file is copied out by the server as it is
+# read, never whole, from where the range starts.
 #
-# The request path is percent-decoded and must stay below *root*: a `..`
-# segment, a NUL and a backslash are 404s, the same answer a file that is
-# not there gets, so what lies outside is not told apart from what does
-# not exist. Symbolic links inside *root* are followed, as Go's are. A
-# directory is its index file, and one asked for without its trailing
-# `/` is redirected to it (301), so the links in its index resolve.
-# Methods other than GET and HEAD are 405 with `Allow: GET, HEAD`.
+# The request path is percent-decoded and must stay below the root: a
+# `..` segment, a NUL and a backslash are 404s, the same answer a file
+# that is not there gets, so what lies outside is not told apart from what
+# does not exist. Symbolic links inside the root are followed, as Go's
+# are. A directory is its index file, and one asked for without its
+# trailing `/` is redirected to it (301), so the links in its index
+# resolve. Methods other than GET and HEAD are 405 with
+# `Allow: GET, HEAD`.
 #
-# A module of its own beside std/http, since it reads files and the
-# clock and std/http reaches the network alone.
+# How it fails: never with an error value or a panic for anything a client
+# sends; every problem is a status (404, 405, 416). There are no directory
+# listings: a directory without its index file is 404.
 
 module std/fileserver
+
+# A module of its own beside std/http, since it reads files and the
+# clock and std/http reaches the network alone.
 
 import std/http::{HTTP, Request, Response}
 import std/uri::{URI}
@@ -32,6 +68,16 @@ import std/mime::{MIME}
 import std/file::{File}
 import std/time::{Time}
 
+# The functions that answer requests from a directory; there is nothing
+# to make, `FileServer.serve` is called with the root each time.
+#
+# ```iyi
+# import std/http::{Request}
+# import std/fileserver::{FileServer}
+#
+# head = Request.new("HEAD", "/no-such-file", nil, {} of String => String, "")
+# FileServer.serve("/nonexistent-root", head).status # => 404
+# ```
 pub struct FileServer
   # The answer to *req* from the files under *root*: what a server's
   # block returns to serve a directory. A GET or HEAD only, 405 otherwise.
@@ -45,7 +91,7 @@ pub struct FileServer
   # from the modification time and size; `If-None-Match`, and without it
   # `If-Modified-Since`, answer 304. One `Range: bytes=` range is a 206
   # with its `Content-Range`, one past the end a 416; several are served
-  # as the whole file (§14.2 lets a server ignore a range), and so is a
+  # as the whole file (RFC 9110 §14.2 lets a server ignore a range), and so is a
   # range whose `If-Range` names another version. The file is read as it
   # is sent, never whole.
   def self.serve(root : String, req : Request, index : String = "index.html") : Response
@@ -144,7 +190,17 @@ pub struct FileServer
   # One `bytes=` range of a *size*-byte file: its first and last byte,
   # `true` for one that starts past the end (416), nil for anything else
   # - another unit, several ranges, a range that is not one - which is
-  # served as the whole file.
+  # served as the whole file. A last byte past the end is the end; a
+  # suffix range longer than the file is the whole file.
+  #
+  # ```iyi
+  # import std/fileserver::{FileServer}
+  #
+  # FileServer.byte_range("bytes=0-99", 1000_i64)    # => {0, 99}
+  # FileServer.byte_range("bytes=900-", 1000_i64)    # => {900, 999}
+  # FileServer.byte_range("bytes=2000-", 1000_i64)   # => true
+  # FileServer.byte_range("bytes=0-1,5-9", 1000_i64) # => nil
+  # ```
   def self.byte_range(value : String, size : Int64) : {Int64, Int64} | Bool | Nil
     text = value.strip
     return nil unless text.starts_with?("bytes=")

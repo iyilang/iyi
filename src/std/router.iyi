@@ -1,10 +1,50 @@
-# A request router for std/http: `Router#handle(pattern) { |req, params|
-# Response }` registers a handler, and `router.call(req)` is what a
-# `Server.serve` block answers with. The patterns, their precedence and
-# the answers when none applies are Go's `http.ServeMux` - its 1.22
-# patterns, its 1.26 redirects - implemented from its documentation
-# (pkg.go.dev/net/http#ServeMux), so a table of routes reads the same in
+# Routes std/http requests to handlers by method, host and path pattern,
+# with Go's `http.ServeMux` rules, so a table of routes reads the same in
 # both.
+#
+# ```iyi
+# import std/http::{Request, Response}
+# import std/router::{Router}
+#
+# router = Router.new
+# router.handle("GET /users/{id}") { |req, params| Response.new(200, "user " + params["id"]) }
+# router.handle("/files/{rest...}") { |req, params| Response.new(200, params["rest"]) }
+# router.handle("POST /users/") { |req, params| Response.new(201) }
+#
+# get = Request.new("GET", "/users/42", nil, {"Host" => "example.com"}, "")
+# router.call(get).body  # => "user 42"
+# deep = Request.new("GET", "/files/a/b.txt", nil, {} of String => String, "")
+# router.call(deep).body # => "a/b.txt"
+#
+# put = Request.new("PUT", "/users/42", nil, {} of String => String, "")
+# answer = router.call(put)
+# answer.status          # => 405
+# answer.header("Allow") # => "GET, HEAD, POST"
+# messy = Request.new("GET", "/files/./x//y", nil, {} of String => String, "")
+# router.call(messy).header("Location") # => "/files/x/y"
+# ```
+#
+# A router is what a server's handler answers with:
+#
+# ```iyi compile
+# import std/http::{Response, Server}
+# import std/socket::{IyiSocket}
+# import std/router::{SharedRouter}
+#
+# routes = SharedRouter.new
+#   .handle("GET /{$}") { |req, params| Response.new(200, "home\n") }
+#   .handle("GET /hello/{name}") { |req, params| Response.new(200, "hello, " + params["name"] + "\n") }
+# Server.serve(IyiSocket.listen("127.0.0.1", 8080), routes)
+# ```
+#
+# The names to reach for:
+#
+# * `Router`: register with `handle(pattern) { |req, params| ... }`, answer
+#   with `call(req)`; served on one worker thread (`workers: 1`).
+# * `SharedRouter`: the same table, served on every worker; `handle`
+#   answers a new router, so routes chain.
+# * `Pattern.parse` reads a pattern by itself, and `Pattern#match` matches a
+#   path against it, for tests and tools.
 #
 # A pattern is `[METHOD ][HOST]/[PATH]`. A method matches exactly, except
 # that `GET` matches `HEAD` too; no method matches every method, no host
@@ -24,21 +64,38 @@
 # both and a request both match: `GET /` and `/index.html` conflict (one
 # has the narrower method, the other the narrower path), as do `/a/{x}`
 # and `/{y}/b`. A pattern with a host beats one without, whatever their
-# paths, and the two never conflict - Go's one exception, kept for its
-# reasons. Precedence is decided by comparing patterns, not by the order
-# they were registered in, so a table means the same in any order.
+# paths, and the two never conflict. Precedence does not depend on the
+# order patterns are registered in.
 #
 # What no pattern answers: a path that matches only patterns of other
 # methods - itself, or with a slash added - is 405 with `Allow` listing
 # them, sorted, `HEAD` beside `GET`; a request for `/x` where `/x/` (or
-# `/x/{rest...}`) is registered and `/x` is not is redirected to `/x/`
-# (307, the query kept); a path with a `.` or `..` segment or a repeated
-# slash is redirected to its cleaned form (307), as Go's is, so a handler
-# is only ever handed the path its pattern matched; anything else is
-# 404. An escaped `%2e%2e` or `%2F` is not a dot segment or a separator,
-# and arrives in a wildcard's value as `..` or `/`: a handler that turns
-# a value into a file name checks it (std/fileserver does its own).
+# `/x/{rest...}`) is registered and `/x` is not is redirected to `/x/`; a
+# path with a `.` or `..` segment or a repeated slash is redirected to its
+# cleaned form, so a handler is only ever handed the path its pattern
+# matched. Both redirects are 307 Temporary Redirect with the query kept.
+# A path with a malformed percent escape is 400; anything else, and a
+# target that is not a path (`OPTIONS *`), is 404. An escaped `%2e%2e` or
+# `%2F` is not a dot segment or a separator, and arrives in a wildcard's
+# value as `..` or `/`: a handler that turns a value into a file name
+# checks it (std/fileserver does its own).
 #
+# How it fails: `handle` panics on text that is not a pattern, on a
+# pattern that conflicts with one already registered, and (on a `Router`)
+# after the first `call`; register every route before serving.
+# `Pattern.parse` answers a `RouterError` instead, for patterns that come
+# from outside the program. A request never panics the router: it gets a
+# 307, 400, 404 or 405 answer.
+#
+# Where it departs from Go: a pattern whose path is not clean (`//`, `.`,
+# `..`) or holds a malformed escape is refused; wildcard names are ASCII
+# identifiers; the `Host` is matched with its port dropped, otherwise as
+# sent. Each request is compared with every pattern of its host, linear
+# in the table, which is fine for tables of tens of routes.
+
+@[Unsafe("patterns and paths are parsed by walking the bytes of their strings through a raw pointer")]
+module std/router
+
 # Both redirects are 307 Temporary Redirect, as Go's have been since 1.26;
 # 1.22 to 1.25 answered 301 Moved Permanently. Go's reasons, which are
 # this router's: a client may turn a POST it is sent on with a 301 into a
@@ -78,9 +135,6 @@
 # table (21 patterns) routed 200,000 requests in 165 ms, under a
 # microsecond each.
 
-@[Unsafe("patterns and paths are parsed by walking the bytes of their strings through a raw pointer")]
-module std/router
-
 import std/http::{HTTP, Request, Response}
 import std/uri::{URI}
 import std/list::{List}
@@ -88,18 +142,30 @@ import std/shared_proc::{SharedProc}
 
 # Why a pattern is refused: `Pattern.parse`'s answer for text that is not
 # a pattern. `Router#handle` panics with its `message`.
+#
+# ```iyi
+# import std/router::{Pattern, RouterError}
+#
+# refused = Pattern.parse("GET /a/{id}/{id}")
+# refused.is_a?(RouterError) # => true
+# refused.to_s # => "Router: \"GET /a/{id}/{id}\" is not a pattern: two wildcards are named \"id\""
+# ```
 pub struct RouterError
+  # The sentence saying which pattern was refused and why.
   getter reason : String
 
+  # An error with *reason* as its sentence.
   def initialize(@reason : String)
   end
 
+  # The sentence with `Router: ` before it, as `message` answers it.
   def to_s : String
     "Router: " + @reason
   end
 end
 
 impl Error for RouterError
+  # The sentence with `Router: ` before it.
   def message : String
     "Router: " + @reason
   end
@@ -109,6 +175,17 @@ end
 # registers. `match` reads a request path's wildcards; `relation` and
 # `conflict` are the comparisons that decide precedence and refuse two
 # patterns neither of which is more specific.
+#
+# ```iyi
+# import std/router::{Pattern}
+#
+# pattern = Pattern.parse("GET example.com/posts/{year}/{slug...}").as(Pattern)
+# pattern.method # => "GET"
+# pattern.host   # => "example.com"
+# pattern.match("/posts/2026/hello/world") # => {"year" => "2026", "slug" => "hello/world"}
+# pattern.match("/posts/2026")             # => nil
+# pattern.matches_method?("HEAD")          # => true
+# ```
 pub class Pattern
   # A path segment's kind: a literal, `{name}`, `{name...}` or a trailing
   # slash (with no name), and `{$}`.
@@ -126,7 +203,11 @@ pub class Pattern
   DISJOINT      = 3
   OVERLAPS      = 4
 
+  # The method the pattern names, `""` when it names none and takes
+  # every method.
   getter method : String
+  # The host the pattern names, `""` when it names none and takes every
+  # host.
   getter host : String
   @text : String
   # Per segment its kind and its text: a literal decoded, a wildcard's
@@ -135,14 +216,19 @@ pub class Pattern
   @kinds : List(Int32)
   @names : List(String)
 
+  # Each segment's kind: `LITERAL`, `WILD`, `MULTI` or `ENDS`.
   protected def kinds : List(Int32)
     @kinds
   end
 
+  # Each segment's text: a literal decoded, a wildcard's name, `""` for a
+  # trailing slash and for `{$}`.
   protected def names : List(String)
     @names
   end
 
+  # A pattern from its parts, trusted as given; `Pattern.parse` is the way
+  # to make one from text.
   def initialize(@text : String, @method : String, @host : String, kinds : Array(Int32), names : Array(String))
     @kinds = List(Int32).new(kinds)
     @names = List(String).new(names)
@@ -158,6 +244,14 @@ pub class Pattern
   # path never equals (`//`, `.`, `..`), a wildcard that is not a whole
   # segment, `{$}` or `{name...}` before the end, a name that is not an
   # identifier or is used twice, a malformed percent escape.
+  #
+  # ```iyi
+  # import std/router::{Pattern, RouterError}
+  #
+  # Pattern.parse("POST /items/{id}").to_s # => "POST /items/{id}"
+  # Pattern.parse("/a/../b").is_a?(RouterError) # => true
+  # Pattern.parse("/x{id}").is_a?(RouterError)  # => true
+  # ```
   def self.parse(text : String) : Pattern | RouterError
     return refused(text, "it is empty") if text.empty?
     p = text.to_unsafe
@@ -328,7 +422,16 @@ pub class Pattern
 
   # How this pattern's requests relate to *other*'s, methods and paths
   # together: `EQUIVALENT`, `MORE_GENERAL`, `MORE_SPECIFIC`, `DISJOINT` or
-  # `OVERLAPS`.
+  # `OVERLAPS`. Hosts are not compared.
+  #
+  # ```iyi
+  # import std/router::{Pattern}
+  #
+  # any = Pattern.parse("/users/").as(Pattern)
+  # one = Pattern.parse("GET /users/{id}").as(Pattern)
+  # one.relation(any) == Pattern::MORE_SPECIFIC # => true
+  # one.more_specific?(any)                     # => true
+  # ```
   def relation(other : Pattern) : Int32
     methods = compare_methods(other)
     return DISJOINT if methods == DISJOINT
@@ -339,6 +442,15 @@ pub class Pattern
   # can be registered together: when they have the same host and match
   # the same requests, or some requests in common with neither more
   # specific. It names both and a request both match.
+  #
+  # ```iyi
+  # import std/router::{Pattern}
+  #
+  # a = Pattern.parse("/a/{x}").as(Pattern)
+  # b = Pattern.parse("/{y}/b").as(Pattern)
+  # a.conflict(b) # => "Router: \"/a/{x}\" conflicts with \"/{y}/b\": both match \"/a/b\", and neither is more specific than the other"
+  # a.conflict(Pattern.parse("/a/b").as(Pattern)) # => nil
+  # ```
   def conflict(other : Pattern) : String?
     return nil unless @host == other.host
     methods = compare_methods(other)
@@ -460,10 +572,17 @@ end
 
 # Requests sent to handlers by pattern, Go 1.22's `ServeMux`:
 #
-#     router = Router.new
-#     router.handle("GET /users/{id}") { |req, params| Response.new(200, params["id"]) }
-#     router.handle("/static/") { |req, params| FileServer.serve(root, req) }
-#     Server.serve(listener, router, workers: 1)
+# ```iyi compile
+# import std/http::{Response, Server}
+# import std/socket::{IyiSocket}
+# import std/router::{Router}
+# import std/fileserver::{FileServer}
+#
+# router = Router.new
+# router.handle("GET /users/{id}") { |req, params| Response.new(200, params["id"]) }
+# router.handle("/static/") { |req, params| FileServer.serve("public", req) }
+# Server.serve(IyiSocket.listen("127.0.0.1", 8080), router, workers: 1)
+# ```
 #
 # A `Router` is written as it is set up and holds procs nobody checked,
 # so it is not `Share`: it is served on one thread (`workers: 1`), as the
@@ -480,6 +599,8 @@ pub class Router
   @handlers : Array(Proc(Request, Hash(String, String), Response))
   @answering : Bool
 
+  # A router with no patterns: every request is 404 until `handle` adds
+  # some.
   def initialize
     @patterns = [] of Pattern
     @handlers = [] of Proc(Request, Hash(String, String), Response)
@@ -487,7 +608,9 @@ pub class Router
   end
 
   # Sends the requests *pattern* matches to the block, with the request
-  # and the wildcards' values by name.
+  # and the wildcards' values by name. Panics on text that is not a
+  # pattern, on a pattern that conflicts with one already registered, and
+  # once the router has answered a request.
   def handle(pattern : String, &handler : Request, Hash(String, String) -> Response) : Nil
     raise "Router: #{pattern.inspect} is registered after the router answered a request; patterns are registered before it serves" if @answering
     @patterns << Router.parse_against(pattern, @patterns)
@@ -603,6 +726,13 @@ pub class Router
 
   # *path* - rooted - with `.` and empty segments dropped and `..` taking
   # the one before it off, its trailing slash kept: Go's `cleanPath`.
+  #
+  # ```iyi
+  # import std/router::{Router}
+  #
+  # Router.clean("/a/./b//../c/") # => "/a/c/"
+  # Router.clean("/../x")         # => "/x"
+  # ```
   def self.clean(path : String) : String
     kept = [] of String
     path.split('/').each do |segment|
@@ -619,6 +749,13 @@ pub class Router
 
   # A `Host` value without its port, as Go's `stripHostPort` has it: an
   # IPv6 address in brackets loses the brackets with the port.
+  #
+  # ```iyi
+  # import std/router::{Router}
+  #
+  # Router.host_of("example.com:8080") # => "example.com"
+  # Router.host_of("[::1]:443")        # => "::1"
+  # ```
   def self.host_of(value : String) : String
     if value.starts_with?("[")
       close = value.index(']')
@@ -631,6 +768,14 @@ pub class Router
     rest.index(':') ? value : value[0, colon]
   end
 
+  # A 307 to *path*, with *query* after a `?` when it is not empty: the
+  # router's own redirects.
+  #
+  # ```iyi
+  # import std/router::{Router}
+  #
+  # Router.redirect("/docs/", "page=2").header("Location") # => "/docs/?page=2"
+  # ```
   def self.redirect(path : String, query : String?) : Response
     target = path
     if (q = query) && !q.empty?
@@ -639,18 +784,29 @@ pub class Router
     Response.new(307, "", {"Location" => target})
   end
 
+  # A *status* answer with *text* as its body, typed
+  # `text/plain; charset=utf-8`: the router's own 400, 404 and 405 bodies.
   def self.plain(status : Int32, text : String) : Response
     Response.new(status, text, {"Content-Type" => "text/plain; charset=utf-8"})
   end
 end
 
+# SharedRouter is the parallel-serving form of SPEC.md III.4.13.
+
 # `Router`'s table for `Server.serve` on every worker, which route at
-# once (SPEC.md III.4.13):
+# once:
 #
-#     routes = SharedRouter.new
-#       .handle("GET /users/{id}") { |req, params| Response.new(200, params["id"]) }
-#       .handle("/static/") { |req, params| FileServer.serve(root, req) }
-#     Server.serve(listener, routes)
+# ```iyi compile
+# import std/http::{Response, Server}
+# import std/socket::{IyiSocket}
+# import std/router::{SharedRouter}
+# import std/fileserver::{FileServer}
+#
+# routes = SharedRouter.new
+#   .handle("GET /users/{id}") { |req, params| Response.new(200, params["id"]) }
+#   .handle("/static/") { |req, params| FileServer.serve("public", req) }
+# Server.serve(IyiSocket.listen("127.0.0.1", 8080), routes)
+# ```
 #
 # The same patterns, precedence, conflicts and answers as `Router`'s, by
 # the same code (`Router.route`). What differs is what a handler may
@@ -666,6 +822,8 @@ pub class SharedRouter
   @patterns : List(Pattern)
   @handlers : List(SharedProc({Request, Hash(String, String)}, Response))
 
+  # A router holding *patterns* and their *handlers*, index for index;
+  # with no arguments, an empty one. Build one with `handle` instead.
   def initialize(@patterns : List(Pattern) = List(Pattern).new([] of Pattern),
                  @handlers : List(SharedProc({Request, Hash(String, String)}, Response)) = List(SharedProc({Request, Hash(String, String)}, Response)).new([] of SharedProc({Request, Hash(String, String)}, Response)))
   end

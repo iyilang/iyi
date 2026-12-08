@@ -1,5 +1,143 @@
-# HTTP/1.1 and HTTP/2 over `IyiSocket`, written in iyi: a client, a server,
-# and the bodies between them as streams.
+# An HTTP/1.1 and HTTP/2 client and server, with request and response
+# bodies as streams, over plain TCP or TLS.
+#
+# A minimal server answers every request from a block:
+#
+# ```iyi compile
+# import std/http::{Server, Response}
+# import std/socket::{IyiSocket}
+#
+# Server.serve(IyiSocket.listen("127.0.0.1", 8080)) do |request|
+#   if request.path == "/"
+#     Response.new(200, "hello\n", {"Content-Type" => "text/plain"})
+#   else
+#     Response.new(404, "not found\n")
+#   end
+# end
+# ```
+#
+# A client request answers the whole response, or why there is none:
+#
+# ```iyi compile
+# import std/http::{HTTP, Response}
+#
+# got = HTTP.get("https://example.com/", {"Accept" => "text/html"})
+# if got.is_a?(Response)
+#   status = got.status                       # 200
+#   type = got.header("content-type")         # any case
+#   cookies = got.header_values("Set-Cookie") # one entry a line
+#   page = got.body
+# else
+#   reason = got.message # the SocketError, HTTPError or Cancelled
+# end
+#
+# HTTP.post("https://example.com/api", %({"name": "iyi"}), {"Content-Type" => "application/json"}).or_panic
+# HTTP.request("PATCH", "https://example.com/api/1", body: "{}", timeout_ms: 5000).or_panic
+# ```
+#
+# Bodies stream both ways. A download read a piece at a time costs what one
+# piece costs; an upload from an `IyiIO` goes chunked as it is read; a
+# server's answer can be written as it goes, and its block can read a
+# large upload itself:
+#
+# ```iyi compile
+# import std/http::{HTTP, Server, Response}
+# import std/socket::{IyiSocket}
+# import std/file::{File}
+#
+# total = HTTP.open("GET", "https://example.com/big.iso") do |response|
+#   size = 0_i64
+#   while (piece = response.body_io.read) && piece.is_a?(String) && piece.bytesize > 0
+#     size = size + piece.bytesize
+#   end
+#   size
+# end
+#
+# HTTP.put("https://example.com/upload", File.open("big.iso")).or_panic
+#
+# Server.serve(IyiSocket.listen("127.0.0.1", 8080), stream_bodies: true, workers: 1) do |request|
+#   if request.path == "/upload"
+#     seen = 0_i64
+#     while (piece = request.body_io.read) && piece.is_a?(String) && piece.bytesize > 0
+#       seen = seen + piece.bytesize
+#     end
+#     Response.new(200, "#{seen} bytes\n")
+#   else
+#     Response.stream(200, {"Content-Type" => "text/plain"}) do |body|
+#       10.times { |i| body.write("line #{i}\n") }
+#     end
+#   end
+# end
+# ```
+#
+# HTTP/2 is spoken where TLS's ALPN chooses `h2`, and over `http://` with
+# prior knowledge; a server takes both on the same listener as HTTP/1.1.
+# Timeouts and limits are arguments:
+#
+# ```iyi compile
+# import std/http::{HTTP, HTTPClient, Server, Response}
+# import std/socket::{IyiSocket}
+#
+# HTTP.tls_config.alpn = ["h2", "http/1.1"]
+# HTTP.get("https://example.com/").or_panic
+#
+# client = HTTPClient.new(prior_knowledge: true, timeout_ms: 10000)
+# client.get("http://127.0.0.1:8080/").or_panic
+#
+# Server.serve(IyiSocket.listen("0.0.0.0", 8080),
+#   timeout_ms: 30000,
+#   request_timeout_ms: 120000,
+#   max_head: 64 * 1024,
+#   max_body: 8 * 1024 * 1024,
+#   max_connections: 512,
+#   compress: true) do |request|
+#   Response.new(200, "ok\n")
+# end
+# ```
+#
+# Here *timeout_ms* bounds a request's head and each read and write,
+# *request_timeout_ms* a whole request; a head past *max_head* is answered
+# 431 and a body past *max_body* 413.
+#
+# The text of whole messages is pure, and reads and writes in memory:
+#
+# ```iyi
+# import std/http::{HTTP, Request, Response, Server, MultipartBuilder}
+#
+# answer = HTTP.parse_response("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nset-cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 5\r\n\r\nhello")
+# answer.status                      # => 200
+# answer.header("content-type")      # => "text/plain"
+# answer.header_values("Set-Cookie") # => ["a=1", "b=2"]
+# answer.body                        # => "hello"
+#
+# request = Server.parse_request("GET /search?q=iyi HTTP/1.1\r\nHost: example.com\r\nCookie: theme=dark; lang=en\r\n\r\n").request.as(Request)
+# request.path      # => "/search"
+# request.form["q"] # => "iyi"
+# request.cookies   # => {"theme" => "dark", "lang" => "en"}
+#
+# HTTP.format_request("GET", "/", "example.com") # => "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"
+# Response.new(404).reason # => "Not Found"
+# MultipartBuilder.new("XyZ").field("name", "iyi").finish # => "--XyZ\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\niyi\r\n--XyZ--\r\n"
+# ```
+#
+# The names to reach for:
+#
+# * `HTTP.get`, `head`, `post`, `put`, `delete`, `request` and `open`, the
+#   client; `HTTPClient`, the same with kept connections and TLS sessions;
+# * `Server.serve`, the server, handed a block or a handler value
+#   (std/router's `SharedRouter`); `Request` is what it is handed and
+#   `Response` what it answers, `Response.stream` and `Response.upgrade`
+#   included;
+# * `BodyReader` and `BodyWriter`, a body as a stream; `Multipart`,
+#   `Part` and `MultipartBuilder`, `multipart/form-data`;
+# * `HTTP.upgrade` and `Upgraded`, a connection handed to another protocol
+#   (std/websocket's);
+# * `HTTPError`, what the other end did wrong.
+#
+# Beside it: std/router routes requests by pattern, std/fileserver serves a
+# directory, std/cookie keeps cookies, std/sse streams events,
+# std/websocket takes a connection over, std/http_proxy reads proxies from
+# the environment.
 #
 # **The client.** `HTTP.get`, `head`, `post`, `put`, `delete` and the
 # `request` under them speak `http://` and `https://`, to a host name
@@ -96,12 +234,10 @@
 # refuses it with its sentence. What a program does wrong - a header with
 # a line break in it, a status of 2000 - is a panic, before anything is
 # written. `format_request`, `parse_request`, `format_response` and
-# `parse_response` are the text of whole messages, pure, for a program
-# and for the gate; both halves are this one module, so what one writes
-# the other reads, and `bench/std_http_exercise.sh` runs the client
-# against the server and both against Python's.
+# `parse_response` are the text of whole messages, pure; both halves are
+# this one module, so what one writes the other reads.
 #
-# **HTTP/2** (RFC 9113, the section near the end of this file): the same
+# **HTTP/2** (RFC 9113): the same
 # requests and answers as frames over one connection. `serve` takes a
 # connection that opens with HTTP/2's preface as HTTP/2 (h2c with prior
 # knowledge) beside HTTP/1.1 on the same listener; the client speaks it
@@ -109,9 +245,7 @@
 # `HTTP.tls_config.alpn` - and over `http://` from an
 # `HTTPClient.new(prior_knowledge: true)`. A server's block, a request's
 # body and an answer's are what they are over HTTP/1.1; `version` says
-# `HTTP/2`. bench/http2_exercise.iyi and the gate hold it against curl,
-# Node's own HTTP/2 both ways (TLS with ALPN included, the server's own
-# TLS too) and RFC 9113's error rules frame by frame.
+# `HTTP/2`.
 #
 # **Through a proxy.** `proxy:` on `HTTP.request`, `HTTP.open` and
 # `HTTPClient.new` is an `http://` proxy's URL (`host:port` alone will
@@ -127,10 +261,7 @@
 # `HTTP.proxy_for(url, http_proxy, https_proxy, no_proxy)` says which
 # proxy a URL takes under those variables' values, `NO_PROXY` read as
 # Go's `httpproxy` reads it, and std/http_proxy's `HTTPProxy.from_env`
-# reads them from the environment. bench/std_http_exercise.sh holds it
-# against a proxy written in Python - a WebSocket through it, `ws://`
-# and `wss://`, among the rest - curl through the same proxy, and Go's
-# net/http for `NO_PROXY`.
+# reads them from the environment.
 #
 # **What it reaches.** What std/socket reaches, and for `https://` what
 # std/tls does - the operating system's trusted roots and its entropy -
@@ -148,6 +279,23 @@
 
 @[Unsafe("requests and answers are read into byte buffers it allocates, grows and indexes itself")]
 module std/http
+
+# `format_request`, `parse_request`, `format_response` and
+# `parse_response` are the text of whole messages, pure, for a program
+# and for the gate; both halves are this one module, so what one writes
+# the other reads, and `bench/std_http_exercise.sh` runs the client
+# against the server and both against Python's.
+#
+# bench/http2_exercise.iyi and the gate hold it against curl,
+# Node's own HTTP/2 both ways (TLS with ALPN included, the server's own
+# TLS too) and RFC 9113's error rules frame by frame.
+#
+# bench/std_http_exercise.sh holds it
+# against a proxy written in Python - a WebSocket through it, `ws://`
+# and `wss://`, among the rest - curl through the same proxy, and Go's
+# net/http for `NO_PROXY`.
+#
+# HTTP/2 is the section near the end of this file.
 
 import std/dns::{DnsError, DnsName, SvcbAnswer, SvcbRecord}
 import std/socket::{IyiSocket, Resolver, SocketError}
@@ -180,18 +328,23 @@ import std/shared_proc::{SharedProc}
 # the sentence, `status` the answer a server gives a request that did it
 # (400, or 413 and 431 for the limits). `message` says it is HTTP's.
 pub struct HTTPError
+  # The sentence saying what the other end did wrong.
   getter reason : String
+  # The status a server answers a request that did it: 400, 413 or 431.
   getter status : Int32
 
+  # An error with *reason* as its sentence and *status* as the answer.
   def initialize(@reason : String, @status : Int32 = 400)
   end
 
+  # The sentence with `HTTP: ` before it.
   def to_s : String
     "HTTP: " + @reason
   end
 end
 
 impl Error for HTTPError
+  # The sentence with `HTTP: ` before it.
   def message : String
     "HTTP: " + @reason
   end
@@ -653,6 +806,8 @@ pub class TlsStream
   @pending : String = ""
   @at : Int32 = 0
 
+  # The stream over *tls*, an established connection to *host*, which
+  # errors name.
   def initialize(@tls : TlsConnection, @host : String)
   end
 
@@ -710,6 +865,8 @@ pub class TlsStream
     SocketError.layered("read from #{@host}", error.message)
   end
 
+  # Writes *text* and answers the bytes written; a `SocketError` carrying
+  # TLS's sentence when TLS refuses.
   def write(text : String) : Int32 | Cancelled | SocketError
     sent = @tls.write(text)
     return SocketError.layered("write to #{@host}", sent.message) if sent.is_a?(TlsError)
@@ -736,6 +893,7 @@ pub class TlsStream
     @tls.abort
   end
 
+  # Whether the connection has been closed.
   def closed? : Bool
     @tls.closed?
   end
@@ -745,6 +903,7 @@ pub class TlsStream
     @tls.read_timeout_ms = ms
   end
 
+  # Sets how long a write may wait, in milliseconds; nil for no limit.
   def write_timeout_ms=(ms : Int32?) : Int32?
     @tls.write_timeout_ms = ms
   end
@@ -786,6 +945,8 @@ pub class BodyReader
   # when a size line comes next.
   @left : Int64
   @declared : Int64
+  # The most bytes the body may carry: past it a read answers an
+  # `HTTPError` with status 413.
   getter limit : Int64
   @total : Int64
   @finished : Bool
@@ -804,6 +965,11 @@ pub class BodyReader
   @first : String?
   @zstd : ZstdReader? = nil
 
+  # A reader of a body framed as *kind* (`EMPTY`, `LENGTH`, `CHUNKED`,
+  # `CLOSE`, `TEXT`) on *conn*: *length* bytes for `LENGTH`, *text* for
+  # `TEXT`, refused past *limit*. *hello* is called once before the first
+  # read that waits. `BodyReader.text` is the way to make one from a
+  # string.
   def initialize(@conn : Conn?, @kind : Int32, length : Int64, @limit : Int64, @text : String = "", hello : Proc(Bool)? = nil)
     @left = @kind == CHUNKED ? -1_i64 : length
     @declared = length
@@ -829,6 +995,7 @@ pub class BodyReader
     reader
   end
 
+  # Reads the body from stream *id* of the HTTP/2 connection *h2*.
   protected def on_frames(h2 : H2Connection, id : Int32) : Nil
     @frames = h2
     @frames_id = id
@@ -1008,6 +1175,8 @@ pub class BodyReader
     end
   end
 
+  # Keeps *fault* as the answer to every read from now on, and answers
+  # it.
   protected def remember(fault : HTTPError | Cancelled | SocketError) : HTTPError | Cancelled | SocketError
     @fault = fault
     fault
@@ -1198,6 +1367,8 @@ pub class BodyWriter
   @written : Int64
   @done : Bool
 
+  # A writer of a body to *socket*, in chunks when *chunked*, through
+  # *deflater* when one is given.
   def initialize(@socket : IyiSocket | TlsStream | H2Out, @chunked : Bool, @deflater : Deflater? = nil)
     @fault = nil
     @written = 0_i64
@@ -1209,6 +1380,9 @@ pub class BodyWriter
     @written
   end
 
+  # Writes *text* as one chunk (or as it is, unchunked), at once. Answers
+  # the first failure from then on. An empty *text* writes nothing. Panics
+  # after `finish`.
   def write(text : String) : Nil | Cancelled | SocketError
     if fault = @fault
       return fault
@@ -1288,10 +1462,17 @@ end
 # HTTP - ends the connection with that sentence rather than be answered as
 # if it were whole.
 pub class Request
+  # The method, as the client sent it: `GET`, `POST`.
   getter method : String
+  # The path, still percent-encoded, without its query; an absolute-form
+  # target's own path.
   getter path : String
+  # The query after `?`, still percent-encoded; nil when there was no `?`.
   getter query : String?
+  # The header fields by name as the client spelled them; `header` looks
+  # one up in any case.
   getter headers : Hash(String, String)
+  # `HTTP/1.1`, `HTTP/1.0` or `HTTP/2`.
   getter version : String
   # The client's address, as the server's socket saw it (no port): nil
   # for a request a program made, or when the client had already gone. A
@@ -1324,10 +1505,12 @@ pub class Request
     @tls_resumed
   end
 
+  # Sets what `tls_resumed?` answers; the server sets it.
   def tls_resumed=(resumed : Bool) : Bool
     @tls_resumed = resumed
   end
 
+  # The header *name*, in any case; nil when the request has none.
   def header(name : String) : String?
     @headers.each do |key, value|
       return value if HTTP.same_name?(key, name)
@@ -1335,10 +1518,15 @@ pub class Request
     nil
   end
 
+  # The body as it arrives, for a block under `stream_bodies`; for a
+  # request whose body is in hand, a reader of that string.
   def body_io : BodyReader
     @reader
   end
 
+  # The body, whole. Under `stream_bodies` it is read here the first time
+  # it is asked for, up to the server's `max_body`; a body that cannot be
+  # read panics with why, and `body_io` answers that as a value.
   def body : String
     if text = @text
       return text
@@ -1391,7 +1579,9 @@ end
 # std/cookie's `CookieJar` is one; std/http itself reads no clock, so the
 # expiry of a cookie is the store's to keep.
 pub trait CookieStore
+  # The `Cookie` header a request to *url* carries; nil for none.
   abstract def header_for(url : String) : String?
+  # Takes in the `Set-Cookie` lines of *response*, an answer from *url*.
   abstract def update(url : String, response : Response) : Nil
 end
 
@@ -1408,8 +1598,13 @@ end
 # What a client is handed: the status, reason and headers, and the body -
 # `body` whole, or `body_io` as it arrives inside `HTTP.open`'s block.
 pub class Response
+  # The status code: 200, 404.
   getter status : Int32
+  # The reason phrase: the server's, or the status's own for a response a
+  # program made.
   getter reason : String
+  # The header fields by name; a field on several lines is one entry, its
+  # values joined with ", ". `header` looks one up in any case.
   getter headers : Hash(String, String)
   # The values of each field on more than one line, by its name in
   # `headers`, one entry a line.
@@ -1423,6 +1618,8 @@ pub class Response
   @decoded : Bool
   @tls_resumed : Bool = false
 
+  # A response with every part given: *apart* holds the lines of each
+  # field written on more than one, as `apart` answers them.
   def initialize(@status : Int32, @reason : String, @headers : Hash(String, String), @body : String, @apart : Hash(String, Array(String))? = nil)
     @source = nil
     @writer = nil
@@ -1488,22 +1685,28 @@ pub class Response
     response
   end
 
+  # Sets the block that writes the body as it goes.
   protected def writer=(writer : Proc(BodyWriter, Nil)) : Proc(BodyWriter, Nil)
     @writer = writer
   end
 
+  # Sets the block the connection is handed to after a 101.
   protected def takeover=(takeover : Proc(IyiSocket | TlsStream, String, Nil)) : Proc(IyiSocket | TlsStream, String, Nil)
     @takeover = takeover
   end
 
+  # The stream a response made with an `IyiIO` body is copied from; nil
+  # otherwise.
   def source : IyiIO?
     @source
   end
 
+  # The block of a `Response.stream`; nil otherwise.
   def writer : Proc(BodyWriter, Nil)?
     @writer
   end
 
+  # The block of a `Response.upgrade`; nil otherwise.
   def takeover : Proc(IyiSocket | TlsStream, String, Nil)?
     @takeover
   end
@@ -1528,6 +1731,7 @@ pub class Response
     @tls_resumed
   end
 
+  # Sets what `tls_resumed?` answers; the client sets it.
   def tls_resumed=(resumed : Bool) : Bool
     @tls_resumed = resumed
   end
@@ -1615,6 +1819,7 @@ pub class Response
     @apart
   end
 
+  # Whether the status is 2xx.
   def success? : Bool
     @status >= 200 && @status < 300
   end
@@ -1652,6 +1857,15 @@ struct RequestHead
   end
 end
 
+# The server: `serve` answers requests on a listener until it is closed,
+# and `parse_request` and `format_response` are its two halves as text.
+#
+# ```iyi
+# import std/http::{Server, Response}
+#
+# Server.format_response(Response.new(200, "hi"), false, false) # => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nhi"
+# Server.parse_request("GET / HTTP/1.1\r\n").request # => nil
+# ```
 pub struct Server
   # A request too large to be a request, by default: 1 MiB of headers,
   # 64 MiB of body (`serve`'s and `handle`'s *max_head* and *max_body*).
@@ -1672,9 +1886,11 @@ pub struct Server
   # listener has been closed meanwhile.
   CAP_CHECK_MS = 250
 
+  # The pool is SPEC.md III.4.13's; the block's check is III.4.4's
+  # (`@[Share]`); a connection staying on its worker is III.4.13, part 1.
+
   # Serve `listener` until it is closed, on *workers* threads: each
-  # connection is a task on the pool `spawn(unit: :new)` starts (SPEC.md
-  # III.4.13), started by whichever worker is free and served there to
+  # connection is a task on the pool `spawn(unit: :new)` starts, started by whichever worker is free and served there to
   # its end, while the thread that called this accepts. The block runs on
   # the connection's worker, once per request, on several workers at
   # once; what it answers is written back.
@@ -1764,7 +1980,7 @@ pub struct Server
   # pool is the process's one, and its size does not change once it has
   # started, so a count other than the one it started with panics. Every
   # worker runs the block at once, so the compiler checks it where it is
-  # written as it checks a parallel task's (`@[Share]`, SPEC.md III.4.4):
+  # written as it checks a parallel task's (`@[Share]`):
   # every value it captures must be `Share` - a table behind a `Mutex`
   # (std/mutex), a count in an `Atomic`, a `SharedRouter` (std/router) -
   # every captured local assigned once, and the constants and class
@@ -1778,7 +1994,7 @@ pub struct Server
   # since the compiler cannot know it is 1. A count of 1 from the default
   # (`IYI_WORKERS=1`, one core) serves on the calling thread too.
   #
-  # A connection stays on the worker that started it (III.4.13, part 1):
+  # A connection stays on the worker that started it:
   # connections spread over the workers free as they arrive, and one kept
   # alive is not moved later. A block that computes without parking holds
   # its worker meanwhile, as any task does. The listener is the calling
@@ -1890,11 +2106,13 @@ pub struct Server
     end
   end
 
+  # A handler on more than one worker must be `Share`: SPEC.md III.4.4.
+
   # `serve` with a value for its handler rather than a block: a
   # `SharedProc`, a `SharedRouter` (std/router), or one of the program's
   # own, whose `call(request : Request) : Response` answers each request,
   # as Go's `http.Handler` does. On more than one worker it must be
-  # `Share` (SPEC.md III.4.4), since every connection on every worker
+  # `Share`, since every connection on every worker
   # calls the one value at once: the compiler refuses one that is not at
   # the argument, naming the field that failed and the two ways out - a
   # count in an `Atomic`, a pool or a cache behind a `Mutex`, a
@@ -2349,16 +2567,19 @@ pub struct Server
     writer.finish.nil? && !closing
   end
 
-  # The coding *response* goes in to the client of *req*, or nil: one the
-  # client takes (RFC 9110 §12.5.3, a `q` of 0 refusing it), for an
-  # answer with a body and a type worth compressing, and no coding of its
-  # own. A whole body goes `zstd` when the client's `q` for it is at least
-  # its `q` for gzip, and `gzip` otherwise. The tie goes to zstd for the
+  # The tie goes to zstd for the
   # server's time: measured on this machine, release builds, on
   # src/std/http.iyi (199,134 bytes) `Gzip.compress` wrote 54,484 bytes in
   # 5 ms and `Zstd.compress` 61,753 in 1 ms, and on CHANGELOG.md (1.5 MB)
   # 552,446 in 58 ms against 589,785 in 13 ms - a quarter of the time, for
-  # an eighth more bytes at most. A stream - an `IyiIO` or a
+  # an eighth more bytes at most.
+
+  # The coding *response* goes in to the client of *req*, or nil: one the
+  # client takes (RFC 9110 §12.5.3, a `q` of 0 refusing it), for an
+  # answer with a body and a type worth compressing, and no coding of its
+  # own. A whole body goes `zstd` when the client's `q` for it is at least
+  # its `q` for gzip, and `gzip` otherwise: on a tie zstd takes about a
+  # quarter of gzip's time, for an eighth more bytes at most. A stream - an `IyiIO` or a
   # `Response.stream` - goes gzip or as it is: std/compress's `Deflater`
   # writes each piece as it comes, where std/zstd's compressor takes its
   # input whole, and a frame a write would code each piece alone.
@@ -2408,6 +2629,8 @@ pub struct Server
     Response.new(coded.status, coded.reason, coded.headers, body, coded.apart)
   end
 
+  # A body writer to *socket*, chunked when *chunked*, through gzip when
+  # *gzip*.
   protected def self.writer_for(socket : IyiSocket | TlsStream, chunked : Bool, gzip : Bool) : BodyWriter
     gzip ? HTTP.gzip_writer(socket, chunked) : BodyWriter.new(socket, chunked)
   end
@@ -2673,16 +2896,27 @@ class Exchange
   end
 end
 
+# What it saves, by
+# bench/std_http_resume.iyi built --release on a 12-core machine other
+# jobs shared (medians of 200, the middle of three runs): the handshake
+# took 0.96 ms full and 0.51 resumed against std/http's server, 1.03 and
+# 0.57 against OpenSSL 3.5's s_server - and a GET on a new connection,
+# which waits about 40 ms at each iyi end that is not the handshake's,
+# 82.98 ms and 82.00, and 42.04 and 40.96.
+
 # Requests that keep their connections: an `HTTPClient` holds the connections
 # its answers left open, by host and port, and the next request to that
 # server goes over one of them instead of a new one - the TCP handshake,
 # and the slow start after it, paid once rather than per request. Its
 # methods are `HTTP`'s, redirects, cookies and decoding included:
 #
-# ```
+# ```iyi compile
+# import std/http::{HTTPClient}
+#
 # client = HTTPClient.new
 # client.get("http://127.0.0.1:8080/a")
 # client.get("http://127.0.0.1:8080/b") # the same connection
+# client.connections_reused # 1 when the server kept it open
 # client.close
 # ```
 #
@@ -2729,13 +2963,8 @@ end
 # resumes. `close`
 # leaves them. Nothing goes early (0-RTT), whatever a ticket allows: the
 # module's header says why. `connections_resumed`, `tickets_held` and
-# `Response#tls_resumed?` say what was kept and used. What it saves, by
-# bench/std_http_resume.iyi built --release on a 12-core machine other
-# jobs shared (medians of 200, the middle of three runs): the handshake
-# took 0.96 ms full and 0.51 resumed against std/http's server, 1.03 and
-# 0.57 against OpenSSL 3.5's s_server - and a GET on a new connection,
-# which waits about 40 ms at each iyi end that is not the handshake's,
-# 82.98 ms and 82.00, and 42.04 and 40.96.
+# `Response#tls_resumed?` say what was kept and used. A resumed handshake
+# takes about half a full one's time.
 #
 # Over HTTP/2 - `https://` where ALPN chose `h2`, or `http://` with
 # *prior_knowledge* (h2c, RFC 9113 §3.3) - a kept connection carries the
@@ -2847,6 +3076,7 @@ pub class HTTPClient
     @made
   end
 
+  # Requests this client sent over a connection it kept.
   def connections_reused : Int32
     @reused
   end
@@ -2868,30 +3098,39 @@ pub class HTTPClient
     count
   end
 
+  # `HTTP.request` over this client's kept connections, with its timeout
+  # and proxy.
   def request(method : String, url : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "", redirects : Int32 = 10, jar : CookieStore? = nil, decompress : Bool = true) : Response | Cancelled | SocketError | HTTPError
     HTTP.open(method, url, headers, body, redirects, jar, decompress, self, @timeout_ms, @proxy) { |response| response.load }
   end
 
+  # `HTTP.open` over this client's kept connections, with its timeout and
+  # proxy: the block reads the body as it arrives.
   def open(method : String, url : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "", redirects : Int32 = 10, jar : CookieStore? = nil, decompress : Bool = true, &block : Response -> R) : R | Cancelled | SocketError | HTTPError forall R
     HTTP.open(method, url, headers, body, redirects, jar, decompress, self, @timeout_ms, @proxy) { |response| block.call(response) }
   end
 
+  # A GET of *url*: `request("GET", url, headers)`.
   def get(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError
     request("GET", url, headers)
   end
 
+  # A HEAD of *url*: `request("HEAD", url, headers)`.
   def head(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError
     request("HEAD", url, headers)
   end
 
+  # A POST of *body* to *url*: `request("POST", url, headers, body)`.
   def post(url : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError
     request("POST", url, headers, body)
   end
 
+  # A PUT of *body* to *url*: `request("PUT", url, headers, body)`.
   def put(url : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError
     request("PUT", url, headers, body)
   end
 
+  # A DELETE of *url*: `request("DELETE", url, headers)`.
   def delete(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError
     request("DELETE", url, headers)
   end
@@ -2932,10 +3171,12 @@ pub class HTTPClient
     nil
   end
 
+  # Counts one more connection opened.
   protected def made : Nil
     @made = @made + 1
   end
 
+  # Counts one more connection whose TLS session was resumed.
   protected def resumed : Nil
     @resumed = @resumed + 1
   end
@@ -2967,6 +3208,8 @@ pub class HTTPClient
     held.session
   end
 
+  # Keeps *conn*, a connection to *key*, for the next request there;
+  # closes it when the client already keeps as many as it may.
   protected def give_back(key : String, conn : Conn) : Nil
     waiting = @idle[key]? || [] of Conn
     if waiting.size >= @limit
@@ -3070,11 +3313,16 @@ end
 # the ClientHello under (nil: none), and the protocols to offer by ALPN,
 # in order.
 pub struct HttpsEndpoint
+  # The host to connect to.
   getter host : String
+  # The port to connect to.
   getter port : Int32
+  # The ECHConfigList to encrypt the ClientHello under; nil for none.
   getter ech : Array(UInt8)?
+  # The protocols to offer by ALPN, in order.
   getter alpn : Array(String)
 
+  # An endpoint as given.
   def initialize(@host : String, @port : Int32, @ech : Array(UInt8)?, @alpn : Array(String))
   end
 end
@@ -3093,11 +3341,15 @@ end
 # What `HTTP.upgrade` answers: the 101, and the connection, which is the
 # caller's now - the socket, and the bytes the server sent after its head.
 pub class Upgraded
+  # The server's 101.
   getter response : Response
   # The connection: the socket, or for `https://` the `TlsStream` over it.
   getter socket : IyiSocket | TlsStream
+  # What the server sent after its 101's head, to be read before the
+  # socket.
   getter leftover : String
 
+  # The 101 *response*, the connection *socket*, and *leftover*.
   def initialize(@response : Response, @socket : IyiSocket | TlsStream, @leftover : String)
   end
 end
@@ -3149,6 +3401,20 @@ struct ProxyRoute
   end
 end
 
+# The client, and the pure pieces of HTTP both ends share: the text of
+# whole requests and responses, header fields, tokens, cookies, proxies.
+#
+# ```iyi
+# import std/http::{HTTP}
+#
+# HTTP.same_name?("Content-Type", "content-type") # => true
+# HTTP.token?("X-Request-Id")                      # => true
+# HTTP.has_token?("keep-alive, Upgrade", "upgrade") # => true
+# HTTP.cookie_pairs("a=1; b=2")                    # => {"a" => "1", "b" => "2"}
+# HTTP.content_length("42")                        # => 42
+# HTTP.reason_for(503)                             # => "Service Unavailable"
+# HTTP.proxy_for("http://example.com/", "proxy:3128", nil, "localhost") # => "http://proxy:3128"
+# ```
 pub struct HTTP
   # The default is built whole by the initializer, at the first read; a
   # program's own replaces it through `tls_config=`, which publishes it
@@ -3165,6 +3431,8 @@ pub struct HTTP
     @@tls
   end
 
+  # Sets what every `https://` request from now on is checked against and
+  # offers, in every task and thread.
   def self.tls_config=(config : TlsConfig) : TlsConfig
     IyiCross.publish(config)
     @@tls = config
@@ -4239,22 +4507,27 @@ pub struct HTTP
     true
   end
 
+  # A GET of *url*: `HTTP.request("GET", url, headers)`.
   def self.get(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError
     request("GET", url, headers)
   end
 
+  # A HEAD of *url*: `HTTP.request("HEAD", url, headers)`.
   def self.head(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError
     request("HEAD", url, headers)
   end
 
+  # A POST of *body* to *url*: `HTTP.request("POST", url, headers, body)`.
   def self.post(url : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError
     request("POST", url, headers, body)
   end
 
+  # A PUT of *body* to *url*: `HTTP.request("PUT", url, headers, body)`.
   def self.put(url : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError
     request("PUT", url, headers, body)
   end
 
+  # A DELETE of *url*: `HTTP.request("DELETE", url, headers)`.
   def self.delete(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError
     request("DELETE", url, headers)
   end
@@ -4559,6 +4832,15 @@ pub struct HTTP
     at
   end
 
+  # Where the first blank line (`\r\n\r\n`) at or after *from* in *text*
+  # starts; nil when there is none yet.
+  #
+  # ```iyi
+  # import std/http::{HTTP}
+  #
+  # HTTP.find_headers_end("GET / HTTP/1.1\r\nHost: a\r\n\r\nbody") # => 23
+  # HTTP.find_headers_end("GET / HTTP/1.1\r\n")                 # => nil
+  # ```
   def self.find_headers_end(text : String, from : Int32 = 0) : Int32?
     p = text.to_unsafe
     n = text.bytesize
@@ -4572,6 +4854,14 @@ pub struct HTTP
     nil
   end
 
+  # *text* cut at each CRLF; a lone CR or LF is kept inside its line, and
+  # no empty last line is made for a text that ends with a CRLF.
+  #
+  # ```iyi
+  # import std/http::{HTTP}
+  #
+  # HTTP.split_crlf("a\r\nb\nc\r\n") # => ["a", "b\nc"]
+  # ```
   def self.split_crlf(text : String) : Array(String)
     lines = [] of String
     p = text.to_unsafe
@@ -4636,6 +4926,8 @@ pub struct HTTP
     true
   end
 
+  # Whether *text* holds a CR or an LF: what would end a header line
+  # early.
   def self.has_break?(text : String) : Bool
     p = text.to_unsafe
     i = 0
@@ -4923,6 +5215,9 @@ pub class Multipart
 
   HEAD_LIMIT = 16384
 
+  # The parts of *body*, delimited by *boundary*. Panics on a boundary
+  # that is not 1 to 70 characters: read one from a peer with
+  # `Multipart.boundary`, which answers nil for those.
   def initialize(@body : BodyReader, boundary : String)
     raise "HTTP: a multipart boundary is 1 to 70 characters, not #{boundary.bytesize}" if boundary.bytesize < 1 || boundary.bytesize > 70
     @delimiter = "\r\n--" + boundary
@@ -4935,11 +5230,20 @@ pub class Multipart
     @part_done = false
   end
 
-  # The boundary a `Content-Type` of `multipart/...` names, nil when it
-  # names none - or one of a length RFC 2046 §5.1.1 does not allow, 1 to
-  # 70 characters, which `new` refuses with a panic. The type is the
+  # The type is the
   # peer's: `Request#multipart` handed a client's 90-character boundary
   # through to that panic (found by bench/std_fuzz_exercise.sh).
+
+  # The boundary a `Content-Type` of `multipart/...` names, nil when it
+  # names none - or one of a length RFC 2046 §5.1.1 does not allow, 1 to
+  # 70 characters, which `new` refuses with a panic.
+  #
+  # ```iyi
+  # import std/http::{Multipart}
+  #
+  # Multipart.boundary("multipart/form-data; boundary=xyz") # => "xyz"
+  # Multipart.boundary("text/plain; boundary=xyz")          # => nil
+  # ```
   def self.boundary(content_type : String) : String?
     parsed = MIME.parse?(content_type)
     return nil unless parsed
@@ -5079,16 +5383,20 @@ end
 # One part of a multipart body: its head's fields, its name and file name
 # from `Content-Disposition`, and its bytes, read up to its boundary.
 pub class Part
+  # The fields of the part's head, by name as written.
   getter headers : Hash(String, String)
   @owner : Multipart
   @finished : Bool
   @pending : String?
 
+  # A part of *owner* with the fields of its head; `Multipart#next_part`
+  # makes them.
   def initialize(@owner : Multipart, @headers : Hash(String, String))
     @finished = false
     @pending = nil
   end
 
+  # The head's field *name*, in any case; nil when it has none.
   def header(name : String) : String?
     @headers.each do |key, value|
       return value if HTTP.same_name?(key, name)
@@ -5106,10 +5414,12 @@ pub class Part
     disposition("filename")
   end
 
+  # The part's `Content-Type`; nil when its head names none.
   def content_type : String?
     header("Content-Type")
   end
 
+  # Whether the part has been read to its boundary.
   def finished? : Bool
     @finished
   end
@@ -5161,6 +5471,8 @@ pub class MultipartBuilder
   @boundary : String?
   @parts : Array({String, String?, String?, String})
 
+  # An empty body; with *boundary*, that boundary rather than one made
+  # from the parts. Panics on a boundary that is not 1 to 70 characters.
   def initialize(boundary : String? = nil)
     if given = boundary
       raise "HTTP: a multipart boundary is 1 to 70 characters, not #{given.bytesize}" if given.bytesize < 1 || given.bytesize > 70
@@ -5169,6 +5481,8 @@ pub class MultipartBuilder
     @parts = [] of {String, String?, String?, String}
   end
 
+  # The boundary, chosen the first time it is asked for; no part may be
+  # added after.
   def boundary : String
     if chosen = @boundary
       return chosen
@@ -5188,14 +5502,19 @@ pub class MultipartBuilder
     chosen
   end
 
+  # The request's `Content-Type`: `multipart/form-data` with the boundary.
   def content_type : String
     "multipart/form-data; boundary=" + boundary
   end
 
+  # Adds a form field *name* of *value*, and answers the builder.
   def field(name : String, value : String) : self
     add(name, nil, nil, value)
   end
 
+  # Adds a file under the field *name*, sent as *filename* with *data* as
+  # its bytes and *content_type* as its type (from the extension unless
+  # given), and answers the builder.
   def file(name : String, filename : String, data : String, content_type : String = MIME.from_extension(filename)) : self
     add(name, filename, content_type, data)
   end

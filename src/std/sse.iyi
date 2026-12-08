@@ -1,6 +1,66 @@
-# Server-sent events (the WHATWG HTML Living Standard, §9.2): a stream of
-# text events over one long HTTP response, `text/event-stream`, for both
-# ends of std/http.
+# Server-sent events for both ends of std/http: a server writes text
+# events down one long `text/event-stream` answer, a client reads them as
+# they come and reconnects where it left off.
+#
+# ```iyi
+# import std/sse::{EventParser, Event}
+#
+# parser = EventParser.new
+# events = [] of Event
+# parser.feed("event: tick\nid: 7\ndata: one\ndata: two\n\n: keep-alive\nda") { |e| events << e }
+# parser.feed("ta: three\n\n") { |e| events << e }
+# events.size        # => 2
+# events[0].event    # => "tick"
+# events[0].data     # => "one\ntwo"
+# events[1].event    # => "message"
+# events[1].id       # => "7"
+# parser.last_event_id # => "7"
+# ```
+#
+# A server answers a request with a stream, and a client follows one:
+#
+# ```iyi compile
+# import std/http::{Server, Response}
+# import std/socket::{IyiSocket}
+# import std/sse::{SSE}
+#
+# Server.serve(IyiSocket.listen("127.0.0.1", 8080)) do |request|
+#   SSE.stream do |events|
+#     n = 0
+#     while !events.gone? && n < 10
+#       events.send("tick #{n}", event: "tick", id: n.to_s)
+#       sleep(1000)
+#       n = n + 1
+#     end
+#   end
+# end
+# ```
+#
+# ```iyi compile
+# import std/sse::{SSE}
+#
+# result = SSE.open("http://127.0.0.1:8080/events") do |event|
+#   event.data != "tick 9"
+# end
+# ```
+#
+# The names to reach for:
+#
+# * `SSE.stream { |events| ... }`, the server's answer, and `EventWriter`,
+#   what its block writes with (`send`, `comment`, `gone?`);
+# * `SSE.open(url) { |event| ... }`, the client, an `EventSource` without a
+#   browser;
+# * `EventParser`, the stream format read from bytes in pieces, and
+#   `Event`, what it dispatches.
+#
+# How it fails: writing a field that would break the stream (a line break
+# in an event type or id, a NUL in an id, a negative retry, text that is
+# not UTF-8) panics; a client that went is an error value each write
+# answers, never a panic. `SSE.open` answers `nil` when the block stopped
+# it, an `SSEError` for an answer that is not an event stream, and the
+# last connection's failure once reconnecting has brought nothing.
+#
+# The format is the WHATWG HTML Living Standard's, §9.2.
 #
 # **The server.** Inside `Server.serve`'s block, `SSE.stream { |events|
 # ... }` answers the request: a 200 with `Content-Type:
@@ -44,17 +104,10 @@
 # `HTTPError`, or an `SSEError` for a stream that ended cleanly); a
 # connection that brings one starts the count again. There is no backoff
 # past the reconnection time, which §9.2.3 leaves to the user agent.
-#
-# Two decisions where the standard's text and a browser differ or are
-# silent. The last event ID buffer of a new connection's stream starts
-# from the last event ID, not empty: §9.2.6 initializes each stream's
-# buffers to the empty string, which would make the first event of a
-# resumed stream that carries no `id:` reset the ID and lose the place,
-# and Chromium's `EventSource` hands the ID to the new parser ("The new
-# parser takes over the event ID", `event_source.cc`). And an ID that
-# holds a control character other than a tab is kept and handed to the
-# block but not sent: std/http refuses such a byte in any header value,
-# and a server that sent one should not make its client panic.
+# A reconnection's parser starts from the last event ID, so a resumed
+# stream whose first event has no `id:` keeps its place. An ID holding a
+# control character other than a tab is handed to the block but not sent
+# back in `Last-Event-ID`.
 #
 # **The parser.** `EventParser` is §9.2.6's interpretation, fed bytes as
 # they arrive in pieces of any size: UTF-8 decoded with ill-formed bytes
@@ -69,11 +122,6 @@
 # 2147483647 ms, about 24 days, past what `sleep` takes); a blank line
 # sets the last event ID and dispatches the event when its data is not
 # empty, and what a stream ends with before its blank line is discarded.
-# `bench/std_sse_exercise.sh` holds it to the standard's own examples and
-# to a Python transcription of the algorithm over a generated corpus fed
-# in pieces of one to seven bytes, and runs the client against a Python
-# server that drops the connection mid-stream, and the server under
-# Python's and curl's reading.
 #
 # Not here: a limit on a line or an event's size (a browser has none
 # either; a stream is as long as the server makes it), `withCredentials`
@@ -82,6 +130,23 @@
 
 @[Unsafe("the event parser walks the bytes of the stream through a raw pointer")]
 module std/sse
+
+# Two decisions where the standard's text and a browser differ or are
+# silent. The last event ID buffer of a new connection's stream starts
+# from the last event ID, not empty: §9.2.6 initializes each stream's
+# buffers to the empty string, which would make the first event of a
+# resumed stream that carries no `id:` reset the ID and lose the place,
+# and Chromium's `EventSource` hands the ID to the new parser ("The new
+# parser takes over the event ID", `event_source.cc`). And an ID that
+# holds a control character other than a tab is kept and handed to the
+# block but not sent: std/http refuses such a byte in any header value,
+# and a server that sent one should not make its client panic.
+#
+# `bench/std_sse_exercise.sh` holds it to the standard's own examples and
+# to a Python transcription of the algorithm over a generated corpus fed
+# in pieces of one to seven bytes, and runs the client against a Python
+# server that drops the connection mid-stream, and the server under
+# Python's and curl's reading.
 
 import std/http::{HTTP, Response, BodyWriter, HTTPError}
 import std/socket::{SocketError}
@@ -93,18 +158,24 @@ import std/unicode::{Unicode}
 # stream that kept ending with no event until the client gave up.
 # `status` is the answer's. `message` says it is SSE's.
 pub struct SSEError
+  # The sentence saying what came instead of an event stream.
   getter reason : String
+  # The status of the answer that failed the stream; 200 when the answer
+  # was a 200 that was not an event stream or that kept ending.
   getter status : Int32
 
+  # An error with *reason* as its sentence and *status* as the answer's.
   def initialize(@reason : String, @status : Int32 = 200)
   end
 
+  # The sentence with `SSE: ` before it.
   def to_s : String
     "SSE: " + @reason
   end
 end
 
 impl Error for SSEError
+  # The sentence with `SSE: ` before it.
   def message : String
     "SSE: " + @reason
   end
@@ -113,11 +184,25 @@ end
 # One dispatched event: its type (`message` unless the stream named one
 # with `event:`), its data, and the last event ID as it stood when it was
 # dispatched, which an event without an `id:` field inherits.
+#
+# ```iyi
+# import std/sse::{Event}
+#
+# event = Event.new("update", "{}", "42")
+# event.event # => "update"
+# event.id    # => "42"
+# ```
 pub struct Event
+  # The event's type: `message` unless the stream named one.
   getter event : String
+  # The event's data, its `data:` lines joined with LF.
   getter data : String
+  # The last event ID when the event was dispatched; `""` when the stream
+  # has set none.
   getter id : String
 
+  # An event of type *event* carrying *data*, with *id* as the last event
+  # ID.
   def initialize(@event : String, @data : String, @id : String)
   end
 end
@@ -129,13 +214,32 @@ end
 # stream does. `last_event_id` is the source's last event ID string,
 # set at each blank line; `retry` the reconnection time the stream set,
 # nil until it sets one; `dispatched` the events yielded so far.
+#
+# ```iyi
+# import std/sse::{EventParser}
+#
+# parser = EventParser.new("5")
+# data = [] of String
+# parser.feed("retry: 2500\r\ndata: a\r") { |e| data << e.data }
+# parser.feed("\n\r\ndata: unfinished") { |e| data << e.data }
+# parser.finish
+# data              # => ["a"]
+# parser.retry      # => 2500
+# parser.dispatched # => 1
+# parser.last_event_id # => "5"
+# ```
 pub class EventParser
   # The largest reconnection time kept, in milliseconds: what `sleep`
   # takes.
   MAX_RETRY = 2147483647
 
+  # The stream's last event ID, set from the `id:` buffer at each blank
+  # line, dispatched event or not.
   getter last_event_id : String
+  # The reconnection time the stream set with `retry:`, in milliseconds;
+  # nil until it sets one.
   getter retry : Int32?
+  # How many events have been yielded so far.
   getter dispatched : Int64
   @id_buffer : String
   @type : String
@@ -145,8 +249,8 @@ pub class EventParser
   @first : Bool
 
   # A parser for a stream whose last event ID is *last_event_id* so far:
-  # a reconnection's, which carries the one before it (see the module's
-  # header for why).
+  # a reconnection passes the one before it, so an event without an `id:`
+  # keeps it.
   def initialize(@last_event_id : String = "")
     @id_buffer = @last_event_id
     @type = ""
@@ -158,6 +262,10 @@ pub class EventParser
     @dispatched = 0_i64
   end
 
+  # Reads *text*, the next piece of the stream, and yields each event a
+  # blank line in it dispatches, in order. A piece may end anywhere, even
+  # inside a CRLF; what it ends inside is kept for the next. Bytes that
+  # are not UTF-8 are read as U+FFFD; one leading BOM is dropped.
   def feed(text : String, & : Event -> Nil) : Nil
     p = text.to_unsafe
     n = text.bytesize
@@ -284,6 +392,8 @@ pub class EventWriter
   @writer : BodyWriter
   @fault : Cancelled | SocketError | Nil
 
+  # A writer of events down *writer*, the streamed answer's body;
+  # `SSE.stream` makes one for its block.
   def initialize(@writer : BodyWriter)
     @fault = nil
   end
@@ -297,6 +407,11 @@ pub class EventWriter
   # line per line (CRLF, CR and LF each end one, and each arrives as LF),
   # then the blank line that dispatches it. An empty *data* is an event
   # whose data is empty; an empty *id* resets the client's last event ID.
+  #
+  # Panics on a line break in *event*, a line break or NUL in *id*, a
+  # negative *retry*, and text that is not UTF-8. Answers nil when the
+  # event was written, and the `SocketError` (or `Cancelled`) of the write
+  # that found the client gone, from then on every time.
   def send(data : String, event : String? = nil, id : String? = nil, retry : Int32? = nil) : Nil | Cancelled | SocketError
     text = String::Builder.new
     if kind = event
@@ -345,6 +460,7 @@ pub class EventWriter
     got
   end
 
+  # Panics, naming *what*, when *text* is not UTF-8.
   protected def self.utf8(text : String, what : String) : Nil
     raise "SSE: #{what} is not UTF-8: #{text.inspect}" unless Unicode.valid?(text)
   end
@@ -373,6 +489,15 @@ pub class EventWriter
   end
 end
 
+# The two ends of an event stream: `stream` answers a request with one,
+# `open` follows one at a URL.
+#
+# ```iyi
+# import std/sse::{SSE}
+#
+# SSE.event_stream?("Text/Event-Stream; charset=utf-8") # => true
+# SSE.stream { |events| events.send("hi") }.header("Content-Type") # => "text/event-stream"
+# ```
 pub struct SSE
   # The reconnection time a client starts with, in milliseconds.
   RETRY = 3000
@@ -383,7 +508,7 @@ pub struct SSE
   # The answer to a request for an event stream: a 200, `text/event-stream`,
   # `Cache-Control: no-cache` unless *headers* names its own, whose body
   # *block* writes through an `EventWriter` as it goes. The stream ends
-  # when the block returns. A `Content-Type` in *headers* is refused.
+  # when the block returns. A `Content-Type` in *headers* panics.
   def self.stream(headers : Hash(String, String) = {} of String => String, &block : EventWriter -> Nil) : Response
     sent = {"Content-Type" => "text/event-stream"}
     cached = false
@@ -405,7 +530,8 @@ pub struct SSE
   # brought no event, the last one's failure is the answer. An answer
   # that is not a 200 `text/event-stream` is an `SSEError` at once.
   # *headers* go with every request; `Accept` and `Last-Event-ID` are the
-  # stream's own and are refused there.
+  # stream's own and panic there, as do a negative *reconnects* or
+  # *retry* and a *last_event_id* with a line break or a NUL.
   def self.open(url : String, headers : Hash(String, String) = {} of String => String, last_event_id : String? = nil, reconnects : Int32 = RECONNECTS, retry : Int32 = RETRY, &block : Event -> Bool) : Nil | Cancelled | SocketError | HTTPError | SSEError
     raise "SSE: reconnects is 0 or more, not #{reconnects}" if reconnects < 0
     raise "SSE: a retry is 0 or more milliseconds, not #{retry}" if retry < 0
@@ -475,7 +601,7 @@ pub struct SSE
   end
 
   # Whether a `Content-Type` is `text/event-stream`, in any case, with any
-  # parameters.
+  # parameters; false for one that does not parse.
   def self.event_stream?(type : String) : Bool
     parsed = MIME.parse?(type)
     return false unless parsed

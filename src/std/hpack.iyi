@@ -1,3 +1,64 @@
+# HPACK, HTTP/2's header compression (RFC 7541): turns a list of header
+# fields into the bytes of a header block and back, keeping the dynamic
+# table both ends share.
+#
+# ```iyi
+# import std/hpack::{Encoder, Decoder, HeaderField, IndexingMode}
+#
+# encoder = Encoder.new
+# decoder = Decoder.new
+# fields = [
+#   HeaderField.new(":method", "GET"),
+#   HeaderField.new(":path", "/index.html"),
+#   HeaderField.new("custom-key", "custom-value"),
+#   HeaderField.new("authorization", "secret", IndexingMode::NeverIndexed),
+# ]
+# block = encoder.encode(fields)
+# block[0] # => 130
+# decoded = decoder.decode(block).as(Array(HeaderField))
+# decoded.map(&.to_s) # => [":method: GET", ":path: /index.html", "custom-key: custom-value", "authorization: secret"]
+# decoded[3].never_indexed # => true
+#
+# # The second block is smaller: custom-key is in both tables now.
+# again = encoder.encode([HeaderField.new("custom-key", "custom-value")])
+# again.size # => 1
+# decoder.decode(again).as(Array(HeaderField))[0].value # => "custom-value"
+# ```
+#
+# std/http uses this module for HTTP/2; a program reaches for it only to
+# speak HTTP/2 framing itself, or to test a peer's encoder. The names:
+#
+# * `Encoder` and `Decoder`, one of each per direction of a connection,
+#   each holding its `DynamicTable`;
+# * `HeaderField`, a name and value with its `IndexingMode`
+#   (`Incremental`, `WithoutIndexing`, `NeverIndexed` for secrets);
+# * `Huffman` and `Integer` (also `IntegerCodec`), the string and integer
+#   codings by themselves;
+# * `StaticTable` and `Table`, RFC 7541's static table and the index space
+#   it shares with the dynamic one;
+# * `HpackError`, the error every decoding answers on bad input.
+#
+# How it fails: decoding never panics on bad input. `Decoder#decode`,
+# `Huffman.decode` and `Integer.decode` answer an `HpackError` for a
+# truncated block, an index that is 0 or past both tables, an integer that
+# does not fit 64 bits, Huffman padding longer than 7 bits or not all
+# ones, an EOS symbol, a table size update after a field or above the
+# protocol limit, and a header list past `max_header_list_size` octets
+# (each field counted as name, value and 32) or `max_header_count` fields,
+# the defence against a decompression bomb. A connection that gets one
+# must be closed with COMPRESSION_ERROR. Making a `DynamicTable` (or an
+# encoder or decoder) larger than its protocol limit panics, and
+# `Integer.encode` panics on a prefix outside 1 to 8 bits.
+#
+# The encoder Huffman-codes every string when `use_huffman` is set (the
+# default), without comparing it with the raw length; it indexes every
+# `Incremental` field it has not seen, and never looks values up in the
+# dynamic table for the other two modes. Two size changes between header
+# blocks are signalled as the smallest, then the last, as RFC 7541 §4.2
+# asks.
+
+module std/hpack
+
 # Standard HPACK: Header Compression for HTTP/2 (RFC 7541)
 #
 # Implements:
@@ -25,24 +86,41 @@
 #     * Integer encodings that overflow UInt64 or Int32 indexes are HpackError
 #     * Never-indexed representation honoured on re-encode
 
-module std/hpack
-
 import std/traits
 import std/slice::{Slice, Bytes}
 import std/text
 
+# std/slice's `Bytes`, the byte slices a header block is read from and
+# written to.
 pub alias Bytes = Std::Slice::Bytes
 
 # ---------------------------------------------------------------------------
 # HeaderField: Ordered representation of a single header name-value pair
 # ---------------------------------------------------------------------------
 
+# How a field is sent (RFC 7541 §6.2): `Incremental` adds it to both
+# dynamic tables so the next block can name it by index;
+# `WithoutIndexing` sends it literally and adds nothing; `NeverIndexed`
+# does the same and tells every hop to keep it out of any table, for a
+# value an attacker must not be able to probe (an `Authorization`, a
+# cookie).
+#
+# ```iyi
+# import std/hpack::{HeaderField, IndexingMode}
+#
+# field = HeaderField.new("cookie", "id=1", IndexingMode::NeverIndexed)
+# field.indexing == IndexingMode::NeverIndexed # => true
+# field.never_indexed                          # => true
+# ```
 pub struct IndexingMode
+  # The mode's number: 0, 1 or 2 in the order of the constants.
   getter value : Int32
 
+  # A mode by its number; use the three constants instead.
   def initialize(@value : Int32)
   end
 
+  # Whether the two are the same mode.
   def ==(other : IndexingMode) : Bool
     @value == other.value
   end
@@ -52,31 +130,53 @@ pub struct IndexingMode
   NeverIndexed    = IndexingMode.new(2)
 end
 
+# One header field: a name, a value and how it is to be indexed. HTTP/2
+# names are lower case; nothing here changes or checks that.
+#
+# ```iyi
+# import std/hpack::{HeaderField}
+#
+# field = HeaderField.new("content-type", "text/html")
+# field.to_s # => "content-type: text/html"
+# field.size # => 53
+# field == HeaderField.new("content-type", "text/html") # => true
+# ```
 pub struct HeaderField
+  # The field's name, as given.
   getter name : String
+  # The field's value, as given.
   getter value : String
+  # How the field is sent: `IndexingMode::Incremental` unless given.
   getter indexing : IndexingMode
 
+  # A field of *name* and *value*, sent with *indexing*.
   def initialize(@name : String, @value : String, @indexing : IndexingMode = IndexingMode::Incremental)
   end
 
+  # A field of *name* and *value*, `NeverIndexed` when *never_indexed* is
+  # true and `Incremental` otherwise.
   def initialize(@name : String, @value : String, never_indexed : Bool)
     @indexing = never_indexed ? IndexingMode::NeverIndexed : IndexingMode::Incremental
   end
 
+  # Whether the field is `NeverIndexed`.
   def never_indexed : Bool
     @indexing == IndexingMode::NeverIndexed
   end
 
+  # The field's size as the tables count it: its name's and value's bytes
+  # and 32.
   def size : Int32
     # RFC 7541 Section 4.1: size = name.bytesize + value.bytesize + 32
     @name.bytesize + @value.bytesize + 32
   end
 
+  # The field as `name: value`.
   def to_s : String
     "#{@name}: #{@value}"
   end
 
+  # Whether the two have the same name, value and indexing mode.
   def ==(other : HeaderField) : Bool
     @name == other.name && @value == other.value && @indexing == other.indexing
   end
@@ -86,18 +186,31 @@ end
 # HpackError: Error type for HPACK decoding and encoding failures
 # ---------------------------------------------------------------------------
 
+# Why a header block, an integer or a Huffman string could not be
+# decoded, or a table size was refused: `message` is the sentence.
+#
+# ```iyi
+# import std/hpack::{Decoder, Bytes, HpackError}
+#
+# bad = Decoder.new.decode(Bytes.new(1) { |i| 0x80_u8 })
+# bad.as(HpackError).message # => "Invalid index 0 in indexed header field representation"
+# ```
 pub struct HpackError
+  # The sentence saying what was wrong.
   getter message : String
 
+  # An error with *message* as its sentence.
   def initialize(@message : String)
   end
 
+  # The sentence.
   def to_s : String
     @message
   end
 end
 
 impl Error for HpackError
+  # The sentence.
   def message : String
     @message
   end
@@ -107,6 +220,17 @@ end
 # StaticTable: RFC 7541 Appendix A 61 predefined header entries
 # ---------------------------------------------------------------------------
 
+# RFC 7541's static table (Appendix A): the 61 fields every HPACK
+# endpoint knows by index, 1 to 61.
+#
+# ```iyi
+# import std/hpack::{StaticTable, HeaderField}
+#
+# StaticTable.get(2).as(HeaderField).to_s # => ":method: GET"
+# StaticTable.find(":path", "/")          # => {4, true}
+# StaticTable.find(":path", "/api")       # => {4, false}
+# StaticTable.find_name("x-custom")       # => 0
+# ```
 pub class StaticTable
   @[SafeReach("set before the first parallel task starts, then only read")]
   ENTRIES = [
@@ -174,10 +298,12 @@ pub class StaticTable
     HeaderField.new("www-authenticate", ""),
   ]
 
+  # The number of entries: 61.
   def self.size : Int32
     61
   end
 
+  # The entry at *index*, 1 to 61; nil for any other index.
   def self.get(index : Int32) : HeaderField?
     if index >= 1 && index <= 61
       ENTRIES[index]
@@ -186,6 +312,8 @@ pub class StaticTable
     end
   end
 
+  # The first entry with *name* and *value*, and true; else the first
+  # entry with *name*, and false; else `{0, false}`.
   def self.find(name : String, value : String) : Tuple(Int32, Bool)
     name_idx = 0
     i = 1
@@ -203,6 +331,7 @@ pub class StaticTable
     {name_idx, false}
   end
 
+  # The index of the first entry with *name*, 0 when there is none.
   def self.find_name(name : String) : Int32
     i = 1
     while i <= 61
@@ -219,16 +348,44 @@ end
 # DynamicTable: FIFO eviction header table bounded by octet capacity
 # ---------------------------------------------------------------------------
 
+# The dynamic table of one direction of a connection (RFC 7541 §4): the
+# fields recently indexed, newest first, bounded by a size in octets with
+# the oldest evicted to make room. An `Encoder` and a `Decoder` each keep
+# one; a program rarely touches it except to read it.
+#
+# ```iyi
+# import std/hpack::{DynamicTable, HeaderField}
+#
+# table = DynamicTable.new(100)
+# table.add("a", "1")
+# table.add("b", "2")
+# table.size   # => 68
+# table.get(1).as(HeaderField).name # => "b"
+# table.add("c", "3")
+# table.length # => 2
+# table.find("a", "1") # => {0, false}
+# table.set_max_size(0)
+# table.empty? # => true
+# ```
 pub class DynamicTable
+  # The size the table may grow to, in octets.
   getter max_size : Int32
+  # The limit `max_size` may be set to: the peer's
+  # SETTINGS_HEADER_TABLE_SIZE.
   getter settings_max_size : Int32
+  # The octets the entries take, each counted as `HeaderField#size`.
   getter size : Int32
+  # The entries, newest first.
   getter entries : Array(HeaderField)
 
   # A table is made within the limit it is resized within: made above it,
   # an encoder's table outgrew the peer's, and an Encoder made with 8192
   # sent blocks a default Decoder refused ("Index 121 out of range (max:
   # 103)") while `set_max_size(8192)` on it was refused.
+
+  # An empty table of *max_size* octets under the limit
+  # *settings_max_size*. Panics when *max_size* is negative or above the
+  # limit.
   def initialize(@max_size : Int32 = 4096, @settings_max_size : Int32 = 4096)
     if err = DynamicTable.size_error(@max_size, @settings_max_size)
       raise err.message
@@ -237,20 +394,27 @@ pub class DynamicTable
     @entries = [] of HeaderField
   end
 
+  # The error a size of *new_max* under *limit* is refused with, nil when
+  # it is allowed: negative, or above *limit*.
   def self.size_error(new_max : Int32, limit : Int32) : HpackError?
     return HpackError.new("Negative dynamic table size: #{new_max}") if new_max < 0
     return HpackError.new("Dynamic table size #{new_max} exceeds protocol limit #{limit}") if new_max > limit
     nil
   end
 
+  # The number of entries.
   def length : Int32
     @entries.size
   end
 
+  # Whether the table holds no entry.
   def empty? : Bool
     @entries.empty?
   end
 
+  # Sets the size the table may grow to, evicting the oldest entries until
+  # it fits; an `HpackError` when *new_max* is negative or above
+  # `settings_max_size`, the table unchanged.
   def set_max_size(new_max : Int32) : Nil | HpackError
     if err = DynamicTable.size_error(new_max, @settings_max_size)
       return err
@@ -260,12 +424,16 @@ pub class DynamicTable
     nil
   end
 
-  # The protocol's limit (SETTINGS_HEADER_TABLE_SIZE) as it changes during
-  # a connection; the size in use still moves only by `set_max_size`.
+  # Sets the protocol's limit (SETTINGS_HEADER_TABLE_SIZE) as it changes
+  # during a connection; the size in use still moves only by
+  # `set_max_size`.
   def settings_max_size=(limit : Int32) : Nil
     @settings_max_size = limit
   end
 
+  # Adds a field of *name* and *value* as the newest entry, evicting the
+  # oldest until it fits. A field larger than the whole table empties it
+  # and is not added.
   def add(name : String, value : String, never_indexed : Bool = false) : Nil
     field = HeaderField.new(name, value, never_indexed)
     entry_size = field.size
@@ -288,6 +456,7 @@ pub class DynamicTable
     @size = @size + entry_size
   end
 
+  # Adds *field*, as `add(name, value)` does.
   def add(field : HeaderField) : Nil
     add(field.name, field.value, field.never_indexed)
   end
@@ -299,6 +468,7 @@ pub class DynamicTable
     end
   end
 
+  # The entry at *relative_index*, 1 being the newest; nil past the end.
   def get(relative_index : Int32) : HeaderField?
     if relative_index >= 1 && relative_index <= @entries.size
       @entries[relative_index - 1]
@@ -307,6 +477,8 @@ pub class DynamicTable
     end
   end
 
+  # The newest entry with *name* and *value* and true, else the newest with
+  # *name* and false, else `{0, false}`; indexes relative, 1 the newest.
   def find(name : String, value : String) : Tuple(Int32, Bool)
     name_idx = 0
     i = 0
@@ -324,6 +496,7 @@ pub class DynamicTable
     {name_idx, false}
   end
 
+  # The relative index of the newest entry with *name*, 0 when none.
   def find_name(name : String) : Int32
     i = 0
     while i < @entries.size
@@ -340,7 +513,21 @@ end
 # Table: Combined Static and Dynamic table indexing
 # ---------------------------------------------------------------------------
 
+# The index space a header block uses: 1 to 61 the static table, 62 on
+# the dynamic table, newest first.
+#
+# ```iyi
+# import std/hpack::{Table, DynamicTable, HeaderField}
+#
+# table = DynamicTable.new
+# table.add("x-trace", "abc")
+# Table.get(table, 62).as(HeaderField).name # => "x-trace"
+# Table.find(table, "x-trace", "abc")       # => {62, true}
+# Table.find_name(table, "accept")          # => 19
+# ```
 pub class Table
+  # The field at *global_index* in the static then the dynamic table; nil
+  # for 0 or an index past both.
   def self.get(dynamic_table : DynamicTable, global_index : Int32) : HeaderField?
     if global_index >= 1 && global_index <= 61
       StaticTable.get(global_index)
@@ -351,6 +538,8 @@ pub class Table
     end
   end
 
+  # The index of a field with *name* and *value* and true; else of one with
+  # *name* and false, the static table preferred; else `{0, false}`.
   def self.find(dynamic_table : DynamicTable, name : String, value : String) : Tuple(Int32, Bool)
     s_idx, s_exact = StaticTable.find(name, value)
     return {s_idx, true} if s_exact
@@ -369,6 +558,7 @@ pub class Table
     end
   end
 
+  # The index of a field with *name*, the static table first; 0 when none.
   def self.find_name(dynamic_table : DynamicTable, name : String) : Int32
     s_idx = StaticTable.find_name(name)
     return s_idx if s_idx > 0
@@ -382,7 +572,20 @@ end
 # Integer: Variable-length N-bit prefix integer codec (RFC 7541 Section 5.1)
 # ---------------------------------------------------------------------------
 
+# HPACK's integers (RFC 7541 §5.1): a value in the low *prefix_bits* of a
+# first byte whose high bits belong to the representation, then seven bits
+# a byte while it does not fit.
+#
+# ```iyi
+# import std/hpack::{Integer}
+#
+# Integer.encode(10_u64, 5).to_a   # => [10]
+# Integer.encode(1337_u64, 5).to_a # => [31, 154, 10]
+# Integer.decode(Integer.encode(1337_u64, 5), 0, 5) # => {1337, 3}
+# ```
 pub class Integer
+  # Appends *val* to *buffer* with a *prefix_bits*-bit prefix, *prefix_byte*
+  # OR-ed into the first byte. Panics unless *prefix_bits* is 1 to 8.
   def self.encode(val : UInt64, prefix_bits : Int32, prefix_byte : UInt8, buffer : Array(UInt8)) : Nil
     raise "prefix_bits must be between 1 and 8" if prefix_bits < 1 || prefix_bits > 8
     prefix_max = (1_u64.unsafe_shl(prefix_bits)) - 1_u64
@@ -400,12 +603,16 @@ pub class Integer
     end
   end
 
+  # *val* with a *prefix_bits*-bit prefix, as new bytes.
   def self.encode(val : UInt64, prefix_bits : Int32, prefix_byte : UInt8 = 0_u8) : Bytes
     buf = [] of UInt8
     encode(val, prefix_bits, prefix_byte, buf)
     Bytes.new(buf.size) { |i| buf[i] }
   end
 
+  # The integer at *offset* in *bytes* with a *prefix_bits*-bit prefix,
+  # and the offset after it; an `HpackError` for a prefix outside 1 to 8,
+  # an offset out of range, an integer cut short, or one past `UInt64`.
   def self.decode(bytes : Bytes, offset : Int32, prefix_bits : Int32) : Tuple(UInt64, Int32) | HpackError
     if prefix_bits < 1 || prefix_bits > 8
       return HpackError.new("Invalid prefix_bits: #{prefix_bits}")
@@ -456,6 +663,8 @@ pub class Integer
   end
 end
 
+# Another name for `Integer`, for code where `Integer` would be read as a
+# number type.
 pub alias IntegerCodec = Integer
 
 # ---------------------------------------------------------------------------
@@ -474,7 +683,19 @@ HUFFMAN_NEXT_STATE = [66, 1, 93, 2, 104, 3, 119, 4, 144, 5, 75, 6, 123, 7, 71, 8
 @[SafeReach("set before the first parallel task starts, then only read")]
 HUFFMAN_SYMBOL = [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 36, -1, -1, -1, -1, -1, -1, 123, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 1, 135, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 254, -1, 2, 3, -1, -1, 4, 5, 6, 7, -1, -1, -1, -1, 8, 11, -1, -1, -1, -1, 239, -1, 9, 142, -1, -1, -1, -1, -1, -1, 249, -1, -1, -1, 10, 13, 12, 14, -1, -1, 15, 16, 17, 18, -1, -1, -1, -1, 19, 20, 21, 23, 22, 256, -1, -1, 24, 25, 26, 27, -1, -1, 28, 29, 30, 31, -1, -1, -1, -1, -1, -1, -1, -1, 32, 37, -1, -1, 33, 34, 124, -1, 35, 62, -1, -1, 38, 42, 63, -1, 39, 43, 40, 41, 44, 59, 45, 46, -1, -1, -1, -1, 47, 51, -1, -1, -1, -1, 48, 49, 50, 97, 52, 53, -1, -1, 54, 55, 56, 57, -1, -1, -1, -1, -1, -1, -1, -1, 58, 66, 60, 96, -1, -1, -1, -1, 61, 65, 64, 91, 67, 68, -1, -1, -1, -1, -1, -1, 69, 70, 71, 72, -1, -1, 73, 74, 75, 76, -1, -1, -1, -1, 77, 78, 79, 80, -1, -1, 81, 82, 83, 84, -1, -1, -1, -1, 85, 86, 87, 89, 88, 90, -1, -1, -1, -1, 92, 195, 93, 126, 94, 125, 95, 98, -1, -1, 99, 101, -1, -1, 100, 102, 103, 104, 105, 111, -1, -1, 106, 107, -1, -1, 108, 109, 110, 112, 113, 118, 114, 117, 115, 116, -1, -1, 119, 120, 121, 122, 127, 220, 208, -1, 128, 130, -1, -1, -1, -1, -1, -1, 230, -1, 129, 132, -1, -1, -1, -1, 131, 162, -1, -1, 133, 134, 136, 146, 137, 138, -1, -1, 139, 140, 141, 143, -1, -1, 144, 145, -1, -1, -1, -1, -1, -1, 147, 149, 148, 159, 150, 151, -1, -1, 152, 155, -1, -1, -1, -1, 153, 161, -1, -1, -1, -1, 154, 156, 157, 158, 160, 163, -1, -1, 164, 169, -1, -1, -1, -1, 165, 166, 167, 172, 168, 174, 170, 173, -1, -1, -1, -1, 171, 206, -1, -1, 175, 180, -1, -1, -1, -1, 176, 177, -1, -1, -1, -1, 178, 181, 179, 209, 182, 183, 184, 194, 185, 186, -1, -1, 187, 189, -1, -1, 188, 191, 190, 196, -1, -1, -1, -1, -1, -1, 192, 193, 197, 231, -1, -1, 198, 228, -1, -1, -1, -1, 199, 207, 200, 201, -1, -1, 202, 205, -1, -1, -1, -1, 255, -1, 203, 204, 210, 213, -1, -1, -1, -1, -1, -1, 211, 212, 214, 221, 215, 225, -1, -1, 216, 217, -1, -1, 218, 219, -1, -1, 222, 223, 224, 226, 227, 229, 232, 233, 234, 235, 236, 237, 238, 240, 241, 244, 242, 243, -1, -1, -1, -1, 245, 246, 247, 248, -1, -1, 250, 251, 252, 253]
 
+# HPACK's static Huffman code (RFC 7541 Appendix B), on bytes: common
+# header characters in five to eight bits, padded with ones to a byte.
+#
+# ```iyi
+# import std/hpack::{Huffman}
+#
+# coded = Huffman.encode("www.example.com")
+# coded.size                             # => 12
+# Huffman.encoded_size("www.example.com") # => 12
+# Huffman.decode(coded)                  # => "www.example.com"
+# ```
 pub class Huffman
+  # Appends *input*'s bytes, coded and padded to a byte, to *buffer*.
   def self.encode(input : String, buffer : Array(UInt8)) : Nil
     bit_buf = 0_u64
     bits_in_buf = 0_i32
@@ -504,17 +725,20 @@ pub class Huffman
     end
   end
 
+  # *input*'s bytes coded, as new bytes.
   def self.encode(input : String) : Bytes
     arr = [] of UInt8
     encode(input, arr)
     Bytes.new(arr.size) { |i| arr[i] }
   end
 
+  # *input* coded, as new bytes.
   def self.encode(input : Bytes) : Bytes
     str = String.new(input)
     encode(str)
   end
 
+  # The bytes `encode` would write for *input*, without writing them.
   def self.encoded_size(input : String) : Int32
     # Int64: thirty bits a byte passed Int32 at 72 MB and panicked.
     total_bits = 0_i64
@@ -527,6 +751,9 @@ pub class Huffman
     ((total_bits + 7_i64) // 8_i64).to_i32
   end
 
+  # The *length* bytes of *bytes* from *offset* decoded; an `HpackError`
+  # for a range outside *bytes*, an EOS symbol, or padding that is longer
+  # than seven bits or not all ones. The text is not checked for UTF-8.
   def self.decode(bytes : Bytes, offset : Int32, length : Int32) : String | HpackError
     # `offset + length` overflowed and panicked on a length near Int32's
     # largest; the room left after *offset* cannot.
@@ -572,6 +799,7 @@ pub class Huffman
     String.new(out_chars)
   end
 
+  # All of *bytes* decoded, as `decode(bytes, 0, bytes.size)`.
   def self.decode(bytes : Bytes) : String | HpackError
     decode(bytes, 0, bytes.size)
   end
@@ -581,12 +809,33 @@ end
 # Decoder: HPACK wire-format decoder with security protections
 # ---------------------------------------------------------------------------
 
+# Reads the header blocks one peer sends, in order, keeping the dynamic
+# table they build: one decoder per direction of a connection.
+#
+# ```iyi
+# import std/hpack::{Decoder, Encoder, HeaderField, HpackError}
+#
+# block = Encoder.new.encode([HeaderField.new("x-a", "1"), HeaderField.new("x-b", "2")])
+# small = Decoder.new(max_header_count: 1)
+# small.decode(block).as(HpackError).message # => "Decompression bomb: header count limit 1 exceeded"
+# Decoder.new.decode(block).as(Array(HeaderField)).size # => 2
+# ```
 pub class Decoder
+  # The table the peer's blocks have built.
   getter dynamic_table : DynamicTable
+  # The largest table size a block may set: SETTINGS_HEADER_TABLE_SIZE as
+  # this end sent it.
   getter protocol_max_table_size : Int32
+  # The most octets a block may decode to, each field counted as its name,
+  # value and 32 (SETTINGS_MAX_HEADER_LIST_SIZE).
   property max_header_list_size : Int32
+  # The most fields a block may decode to.
   property max_header_count : Int32
 
+  # A decoder whose table starts at *max_table_size* octets under the limit
+  # *protocol_max_table_size*, refusing blocks past *max_header_list_size*
+  # octets or *max_header_count* fields. Panics when *max_table_size* is
+  # negative or above the limit.
   def initialize(max_table_size : Int32 = 4096, protocol_max_table_size : Int32 = 4096, max_header_list_size : Int32 = 65536, max_header_count : Int32 = 1000)
     @dynamic_table = DynamicTable.new(max_table_size, protocol_max_table_size)
     @protocol_max_table_size = protocol_max_table_size
@@ -597,11 +846,20 @@ pub class Decoder
   # A SETTINGS_HEADER_TABLE_SIZE change reaches the table too: the limit
   # was only this field's, and the table went on refusing an update above
   # the size it was made with.
+
+  # Sets the largest table size a block may set, here and in the table.
   def protocol_max_table_size=(limit : Int32) : Nil
     @protocol_max_table_size = limit
     @dynamic_table.settings_max_size = limit
   end
 
+  # The fields of the header block *payload*, in order, each with the
+  # indexing mode it was sent with; the table updated as the block says.
+  # An `HpackError` for a block that is malformed, cut short, names an
+  # index past the tables, updates the table size after a field or above
+  # the limit, or decodes past `max_header_list_size` or
+  # `max_header_count`; the table may have changed before the error, so a
+  # connection that gets one is over.
   def decode(payload : Bytes) : Array(HeaderField) | HpackError
     headers = [] of HeaderField
     offset = 0_i32
@@ -851,11 +1109,30 @@ end
 # Encoder: HPACK wire-format encoder
 # ---------------------------------------------------------------------------
 
+# Writes the header blocks one end sends, in order, keeping the dynamic
+# table they build: one encoder per direction of a connection.
+#
+# ```iyi
+# import std/hpack::{Encoder, HeaderField}
+#
+# encoder = Encoder.new(use_huffman: false)
+# encoder.encode([HeaderField.new(":status", "200")]).to_a # => [136]
+# encoder.set_max_table_size(256)
+# encoder.encode([] of HeaderField).to_a # => [63, 225, 1]
+# ```
 pub class Encoder
+  # The table the blocks written so far have built.
   getter dynamic_table : DynamicTable
+  # The largest table size the peer allows: its
+  # SETTINGS_HEADER_TABLE_SIZE.
   getter protocol_max_table_size : Int32
+  # Whether strings are Huffman-coded; true by default. Every string is
+  # coded when set, even where coding makes it longer.
   property use_huffman : Bool
 
+  # An encoder whose table starts at *max_table_size* octets under the peer's
+  # limit *protocol_max_table_size*. Panics when *max_table_size* is
+  # negative or above the limit.
   def initialize(max_table_size : Int32 = 4096, protocol_max_table_size : Int32 = 4096, use_huffman : Bool = true)
     @dynamic_table = DynamicTable.new(max_table_size, protocol_max_table_size)
     @protocol_max_table_size = protocol_max_table_size
@@ -870,6 +1147,9 @@ pub class Encoder
   # lowered one left the table above it (RFC 7541 4.2), with no update.
   # A lowered limit is always signalled: the peer's table may still be the
   # size the old limit let it start at, which this encoder never sent.
+
+  # Sets the peer's limit, from its SETTINGS_HEADER_TABLE_SIZE; a lowered
+  # one shrinks the table to fit and is signalled in the next block.
   def protocol_max_table_size=(limit : Int32) : Nil
     lowered = limit < @protocol_max_table_size
     @protocol_max_table_size = limit
@@ -879,6 +1159,9 @@ pub class Encoder
     end
   end
 
+  # Resizes the table to *new_max* octets, evicting what no longer fits,
+  # and signals the change at the start of the next block; an `HpackError`
+  # when *new_max* is negative or above `protocol_max_table_size`.
   def set_max_table_size(new_max : Int32) : Nil | HpackError
     err = @dynamic_table.set_max_size(new_max)
     return err if err
@@ -894,6 +1177,10 @@ pub class Encoder
     nil
   end
 
+  # The header block for *headers*, in order, the table updated as the
+  # peer's decoder will update its own. *force_huffman*, when given,
+  # overrides `use_huffman` for this block. A field already in either
+  # table is sent as its index alone.
   def encode(headers : Array(HeaderField), force_huffman : Bool? = nil) : Bytes
     huff = force_huffman.nil? ? @use_huffman : force_huffman
     buffer = [] of UInt8

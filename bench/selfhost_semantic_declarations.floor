@@ -209,10 +209,10 @@ src/compiler/semantic/exhaustiveness.iyi 92
 # file shrank: the file holds 40 declarations and every one agrees; this row was 41 while the file held more
 src/compiler/semantic/inline_macros.iyi 40
 src/compiler/semantic/instance_vars.iyi 95
-src/compiler/semantic/lib_call.iyi 39
+src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 662
+src/compiler/semantic/main_visitor.iyi 703
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 33
@@ -259,7 +259,7 @@ src/compiler/tools/typed_dump.iyi 27
 src/compiler/types.iyi 1
 src/compiler/types/filtering.iyi 3
 src/compiler/types/filters.iyi 15
-src/compiler/types/indirection.iyi 6
+src/compiler/types/indirection.iyi 7
 src/compiler/types/instances.iyi 15
 src/compiler/types/intersect.iyi 19
 src/compiler/types/lookup.iyi 38

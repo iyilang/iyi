@@ -103,7 +103,7 @@ src/compiler/lower/const.iyi 102
 # file shrank: the file holds 150 nodes and every one matches; this row was 151 while the file held more
 src/compiler/lower/context.iyi 196
 src/compiler/lower/ensure.iyi 43
-src/compiler/lower/fun.iyi 92
+src/compiler/lower/fun.iyi 93
 src/compiler/lower/gc_table.iyi 24
 src/compiler/lower/globals.iyi 49
 src/compiler/lower/headed.iyi 16
@@ -203,17 +203,17 @@ src/compiler/semantic/call.iyi 50
 src/compiler/semantic/call_error.iyi 29
 src/compiler/semantic/call_nodes.iyi 7
 src/compiler/semantic/cleanup.iyi 12
-src/compiler/semantic/closures.iyi 89
+src/compiler/semantic/closures.iyi 91
 src/compiler/semantic/cover.iyi 15
 src/compiler/semantic/default_arguments.iyi 24
 src/compiler/semantic/definition_typing.iyi 50
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 70
 src/compiler/semantic/instance_vars.iyi 111
-src/compiler/semantic/lib_call.iyi 54
+src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 23
-src/compiler/semantic/main_visitor.iyi 751
+src/compiler/semantic/main_visitor.iyi 792
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45
@@ -224,7 +224,7 @@ src/compiler/semantic/restrictions.iyi 62
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
-src/compiler/semantic/top_level.iyi 934
+src/compiler/semantic/top_level.iyi 936
 src/compiler/semantic/type_node_host.iyi 24
 src/compiler/semantic/type_nodes.iyi 43
 src/compiler/semantic/typed.iyi 198
@@ -261,7 +261,7 @@ src/compiler/tools/typed_dump.iyi 47
 src/compiler/types.iyi 8
 src/compiler/types/filtering.iyi 18
 src/compiler/types/filters.iyi 30
-src/compiler/types/indirection.iyi 16
+src/compiler/types/indirection.iyi 17
 src/compiler/types/instances.iyi 21
 src/compiler/types/intersect.iyi 30
 src/compiler/types/lookup.iyi 50

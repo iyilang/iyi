@@ -93,8 +93,19 @@ module Iyi::Lsp
 
     # Retain either a parsed frame or its invalid wire bytes, never both.
     private record Frame, message : JSON::Any?, invalid : Bytes?, bytesize : Int32
-    private record Packet, body : Bytes, kind : Symbol, method : String?,
-      verdict : {String, Int64}?, recovery : Bool
+    private record Packet, body : Bytes, kind : Symbol, method : String?, checkpoint : Bytes?
+
+    # The proxy owns this edit until it grants the worker permission to
+    # analyze it. After the grant, a death may have been caused by the
+    # buffer and must not automatically compile it again.
+    private class Verdict
+      getter token : String, uri : String, version : Int64, recovery : Bool
+      property ready = false
+      property granted = false
+
+      def initialize(@token : String, @uri : String, @version : Int64, @recovery : Bool)
+      end
+    end
 
     # One worker: the process, what it owes, and what it has cost.
     private class Worker
@@ -120,16 +131,8 @@ module Iyi::Lsp
       # Requests and buffer changes it has seen. A worker that has done
       # nothing is not worth replacing.
       property worked = 0
-      # The buffers it was handed a change to and has not published the
-      # verdict on, by the version that verdict will carry. A change is
-      # a notification and has no id, but it is owed an answer all the
-      # same: a worker killed between taking a change and publishing on
-      # it took the verdict with it, its successor adopted the buffer
-      # and said nothing, and a client waiting on the verdict waited for
-      # ever. Held to two cores beside a busy loop, a compile ran past
-      # `RETIRE_IDLE`, the quiet replaced the worker 2.06 s into it, and
-      # `bench/lsp_memory.py`'s paced session stopped at its 36th edit.
-      getter verdicts = {} of String => Int64
+      # At most one turn is admitted between fences.
+      property verdict : Verdict?
 
       def initialize(@process : Process)
       end
@@ -210,7 +213,7 @@ module Iyi::Lsp
     @frames = Channel(Bytes?).new(64)
     # Worker → here, tagged with the worker it came from: a retired
     # worker's last words are not the current one's.
-    @answers = Channel({Worker, Bytes?, {String, Int64}?}).new(64)
+    @answers = Channel({Worker, Bytes?}).new(64)
     @dispatch_done = Channel(Nil).new(1)
     # Here → editor. One fiber writes, so a header cannot land inside a
     # body.
@@ -230,9 +233,9 @@ module Iyi::Lsp
     @queued_foreground = 0
     @queued_cancels = Set(String).new
     @partial : {String, JSON::Any?, Hash(String, JSON::Any), Worker}?
-    # A frame already applied to proxy state, whose write could not start.
-    # It must not pass the successor's hydration fence or be applied twice.
-    @retry : {Bytes, JSON::Any?, Bool, Bool, String?, {String, Int64}?, Bool}?
+    # Non-diagnostic frame waiting for a successor's hydration fence.
+    # Diagnostic turns have exactly one owner in @recover_verdicts.
+    @retry : {Bytes, JSON::Any?, Bool, Bool, String?}?
     @recover_verdicts = {} of String => Int64
     @recovery_spawn_attempted = false
     @hydrating = false
@@ -290,11 +293,11 @@ module Iyi::Lsp
         if @worker.try(&.fence).nil? && !@hydrating && !@dispatch_pending
           if retry = @retry
             @retry = nil
-            retry_body, retry_id, retry_request, retry_fence, retry_method, retry_verdict, recovery = retry
+            retry_body, retry_id, retry_request, retry_fence, retry_method = retry
             @dispatch_key = retry_id.try(&.to_json) if retry_request
             @dispatch_pending = true
             spawn do
-              post(retry_body, retry_id, retry_request, retry_fence, retry_method, retry_verdict, recovery)
+              post(retry_body, retry_id, retry_request, retry_fence, retry_method)
               @dispatch_done.send(nil)
             end
             next
@@ -323,6 +326,7 @@ module Iyi::Lsp
           receive_answer(packet)
         when @dispatch_done.receive
           @dispatch_pending = false
+          grant_verdict(worker) if worker = @worker
         when timeout(RETIRE_IDLE)
           # A worker that owes something and has died without its pipe
           # closing: a process it started still holds that pipe (on
@@ -381,16 +385,8 @@ module Iyi::Lsp
 
     # ── The editor's frames ──────────────────────────────────────────────
 
-    private def receive_answer(packet : {Worker, Bytes?, {String, Int64}?}) : Nil
-      worker, body, failed_verdict = packet
-      if failed_verdict
-        uri, version = failed_verdict
-        if worker.verdicts[uri]? == version
-          worker.verdicts.delete(uri)
-          @recover_verdicts[uri] = version
-          @recovery_spawn_attempted = false
-        end
-      end
+    private def receive_answer(packet : {Worker, Bytes?}) : Nil
+      worker, body = packet
       return unless worker.same?(@worker)
       body ? answer(worker, body) : bury(worker)
     end
@@ -401,13 +397,13 @@ module Iyi::Lsp
       method = table.try(&.["method"]?).try(&.as_s?)
       id = table.try(&.["id"]?)
       @recovery_spawn_attempted = false
+      if method && (method == "iyi/adopt" || method.starts_with?("iyi/proxy/"))
+        refuse_private(id) if id
+        return
+      end
       if table && id && (table.has_key?("result") || table.has_key?("error"))
         return if @proxy_requests.delete(id.to_json)
         @worker.try { |worker| write_frame(worker, wire(frame), :sideband) }
-        return
-      end
-      if method && (method == "iyi/adopt" || method.starts_with?("iyi/proxy/"))
-        refuse_private(id) if id
         return
       end
       if method == "shutdown" && id
@@ -457,9 +453,8 @@ module Iyi::Lsp
       frame
     end
 
-    # Recover only verdicts whose notification could not be written. A
-    # worker that crashed while compiling is never asked to repeat that
-    # compile automatically.
+    # Retry only an edit whose worker did not receive an analysis grant.
+    # Hydration adopts the latest snapshot, so recovery uses full text.
     private def recover_verdict : Bool
       return false if @shut_down || @recover_verdicts.empty?
       @recover_verdicts.each do |uri, version|
@@ -598,7 +593,7 @@ module Iyi::Lsp
           @published_versions.delete(uri)
           @recover_verdicts.delete(uri)
           @focus = uri
-          opened = uri
+          opened = uri if document["version"]?.try(&.as_i64?)
         end
       when "textDocument/didChange"
         if params && (uri = uri_of(params)) && (first = changes_of(params))
@@ -647,18 +642,18 @@ module Iyi::Lsp
           # editor, and every later answer was about a text nobody had.
           # A didOpen carries its whole text and can be applied twice; a
           # didChange cannot.
-          version = newest.dig?("textDocument", "version").try(&.as_i64?) ||
-                    (@versions[uri]? || 0_i64) + 1
+          explicit_version = newest.dig?("textDocument", "version").try(&.as_i64?)
+          version = explicit_version || (@versions[uri]? || 0_i64) + 1
           post(one_change(newest, changes), nil, method: method,
-            verdict: @initialize_frame ? {uri, version} : nil)
+            verdict: @initialize_frame && explicit_version ? {uri, version} : nil)
           @documents[uri] = text
           @versions[uri] = version
           @published_versions.delete(uri)
           if deferred = @retry
-            # Hydration adopts the resulting snapshot, so replay a full
-            # replacement rather than applying the incremental ranges twice.
+            # An untracked change deferred through hydration also needs
+            # a replacement, since adoption may have taken this snapshot.
             @retry = {full_change(uri, text, version), deferred[1], deferred[2],
-                      deferred[3], deferred[4], deferred[5], deferred[6]}
+                      deferred[3], deferred[4]}
           end
           return
         end
@@ -678,7 +673,6 @@ module Iyi::Lsp
           @recover_verdicts.delete(uri)
           @clean.delete(uri)
           @focus = nil if @focus == uri
-          @worker.try &.verdicts.delete(uri)
         end
       when "workspace/diagnostic"
         # Kept to be carried on in a successor where this worker stops at
@@ -881,9 +875,13 @@ module Iyi::Lsp
             break
           end
         end
-        claimed = bury(worker, retry: body, id: id, request: request, fence: fence,
-          method: method, verdict: verdict, recovery: recovery)
-        @retry = {body, id, request, fence, method, verdict, recovery} unless claimed
+        if verdict
+          bury(worker)
+          defer_verdict(verdict, recovery)
+        else
+          claimed = bury(worker, retry: body, id: id, request: request, fence: fence, method: method)
+          @retry = {body, id, request, fence, method} unless claimed
+        end
         @dispatch_key = nil
         return
       end
@@ -892,9 +890,8 @@ module Iyi::Lsp
           if id && request
             @pulls.delete(id.to_json)
             unstartable(id)
-          elsif verdict && !recovery
-            @recover_verdicts[verdict[0]] = verdict[1]
-            @recovery_spawn_attempted = true
+          elsif verdict
+            defer_verdict(verdict, true)
           end
           @shutdown_frame = body if method == "shutdown"
           @dispatch_key = nil
@@ -902,8 +899,13 @@ module Iyi::Lsp
         end
         @worker = worker
         if @initialize_frame
-          # The pending request owns its ID before hydration can yield.
-          @retry = {body, id, request, fence, method, verdict, recovery}
+          # A diagnostic turn is recovered as a full replacement after
+          # hydration; other frames retain their original retry path.
+          if verdict
+            defer_verdict(verdict, recovery)
+          else
+            @retry = {body, id, request, fence, method}
+          end
           @dispatch_key = nil
           hand_over(worker, false)
           return
@@ -917,23 +919,34 @@ module Iyi::Lsp
         return
       end
       unless worker.same?(@worker)
-        @retry = {body, id, request, fence, method, verdict, recovery}
+        if verdict
+          defer_verdict(verdict, recovery)
+        else
+          @retry = {body, id, request, fence, method}
+        end
         @dispatch_key = nil
         return
       end
       worker.outstanding << key if key
-      worker.verdicts[verdict[0]] = verdict[1] if verdict
+      checkpoint = if verdict
+                     obligation = Verdict.new(private_id, verdict[0], verdict[1], recovery)
+                     worker.verdict = obligation
+                     checkpoint_frame("iyi/proxy/checkpoint", obligation)
+                   end
       worker.active_method = method
       worker.active_request = key
       worker.interrupted_pull = false
       worker.worked += 1
-      unless write_frame(worker, body, :turn, method, verdict, recovery)
-        claimed = bury(worker, retry: body, id: id, request: request, fence: fence,
-          method: method, verdict: verdict, recovery: recovery)
-        if !claimed && verdict && !recovery
-          @recover_verdicts[verdict[0]] = verdict[1]
-          @recovery_spawn_attempted = false
+      unless write_frame(worker, body, :turn, method, checkpoint)
+        if verdict
+          bury(worker)
+        else
+          bury(worker, retry: body, id: id, request: request, fence: fence, method: method)
         end
+        @dispatch_key = nil
+        return
+      end
+      unless worker.same?(@worker)
         @dispatch_key = nil
         return
       end
@@ -948,6 +961,44 @@ module Iyi::Lsp
       end
       fence_worker(worker)
       interrupt_pull(worker) if @queued_foreground > 0
+    end
+
+    private def defer_verdict(verdict : {String, Int64}, recovery : Bool) : Nil
+      @recover_verdicts[verdict[0]] = verdict[1]
+      # A failed recovery stays owed, but waits for the next real input
+      # instead of repeatedly starting an unavailable worker.
+      @recovery_spawn_attempted = recovery
+    end
+
+    private def checkpoint_frame(method : String, verdict : Verdict) : Bytes
+      JSON.build do |json|
+        json.object do
+          json.field "jsonrpc", "2.0"
+          json.field "method", method
+          json.field "params" do
+            json.object do
+              json.field "token", verdict.token
+              json.field "uri", verdict.uri
+              json.field "version", verdict.version
+            end
+          end
+        end
+      end.to_slice
+    end
+
+    private def grant_verdict(worker : Worker) : Nil
+      return if @dispatch_pending || !worker.same?(@worker)
+      return unless verdict = worker.verdict
+      return unless verdict.ready && !verdict.granted
+      return unless @versions[verdict.uri]? == verdict.version && @documents.has_key?(verdict.uri)
+      # The grant can enable a fatal compile as soon as it is queued.
+      verdict.granted = true
+      frame = checkpoint_frame("iyi/proxy/diagnosticGrant", verdict)
+      # Keep the event loop free to receive writer failure even when its
+      # output queue is full of frames the waiting worker must drain.
+      spawn do
+        @answers.send({worker, nil}) unless write_frame(worker, frame, :grant)
+      end
     end
 
     private def fence_worker(worker : Worker) : Nil
@@ -967,9 +1018,18 @@ module Iyi::Lsp
 
     private def answer(worker : Worker, body : Bytes) : Nil
       table = parse(body).try(&.as_h?)
-      if table && table["method"]?.try(&.as_s?) == "iyi/proxy/fenceAck"
-        token = table["params"]?.try(&.["token"]?).try(&.as_s?)
-        fenced(worker, token) if token && worker.fence == token
+      if table && (method = table["method"]?.try(&.as_s?)) && method.starts_with?("iyi/proxy/")
+        params = table["params"]?.try(&.as_h?)
+        if method == "iyi/proxy/fenceAck"
+          token = params.try(&.["token"]?).try(&.as_s?)
+          fenced(worker, token) if token && worker.fence == token
+        elsif method == "iyi/proxy/diagnosticReady" && (verdict = worker.verdict) &&
+              params.try(&.["token"]?).try(&.as_s?) == verdict.token &&
+              params.try(&.["uri"]?).try(&.as_s?) == verdict.uri &&
+              params.try(&.["version"]?).try(&.as_i64?) == verdict.version
+          verdict.ready = true
+          grant_verdict(worker)
+        end
         return
       end
 
@@ -1012,15 +1072,11 @@ module Iyi::Lsp
           @published_versions[uri] = version if @documents.has_key?(uri)
           @recover_verdicts.delete(uri) if @recover_verdicts[uri]? == version
         end
-        # The verdict a change was owed (`Worker#verdicts`). The memory
-        # bound passes over a worker that owes one, and retires it once
-        # it has said it.
         if table && table["method"]?.try(&.as_s?) == "textDocument/publishDiagnostics" &&
-           (uri = table["params"]?.try(&.["uri"]?).try(&.as_s?)) &&
-           (owed = worker.verdicts[uri]?) && table["params"]["version"]?.try(&.as_i64?) == owed
-          worker.verdicts.delete(uri)
-          @outbox.send body
-          return
+           (verdict = worker.verdict) && verdict.granted &&
+           table["params"]?.try(&.["uri"]?).try(&.as_s?) == verdict.uri &&
+           table["params"]?.try(&.["version"]?).try(&.as_i64?) == verdict.version
+          worker.verdict = nil
         end
         @outbox.send body
         return
@@ -1064,6 +1120,7 @@ module Iyi::Lsp
         STDERR.puts "lsp-admission event=fence worker=#{worker.process.pid} kind=#{kind} id=#{token.to_json} pending=#{@queued.size}"
       end
       worker.fence = nil
+      worker.verdict = nil
       hydrated = worker.hydration
       @hydrating = false
       unless worker.hydration
@@ -1172,8 +1229,7 @@ module Iyi::Lsp
     # the dead worker never read (*retry*) goes to its successor as it
     # came, a client's answer to a server request still unregistered.
     private def bury(worker : Worker, retry : Bytes? = nil, id : JSON::Any? = nil,
-                     request : Bool = true, fence : Bool = true, method : String? = nil,
-                     verdict : {String, Int64}? = nil, recovery : Bool = false) : Bool
+                     request : Bool = true, fence : Bool = true, method : String? = nil) : Bool
       return false unless worker.same?(@worker)
 
       # Claim this generation and detach all of its obligations before
@@ -1181,17 +1237,17 @@ module Iyi::Lsp
       @worker = nil
       @hydrating = false
       failed = @retry
-      @retry = retry ? {retry, id, request, fence, method, verdict, recovery} : nil
+      @retry = retry ? {retry, id, request, fence, method} : nil
+      if (verdict = worker.verdict) && !verdict.granted
+        defer_verdict({verdict.uri, verdict.version}, verdict.recovery)
+      end
+      worker.verdict = nil
       partial = @partial
       @partial = nil
       owed = Set(String).new
       worker.outstanding.each { |key| owed << key unless worker.internal.includes?(key) }
       if failed
         owed << failed[1].not_nil!.to_json if failed[2] && failed[1]
-        if (missing = failed[5]) && !failed[6]
-          @recover_verdicts[missing[0]] = missing[1]
-          @recovery_spawn_attempted = false
-        end
       end
       owed << partial[0] if partial
       owed.delete(id.to_json) if retry && id && request
@@ -1298,16 +1354,25 @@ module Iyi::Lsp
       spawn do
         while packet = worker.output.receive?
           begin
+            io = process.input.not_nil!
+            # Enqueue the marker and its turn as one packet so a
+            # sideband frame cannot take ownership of the checkpoint.
+            if checkpoint = packet.checkpoint
+              if ENV["IYI_LSP_MEMORY_TRACE"]?
+                STDERR.puts "lsp-admission event=write-start worker=#{worker.process.pid} kind=checkpoint method=iyi/proxy/checkpoint"
+              end
+              io << "Content-Length: " << checkpoint.bytesize << "\r\n\r\n"
+              io.write checkpoint
+            end
             if ENV["IYI_LSP_MEMORY_TRACE"]?
               method = packet.method || parse(packet.body).try(&.as_h?).try(&.["method"]?).try(&.as_s?)
               STDERR.puts "lsp-admission event=write-start worker=#{worker.process.pid} kind=#{packet.kind} method=#{method}"
             end
-            io = process.input.not_nil!
             io << "Content-Length: " << packet.body.bytesize << "\r\n\r\n"
             io.write packet.body
             io.flush
           rescue IO::Error
-            answers.send({worker, nil, packet.recovery ? nil : packet.verdict})
+            answers.send({worker, nil})
             break
           end
         end
@@ -1316,7 +1381,7 @@ module Iyi::Lsp
       spawn do
         loop do
           body = read_frame(output)
-          answers.send({worker, body, nil})
+          answers.send({worker, body})
           break unless body
         end
       end
@@ -1451,9 +1516,8 @@ module Iyi::Lsp
     end
 
     private def write_frame(worker : Worker, body : Bytes, kind : Symbol = :turn,
-                            method : String? = nil, verdict : {String, Int64}? = nil,
-                            recovery : Bool = false) : Bool
-      worker.output.send(Packet.new(body, kind, method, verdict, recovery))
+                            method : String? = nil, checkpoint : Bytes? = nil) : Bool
+      worker.output.send(Packet.new(body, kind, method, checkpoint))
       true
     rescue Channel::ClosedError
       false

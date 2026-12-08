@@ -1,6 +1,38 @@
 # Compact array data structure storing bits as booleans.
 #
-# Internally stored as 64-bit unsigned integers. Zero external C library dependencies.
+# ```iyi
+# import std/bit_array::{BitArray}
+#
+# bits = BitArray.new(8)
+# bits[1] = true
+# bits[-1] = true
+# bits             # => BitArray[01000001]
+# bits.count(true) # => 2
+# bits.index(true) # => 1
+# bits.invert
+# bits             # => BitArray[10111110]
+# ```
+#
+# Internally stored as 64-bit unsigned integers, so a million flags take
+# 125 KB. Zero external C library dependencies.
+#
+# * `BitArray.new(size)`, `BitArray.new(size, true)`, or
+#   `BitArray.new(size) { |i| ... }` to choose each bit;
+# * `[]`, `[]?`, `[]=`, `toggle`, `fill`, `invert`: one bit or many;
+# * `count`, `all?`, `any?`, `none?`, `one?`, `index`, `rindex`: questions;
+# * `each`, `each_with_index`, `reverse_in_place`, `rotate_in_place`,
+#   `to_slice`.
+#
+# The size is fixed when the array is made. An index may be negative,
+# counting from the end; `[]`, `[]=` and `toggle` panic with
+# `Index out of bounds: I (size: N)` outside the array, and `[]?` answers
+# nil. `first` and `last` panic on an empty array, `first?` and `last?`
+# answer nil.
+#
+# `BitArray` is a struct holding a pointer to its words: a copy made by
+# assignment or by passing it to a method shares the bits, so a change
+# through one is seen through the other. `dup` makes an independent copy.
+# It is not safe to change one from two tasks at once.
 
 @[Unsafe("the bits live in a buffer of 64-bit words it allocates, grows and indexes itself")]
 module std/bit_array
@@ -8,6 +40,7 @@ module std/bit_array
 import std/slice::{Slice}
 
 struct ::BitArray
+  # The number of bits.
   getter size : Int32
   @bits : Pointer(UInt64)
 
@@ -21,6 +54,16 @@ struct ::BitArray
     @size // 8 + (@size % 8 == 0 ? 0 : 1)
   end
 
+  # *size* bits, every one *initial*. Panics with
+  # `Negative bit array size: N` below zero and `Bit array size too large: N`
+  # above `Int32::MAX`.
+  #
+  # ```iyi
+  # import std/bit_array::{BitArray}
+  #
+  # BitArray.new(3, true) # => BitArray[111]
+  # BitArray.new(0).empty? # => true
+  # ```
   def initialize(size : Int, initial : Bool = false)
     s64 = size.to_i64
     raise "Negative bit array size: #{s64}" if s64 < 0
@@ -37,6 +80,13 @@ struct ::BitArray
     clear_unused_bits if initial
   end
 
+  # *size* bits, bit `i` set where the block answers a truthy value for `i`.
+  #
+  # ```iyi
+  # import std/bit_array::{BitArray}
+  #
+  # BitArray.new(6) { |i| i.even? } # => BitArray[101010]
+  # ```
   def self.new(size : Int, & : Int32 -> _) : self
     arr = new(size)
     i = 0
@@ -56,10 +106,15 @@ struct ::BitArray
     end
   end
 
+  # Whether the array has no bits (size 0), not whether no bit is set: see
+  # `none?`.
   def empty? : Bool
     @size == 0
   end
 
+  # The bit at *index*, unchecked: *index* must be in `0...size`; anything
+  # else reads memory outside the array. Use `[]` unless the index is known
+  # to be in range.
   def unsafe_fetch(index : Int) : Bool
     idx = index.to_i
     word_idx = idx // 64
@@ -68,6 +123,8 @@ struct ::BitArray
     (@bits[word_idx] & mask) != 0_u64
   end
 
+  # Sets the bit at *index* to *value* and answers *value*, unchecked:
+  # *index* must be in `0...size`. Use `[]=` unless it is known to be.
   def unsafe_put(index : Int, value : Bool) : Bool
     idx = index.to_i
     word_idx = idx // 64
@@ -82,16 +139,31 @@ struct ::BitArray
     value
   end
 
+  # The bit at *index*, counted from the end when negative. Panics with
+  # `Index out of bounds: I (size: N)` outside the array; `[]?` answers nil.
   def [](index : Int) : Bool
     idx = index_within(index) || raise "Index out of bounds: #{index} (size: #{@size})"
     unsafe_fetch(idx)
   end
 
+  # The bit at *index*, counted from the end when negative, or nil outside
+  # the array.
+  #
+  # ```iyi
+  # import std/bit_array::{BitArray}
+  #
+  # bits = BitArray.new(2, true)
+  # bits[-2]? # => true
+  # bits[5]?  # => nil
+  # ```
   def []?(index : Int) : Bool?
     idx = index_within(index)
     idx ? unsafe_fetch(idx) : nil
   end
 
+  # Sets the bit at *index* (from the end when negative) to *value* and
+  # answers *value*. Panics with `Index out of bounds: I (size: N)` outside
+  # the array.
   def []=(index : Int, value : Bool) : Bool
     idx = index_within(index) || raise "Index out of bounds: #{index} (size: #{@size})"
     unsafe_put(idx, value)
@@ -107,26 +179,40 @@ struct ::BitArray
     idx < 0 || idx >= @size ? nil : idx.to_i
   end
 
+  # The first bit. Panics with `Empty BitArray` when there is none.
   def first : Bool
     raise "Empty BitArray" if @size == 0
     unsafe_fetch(0)
   end
 
+  # The first bit, or nil when the array is empty.
   def first? : Bool?
     return nil if @size == 0
     unsafe_fetch(0)
   end
 
+  # The last bit. Panics with `Empty BitArray` when there is none.
   def last : Bool
     raise "Empty BitArray" if @size == 0
     unsafe_fetch(@size - 1)
   end
 
+  # The last bit, or nil when the array is empty.
   def last? : Bool?
     return nil if @size == 0
     unsafe_fetch(@size - 1)
   end
 
+  # Flips the bit at *index* (from the end when negative). Panics with
+  # `Index out of bounds: I (size: N)` outside the array.
+  #
+  # ```iyi
+  # import std/bit_array::{BitArray}
+  #
+  # bits = BitArray.new(3)
+  # bits.toggle(0)
+  # bits # => BitArray[100]
+  # ```
   def toggle(index : Int) : Nil
     idx = index_within(index) || raise "Index out of bounds: #{index} (size: #{@size})"
     word_idx = idx // 64
@@ -135,6 +221,7 @@ struct ::BitArray
     @bits[word_idx] = @bits[word_idx] ^ mask
   end
 
+  # Flips every bit, in place.
   def invert : Nil
     words = malloc_size
     i = 0
@@ -145,6 +232,7 @@ struct ::BitArray
     clear_unused_bits
   end
 
+  # Sets every bit to *value* and answers the array.
   def fill(value : Bool) : self
     fill_word = value ? 0xffffffffffffffff_u64 : 0_u64
     words = malloc_size
@@ -157,6 +245,19 @@ struct ::BitArray
     self
   end
 
+  # Sets *count* bits from *start* to *value* and answers the array.
+  #
+  # *start* counts from the end when negative. A count past the end stops at
+  # the end, and a count of zero or less changes nothing. Panics with
+  # `Start out of bounds` when *start* is outside `0..size` (equal to `size`
+  # is allowed and changes nothing).
+  #
+  # ```iyi
+  # import std/bit_array::{BitArray}
+  #
+  # BitArray.new(6).fill(true, 2, 3)   # => BitArray[001110]
+  # BitArray.new(4).fill(true, -1, 9)  # => BitArray[0001]
+  # ```
   def fill(value : Bool, start : Int, count : Int) : self
     s = start.to_i64
     s += @size if s < 0
@@ -176,6 +277,7 @@ struct ::BitArray
     self
   end
 
+  # Whether every bit is set; true for an empty array.
   def all? : Bool
     return true if @size == 0
     full_words = @size // 64
@@ -192,6 +294,7 @@ struct ::BitArray
     true
   end
 
+  # Whether at least one bit is set.
   def any? : Bool
     words = malloc_size
     i = 0
@@ -202,18 +305,30 @@ struct ::BitArray
     false
   end
 
+  # Whether no bit is set; true for an empty array.
   def none? : Bool
     !any?
   end
 
+  # Whether exactly one bit is set. `O(size)`.
   def one? : Bool
     count(true) == 1
   end
 
+  # Whether some bit equals *obj*: `any?` for true, `!all?` for false.
   def includes?(obj : Bool) : Bool
     obj ? any? : !all?
   end
 
+  # The number of bits equal to *item*. `O(size)`.
+  #
+  # ```iyi
+  # import std/bit_array::{BitArray}
+  #
+  # bits = BitArray.new(5) { |i| i < 2 }
+  # bits.count(true)  # => 2
+  # bits.count(false) # => 3
+  # ```
   def count(item : Bool) : Int32
     ones = 0
     i = 0
@@ -224,10 +339,24 @@ struct ::BitArray
     item ? ones : (@size - ones)
   end
 
+  # The number of bits, the same as `size`.
   def count : Int32
     @size
   end
 
+  # The index of the first bit equal to *obj* at or after *offset*, or nil.
+  # A negative *offset* counts from the end; one outside the array answers
+  # nil.
+  #
+  # ```iyi
+  # import std/bit_array::{BitArray}
+  #
+  # bits = BitArray.new(6) { |i| i == 1 || i == 4 }
+  # bits.index(true)     # => 1
+  # bits.index(true, 2)  # => 4
+  # bits.rindex(true)    # => 4
+  # bits.rindex(true, 3) # => 1
+  # ```
   def index(obj : Bool, offset : Int = 0) : Int32?
     i = index_within(offset)
     return nil unless i
@@ -238,6 +367,9 @@ struct ::BitArray
     nil
   end
 
+  # The index of the last bit equal to *obj* at or before *offset* (the
+  # last bit by default), or nil. A negative *offset* counts from the end;
+  # one outside the array answers nil.
   def rindex(obj : Bool, offset : Int = @size - 1) : Int32?
     i = index_within(offset)
     return nil unless i
@@ -248,6 +380,7 @@ struct ::BitArray
     nil
   end
 
+  # Yields each bit, first to last.
   def each(& : Bool -> Nil) : Nil
     i = 0
     while i < @size
@@ -256,6 +389,16 @@ struct ::BitArray
     end
   end
 
+  # Yields each bit with its index plus *offset*: every bit is visited, and
+  # *offset* only shifts the number yielded beside it.
+  #
+  # ```iyi
+  # import std/bit_array::{BitArray}
+  #
+  # seen = [] of Int32
+  # BitArray.new(2).each_with_index(10) { |_, i| seen << i }
+  # seen # => [10, 11]
+  # ```
   def each_with_index(offset : Int = 0, & : (Bool, Int32) -> Nil) : Nil
     i = 0
     off = offset.to_i
@@ -265,6 +408,7 @@ struct ::BitArray
     end
   end
 
+  # Reverses the order of the bits and answers the array.
   def reverse_in_place : self
     return self if @size <= 1
     left = 0
@@ -280,6 +424,16 @@ struct ::BitArray
     self
   end
 
+  # Moves every bit *n* places towards the start, the first *n* wrapping
+  # round to the end, and answers the array. A negative *n* rotates the other
+  # way; *n* may be larger than the size.
+  #
+  # ```iyi
+  # import std/bit_array::{BitArray}
+  #
+  # BitArray.new(4) { |i| i == 0 }.rotate_in_place     # => BitArray[0001]
+  # BitArray.new(4) { |i| i == 0 }.rotate_in_place(-1) # => BitArray[0100]
+  # ```
   def rotate_in_place(n : Int = 1) : self
     return self if @size <= 1
     k64 = n.to_i64 % @size.to_i64
@@ -299,6 +453,19 @@ struct ::BitArray
     self
   end
 
+  # An independent copy: changing one does not change the other, unlike a
+  # copy made by assignment.
+  #
+  # ```iyi
+  # import std/bit_array::{BitArray}
+  #
+  # bits = BitArray.new(2)
+  # shared = bits
+  # copy = bits.dup
+  # bits[0] = true
+  # shared[0] # => true
+  # copy[0]   # => false
+  # ```
   def dup : self
     copy = BitArray.new(@size)
     words = malloc_size
@@ -310,14 +477,19 @@ struct ::BitArray
     copy
   end
 
+  # The same as `dup`.
   def clone : self
     dup
   end
 
+  # The bits as bytes, sharing the array's memory: writing the slice
+  # changes the array. Bit `i` is bit `i % 8` of byte `i // 8` on a
+  # little-endian machine; bits past `size` in the last byte are zero.
   def to_slice : Std::Slice::Bytes
     Std::Slice::Bytes.new(@bits.as(Pointer(UInt8)), bytesize)
   end
 
+  # Whether both have the same size and the same bits.
   def ==(other : BitArray) : Bool
     return false unless @size == other.size
     words = malloc_size
@@ -329,10 +501,12 @@ struct ::BitArray
     true
   end
 
+  # Always false: a bit array only equals a bit array.
   def ==(other : Object) : Bool
     false
   end
 
+  # A hash that agrees with `==`. `O(size)`.
   def hash : Int32
     h = @size
     i = 0
@@ -343,12 +517,15 @@ struct ::BitArray
     h
   end
 
+  # Writes `to_s` to *io*.
   def to_s(io : IyiIO) : Nil
     io.write(to_s)
   end
 
   # Into one builder: a string grown by a character per bit copied it per
   # bit, and 200,000 bits took 46 s to print.
+
+  # `BitArray[` then a `1` or `0` per bit, first to last, then `]`.
   def to_s : String
     res = String::Builder.new(@size + 10)
     res << "BitArray["
@@ -361,13 +538,17 @@ struct ::BitArray
     res.to_s
   end
 
+  # Writes `to_s` to *io*.
   def inspect(io : IyiIO) : Nil
     to_s(io)
   end
 
+  # The same text as `to_s`.
   def inspect : String
     to_s
   end
 end
 
+# The prelude's `BitArray`, which importing this module completes, under a
+# name `import std/bit_array::{BitArray}` brings in.
 pub alias BitArray = ::BitArray

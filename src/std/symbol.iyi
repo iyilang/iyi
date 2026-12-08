@@ -1,7 +1,28 @@
+# Ordering, `inspect` and copying for the prelude's `Symbol`.
+#
+# ```iyi
+# import std/symbol
+#
+# :apple < :banana                 # => true
+# :pear <=> :fig                   # => 1
+# :"hello world".inspect           # => ":\"hello world\""
+# Symbol.needs_quotes?("valid?")   # => false
+# ```
+#
+# Importing the module adds to every symbol:
+#
+# * `<=>`, `<`, `<=`, `>`, `>=`: ordering by the symbols' text, byte by
+#   byte;
+# * `inspect`: the literal that writes the symbol, quoted when it has to be;
+# * `clone`, and `to_s`/`inspect` into an `IO`;
+# * `Symbol.needs_quotes?` and the helpers for named-argument keys, which
+#   say how a name has to be written.
+#
+# Nothing here fails or panics.
 module std/symbol
 
 struct ::Symbol
-  # Compares symbol with other based on string ordering.
+  # Compares the two symbols' text byte by byte: -1, 0 or 1.
   def <=>(other : Symbol) : Int32
     s1 = to_s
     s2 = other.to_s
@@ -9,22 +30,35 @@ struct ::Symbol
     s1 < s2 ? -1 : 1
   end
 
+  # Whether this symbol sorts before *other*, by text.
   def <(other : Symbol) : ::Bool
     (self <=> other) < 0
   end
 
+  # Whether this symbol sorts before or is *other*, by text.
   def <=(other : Symbol) : ::Bool
     (self <=> other) <= 0
   end
 
+  # Whether this symbol sorts after *other*, by text.
   def >(other : Symbol) : ::Bool
     (self <=> other) > 0
   end
 
+  # Whether this symbol sorts after or is *other*, by text.
   def >=(other : Symbol) : ::Bool
     (self <=> other) >= 0
   end
 
+  # The symbol as a literal: `:name`, or `:"text"` with the text escaped
+  # when it is not an identifier or operator (see `needs_quotes?`).
+  #
+  # ```iyi
+  # import std/symbol
+  #
+  # :ok.inspect       # => ":ok"
+  # :"a-b".inspect    # => ":\"a-b\""
+  # ```
   def inspect : String
     val = to_s
     if Symbol.needs_quotes?(val)
@@ -34,22 +68,40 @@ struct ::Symbol
     end
   end
 
+  # Writes `inspect` to *io*.
   def inspect(io : IyiIO) : ::Nil
     io.print(inspect)
   end
 
+  # Writes the symbol's text, without the colon, to *io*.
   def to_s(io : IyiIO) : ::Nil
     io.print(to_s)
   end
 
+  # The symbol itself: a symbol is a value.
   def clone : Symbol
     self
   end
 
-  # True when *string* cannot be written as an unquoted symbol literal.
   # Identifiers may end in `?` or `!` (SPEC.md III.1.7 exempts symbol
-  # literals from the identifier bang ban). Operators in the list below
-  # are also unquoted.
+  # literals from the identifier bang ban).
+
+  # True when *string* cannot be written as an unquoted symbol literal.
+  #
+  # Unquoted are: an ASCII identifier (a letter or `_`, then letters,
+  # digits and `_`), optionally ending in one `?` or `!`; `_`; and the
+  # operators `+ - * / // % ** == != < <= > >= <=> === =~ !~ ! & | ^ ~
+  # << >> [] []? []=` and the `&+ &- &* &**` forms. Everything else is
+  # quoted, the empty string and any non-ASCII text included.
+  #
+  # ```iyi
+  # import std/symbol
+  #
+  # Symbol.needs_quotes?("save!")  # => false
+  # Symbol.needs_quotes?("<=>")    # => false
+  # Symbol.needs_quotes?("2fast")  # => true
+  # Symbol.needs_quotes?("")       # => true
+  # ```
   def self.needs_quotes?(string : String) : ::Bool
     case string
     when "+", "-", "*", "&+", "&-", "&*", "/", "//", "==", "<", "<=", ">", ">=", "!", "!=", "=~", "!~"
@@ -85,6 +137,17 @@ struct ::Symbol
     end
   end
 
+  # True when *string* cannot be written bare as a named-argument or
+  # named-tuple key: it is empty, `_`, starts with a digit, or holds
+  # anything but ASCII letters, digits and `_`. Unlike `needs_quotes?`, a
+  # trailing `?` or `!` needs quotes.
+  #
+  # ```iyi
+  # import std/symbol
+  #
+  # Symbol.needs_quotes_for_named_argument?("name")  # => false
+  # Symbol.needs_quotes_for_named_argument?("ok?")   # => true
+  # ```
   def self.needs_quotes_for_named_argument?(string : String) : ::Bool
     return true if string.empty? || string == "_"
 
@@ -103,6 +166,15 @@ struct ::Symbol
     false
   end
 
+  # *string* as a named-argument key: unchanged when it can be written
+  # bare, otherwise in double quotes with `escape_quoted_body`'s escapes.
+  #
+  # ```iyi
+  # import std/symbol
+  #
+  # Symbol.quote_for_named_argument("name")   # => "name"
+  # Symbol.quote_for_named_argument("a b")    # => "\"a b\""
+  # ```
   def self.quote_for_named_argument(string : String) : String
     if needs_quotes_for_named_argument?(string)
       "\"" + escape_quoted_body(string) + "\""
@@ -111,17 +183,28 @@ struct ::Symbol
     end
   end
 
+  # Writes `quote_for_named_argument(string)` to *io*.
   def self.quote_for_named_argument(io : IyiIO, string : String) : ::Nil
     io << quote_for_named_argument(string)
   end
 
-  # Body of a double-quoted inspect/named-arg form, escaped the way the
-  # other library's `String#inspect` escapes it: quotes and backslashes,
-  # `#{` (which would interpolate), the named controls (`\a \b \e \f \n
-  # \r \t \v`) and every other ASCII control or DEL as `\u00XX`. Only
+  # Only
   # `"`, `\`, `\n`, `\r`, `\t` and NUL were escaped, so `:"a\eb".inspect`
   # carried a raw escape byte and NUL read `\0` where the other says
   # `\u0000`.
+
+  # Body of a double-quoted inspect/named-arg form, escaped the way the
+  # other library's `String#inspect` escapes it: quotes and backslashes,
+  # `#{` (which would interpolate), the named controls (`\a \b \e \f \n
+  # \r \t \v`) and every other ASCII control or DEL as `\u00XX`. Bytes
+  # from 128 up are kept as they are. Answers *string* itself when nothing
+  # needs escaping; the quotes are not added.
+  #
+  # ```iyi
+  # import std/symbol
+  #
+  # Symbol.escape_quoted_body("say \"hi\"\n") # => "say \\\"hi\\\"\\n"
+  # ```
   def self.escape_quoted_body(string : String) : String
     out = ""
     start = 0

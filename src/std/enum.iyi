@@ -1,3 +1,46 @@
+# The rest of `Enum`: conversions, member arithmetic, ordering, `each`, and
+# the panicking `parse` and `from_value`.
+#
+# ```iyi
+# import std/enum
+#
+# enum Colour
+#   Red
+#   Green
+#   Blue
+# end
+#
+# Colour::Green.to_i         # => 1
+# Colour::Red + 2            # => Blue
+# Colour.parse("blue")       # => Blue
+# Colour.from_value(0)       # => Red
+# Colour::Red < Colour::Blue # => true
+# ```
+#
+# The prelude gives every enum its value, its name, `==` and the ordering,
+# `includes?`, `|` and `&`, `values`/`names`, and the two questions that
+# answer nil: `parse?` and `from_value?`. This module adds to every enum:
+#
+# * `to_i`, `to_i32`, `to_i64`, `to_u8`, `to_u64`, `to_f64`: the value as
+#   a number;
+# * `+` and `-` an integer, `^` a member, `<=>`;
+# * `Enum.each`, `Enum.valid?`;
+# * `Enum.parse` and `Enum.from_value`, which panic where `parse?` and
+#   `from_value?` answer nil: use them for names and numbers the program
+#   wrote itself, and the `?` forms for input from outside;
+# * `clone`, and `to_s`/`inspect` into an `IO`.
+#
+# A `@[Flags]` enum is treated the way the prelude treats it. `each` walks
+# the members `values` lists — not `None` and `All`, which the compiler
+# added. `valid?` answers what `from_value?` answers: a member, or zero
+# (`None`); a combination of bits is not a member, and `All` is not one
+# either. Whether a combination holds a bit is `includes?`'s question.
+#
+# There is no `~`: the prelude gives integers no complement, so an enum
+# has none to build on.
+
+module std/enum
+
 # iyi: the rest of `Enum`, added to the prelude's.
 #
 # The prelude gives every enum its value, its name, `==` and the ordering,
@@ -19,8 +62,6 @@
 # There is no `~`: the prelude gives integers no complement, so an enum
 # has none to build on.
 
-module std/enum
-
 # An enum may be numbered in any integer, and the prelude gives arithmetic
 # and text to four of them. Over `Int8`, `Int16`, `UInt16`, `UInt32`,
 # `Int128` or `UInt128` the conversions and `+`/`-`/`<=>` below did not
@@ -31,84 +72,177 @@ module std/enum
 import std/int
 
 struct ::Enum
+  # The member's value as an `Int32`. Panics when it does not fit.
   def to_i : Int32
     value.to_i32
   end
 
+  # The member's value as an `Int32`. Panics when it does not fit.
   def to_i32 : Int32
     value.to_i32
   end
 
+  # The member's value as an `Int64`. Panics when it does not fit.
   def to_i64 : Int64
     value.to_i64
   end
 
+  # The member's value as a `UInt8`. Panics when it does not fit, a
+  # negative value included.
   def to_u8 : UInt8
     value.to_u8
   end
 
+  # The member's value as a `UInt64`. Panics when it does not fit, a
+  # negative value included.
   def to_u64 : UInt64
     value.to_u64
   end
 
+  # The member's value as a `Float64`.
   def to_f64 : Float64
     value.to_f64
   end
 
-  # The member `other` places after this one; may name no member.
+  # The member *other* places after this one, by value.
+  #
+  # The result may name no member: it is the enum type holding that number,
+  # which `valid?` answers false for and prints as the number.
+  #
+  # ```iyi
+  # import std/enum
+  #
+  # enum Size
+  #   Small
+  #   Medium
+  #   Large
+  # end
+  #
+  # Size::Small + 1 # => Medium
+  # Size::Large - 2 # => Small
+  # ```
   def +(other : Int) : self
     self.class.new(value + other)
   end
 
-  # The member `other` places before this one; may name no member.
+  # The member *other* places before this one, by value; like `+`, the
+  # result may name no member.
   def -(other : Int) : self
     self.class.new(value - other)
   end
 
-  # The bits in exactly one of the two.
+  # The bits in exactly one of the two, for a `@[Flags]` enum.
+  #
+  # ```iyi
+  # import std/enum
+  #
+  # @[Flags]
+  # enum Perm
+  #   Read
+  #   Write
+  #   Run
+  # end
+  #
+  # ((Perm::Read | Perm::Write) ^ Perm::Write) == Perm::Read # => true
+  # ```
   def ^(other : self) : self
     self.class.new(value ^ other.value)
   end
 
-  # -1, 0 or 1 by value.
+  # -1, 0 or 1 by value: members order as their numbers do.
   def <=>(other : self) : Int32
     v1 = value
     v2 = other.value
     v1 < v2 ? -1 : (v1 > v2 ? 1 : 0)
   end
 
+  # The member itself: an enum is a value.
   def clone : self
     self
   end
 
+  # Writes `to_s` to *io*.
   def to_s(io : IyiIO) : Nil
     io.print(to_s)
   end
 
+  # Writes `inspect` to *io*.
   def inspect(io : IyiIO) : Nil
     io.print(inspect)
   end
 
-  # The member numbered `val`; panics naming the value where no member is.
+  # The member numbered *val*; panics with `no E member has the value N`
+  # where no member is. `from_value?` answers nil instead.
+  #
+  # ```iyi
+  # import std/enum
+  #
+  # enum Level
+  #   Low = 1
+  #   High = 5
+  # end
+  #
+  # Level.from_value(5)  # => High
+  # Level.from_value?(2) # => nil
+  # ```
   def self.from_value(val : Int) : self
     from_value?(val) || raise "no #{self} member has the value #{val}"
   end
 
-  # Whether `val` is a member: what `from_value?` answers, as a Bool. For a
+  # Whether *val* is a member: what `from_value?` answers, as a Bool. For a
   # flags enum that is a single member or `None`; a combination and `All`
   # are not members.
+  #
+  # ```iyi
+  # import std/enum
+  #
+  # enum Level
+  #   Low
+  #   High
+  # end
+  #
+  # Level.valid?(Level::High)     # => true
+  # Level.valid?(Level::High + 5) # => false
+  # ```
   def self.valid?(val : self) : Bool
     !from_value?(val.value).nil?
   end
 
-  # The member named `string`, compared the lenient way `parse?` compares;
-  # panics naming the text where no member is.
+  # The member named *string*, compared the lenient way `parse?` compares
+  # (case does not matter); panics with
+  # `no E member is named "text"` where no member is. For text from outside
+  # the program, use `parse?`, which answers nil.
+  #
+  # ```iyi
+  # import std/enum
+  #
+  # enum Mode
+  #   ReadOnly
+  #   ReadWrite
+  # end
+  #
+  # Mode.parse("readonly") # => ReadOnly
+  # Mode.parse?("nope")     # => nil
+  # ```
   def self.parse(string : String) : self
     parse?(string) || raise "no #{self} member is named #{string.inspect}"
   end
 
-  # Every member in the order written, as `values` lists them: for a flags
-  # enum, without `None` and `All`.
+  # Yields every member in the order written, as `values` lists them: for a
+  # flags enum, without `None` and `All`.
+  #
+  # ```iyi
+  # import std/enum
+  #
+  # enum Suit
+  #   Hearts
+  #   Spades
+  # end
+  #
+  # names = [] of String
+  # Suit.each { |suit| names << suit.to_s }
+  # names # => ["Hearts", "Spades"]
+  # ```
   def self.each(& : self -> Nil) : Nil
     values.each { |member| yield member }
   end

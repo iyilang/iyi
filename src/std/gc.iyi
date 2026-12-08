@@ -1,4 +1,24 @@
-# iyi: `GC` — the program's window onto iyi's own collector.
+# The program's window onto the garbage collector: run a collection, pause
+# the automatic ones, read the collector's numbers, and take raw memory.
+#
+# ```iyi
+# import std/gc::{GC}
+#
+# GC.collect
+# stats = GC.stats
+# stats.collections > 0   # => true
+# stats.mapped_bytes > 0  # => true
+#
+# GC.disable              # no automatic collection from here...
+# GC.enable               # ...to here
+# ```
+#
+# * `GC.collect`: one collection now;
+# * `GC.disable` and `GC.enable`: hold back the automatic collections;
+# * `GC.stats`: the numbers, as a `GC::Stats`;
+# * `GC.malloc`, `GC.malloc_atomic`, `GC.realloc`, `GC.free`: raw memory
+#   from the collector, for a module marked `@[Unsafe("...")]`;
+# * `GC.is_heap_ptr`: whether a pointer names a live chunk.
 #
 # The prelude allocates through the owned collector (arenas, roots, marker,
 # sweep) and never asks the program to think about it. This module is for
@@ -22,9 +42,16 @@
 # target (a different heap) is refused here, at compile time, with the
 # sentence below, rather than answering zeros or failing on a name the
 # other heap does not have.
+#
+# The `malloc` family panics with `negative size: N` for a negative size;
+# nothing else here fails. Every call is safe from any task: `stats` and
+# `is_heap_ptr` read under the runtime's lock, and `disable` affects the
+# whole program, not only the calling task.
 
 @[Unsafe("it hands out, frees and inspects heap chunks through the collector's raw pointers")]
 module std/gc
+
+# iyi: `GC` — the program's window onto iyi's own collector.
 
 {% if flag?(:gc_none) %}
   {% raise "std/gc speaks for iyi's own collector, and -Dgc_none builds without one: " \
@@ -40,8 +67,24 @@ module std/gc
            "import for this target." %}
 {% end %}
 
+# The collector's controls and counters, all class methods.
+#
+# ```iyi
+# import std/gc::{GC}
+#
+# before = GC.stats.collections
+# GC.collect
+# GC.stats.collections > before # => true
+# ```
 pub struct GC
   # What the collector can answer, read at one instant.
+  #
+  # ```iyi
+  # import std/gc::{GC}
+  #
+  # GC.collect
+  # GC.stats.bytes_since_collection >= 0 # => true
+  # ```
   struct Stats
     # Bytes the arenas and large mappings hold from the machine. A
     # reservation, counted in whole mappings; not bytes in use.
@@ -50,26 +93,42 @@ pub struct GC
     # trigger reads, folded in per cache slice and reset by every
     # collection.
     getter bytes_since_collection : UInt64
-    # Bytes the last sweep handed back, and bytes it found still live.
+    # Bytes the last sweep handed back.
     getter bytes_freed_by_last_sweep : UInt64
+    # Bytes the last sweep found still live.
     getter bytes_kept_by_last_sweep : UInt64
     # How many collections have run.
     getter collections : UInt64
 
+    # Stats holding the numbers given; `GC.stats` makes them.
     def initialize(@mapped_bytes : UInt64, @bytes_since_collection : UInt64, @bytes_freed_by_last_sweep : UInt64, @bytes_kept_by_last_sweep : UInt64, @collections : UInt64)
     end
 
+    # The five numbers on one line, as `mapped=... since_collection=...
+    # freed=... kept=... collections=...`.
     def to_s : String
       "mapped=#{@mapped_bytes} since_collection=#{@bytes_since_collection} freed=#{@bytes_freed_by_last_sweep} kept=#{@bytes_kept_by_last_sweep} collections=#{@collections}"
     end
   end
 
-  # `size` zeroed bytes the collector scans for pointers. A negative size
-  # is refused by name.
-  #
   # A raw chunk is a pointer the caller may hand anywhere, so with
   # `-Dheap_partitions` each of these pins the running unit first (heap22
   # row 9): the chunk is the shared heap's, freed only by a global sweep.
+
+  # *size* zeroed bytes the collector scans for pointers. A negative size
+  # panics with `negative size: N`. The chunk is freed by a collection
+  # once nothing points at it, or by `free`.
+  #
+  # ```iyi
+  # @[Unsafe("the bytes are written and read inside the chunk's size")]
+  # import std/gc::{GC}
+  #
+  # bytes = GC.malloc(16).as(UInt8*)
+  # bytes[0]          # => 0
+  # bytes[3] = 7_u8
+  # bytes[3]          # => 7
+  # GC.free(bytes.as(Void*))
+  # ```
   @[Effect(:memory)]
   def self.malloc(size : Int) : Void*
     raise "negative size: #{size}" if size < 0
@@ -77,12 +136,14 @@ pub struct GC
     __iyi_malloc64(size.to_u64)
   end
 
-  # `size` bytes the collector does not scan: for bytes that hold no
+  # This said "zeroed" while 2000 chunks taken after a
+  # collection freed 2000 filled ones came back dirty, every one.
+
+  # *size* bytes the collector does not scan: for bytes that hold no
   # pointers, so the marker skips them. They are not cleared - a chunk the
   # sweep handed back comes out with its last owner's bytes, as Boehm's
   # `GC_malloc_atomic` hands them out - so the caller writes every byte
-  # it reads. This said "zeroed" while 2000 chunks taken after a
-  # collection freed 2000 filled ones came back dirty, every one.
+  # it reads. A negative size panics with `negative size: N`.
   @[Effect(:memory)]
   def self.malloc_atomic(size : Int) : Void*
     raise "negative size: #{size}" if size < 0
@@ -90,8 +151,9 @@ pub struct GC
     __iyi_malloc_atomic64(size.to_u64)
   end
 
-  # The chunk at `pointer`, resized to `size` bytes; the answer may be a
-  # new address, with the old bytes copied.
+  # The chunk at *pointer*, resized to *size* bytes; the answer may be a
+  # new address, with the old bytes copied, and the old address must not be
+  # used again. A negative size panics with `negative size: N`.
   @[Effect(:memory)]
   def self.realloc(pointer : Void*, size : Int) : Void*
     raise "negative size: #{size}" if size < 0
@@ -100,14 +162,14 @@ pub struct GC
   end
 
   # Hands a chunk back before the sweep would. A null pointer is nothing
-  # to free.
+  # to free. The chunk must not be used afterwards.
   @[Effect(:memory)]
   def self.free(pointer : Void*) : Nil
     return if pointer.address == 0_u64
     IyiHeap.free(pointer)
   end
 
-  # Runs one collection now. Always inlined, as `IyiMark.collect` is, so
+  # Always inlined, as `IyiMark.collect` is, so
   # that the dead stack is cleared from the caller's frame. Out of line
   # this is a frame of its own above the cleared stretch, 40 bytes nothing
   # writes (its call's home space and an alignment word), and a dead
@@ -115,6 +177,8 @@ pub struct GC
   # --release runs of 20 only because the collection's next frame pushes
   # five registers over exactly those 40 bytes (LLVM 20.1.7; Windows 11,
   # 12 logical processors, the user's machine).
+
+  # Runs one collection now, whether or not `disable` is in force.
   @[AlwaysInline]
   @[Effect(:collector)]
   def self.collect : Nil
@@ -128,21 +192,32 @@ pub struct GC
     IyiMark.auto = true
   end
 
-  # The allocation trigger stops running collections until `enable`.
+  # The allocation trigger stops running collections until `enable`, for
+  # the whole program. Memory grows meanwhile; `collect` still runs one.
+  # The calls do not nest: one `enable` undoes any number of `disable`s.
   @[Effect(:collector)]
   def self.disable : Nil
     IyiMark.auto = false
   end
 
-  # Whether `pointer` points into a live chunk on the collector's heap:
-  # its start or any byte inside it. Null, a stack address and a freed
-  # chunk answer false.
-  #
   # Under the runtime lock, as `stats` is: a word in no arena walks the
   # large-mapping list, and another thread's `free` or sweep unlinks and
   # unmaps those nodes under that lock. Walked without it beside threads
   # whose large chunks come and go, it read nodes gone or remade: memory
   # faults, and a live chunk answered false (`bench/std_gc_exercise.iyi`).
+
+  # Whether *pointer* points into a live chunk on the collector's heap:
+  # its start or any byte inside it. Null, a stack address and a freed
+  # chunk answer false.
+  #
+  # ```iyi
+  # @[Unsafe("it asks about a chunk's address")]
+  # import std/gc::{GC}
+  #
+  # chunk = GC.malloc(8)
+  # GC.is_heap_ptr(chunk)              # => true
+  # GC.is_heap_ptr(Pointer(Void).new(0_u64)) # => false
+  # ```
   @[Effect(:collector)]
   def self.is_heap_ptr(pointer : Void*) : Bool
     return false if pointer.address == 0_u64
@@ -152,8 +227,6 @@ pub struct GC
     base != 0_u64
   end
 
-  # The numbers the collector keeps, read now.
-  #
   # The walk holds the runtime lock, which a collection takes before it
   # stops anything and holds while the scavenge unlinks an arena or a
   # large mapping. Walked without it, a collection another thread's
@@ -161,6 +234,9 @@ pub struct GC
   # it, and the walk's next read was of memory gone: beside three threads
   # allocating, two seconds of `stats` died of a memory fault in 10 runs
   # of 10 (`bench/std_gc_exercise.iyi`).
+
+  # The numbers the collector keeps, read now. Takes the runtime's lock and
+  # walks every arena: cheap, but not free.
   @[Effect(:runtime_timing)]
   def self.stats : Stats
     mapped = 0_u64

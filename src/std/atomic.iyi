@@ -1,10 +1,25 @@
-# iyi: the weaker atomic verbs, and the bitwise ones, on the prelude's
-# `Atomic(T)`.
+# The weaker-ordered atomic operations, the bitwise ones, and fences, on
+# the prelude's `Atomic(T)`.
 #
-# The prelude's `Atomic(T)` has six verbs and one ordering, sequentially
-# consistent, with no parameter to weaken it; it records that a weaker
-# spelling arrives "as its own verb rather than a parameter, so a call site
-# says what it means". This module is those verbs. Each name carries its
+# ```iyi
+# import std/atomic
+#
+# hits = Atomic(Int64).new(0_i64)
+# hits.add_relaxed(5_i64)    # => 0
+# hits.get_relaxed           # => 5
+# flags = Atomic(UInt64).new(0b0110_u64)
+# flags.bitwise_or(0b0001_u64) # => 6
+# flags.and(0b0011_u64)        # => 7
+# flags.get                    # => 3
+# flags.max(10_u64)            # => 3
+# flags.get                    # => 10
+# ```
+#
+# The prelude's `Atomic(T)` has `get`, `set`, `add`, `sub`, `swap` and
+# `compare_and_set`, all sequentially consistent: every thread sees every
+# such operation in one total order. That is the right default, and the
+# only one most programs need. This module adds the weaker orderings for
+# the code that has measured a need for them. Each name carries its
 # ordering as a suffix — `add_relaxed`, `get_acquire`, `set_release`,
 # `swap_acq_rel`, `compare_and_set_acq_rel` — so the ordering is a constant
 # the compiler emits as that one instruction, never a runtime branch, and a
@@ -32,9 +47,29 @@
 # `T` is what the prelude admits: Int32, Int64, UInt8 or UInt64. There is
 # no `Atomic(Bool)` and no flag type here; the prelude refuses the
 # instantiation, and a flag is a `UInt8` word with `swap`.
+#
+# What is safe across tasks: every operation here is one atomic
+# instruction on the word, so any number of threads may call any of them
+# on the same `Atomic` at once, and the word is never torn. An `Atomic` is
+# a struct holding the word in place: share it by keeping it in a class's
+# field or a class variable; a copy is a separate word. Integer arithmetic
+# wraps, it never panics. The ordering only says what *other* memory a
+# thread is guaranteed to see: after `get_acquire` reads a value written by
+# `set_release` (or a stronger write), everything the writer did before
+# that write is visible to the reader. A `_relaxed` operation orders
+# nothing but itself; use it for counters read only at the end, never to
+# publish data. Nothing here fails or panics.
 
 @[Unsafe("atomic loads, stores, swaps and fences are compiler primitives that act on memory directly")]
 module std/atomic
+
+# iyi: the weaker atomic verbs, and the bitwise ones, on the prelude's
+# `Atomic(T)`.
+#
+# The prelude's `Atomic(T)` has six verbs and one ordering, sequentially
+# consistent, with no parameter to weaken it; it records that a weaker
+# spelling arrives "as its own verb rather than a parameter, so a call site
+# says what it means". This module is those verbs.
 
 # The one instruction the prelude's `IyiAtomic` does not declare: a
 # fence. It goes on that holder beside the other four, not on
@@ -46,13 +81,17 @@ module std/atomic
 # the iyi compiler"). `ordering` must be a symbol literal at the call
 # site; the fence verbs below are the only callers.
 struct ::IyiAtomic
+  # The fence primitive under `Atomic.fence` and its weaker forms: call
+  # those instead. *ordering* must be a symbol literal; *singlethread*
+  # limits the fence to the current thread's signal handlers.
   @[Primitive(:fence)]
   def self.fence(ordering : Symbol, singlethread : Bool) : Nil
   end
 end
 
 struct ::Atomic(T)
-  # A full fence: nothing crosses it in either direction.
+  # A full fence: nothing crosses it in either direction, and every
+  # thread's full fences fall in one total order.
   def self.fence : Nil
     IyiAtomic.fence(:sequentially_consistent, false)
   end
@@ -72,7 +111,8 @@ struct ::Atomic(T)
     IyiAtomic.fence(:acquire_release, false)
   end
 
-  # The word, read once, atomic and nothing more.
+  # The word, read once, atomic and nothing more: it orders no other
+  # memory.
   def get_relaxed : T
     {% if flag?(:iyi_chaos) %}
       IyiChaos.at_atomic
@@ -80,7 +120,18 @@ struct ::Atomic(T)
     IyiAtomic.load(pointerof(@value), :monotonic, false)
   end
 
-  # The word, read once; nothing after the read moves before it.
+  # The word, read once; nothing after the read moves before it. Pairs
+  # with a `set_release` (or any stronger write): when this read sees the
+  # value that write stored, the reader sees everything the writer did
+  # before it.
+  #
+  # ```iyi
+  # import std/atomic
+  #
+  # ready = Atomic(UInt8).new(0_u8)
+  # ready.set_release(1_u8)
+  # ready.get_acquire # => 1
+  # ```
   def get_acquire : T
     {% if flag?(:iyi_chaos) %}
       IyiChaos.at_atomic
@@ -96,7 +147,9 @@ struct ::Atomic(T)
     IyiAtomic.store(pointerof(@value), value, :monotonic, false)
   end
 
-  # The word, written once; nothing before the write moves after it.
+  # The word, written once; nothing before the write moves after it, so a
+  # thread whose `get_acquire` reads *value* sees every write made before
+  # this one.
   def set_release(value : T) : Nil
     {% if flag?(:iyi_chaos) %}
       IyiChaos.at_atomic
@@ -106,7 +159,19 @@ struct ::Atomic(T)
 
   # `add`, `sub` and `swap` at each of the four weaker orderings; every one
   # answers what the word held before, as the prelude's do.
+  #
+  # ```iyi
+  # import std/atomic
+  #
+  # counter = Atomic(Int32).new(10)
+  # counter.add_acq_rel(5)     # => 10
+  # counter.sub_relaxed(3)     # => 15
+  # counter.swap_release(0)    # => 12
+  # counter.get                # => 0
+  # ```
   {% for suffix, ordering in {relaxed: :monotonic, acquire: :acquire, release: :release, acq_rel: :acquire_release} %}
+    # Adds *value* to the word, wrapping on overflow, and answers what the
+    # word held before, with the ordering the name's suffix gives.
     def add_{{suffix}}(value : T) : T
       {% if flag?(:iyi_chaos) %}
         IyiChaos.at_atomic
@@ -114,6 +179,8 @@ struct ::Atomic(T)
       IyiAtomic.rmw(:add, pointerof(@value), value, {{ordering}}, false)
     end
 
+    # Subtracts *value* from the word, wrapping on overflow, and answers what
+    # the word held before, with the ordering the name's suffix gives.
     def sub_{{suffix}}(value : T) : T
       {% if flag?(:iyi_chaos) %}
         IyiChaos.at_atomic
@@ -121,6 +188,8 @@ struct ::Atomic(T)
       IyiAtomic.rmw(:sub, pointerof(@value), value, {{ordering}}, false)
     end
 
+    # Stores *value* and answers what the word held before, with the
+    # ordering the name's suffix gives.
     def swap_{{suffix}}(value : T) : T
       {% if flag?(:iyi_chaos) %}
         IyiChaos.at_atomic
@@ -132,6 +201,17 @@ struct ::Atomic(T)
   # `compare_and_set` at each weaker ordering: if the word holds
   # `expected` it now holds `desired`; answers what the word held and
   # whether the exchange happened.
+
+  # If the word holds *expected*, stores *desired*; answers what the word
+  # held and whether the exchange happened. Relaxed: orders no other memory.
+  #
+  # ```iyi
+  # import std/atomic
+  #
+  # word = Atomic(Int32).new(1)
+  # word.compare_and_set_relaxed(1, 2) # => {1, true}
+  # word.compare_and_set_relaxed(1, 3) # => {2, false}
+  # ```
   def compare_and_set_relaxed(expected : T, desired : T) : Tuple(T, Bool)
     {% if flag?(:iyi_chaos) %}
       IyiChaos.at_atomic
@@ -139,6 +219,9 @@ struct ::Atomic(T)
     IyiAtomic.cmpxchg(pointerof(@value), expected, desired, :monotonic, :monotonic)
   end
 
+  # If the word holds *expected*, stores *desired*; answers what the word
+  # held and whether the exchange happened. The read is an acquire, whether
+  # or not the exchange happens.
   def compare_and_set_acquire(expected : T, desired : T) : Tuple(T, Bool)
     {% if flag?(:iyi_chaos) %}
       IyiChaos.at_atomic
@@ -146,6 +229,9 @@ struct ::Atomic(T)
     IyiAtomic.cmpxchg(pointerof(@value), expected, desired, :acquire, :acquire)
   end
 
+  # If the word holds *expected*, stores *desired*; answers what the word
+  # held and whether the exchange happened. A successful exchange is a
+  # release; a failed one is relaxed.
   def compare_and_set_release(expected : T, desired : T) : Tuple(T, Bool)
     {% if flag?(:iyi_chaos) %}
       IyiChaos.at_atomic
@@ -153,6 +239,9 @@ struct ::Atomic(T)
     IyiAtomic.cmpxchg(pointerof(@value), expected, desired, :release, :monotonic)
   end
 
+  # If the word holds *expected*, stores *desired*; answers what the word
+  # held and whether the exchange happened. A successful exchange is
+  # acquire and release; a failed one is an acquire.
   def compare_and_set_acq_rel(expected : T, desired : T) : Tuple(T, Bool)
     {% if flag?(:iyi_chaos) %}
       IyiChaos.at_atomic
@@ -169,6 +258,14 @@ struct ::Atomic(T)
   end
 
   # `word = ~(word & value)`; answers what the word held before.
+  #
+  # ```iyi
+  # import std/atomic
+  #
+  # bits = Atomic(UInt8).new(0b1100_u8)
+  # bits.nand(0b0100_u8) # => 12
+  # bits.get             # => 251
+  # ```
   def nand(value : T) : T
     {% if flag?(:iyi_chaos) %}
       IyiChaos.at_atomic
@@ -194,6 +291,15 @@ struct ::Atomic(T)
 
   # `word = max(word, value)`, signed or unsigned as `T` is; answers what
   # the word held before.
+  #
+  # ```iyi
+  # import std/atomic
+  #
+  # low = Atomic(Int32).new(-5)
+  # low.max(-9) # => -5
+  # low.min(-9) # => -5
+  # low.get     # => -9
+  # ```
   def max(value : T) : T
     {% if flag?(:iyi_chaos) %}
       IyiChaos.at_atomic

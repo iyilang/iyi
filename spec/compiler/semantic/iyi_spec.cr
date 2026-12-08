@@ -505,12 +505,9 @@ describe "Semantic: iyi" do
       assert_error <<-CODE, "`std/regex` and `std/text` each add `gsub` to String, for different arguments"
         "a,b".gsub("a", "b")
         CODE
-    end
-
-    it "names the std module rather than a near spelling of another method" do
-      # `to_i` is one edit from `to_i64` and a different method answering
-      # a different type; the suggestion won and the import went unsaid,
-      # and `iyi fix` would have applied it (#319).
+      # Ahead of a near spelling of another method: `to_i` is one edit from
+      # `to_i64` and answers a different type, and the suggestion won, the
+      # import went unsaid, and `iyi fix` would have applied it (#319).
       exception = expect_raises(Iyi::TypeException) do
         semantic %("42".to_i64)
       end

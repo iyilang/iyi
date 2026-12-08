@@ -885,7 +885,7 @@ pub struct Any
   # printed `hello "Ada"`, and null printed `null`.
 
   # A string as itself and null as nothing, as `YAML::Any#to_s` and
-  # Crystal answer them; a number, a boolean or a collection as its
+  # the other library answer them; a number, a boolean or a collection as its
   # JSON text.
   #
   # ```iyi
@@ -2769,7 +2769,7 @@ pub struct JSON
   #   written, `ignore_deserialize: true` not read - a field that is not
   #   read keeps its default, or is nil, and needs one or the other;
   # * `emit_null: false` a nil field left out of the object. A nil field is
-  #   written as `null` otherwise, where Crystal leaves it out
+  #   written as `null` otherwise, where the other library leaves it out
   #   unless asked;
   # * `converter:` a type whose `self.to_json(value, json : Builder)` writes
   #   the field and `self.from_json(pull : PullParser)` reads it.
@@ -3261,7 +3261,7 @@ pub struct JSON
   # member - an enum, an `Any`, a derived type - which refuses it in its
   # own words when it is not its kind.
   #
-  # Crystal tries each member in turn and takes the first that
+  # The other library tries each member in turn and takes the first that
   # reads without raising. There is no rescue to go back with here, so a
   # union where that would choose - two other members, two arrays, two
   # hashes - is refused when it is compiled instead of guessed at. Its nil

@@ -86,6 +86,9 @@ In this order, each part as long as it needs to be and no longer:
   that answers nil, the mutating twin, the faster variant.
 
 Write for someone who knows programming and does not know iyi's internals.
+A comparison with Crystal's library, for someone porting from it, names
+Crystal only where `bench/identity_floor.py` allows the line; elsewhere the
+house term is "the other library".
 Plain words, short sentences, no history. "Answers" and "returns" are both
 fine; pick one per module. British spelling, as the rest of the repository.
 

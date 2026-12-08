@@ -3490,6 +3490,9 @@ jobs:
       - name: The language server session (III.8)
         run: python3 bench/lsp_session.py
 
+      - name: Language server admission and tab restore (darwin)
+        run: python3 bench/lsp_memory.py --admission-only
+
       - name: The agent loop (check, fix, affected tests, mcp)
         run: python3 bench/agent_loop.py
 

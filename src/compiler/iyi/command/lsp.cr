@@ -53,8 +53,8 @@ class Iyi::Command
 
         The session runs in two processes: this one holds the buffers and
         the protocol, and a child (`#{Command.program_name} lsp --worker`)
-        does the compiling and is replaced while nobody is typing, so an
-        hour of editing does not cost an hour of allocation.
+        does the compiling and is replaced between turns when its memory
+        grows or the connection is quiet.
         USAGE
       exit
     end

@@ -11,20 +11,20 @@
 # So `iyi lsp` is two processes, and neither of them is asked to do
 # something it is bad at:
 #
-#   the proxy (this file)  speaks the protocol, keeps the open buffers,
-#                          and never builds a program — its memory is the
-#                          text the person has open and nothing else
+#   the proxy (this file)  speaks the protocol, keeps open buffers and
+#                          queues waiting frames; it never builds a program
 #   the worker (`Server`)  compiles, answers, and is replaced; every byte
 #                          it allocated goes back to the kernel when it
 #                          exits, which is the same bargain `iyi build`
 #                          makes
 #
-# A worker is retired when the wire goes quiet (`RETIRE_IDLE`) or after
-# `RETIRE_AFTER` requests, never while a request of its own or a change's
-# verdict is in flight — so the code lens that runs the person's program
-# is not killed half-way, and the replacement is warmed while nobody is
-# typing. Its successor is handed the buffers with `iyi/adopt` and asked
-# for the focused file's verdict, which is the state the dead one had.
+# A worker is retired when idle after its reported footprint has grown
+# past the threshold, after `RETIRE_AFTER` turns where no footprint is
+# available, or after `RETIRE_IDLE` of quiet. It is not retired while it
+# owes a request or a fence. A successor adopts the dispatched buffer
+# versions; warming the focused file is delayed until the wire is idle.
+# One ordinary turn is admitted at a time. The queue and an individual
+# compile do not have a fixed byte cap.
 #
 # This is the shape `iyi daemon` already uses for builds — analyse once,
 # fork per build, let the child's exit do the freeing (IV.1d) — and the
@@ -37,10 +37,8 @@
 #   * a front-end crash is one bad answer instead of a dead session. The
 #     worker's death is reported to whoever was waiting, its successor
 #     starts on the next request, and the person keeps typing.
-#   * the server the worker runs is *exactly* today's server. The proxy
-#     parses four notifications and two requests and relays everything
-#     else as bytes — malformed frames included, so the protocol's
-#     refusals still come from the one place that implements them.
+#   * malformed frames still reach the worker, so protocol refusals come
+#     from the same handler as they do for a direct worker.
 require "json"
 require "./text"
 require "./reader"
@@ -52,10 +50,8 @@ module Iyi::Lsp
     # number is measured, not chosen: one compile of a mid-sized module
     # costs a collector-free front end about 39 MB and never gives it
     # back, a fresh worker starts at about 90 MB, and replacing one
-    # costs a fifth of a second — so half a gigabyte buys ten edits per
-    # retirement, and the person's session holds at half a gigabyte
-    # instead of reaching 1.6 GB in forty edits, which is what a single
-    # process was measured doing.
+    # costs a fifth of a second. The threshold controls when a completed
+    # worker turn is eligible for retirement; it is not a process-tree cap.
     RETIRE_FOOTPRINT = 512
 
     # How far past what it cost by its first answer a worker must have
@@ -97,10 +93,11 @@ module Iyi::Lsp
       getter outstanding = Set(String).new
       property fence : String?
       property hydration = false
+      property warm_after_hydration = false
       property active_method : String?
       property active_request : String?
       property interrupted_pull = false
-      getter output = Channel(Bytes?).new(64)
+      getter output = Channel({Bytes, Symbol}?).new(64)
       property answered = 0
       # Resident megabytes, as it last said. Zero where the platform has
       # no cheap way to ask.
@@ -211,9 +208,14 @@ module Iyi::Lsp
     @pulls = {} of String => {JSON::Any?, Hash(String, JSON::Any)}
     # Ordinary frames are queued once, before their document state is
     # applied. Sideband replies and cancellations can pass this queue.
-    @queued = Deque(Bytes).new
+    @queued = Deque({Bytes, String?, Bool}).new
+    @queued_ids = Hash(String, Int32).new(0)
+    @queued_foreground = 0
     @queued_cancels = Set(String).new
     @partial : {String, JSON::Any?, Hash(String, JSON::Any)}?
+    # A frame already applied to proxy state, whose write could not start.
+    # It must not pass the successor's hydration fence or be applied twice.
+    @retry : {Bytes, JSON::Any?, Bool, Bool}?
     @hydrating = false
     @dispatch_pending = false
 
@@ -243,15 +245,34 @@ module Iyi::Lsp
           next
         else
         end
-        if @worker.try(&.fence).nil? && !@hydrating && !@dispatch_pending && !@queued.empty?
-          dispatch_queued
-          next
+        if @worker.try(&.fence).nil? && !@hydrating && !@dispatch_pending
+          if retry = @retry
+            @retry = nil
+            retry_body, retry_id, retry_request, retry_fence = retry
+            if retry_request && retry_id && @queued_cancels.delete(retry_id.to_json)
+              @pulls.delete(retry_id.to_json)
+              cancelled(retry_id.to_json)
+              next
+            end
+            @dispatch_pending = true
+            spawn do
+              post(retry_body, retry_id, retry_request, retry_fence)
+              @dispatch_done.send(nil)
+            end
+            next
+          elsif @partial
+            continue_partial
+            next
+          elsif !@queued.empty?
+            dispatch_queued
+            next
+          end
         end
         if body = @pending.shift?
           accept(body)
           next
         end
-        break if @eof && @queued.empty? && !@dispatch_pending
+        break if @eof && @queued.empty? && @partial.nil? && @retry.nil? && !@dispatch_pending
         select
         when body = frames.receive
           if body
@@ -318,36 +339,76 @@ module Iyi::Lsp
       id = table.try(&.["id"]?)
       if table && id && (table.has_key?("result") || table.has_key?("error"))
         return if id.as_s?.try(&.starts_with?(PRIVATE_ID))
-        @worker.try { |worker| write_frame(worker, body) }
+        @worker.try { |worker| write_frame(worker, body, :sideband) }
         return
       end
       if method == "$/cancelRequest" &&
          (cancel_id = table.try(&.["params"]?).try(&.as_h?).try(&.["id"]?))
         key = cancel_id.to_json
         if (worker = @worker) && worker.outstanding.includes?(key)
-          write_frame(worker, body)
-        elsif @queued.any? { |queued| parse(queued).try(&.as_h?).try(&.["id"]?).try(&.to_json) == key }
+          write_frame(worker, body, :sideband)
+        elsif @queued_ids.has_key?(key)
           @queued_cancels << key
         elsif @partial.try(&.[0]) == key
+          @queued_cancels << key
+        elsif @retry.try(&.[1]).try(&.to_json) == key
           @queued_cancels << key
         end
         return
       end
-      @queued << body
+      key = id.try(&.to_json)
+      foreground = method != "workspace/diagnostic"
+      @queued << {body, key, foreground}
+      @queued_ids[key] += 1 if key
+      @queued_foreground += 1 if foreground
       if ENV["IYI_LSP_MEMORY_TRACE"]?
-        STDERR.puts "lsp-admission event=queued pending=#{@queued.size} pending_bytes=#{@queued.sum(&.bytesize)}"
+        pending_bytes = @queued.sum { |queued| queued[0].bytesize }
+        STDERR.puts "lsp-admission event=queued pending=#{@queued.size} pending_bytes=#{pending_bytes}"
       end
-      if (worker = @worker) && worker.active_method == "workspace/diagnostic" &&
-         !worker.interrupted_pull && method != "workspace/diagnostic"
-        worker.interrupted_pull = true
-        write_frame(worker, %({"jsonrpc":"2.0","method":"iyi/proxy/foreground"}).to_slice)
+      interrupt_pull(worker) if foreground && (worker = @worker)
+    end
+
+    private def interrupt_pull(worker : Worker) : Nil
+      return unless worker.active_method == "workspace/diagnostic" && !worker.interrupted_pull
+      worker.interrupted_pull = true
+      write_frame(worker, %({"jsonrpc":"2.0","method":"iyi/proxy/foreground"}).to_slice, :sideband)
+    end
+
+    private def shift_queued : Bytes?
+      return unless entry = @queued.shift?
+      body, key, foreground = entry
+      if key
+        @queued_ids[key] -= 1
+        @queued_ids.delete(key) if @queued_ids[key] == 0
+      end
+      @queued_foreground -= 1 if foreground
+      body
+    end
+
+    # A partial pull remains ahead of later work, but must wait for the
+    # successor's hydration fence before it can consume another turn.
+    private def continue_partial : Nil
+      return unless partial = @partial
+      key, params, judged = partial
+      @partial = nil
+      if @queued_cancels.delete(key)
+        cancelled(key)
+      elsif @queued_foreground > 0
+        retrigger(key)
+      else
+        @pulls[key] = {params, judged}
+        @dispatch_pending = true
+        spawn do
+          post(continued_pull(key, params, judged), JSON.parse(key))
+          @dispatch_done.send(nil)
+        end
       end
     end
 
     private def dispatch_queued : Nil
       if @worker.nil? && @initialize_frame
         unless worker = spawn_worker
-          if body = @queued.shift?
+          if body = shift_queued
             id = parse(body).try(&.as_h?).try(&.["id"]?)
             unstartable(id) if id
           end
@@ -357,7 +418,7 @@ module Iyi::Lsp
         hand_over(worker, false)
         return
       end
-      return unless body = @queued.shift?
+      return unless body = shift_queued
       table = parse(body).try(&.as_h?)
       id = table.try(&.["id"]?)
       if id && @queued_cancels.delete(id.to_json)
@@ -464,13 +525,13 @@ module Iyi::Lsp
               end
             end
             break unless queued = @queued.first?
-            other = parse(queued).try(&.as_h?)
+            other = parse(queued[0]).try(&.as_h?)
             break unless other && other["method"]?.try(&.as_s?) == "textDocument/didChange"
             # One of the wrong shape ends the burst, and reaches the
             # worker on its own, as it came.
             break unless (other_params = other["params"]?) && uri_of(other_params) == uri &&
                          (more = changes_of(other_params))
-            @queued.shift
+            shift_queued
             newest = other_params
             more.each do |change|
               text = Text.apply(text, change)
@@ -522,7 +583,7 @@ module Iyi::Lsp
         # same reason rather than because a pipe closed.
         @exit_code = @shut_down ? 0 : 1
         post(body, id, fence: false)
-        @running = false
+        @running = false if @retry.nil?
         return
       end
 
@@ -688,7 +749,7 @@ module Iyi::Lsp
       # ever read it. It goes to a successor instead, as a frame the
       # pipe refused does (`dead?`).
       if worker && dead?(worker)
-        bury(worker, retry: body, id: id, request: request)
+        bury(worker, retry: body, id: id, request: request, fence: fence)
         return
       end
       unless worker
@@ -705,7 +766,11 @@ module Iyi::Lsp
         @worker = worker
         # A worker the session did not start with inherits the session:
         # the handshake it never saw, the buffers, the focused file.
-        hand_over(worker) if @initialize_frame
+        if @initialize_frame
+          hand_over(worker, false)
+          @retry = {body, id, request, fence}
+          return
+        end
       end
       worker.outstanding << id.to_json if id && request
       message = parse(body).try(&.as_h?)
@@ -714,10 +779,15 @@ module Iyi::Lsp
       worker.interrupted_pull = false
       worker.worked += 1
       unless write_frame(worker, body)
-        bury(worker, retry: body, id: id, request: request)
+        bury(worker, retry: body, id: id, request: request, fence: fence)
+        return
+      end
+      unless fence
+        @running = false
         return
       end
       fence_worker(worker) if fence
+      interrupt_pull(worker) if @queued_foreground > 0
     end
 
     private def fence_worker(worker : Worker) : Nil
@@ -730,7 +800,7 @@ module Iyi::Lsp
           json.field "method", "iyi/proxy/fence"
         end
       end
-      write_frame(worker, frame.to_slice)
+      write_frame(worker, frame.to_slice, :fence)
     end
 
     # ── The worker's frames ──────────────────────────────────────────────
@@ -798,9 +868,11 @@ module Iyi::Lsp
       key = id.to_json
       if worker.fence == key
         if ENV["IYI_LSP_MEMORY_TRACE"]?
-          STDERR.puts "lsp-admission event=fence worker=#{worker.process.pid} id=#{key} pending=#{@queued.size}"
+          kind = worker.hydration ? "replay" : "turn"
+          STDERR.puts "lsp-admission event=fence worker=#{worker.process.pid} kind=#{kind} id=#{key} pending=#{@queued.size}"
         end
         worker.fence = nil
+        hydrated = worker.hydration
         @hydrating = false
         unless worker.hydration
           worker.answered += 1
@@ -812,20 +884,25 @@ module Iyi::Lsp
         worker.active_method = nil
         worker.active_request = nil
         worker.hydration = false
+        if hydrated && worker.warm_after_hydration && @warm_pending &&
+           @queued.empty? && @pending.empty? && @partial.nil? && @retry.nil? &&
+           !@dispatch_pending && !@eof
+          # Give already-arrived input priority over optional warm-up.
+          select
+          when incoming = @frames.receive
+            if incoming
+              accept(incoming)
+            else
+              @eof = true
+            end
+          else
+            @warm_pending = false
+            warm(worker)
+          end
+        end
+        worker.warm_after_hydration = false
         if worker.idle? && worker.spent?
           retire(warm_now: false)
-        end
-        if partial = @partial
-          @partial = nil
-          pull_key, params, judged = partial
-          if @queued_cancels.delete(pull_key)
-            cancelled(pull_key)
-          elsif !@queued.empty?
-            retrigger(pull_key)
-          else
-            @pulls[pull_key] = {params, judged}
-            post(continued_pull(pull_key, params, judged), JSON.parse(pull_key))
-          end
         end
         return
       end
@@ -921,12 +998,20 @@ module Iyi::Lsp
     # client waiting forever for a process that no longer exists. A frame
     # the dead worker never read (*retry*) goes to its successor as it
     # came, a client's answer to a server request still unregistered.
-    private def bury(worker : Worker, retry : Bytes? = nil, id : JSON::Any? = nil, request : Bool = true) : Nil
+    private def bury(worker : Worker, retry : Bytes? = nil, id : JSON::Any? = nil,
+                     request : Bool = true, fence : Bool = true) : Nil
       return unless worker.same?(@worker)
       status = worker.process.wait rescue nil
       @worker = nil
       @hydrating = false
       worker.output.close
+      if failed = @retry
+        @retry = nil
+        if failed[2] && (failed_id = failed[1])
+          @queued_cancels.delete(failed_id.to_json)
+          refuse(failed_id.to_json, status)
+        end
+      end
       if partial = @partial
         @partial = nil
         refuse(partial[0], status)
@@ -945,7 +1030,7 @@ module Iyi::Lsp
         next if retry && id && key == id.to_json
         refuse(key, status)
       end
-      post(retry, id, request) if retry
+      @retry = {retry, id, request, fence} if retry
     end
 
     # Whether the worker has exited, asked of the process rather than of
@@ -1030,24 +1115,19 @@ module Iyi::Lsp
       worker = Worker.new(process)
       answers = @answers
       Lsp.read_loop("lsp-worker-writer") do
-        while bytes = worker.output.receive?
+        while packet = worker.output.receive?
+          bytes, kind = packet
           begin
-            method = ENV["IYI_LSP_MEMORY_TRACE"]? ? parse(bytes).try(&.as_h?).try(&.["method"]?).try(&.as_s?) : nil
+            if ENV["IYI_LSP_MEMORY_TRACE"]?
+              method = parse(bytes).try(&.as_h?).try(&.["method"]?).try(&.as_s?)
+              # Record before the write so a fast answer cannot precede
+              # its turn in the trace. Failed writes count conservatively.
+              STDERR.puts "lsp-admission event=write-start worker=#{worker.process.pid} kind=#{kind} method=#{method}"
+            end
             io = process.input.not_nil!
             io << "Content-Length: " << bytes.bytesize << "\r\n\r\n"
             io.write bytes
             io.flush
-            if ENV["IYI_LSP_MEMORY_TRACE"]?
-              kind =
-                if method == "iyi/proxy/fence"
-                  "fence"
-                elsif method == "$/cancelRequest" || method == "iyi/proxy/foreground" || method == "iyi/adopt"
-                  "sideband"
-                else
-                  "turn"
-                end
-              STDERR.puts "lsp-admission event=write worker=#{worker.process.pid} kind=#{kind} method=#{method}"
-            end
           rescue IO::Error
             answers.send({worker, nil})
             break
@@ -1072,23 +1152,25 @@ module Iyi::Lsp
     # outstanding, so `answer` drops them.
     private def hand_over(worker : Worker, warm_now : Bool = true) : Nil
       if frame = @initialize_frame
-        write_frame(worker, frame)
+        write_frame(worker, frame, :replay)
       end
       if frame = @initialized_frame
-        write_frame(worker, frame)
+        write_frame(worker, frame, :replay)
       end
       # A successor started past `shutdown` - its predecessor died, and
       # the next request needs someone to refuse it - is told the session
       # is over, and that is all it is told. Without it a request after a
       # dead worker's `shutdown` was answered as if none had come.
       if frame = @shutdown_frame
-        write_frame(worker, frame)
+        write_frame(worker, frame, :replay)
         worker.hydration = true
         @hydrating = true
         fence_worker(worker)
         return
       end
       adopt(worker)
+      @warm_pending = !@focus.nil?
+      worker.warm_after_hydration = warm_now
       worker.hydration = true
       @hydrating = true
       fence_worker(worker)
@@ -1129,7 +1211,7 @@ module Iyi::Lsp
           end
         end
       end
-      write_frame(worker, frame.to_slice)
+      write_frame(worker, frame.to_slice, :replay)
     end
 
     # The one compile retirement costs, paid while the wire is quiet
@@ -1189,8 +1271,8 @@ module Iyi::Lsp
       nil
     end
 
-    private def write_frame(worker : Worker, body : Bytes) : Bool
-      worker.output.send(body)
+    private def write_frame(worker : Worker, body : Bytes, kind : Symbol = :turn) : Bool
+      worker.output.send({body, kind})
       true
     rescue Channel::ClosedError
       false

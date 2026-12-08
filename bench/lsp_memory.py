@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""An editing session's memory is bounded by what is open, not by how
-long it has been open.
+"""Measure language-server memory and answers on bounded editor workloads.
 
 `iyi` carries no collector (SPEC.md III.9), which is the right bargain
 for a verb that compiles one program and exits and the wrong one for a
@@ -12,29 +11,19 @@ the person's answers inside it.
 
 So `iyi lsp` is a proxy that keeps the protocol and the buffers and a
 worker that compiles and is replaced (`src/compiler/iyi/lsp/proxy.cr`).
-This file is what says that is true, and it is the only kind of proof
-that counts here: the same client traffic, the resident megabytes of the
-whole process tree read from the kernel, and the answers still right
-either side of a replacement.
+This gate measures the process tree's resident memory and checks answers
+across worker replacements. It exercises finite workloads; the proxy's
+queue and an individual analysis have no fixed byte cap.
 
-Four things it holds to:
+The cases cover continuous and paced typing, answers across retirement,
+and a worker killed during a request.
 
-  1. typing with no pause is bounded — the worker reports what it has
-     cost and is retired at `RETIRE_FOOTPRINT`
-  2. typing the way a person types (pauses) is *cheap*, because the
-     replacement is warmed in the silence
-  3. the answers do not change across a retirement, which is what makes
-     the replacement invisible rather than merely quiet
-  4. a worker killed outright is one bad answer, not a dead session:
-     whoever was waiting is told, and the next question is answered
+Run with `--direct` to drive the single-process `iyi lsp --worker` and
+compare it with the proxy's retirement path.
 
-Run with `--direct` to drive `iyi lsp --worker` — the single-process
-shape — and watch 1 and 2 fail. That is the gate's teeth, kept in the
-gate rather than in a commit message.
-
-`--workspace-only` runs the same workspace gate without the other session
-checks. Set `IYI_LSP_TRACE=1` to log per-process samples and worker events
-for this pull; leave it unset for the uninstrumented comparison.
+`--admission-only` runs pipelined typing, 25 restored tabs and the
+admission protocol cases. `--workspace-only` runs the workspace gate.
+Set `IYI_LSP_TRACE=1` for per-process samples on that pull.
 """
 
 import collections
@@ -688,26 +677,165 @@ def workspace_gate(argv, measured, direct):
              detail + f", bound {bound} MB ({made})")
 
 
-def admission_trace(client):
-    """Check writes observed on the worker pipe against matching fences."""
-    debt, maximum, backlog = {}, 0, 0
-    for line in client.stderr_tail:
-        fields = dict(part.split("=", 1) for part in line.split() if "=" in part)
-        event = fields.get("event")
+def admission_counts(lines):
+    """Count attempted ordinary writes until their own fence answers."""
+    debt, maximum, backlog, pending_bytes, unmatched = {}, 0, 0, 0, 0
+    for line in lines:
         if "lsp-admission" not in line:
             continue
+        fields = dict(part.split("=", 1) for part in line.split() if "=" in part)
+        event, kind = fields.get("event"), fields.get("kind")
         if event == "queued":
             backlog = max(backlog, int(fields["pending"]))
-        elif event == "write" and fields.get("kind") == "turn":
+            pending_bytes = max(pending_bytes, int(fields["pending_bytes"]))
+        elif event == "write-start" and kind == "turn":
             pid = fields["worker"]
             debt[pid] = debt.get(pid, 0) + 1
-            maximum = max(maximum, debt[pid])
-        elif event == "fence":
+            maximum = max(maximum, sum(debt.values()))
+        elif event == "fence" and kind == "turn":
             pid = fields["worker"]
-            debt[pid] = max(0, debt.get(pid, 0) - 1)
+            if debt.get(pid, 0) == 0:
+                unmatched += 1
+            else:
+                debt[pid] -= 1
+    return maximum, backlog, pending_bytes, unmatched
+
+
+def admission_trace(client):
+    maximum, backlog, pending_bytes, unmatched = admission_counts(client.stderr_tail)
     step("worker admission keeps one unfenced turn",
-         backlog > 0 and maximum == 1,
-         f"max unfenced {maximum}, observed pending frames {backlog}")
+         backlog > 0 and maximum == 1 and unmatched == 0,
+         f"max unfenced {maximum}, pending {backlog} frames / {pending_bytes} bytes, "
+         f"unmatched fences {unmatched}")
+
+
+def admission_negative():
+    # A replay fence cannot release an ordinary turn. A second ordinary
+    # write before that turn's own fence must be visible to the gate.
+    trace = [
+        "lsp-admission event=write-start worker=1 kind=turn",
+        "lsp-admission event=write-start worker=1 kind=replay",
+        "lsp-admission event=fence worker=1 kind=replay",
+        "lsp-admission event=write-start worker=1 kind=turn",
+    ]
+    step("admission trace rejects two unfenced turns across replay",
+         admission_counts(trace)[0] == 2)
+
+
+def admission_controls(argv):
+    """Exercise queued cancels, foreground priority, and a partial pull."""
+    with tempfile.TemporaryDirectory(prefix="iyi-lsp-admission") as work:
+        root = Path(work)
+        path = root / "main.iyi"
+        source = "def anchor\n  1\nend\n" + "# padding\n" * 80
+        path.write_text(source, encoding="utf-8")
+        expected = {path.as_uri()}
+        for number in range(14):
+            module = root / f"item{number:02}.iyi"
+            module.write_text(f"module item{number:02}\n\n"
+                              f"pub def value{number:02} : Int32\n  {number}\nend\n",
+                              encoding="utf-8")
+            expected.add(module.as_uri())
+        uri = path.as_uri()
+        doc = {"textDocument": {"uri": uri}}
+        client = Client(argv, env={**os.environ, "IYI_LSP_MEMORY_TRACE": "1"})
+        client.stderr_tail = collections.deque(client.stderr_tail)
+
+        def collect(ids):
+            waiting, answers = set(ids), {}
+            while waiting:
+                message = client.read_message()
+                rid = message.get("id")
+                if rid in waiting and ("result" in message or "error" in message):
+                    answers[rid] = message
+                    waiting.remove(rid)
+            return answers
+
+        try:
+            client.send("initialize", {"rootUri": root.as_uri(), "capabilities": {}})
+            client.send("initialized", {}, wait=False)
+            client.send("textDocument/didOpen",
+                        {"textDocument": {"uri": uri, "languageId": "iyi",
+                                          "version": 1, "text": source}}, wait=False)
+            client.diagnostics(uri)
+
+            count = 8
+            cancel_ids = range(client.next_id + 1, client.next_id + count + 1)
+            frames = [("textDocument/didChange",
+                       {"textDocument": {"uri": uri, "version": 2},
+                        "contentChanges": [{"text": source + "# version 2\n"}]}, False)]
+            frames.extend(("textDocument/documentSymbol", doc, True) for _ in cancel_ids)
+            frames.extend(("$/cancelRequest", {"id": rid}, False) for rid in cancel_ids)
+            ids = client.write_batch(frames)
+            answers = collect(ids)
+            cancelled = sum(answer.get("error", {}).get("code") == -32800
+                            for answer in answers.values())
+            valid = all("result" in answer or answer.get("error", {}).get("code") == -32800
+                        for answer in answers.values())
+            step("queued cancellations preserve every request",
+                 valid and cancelled > 0 and len(answers) == count,
+                 f"{cancelled} cancelled of {len(answers)} answered")
+
+            ids = client.write_batch([
+                ("textDocument/didChange",
+                 {"textDocument": {"uri": uri, "version": 3},
+                  "contentChanges": [{"text": source + "# version 3\n"}]}, False),
+                ("workspace/diagnostic", {"previousResultIds": []}, True),
+                ("textDocument/documentSymbol", doc, True),
+            ])
+            answers = collect(ids)
+            error = answers[ids[0]].get("error", {})
+            priority = (error.get("code") == -32802 and
+                        error.get("data", {}).get("retriggerRequest") is True)
+            names = [item["name"] for item in answers[ids[1]].get("result") or []]
+            step("already queued foreground work interrupts a workspace pull",
+                 priority and names == ["anchor"],
+                 f"pull {error.get('code')}, outline {names}")
+
+            reply = client.send("workspace/diagnostic", {"previousResultIds": []})
+            items = (reply.get("result") or {}).get("items", [])
+            uris = [item.get("uri") for item in items]
+            step("a partial workspace pull continues across worker hydration",
+                 len(uris) == len(expected) and set(uris) == expected
+                 and all(item.get("kind") == "full" for item in items),
+                 f"{len(uris)} distinct verdicts for {len(expected)} files")
+            reply = client.send("textDocument/documentSymbol", doc)
+            step("the continued pull leaves the session usable",
+                 [item["name"] for item in reply.get("result") or []] == ["anchor"])
+            import signal
+            image = os.path.normcase(process_binary(client.proc.pid))
+            victims = workers(client.proc.pid, {image})
+            for pid in victims:
+                os.kill(pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
+            client.send("textDocument/didChange",
+                        {"textDocument": {"uri": uri, "version": 4},
+                         "contentChanges": [{"range": {
+                             "start": {"line": 0, "character": 10},
+                             "end": {"line": 0, "character": 10}}, "text": "s"}]},
+                        wait=False)
+            reply = client.send("textDocument/documentSymbol", doc)
+            names = [item["name"] for item in reply.get("result") or []]
+            step("a worker death preserves the following incremental edit",
+                 len(victims) == 1 and names == ["anchors"],
+                 f"{len(victims)} worker killed, outline {names}")
+            client.send("shutdown", {})
+            client.send("exit", {}, wait=False)
+            step("admission control session exits after shutdown",
+                 client.proc.wait(timeout=30) == 0)
+            client.stderr_reader.join(5)
+            trace = list(client.stderr_tail)
+            partial = next((i for i, line in enumerate(trace)
+                            if "event=workspace_partial" in line), None)
+            replay = (partial is not None and
+                      any("kind=replay method=initialize" in line
+                          for line in trace[partial + 1:]))
+            step("workspace continuation exercised a successor",
+                 replay, "partial and successor replay observed" if replay
+                 else "partial or successor replay missing")
+            admission_trace(client)
+        finally:
+            if client.proc.poll() is None:
+                client.proc.kill()
 
 
 def editor_session(argv, direct, keys=12, gap=0.03):
@@ -735,7 +863,7 @@ def editor_session(argv, direct, keys=12, gap=0.03):
         stopped = threading.Event()
         state = threading.Condition()
         writes = threading.Lock()
-        answers, answer_times, verdicts, reader_error = {}, {}, [], []
+        answers, answer_times, verdicts, reader_error, duplicates = {}, {}, [], [], []
         peak, proxy_peak, samples, worker_samples, pids = [0], [0], [0], [0], set()
         first_seen = {}
         reader = sampler = None
@@ -766,6 +894,8 @@ def editor_session(argv, direct, keys=12, gap=0.03):
                             if method == "textDocument/publishDiagnostics":
                                 verdicts.append(message["params"])
                             elif "id" in message and ("result" in message or "error" in message):
+                                if message["id"] in answers:
+                                    duplicates.append(message["id"])
                                 answers[message["id"]] = message
                                 answer_times[message["id"]] = time.monotonic()
                             state.notify_all()
@@ -824,11 +954,15 @@ def editor_session(argv, direct, keys=12, gap=0.03):
             typing_start = time.monotonic()
             text = original
             for number in range(keys):
+                column = len(text.rsplit("\n", 1)[-1])
                 text += "x"
+                position = {"line": 2, "character": column}
+                change = ({"range": {"start": position, "end": position}, "text": "x"}
+                          if number % 2 == 0 else {"text": text})
                 with writes:
                     client.send("textDocument/didChange",
                                 {"textDocument": {"uri": uri, "version": number + 2},
-                                 "contentChanges": [{"text": text}]}, wait=False)
+                                 "contentChanges": [change]}, wait=False)
                 for method in methods:
                     params = {"textDocument": {"uri": uri}}
                     if method == "textDocument/inlayHint":
@@ -878,16 +1012,17 @@ def editor_session(argv, direct, keys=12, gap=0.03):
                  samples[0] > 0 and saved_peak > 0 and (direct or worker_samples[0] > 0)
                  and saved_peak <= ceiling,
                  f"{keys} edits targeting {gap * 1000:.0f} ms gaps in {typing_seconds:.1f} s, "
-                 f"peak {saved_peak} MB, bound {ceiling} MB, {len(seen)} worker(s), "
-                 f"process {proxy_start} to {saved_proxy} MB; "
+                 f"peak {saved_peak} MiB, bound {ceiling} MiB, {len(seen)} worker(s), "
+                 f"proxy {proxy_start} to {saved_proxy} MiB; "
                  f"{len(sent) / typing_seconds:.1f} requests/s sent, "
                  f"{during / typing_seconds:.1f} answers/s while typing, "
                  f"{len(sent) / response_seconds:.1f} answers/s through drain")
             if not direct:
                 print(f"memory ---- {len(switched_while_typing)} new worker(s) observed while typing; "
                       "this small case checks ordering, not a production rollover", flush=True)
-            step("pipelined requests keep their answers", not failures,
-                 f"{len(sent) + 1} answers, {len(failures)} errors: {failures[:2]}")
+            step("pipelined requests keep their answers", not failures and not duplicates,
+                 f"{len(sent) + 1} answers, {len(failures)} errors, "
+                 f"{len(duplicates)} duplicate answers: {failures[:2]}")
 
             fresh = Client(argv)
             try:
@@ -972,8 +1107,13 @@ def open_tabs_session(argv, direct):
                         message = client.read_message()
                         with state:
                             if message.get("method") == "textDocument/publishDiagnostics":
-                                verdicts[message["params"]["uri"]] = message["params"]
+                                uri = message["params"]["uri"]
+                                if uri in verdicts:
+                                    errors.append(f"duplicate verdict for {uri}")
+                                verdicts[uri] = message["params"]
                             elif "id" in message and ("result" in message or "error" in message):
+                                if message["id"] in answers:
+                                    errors.append(f"duplicate answer for {message['id']}")
                                 answers[message["id"]] = message
                             state.notify_all()
                 except (SystemExit, OSError, ValueError) as error:
@@ -1034,8 +1174,8 @@ def open_tabs_session(argv, direct):
             step("opening 25 tabs at once is bounded",
                  saved_peak > 0 and (direct or worker_samples[0] > 0) and saved_peak <= ceiling,
                  f"25 files, {sum(text.count(chr(10)) for _, text in documents)} lines, "
-                 f"tree peak {saved_peak} MB, bound {ceiling} MB, "
-                 f"proxy {proxy_start} to {saved_proxy} MB, {len(seen)} worker(s), "
+                 f"tree peak {saved_peak} MiB, bound {ceiling} MiB, "
+                 f"proxy {proxy_start} to {saved_proxy} MiB, {len(seen)} worker(s), "
                  f"sent in {sent_at - opened_at:.2f}s, answered in {elapsed:.2f}s")
             fresh = Client(argv)
             try:
@@ -1070,7 +1210,7 @@ def open_tabs_session(argv, direct):
             rested = tree_mb(client.proc.pid)
             step("opening tabs gives memory back after a pause",
                  0 < rested <= PACED_CEILING_MB,
-                 f"at rest {rested} MB, bound {PACED_CEILING_MB} MB")
+                 f"at rest {rested} MiB, bound {PACED_CEILING_MB} MiB")
             shutdown = client.request_nowait("shutdown", {})
             with state:
                 deadline = time.monotonic() + 30
@@ -1104,6 +1244,8 @@ def main():
         print("memory ---- driving `iyi lsp --worker`: one process, no "
               "retirement. This is the shape the bounds below rule out.")
     measured = rss_mb(os.getpid()) > 0
+    if not direct:
+        admission_negative()
     if "--workspace-only" in sys.argv:
         workspace_gate(argv, measured, direct)
         if FAILURES:
@@ -1122,6 +1264,12 @@ def main():
             sys.exit(1)
         return
     open_tabs_session(argv, direct)
+    if not direct:
+        admission_controls(argv)
+    if "--admission-only" in sys.argv:
+        if FAILURES:
+            sys.exit(1)
+        return
 
 
     peak, _, first, last, code = typing_session(argv)
@@ -1187,8 +1335,7 @@ def main():
         print(f"lsp memory: {len(FAILURES)} step(s) failed: "
               f"{', '.join(FAILURES)}")
         sys.exit(1)
-    print("lsp memory: a session's cost is what is open, not how long it "
-          "has been open")
+    print("lsp memory: measured editor workloads passed")
 
 
 if __name__ == "__main__":

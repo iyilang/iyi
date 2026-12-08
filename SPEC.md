@@ -8558,28 +8558,24 @@ than they fix. A collector on the compiler binary is the ancestor
 library III.9 spent a release shedding, and it taxes every one-shot
 build (the Makefile's own measure: 29% more peak memory). A second
 binary with a collector keeps the floor but adds an exception to it.
-What the daemon does needs neither: **analyse, work, exit, and let the
-next process be the forgetting.** So `iyi lsp` is two processes — a
-proxy that speaks the protocol and keeps the open buffers, and a worker
-(`iyi lsp --worker`, today's server unchanged) that compiles and is
-*retired*: when it has cost half a gigabyte, which it measures and says
-(`iyi/footprint`), or when the wire has been quiet for two seconds, so
-the replacement's first compile is paid out of the silence instead of
-the next keystroke. A worker with a request in flight is never retired,
-which is what keeps the code lens that runs the person's program from
-being killed to save memory. The result is a session whose cost is what
-is open rather than how long it has been open: the same forty edits
-peak at 518 MB and rest at **95–112 MB**, measured by
-`bench/lsp_memory.py`, whose `--direct` flag drives the single process
-so the numbers it rules out stay reproducible rather than remembered.
-Two properties fell out and are worth as much as the megabytes: a
-front-end crash is now one bad answer — whoever was waiting is told
-`-32603` and the next question is answered by a fresh worker, where
-before the session died with the process — and the proxy is small
-enough to be boring, because it parses four notifications and two
-requests and relays everything else as bytes, malformed frames
-included, so the protocol's refusals still come from the one place that
-implements them.
+What the daemon does needs neither: analyse, work, exit, and let the next
+process forget. `iyi lsp` is a proxy that speaks the protocol and keeps
+the open buffers, plus a worker (`iyi lsp --worker`) that compiles.
+The proxy admits one ordinary turn at a time and observes its private
+fence before admitting another. It retires an idle worker after reported
+memory growth crosses its threshold or after two seconds of quiet. A
+request still owed an answer keeps its worker alive, so a code lens
+running the person's program is not killed to save memory. A successor
+receives the dispatched buffer versions before it takes the next turn.
+
+For the forty-edit workload measured by `bench/lsp_memory.py`, the tree
+peaked at 518 MB and rested at 95-112 MB. The gate also drives a
+25-document restore and pipelined typing, checking answers, queueing and
+process-tree RSS. The queue stores waiting frames in the proxy; neither
+its size nor the memory used by one analysis has an absolute byte cap.
+A front-end crash reports `-32603` to requests it interrupted, and the
+next request can start a new worker. Malformed frames still reach the
+worker's protocol handler.
 
 #### 3. The rest of the verbs, and which are design consequences
 

@@ -30,6 +30,8 @@ pub class LowerPhi
   getter blocks : Array(Block)
   getter count : Int32
   getter exit_block : Block?
+  # Set by an inlined block call or yield whose address is wanted (BranchPhi#merges_address).
+  property address_wanted : Bool = false
 
   def initialize(@needs_value : Bool, @type : IrType?, @node_type : Type? = nil)
     @values = [] of Value
@@ -103,5 +105,9 @@ impl BranchPhi for LowerPhi
     t = @node_type
     raise "BUG: a block phi that merges a value has no analysed type (hosted phi.cr: node_type)" if t.nil?
     t
+  end
+
+  def merges_address : Bool
+    @address_wanted
   end
 end

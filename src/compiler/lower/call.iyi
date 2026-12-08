@@ -470,7 +470,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       func = target_def_fun(low, def_node, self_type, arg_types, ret, class_owner)
       emit_def_call(low, node, def_node, func, self_value, values, ret)
     else
-      codegen_call_with_block(low, node, block.as(Block), def_node, ret, self_type, self_value, arg_types, values, class_owner)
+      codegen_call_with_block(low, node, block.as(Block), def_node, ret, self_type, self_value, arg_types, values, class_owner, address)
     end
     return
   end
@@ -885,7 +885,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       # Hosted codegen_dispatch (call.cr:452-517) re-issues the call with its block for each arm: the arm's def
       # inlines with the block (codegen_call_with_block), and the arm's value joins the phi as the arm call's type.
       self_type = self_value.nil? ? nil : arm.receiver
-      codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, self_value, params, arm_values, arm_class_owner)
+      codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, self_value, params, arm_values, arm_class_owner, address)
     else
       self_type = self_value.nil? ? nil : arm.receiver
       emit_single_call(low, node, arm.definition, arm_ret, self_type, self_value, arm_class_owner, params, arm_values, address)
@@ -1249,7 +1249,9 @@ end
 # body is the call's value, merged by a phi (hosted `Phi.open(self, node)`, which always wants a value).
 # Passed-by-value results are merged by address.
 # A call whose type is NoReturn merges nothing: its body ends in `unreachable` (`NoReturnPhi`).
-pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Call, block : Block, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, arg_types : Array(Type), values : Array(Value), class_owner : Type?) : Nil
+# With *address* (the call is a receiver whose storage is wanted: visit_address), the body is lowered for its address,
+# as hosted's inlined body leaves it, so `yb { b.t }.bump` changes the field the block reads.
+pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Call, block : Block, def_node : Def, ret : Type, self_type : Type?, self_value : Value?, arg_types : Array(Type), values : Array(Value), class_owner : Type?, address : Bool = false) : Nil
   set_ensure_exception_handler(low, node)
   # The yielding def's own mark goes to the caller; its body's calls mark it as they are lowered inline.
   note_raises(low, 1) if def_raises?(low, def_node)
@@ -1321,6 +1323,8 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
     join = ret
   end
   phi = LowerPhi.new(true, merge, join)
+  # A `break` or `return` value joins the call's value: lowered for its address when the call's is wanted.
+  phi.address_wanted = address
   frame = LowerContext.new(caller.fun, caller.fun_type, def_context_type(self_type, class_owner), Hash(String, LowerVar).new)
   frame.block_node = block
   # Hosted call.cr:380-383: the inlined def's loops check as its caller's do, unless the def is `@[NoPreempt]`; the
@@ -1358,7 +1362,11 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
 
   reset_nilable_locals(low)
   low.needs_value = true
-  visit_node(low, def_node.body)
+  if address
+    visit_address(low, def_node.body)
+  else
+    visit_node(low, def_node.body)
+  end
   finish_block_call_body(low, phi, body_t.as(Type), ret)
   low.context = caller
   low.needs_value = wants

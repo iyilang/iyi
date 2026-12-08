@@ -1684,8 +1684,8 @@ fi
 # (pipeline_generic_merge_narrow), a generic struct merged into a virtual struct (pipeline_virtual_generic_struct),
 # responds_to? answered by generic classes (pipeline_responds_unbound), mutating calls dispatched over a union or
 # virtual struct field (pipeline_union_storage_dispatch) and mutating calls on a struct field read through parentheses,
-# `if`, `case`, `&&`, an assignment or a getter dispatched over a union of owners (pipeline_receiver_address). Each
-# prints what hosted's prints; its header says why.
+# `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro expansion, a yielding block call or a getter
+# dispatched over a union of owners (pipeline_receiver_address). Each prints what hosted's prints; its header says why.
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
 pipeline_receiver_address"
@@ -2158,9 +2158,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      receiver = lower_receiver(low, node, passed_by_value?(runtime_type))' \
     '      receiver = lower_receiver(low, node)' \
     -- prelude_mutation pipeline_union_storage_dispatch || status=1
-  # A struct field read through parentheses, `if`, `case`, `&&`, an assignment or a getter dispatched over a union of
-  # owners is the receiver's storage, as hosted passes the address through: each `bump` changes the field. Lowered as
-  # a value, the receiver is a copy and the field keeps its value.
+  # A struct field read through parentheses, `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro
+  # expansion, a yielding block call (its `return` and `next` too) or a getter dispatched over a union of owners is the
+  # receiver's storage, as hosted passes the address through: each `bump` changes the field. Lowered as a value, the
+  # receiver is a copy and the field keeps its value.
   prove_mutation "a parenthesized receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
     '      codegen_part(low, last_address && low.needs_value, exprs[i])' '      codegen_part(low, false, exprs[i])' \
     -- prelude_mutation pipeline_receiver_address || status=1
@@ -2179,6 +2180,24 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     -- prelude_mutation pipeline_receiver_address || status=1
   prove_mutation "a getter dispatched over a union of owners is a copy" "$REPO/src/compiler/lower/call.iyi" \
     'params, arm_values, address)' 'params, arm_values, false)' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a cast receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
+    '  cast_address = low.address_node == node.object_id' '  cast_address = false' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a macro expansion receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
+    '    macro_address = low.address_node == node.object_id' '    macro_address = false' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a yielding block call receiver is a copy" "$REPO/src/compiler/lower/call.iyi" \
+    '    visit_address(low, def_node.body)' '    visit_node(low, def_node.body)' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a yield receiver is the block's copy" "$REPO/src/compiler/lower/block.iyi" \
+    '  yield_address = low.address_node == node.object_id' '  yield_address = false' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a return or next value joins a block call as a copy" "$REPO/src/compiler/lower/block.iyi" \
+    '    if phi.merges_address' '    if false' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a typed declaration receiver is the declared copy" "$REPO/src/compiler/lower/lower.iyi" \
+    '  declared_address = low.address_node == node.object_id' '  declared_address = false' \
     -- prelude_mutation pipeline_receiver_address || status=1
   # GB(T) < GA(T) makes the unbound GA(T), which answers `m`: kept, the filter is GA(T)+, which has no type ids.
   prove_mutation "responds_to? keeps an unbound generic instance that answers" "$REPO/src/compiler/types/filtering.iyi" \

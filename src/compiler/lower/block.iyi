@@ -27,7 +27,7 @@ import compiler/ir/values::{Value}
 import compiler/ir/types::{IrType}
 import compiler/lower/cast::{assign, union_temp, upcast}
 import compiler/lower/context::{BranchPhi, Lowerer, LowerContext, LowerVar}
-import compiler/lower/fun::{block_ended?, visit_node}
+import compiler/lower/fun::{block_ended?, visit_node, visit_node_address}
 import compiler/lower/helpers::{llvm_nil}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
@@ -56,6 +56,10 @@ impl BranchPhi for NoReturnPhi
 
   def semantic_join_type : Type?
     nil
+  end
+
+  def merges_address : Bool
+    false
   end
 end
 
@@ -91,6 +95,9 @@ end
 # whose type is NoReturn never yields a value: its body is followed by `unreachable`, and so is the
 # yield.
 pub def lower_yield(low : Lowerer, node : Yield) : Nil
+  # The yield's address is wanted (an inlined body lowered for its address: codegen_call_with_block): the block body
+  # is lowered for its address too, as hosted's yield leaves the block's `@last`.
+  yield_address = low.address_node == node.object_id
   frame = low.current_context
   blk = frame.block_node
   if blk.nil?
@@ -164,6 +171,8 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
     merge = passed_by_value?(bt.as(Type)) ? low.module.types.ptr(0) : low.typer.llvm_type(bt.as(Type))
   end
   phi = LowerPhi.new(wants && !noreturn, merge, join)
+  # A `next` value joins the yield's value: lowered for its address when the yield's is wanted.
+  phi.address_wanted = yield_address && wants
 
   # The hosted `with_cloned_context(block_context)`: the body's context shares the block context's
   # variables and its return; `break` is the call's value, `next` is this yield's phi.
@@ -200,7 +209,11 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   low.needs_value = wants
   set_ensure_exception_handler(low, block)
   reset_nilable_locals(low)
-  visit_node(low, block.body)
+  if yield_address && wants
+    visit_node_address(low, block.body)
+  else
+    visit_node(low, block.body)
+  end
   if noreturn
     unless block_ended?(low)
       low.builder.unreachable
@@ -238,7 +251,11 @@ pub def branch_to_phi(low : Lowerer, phi : BranchPhi, exp : ASTNode?, target : A
   if e = exp
     wants = low.needs_value
     low.needs_value = true
-    visit_node(low, e)
+    if phi.merges_address
+      visit_node_address(low, e)
+    else
+      visit_node(low, e)
+    end
     low.needs_value = wants
     v = low.last
     raise "BUG: a branch's expression left no value (hosted codegen.cr: accept_control_expression)" if v.nil?

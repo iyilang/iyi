@@ -1,9 +1,11 @@
 # A mutating method called on a struct field read through a parenthesized expression, an `if`, ternary, `unless`,
-# `case`, `&&` or assignment, or through a getter dispatched over a union of owners (one of them included from a
-# module), changes the field, as hosted does: hosted carries a struct value as the address it lives at, its
-# Expressions, If and phi pass that address through, and an assignment leaves its value's (codegen_assign), so the
-# receiver is the field (bench/selfhost_pipeline_exercise.sh). A copy stays a copy: an assigned local, a getter whose
-# body is not the bare field, an array element, an argument and an `||` temporary.
+# `case`, `&&`, an assignment or typed declaration, an `.as` cast that keeps or narrows the type, a macro expansion, a
+# block call whose value is its yield (through `return`, `next` too), or through a getter dispatched over a union of
+# owners (one of them included from a module), changes the field, as hosted does: hosted carries a struct value as the
+# address it lives at, its Expressions, If, Cast, Yield and phis pass that address through, and an assignment leaves
+# its value's (codegen_assign), so the receiver is the field (bench/selfhost_pipeline_exercise.sh). A copy stays a
+# copy: an assigned local, a getter whose body is not the bare field, an array element, an argument, an `||`
+# temporary and an upcast.
 abstract struct SB
   abstract def val : Int32
   abstract def bump : Nil
@@ -83,6 +85,14 @@ def take(x : SA) : Int32
   x.val
 end
 
+def yb(&)
+  yield
+end
+
+def yr(&)
+  return yield
+end
+
 b = Box.new(SC.new(0), SA.new(0))
 c = Box.new(SA.new(0), SA.new(10))
 (b.t).bump
@@ -125,3 +135,16 @@ puts take(b.t)
 arr = [b.t]
 (true ? arr[0] : c.t).bump
 puts "copies #{b.t.val} #{y.val} #{arr[0].val}"
+b.s.as(SC).bump
+b.t.as(SA).bump
+b.@s.as(SB).bump
+b.t.as(SB).bump
+puts "cast #{b.s.val} #{b.t.val}"
+{% if true %}b.t{% end %}.bump
+puts "macro #{b.t.val}"
+yb { b.t }.bump
+yr { b.s }.bump
+yb { next b.t }.bump
+puts "yield #{b.t.val} #{b.s.val}"
+(z : SA = b.t).bump
+puts "declare #{b.t.val} #{z.val}"

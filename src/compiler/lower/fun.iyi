@@ -245,6 +245,13 @@ pub def visit_node(low : Lowerer, node : ASTNode) : Nil
   visitor.as(BodyVisit).visit_body(low, node)
 end
 
+# visit_node for the address a by-value value lives at (call.iyi visit_address), through the installed dispatch.
+pub def visit_node_address(low : Lowerer, node : ASTNode) : Nil
+  visitor = low.body_visitor
+  raise "BUG: the lowering has no node visitor installed (lower.iyi: codegen_program)" if visitor.nil?
+  visitor.as(BodyVisit).visit_address_body(low, node)
+end
+
 # Bodies this process finished emitting, per module. A probe that dies does not mark its
 # function, so a later probe must not reuse the leftover.
 FUN_EMISSION_DONE = Hash(UInt64, Hash(String, Bool)).new

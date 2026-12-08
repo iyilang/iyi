@@ -478,8 +478,10 @@ end
 pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   # Hosted cleanup lowers the expansion already visited by body typing.
   if node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
+    # The expansion stands for the macro, its address too (codegen_part).
+    macro_address = low.address_node == node.object_id
     if expanded = low.analysed.expansions[node]?
-      codegen_node(low, expanded)
+      codegen_part(low, macro_address, expanded)
       return
     end
     pending_visit_node("an unexpanded #{node_class_name(node)} after body typing")
@@ -984,6 +986,8 @@ end
 # and its final variable type, then evaluate and assign the initializer as codegen_assign does.
 # Without an initializer the declaration leaves nil.
 pub def codegen_declare_var(low : Lowerer, node : TypeDeclaration) : Nil
+  # As codegen_assign: the declaration leaves its value's `@last`, its address when the declaration's is wanted.
+  declared_address = low.address_node == node.object_id
   var_node = node.var.as(Var)
   decl = variable_storage_type(low, var_node)
   raise "BUG: the analysed program has no type for a declared variable (hosted codegen.cr: declare_var)" if decl.nil?
@@ -1005,7 +1009,7 @@ pub def codegen_declare_var(low : Lowerer, node : TypeDeclaration) : Nil
   end
   wants = low.needs_value
   low.needs_value = true
-  codegen_node(low, value.as(ASTNode))
+  codegen_part(low, declared_address, value.as(ASTNode))
   low.needs_value = wants
   v = low.last
   raise "BUG: the declared value left no value (hosted codegen.cr: codegen_assign)" if v.nil?
@@ -1738,6 +1742,10 @@ impl BodyVisit for CoreBody
   def visit_body(low : Lowerer, node : ASTNode) : Nil
     codegen_node(low, node)
   end
+
+  def visit_address_body(low : Lowerer, node : ASTNode) : Nil
+    visit_address(low, node)
+  end
 end
 
 # Hosted visit(Next): a captured block returns; a loop or yielded block branches.
@@ -1900,8 +1908,10 @@ pub def codegen_is_a(low : Lowerer, node : IsA) : Nil
 end
 
 # Evaluates a cast's operand. For a stored by-value union variable, returns its storage pointer
-# directly without emitting an extra load, matching the hosted `visit(Var)` for aggregates.
-def eval_cast_operand(low : Lowerer, obj : ASTNode, obj_type : Type) : Value?
+# directly without emitting an extra load, matching the hosted `visit(Var)` for aggregates. With *address* (the
+# cast's own address is wanted: visit_address), any operand is lowered for its address, which hosted visit(Cast)
+# keeps for the same type and narrows into for a downcast.
+def eval_cast_operand(low : Lowerer, obj : ASTNode, obj_type : Type, address : Bool = false) : Value?
   if obj.is_a?(Var) && passed_by_value?(obj_type)
     if lv = low.current_context.vars[obj.as(Var).name]?
       if !lv.already_loaded && TypeIndirection.remove_indirection(lv.type).full_name == obj_type.full_name
@@ -1911,7 +1921,7 @@ def eval_cast_operand(low : Lowerer, obj : ASTNode, obj_type : Type) : Value?
   end
   wants = low.needs_value
   low.needs_value = true
-  codegen_node(low, obj)
+  codegen_part(low, address, obj)
   low.needs_value = wants
   return nil if block_ended?(low)
   low.last
@@ -1920,10 +1930,13 @@ end
 # The hosted `visit(Cast)` (codegen.cr:1945-1986): pointer casts, upcasts,
 # and checked downcasts using the runtime type id.
 pub def codegen_cast(low : Lowerer, node : Cast) : Nil
+  # Hosted visit(Cast) keeps the operand's `@last` unless it upcasts: with the cast's address wanted,
+  # `b.s.as(SC).bump` changes the field.
+  cast_address = low.address_node == node.object_id
   obj_t = low.analysed.type_of?(node.obj)
   raise "BUG: Cast operand has no analysed type (hosted codegen.cr: visit(Cast))" if obj_t.nil?
   obj_type = TypeIndirection.remove_indirection(obj_t.as(Type))
-  val_opt = eval_cast_operand(low, node.obj, obj_type)
+  val_opt = eval_cast_operand(low, node.obj, obj_type, cast_address)
   return if val_opt.nil?
   last_value = val_opt.as(Value)
 

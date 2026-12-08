@@ -1022,11 +1022,9 @@ visibility_macro_check() {
 }
 if visibility_macro_check; then
   prove_mutation "an expanded macro is not lowered" "$REPO/src/compiler/lower/lower.iyi" \
-    '  if node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
-    if expanded = low.analysed.expansions[node]?
-      codegen_node(low, expanded)' \
-    '  if node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
-    if expanded = low.analysed.expansions[node]?
+    '    if expanded = low.analysed.expansions[node]?
+      codegen_part(low, macro_address, expanded)' \
+    '    if expanded = low.analysed.expansions[node]?
       nil' -- visibility_macro_check || status=1
 else
   echo "FAIL: wrapped macro fixture does not match the hosted module"

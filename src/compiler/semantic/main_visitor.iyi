@@ -9108,6 +9108,19 @@ pub class MainVisitor < TypeNodeHost
     a.object_id == b.object_id || a.full_name == b.full_name
   end
 
+  # Whether *arms* hold an instance of a generic subclass (GD(Int32) of `class GD(T) < GB(T)`) whose superclass
+  # GB(Int32) also has *twice*, a class the lookup met twice (`class K < GB(Int32)`), as a direct subclass.
+  def generic_sibling_arm?(arms : Array(Match), twice : Type) : Bool
+    kid = twice.is_a?(VirtualType) ? twice.as(VirtualType).base_type : twice
+    arms.any? do |arm|
+      owner = arm.owner.is_a?(VirtualType) ? arm.owner.as(VirtualType).base_type : arm.owner
+      next false unless owner.is_a?(GenericClassInstanceType)
+      parent = owner.as(GenericClassInstanceType).superclass
+      next false if parent.nil?
+      TypeQueries.subclasses(parent.as(Type)).any? { |sub| sub.object_id == kid.object_id }
+    end
+  end
+
   # Whether the call gained an arm for an owner its lookup over *receiver* now gives (an
   # implementer of *trait_type* when set, a subclass of a virtual receiver otherwise) and it
   # lacked.
@@ -9131,11 +9144,13 @@ pub class MainVisitor < TypeNodeHost
     end
     # Targets are kept per owner below; arms that share an owner with different defs dispatch on an argument. The
     # same owner and def twice is one class met twice (`class BoxKid < Box(Int32)` is a subclass of the instance
-    # and of the generic Box), which hosted's dispatch also tests twice.
+    # and of the generic Box), which hosted's dispatch also tests twice. Such a class K (`K < GB(Int32)`) next to an
+    # instance of a generic subclass (GD(Int32) of `class GD(T) < GB(T)`) stays refused: hosted's dispatch drops the
+    # call for GD(Int32) there (NEEDS.md), so no output is hosted's to match.
     owner_defs = Hash(String, Def).new
     arms.as(Array(Match)).each do |arm|
       if known = owner_defs[arm.owner.full_name]?
-        next if known.object_id == arm.definition.object_id
+        next if known.object_id == arm.definition.object_id && !generic_sibling_arm?(arms.as(Array(Match)), arm.owner)
         refuse_call(node, "not ported: the call #{node.name} dispatched on an argument #{late} (hosted semantic/call.cr Call#on_new_subclass)")
         return false
       end

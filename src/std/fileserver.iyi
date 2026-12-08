@@ -23,8 +23,8 @@
 # FileServer.serve("public", Request.new("GET", "/../etc/passwd", nil, none, "")).status # => 404
 # FileServer.serve("public", Request.new("GET", "/%2e%2e/secret", nil, none, "")).status # => 404
 # post = FileServer.serve("public", Request.new("POST", "/a.txt", nil, none, ""))
-# post.status          # => 405
-# post.header("Allow") # => "GET, HEAD"
+# post.status                                   # => 405
+# post.header("Allow")                          # => "GET, HEAD"
 # FileServer.byte_range("bytes=-500", 1000_i64) # => {500, 999}
 # ```
 #

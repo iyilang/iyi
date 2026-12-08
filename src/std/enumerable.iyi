@@ -5,15 +5,15 @@
 # import std/enumerable
 #
 # words = ["pear", "fig", "apple", "fig"]
-# words.map { |w| w.size }         # => [4, 3, 5, 3]
-# words.select { |w| w.size > 3 }  # => ["pear", "apple"]
+# words.map { |w| w.size }               # => [4, 3, 5, 3]
+# words.select { |w| w.size > 3 }        # => ["pear", "apple"]
 # words.find { |w| w.starts_with?("a") } # => "apple"
-# words.tally                      # => {"pear" => 1, "fig" => 2, "apple" => 1}
-# words.group_by { |w| w.size }    # => {4 => ["pear"], 3 => ["fig", "fig"], 5 => ["apple"]}
-# words.max_by { |w| w.size }      # => "apple"
-# words.sorted                     # => ["apple", "fig", "fig", "pear"]
-# [3, 1, 2].sum                    # => 6
-# [1, 2, 3, 4].each_slice(3)       # => [[1, 2, 3], [4]]
+# words.tally                            # => {"pear" => 1, "fig" => 2, "apple" => 1}
+# words.group_by { |w| w.size }          # => {4 => ["pear"], 3 => ["fig", "fig"], 5 => ["apple"]}
+# words.max_by { |w| w.size }            # => "apple"
+# words.sorted                           # => ["apple", "fig", "fig", "pear"]
+# [3, 1, 2].sum                          # => 6
+# [1, 2, 3, 4].each_slice(3)             # => [[1, 2, 3], [4]]
 # ```
 #
 # A type implements it with `type Elem` and one method, `each`, which
@@ -119,10 +119,10 @@ import std/traits::{Comparable, Num, Hashable}
 # end
 #
 # c = Countdown.new(3)
-# c.to_a            # => [3, 2, 1]
-# c.sum             # => 6
+# c.to_a              # => [3, 2, 1]
+# c.sum               # => 6
 # c.map { |x| x * 2 } # => [6, 4, 2]
-# c.first           # => 3
+# c.first             # => 3
 # ```
 pub trait Enumerable
   type Elem
@@ -168,8 +168,8 @@ pub trait Enumerable
   # ```iyi
   # import std/enumerable
   #
-  # [2, 4].all? { |x| x.even? }        # => true
-  # ([] of Int32).all? { |x| x > 99 }  # => true
+  # [2, 4].all? { |x| x.even? }       # => true
+  # ([] of Int32).all? { |x| x > 99 } # => true
   # ```
   def all?(& : Elem -> Bool) : Bool
     each { |e| return false unless yield e }
@@ -493,8 +493,8 @@ pub trait Enumerable
   # ```iyi
   # import std/enumerable
   #
-  # [1, 2, 3].reduce(10) { |acc, x| acc + x }       # => 16
-  # [1, 2].reduce("") { |acc, x| acc + x.to_s }     # => "12"
+  # [1, 2, 3].reduce(10) { |acc, x| acc + x }   # => 16
+  # [1, 2].reduce("") { |acc, x| acc + x.to_s } # => "12"
   # ```
   def reduce(initial : U, & : U, Elem -> U) : U forall U
     acc = initial
@@ -631,8 +631,8 @@ pub trait Enumerable
   # ```iyi
   # import std/enumerable
   #
-  # [1, 2, 3].sum           # => 6
-  # ([] of Float64).sum     # => 0.0
+  # [1, 2, 3].sum       # => 6
+  # ([] of Float64).sum # => 0.0
   # ```
   def sum : Elem where Elem : Num
     acc = Elem.zero
@@ -1040,8 +1040,8 @@ pub trait Enumerable
   # ```iyi
   # import std/enumerable
   #
-  # [1, 2, 3].reduce? { |a, b| a * b }        # => 6
-  # ([] of Int32).reduce? { |a, b| a * b }    # => nil
+  # [1, 2, 3].reduce? { |a, b| a * b }     # => 6
+  # ([] of Int32).reduce? { |a, b| a * b } # => nil
   # ```
   def reduce?(& : Elem, Elem -> Elem) : Elem?
     found = false

@@ -21,8 +21,8 @@
 #
 # storage = uninitialized ReferenceStorage(Point)
 # point = Point.unsafe_construct(pointerof(storage), 3, 4)
-# point.x                      # => 3
-# storage.to_reference.y       # => 4
+# point.x                # => 3
+# storage.to_reference.y # => 4
 # ```
 #
 # * `ReferenceStorage(T)`: the bytes, declared as a local, a field or an

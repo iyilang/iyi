@@ -7,14 +7,14 @@
 # import std/time::{Time, Span, Location}
 #
 # t = Time.utc(2024, 2, 29, 15, 30, 45)
-# t.to_rfc3339                         # => "2024-02-29T15:30:45Z"
-# t.to_s("%A %-d %B %Y, %H:%M")        # => "Thursday 29 February 2024, 15:30"
-# t.day_of_week.to_s                   # => "Thursday"
-# (t + Span.new(days: 1, hours: 9)).to_s # => "2024-03-02 00:30:45 UTC"
-# t.shift(years: 1).to_s               # => "2025-02-28 15:30:45 UTC"
-# Time.utc(2024, 3, 1) - t             # => 08:29:15
-# t.in(Location.fixed(19800)).to_s     # => "2024-02-29 21:00:45 +05:30"
-# Time.parse_utc("29/02/2024", "%d/%m/%Y") # => 2024-02-29 00:00:00Z
+# t.to_rfc3339                                               # => "2024-02-29T15:30:45Z"
+# t.to_s("%A %-d %B %Y, %H:%M")                              # => "Thursday 29 February 2024, 15:30"
+# t.day_of_week.to_s                                         # => "Thursday"
+# (t + Span.new(days: 1, hours: 9)).to_s                     # => "2024-03-02 00:30:45 UTC"
+# t.shift(years: 1).to_s                                     # => "2025-02-28 15:30:45 UTC"
+# Time.utc(2024, 3, 1) - t                                   # => 08:29:15
+# t.in(Location.fixed(19800)).to_s                           # => "2024-02-29 21:00:45 +05:30"
+# Time.parse_utc("29/02/2024", "%d/%m/%Y")                   # => 2024-02-29 00:00:00Z
 # Time.parse_rfc3339("2024-02-29T12:30:45+05:00").to_rfc3339 # => "2024-02-29T07:30:45Z"
 # ```
 #
@@ -137,9 +137,9 @@ import std/list::{List}
 # import std/time::{Time, DayOfWeek}
 #
 # day = Time.utc(2024, 2, 29).day_of_week
-# day.to_s        # => "Thursday"
-# day.value       # => 4
-# day.thursday?   # => true
+# day.to_s                   # => "Thursday"
+# day.value                  # => 4
+# day.thursday?              # => true
 # day == DayOfWeek::Thursday # => true
 # ```
 pub struct DayOfWeek
@@ -269,11 +269,11 @@ end
 # import std/time::{Span}
 #
 # span = Span.new(hours: 25, minutes: 3, seconds: 4)
-# span.to_s          # => "1.01:03:04"
-# span.days          # => 1
-# span.hours         # => 1
-# span.total_hours   # => 25.051111111111112
-# Span.milliseconds(1500).total_seconds # => 1.5
+# span.to_s                                 # => "1.01:03:04"
+# span.days                                 # => 1
+# span.hours                                # => 1
+# span.total_hours                          # => 25.051111111111112
+# Span.milliseconds(1500).total_seconds     # => 1.5
 # (Span.minutes(1) - Span.seconds(90)).to_s # => "-00:00:30"
 # ```
 #
@@ -308,7 +308,7 @@ pub struct Span
   # ```iyi
   # import std/time::{Span}
   #
-  # Span.new(days: 1, hours: -1).to_s           # => "23:00:00"
+  # Span.new(days: 1, hours: -1).to_s            # => "23:00:00"
   # Span.new(seconds: 1, milliseconds: 250).to_s # => "00:00:01.250000000"
   # ```
   def self.new(*, days : Int64 = 0_i64, hours : Int64 = 0_i64, minutes : Int64 = 0_i64, seconds : Int64 = 0_i64, milliseconds : Int64 = 0_i64, nanoseconds : Int64 = 0_i64) : Span
@@ -555,9 +555,9 @@ pub struct Span
   # ```iyi
   # import std/time::{Span}
   #
-  # Span.seconds(5).to_s           # => "00:00:05"
+  # Span.seconds(5).to_s                   # => "00:00:05"
   # Span.new(days: 2, nanoseconds: 1).to_s # => "2.00:00:00.000000001"
-  # Span.seconds(-90).to_s         # => "-00:01:30"
+  # Span.seconds(-90).to_s                 # => "-00:01:30"
   # ```
   def to_s : String
     # The parts are taken signed, as the accessors take them, and each is
@@ -1434,12 +1434,12 @@ end
 # import std/time::{Time, Location}
 #
 # t = Time.utc(2024, 2, 29, 15, 30, 45)
-# t.year                     # => 2024
-# t.hour                     # => 15
-# t.to_unix                  # => 1709220645
+# t.year    # => 2024
+# t.hour    # => 15
+# t.to_unix # => 1709220645
 # paris = t.in(Location.fixed(3600))
-# paris.hour                 # => 16
-# paris == t                 # => true
+# paris.hour # => 16
+# paris == t # => true
 # ```
 #
 # A `Time` holds the years an `Int32` names; making one outside them
@@ -1693,9 +1693,9 @@ pub struct Time
   # ```iyi
   # import std/time::{Time}
   #
-  # Time.utc(2024, 2, 29)                     # => 2024-02-29 00:00:00Z
+  # Time.utc(2024, 2, 29)                                # => 2024-02-29 00:00:00Z
   # Time.utc(2024, 2, 29, 15, 30, 45, 123).to_rfc3339(3) # => "2024-02-29T15:30:45.123Z"
-  # Time.utc(-1, 1, 1).to_rfc3339             # => "-0001-01-01T00:00:00Z"
+  # Time.utc(-1, 1, 1).to_rfc3339                        # => "-0001-01-01T00:00:00Z"
   # ```
   def self.utc(year : Int32, month : Int32, day : Int32, hour : Int32 = 0, minute : Int32 = 0, second : Int32 = 0, millisecond : Int32 = 0, nanosecond : Int32 = 0) : Time
     wall, fraction = wall_clock(year, month, day, hour, minute, second, millisecond, nanosecond)
@@ -1765,8 +1765,8 @@ pub struct Time
   # ```iyi
   # import std/time::{Time}
   #
-  # Time.unix(0)          # => 1970-01-01 00:00:00Z
-  # Time.unix(-1).to_s    # => "1969-12-31 23:59:59 UTC"
+  # Time.unix(0)       # => 1970-01-01 00:00:00Z
+  # Time.unix(-1).to_s # => "1969-12-31 23:59:59 UTC"
   # ```
   def self.unix(seconds : Int64, nanoseconds : Int32 = 0) : Time
     new(seconds, nanoseconds)
@@ -2114,7 +2114,7 @@ pub struct Time
   # import std/time::{Time}
   #
   # Time.utc(2024, 2, 29, 15, 30, 45, 123).to_unix_ms # => 1709220645123
-  # Time.unix_ms(-1).to_unix_ms                         # => -1
+  # Time.unix_ms(-1).to_unix_ms                       # => -1
   # ```
   def to_unix_ms : Int64
     ms = (@nanoseconds // 1000000).to_i64
@@ -2156,7 +2156,7 @@ pub struct Time
   # import std/time::{Time}
   #
   # span = Time.utc(2024, 3, 1) - Time.utc(2024, 2, 1)
-  # span.days                          # => 29
+  # span.days                                                   # => 29
   # (Time.utc(2024, 1, 1) - Time.utc(2024, 1, 1, 0, 0, 1)).to_s # => "-00:00:01"
   # ```
   def -(other : Time) : Span
@@ -2324,7 +2324,7 @@ pub struct Time
   # ```iyi
   # import std/time::{Time, Location}
   #
-  # Time.utc(2024, 1, 1, nanosecond: 5).inspect         # => "2024-01-01 00:00:00.000000005Z"
+  # Time.utc(2024, 1, 1, nanosecond: 5).inspect           # => "2024-01-01 00:00:00.000000005Z"
   # Time.utc(2024, 1, 1).in(Location.fixed(3600)).inspect # => "2024-01-01 01:00:00 +01:00"
   # ```
   def inspect : String
@@ -2554,8 +2554,8 @@ pub struct Time
   #
   # f = Time::Format.new("%a %d %b %Y %H:%M:%S %z")
   # t = Time.utc(2024, 2, 29, 15, 30, 45)
-  # f.format(t)                              # => "Thu 29 Feb 2024 15:30:45 +0000"
-  # f.parse("Thu 29 Feb 2024 17:30:45 +0200") # => 2024-02-29 15:30:45Z
+  # f.format(t)                                      # => "Thu 29 Feb 2024 15:30:45 +0000"
+  # f.parse("Thu 29 Feb 2024 17:30:45 +0200")        # => 2024-02-29 15:30:45Z
   # Time::Format.new("%F").parse("2024-02-29").class # => Std::Time::TimeParseError
   # Time::Format.new("%F", 0).parse("2024-02-29")    # => 2024-02-29 00:00:00Z
   # ```
@@ -2642,7 +2642,7 @@ pub struct Time
     #
     # t = Time.utc(2024, 2, 29, 15, 30)
     # Time::Format.new("%d.%m.%Y %H:%M %Z").format(t) # => "29.02.2024 15:30 UTC"
-    # Time::Format.new("%H:%M %z", 19800).format(t)    # => "21:00 +0530"
+    # Time::Format.new("%H:%M %z", 19800).format(t)   # => "21:00 +0530"
     # ```
     def format(time : Time) : String
       if offset = @offset
@@ -2677,8 +2677,8 @@ pub struct Time
     # import std/time::{Time}
     #
     # f = Time::Format.new("%Y-%m-%d %H:%M", 0)
-    # f.parse("2024-02-29 15:30")             # => 2024-02-29 15:30:00Z
-    # f.parse("2024-02-30 15:30").to_s        # => "2024-02 has days 1 to 29, not day 30 in \"2024-02-30 15:30\""
+    # f.parse("2024-02-29 15:30")               # => 2024-02-29 15:30:00Z
+    # f.parse("2024-02-30 15:30").to_s          # => "2024-02 has days 1 to 29, not day 30 in \"2024-02-30 15:30\""
     # f.parse("2024-02-29 15:30 and more").to_s # => "unexpected text after the time at byte 16 of \"2024-02-29 15:30 and more\""
     # ```
     def parse(string : String) : Time | TimeParseError
@@ -4046,8 +4046,8 @@ pub struct Time
       # import std/time::{Time}
       #
       # t = Time.utc(2024, 2, 29, 15, 30, 45, 123)
-      # Time::Format::RFC_3339.format(t, 3)        # => "2024-02-29T15:30:45.123Z"
-      # Time::Format::RFC_3339.format(t, 0, 3600)  # => "2024-02-29T16:30:45+01:00"
+      # Time::Format::RFC_3339.format(t, 3)       # => "2024-02-29T15:30:45.123Z"
+      # Time::Format::RFC_3339.format(t, 0, 3600) # => "2024-02-29T16:30:45+01:00"
       # ```
       def self.format(time : Time, fraction_digits : Int32 = 0, offset : Int32? = nil) : String
         at = offset || (time.offset % 60 == 0 ? time.offset : 0)
@@ -4077,7 +4077,7 @@ pub struct Time
       # import std/time::{Time}
       #
       # Time::Format::RFC_3339.parse("2024-02-29 12:30:45.5-08:00") # => 2024-02-29 20:30:45.500000000Z
-      # Time::Format::RFC_3339.parse("2024-02-29").class # => Std::Time::TimeParseError
+      # Time::Format::RFC_3339.parse("2024-02-29").class            # => Std::Time::TimeParseError
       # ```
       def self.parse(str : String) : Time | TimeParseError
         len = str.bytesize

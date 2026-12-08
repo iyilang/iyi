@@ -6,15 +6,15 @@
 #
 # q = Deque(Int32).new
 # q.push(2).push(3).unshift(1)
-# q          # => Deque{1, 2, 3}
-# q.shift    # => 1
-# q.pop      # => 3
-# q.pop?     # => 2
-# q.pop?     # => nil
+# q       # => Deque{1, 2, 3}
+# q.shift # => 1
+# q.pop   # => 3
+# q.pop?  # => 2
+# q.pop?  # => nil
 #
 # d = Deque.new([1, 2, 3, 4])
-# d[-1]                # => 4
-# d.rotated(1)         # => Deque{2, 3, 4, 1}
+# d[-1]               # => 4
+# d.rotated(1)        # => Deque{2, 3, 4, 1}
 # d.map { |x| x * 2 } # => [2, 4, 6, 8]
 # ```
 #
@@ -575,7 +575,7 @@ pub class Deque(T)
   # ```iyi
   # import std/deque::{Deque}
   #
-  # Deque{1, 2} == Deque{1, 2}         # => true
+  # Deque{1, 2} == Deque{1, 2}                        # => true
   # Deque{1, 2} == Deque(Int32?).new(2) { |i| i + 1 } # => true
   # ```
   def ==(other : Deque(U)) : Bool forall U

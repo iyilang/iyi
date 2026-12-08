@@ -3,10 +3,10 @@
 # ```iyi
 # import std/symbol
 #
-# :apple < :banana                 # => true
-# :pear <=> :fig                   # => 1
-# :"hello world".inspect           # => ":\"hello world\""
-# Symbol.needs_quotes?("valid?")   # => false
+# :apple < :banana               # => true
+# :pear <=> :fig                 # => 1
+# :"hello world".inspect         # => ":\"hello world\""
+# Symbol.needs_quotes?("valid?") # => false
 # ```
 #
 # Importing the module adds to every symbol:
@@ -56,8 +56,8 @@ struct ::Symbol
   # ```iyi
   # import std/symbol
   #
-  # :ok.inspect       # => ":ok"
-  # :"a-b".inspect    # => ":\"a-b\""
+  # :ok.inspect    # => ":ok"
+  # :"a-b".inspect # => ":\"a-b\""
   # ```
   def inspect : String
     val = to_s
@@ -97,10 +97,10 @@ struct ::Symbol
   # ```iyi
   # import std/symbol
   #
-  # Symbol.needs_quotes?("save!")  # => false
-  # Symbol.needs_quotes?("<=>")    # => false
-  # Symbol.needs_quotes?("2fast")  # => true
-  # Symbol.needs_quotes?("")       # => true
+  # Symbol.needs_quotes?("save!") # => false
+  # Symbol.needs_quotes?("<=>")   # => false
+  # Symbol.needs_quotes?("2fast") # => true
+  # Symbol.needs_quotes?("")      # => true
   # ```
   def self.needs_quotes?(string : String) : ::Bool
     case string
@@ -145,8 +145,8 @@ struct ::Symbol
   # ```iyi
   # import std/symbol
   #
-  # Symbol.needs_quotes_for_named_argument?("name")  # => false
-  # Symbol.needs_quotes_for_named_argument?("ok?")   # => true
+  # Symbol.needs_quotes_for_named_argument?("name") # => false
+  # Symbol.needs_quotes_for_named_argument?("ok?")  # => true
   # ```
   def self.needs_quotes_for_named_argument?(string : String) : ::Bool
     return true if string.empty? || string == "_"
@@ -172,8 +172,8 @@ struct ::Symbol
   # ```iyi
   # import std/symbol
   #
-  # Symbol.quote_for_named_argument("name")   # => "name"
-  # Symbol.quote_for_named_argument("a b")    # => "\"a b\""
+  # Symbol.quote_for_named_argument("name") # => "name"
+  # Symbol.quote_for_named_argument("a b")  # => "\"a b\""
   # ```
   def self.quote_for_named_argument(string : String) : String
     if needs_quotes_for_named_argument?(string)

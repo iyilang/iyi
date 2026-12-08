@@ -9,10 +9,10 @@
 # text = "12345678901234567890"
 # secret = (0...text.bytesize).map { |i| text.byte_at(i) }
 #
-# HOTP.code(secret, 1_i64)                 # => "287082"
-# TOTP.code(secret, 59_i64, 30, 8)         # => "94287082"
-# TOTP.verify(secret, "287082", 59_i64)    # => true
-# TOTP.verify(secret, "287083", 59_i64)    # => false
+# HOTP.code(secret, 1_i64)                                  # => "287082"
+# TOTP.code(secret, 59_i64, 30, 8)                          # => "94287082"
+# TOTP.verify(secret, "287082", 59_i64)                     # => true
+# TOTP.verify(secret, "287083", 59_i64)                     # => false
 # OTPAuth.totp(secret, "alice@example.com", "Example").to_s # => "otpauth://totp/Example:alice%40example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Example"
 # ```
 #
@@ -259,8 +259,8 @@ end
 #
 # text = "12345678901234567890"
 # secret = (0...text.bytesize).map { |i| text.byte_at(i) }
-# TOTP.code(secret, 1111111109_i64, 30, 8) # => "07081804"
-# TOTP.verify_step(secret, "081804", 1111111109_i64) # => 37037036
+# TOTP.code(secret, 1111111109_i64, 30, 8)                                # => "07081804"
+# TOTP.verify_step(secret, "081804", 1111111109_i64)                      # => 37037036
 # TOTP.verify_step(secret, "081804", 1111111109_i64, after: 37037036_i64) # => nil
 #
 # text256 = "12345678901234567890123456789012"
@@ -344,10 +344,10 @@ end
 #
 # uri = "otpauth://totp/ACME%20Co:john@example.com?secret=HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ&issuer=ACME%20Co&digits=8"
 # auth = OTPAuth.parse(uri).as(OTPAuth)
-# auth.issuer     # => "ACME Co"
-# auth.account    # => "john@example.com"
-# auth.digits     # => 8
-# auth.hotp?      # => false
+# auth.issuer                                                    # => "ACME Co"
+# auth.account                                                   # => "john@example.com"
+# auth.digits                                                    # => 8
+# auth.hotp?                                                     # => false
 # OTPAuth.parse("otpauth://totp/x?secret=MZXW6").is_a?(OTPError) # => true
 # ```
 pub struct OTPAuth

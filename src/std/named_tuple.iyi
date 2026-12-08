@@ -5,11 +5,11 @@
 # import std/named_tuple
 #
 # point = {x: 1, y: 2}
-# point[:x]                  # => 1
-# point["y"]                 # => 2
-# point[:z]?                 # => nil
+# point[:x]                 # => 1
+# point["y"]                # => 2
+# point[:z]?                # => nil
 # point.merge({y: 5, z: 9}) # => {x: 1, y: 5, z: 9}
-# point.to_h                 # => {x => 1, y => 2}
+# point.to_h                # => {x => 1, y => 2}
 # ```
 #
 # A named tuple's keys and their types are fixed when the program is

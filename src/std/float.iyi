@@ -5,16 +5,16 @@
 # ```iyi
 # import std/float
 #
-# x = 1.5_f32 * 3              # => 4.5
-# 0.1_f32                      # => 0.1
-# 0.1_f32.to_f64               # => 0.10000000149011612
-# (-7.5) % 2.0                 # => 0.5
-# (-7.5).remainder(2.0)        # => -1.5
-# (-7.5) // 2.0                # => -4.0
-# 255.5_f32.to_u8              # => 255
-# 1e300.to_f32                 # => Infinity
-# Float64::INFINITY.infinite?  # => 1
-# 7 / 2                        # => 3.5
+# x = 1.5_f32 * 3             # => 4.5
+# 0.1_f32                     # => 0.1
+# 0.1_f32.to_f64              # => 0.10000000149011612
+# (-7.5) % 2.0                # => 0.5
+# (-7.5).remainder(2.0)       # => -1.5
+# (-7.5) // 2.0               # => -4.0
+# 255.5_f32.to_u8             # => 255
+# 1e300.to_f32                # => Infinity
+# Float64::INFINITY.infinite? # => 1
+# 7 / 2                       # => 3.5
 # ```
 #
 # The prelude's float is `Float64`: `1.5`, arithmetic, comparisons,
@@ -649,9 +649,9 @@ struct ::Float32
   # ```iyi
   # import std/float
   #
-  # 1.5_f32 ** 2    # => 2.25
-  # 2.0_f32 ** -1   # => 0.5
-  # 2.0_f32 ** 128  # => Infinity
+  # 1.5_f32 ** 2   # => 2.25
+  # 2.0_f32 ** -1  # => 0.5
+  # 2.0_f32 ** 128 # => Infinity
   # ```
   def **(exponent : Int32) : Float32
     (to_f64 ** exponent).to_f32
@@ -664,8 +664,8 @@ struct ::Float32
   # ```iyi
   # import std/float
   #
-  # 0.1_f32.to_s     # => "0.1"
-  # 1e20_f32.to_s    # => "1.0e+20"
+  # 0.1_f32.to_s  # => "0.1"
+  # 1e20_f32.to_s # => "1.0e+20"
   # ```
   def to_s : String
     Std::Float::Float32Text.text(Std::Float::Float32Text.bits_of(self))

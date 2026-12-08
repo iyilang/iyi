@@ -6,12 +6,12 @@
 # ```iyi
 # import std/mime::{MIME}
 #
-# MIME.from_extension("index.HTML")        # => "text/html"
-# MIME.from_extension("photo.raw")         # => "application/octet-stream"
-# MIME.from_extension?("README")           # => nil
-# MIME.extensions("text/html")             # => [".htm", ".html"]
-# MIME.compressible?("image/svg+xml")      # => true
-# MIME.with_charset("application/json")    # => "application/json; charset=utf-8"
+# MIME.from_extension("index.HTML")     # => "text/html"
+# MIME.from_extension("photo.raw")      # => "application/octet-stream"
+# MIME.from_extension?("README")        # => nil
+# MIME.extensions("text/html")          # => [".htm", ".html"]
+# MIME.compressible?("image/svg+xml")   # => true
+# MIME.with_charset("application/json") # => "application/json; charset=utf-8"
 # MIME.parse?(%(Text/HTML; Charset="utf-8"))
 # # => {"text/html", {"charset" => "utf-8"}}
 # ```
@@ -262,9 +262,9 @@ pub struct MIME
   # ```iyi
   # import std/mime::{MIME}
   #
-  # MIME.compressible?("text/css")              # => true
-  # MIME.compressible?("application/ld+json")   # => true
-  # MIME.compressible?("image/png")             # => false
+  # MIME.compressible?("text/css")            # => true
+  # MIME.compressible?("application/ld+json") # => true
+  # MIME.compressible?("image/png")           # => false
   # ```
   def self.compressible?(media_type : String) : Bool
     essence = essence_of(media_type)

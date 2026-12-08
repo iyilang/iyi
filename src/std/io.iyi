@@ -342,11 +342,11 @@ end
 #
 # io = Memory.new
 # io << "hello\n" << "world\n"
-# io.to_s         # => "hello\nworld\n"
+# io.to_s # => "hello\nworld\n"
 # io.rewind
-# io.read_line    # => "hello\n"
+# io.read_line              # => "hello\n"
 # io.read_line(chomp: true) # => "world"
-# io.read_line    # => nil
+# io.read_line              # => nil
 # ```
 pub class Memory < IyiIO
   @buffer : Pointer(UInt8)

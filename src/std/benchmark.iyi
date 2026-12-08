@@ -60,8 +60,8 @@ import std/format::{sprintf, printf}
 # import std/benchmark::{Benchmark}
 #
 # tms = Benchmark.measure("noop") { }
-# tms.label        # => "noop"
-# tms.real >= 0.0  # => true
+# tms.label       # => "noop"
+# tms.real >= 0.0 # => true
 # ```
 pub class Benchmark
   # A table of single runs: `Benchmark.bm` hands a `BM::Job` to its block,

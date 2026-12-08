@@ -12,7 +12,7 @@
 # router.handle("POST /users/") { |req, params| Response.new(201) }
 #
 # get = Request.new("GET", "/users/42", nil, {"Host" => "example.com"}, "")
-# router.call(get).body  # => "user 42"
+# router.call(get).body # => "user 42"
 # deep = Request.new("GET", "/files/a/b.txt", nil, {} of String => String, "")
 # router.call(deep).body # => "a/b.txt"
 #
@@ -148,7 +148,7 @@ import std/shared_proc::{SharedProc}
 #
 # refused = Pattern.parse("GET /a/{id}/{id}")
 # refused.is_a?(RouterError) # => true
-# refused.to_s # => "Router: \"GET /a/{id}/{id}\" is not a pattern: two wildcards are named \"id\""
+# refused.to_s               # => "Router: \"GET /a/{id}/{id}\" is not a pattern: two wildcards are named \"id\""
 # ```
 pub struct RouterError
   # The sentence saying which pattern was refused and why.
@@ -180,8 +180,8 @@ end
 # import std/router::{Pattern}
 #
 # pattern = Pattern.parse("GET example.com/posts/{year}/{slug...}").as(Pattern)
-# pattern.method # => "GET"
-# pattern.host   # => "example.com"
+# pattern.method                           # => "GET"
+# pattern.host                             # => "example.com"
 # pattern.match("/posts/2026/hello/world") # => {"year" => "2026", "slug" => "hello/world"}
 # pattern.match("/posts/2026")             # => nil
 # pattern.matches_method?("HEAD")          # => true
@@ -248,7 +248,7 @@ pub class Pattern
   # ```iyi
   # import std/router::{Pattern, RouterError}
   #
-  # Pattern.parse("POST /items/{id}").to_s # => "POST /items/{id}"
+  # Pattern.parse("POST /items/{id}").to_s      # => "POST /items/{id}"
   # Pattern.parse("/a/../b").is_a?(RouterError) # => true
   # Pattern.parse("/x{id}").is_a?(RouterError)  # => true
   # ```
@@ -448,7 +448,7 @@ pub class Pattern
   #
   # a = Pattern.parse("/a/{x}").as(Pattern)
   # b = Pattern.parse("/{y}/b").as(Pattern)
-  # a.conflict(b) # => "Router: \"/a/{x}\" conflicts with \"/{y}/b\": both match \"/a/b\", and neither is more specific than the other"
+  # a.conflict(b)                                 # => "Router: \"/a/{x}\" conflicts with \"/{y}/b\": both match \"/a/b\", and neither is more specific than the other"
   # a.conflict(Pattern.parse("/a/b").as(Pattern)) # => nil
   # ```
   def conflict(other : Pattern) : String?

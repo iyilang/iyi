@@ -12,8 +12,8 @@
 # File.write(File.join(root, "src/main.iyi"), "")
 # File.write(File.join(root, "README"), "")
 #
-# Dir.children(root).sorted        # => ["README", "src"]
-# Dir.exists?(File.join(root, "src")) # => true
+# Dir.children(root).sorted                                                  # => ["README", "src"]
+# Dir.exists?(File.join(root, "src"))                                        # => true
 # Dir.glob(File.join(root, "**/*.iyi")) == [File.join(root, "src/main.iyi")] # => true
 # FileUtils.rm_rf(root)
 # ```
@@ -712,8 +712,8 @@ pub class Dir
   # ```iyi
   # import std/dir::{Dir}
   #
-  # Dir.exists?(Dir.tempdir)               # => true
-  # Dir.exists?("/no/such/iyi-doc/place")  # => false
+  # Dir.exists?(Dir.tempdir)              # => true
+  # Dir.exists?("/no/such/iyi-doc/place") # => false
   # ```
   @[Effect(:file_stat)]; def self.exists?(path : String | Path) : Bool
     p = path.to_s
@@ -798,7 +798,7 @@ pub class Dir
   # root = File.join(Dir.tempdir, "iyi-doc-mkdir-p")
   # Dir.mkdir_p(File.join(root, "a/b/c"))
   # Dir.exists?(File.join(root, "a/b/c")) # => true
-  # Dir.mkdir_p(File.join(root, "a/b/c"))  # already there: nothing happens
+  # Dir.mkdir_p(File.join(root, "a/b/c")) # already there: nothing happens
   # FileUtils.rm_rf(root)
   # ```
   @[Effect(:file_write, :mkdir)]

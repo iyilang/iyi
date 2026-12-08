@@ -5,15 +5,15 @@
 # import std/slice::{Slice, Bytes}
 #
 # s = Slice.new(4) { |i| i * 10 }
-# s           # => Slice[0, 10, 20, 30]
-# s[-1]       # => 30
-# s[4]?       # => nil
+# s     # => Slice[0, 10, 20, 30]
+# s[-1] # => 30
+# s[4]? # => nil
 # tail = s + 2
-# tail        # => Slice[20, 30]
+# tail # => Slice[20, 30]
 # tail[0] = 7
-# s           # => Slice[0, 10, 7, 30]
-# s[1..2]     # => Slice[10, 7]
-# s.sum       # => 47
+# s       # => Slice[0, 10, 7, 30]
+# s[1..2] # => Slice[10, 7]
+# s.sum   # => 47
 #
 # Bytes.of("Hi")           # => Bytes[72, 105]
 # Bytes.of("Hi").hexstring # => "4869"
@@ -131,7 +131,7 @@ pub struct Slice(T)
   # ```iyi
   # import std/slice::{Slice}
   #
-  # Slice.new(3, 7) # => Slice[7, 7, 7]
+  # Slice.new(3, 7)                                # => Slice[7, 7, 7]
   # Slice.new(2, true, read_only: true).read_only? # => true
   # ```
   def self.new(size : Int32, value : T, *, read_only : Bool = false) : Slice(T)
@@ -204,9 +204,9 @@ pub struct Slice(T)
   # ```iyi
   # import std/slice::{Bytes}
   #
-  # Bytes.of("GET")           # => Bytes[71, 69, 84]
-  # Bytes.of("").empty?       # => true
-  # Bytes.of("é").size        # => 2
+  # Bytes.of("GET")     # => Bytes[71, 69, 84]
+  # Bytes.of("").empty? # => true
+  # Bytes.of("é").size  # => 2
   # ```
   def self.of(text : String) : Slice(UInt8)
     Slice(UInt8).new(text.to_unsafe, text.bytesize, read_only: true)
@@ -392,7 +392,7 @@ pub struct Slice(T)
   # import std/slice::{Slice}
   #
   # s = Slice.new(3, 0)
-  # s[0..5]? # => nil
+  # s[0..5]?   # => nil
   # s[-2..-1]? # => Slice[0, 0]
   # ```
   def []?(range : Range(Int32, Int32)) : Slice(T)?
@@ -732,8 +732,8 @@ pub struct Slice(T)
   # import std/slice::{Slice}
   #
   # s = Slice.new(2, 0)
-  # s.same?(s + 0)  # => true
-  # s.same?(s.dup)  # => false
+  # s.same?(s + 0) # => true
+  # s.same?(s.dup) # => false
   # ```
   def same?(other : Slice(T)) : Bool
     @pointer.address == other.to_unsafe.address && @size == other.size
@@ -750,7 +750,7 @@ pub struct Slice(T)
   # ```iyi
   # import std/slice::{Slice}
   #
-  # Slice.new(2, 1) == Slice.new(2, 1)    # => true
+  # Slice.new(2, 1) == Slice.new(2, 1)     # => true
   # Slice.new(2, 1) == Slice.new(2, 1_i64) # => false
   # ```
   def ==(other : Slice(T)) : Bool

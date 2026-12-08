@@ -9,11 +9,11 @@
 # events = [] of Event
 # parser.feed("event: tick\nid: 7\ndata: one\ndata: two\n\n: keep-alive\nda") { |e| events << e }
 # parser.feed("ta: three\n\n") { |e| events << e }
-# events.size        # => 2
-# events[0].event    # => "tick"
-# events[0].data     # => "one\ntwo"
-# events[1].event    # => "message"
-# events[1].id       # => "7"
+# events.size          # => 2
+# events[0].event      # => "tick"
+# events[0].data       # => "one\ntwo"
+# events[1].event      # => "message"
+# events[1].id         # => "7"
 # parser.last_event_id # => "7"
 # ```
 #
@@ -223,9 +223,9 @@ end
 # parser.feed("retry: 2500\r\ndata: a\r") { |e| data << e.data }
 # parser.feed("\n\r\ndata: unfinished") { |e| data << e.data }
 # parser.finish
-# data              # => ["a"]
-# parser.retry      # => 2500
-# parser.dispatched # => 1
+# data                 # => ["a"]
+# parser.retry         # => 2500
+# parser.dispatched    # => 1
 # parser.last_event_id # => "5"
 # ```
 pub class EventParser
@@ -495,7 +495,7 @@ end
 # ```iyi
 # import std/sse::{SSE}
 #
-# SSE.event_stream?("Text/Event-Stream; charset=utf-8") # => true
+# SSE.event_stream?("Text/Event-Stream; charset=utf-8")            # => true
 # SSE.stream { |events| events.send("hi") }.header("Content-Type") # => "text/event-stream"
 # ```
 pub struct SSE

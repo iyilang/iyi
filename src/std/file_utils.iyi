@@ -13,8 +13,8 @@
 # File.write(File.join(root, "src/a.txt"), "hello")
 #
 # FileUtils.cp_r(File.join(root, "src"), File.join(root, "copy"))
-# File.read(File.join(root, "copy/a.txt")) # => "hello"
-# Dir.children(File.join(root, "copy")).sorted # => ["a.txt", "sub"]
+# File.read(File.join(root, "copy/a.txt"))                                            # => "hello"
+# Dir.children(File.join(root, "copy")).sorted                                        # => ["a.txt", "sub"]
 # FileUtils.compare_file(File.join(root, "src/a.txt"), File.join(root, "copy/a.txt")) # => true
 #
 # FileUtils.rm_rf(root)

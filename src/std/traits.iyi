@@ -11,10 +11,10 @@
 #   best
 # end
 #
-# largest([3, 7, 2])        # => 7
-# largest(["pear", "fig"])  # => "pear"
-# 5.clamp(1, 3)             # => 3
-# Int64.one                 # => 1
+# largest([3, 7, 2])       # => 7
+# largest(["pear", "fig"]) # => "pear"
+# 5.clamp(1, 3)            # => 3
+# Int64.one                # => 1
 # ```
 #
 # * `Comparable`: implement `<=>` and get `<`, `<=`, `>`, `>=`, `==`,
@@ -78,7 +78,7 @@ import std/tuple
 #   end
 # end
 #
-# Version.new(1, 2) < Version.new(1, 10)  # => true
+# Version.new(1, 2) < Version.new(1, 10)                           # => true
 # Version.new(2, 0).between?(Version.new(1, 0), Version.new(3, 0)) # => true
 # ```
 pub trait Comparable
@@ -189,7 +189,7 @@ end
 # end
 #
 # Money.new(250_i64).add(Money.new(5_i64)).cents # => 255
-# Money.zero.cents                                # => 0
+# Money.zero.cents                               # => 0
 # ```
 pub trait Num : Comparable
   # Class-level requirements. `Enumerable#sum` and `#product` need an additive

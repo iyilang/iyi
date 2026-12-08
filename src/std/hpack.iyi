@@ -16,12 +16,12 @@
 # block = encoder.encode(fields)
 # block[0] # => 130
 # decoded = decoder.decode(block).as(Array(HeaderField))
-# decoded.map(&.to_s) # => [":method: GET", ":path: /index.html", "custom-key: custom-value", "authorization: secret"]
+# decoded.map(&.to_s)      # => [":method: GET", ":path: /index.html", "custom-key: custom-value", "authorization: secret"]
 # decoded[3].never_indexed # => true
 #
 # # The second block is smaller: custom-key is in both tables now.
 # again = encoder.encode([HeaderField.new("custom-key", "custom-value")])
-# again.size # => 1
+# again.size                                            # => 1
 # decoder.decode(again).as(Array(HeaderField))[0].value # => "custom-value"
 # ```
 #
@@ -137,8 +137,8 @@ end
 # import std/hpack::{HeaderField}
 #
 # field = HeaderField.new("content-type", "text/html")
-# field.to_s # => "content-type: text/html"
-# field.size # => 53
+# field.to_s                                            # => "content-type: text/html"
+# field.size                                            # => 53
 # field == HeaderField.new("content-type", "text/html") # => true
 # ```
 pub struct HeaderField
@@ -359,10 +359,10 @@ end
 # table = DynamicTable.new(100)
 # table.add("a", "1")
 # table.add("b", "2")
-# table.size   # => 68
+# table.size                        # => 68
 # table.get(1).as(HeaderField).name # => "b"
 # table.add("c", "3")
-# table.length # => 2
+# table.length         # => 2
 # table.find("a", "1") # => {0, false}
 # table.set_max_size(0)
 # table.empty? # => true
@@ -579,8 +579,8 @@ end
 # ```iyi
 # import std/hpack::{Integer}
 #
-# Integer.encode(10_u64, 5).to_a   # => [10]
-# Integer.encode(1337_u64, 5).to_a # => [31, 154, 10]
+# Integer.encode(10_u64, 5).to_a                    # => [10]
+# Integer.encode(1337_u64, 5).to_a                  # => [31, 154, 10]
 # Integer.decode(Integer.encode(1337_u64, 5), 0, 5) # => {1337, 3}
 # ```
 pub class Integer
@@ -690,9 +690,9 @@ HUFFMAN_SYMBOL = [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
 # import std/hpack::{Huffman}
 #
 # coded = Huffman.encode("www.example.com")
-# coded.size                             # => 12
+# coded.size                              # => 12
 # Huffman.encoded_size("www.example.com") # => 12
-# Huffman.decode(coded)                  # => "www.example.com"
+# Huffman.decode(coded)                   # => "www.example.com"
 # ```
 pub class Huffman
   # Appends *input*'s bytes, coded and padded to a byte, to *buffer*.
@@ -817,7 +817,7 @@ end
 #
 # block = Encoder.new.encode([HeaderField.new("x-a", "1"), HeaderField.new("x-b", "2")])
 # small = Decoder.new(max_header_count: 1)
-# small.decode(block).as(HpackError).message # => "Decompression bomb: header count limit 1 exceeded"
+# small.decode(block).as(HpackError).message            # => "Decompression bomb: header count limit 1 exceeded"
 # Decoder.new.decode(block).as(Array(HeaderField)).size # => 2
 # ```
 pub class Decoder

@@ -29,7 +29,7 @@ module std/errno
 # ```iyi
 # import std/errno::{Errno}
 #
-# Errno::EEXIST == Errno::EEXIST # => true
+# Errno::EEXIST == Errno::EEXIST                  # => true
 # Errno::EAGAIN.value == Errno::EWOULDBLOCK.value # => true
 # ```
 pub enum Errno
@@ -201,8 +201,8 @@ pub enum Errno
   # ```iyi
   # import std/errno::{Errno}
   #
-  # Errno::EACCES.message    # => "Permission denied"
-  # Errno::NONE.message      # => "Success"
+  # Errno::EACCES.message # => "Permission denied"
+  # Errno::NONE.message   # => "Success"
   # ```
   def message : String
     case self

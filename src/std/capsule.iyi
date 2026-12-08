@@ -7,15 +7,15 @@
 # import std/slice::{Bytes}
 # import std/capsule::{VarInt, Capsule, CapsuleType, CapsuleReader, HttpDatagram}
 #
-# VarInt.encode(37_u64)                    # => Bytes[37]
-# VarInt.decode(Bytes.of("\x7b\xbd"))     # => {15293, 2}
+# VarInt.encode(37_u64)               # => Bytes[37]
+# VarInt.decode(Bytes.of("\x7b\xbd")) # => {15293, 2}
 #
 # capsule = Capsule.new(CapsuleType::DATAGRAM, Bytes.of("hi"))
-# capsule.encode.to_a                      # => [0, 2, 104, 105]
+# capsule.encode.to_a                         # => [0, 2, 104, 105]
 # CapsuleReader.read_all(capsule.encode).size # => 1
 #
 # datagram = HttpDatagram.from_stream_id(8_u64, Bytes.of("hi"))
-# datagram.encode.to_a                     # => [2, 104, 105]
+# datagram.encode.to_a # => [2, 104, 105]
 # ```
 #
 # The names to reach for:
@@ -92,11 +92,11 @@ import std/slice::{Slice, Bytes}
 # import std/slice::{Bytes}
 # import std/capsule::{VarInt}
 #
-# VarInt.encode(151288809941952652_u64).to_a # => [194, 25, 124, 94, 255, 20, 232, 140]
-# VarInt.encode(37_u64, 2).to_a               # => [64, 37]
-# VarInt.decode(VarInt.encode(37_u64, 2))     # => {37, 2}
+# VarInt.encode(151288809941952652_u64).to_a             # => [194, 25, 124, 94, 255, 20, 232, 140]
+# VarInt.encode(37_u64, 2).to_a                          # => [64, 37]
+# VarInt.decode(VarInt.encode(37_u64, 2))                # => {37, 2}
 # VarInt.decode?(VarInt.encode(37_u64, 2), strict: true) # => nil
-# VarInt.decode?(Bytes.of("\x40"))            # => nil
+# VarInt.decode?(Bytes.of("\x40"))                       # => nil
 # ```
 pub struct VarInt
   # Maximum value representable in a QUIC 62-bit variable-length integer: 2^62 - 1.
@@ -272,8 +272,8 @@ end
 # d = HttpDatagram.from_stream_id(4_u64, Bytes.of("ping"))
 # d.quarter_stream_id # => 1
 # back, used = HttpDatagram.decode(d.encode)
-# back.stream_id      # => 4
-# used                # => 5
+# back.stream_id                     # => 4
+# used                               # => 5
 # HttpDatagram.decode?(Bytes.new(0)) # => nil
 # ```
 pub struct HttpDatagram
@@ -411,13 +411,13 @@ end
 # import std/capsule::{Capsule, CapsuleType}
 #
 # c = Capsule.new(CapsuleType::DATAGRAM, Bytes.of("abc"))
-# c.encode.to_a        # => [0, 3, 97, 98, 99]
-# c.datagram?          # => true
+# c.encode.to_a # => [0, 3, 97, 98, 99]
+# c.datagram?   # => true
 # back, used = Capsule.decode(c.encode)
-# back.value.to_a      # => [97, 98, 99]
-# used                 # => 5
+# back.value.to_a                              # => [97, 98, 99]
+# used                                         # => 5
 # Capsule.new(0x17_u64, Bytes.new(0)).unknown? # => true
-# Capsule.decode?(Bytes.of("\x00\x05ab")) # => nil
+# Capsule.decode?(Bytes.of("\x00\x05ab"))      # => nil
 # ```
 pub struct Capsule
   @capsule_type : UInt64
@@ -631,10 +631,10 @@ end
 # ```iyi
 # import std/capsule::{ExtendedConnect}
 #
-# ExtendedConnect.settings_id # => 8
+# ExtendedConnect.settings_id                                                           # => 8
 # ExtendedConnect.valid_request?("CONNECT", "websocket", "https", "a.example", "/chat") # => true
 # ExtendedConnect.valid_request?("CONNECT", nil, "https", "a.example", "/chat")         # => false
-# ExtendedConnect.valid_response?(200) # => true
+# ExtendedConnect.valid_response?(200)                                                  # => true
 # ```
 pub struct ExtendedConnect
   # Setting identifier enabling Extended CONNECT protocol negotiation.
@@ -685,7 +685,7 @@ end
 # ```iyi
 # import std/capsule::{CapsuleProtocol}
 #
-# CapsuleProtocol.header_name  # => "Capsule-Protocol"
+# CapsuleProtocol.header_name                                 # => "Capsule-Protocol"
 # CapsuleProtocol.valid_header?("capsule-protocol", "?1;a=2") # => true
 # CapsuleProtocol.valid_header?("Capsule-Protocol", "?0")     # => false
 # ```

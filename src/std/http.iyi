@@ -115,8 +115,8 @@
 # request.form["q"] # => "iyi"
 # request.cookies   # => {"theme" => "dark", "lang" => "en"}
 #
-# HTTP.format_request("GET", "/", "example.com") # => "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"
-# Response.new(404).reason # => "Not Found"
+# HTTP.format_request("GET", "/", "example.com")          # => "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"
+# Response.new(404).reason                                # => "Not Found"
 # MultipartBuilder.new("XyZ").field("name", "iyi").finish # => "--XyZ\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\niyi\r\n--XyZ--\r\n"
 # ```
 #
@@ -1864,7 +1864,7 @@ end
 # import std/http::{Server, Response}
 #
 # Server.format_response(Response.new(200, "hi"), false, false) # => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nhi"
-# Server.parse_request("GET / HTTP/1.1\r\n").request # => nil
+# Server.parse_request("GET / HTTP/1.1\r\n").request            # => nil
 # ```
 pub struct Server
   # A request too large to be a request, by default: 1 MiB of headers,
@@ -3407,12 +3407,12 @@ end
 # ```iyi
 # import std/http::{HTTP}
 #
-# HTTP.same_name?("Content-Type", "content-type") # => true
-# HTTP.token?("X-Request-Id")                      # => true
-# HTTP.has_token?("keep-alive, Upgrade", "upgrade") # => true
-# HTTP.cookie_pairs("a=1; b=2")                    # => {"a" => "1", "b" => "2"}
-# HTTP.content_length("42")                        # => 42
-# HTTP.reason_for(503)                             # => "Service Unavailable"
+# HTTP.same_name?("Content-Type", "content-type")                       # => true
+# HTTP.token?("X-Request-Id")                                           # => true
+# HTTP.has_token?("keep-alive, Upgrade", "upgrade")                     # => true
+# HTTP.cookie_pairs("a=1; b=2")                                         # => {"a" => "1", "b" => "2"}
+# HTTP.content_length("42")                                             # => 42
+# HTTP.reason_for(503)                                                  # => "Service Unavailable"
 # HTTP.proxy_for("http://example.com/", "proxy:3128", nil, "localhost") # => "http://proxy:3128"
 # ```
 pub struct HTTP
@@ -4839,7 +4839,7 @@ pub struct HTTP
   # import std/http::{HTTP}
   #
   # HTTP.find_headers_end("GET / HTTP/1.1\r\nHost: a\r\n\r\nbody") # => 23
-  # HTTP.find_headers_end("GET / HTTP/1.1\r\n")                 # => nil
+  # HTTP.find_headers_end("GET / HTTP/1.1\r\n")                    # => nil
   # ```
   def self.find_headers_end(text : String, from : Int32 = 0) : Int32?
     p = text.to_unsafe

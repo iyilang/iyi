@@ -206,7 +206,7 @@ module std/process
 # import std/process::{ProcessResult}
 #
 # done = ProcessResult.new(0, 0, "ok\n", "")
-# done.success? # => true
+# done.success?                                 # => true
 # ProcessResult.new(1, 0, "", "bad\n").success? # => false
 # ```
 pub struct ProcessResult

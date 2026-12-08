@@ -4,14 +4,14 @@
 # ```iyi
 # import std/base64::{Base64, Base64Error}
 #
-# Base64.encode("hi?>")               # => "aGk/Pg=="
-# Base64.urlsafe_encode("hi?>")       # => "aGk_Pg=="
-# Base64.decode("aGk/Pg==")           # => "hi?>"
-# Base64.decode("aGk_\nPg")           # => "hi?>"
+# Base64.encode("hi?>")         # => "aGk/Pg=="
+# Base64.urlsafe_encode("hi?>") # => "aGk_Pg=="
+# Base64.decode("aGk/Pg==")     # => "hi?>"
+# Base64.decode("aGk_\nPg")     # => "hi?>"
 # Base64.decode?("QU=JD").as(Base64Error).message
 # # => "base64: discontinuous padding"
 # Base64.encode_secret([1_u8, 2_u8, 3_u8]) # => "AQID"
-# Base64.decode_secret("AQID").or_panic   # => [1, 2, 3]
+# Base64.decode_secret("AQID").or_panic    # => [1, 2, 3]
 # ```
 #
 # * `Base64.encode`, `Base64.urlsafe_encode`: a string's bytes as text in
@@ -60,7 +60,6 @@
 # Not here: unpadded URL-safe output (strip the trailing `=` from
 # `urlsafe_encode`), line wrapping at 76 characters for MIME, and
 # streaming. For base32 see std/base32.
-
 
 @[Unsafe("encoding and decoding read the input's bytes through a raw pointer, for speed")]
 module std/base64
@@ -151,8 +150,8 @@ pub struct Base64
   # import std/base64::{Base64}
   # import std/text
   #
-  # Base64.urlsafe_encode("\xFB\xFF")              # => "-_8="
-  # Base64.urlsafe_encode("\xFB\xFF").rstrip('=')  # => "-_8"
+  # Base64.urlsafe_encode("\xFB\xFF")             # => "-_8="
+  # Base64.urlsafe_encode("\xFB\xFF").rstrip('=') # => "-_8"
   # ```
   def self.urlsafe_encode(data : String) : String
     encode_with(data, minus_underscore, PAIRS_URL, true)
@@ -166,9 +165,9 @@ pub struct Base64
   # ```iyi
   # import std/base64::{Base64}
   #
-  # Base64.decode("aGk=")      # => "hi"
-  # Base64.decode("aG k")      # => "hi"
-  # Base64.decode("QR==")      # => "A"
+  # Base64.decode("aGk=") # => "hi"
+  # Base64.decode("aG k") # => "hi"
+  # Base64.decode("QR==") # => "A"
   # ```
   def self.decode(text : String) : String
     decoded = decode?(text)
@@ -183,7 +182,7 @@ pub struct Base64
   # ```iyi
   # import std/base64::{Base64, Base64Error}
   #
-  # Base64.decode?("aGk=")               # => "hi"
+  # Base64.decode?("aGk=") # => "hi"
   # Base64.decode?("Q").as(Base64Error).message
   # # => "base64: 1 data characters, 1 more than a multiple of 4: a single character cannot encode a byte"
   # ```
@@ -228,7 +227,7 @@ pub struct Base64
   # import std/base64::{Base64}
   #
   # Base64.encode_secret([1_u8, 2_u8, 3_u8, 4_u8]) # => "AQIDBA=="
-  # Base64.encode_secret("hi")                    # => "aGk="
+  # Base64.encode_secret("hi")                     # => "aGk="
   # ```
   def self.encode_secret(data : String | Array(UInt8)) : String
     src, n = bytes_of(data)

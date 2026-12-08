@@ -39,8 +39,8 @@
 # WebSocket.accept("dGhlIHNhbXBsZSBub25jZQ==") # => "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
 # plain = Request.new("GET", "/chat", nil, {"Host" => "example.com"}, "")
 # WebSocket.upgrade(plain) { |ws| ws.send("unreached") }.status # => 400
-# WebSocket.close_code?(1000) # => true
-# WebSocket.close_code?(1006) # => false
+# WebSocket.close_code?(1000)                                   # => true
+# WebSocket.close_code?(1006)                                   # => false
 # ```
 #
 # The names to reach for:

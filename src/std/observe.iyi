@@ -5,7 +5,7 @@
 # ```iyi
 # import std/observe
 #
-# Std::Observe.enabled?                                 # => false
+# Std::Observe.enabled?                                         # => false
 # Std::Observe.safe_real_path("/a/../b/./c").ends_with?("/b/c") # => true
 # ```
 #

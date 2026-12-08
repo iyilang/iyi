@@ -5,14 +5,14 @@
 # import std/static_array::{StaticArray}
 #
 # a = StaticArray(Int32, 3).new { |i| [3, 1, 2][i] }
-# a.size      # => 3
-# a[-1]       # => 2
-# a[5]?       # => nil
-# a.sort      # => StaticArray[1, 2, 3]
+# a.size               # => 3
+# a[-1]                # => 2
+# a[5]?                # => nil
+# a.sort               # => StaticArray[1, 2, 3]
 # a.map { |x| x * 10 } # => StaticArray[30, 10, 20]
 # a[0] = 9
-# a           # => StaticArray[9, 1, 2]
-# a.to_a      # => [9, 1, 2]
+# a      # => StaticArray[9, 1, 2]
+# a.to_a # => [9, 1, 2]
 # ```
 #
 # * `StaticArray(T, N).new(value)` and `.new { |i| ... }` build one;

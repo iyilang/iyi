@@ -8,10 +8,10 @@
 # Iterator.of(1..).map { |x| x * x }.select { |x| x.odd? }.first(3).to_a # => [1, 9, 25]
 #
 # it = Iterator.of([1, 2, 3, 4, 5])
-# it.next          # => 1
-# it.take(2).to_a  # => [2, 3]
-# it.to_a          # => [4, 5]
-# it.next.class    # => Std::Iterator::Stop
+# it.next         # => 1
+# it.take(2).to_a # => [2, 3]
+# it.to_a         # => [4, 5]
+# it.next.class   # => Std::Iterator::Stop
 #
 # Iterator.of_keys({"a" => 1, "b" => 2}).with_index.to_a # => [{"a", 0}, {"b", 1}]
 # ```
@@ -123,7 +123,7 @@ import std/traits::{Comparable, Num}
 # import std/iterator::{Iterator, Stop}
 #
 # it = Iterator.of([nil])
-# it.next # => nil
+# it.next             # => nil
 # it.next.is_a?(Stop) # => true
 # ```
 pub struct Stop
@@ -153,7 +153,7 @@ end
 #   type Elem = Int32
 # end
 #
-# Fib.new.take(7).to_a                   # => [0, 1, 1, 2, 3, 5, 8]
+# Fib.new.take(7).to_a                         # => [0, 1, 1, 2, 3, 5, 8]
 # Fib.new.select { |x| x.even? }.first(3).to_a # => [0, 2, 8]
 # ```
 pub trait Iterator
@@ -253,9 +253,9 @@ pub trait Iterator
   #
   # calls = 0
   # it = Iterator.of([1, 2, 3]).map { |x| calls += 1; x * 10 }
-  # calls          # => 0
-  # it.next        # => 10
-  # calls          # => 1
+  # calls   # => 0
+  # it.next # => 10
+  # calls   # => 1
   # ```
   def map(&func : Elem -> U) : MapIterator(self, Elem, U) forall U
     MapIterator(self, Elem, U).new(self, func)
@@ -311,7 +311,7 @@ pub trait Iterator
   #
   # it = Iterator.of([1, 2, 9, 3])
   # it.take_while { |x| x < 5 }.to_a # => [1, 2]
-  # it.next                         # => 3
+  # it.next                          # => 3
   # ```
   def take_while(&func : Elem -> Bool) : TakeWhileIterator(self, Elem)
     TakeWhileIterator(self, Elem).new(self, func)

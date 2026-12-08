@@ -63,7 +63,6 @@ module std/lazy
 # identity, not by bytes, whether anything built a table before it ran
 # (`bench/std_lazy_tables_exercise.sh`).
 
-
 # A slot holding a value of type *T* that is built on first use.
 #
 # ```iyi

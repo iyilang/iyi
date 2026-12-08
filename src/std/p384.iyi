@@ -11,7 +11,7 @@
 # key = P384PrivateKey.from_bytes(Array(UInt8).new(48, 1_u8)).as(P384PrivateKey)
 # signature = key.sign(EcdsaHash::SHA384, "message")
 # key.public_key.verify(EcdsaHash::SHA384, "message", signature) # => true
-# key.public_point.size # => 97
+# key.public_point.size                                          # => 97
 # ```
 #
 # The names to reach for:

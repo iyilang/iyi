@@ -6,11 +6,11 @@
 #
 # a = [1, 2, 3, 4].to_set
 # b = [3, 4, 5].to_set
-# a | b                # => Set{1, 2, 3, 4, 5}
-# a & b                # => Set{3, 4}
-# a - b                # => Set{1, 2}
-# a ^ b                # => Set{1, 2, 5}
-# a.subset_of?(a | b)  # => true
+# a | b                    # => Set{1, 2, 3, 4, 5}
+# a & b                    # => Set{3, 4}
+# a - b                    # => Set{1, 2}
+# a ^ b                    # => Set{1, 2, 5}
+# a.subset_of?(a | b)      # => true
 # a == [4, 3, 2, 1].to_set # => true
 # ```
 #
@@ -242,8 +242,8 @@ class ::Set(T)
   # ```iyi
   # import std/set
   #
-  # [1, 2].to_set == [2, 1].to_set     # => true
-  # [1, 2].to_set == [1].to_set        # => false
+  # [1, 2].to_set == [2, 1].to_set               # => true
+  # [1, 2].to_set == [1].to_set                  # => false
   # [1].to_set == [1, nil].to_set - [nil].to_set # => true
   # ```
   def ==(other : Set(U)) : Bool forall U
@@ -272,7 +272,7 @@ class ::Set(T)
   #
   # [1, 2].to_set.hash == [2, 1].to_set.hash # => true
   # seen = {[1, 2].to_set => "pair"}
-  # seen[[2, 1].to_set]                      # => "pair"
+  # seen[[2, 1].to_set] # => "pair"
   # ```
   def hash : Int32
     sum = 0_u64

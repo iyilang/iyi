@@ -6,17 +6,17 @@
 # ```iyi
 # import std/int
 #
-# x = 1_u16 + 2_u16          # => 3
-# -100_i8 + 200              # => 100
-# 100_i8 &+ 100_i8           # => -56
-# 300.to_u8?                 # => nil
-# 300.unsafe_to_u8           # => 44
-# 127.9.to_i8                # => 127
-# 0b1011_u8.popcount         # => 3
-# 1234.digits                # => [4, 3, 2, 1]
-# 12.gcd(18)                 # => 6
-# 255_u16.to_s(16)           # => "ff"
-# -1_i8 == 255_u8            # => false
+# x = 1_u16 + 2_u16  # => 3
+# -100_i8 + 200      # => 100
+# 100_i8 &+ 100_i8   # => -56
+# 300.to_u8?         # => nil
+# 300.unsafe_to_u8   # => 44
+# 127.9.to_i8        # => 127
+# 0b1011_u8.popcount # => 3
+# 1234.digits        # => [4, 3, 2, 1]
+# 12.gcd(18)         # => 6
+# 255_u16.to_s(16)   # => "ff"
+# -1_i8 == 255_u8    # => false
 # ```
 #
 # Every pair of integer types adds, subtracts, multiplies, compares and
@@ -913,9 +913,9 @@ struct ::Int
   # ```iyi
   # import std/int
   #
-  # 6.bit(1)            # => 1
-  # 6.bit(0)            # => 0
-  # (-1_i8).bit(100)    # => 1
+  # 6.bit(1)         # => 1
+  # 6.bit(0)         # => 0
+  # (-1_i8).bit(100) # => 1
   # ```
   def bit(n : Int32) : Int32
     ((self >> n) & 1).to_i32
@@ -926,8 +926,8 @@ struct ::Int
   # ```iyi
   # import std/int
   #
-  # 0b1110.bits_set?(0b0110)  # => true
-  # 0b1010.bits_set?(0b0110)  # => false
+  # 0b1110.bits_set?(0b0110) # => true
+  # 0b1010.bits_set?(0b0110) # => false
   # ```
   def bits_set?(mask : self) : Bool
     (self & mask) == mask
@@ -947,9 +947,9 @@ struct ::Int
   # ```iyi
   # import std/int
   #
-  # 12.gcd(18)           # => 6
-  # (-12).gcd(18)        # => 6
-  # (-128_i8).gcd(6_i8)  # => 2
+  # 12.gcd(18)          # => 6
+  # (-12).gcd(18)       # => 6
+  # (-128_i8).gcd(6_i8) # => 2
   # ```
   def gcd(other : self) : self
     zero = self - self
@@ -971,8 +971,8 @@ struct ::Int
   # ```iyi
   # import std/int
   #
-  # 4.lcm(6)      # => 12
-  # (-4).lcm(6)   # => 12
+  # 4.lcm(6)    # => 12
+  # (-4).lcm(6) # => 12
   # ```
   def lcm(other : self) : self
     return self - self if self == 0 || other == 0
@@ -986,9 +986,9 @@ struct ::Int
   # ```iyi
   # import std/int
   #
-  # 1234.digits        # => [4, 3, 2, 1]
-  # 255.digits(16)     # => [15, 15]
-  # 0.digits           # => [0]
+  # 1234.digits    # => [4, 3, 2, 1]
+  # 255.digits(16) # => [15, 15]
+  # 0.digits       # => [0]
   # ```
   def digits(base : Int32 = 10) : Array(Int32)
     raise "base out of range: #{base}" if base < 2
@@ -1015,8 +1015,8 @@ struct ::Int
   # ```iyi
   # import std/int
   #
-  # 233_i64.chr    # => 'é'
-  # 65_u8.chr      # => 'A'
+  # 233_i64.chr # => 'é'
+  # 65_u8.chr   # => 'A'
   # ```
   def chr : Char
     raise "#{self} is out of char range" if self < 0 || self > 0x10FFFF || (self >= 0xD800 && self <= 0xDFFF)

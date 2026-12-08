@@ -4,10 +4,10 @@
 # ```iyi
 # import std/bool
 #
-# true | false          # => true
-# true & false          # => false
-# true ^ true           # => false
-# true.to_unsafe        # => 1
+# true | false                        # => true
+# true & false                        # => false
+# true ^ true                         # => false
+# true.to_unsafe                      # => 1
 # {true => "yes", false => "no"}.size # => 2
 # ```
 #

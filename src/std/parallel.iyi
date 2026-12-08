@@ -5,11 +5,11 @@
 # import std/parallel
 #
 # squares = (0...1000).map_parallel { |i| i * i }
-# squares[999]                                   # => 998001
+# squares[999] # => 998001
 # words = ["one", "three", "five"]
-# words.sum_parallel { |w| w.size }              # => 12
-# (1..10).reduce_parallel(0) { |a, b| a + b }    # => 55
-# (0...5).each_parallel { |i| i * 2 }            # => nil
+# words.sum_parallel { |w| w.size }           # => 12
+# (1..10).reduce_parallel(0) { |a, b| a + b } # => 55
+# (0...5).each_parallel { |i| i * 2 }         # => nil
 # ```
 #
 # The answers do not depend on how many workers ran or in which order the
@@ -102,7 +102,7 @@ pub trait Parallel
   # ```iyi
   # import std/parallel
   #
-  # (1..100).each_parallel { |i| i * i }  # => nil
+  # (1..100).each_parallel { |i| i * i } # => nil
   # ```
   @[Share(elements: "Make the elements Share - every field assigned only in `initialize`, what changes behind a `Mutex` (std/mutex) - or use `each`, which stays on one thread")]
   def each_parallel(grain : Int32 = 0, &block : Elem -> R) : R? forall R

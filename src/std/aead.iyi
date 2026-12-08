@@ -5,12 +5,12 @@
 # ```iyi
 # import std/aead::{ChaCha20Poly1305, AeadError}
 #
-# key = Array(UInt8).new(32, 7_u8)      # in a program: 32 secret random bytes
-# nonce = Array(UInt8).new(12, 0_u8)    # never twice under one key
+# key = Array(UInt8).new(32, 7_u8)   # in a program: 32 secret random bytes
+# nonce = Array(UInt8).new(12, 0_u8) # never twice under one key
 # box = ChaCha20Poly1305.new(key)
 # sealed = box.seal(nonce, "attack at dawn", "header")
-# sealed.bytesize                       # => 30
-# box.open(nonce, sealed, "header")     # => "attack at dawn"
+# sealed.bytesize                                   # => 30
+# box.open(nonce, sealed, "header")                 # => "attack at dawn"
 # box.open(nonce, sealed, "other").is_a?(AeadError) # => true
 # ```
 #
@@ -188,7 +188,7 @@ end
 # aes = AES.new((0..15).map(&.to_u8))
 # block = aes.encrypt_block([0x00_u8, 0x11_u8, 0x22_u8, 0x33_u8, 0x44_u8, 0x55_u8, 0x66_u8, 0x77_u8, 0x88_u8, 0x99_u8, 0xaa_u8, 0xbb_u8, 0xcc_u8, 0xdd_u8, 0xee_u8, 0xff_u8])
 # (0...block.bytesize).map { |i| block.byte_at(i).to_s(16).rjust(2, '0') }.join # => "69c4e0d86a7b0430d8cdb78070b4c55a"
-# aes.decrypt_block(block).byte_at(1) # => 17
+# aes.decrypt_block(block).byte_at(1)                                           # => 17
 # ```
 pub class AES
   @rounds : Int32
@@ -243,7 +243,7 @@ end
 # nonce = Array(UInt8).new(12, 0_u8)
 # sealed = gcm.seal(nonce, Array(UInt8).new(16, 0_u8))
 # (0...sealed.bytesize).map { |i| sealed.byte_at(i).to_s(16).rjust(2, '0') }.join # => "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf"
-# gcm.open(nonce, sealed).as(String).bytesize # => 16
+# gcm.open(nonce, sealed).as(String).bytesize                                     # => 16
 # ```
 pub class AesGcm
   @rounds : Int32
@@ -307,7 +307,7 @@ pub class AesGcm
   # gcm = AesGcm.new("0123456789abcdef0123456789abcdef")
   # nonce = "unique nonce"
   # sealed = gcm.seal(nonce, "hello", "v1")
-  # gcm.open(nonce, sealed, "v1")        # => "hello"
+  # gcm.open(nonce, sealed, "v1")                  # => "hello"
   # gcm.open(nonce, sealed, "v2").is_a?(AeadError) # => true
   # gcm.open(nonce, "short").is_a?(AeadError)      # => true
   # ```
@@ -495,7 +495,7 @@ end
 # nonce = [0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0x4a_u8, 0_u8, 0_u8, 0_u8, 0_u8]
 # ct = ChaCha20.new(key, nonce, 1_u32).xor("Ladies and Gentlemen")
 # (0...ct.bytesize).map { |i| ct.byte_at(i).to_s(16).rjust(2, '0') }.join # => "6e2e359a2568f98041ba0728dd0d6981e97e7aec"
-# ChaCha20.new(key, nonce, 1_u32).xor(ct) # => "Ladies and Gentlemen"
+# ChaCha20.new(key, nonce, 1_u32).xor(ct)                                 # => "Ladies and Gentlemen"
 # ```
 pub class ChaCha20
   @state : Pointer(UInt32)

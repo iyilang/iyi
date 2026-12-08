@@ -11,8 +11,8 @@
 #
 # # What a verifier receives: the point (or an X.509 SubjectPublicKeyInfo).
 # key = EcdsaPublicKey.from_point(EcdsaCurve::P256, signer.public_point).as(EcdsaPublicKey)
-# key.verify(EcdsaHash::SHA256, "hello", signature) # => true
-# key.verify(EcdsaHash::SHA256, "hellO", signature) # => false
+# key.verify(EcdsaHash::SHA256, "hello", signature)                     # => true
+# key.verify(EcdsaHash::SHA256, "hellO", signature)                     # => false
 # EcdsaPublicKey.from_point(EcdsaCurve::P256, [4_u8]).is_a?(EcdsaError) # => true
 # ```
 #
@@ -155,8 +155,8 @@ end
 # ```iyi
 # import std/ecdsa::{EcdsaCurve}
 #
-# EcdsaCurve::P521.size # => 66
-# EcdsaCurve::P256.oid  # => "1.2.840.10045.3.1.7"
+# EcdsaCurve::P521.size               # => 66
+# EcdsaCurve::P256.oid                # => "1.2.840.10045.3.1.7"
 # EcdsaCurve.from_oid("1.3.132.0.34") # => P384
 # EcdsaCurve.from_oid("1.2.3")        # => nil
 # ```
@@ -206,7 +206,7 @@ end
 #
 # signer = P384PrivateKey.from_bytes(Array(UInt8).new(48, 2_u8)).as(P384PrivateKey)
 # key = EcdsaPublicKey.from_point(EcdsaCurve::P384, signer.public_point).as(EcdsaPublicKey)
-# key.curve # => P384
+# key.curve                                                               # => P384
 # key.verify(EcdsaHash::SHA384, "m", signer.sign(EcdsaHash::SHA384, "m")) # => true
 # ```
 pub struct EcdsaPublicKey

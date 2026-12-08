@@ -13,10 +13,10 @@
 # a.each_slice(3)           # => [[10, 20, 30], [40]]
 # a.each_cons(3)            # => [[10, 20, 30], [20, 30, 40]]
 #
-# a.insert(1, 15)           # => [10, 15, 20, 30, 40]
-# a.delete_at(-1)           # => 40
-# a.rotated(1)              # => [15, 20, 30, 10]
-# a.swap(0, 1)              # => [15, 10, 20, 30]
+# a.insert(1, 15)            # => [10, 15, 20, 30, 40]
+# a.delete_at(-1)            # => 40
+# a.rotated(1)               # => [15, 20, 30, 10]
+# a.swap(0, 1)               # => [15, 10, 20, 30]
 # a.delete_if { |x| x > 15 } # => [15, 10]
 # ```
 #
@@ -111,9 +111,9 @@ import std/random::{Random}
 # end
 #
 # sq = Squares.new
-# sq[-1]          # => 9
-# sq.last         # => 9
-# sq.to_a         # => [0, 1, 4, 9]
+# sq[-1]               # => 9
+# sq.last              # => 9
+# sq.to_a              # => [0, 1, 4, 9]
 # sq.map { |x| x + 1 } # => [1, 2, 5, 10]
 # ```
 pub trait Indexable
@@ -488,7 +488,7 @@ pub trait Indexable
   # import std/random::{Random}
   #
   # [1, 2, 3].includes?([1, 2, 3].sample) # => true
-  # [7].sample(Random.new(1))              # => 7
+  # [7].sample(Random.new(1))             # => 7
   # ```
   def sample(random : Random? = nil) : Elem
     raise "can't sample empty collection" if empty?
@@ -663,9 +663,9 @@ end
 # import std/indexable
 #
 # a = [1, 2, 3, 4]
-# a.reverse_in_place # => [4, 3, 2, 1]
+# a.reverse_in_place         # => [4, 3, 2, 1]
 # a.update(0) { |x| x * 10 } # => 40
-# a                  # => [40, 3, 2, 1]
+# a                          # => [40, 3, 2, 1]
 # ```
 pub trait IndexableMutable : Indexable
   type Elem
@@ -684,7 +684,7 @@ pub trait IndexableMutable : Indexable
   #
   # a = [1, 2]
   # a.update(-1) { |x| x + 5 } # => 7
-  # a                           # => [1, 7]
+  # a                          # => [1, 7]
   # ```
   def update(index : Int32, & : Elem -> Elem) : Elem
     asked = index

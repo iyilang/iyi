@@ -5,11 +5,11 @@
 # import std/xml::{parse, parse?, Document, Node}
 #
 # doc = parse(%(<library><book id="b1"><title>Dune</title></book><book id="b2"><title>Emma &amp; co</title></book></library>))
-# doc.root.name                          # => "library"
+# doc.root.name                            # => "library"
 # doc.find_all("book").map { |b| b["id"] } # => ["b1", "b2"]
-# doc.xpath_string("//book[2]/title")    # => "Emma & co"
-# doc.xpath_float("count(//book)")       # => 2.0
-# parse?("<a><b></a>")                   # => nil
+# doc.xpath_string("//book[2]/title")      # => "Emma & co"
+# doc.xpath_float("count(//book)")         # => 2.0
+# parse?("<a><b></a>")                     # => nil
 #
 # built = Document.new
 # note = built.add_child(Node.new_element("note"))
@@ -133,7 +133,7 @@ module std/xml
 # import std/xml::{parse, NodeType}
 #
 # parse("<a><![CDATA[x]]></a>").root.children[0].node_type # => CData
-# NodeType::CData.cdata? # => true
+# NodeType::CData.cdata?                                   # => true
 # ```
 pub enum NodeType
   Element
@@ -166,9 +166,9 @@ XMLNS_NAMESPACE = "http://www.w3.org/2000/xmlns/"
 # import std/xml::{parse, Namespace}
 #
 # ns = parse(%(<a xmlns:d="urn:dc"/>)).root.namespaces[0]
-# ns.prefix   # => "d"
-# ns.uri      # => "urn:dc"
-# ns.default? # => false
+# ns.prefix                       # => "d"
+# ns.uri                          # => "urn:dc"
+# ns.default?                     # => false
 # Namespace.new("", "urn:a").to_s # => "xmlns=\"urn:a\""
 # ```
 pub struct Namespace
@@ -207,9 +207,9 @@ end
 # import std/xml::{parse, Attribute}
 #
 # attr = parse(%(<a xmlns:x="urn:x" x:href="b"/>)).root.attributes[0]
-# attr.name          # => "x:href"
-# attr.local_name    # => "href"
-# attr.namespace_uri # => "urn:x"
+# attr.name                       # => "x:href"
+# attr.local_name                 # => "href"
+# attr.namespace_uri              # => "urn:x"
 # Attribute.new("k", "a\"b").to_s # => "k=\"a&quot;b\""
 # ```
 pub struct Attribute
@@ -254,11 +254,11 @@ end
 # import std/xml::{parse, Node}
 #
 # book = parse(%(<book id="b1"><title>Dune</title><!-- c --></book>)).root
-# book["id"]                      # => "b1"
-# book.children.size              # => 2
+# book["id"]                             # => "b1"
+# book.children.size                     # => 2
 # book.first_element_child.as(Node).text # => "Dune"
-# book.content                    # => "Dune"
-# book.inner_xml                  # => "<title>Dune</title><!-- c -->"
+# book.content                           # => "Dune"
+# book.inner_xml                         # => "<title>Dune</title><!-- c -->"
 # ```
 #
 # Make nodes with `new_element`, `new_text`, `new_cdata`, `new_comment`
@@ -473,7 +473,7 @@ pub class Node
   #
   # leaf = parse(%(<a xmlns:d="urn:dc"><b/></a>)).root.children[0]
   # leaf.resolve_namespace_prefix("d").as(Namespace).uri # => "urn:dc"
-  # leaf.resolve_namespace_prefix("z")                    # => nil
+  # leaf.resolve_namespace_prefix("z")                   # => nil
   # ```
   def resolve_namespace_prefix(prefix : String) : Namespace?
     return Namespace.new("xml", XML_NAMESPACE) if prefix == "xml"
@@ -536,7 +536,7 @@ pub class Node
   #
   # root = parse("<a><b/><c/></a>").root
   # root.children[1].add_child(root.children[0])
-  # root.to_xml # => "<a><c><b/></c></a>"
+  # root.to_xml                                  # => "<a><c><b/></c></a>"
   # root.add_child(Node.new_text("t")).node_type # => Text
   # ```
   def add_child(child : Node) : Node
@@ -758,7 +758,7 @@ pub class Node
   # import std/xml::{parse, XPathValue}
   #
   # doc = parse(%(<r><n>2</n><n>3</n></r>))
-  # doc.xpath("sum(//n)")                          # => 5.0
+  # doc.xpath("sum(//n)")                                 # => 5.0
   # doc.xpath("$a > 1", nil, {"a" => 2.0.as(XPathValue)}) # => true
   # ```
   def xpath(expression : String, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : XPathValue
@@ -787,7 +787,7 @@ pub class Node
   #
   # doc = parse(%(<f xmlns="urn:atom"><t>Hi</t></f>))
   # doc.xpath_node("//a:t", {"a" => "urn:atom"}).as(XPathNode).text # => "Hi"
-  # doc.xpath_node("//t") # => nil
+  # doc.xpath_node("//t")                                           # => nil
   # ```
   def xpath_node(expression : String, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : XPathNode?
     found = xpath_nodes(expression, namespaces, variables)
@@ -2821,8 +2821,8 @@ end
 # ```iyi
 # import std/xml::{parse?, Document}
 #
-# parse?("<a/><b/>")        # => nil
-# parse?("<a>&bogus;</a>")  # => nil
+# parse?("<a/><b/>")                                                         # => nil
+# parse?("<a>&bogus;</a>")                                                   # => nil
 # parse?(%(<!DOCTYPE a [<!ENTITY e "x">]><a>&e;</a>)).as(Document).root.text # => "x"
 # ```
 pub def parse?(xml : String, max_depth : Int32 = 256, max_entity_expansions : Int32 = 1000) : Document?
@@ -2878,8 +2878,8 @@ end
 # ```iyi
 # import std/xml::{escape}
 #
-# escape(%(a<b & "c"))         # => "a&lt;b &amp; \"c\""
-# escape("café", ascii: true)  # => "caf&#233;"
+# escape(%(a<b & "c"))        # => "a&lt;b &amp; \"c\""
+# escape("café", ascii: true) # => "caf&#233;"
 # ```
 pub def escape(text : String, ascii : Bool = false) : String
   escape_bytes(text, false, ascii)
@@ -2958,8 +2958,8 @@ end
 # import std/xml::{unescape?}
 #
 # unescape?("&lt;&#65;&#x42;&apos;") # => "<AB'"
-# unescape?("&nbsp;")                 # => nil
-# unescape?("&#0;")                   # => nil
+# unescape?("&nbsp;")                # => nil
+# unescape?("&#0;")                  # => nil
 # ```
 pub def unescape?(text : String) : String?
   result = unescape_or_error(text)
@@ -3113,8 +3113,8 @@ end
 # b.namespace_uri # => "urn:dc"
 # b.text          # => "t"
 # k = doc.xpath_node("//@k").as(XPathNode)
-# k.to_s          # => "k=\"1\""
-# k.node.name     # => "d:b"
+# k.to_s                          # => "k=\"1\""
+# k.node.name                     # => "d:b"
 # k.attribute.as(Attribute).value # => "1"
 # ```
 pub struct XPathNode
@@ -3269,10 +3269,10 @@ pub alias XPathValue = Array(XPathNode) | Float64 | String | Bool
 #
 # doc = parse(%(<r><n>1</n><n>2.5</n></r>))
 # total = XPath.parse("sum(//n)")
-# total.number(doc)          # => 3.5
-# total.string(doc)          # => "3.5"
+# total.number(doc)                      # => 3.5
+# total.string(doc)                      # => "3.5"
 # XPath.parse("//n[last()]").string(doc) # => "2.5"
-# XPath.parse?("//[")        # => nil
+# XPath.parse?("//[")                    # => nil
 # ```
 pub class XPath
   # The expression as it was written.
@@ -3395,7 +3395,7 @@ pub class XPath
   # ```iyi
   # import std/xml::{XPath}
   #
-  # XPath.string_number(" -1.5 ") # => -1.5
+  # XPath.string_number(" -1.5 ")   # => -1.5
   # XPath.string_number("1e3").to_s # => "NaN"
   # ```
   def self.string_number(text : String) : Float64
@@ -3437,9 +3437,9 @@ pub class XPath
   # ```iyi
   # import std/xml::{XPath}
   #
-  # XPath.number_string(2.0)    # => "2"
-  # XPath.number_string(1e21)   # => "1000000000000000000000"
-  # XPath.number_string(-1e-7)  # => "-0.0000001"
+  # XPath.number_string(2.0)   # => "2"
+  # XPath.number_string(1e21)  # => "1000000000000000000000"
+  # XPath.number_string(-1e-7) # => "-0.0000001"
   # ```
   def self.number_string(value : Float64) : String
     return "NaN" if value != value

@@ -11,7 +11,7 @@
 #
 # sent = MlKem768.encapsulate(alice.encapsulation_key, Array(UInt8).new(32, 2_u8))
 # ciphertext, bob_secret = sent.as({Array(UInt8), Array(UInt8)})
-# ciphertext.size # => 1088
+# ciphertext.size                             # => 1088
 # alice.decapsulate(ciphertext) == bob_secret # => true
 # ```
 #
@@ -285,7 +285,7 @@ pub struct MlKem768PrivateKey
   #
   # key = MlKem768PrivateKey.from_seed(Array(UInt8).new(64, 7_u8))
   # copy = MlKem768PrivateKey.from_bytes(key.decapsulation_key).as(MlKem768PrivateKey)
-  # copy.encapsulation_key == key.encapsulation_key # => true
+  # copy.encapsulation_key == key.encapsulation_key          # => true
   # MlKem768PrivateKey.from_bytes("short").is_a?(MlKemError) # => true
   # ```
   def self.from_bytes(bytes : String | Array(UInt8)) : MlKem768PrivateKey | MlKemError

@@ -6,10 +6,10 @@
 # import std/crypto::{HMAC, HKDF, PBKDF2, Subtle}
 #
 # mac = HMAC.hexdigest(SHA256, "Jefe", "what do ya want for nothing?")
-# mac # => "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+# mac                                                                                               # => "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
 # Subtle.constant_time_compare(mac, HMAC.hexdigest(SHA256, "Jefe", "what do ya want for nothing?")) # => true
-# HKDF.derive(SHA256, "shared secret", "salt", "session key", 32).size # => 32
-# PBKDF2.derive(SHA256, "password", "salt", 1, 32).size # => 32
+# HKDF.derive(SHA256, "shared secret", "salt", "session key", 32).size                              # => 32
+# PBKDF2.derive(SHA256, "password", "salt", 1, 32).size                                             # => 32
 # ```
 #
 # The hash is named by its type (`SHA256`, `SHA512`, `SHA3_256` and the
@@ -145,7 +145,7 @@ pub class HMAC
   # import std/digest::{SHA256, SHA512}
   # import std/crypto::{HMAC}
   #
-  # HMAC.hexdigest(SHA256, "Jefe", "what do ya want for nothing?") # => "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+  # HMAC.hexdigest(SHA256, "Jefe", "what do ya want for nothing?")      # => "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
   # HMAC.hexdigest(SHA512, "Jefe", "what do ya want for nothing?").size # => 128
   # ```
   def self.hexdigest(algorithm : H.class, key : String | Array(UInt8), data : String | Array(UInt8)) : String forall H
@@ -374,8 +374,8 @@ pub struct Subtle
   # ```iyi
   # import std/crypto::{Subtle}
   #
-  # Subtle.constant_time_compare("tag", "tag")       # => true
-  # Subtle.constant_time_compare("tag", "taG")       # => false
+  # Subtle.constant_time_compare("tag", "tag")                   # => true
+  # Subtle.constant_time_compare("tag", "taG")                   # => false
   # Subtle.constant_time_compare("tag", [116_u8, 97_u8, 103_u8]) # => true
   # ```
   def self.constant_time_compare(a : String | Array(UInt8), b : String | Array(UInt8)) : Bool

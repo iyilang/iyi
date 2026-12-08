@@ -5,9 +5,9 @@
 # ```iyi
 # import std/digest::{SHA256, SHA3_256, SHAKE128, CRC32}
 #
-# SHA256.hexdigest("abc") # => "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-# SHA3_256.hexdigest("abc") # => "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
-# SHAKE128.hexdigest("", 16) # => "7f9c2ba4e88f827d616045507605853e"
+# SHA256.hexdigest("abc")      # => "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+# SHA3_256.hexdigest("abc")    # => "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
+# SHAKE128.hexdigest("", 16)   # => "7f9c2ba4e88f827d616045507605853e"
 # CRC32.hexdigest("123456789") # => "cbf43926"
 #
 # sha = SHA256.new
@@ -163,8 +163,8 @@ pub abstract class Digest
   # ```iyi
   # import std/digest::{MD5, SHA1, SHA512}
   #
-  # MD5.hexdigest("abc")  # => "900150983cd24fb0d6963f7d28e17f72"
-  # SHA1.hexdigest("abc") # => "a9993e364706816aba3e25717850c26c9cd0d89d"
+  # MD5.hexdigest("abc")      # => "900150983cd24fb0d6963f7d28e17f72"
+  # SHA1.hexdigest("abc")     # => "a9993e364706816aba3e25717850c26c9cd0d89d"
   # SHA512.hexdigest("").size # => 128
   # ```
   def self.hexdigest(data : String | Array(UInt8)) : String
@@ -1190,7 +1190,7 @@ end
 # s = SHAKE256.new
 # s.update("")
 # s.read(3) + s.read(5) == SHAKE256.hash_bytes("", 8) # => true
-# SHAKE256.hexdigest("", 8) # => "46b9dd2b0ba88d13"
+# SHAKE256.hexdigest("", 8)                           # => "46b9dd2b0ba88d13"
 # ```
 pub abstract class Shake
   @a : Pointer(UInt64)
@@ -1601,11 +1601,11 @@ end
 # ```iyi
 # import std/digest::{XXH64}
 #
-# XXH64.hexdigest("")  # => "ef46db3751d8e999"
+# XXH64.hexdigest("") # => "ef46db3751d8e999"
 # h = XXH64.new
 # h.update("ab")
 # h.update("c")
-# h.digest == XXH64.checksum("abc") # => true
+# h.digest == XXH64.checksum("abc")                     # => true
 # XXH64.checksum("abc", 1_u64) == XXH64.checksum("abc") # => false
 # ```
 pub class XXH64

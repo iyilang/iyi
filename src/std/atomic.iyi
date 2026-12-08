@@ -5,8 +5,8 @@
 # import std/atomic
 #
 # hits = Atomic(Int64).new(0_i64)
-# hits.add_relaxed(5_i64)    # => 0
-# hits.get_relaxed           # => 5
+# hits.add_relaxed(5_i64) # => 0
+# hits.get_relaxed        # => 5
 # flags = Atomic(UInt64).new(0b0110_u64)
 # flags.bitwise_or(0b0001_u64) # => 6
 # flags.and(0b0011_u64)        # => 7
@@ -164,10 +164,10 @@ struct ::Atomic(T)
   # import std/atomic
   #
   # counter = Atomic(Int32).new(10)
-  # counter.add_acq_rel(5)     # => 10
-  # counter.sub_relaxed(3)     # => 15
-  # counter.swap_release(0)    # => 12
-  # counter.get                # => 0
+  # counter.add_acq_rel(5)  # => 10
+  # counter.sub_relaxed(3)  # => 15
+  # counter.swap_release(0) # => 12
+  # counter.get             # => 0
   # ```
   {% for suffix, ordering in {relaxed: :monotonic, acquire: :acquire, release: :release, acq_rel: :acquire_release} %}
     # Adds *value* to the word, wrapping on overflow, and answers what the

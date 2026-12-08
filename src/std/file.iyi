@@ -9,9 +9,9 @@
 #
 # path = File.join(Dir.tempdir, "iyi-doc-file.txt")
 # File.write(path, "hello\nworld\n")
-# File.read_lines(path)          # => ["hello", "world"]
-# File.info(path).size           # => 12
-# File.extname(path)             # => ".txt"
+# File.read_lines(path) # => ["hello", "world"]
+# File.info(path).size  # => 12
+# File.extname(path)    # => ".txt"
 #
 # missing = File.read?(File.join(Dir.tempdir, "iyi-doc-missing"))
 # missing.is_a?(IOError) && missing.not_found? # => true
@@ -1017,7 +1017,7 @@ class ::File
   # import std/file::{File}
   #
   # File.info?("/no/such/iyi-doc/file") # => nil
-  # File.info?("/").nil?               # => false
+  # File.info?("/").nil?                # => false
   # ```
   @[Effect(:file_stat)]
   def self.info?(path : String | Path, follow_symlinks : Bool = true) : Info?
@@ -1938,7 +1938,6 @@ class ::File
       end
     {% end %}
   end
-
 
   # Sets the owner of *path* to the user id *uid* and the group id *gid*,
   # following links; -1 leaves either unchanged. Usually only the

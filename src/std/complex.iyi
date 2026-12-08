@@ -7,12 +7,12 @@
 #
 # a = Complex.new(1, 2)
 # b = 3 + 1.i
-# a + b                       # => (4.0 + 3.0i)
-# a * b                       # => (1.0 + 7.0i)
-# a.conj                      # => (1.0 - 2.0i)
-# Complex.new(3, 4).abs       # => 5.0
-# Complex.new(-4, 0).sqrt     # => (0.0 + 2.0i)
-# a.to_s                      # => "1.0 + 2.0i"
+# a + b                   # => (4.0 + 3.0i)
+# a * b                   # => (1.0 + 7.0i)
+# a.conj                  # => (1.0 - 2.0i)
+# Complex.new(3, 4).abs   # => 5.0
+# Complex.new(-4, 0).sqrt # => (0.0 + 2.0i)
+# a.to_s                  # => "1.0 + 2.0i"
 # ```
 #
 # * `Complex.new(real, imag)`, or from any number: `x.to_c`, `y.i` (the
@@ -47,9 +47,9 @@ import std/int
 # import std/complex::{Complex}
 #
 # z = Complex.new(1.5, -2)
-# z.real   # => 1.5
-# z.imag   # => -2.0
-# z        # => (1.5 - 2.0i)
+# z.real # => 1.5
+# z.imag # => -2.0
+# z      # => (1.5 - 2.0i)
 # ```
 pub struct Complex
   # The real part.
@@ -63,8 +63,8 @@ pub struct Complex
   # ```iyi
   # import std/complex::{Complex}
   #
-  # Complex.new(5)       # => (5.0 + 0.0i)
-  # Complex.new(1, 2)    # => (1.0 + 2.0i)
+  # Complex.new(5)    # => (5.0 + 0.0i)
+  # Complex.new(1, 2) # => (1.0 + 2.0i)
   # ```
   def initialize(real : ::Number, imag : ::Number = 0)
     @real = real.to_f64

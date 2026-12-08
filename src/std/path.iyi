@@ -6,15 +6,15 @@
 # import std/path::{Path}
 #
 # log = Path.posix("/srv/app") / "logs" / "today.log"
-# log.to_s       # => "/srv/app/logs/today.log"
-# log.basename   # => "today.log"
-# log.stem       # => "today"
-# log.extension  # => ".log"
+# log.to_s        # => "/srv/app/logs/today.log"
+# log.basename    # => "today.log"
+# log.stem        # => "today"
+# log.extension   # => ".log"
 # log.parent.to_s # => "/srv/app/logs"
 #
-# Path.posix("/srv/app/../lib/./x").normalize.to_s   # => "/srv/lib/x"
-# log.relative_to(Path.posix("/srv")).to_s           # => "app/logs/today.log"
-# Path.windows("C:\\Users\\ada").parts               # => ["C:\\", "Users", "ada"]
+# Path.posix("/srv/app/../lib/./x").normalize.to_s # => "/srv/lib/x"
+# log.relative_to(Path.posix("/srv")).to_s         # => "app/logs/today.log"
+# Path.windows("C:\\Users\\ada").parts             # => ["C:\\", "Users", "ada"]
 # ```
 #
 # * `Path`: the value; `Path.new` or `Path[]` for the platform's kind,
@@ -96,8 +96,8 @@ import std/traits::{Comparable}
 # import std/path::{Path}
 #
 # path = Path.posix("/srv/app") / "logs" / "today.log"
-# path.to_s       # => "/srv/app/logs/today.log"
-# path.extension  # => ".log"
+# path.to_s        # => "/srv/app/logs/today.log"
+# path.extension   # => ".log"
 # path.parent.to_s # => "/srv/app/logs"
 # ```
 pub struct Path
@@ -385,9 +385,9 @@ pub struct Path
   # ```iyi
   # import std/path::{Path}
   #
-  # Path.windows("C:\\a").drive               # => "C:"
-  # Path.windows("\\\\srv\\share\\x").drive   # => "\\\\srv\\share"
-  # Path.posix("/a").drive                    # => nil
+  # Path.windows("C:\\a").drive             # => "C:"
+  # Path.windows("\\\\srv\\share\\x").drive # => "\\\\srv\\share"
+  # Path.posix("/a").drive                  # => nil
   # ```
   def drive : String?
     drive_end, _ = anchor_indices
@@ -400,8 +400,8 @@ pub struct Path
   # ```iyi
   # import std/path::{Path}
   #
-  # Path.posix("/a").root       # => "/"
-  # Path.windows("C:foo").root  # => nil
+  # Path.posix("/a").root      # => "/"
+  # Path.windows("C:foo").root # => nil
   # ```
   def root : String?
     drive_end, anchor_end = anchor_indices
@@ -434,9 +434,9 @@ pub struct Path
   # ```iyi
   # import std/path::{Path}
   #
-  # Path.posix("/a").absolute?           # => true
-  # Path.windows("C:\\a").absolute?      # => true
-  # Path.windows("\\a").absolute?        # => false
+  # Path.posix("/a").absolute?            # => true
+  # Path.windows("C:\\a").absolute?       # => true
+  # Path.windows("\\a").absolute?         # => false
   # Path.windows("\\\\srv\\sh").absolute? # => true
   # ```
   def absolute? : Bool
@@ -652,8 +652,8 @@ pub struct Path
   # ```iyi
   # import std/path::{Path}
   #
-  # Path.posix("/a//b/").parts      # => ["/", "a", "b"]
-  # Path.windows("C:\\a\\b").parts  # => ["C:\\", "a", "b"]
+  # Path.posix("/a//b/").parts     # => ["/", "a", "b"]
+  # Path.windows("C:\\a\\b").parts # => ["C:\\", "a", "b"]
   # ```
   def parts : Array(String)
     res = [] of String
@@ -847,7 +847,7 @@ pub struct Path
   # import std/path::{Path}
   #
   # Path.posix("/a/b/c").relative_to?("/a/x") == Path.posix("../b/c") # => true
-  # Path.posix("/a").relative_to?("b")                    # => nil
+  # Path.posix("/a").relative_to?("b")                                # => nil
   # ```
   def relative_to?(base : Path | String) : Path?
     base_path = base.is_a?(Path) ? base : Path.new(base, @kind)

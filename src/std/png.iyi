@@ -13,7 +13,7 @@
 # file.image.width           # => 2
 # file.image.sample(1, 0, 2) # => 255
 # file.texts[0].text         # => "Två"
-# file.image.to_rgba8 # => "\xFF\u0000\u0000\xFF\u0000\u0000\xFF\xFF"
+# file.image.to_rgba8        # => "\xFF\u0000\u0000\xFF\u0000\u0000\xFF\xFF"
 #
 # Png.decode("GIF89a").as(PngError).message
 # # => "png: not a PNG file: the 8-byte signature is not there"
@@ -904,8 +904,8 @@ pub struct Png
   #
   # bytes = Png.encode(Image.new(3, 2, Layout::Gray, 8, "abcdef"), interlace: true)
   # file = Png.decode(bytes).as(PngFile)
-  # file.interlaced          # => true
-  # file.image.samples       # => "abcdef"
+  # file.interlaced    # => true
+  # file.image.samples # => "abcdef"
   # Png.decode(bytes, max_pixels: 4_i64).as(PngError).message
   # # => "png: the image is 3x2, 6 pixels, past the limit of 4"
   # Png.decode(bytes[0, 40]).is_a?(PngError) # => true
@@ -1193,8 +1193,8 @@ pub struct Png
   #
   # image = Image.new(1, 1, Layout::RGB, 16, "\x01\x02\x03\x04\x05\x06")
   # file = Png.decode(Png.encode(image, texts: [{"Comment", "π"}])).as(PngFile)
-  # file.bit_depth        # => 16
-  # file.texts[0].chunk   # => "iTXt"
+  # file.bit_depth                      # => 16
+  # file.texts[0].chunk                 # => "iTXt"
   # file.image.samples == image.samples # => true
   # ```
   def self.encode(image : Image, interlace : Bool = false, texts : Array({String, String}) = [] of {String, String}) : String

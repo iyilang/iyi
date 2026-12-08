@@ -7,7 +7,7 @@
 # HTML.escape(%(<a href="x">Tom & Jerry's</a>))
 # # => "&lt;a href=&quot;x&quot;&gt;Tom &amp; Jerry&#39;s&lt;/a&gt;"
 # HTML.unescape("&lt;b&gt; &copy; 2024 &#8364;&#x20AC;") # => "<b> © 2024 €€"
-# HTML.unescape("?a=1&lang=en")                         # => "?a=1&lang=en"
+# HTML.unescape("?a=1&lang=en")                          # => "?a=1&lang=en"
 # ```
 #
 # * `HTML.escape`: makes text safe to put between tags or inside a quoted
@@ -153,8 +153,8 @@ pub struct HTML
   # ```iyi
   # import std/html::{HTML}
   #
-  # HTML.named_entity_codepoint("euro")  # => 8364
-  # HTML.named_entity_codepoint("Euro")  # => -1
+  # HTML.named_entity_codepoint("euro") # => 8364
+  # HTML.named_entity_codepoint("Euro") # => -1
   # ```
   def self.named_entity_codepoint(name : String) : Int32
     case name
@@ -774,10 +774,10 @@ pub struct HTML
   # ```iyi
   # import std/html::{HTML}
   #
-  # HTML.unescape("&lt;b&gt;&#39;&#x27;")   # => "<b>''"
-  # HTML.unescape("&copy2024 &notin")      # => "©2024 ¬in"
-  # HTML.unescape("&bogus; & &#xD800;")     # => "&bogus; & �"
-  # HTML.unescape("&#150;")                 # => "–"
+  # HTML.unescape("&lt;b&gt;&#39;&#x27;") # => "<b>''"
+  # HTML.unescape("&copy2024 &notin")     # => "©2024 ¬in"
+  # HTML.unescape("&bogus; & &#xD800;")   # => "&bogus; & �"
+  # HTML.unescape("&#150;")               # => "–"
   # ```
   def self.unescape(string : String) : String
     return string unless string.includes?("&")

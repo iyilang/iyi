@@ -14,12 +14,12 @@
 # Log.setup(Severity::Debug, mem)
 # db = Log.for("db.pool")
 # db.debug("connect")
-# db.trace("hidden")                  # below Debug: dropped
+# db.trace("hidden") # below Debug: dropped
 # Log.with_context(request: 7) do
 #   db.info("query", rows: 3)
 # end
-# mem.output           # => ["DEBUG db.pool: connect", "INFO db.pool: query"]
-# mem.entries[1].data  # => {"request" => "7", "rows" => "3"}
+# mem.output          # => ["DEBUG db.pool: connect", "INFO db.pool: query"]
+# mem.entries[1].data # => {"request" => "7", "rows" => "3"}
 # ```
 #
 # * `Log.info("...")` and the other severities log through the root logger;
@@ -130,10 +130,10 @@ import std/list::{List}
 # ```iyi
 # import std/log::{Severity}
 #
-# Severity::Info < Severity::Warn  # => true
-# Severity.parse("warn").label     # => "WARN"
-# Severity.parse?("loud")          # => nil
-# Severity::Error.value            # => 5
+# Severity::Info < Severity::Warn # => true
+# Severity.parse("warn").label    # => "WARN"
+# Severity.parse?("loud")         # => nil
+# Severity::Error.value           # => 5
 # ```
 pub enum Severity
   Trace  = 0
@@ -216,9 +216,9 @@ end
 #
 # at = Time.utc(2024, 2, 29, 15, 30, 45)
 # e = Entry.new("db", Severity::Warn, "slow", at, {"ms" => "1200"})
-# e.source    # => "db"
-# e.severity  # => WARN
-# e.data      # => {"ms" => "1200"}
+# e.source   # => "db"
+# e.severity # => WARN
+# e.data     # => {"ms" => "1200"}
 # ```
 pub struct Entry
   # The logger's source, `"db.pool"`; `""` for the root.
@@ -278,8 +278,8 @@ end
 # import std/log::{Metadata}
 #
 # m = Metadata.new("b", "2", Metadata.new("a", "1", nil))
-# m.key   # => "b"
-# m.to_h  # => {"a" => "1", "b" => "2"}
+# m.key  # => "b"
+# m.to_h # => {"a" => "1", "b" => "2"}
 # ```
 pub class Metadata
   # The newest key.
@@ -456,7 +456,7 @@ end
 # log.debug("two")
 # mem.entries.map(&.message) # => ["one"]
 # mem.clear
-# mem.entries.size           # => 0
+# mem.entries.size # => 0
 # ```
 pub class MemoryBackend < Backend
   # The formatter `output` uses.
@@ -671,11 +671,11 @@ end
 # mem = MemoryBackend.new
 # app = Logger.new("app", Severity::Info, mem)
 # db = app.for("db")
-# db.source   # => "app.db"
-# db.level    # => INFO
+# db.source # => "app.db"
+# db.level  # => INFO
 # db.level = Severity::Debug
-# db.debug?   # => true
-# app.debug?  # => false
+# db.debug?  # => true
+# app.debug? # => false
 # db.debug { "built only when Debug is on" }
 # mem.entries.map(&.message) # => ["built only when Debug is on"]
 # ```
@@ -1034,7 +1034,7 @@ pub class Log
   # ```iyi
   # import std/log::{Log}
   #
-  # Log.for("db.pool").source            # => "db.pool"
+  # Log.for("db.pool").source                       # => "db.pool"
   # Log.for("db").for("pool") == Log.for("db.pool") # => true
   # ```
   def self.for(source : String) : Logger

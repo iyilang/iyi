@@ -72,8 +72,8 @@ struct ::Number
   # ```iyi
   # import std/number
   #
-  # Int32.zero         # => 0
-  # Float64.zero       # => 0.0
+  # Int32.zero   # => 0
+  # Float64.zero # => 0.0
   # ```
   def self.zero : self
     {{ ("0_" + @type.name.stringify[0..0].downcase + @type.name.stringify.split("t").last).id }}
@@ -176,12 +176,12 @@ struct ::Float64
   # ```iyi
   # import std/number::{RoundingMode}
   #
-  # 2.5.round(RoundingMode::TiesEven)       # => 2.0
-  # 3.5.round(RoundingMode::TiesEven)       # => 4.0
-  # (-2.5).round(RoundingMode::TiesAway)    # => -3.0
-  # 2.1.round(RoundingMode::ToPositive)     # => 3.0
-  # (-2.1).round(RoundingMode::ToNegative)  # => -3.0
-  # (-0.0).round(RoundingMode::TiesAway)    # => -0.0
+  # 2.5.round(RoundingMode::TiesEven)      # => 2.0
+  # 3.5.round(RoundingMode::TiesEven)      # => 4.0
+  # (-2.5).round(RoundingMode::TiesAway)   # => -3.0
+  # 2.1.round(RoundingMode::ToPositive)    # => 3.0
+  # (-2.1).round(RoundingMode::ToNegative) # => -3.0
+  # (-0.0).round(RoundingMode::TiesAway)   # => -0.0
   # ```
   def round(mode : Std::Number::RoundingMode) : Float64
     return self if self != self || abs >= 9007199254740992.0
@@ -241,11 +241,11 @@ struct ::Float64
   # ```iyi
   # import std/number::{RoundingMode}
   #
-  # 2.675.round(2, RoundingMode::TiesAway)      # => 2.68
-  # 1250.0.round(-2, RoundingMode::TiesEven)    # => 1200.0
-  # 1250.0.round(-2, RoundingMode::TiesAway)    # => 1300.0
+  # 2.675.round(2, RoundingMode::TiesAway)        # => 2.68
+  # 1250.0.round(-2, RoundingMode::TiesEven)      # => 1200.0
+  # 1250.0.round(-2, RoundingMode::TiesAway)      # => 1300.0
   # 1.5e300.round(-400, RoundingMode::ToPositive) # => Infinity
-  # 1.5e300.round(-400, RoundingMode::ToZero)   # => 0.0
+  # 1.5e300.round(-400, RoundingMode::ToZero)     # => 0.0
   # ```
   def round(digits : Int32, mode : Std::Number::RoundingMode) : Float64
     return round(mode) if digits == 0

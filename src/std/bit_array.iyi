@@ -10,7 +10,7 @@
 # bits.count(true) # => 2
 # bits.index(true) # => 1
 # bits.invert
-# bits             # => BitArray[10111110]
+# bits # => BitArray[10111110]
 # ```
 #
 # Internally stored as 64-bit unsigned integers, so a million flags take
@@ -61,7 +61,7 @@ struct ::BitArray
   # ```iyi
   # import std/bit_array::{BitArray}
   #
-  # BitArray.new(3, true) # => BitArray[111]
+  # BitArray.new(3, true)  # => BitArray[111]
   # BitArray.new(0).empty? # => true
   # ```
   def initialize(size : Int, initial : Bool = false)
@@ -255,8 +255,8 @@ struct ::BitArray
   # ```iyi
   # import std/bit_array::{BitArray}
   #
-  # BitArray.new(6).fill(true, 2, 3)   # => BitArray[001110]
-  # BitArray.new(4).fill(true, -1, 9)  # => BitArray[0001]
+  # BitArray.new(6).fill(true, 2, 3)  # => BitArray[001110]
+  # BitArray.new(4).fill(true, -1, 9) # => BitArray[0001]
   # ```
   def fill(value : Bool, start : Int, count : Int) : self
     s = start.to_i64

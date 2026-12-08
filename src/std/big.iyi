@@ -119,8 +119,8 @@ import std/digest::{ValueBarrier}
 # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
 #
 # a = BigInt.new("123456789012345678901234567890")
-# a * a                  # => 15241578753238836750495351562536198787501905199875019052100
-# BigInt.new(-7) // 2    # => -3
+# a * a                    # => 15241578753238836750495351562536198787501905199875019052100
+# BigInt.new(-7) // 2      # => -3
 # BigInt.new(255).to_s(16) # => "ff"
 # ```
 pub struct BigInt
@@ -181,9 +181,9 @@ pub struct BigInt
   # ```iyi
   # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
   #
-  # BigInt.new("ff", 16)    # => 255
-  # BigInt.new("0xff")      # => 255
-  # BigInt.new(" -1_000 ")  # => -1000
+  # BigInt.new("ff", 16)   # => 255
+  # BigInt.new("0xff")     # => 255
+  # BigInt.new(" -1_000 ") # => -1000
   # ```
   def self.new(str : String, base : Int32 = 10) : BigInt
     parse(str, base)
@@ -268,9 +268,9 @@ pub struct BigInt
   # ```iyi
   # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
   #
-  # BigInt.parse("-42")          # => -42
-  # BigInt.parse("z", 36)        # => 35
-  # BigInt.parse("0b1010")       # => 10
+  # BigInt.parse("-42")    # => -42
+  # BigInt.parse("z", 36)  # => 35
+  # BigInt.parse("0b1010") # => 10
   # ```
   def self.parse(str : String, base : Int32 = 10) : BigInt
     raise "invalid base: #{base} (must be 2..36)" if base < 2 || base > 36
@@ -1398,8 +1398,8 @@ pub struct BigInt
   # ```iyi
   # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
   #
-  # BigInt.new(4).pow_mod(BigInt.new(13), BigInt.new(497))  # => 445
-  # BigInt.new(-4).pow_mod(13, 497)                         # => 52
+  # BigInt.new(4).pow_mod(BigInt.new(13), BigInt.new(497)) # => 445
+  # BigInt.new(-4).pow_mod(13, 497)                        # => 52
   # ```
   def pow_mod(exp : BigInt, mod : BigInt) : BigInt
     raise "modulo by zero" if mod.zero?
@@ -1808,8 +1808,8 @@ pub struct BigInt
   # ```iyi
   # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
   #
-  # BigInt.new(255).to_s(16)  # => "ff"
-  # BigInt.new(-255).to_s(2)  # => "-11111111"
+  # BigInt.new(255).to_s(16) # => "ff"
+  # BigInt.new(-255).to_s(2) # => "-11111111"
   # ```
   def to_s(base : Int32) : String
     raise "invalid base: #{base} (must be 2..36)" if base < 2 || base > 36
@@ -3003,9 +3003,9 @@ end
 # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
 #
 # price = BigDecimal.new("19.99")
-# price * 3                                     # => 59.97
+# price * 3                                       # => 59.97
 # BigDecimal.new("1.10") == BigDecimal.new("1.1") # => true
-# BigDecimal.new(2).div(BigDecimal.new(3), 5)   # => 0.66667
+# BigDecimal.new(2).div(BigDecimal.new(3), 5)     # => 0.66667
 # ```
 pub struct BigDecimal
   # The digits as an integer: `1.10` is 110 at scale 2.
@@ -3242,10 +3242,10 @@ pub struct BigDecimal
   # ```iyi
   # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
   #
-  # BigDecimal.new(2).div(BigDecimal.new(3), 5)        # => 0.66667
-  # BigDecimal.new(-2).div(BigDecimal.new(3), 5)       # => -0.66667
-  # BigDecimal.new("1.25").div(BigDecimal.new(1), 1)   # => 1.3
-  # BigDecimal.new(1).div(BigDecimal.new(4), 10)       # => 0.25
+  # BigDecimal.new(2).div(BigDecimal.new(3), 5)      # => 0.66667
+  # BigDecimal.new(-2).div(BigDecimal.new(3), 5)     # => -0.66667
+  # BigDecimal.new("1.25").div(BigDecimal.new(1), 1) # => 1.3
+  # BigDecimal.new(1).div(BigDecimal.new(4), 10)     # => 0.25
   # ```
   def div(other : BigDecimal, precision : Int32) : BigDecimal
     raise "division by zero" if other.zero?
@@ -3330,8 +3330,8 @@ pub struct BigDecimal
   # ```iyi
   # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
   #
-  # BigDecimal.new("1.500").normalized         # => 1.5
-  # BigDecimal.new("1e3").normalized.scale     # => 0
+  # BigDecimal.new("1.500").normalized     # => 1.5
+  # BigDecimal.new("1e3").normalized.scale # => 0
   # ```
   def normalized : BigDecimal
     return BigDecimal.zero if zero?
@@ -3529,10 +3529,10 @@ end
 # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
 #
 # r = BigRational.new(6, 4)
-# r                                              # => 3/2
-# BigRational.new(1, 3) + BigRational.new(1, 6)  # => 1/2
-# BigRational.new(2, 3) ** -2                    # => 9/4
-# BigRational.new(1, 3).to_f64                   # => 0.3333333333333333
+# r                                             # => 3/2
+# BigRational.new(1, 3) + BigRational.new(1, 6) # => 1/2
+# BigRational.new(2, 3) ** -2                   # => 9/4
+# BigRational.new(1, 3).to_f64                  # => 0.3333333333333333
 # ```
 pub struct BigRational
   # The numerator, carrying the sign.
@@ -3867,7 +3867,7 @@ end
 # import std/big::{BigFloat}
 #
 # a = BigFloat.new(2, 256)
-# a.sqrt.to_s # => "1.4142135623730950488016887242096980785696718753769480731766797379907324784621"
+# a.sqrt.to_s                    # => "1.4142135623730950488016887242096980785696718753769480731766797379907324784621"
 # BigFloat.new("0.1", 24).to_f64 # => 0.10000000149011612
 # BigFloat.new(1) / 3            # => 0.333333333333333333333333333333333333334
 # ```
@@ -3916,8 +3916,8 @@ pub struct BigFloat
   # ```iyi
   # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
   #
-  # BigFloat.new(0.1)       # => 0.100000000000000005551115123125782702118
-  # BigFloat.new(0.1, 53)   # => 0.1
+  # BigFloat.new(0.1)     # => 0.100000000000000005551115123125782702118
+  # BigFloat.new(0.1, 53) # => 0.1
   # ```
   def self.new(value : Float64, precision : Int32 = DEFAULT_PRECISION) : BigFloat
     holder = Pointer(Float64).malloc(1_u64)
@@ -3958,7 +3958,7 @@ pub struct BigFloat
   # ```iyi
   # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
   #
-  # BigFloat.new("0.1")       # => 0.1
+  # BigFloat.new("0.1") # => 0.1
   # ```
   def self.new(text : String, precision : Int32 = DEFAULT_PRECISION) : BigFloat
     parse?(text, precision) || raise "BigFloat: not a number: #{text.inspect}"
@@ -4391,8 +4391,8 @@ pub struct BigFloat
   # ```iyi
   # import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
   #
-  # BigFloat.new(1e20).to_s  # => "1.0e+20"
-  # BigFloat.new(0.5).to_s   # => "0.5"
+  # BigFloat.new(1e20).to_s # => "1.0e+20"
+  # BigFloat.new(0.5).to_s  # => "0.5"
   # ```
   def to_s : String
     return "0.0" if zero?

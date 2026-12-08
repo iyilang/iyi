@@ -14,9 +14,9 @@
 # t.to_a               # => [1, "two", 3.0]
 #
 # n = {name: "Alice", age: 30}
-# n.keys                       # => {name, age}
+# n.keys                        # => {name, age}
 # n == {age: 30, name: "Alice"} # => true
-# n.to_s                       # => "{name: \"Alice\", age: 30}"
+# n.to_s                        # => "{name: \"Alice\", age: 30}"
 # ```
 #
 # A tuple's members may each have another type, so a tuple is not
@@ -69,8 +69,8 @@ struct ::Tuple
   # ```iyi
   # import std/tuple
   #
-  # {1, "a"}.first?   # => 1
-  # Tuple.new.first?  # => nil
+  # {1, "a"}.first?  # => 1
+  # Tuple.new.first? # => nil
   # ```
   def first?
     {% if T.size == 0 %}

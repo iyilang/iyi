@@ -10,7 +10,7 @@
 #
 # count = Mutex.new { 0 }
 # count.update { |n| n + 1 }.or_panic
-# count.get { |n| n }.or_panic          # => 1
+# count.get { |n| n }.or_panic # => 1
 # ```
 #
 # * `Mutex.new { value }`: the value is made by the block, so nothing outside

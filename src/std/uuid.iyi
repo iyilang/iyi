@@ -5,11 +5,11 @@
 # import std/uuid::{UUID}
 #
 # id = UUID.parse("550E8400-E29B-41D4-A716-446655440000")
-# id.to_s     # => "550e8400-e29b-41d4-a716-446655440000"
-# id.version  # => 4
+# id.to_s                                              # => "550e8400-e29b-41d4-a716-446655440000"
+# id.version                                           # => 4
 # id == UUID.parse("550e8400e29b41d4a716446655440000") # => true
-# UUID.v4.version # => 4
-# UUID.v7.version # => 7
+# UUID.v4.version                                      # => 4
+# UUID.v7.version                                      # => 7
 # ```
 #
 # * `UUID.v4`: 122 random bits, for a name nobody can guess.
@@ -109,9 +109,9 @@ pub struct UUID
   # import std/uuid::{UUID}
   #
   # id = UUID.v4
-  # id.version     # => 4
-  # id.to_s.size   # => 36
-  # id == UUID.v4  # => false
+  # id.version    # => 4
+  # id.to_s.size  # => 36
+  # id == UUID.v4 # => false
   # ```
   def self.v4 : UUID
     bytes = Random::Secure.random_bytes(16)
@@ -146,8 +146,8 @@ pub struct UUID
   #
   # first = UUID.v7
   # second = UUID.v7
-  # first.version             # => 7
-  # first.to_s < second.to_s  # => true
+  # first.version            # => 7
+  # first.to_s < second.to_s # => true
   # ```
   def self.v7 : UUID
     bytes = Random::Secure.random_bytes(16)

@@ -196,7 +196,7 @@ end
 #
 # alice = unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
 # bob_public = unhex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
-# X25519.public_key(alice) == String.new(unhex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")) # => true
+# X25519.public_key(alice) == String.new(unhex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"))         # => true
 # X25519.shared(alice, bob_public) == String.new(unhex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")) # => true
 # ```
 pub struct X25519
@@ -241,8 +241,8 @@ pub struct X25519
   #
   # me = Array(UInt8).new(32, 5_u8)
   # X25519.shared(me, Array(UInt8).new(32, 0_u8)).is_a?(CurveError) # => true
-  # X25519.shared(me, "short").is_a?(CurveError)                     # => true
-  # X25519.shared(me, X25519.public_key(me)).is_a?(String)           # => true
+  # X25519.shared(me, "short").is_a?(CurveError)                    # => true
+  # X25519.shared(me, X25519.public_key(me)).is_a?(String)          # => true
   # ```
   def self.shared(private_key : String | Array(UInt8), peer_public : String | Array(UInt8)) : String | CurveError
     k, n = CurveBytes.of(private_key)
@@ -290,7 +290,7 @@ end
 # public == String.new(unhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")) # => true
 # sig = Ed25519.sign(seed, "")
 # sig == String.new(unhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")) # => true
-# Ed25519.verify(public, "", sig) # => true
+# Ed25519.verify(public, "", sig)                                                                                                                              # => true
 # ```
 pub struct Ed25519
   # The 32-byte public key of *seed*, RFC 8032 §5.1.5. Panics if *seed*
@@ -387,8 +387,8 @@ end
 #
 # seed = Array(UInt8).new(32, 6_u8)
 # key = Ed25519PublicKey.from_bytes(Ed25519.public_key(seed)).as(Ed25519PublicKey)
-# key.verify("m", Ed25519.sign(seed, "m")) # => true
-# key.bytes.size                           # => 32
+# key.verify("m", Ed25519.sign(seed, "m"))                   # => true
+# key.bytes.size                                             # => 32
 # Ed25519PublicKey.from_bytes("too short").is_a?(CurveError) # => true
 # ```
 pub struct Ed25519PublicKey

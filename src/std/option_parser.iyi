@@ -70,8 +70,8 @@ module std/option_parser
 # end
 # op.on("build", "compile") { ran = "build" }
 # op.parse(["-q", "deploy", "-f", "prod"]) # => ["prod"]
-# ran   # => "deploy"
-# force # => true
+# ran                                      # => "deploy"
+# force                                    # => true
 # ```
 pub class OptionParser
   # What a flag does with the argument after it: `--name VALUE` needs one,
@@ -141,7 +141,7 @@ pub class OptionParser
   # op.on("-n N", "n") { |v| }
   # op.before_each { |arg| seen << arg }
   # op.parse(["-n", "3", "a", "--", "b"]) # => ["a", "b"]
-  # seen # => ["-n", "a", "--"]
+  # seen                                  # => ["-n", "a", "--"]
   # ```
   def before_each(&block : String -> Nil) : Nil
     @before_each = block
@@ -159,7 +159,7 @@ pub class OptionParser
   # op = OptionParser.new
   # op.unknown_args { |before, after| sides << before << after }
   # op.parse(["x", "--", "x"]) # => ["x", "x"]
-  # sides # => [["x"], ["x"]]
+  # sides                      # => [["x"], ["x"]]
   # ```
   def unknown_args(&block : Array(String), Array(String) -> Nil) : Nil
     @unknown_args = block
@@ -206,7 +206,7 @@ pub class OptionParser
   # op.on("-a", "all") { }
   # op.invalid_option { |flag| bad << flag }
   # op.parse(["--zz", "-a=1", "x"]) # => ["x"]
-  # bad # => ["--zz", "-a"]
+  # bad                             # => ["--zz", "-a"]
   # ```
   def invalid_option(&block : String -> Nil) : Nil
     @invalid = block
@@ -225,7 +225,7 @@ pub class OptionParser
   # op.on("-n NAME", "name") { |v| }
   # op.missing_option { |flag| missing << flag }
   # op.parse(["a", "-n"]) # => ["a"]
-  # missing # => ["-n"]
+  # missing               # => ["-n"]
   # ```
   def missing_option(&block : String -> Nil) : Nil
     @missing = block
@@ -279,7 +279,7 @@ pub class OptionParser
   # op.on("--color [WHEN]", "colour output") { |v| got << "color=#{v}" }
   # op.on("-q", "quiet") { got << "q" }
   # op.parse(["--color", "-q", "x"]) # => ["x"]
-  # got # => ["color=", "q"]
+  # got                              # => ["color=", "q"]
   # ```
   def on(flag : String, description : String, &block : String -> Nil) : Nil
     unless flag.starts_with?("-")
@@ -305,7 +305,7 @@ pub class OptionParser
   # op = OptionParser.new
   # op.on("-n", "--name=NAME", "who") { |v| names << v }
   # op.parse(["-n", "Ada", "--name", "Bob", "-nCy"]) # => []
-  # names # => ["Ada", "Bob", "Cy"]
+  # names                                            # => ["Ada", "Bob", "Cy"]
   # ```
   def on(short : String, long : String, description : String, &block : String -> Nil) : Nil
     first, first_takes = spelled(short)
@@ -404,7 +404,7 @@ pub class OptionParser
   # op.on("-q", "quiet") { flags << "q" }
   # op.on("-p PORT", "port") { |v| flags << "p=#{v}" }
   # op.parse(["-vq", "-", "-vp8080"]) # => ["-"]
-  # flags # => ["v", "q", "v", "p=8080"]
+  # flags                             # => ["v", "q", "v", "p=8080"]
   # ```
   def parse(args : Array(String)) : Array(String)
     rest = [] of String

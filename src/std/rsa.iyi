@@ -6,37 +6,37 @@
 #
 # # An example key; a program reads its own, as `RsaPrivateKey` shows.
 # pem = "-----BEGIN RSA PRIVATE KEY-----\n" +
-#   "MIIEowIBAAKCAQEA0GLmzdbnuzix2crFfRU4g5Lhz4jSBuHd27/T1kAdaiOrqgNp\n" +
-#   "/ZCmA5ptjs2cIvCl6iqeIWf92ry5RBJvwlSEYzfHS69C/s5sQeVqkYsdP7+/CIor\n" +
-#   "5fLSKiH2glJpDRklP46je7eJsU3DNQsx1igl/+v4UcXpFMoCzJZfqrNB2COKlZcl\n" +
-#   "xHaZGYtiagqAXNHid/WI4di3uo7M2e+iZ9o6QLRUXVb1WN6sEO/9yRiXSLOC3u5V\n" +
-#   "4X0cBfaF8D5y0CnM1dIyLvwXROtUu/ev/skBLJaQMfvkAZJZ+1sK3fJXd4NOFyLZ\n" +
-#   "1njyIr1TFYYTNQI+TmrfCa6bimVGg8J09uwx/QIDAQABAoIBAAkxIPgvGhgD513G\n" +
-#   "2CZCfjSDkUqxFilFOPQ9W8VFcma2UxdT647KnMq85ZyZIjbXrEyOJl0tM/aRljnT\n" +
-#   "9we4kwG4ufrzLKkxBs0d/FuWKitKic0rzHA/YUOILaelpfT0ySlVYThkVK0JqT+D\n" +
-#   "kmZdbVZYHM3SmouXC5TlryudmPJv2S3AYzM2LaKI53SaJJQlMwWz+Iy7Y0d0a139\n" +
-#   "nULSxT6aFcQNjko2WfAmCAceBpzCirKwxAgpDcuLF0nMGHxS8FhdtG3uk5F4xEd4\n" +
-#   "UwG9oopO7U89YnbTk+tFqZswqbjU3fQ7zU1KNHTuD+u0twzuBl7QPWj7Ecgi/QNK\n" +
-#   "EgAAenECgYEA8RqVU4rwczrzy9yMib+3+f+DQ3nX0Lct+Pvh89Jt9vEn6aWg7UkE\n" +
-#   "s0Fq5I4TV+qw6zTMBf/3HzTvXqzAJ2FsWMFmDZ60KBSohPp3sXm8tGRDYma1FUU6\n" +
-#   "d2KsWf+019p+ivgewFfFAR7KtUogt7eET4toG3wL3Rs0HM39CKx5iQkCgYEA3ULX\n" +
-#   "lZl4YFd7adijPnsOcKX+gZ75AVQFLGMJTkFZ5Xe5QKf6ixYCIibDy5GYAiZeYlzq\n" +
-#   "pljysZgzMf0hnFmkFPz3Kfuf9XEzpXMTHe++xiNzo473uVSvXwubFijTG0PwOLMW\n" +
-#   "j3FvBfJpeLIHBdRFGPkQeGEfnSJFrgv81VOKolUCgYAcgf0oDKSTq2PKNgC0BOQ2\n" +
-#   "/hxCLTT0a8RWzUmRL89qxGbovHnDtL+GhnSiI55r5ccXeH2rM/G/Ud3/vsNVpLJP\n" +
-#   "6EYt1BcPKiom1wqyBGfomHZTOzusESxxk0w3tAFpCF+wBNh1+6rCkCZ9uw8VSfCu\n" +
-#   "Cxi7Lzaj5SSLR1vk26ffKQKBgHjmJyplO3NZGeRSLZDcaJ2A9joZhXIGWPVSACm0\n" +
-#   "Z8yMyLrdjnclRXEnwWCgY3D5SiVxI/5VJ/eGdKLh79Wg3ZliSCO2jEbu3guPf2ii\n" +
-#   "MZnOkUdTvWSVM2Y5zzoigIerbb1tjew/TSzwslTy4gd7X24v2aINX9raeTyK7FIc\n" +
-#   "XeopAoGBAMA8kprniQNwgyWINF5kOXHimZNbQBN9IeHwGVXmk233l1AvkUrcwLoW\n" +
-#   "V5ODKHTDTzdDqTcoiBDfA7ToikXucGU+OCf/RxzXDD4vMkWJoAGt0AAoL1bbXWyq\n" +
-#   "X0aLfz+t3VqXnV5U+dQMiE4PECY4zsRFSMu/RhbK/meTumPAI3WM\n" +
-#   "-----END RSA PRIVATE KEY-----\n"
+#       "MIIEowIBAAKCAQEA0GLmzdbnuzix2crFfRU4g5Lhz4jSBuHd27/T1kAdaiOrqgNp\n" +
+#       "/ZCmA5ptjs2cIvCl6iqeIWf92ry5RBJvwlSEYzfHS69C/s5sQeVqkYsdP7+/CIor\n" +
+#       "5fLSKiH2glJpDRklP46je7eJsU3DNQsx1igl/+v4UcXpFMoCzJZfqrNB2COKlZcl\n" +
+#       "xHaZGYtiagqAXNHid/WI4di3uo7M2e+iZ9o6QLRUXVb1WN6sEO/9yRiXSLOC3u5V\n" +
+#       "4X0cBfaF8D5y0CnM1dIyLvwXROtUu/ev/skBLJaQMfvkAZJZ+1sK3fJXd4NOFyLZ\n" +
+#       "1njyIr1TFYYTNQI+TmrfCa6bimVGg8J09uwx/QIDAQABAoIBAAkxIPgvGhgD513G\n" +
+#       "2CZCfjSDkUqxFilFOPQ9W8VFcma2UxdT647KnMq85ZyZIjbXrEyOJl0tM/aRljnT\n" +
+#       "9we4kwG4ufrzLKkxBs0d/FuWKitKic0rzHA/YUOILaelpfT0ySlVYThkVK0JqT+D\n" +
+#       "kmZdbVZYHM3SmouXC5TlryudmPJv2S3AYzM2LaKI53SaJJQlMwWz+Iy7Y0d0a139\n" +
+#       "nULSxT6aFcQNjko2WfAmCAceBpzCirKwxAgpDcuLF0nMGHxS8FhdtG3uk5F4xEd4\n" +
+#       "UwG9oopO7U89YnbTk+tFqZswqbjU3fQ7zU1KNHTuD+u0twzuBl7QPWj7Ecgi/QNK\n" +
+#       "EgAAenECgYEA8RqVU4rwczrzy9yMib+3+f+DQ3nX0Lct+Pvh89Jt9vEn6aWg7UkE\n" +
+#       "s0Fq5I4TV+qw6zTMBf/3HzTvXqzAJ2FsWMFmDZ60KBSohPp3sXm8tGRDYma1FUU6\n" +
+#       "d2KsWf+019p+ivgewFfFAR7KtUogt7eET4toG3wL3Rs0HM39CKx5iQkCgYEA3ULX\n" +
+#       "lZl4YFd7adijPnsOcKX+gZ75AVQFLGMJTkFZ5Xe5QKf6ixYCIibDy5GYAiZeYlzq\n" +
+#       "pljysZgzMf0hnFmkFPz3Kfuf9XEzpXMTHe++xiNzo473uVSvXwubFijTG0PwOLMW\n" +
+#       "j3FvBfJpeLIHBdRFGPkQeGEfnSJFrgv81VOKolUCgYAcgf0oDKSTq2PKNgC0BOQ2\n" +
+#       "/hxCLTT0a8RWzUmRL89qxGbovHnDtL+GhnSiI55r5ccXeH2rM/G/Ud3/vsNVpLJP\n" +
+#       "6EYt1BcPKiom1wqyBGfomHZTOzusESxxk0w3tAFpCF+wBNh1+6rCkCZ9uw8VSfCu\n" +
+#       "Cxi7Lzaj5SSLR1vk26ffKQKBgHjmJyplO3NZGeRSLZDcaJ2A9joZhXIGWPVSACm0\n" +
+#       "Z8yMyLrdjnclRXEnwWCgY3D5SiVxI/5VJ/eGdKLh79Wg3ZliSCO2jEbu3guPf2ii\n" +
+#       "MZnOkUdTvWSVM2Y5zzoigIerbb1tjew/TSzwslTy4gd7X24v2aINX9raeTyK7FIc\n" +
+#       "XeopAoGBAMA8kprniQNwgyWINF5kOXHimZNbQBN9IeHwGVXmk233l1AvkUrcwLoW\n" +
+#       "V5ODKHTDTzdDqTcoiBDfA7ToikXucGU+OCf/RxzXDD4vMkWJoAGt0AAoL1bbXWyq\n" +
+#       "X0aLfz+t3VqXnV5U+dQMiE4PECY4zsRFSMu/RhbK/meTumPAI3WM\n" +
+#       "-----END RSA PRIVATE KEY-----\n"
 #
 # key = RsaPrivateKey.from_pem(pem).as(RsaPrivateKey)
 # key.bits # => 2048
 # signature = key.sign_pss(RsaHash::SHA256, "hello").as(Array(UInt8))
-# signature.size # => 256
+# signature.size                                                 # => 256
 # key.public_key.verify_pss(RsaHash::SHA256, "hello", signature) # => true
 # key.public_key.verify_pss(RsaHash::SHA256, "hellO", signature) # => false
 # ```
@@ -220,7 +220,7 @@ end
 # ```iyi
 # import std/rsa::{RsaHash}
 #
-# RsaHash::SHA384.size                       # => 48
+# RsaHash::SHA384.size                             # => 48
 # RsaHash::SHA256.digest([97_u8, 98_u8, 99_u8])[0] # => 186
 # ```
 pub enum RsaHash
@@ -272,9 +272,9 @@ end
 # import std/rsa::{RsaPublicKey, RsaError}
 #
 # key = RsaPublicKey.new(Array(UInt8).new(128, 0xff_u8), [1_u8, 0_u8, 1_u8]).as(RsaPublicKey)
-# key.bits            # => 1024
-# key.size            # => 128
-# key.exponent.to_s   # => "65537"
+# key.bits                                         # => 1024
+# key.size                                         # => 128
+# key.exponent.to_s                                # => "65537"
 # RsaPublicKey.new([1_u8], [3_u8]).is_a?(RsaError) # => true
 # ```
 pub struct RsaPublicKey

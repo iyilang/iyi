@@ -178,7 +178,7 @@ struct ::Enum
   # import std/enum
   #
   # enum Level
-  #   Low = 1
+  #   Low  = 1
   #   High = 5
   # end
   #
@@ -222,7 +222,7 @@ struct ::Enum
   # end
   #
   # Mode.parse("readonly") # => ReadOnly
-  # Mode.parse?("nope")     # => nil
+  # Mode.parse?("nope")    # => nil
   # ```
   def self.parse(string : String) : self
     parse?(string) || raise "no #{self} member is named #{string.inspect}"

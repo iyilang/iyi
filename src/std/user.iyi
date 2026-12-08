@@ -476,8 +476,8 @@ pub struct Group
   # import std/user::{Group}
   #
   # groups = Group.parse("wheel:x:10:ada,,bob\nbad line\n")
-  # groups.size          # => 1
-  # groups[0].members    # => ["ada", "bob"]
+  # groups.size       # => 1
+  # groups[0].members # => ["ada", "bob"]
   # ```
   def self.parse(text : String) : Array(Group)
     groups = [] of Group

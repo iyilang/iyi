@@ -224,11 +224,11 @@ module ::Levenshtein
   # import std/levenshtein
   #
   # finder = Levenshtein::Finder.new("colour")
-  # finder.tolerance          # => 2
+  # finder.tolerance # => 2
   # finder.test("collar")
   # finder.test("color")
   # finder.test("flavour")
-  # finder.best_match         # => "color"
+  # finder.best_match # => "color"
   # ```
   class Finder
     # The string candidates are measured against.

@@ -10,7 +10,7 @@
 # cookie.http_only # => true
 #
 # Cookie.new("lang", "en", path: "/", secure: true).to_set_cookie # => "lang=en; Path=/; Secure"
-# Cookie.parse_header("a=1; b=2") # => {"a" => "1", "b" => "2"}
+# Cookie.parse_header("a=1; b=2")                                 # => {"a" => "1", "b" => "2"}
 #
 # jar = CookieJar.new
 # jar.add("https://example.com/app/login", cookie)
@@ -84,7 +84,7 @@ import std/time::{Time, Span}
 # import std/cookie::{Cookie}
 #
 # cookie = Cookie.new("id", "7", domain: "example.com", secure: true, same_site: "Strict")
-# cookie.to_set_cookie # => "id=7; Domain=example.com; Secure; SameSite=Strict"
+# cookie.to_set_cookie                                    # => "id=7; Domain=example.com; Secure; SameSite=Strict"
 # Cookie.parse(cookie.to_set_cookie).as(Cookie).same_site # => "Strict"
 # ```
 pub class Cookie
@@ -139,10 +139,10 @@ pub class Cookie
   # import std/cookie::{Cookie}
   #
   # cookie = Cookie.parse(%(id="42"; domain=.Example.COM; secure; max-age=60)).as(Cookie)
-  # cookie.value   # => "42"
-  # cookie.domain  # => "example.com"
-  # cookie.secure  # => true
-  # cookie.max_age # => 60
+  # cookie.value                 # => "42"
+  # cookie.domain                # => "example.com"
+  # cookie.secure                # => true
+  # cookie.max_age               # => 60
   # Cookie.parse("no pair here") # => nil
   # ```
   def self.parse(line : String) : Cookie?

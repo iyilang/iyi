@@ -128,7 +128,7 @@ pub struct Eiy
   # import std/eiy::{Eiy}
   #
   # lexer = Eiy::Lexer.new("a<%= b -%>")
-  # lexer.next_token.value   # => "a"
+  # lexer.next_token.value # => "a"
   # token = lexer.next_token
   # token.output?            # => true
   # token.value              # => " b "

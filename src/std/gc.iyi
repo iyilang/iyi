@@ -6,11 +6,11 @@
 #
 # GC.collect
 # stats = GC.stats
-# stats.collections > 0   # => true
-# stats.mapped_bytes > 0  # => true
+# stats.collections > 0  # => true
+# stats.mapped_bytes > 0 # => true
 #
-# GC.disable              # no automatic collection from here...
-# GC.enable               # ...to here
+# GC.disable # no automatic collection from here...
+# GC.enable  # ...to here
 # ```
 #
 # * `GC.collect`: one collection now;
@@ -124,9 +124,9 @@ pub struct GC
   # import std/gc::{GC}
   #
   # bytes = GC.malloc(16).as(UInt8*)
-  # bytes[0]          # => 0
+  # bytes[0] # => 0
   # bytes[3] = 7_u8
-  # bytes[3]          # => 7
+  # bytes[3] # => 7
   # GC.free(bytes.as(Void*))
   # ```
   @[Effect(:memory)]
@@ -215,7 +215,7 @@ pub struct GC
   # import std/gc::{GC}
   #
   # chunk = GC.malloc(8)
-  # GC.is_heap_ptr(chunk)              # => true
+  # GC.is_heap_ptr(chunk)                    # => true
   # GC.is_heap_ptr(Pointer(Void).new(0_u64)) # => false
   # ```
   @[Effect(:collector)]

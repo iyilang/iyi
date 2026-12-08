@@ -10,7 +10,7 @@
 # key = P256PrivateKey.from_bytes(Array(UInt8).new(32, 1_u8)).as(P256PrivateKey)
 # signature = key.sign(EcdsaHash::SHA256, "message")
 # key.public_key.verify(EcdsaHash::SHA256, "message", signature) # => true
-# key.public_point.size # => 65
+# key.public_point.size                                          # => 65
 #
 # peer = P256PrivateKey.from_bytes(Array(UInt8).new(32, 2_u8)).as(P256PrivateKey)
 # key.shared_secret(peer.public_point) == peer.shared_secret(key.public_point) # => true
@@ -192,8 +192,8 @@ pub struct P256PrivateKey
   # import std/p256::{P256PrivateKey}
   # import std/ecdsa::{EcdsaError}
   #
-  # P256PrivateKey.from_bytes(Array(UInt8).new(32, 0_u8)).is_a?(EcdsaError)   # => true
-  # P256PrivateKey.from_bytes(Array(UInt8).new(31, 1_u8)).is_a?(EcdsaError)   # => true
+  # P256PrivateKey.from_bytes(Array(UInt8).new(32, 0_u8)).is_a?(EcdsaError)     # => true
+  # P256PrivateKey.from_bytes(Array(UInt8).new(31, 1_u8)).is_a?(EcdsaError)     # => true
   # P256PrivateKey.from_bytes(Array(UInt8).new(32, 1_u8)).is_a?(P256PrivateKey) # => true
   # ```
   def self.from_bytes(bytes : String | Array(UInt8)) : P256PrivateKey | EcdsaError
@@ -220,7 +220,7 @@ pub struct P256PrivateKey
   # a = P256PrivateKey.from_bytes(Array(UInt8).new(32, 3_u8)).as(P256PrivateKey)
   # b = P256PrivateKey.from_bytes(Array(UInt8).new(32, 4_u8)).as(P256PrivateKey)
   # a.shared_secret(b.public_point) == b.shared_secret(a.public_point) # => true
-  # a.shared_secret([4_u8, 1_u8]).is_a?(EcdsaError)                     # => true
+  # a.shared_secret([4_u8, 1_u8]).is_a?(EcdsaError)                    # => true
   # ```
   def shared_secret(peer : Array(UInt8)) : Array(UInt8) | EcdsaError
     q = P256Point.decode(peer)

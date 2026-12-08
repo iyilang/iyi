@@ -4,11 +4,11 @@
 # ```iyi
 # import std/base32::{Base32, Base32Hex, Base32Error}
 #
-# Base32.encode("foobar")                 # => "MZXW6YTBOI======"
-# Base32.encode("foobar", padding: false) # => "MZXW6YTBOI"
-# Base32Hex.encode("foobar")              # => "CPNMUOJ1E8======"
+# Base32.encode("foobar")                          # => "MZXW6YTBOI======"
+# Base32.encode("foobar", padding: false)          # => "MZXW6YTBOI"
+# Base32Hex.encode("foobar")                       # => "CPNMUOJ1E8======"
 # String.new(Base32.decode("mzxw6ytboi").or_panic) # => "foobar"
-# Base32.decode("MZXW6YTBOI======").or_panic  # => [102, 111, 111, 98, 97, 114]
+# Base32.decode("MZXW6YTBOI======").or_panic       # => [102, 111, 111, 98, 97, 114]
 # Base32.decode("MZ 6").as(Base32Error).message
 # # => "base32: byte 2 is 0x20, which is not in the alphabet"
 # ```
@@ -120,7 +120,7 @@ pub struct Base32
   # import std/base32::{Base32, Base32Error}
   #
   # Base32.decode("MY======").or_panic # => [102]
-  # Base32.decode("my").or_panic # => [102]
+  # Base32.decode("my").or_panic       # => [102]
   # Base32.decode("MZ").as(Base32Error).message
   # # => "base32: the last data character, 'Z' at byte 1, sets bits past the data; canonically it is 'Y'"
   # ```
@@ -155,7 +155,7 @@ pub struct Base32Hex
   # import std/base32::{Base32Hex, Base32Error}
   #
   # Base32Hex.decode("CO======").or_panic # => [102]
-  # Base32Hex.decode("co").or_panic # => [102]
+  # Base32Hex.decode("co").or_panic       # => [102]
   # Base32Hex.decode("CP").as(Base32Error).message
   # # => "base32hex: the last data character, 'P' at byte 1, sets bits past the data; canonically it is 'O'"
   # ```

@@ -1002,6 +1002,9 @@ module Iyi::Lsp
                      request : Bool = true, fence : Bool = true) : Nil
       return unless worker.same?(@worker)
       status = worker.process.wait rescue nil
+      if ENV["IYI_LSP_MEMORY_TRACE"]? && status
+        STDERR.puts "lsp-admission event=worker-exit worker=#{worker.process.pid}"
+      end
       @worker = nil
       @hydrating = false
       worker.output.close

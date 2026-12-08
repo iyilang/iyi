@@ -678,7 +678,7 @@ def workspace_gate(argv, measured, direct):
 
 
 def admission_counts(lines):
-    """Count attempted ordinary writes until their own fence answers."""
+    """Count attempted ordinary writes until their fence or worker exit."""
     debt, maximum, backlog, pending_bytes, unmatched = {}, 0, 0, 0, 0
     for line in lines:
         if "lsp-admission" not in line:
@@ -698,6 +698,8 @@ def admission_counts(lines):
                 unmatched += 1
             else:
                 debt[pid] -= 1
+        elif event == "worker-exit":
+            debt.pop(fields["worker"], None)
     return maximum, backlog, pending_bytes, unmatched
 
 

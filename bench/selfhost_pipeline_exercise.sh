@@ -1723,6 +1723,43 @@ else
   host_limited "selfhost_pipeline: pipeline_closure_defer's run checks need a host that runs the programs it builds"
 fi
 
+# A yield used as an if/unless/while condition narrows none of the values it yields: hosted main_visitor.cr
+# visit(Yield) ends with `@type_filters = nil`. The port kept the truthy filter a yielded local leaves behind, so
+# `unless yield value` read `value` as Nil (std's delete_if, so Array#compact_in_place, stored nil), `if yield value`
+# read a nil `value` as Int32, and pipeline_yield_cond_broken's `w.size` on a String? built and died with SIGILL.
+# pipeline_yield_cond runs as hosted's; its broken copy is refused by both; the mutation keeps the filter.
+YIELD_COND_SIZE="undefined method 'size' for Nil"
+YIELD_COND_FILTER=$'Var left behind must not reach an enclosing if/unless/while).\n    @type_filters = nil'
+if "$IYI" build -o "$WORK_NATIVE/pipeline_yield_cond_broken.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_yield_cond_broken.iyi" > "$WORK/pipeline_yield_cond_broken.hosted" 2>&1 ||
+   ! grep -Fq -- "$YIELD_COND_SIZE" "$WORK/pipeline_yield_cond_broken.hosted"; then
+  echo "  FAIL: hosted did not refuse pipeline_yield_cond_broken with '$YIELD_COND_SIZE'"
+  status=1
+elif port_refuses_fixture "$WORK/tool$EXE" pipeline_yield_cond_broken "$YIELD_COND_SIZE"; then
+  echo "  pipeline_yield_cond_broken refused by hosted and native: $YIELD_COND_SIZE"
+else
+  echo "  FAIL: the port did not refuse pipeline_yield_cond_broken with '$YIELD_COND_SIZE'"
+  status=1
+fi
+prove_mutation "a yield used as a condition narrows the values it yields" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "$YIELD_COND_FILTER" 'Var left behind must not reach an enclosing if/unless/while).' -- \
+  after_typing_mutation_check pipeline_yield_cond_broken "$YIELD_COND_SIZE" || status=1
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_yield_cond; then
+    echo "  pipeline_yield_cond runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_yield_cond.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_yield_cond does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a yield used as a condition narrows the values it yields (run)" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    "$YIELD_COND_FILTER" 'Var left behind must not reach an enclosing if/unless/while).' -- \
+    closure_run_mutation_check pipeline_yield_cond || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_yield_cond's run check needs a host that runs the programs it builds"
+fi
+
 # A lib call in a branch the type filters narrowed out, whose argument reads the narrowed-out local (std/process.iyi's
 # darwin ProcessChild#start: `if directory = chdir` in the instance whose chdir is Nil). Hosted gives the call its
 # fun's declared type and refuses nothing (lib.cr, `unless obj_and_args_types_set?`), and the lib is not used, so its

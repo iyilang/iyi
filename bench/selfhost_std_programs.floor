@@ -43,7 +43,7 @@ bench/std_html_exercise.iyi	passes
 bench/std_http_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
 bench/std_http_proxy_exercise.iyi	passes
 bench/std_idna_exercise.iyi	passes
-bench/std_indexable_exercise.iyi	fails	iyi: panic: assertion failed: compact_in_place
+bench/std_indexable_exercise.iyi	passes
 bench/std_ini_exercise.iyi	passes
 bench/std_int_exercise.iyi	refused	iyi: panic: lower: visit(checked UInt128 to Float32 (hosted codegen_out_of_range)) (hosted codegen.cr) is not ported yet
 bench/std_io_exercise.iyi	passes
@@ -156,7 +156,7 @@ bench/std_html_exercise.iyi@linux-x86_64	passes
 bench/std_http_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
 bench/std_http_proxy_exercise.iyi@linux-x86_64	passes
 bench/std_idna_exercise.iyi@linux-x86_64	passes
-bench/std_indexable_exercise.iyi@linux-x86_64	fails	iyi: panic: assertion failed: compact_in_place
+bench/std_indexable_exercise.iyi@linux-x86_64	passes
 bench/std_ini_exercise.iyi@linux-x86_64	passes
 bench/std_int_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(checked UInt128 to Float32 (hosted codegen_out_of_range)) (hosted codegen.cr) is not ported yet
 bench/std_io_exercise.iyi@linux-x86_64	passes
@@ -269,7 +269,7 @@ bench/std_html_exercise.iyi@windows-x86_64	passes
 bench/std_http_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
 bench/std_http_proxy_exercise.iyi@windows-x86_64	passes
 bench/std_idna_exercise.iyi@windows-x86_64	passes
-bench/std_indexable_exercise.iyi@windows-x86_64	fails	iyi: panic: assertion failed: compact_in_place
+bench/std_indexable_exercise.iyi@windows-x86_64	passes
 bench/std_ini_exercise.iyi@windows-x86_64	passes
 bench/std_int_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked UInt128 to Float32 (hosted codegen_out_of_range)) (hosted codegen.cr) is not ported yet
 bench/std_io_exercise.iyi@windows-x86_64	passes

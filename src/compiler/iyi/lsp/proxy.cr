@@ -593,7 +593,7 @@ module Iyi::Lsp
           @published_versions.delete(uri)
           @recover_verdicts.delete(uri)
           @focus = uri
-          opened = uri if document["version"]?.try(&.as_i64?)
+          opened = uri
         end
       when "textDocument/didChange"
         if params && (uri = uri_of(params)) && (first = changes_of(params))
@@ -642,10 +642,10 @@ module Iyi::Lsp
           # editor, and every later answer was about a text nobody had.
           # A didOpen carries its whole text and can be applied twice; a
           # didChange cannot.
-          explicit_version = newest.dig?("textDocument", "version").try(&.as_i64?)
-          version = explicit_version || (@versions[uri]? || 0_i64) + 1
-          post(one_change(newest, changes), nil, method: method,
-            verdict: @initialize_frame && explicit_version ? {uri, version} : nil)
+          version = newest.dig?("textDocument", "version").try(&.as_i64?) ||
+                    (@versions[uri]? || 0_i64) + 1
+          post(one_change(uri, version, changes), nil, method: method,
+            verdict: @initialize_frame ? {uri, version} : nil)
           @documents[uri] = text
           @versions[uri] = version
           @published_versions.delete(uri)
@@ -802,14 +802,19 @@ module Iyi::Lsp
     # the version the last of them named. The ranges stay ranges: the
     # worker applies them exactly as it would have applied the frames
     # they came in.
-    private def one_change(params : JSON::Any, changes : Array(JSON::Any)) : Bytes
+    private def one_change(uri : String, version : Int64, changes : Array(JSON::Any)) : Bytes
       JSON.build do |json|
         json.object do
           json.field "jsonrpc", "2.0"
           json.field "method", "textDocument/didChange"
           json.field "params" do
             json.object do
-              json.field "textDocument" { params["textDocument"].to_json(json) }
+              json.field "textDocument" do
+                json.object do
+                  json.field "uri", uri
+                  json.field "version", version
+                end
+              end
               json.field "contentChanges" do
                 json.array { changes.each(&.to_json(json)) }
               end

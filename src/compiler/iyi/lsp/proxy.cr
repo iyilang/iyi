@@ -180,7 +180,7 @@ module Iyi::Lsp
     @private_id = 0
     @proxy_requests = Set(String).new
     @received_shutdown = false
-    @death_check = Time.monotonic + RETIRE_IDLE
+    @death_check = Time.instant + RETIRE_IDLE
     getter exit_code = 0
 
     def initialize(@input : IO = STDIN, @output : IO = STDOUT)
@@ -247,8 +247,8 @@ module Iyi::Lsp
 
       while @running
         # Input cannot postpone the death check indefinitely.
-        if Time.monotonic >= @death_check
-          @death_check = Time.monotonic + RETIRE_IDLE
+        if Time.instant >= @death_check
+          @death_check = Time.instant + RETIRE_IDLE
           if (worker = @worker) && !worker.idle? && dead?(worker)
             bury(worker)
             next
@@ -962,7 +962,7 @@ module Iyi::Lsp
         if table && table["method"]?.try(&.as_s?) == "textDocument/publishDiagnostics" &&
            (params = table["params"]?) && (uri = params["uri"]?.try(&.as_s?)) &&
            (version = params["version"]?.try(&.as_i64?))
-          @published_versions[uri] = version
+          @published_versions[uri] = version if @documents.has_key?(uri)
           @recover_verdicts.delete(uri) if @recover_verdicts[uri]? == version
         end
         # The verdict a change was owed (`Worker#verdicts`). The memory

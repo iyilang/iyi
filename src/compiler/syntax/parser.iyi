@@ -549,7 +549,7 @@ pub class Parser < Lexer
              )
             push_var(atomic)
             next_token_skip_space
-            type = parse_bare_proc_type
+            type = parse_type_in_expression
             atomic = UninitializedVar.new(atomic, type).at(location).at_end(type)
             return atomic
           else
@@ -2698,9 +2698,9 @@ pub class Parser < Lexer
     parse_bare_proc_type
   end
 
-  # The type after `of` in an array or hash literal (a hash's value type): a comma after it goes on with the type
-  # only into a proc type's inputs, see `proc_type_inputs_ahead?`.
-  def parse_of_type : ASTNode
+  # A type inside an expression (after `of`, after `uninitialized`, in a type declaration): a comma after it goes
+  # on with the type only into a proc type's inputs, see `proc_type_inputs_ahead?`.
+  def parse_type_in_expression : ASTNode
     parse_bare_proc_type(true)
   end
 
@@ -2709,7 +2709,7 @@ pub class Parser < Lexer
     next_token_skip_space
     if @token.keyword == Keyword::OF
       next_token_skip_space_or_newline
-      of_type = parse_of_type
+      of_type = parse_type_in_expression
       ArrayLiteral.new([] of ASTNode, of_type).at(location)
     else
       syntax_error("for empty arrays use '[] of ElementType'")
@@ -2747,7 +2747,7 @@ pub class Parser < Lexer
     of : ASTNode? = nil
     if @token.keyword == Keyword::OF
       next_token_skip_space_or_newline
-      of = parse_of_type
+      of = parse_type_in_expression
     end
 
     ArrayLiteral.new(exps, of).at(location)
@@ -2767,7 +2767,7 @@ pub class Parser < Lexer
         skip_space_or_newline
         check(TokenKind::OP_EQ_GT)
         next_token_skip_space_or_newline
-        of_val = parse_of_type
+        of_val = parse_type_in_expression
         of = HashLiteral::Entry.new(of_key, of_val)
       end
       return HashLiteral.new([] of HashLiteral::Entry, of).at(location)
@@ -2936,7 +2936,7 @@ pub class Parser < Lexer
       of_key = parse_type_spec
       check(TokenKind::OP_EQ_GT)
       next_token_skip_space_or_newline
-      of_val = parse_of_type
+      of_val = parse_type_in_expression
       of = HashLiteral::Entry.new(of_key, of_val)
     end
     HashLiteral.new(entries, of).at(location)
@@ -3384,11 +3384,11 @@ pub class Parser < Lexer
     end
   end
 
-  def parse_bare_proc_type(of_literal : Bool = false) : ASTNode
+  def parse_bare_proc_type(in_expression : Bool = false) : ASTNode
     type = parse_type_splat { parse_union_type }
 
     unless @token.type == TokenKind::OP_MINUS_GT ||
-           (@token.type == TokenKind::OP_COMMA && type_start?(true) && (!of_literal || proc_type_inputs_ahead?))
+           (@token.type == TokenKind::OP_COMMA && type_start?(true) && (!in_expression || proc_type_inputs_ahead?))
       if type.is_a?(Splat)
         syntax_error("invalid type splat", type.location)
       end
@@ -3406,9 +3406,11 @@ pub class Parser < Lexer
     parse_proc_type_output(input_types, input_types[0].location)
   end
 
-  # Hosted's `proc_type_inputs_ahead?`: after `of` a comma goes on with the type only into a list `->` ends, so in
-  # `total({} of String => Int32, ZERO)` the constant is the next argument (#321). Tokens only: inside brackets
-  # anything but a string, outside them what a type list holds, up to a `->` that no comma comes right before.
+  # Hosted's `proc_type_inputs_ahead?`: a type inside an expression (after `of`, after `uninitialized`, in a type
+  # declaration) goes on past a comma only into a list `->` ends, so in `total({} of String => Int32, ZERO)` the
+  # constant is the next argument (#321). Tokens only: inside brackets anything (a string or symbol literal read
+  # through), outside them what a type list holds, up to a `->` that no comma comes right before. A line may break
+  # after a comma or a `|`.
   def proc_type_inputs_ahead? : Bool
     pos = @pos
     line = @line_number
@@ -3417,15 +3419,17 @@ pub class Parser < Lexer
     tok = copy_token(@token)
 
     depth = 0
+    line_may_break = true
     after_comma = true
     result : Bool? = nil
     while result.nil?
-      if after_comma
+      if line_may_break
         next_token_skip_space_or_newline
       else
         next_token_skip_space
       end
       comma = false
+      bar = false
       case @token.type
       when TokenKind::OP_LPAREN, TokenKind::OP_LSQUARE, TokenKind::OP_LCURLY
         depth += 1
@@ -3435,16 +3439,21 @@ pub class Parser < Lexer
         else
           depth -= 1
         end
-      when TokenKind::EOF, TokenKind::DELIMITER_START, TokenKind::STRING_ARRAY_START, TokenKind::SYMBOL_ARRAY_START
+      when TokenKind::DELIMITER_START, TokenKind::STRING_ARRAY_START, TokenKind::SYMBOL_ARRAY_START
+        result = false unless depth > 0 && delimited_literal_ahead?
+      when TokenKind::EOF
         result = false
       when TokenKind::OP_MINUS_GT
         result = !after_comma if depth == 0
       when TokenKind::OP_COMMA
         comma = true
+      when TokenKind::OP_BAR
+        bar = true
       else
         result = false unless depth > 0 || type_list_token?
       end
       after_comma = comma
+      line_may_break = comma || bar
     end
 
     @pos = pos
@@ -3453,6 +3462,40 @@ pub class Parser < Lexer
     self.location_place = place
     @token = tok
     result == true
+  end
+
+  # Hosted's `delimited_literal_ahead?`: reads past the literal whose start is the token, interpolations included;
+  # false for a heredoc, whose text comes only after its line, and for an end of file first.
+  def delimited_literal_ahead? : Bool
+    delimiter_state = @token.delimiter_state
+    return false if delimiter_state.kind == DelimiterKind::HEREDOC
+
+    while true
+      next_string_token(delimiter_state)
+      delimiter_state = @token.delimiter_state
+      case @token.type
+      when TokenKind::DELIMITER_END, TokenKind::STRING_ARRAY_END
+        return true
+      when TokenKind::EOF
+        return false
+      when TokenKind::INTERPOLATION_START
+        curly = 1
+        while curly > 0
+          next_token
+          case @token.type
+          when TokenKind::OP_LCURLY
+            curly += 1
+          when TokenKind::OP_RCURLY
+            curly -= 1
+          when TokenKind::DELIMITER_START, TokenKind::STRING_ARRAY_START, TokenKind::SYMBOL_ARRAY_START
+            return false unless delimited_literal_ahead?
+          when TokenKind::EOF
+            return false
+          end
+        end
+      end
+    end
+    false
   end
 
   # A token a type list holds outside brackets; see `proc_type_inputs_ahead?`.
@@ -6555,7 +6598,7 @@ pub class Parser < Lexer
 
   def parse_type_declaration(var : ASTNode, is_const : Bool = false) : TypeDeclaration
     next_token_skip_space_or_newline
-    var_type = parse_bare_proc_type
+    var_type = parse_type_in_expression
     skip_space
     value : ASTNode? = nil
     if @token.type == TokenKind::OP_EQ

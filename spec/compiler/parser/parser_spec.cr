@@ -1050,6 +1050,15 @@ module Iyi
       it_parses "{} of Foo => Bar,\n  Baz -> Qux", HashLiteral.new(of: HashLiteral::Entry.new("Foo".path, ProcNotation.new(["Bar".path, "Baz".path] of ASTNode, "Qux".path)))
       it_parses "[] of Foo, Bar ->", ArrayLiteral.new([] of ASTNode, ProcNotation.new(["Foo".path, "Bar".path] of ASTNode))
       it_parses "x([] of Foo, Bar(Baz, Qux)? -> Nil, BAZ)", Call.new("x", ArrayLiteral.new([] of ASTNode, ProcNotation.new(["Foo".path, Iyi::Union.new([Generic.new("Bar".path, ["Baz".path, "Qux".path] of ASTNode), Path.global("Nil")] of ASTNode)] of ASTNode, "Nil".path)), "BAZ".path)
+      it_parses "x = [] of Foo, Bar |\n  Baz -> Nil", Assign.new("x".var, ArrayLiteral.new([] of ASTNode, ProcNotation.new(["Foo".path, Iyi::Union.new(["Bar".path, "Baz".path] of ASTNode)] of ASTNode, "Nil".path)))
+      it_parses %(x([] of Foo, typeof("a") -> Nil)), Call.new("x", ArrayLiteral.new([] of ASTNode, ProcNotation.new(["Foo".path, TypeOf.new([StringLiteral.new("a")] of ASTNode)] of ASTNode, "Nil".path)))
+      it_parses %(x([] of Foo, Bar(typeof("s\#{1}")), Baz -> Nil)), Call.new("x", ArrayLiteral.new([] of ASTNode, ProcNotation.new(["Foo".path, Generic.new("Bar".path, [TypeOf.new([StringInterpolation.new([StringLiteral.new("s"), 1.int32] of ASTNode)] of ASTNode)] of ASTNode), "Baz".path] of ASTNode, "Nil".path)))
+
+      # The same after `uninitialized` and in a type declaration.
+      it_parses "x(y = uninitialized Foo, BAZ)", Call.new("x", UninitializedVar.new("y".var, "Foo".path), "BAZ".path)
+      it_parses "x(y : Foo, BAZ)", Call.new("x", TypeDeclaration.new("y".var, "Foo".path), "BAZ".path)
+      it_parses "y = uninitialized Foo, Bar -> Nil", UninitializedVar.new("y".var, ProcNotation.new(["Foo".path, "Bar".path] of ASTNode, "Nil".path))
+      it_parses "y : Foo, Bar -> Nil", TypeDeclaration.new("y".var, ProcNotation.new(["Foo".path, "Bar".path] of ASTNode, "Nil".path))
     end
 
     context "calls with blocks within index operator (#12818)" do

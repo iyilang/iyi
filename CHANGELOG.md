@@ -2130,12 +2130,14 @@
 - **A constant after an `of` literal is the next argument.**
   `total({} of String => Int32, ZERO)` read `ZERO` as a second value type
   and refused `Int32, ZERO` as a list of types; a literal or a local in
-  that place parsed. After `of`, a comma now goes on with the type only
-  when the list ends in `->`, a proc type's inputs, so
-  `{} of String => Int32, String -> Nil` still parses; otherwise the
-  comma ends the literal, in call arguments, array and tuple elements
-  alike, for `[] of T` and `{} of K => V`. Both compilers read it the same
-  way (#321, reported by @Lillevang).
+  that place parsed. A type inside an expression (after `of`, after
+  `uninitialized`, in a type declaration such as `f(y : T, ZERO)`) now
+  goes on past a comma only when the list ends in `->`, a proc type's
+  inputs, so `{} of String => Int32, String -> Nil` still parses, with a
+  line break after a comma or a `|` and strings inside a bracket of it;
+  otherwise the comma ends the type, in call arguments, array and tuple
+  elements alike. Both compilers read it the same way (#321, reported by
+  @Lillevang).
 
 - **An inherited class variable's copy is thread-local exactly when its
   origin is, and a lazily initialised thread-local is initialised on each

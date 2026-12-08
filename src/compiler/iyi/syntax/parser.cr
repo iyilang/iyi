@@ -804,7 +804,7 @@ module Iyi
                  )
                 push_var atomic
                 next_token_skip_space
-                type = parse_bare_proc_type
+                type = parse_bare_proc_type(in_expression: true)
                 atomic = UninitializedVar.new(atomic, type).at(location).at_end(type)
                 return atomic
               else
@@ -1867,7 +1867,7 @@ module Iyi
 
     def parse_type_declaration(var, is_const = false)
       next_token_skip_space_or_newline
-      var_type = parse_bare_proc_type
+      var_type = parse_bare_proc_type(in_expression: true)
       skip_space
       if @token.type.op_eq?
         next_token_skip_space_or_newline
@@ -3991,7 +3991,7 @@ module Iyi
       next_token_skip_space
       if @token.keyword?(:of)
         next_token_skip_space_or_newline
-        of = parse_bare_proc_type(of_literal: true)
+        of = parse_bare_proc_type(in_expression: true)
         ArrayLiteral.new(of: of).at_end(of)
       else
         raise "for empty arrays use '[] of ElementType'", line, column
@@ -4039,7 +4039,7 @@ module Iyi
       of = nil
       if @token.keyword?(:of)
         next_token_skip_space_or_newline
-        of = parse_bare_proc_type(of_literal: true)
+        of = parse_bare_proc_type(in_expression: true)
         end_location = of.end_location
       elsif exps.size == 0
         raise "for empty arrays use '[] of ElementType'", line, column
@@ -4226,7 +4226,7 @@ module Iyi
           of_key = parse_bare_proc_type
           check :OP_EQ_GT
           next_token_skip_space_or_newline
-          of_value = parse_bare_proc_type(of_literal: true)
+          of_value = parse_bare_proc_type(in_expression: true)
           of = HashLiteral::Entry.new(of_key, of_value)
           end_location = of_value.end_location
         end
@@ -7013,14 +7013,14 @@ module Iyi
     # Parse a **bare** proc type like `A, B, C -> D`.
     # Generally it is entry point of type parsing and
     # it is used on the context expected type (e.g. type restrictions, rhs of `alias` and more)
-    def parse_bare_proc_type(*, of_literal = false)
+    def parse_bare_proc_type(*, in_expression = false)
       type = parse_type_splat { parse_union_type }
 
       # To determine to consume comma, looking-ahead is needed.
       # Consider `[ [] of Int32, Foo.new ]`, we want to parse it as `[ ([] of Int32), Foo.new ]` of course.
       # If the parser consumes comma after Int32 quickly, it may cause parsing error.
       unless @token.type.op_minus_gt? ||
-             (@token.type.op_comma? && type_start?(consume_newlines: true) && (!of_literal || proc_type_inputs_ahead?))
+             (@token.type.op_comma? && type_start?(consume_newlines: true) && (!in_expression || proc_type_inputs_ahead?))
         if type.is_a?(Splat)
           raise "invalid type splat", type.location.not_nil!
         end
@@ -7039,23 +7039,28 @@ module Iyi
       parse_proc_type_output(input_types, input_types.first.location)
     end
 
-    # iyi: after `of` a comma goes on with the type only into a proc type's
-    # inputs, a list `->` ends: `[] of Int32, String -> Nil`. Otherwise the
-    # comma ends the literal: in `total({} of String => Int32, ZERO)` the
-    # constant is the next argument, where it was read as a second type and
-    # refused as a list of types (#321). The look reads tokens only, as the
-    # port's twin does: inside brackets anything but a string (whose text
-    # only the string's own lexing reads), outside them what a type list
-    # holds (constants, `::`, suffixes, `|`, `_`, `.class`, `typeof`,
-    # `self`) up to a `->` that no comma comes right before.
+    # iyi: a type inside an expression (after `of`, after `uninitialized`, in a
+    # type declaration) goes on past a comma only into a proc type's inputs, a
+    # list `->` ends: `[] of Int32, String -> Nil`. Otherwise the comma ends
+    # the type and belongs to the expression around it: in
+    # `total({} of String => Int32, ZERO)` the constant is the next argument,
+    # where it was read as a second type and refused as a list of types
+    # (#321). The look reads tokens only, as the port's twin does: inside
+    # brackets anything (a string or symbol literal read through, as its own
+    # lexing reads it), outside them what a type list holds (constants, `::`,
+    # suffixes, `|`, `_`, `.class`, `typeof`, `self`) up to a `->` that no
+    # comma comes right before. A line may break after a comma or a `|`, as
+    # the type's own parse allows.
     def proc_type_inputs_ahead?
       peek_ahead do
         depth = 0
+        line_may_break = true
         after_comma = true
         result = nil
         while result.nil?
-          after_comma ? next_token_skip_space_or_newline : next_token_skip_space
+          line_may_break ? next_token_skip_space_or_newline : next_token_skip_space
           comma = false
+          bar = false
           case @token.type
           when .op_lparen?, .op_lsquare?, .op_lcurly?
             depth += 1
@@ -7065,18 +7070,62 @@ module Iyi
             else
               depth -= 1
             end
-          when .eof?, .delimiter_start?, .string_array_start?, .symbol_array_start?
+          when .delimiter_start?, .string_array_start?, .symbol_array_start?
+            result = false unless depth > 0 && delimited_literal_ahead?
+          when .eof?
             result = false
           when .op_minus_gt?
             result = !after_comma if depth == 0
           when .op_comma?
             comma = true
+          when .op_bar?
+            bar = true
           else
             result = false unless depth > 0 || type_list_token?
           end
           after_comma = comma
+          line_may_break = comma || bar
         end
         result
+      end
+    end
+
+    # Reads past the string, symbol, regex, command or percent-array literal
+    # whose start is the token, its interpolations included, as
+    # `consume_delimiter` reads it; false for a heredoc, whose text comes only
+    # after its line, and for an end of file first.
+    private def delimited_literal_ahead? : Bool
+      delimiter_state = @token.delimiter_state
+      return false if delimiter_state.kind.heredoc?
+
+      while true
+        next_string_token(delimiter_state)
+        delimiter_state = @token.delimiter_state
+        case @token.type
+        when .delimiter_end?, .string_array_end?
+          return true
+        when .eof?
+          return false
+        when .interpolation_start?
+          curly = 1
+          while curly > 0
+            next_token
+            case @token.type
+            when .op_lcurly?
+              curly += 1
+            when .op_rcurly?
+              curly -= 1
+            when .delimiter_start?, .string_array_start?, .symbol_array_start?
+              return false unless delimited_literal_ahead?
+            when .eof?
+              return false
+            else
+              # a token of the interpolated expression
+            end
+          end
+        else
+          # a piece of the literal's text
+        end
       end
     end
 

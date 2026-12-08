@@ -549,9 +549,10 @@ if [ "$runs_linux" -eq 1 ]; then
     mkdir -p "$work/lib-linux"
     cp "$linux_hello/p.ir" "$work/lib-linux/p.ir"
     printf 'Bogus\n' >"$work/lib-linux/p.ir.imports"
+    # A library beyond libc's own makes the program one that links libc (-lBogus); the host's linker finds none.
     if "$tools/compile_native$EXE" "$(native_path "$work/lib-linux/p.ir")" -o "$(native_path "$work/lib-linux/exe")" --target "$LINUX_TARGET" >"$work/lib-linux/log" 2>&1; then
       fail "a program for $LINUX_TARGET whose sidecar names the library Bogus was built"
-    elif grep -q 'the program links the library Bogus, and an x86_64 Linux program links none' "$work/lib-linux/log" && [ ! -e "$work/lib-linux/exe" ]; then
+    elif grep -q 'the program links with -lBogus, so it links libc with .*-lBogus' "$work/lib-linux/log" && [ ! -e "$work/lib-linux/exe" ]; then
       echo "   refused for $LINUX_TARGET: $(head -n 1 "$work/lib-linux/log" | sed 's/^.*p\.ir: //')"
     else
       fail "the refusal for $LINUX_TARGET does not name the library: $(head -n 1 "$work/lib-linux/log")"

@@ -561,16 +561,16 @@ if [ "$runs_linux" -eq 1 ]; then
   fi
 fi
 
-echo "== 2d. a program that calls a C function is refused for $LINUX_TARGET by the symbol's name"
-# An x86_64 Linux program is a static executable with no libc (SPEC III.9: the prelude issues raw system calls). A C
-# function outside the C subset the link may take (rt/libc_linux_x86_64.ir) has
-# nothing to resolve to. The refusal is the link's, and nothing is written.
+echo "== 2d. a program that calls a C function beyond the C subset links libc for $LINUX_TARGET"
+# A C function outside the C subset the static link may take (rt/libc_linux_x86_64.ir) makes the program one that
+# links libc, as Go links a program that uses cgo: the host's C compiler driver links its objects with glibc
+# (native/link/libc_link.iyi), so the executable has an interpreter, and it runs as the hosted build does.
 if [ "$runs_linux" -ne 1 ]; then
   host_limited "whole-program: the x86_64 Linux link is run on Linux x86_64 only"
 else
   mkdir -p "$work/calls_c"
   cat >"$work/calls_c/calls_c.iyi" <<'IYI'
-@[Unsafe("calls getppid in libc, which an x86_64 Linux program does not link")]
+@[Unsafe("calls getppid in libc, which the C subset does not have")]
 lib LibC
   fun getppid : Int32
 end
@@ -581,12 +581,14 @@ IYI
     fail "the hosted compiler does not build the program that calls C"
   elif ! "$tools/iyi-ir$EXE" import "$(native_path "$work/calls_c/hosted.ll")" >"$work/calls_c/p.ir" 2>"$work/calls_c/import.err"; then
     fail "the program that calls C is refused by the import: $(import_refusal "$work/calls_c/import.err" "$work/calls_c/p.ir")"
-  elif "$tools/compile_native$EXE" "$(native_path "$work/calls_c/p.ir")" -o "$(native_path "$work/calls_c/exe")" --target "$LINUX_TARGET" >"$work/calls_c/log" 2>&1; then
-    fail "a program that calls getppid was built for $LINUX_TARGET"
-  elif [ "$(cat "$work/calls_c/log")" = "iyi-compile-native: $(native_path "$work/calls_c/p.ir"): undefined symbol getppid, referenced from object 1" ] && [ ! -e "$work/calls_c/exe" ]; then
-    echo "   refused: undefined symbol getppid, referenced from object 1"
+  elif ! "$tools/compile_native$EXE" "$(native_path "$work/calls_c/p.ir")" -o "$(native_path "$work/calls_c/exe")" --target "$LINUX_TARGET" >"$work/calls_c/log" 2>&1 || [ ! -x "$work/calls_c/exe" ]; then
+    fail "a program that calls getppid was not linked with libc: $(head -n 1 "$work/calls_c/log")"
+  elif ! readelf -lW "$work/calls_c/exe" 2>/dev/null | grep -q INTERP; then
+    fail "a program that calls getppid was linked static, with no interpreter"
+  elif [ "$("$work/calls_c/exe" 2>&1)" != true ]; then
+    fail "the program that calls getppid prints [$("$work/calls_c/exe" 2>&1 | head -n 1)], not [true]"
   else
-    fail "the refusal does not name the C function: $(head -n 1 "$work/calls_c/log")"
+    echo "   linked with libc (it has an interpreter), and prints true"
   fi
 fi
 
@@ -785,9 +787,8 @@ else
   fi
 fi
 if [ "$runs_linux" -eq 1 ]; then
-  # The tool declares C functions in a lib block of its own, so its IR for this host is refused at the link like
-  # the program of step 2d (by pthread_attr_init, measured by hand; the import alone takes ten minutes).
-  host_limited "whole-program: the tool is not built for $LINUX_TARGET by itself; it calls C, and an x86_64 Linux program links no libc"
+  # The tool's IR for this host comes from the hosted IR through the import, which alone takes ten minutes.
+  host_limited "whole-program: the tool is not built for $LINUX_TARGET by itself; the import of its hosted IR takes ten minutes"
 fi
 
 echo "== 4. the tripwire"
@@ -1079,16 +1080,16 @@ check_linux_entry() {
   fi
   echo "INVALID: the executable's entry $entry is neither _start nor main"; return 2
 }
-# check_linux_library: 0 when hello with the library Bogus named beside it is refused by that name, 1 when it is
-# built.
+# check_linux_library: 0 when hello with the library Bogus named beside it goes to a libc link with -lBogus, which
+# fails (under the tripwire the shim stands in for cc), so nothing is written; 1 when it is built.
 check_linux_library() {
   local t="$work/mut-linux"
   linux_mutant_hello Bogus || return 2
-  if [ "$(cat "$t/rc")" = 1 ] && [ ! -e "$t/exe" ] && grep -q 'the program links the library Bogus, and an x86_64 Linux program links none' "$t/log"; then
+  if [ "$(cat "$t/rc")" = 1 ] && [ ! -e "$t/exe" ] && grep -q 'the program links with -lBogus, so it links libc with ' "$t/log"; then
     return 0
   fi
   if [ "$(cat "$t/rc")" = 0 ] && [ -x "$t/exe" ]; then
-    echo "decisive: a program whose sidecar names the library Bogus was built for $LINUX_TARGET"
+    echo "decisive: a program whose sidecar names the library Bogus was built for $LINUX_TARGET without it"
     return 1
   fi
   echo "INVALID: unexpected result for hello with a library"; cat "$t/log"; return 2
@@ -1112,7 +1113,7 @@ if [ "$runs_linux" -ne 1 ]; then
   done <<'LIMITED'
 the runtime is compiled under its own target lines, not the program's
 the executable's entry is main, not the start code
-a library named beside an x86_64 Linux program is not refused
+a library named beside an x86_64 Linux program is left off its libc link
 the linker's own symbols are not declared for asm templates
 LIMITED
 elif ! awk -v key="samples/iyi/hello.iyi@$LINUX_HOST" '$1 == key && $2 == "run-equal" { found = 1 } END { exit !found }' "$measured"; then
@@ -1124,10 +1125,8 @@ else
     '  return builtins_ir unless pe_program?(mod) # runtime-target-lines' -- check_linux_refusal 'objects for aarch64 and x86_64 cannot link together' || status=1
   prove_whole_mutation "the executable's entry is main, not the start code" src/compiler/native/driver.iyi \
     'LinkOptions.new(identifier, "_start", [] of String)' 'LinkOptions.new(identifier, "main", [] of String)' -- check_linux_entry || status=1
-  prove_whole_mutation "a library named beside an x86_64 Linux program is not refused" src/compiler/native/driver.iyi \
-    '    unless libraries.empty?
-      return "the program links the library #{libraries[0]}, and an x86_64 Linux' '    unless true
-      return "the program links the library #{libraries[0]}, and an x86_64 Linux' -- check_linux_library || status=1
+  prove_whole_mutation "a library named beside an x86_64 Linux program is left off its libc link" src/compiler/native/driver.iyi \
+    '    libraries.each { |library| args << "-l#{library}" }' '    nil' -- check_linux_library || status=1
   prove_whole_mutation "the linker's own symbols are not declared for asm templates" src/compiler/native/driver.iyi \
     '  if mod.target.architecture == "x86_64" && mod.target.linux?
     exe_link_names.each do |name|' '  if false

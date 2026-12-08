@@ -15,6 +15,19 @@
 
 ### Added
 
+- **An x86_64 Linux program the self-hosted compiler builds may call any C,
+  and then links libc, as Go links a cgo program** (decided by the owner,
+  2026-12-08). A program whose C stays inside the C subset, or that calls
+  none, is still the static executable that loads nothing. One that calls a
+  C function outside the subset, or whose libs name a library such as
+  `@[Link("sqlite3")]`, is linked with glibc by the host's C compiler
+  (`$CC` or `cc`), as the hosted compiler links every Linux program, and
+  its threads are glibc's. `IyiThread.program_calls_c?` now answers as
+  the hosted compiler does, so a program that calls only subset C starts
+  its threads through `pthread_create` too; the subset gained the five
+  thread functions the runtime calls, a raw clone, so that program stays
+  static.
+
 - **The self-hosted compiler lowers checked multiplication of signed and
   unsigned integers.** It follows the hosted compiler's overflow checks and
   allows a negative result at the signed minimum; constant operands fold as

@@ -312,25 +312,48 @@ else
   status=1
 fi
 
-# x86_64 Linux: bench/fixtures/calls_c_threads.iyi calls C from parallel tasks and from a thread it starts. The hosted
-# build sees a C call outside the prelude, so its threads are libc's (`pthread_create`, IyiThread.program_calls_c?).
-# Stage one's executable links no libc: its C is the C subset (native/rt/libc_linux_x86_64.ir), which keeps no
-# per-thread state, and its threads are raw clones (lower.iyi codegen_branch). The two must run the same.
-# check_calls_c_threads STAGE TAG returns 0 when they do, and 1 with a `decisive:` line when they do not.
-check_calls_c_threads() {
-  local stage="$1" tag="$2" hosted="$WORK/bin/$2-hosted$EXE" built="$WORK/bin/$2-stage1$EXE" outcome
-  local fixture="$REPO_NATIVE/bench/fixtures/calls_c_threads.iyi"
+# x86_64 Linux: three programs run code on parallel tasks and on a thread they start, and stage one's build of each
+# must run the same as the hosted build (Go's model: lower/NEEDS.md, "A program that calls C gets libc's threads").
+#   libc_threads     calls glibc beyond the C subset (strerror, snprintf, pthread_self, errno). Both compilers make
+#                    its threads libc's (IyiThread.program_calls_c?); stage one links it with glibc, so the
+#                    executable has an interpreter, and its threads are glibc's pthread_create.
+#   calls_c_threads  calls the C subset only. Its threads are libc's in both IRs; stage one's executable is the static
+#                    one with no interpreter, and its pthread_create is the C subset's (a raw clone,
+#                    native/rt/libc_linux_x86_64.ir), so it names start_by_libc.
+#   noc_threads      calls no C: raw clones with the runtime's own TLS block, the static executable with no
+#                    interpreter, which names neither start_by_libc nor pthread_create.
+# check_c_threads STAGE TAG FIXTURE KIND returns 0 when the run and the executable are as above, 1 with a `decisive:`
+# line when they are not, and 2 when the check proves nothing.
+check_c_threads() {
+  local stage="$1" tag="$2" hosted="$WORK/bin/$2-hosted$EXE" built="$WORK/bin/$2-stage1$EXE" outcome interp
+  local fixture="$REPO_NATIVE/bench/fixtures/$3.iyi" kind="$4"
   rm -f "$hosted" "$built"
   if ! "$IYI" build -o "$(native_path "$hosted")" "$fixture" > "$WORK/$tag-hosted.build" 2>&1 || [ ! -f "$hosted" ]; then
     echo "the hosted compiler did not build the fixture: $(first_diagnostic "$WORK/$tag-hosted.build")"
     return 2
   fi
-  if ! LC_ALL=C grep -aq pthread_create "$hosted"; then
+  if [ "$kind" = none ] && LC_ALL=C grep -aq pthread_create "$hosted"; then
+    echo "the hosted build starts its threads through libc, so the fixture proves nothing"
+    return 2
+  elif [ "$kind" != none ] && ! LC_ALL=C grep -aq pthread_create "$hosted"; then
     echo "the hosted build does not start its threads through libc, so the fixture proves nothing"
     return 2
   fi
   if ! "$stage" build -o "$(native_path "$built")" "$fixture" > "$WORK/$tag-stage1.build" 2>&1 || [ ! -f "$built" ]; then
     echo "decisive: stage one did not build the fixture: $(first_diagnostic "$WORK/$tag-stage1.build")"
+    return 1
+  fi
+  interp=0
+  readelf -lW "$built" 2>/dev/null | grep -q 'INTERP' && interp=1
+  case "$kind:$interp" in
+    libc:0) echo "decisive: stage one's build of $3 is static, and it calls glibc beyond the C subset"; return 1 ;;
+    subset:1|none:1) echo "decisive: stage one's build of $3 links libc (it has an interpreter), and it calls no C beyond the C subset"; return 1 ;;
+  esac
+  if [ "$kind" = none ] && LC_ALL=C grep -aqE 'pthread_create|start_by_libc' "$built"; then
+    echo "decisive: stage one's build of $3 starts its threads through pthread_create, and it calls no C"
+    return 1
+  elif [ "$kind" = subset ] && ! LC_ALL=C grep -aq start_by_libc "$built"; then
+    echo "decisive: stage one's build of $3 starts its threads by the runtime's own clone, where hosted's are libc's"
     return 1
   fi
   outcome="$(run_pair "$hosted" "$built" "$tag")" || outcome=$'error\truntime comparison failed'
@@ -343,16 +366,21 @@ check_calls_c_threads() {
   esac
 }
 echo
-echo '== 3c. A program that calls C from threads'
-if [ "$HOST_ID" != linux-x86_64 ]; then
-  host_limited 'calls_c_threads: the C subset and its raw-clone threads exist on x86_64 Linux only'
-elif check_calls_c_threads "$STAGE1" calls-c-threads > "$WORK/calls-c-threads.log"; then
-  echo "  same: stage one's raw-clone threads run the C subset as the hosted build's libc threads run glibc"
-else
-  echo '  FAIL: a program that calls C from threads'
-  sed 's/^/    /' "$WORK/calls-c-threads.log"
-  status=1
-fi
+echo '== 3c. Programs that run threads, calling glibc, the C subset, or no C'
+for c_threads in 'libc_threads libc glibc-linked, its threads glibc'"'"'s' \
+                 'calls_c_threads subset static, its threads the C subset'"'"'s pthread_create' \
+                 'noc_threads none static, its threads the runtime'"'"'s own clones'; do
+  read -r fixture kind what <<< "$c_threads"
+  if [ "$HOST_ID" != linux-x86_64 ]; then
+    host_limited "$fixture: the C subset and the libc link exist on x86_64 Linux only"
+  elif check_c_threads "$STAGE1" "$fixture" "$fixture" "$kind" > "$WORK/$fixture.log"; then
+    echo "  same: $fixture, $what"
+  else
+    echo "  FAIL: $fixture ($kind)"
+    sed 's/^/    /' "$WORK/$fixture.log"
+    status=1
+  fi
+done
 
 # bench/fixtures/tls_inherited_threads.iyi: a subclass's copy of a @[ThreadLocal] class variable, made by a fully typed
 # def before the typer reaches the annotation, is thread-local as its origin is, and a subclass's own redeclaration
@@ -557,21 +585,20 @@ mutation_refuses_hello() {
   cat "$WORK/target-check.log"
   return 2
 }
-# The answer yes for every program, as hosted gives it to a program that calls C: hello is refused, and so is the
-# program that calls C from threads (3c), each by a C name of the libc thread start, which an x86_64 Linux program
-# built here cannot link. Run against the mutant mutation_refuses_hello built.
-mutation_refuses_hello_and_calls_c() {
-  local rc=0
-  mutation_refuses_hello 'Error: link: undefined symbol pthread_attr_init, referenced from object 1' || rc=$?
-  [ "$rc" -eq 1 ] || return "$rc"
-  rc=0
-  check_calls_c_threads "$WORK/target-stage1$EXE" target-calls-c > "$WORK/target-calls-c.log" || rc=$?
-  if [ "$rc" -eq 1 ] && grep -q '^decisive: stage one did not build the fixture: Error: link: undefined symbol pthread_' "$WORK/target-calls-c.log"; then
-    cat "$WORK/target-calls-c.log"
+# mutation_c_threads FIXTURE KIND PATTERN: builds the mutated stage one and runs 3c's check of FIXTURE against it.
+# Decisive (1) when the check is, with a `decisive:` line matching the extended regex PATTERN.
+mutation_c_threads() {
+  local mutant="$WORK/c-threads-stage1$EXE" rc=0
+  if ! "$IYI" build -o "$(native_path "$mutant")" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/c-threads-build.log" 2>&1; then
+    echo 'mutant did not compile; this proves nothing'
+    cat "$WORK/c-threads-build.log"
+    return 2
+  fi
+  check_c_threads "$mutant" "mutant-$1" "$1" "$2" > "$WORK/mutant-$1.log" || rc=$?
+  cat "$WORK/mutant-$1.log"
+  if [ "$rc" -eq 1 ] && grep -Eq "^decisive: $3" "$WORK/mutant-$1.log"; then
     return 1
   fi
-  echo "the program that calls C from threads was not refused by a libc thread function (exit $rc)"
-  cat "$WORK/target-calls-c.log"
   [ "$rc" -eq 0 ] && return 0
   return 2
 }
@@ -592,17 +619,60 @@ mutation_tls_flag_shared() {
   [ "$rc" -eq 0 ] && return 0
   return 2
 }
+LIBC_TEXT="$REPO/src/compiler/native/rt/libc_linux_amd64_text.iyi"
 if [ "$HOST_ID" != linux-x86_64 ]; then
-  host_limited 'mutation: IyiThread.program_calls_c? answers yes: its detector builds an x86_64 Linux program'
+  host_limited 'mutation: IyiThread.program_calls_c? answers no for a program that calls glibc: its detector builds an x86_64 Linux program'
+  host_limited 'mutation: IyiThread.program_calls_c? answers yes for a program that calls no C: its detector builds an x86_64 Linux program'
+  host_limited "mutation: the prelude's own C calls make a program one that calls C: its detector builds an x86_64 Linux program"
+  host_limited 'mutation: a program that calls C beyond the C subset is linked static: its detector builds an x86_64 Linux program'
+  host_limited 'mutation: a program that calls no C links libc: its detector builds an x86_64 Linux program'
+  host_limited "mutation: the C subset's pthread_create hands the thread its attributes for its argument: its detector builds an x86_64 Linux program"
+  host_limited "mutation: the C subset's pthread_create runs the thread from the stack's top, over its TLS block: its detector builds an x86_64 Linux program"
   host_limited 'mutation: a thread-local class variable on x86_64 Linux is refused as on other Linux targets: its detector builds an x86_64 Linux program'
   host_limited "mutation: a thread-local class variable's initialised flag is a plain global: its detector builds an x86_64 Linux program"
 else
-  if ! prove_mutation 'IyiThread.program_calls_c? answers yes, so the runtime calls libc for its threads' "$REPO/src/compiler/lower/lower.iyi" \
-    '    # could not link (bench/fixtures/calls_c_threads.iyi, lower/NEEDS.md). Darwin and Windows never ask.
-    codegen_folded_branch(low, node, else_node)' \
-    '    # could not link (bench/fixtures/calls_c_threads.iyi, lower/NEEDS.md). Darwin and Windows never ask.
-    codegen_folded_branch(low, node, then_node)' \
-    -- mutation_refuses_hello_and_calls_c; then
+  # Issue #158: glibc called from a raw clone in a glibc process. libc_threads faults or answers wrong.
+  if ! prove_mutation 'IyiThread.program_calls_c? answers no for a program that calls glibc' "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_folded_branch(low, node, low.analysed.program.iyi_runs_c? ? then_node : else_node)' \
+    '    codegen_folded_branch(low, node, else_node)' \
+    -- mutation_c_threads libc_threads libc "stage one's build prints"; then
+    status=1
+  fi
+  # The runtime's libc branch types its own pthread calls in thread.iyi; hosted counts no call written in the prelude.
+  if ! prove_mutation "the prelude's own C calls make a program one that calls C" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        return if loc.filename.starts_with?(dir + "/")' \
+    '        nil' \
+    -- mutation_c_threads noc_threads none "stage one's build of noc_threads starts its threads through pthread_create"; then
+    status=1
+  fi
+  if ! prove_mutation 'IyiThread.program_calls_c? answers yes for a program that calls no C' "$REPO/src/compiler/lower/lower.iyi" \
+    '    codegen_folded_branch(low, node, low.analysed.program.iyi_runs_c? ? then_node : else_node)' \
+    '    codegen_folded_branch(low, node, then_node)' \
+    -- mutation_c_threads noc_threads none "stage one's build of noc_threads starts its threads through pthread_create"; then
+    status=1
+  fi
+  if ! prove_mutation 'a program that calls C beyond the C subset is linked static' "$REPO/src/compiler/native/driver.iyi" \
+    '    if names.empty? && asked.empty? # elf-static-link' \
+    '    if true # elf-static-link' \
+    -- mutation_c_threads libc_threads libc "stage one did not build the fixture: .*undefined symbol"; then
+    status=1
+  fi
+  if ! prove_mutation 'a program that calls no C links libc' "$REPO/src/compiler/native/driver.iyi" \
+    '    if names.empty? && asked.empty? # elf-static-link' \
+    '    if false # elf-static-link' \
+    -- mutation_c_threads noc_threads none "stage one's build of noc_threads links libc"; then
+    status=1
+  fi
+  if ! prove_mutation "the C subset's pthread_create hands the thread its attributes for its argument" "$LIBC_TEXT" \
+    'lines << "  %arg_word = ptrtoint ptr %arg to i64"' \
+    'lines << "  %arg_word = ptrtoint ptr %attr to i64"' \
+    -- mutation_c_threads calls_c_threads subset "stage one's build prints"; then
+    status=1
+  fi
+  if ! prove_mutation "the C subset's pthread_create runs the thread from the stack's top, over its TLS block" "$LIBC_TEXT" \
+    'lines << "  %sp = and i64 %block, -16"' \
+    'lines << "  %sp = and i64 %top, -16"' \
+    -- mutation_c_threads calls_c_threads subset "stage one's build prints"; then
     status=1
   fi
   if ! prove_mutation 'a thread-local class variable on x86_64 Linux is refused as on other Linux targets' "$REPO/src/compiler/lower/class_var.iyi" \

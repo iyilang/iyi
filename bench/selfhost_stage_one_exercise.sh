@@ -507,8 +507,8 @@ check_accepted_options() {
   if cmp -s "$WORK/tier/plain/hello$EXE" "$WORK/tier/o3/hello$EXE"; then
     echo "  FAIL: -O 3 built the plain hello"; return 1
   fi
-  # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program links no libc but its
-  # C subset, and the PE linker's import table lists no getpid (check_calls_c holds both refusals), so Linux and
+  # An empty-prelude program. darwin's calls libSystem's getpid; an x86_64 Linux program that calls C beyond its C
+  # subset links libc, and the PE linker's import table lists no getpid (check_calls_c holds both), so Linux and
   # Windows build one that calls nothing.
   local fixture="$REPO/bench/fixtures/lowprim_tuple_metaclass.iyi"
   [ "$HOST_OS" != darwin ] && fixture="$REPO/bench/fixtures/lower_struct_if_join.iyi"
@@ -551,10 +551,11 @@ check_release_flag() {
   done
 }
 
-# x86_64 Linux links no libc: a program that calls a C function outside the C subset (rt/libc_linux_x86_64.ir,
-# which has getpid) is refused at the link by the symbol's name; the PE linker's import table lists no getpid, so a
-# Windows program that calls it is refused by that name. Nothing is written. On Windows the fixture takes its
-# process id from kernel32's GetCurrentProcessId, which the table lists, so the case writes a program that calls getpid.
+# A program that calls a C function outside the C subset (rt/libc_linux_x86_64.ir, which has getpid): on x86_64 Linux
+# it links libc, by the host's C compiler driver (native/link/libc_link.iyi), so the executable has an interpreter
+# and runs; the PE linker's import table lists no getpid, so a Windows program that calls it is refused by that name
+# and nothing is written. On Windows the fixture takes its process id from kernel32's GetCurrentProcessId, which the
+# table lists, so the case writes a program that calls getpid.
 check_calls_c() {
   rm -f "$WORK/out/calls-c"
   if [ "$HOST_OS" = windows ]; then
@@ -562,23 +563,26 @@ check_calls_c() {
     invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$WORK/calls-c.iyi"
     printf 'Error: link: undefined symbol getpid, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor\n' >"$WORK/calls-c.expected"
     tr -d '\r' <"$WORK/stderr" >"$WORK/stderr.lf" && cp "$WORK/stderr.lf" "$WORK/stderr"
-  else
-    cat >"$WORK/calls-c.iyi" <<'IYI'
+    [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] && [ ! -e "$WORK/out/calls-c" ] && cmp -s "$WORK/calls-c.expected" "$WORK/stderr" ||
+      { show_failure "a program that calls C was not refused by the symbol's name (exit $RC)"; return 1; }
+    return 0
+  fi
+  cat >"$WORK/calls-c.iyi" <<'IYI'
 lib LibC
   fun getppid : Int32
 end
 
 LibC.getppid
 IYI
-    invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$WORK/calls-c.iyi"
-    printf 'Error: link: undefined symbol getppid, referenced from object 1\n' >"$WORK/calls-c.expected"
-  fi
-  [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] && [ ! -e "$WORK/out/calls-c" ] && cmp -s "$WORK/calls-c.expected" "$WORK/stderr" ||
-    { show_failure "a program that calls C was not refused by the symbol's name (exit $RC)"; return 1; }
+  invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$WORK/calls-c.iyi"
+  [ "$RC" -eq 0 ] && [ -x "$WORK/out/calls-c" ] && readelf -lW "$WORK/out/calls-c" 2>/dev/null | grep -q INTERP ||
+    { show_failure "a program that calls getppid was not linked with libc (exit $RC)"; return 1; }
+  "$WORK/out/calls-c" >/dev/null 2>&1 || { show_failure "the program that calls getppid, linked with libc, exits $?"; return 1; }
 }
 
-# A used lib's library that is not libSystem is refused by its name (only a used lib's `@[Link]` is linked, as
-# hosted links it), and nothing is written.
+# A used lib's library that is not libSystem: only a used lib's `@[Link]` is linked, as hosted links it. On x86_64
+# Linux it goes on the libc link line as `-lz`, so the executable needs libz and runs; elsewhere the native linker
+# refuses it by its name, and nothing is written.
 check_link_annotation() {
   cat >"$WORK/library.iyi" <<'IYI'
 @[Link("z")]
@@ -589,6 +593,12 @@ LibZ.zlibVersion
 IYI
   rm -f "$WORK/out/library"
   invoke_stage1 build --prelude empty -o "$WORK/out/library" "$WORK/library.iyi"
+  if [ "$HOST_OS" = linux ]; then
+    [ "$RC" -eq 0 ] && [ -x "$WORK/out/library" ] && readelf -dW "$WORK/out/library" 2>/dev/null | grep -q 'NEEDED.*libz\.so' ||
+      { show_failure 'the library annotation was not linked as -lz with libc'; return 1; }
+    "$WORK/out/library" >/dev/null 2>&1 || { show_failure "the program linked with libz exits $?"; return 1; }
+    return 0
+  fi
   [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/library" ] && grep -Fq 'library z' "$WORK/stderr" ||
     { show_failure 'library annotation was not refused by the linker'; return 1; }
 }
@@ -683,7 +693,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
   case_run "unsupported options" check_unsupported_options
   case_run "resolved source identity protection" check_source_protection
   case_run "library annotations" check_link_annotation
-  if [ "$HOST_OS" != darwin ]; then case_run "a program that calls C is refused by the symbol" check_calls_c; fi
+  if [ "$HOST_OS" != darwin ]; then case_run "a program that calls C beyond the subset links libc, or is refused by the symbol" check_calls_c; fi
 else
   host_limited 'stage-one native builds, runs, and build/run mutation probes require a host stage one builds for: macOS arm64, Linux x86_64 or Windows x86_64'
   case_run "build and run refuse this host" check_other_host

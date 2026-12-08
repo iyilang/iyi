@@ -7818,7 +7818,26 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     target = LibCall.recalculate(lib_type, @program, type_node_system(@program), node.name, args)
+    note_c_call(node, target)
     record_lib_call(node, target)
+  end
+
+  # Hosted lib.cr:29 (`Program#iyi_calls_c?`): a call that checks, of a lib fun whose machine code is C's (not a
+  # variable, not an LLVM intrinsic), written outside the prelude's directory, makes the program one that calls C.
+  # The prelude's own calls are the runtime's and do not count. A macro's expansion is located in the file that
+  # expanded it, as hosted `expanded_location` reads it. The lowering folds `IyiThread.program_calls_c?` to the answer
+  # (lower.iyi `codegen_branch`), so a Linux thread is `pthread_create` exactly where hosted's is.
+  def note_c_call(node : Call, target : LibCallTarget) : Nil
+    return if @program.iyi_calls_c
+    return unless target.error.nil? && !target.untyped_args
+    return unless found = target.lib_fun
+    return if found.external_var || found.real_name.starts_with?("llvm.")
+    if dir = @program.iyi_prelude_dir
+      if loc = node.location
+        return if loc.filename.starts_with?(dir + "/")
+      end
+    end
+    @program.iyi_calls_c = true
   end
 
   # A call with no receiver that names a `fun` the program declares at its top level

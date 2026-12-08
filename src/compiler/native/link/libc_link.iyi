@@ -1,0 +1,78 @@
+module compiler/native/link/libc_link
+
+# The link of an x86_64 Linux program that needs C beyond the C subset: Go's external link of a cgo program, and the
+# link line the hosted compiler writes for every Linux program (compiler.cr, the posix `cc` line). The program's and
+# the native runtime's objects are written as ELF relocatable objects (obj/elf.iyi), and the host's C compiler driver
+# (`$CC`, else `cc`) links them with libc: `cc OBJECTS -o OUTPUT -rdynamic LINK_ARGS`. crt1's `_start` calls the
+# program's `main(argc, argv)` through `__libc_start_main`; the dynamic loader relocates the image, glibc lays out
+# the main thread's TLS from the executable's PT_TLS, and `environ`, `__ehdr_start`, `__data_start`, `__bss_start`
+# and `_end` come from libc, crt1 and the linker. The start code and the C subset take no part: an executable that
+# links libc gets libc's threads too (IyiThread.start_by_libc). The objects are PIC and their thread-locals
+# local-exec, which a PIE executable may use, so the driver's default PIE link takes them.
+#
+# The program that does not need it is the static, libc-free executable the native linker writes (elf_exe.iyi);
+# nothing here runs for it.
+
+import compiler/native/obj/object::{ObjectFile}
+import compiler/native/obj/elf::{write_object}
+import compiler/native/link/link::{LinkedImage}
+import std/slice::{Slice, Bytes}
+import std/file
+import std/process::{Process, ProcessResult, ProcessError}
+
+# The C compiler driver that links: `$CC`, as hosted's Compiler.default_linker reads it, else `cc`.
+pub def libc_linker : String
+  named = Program.env("CC")
+  return named if named && !named.empty?
+  "cc"
+end
+
+# Links `objects` with libc by the host's C compiler driver and answers the executable's bytes, or the reason the
+# link failed. `link_args` follow `-rdynamic` in hosted's order: each used lib's ldflags, then `-l` its library.
+# `why` names what made the program need libc, for a refusal to say.
+pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), why : String) : LinkedImage | String
+  cc = libc_linker
+  paths = [] of String
+  objects.each do |obj|
+    path = File.tempfile("iyi-link-", ".o")
+    paths << path
+    File.write(path, String.new(write_object(obj)))
+  end
+  output = File.tempfile("iyi-link-", "")
+  args = [] of String
+  paths.each { |path| args << path }
+  args << "-o"
+  args << output
+  args << "-rdynamic"
+  link_args.each { |arg| args << arg }
+  ran = Process.run(cc, args)
+  answer = libc_link_answer(cc, ran, output, why)
+  paths.each { |path| File.delete(path) if File.exists?(path) }
+  File.delete(output) if File.exists?(output)
+  answer
+end
+
+def libc_link_answer(cc : String, ran : ProcessResult | ProcessError | Cancelled, output : String, why : String) : LinkedImage | String
+  if ran.is_a?(ProcessError)
+    return "#{why}, so it links libc with the C compiler #{cc}, which could not be started (set CC to one)"
+  end
+  if ran.is_a?(Cancelled)
+    return "#{why}, so it links libc with #{cc}, and the link was cancelled"
+  end
+  result = ran.as(ProcessResult)
+  unless result.success?
+    detail = result.stderr.strip
+    detail = result.stdout.strip if detail.empty?
+    lines = detail.split('\n')
+    first = lines.empty? ? "" : lines[0]
+    return "#{why}, so it links libc with #{cc}, which failed (exit #{result.exit_code}): #{first}"
+  end
+  text = File.read(output)
+  bytes = Slice(UInt8).new(text.bytesize)
+  i = 0
+  while i < text.bytesize
+    bytes[i] = text.byte_at(i)
+    i = i + 1
+  end
+  LinkedImage.new(bytes, Hash(String, Bytes).new)
+end

@@ -1,6 +1,27 @@
-# Levenshtein distance methods for iyi.
+# Edit distance between strings, and a fuzzy finder that picks the closest
+# of a list of names: the "did you mean" of a command line or a compiler.
 #
-# Provides edit distance calculation and fuzzy string matching.
+# ```iyi
+# import std/levenshtein
+#
+# Levenshtein.distance("kitten", "sitting")            # => 3
+# Levenshtein.osa_distance("cuont", "count")           # => 1
+# Levenshtein.find("hepl", ["help", "hello", "world"]) # => "help"
+# Levenshtein.find("xyz", ["help", "hello"])           # => nil
+# ```
+#
+# * `Levenshtein.distance`: the fewest insertions, deletions and
+#   substitutions that turn one string into the other.
+# * `Levenshtein.osa_distance`: the same, with a swap of two neighbouring
+#   characters counted as one edit.
+# * `Levenshtein.find`: the closest candidate within a tolerance, or nil.
+# * `Levenshtein::Finder`: the same search fed one candidate at a time.
+#
+# Distances count characters, not bytes, and compare them exactly: case
+# matters and no Unicode normalisation is done. Nothing here panics or
+# answers an error; a search with no candidate close enough answers nil.
+# Both distances take time proportional to the product of the two lengths,
+# which suits words and names, not documents.
 
 module std/levenshtein
 
@@ -8,7 +29,25 @@ import std/slice
 import std/text
 
 module ::Levenshtein
-  # Computes the Levenshtein distance between two strings.
+  # The Levenshtein distance between *string1* and *string2*: the fewest
+  # single-character insertions, deletions and substitutions that turn one
+  # into the other.
+  #
+  # Characters are compared exactly, so case counts, and a non-ASCII
+  # character is one edit however many bytes it takes. The distance is
+  # symmetric, 0 only for equal strings, and the length of the other string
+  # when one is empty. A swap of two neighbouring characters costs two; see
+  # `osa_distance` for a distance that counts it as one.
+  #
+  # ```iyi
+  # import std/levenshtein
+  #
+  # Levenshtein.distance("kitten", "sitting") # => 3
+  # Levenshtein.distance("", "abc")           # => 3
+  # Levenshtein.distance("café", "cafe")      # => 1
+  # Levenshtein.distance("Word", "word")      # => 1
+  # Levenshtein.distance("ab", "ba")          # => 2
+  # ```
   def self.distance(string1 : String, string2 : String) : Int32
     return 0 if string1 == string2
 
@@ -101,8 +140,21 @@ module ::Levenshtein
     last_cost
   end
 
-  # Optimal string alignment: Levenshtein plus an adjacent transposition as
-  # one edit. `cuont` for `count` is two edits by `distance` and one here.
+  # The optimal string alignment distance between *string1* and *string2*:
+  # `distance` with one more edit, a swap of two neighbouring characters.
+  #
+  # This is the measure a typing slip wants: `cuont` for `count` is two
+  # edits by `distance` and one here. A substring is edited at most once,
+  # so `"ca"` to `"abc"` is 3, where an unrestricted Damerau distance would
+  # say 2. `find` and `Finder` rank candidates by this distance.
+  #
+  # ```iyi
+  # import std/levenshtein
+  #
+  # Levenshtein.osa_distance("cuont", "count") # => 1
+  # Levenshtein.distance("cuont", "count")     # => 2
+  # Levenshtein.osa_distance("ca", "abc")      # => 3
+  # ```
   def self.osa_distance(string1 : String, string2 : String) : Int32
     return 0 if string1 == string2
 
@@ -148,25 +200,75 @@ module ::Levenshtein
     previous[b_size]
   end
 
+  # A candidate a `Finder` has accepted, with its distance from the target.
   struct Entry
+    # The value given to `Finder#test` for the candidate.
     getter value : String
+    # The candidate's `osa_distance` from the target.
     getter distance : Int32
 
+    # An entry for *value* at *distance* from the target.
     def initialize(@value : String, @distance : Int32)
     end
   end
 
-  # Finds the closest string to a given string amongst candidates.
+  # Finds the closest string to a target amongst candidates given one at a
+  # time.
+  #
+  # Each candidate passed to `test` is measured with
+  # `Levenshtein.osa_distance`; one within the tolerance and closer than
+  # every candidate before it becomes the best match. On a tie the first
+  # candidate tested stays.
+  #
+  # ```iyi
+  # import std/levenshtein
+  #
+  # finder = Levenshtein::Finder.new("colour")
+  # finder.tolerance          # => 2
+  # finder.test("collar")
+  # finder.test("color")
+  # finder.test("flavour")
+  # finder.best_match         # => "color"
+  # ```
   class Finder
+    # The string candidates are measured against.
     getter target : String
+    # The largest distance a candidate may have and still match.
     getter tolerance : Int32
     @best_entry : Entry?
 
+    # A finder for *target* with no candidate yet.
+    #
+    # Without a *tolerance* it allows one edit for every five characters of
+    # the target, rounded up: 1 up to five characters, 2 up to ten, and 0
+    # for an empty target, which then matches only an empty candidate.
+    #
+    # ```iyi
+    # import std/levenshtein
+    #
+    # Levenshtein::Finder.new("help").tolerance          # => 1
+    # Levenshtein::Finder.new("initialize").tolerance    # => 2
+    # Levenshtein::Finder.new("initialize", 4).tolerance # => 4
+    # ```
     def initialize(@target : String, tolerance : Int32? = nil)
       @tolerance = tolerance || ((@target.size + 4) // 5)
       @best_entry = nil
     end
 
+    # Offers *name* as a candidate, to be answered as *value* if it wins.
+    #
+    # *name* is what is measured against the target; *value*, which is
+    # *name* unless given, is what `best_match` answers, so a finder can
+    # match on one string and hand back another.
+    #
+    # ```iyi
+    # import std/levenshtein
+    #
+    # finder = Levenshtein::Finder.new("--verbos")
+    # finder.test("--verbose", "verbose")
+    # finder.test("--version", "version")
+    # finder.best_match # => "verbose"
+    # ```
     def test(name : String, value : String = name) : Nil
       dist = Levenshtein.osa_distance(@target, name)
       if dist <= @tolerance
@@ -180,6 +282,8 @@ module ::Levenshtein
       end
     end
 
+    # The value of the closest candidate tested so far, or nil when none was
+    # within the tolerance.
     def best_match : String?
       if entry = @best_entry
         entry.value
@@ -188,12 +292,36 @@ module ::Levenshtein
       end
     end
 
+    # Makes a finder for *name*, yields it for the block to `test`
+    # candidates, and answers its `best_match`. Without a *tolerance* the
+    # finder's default applies.
+    #
+    # ```iyi
+    # import std/levenshtein
+    #
+    # best = Levenshtein::Finder.find("colour") do |finder|
+    #   finder.test("color")
+    #   finder.test("collar")
+    # end
+    # best # => "color"
+    # ```
     def self.find(name : String, tolerance : Int32? = nil, &block : Finder -> Nil) : String?
       finder = new(name, tolerance)
       yield finder
       finder.best_match
     end
 
+    # The closest of *all_names* to *name*, or nil when none is within the
+    # tolerance. *all_names* is anything with `each` that yields strings;
+    # on a tie the first wins.
+    #
+    # ```iyi
+    # import std/levenshtein
+    #
+    # Levenshtein::Finder.find("hepl", ["help", "hello"]) # => "help"
+    # Levenshtein::Finder.find("hepl", ["hello"])         # => nil
+    # Levenshtein::Finder.find("hepl", ["hello"], 2)      # => "hello"
+    # ```
     def self.find(name : String, all_names, tolerance : Int32? = nil) : String?
       find(name, tolerance) do |similar|
         all_names.each do |a_name|
@@ -203,12 +331,38 @@ module ::Levenshtein
     end
   end
 
+  # Makes a `Finder` for *name*, yields it for the block to `test`
+  # candidates, and answers the closest one, or nil when none is within
+  # the tolerance. Without a *tolerance* the finder allows one edit for
+  # every five characters of *name*, rounded up.
+  #
+  # ```iyi
+  # import std/levenshtein
+  #
+  # commands = {"build" => "Build the project", "bench" => "Run benchmarks"}
+  # best = Levenshtein.find("biuld") do |finder|
+  #   commands.each_key { |name| finder.test(name) }
+  # end
+  # best # => "build"
+  # ```
   def self.find(name : String, tolerance : Int32? = nil, &block : Finder -> Nil) : String?
     Finder.find(name, tolerance) do |finder|
       yield finder
     end
   end
 
+  # The closest of *all_names* to *name* by `osa_distance`, or nil when
+  # none is within the tolerance. *all_names* is anything with `each` that
+  # yields strings; on a tie the first wins. Without a *tolerance* one edit
+  # is allowed for every five characters of *name*, rounded up.
+  #
+  # ```iyi
+  # import std/levenshtein
+  #
+  # Levenshtein.find("hepl", ["help", "hello", "world"]) # => "help"
+  # Levenshtein.find("wrld", ["help", "hello", "world"]) # => "world"
+  # Levenshtein.find("xyz", ["help", "hello"])           # => nil
+  # ```
   def self.find(name : String, all_names, tolerance : Int32? = nil) : String?
     Finder.find(name, all_names, tolerance)
   end

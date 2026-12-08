@@ -1,3 +1,47 @@
+# Byte streams in memory and stream adapters: `Memory` (a stream over a
+# growable buffer), readers that stop at a limit or a delimiter, a writer
+# that copies to several streams, a pipe between tasks, hex dumps and
+# fixed-width binary integers. It also adds byte, character and line
+# reading to every `IyiIO`.
+#
+# ```iyi
+# import std/io
+# import std/io::{Memory, Delimited, ByteFormat}
+#
+# io = Memory.new("GET /index HTTP/1.1\r\nHost: x\r\n")
+# Delimited.new(io, " ").read_all # => "GET"
+# io.read_line(chomp: true)       # => "/index HTTP/1.1"
+# io.read_char                    # => 'H'
+#
+# sink = Memory.new
+# sink << "n=" << 7
+# ByteFormat::BigEndian.encode(258, sink)
+# sink.size # => 7
+# ```
+#
+# * `Memory`: read and write bytes in memory; anything that takes an
+#   `IyiIO` (a file, a socket, standard output) takes one, so it is the
+#   way to test such code;
+# * `Sized`, `Delimited`: read part of another stream;
+# * `MultiWriter`: write to several streams at once;
+# * `IyiIO.pipe`: a reader and a writer connected between tasks;
+# * `Hexdump`: bytes as `hexdump -C` prints them;
+# * `ByteFormat`: integers to and from bytes, little- or big-endian;
+# * on every `IyiIO`: `read_byte`, `write_byte`, `read_char`, `lines`,
+#   `each_line`, `<<`, and `IyiIO.copy` between two streams.
+#
+# Nothing here answers an error value: misuse panics with a sentence
+# saying what was wrong. That is a negative count or limit, a position
+# past the end of a `Memory`, reading or writing a closed stream, writing
+# to a reader or reading from a writer, malformed UTF-8 in `read_char`,
+# and a `ByteFormat` decode from a stream that ends too soon.
+#
+# Seeking a descriptor stream is std/file's (`seek`, `pos`); a `Memory`
+# has its own `pos`, `pos=` and `rewind`.
+
+@[Unsafe("streams read and write bytes through raw pointers: the buffers they allocate and grow, the caller's buffers, and the bytes of the strings they pass around")]
+module std/io
+
 # std/io: byte streams beyond the standard ones.
 #
 # The prelude's `IyiIO` reads and writes a descriptor. This module adds to
@@ -31,9 +75,6 @@
 # a closed stream, writing a reader, reading a writer, malformed UTF-8 in
 # `read_char`, and a decode that runs out of bytes.
 
-@[Unsafe("streams read and write bytes through raw pointers: the buffers they allocate and grow, the caller's buffers, and the bytes of the strings they pass around")]
-module std/io
-
 class ::IyiIO
   # The next byte, or nil at the end.
   def read_byte : UInt8?
@@ -42,6 +83,7 @@ class ::IyiIO
     chunk.to_unsafe[0]
   end
 
+  # Writes the single byte *byte*.
   def write_byte(byte : UInt8) : Nil
     b = byte
     write(pointerof(b), 1)
@@ -54,6 +96,17 @@ class ::IyiIO
   # 3-7), so an overlong form, a surrogate and a code point past U+10FFFF
   # are refused at the byte that gives them away, not decoded into a Char
   # outside Unicode.
+  #
+  # Panics on such bytes; the bytes read up to that point are consumed.
+  #
+  # ```iyi
+  # import std/io::{Memory}
+  #
+  # io = Memory.new("hé")
+  # io.read_char # => 'h'
+  # io.read_char # => 'é'
+  # io.read_char # => nil
+  # ```
   def read_char : Char?
     lead = read_byte
     return nil unless lead
@@ -93,6 +146,17 @@ class ::IyiIO
   end
 
   # Every remaining line, `chomp` dropping the line ends.
+  #
+  # Each line keeps its `\n` unless *chomp* is true, which drops `\n` and a
+  # `\r` before it. A last line without a line end is included as it is.
+  #
+  # ```iyi
+  # import std/io
+  # import std/io::{Memory}
+  #
+  # Memory.new("a\r\nb\nc").lines(chomp: true) # => ["a", "b", "c"]
+  # Memory.new("a\nb").lines                   # => ["a\n", "b"]
+  # ```
   def lines(chomp : Bool = false) : Array(String)
     result = [] of String
     while line = read_line(chomp)
@@ -101,6 +165,17 @@ class ::IyiIO
     result
   end
 
+  # Calls the block with each remaining line, as `lines` reads them, without
+  # holding them all.
+  #
+  # ```iyi
+  # import std/io
+  # import std/io::{Memory}
+  #
+  # seen = [] of String
+  # Memory.new("x\ny\n").each_line(chomp: true) { |line| seen << line }
+  # seen # => ["x", "y"]
+  # ```
   def each_line(chomp : Bool = false, &block : String -> Nil) : Nil
     while line = read_line(chomp)
       yield line
@@ -109,6 +184,17 @@ class ::IyiIO
 
   # Everything left in `source` (at most `limit` bytes) written to
   # `target`, which is flushed; answers the number of bytes moved.
+  #
+  # Reads 4 KiB at a time. Panics when *limit* is negative.
+  #
+  # ```iyi
+  # import std/io
+  # import std/io::{Memory}
+  #
+  # target = Memory.new
+  # IyiIO.copy(Memory.new("abcdef"), target, 4) # => 4
+  # target.to_s                                 # => "abcd"
+  # ```
   def self.copy(source : IyiIO, target : IyiIO, limit : Int32? = nil) : Int64
     raise "negative limit: #{limit}" if limit && limit < 0
     total = 0_i64
@@ -128,6 +214,16 @@ class ::IyiIO
     total
   end
 
+  # Writes *value*'s `to_s` and answers the stream, so writes chain.
+  #
+  # ```iyi
+  # import std/io
+  # import std/io::{Memory}
+  #
+  # io = Memory.new
+  # io << "x = " << 42 << '\n'
+  # io.to_s # => "x = 42\n"
+  # ```
   def <<(value) : self
     print(value)
     self
@@ -147,6 +243,8 @@ class ::IyiIO
   # ends the reader after the last piece; closing the reader refuses the
   # next write, as a pipe whose reader is gone does. The pipe is its
   # thread's, for the tasks on the thread that made it.
+  #
+  # Panics when *capacity* is below 1.
   def self.pipe(capacity : Int32 = 16) : {Std::Io::PipeReader, Std::Io::PipeWriter}
     raise "a pipe holds at least one write, not #{capacity}" if capacity < 1
     channel = Channel(String).new(capacity)
@@ -161,6 +259,7 @@ pub class PipeReader < IyiIO
   @piece : String
   @taken : Int32
 
+  # A reader over *channel*; made by `IyiIO.pipe`, not called directly.
   def initialize(@channel : Channel(String))
     super(-1_i64, 4096, false)
     @piece = ""
@@ -202,6 +301,7 @@ end
 pub class PipeWriter < IyiIO
   @channel : Channel(String)
 
+  # A writer into *channel*; made by `IyiIO.pipe`, not called directly.
   def initialize(@channel : Channel(String))
     super(-1_i64, 4096, true)
   end
@@ -230,6 +330,24 @@ end
 
 # An `IyiIO` over bytes in memory. Writes land at the cursor and grow the
 # buffer; reads advance the cursor; `to_s` is the whole buffer.
+#
+# Reads and writes share one cursor: after writing, `rewind` (or `pos=`)
+# to read what was written. Writing at a cursor before the end
+# overwrites. A closed `Memory` refuses reads and writes with a panic, but
+# `to_s` still answers its bytes.
+#
+# ```iyi
+# import std/io
+# import std/io::{Memory}
+#
+# io = Memory.new
+# io << "hello\n" << "world\n"
+# io.to_s         # => "hello\nworld\n"
+# io.rewind
+# io.read_line    # => "hello\n"
+# io.read_line(chomp: true) # => "world"
+# io.read_line    # => nil
+# ```
 pub class Memory < IyiIO
   @buffer : Pointer(UInt8)
   @capacity : Int32
@@ -237,6 +355,8 @@ pub class Memory < IyiIO
   @pos : Int32
   @shut : Bool
 
+  # An empty buffer with room for *capacity* bytes before it grows (16 at
+  # least). Panics when *capacity* is negative.
   def initialize(capacity : Int32 = 64)
     raise "negative capacity: #{capacity}" if capacity < 0
     super(-1_i64, 16, false)
@@ -248,6 +368,14 @@ pub class Memory < IyiIO
   end
 
   # A buffer holding a copy of `text`'s bytes, the cursor at its start.
+  #
+  # Writing to it then overwrites from the start.
+  #
+  # ```iyi
+  # import std/io::{Memory}
+  #
+  # Memory.new("abc").read_bytes(2) # => "ab"
+  # ```
   def initialize(text : String)
     super(-1_i64, 16, false)
     len = text.bytesize
@@ -264,6 +392,7 @@ pub class Memory < IyiIO
     @bytesize
   end
 
+  # Whether the buffer holds no bytes, wherever the cursor is.
   def empty? : Bool
     @bytesize == 0
   end
@@ -271,10 +400,22 @@ pub class Memory < IyiIO
   # The cursor, in bytes from the start. Int64, as a file's position is:
   # with `std/file` imported every `IyiIO` has a `pos : Int64`, and a
   # narrower answer here made `pos` on any `IyiIO` fail to compile.
+
+  # The cursor, in bytes from the start.
   def pos : Int64
     @pos.to_i64
   end
 
+  # Moves the cursor to *position*. Panics when it is negative or past the
+  # last byte held; the end itself is allowed.
+  #
+  # ```iyi
+  # import std/io::{Memory}
+  #
+  # io = Memory.new("hello")
+  # io.pos = 3
+  # io.read_all # => "lo"
+  # ```
   def pos=(position : Int32) : Nil
     raise "position #{position} out of range for #{@bytesize} bytes" if position < 0 || position > @bytesize
     @pos = position
@@ -282,12 +423,16 @@ pub class Memory < IyiIO
 
   # The cursor moved through an `IyiIO`: the stream's own position, not
   # the descriptor's that `std/file` would move.
+
+  # Moves the cursor to *position* and answers it; panics as `pos=(Int32)`
+  # does. This is the form code written for any `IyiIO` calls.
   def pos=(position : Int64) : Int64
     raise "position #{position} out of range for #{@bytesize} bytes" if position < 0_i64 || position > @bytesize.to_i64
     @pos = position.to_i32
     position
   end
 
+  # Moves the cursor to the start.
   def rewind : Nil
     @pos = 0
   end
@@ -298,27 +443,41 @@ pub class Memory < IyiIO
     @pos = 0
   end
 
+  # Whether `close` has been called.
   def closed? : Bool
     @shut
   end
 
+  # Closes the buffer: later reads and writes panic. The bytes stay, and
+  # `to_s` still answers them.
   def close : Nil
     @shut = true
   end
 
+  # Whether the cursor is at the end, or the buffer is closed.
   def eof? : Bool
     @shut || @pos >= @bytesize
   end
 
+  # Does nothing: a `Memory` holds no separate write buffer.
   def flush : Nil
   end
 
+  # Every byte held, from the start, whatever the cursor; the cursor does
+  # not move.
   def to_s : String
     String.new(@bytesize) do |target|
       target.copy_from(@buffer, @bytesize)
     end
   end
 
+  # The byte at the cursor, or nil at the end. Panics when closed.
+  #
+  # ```iyi
+  # import std/io::{Memory}
+  #
+  # Memory.new("A").read_byte # => 65
+  # ```
   def read_byte : UInt8?
     raise "cannot read from closed IO" if @shut
     return nil if @pos >= @bytesize
@@ -327,6 +486,8 @@ pub class Memory < IyiIO
     b
   end
 
+  # Up to *count* bytes from the cursor: fewer at the end, `""` there.
+  # Panics when *count* is negative or the buffer is closed.
   def read_bytes(count : Int32) : String
     raise "cannot read from closed IO" if @shut
     raise "negative count: #{count}" if count < 0
@@ -339,10 +500,22 @@ pub class Memory < IyiIO
     end
   end
 
+  # Every byte from the cursor to the end.
   def read_all : String
     read_bytes(@bytesize - @pos)
   end
 
+  # The bytes from the cursor through the next `\n`, or to the end when
+  # there is none; nil at the end. With *chomp*, the `\n` and a `\r` before
+  # it are dropped; a lone `\r` at the very end is kept. Panics when closed.
+  #
+  # ```iyi
+  # import std/io::{Memory}
+  #
+  # io = Memory.new("a\r\nb\r")
+  # io.read_line(chomp: true) # => "a"
+  # io.read_line(chomp: true) # => "b\r"
+  # ```
   def read_line(chomp : Bool = false) : String?
     raise "cannot read from closed IO" if @shut
     return nil if @pos >= @bytesize
@@ -371,6 +544,9 @@ pub class Memory < IyiIO
     end
   end
 
+  # Writes *count* bytes from *bytes* at the cursor, overwriting what is
+  # there and growing the buffer as needed; the cursor moves past them. A
+  # *count* of zero or less writes nothing. Panics when closed.
   def write(bytes : Pointer(UInt8), count : Int32) : Nil
     raise "cannot write to closed IO" if @shut
     return if count <= 0
@@ -409,6 +585,9 @@ abstract class Reader < IyiIO
   # The buffer grows with what arrives, up to `count`: a count is a most,
   # and `Sized#read_all` asks for its whole limit, so allocating it up
   # front took 2 GB to read two bytes under a limit of Int32::MAX.
+
+  # Up to *count* bytes, fewer at the end of the stream. Panics when *count*
+  # is negative.
   def read_bytes(count : Int32) : String
     raise "negative count: #{count}" if count < 0
     capacity = count < 256 ? count : 256
@@ -473,10 +652,25 @@ abstract class Reader < IyiIO
 end
 
 # At most `limit` bytes of another stream.
+#
+# Reading stops at the limit even when the inner stream has more; the
+# inner stream is left just past what was read. Writes panic.
+#
+# ```iyi
+# import std/io::{Memory, Sized}
+#
+# inner = Memory.new("abcdef")
+# part = Sized.new(inner, 4)
+# part.read_all  # => "abcd"
+# part.remaining # => 0
+# inner.read_all # => "ef"
+# ```
 pub class Sized < Reader
   @io : IyiIO
   @remaining : Int32
 
+  # A reader of at most *limit* bytes of *io*. Panics when *limit* is
+  # negative.
   def initialize(@io : IyiIO, limit : Int32)
     raise "negative limit: #{limit}" if limit < 0
     super()
@@ -488,10 +682,13 @@ pub class Sized < Reader
     @remaining
   end
 
+  # Whether the limit is used up or the inner stream is at its end.
   def eof? : Bool
     @remaining == 0 || @io.eof?
   end
 
+  # The next byte of the inner stream, or nil once the limit is reached or
+  # the inner stream ends.
   def read_byte : UInt8?
     return nil if @remaining == 0
     b = @io.read_byte
@@ -502,6 +699,9 @@ pub class Sized < Reader
   # The inner stream is asked for at most 64 KB at a time: a descriptor
   # stream's `read_bytes` allocates the whole count before it reads, and
   # `read_all` under a limit of Int32::MAX took 2 GB to read two bytes.
+
+  # Up to *count* bytes, never more than `remaining`; fewer when the inner
+  # stream ends first. Panics when *count* is negative.
   def read_bytes(count : Int32) : String
     raise "negative count: #{count}" if count < 0
     take = count < @remaining ? count : @remaining
@@ -533,10 +733,12 @@ pub class Sized < Reader
     chunk
   end
 
+  # Everything the limit still allows, or less when the inner stream ends.
   def read_all : String
     read_bytes(@remaining)
   end
 
+  # Panics: a `Sized` is a reader.
   def write(bytes : Pointer(UInt8), count : Int32) : Nil
     raise "cannot write to a Sized reader"
   end
@@ -545,6 +747,16 @@ end
 # Another stream up to a delimiter. The delimiter is consumed and not
 # answered; the inner stream is left just past it. Without a delimiter
 # the whole rest of the stream is answered.
+#
+# The delimiter may be several bytes long. Writes panic.
+#
+# ```iyi
+# import std/io::{Memory, Delimited}
+#
+# inner = Memory.new("key: value\nrest")
+# Delimited.new(inner, ": ").read_all # => "key"
+# inner.read_all                      # => "value\nrest"
+# ```
 pub class Delimited < Reader
   @io : IyiIO
   @delimiter : String
@@ -554,6 +766,7 @@ pub class Delimited < Reader
   @out_pos : Int32
   @out_len : Int32
 
+  # A reader of *io* up to *delimiter*. Panics when *delimiter* is empty.
   def initialize(@io : IyiIO, @delimiter : String)
     raise "empty delimiter" if @delimiter.bytesize == 0
     super()
@@ -564,6 +777,7 @@ pub class Delimited < Reader
     @out_len = 0
   end
 
+  # The delimiter this reader stops at.
   def delimiter : String
     @delimiter
   end
@@ -572,6 +786,9 @@ pub class Delimited < Reader
   # byte is held or the delimiter (or the end) is met. Answering from the
   # inner stream alone said "not yet" with nothing but the delimiter left,
   # and the next read answered nil.
+
+  # Whether nothing is left before the delimiter or the end of the inner
+  # stream. It may read ahead in the inner stream to find out.
   def eof? : Bool
     while @out_pos >= @out_len
       return true if @finished
@@ -580,6 +797,8 @@ pub class Delimited < Reader
     false
   end
 
+  # The next byte before the delimiter, or nil once the delimiter or the
+  # end of the inner stream is reached.
   def read_byte : UInt8?
     while @out_pos >= @out_len
       return nil if @finished
@@ -640,6 +859,7 @@ pub class Delimited < Reader
     end
   end
 
+  # Panics: a `Delimited` is a reader.
   def write(bytes : Pointer(UInt8), count : Int32) : Nil
     raise "cannot write to a Delimited reader"
   end
@@ -647,15 +867,31 @@ end
 
 # One stream written to several. `close` closes this writer, not the
 # streams behind it.
+#
+# Every read panics.
+#
+# ```iyi
+# import std/io
+# import std/io::{Memory, MultiWriter}
+#
+# a = Memory.new
+# b = Memory.new
+# both = MultiWriter.new([a, b] of IyiIO)
+# both << "hi"
+# {a.to_s, b.to_s} # => {"hi", "hi"}
+# ```
 pub class MultiWriter < IyiIO
   @writers : Array(IyiIO)
   @shut : Bool
 
+  # A writer that copies each write to every stream of *writers*, in order.
   def initialize(@writers : Array(IyiIO))
     super(-1_i64, 16, false)
     @shut = false
   end
 
+  # Writes the *count* bytes at *bytes* to every stream, in order. Panics
+  # when this writer is closed.
   def write(bytes : Pointer(UInt8), count : Int32) : Nil
     raise "cannot write to closed IO" if @shut
     return if count <= 0
@@ -664,51 +900,74 @@ pub class MultiWriter < IyiIO
     end
   end
 
+  # Flushes every stream.
   def flush : Nil
     @writers.each do |writer|
       writer.flush
     end
   end
 
+  # Flushes every stream and closes this writer; the streams stay open.
   def close : Nil
     flush
     @shut = true
   end
 
+  # Whether `close` has been called.
   def closed? : Bool
     @shut
   end
 
+  # Always true: there is nothing to read.
   def eof? : Bool
     true
   end
 
+  # Panics: a `MultiWriter` is not read from.
   def read_byte : UInt8?
     raise "cannot read from a MultiWriter"
   end
 
+  # Panics: a `MultiWriter` is not read from.
   def read_bytes(count : Int32) : String
     raise "cannot read from a MultiWriter"
   end
 
+  # Panics: a `MultiWriter` is not read from.
   def read_all : String
     raise "cannot read from a MultiWriter"
   end
 
+  # Panics: a `MultiWriter` is not read from.
   def read_line(chomp : Bool = false) : String?
     raise "cannot read from a MultiWriter"
   end
 end
 
 # Bytes printed sixteen to a line, `hexdump -C` style, on an `IyiIO`.
+#
+# Each line is an eight-digit hex offset, the bytes in two groups of
+# eight, and between bars the bytes as ASCII, `.` for one that does not
+# print.
+#
+# ```iyi
+# import std/io::{Memory, Hexdump}
+#
+# sink = Memory.new
+# Hexdump.new(sink).dump("Hello, iyi!\n")
+# sink.to_s # => "00000000  48 65 6c 6c 6f 2c 20 69  79 69 21 0a              |Hello, iyi!.|\n"
+# ```
 pub class Hexdump
   HEX = "0123456789abcdef"
 
   @out : IyiIO
 
+  # A dumper that writes to *out*.
   def initialize(@out : IyiIO)
   end
 
+  # Writes the *count* bytes at *bytes* as lines, offsets starting at 0,
+  # then flushes. Panics when *count* is negative.
   def dump(bytes : Pointer(UInt8), count : Int32) : Nil
     raise "negative count: #{count}" if count < 0
     line = Pointer(UInt8).malloc(80_u64)
@@ -767,36 +1026,67 @@ pub class Hexdump
     @out.flush
   end
 
+  # Writes *text*'s bytes as lines, offsets starting at 0.
   def dump(text : String) : Nil
     dump(text.to_unsafe, text.bytesize)
   end
 
   # Everything left in `source`.
+  #
+  # Read whole first.
   def dump(source : IyiIO) : Nil
     dump(source.read_all)
   end
 end
 
+# Fixed-width integers to and from bytes, in a chosen byte order: the
+# building block of binary file formats and network protocols. Every
+# value round-trips, negative ones in two's complement.
+#
+# Each order (`LittleEndian`, `BigEndian`, and the aliases
+# `SystemEndian` and `NetworkEndian`) has `encode` for `Int32`, `Int64`,
+# `UInt64` and `UInt8`, into a pointer or onto an `IyiIO`, and
+# `decode_int32`, `decode_int64`, `decode_uint64`, `decode_uint8` from
+# either. A decode from a stream that ends first panics, naming how many
+# bytes it needed and got.
+#
+# ```iyi
+# import std/io::{Memory, ByteFormat}
+#
+# io = Memory.new
+# ByteFormat::BigEndian.encode(258, io)
+# ByteFormat::LittleEndian.encode(-2_i64, io)
+# io.size # => 12
+# io.rewind
+# ByteFormat::BigEndian.decode_int32(io)    # => 258
+# ByteFormat::LittleEndian.decode_int64(io) # => -2
+# ```
 pub struct ByteFormat
   # Two's complement by arithmetic, so a negative value never meets an
   # unsigned conversion: the bit pattern of a signed integer as a UInt64
   # and back.
+  #
+  # Internal to the byte orders.
   struct Bits
+    # The bit pattern of *value*, two's complement, as a UInt64.
     def self.of_int64(value : Int64) : UInt64
       return value.to_u64 if value >= 0_i64
       0xFFFFFFFFFFFFFFFF_u64 - (-(value + 1_i64)).to_u64
     end
 
+    # The Int64 whose two's complement bit pattern is *bits*.
     def self.to_int64(bits : UInt64) : Int64
       return bits.to_i64 if bits < 0x8000000000000000_u64
       -((0xFFFFFFFFFFFFFFFF_u64 - bits).to_i64) - 1_i64
     end
 
+    # The 32-bit two's complement pattern of *value*, in the low half.
     def self.of_int32(value : Int32) : UInt64
       return value.to_u64 if value >= 0
       0x100000000_u64 - (-(value.to_i64)).to_u64
     end
 
+    # The Int32 whose two's complement pattern is the low 32 bits of *bits*.
     def self.to_int32(bits : UInt64) : Int32
       return bits.to_i32 if bits < 0x80000000_u64
       (bits.to_i64 - 0x100000000_i64).to_i32
@@ -812,6 +1102,7 @@ pub struct ByteFormat
       end
     end
 
+    # The low *count* bytes of *bits*, most significant first, into *buffer*.
     def self.put_big(bits : UInt64, buffer : Pointer(UInt8), count : Int32) : Nil
       i = count - 1
       while i >= 0
@@ -821,6 +1112,7 @@ pub struct ByteFormat
       end
     end
 
+    # The *count* bytes at *buffer*, least significant first, as a number.
     def self.get_little(buffer : Pointer(UInt8), count : Int32) : UInt64
       bits = 0_u64
       i = count - 1
@@ -831,6 +1123,7 @@ pub struct ByteFormat
       bits
     end
 
+    # The *count* bytes at *buffer*, most significant first, as a number.
     def self.get_big(buffer : Pointer(UInt8), count : Int32) : UInt64
       bits = 0_u64
       i = 0
@@ -849,145 +1142,199 @@ pub struct ByteFormat
     end
   end
 
+  # Byte order with the least significant byte first, as x86 and ARM store
+  # integers.
+  #
+  # ```iyi
+  # import std/text
+  # import std/io::{Memory, ByteFormat}
+  #
+  # io = Memory.new
+  # ByteFormat::LittleEndian.encode(1, io)
+  # io.to_s.bytes # => [1, 0, 0, 0]
+  # ```
   pub struct LittleEndian
+    # Writes *value* as 4 bytes into *buffer*, which must have room for them.
     def self.encode(value : Int32, buffer : Pointer(UInt8)) : Nil
       Bits.put_little(Bits.of_int32(value), buffer, 4)
     end
 
+    # Writes *value* as 8 bytes into *buffer*, which must have room for them.
     def self.encode(value : Int64, buffer : Pointer(UInt8)) : Nil
       Bits.put_little(Bits.of_int64(value), buffer, 8)
     end
 
+    # Writes *value* as 8 bytes into *buffer*, which must have room for them.
     def self.encode(value : UInt64, buffer : Pointer(UInt8)) : Nil
       Bits.put_little(value, buffer, 8)
     end
 
+    # Writes *value* as the one byte at *buffer*.
     def self.encode(value : UInt8, buffer : Pointer(UInt8)) : Nil
       buffer[0] = value
     end
 
+    # Writes *value* as 4 bytes to *io*.
     def self.encode(value : Int32, io : IyiIO) : Nil
       buffer = Pointer(UInt8).malloc(4_u64)
       encode(value, buffer)
       io.write(buffer, 4)
     end
 
+    # Writes *value* as 8 bytes to *io*.
     def self.encode(value : Int64, io : IyiIO) : Nil
       buffer = Pointer(UInt8).malloc(8_u64)
       encode(value, buffer)
       io.write(buffer, 8)
     end
 
+    # Writes *value* as 8 bytes to *io*.
     def self.encode(value : UInt64, io : IyiIO) : Nil
       buffer = Pointer(UInt8).malloc(8_u64)
       encode(value, buffer)
       io.write(buffer, 8)
     end
 
+    # Writes *value* as one byte to *io*.
     def self.encode(value : UInt8, io : IyiIO) : Nil
       io.write_byte(value)
     end
 
+    # The Int32 in the 4 bytes at *buffer*.
     def self.decode_int32(buffer : Pointer(UInt8)) : Int32
       Bits.to_int32(Bits.get_little(buffer, 4))
     end
 
+    # The Int64 in the 8 bytes at *buffer*.
     def self.decode_int64(buffer : Pointer(UInt8)) : Int64
       Bits.to_int64(Bits.get_little(buffer, 8))
     end
 
+    # The UInt64 in the 8 bytes at *buffer*.
     def self.decode_uint64(buffer : Pointer(UInt8)) : UInt64
       Bits.get_little(buffer, 8)
     end
 
+    # The byte at *buffer*.
     def self.decode_uint8(buffer : Pointer(UInt8)) : UInt8
       buffer[0]
     end
 
+    # The Int32 in the next 4 bytes of *io*. Panics when *io* ends first.
     def self.decode_int32(io : IyiIO) : Int32
       decode_int32(Bits.take(io, 4).to_unsafe)
     end
 
+    # The Int64 in the next 8 bytes of *io*. Panics when *io* ends first.
     def self.decode_int64(io : IyiIO) : Int64
       decode_int64(Bits.take(io, 8).to_unsafe)
     end
 
+    # The UInt64 in the next 8 bytes of *io*. Panics when *io* ends first.
     def self.decode_uint64(io : IyiIO) : UInt64
       decode_uint64(Bits.take(io, 8).to_unsafe)
     end
 
+    # The next byte of *io*. Panics when *io* is at its end.
     def self.decode_uint8(io : IyiIO) : UInt8
       Bits.take(io, 1).to_unsafe[0]
     end
   end
 
+  # Byte order with the most significant byte first, as network protocols
+  # send integers.
+  #
+  # ```iyi
+  # import std/text
+  # import std/io::{Memory, ByteFormat}
+  #
+  # io = Memory.new
+  # ByteFormat::BigEndian.encode(1, io)
+  # io.to_s.bytes # => [0, 0, 0, 1]
+  # ```
   pub struct BigEndian
+    # Writes *value* as 4 bytes into *buffer*, which must have room for them.
     def self.encode(value : Int32, buffer : Pointer(UInt8)) : Nil
       Bits.put_big(Bits.of_int32(value), buffer, 4)
     end
 
+    # Writes *value* as 8 bytes into *buffer*, which must have room for them.
     def self.encode(value : Int64, buffer : Pointer(UInt8)) : Nil
       Bits.put_big(Bits.of_int64(value), buffer, 8)
     end
 
+    # Writes *value* as 8 bytes into *buffer*, which must have room for them.
     def self.encode(value : UInt64, buffer : Pointer(UInt8)) : Nil
       Bits.put_big(value, buffer, 8)
     end
 
+    # Writes *value* as the one byte at *buffer*.
     def self.encode(value : UInt8, buffer : Pointer(UInt8)) : Nil
       buffer[0] = value
     end
 
+    # Writes *value* as 4 bytes to *io*.
     def self.encode(value : Int32, io : IyiIO) : Nil
       buffer = Pointer(UInt8).malloc(4_u64)
       encode(value, buffer)
       io.write(buffer, 4)
     end
 
+    # Writes *value* as 8 bytes to *io*.
     def self.encode(value : Int64, io : IyiIO) : Nil
       buffer = Pointer(UInt8).malloc(8_u64)
       encode(value, buffer)
       io.write(buffer, 8)
     end
 
+    # Writes *value* as 8 bytes to *io*.
     def self.encode(value : UInt64, io : IyiIO) : Nil
       buffer = Pointer(UInt8).malloc(8_u64)
       encode(value, buffer)
       io.write(buffer, 8)
     end
 
+    # Writes *value* as one byte to *io*.
     def self.encode(value : UInt8, io : IyiIO) : Nil
       io.write_byte(value)
     end
 
+    # The Int32 in the 4 bytes at *buffer*.
     def self.decode_int32(buffer : Pointer(UInt8)) : Int32
       Bits.to_int32(Bits.get_big(buffer, 4))
     end
 
+    # The Int64 in the 8 bytes at *buffer*.
     def self.decode_int64(buffer : Pointer(UInt8)) : Int64
       Bits.to_int64(Bits.get_big(buffer, 8))
     end
 
+    # The UInt64 in the 8 bytes at *buffer*.
     def self.decode_uint64(buffer : Pointer(UInt8)) : UInt64
       Bits.get_big(buffer, 8)
     end
 
+    # The byte at *buffer*.
     def self.decode_uint8(buffer : Pointer(UInt8)) : UInt8
       buffer[0]
     end
 
+    # The Int32 in the next 4 bytes of *io*. Panics when *io* ends first.
     def self.decode_int32(io : IyiIO) : Int32
       decode_int32(Bits.take(io, 4).to_unsafe)
     end
 
+    # The Int64 in the next 8 bytes of *io*. Panics when *io* ends first.
     def self.decode_int64(io : IyiIO) : Int64
       decode_int64(Bits.take(io, 8).to_unsafe)
     end
 
+    # The UInt64 in the next 8 bytes of *io*. Panics when *io* ends first.
     def self.decode_uint64(io : IyiIO) : UInt64
       decode_uint64(Bits.take(io, 8).to_unsafe)
     end
 
+    # The next byte of *io*. Panics when *io* is at its end.
     def self.decode_uint8(io : IyiIO) : UInt8
       Bits.take(io, 1).to_unsafe[0]
     end
@@ -997,10 +1344,13 @@ pub struct ByteFormat
   # aarch64, arm, i386, wasm32) stores its low byte first; a big-endian
   # target arriving takes the other branch.
   {% if flag?(:x86_64) || flag?(:aarch64) || flag?(:arm) || flag?(:i386) || flag?(:wasm32) %}
+    # The byte order of the machine the program was built for: little-endian
+    # on every target iyi builds for today.
     pub alias SystemEndian = LittleEndian
   {% else %}
     pub alias SystemEndian = BigEndian
   {% end %}
 
+  # The byte order of network protocols: big-endian.
   pub alias NetworkEndian = BigEndian
 end

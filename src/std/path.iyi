@@ -1,3 +1,47 @@
+# File system paths as values: split, join, normalize and compare them
+# by their text alone, for POSIX and Windows alike. Nothing here touches
+# the file system.
+#
+# ```iyi
+# import std/path::{Path}
+#
+# log = Path.posix("/srv/app") / "logs" / "today.log"
+# log.to_s       # => "/srv/app/logs/today.log"
+# log.basename   # => "today.log"
+# log.stem       # => "today"
+# log.extension  # => ".log"
+# log.parent.to_s # => "/srv/app/logs"
+#
+# Path.posix("/srv/app/../lib/./x").normalize.to_s   # => "/srv/lib/x"
+# log.relative_to(Path.posix("/srv")).to_s           # => "app/logs/today.log"
+# Path.windows("C:\\Users\\ada").parts               # => ["C:\\", "Users", "ada"]
+# ```
+#
+# * `Path`: the value; `Path.new` or `Path[]` for the platform's kind,
+#   `Path.posix` and `Path.windows` to name one;
+# * `basename`, `dirname`, `stem`, `extension`, `parent`, `parts`: the
+#   pieces;
+# * `join` and `/`, `sibling`: build new paths;
+# * `normalize`, `expand`, `relative_to?`: rewrite them.
+#
+# A POSIX path separates with `/`. A Windows path separates with `\` and
+# `/` both, starts with a drive (`C:`) or a share (`\\server\share`), and
+# is absolute only with a drive or share and a root: `C:foo` and `\foo`
+# are relative. Windows names compare without regard to case: every
+# letter's case on Windows, ASCII letters' where the program was built
+# for another platform. DOS device paths (`\\.\`, `\\?\`) are not
+# recognised, except `\\?\UNC\server\share`, read as `\\server\share`.
+#
+# Most methods cannot fail. `relative_to` and `expand` panic where no
+# answer exists (different anchors, no base directory, no home); use
+# `relative_to?` for the nil form. Links are never resolved: for the
+# real path on disk, use `File.real_path` in std/file.
+
+@[Unsafe("paths are split and rewritten by walking the bytes of their strings through a raw pointer")]
+module std/path
+
+import std/traits::{Comparable}
+
 # File system paths, read lexically: nothing here touches the file
 # system. A `Path` is a name and a kind, POSIX (`/` separates) or
 # Windows (`\` and `/` both separate); `Path.new` takes the kind the
@@ -32,11 +76,6 @@
 # `HOME`, or from `USERPROFILE` on Windows, which is where that platform
 # keeps it.
 
-@[Unsafe("paths are split and rewritten by walking the bytes of their strings through a raw pointer")]
-module std/path
-
-import std/traits::{Comparable}
-
 {% if flag?(:win32) %}
   lib LibKernel32
     fun LCMapStringEx(locale : UInt16*, flags : Int32, source : UInt16*, source_length : Int32,
@@ -45,11 +84,38 @@ import std/traits::{Comparable}
   end
 {% end %}
 
+# A file system path: a name and a kind, POSIX or Windows. Every operation
+# works on the text alone; nothing touches the disk.
+#
+# `Path.new` and `Path[]` make a path of the kind the program was built
+# for; `Path.posix` and `Path.windows` name the kind. Two paths are equal
+# when their names compare equal under their kind's rules and their kinds
+# agree.
+#
+# ```iyi
+# import std/path::{Path}
+#
+# path = Path.posix("/srv/app") / "logs" / "today.log"
+# path.to_s       # => "/srv/app/logs/today.log"
+# path.extension  # => ".log"
+# path.parent.to_s # => "/srv/app/logs"
+# ```
 pub struct Path
+  # The two spellings a path can follow: `POSIX`, where `/` alone
+  # separates, and `WINDOWS`, where `\` and `/` both do, names have drives
+  # and shares, and names compare without regard to case.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.windows("a").kind.windows? # => true
+  # ```
   pub enum Kind : UInt8
     POSIX   = 0
     WINDOWS = 1
 
+    # The kind of the platform the program was built for: `WINDOWS` on
+    # Windows, `POSIX` everywhere else.
     def self.native : Kind
       {% if flag?(:win32) %}
         Kind::WINDOWS
@@ -58,69 +124,128 @@ pub struct Path
       {% end %}
     end
 
+    # Whether this is `POSIX`.
     def posix? : Bool
       value == 0_u8
     end
 
+    # Whether this is `WINDOWS`.
     def windows? : Bool
       value == 1_u8
     end
   end
 
+  # The path's text, exactly as given.
   getter name : String
+  # Whether this path is read as POSIX or Windows.
   getter kind : Kind
 
+  # A path with text *name*, of *kind* (by default, the platform's). The
+  # text is kept as given; nothing is checked or normalized.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.new("a/b", Path::Kind::POSIX).parts # => ["a", "b"]
+  # ```
   def initialize(@name : String = "", @kind : Kind = Kind.native)
   end
 
+  # *path* itself, so code taking `String | Path` can call `Path.new` on
+  # either.
   def self.new(path : Path) : Path
     path
   end
 
+  # A path of the platform's kind with text *name*, as `Path.new(name)`.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path["docs/a.md"].basename # => "a.md"
+  # ```
   def self.[](name : String = "") : Path
     Path.new(name)
   end
 
+  # *first* joined with *second*, of the platform's kind, as `join` joins.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path["a", "b"].to_s # => "a/b"
+  # ```
   def self.[](first : String | Path, second : String | Path) : Path
     Path.new(first.to_s).join(second)
   end
 
+  # *first*, *second* and *third* joined, of the platform's kind.
   def self.[](first : String | Path, second : String | Path, third : String | Path) : Path
     Path.new(first.to_s).join(second).join(third)
   end
 
+  # Every element of *parts* joined in order, of the platform's kind; an
+  # empty array is the empty path.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path[["a", "b", "c"]].to_s # => "a/b/c"
+  # ```
   def self.[](parts : Array(String)) : Path
     Path.new("").join(parts)
   end
 
+  # A POSIX path with text *name*, whatever the platform.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("a\\b").parts # => ["a\\b"]
+  # ```
   def self.posix(name : String = "") : Path
     Path.new(name, Kind::POSIX)
   end
 
+  # A Windows path with text *name*, whatever the platform: `\` and `/`
+  # both separate, and drives and shares are read.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.windows("C:\\a/b").parts # => ["C:\\", "a", "b"]
+  # ```
   def self.windows(name : String = "") : Path
     Path.new(name, Kind::WINDOWS)
   end
 
+  # Whether this path is read as POSIX.
   def posix? : Bool
     @kind.posix?
   end
 
+  # Whether this path is read as Windows.
   def windows? : Bool
     @kind.windows?
   end
 
+  # Whether this path's kind is the platform's.
   def native? : Bool
     @kind == Kind.native
   end
 
+  # Whether the text is empty. The empty path is not `"."`, though it
+  # normalizes to it.
   def empty? : Bool
     @name.empty?
   end
 
+  # The path's text, as given.
   def to_s : String
     @name
   end
 
+  # Writes the path's text to *io*.
   def to_s(io : IO) : Nil
     io.write(@name)
   end
@@ -129,15 +254,33 @@ pub struct Path
   # as the other library writes it: `Path.posix("/usr/bin")` on Windows
   # inspected as `Path["/usr/bin"]`, a Windows path, which `==` tells
   # apart from it.
+
+  # `Path["..."]` for a path of the platform's kind, otherwise
+  # `Path.posix("...")` or `Path.windows("...")`, so the two kinds are told
+  # apart.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path["x"].inspect # => "Path[\"x\"]"
+  # ```
   def inspect : String
     return "Path[" + @name.inspect + "]" if native?
     (posix? ? "Path.posix(" : "Path.windows(") + @name.inspect + ")"
   end
 
+  # Writes `inspect` to *io*.
   def inspect(io : IO) : Nil
     io.write(inspect)
   end
 
+  # This path as POSIX, every `\` written `/`; a POSIX path answers itself.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.windows("C:\\a\\b").to_posix.to_s # => "C:/a/b"
+  # ```
   def to_posix : Path
     return self if posix?
     len = @name.bytesize
@@ -153,15 +296,26 @@ pub struct Path
     Path.new(str, Kind::POSIX)
   end
 
+  # This path as Windows, its text unchanged (Windows reads `/` as a
+  # separator too); a Windows path answers itself.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("a/b").to_windows.parts # => ["a", "b"]
+  # ```
   def to_windows : Path
     return self if windows?
     Path.new(@name, Kind::WINDOWS)
   end
 
+  # This path as the platform's kind: `to_windows` on Windows, `to_posix`
+  # elsewhere.
   def to_native : Path
     Kind.native.windows? ? to_windows : to_posix
   end
 
+  # This path as *kind*: `to_windows` or `to_posix`.
   def to_kind(kind : Kind) : Path
     kind.windows? ? to_windows : to_posix
   end
@@ -225,16 +379,43 @@ pub struct Path
     (ptr[4] | 32_u8) == 117_u8 && (ptr[5] | 32_u8) == 110_u8 && (ptr[6] | 32_u8) == 99_u8
   end
 
+  # The drive part of a Windows path, `C:` or `\\server\share`, or nil;
+  # always nil for a POSIX path.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.windows("C:\\a").drive               # => "C:"
+  # Path.windows("\\\\srv\\share\\x").drive   # => "\\\\srv\\share"
+  # Path.posix("/a").drive                    # => nil
+  # ```
   def drive : String?
     drive_end, _ = anchor_indices
     drive_end > 0 ? @name[0, drive_end] : nil
   end
 
+  # The root separator after the drive, `/` or `\`, or nil for a path that
+  # does not start at a root.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("/a").root       # => "/"
+  # Path.windows("C:foo").root  # => nil
+  # ```
   def root : String?
     drive_end, anchor_end = anchor_indices
     anchor_end > drive_end ? @name[drive_end, anchor_end - drive_end] : nil
   end
 
+  # The drive and root together, or nil when the path has neither.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.windows("C:\\a").anchor # => "C:\\"
+  # Path.posix("a/b").anchor     # => nil
+  # ```
   def anchor : String?
     _, anchor_end = anchor_indices
     anchor_end > 0 ? @name[0, anchor_end] : nil
@@ -244,6 +425,20 @@ pub struct Path
   # the share's root, as Windows and Python read it. It was relative, so
   # after `Dir.cd` to a share every `expand` panicked "base is not
   # absolute".
+
+  # Whether the path names one place whatever the current directory is. A
+  # POSIX path is absolute when it starts with `/`. A Windows path needs a
+  # drive and a root (`C:\a`), or a share (`\\server\share`): `C:foo` is
+  # relative to C:'s current directory and `\foo` to the current drive.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("/a").absolute?           # => true
+  # Path.windows("C:\\a").absolute?      # => true
+  # Path.windows("\\a").absolute?        # => false
+  # Path.windows("\\\\srv\\sh").absolute? # => true
+  # ```
   def absolute? : Bool
     drive_end, anchor_end = anchor_indices
     posix? ? anchor_end > 0 : (drive_end > 0 && (anchor_end > drive_end || share?))
@@ -261,10 +456,18 @@ pub struct Path
     share? && root.nil? ? found + separator : found
   end
 
+  # Whether the path is not `absolute?`.
   def relative? : Bool
     !absolute?
   end
 
+  # Whether the text ends with a separator (`/`, or on Windows `\` too).
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("a/").ends_with_separator? # => true
+  # ```
   def ends_with_separator? : Bool
     len = @name.bytesize
     len > 0 && sep?(@name.to_unsafe[len - 1])
@@ -283,6 +486,17 @@ pub struct Path
 
   # The last component; the anchor, or the empty name, is its own. A
   # *suffix* found at the end is left off.
+  #
+  # A *suffix* is removed only when the name is longer than it. Trailing
+  # separators are ignored.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("/usr/lib/").basename       # => "lib"
+  # Path.posix("a/b.txt").basename(".txt") # => "b"
+  # Path.posix("/").basename               # => "/"
+  # ```
   def basename(suffix : String? = nil) : String
     _, anchor_end = anchor_indices
     last = trimmed_end
@@ -310,6 +524,16 @@ pub struct Path
 
   # Everything before the last component: `"."` for a bare name, the
   # anchor for a single component under it.
+  #
+  # Trailing separators are ignored.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("/usr/lib/").dirname # => "/usr"
+  # Path.posix("lib").dirname       # => "."
+  # Path.posix("/").dirname         # => "/"
+  # ```
   def dirname : String
     return "." if @name.empty?
     _, anchor_end = anchor_indices
@@ -327,6 +551,13 @@ pub struct Path
     @name[0, last]
   end
 
+  # The path's `dirname`, as a path of the same kind.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("/usr/lib").parent.to_s # => "/usr"
+  # ```
   def parent : Path
     Path.new(dirname, @kind)
   end
@@ -336,6 +567,16 @@ pub struct Path
   # after it, so it keeps the spelling `parent` keeps: rebuilt from
   # `parts` and joined with `separator`, `Path.windows("C:/a/b/c")` had
   # `"C:/a\\b"` where its `parent` is `"C:/a/b"`.
+
+  # Every ancestor, the outermost first: `"a/b/c"` has `"."`, `"a"`,
+  # `"a/b"`; `"/a/b"` has `"/"`, `"/a"`. Each is the `parent` of the next.
+  # The empty path has none.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("/a/b").parents.map(&.to_s) # => ["/", "/a"]
+  # ```
   def parents : Array(Path)
     res = [] of Path
     return res if @name.empty?
@@ -358,6 +599,7 @@ pub struct Path
     res
   end
 
+  # Calls the block with each of `parents`, the outermost first.
   def each_parent(&block : Path -> Nil) : Nil
     parents.each do |p|
       yield p
@@ -366,6 +608,16 @@ pub struct Path
 
   # The last `.suffix` of the basename, with its dot; none for a name
   # that starts with its only dot (`.bashrc`) or ends with one (`foo.`).
+  #
+  # The empty string when there is none.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("a.tar.gz").extension # => ".gz"
+  # Path.posix(".bashrc").extension  # => ""
+  # Path.posix("foo.").extension     # => ""
+  # ```
   def extension : String
     # An anchor is no file name: the UNC share `\\srv\a.\` answered `.\`,
     # a separator inside the extension, with a stem that did not add up.
@@ -382,11 +634,27 @@ pub struct Path
     base[i, len - i]
   end
 
+  # The basename without its `extension`.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("dir/a.tar.gz").stem # => "a.tar"
+  # ```
   def stem : String
     basename(extension)
   end
 
   # The anchor, if any, then each non-empty component.
+  #
+  # Repeated separators produce no empty parts.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("/a//b/").parts      # => ["/", "a", "b"]
+  # Path.windows("C:\\a\\b").parts  # => ["C:\\", "a", "b"]
+  # ```
   def parts : Array(String)
     res = [] of String
     len = @name.bytesize
@@ -409,6 +677,7 @@ pub struct Path
     res
   end
 
+  # Calls the block with each of `parts`, in order.
   def each_part(&block : String -> Nil) : Nil
     parts.each do |p|
       yield p
@@ -442,6 +711,22 @@ pub struct Path
   # under `self`. Answered by itself, `C:\a` joined with `\b` was `\b`,
   # a root on whatever drive is current, and with `C:b` it was `C:b`,
   # where `expand` read both on `C:\a`.
+
+  # *part* placed under this path, with a separator between them unless
+  # this path already ends in one. An empty *part* answers this path, and
+  # an empty path answers *part*. A *part* with an anchor of its own
+  # replaces this path, except on Windows where it is only half of one: a
+  # root with no drive (`\b`) lands on this path's drive, and a
+  # drive-relative *part* on this path's drive (`C:b`) goes under it.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("docs").join("a.md").to_s   # => "docs/a.md"
+  # Path.posix("/etc").join("/tmp").to_s   # => "/tmp"
+  # Path.windows("C:\\a").join("\\b").to_s # => "C:\\b"
+  # Path.windows("C:\\a").join("C:b").to_s # => "C:\\a\\b"
+  # ```
   def join(part : String) : Path
     return self if part.empty?
     p = Path.new(part, @kind)
@@ -468,18 +753,22 @@ pub struct Path
     end
   end
 
+  # This path joined with *part*'s text, as `join(String)` joins.
   def join(part : Path) : Path
     join(part.name)
   end
 
+  # This path joined with *first*, then *second*.
   def join(first : String | Path, second : String | Path) : Path
     join(first).join(second)
   end
 
+  # This path joined with *first*, *second* and *third*, in order.
   def join(first : String | Path, second : String | Path, third : String | Path) : Path
     join(first).join(second).join(third)
   end
 
+  # This path joined with each element of *parts*, in order.
   def join(parts : Array(String)) : Path
     curr = self
     parts.each do |p|
@@ -488,12 +777,33 @@ pub struct Path
     curr
   end
 
+  # This path joined with *part*, as `join` joins.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # (Path.posix("a") / "b" / "c.txt").to_s # => "a/b/c.txt"
+  # ```
   def /(part : String | Path) : Path
     join(part)
   end
 
   # `.` dropped, `..` folded into the component before it (kept at the
   # front of a relative path, dropped under a root), separators collapsed.
+  #
+  # A trailing separator is dropped, and a Windows anchor is written with
+  # `\` (`C:/a` becomes `C:\a`). The empty path, and one that folds to
+  # nothing, is `"."`. Links are not resolved: `a/link/..` is `a` even when
+  # `link` names a directory elsewhere.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("/a/./b/../c/").normalize.to_s # => "/a/c"
+  # Path.posix("/../a").normalize.to_s        # => "/a"
+  # Path.posix("../a/..").normalize.to_s      # => ".."
+  # Path.windows("C:/a/b").normalize.to_s     # => "C:\\a\\b"
+  # ```
   def normalize : Path
     return Path.new(".", @kind) if @name.empty?
     _, anchor_end = anchor_indices
@@ -529,6 +839,16 @@ pub struct Path
 
   # The path that reaches `self` from *base*, or nil where none can be
   # spelled: different anchors, or a *base* that climbs through `..`.
+  #
+  # Both are normalized first; Windows names compare without regard to
+  # case. A *base* given as a string is read as this path's kind.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("/a/b/c").relative_to?("/a/x") == Path.posix("../b/c") # => true
+  # Path.posix("/a").relative_to?("b")                    # => nil
+  # ```
   def relative_to?(base : Path | String) : Path?
     base_path = base.is_a?(Path) ? base : Path.new(base, @kind)
     target = normalize
@@ -568,6 +888,13 @@ pub struct Path
     Path.new(res.join(separator), @kind)
   end
 
+  # As `relative_to?`, but panics where no relative path can be spelled.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("/a/b").relative_to("/a").to_s # => "b"
+  # ```
   def relative_to(base : Path | String) : Path
     relative_to?(base) || raise "no relative path from #{base.to_s.inspect} to #{@name.inspect}"
   end
@@ -578,6 +905,19 @@ pub struct Path
   # with neither is refused.
   # `home: true` reads a leading `~` from the home directory the
   # platform names (see `home_directory`).
+  #
+  # Panics when *base* is not absolute, when no base was given and neither
+  # `PWD` nor the process's directory is known, and when `home: true` meets
+  # a `~` with no home directory set. Only `~` and `~/...` are read, not
+  # `~user`. The home directory is `HOME`, or on Windows `USERPROFILE`, then
+  # `HOME`.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("a/../b").expand("/base").to_s # => "/base/b"
+  # Path.posix("/x/./y").expand.to_s          # => "/x/y"
+  # ```
   def expand(base : Path | String | Nil = nil, home : Bool = false) : Path
     name_str = @name
     if home && (name_str == "~" || name_str.starts_with?("~/") || (windows? && name_str.starts_with?("~\\")))
@@ -638,6 +978,13 @@ pub struct Path
     {% end %}
   end
 
+  # A path to *name* in the same directory: `parent` joined with *name*.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.posix("/a/b.txt").sibling("c.txt").to_s # => "/a/c.txt"
+  # ```
   def sibling(name : String | Path) : Path
     parent.join(name)
   end
@@ -647,6 +994,9 @@ pub struct Path
     windows? ? Path.compare_strings_ci(a, b) : Path.compare_strings(a, b)
   end
 
+  # Orders paths by their text, byte by byte; when either is a Windows path
+  # the comparison ignores ASCII case (and on Windows, the case of other
+  # letters) and treats `/` as `\`. Paths with equal text order POSIX first.
   def <=>(other : Path) : Int32
     r = if windows? || other.windows?
           Path.compare_strings_ci(@name, other.name)
@@ -657,10 +1007,21 @@ pub struct Path
     @kind.value == other.kind.value ? 0 : (@kind.value < other.kind.value ? -1 : 1)
   end
 
+  # Whether the two paths compare equal: same text under the kind's rules,
+  # and the same kind. Neither is normalized first.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.windows("C:\\A") == Path.windows("c:/a") # => true
+  # Path.posix("A") == Path.posix("a")            # => false
+  # Path.posix("a/") == Path.posix("a")           # => false
+  # ```
   def ==(other : Path) : Bool
     (self <=> other) == 0
   end
 
+  # A hash code that agrees with `==`, so a path can be a `Hash` key.
   def hash : Int32
     (windows? ? Path.windows_fold(@name) : @name).hash &* 31 &+ @kind.value.to_i32
   end
@@ -679,6 +1040,13 @@ pub struct Path
     end
   end
 
+  # Compares *s1* and *s2* byte by byte: -1, 0 or 1. A prefix orders first.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.compare_strings("a", "ab") # => -1
+  # ```
   def self.compare_strings(s1 : String, s2 : String) : Int32
     len1 = s1.bytesize
     len2 = s2.bytesize
@@ -697,6 +1065,14 @@ pub struct Path
 
   # As the two names' `windows_fold`s compare, read here without folding
   # either while both are ASCII.
+  #
+  # -1, 0 or 1; `/` and `\` are equal.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.compare_strings_ci("C:/A", "c:\\a") # => 0
+  # ```
   def self.compare_strings_ci(s1 : String, s2 : String) : Int32
     len1 = s1.bytesize
     len2 = s2.bytesize
@@ -725,6 +1101,16 @@ pub struct Path
   # surrogate pair stays as written, as both leave it. ASCII alone folded,
   # `C:\Ä` and `c:\ä` were two paths where NTFS has one file; built for
   # another platform there is no table to ask, and ASCII alone is folded.
+
+  # *s* as a Windows name compares: `/` written `\` and letters in one case.
+  # Built for Windows, non-ASCII letters fold as Windows' file systems fold
+  # them; built for another platform, only ASCII letters fold.
+  #
+  # ```iyi
+  # import std/path::{Path}
+  #
+  # Path.windows_fold("C:/Dir") # => "c:\\dir"
+  # ```
   def self.windows_fold(s : String) : String
     {% if flag?(:win32) %}
       index = 0
@@ -778,6 +1164,7 @@ pub struct Path
 end
 
 impl Comparable for Path
+  # Orders as `Path#<=>`.
   def <=>(other : self) : Int32
     self <=> other
   end

@@ -180,7 +180,9 @@ class Iyi::Command
           puts mod_context_header(written, via)
           if artifact
             print mod_context_consumer_lines(written, artifact, via)
-            IyiMod.surface artifact, STDOUT
+            # The overview's first paragraph, the rest being `iyi doc`'s;
+            # `--json` carries it whole.
+            IyiMod.surface artifact, STDOUT, summary: true
           else
             puts "  (#{failure})"
           end
@@ -214,7 +216,7 @@ class Iyi::Command
         io << mod_context_header(written, via) << '\n'
         if artifact
           io << mod_context_consumer_lines(written, artifact, via)
-          IyiMod.surface artifact, io, docs: docs
+          IyiMod.surface artifact, io, docs: docs, summary: true
         else
           io << "  (" << failure << ")\n"
         end

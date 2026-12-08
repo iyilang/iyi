@@ -381,6 +381,44 @@ module Iyi
       (line == "@[Unsafe]" || line.starts_with?("@[Unsafe(")) && !line.includes?("call:")
     end
 
+    # The module's overview: every comment line above its `module` line,
+    # without the `#` and the one space after it, as the lexer reads a doc
+    # comment. A run of blank lines between two of them is one paragraph
+    # break, as a `#` line is; blank lines and `#` lines before the first
+    # line of text and after the last are dropped, and an annotation line
+    # (`@[Unsafe("why")]`) is read past. Empty for a file whose first line of
+    # code is not a `module` header.
+    #
+    # From the text rather than the parsed file, because the parser keeps a
+    # doc comment only when it touches a declaration and an overview often
+    # does not: std/set's ends in a blank line above `module std/set`. Read
+    # as `bench/std_docs.py` (`header_comment`) and the website read it, and
+    # whatever the line endings: a CRLF file's overview is the LF file's.
+    def self.module_doc_of(text : String) : String
+      lines = [] of String
+      paragraph = false
+      text.lchop('\uFEFF').each_line do |line|
+        code = line.lstrip
+        if code.starts_with?('#')
+          comment = code[1..]
+          comment = comment[1..] if comment.starts_with?(' ')
+          # A blank line after a `#` line is the same break, not a second one.
+          lines << "" if paragraph && !lines.last.empty?
+          lines << comment unless lines.empty? && comment.empty?
+          paragraph = false
+        elsif code.empty?
+          paragraph = !lines.empty?
+        elsif !code.starts_with?("@[")
+          return "" unless code.starts_with?("module ")
+          while lines.last?.try(&.empty?)
+            lines.pop
+          end
+          return lines.join('\n')
+        end
+      end
+      ""
+    end
+
     # The root the entry's header names, or nil: `module calc/parser` in
     # `/p/calc/parser.iyi` is `/p`.
     def self.header_root_of(path : String, text : String) : String?
@@ -1019,6 +1057,7 @@ module Iyi
         # its bodies have to travel.
         exports = collect_iyi_exports(program, module_name, filename)
         reopened = collect_iyi_reopened(program, module_name, filename)
+        source = File.read(filename)
 
         artifact = IyiMod::Artifact.new(
           module_name: module_name,
@@ -1050,6 +1089,7 @@ module Iyi
           # The module's `@[Unsafe("why")]`, so its travelling bodies are
           # allowed in a consumer what they were here (SPEC.md III.13).
           unsafe: program.iyi_unsafe_files[filename]? || "",
+          doc: Compiler.module_doc_of(source),
         )
 
         # What each of its functions reaches of module state, for the walk
@@ -1065,7 +1105,7 @@ module Iyi
         # a full build describe the same module and have to hash the same, or a
         # build that only typechecks would invalidate what a build that
         # generated code had just written (IV.3).
-        artifact.hashes = IyiMod.hashes_for(artifact, File.read(filename))
+        artifact.hashes = IyiMod.hashes_for(artifact, source)
 
         path = File.join(dir, "#{module_name}.iyimod")
         artifact.spawns = collect_iyi_spawns(program, filename)

@@ -164,7 +164,8 @@ def surface(module: str, roots: list[pathlib.Path], cwd: pathlib.Path) -> tuple[
 def header_comment(source: pathlib.Path) -> list[str]:
     """The module's overview: every comment line above the `module` line, a
     blank line between them a paragraph break - what the site reads as the
-    module's introduction and `iyi doc` prints under the module line."""
+    module's introduction, and what the compiler carries in the artifact
+    (`Compiler.module_doc_of`) and `iyi doc` prints under the module line."""
     header: list[str] = []
     for line in source.read_text().splitlines():
         if line.startswith("module "):

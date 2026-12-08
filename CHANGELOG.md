@@ -15,6 +15,16 @@
 
 ### Added
 
+- **`iyi doc` and `iyi mod context` show a module's overview** (#316): the
+  comment above its `module` line, printed as comment lines right under
+  that line (the `mod context` text pack keeps its first paragraph) and
+  given whole as `doc` in the API JSON (`doc --json`, `mod context --json`,
+  `mod dump --json`). Blank lines between two comment groups are one
+  paragraph break, and an annotation line above the header is read past.
+  The artifact carries it in a section of its own (`.iyimod` format v66, so
+  v65 artifacts are rebuilt) outside every hash, so editing an overview
+  rebuilds no dependent.
+
 - **The self-hosted compiler lowers checked multiplication of signed and
   unsigned integers.** It follows the hosted compiler's overflow checks and
   allows a negative result at the signed minimum; constant operands fold as

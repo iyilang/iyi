@@ -64,8 +64,8 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 37,361 lines, of which 4,785 are the library held to the 4,785 ceiling (7,694 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 157,284 lines of Crystal |
-| artifact format | `.iyimod` v65, checksum per section |
+| hosted compiler | 157,369 lines of Crystal |
+| artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
 
@@ -1094,9 +1094,9 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 157,284 lines, Crystal, forked |
+| Compiler | 24,984 lines, **written in Crystal** | 157,369 lines, Crystal, forked |
 | Library | 8,161 lines (3,551 of it core) | 37,361-line own prelude + 131,337 in std |
-| Specs | 21,146 lines | 18,342 for iyi |
+| Specs | 21,146 lines | 18,441 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
 | Own status line | *"pre-alpha: we are still designing the language"* | design largely settled, 0.2.0 released, a language written in it |
@@ -8601,7 +8601,8 @@ identity), and `modules`. The array is ordered by in-package module path;
 each entry has `module` and `api`, where `api` is exactly the object
 `iyi mod dump --json` reads from that module's artifact. It uses the same
 exporting-module enumeration as `iyi mod release`, and includes the doc
-comments carried in the artifacts. A missing manifest or a package with no
+comments carried in the artifacts, the module's overview among them as the
+`api` object's `doc`. A missing manifest or a package with no
 exporting modules is an error. If compilation fails, package and single-module
 documentation name the underlying diagnostic rather than an empty message or
 an instantiation frame.
@@ -10248,6 +10249,17 @@ importer. It is always written, empty or not, because its absence means
 "not known" and keeps every spawn calling into the module in its spawner's
 unit (III.4.18), and it is in the interface hash, because a dependent's
 placement is compiled from it. `iyi mod dump` prints it.
+
+`Doc` (69, v66) is the module's overview: every comment line above its
+`module` line, without the `#` and the one space after it, a run of blank
+lines between two of them one paragraph break, an annotation line above the
+header read past. No declaration carries it - a blank line detaches a doc
+comment from the header, and an overview is often written that way - so the
+producer reads it from the source it compiled. `iyi doc` prints it under the
+`module` line and the API JSON gives it as `doc`; `iyi mod context`'s text
+pack keeps its first paragraph, the summary, because the pack pays per byte.
+It is written only when there is one and is outside every hash, as an item's
+doc comment is outside the interface hash.
 
 Fields were meant to be in that second list and are not, which is worth saying
 plainly because the reason is a bug rather than a change of mind. A consumer

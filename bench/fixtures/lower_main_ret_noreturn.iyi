@@ -5,7 +5,7 @@ end
 
 def wide_then_exit(n : Int64)
   t = {n, n, n, n, n, n, n}
-  LibC.exit((t[6] &- 33_i64).to_i32)
+  LibC.exit((t[6] &- 33_i64).to_i32!)
 end
 
 wide_then_exit(40_i64)

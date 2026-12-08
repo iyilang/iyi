@@ -1,3 +1,67 @@
+# Authenticated encryption: AES-GCM and ChaCha20-Poly1305 seal a message
+# so that only a holder of the key can read it and any change to it is
+# caught.
+#
+# ```iyi
+# import std/aead::{ChaCha20Poly1305, AeadError}
+#
+# key = Array(UInt8).new(32, 7_u8)      # in a program: 32 secret random bytes
+# nonce = Array(UInt8).new(12, 0_u8)    # never twice under one key
+# box = ChaCha20Poly1305.new(key)
+# sealed = box.seal(nonce, "attack at dawn", "header")
+# sealed.bytesize                       # => 30
+# box.open(nonce, sealed, "header")     # => "attack at dawn"
+# box.open(nonce, sealed, "other").is_a?(AeadError) # => true
+# ```
+#
+# The names to reach for:
+#
+# * `ChaCha20Poly1305` (RFC 8439): a 32-byte key, a 12-byte nonce, a
+#   16-byte tag. The faster of the two here, and the one to pick when
+#   nothing else decides.
+# * `AesGcm` (NIST SP 800-38D): a 16, 24 or 32-byte key (AES-128, -192,
+#   -256), a 12-byte nonce, a 16-byte tag. For formats and peers that
+#   require AES.
+# * `AeadError`: what `open` answers for bytes it will not open.
+# * `AES`, `ChaCha20`, `Poly1305`: the building blocks, for a
+#   construction a standard spells out. They do not authenticate on their
+#   own; prefer the two above.
+#
+# `seal(nonce, plaintext, aad)` answers the ciphertext with the 16-byte
+# tag after it (RFC 5116's layout, the one Go and Python's `cryptography`
+# use, so each opens what the other sealed). The additional data *aad* is
+# authenticated and not encrypted, and defaults to none. A key, nonce,
+# plaintext or additional data is a `String`, whose bytes are taken, or
+# an `Array(UInt8)`; what comes back is a `String` of bytes.
+#
+# The nonce is the caller's, and it must never repeat under one key:
+# sealing two messages with the same key and nonce gives away the XOR of
+# the two plaintexts, and for GCM the key that forges tags. Draw nonces
+# from `Random::Secure` (12 random bytes are safe for about 2^32 messages
+# per key) or count them. Nothing here draws a random number.
+#
+# How it fails: `open` answers an `AeadError`, a value, when the tag does
+# not match or the input is shorter than a tag; the input came from
+# outside, so handle it, and nothing was decrypted. A key, nonce or AES
+# block of the wrong size, a `ChaCha20` run past its 32-bit block counter
+# and a `Poly1305` used after `final` panic: those are the program's
+# mistakes.
+#
+# The code is written to run in a time that does not depend on the key or
+# the message: AES without lookup tables (bitsliced), GHASH by integer
+# multiplies, and every tag compared by gathering the differences of all
+# sixteen bytes. That holds where a 64-bit multiply takes the same time
+# for every operand, as on x86_64 and AArch64 application cores. One AES
+# block costs as much as four, and AES here is several times slower than
+# a library using AES-NI. Keys, round keys and key streams live in
+# ordinary memory and are not wiped.
+#
+# Not here: key exchange (std/curve25519, std/hpke), signatures, TLS.
+@[Unsafe("the ciphers read their keys and messages through raw byte pointers, a block at a time, for speed")]
+module std/aead
+
+# Header notes from before the reference was written for callers:
+#
 # Authenticated encryption, written in iyi: AES (FIPS 197) and AES-GCM
 # (NIST SP 800-38D), ChaCha20 and Poly1305, and the two together as
 # ChaCha20-Poly1305 (RFC 8439).
@@ -89,9 +153,6 @@
 # In the --release assembly both `open`s compare the 16 tag bytes as one
 # vector (`pcmpeqb`) and branch once, on the verdict.
 
-@[Unsafe("the ciphers read their keys and messages through raw byte pointers, a block at a time, for speed")]
-module std/aead
-
 import std/int
 
 # What `open` answers for sealed bytes it will not open: shorter than a
@@ -99,15 +160,18 @@ import std/int
 pub struct AeadError
   getter message : String
 
+  # An error carrying *message*, which says why `open` refused.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for AeadError
+  # Why `open` refused the bytes.
   def message : String
     @message
   end
@@ -115,11 +179,23 @@ end
 
 # The AES block cipher, FIPS 197: a 16, 24 or 32-byte key (10, 12 or 14
 # rounds), one 16-byte block at a time, either way. On its own it is a
-# building block; a message wants a mode, `AesGcm`.
+# building block, and encrypting a message a block at a time this way
+# (ECB) shows which blocks repeat; a message wants a mode, `AesGcm`.
+#
+# ```iyi
+# import std/aead::{AES}
+#
+# aes = AES.new((0..15).map(&.to_u8))
+# block = aes.encrypt_block([0x00_u8, 0x11_u8, 0x22_u8, 0x33_u8, 0x44_u8, 0x55_u8, 0x66_u8, 0x77_u8, 0x88_u8, 0x99_u8, 0xaa_u8, 0xbb_u8, 0xcc_u8, 0xdd_u8, 0xee_u8, 0xff_u8])
+# (0...block.bytesize).map { |i| block.byte_at(i).to_s(16).rjust(2, '0') }.join # => "69c4e0d86a7b0430d8cdb78070b4c55a"
+# aes.decrypt_block(block).byte_at(1) # => 17
+# ```
 pub class AES
   @rounds : Int32
   @keys : Pointer(UInt64)
 
+  # A cipher under *key*, which must be 16, 24 or 32 bytes (AES-128, -192,
+  # -256); panics on any other size.
   def initialize(key : String | Array(UInt8))
     bytes, size = AeadBytes.of(key)
     raise "AES: a key is 16, 24 or 32 bytes, not #{size}" unless size == 16 || size == 24 || size == 32
@@ -127,13 +203,15 @@ pub class AES
     @rounds = AesCore.expand(bytes, size, @keys)
   end
 
-  # FIPS 197's Cipher: 16 bytes in, 16 out.
+  # FIPS 197's Cipher: the 16 bytes of *block* encrypted. Panics if
+  # *block* is not 16 bytes.
   def encrypt_block(block : String | Array(UInt8)) : String
     src = AeadBytes.exactly(block, 16, "AES: a block")
     String.new(16) { |buf| AesCore.encrypt(@keys, @rounds, src, buf, 1) }
   end
 
-  # FIPS 197's InvCipher: the block `encrypt_block` answered, back.
+  # FIPS 197's InvCipher: the block `encrypt_block` answered, back. Panics
+  # if *block* is not 16 bytes.
   def decrypt_block(block : String | Array(UInt8)) : String
     src = AeadBytes.exactly(block, 16, "AES: a block")
     String.new(16) { |buf| AesCore.decrypt(@keys, @rounds, src, buf, 1) }
@@ -146,6 +224,27 @@ end
 # lengths in bits, XORed with the key stream of the nonce's counter
 # block. The nonce is 12 bytes, and the counter block is it and a 32-bit
 # counter that starts at 1 (§7.1).
+
+# AES-GCM, NIST SP 800-38D: authenticated encryption under a 16, 24 or
+# 32-byte key with a 12-byte nonce and a 16-byte tag.
+#
+# A nonce must never be used twice under one key: a repeat gives away the
+# XOR of the two plaintexts and the hash key, with which anyone can forge
+# tags. Only 12-byte nonces are taken; SP 800-38D recommends that length.
+# One `AesGcm` may be used from any number of threads at once: `seal` and
+# `open` change nothing in it.
+#
+# The vector is test case 2 of the GCM specification.
+#
+# ```iyi
+# import std/aead::{AesGcm}
+#
+# gcm = AesGcm.new(Array(UInt8).new(16, 0_u8))
+# nonce = Array(UInt8).new(12, 0_u8)
+# sealed = gcm.seal(nonce, Array(UInt8).new(16, 0_u8))
+# (0...sealed.bytesize).map { |i| sealed.byte_at(i).to_s(16).rjust(2, '0') }.join # => "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf"
+# gcm.open(nonce, sealed).as(String).bytesize # => 16
+# ```
 pub class AesGcm
   @rounds : Int32
   @keys : Pointer(UInt64)
@@ -154,6 +253,9 @@ pub class AesGcm
   # three bit-reversed, six words a power from H up (`Ghash.prepare`).
   @powers : Pointer(UInt64)
 
+  # A cipher under *key*, which must be 16, 24 or 32 bytes; panics on any
+  # other size. The key schedule and the hash key are worked out here,
+  # once.
   def initialize(key : String | Array(UInt8))
     bytes, size = AeadBytes.of(key)
     raise "AesGcm: a key is 16, 24 or 32 bytes, not #{size}" unless size == 16 || size == 24 || size == 32
@@ -183,7 +285,8 @@ pub class AesGcm
     @powers = powers
   end
 
-  # The ciphertext of *plaintext*, as long as it, and the 16-byte tag.
+  # The ciphertext of *plaintext*, as long as it, and the 16-byte tag,
+  # with *aad* authenticated alongside. Panics if *nonce* is not 12 bytes.
   def seal(nonce : String | Array(UInt8), plaintext : String | Array(UInt8), aad : String | Array(UInt8) = "") : String
     n = AeadBytes.exactly(nonce, 12, "AesGcm: a nonce")
     pt, size = AeadBytes.of(plaintext)
@@ -196,6 +299,18 @@ pub class AesGcm
 
   # The plaintext *sealed* came from, when its tag is the one this key,
   # *nonce* and *aad* give; else an `AeadError`, and nothing decrypted.
+  # Panics if *nonce* is not 12 bytes.
+  #
+  # ```iyi
+  # import std/aead::{AesGcm, AeadError}
+  #
+  # gcm = AesGcm.new("0123456789abcdef0123456789abcdef")
+  # nonce = "unique nonce"
+  # sealed = gcm.seal(nonce, "hello", "v1")
+  # gcm.open(nonce, sealed, "v1")        # => "hello"
+  # gcm.open(nonce, sealed, "v2").is_a?(AeadError) # => true
+  # gcm.open(nonce, "short").is_a?(AeadError)      # => true
+  # ```
   def open(nonce : String | Array(UInt8), sealed : String | Array(UInt8), aad : String | Array(UInt8) = "") : String | AeadError
     n = AeadBytes.exactly(nonce, 12, "AesGcm: a nonce")
     ct, total = AeadBytes.of(sealed)
@@ -359,12 +474,37 @@ end
 # the same call decrypts. The counter is the RFC's 32 bits, 256 GiB of
 # key stream; a stream run past block 2^32 - 1 is refused rather than
 # wrapped onto key stream already used.
+
+# The ChaCha20 stream cipher, RFC 8439: a 32-byte key, a 12-byte nonce
+# and a 32-bit block counter that starts at *counter*.
+#
+# `xor` answers its data XORed with the key stream and carries on from
+# where it stopped, so a message XORed in pieces is the message XORed
+# whole, and the same call decrypts. It does not authenticate: anyone can
+# flip bits of the ciphertext and the same bits of the plaintext flip.
+# Use `ChaCha20Poly1305` unless a standard asks for the bare stream. A
+# key and nonce pair must never be used for two messages. Panics when the
+# stream runs past block 2^32 - 1 (256 GiB), rather than reuse key stream.
+#
+# The vector is RFC 8439's, section 2.4.2.
+#
+# ```iyi
+# import std/aead::{ChaCha20}
+#
+# key = (0..31).map(&.to_u8)
+# nonce = [0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0x4a_u8, 0_u8, 0_u8, 0_u8, 0_u8]
+# ct = ChaCha20.new(key, nonce, 1_u32).xor("Ladies and Gentlemen")
+# (0...ct.bytesize).map { |i| ct.byte_at(i).to_s(16).rjust(2, '0') }.join # => "6e2e359a2568f98041ba0728dd0d6981e97e7aec"
+# ChaCha20.new(key, nonce, 1_u32).xor(ct) # => "Ladies and Gentlemen"
+# ```
 pub class ChaCha20
   @state : Pointer(UInt32)
   @stream : Pointer(UInt8)
   @used : Int32
   @counter : UInt64
 
+  # A key stream under *key* (32 bytes) and *nonce* (12 bytes), from block
+  # *counter*. Panics if either has another size.
   def initialize(key : String | Array(UInt8), nonce : String | Array(UInt8), counter : UInt32 = 0_u32)
     k = AeadBytes.exactly(key, 32, "ChaCha20: a key")
     n = AeadBytes.exactly(nonce, 12, "ChaCha20: a nonce")
@@ -375,6 +515,8 @@ pub class ChaCha20
     @counter = counter.to_u64
   end
 
+  # *data* XORed with the next bytes of the key stream: encrypts and
+  # decrypts alike.
   def xor(data : String | Array(UInt8)) : String
     src, count = AeadBytes.of(data)
     String.new(count) { |buf| xor(src, buf, count) }
@@ -406,19 +548,32 @@ pub class ChaCha20
   end
 end
 
-# Poly1305, RFC 8439 §2.5: a 16-byte MAC under a 32-byte one-time key, r
-# (clamped) and s. One key authenticates one message: a second message
-# under it lets whoever sees both tags forge a third, which is why the
-# AEAD derives a fresh key from each nonce, and why there is no `reset`.
+# Poly1305, RFC 8439: a 16-byte MAC under a 32-byte one-time key.
+#
+# One key authenticates one message: a second message under the same key
+# lets whoever sees both tags forge a third, which is why the AEAD derives
+# a fresh key from each nonce, and why there is no `reset`.
 # `Poly1305.mac(key, data)` is one piece; `new`, `update` as the message
-# arrives, `final` once is the same in pieces. A tag someone sent is
-# compared with std/crypto's `Subtle.constant_time_compare`, not `==`.
+# arrives, `final` once is the same in pieces. Compare a tag someone sent
+# with std/crypto's `Subtle.constant_time_compare`, not `==`.
+#
+# The vector is RFC 8439's, section 2.5.2.
+#
+# ```iyi
+# import std/aead::{Poly1305}
+#
+# key = [0x85, 0xd6, 0xbe, 0x78, 0x57, 0x55, 0x6d, 0x33, 0x7f, 0x44, 0x52, 0xfe, 0x42, 0xd5, 0x06, 0xa8,
+#        0x01, 0x03, 0x80, 0x8a, 0xfb, 0x0d, 0xb2, 0xfd, 0x4a, 0xbf, 0xf6, 0xaf, 0x41, 0x49, 0xf5, 0x1b].map(&.to_u8)
+# tag = Poly1305.mac(key, "Cryptographic Forum Research Group")
+# (0...tag.bytesize).map { |i| tag.byte_at(i).to_s(16).rjust(2, '0') }.join # => "a8061dc1305136c6c22b8baf0c0127a9"
+# ```
 pub class Poly1305
   @state : Pointer(UInt64)
   @buffer : Pointer(UInt8)
   @fill : Int32
   @finished : Bool
 
+  # A MAC under the one-time *key* of 32 bytes; panics on another size.
   def initialize(key : String | Array(UInt8))
     k = AeadBytes.exactly(key, 32, "Poly1305: a key")
     @state = Pointer(UInt64).malloc(PolyCore::WORDS)
@@ -428,15 +583,20 @@ pub class Poly1305
     @finished = false
   end
 
+  # The 16-byte tag of *data* under the one-time *key*.
   def self.mac(key : String | Array(UInt8), data : String | Array(UInt8)) : String
     new(key).update(data).final
   end
 
+  # Adds *data* to the message and answers the MAC, so calls chain.
+  # Panics after `final`.
   def update(data : String | Array(UInt8)) : self
     bytes, count = AeadBytes.of(data)
     update(bytes, count)
   end
 
+  # Adds *count* bytes at *data* to the message, without a copy. Panics on
+  # a negative *count* and after `final`.
   def update(data : Pointer(UInt8), count : Int32) : self
     raise "Poly1305: update after final; a key authenticates one message" if @finished
     raise "Poly1305: a negative count of bytes: #{count}" if count < 0
@@ -462,8 +622,7 @@ pub class Poly1305
     self
   end
 
-  # The 16-byte tag. A last block shorter than 16 bytes carries its own
-  # 1 bit after its bytes (§2.5.1), rather than the 2^128 of a whole one.
+  # The 16-byte tag. Panics if called twice: the key is spent.
   def final : String
     raise "Poly1305: final called twice; a key authenticates one message" if @finished
     @finished = true
@@ -485,15 +644,35 @@ end
 # from block 1, and the tag covers the additional data and the
 # ciphertext, each padded with zeros to 16 bytes, then their lengths as
 # 64-bit little-endian numbers.
+
+# ChaCha20-Poly1305, RFC 8439: authenticated encryption under a 32-byte
+# key with a 12-byte nonce and a 16-byte tag; the default choice here.
+#
+# A nonce must never be used twice under one key: a repeat gives away the
+# XOR of the two plaintexts and lets an attacker forge tags for that
+# nonce. With random 12-byte nonces, change keys well before 2^32
+# messages. One `ChaCha20Poly1305` may be used from any number of threads
+# at once.
+#
+# ```iyi
+# import std/aead::{ChaCha20Poly1305}
+#
+# box = ChaCha20Poly1305.new("an example very very secret key.")
+# sealed = box.seal("nonce 000001", "hi")
+# sealed.bytesize                  # => 18
+# box.open("nonce 000001", sealed) # => "hi"
+# ```
 pub class ChaCha20Poly1305
   @key : Pointer(UInt8)
 
+  # A cipher under *key*, which must be 32 bytes; panics on another size.
   def initialize(key : String | Array(UInt8))
     @key = Pointer(UInt8).malloc(32_u64)
     @key.copy_from(AeadBytes.exactly(key, 32, "ChaCha20Poly1305: a key"), 32)
   end
 
-  # The ciphertext of *plaintext*, as long as it, and the 16-byte tag.
+  # The ciphertext of *plaintext*, as long as it, and the 16-byte tag,
+  # with *aad* authenticated alongside. Panics if *nonce* is not 12 bytes.
   def seal(nonce : String | Array(UInt8), plaintext : String | Array(UInt8), aad : String | Array(UInt8) = "") : String
     words = uninitialized StaticArray(UInt32, 16)
     state = pointerof(words).as(Pointer(UInt32))

@@ -1,3 +1,48 @@
+# ECDSA signature checking (FIPS 186-5, SEC 1) on the NIST curves P-256,
+# P-384 and P-521: the public-key half that std/p256 and std/p384 sign
+# for.
+#
+# ```iyi
+# import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaHash, EcdsaError}
+# import std/p256::{P256PrivateKey}
+#
+# signer = P256PrivateKey.from_bytes(Array(UInt8).new(32, 1_u8)).as(P256PrivateKey)
+# signature = signer.sign(EcdsaHash::SHA256, "hello")
+#
+# # What a verifier receives: the point (or an X.509 SubjectPublicKeyInfo).
+# key = EcdsaPublicKey.from_point(EcdsaCurve::P256, signer.public_point).as(EcdsaPublicKey)
+# key.verify(EcdsaHash::SHA256, "hello", signature) # => true
+# key.verify(EcdsaHash::SHA256, "hellO", signature) # => false
+# EcdsaPublicKey.from_point(EcdsaCurve::P256, [4_u8]).is_a?(EcdsaError) # => true
+# ```
+#
+# The names to reach for:
+#
+# * `EcdsaPublicKey`: a key read with `from_spki` (the DER X.509 carries)
+#   or `from_point` (SEC 1's uncompressed point), and its `verify`.
+# * `EcdsaHash`: the hash the signature was made over, `SHA256`, `SHA384`
+#   or `SHA512`. Use what the protocol names; P-256 usually goes with
+#   SHA-256 and P-384 with SHA-384.
+# * `EcdsaCurve`: `P256`, `P384`, `P521`, with their OIDs and sizes.
+# * `EcdsaError`: what reading a key answers for bytes that are not one.
+#
+# How it fails: reading a key answers an `EcdsaError` for bytes that are
+# not a key on one of the three curves (a compressed point, a point off
+# the curve, explicit curve parameters, bad DER). `verify` answers false
+# for any signature that does not check, whatever the reason, malformed
+# DER included. Nothing here panics on input from outside.
+#
+# Signatures are the DER of SEQUENCE { r, s }, as X.509 and TLS carry
+# them, read strictly. There is no private key here, and so no secret:
+# the arithmetic is fast and not constant-time, which is safe because
+# every value is public. To sign, use `P256PrivateKey` (std/p256) or
+# `P384PrivateKey` (std/p384); for new designs that do not need a NIST
+# curve, `Ed25519` (std/curve25519) is simpler and faster.
+@[Unsafe("the curve arithmetic works in word buffers it allocates and indexes itself, for speed")]
+module std/ecdsa
+
+# Header notes from before the reference was written for callers:
+#
 # ECDSA signatures checked (FIPS 186-5, SEC 1), written in iyi, on the
 # NIST curves P-256, P-384 and P-521.
 #
@@ -54,9 +99,6 @@
 # Pure computation: std/big's arithmetic, std/digest's hashes, and
 # std/lazy, which keeps P-256's table of G's multiples.
 
-@[Unsafe("the curve arithmetic works in word buffers it allocates and indexes itself, for speed")]
-module std/ecdsa
-
 import std/asn1::{Der, DerValue, DerTag, Asn1Error}
 import std/big::{BigInt}
 import std/digest::{SHA256, SHA384, SHA512}
@@ -66,27 +108,38 @@ import std/lazy::{Lazy}
 pub struct EcdsaError
   getter message : String
 
+  # An error whose message is *message* after `ecdsa: `.
   def initialize(message : String)
     @message = "ecdsa: #{message}"
   end
 
+  # The message, starting `ecdsa: `.
   def to_s : String
     @message
   end
 end
 
 impl Error for EcdsaError
+  # The message, starting `ecdsa: `.
   def message : String
     @message
   end
 end
 
-# The hashes a signature is made over.
+# The hashes a signature is made over: SHA-256, SHA-384 and SHA-512 of
+# std/digest.
 pub enum EcdsaHash
   SHA256
   SHA384
   SHA512
 
+  # This hash of *data*.
+  #
+  # ```iyi
+  # import std/ecdsa::{EcdsaHash}
+  #
+  # EcdsaHash::SHA384.digest([97_u8, 98_u8, 99_u8]).size # => 48
+  # ```
   def digest(data : Array(UInt8)) : Array(UInt8)
     case self
     when EcdsaHash::SHA256 then Std::Digest::SHA256.hash_bytes(data)
@@ -96,7 +149,17 @@ pub enum EcdsaHash
   end
 end
 
-# The curves a key can be on.
+# The curves a key can be on: P-256 (prime256v1, secp256r1), P-384
+# (secp384r1) and P-521 (secp521r1).
+#
+# ```iyi
+# import std/ecdsa::{EcdsaCurve}
+#
+# EcdsaCurve::P521.size # => 66
+# EcdsaCurve::P256.oid  # => "1.2.840.10045.3.1.7"
+# EcdsaCurve.from_oid("1.3.132.0.34") # => P384
+# EcdsaCurve.from_oid("1.2.3")        # => nil
+# ```
 pub enum EcdsaCurve
   P256
   P384
@@ -125,6 +188,7 @@ pub enum EcdsaCurve
     (bits + 7) // 8
   end
 
+  # The curve *oid* names, or nil for an OID that is none of the three.
   def self.from_oid(oid : String) : EcdsaCurve?
     return EcdsaCurve::P256 if oid == EcdsaCurve::P256.oid
     return EcdsaCurve::P384 if oid == EcdsaCurve::P384.oid
@@ -133,19 +197,39 @@ pub enum EcdsaCurve
   end
 end
 
+# An ECDSA public key: a point on P-256, P-384 or P-521, checked to be on
+# its curve when read.
+#
+# ```iyi
+# import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaHash}
+# import std/p384::{P384PrivateKey}
+#
+# signer = P384PrivateKey.from_bytes(Array(UInt8).new(48, 2_u8)).as(P384PrivateKey)
+# key = EcdsaPublicKey.from_point(EcdsaCurve::P384, signer.public_point).as(EcdsaPublicKey)
+# key.curve # => P384
+# key.verify(EcdsaHash::SHA384, "m", signer.sign(EcdsaHash::SHA384, "m")) # => true
+# ```
 pub struct EcdsaPublicKey
+  # The curve the key is on.
   getter curve : EcdsaCurve
+  # The point's x coordinate.
   getter x : BigInt
+  # The point's y coordinate.
   getter y : BigInt
   @group : EcdsaGroup
 
   EC_PUBLIC_KEY = "1.2.840.10045.2.1"
 
+  # A key from parts already checked, for std/p256 and std/p384: it does
+  # not check that (*x*, *y*) is on *curve*. Read a key from outside with
+  # `from_point` or `from_spki`.
   def initialize(@curve : EcdsaCurve, @x : BigInt, @y : BigInt, @group : EcdsaGroup)
   end
 
   # The key from a point in SEC 1's uncompressed encoding (section 2.3.3):
-  # 0x04, then x and y big-endian at the curve's width.
+  # 0x04, then x and y big-endian at the curve's width. An `EcdsaError` for
+  # a compressed point (not taken), a wrong length, a coordinate not below
+  # the field's prime, or a point not on the curve.
   def self.from_point(curve : EcdsaCurve, point : Array(UInt8)) : EcdsaPublicKey | EcdsaError
     size = curve.size
     if point.size == size + 1 && (point[0] == 2_u8 || point[0] == 3_u8)
@@ -162,13 +246,17 @@ pub struct EcdsaPublicKey
     EcdsaPublicKey.new(curve, x, y, group)
   end
 
-  # A SubjectPublicKeyInfo (RFC 5280 section 4.1.2.7) naming
-  # id-ecPublicKey and one of the three curves (RFC 5480 section 2.1.1).
+  # The key in a DER SubjectPublicKeyInfo (RFC 5280), the form X.509 and
+  # PEM `PUBLIC KEY` files carry, naming id-ecPublicKey and one of the
+  # three curves (RFC 5480). An `EcdsaError` for bad DER, another
+  # algorithm, explicit curve parameters or a bad point.
   def self.from_spki(der : Array(UInt8)) : EcdsaPublicKey | EcdsaError
     value = EcdsaBytes.asn1_value(Der.parse(der))!
     from_spki(value)
   end
 
+  # The key in an already parsed SubjectPublicKeyInfo *value*, as a
+  # certificate reader holds it; the same checks as the bytes form.
   def self.from_spki(value : DerValue) : EcdsaPublicKey | EcdsaError
     fields = EcdsaBytes.asn1_values(value.sequence)!
     return EcdsaError.new("a SubjectPublicKeyInfo of #{fields.size} values, not 2") unless fields.size == 2
@@ -186,7 +274,9 @@ pub struct EcdsaPublicKey
   end
 
   # Whether *signature*, the DER of an Ecdsa-Sig-Value, is this key's
-  # signature of *message* under *hash*.
+  # signature of *message* under *hash*. False for a signature that is not
+  # well-formed DER, has r or s out of range, or does not check. A digest
+  # longer than the curve's order is cut to its length, as SEC 1 says.
   def verify(hash : EcdsaHash, message : Array(UInt8) | String, signature : Array(UInt8)) : Bool
     parsed = Der.parse(signature)
     return false if parsed.is_a?(Asn1Error)

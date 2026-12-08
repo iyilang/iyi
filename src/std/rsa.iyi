@@ -1,3 +1,84 @@
+# RSA signatures (RFC 8017): PKCS #1 v1.5 and PSS, checked with a public
+# key and made with a private one read from PEM or DER.
+#
+# ```iyi
+# import std/rsa::{RsaPrivateKey, RsaHash}
+#
+# # An example key; a program reads its own, as `RsaPrivateKey` shows.
+# pem = "-----BEGIN RSA PRIVATE KEY-----\n" +
+#   "MIIEowIBAAKCAQEA0GLmzdbnuzix2crFfRU4g5Lhz4jSBuHd27/T1kAdaiOrqgNp\n" +
+#   "/ZCmA5ptjs2cIvCl6iqeIWf92ry5RBJvwlSEYzfHS69C/s5sQeVqkYsdP7+/CIor\n" +
+#   "5fLSKiH2glJpDRklP46je7eJsU3DNQsx1igl/+v4UcXpFMoCzJZfqrNB2COKlZcl\n" +
+#   "xHaZGYtiagqAXNHid/WI4di3uo7M2e+iZ9o6QLRUXVb1WN6sEO/9yRiXSLOC3u5V\n" +
+#   "4X0cBfaF8D5y0CnM1dIyLvwXROtUu/ev/skBLJaQMfvkAZJZ+1sK3fJXd4NOFyLZ\n" +
+#   "1njyIr1TFYYTNQI+TmrfCa6bimVGg8J09uwx/QIDAQABAoIBAAkxIPgvGhgD513G\n" +
+#   "2CZCfjSDkUqxFilFOPQ9W8VFcma2UxdT647KnMq85ZyZIjbXrEyOJl0tM/aRljnT\n" +
+#   "9we4kwG4ufrzLKkxBs0d/FuWKitKic0rzHA/YUOILaelpfT0ySlVYThkVK0JqT+D\n" +
+#   "kmZdbVZYHM3SmouXC5TlryudmPJv2S3AYzM2LaKI53SaJJQlMwWz+Iy7Y0d0a139\n" +
+#   "nULSxT6aFcQNjko2WfAmCAceBpzCirKwxAgpDcuLF0nMGHxS8FhdtG3uk5F4xEd4\n" +
+#   "UwG9oopO7U89YnbTk+tFqZswqbjU3fQ7zU1KNHTuD+u0twzuBl7QPWj7Ecgi/QNK\n" +
+#   "EgAAenECgYEA8RqVU4rwczrzy9yMib+3+f+DQ3nX0Lct+Pvh89Jt9vEn6aWg7UkE\n" +
+#   "s0Fq5I4TV+qw6zTMBf/3HzTvXqzAJ2FsWMFmDZ60KBSohPp3sXm8tGRDYma1FUU6\n" +
+#   "d2KsWf+019p+ivgewFfFAR7KtUogt7eET4toG3wL3Rs0HM39CKx5iQkCgYEA3ULX\n" +
+#   "lZl4YFd7adijPnsOcKX+gZ75AVQFLGMJTkFZ5Xe5QKf6ixYCIibDy5GYAiZeYlzq\n" +
+#   "pljysZgzMf0hnFmkFPz3Kfuf9XEzpXMTHe++xiNzo473uVSvXwubFijTG0PwOLMW\n" +
+#   "j3FvBfJpeLIHBdRFGPkQeGEfnSJFrgv81VOKolUCgYAcgf0oDKSTq2PKNgC0BOQ2\n" +
+#   "/hxCLTT0a8RWzUmRL89qxGbovHnDtL+GhnSiI55r5ccXeH2rM/G/Ud3/vsNVpLJP\n" +
+#   "6EYt1BcPKiom1wqyBGfomHZTOzusESxxk0w3tAFpCF+wBNh1+6rCkCZ9uw8VSfCu\n" +
+#   "Cxi7Lzaj5SSLR1vk26ffKQKBgHjmJyplO3NZGeRSLZDcaJ2A9joZhXIGWPVSACm0\n" +
+#   "Z8yMyLrdjnclRXEnwWCgY3D5SiVxI/5VJ/eGdKLh79Wg3ZliSCO2jEbu3guPf2ii\n" +
+#   "MZnOkUdTvWSVM2Y5zzoigIerbb1tjew/TSzwslTy4gd7X24v2aINX9raeTyK7FIc\n" +
+#   "XeopAoGBAMA8kprniQNwgyWINF5kOXHimZNbQBN9IeHwGVXmk233l1AvkUrcwLoW\n" +
+#   "V5ODKHTDTzdDqTcoiBDfA7ToikXucGU+OCf/RxzXDD4vMkWJoAGt0AAoL1bbXWyq\n" +
+#   "X0aLfz+t3VqXnV5U+dQMiE4PECY4zsRFSMu/RhbK/meTumPAI3WM\n" +
+#   "-----END RSA PRIVATE KEY-----\n"
+#
+# key = RsaPrivateKey.from_pem(pem).as(RsaPrivateKey)
+# key.bits # => 2048
+# signature = key.sign_pss(RsaHash::SHA256, "hello").as(Array(UInt8))
+# signature.size # => 256
+# key.public_key.verify_pss(RsaHash::SHA256, "hello", signature) # => true
+# key.public_key.verify_pss(RsaHash::SHA256, "hellO", signature) # => false
+# ```
+#
+# The names to reach for:
+#
+# * `RsaPublicKey.from_spki` (what X.509 and `PUBLIC KEY` PEM carry) or
+#   `from_pkcs1`, then `verify_pss` or `verify_pkcs1v15`.
+# * `RsaPrivateKey.from_pem` (`RSA PRIVATE KEY` or unencrypted `PRIVATE
+#   KEY`), `from_pkcs1`, `from_pkcs8`, then `sign_pss` or
+#   `sign_pkcs1v15`.
+# * `RsaHash`: `SHA256`, `SHA384`, `SHA512` (and `SHA1`, for checking old
+#   signatures only).
+# * `RsaError`: what reading a key answers for bytes that are not one.
+#
+# Which padding: PSS for anything new (TLS 1.3 requires it for RSA
+# handshake signatures); PKCS #1 v1.5 where a format names it, as most
+# X.509 certificates do. Both here are safe as written: v1.5 is checked by
+# rebuilding the one valid encoding and comparing it whole, not by parsing.
+# For a new design with no RSA requirement, Ed25519 (std/curve25519) is
+# smaller and faster.
+#
+# How it fails: reading a key answers an `RsaError` for bytes that are not
+# an acceptable key: public moduli under 1024 or over 16384 bits, private
+# keys under 2048 bits, more than two primes, encrypted or RSASSA-PSS
+# keys, or numbers that do not agree. `verify_*` answer false for any
+# signature that does not check, and never say why, as a reason is what
+# padding-oracle attacks feed on. `sign_*` answer an `RsaError` only if
+# the signature failed its own check (a fault in the machine), and panic
+# when asked to sign over SHA-1.
+#
+# Signing does not depend on the private key's bits in its timing: the
+# message is blinded, the exponentiation is a fixed window that reads its
+# whole table, and every signature is checked before it is given out.
+# Signing needs no randomness: the blinding and the PSS salt are derived
+# from the key and the message, so PKCS #1 v1.5 signatures repeat for the
+# same message and PSS ones are deterministic too. There is no key
+# generation and no RSA encryption here.
+module std/rsa
+
+# Header notes from before the reference was written for callers:
+#
 # RSA signatures (RFC 8017), written in iyi: PKCS #1 v1.5 and PSS,
 # checked over SHA-1, SHA-256, SHA-384 and SHA-512, and made over the last
 # three.
@@ -105,8 +186,6 @@
 # Pure computation: std/big's arithmetic, std/digest's hashes, std/crypto's
 # HMAC, std/base64 for PEM.
 
-module std/rsa
-
 import std/asn1::{Der, DerValue, DerTag, Asn1Error}
 import std/big::{BigInt}
 import std/digest::{SHA1, SHA256, SHA384, SHA512}
@@ -117,28 +196,40 @@ import std/base64::{Base64, Base64Error}
 pub struct RsaError
   getter message : String
 
+  # An error whose message is *message* after `rsa: `.
   def initialize(message : String)
     @message = "rsa: #{message}"
   end
 
+  # The message, starting `rsa: `.
   def to_s : String
     @message
   end
 end
 
 impl Error for RsaError
+  # The message, starting `rsa: `.
   def message : String
     @message
   end
 end
 
-# The hashes a signature is made over.
+# The hashes a signature is made over. SHA-1 is there to check old
+# signatures; signing over it panics.
+#
+# ```iyi
+# import std/rsa::{RsaHash}
+#
+# RsaHash::SHA384.size                       # => 48
+# RsaHash::SHA256.digest([97_u8, 98_u8, 99_u8])[0] # => 186
+# ```
 pub enum RsaHash
   SHA1
   SHA256
   SHA384
   SHA512
 
+  # This hash of *data*.
   def digest(data : Array(UInt8)) : Array(UInt8)
     case self
     when RsaHash::SHA1   then Std::Digest::SHA1.hash_bytes(data)
@@ -148,6 +239,7 @@ pub enum RsaHash
     end
   end
 
+  # The digest's length in bytes: 20, 32, 48 or 64.
   def size : Int32
     case self
     when RsaHash::SHA1   then 20
@@ -171,18 +263,36 @@ pub enum RsaHash
   end
 end
 
+# An RSA public key: a modulus and a public exponent, checked for shape
+# when made (an odd modulus of 1024 to 16384 bits, an odd exponent from 3
+# to 2^31 - 1). It is not checked to be a product of two primes; a key
+# that is not one simply verifies nothing.
+#
+# ```iyi
+# import std/rsa::{RsaPublicKey, RsaError}
+#
+# key = RsaPublicKey.new(Array(UInt8).new(128, 0xff_u8), [1_u8, 0_u8, 1_u8]).as(RsaPublicKey)
+# key.bits            # => 1024
+# key.size            # => 128
+# key.exponent.to_s   # => "65537"
+# RsaPublicKey.new([1_u8], [3_u8]).is_a?(RsaError) # => true
+# ```
 pub struct RsaPublicKey
+  # The modulus n.
   getter modulus : BigInt
+  # The public exponent e, usually 65537.
   getter exponent : BigInt
-  # The modulus's length in bits, and in bytes: a signature's length.
+  # The modulus's length in bits.
   getter bits : Int32
+  # The modulus's length in bytes: the length of every signature under it.
   getter size : Int32
 
   RSA_ENCRYPTION = "1.2.840.113549.1.1.1"
   MIN_BITS       =  1024
   MAX_BITS       = 16384
 
-  # The key from a modulus and an exponent, each big-endian.
+  # The key from a modulus and an exponent, each big-endian, or an
+  # `RsaError` saying which check they fail.
   def self.new(modulus : Array(UInt8), exponent : Array(UInt8)) : RsaPublicKey | RsaError
     n = BigInt.from_bytes(modulus)
     e = BigInt.from_bytes(exponent)
@@ -197,11 +307,15 @@ pub struct RsaPublicKey
     RsaPublicKey.new(n, e, bits)
   end
 
+  # A key from numbers already checked; it checks nothing. Make a key with
+  # `new(modulus, exponent)` or a reader.
   def initialize(@modulus : BigInt, @exponent : BigInt, @bits : Int32)
     @size = (@bits + 7) // 8
   end
 
-  # An RSAPublicKey (RFC 8017 appendix A.1.1): SEQUENCE { modulus, exponent }.
+  # An RSAPublicKey (RFC 8017 appendix A.1.1): SEQUENCE { modulus,
+  # exponent }, the DER inside a `RSA PUBLIC KEY` PEM block. An `RsaError`
+  # for bad DER or a key that fails the checks.
   def self.from_pkcs1(der : Array(UInt8)) : RsaPublicKey | RsaError
     value = RsaBytes.asn1_value(Der.parse(der))!
     fields = RsaBytes.asn1_values(value.sequence)!
@@ -211,12 +325,17 @@ pub struct RsaPublicKey
     RsaPublicKey.new(n, e)
   end
 
-  # A SubjectPublicKeyInfo (RFC 5280 section 4.1.2.7) naming rsaEncryption.
+  # A SubjectPublicKeyInfo (RFC 5280 section 4.1.2.7) naming rsaEncryption:
+  # the DER inside a `PUBLIC KEY` PEM block and in an X.509 certificate.
+  # An `RsaError` for bad DER, another algorithm, or a key that fails the
+  # checks.
   def self.from_spki(der : Array(UInt8)) : RsaPublicKey | RsaError
     value = RsaBytes.asn1_value(Der.parse(der))!
     from_spki(value)
   end
 
+  # The key in an already parsed SubjectPublicKeyInfo *value*, as a
+  # certificate reader holds it; the same checks as the bytes form.
   def self.from_spki(value : DerValue) : RsaPublicKey | RsaError
     fields = RsaBytes.asn1_values(value.sequence)!
     return RsaError.new("a SubjectPublicKeyInfo of #{fields.size} values, not 2") unless fields.size == 2
@@ -231,7 +350,8 @@ pub struct RsaPublicKey
   end
 
   # Whether *signature* is the PKCS #1 v1.5 signature (RSASSA-PKCS1-v1_5,
-  # section 8.2.2) of *message* under *hash*.
+  # section 8.2.2) of *message* under *hash*. False for any signature that
+  # does not check, including one of the wrong length.
   def verify_pkcs1v15(hash : RsaHash, message : Array(UInt8) | String, signature : Array(UInt8)) : Bool
     em = open(signature)
     return false unless em
@@ -249,7 +369,9 @@ pub struct RsaPublicKey
 
   # Whether *signature* is an RSASSA-PSS signature (section 8.1.2) of
   # *message* under *hash*, MGF1 over the same hash, with a salt of
-  # *salt_length* bytes (the digest's length when nil).
+  # *salt_length* bytes (the digest's length when nil, as TLS 1.3 uses).
+  # False for any signature that does not check, or a *salt_length* that
+  # is negative or does not fit.
   def verify_pss(hash : RsaHash, message : Array(UInt8) | String, signature : Array(UInt8), salt_length : Int32? = nil) : Bool
     s_len = salt_length || hash.size
     return false if s_len < 0
@@ -301,7 +423,22 @@ end
 
 # An RSA private key with its CRT parameters (RFC 8017 section 3.2, the
 # first representation and the second together), which signs.
+#
+# A key is read only when its numbers agree and it makes a signature that
+# checks, so a damaged key is refused where it is read. That check costs
+# about a millisecond for a 2048-bit key. Keys under 2048 bits are refused.
+#
+# ```iyi compile
+# import std/file::{File}
+# import std/rsa::{RsaPrivateKey, RsaError, RsaHash}
+#
+# key = RsaPrivateKey.from_pem(File.read("key.pem"))
+# unless key.is_a?(RsaError)
+#   signature = key.sign_pkcs1v15(RsaHash::SHA256, "message")
+# end
+# ```
 pub struct RsaPrivateKey
+  # The public key that checks this key's signatures.
   getter public_key : RsaPublicKey
   @n : BigInt
   @e : BigInt
@@ -320,7 +457,9 @@ pub struct RsaPrivateKey
   ENCRYPTED_PKCS1 = "Proc-Type: 4,ENCRYPTED"
 
   # The key from its eight numbers, each big-endian - n, e, d, p, q, dp,
-  # dq, qi - or why they are not one.
+  # dq, qi - or why they are not one: a modulus under 2048 bits, numbers
+  # that do not agree, or a key whose test signature does not check (a p
+  # or q that is not prime).
   def self.new(modulus : Array(UInt8), exponent : Array(UInt8), d : Array(UInt8), p : Array(UInt8), q : Array(UInt8),
                dp : Array(UInt8), dq : Array(UInt8), qi : Array(UInt8)) : RsaPrivateKey | RsaError
     public = RsaPublicKey.new(modulus, exponent)!
@@ -349,13 +488,23 @@ pub struct RsaPrivateKey
     key
   end
 
+  # A key from numbers already checked; it checks nothing. Make a key with
+  # `new` or a reader.
   def initialize(@public_key : RsaPublicKey, @p : BigInt, @q : BigInt, @dp : BigInt, @dq : BigInt, @qi : BigInt, @prf : Array(UInt8))
     @n = @public_key.modulus
     @e = @public_key.exponent
   end
 
   # The one key in a PEM text: an `RSA PRIVATE KEY` block (PKCS #1) or a
-  # `PRIVATE KEY` block (PKCS #8).
+  # `PRIVATE KEY` block (PKCS #8). An `RsaError` for no block or more than
+  # one, an encrypted key, bad base64 (not saying where), or any check the
+  # DER readers make.
+  #
+  # ```iyi
+  # import std/rsa::{RsaPrivateKey, RsaError}
+  #
+  # RsaPrivateKey.from_pem("no key here").is_a?(RsaError) # => true
+  # ```
   def self.from_pem(text : String) : RsaPrivateKey | RsaError
     if text.includes?("-----BEGIN ENCRYPTED PRIVATE KEY-----") || text.includes?(ENCRYPTED_PKCS1)
       return RsaError.new("an encrypted private key, which this cannot open")
@@ -422,12 +571,15 @@ pub struct RsaPrivateKey
     @public_key.bits
   end
 
+  # The modulus's length in bytes: the length of every signature.
   def size : Int32
     @public_key.size
   end
 
   # RSASSA-PKCS1-v1_5 (section 8.2.1) of *message* under *hash*: 0x00
   # 0x01, the 0xFF padding, 0x00, the hash's DigestInfo and the digest.
+  # The same message always gives the same signature. An `RsaError` only
+  # if the signature fails its own check; panics for `RsaHash::SHA1`.
   def sign_pkcs1v15(hash : RsaHash, message : Array(UInt8) | String) : Array(UInt8) | RsaError
     signable(hash)
     rsasp1(pkcs1v15(hash, message))
@@ -452,8 +604,10 @@ pub struct RsaPrivateKey
   end
 
   # RSASSA-PSS (section 8.1.1) of *message* under *hash*, MGF1 over the
-  # same hash: EMSA-PSS-ENCODE (section 9.1.1) with a salt as long as the
-  # digest, drawn as the module's header says.
+  # same hash, with a salt as long as the digest. The salt is derived from
+  # the key and the message, not drawn at random, so the same message
+  # gives the same signature. An `RsaError` only if the signature fails its
+  # own check; panics for `RsaHash::SHA1`.
   def sign_pss(hash : RsaHash, message : Array(UInt8) | String) : Array(UInt8) | RsaError
     signable(hash)
     m_hash = hash.digest(RsaBytes.of(message))

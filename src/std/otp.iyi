@@ -1,3 +1,56 @@
+# One-time passwords for two-factor login: HOTP (RFC 4226), TOTP (RFC
+# 6238), and the `otpauth://` URI an authenticator app reads from a QR
+# code.
+#
+# ```iyi
+# import std/otp::{HOTP, TOTP, OTPAuth}
+#
+# # RFC 4226's test secret; a real one is 20 random bytes, stored per user.
+# text = "12345678901234567890"
+# secret = (0...text.bytesize).map { |i| text.byte_at(i) }
+#
+# HOTP.code(secret, 1_i64)                 # => "287082"
+# TOTP.code(secret, 59_i64, 30, 8)         # => "94287082"
+# TOTP.verify(secret, "287082", 59_i64)    # => true
+# TOTP.verify(secret, "287083", 59_i64)    # => false
+# OTPAuth.totp(secret, "alice@example.com", "Example").to_s # => "otpauth://totp/Example:alice%40example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Example"
+# ```
+#
+# The names to reach for:
+#
+# * `OTPAuth.totp(...).to_s`: the URI to show as a QR code when a user
+#   turns two-factor login on; `OTPAuth.parse` reads one back.
+# * `TOTP.verify_step`: checks a code a user typed and answers the step it
+#   matched, to store so the same code is not accepted twice (RFC 6238
+#   section 5.2 requires that). `TOTP.verify` answers only true or false.
+# * `TOTP.now` and `TOTP.code`, `HOTP.code`: the code itself, by the clock,
+#   at a given Unix time, or at a counter.
+# * `OTPAlgorithm`: SHA1 (what apps assume), SHA256, SHA512.
+#
+# A secret is an `Array(UInt8)`, never a `String`, so base32 text is not
+# mistaken for its bytes: `Base32.decode` (std/base32) turns the text into
+# bytes, and `OTPAuth.parse` does it for a URI's secret. A secret is at
+# least 16 bytes (RFC 4226 says 128 bits, and recommends 160); *min_secret*,
+# the last argument of each call, lowers that floor by name for a secret
+# someone else issued. Draw a new secret from `Random::Secure`.
+#
+# How it fails: `OTPAuth.parse` answers an `OTPError` naming what it could
+# not read: a URI is data. The program's own mistakes panic with a
+# sentence: an empty or short secret, digits outside 6 to 10, a step or
+# period below one, a negative counter, Unix time or window, a colon in an
+# account or issuer being built.
+#
+# Checking compares every candidate in the window with
+# `Subtle.constant_time_compare` (std/crypto), so the time a guess takes
+# says nothing of how near it was. The module keeps no state: rate-limit
+# attempts and store the last accepted step yourself. `TOTP.now` is the
+# only call that reads the clock; everything else is a pure function of
+# its arguments.
+@[Unsafe("URIs and secrets are parsed by walking the bytes of their strings through a raw pointer")]
+module std/otp
+
+# Header notes from before the reference was written for callers:
+#
 # One-time passwords, written in iyi: HOTP (RFC 4226), TOTP (RFC 6238),
 # and the `otpauth://` key URI an authenticator app reads from a QR code
 # (Google Authenticator's Key Uri Format, which is the de facto spec:
@@ -111,9 +164,6 @@
 # an `OTPError`, because a URI is data: a secret shorter than
 # *min_secret*, and anything else `parse` cannot read, each naming what.
 
-@[Unsafe("URIs and secrets are parsed by walking the bytes of their strings through a raw pointer")]
-module std/otp
-
 import std/digest::{SHA1, SHA256, SHA512}
 import std/crypto::{HMAC, Subtle}
 import std/base32::{Base32, Base32Error}
@@ -131,21 +181,40 @@ end
 pub struct OTPError
   getter message : String
 
+  # An error carrying *message*, the sentence saying what is wrong.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for OTPError
+  # The sentence saying what is wrong.
   def message : String
     @message
   end
 end
 
+# HOTP, RFC 4226: a code from a shared secret and a counter both sides
+# step, as hardware tokens do. Most apps use `TOTP`, which takes the
+# counter from the clock.
+#
+# ```iyi
+# import std/otp::{HOTP}
+#
+# text = "12345678901234567890"
+# secret = (0...text.bytesize).map { |i| text.byte_at(i) }
+# HOTP.code(secret, 0_i64) # => "755224"
+# HOTP.code(secret, 9_i64) # => "520489"
+# ```
 pub struct HOTP
+  # The *digits*-digit code for *counter* under *secret*, with its
+  # leading zeros. RFC 4226 section 5.3: HMAC of the counter, dynamic
+  # truncation, modulo 10^*digits*. Panics on an empty secret or one under
+  # *min_secret* bytes, a negative counter, and digits outside 6 to 10.
   def self.code(secret : Array(UInt8), counter : Int64, digits : Int32 = 6, algorithm : OTPAlgorithm = OTPAlgorithm::SHA1, min_secret : Int32 = 16) : String
     raise "HOTP: the secret is empty" if secret.size == 0
     raise "HOTP: the secret must be at least #{min_secret} bytes, not #{secret.size}" if secret.size < min_secret
@@ -180,7 +249,27 @@ pub struct HOTP
   end
 end
 
+# TOTP, RFC 6238: HOTP with the counter the Unix time divided by a step
+# of 30 seconds, the code authenticator apps show.
+#
+# The vectors are RFC 6238's appendix B.
+#
+# ```iyi
+# import std/otp::{TOTP, OTPAlgorithm}
+#
+# text = "12345678901234567890"
+# secret = (0...text.bytesize).map { |i| text.byte_at(i) }
+# TOTP.code(secret, 1111111109_i64, 30, 8) # => "07081804"
+# TOTP.verify_step(secret, "081804", 1111111109_i64) # => 37037036
+# TOTP.verify_step(secret, "081804", 1111111109_i64, after: 37037036_i64) # => nil
+#
+# text256 = "12345678901234567890123456789012"
+# secret256 = (0...text256.bytesize).map { |i| text256.byte_at(i) }
+# TOTP.code(secret256, 59_i64, 30, 8, OTPAlgorithm::SHA256) # => "46119246"
+# ```
 pub struct TOTP
+  # The code for *unix_time*, in steps of *step* seconds from the epoch.
+  # Panics as `HOTP.code` does, and on a step below one or a negative time.
   def self.code(secret : Array(UInt8), unix_time : Int64, step : Int32 = 30, digits : Int32 = 6, algorithm : OTPAlgorithm = OTPAlgorithm::SHA1, min_secret : Int32 = 16) : String
     HOTP.code(secret, counter(unix_time, step), digits, algorithm, min_secret)
   end
@@ -191,8 +280,10 @@ pub struct TOTP
   end
 
   # Whether *code* is the code for *unix_time*'s step or one of the
-  # *window* steps either side of it. A code of the wrong length is false
-  # at once; the length of the right one is not a secret.
+  # *window* steps either side of it (RFC 6238 section 5.2's allowance for
+  # a clock that is off). A code of the wrong length is false at once; the
+  # length of the right one is not a secret. This cannot stop a code being
+  # used twice; `verify_step` can.
   def self.verify(secret : Array(UInt8), code : String, unix_time : Int64, window : Int32 = 1, step : Int32 = 30, digits : Int32 = 6, algorithm : OTPAlgorithm = OTPAlgorithm::SHA1, min_secret : Int32 = 16) : Bool
     !verify_step(secret, code, unix_time, window, step, digits, algorithm, nil, min_secret).nil?
   end
@@ -201,6 +292,8 @@ pub struct TOTP
   # of *unix_time* or of one of the *window* steps either side of it, and
   # past *after* when one is given, the last step this secret's holder was
   # let in at. Nil when there is none; the latest when there are two.
+  # Store the step answered and pass it as *after* next time, so a code is
+  # never accepted twice. Panics on a negative window, and as `code` does.
   def self.verify_step(secret : Array(UInt8), code : String, unix_time : Int64, window : Int32 = 1, step : Int32 = 30, digits : Int32 = 6, algorithm : OTPAlgorithm = OTPAlgorithm::SHA1, after : Int64? = nil, min_secret : Int32 = 16) : Int64?
     raise "TOTP: the window must not be negative, not #{window}" if window < 0
     at = counter(unix_time, step)
@@ -241,18 +334,42 @@ struct OTPMac
   end
 end
 
-# A key URI: what an authenticator app needs to make the codes a server
-# will check. `counter` is nil for TOTP and the next counter for HOTP;
-# `period` is TOTP's step and 30, unused, for HOTP.
+# A key URI, `otpauth://totp/Issuer:account?secret=...`: what an
+# authenticator app needs to make the codes a server will check, and what
+# a QR code for it holds. `counter` is nil for TOTP and the next counter
+# for HOTP; `period` is TOTP's step and 30, unused, for HOTP.
+#
+# ```iyi
+# import std/otp::{OTPAuth, OTPError}
+#
+# uri = "otpauth://totp/ACME%20Co:john@example.com?secret=HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ&issuer=ACME%20Co&digits=8"
+# auth = OTPAuth.parse(uri).as(OTPAuth)
+# auth.issuer     # => "ACME Co"
+# auth.account    # => "john@example.com"
+# auth.digits     # => 8
+# auth.hotp?      # => false
+# OTPAuth.parse("otpauth://totp/x?secret=MZXW6").is_a?(OTPError) # => true
+# ```
 pub struct OTPAuth
+  # The shared secret's bytes.
   getter secret : Array(UInt8)
+  # The user's account name, shown beside the code.
   getter account : String
+  # The service's name, shown beside the code; empty for none.
   getter issuer : String
+  # The HMAC hash.
   getter algorithm : OTPAlgorithm
+  # The number of digits in a code, 6 to 10.
   getter digits : Int32
+  # TOTP's step in seconds; 30, unused, for HOTP.
   getter period : Int32
+  # HOTP's next counter; nil for TOTP.
   getter counter : Int64?
 
+  # A key URI of these parts, *counter* nil for TOTP. Panics on an empty
+  # secret or one under *min_secret* bytes, an empty account, a colon in
+  # the account or issuer, digits outside 6 to 10, a period below one, or
+  # a negative counter. `totp` and `hotp` are the usual ways in.
   def initialize(@secret : Array(UInt8), @account : String, @issuer : String, @algorithm : OTPAlgorithm, @digits : Int32, @period : Int32, @counter : Int64?, min_secret : Int32 = 16)
     raise "OTPAuth: the secret is empty" if @secret.size == 0
     raise "OTPAuth: the secret must be at least #{min_secret} bytes, not #{@secret.size}" if @secret.size < min_secret
@@ -266,20 +383,33 @@ pub struct OTPAuth
     end
   end
 
-  # An empty *issuer* is none: the label is the account alone and no
-  # `issuer` parameter is written.
+  # A TOTP key URI for *account* at *issuer*. An empty *issuer* is none:
+  # the label is the account alone and no `issuer` parameter is written.
+  # Panics as `new` does.
   def self.totp(secret : Array(UInt8), account : String, issuer : String = "", algorithm : OTPAlgorithm = OTPAlgorithm::SHA1, digits : Int32 = 6, period : Int32 = 30, min_secret : Int32 = 16) : OTPAuth
     new(secret, account, issuer, algorithm, digits, period, nil, min_secret)
   end
 
+  # An HOTP key URI whose next counter is *counter*. Panics as `new` does.
+  #
+  # ```iyi
+  # import std/otp::{OTPAuth}
+  #
+  # secret = Array(UInt8).new(16, 0_u8)
+  # OTPAuth.hotp(secret, "bob", 5_i64).to_s # => "otpauth://hotp/bob?secret=AAAAAAAAAAAAAAAAAAAAAAAAAA&counter=5"
+  # ```
   def self.hotp(secret : Array(UInt8), account : String, counter : Int64, issuer : String = "", algorithm : OTPAlgorithm = OTPAlgorithm::SHA1, digits : Int32 = 6, min_secret : Int32 = 16) : OTPAuth
     new(secret, account, issuer, algorithm, digits, 30, counter, min_secret)
   end
 
+  # Whether this is an HOTP key, one with a counter.
   def hotp? : Bool
     !@counter.nil?
   end
 
+  # The URI: the label percent-encoded, the secret in base32 without
+  # padding, and `algorithm`, `digits` and `period` only when they are not
+  # the defaults SHA1, 6 and 30.
   def to_s : String
     String.build do |io|
       io << (hotp? ? "otpauth://hotp/" : "otpauth://totp/")
@@ -306,6 +436,12 @@ pub struct OTPAuth
     end
   end
 
+  # The key in *uri*, or an `OTPError` naming what is wrong: not an
+  # `otpauth://totp/` or `hotp/` URI, a bad escape, a label or issuer
+  # holding a control or bidirectional formatting character, an issuer in
+  # the label that differs from the parameter, a secret that is not base32
+  # or is shorter than *min_secret* bytes, or a parameter out of range.
+  # Parameters it does not know (`image`) are passed over.
   def self.parse(uri : String, min_secret : Int32 = 16) : OTPAuth | OTPError
     src = uri.to_unsafe
     n = uri.bytesize

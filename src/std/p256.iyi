@@ -1,3 +1,52 @@
+# P-256 private keys: ECDSA signatures (FIPS 186-5, RFC 6979) and ECDH key
+# agreement (SEC 1), in constant time.
+#
+# ```iyi
+# import std/p256::{P256PrivateKey}
+# import std/ecdsa::{EcdsaHash}
+#
+# # In a program: 32 bytes from `Random::Secure.random_bytes(32)`, or a
+# # key read with `from_pkcs8`.
+# key = P256PrivateKey.from_bytes(Array(UInt8).new(32, 1_u8)).as(P256PrivateKey)
+# signature = key.sign(EcdsaHash::SHA256, "message")
+# key.public_key.verify(EcdsaHash::SHA256, "message", signature) # => true
+# key.public_point.size # => 65
+#
+# peer = P256PrivateKey.from_bytes(Array(UInt8).new(32, 2_u8)).as(P256PrivateKey)
+# key.shared_secret(peer.public_point) == peer.shared_secret(key.public_point) # => true
+# ```
+#
+# The names to reach for:
+#
+# * `P256PrivateKey.from_bytes`, `from_pkcs8`, `from_sec1`: a key from 32
+#   raw bytes, or from the DER that OpenSSL writes (`BEGIN PRIVATE KEY`,
+#   `BEGIN EC PRIVATE KEY`, once the PEM armour is removed).
+# * `sign`: an ECDSA signature, DER-encoded as X.509 and TLS carry it.
+# * `shared_secret`: ECDH with a peer's point, 32 bytes.
+# * `public_key` and `public_point`: what to hand out; verify with
+#   std/ecdsa's `EcdsaPublicKey`.
+#
+# There is no key generator: take 32 bytes from `Random::Secure` and pass
+# them to `from_bytes`, which refuses the rare value that is not below
+# the group order (try again with fresh bytes).
+#
+# How it fails: every reader answers an `EcdsaError` for bytes that are
+# not a P-256 key, and `shared_secret` answers one for a peer point that
+# is not on the curve, checked before the private key is used. `sign`
+# does not fail.
+#
+# Constant time: nothing branches on the private key or the nonce, and no
+# memory address depends on them. The nonce is RFC 6979's, derived from
+# the key and the message's hash, so signing needs no randomness and one
+# key and message always give the same signature. The shared secret is
+# the x coordinate of the product, as TLS 1.3 uses it; pass it through
+# `HKDF` (std/crypto) before using it as a key. For new designs that need
+# no NIST curve, std/curve25519 is simpler; std/p384 is the larger curve.
+@[Unsafe("keys and points are read out of the bytes of strings through raw pointers")]
+module std/p256
+
+# Header notes from before the reference was written for callers:
+#
 # ECDSA signatures made on P-256 (FIPS 186-5, SEC 1, RFC 6979), and its
 # Diffie-Hellman (ECDH, SEC 1 section 3.3.1), written in iyi, in constant
 # time.
@@ -94,9 +143,6 @@
 # for the public key and its checking, and std/lazy, which keeps the
 # fixed-base table.
 
-@[Unsafe("keys and points are read out of the bytes of strings through raw pointers")]
-module std/p256
-
 import std/int
 import std/digest::{SHA256, SHA384, SHA512, ValueBarrier}
 import std/crypto::{HMAC}
@@ -105,17 +151,51 @@ import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaHash, EcdsaError}
 import std/lazy::{Lazy}
 
 # A P-256 private key, and the public key that goes with it.
+#
+# The vector is RFC 6979's, appendix A.2.5: the key, the message "sample"
+# and SHA-256 give this signature, whatever the machine or the run.
+#
+# ```iyi
+# import std/p256::{P256PrivateKey}
+# import std/ecdsa::{EcdsaHash}
+#
+# def unhex(s : String) : Array(UInt8)
+#   (0...s.bytesize // 2).map { |i| (nibble(s.byte_at(i * 2)) * 16 + nibble(s.byte_at(i * 2 + 1))).to_u8 }
+# end
+#
+# def nibble(c : UInt8) : Int32
+#   c <= 57 ? c.to_i32 - 48 : c.to_i32 - 87
+# end
+#
+# key = P256PrivateKey.from_bytes(unhex("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721")).as(P256PrivateKey)
+# key.public_key.x.to_s(16) # => "60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6"
+# sig = key.sign(EcdsaHash::SHA256, "sample")
+# sig == unhex("3046022100efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716022100f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8") # => true
+# ```
 pub struct P256PrivateKey
+  # The public key, for std/ecdsa's `verify` or to put in a certificate.
   getter public_key : EcdsaPublicKey
   # The public key's point, uncompressed: 0x04, then x and y, 32 bytes each.
   getter public_point : Array(UInt8)
   @d : P256Num
 
+  # A key from parts already worked out together; it checks nothing. Make
+  # a key with `from_bytes`, `from_pkcs8` or `from_sec1`.
   def initialize(@d : P256Num, @public_key : EcdsaPublicKey, @public_point : Array(UInt8))
   end
 
   # The key whose d is *bytes*, 32 big-endian, or why it is not one: not
-  # 32 bytes, or not in [1, n - 1].
+  # 32 bytes, or not in [1, n - 1]. Random 32 bytes are refused about once
+  # in 2^32 tries; draw again when they are.
+  #
+  # ```iyi
+  # import std/p256::{P256PrivateKey}
+  # import std/ecdsa::{EcdsaError}
+  #
+  # P256PrivateKey.from_bytes(Array(UInt8).new(32, 0_u8)).is_a?(EcdsaError)   # => true
+  # P256PrivateKey.from_bytes(Array(UInt8).new(31, 1_u8)).is_a?(EcdsaError)   # => true
+  # P256PrivateKey.from_bytes(Array(UInt8).new(32, 1_u8)).is_a?(P256PrivateKey) # => true
+  # ```
   def self.from_bytes(bytes : String | Array(UInt8)) : P256PrivateKey | EcdsaError
     raw = bytes.is_a?(String) ? Array(UInt8).new(bytes.bytesize) { |i| bytes.to_unsafe[i] } : bytes
     return EcdsaError.new("a P-256 private key is 32 bytes, not #{raw.size}") unless raw.size == 32
@@ -130,7 +210,18 @@ pub struct P256PrivateKey
   end
 
   # ECDH: x of [d]Q for the peer's point Q, 32 bytes big-endian - or why
-  # *peer* is not a point of P-256 (checked before d is used).
+  # *peer* is not a point of P-256 (checked before d is used). *peer* is
+  # the uncompressed point, as `public_point` writes it.
+  #
+  # ```iyi
+  # import std/p256::{P256PrivateKey}
+  # import std/ecdsa::{EcdsaError}
+  #
+  # a = P256PrivateKey.from_bytes(Array(UInt8).new(32, 3_u8)).as(P256PrivateKey)
+  # b = P256PrivateKey.from_bytes(Array(UInt8).new(32, 4_u8)).as(P256PrivateKey)
+  # a.shared_secret(b.public_point) == b.shared_secret(a.public_point) # => true
+  # a.shared_secret([4_u8, 1_u8]).is_a?(EcdsaError)                     # => true
+  # ```
   def shared_secret(peer : Array(UInt8)) : Array(UInt8) | EcdsaError
     q = P256Point.decode(peer)
     return q if q.is_a?(EcdsaError)
@@ -198,7 +289,8 @@ pub struct P256PrivateKey
 
   # The signature of *message* under *hash*: the DER of Ecdsa-Sig-Value,
   # SEQUENCE { r INTEGER, s INTEGER }, as X.509 and TLS 1.3 carry it. The
-  # nonce is RFC 6979's, so the same key and message sign alike.
+  # nonce is RFC 6979's, so the same key and message sign alike. A hash
+  # longer than 32 bytes is cut to its first 32, as FIPS 186-5 says.
   def sign(hash : EcdsaHash, message : String | Array(UInt8)) : Array(UInt8)
     bytes = message.is_a?(String) ? Array(UInt8).new(message.bytesize) { |i| message.to_unsafe[i] } : message
     r, s = sign_digest(hash, hash.digest(bytes))

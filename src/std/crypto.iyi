@@ -1,31 +1,57 @@
-# Keyed hashing and key derivation over std/digest, written in iyi: HMAC
-# (RFC 2104), HKDF (RFC 5869), PBKDF2 (RFC 8018 §5.2), and a comparison
-# whose time does not depend on where two byte strings differ.
+# Keyed hashing, key derivation and a constant-time comparison, over the
+# hashes of std/digest: HMAC, HKDF, PBKDF2 and `Subtle`.
 #
-# The hash is named by its type, `SHA256` and the rest from std/digest:
+# ```iyi
+# import std/digest::{SHA256}
+# import std/crypto::{HMAC, HKDF, PBKDF2, Subtle}
 #
-#     import std/digest::{SHA256}
-#     import std/crypto::{HMAC, HKDF, PBKDF2, Subtle}
+# mac = HMAC.hexdigest(SHA256, "Jefe", "what do ya want for nothing?")
+# mac # => "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+# Subtle.constant_time_compare(mac, HMAC.hexdigest(SHA256, "Jefe", "what do ya want for nothing?")) # => true
+# HKDF.derive(SHA256, "shared secret", "salt", "session key", 32).size # => 32
+# PBKDF2.derive(SHA256, "password", "salt", 1, 32).size # => 32
+# ```
 #
-#     HMAC.hexdigest(SHA256, key, message)
-#     HKDF.derive(SHA256, secret, salt, "context", 32)
-#     PBKDF2.derive(SHA256, password, salt, 600_000, 32)
-#     Subtle.constant_time_compare(sent, expected)
+# The hash is named by its type (`SHA256`, `SHA512`, `SHA3_256` and the
+# rest from std/digest). A key, a message, a salt or an `info` is a
+# `String`, whose bytes are taken, or an `Array(UInt8)`; what is derived is
+# an `Array(UInt8)`.
 #
-# A key, a message, a salt or an `info` is a `String`, whose bytes are
-# taken, or an `Array(UInt8)`; what is derived is an `Array(UInt8)`.
-# `HMAC.new(SHA256, key)` is the streaming form: `update` as the message
-# arrives, `final` once, `reset` to start the next message under the same
-# key. The keyed state is computed once and copied back on `reset`, so a
-# loop that MACs many messages under one key, PBKDF2's, pays for the key
-# once and allocates nothing per message.
+# * `HMAC`: a message authentication code (RFC 2104), one-shot with
+#   `HMAC.digest`/`HMAC.hexdigest` or streaming with `HMAC.new`, `update`,
+#   `final`.
+# * `HKDF`: turns a secret that is already strong (a Diffie-Hellman shared
+#   secret, a master key) into keys for named purposes (RFC 5869).
+# * `PBKDF2`: turns a password into a key, slowly on purpose (RFC 8018).
+# * `Subtle.constant_time_compare`: compares a MAC or token an attacker
+#   sent with the expected one.
 #
-# Refused with a sentence: a second `final` without a `reset`, an HKDF
-# output longer than 255 hashes, a PBKDF2 count or length below one.
+# Which one do I use, across the cryptography modules:
 #
-# What this is not: a cipher, a signature, or TLS. A digest compared with
-# `==` stops at the first byte that differs, and how long it took says
-# where; compare a MAC an attacker sent with `Subtle.constant_time_compare`.
+# * a fingerprint or checksum of data: `SHA256` from std/digest;
+# * proving a message came from someone holding a shared key: `HMAC` with
+#   `SHA256`, checked with `Subtle.constant_time_compare`;
+# * encrypting data under a key you have: `ChaCha20Poly1305` or `AesGcm`
+#   from std/aead, or `Capsule` from std/capsule, which picks the nonce for
+#   you;
+# * encrypting to someone's public key: std/hpke;
+# * agreeing on a shared key: `X25519` from std/curve25519, then `HKDF`;
+#   std/mlkem for a key exchange that resists a quantum computer;
+# * signing: `Ed25519` from std/curve25519; std/ecdsa (P-256, P-384) or
+#   std/rsa where a peer requires them;
+# * storing a password: `Bcrypt` from std/password; a key from a
+#   password: `Scrypt` there, or `PBKDF2` where a standard requires it;
+# * one-time codes for two-factor login: std/otp.
+#
+# Every call here returns its result; none answers an error value. The
+# calls panic on misuse: a second `final` or an `update` after `final`
+# without a `reset`, an HKDF output longer than 255 hashes, a PBKDF2
+# iteration count or length below one.
+#
+# A digest compared with `==` stops at the first byte that differs, and how
+# long that took tells an attacker where; compare anything secret with
+# `Subtle.constant_time_compare`. This module is not a cipher, a signature
+# or TLS.
 
 @[Unsafe("hashes and MACs read their input through raw byte pointers, a block at a time, for speed")]
 module std/crypto
@@ -33,6 +59,25 @@ module std/crypto
 import std/int
 import std/digest::{Digest}
 
+# HMAC, RFC 2104: a message authentication code from a hash and a secret
+# key. Anyone holding the key can make and check the code; without it,
+# neither.
+#
+# The tag is the hash's size (32 bytes for `SHA256`). A key of any length
+# works; one longer than the hash's block is hashed first, as the RFC
+# says. Check a tag you were sent with `Subtle.constant_time_compare`,
+# never `==`.
+#
+# ```iyi
+# import std/digest::{SHA256}
+# import std/crypto::{HMAC}
+#
+# mac = HMAC.new(SHA256, "Jefe")
+# mac.update("what do ya ").update("want for nothing?")
+# mac.hexfinal # => "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+# mac.reset
+# mac.update("what do ya want for nothing?").final.size # => 32
+# ```
 pub class HMAC
   @inner : Digest
   @outer : Digest
@@ -41,6 +86,12 @@ pub class HMAC
   @hashed : Array(UInt8)
   @finished : Bool
 
+  # A MAC under *key* with the hash *algorithm* (`SHA256`, `SHA512`, any
+  # `Digest` of std/digest), ready for `update`.
+  #
+  # The keyed state is worked out here once and restored by `reset`, so
+  # one `HMAC` can MAC many messages under the same key without paying for
+  # the key again.
   def initialize(algorithm : H.class, key : String | Array(UInt8)) forall H
     @inner = algorithm.new
     @outer = algorithm.new
@@ -75,10 +126,28 @@ pub class HMAC
     @outer.copy_from(@outer_start)
   end
 
+  # The MAC of *data* under *key*, as bytes.
+  #
+  # ```iyi
+  # import std/digest::{SHA256}
+  # import std/crypto::{HMAC}
+  #
+  # HMAC.digest(SHA256, "key", "message").size # => 32
+  # ```
   def self.digest(algorithm : H.class, key : String | Array(UInt8), data : String | Array(UInt8)) : Array(UInt8) forall H
     HMAC.new(algorithm, key).update(data).final
   end
 
+  # The MAC of *data* under *key*, as lowercase hex. The vector below is
+  # RFC 4231's test case 2.
+  #
+  # ```iyi
+  # import std/digest::{SHA256, SHA512}
+  # import std/crypto::{HMAC}
+  #
+  # HMAC.hexdigest(SHA256, "Jefe", "what do ya want for nothing?") # => "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+  # HMAC.hexdigest(SHA512, "Jefe", "what do ya want for nothing?").size # => 128
+  # ```
   def self.hexdigest(algorithm : H.class, key : String | Array(UInt8), data : String | Array(UInt8)) : String forall H
     HMAC.new(algorithm, key).update(data).hexfinal
   end
@@ -88,11 +157,16 @@ pub class HMAC
     @hashed.size
   end
 
+  # Adds *data*, a `String`'s bytes or an array of bytes, to the message
+  # and answers the MAC, so calls chain. Panics after `final` until
+  # `reset`.
   def update(data : String | Array(UInt8)) : self
     bytes, count = CryptoBytes.of(data)
     update(bytes, count)
   end
 
+  # Adds *count* bytes from *data* to the message, without a copy. Panics
+  # after `final` until `reset`.
   def update(data : Pointer(UInt8), count : Int32) : self
     raise "HMAC: update after final; reset first" if @finished
     @inner.update(data, count)
@@ -100,7 +174,8 @@ pub class HMAC
   end
 
   # The MAC, into the first `digest_size` bytes of *dst*, with nothing
-  # allocated.
+  # allocated. Panics if *dst* is shorter than `digest_size`, or if `final`
+  # was already called without a `reset`.
   def final(dst : Array(UInt8)) : Nil
     raise "HMAC: final called twice; reset first" if @finished
     raise "HMAC: #{dst.size} bytes cannot hold a #{digest_size}-byte MAC" if dst.size < digest_size
@@ -110,17 +185,22 @@ pub class HMAC
     @finished = true
   end
 
+  # The MAC of everything added since `new` or `reset`, as a new array of
+  # `digest_size` bytes. Panics if called twice without a `reset`.
   def final : Array(UInt8)
     mac = Array(UInt8).new(digest_size, 0_u8)
     final(mac)
     mac
   end
 
+  # The MAC as lowercase hex; `final`, written out. Panics if called twice
+  # without a `reset`.
   def hexfinal : String
     CryptoBytes.hex(final)
   end
 
-  # Ready for the next message under the same key.
+  # Ready for the next message under the same key: forgets what was added
+  # and allows `update` and `final` again.
   def reset : Nil
     @inner.copy_from(@inner_start)
     @outer.copy_from(@outer_start)
@@ -128,18 +208,58 @@ pub class HMAC
   end
 end
 
-# HKDF, RFC 5869: `extract` concentrates input keying material into a
-# pseudorandom key, `expand` stretches that key into as many bytes as are
-# asked for, bound to an `info` that names their use; `derive` is both.
-# An empty salt is the RFC's default, a hash's length of zeros, which is
-# the same key to HMAC.
+# HKDF, RFC 5869: derives keys from a secret that is already strong, such
+# as a Diffie-Hellman shared secret or a master key.
+#
+# `extract` concentrates the input keying material into a pseudorandom
+# key; `expand` stretches that key into as many bytes as are asked for,
+# bound to an `info` that names their use, so keys for different purposes
+# differ; `derive` is both. An empty salt is the RFC's default, a hash's
+# length of zeros, which is the same key to HMAC. For a password, use
+# `PBKDF2` or std/password instead: HKDF is fast, so it does nothing to
+# slow a guesser down.
+#
+# ```iyi
+# import std/digest::{SHA256}
+# import std/crypto::{HKDF}
+#
+# ikm = Array(UInt8).new(22, 0x0b_u8)
+# salt = (0..12).map(&.to_u8)
+# info = (0xf0..0xf9).map(&.to_u8)
+# okm = HKDF.derive(SHA256, ikm, salt, info, 42)
+# okm.map { |b| b.to_s(16).rjust(2, '0') }.join # => "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+# ```
 pub struct HKDF
+  # The pseudorandom key for *ikm* and *salt*: `HMAC.digest(algorithm,
+  # salt, ikm)`, a hash's size of bytes.
+  #
+  # ```iyi
+  # import std/digest::{SHA256}
+  # import std/crypto::{HKDF}
+  #
+  # prk = HKDF.extract(SHA256, (0..12).map(&.to_u8), Array(UInt8).new(22, 0x0b_u8))
+  # prk.map { |b| b.to_s(16).rjust(2, '0') }.join # => "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
+  # ```
   def self.extract(algorithm : H.class, salt : String | Array(UInt8), ikm : String | Array(UInt8)) : Array(UInt8) forall H
     HMAC.digest(algorithm, salt, ikm)
   end
 
-  # At most 255 hashes' worth of bytes, which is what a one-byte block
-  # counter can number.
+  # *length* bytes of key from the pseudorandom key *prk*, bound to *info*.
+  #
+  # Panics if *length* is negative or more than 255 hashes' worth (8160
+  # bytes for `SHA256`), which is what the RFC's one-byte block counter can
+  # number. The same *prk* and *info* always give the same bytes, and a
+  # shorter *length* gives a prefix of a longer one.
+  #
+  # ```iyi
+  # import std/digest::{SHA256}
+  # import std/crypto::{HKDF}
+  #
+  # prk = HKDF.extract(SHA256, "salt", "secret")
+  # long = HKDF.expand(SHA256, prk, "enc", 64)
+  # HKDF.expand(SHA256, prk, "enc", 16) == long[0, 16] # => true
+  # HKDF.expand(SHA256, prk, "mac", 16) == long[0, 16] # => false
+  # ```
   def self.expand(algorithm : H.class, prk : String | Array(UInt8), info : String | Array(UInt8), length : Int32) : Array(UInt8) forall H
     mac = HMAC.new(algorithm, prk)
     size = mac.digest_size
@@ -166,15 +286,41 @@ pub struct HKDF
     okm
   end
 
+  # `expand(algorithm, extract(algorithm, salt, ikm), info, length)`: the
+  # usual way in. Panics as `expand` does.
+  #
+  # ```iyi
+  # import std/digest::{SHA256}
+  # import std/crypto::{HKDF}
+  #
+  # HKDF.derive(SHA256, "shared secret", "", "client key", 32).size # => 32
+  # ```
   def self.derive(algorithm : H.class, ikm : String | Array(UInt8), salt : String | Array(UInt8), info : String | Array(UInt8), length : Int32) : Array(UInt8) forall H
     expand(algorithm, extract(algorithm, salt, ikm), info, length)
   end
 end
 
-# PBKDF2, RFC 8018 §5.2, with HMAC as its pseudorandom function: a key
-# from a password, made deliberately slow by *iterations*. OWASP's figure
-# for HMAC-SHA256 is 600,000.
+# PBKDF2, RFC 8018: a key from a password, made deliberately slow by an
+# iteration count, with HMAC as its pseudorandom function.
+#
+# OWASP's figure for HMAC-SHA256 is 600,000 iterations. PBKDF2 costs time
+# but little memory, so a guesser with many cores is slowed less than by
+# scrypt; for storing passwords prefer std/password, and use
+# this where a format or standard asks for PBKDF2.
 pub struct PBKDF2
+  # *length* bytes of key from *password* and *salt*, after *iterations*
+  # rounds of HMAC. Panics if *iterations* or *length* is below one. The
+  # time grows with *iterations* times the number of hashes *length* needs.
+  #
+  # The vector is RFC 7914's PBKDF2-HMAC-SHA256 test.
+  #
+  # ```iyi
+  # import std/digest::{SHA256}
+  # import std/crypto::{PBKDF2}
+  #
+  # key = PBKDF2.derive(SHA256, "passwd", "salt", 1, 16)
+  # key.map { |b| b.to_s(16).rjust(2, '0') }.join # => "55ac046e56e3089fec1691c22544b605"
+  # ```
   def self.derive(algorithm : H.class, password : String | Array(UInt8), salt : String | Array(UInt8), iterations : Int32, length : Int32) : Array(UInt8) forall H
     raise "PBKDF2: the iteration count must be at least 1, not #{iterations}" if iterations < 1
     raise "PBKDF2: the key length must be at least 1 byte, not #{length}" if length < 1
@@ -217,12 +363,21 @@ pub struct PBKDF2
   end
 end
 
+# Operations whose running time must not depend on secret data.
 pub struct Subtle
   # Whether *a* and *b* hold the same bytes, in a time that depends on
   # their sizes and not on their contents: every byte is read, and the
   # differences are gathered with `|` rather than tested one at a time.
   # Byte strings of different sizes answer false at once, so the size is
   # not a secret this keeps.
+  #
+  # ```iyi
+  # import std/crypto::{Subtle}
+  #
+  # Subtle.constant_time_compare("tag", "tag")       # => true
+  # Subtle.constant_time_compare("tag", "taG")       # => false
+  # Subtle.constant_time_compare("tag", [116_u8, 97_u8, 103_u8]) # => true
+  # ```
   def self.constant_time_compare(a : String | Array(UInt8), b : String | Array(UInt8)) : Bool
     pa, na = CryptoBytes.of(a)
     pb, nb = CryptoBytes.of(b)

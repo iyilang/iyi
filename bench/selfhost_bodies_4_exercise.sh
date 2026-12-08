@@ -260,7 +260,7 @@ body_prove prove_mutation "early exit in then branch narrows the rest of the bod
 union_fixture="$REPO/bench/fixtures/sem_bodies_if_keeps_union.iyi"
 body_prove prove_mutation "a variable no branch rebinds keeps its type from before the if" "$MAIN_VISITOR" \
   "        elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
-  "        elsif false" -- typed_fixture_at_floor "$union_fixture" || status=1
+  "        elsif cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "an assignment in a branch rebinds its variable" "$MAIN_VISITOR" \
   "      note_rebind(v.name)
       handler_assign(v.name, val_type)" \

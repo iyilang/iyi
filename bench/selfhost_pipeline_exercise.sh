@@ -1761,6 +1761,49 @@ else
   host_limited "selfhost_pipeline: pipeline_dead_lib_call's run check needs a host that runs the program it builds"
 fi
 
+# `typeof(x)` as a value: hosted visit(TypeOf) (codegen.cr:1317) is the devirtualized metaclass's type id, and a union's
+# metaclass is a GenericClassInstanceMetaclassType (types.cr UnionType#metaclass), passed as self to its class methods
+# (codegen/types.cr passed_as_self?). An alias of a union names that metaclass in an expression, and Nil's metaclass
+# takes class methods like any plain one. pipeline_typeof_value builds and runs as hosted's; each mutation undoes one
+# part.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_typeof_value; then
+    echo "  pipeline_typeof_value runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_typeof_value.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_typeof_value does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "typeof as a value is lowered" \
+    "$REPO/src/compiler/lower/lower.iyi" '  if node.is_a?(TypeOf)' '  if false' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
+  prove_mutation "a union's metaclass is passed as self" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    '    if owner.is_a?(GenericClassInstanceMetaclassType) || owner.is_a?(UnionMetaclassType)' \
+    '    if owner.is_a?(GenericClassInstanceMetaclassType)' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
+  prove_mutation "an alias of a union names the union's metaclass in an expression" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    elsif @in_type_args == 0 && (t.is_a?(GenericInstanceType) || t.is_a?(UnionType)) && (meta = type_node_metaclass(t))' \
+    '    elsif @in_type_args == 0 && t.is_a?(GenericInstanceType) && (meta = type_node_metaclass(t))' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
+  prove_mutation "an alias of a union of generic instances is not cached before the type system resolves it" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        @aliased_type = t unless @program.merge_hook.nil? && @value.is_a?(Union) && union_has_unresolved_member?(@value.as(Union))' \
+    '        @aliased_type = t' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
+  prove_mutation "Nil's metaclass takes class methods" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    '    unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)' \
+    '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_typeof_value's run checks need a host that runs the program it builds"
+fi
+TYPEOF_UNION_REFUSED="doesn't have a metaclass"
+prove_mutation "a union has a metaclass" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" '  if type.is_a?(UnionType)' '  if false' -- \
+  builds_mutation_check pipeline_typeof_value "$TYPEOF_UNION_REFUSED" || status=1
+
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
 # one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence

@@ -28,7 +28,7 @@ import compiler/syntax/ast::{ExceptionHandler, Case, Unreachable}
 import compiler/syntax/ast::{MacroIf, MacroFor, MacroExpression, MacroVerbatim}
 import compiler/syntax/ast::{Include, Extend}
 import compiler/syntax/ast::{ModuleHeader, UsingDecl}
-import compiler/syntax/ast::{SizeOf}
+import compiler/syntax/ast::{SizeOf, TypeOf}
 import compiler/types/types::{TupleInstanceType}
 import compiler/types/types::{GenericClassInstanceMetaclassType}
 import compiler/lower/helpers::{build_string_constant}
@@ -61,7 +61,7 @@ import compiler/semantic/closures::{ClosureFacts}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?, spawn_retarget}
 import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
-import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
+import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, UnionMetaclassType, TopLevelVisitor}
 import compiler/semantic/top_level::{LibType, VoidType}
 import compiler/lower/const::{clean_fun_consts, codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type, unsettle_fun_consts}
 import compiler/lower/class_var::{class_body_enter, class_body_leave, module_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
@@ -99,7 +99,7 @@ pub def lower_def_probe(target : Def, self_type : Type?, arg_types : Array(Type)
   raise "BUG: the analysed program has no type for the body of #{target.name} (hosted codegen_fun: return type)" if body_t.nil?
   result_t = analysed.type_of?(target) || body_t
   built : Function? = nil
-  if self_type.is_a?(MetaclassType) && !self_type.is_a?(GenericClassInstanceMetaclassType)
+  if self_type.is_a?(MetaclassType) && !self_type.is_a?(GenericClassInstanceMetaclassType) && !self_type.is_a?(UnionMetaclassType)
     built = target_def_fun(low, target, nil, arg_types, result_t.as(Type), self_type.as(MetaclassType).instance_type)
   else
     built = target_def_fun(low, target, self_type, arg_types, result_t.as(Type))
@@ -599,6 +599,14 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     typ = low.analysed.type_of?(node)
     raise "BUG: the analysed program has no type for a generic expression (hosted codegen.cr: visit(Generic))" if typ.nil?
     low.last = type_id_value(low, typ.as(Type))
+    return
+  end
+  # Hosted visit(TypeOf) (codegen.cr:1317): the metaclass's type id, devirtualized, since only the non-virtual ids
+  # are needed.
+  if node.is_a?(TypeOf)
+    typ = low.analysed.type_of?(node)
+    raise "BUG: the analysed program has no type for a typeof expression (hosted codegen.cr: visit(TypeOf))" if typ.nil?
+    low.last = type_id_value(low, typ.as(Type).devirtualize)
     return
   end
   if node.is_a?(ClassVar)

@@ -1,0 +1,51 @@
+# `typeof(x)` used as a value (hosted codegen.cr visit(TypeOf): the devirtualized metaclass's type id) and the
+# metaclass of a union (hosted UnionType#metaclass, types.cr). Printing, `==` and dispatch on the values must match
+# hosted's. Hosted finds no `name` or `nilable?` on a union's metaclass, and neither does the port.
+abstract class Shape
+end
+
+class Square < Shape
+end
+
+class Circle < Shape
+end
+
+def pick(n : Int32) : Shape
+  n > 1 ? Square.new : Circle.new
+end
+
+def show(t : Class) : Nil
+  puts t
+end
+
+x = 1 > 0 ? 1 : "a"
+y = 2 > 1 ? "b" : 2
+z = 1 > 0 ? 1 : nil
+s = pick(2)
+puts typeof(1)
+puts typeof(x)
+puts typeof(z)
+puts typeof(s)
+puts typeof(x) == typeof(y)
+puts typeof(x) == typeof(z)
+puts typeof(x) == Int32
+puts typeof(1) == Int32
+show(typeof(x))
+show(typeof(1, "s"))
+t = typeof(z)
+puts t
+puts typeof(x).class
+alias AU = Int32 | String
+puts AU
+puts AU == typeof(x)
+puts AU.crystal_type_id == typeof(y).crystal_type_id
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+alias BU = Box(Int8) | Box(UInt8)
+puts BU
+puts BU.crystal_type_id == typeof(1 > 0 ? Box.new(1i8) : Box.new(2u8)).crystal_type_id
+n = nil
+puts typeof(n)
+puts Nil

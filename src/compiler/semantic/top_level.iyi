@@ -1937,10 +1937,21 @@ pub class AliasType < NamedType
         t = @program.lookup_type_node(@value, scope)
         # An alias of a generic type itself prints with its parameters, `Box(T)`.
         generic_base = t.is_a?(GenericClassType) || t.is_a?(GenericModuleType)
+        # Before the type system is installed a union's generic or proc members resolve to their bases only
+        # (`Box(Int8) | Box(UInt8)` merges to `Box(T)`), as in the branches above: that is not cached either, so the
+        # alias resolves to hosted's union once the hook is in (type_lookup.cr:217-229).
         @aliased_type_display = generic_base ? t.to_s : t.full_name
-        @aliased_type = t
+        @aliased_type = t unless @program.merge_hook.nil? && @value.is_a?(Union) && union_has_unresolved_member?(@value.as(Union))
         t
       end
+    end
+  end
+
+  # Whether a written union has a member a lookup before the type system resolves only to its base: a generic
+  # instance or a proc notation, at any depth.
+  def union_has_unresolved_member?(node : Union) : Bool
+    node.types.any? do |member|
+      member.is_a?(Generic) || member.is_a?(ProcNotation) || (member.is_a?(Union) && union_has_unresolved_member?(member.as(Union)))
     end
   end
 end
@@ -2050,6 +2061,37 @@ pub class UnionType < Type
     else
       false
     end
+  end
+
+  # Hosted UnionType#metaclass (types.cr 3569): a GenericClassInstanceMetaclassType of the union, made once.
+  def metaclass : UnionMetaclassType
+    if meta = @union_metaclass
+      return meta
+    end
+    meta = UnionMetaclassType.new(@program, self)
+    @union_metaclass = meta
+    meta
+  end
+
+  @union_metaclass : UnionMetaclassType? = nil
+end
+
+# The metaclass of a union, `typeof(x)` of a union-typed `x` (hosted GenericClassInstanceMetaclassType over a
+# UnionType, types.cr 3373). Its generic type is Union's metaclass, which gives its parents and its class methods;
+# its superclass is the union's (Value's) metaclass. It prints as `(A | B).class`.
+pub class UnionMetaclassType < MetaclassType
+  def initialize(program : SemanticProgram, instance_type : UnionType)
+    super(program, program, "Union:Class", instance_type)
+    union_meta = program.types["Union"].as(ModuleType).metaclass
+    value_meta = program.value_type.metaclass
+    @superclass = value_meta
+    parents.clear
+    parents << union_meta
+  end
+
+  # Hosted `delegate defs, macros, to: generic_type`.
+  def defs : Hash(String, Array(Def))
+    @program.types["Union"].as(ModuleType).metaclass.defs
   end
 end
 

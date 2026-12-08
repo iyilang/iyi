@@ -3533,10 +3533,11 @@ pub class MainVisitor < TypeNodeHost
       end
     elsif t.is_a?(ModuleType) && @in_type_args == 0 && !t.is_a?(LibType)
       set_type(node, t.as(ModuleType).metaclass)
-    elsif @in_type_args == 0 && t.is_a?(GenericInstanceType) && (meta = type_node_metaclass(t))
+    elsif @in_type_args == 0 && (t.is_a?(GenericInstanceType) || t.is_a?(UnionType)) && (meta = type_node_metaclass(t))
       # An alias of a generic instance (`Bytes` is `Slice(UInt8)`) in an expression names
       # the instance's metaclass, as any type does there (hosted main_visitor.cr:249-261,
       # check_type_in_type_args 4131-4137): `Bytes.new(4)` calls `Slice(UInt8).new`.
+      # An alias of a union (`alias AU = A | B`) names the union's metaclass the same way.
       set_type(node, meta)
     else
       set_type(node, t)

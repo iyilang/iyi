@@ -1362,7 +1362,7 @@ def orphan_steps():
     A wait the gate ends cannot end first."""
     if os.name != "nt" and not sys.platform.startswith("linux"):
         for label, name in (("73j", "a request after a worker died with its pipes held is answered"),
-                            ("73k", "a request the worker died holding, its pipes held, is refused")):
+                            ("73k", "a dead worker's request is refused while editor input continues")):
             print(f"step {label} {name}: unmeasured here, no process a worker starts holds its "
                   "stdout but on Windows (inherited) and Linux (through /proc)", flush=True)
         return
@@ -1426,13 +1426,13 @@ def orphan_steps():
     # verdict - the answer, and its code - is what judges it either way.
     gone_first = []
 
-    def kill_alone(worker):
+    def kill_alone(worker, wait=True):
         try:
             os.kill(worker, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
         except OSError:
             gone_first.append(worker)
         deadline = time.monotonic() + 10
-        while worker in children(o.proc.pid) and time.monotonic() < deadline:
+        while wait and worker in children(o.proc.pid) and time.monotonic() < deadline:
             time.sleep(0.1)
 
     # 73j. The worker dies inside a buffer's compile, with no request in
@@ -1465,10 +1465,30 @@ def orphan_steps():
             f.write(text)
         queued = o.request_nowait("textDocument/diagnostic", {"textDocument": {"uri": file_uri(slower)}})
         second, second_held = inside(mark)
+    traffic = {"sent": 0}
     if second:
-        kill_alone(second)
+        # Keep ordinary cancellation notifications arriving while the
+        # dead worker's stdout is held. Their IDs name no active request.
+        stop = threading.Event()
+        def send_traffic():
+            for _ in range(25):
+                if stop.is_set():
+                    break
+                try:
+                    o.send("$/cancelRequest", {"id": "already-finished"}, wait=False)
+                    traffic["sent"] += 1
+                except (OSError, ValueError):
+                    break
+                stop.wait(0.25)
+        kill_alone(second, wait=False)
+        sender = threading.Thread(target=send_traffic, daemon=True)
+        sender.start()
         started = time.monotonic()
-        refused = answer_within(o, queued, 10)
+        try:
+            refused = answer_within(o, queued, 6)
+        finally:
+            stop.set()
+            sender.join(2)
         refused_took = time.monotonic() - started
     for pid in left:
         try:
@@ -1492,11 +1512,11 @@ def orphan_steps():
          f"{len(held)} holder(s); "
          f"{'no answer' if after is None else 'an outline' if 'result' in after else json.dumps(after.get('error'))[:70]} "
          f"in {after_took:.1f} s{', the worker gone before the kill' if worker in gone_first else ''}")
-    step("73k", "a request the worker died holding, its pipes held, is refused",
-         bool(second) and bool(second_held) and refused is not None
+    step("73k", "a dead worker's request is refused while editor input continues",
+         bool(second) and bool(second_held) and traffic["sent"] > 0 and refused is not None
          and refused.get("error", {}).get("code") == -32603,
          "the held request's compile did not start within 30 s" if not second else
-         f"{len(second_held)} holder(s); "
+         f"{len(second_held)} holder(s), {traffic['sent']} notifications; "
          f"{'no answer' if refused is None else json.dumps(refused.get('error') or refused.get('result'))[:70]} "
          f"in {refused_took:.1f} s{', the worker gone before the kill' if second in gone_first else ''}")
 

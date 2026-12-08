@@ -68,7 +68,7 @@ import compiler/lower/class_var::{class_body_enter, class_body_leave, module_bod
 import compiler/lower/instance_var::{read_instance_var, self_argument}
 import compiler/lower/instance_var::{codegen_instance_var_read, codegen_pointerof_instance_var, store_instance_var}
 import compiler/syntax/ast::{FunDef}
-import compiler/syntax/ast::{Annotation}
+import compiler/syntax/ast::{Annotation, AnnotationDef}
 import compiler/syntax/ast::{Asm}
 import compiler/syntax/ast::{ProcPointer}
 import compiler/lower/asm::{codegen_asm}
@@ -837,9 +837,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # Unit initializers are separate nodes, assembled in dependency order.
     return
   end
-  if node.is_a?(Alias) || node.is_a?(Macro) || node.is_a?(Annotation)
+  if node.is_a?(Alias) || node.is_a?(Macro) || node.is_a?(Annotation) || node.is_a?(AnnotationDef)
     # The hosted `visit(Alias)` and `visit(Macro)`: nothing is emitted and the value is nil. The hosted
-    # `visit(Annotation)` (codegen.cr:838) emits nothing and returns without setting `@last`; the value is
+    # `visit(Annotation)` (codegen.cr:850) emits nothing and returns without setting `@last`; an `annotation`
+    # declaration has no codegen overload, so the visitor's default emits nothing for it either. The value is
     # nil here, which matters only where an annotation is the last node of a body, and a class or module body's
     # value is discarded.
     low.last = llvm_nil(low)

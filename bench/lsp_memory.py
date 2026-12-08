@@ -27,6 +27,7 @@ Set `IYI_LSP_TRACE=1` for per-process samples on that pull.
 """
 
 import collections
+from contextlib import ExitStack
 import json
 import os
 import subprocess
@@ -743,15 +744,34 @@ def admission_controls(argv):
         client = Client(argv, env={**os.environ, "IYI_LSP_MEMORY_TRACE": "1"})
         client.stderr_tail = collections.deque(client.stderr_tail)
 
-        def collect(ids):
-            waiting, answers = set(ids), {}
-            while waiting:
+        def collect(ids, verdict_version=None):
+            answers = {}
+            verdict = barrier = None
+            while True:
                 message = client.read_message()
                 rid = message.get("id")
-                if rid in waiting and ("result" in message or "error" in message):
+                response = "result" in message or "error" in message
+                if barrier is not None and rid == barrier and response:
+                    return answers
+                if rid in ids and response:
+                    if rid in answers:
+                        raise RuntimeError(f"duplicate reply for {rid}")
                     answers[rid] = message
-                    waiting.remove(rid)
-            return answers
+                if verdict_version is not None and message.get("method") == "textDocument/publishDiagnostics":
+                    params = message["params"]
+                    if params.get("uri") == uri and params.get("version") == verdict_version:
+                        if verdict is not None or params.get("diagnostics") != []:
+                            raise RuntimeError(f"duplicate or incorrect verdict for version {verdict_version}")
+                        verdict = params
+                if len(answers) == len(ids):
+                    if verdict_version is None:
+                        return answers
+                    if verdict is not None and barrier is None:
+                        # Drain through the next ordinary reply to catch a
+                        # duplicate. Neither this nor the outline publishes.
+                        barrier = client.request_nowait("textDocument/documentSymbol", doc)
+                    elif verdict is None:
+                        LAST["sent"] = f"outline received; waiting for version {verdict_version} diagnostics"
 
         try:
             client.send("initialize", {"rootUri": root.as_uri(), "capabilities": {}})
@@ -812,63 +832,60 @@ def admission_controls(argv):
                       "contentChanges": [{"range": {
                           "start": {"line": 0, "character": 10},
                           "end": {"line": 0, "character": 10}}, "text": "s"}]}
-            if sys.platform.startswith("linux") and len(victims) == 1:
-                # Keep the dead worker's stdout open so the proxy must
-                # discover the death when it tries to post the change.
-                marker = root / "holder-ready"
-                holder = subprocess.Popen(
-                    ["sh", "-c",
-                     'exec 3>"/proc/$1/fd/1"; printf ready > "$2"; IFS= read -r hold',
-                     "sh", str(victims[0]), str(marker)],
-                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                suspended = False
-                try:
-                    deadline = time.monotonic() + 10
-                    while not marker.exists() and holder.poll() is None and time.monotonic() < deadline:
-                        time.sleep(0.01)
-                    if not marker.exists():
-                        raise RuntimeError("worker pipe holder did not start")
-                    os.kill(client.proc.pid, signal.SIGSTOP)
-                    suspended = True
-                    os.kill(victims[0], signal.SIGKILL)
-                    stat = Path(f"/proc/{victims[0]}/stat")
-                    deadline = time.monotonic() + 10
-                    while (stat.exists() and
-                           stat.read_text().rsplit(")", 1)[1].split()[0] != "Z" and
-                           time.monotonic() < deadline):
-                        time.sleep(0.01)
-                    if stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] != "Z":
-                        raise RuntimeError("worker did not exit after SIGKILL")
-                    ids = client.write_batch([
-                        ("textDocument/didChange", change, False),
-                        ("textDocument/documentSymbol", doc, True),
-                    ])
-                    os.kill(client.proc.pid, signal.SIGCONT)
-                    suspended = False
-                    verdict = client.diagnostics(uri)
-                    reply = collect(ids)[ids[0]]
-                finally:
-                    if suspended:
-                        os.kill(client.proc.pid, signal.SIGCONT)
-                    holder.stdin.close()
+            if len(victims) != 1:
+                raise RuntimeError(f"expected one worker for this client, found {victims}")
+            worker = victims[0]
+            frames = [("textDocument/didChange", change, False),
+                      ("textDocument/documentSymbol", doc, True)]
+            with ExitStack() as held:
+                if sys.platform.startswith("linux"):
+                    # Like a child inheriting the handles: a write can
+                    # succeed, and EOF need not announce the worker's death.
+                    for fd, mode in ((0, os.O_RDONLY), (1, os.O_WRONLY)):
+                        held.callback(os.close, os.open(f"/proc/{worker}/fd/{fd}", mode | os.O_NONBLOCK))
+                if os.name == "posix":
+                    # Stop the worker, not the proxy. The change must have
+                    # reached the live worker's pipe while it could not read.
+                    os.kill(worker, signal.SIGSTOP)
+                    stopped = True
                     try:
-                        holder.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        holder.kill()
-                        holder.wait(timeout=5)
-                names = [item["name"] for item in reply.get("result") or []]
-                step("a dead worker's deferred incremental edit applies once",
-                     names == ["anchors"] and verdict.get("version") == 4,
-                     f"outline {names}, verdict version {verdict.get('version')}")
-            else:
-                for pid in victims:
-                    os.kill(pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
-                client.send("textDocument/didChange", change, wait=False)
-                reply = client.send("textDocument/documentSymbol", doc)
-                names = [item["name"] for item in reply.get("result") or []]
-                step("a worker death preserves the following incremental edit",
-                     len(victims) == 1 and names == ["anchors"],
-                     f"{len(victims)} worker killed, outline {names}")
+                        deadline = time.monotonic() + 10
+                        while True:
+                            if sys.platform.startswith("linux"):
+                                state = Path(f"/proc/{worker}/stat").read_text().rsplit(")", 1)[1].split()[0]
+                            else:
+                                state = subprocess.check_output(
+                                    ["ps", "-o", "state=", "-p", str(worker)], text=True).strip()
+                            if state.startswith("T"):
+                                break
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError(f"worker {worker} never stopped")
+                            time.sleep(0.01)
+                        start = len(client.stderr_tail)
+                        ids = client.write_batch(frames)
+                        prefix = f"event=write-start worker={worker} kind="
+                        deadline = time.monotonic() + 10
+                        while True:
+                            trace = "\n".join(list(client.stderr_tail)[start:])
+                            _, change_write, after = trace.partition(prefix + "turn method=textDocument/didChange")
+                            if change_write and prefix + "fence method=iyi/proxy/fence" in after:
+                                break
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError(f"worker {worker} was not written the change and fence")
+                            time.sleep(0.01)
+                        os.kill(worker, signal.SIGKILL)
+                        stopped = False
+                    finally:
+                        if stopped and worker in workers(client.proc.pid, {image}):
+                            os.kill(worker, signal.SIGCONT)
+                else:
+                    os.kill(worker, signal.SIGTERM)
+                    ids = client.write_batch(frames)
+                # Either the push or the outline may arrive first.
+                answers = collect(ids, verdict_version=4)
+            names = [item["name"] for item in answers[ids[0]].get("result") or []]
+            step("worker recovery publishes the unread edit and applies it once",
+                 names == ["anchors"], f"outline {names}, one clean verdict for version 4")
             client.send("textDocument/didSave", doc, wait=False)
             saved = client.diagnostics(uri)
             step("a save after worker recovery keeps the buffer version",
@@ -1314,6 +1331,13 @@ def main():
     measured = rss_mb(os.getpid()) > 0
     if not direct:
         admission_negative()
+    if "--controls-only" in sys.argv:
+        if direct:
+            raise SystemExit("the admission controls need the proxy")
+        admission_controls(argv)
+        if FAILURES:
+            sys.exit(1)
+        return
     if "--workspace-only" in sys.argv:
         workspace_gate(argv, measured, direct)
         if FAILURES:

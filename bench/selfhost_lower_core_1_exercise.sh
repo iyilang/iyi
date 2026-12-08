@@ -412,23 +412,46 @@ else
   status=1
 fi
 
-# Hosted codegen.cr:315-316 gives the program's entry function the root expression's type, and the prelude's main calls
-# it through codegen_call_or_invoke with that function's own type (`call func`), not the void the lib declares. A
-# seven-Int64 tuple root that is called as void is a wrong call in `main`; under the full prelude it crashed at exit.
-main_ret_check() {
-  "$IYI" build -o "$WORK_NATIVE/port-main-ret$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/main-ret.build.log" 2>&1 || { cat "$WORK/main-ret.build.log"; return 2; }
-  "$WORK/port-main-ret$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_main_ret_tuple.iyi" "$WORK_NATIVE/lower_main_ret_tuple.oracle.ll" > "$WORK/main-ret.out" 2> "$WORK/main-ret.err" || { cat "$WORK/main-ret.err"; return 2; }
-  awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/main-ret.out"
+# Hosted codegen.cr:315-316 gives `__iyi_main` the root expression's type, and the prelude's main calls it through
+# codegen_call_or_invoke with that function's own type (`call func`), not the void LibIyiMain declares. Under the iyi
+# prelude the port called it as void, so a seven-Int64 tuple root crashed at exit (--prelude empty took another path
+# and was already right; its fixtures run in the pipeline gate). The check builds compile_native, emits
+# lower_main_ret_tuple under the iyi prelude, and requires the call's result type in `main` to be the define's and
+# hosted's; on a host that runs its own target, the program must also run to hosted's status and output.
+main_ret_type() { # main_ret_type FILE: the result type of __iyi_main's define and of its call, one per line
+  awk '/^define .*@__iyi_main\(/ { s = $0; sub(/ @__iyi_main\(.*/, "", s); sub(/^define (internal )?(iyicc )?/, "", s); print "define " s }
+       / call .*@__iyi_main\(/ { s = $0; sub(/.* call (iyicc )?/, "", s); sub(/ (\(i32, ptr\) )?@__iyi_main\(.*/, "", s); print "call " s }' "$1"
 }
-echo "== 2c0. The program's entry is called with its own result type, identical to hosted"
+main_ret_check() {
+  local t=aarch64-apple-darwin
+  [ "$HOST_ID" = linux-x86_64 ] && t=x86_64-unknown-linux-gnu
+  local fixture="$REPO_NATIVE/bench/fixtures/lower_main_ret_tuple.iyi"
+  if [ ! -s "$WORK/main-ret.hosted.ll" ]; then
+    IYI_PATH="$REPO_NATIVE/src" "$IYI" build --cross-compile --target "$t" --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/main-ret.hosted.o" "$fixture" > "$WORK/main-ret.hosted.log" 2>&1 || { cat "$WORK/main-ret.hosted.log"; return 2; }
+  fi
+  "$IYI" build -o "$WORK_NATIVE/main-ret-cn$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/main-ret.build.log" 2>&1 || { cat "$WORK/main-ret.build.log"; return 2; }
+  IYI_PATH="$REPO_NATIVE/src" "$WORK/main-ret-cn$EXE" "$fixture" -o "$WORK_NATIVE/main-ret.port.ir" --pipeline typed --prelude --emit ir --target "$t" > "$WORK/main-ret.port.log" 2>&1 || { cat "$WORK/main-ret.port.log"; return 2; }
+  main_ret_type "$WORK/main-ret.hosted.ll" > "$WORK/main-ret.hosted.types"
+  main_ret_type "$WORK/main-ret.port.ir" > "$WORK/main-ret.port.types"
+  # Hosted: one define and one call, both the tuple; a hosted module of another shape is no verdict.
+  awk 'NR == 1 { d = $0; sub(/^define /, "", d) } NR == 2 { c = $0; sub(/^call /, "", c) } END { exit !(NR == 2 && d ~ /^%"Tuple\(Int64, / && c == d) }' "$WORK/main-ret.hosted.types" || { echo "  hosted __iyi_main shape:"; cat "$WORK/main-ret.hosted.types"; return 2; }
+  cmp -s "$WORK/main-ret.hosted.types" "$WORK/main-ret.port.types" || { echo "decisive: the port's __iyi_main define/call types: $(tr '\n' ';' < "$WORK/main-ret.port.types")"; return 1; }
+  case "$HOST_ID" in linux-x86_64|darwin-arm64) ;; *) return 0 ;; esac
+  IYI_PATH="$REPO_NATIVE/src" "$IYI" build -o "$WORK_NATIVE/main-ret.hosted$EXE" "$fixture" > "$WORK/main-ret.hosted-exe.log" 2>&1 || { cat "$WORK/main-ret.hosted-exe.log"; return 2; }
+  IYI_PATH="$REPO_NATIVE/src" "$WORK/main-ret-cn$EXE" "$fixture" -o "$WORK_NATIVE/main-ret.port$EXE" --pipeline typed --prelude --target "$t" > "$WORK/main-ret.port-exe.log" 2>&1 || { cat "$WORK/main-ret.port-exe.log"; return 2; }
+  local hs=0 ps=0
+  "$WORK/main-ret.hosted$EXE" > "$WORK/main-ret.hosted.out" 2>&1 || hs=$?
+  "$WORK/main-ret.port$EXE" > "$WORK/main-ret.port.out" 2>&1 || ps=$?
+  [ "$hs" = "$ps" ] && cmp -s "$WORK/main-ret.hosted.out" "$WORK/main-ret.port.out" || { echo "decisive: hosted status $hs, port status $ps"; return 1; }
+}
+echo "== 2c0. Under the iyi prelude, __iyi_main is called with its own result type, as hosted"
 if main_ret_check; then
-  echo "  lower_main_ret_tuple: IR identical to hosted"
+  echo "  lower_main_ret_tuple: the call in main has hosted's result type; the program runs to hosted's result where the host runs it"
   prove_mutation "a lib call to a fun the module defines takes the lib's declared type" "$REPO/src/compiler/lower/call.iyi" \
     '      fn_type = func.as(Function).fn_type' \
     '      fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' -- main_ret_check || status=1
 else
-  echo "FAIL: lower_main_ret_tuple differs from hosted"
-  awk 'NR<=12' "$WORK/main-ret.err" "$WORK/main-ret.out" "$WORK/main-ret.build.log"
+  echo "FAIL: lower_main_ret_tuple's __iyi_main call differs from hosted, or its program does not run to hosted's result"
   status=1
 fi
 

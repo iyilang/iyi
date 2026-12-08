@@ -1439,8 +1439,12 @@ describe "Semantic: a package's modules, one name in every build" do
 
   # The old name is answered only where a lookup reaches the root, as it was:
   # a generic's own `T` stops the walk there, so a package module `t.iyi`
-  # does not become what `T` means inside `Box(T)`.
-  it "leaves a type parameter named like a package module alone" do
+  # does not become what `T` means inside `Box(T)`. And a type declared with
+  # its module's own name is a type in that module, `Repro::Fraction::Fraction`,
+  # not the module by its old spelling: the warning landed on the declaration,
+  # and `iyi fix` turned it into `struct Repro::Fraction`, which broke every
+  # importer (#318).
+  it "leaves a type parameter or a type named like a package module alone" do
     with_tempdir("iyi_package_type_parameter") do
       File.write("iyi.mod", "module example.test/x/kit\n")
       File.write("t.iyi", "module t\n\npub def one : Int32\n  1\nend\n")
@@ -1448,13 +1452,7 @@ describe "Semantic: a package's modules, one name in every build" do
       _, compiler = compile_iyi_package_file("inside.iyi")
       compiler.warnings.infos.join.should_not contain("`T` is")
     end
-  end
 
-  # A type declared with its module's own name is a type in that module,
-  # `Repro::Fraction::Fraction`, and not the module by its old spelling: the
-  # warning landed on the declaration, and `iyi fix` turned it into `struct
-  # Repro::Fraction`, which broke every importer (#318).
-  it "leaves a type named like its own package module alone, where it is declared and used" do
     with_tempdir("iyi_package_own_name") do
       File.write("iyi.mod", "module repro\n")
       File.write("fraction.iyi", <<-IYI)

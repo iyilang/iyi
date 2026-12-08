@@ -9070,9 +9070,20 @@ pub class MainVisitor < TypeNodeHost
   # lookup_matches_in(GenericType) over `including_types`); a generic class without any stays itself.
   def generic_class_receiver(receiver : Type) : Type
     return TypeIndirection.remove_indirection(receiver) unless receiver.is_a?(UnionType)
+    written = receiver.as(UnionType).union_types
     members = [] of Type
-    receiver.as(UnionType).union_types.each do |member|
-      members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)
+    written.each do |member|
+      unless member.is_a?(GenericClassType)
+        members << member
+        next
+      end
+      expanded = TypeIndirection.remove_indirection(member)
+      (expanded.is_a?(UnionType) ? expanded.as(UnionType).union_types : [expanded]).each do |inc|
+        # An instance the receiver already holds as its virtual type (`Gb(Char)+` when `Sub < Gb(Char)`) is
+        # dispatched there; a second arm for the bare instance would give a result the call's type does not hold.
+        covered = written.any? { |other| other.is_a?(VirtualType) && other.as(VirtualType).base_type == inc }
+        members << inc unless covered
+      end
     end
     # Hosted lookup_matches_in(UnionType) looks each member up on its own, so the members stay a union
     # (type_merge_union_of), not merged into their superclass's virtual type.

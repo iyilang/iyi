@@ -562,8 +562,24 @@ pub class ArgRestriction
   # Hosted Type#restrict(Generic) (restrictions.cr 1006-1013), reached for a type that is not an instance of the
   # written generic (GenericInstanceType#restrict(Generic) `return super`, 1194): the type meets `G(...)` when one of
   # its parents does, non-generic modules left out (`Kid` with `include Named(Int32)` meets `Named(T)`, T bound to
-  # Int32). A virtual or union argument is not walked here.
+  # Int32). A union argument is its members each restricted, the ones that meet it merged (hosted UnionType#restrict(Generic),
+  # restrict_type_or_fun_or_generic, 1135-1148); the first that binds the free variables keeps its bindings. A virtual
+  # argument is not walked here.
   def self.restrict_generic_parents(ts : TypeSystem, scope : ModuleType, node : Generic, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
+    if arg_type.is_a?(UnionType)
+      matched = [] of Type
+      arg_type.as(UnionType).union_types.each do |member|
+        trial = bound.dup
+        attempt = ArgRestriction.restrict_argument(ts, scope, node, member, owner, free, trial, self_type)
+        return attempt if attempt.error
+        if taken = attempt.type
+          trial.each { |name, bound_type| bound[name] = bound_type } if matched.empty?
+          matched << taken
+        end
+      end
+      return RestrictResult.no_match if matched.empty?
+      return RestrictResult.matched(TypeMerge.merge_all(ts.program, matched))
+    end
     parents : Array(Type)
     if arg_type.is_a?(GenericInstanceType)
       parents = arg_type.as(GenericInstanceType).parents

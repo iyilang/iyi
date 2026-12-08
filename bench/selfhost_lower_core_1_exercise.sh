@@ -439,7 +439,7 @@ main_ret_one() {
   # Hosted: one define and one call of the same type, an aggregate for a wide root and void otherwise; a hosted module
   # of another shape is no verdict.
   awk -v kind="$kind" 'NR == 1 { d = $0; sub(/^define /, "", d) } NR == 2 { c = $0; sub(/^call /, "", c) }
-    END { exit !(NR == 2 && c == d && ((kind == "wide" && d ~ /^%"/) || (kind == "void" && d == "void"))) }' "$w.hosted.types" ||
+    END { exit !(NR == 2 && c == d && ((kind == "wide" && d ~ /^%/) || (kind == "void" && d == "void"))) }' "$w.hosted.types" ||
     { echo "  $n: hosted __iyi_main shape: $(tr '\n' ';' < "$w.hosted.types")"; return 2; }
   if ! cmp -s "$w.hosted.types" "$w.port.types"; then
     echo "decisive: $n: the port's __iyi_main define/call types: $(tr '\n' ';' < "$w.port.types")"

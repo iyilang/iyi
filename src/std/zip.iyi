@@ -1,3 +1,74 @@
+# Reads and writes ZIP archives, in memory or in a file, with stored,
+# deflate, bzip2, LZMA, xz and Zstandard entries.
+#
+# ```iyi
+# import std/zip::{ZipReader, ZipWriter, ZipEntry, ZipMethod}
+# import std/io::{Memory}
+# import std/time::{Time}
+#
+# buf = Memory.new
+# zip = ZipWriter.new(buf)
+# zip.add("hello.txt", "hello " * 10, modified: Time.utc(2024, 1, 2))
+# zip.add("raw.bin", "abc", ZipMethod::Stored, modified: Time.utc(2024, 1, 2))
+# zip.add_directory("docs", modified: Time.utc(2024, 1, 2))
+# zip.finish
+#
+# archive = ZipReader.open(buf.to_s).or_panic
+# archive.entries.map(&.name) # => ["hello.txt", "raw.bin", "docs/"]
+# entry = archive.find("hello.txt").as(ZipEntry)
+# entry.compressed_size < entry.size # => true
+# archive.read(entry).or_panic       # => "hello hello hello hello hello hello hello hello hello hello "
+# archive.find("missing")            # => nil
+# ```
+#
+# The names to reach for:
+#
+# * `ZipReader.open`: an archive from a `String`, or from a file opened
+#   for reading, which is read only where needed. It reads the central
+#   directory at the end of the archive; `entries` and `find` list it.
+# * `ZipReader#read` for an entry's whole content, `ZipReader#open` for a
+#   `ZipEntryReader` that gives it a piece at a time.
+# * `ZipReader#extract`: every entry written under a directory.
+# * `ZipWriter`: writes entries to any `IyiIO` without seeking; `finish`
+#   writes the central directory.
+# * `ZipEntry`: one entry's name, sizes, CRC-32, method and time.
+#
+# Reading takes stored (0), deflate (8), bzip2 (12), LZMA (14), Zstandard
+# (93) and xz (95) entries, UTF-8 and code page 437 names, data
+# descriptors and ZIP64. Writing gives stored, deflate, bzip2 and
+# Zstandard (`ZipMethod`), and ZIP64 wherever a size, offset or count
+# needs it. Every entry's CRC-32 and size are checked as it is read.
+# Times are MS-DOS times: two-second steps, no zone, answered as a `Time`
+# in UTC whose wall clock is what was written.
+#
+# How it fails: anything wrong with an archive is a `ZipError` value from
+# `open`, `read`, `extract` and `ZipEntryReader#read`: not a zip, cut
+# short, a split archive, an encrypted entry or one in a method not read,
+# a local header that disagrees with the directory, a CRC-32 or size
+# that does not match. A wrong call panics: an entry from another
+# archive, a `ZipWriter` name that is empty, absolute, holds a `\` or is
+# already written, an `add` after `finish`.
+#
+# Zip bombs: give `ZipReader.open` a *limit* and an archive whose entries
+# declare more than that in all is refused before anything is read; an
+# entry that inflates past the size the directory declares is refused as
+# it does. Entries whose data overlap (the overlapping-file zip bomb) are
+# refused too.
+#
+# Path safety on extract: `extract` checks every name before it writes
+# anything, and refuses the whole archive if one is absolute, has a `..`
+# part, or holds a `\` or `:` ("zip slip"), so it never writes outside
+# the directory. `ZipReader.unsafe_name` gives the same verdict. Files
+# already there are written over; symbolic links and Unix permissions
+# are not made.
+#
+# Not done: encryption, the other methods (deflate64, PPMd and the rest),
+# writing LZMA or xz, split archives, extended timestamps, and appending
+# to an archive. For streaming archives see std/tar.
+
+@[Unsafe("headers are read through raw byte pointers into the archive's bytes")]
+module std/zip
+
 # ZIP archives (PKWARE's APPNOTE.TXT 6.3.10), read and written in iyi,
 # with the DEFLATE of `std/compress`, the bzip2 of `std/bzip2`, the
 # Zstandard of `std/zstd`, the LZMA and xz of `std/xz`, and the CRC-32 of
@@ -104,9 +175,6 @@
 # (self-extracting) are read only if their offsets count from the start
 # of the file.
 
-@[Unsafe("headers are read through raw byte pointers into the archive's bytes")]
-module std/zip
-
 import std/compress::{Deflate, Deflater, Inflater, Envelope}
 import std/bzip2::{Bzip2, Bzip2Reader}
 import std/zstd::{Zstd, ZstdReader}
@@ -117,19 +185,29 @@ import std/file::{File}
 import std/dir::{Dir}
 
 # What is wrong with an archive or an entry: `message` is the sentence,
-# which says which entry where there is one.
+# which says which entry where there is one. `to_s` and `inspect` show
+# it.
+#
+# ```iyi
+# import std/zip::{ZipReader, ZipError}
+#
+# ZipReader.open("junk").as(ZipError).message # => "zip: there is no end of central directory record: not a zip archive, or one cut short"
+# ```
 pub struct ZipError
   getter message : String
 
+  # An error carrying *message*.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for ZipError
+  # The message, as `to_s` gives it.
   def message : String
     @message
   end
@@ -143,7 +221,26 @@ pub enum ZipMethod
   Zstandard = 93
 end
 
-# One entry of the central directory.
+# One entry of the central directory, from `ZipReader#entries` or
+# `ZipReader#find`.
+#
+# ```iyi
+# import std/zip::{ZipReader, ZipWriter, ZipEntry}
+# import std/time::{Time}
+# import std/io::{Memory}
+#
+# buf = Memory.new
+# zip = ZipWriter.new(buf)
+# zip.add("a.txt", "aaaaaaaaaa", modified: Time.utc(2024, 1, 2, 3, 4, 6))
+# zip.finish
+#
+# entry = ZipReader.open(buf.to_s).or_panic.entries[0]
+# entry.size           # => 10
+# entry.method_name    # => "deflate"
+# entry.crc32.to_s(16) # => "4c11cdf0"
+# entry.modified.to_s  # => "2024-01-02 03:04:06 UTC"
+# entry.directory?     # => false
+# ```
 pub class ZipEntry
   # The name as the archive's directory holds it, decoded to UTF-8.
   getter name : String
@@ -151,7 +248,9 @@ pub class ZipEntry
   getter raw_name : String
   # The uncompressed size.
   getter size : Int64
+  # The compressed size: the bytes the entry's data takes in the archive.
   getter compressed_size : Int64
+  # The CRC-32 of the uncompressed content, as the directory gives it.
   getter crc32 : UInt32
   # The method number: 0 stored, 8 deflate, 12 bzip2, 14 LZMA, 93
   # Zstandard, 95 xz; any other is listed and refused when the entry is
@@ -159,16 +258,21 @@ pub class ZipEntry
   getter method : Int32
   # The general purpose bit flags.
   getter flags : Int32
+  # The modification time: MS-DOS's wall clock, in two-second steps, as
+  # a UTC `Time`.
   getter modified : Time
   # Where the entry's local header is, from the start of the archive.
   getter offset : Int64
+  # The entry's comment, its bytes as written; "" when there is none.
   getter comment : String
   @zip64 : Bool
 
+  # An entry as the central directory gives it; `ZipReader` makes these.
   def initialize(@name : String, @raw_name : String, @size : Int64, @compressed_size : Int64, @crc32 : UInt32, @method : Int32,
                  @flags : Int32, @modified : Time, @offset : Int64, @comment : String, @zip64 : Bool)
   end
 
+  # Whether the entry is a directory: its name ends in `/`.
   def directory? : Bool
     @name.ends_with?("/")
   end
@@ -378,17 +482,40 @@ end
 
 # An archive's entries, read from its central directory.
 #
-# ```
-# zip = ZipReader.open(File.read("a.zip"))!
-# zip.entries.each { |e| puts "#{e.name} #{e.size}" }
+# ```iyi
+# import std/zip::{ZipReader, ZipWriter}
+# import std/io::{Memory}
+# import std/time::{Time}
+#
+# buf = Memory.new
+# writer = ZipWriter.new(buf)
+# writer.add("README", "read me", modified: Time.utc(2024, 1, 2))
+# writer.finish("built today")
+#
+# zip = ZipReader.open(buf.to_s).or_panic
+# zip.comment # => "built today"
+# text = ""
 # if readme = zip.find("README")
-#   text = zip.read(readme)!
+#   text = zip.read(readme).or_panic
 # end
+# text                                         # => "read me"
+# ZipReader.open(buf.to_s, 3).is_a?(ZipReader) # => false
+# ```
+#
+# From a file on disk, read only where needed, and extracted:
+#
+# ```iyi compile
+# import std/zip::{ZipReader}
+# import std/file::{File}
+#
+# zip = ZipReader.open(File.open("a.zip")).or_panic
+# zip.extract("out").or_panic
 # ```
 pub class ZipReader
   # `open` without a limit.
   NO_LIMIT = 9223372036854775807_i64
 
+  # The entries, in the central directory's order.
   getter entries : Array(ZipEntry)
   # The archive's comment, its bytes as written.
   getter comment : String
@@ -537,6 +664,14 @@ pub class ZipReader
   end
 
   # Why *name* may not be written under a directory, or nil when it may.
+  #
+  # ```iyi
+  # import std/zip::{ZipReader}
+  #
+  # ZipReader.unsafe_name("docs/a.txt")  # => nil
+  # ZipReader.unsafe_name("../a.txt")    # => "the name climbs out with .."
+  # ZipReader.unsafe_name("/etc/passwd") # => "the name is absolute"
+  # ```
   def self.unsafe_name(name : String) : String?
     return "the name is empty" if name.empty?
     return "the name is absolute" if name.starts_with?("/")
@@ -778,6 +913,28 @@ end
 # that inflates past the size the directory declares is refused at the
 # read that would pass it.
 #
+# ```iyi
+# import std/zip::{ZipReader, ZipWriter, ZipError}
+# import std/io::{Memory}
+# import std/time::{Time}
+#
+# buf = Memory.new
+# writer = ZipWriter.new(buf)
+# writer.add("big.txt", "line\n" * 1000, modified: Time.utc(2024, 1, 2))
+# writer.finish
+#
+# zip = ZipReader.open(buf.to_s).or_panic
+# stream = zip.open(zip.entries[0]).or_panic
+# total = 0
+# loop do
+#   piece = stream.read(1024)
+#   break if piece.is_a?(ZipError) || piece == ""
+#   total += piece.bytesize
+# end
+# total            # => 5000
+# stream.finished? # => true
+# ```
+#
 # Each method's decoder is the module's that has it: `Inflater` from
 # std/compress, `Bzip2Reader` from std/bzip2, `ZstdReader` from std/zstd,
 # and `XzReader` from std/xz for xz and, as a .lzma file, for LZMA. The
@@ -937,15 +1094,25 @@ end
 # An archive written to an `IyiIO`, an entry at a time, the central
 # directory at `finish`.
 #
+# ```iyi
+# import std/zip::{ZipReader, ZipWriter, ZipMethod}
+# import std/io::{Memory}
+# import std/time::{Time}
+#
+# buf = Memory.new
+# zip = ZipWriter.new(buf)
+# day = Time.utc(2024, 1, 2)
+# zip.add("README", "read me", modified: day)
+# zip.add("photo.jpg", "\xff\xd8\xff", ZipMethod::Stored, modified: day)
+# zip.add("log.txt", "x" * 1000, ZipMethod::Zstandard, modified: day)
+# zip.add("from-io.txt", Memory.new("streamed"), modified: day)
+# zip.add_directory("empty", modified: day)
+# zip.finish
+#
+# ZipReader.open(buf.to_s).or_panic.entries.map(&.method_name) # => ["deflate", "stored", "Zstandard", "deflate", "stored"]
 # ```
-# File.open("out.zip", "w") do |io|
-#   zip = ZipWriter.new(io)
-#   zip.add("README", text)
-#   zip.add("photo.jpg", jpeg, ZipMethod::Stored)
-#   zip.add_directory("empty")
-#   zip.finish
-# end
-# ```
+#
+# *modified* defaults to the clock's now, in local time.
 #
 # What is wrong with the calls is a panic: a name that is empty, longer
 # than 65,535 bytes, absolute or holding a `\` (APPNOTE 4.4.17), or

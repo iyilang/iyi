@@ -1,3 +1,54 @@
+# Decompresses .xz files and legacy .lzma files (LZMA and LZMA2), whole or
+# a piece at a time.
+#
+# ```iyi
+# import std/xz::{Xz, XzFormat, XzError}
+#
+# # A .xz file holding "hello, xz", with a CRC32 check.
+# file = "\xfd7zXZ\x00\x00\x01i\"\xde6\x02\x00!\x01\x16\x00\x00\x00t/\xe5\xa3\x01\x00\x08hello, xz" +
+#        "\x00\x00\x00\x00[\xadd4\x00\x01\x1d\t\x93a6\xa6\x90B\x99\r\x01\x00\x00\x00\x00\x01YZ"
+# Xz.decompress(file)                       # => "hello, xz"
+# Xz.decompress(file[0, 30]).is_a?(XzError) # => true
+#
+# lzma = "]\x00\x00\x80\x00\xff\xff\xff\xff\xff\xff\xff\xff\x004\x19I\xee\x8d\xef\x8cjW\x93\xf0\xc5S\xd9e\xff\xfd\x9b\xa0\x00"
+# Xz.decompress(lzma, XzFormat::Lzma) # => "hello, lzma"
+# ```
+#
+# A compressed stream is a `String` whose bytes are the stream. The names
+# to reach for:
+#
+# * `Xz.decompress`: a whole .xz file (every stream in it) or .lzma file.
+# * `XzReader`: reads a stream a piece at a time, pulling compressed bytes
+#   from a block, for a large file or a network body.
+# * `XzFormat`: which of the two files the bytes are.
+#
+# Everything the .xz format checks is checked: block and index CRCs, the
+# block check (none, CRC32, CRC64 or SHA-256), the sizes the headers
+# give, the index against the blocks and the footer against the header.
+# Filters read are LZMA2 with, before it, delta and x86 BCJ; the other
+# BCJ filters are refused. Bytes after the last stream that are neither
+# zero padding nor another stream are refused, as `xz` refuses them.
+#
+# How it fails: anything wrong with the stream, a stream that ends early,
+# or a dictionary past the limit is an `XzError` value, from both
+# `Xz.decompress` and `XzReader#read`. Only a caller's own mistake panics:
+# a read of fewer than 1 byte, or a dictionary limit outside 4 KiB to
+# 1.5 GiB.
+#
+# Memory and decompression bombs: the dictionary a stream names is the
+# memory a reader keeps, so a stream naming one past *dict_limit*
+# (`XzReader::DICT_LIMIT`, 64 MiB, by default) is refused before anything
+# is allocated for it. `XzReader` keeps the dictionary and what waits to
+# be read whatever the output's size; read from it and stop when you
+# have had enough to cap the output. `Xz.decompress` has no output limit.
+#
+# This module only decompresses: it cannot write .xz or .lzma. It reads a
+# multi-block file's blocks one after another and does not seek through
+# the index. For gzip see std/compress, for Zstandard std/zstd.
+
+@[Unsafe("the decoder reads its input and window through byte buffers it allocates and indexes itself")]
+module std/xz
+
 # LZMA and LZMA2 decompression, and the two files they travel in: the
 # .xz container (The .xz File Format, version 1.0.4, Tukaani project,
 # 2009-08-27, which 1.2.1 restates) and the legacy .lzma file that LZMA
@@ -69,27 +120,34 @@
 # Strings are the byte type here, as everywhere in `src/std`: a
 # compressed stream is a `String` whose bytes are the stream.
 
-@[Unsafe("the decoder reads its input and window through byte buffers it allocates and indexes itself")]
-module std/xz
-
 import std/int
 import std/digest::{CRC32, CRC64, SHA256}
 
 # What `XzReader#read` and `Xz.decompress` answer for a stream they cannot
 # read: one that is corrupt, whose check or index or sizes do not match,
-# that ends early, or whose dictionary is past the caller's limit.
+# that ends early, or whose dictionary is past the caller's limit. `to_s`
+# and `inspect` show `message`.
+#
+# ```iyi
+# import std/xz::{Xz, XzError}
+#
+# Xz.decompress("not xz").as(XzError).message # => "xz: the stream is shorter than its header"
+# ```
 pub struct XzError
   getter message : String
 
+  # An error carrying *message*.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for XzError
+  # The message, as `to_s` gives it.
   def message : String
     @message
   end
@@ -1586,12 +1644,24 @@ end
 # from the block, the decompressed ones go out through `read`, and memory
 # stays at the stream's dictionary and what is waiting to be read.
 #
-# ```
-# xz = XzReader.new { file.read_bytes(65536) }
-# while (piece = xz.read(65536)!) != ""
-#   ...
+# ```iyi
+# import std/xz::{XzReader, XzFormat, XzError}
+#
+# lzma = "]\x00\x00\x80\x00\xff\xff\xff\xff\xff\xff\xff\xff\x004\x19I\xee\x8d\xef\x8cjW\x93\xf0\xc5S\xd9e\xff\xfd\x9b\xa0\x00"
+# chunks = [lzma[0, 10], lzma[10, 24]]
+# reader = XzReader.new(XzFormat::Lzma) { chunks.shift? }
+# text = ""
+# loop do
+#   piece = reader.read(4096)
+#   break if piece.is_a?(XzError) || piece == ""
+#   text += piece
 # end
+# text             # => "hello, lzma"
+# reader.finished? # => true
 # ```
+#
+# Stopping once the output passes a cap is how a reader bounds what an
+# untrusted stream may expand to.
 pub class XzReader
   # The largest dictionary a stream may name unless the caller says
   # otherwise: 64 MiB, what `xz -9` and `xz -9e` write.
@@ -1642,6 +1712,15 @@ pub class XzReader
   end
 end
 
+# .xz and .lzma decompression of whole strings.
+#
+# ```iyi
+# import std/xz::{Xz, XzFormat}
+#
+# lzma = "]\x00\x00\x80\x00\xff\xff\xff\xff\xff\xff\xff\xff\x004\x19I\xee\x8d\xef\x8cjW\x93\xf0\xc5S\xd9e\xff\xfd\x9b\xa0\x00"
+# Xz.decompress(lzma, XzFormat::Lzma) # => "hello, lzma"
+# Xz.decompress(lzma).is_a?(String)   # => false
+# ```
 pub struct Xz
   # The bytes *data* decompresses to - every stream of a .xz file, or the
   # one of a .lzma file - or the `XzError` `XzReader` would answer.

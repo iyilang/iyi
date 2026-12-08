@@ -1,3 +1,48 @@
+# Compresses and decompresses bzip2 data, whole or (reading) a piece at a
+# time.
+#
+# ```iyi
+# import std/bzip2::{Bzip2, Bzip2Error}
+#
+# text = "bzip2 " * 200
+# packed = Bzip2.compress(text)
+# packed[0, 4]                                    # => "BZh9"
+# packed.bytesize < text.bytesize                 # => true
+# Bzip2.decompress(packed) == text                # => true
+# Bzip2.decompress("nope").as(Bzip2Error).message # => "bzip2: not a bzip2 stream"
+# ```
+#
+# A compressed stream is a `String` whose bytes are the stream. The names
+# to reach for:
+#
+# * `Bzip2.compress(data, level)`: one stream; *level* 1 to 9 is the block
+#   size in hundreds of kilobytes, as `bzip2 -1` to `-9`, 9 the default.
+#   The output reads back with any bzip2, though its bytes are not
+#   libbzip2's.
+# * `Bzip2.decompress`: every stream of a whole string.
+# * `Bzip2Reader`: reads a stream a piece at a time, pulling compressed
+#   bytes from a block, for a large file.
+#
+# Several streams one after another (`cat a.bz2 b.bz2`, pbzip2) read as
+# what they hold, one after another. Bytes after the last stream that do
+# not start another are ignored, as bzip2(1) ignores them.
+#
+# How it fails: a corrupt stream, a block or stream CRC that does not
+# match, or a stream that ends early is a `Bzip2Error` value, from both
+# `Bzip2.decompress` and `Bzip2Reader#read`, whose message names what is
+# wrong. A level outside 1 to 9, or a read of fewer than 1 byte, panics.
+#
+# Memory and decompression bombs: `Bzip2Reader` holds one block's work
+# area (about 3.6 MB for a 900k block) and a 64 KiB buffer whatever the
+# output's size; read from it and stop when you have had enough to cap
+# the output. `Bzip2.decompress` has no output limit.
+#
+# It does not compress a piece at a time, and refuses the randomised
+# blocks of bzip2 before 0.9.5. For gzip see std/compress.
+
+@[Unsafe("the CRC table and the decoder's and encoder's work areas are buffers it allocates and indexes itself, and input is read through raw pointers, for speed")]
+module std/bzip2
+
 # bzip2 (Julian Seward's format, as libbzip2 1.0.8 writes and reads it),
 # both ways, written in iyi; no libbzip2 is linked. There is no RFC: the
 # format is what bzip2's own `compress.c`, `decompress.c` and
@@ -77,26 +122,32 @@
 # Strings are the byte type here, as everywhere in `src/std`. Left out:
 # randomised blocks (refused by name), and a streaming compressor.
 
-@[Unsafe("the CRC table and the decoder's and encoder's work areas are buffers it allocates and indexes itself, and input is read through raw pointers, for speed")]
-module std/bzip2
-
 import std/int
 
 # What `Bzip2Reader#read` and `Bzip2.decompress` answer for a stream they
 # cannot read: one that is corrupt, whose CRC does not match, or that ends
-# early.
+# early. `to_s` and `inspect` show `message`.
+#
+# ```iyi
+# import std/bzip2::{Bzip2, Bzip2Error}
+#
+# Bzip2.decompress("BZh9").is_a?(Bzip2Error) # => true
+# ```
 pub struct Bzip2Error
   getter message : String
 
+  # An error carrying *message*.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for Bzip2Error
+  # The message, as `to_s` gives it.
   def message : String
     @message
   end
@@ -790,12 +841,23 @@ end
 # the block, the decompressed ones go out through `read`, and memory
 # stays at one block's links and a 64 KiB buffer.
 #
-# ```
-# body = Bzip2Reader.new { file.read_bytes(65536) }
-# while (piece = body.read(65536)!) != ""
-#   ...
+# ```iyi
+# import std/bzip2::{Bzip2, Bzip2Reader, Bzip2Error}
+#
+# chunks = [Bzip2.compress("bzip2 " * 1000)]
+# body = Bzip2Reader.new { chunks.shift? }
+# total = 0
+# loop do
+#   piece = body.read(4096)
+#   break if piece.is_a?(Bzip2Error) || piece == ""
+#   total += piece.bytesize
 # end
+# total          # => 6000
+# body.finished? # => true
 # ```
+#
+# Stopping once the total passes a cap is how a reader bounds what an
+# untrusted stream may expand to.
 pub class Bzip2Reader
   # The most one `read` answers.
   CHUNK = 65536
@@ -853,6 +915,14 @@ pub class Bzip2Reader
   end
 end
 
+# bzip2 on whole strings.
+#
+# ```iyi
+# import std/bzip2::{Bzip2}
+#
+# Bzip2.decompress(Bzip2.compress("abc" * 100, 1)) == "abc" * 100 # => true
+# Bzip2.decompress(Bzip2.compress(""))                            # => ""
+# ```
 pub struct Bzip2
   # *data* as one bzip2 stream with blocks of *level* * 100,000 bytes,
   # 1 to 9 (bzip2's -1 to -9); any other level is a panic.

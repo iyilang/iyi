@@ -1,3 +1,53 @@
+# Source locations in panic backtraces: importing this module makes a
+# panic's trace name each frame's function, file and line instead of a bare
+# address.
+#
+# ```iyi compile
+# import std/debug
+#
+# def check(n : Int32) : Int32
+#   raise "negative: #{n}" if n < 0
+#   n
+# end
+#
+# check(-1)
+# # standard error:
+# # iyi: panic: negative: -1
+# #   at /home/me/app.iyi:4
+# # 0   check at /home/me/app.iyi:4:3
+# # 1   __iyi_main at /home/me/app.iyi:8:1
+# # ...
+# ```
+#
+# The module has no names to call: the import alone installs it. Each
+# frame is printed as its number, then the function's name (or its address
+# in brackets when the name is unknown), then ` at file:line:column` when
+# the program's line table covers it. A frame with a name and no line
+# shows its address beside the name.
+#
+# Nothing here fails or panics: information that is missing - a stripped
+# program, a deleted executable, no debug file beside it - leaves those
+# frames as addresses, and the trace still prints.
+#
+# Where it reads from:
+#
+# * Linux (x86-64, aarch64): the running executable's symbol table and line
+#   table; the stack is walked with its unwind information. Without this
+#   import a Linux program prints only the panic's own location, no
+#   frames. A stripped program
+#   prints its frames as addresses.
+# * macOS: the Mach-O binary and its companion `.dwarf` file or `.dSYM`
+#   bundle.
+# * Windows (x86-64): the PDB the linker wrote beside the exe. A program
+#   with no PDB next to it - a released zip ships none - prints its frames as
+#   addresses.
+#
+# It does not offer a backtrace as a value, symbolise addresses on demand,
+# or read other programs.
+
+@[Unsafe("a trace is written to standard error by a raw system call on the string's bytes")]
+module std/debug
+
 # Debug symbols and backtrace resolution for iyi programs.
 #
 # Resolves instruction addresses to source locations (file:line:column)
@@ -14,9 +64,6 @@
 #     The prelude has no walk of its own on Linux; importing this module
 #     installs one beside the resolver. A stripped program prints its
 #     frames as addresses.
-
-@[Unsafe("a trace is written to standard error by a raw system call on the string's bytes")]
-module std/debug
 
 {% if flag?(:darwin) %}
   lib LibC

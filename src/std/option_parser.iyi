@@ -1,40 +1,78 @@
-# Flag parsing, written in iyi.
+# Option parsing of the command line: flags, values and subcommands are
+# registered with blocks, and `parse` runs them and answers the operands.
 #
-# `on("--name VALUE", "help") { |v| ... }` and `on("-h", "help") { }`
-# register flags, and `on("--color [WHEN]", "help")` one whose value may
-# be left out. `parse` walks `Program.args` (or the array given),
-# calls the blocks, and answers the leftover operands.
+# ```iyi
+# import std/option_parser::{OptionParser}
 #
-#     op = OptionParser.new
-#     op.banner = "usage: tool [options] COMMAND"
-#     op.on("-v", "--verbose", "say more") { verbose = true }
-#     op.on("-n NAME", "--name=NAME", "who") { |v| name = v }
-#     op.separator("commands:")
-#     op.on("deploy", "ship it") do
-#       op.on("-f", "--force", "even if dirty") { force = true }
-#     end
-#     puts op   # the banner, then a line for each flag and command
+# verbose = false
+# name = "world"
+# port = 0
+# op = OptionParser.new
+# op.banner = "usage: greet [options] FILE..."
+# op.on("-v", "--verbose", "say more") { verbose = true }
+# op.on("-n NAME", "--name=NAME", "who to greet") { |v| name = v }
+# op.on("-p PORT", "port to listen on") { |v| port = v.to_i }
+# files = op.parse(["-v", "--name=Ada", "-p8080", "a.txt", "--", "-b.txt"])
+# files   # => ["a.txt", "-b.txt"]
+# verbose # => true
+# name    # => "Ada"
+# port    # => 8080
+# op.help # => "usage: greet [options] FILE...\n  -v, --verbose  say more\n  -n NAME, --name=NAME  who to greet\n  -p PORT  port to listen on"
+# ```
 #
-# A pair, `-v` and `--verbose`, is one flag spelled two ways; a value
-# either spelling states, `-n NAME` or `--name=NAME`, both take.
+# * `OptionParser.new`, then `on` for each flag or command, and `parse`
+#   (`Program.args`) or `parse(args)`;
+# * `on("-v", "...")` a flag without a value, `on("-n NAME", "...")` one that
+#   needs a value, `on("--color [WHEN]", "...")` one whose value may be left
+#   out, `on("-v", "--verbose", "...")` one flag spelled two ways;
+# * `on("deploy", "...")` a subcommand, `separator` a line of help, `help`
+#   the text to print for `--help`;
+# * `invalid_option` and `missing_option` to answer mistakes, `before_each`,
+#   `stop` and `unknown_args` for finer control.
+#
+# A value is given as `--name VALUE`, `--name=VALUE`, `-n VALUE` or `-nVALUE`.
+# Short flags without values bundle: `-vq` is `-v -q`, and `-vp8080` is
+# `-v -p 8080`. Everything after `--` is an operand.
 #
 # A command is a name with no dash, and is one only as the first operand:
-# `tool deploy -f` runs `deploy`'s block, which registers what follows it
-# - its flags, and the commands below it, which replace the ones beside
-# it. Flags registered before the command still apply after it, where the
-# other library forgets them; a name after an operand is an operand.
+# `tool deploy -f` runs `deploy`'s block, which registers what follows it -
+# its flags, and the commands below it, which replace the ones beside it.
+# Flags registered before the command still apply after it; a name after an
+# operand is an operand.
 #
-# What the person typed wrong is the program's to answer, the way
-# Crystal's `OptionParser` has it: `invalid_option { |flag| ... }` is
-# handed an unknown flag and a value given to a flag that takes none,
-# `missing_option { |flag| ... }` a flag that takes a value and is last,
-# and parsing goes on after either. With no handler set they panic -
-# `unknown flag: --x`, `flag --x takes no value`, `flag --name needs a
-# value` - which is a bug report where a usage line was wanted, so a
-# program reading its own command line sets both.
-
+# How it fails: a mistake on the command line - an unknown flag, a value
+# given to a flag that takes none, a flag needing a value that comes last -
+# goes to the `invalid_option` or `missing_option` handler, and parsing goes
+# on. With no handler set, `parse` panics (`unknown flag: --x`, `flag --x
+# takes no value`, `flag --name needs a value`), so a program reading its
+# own command line sets both. Registering a malformed flag panics in `on`.
+#
+# It does not print help by itself, exit, or convert values: a block gets
+# the value as a `String`.
 module std/option_parser
 
+# Notes: Crystal's `OptionParser` is "the other library" below; it forgets
+# flags registered before a command, where this one keeps them.
+
+# A parser for one command line: the flags and commands registered on it,
+# their help lines, and the handlers for mistakes.
+#
+# ```iyi
+# import std/option_parser::{OptionParser}
+#
+# force = false
+# ran = ""
+# op = OptionParser.new
+# op.on("-q", "quiet") { }
+# op.on("deploy", "ship it") do
+#   ran = "deploy"
+#   op.on("-f", "--force", "even if dirty") { force = true }
+# end
+# op.on("build", "compile") { ran = "build" }
+# op.parse(["-q", "deploy", "-f", "prod"]) # => ["prod"]
+# ran   # => "deploy"
+# force # => true
+# ```
 pub class OptionParser
   # What a flag does with the argument after it: `--name VALUE` needs one,
   # `--color [WHEN]` takes one unless it is missing or is a flag itself,
@@ -76,22 +114,75 @@ pub class OptionParser
     @banner = text
   end
 
+  # The text set by `banner=`, or nil before it is set.
+  #
+  # ```iyi
+  # import std/option_parser::{OptionParser}
+  #
+  # op = OptionParser.new
+  # op.banner # => nil
+  # op.help   # => "options:"
+  # op.banner = "usage: tool"
+  # op.banner # => "usage: tool"
+  # ```
   def banner : String?
     @banner
   end
 
+  # Calls *block* with each argument `parse` meets, before it is read as a
+  # flag, value or operand. Arguments consumed as a flag's value are not
+  # passed, nor is anything after `--`; `--` itself is.
+  #
+  # ```iyi
+  # import std/option_parser::{OptionParser}
+  #
+  # seen = [] of String
+  # op = OptionParser.new
+  # op.on("-n N", "n") { |v| }
+  # op.before_each { |arg| seen << arg }
+  # op.parse(["-n", "3", "a", "--", "b"]) # => ["a", "b"]
+  # seen # => ["-n", "a", "--"]
+  # ```
   def before_each(&block : String -> Nil) : Nil
     @before_each = block
   end
 
+  # Calls *block* once at the end of `parse` with the operands, split into
+  # those before `--` and those after it (the second array is empty when
+  # there was no `--`). The split is by position, so `x -- x` has one
+  # operand on each side. `parse` still answers all of them.
+  #
+  # ```iyi
+  # import std/option_parser::{OptionParser}
+  #
+  # sides = [] of Array(String)
+  # op = OptionParser.new
+  # op.unknown_args { |before, after| sides << before << after }
+  # op.parse(["x", "--", "x"]) # => ["x", "x"]
+  # sides # => [["x"], ["x"]]
+  # ```
   def unknown_args(&block : Array(String), Array(String) -> Nil) : Nil
     @unknown_args = block
   end
 
+  # Stops reading flags: called from a flag's block, every argument after
+  # the current one is an operand, as with `--`. The stop lasts for the rest
+  # of this `parse`; the next `parse` reads flags again.
+  #
+  # ```iyi
+  # import std/option_parser::{OptionParser}
+  #
+  # op = OptionParser.new
+  # op.on("-e", "run what follows") { op.stop }
+  # op.on("-v", "verbose") { }
+  # op.parse(["-e", "-v", "x"]) # => ["-v", "x"]
+  # ```
   def stop : Nil
     @stop = true
   end
 
+  # Whether `stop` was called and the parser has not yet met the next
+  # argument.
   def stop? : Bool
     @stop
   end
@@ -102,10 +193,40 @@ pub class OptionParser
     @help << {text, false}
   end
 
+  # Sets the handler for an unknown flag and for a value given to a flag
+  # that takes none; *block* gets the flag's name (`--x`, `-a`) and parsing
+  # goes on with the next argument. Without a handler, `parse` panics on
+  # these.
+  #
+  # ```iyi
+  # import std/option_parser::{OptionParser}
+  #
+  # bad = [] of String
+  # op = OptionParser.new
+  # op.on("-a", "all") { }
+  # op.invalid_option { |flag| bad << flag }
+  # op.parse(["--zz", "-a=1", "x"]) # => ["x"]
+  # bad # => ["--zz", "-a"]
+  # ```
   def invalid_option(&block : String -> Nil) : Nil
     @invalid = block
   end
 
+  # Sets the handler for a flag that needs a value and is the last
+  # argument; *block* gets the flag as typed in the registration's name
+  # (`--name`, `-n`). Without a handler, `parse` panics with
+  # `flag --name needs a value`.
+  #
+  # ```iyi
+  # import std/option_parser::{OptionParser}
+  #
+  # missing = [] of String
+  # op = OptionParser.new
+  # op.on("-n NAME", "name") { |v| }
+  # op.missing_option { |flag| missing << flag }
+  # op.parse(["a", "-n"]) # => ["a"]
+  # missing # => ["-n"]
+  # ```
   def missing_option(&block : String -> Nil) : Nil
     @missing = block
   end
@@ -132,6 +253,34 @@ pub class OptionParser
   # left out, as the other library reads the brackets. It was a required
   # value: `--color` last panicked "flag --color needs a value", and
   # `--color -v` handed `-v` to `--color` instead of running it.
+
+  # Registers a flag or a command, with *description* as its help line.
+  #
+  # *flag* is read by its shape:
+  #
+  # * `-v` or `--verbose`: a flag without a value; *block* gets `""`;
+  # * `-n NAME`, `-nNAME`, `--name NAME` or `--name=NAME`: a flag that needs a
+  #   value, which *block* gets;
+  # * `--color [WHEN]`, `-c [WHEN]` or `-c[WHEN]`: a flag whose value may be
+  #   left out; it takes the next argument unless that is missing or is a
+  #   flag registered here (spelled exactly), and *block* gets `""` without
+  #   one;
+  # * `deploy`, no dash: a command, run when it is the first operand.
+  #
+  # A short flag is one character, which may be more than one byte (`-é`).
+  # Panics when *flag* is empty or has a space but no dash. Registering the
+  # same name again replaces the earlier block.
+  #
+  # ```iyi
+  # import std/option_parser::{OptionParser}
+  #
+  # got = [] of String
+  # op = OptionParser.new
+  # op.on("--color [WHEN]", "colour output") { |v| got << "color=#{v}" }
+  # op.on("-q", "quiet") { got << "q" }
+  # op.parse(["--color", "-q", "x"]) # => ["x"]
+  # got # => ["color=", "q"]
+  # ```
   def on(flag : String, description : String, &block : String -> Nil) : Nil
     unless flag.starts_with?("-")
       raise "option: not a flag or a command: #{flag}" if flag.empty? || flag.includes?(" ")
@@ -144,8 +293,20 @@ pub class OptionParser
     store(name, takes, block)
   end
 
-  # One flag spelled two ways, `-v` and `--verbose`: the value either
-  # states, both take.
+  # Registers one flag spelled two ways, *short* and *long*, with one help
+  # line: the value either spelling states, both take, so `on("-n",
+  # "--name=NAME", ...)` makes `-n` need a value too. Panics when one
+  # spelling needs a value and the other marks it optional.
+  #
+  # ```iyi
+  # import std/option_parser::{OptionParser}
+  #
+  # names = [] of String
+  # op = OptionParser.new
+  # op.on("-n", "--name=NAME", "who") { |v| names << v }
+  # op.parse(["-n", "Ada", "--name", "Bob", "-nCy"]) # => []
+  # names # => ["Ada", "Bob", "Cy"]
+  # ```
   def on(short : String, long : String, description : String, &block : String -> Nil) : Nil
     first, first_takes = spelled(short)
     second, second_takes = spelled(long)
@@ -211,10 +372,40 @@ pub class OptionParser
     e > s.bytesize ? s.bytesize : e
   end
 
+  # Parses `Program.args`, the program's command line without its name;
+  # see `parse(args)`.
+  #
+  # ```iyi compile
+  # import std/option_parser::{OptionParser}
+  #
+  # op = OptionParser.new
+  # op.on("-h", "--help", "show this help") { puts op.help }
+  # files = op.parse
+  # ```
   def parse : Array(String)
     parse(Program.args)
   end
 
+  # Reads *args* left to right, calling each registered flag's and
+  # command's block as it meets them, and answers the operands in order.
+  #
+  # `args` is not changed. Bundled short flags (`-vq`, `-vp8080`) run each
+  # flag in turn; a bundle with a character that is no flag runs none of it
+  # and is reported as a value given to its first flag. A lone `-` is an
+  # operand. Panics on a mistake when `invalid_option` or `missing_option`
+  # is not set.
+  #
+  # ```iyi
+  # import std/option_parser::{OptionParser}
+  #
+  # flags = [] of String
+  # op = OptionParser.new
+  # op.on("-v", "verbose") { flags << "v" }
+  # op.on("-q", "quiet") { flags << "q" }
+  # op.on("-p PORT", "port") { |v| flags << "p=#{v}" }
+  # op.parse(["-vq", "-", "-vp8080"]) # => ["-"]
+  # flags # => ["v", "q", "v", "p=8080"]
+  # ```
   def parse(args : Array(String)) : Array(String)
     rest = [] of String
     # How many operands were collected when `--` was met, or -1 without one.
@@ -364,12 +555,27 @@ pub class OptionParser
     end
   end
 
+  # The help text: the banner (or `options:`), then one line per flag,
+  # command and separator in the order they were registered, joined by
+  # newlines with no newline at the end. A command's block removes the help
+  # lines of the commands beside it.
+  #
+  # ```iyi
+  # import std/option_parser::{OptionParser}
+  #
+  # op = OptionParser.new
+  # op.on("-v", "--verbose", "say more") { }
+  # op.separator("commands:")
+  # op.on("deploy", "ship it") { }
+  # op.help # => "options:\n  -v, --verbose  say more\ncommands:\n  deploy  ship it"
+  # ```
   def help : String
     lines = [@banner || "options:"]
     @help.each { |entry| lines << entry[0] }
     lines.join("\n")
   end
 
+  # The same text as `help`.
   def to_s : String
     help
   end

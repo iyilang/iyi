@@ -63,7 +63,7 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 37,389 lines, of which 4,785 are the library held to the 4,785 ceiling (7,722 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| iyi's own prelude | 37,389 lines, of which 4,813 are the library held to the 4,813 ceiling (7,722 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
 | hosted compiler | 157,288 lines of Crystal |
 | artifact format | `.iyimod` v65, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
@@ -271,7 +271,7 @@ initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
 **3. A deliberately tiny prelude, written in iyi. Done: 37,389 lines,
-primitives included, of which the library is 4,785.** Not a standard library:
+primitives included, of which the library is 4,813.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
 bits of a `@[Flags]` one. **Its scope is set by what the
@@ -302,7 +302,7 @@ the scheduler and the kernel thread (III.4, `concurrency.iyi` and
 seed under `-Diyi_chaos`, `chaos.iyi` and `chaos_points.iyi`, III.4.17),
 the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
-**4,785 lines** of the 21,556, measured by `bench/doc_numbers.py` as
+**4,813 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
 floor of 2,909 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
@@ -528,6 +528,16 @@ their own, and `[]` takes an index in range after one unsigned comparison.
 That is 22 lines of `array.iyi`; plb2's matmul runs in 0.31x of 0.22.0's
 time and sudoku in 0.82x. The owner chose the number, as measured with it
 in: 4,785.
+
+**And to 4,813, owner approved 2026-12-08, for Int64's times/odd?/even? and
+String#split(String) (#319).** `3_i64.times`, `3_i64.odd?` and
+`3_i64.even?` were "undefined method" where `Int32` answers all three, and
+`"a,b".split(",")` did not compile without `import std/text`: the first
+lines of a program that counts past 32 bits or cuts a line at a comma.
+`Int64`, `UInt8` and `UInt64` share one macro for the three methods, the
+way they share their zero, and `split(Char)` is the string form with the
+character's bytes. The owner chose the number, as measured with them in:
+4,813.
 
 What the rule does *not* forgive: a `pub def` a program calls is API and
 counts wherever it is written, macro arm or not — the exclusion is for the

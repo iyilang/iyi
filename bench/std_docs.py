@@ -5,6 +5,7 @@
     python3 bench/std_docs.py std/set json     # some modules
     python3 bench/std_docs.py --only coverage  # coverage, lint, examples
     python3 bench/std_docs.py --list std/set   # every undocumented item
+    python3 bench/std_docs.py --anchors std/set  # also: the strings bench/ patches are intact
     python3 bench/std_docs.py --self-test      # the gate catches what it must
 
 Three checks, each per module:
@@ -214,6 +215,11 @@ def check_surface(module: str, source: pathlib.Path, roots, cwd, report: Report,
             doc.append(re.sub(r"^# ?", "", line))
             continue
         if line and (ITEM.match(line) or PUB_TYPE.match(line)) and not REOPENED.match(line):
+            # A type with no constructor of its own is listed with the one the
+            # compiler gives it, `def initialize`, which has no line in the
+            # source to document; a zero-argument constructor needs no words.
+            if line == "def initialize" and not doc:
+                continue
             report.items += 1
             if doc:
                 report.documented += 1

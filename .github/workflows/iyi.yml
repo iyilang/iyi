@@ -319,6 +319,16 @@ jobs:
           make -o .build/crystal iyi
           echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
 
+      # The standard library's reference, as doc/STD_DOCS.md defines it:
+      # every item `iyi doc` prints for a module under src/std has a doc
+      # comment, none carries a maintainers' note, and every ```iyi example
+      # compiles, runs and shows the `# =>` value it claims. The self-test
+      # first, because a gate that cannot fail proves nothing.
+      - name: The standard library's documentation
+        run: |
+          python3 bench/std_docs.py --self-test
+          python3 bench/std_docs.py
+
       # Stale tests are a separate proof, not an assertion over YAML. The
       # acceptance suite includes the local rows; stale-fresh below owns the
       # cross-run audit rows.

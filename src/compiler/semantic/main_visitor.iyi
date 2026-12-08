@@ -4732,6 +4732,10 @@ pub class MainVisitor < TypeNodeHost
     else
       set_type(node, @program.nil_type)
     end
+    # Hosted main_visitor.cr visit(Yield) ends with `@type_filters = nil`: a yield's value says nothing about the
+    # values it yields, so a yield used as a condition narrows none of them (the truthy filter visiting a yielded
+    # Var left behind must not reach an enclosing if/unless/while).
+    @type_filters = nil
     false
   end
 

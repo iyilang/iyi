@@ -20,13 +20,28 @@ class GMeta < Meta
   end
 end
 
+class Plain < Ty
+  def tag : Int32
+    3
+  end
+end
+
 class Box(T)
   def initialize(@v : T)
   end
 end
 
+# Typed `(Ty+ | Nil)`: its body returns every class of the hierarchy.
 def pick(k : Int32) : Ty?
-  k == 2 ? GMeta.new : nil
+  if k == 1
+    Meta.new
+  elsif k == 2
+    GMeta.new
+  elsif k == 3
+    Plain.new
+  else
+    nil
+  end
 end
 
 def snk(x) : Int32

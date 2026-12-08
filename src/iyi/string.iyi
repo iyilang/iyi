@@ -354,7 +354,7 @@ class String
     nil
   end
 
-  # *wanted*'s bytes at *at*: `index` and `split` both ask it.
+  # *wanted*'s bytes at *at*: what `index` asks.
   private def byte_window?(at : Int32, wanted : String) : Bool
     matched = 0
     while matched < wanted.bytesize && to_unsafe[at + matched] == wanted.to_unsafe[matched]
@@ -396,19 +396,29 @@ class String
   # piece - the count the other library gives, so a program reads the same
   # under both.
   def split(separator : Char) : Array(String)
+    split(separator.to_s)
+  end
+
+  # The same pieces between a separator of any length: `"a, b".split(", ")`
+  # is `["a", "b"]`. The empty separator splits between characters, so
+  # `"abc".split("")` is `["a", "b", "c"]`, a byte that begins no character
+  # a U+FFFD piece of its own; `"".split("")` is still one empty piece. Only
+  # a `Char` was taken, and `"a,b".split(",")` did not compile (#319). The
+  # separator is found by `byte_index`, so one that keeps almost matching
+  # costs no more than it does there.
+  def split(separator : String) : Array(String)
+    return [self] if bytesize == 0
     pieces = [] of String
-    wanted = separator.to_s
-    width = wanted.bytesize
-    start = 0
-    index = 0
-    while index + width <= bytesize
-      if byte_window?(index, wanted)
-        pieces << byte_slice(start, index - start)
-        index = index + width
-        start = index
-      else
-        index = index + 1
+    if separator.bytesize == 0
+      each_point do |point|
+        pieces << (point < 0 ? '\uFFFD' : point.unsafe_chr).to_s
       end
+      return pieces
+    end
+    start = 0
+    while (at = byte_index(separator, start))
+      pieces << byte_slice(start, at - start)
+      start = at + separator.bytesize
     end
     pieces << byte_slice(start, bytesize - start)
     pieces

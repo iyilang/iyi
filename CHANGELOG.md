@@ -15,6 +15,14 @@
 
 ### Added
 
+- **`Int64` counts and answers parity, and `String#split` takes a string.**
+  `3_i64.times { |i| ... }` yields `Int64`s, `odd?` and `even?` answer as
+  `Int32`'s do, and `2_i64 ** 40` raises to a whole power; `UInt8` and
+  `UInt64` gain `times`, `odd?` and `even?` too. `"a,b".split(",")` splits
+  at a separator of any length without `import std/text`, empty pieces
+  kept, and `"abc".split("")` is `["a", "b", "c"]`, as Crystal answers;
+  `std/text` keeps the form with a limit (#319, reported by @Lillevang).
+
 - **The self-hosted compiler lowers checked multiplication of signed and
   unsigned integers.** It follows the hosted compiler's overflow checks and
   allows a negative result at the signed minimum; constant operands fold as

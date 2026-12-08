@@ -150,6 +150,24 @@ struct UInt8
   def to_s(base : Int32) : String
     to_i32.to_s(base)
   end
+
+  # Counting, and parity, as `Int32` has them: the same questions of a
+  # small count read from a byte (#319).
+  def times(& : UInt8 -> Nil) : Nil
+    index = 0_u8
+    while index < self
+      yield index
+      index = index + 1_u8
+    end
+  end
+
+  def even? : Bool
+    (self & 1_u8) == 0_u8
+  end
+
+  def odd? : Bool
+    (self & 1_u8) != 0_u8
+  end
 end
 
 struct UInt64
@@ -168,6 +186,23 @@ struct UInt64
   def %(other : UInt64) : UInt64
     raise "modulo by zero" if other == 0_u64
     unsafe_mod(other)
+  end
+
+  # Counting, and parity, as `Int32` has them (#319).
+  def times(& : UInt64 -> Nil) : Nil
+    index = 0_u64
+    while index < self
+      yield index
+      index = index + 1_u64
+    end
+  end
+
+  def even? : Bool
+    (self & 1_u64) == 0_u64
+  end
+
+  def odd? : Bool
+    (self & 1_u64) != 0_u64
   end
 
   def to_s : String
@@ -247,6 +282,37 @@ struct Int64
 
   def abs : Int64
     self < 0_i64 ? -self : self
+  end
+
+  # The rest of what `Int32` has for arithmetic past the operators, on the
+  # type a count too big for 32 bits takes: `3_i64.times` was "undefined
+  # method" (#319). `times` yields an `Int64`, as the other library's does.
+  def **(exponent : Int32) : Int64
+    raise "negative exponent #{exponent}" if exponent < 0
+    result = 1_i64
+    base = self
+    while exponent > 0
+      result = result * base if exponent % 2 == 1
+      exponent = exponent // 2
+      base = base * base if exponent > 0
+    end
+    result
+  end
+
+  def times(& : Int64 -> Nil) : Nil
+    index = 0_i64
+    while index < self
+      yield index
+      index = index + 1_i64
+    end
+  end
+
+  def even? : Bool
+    (self & 1_i64) == 0_i64
+  end
+
+  def odd? : Bool
+    (self & 1_i64) != 0_i64
   end
 
   # Written by dividing the *negative* magnitude rather than negating it,

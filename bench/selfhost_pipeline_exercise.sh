@@ -2412,6 +2412,68 @@ else
   grep -v '^\[phase\]' "$WORK/pipeline_private_proc_pointer.pp.log" | head -4
   status=1
 fi
+# A private top-level def's default forms forward to its full form, which hosted instantiates for the program, not the
+# file (call.cr lookup_matches_checking_expansion): pipeline_private_default_expand defines `say` under the file's
+# scope for each call it writes and once more without the file for the forwarded calls. The port's module defines the
+# same `say` functions as hosted's (the file's path written <file>), and its executable prints what hosted's prints.
+private_expand_names() {
+  grep '^define' "$1" | grep -oE '@"\*([^"]*\.iyi::)?say<[^"]*"' | sed -E 's#^@"\*[^"]*\.iyi::say<#@"*<file>::say<#' | sort -u
+}
+# private_expand_run TOOL: 0 when TOOL's module defines hosted's `say` functions, 1 when it defines others, 2 when it
+# does not build the module.
+private_expand_run() {
+  rm -f "$WORK/private_expand.ll"
+  "$1" "$REPO_NATIVE/bench/fixtures/pipeline_private_default_expand.iyi" -o "$WORK_NATIVE/private_expand.ll" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --emit ir > "$WORK/private_expand.log" 2>&1 || return 2
+  private_expand_names "$WORK/private_expand.ll" > "$WORK/private_expand.port.names"
+  cmp -s "$WORK/private_expand.port.names" "$WORK/private_expand.hosted.names" && return 0
+  echo "decisive: pipeline_private_default_expand defines $(tr '\n' ' ' < "$WORK/private_expand.port.names")"
+  return 1
+}
+private_expand_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/private_expand_tool" || return 2
+  private_expand_run "$WORK/private_expand_tool$EXE"
+}
+private_expand_baseline=0
+mkdir -p "$WORK/private_expand_h"
+if "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/private_expand_h/hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_private_default_expand.iyi" > "$WORK/private_expand.hosted.log" 2>&1 &&
+   private_expand_names "$WORK/private_expand_h/hosted.ll" > "$WORK/private_expand.hosted.names" &&
+   grep -Fqx '@"*say<String, Bool, Int32>:Int32"' "$WORK/private_expand.hosted.names" &&
+   grep -Fqx '@"*<file>::say<String, Bool, Int32>:Int32"' "$WORK/private_expand.hosted.names"; then
+  rc=0; private_expand_run "$WORK/tool$EXE" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    private_expand_baseline=1
+    echo "  pipeline_private_default_expand defines hosted's functions: $(tr '\n' ' ' < "$WORK/private_expand.port.names")"
+  else
+    echo "  FAIL: pipeline_private_default_expand does not define hosted's functions (rc $rc)"
+    cat "$WORK/private_expand.hosted.names" "$WORK/private_expand.port.names" 2>/dev/null
+    awk 'NR<=12' "$WORK/private_expand.log"
+    status=1
+  fi
+else
+  echo "  FAIL: hosted's module of pipeline_private_default_expand does not define say's full form with and without the file"
+  cat "$WORK/private_expand.hosted.names" 2>/dev/null
+  awk 'NR<=12' "$WORK/private_expand.hosted.log"
+  status=1
+fi
+if [ "$private_expand_baseline" -eq 1 ]; then
+  prove_mutation "a default form's forwarded call to a private top-level def reaches the file's instance" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    program_instance = node.expansion && node.obj.nil? && !@program.private_def_scope(original_def).nil?' \
+    '    program_instance = false' -- \
+    private_expand_mutation || status=1
+fi
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_private_default_expand; then
+    echo "  pipeline_private_default_expand runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_private_default_expand.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_private_default_expand does not run as hosted's"
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: pipeline_private_default_expand's run check needs a host that runs the programs it builds"
+fi
 # A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122): each
 # fixture is refused by hosted, and in the port's bodies with hosted's sentence, and the port writes nothing.
 LATE_MACROS="pipeline_macro_later pipeline_macro_later_private pipeline_macro_later_array pipeline_macro_later_hash pipeline_macro_later_hkey pipeline_macro_later_wrap pipeline_macro_later_block pipeline_macro_later_path pipeline_macro_later_proc"

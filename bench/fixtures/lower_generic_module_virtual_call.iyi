@@ -1,0 +1,152 @@
+# Calls on a Base+ narrowed by a module that a generic class includes (`Gb(T) < Base` with `include Named(T)` and
+# `include Plain`), and a restriction `Named(T)` with a free T met through a type's parents. Hosted narrows Base+ by the
+# module to the subclasses that meet it, the generic class Gb itself among them (type_intersect.cr 193-212), and looks
+# a call up on each member of that union on its own (call.cr lookup_matches_in(UnionType), Gb over its including types),
+# so `o.nm`, `o.pl` and `o.id` dispatch over Gb(Int32), Gb(Int64), Sub and Kid. `Kid` (include Named(Int32)), `Sub`
+# (< Gb(UInt8)) and a `Kid | Pl` union's Kid meet `Named(T)` through their parents, T bound to the ancestor's argument
+# (restrictions.cr Type#restrict(Generic) 1006-1013, UnionType#restrict 1135-1148). Per value: 1 from `nm`, 2 from `pl`,
+# the narrowed `id` times 4, then `wt`'s binding of T (1 Int32, 2 Int64, 3 UInt8, 0 for no match) times 32, and `wu`
+# on the union (1 for its Kid) times 32; folded as h * 5 + bits. (`wt`, which reads T, is not called with the union:
+# hosted then refuses `w(T)` for T.class.) In the Named branch a Sub's class adds 64; a Base2+ whose one generic
+# subclass has one instance (Hb(Int8)) narrowed by Plain adds its `pl`. Hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k).
+@[Unsafe("calls C exit to report the tests")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Object
+  @[Primitive(:class)]
+  def klass
+  end
+end
+
+module Plain
+  def pl : Int32
+    2
+  end
+end
+
+module Named(T)
+  def nm : Int32
+    1
+  end
+end
+
+class Base
+  def id : Int32
+    0
+  end
+end
+
+class Gb(T) < Base
+  include Named(T)
+  include Plain
+
+  def id : Int32
+    5
+  end
+end
+
+class Sub < Gb(UInt8)
+  def id : Int32
+    6
+  end
+end
+
+class Kid < Base
+  include Named(Int32)
+
+  def id : Int32
+    3
+  end
+end
+
+class Pl < Base
+end
+
+class Base2
+end
+
+class Hb(T) < Base2
+  include Plain
+end
+
+class P2 < Base2
+end
+
+def pick2(i : Int32) : Base2
+  i == 0 ? Hb(Int8).new : P2.new
+end
+
+def pick(i : Int32) : Base
+  if i == 0
+    Base.new
+  elsif i == 1
+    Gb(Int32).new
+  elsif i == 2
+    Gb(Int64).new
+  elsif i == 3
+    Sub.new
+  elsif i == 4
+    Kid.new
+  else
+    Pl.new
+  end
+end
+
+def w(t : Int32.class) : Int32
+  1
+end
+
+def w(t : Int64.class) : Int32
+  2
+end
+
+def w(t : UInt8.class) : Int32
+  3
+end
+
+def wt(x : Named(T)) : Int32 forall T
+  w(T)
+end
+
+def wt(x) : Int32
+  0
+end
+
+def wu(x : Named(T)) : Int32 forall T
+  1
+end
+
+def wu(x) : Int32
+  0
+end
+
+h = 0
+i = 0
+while i < 6
+  o = pick(i)
+  bits = 0
+  if o.is_a?(Named)
+    bits = bits &+ o.nm &+ o.id &* 4
+    bits = bits &+ 64 if o.klass.is_a?(Sub.class)
+  end
+  if o.is_a?(Plain)
+    bits = bits &+ o.pl
+  end
+  h = h &* 5 &+ bits
+  i = i &+ 1
+end
+i = 0
+while i < 2
+  q = pick2(i)
+  h = h &* 5 &+ (q.is_a?(Plain) ? q.pl : 0)
+  i = i &+ 1
+end
+h = h &* 5 &+ wt(Kid.new) &* 32
+h = h &* 5 &+ wt(Gb(Int64).new) &* 32
+h = h &* 5 &+ wt(Sub.new) &* 32
+h = h &* 5 &+ wt(Pl.new) &* 32
+u = h == 0 ? Pl.new : Kid.new
+h = h &* 5 &+ wu(u) &* 32
+LibC.exit(h & 255)

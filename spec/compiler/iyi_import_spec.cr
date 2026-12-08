@@ -1482,18 +1482,41 @@ describe "Semantic: a package's modules, one name in every build" do
         pub class Gadget < Widget
         end
         IYI
-      File.write("size.iyi", "module size\n\npub alias Size = Int32\n\npub def big : Size\n  10\nend\n")
+      File.write("counter.iyi", "module counter\n\npub class Counter\n  def initialize(@n : Int32)\n  end\nend\n")
+      File.write("box.iyi", <<-IYI)
+        module box
+
+        pub trait Show
+          abstract def show : Int32
+        end
+
+        pub struct Box(T)
+          def initialize(@value : T)
+          end
+        end
+
+        impl Show for Box(T) forall T
+          def show : Int32
+            1
+          end
+        end
+        IYI
       File.write("main.iyi", <<-IYI)
         import fraction::{Fraction}
         import widget::{Gadget}
-        import size::{big}
+        import counter::{Counter}
+        import box::{Box, Show}
 
         Fraction.one.top
         Gadget.new
-        big
+        Counter.new(2)
+        Box.new(1).show
         IYI
-      _, compiler = compile_iyi_package_file("main.iyi")
-      compiler.warnings.infos.join.should_not contain("` is `Repro::")
+      # Each file as the one built, as `iyi check` and `iyi fix` build it.
+      {"main.iyi", "fraction.iyi", "widget.iyi", "counter.iyi", "box.iyi"}.each do |file|
+        _, compiler = compile_iyi_package_file(file)
+        compiler.warnings.infos.join.should_not contain("` is `Repro::")
+      end
 
       # The module by its old spelling is still the one the warning is for.
       File.write("old.iyi", "import fraction\n\n::Fraction::Fraction.one\n")

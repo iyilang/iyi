@@ -1,8 +1,37 @@
-# Standard HTML escaping and unescaping library for iyi.
+# Escaping text for HTML, and unescaping HTML character references back
+# into text.
 #
-# Provides escape for the five predefined entities and unescape for named,
-# decimal numeric, and hexadecimal numeric references.
+# ```iyi
+# import std/html::{HTML}
 #
+# HTML.escape(%(<a href="x">Tom & Jerry's</a>))
+# # => "&lt;a href=&quot;x&quot;&gt;Tom &amp; Jerry&#39;s&lt;/a&gt;"
+# HTML.unescape("&lt;b&gt; &copy; 2024 &#8364;&#x20AC;") # => "<b> © 2024 €€"
+# HTML.unescape("?a=1&lang=en")                         # => "?a=1&lang=en"
+# ```
+#
+# * `HTML.escape`: makes text safe to put between tags or inside a quoted
+#   attribute value, as a new string or written to an `IyiIO`.
+# * `HTML.unescape`: reads named, decimal and hexadecimal character
+#   references, leaving anything that is not one as written.
+# * `HTML.named_entity_codepoint`: the code point one entity name stands
+#   for.
+#
+# Nothing here fails or panics: every input has an answer. A reference to
+# a code point that cannot be text (zero, a surrogate, past U+10FFFF) becomes
+# U+FFFD, and an unknown name stays as written.
+#
+# The named references are the 253 of HTML 4.01 and XML (Latin-1,
+# currency, Greek, mathematical symbols, punctuation and markup), not the
+# 2,100-odd of HTML5. Without their `;` only the legacy names HTML5 also
+# reads that way match (`&amp`, `&lt`, `&gt`, `&quot` and the Latin-1
+# names, U+00A0 to U+00FF), the longest first. This is not an HTML parser
+# or sanitiser: escaping does not make text safe inside a `<script>` or
+# `<style>` element, an unquoted attribute, or a URL. For XML see std/xml.
+
+@[Unsafe("escaping and unescaping walk the bytes of the text through a raw pointer, for speed")]
+module std/html
+
 # Named entity table decision:
 # We implement the complete 253-entity standard HTML 4.01 and XML set
 # (Latin-1, currency, Greek alphabet, mathematical symbols, punctuation, and markup).
@@ -11,22 +40,28 @@
 # coverage for standard web documents and prose while remaining within the SPEC III
 # footprint floor.
 
-@[Unsafe("escaping and unescaping walk the bytes of the text through a raw pointer, for speed")]
-module std/html
-
 import std/text
 
+# HTML escaping and unescaping: every function is on the type, nothing to
+# construct.
 pub struct HTML
-  # Escapes the five predefined HTML characters:
-  # &  -> &amp;
-  # <  -> &lt;
-  # >  -> &gt;
-  # "  -> &quot;
-  # ' -> &#39;
-  #
   # Every other byte is copied as it is, by the run: writing each byte as a
   # `Char` wrote a UTF-8 lead or continuation byte as the two-byte encoding
   # of that code point, so "café" came out as "cafÃ©".
+
+  # Writes *string* to *io* with the five characters HTML gives meaning to
+  # replaced: `&` by `&amp;`, `<` by `&lt;`, `>` by `&gt;`, `"` by
+  # `&quot;` and `'` by `&#39;`. Every other byte, UTF-8 included, is
+  # written as it is.
+  #
+  # ```iyi
+  # import std/html::{HTML}
+  # import std/io::{Memory}
+  #
+  # io = Memory.new
+  # HTML.escape("café <3", io)
+  # io.to_s # => "café &lt;3"
+  # ```
   def self.escape(string : String, io : IyiIO) : Nil
     raw = string.to_unsafe
     len = string.bytesize
@@ -57,6 +92,17 @@ pub struct HTML
     io.write(raw + run_start, len - run_start) if len > run_start
   end
 
+  # *string* with `&`, `<`, `>`, `"` and `'` replaced by `&amp;`, `&lt;`,
+  # `&gt;`, `&quot;` and `&#39;`; every other byte unchanged. Safe between
+  # tags and inside a quoted attribute value. Answers *string* itself when
+  # there is nothing to replace.
+  #
+  # ```iyi
+  # import std/html::{HTML}
+  #
+  # HTML.escape("1 < 2 & 'x'") # => "1 &lt; 2 &amp; &#39;x&#39;"
+  # HTML.escape("plain")       # => "plain"
+  # ```
   def self.escape(string : String) : String
     # Fast path: check if any character needs escaping
     raw = string.to_unsafe
@@ -100,7 +146,16 @@ pub struct HTML
     end
   end
 
-  # Returns Unicode codepoint for standard HTML named entity, or -1 if unknown.
+  # The Unicode code point the named entity *name* stands for, without
+  # its `&` and `;`, or -1 when the name is not one of the 253. Names are
+  # case-sensitive.
+  #
+  # ```iyi
+  # import std/html::{HTML}
+  #
+  # HTML.named_entity_codepoint("euro")  # => 8364
+  # HTML.named_entity_codepoint("Euro")  # => -1
+  # ```
   def self.named_entity_codepoint(name : String) : Int32
     case name
     when "AElig"
@@ -702,15 +757,28 @@ pub struct HTML
     codepoint == 34 || codepoint == 38 || codepoint == 60 || codepoint == 62 || (codepoint >= 160 && codepoint <= 255)
   end
 
-  # Unescapes HTML character references.
-  # Handles:
-  # - 253 standard named entities (e.g. &amp;, &copy;, &euro;); only the
-  #   legacy ones (&amp, &copy, the other Latin-1 names) without the `;`
-  # - Decimal numeric entities (e.g. &#60;)
-  # - Hexadecimal numeric entities (e.g. &#x3c;, &#X3C;)
-  # - Bare & that is not an entity is preserved unchanged
-  # - Unterminated entities are handled safely
-  # - Out of range numeric entities are replaced with U+FFFD
+  # *string* with its HTML character references replaced by the
+  # characters they stand for:
+  #
+  # * the 253 named references (`&amp;`, `&copy;`, `&euro;`); only the
+  #   legacy ones (`&amp`, `&copy`, the other Latin-1 names) without the
+  #   `;`, and the longest name that matches wins, so `&ltb` is `<b`;
+  # * decimal (`&#60;`) and hexadecimal (`&#x3c;`, `&#X3C;`) references,
+  #   the `;` optional;
+  # * `&#128;` to `&#159;` read as Windows-1252, as browsers do (`&#150;`
+  #   is an en dash);
+  # * zero, a surrogate or a number past U+10FFFF becomes U+FFFD.
+  #
+  # A `&` that starts no reference, and an unknown name, stay as written.
+  #
+  # ```iyi
+  # import std/html::{HTML}
+  #
+  # HTML.unescape("&lt;b&gt;&#39;&#x27;")   # => "<b>''"
+  # HTML.unescape("&copy2024 &notin")      # => "©2024 ¬in"
+  # HTML.unescape("&bogus; & &#xD800;")     # => "&bogus; & �"
+  # HTML.unescape("&#150;")                 # => "–"
+  # ```
   def self.unescape(string : String) : String
     return string unless string.includes?("&")
 

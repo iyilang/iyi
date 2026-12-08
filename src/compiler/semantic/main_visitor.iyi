@@ -8422,6 +8422,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     trait_receiver = false
+    generic_union_receiver = false
     unless node.obj.nil?
       if rec_type.is_a?(TraitType) && !rec_type.is_a?(GenericTraitType)
         @subclass_call_sites << SubclassCallSite.new(node, rec_type.as(TraitType), rec_type, -1, caller_scope)
@@ -8437,6 +8438,7 @@ pub class MainVisitor < TypeNodeHost
       # dispatches over them; it observes GB, so an instance made later adds its arm (recalculate_subclass_calls).
       if generic_class_member?(rec_type)
         written_receiver = rec_type
+        generic_union_receiver = rec_type.is_a?(UnionType)
         rec_type = generic_class_receiver(rec_type)
         @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver)
       end
@@ -8532,7 +8534,7 @@ pub class MainVisitor < TypeNodeHost
         return false
       end
     end
-    if matches.size > 1 || (!node.expansion && (rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)))
+    if matches.size > 1 || (!node.expansion && (generic_union_receiver || rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)))
       # A trait receiver is kept above, over the trait whose implementers it reads.
       if !trait_receiver && !node.expansion && virtual_receiver?(rec_type)
         @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, virtual_subclass_count(rec_type, nil), caller_scope)
@@ -9072,7 +9074,9 @@ pub class MainVisitor < TypeNodeHost
     receiver.as(UnionType).union_types.each do |member|
       members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)
     end
-    @program.type_merge(members)
+    # Hosted lookup_matches_in(UnionType) looks each member up on its own, so the members stay a union
+    # (type_merge_union_of), not merged into their superclass's virtual type.
+    TypeIntersect.union_or_nil(@program, members).as(Type)
   end
 
   # A receiver whose concrete types can grow by subclassing: a virtual type or a virtual

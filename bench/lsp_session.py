@@ -183,12 +183,16 @@ def file_uri(path):
 
 
 def rss_mb(pid):
-    """Resident megabytes of one process, or 0 where the kernel does not
-    say. `/proc` is Linux's, and Windows says it through the process's
-    working set; on darwin this answers 0 and whoever asked reports its
-    bound unmeasured rather than unasserted-and-claimed."""
+    """Resident megabytes, or 0 if the process has gone or cannot be read."""
     if os.name == "nt":
         return nt_working_set_mb(pid)
+    if sys.platform == "darwin":
+        try:
+            result = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)],
+                                    capture_output=True, text=True, timeout=5)
+            return int(result.stdout.strip()) // 1024 if result.returncode == 0 else 0
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return 0
     try:
         with open(f"/proc/{pid}/status") as status:
             for line in status:
@@ -358,9 +362,14 @@ def process_created(pid):
 
 
 def process_binary(pid):
-    """The file *pid* was started from. Linux's `/proc/<pid>/exe`; on
-    Windows the image name the kernel keeps for the process, which is the
-    same path, and a running `.exe` may be renamed there, not deleted."""
+    """The executable of *pid*, or OSError if it has gone."""
+    if sys.platform == "darwin":
+        result = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)],
+                                capture_output=True, text=True, timeout=5)
+        name = result.stdout.strip()
+        if result.returncode != 0 or not name:
+            raise OSError(f"cannot read executable for pid {pid}")
+        return os.path.realpath(name)
     if os.name != "nt":
         return os.readlink(f"/proc/{pid}/exe")
     import ctypes

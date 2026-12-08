@@ -2549,7 +2549,7 @@ if [ "$decl_baseline" -eq 1 ]; then
     '    if matches.size > 1 || (!node.expansion && (rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)))' \
     -- decl_mutation lower_generic_module_virtual_call 96 || status=1
   prove_mutation "a generic class's instance the union holds virtually gets an arm of its own" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        covered = written.any? { |other| other.is_a?(VirtualType) && other.as(VirtualType).base_type == inc }' \
+    '        covered = written.any? { |other| other.is_a?(VirtualType) && inc.implements?(other.as(VirtualType).base_type) }' \
     '        covered = false' \
     -- decl_mutation lower_generic_module_virtual_call 96 || status=1
   prove_mutation "a generic restriction with a free variable is not met through a type's parents" "$REPO/src/compiler/semantic/restrictions.iyi" \

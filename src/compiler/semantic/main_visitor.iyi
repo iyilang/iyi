@@ -9079,9 +9079,9 @@ pub class MainVisitor < TypeNodeHost
       end
       expanded = TypeIndirection.remove_indirection(member)
       (expanded.is_a?(UnionType) ? expanded.as(UnionType).union_types : [expanded]).each do |inc|
-        # An instance the receiver already holds as its virtual type (`Gb(Char)+` when `Sub < Gb(Char)`) is
-        # dispatched there; a second arm for the bare instance would give a result the call's type does not hold.
-        covered = written.any? { |other| other.is_a?(VirtualType) && other.as(VirtualType).base_type == inc }
+        # A type the receiver already holds under a virtual member (`Gb(Char)` and `Sub < Gb(Char)` under `Gb(Char)+`)
+        # is dispatched there; an arm of its own would give a result the call's type does not hold.
+        covered = written.any? { |other| other.is_a?(VirtualType) && inc.implements?(other.as(VirtualType).base_type) }
         members << inc unless covered
       end
     end

@@ -1404,6 +1404,16 @@ if grep -qF "fixed split.iyi:4:14: \`\" \"\` -> \`' '\`" "$WORK/splitfix.txt"; t
 else
   echo "  fix printed its edit as:"; sed 's/^/    /' "$WORK/splitfix.txt" | head -3; status=1
 fi
+# A name the prelude has, called with what only a std module's overload
+# takes, names the module (#319): `split` with a limit was "wrong number of
+# arguments" and `chomp` with a string "to be Char", and neither said
+# `import std/text`.
+printf 'module t\n\nputs "a,b".split(",", 2)\n' > "$WORK/splitfix/limit.iyi"
+refuses "a split with a limit, std/text not imported" "\`std/text\` adds \`split\` to String taking 2 arguments" -- \
+  "$IYI" check "$WORK/splitfix/limit.iyi"
+printf 'module t\n\nputs "a/".chomp("/")\n' > "$WORK/splitfix/chomp.iyi"
+refuses "a chomp of a string, std/text not imported" "\`std/text\` adds \`chomp\` to String taking 1 argument" -- \
+  "$IYI" check "$WORK/splitfix/chomp.iyi"
 # The formats a program reads name a file the way a repository does, on
 # every system. On Windows `vet -f json`, `csv` and `codecov` wrote
 # `app\helpers.iyi` (`app\\helpers.iyi` in JSON), which codecov's

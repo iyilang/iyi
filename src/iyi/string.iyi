@@ -354,7 +354,7 @@ class String
     nil
   end
 
-  # *wanted*'s bytes at *at*: what `index` asks.
+  # *wanted*'s bytes at *at*: `index` and `split` both ask it.
   private def byte_window?(at : Int32, wanted : String) : Bool
     matched = 0
     while matched < wanted.bytesize && to_unsafe[at + matched] == wanted.to_unsafe[matched]
@@ -394,7 +394,27 @@ class String
   # The pieces between separators, empty ones included: `"a,,b".split(',')`
   # is three, `"a,".split(',')` is two, and `"".split(',')` is one empty
   # piece - the count the other library gives, so a program reads the same
-  # under both. A separator may be a string (#319), and the empty one splits
+  # under both.
+  def split(separator : Char) : Array(String)
+    pieces = [] of String
+    wanted = separator.to_s
+    width = wanted.bytesize
+    start = 0
+    index = 0
+    while index + width <= bytesize
+      if byte_window?(index, wanted)
+        pieces << byte_slice(start, index - start)
+        index = index + width
+        start = index
+      else
+        index = index + 1
+      end
+    end
+    pieces << byte_slice(start, bytesize - start)
+    pieces
+  end
+
+  # And at a string (#319), found by `byte_index`; the empty one splits
   # between characters: `"abc".split("")` is `["a", "b", "c"]`.
   def split(separator : String) : Array(String)
     return [self] if bytesize == 0
@@ -412,10 +432,6 @@ class String
     end
     pieces << byte_slice(start, bytesize - start)
     pieces
-  end
-
-  def split(separator : Char) : Array(String)
-    split(separator.to_s)
   end
 
   # The lines of a text, blank ones included, a final newline ending the last

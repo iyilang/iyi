@@ -671,8 +671,8 @@ class Iyi::Call
     end
 
     # iyi: a one-character string where a `Char` is wanted is the guess
-    # every arrival from another language or a model makes about `split`,
-    # `index`, `chomp` — the prelude takes a `Char` and there is exactly
+    # every arrival from another language or a model makes about `index`
+    # and `chomp` — the prelude takes a `Char` and there is exactly
     # one right spelling. Say it, and hand it over as an edit spanning the
     # literal, so `iyi fix` and the editor's quickfix apply it without a
     # round (AI_FIRST.md §5, the fourth run). The other direction is the
@@ -727,6 +727,14 @@ class Iyi::Call
           str.puts
           str << "Did you mean #{char_fix}? A one-character string is still a "
           str << "`String`; `#{def_name}` takes a `Char`, written in single quotes"
+        end
+
+        # iyi: the overload the call wanted may be a std module's: the
+        # prelude's `chomp` takes a `Char` and `std/text`'s a `String`.
+        if obj && !named_args && iyi_prelude_type?(owner) && (reach = iyi_std_method_hint(program, def_name, owner, args.size))
+          str.puts
+          str.puts
+          str << reach
         end
 
         # iyi: a trait is not a class, so "not Dog" is the whole answer only if
@@ -1141,7 +1149,16 @@ class Iyi::Call
   # Read off the search path the way an import is resolved, on the error
   # path only, and by walking strings rather than a `Regex`: the
   # compiler links no pcre2 (SPEC.md III.9).
-  private def iyi_std_method_hint(program, name : String, owner) : String?
+  #
+  # A class-side receiver is answered by a `def self.name` and by no trait:
+  # `String.to_i64` was told `std/text` puts it on this receiver, which
+  # gives `String` values a `to_i64` and the class none. *size*, when given,
+  # is how many arguments a call passed to a name the receiver has, and only
+  # a std `def name` that takes that many is named: with the one-argument
+  # `split` in the prelude, `"a,b".split(",", 2)` was "wrong number of
+  # arguments" and nothing said `std/text` has the one with a limit (#319).
+  private def iyi_std_method_hint(program, name : String, owner, size : Int32? = nil) : String?
+    class_side = owner.is_a?(MetaclassType)
     bare = owner.instance_type.to_s.split('(').first
     return nil if bare.empty?
 
@@ -1156,36 +1173,40 @@ class Iyi::Call
         next unless File.file?(path)
         text = File.read(path)
         written = "std/#{file.rchop(".iyi")}"
-        if implemented = iyi_std_trait_with_method(text, name, bare)
+        if !class_side && !size && (implemented = iyi_std_trait_with_method(text, name, bare))
           return "`#{written}` implements `#{implemented}` for #{bare} and that is where " \
                  "`#{name}` is: `import #{written}` puts it on this receiver " \
                  "(SPEC.md R-3)."
         end
-        reopening << written if iyi_std_reopen_with_method?(text, name, bare) && !reopening.includes?(written)
+        reopening << written if iyi_std_reopen_with_method?(text, name, bare, class_side, size) && !reopening.includes?(written)
       end
       break unless reopening.empty?
     end
+    what = class_side ? "`#{bare}.#{name}`" : "`#{name}` to #{bare}"
+    what += " taking #{size} argument#{size == 1 ? "" : "s"}" if size
     case reopening.size
     when 0
       nil
     when 1
-      "`#{reopening[0]}` adds `#{name}` to #{bare}: `import #{reopening[0]}` puts it on this receiver."
+      "`#{reopening[0]}` adds #{what}: `import #{reopening[0]}` puts it on this receiver."
     else
       # `gsub` on String is `std/text`'s for a string or a character and
       # `std/regex`'s for a pattern: both are named, since which one fits
       # is the arguments' question.
       named = reopening[0..-2].map { |m| "`#{m}`" }.join(", ") + " and `#{reopening[-1]}`"
-      "#{named} each add `#{name}` to #{bare}, for different arguments: `import` the one whose `#{name}` takes these."
+      "#{named} each add #{what}, for different arguments: `import` the one whose `#{name}` takes these."
     end
   end
 
   # Whether *text* reopens *bare* at the top level - `class ::String`,
   # `struct ::Char`, `class ::Array(T)` - with a `def name` in the
-  # reopening: how `std/text` gives `String` its `gsub`. The trait walk
-  # above cannot see it, and `"s".gsub(...)` without the import was told
-  # the prelude is small by rule.
-  private def iyi_std_reopen_with_method?(text : String, name : String, bare : String) : Bool
+  # reopening (`def self.name` for *class_side*), taking *size* arguments
+  # when that is given: how `std/text` gives `String` its `gsub`. The trait
+  # walk above cannot see it, and `"s".gsub(...)` without the import was
+  # told the prelude is small by rule.
+  private def iyi_std_reopen_with_method?(text : String, name : String, bare : String, class_side : Bool, size : Int32?) : Bool
     inside = false
+    lead = class_side ? "def self." : "def "
     text.each_line do |line|
       if line.starts_with?("class ::") || line.starts_with?("struct ::")
         reopened = line.split("::", 2)[1].split('(').first.split(' ').first.strip
@@ -1198,13 +1219,46 @@ class Iyi::Call
       end
       next unless inside
       stripped = line.lstrip
-      next unless stripped.starts_with?("def ")
-      rest = stripped["def ".size..]
+      next unless stripped.starts_with?(lead)
+      rest = stripped[lead.size..]
       next unless rest.starts_with?(name)
       after = rest[name.size]?
-      return true if after.nil? || !(after.alphanumeric? || after == '_' || after == '?' || after == '!' || after == '=')
+      next unless after.nil? || !(after.alphanumeric? || after == '_' || after == '?' || after == '!' || after == '=')
+      return true if !size || iyi_std_def_takes?(rest[name.size..], size)
     end
     false
+  end
+
+  # Whether a std `def`'s parameter list, *params* - the text after its
+  # name, on the `def` line - takes *size* positional arguments: each
+  # parameter without a default is required, a splat takes any number
+  # more, and a block parameter is no argument.
+  private def iyi_std_def_takes?(params : String, size : Int32) : Bool
+    return size == 0 unless params.starts_with?('(')
+    required = 0
+    total = 0
+    depth = 0
+    piece = String::Builder.new
+    pieces = [] of String
+    params.each_char_with_index do |char, index|
+      next if index == 0
+      if depth == 0 && (char == ',' || char == ')')
+        pieces << piece.to_s.strip
+        piece = String::Builder.new
+        break if char == ')'
+        next
+      end
+      depth += 1 if char == '('
+      depth -= 1 if char == ')'
+      piece << char
+    end
+    pieces.each do |param|
+      next if param.empty? || param.starts_with?('&')
+      return size >= required if param.starts_with?('*')
+      total += 1
+      required += 1 unless param.includes?('=')
+    end
+    required <= size && size <= total
   end
 
   # The trait in *text* that declares `def name` and is implemented for
@@ -1582,13 +1636,21 @@ class Iyi::Call
     # near spelling: `a.reverse!` is no request for the copy `reversed`.
     in_place = iyi_in_place_for(def_name, owner) if iyi_banged?
     similar_name = nil if in_place
+    # A type that shadows another of its name comes first: every note
+    # below is about the receiver the call reached, which is the wrong one.
+    # Then the method itself, on this number, one import away.
+    shadowing = iyi_shadowing_type_hint(def_name, owner)
+    numbers = iyi_std_number_hint(program, def_name, owner) if obj && !shadowing
     # iyi: std has this very name for this very receiver, so the import is
     # the answer and a near spelling is not: `"42".to_i64` was offered
     # `to_i`, a different method answering a different type, and the
     # suggestion travels as `suggested_edit`, which `iyi fix` applies
     # (#319). Read on the error path only, for a receiver the prelude
-    # declares.
-    std_reach = iyi_std_method_hint(program, def_name, owner) if obj && !in_place && iyi_prelude_type?(owner)
+    # declares, and not where an arrival note answers the name in its own
+    # words (`String#%`); it is said whenever it is found, so the near
+    # spelling is dropped only for a sentence that replaces it.
+    std_reach = iyi_std_method_hint(program, def_name, owner) if obj && !shadowing && !numbers && !in_place &&
+                                                                 iyi_prelude_type?(owner) && !iyi_arrival_method_key(def_name, owner)
     similar_name = nil if std_reach
 
     # The name that the span under this error can be *replaced with* — set
@@ -1699,15 +1761,16 @@ class Iyi::Call
       if !obj && !similar_name && (arrival = Iyi::IYI_ARRIVAL_CALL_HINTS[def_name]?)
         msg << '\n' << arrival
       end
-      # A type that shadows another of its name comes first: every note
-      # below is about the receiver the call reached, which is the wrong one.
-      if shadowing = iyi_shadowing_type_hint(def_name, owner)
+      if shadowing
         msg << '\n' << shadowing
-        # iyi: the method itself, on this number, one import away: said
-        # before a spelling that is merely near it (`to_u32` is not a typo of
-        # `to_i32`) and before an arrival note meant for another receiver.
-      elsif obj && (numbers = iyi_std_number_hint(program, def_name, owner))
+        # iyi: the number's own module is said before a spelling that is
+        # merely near it (`to_u32` is not a typo of `to_i32`) and before an
+        # arrival note meant for another receiver; and so is the std module
+        # that has the very name, which an arrival note's name never is.
+      elsif numbers
         msg << '\n' << numbers
+      elsif std_reach
+        msg << '\n' << std_reach
       elsif obj && !similar_name && (key = iyi_arrival_method_key(def_name, owner))
         fits = case key
                when "/"              then owner.is_a?(IntegerType)
@@ -1718,8 +1781,6 @@ class Iyi::Call
         msg << '\n' << Iyi::IYI_ARRIVAL_METHOD_HINTS[key] if fits
       elsif obj && (shadowed = iyi_shadowed_type_hint(def_name, owner, obj))
         msg << '\n' << shadowed
-      elsif obj && std_reach && !participle
-        msg << '\n' << std_reach
       elsif obj && !similar_name && !participle && iyi_prelude_type?(owner) && !receiver_hinted
         # iyi: a method Crystal's library has and this one does not, on a
         # type the prelude declares, with nothing near it in spelling and
@@ -1796,6 +1857,10 @@ class Iyi::Call
       # below are all the prelude has.
       if obj && !named_args_types && (numbers = iyi_std_number_hint(program, def_name, owner, arg_types.size))
         str << numbers << '\n'
+      elsif obj && !named_args_types && iyi_prelude_type?(owner) && (reach = iyi_std_method_hint(program, def_name, owner, arg_types.size))
+        # And a std module's `def` of the name taking this many: the
+        # prelude's `split` takes a separator, `std/text`'s a limit too.
+        str << reach << '\n'
       end
       str << "Overloads are:"
       append_matches(defs, arg_types, str)

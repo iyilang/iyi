@@ -179,10 +179,11 @@ def measured() -> dict[str, int]:
 # `array_put`) and its one-comparison index fast path, which let LLVM keep an
 # array's size and buffer out of a loop and vectorise it (plb2 matmul 0.31x,
 # sudoku 0.82x of 0.22.0). A check rather than a habit since the night
-# Windows' floor walked 508 lines over it and nothing failed. And to 4,813,
+# Windows' floor walked 508 lines over it and nothing failed. And to 4,829,
 # owner approved 2026-12-08 for #319: `times`, `odd?` and `even?` on `Int64`,
-# `UInt8` and `UInt64` in one macro, and `String#split(String)`.
-CEILING = 4_813
+# `UInt8` and `UInt64` in one macro, and `String#split(String)` beside the
+# `Char` form's own faster loop.
+CEILING = 4_829
 
 
 # The runtime's files that `prelude_library_lines` leaves out whole: the
@@ -197,7 +198,7 @@ RUNTIME_FILES = {
 
 
 def prelude_library_lines() -> int:
-    """The figure SPEC.md holds to the 4,813-line ceiling: the library
+    """The figure SPEC.md holds to the 4,829-line ceiling: the library
     without any platform's floor.
 
     Everything under `src/iyi/` except two things. First, what Crystal's

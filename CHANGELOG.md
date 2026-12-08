@@ -943,8 +943,11 @@
   type that `iyi fix` would have written in, and the `import std/text`
   hint `"abc".chars` gets went unsaid. When a std module adds the very
   method to a prelude receiver, the import is now the answer and no near
-  spelling is offered; a name no std module has still gets the suggestion
-  (#319, reported by @Lillevang).
+  spelling is offered; a name no std module has still gets the suggestion.
+  A name the prelude has, called with what only a std overload takes, names
+  the module too (`"a,b".split(",", 2)`: "`std/text` adds `split` to String
+  taking 2 arguments"), and `String.to_i64` is no longer told an instance
+  method is on it (#319, reported by @Lillevang).
 
 - **The body-typing checks run as three independently runnable gates.**
   The second gate's checks and mutation proofs are split between parts 2
@@ -32173,7 +32176,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,389-line library and nothing else. Every other
+  written against iyi's own 37,405-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

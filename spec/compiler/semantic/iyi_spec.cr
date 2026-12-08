@@ -514,6 +514,11 @@ describe "Semantic: iyi" do
       exception.to_s.should contain("`std/text` adds `to_i64` to String: `import std/text` puts it on this receiver.")
       exception.to_s.should_not contain("Did you mean")
       assert_error %("42".to_i64?), "`std/text` adds `to_i64?` to String"
+      # A class-side call is not answered by an instance method.
+      exception = expect_raises(Iyi::TypeException) do
+        semantic %(String.to_i64)
+      end
+      exception.to_s.should_not contain("std/text")
     end
 
     it "names the std module that implements the trait the method is on" do

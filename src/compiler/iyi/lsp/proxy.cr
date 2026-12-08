@@ -45,6 +45,7 @@ require "./reader"
 
 {% if flag?(:linux) %}
   require "c/signal"
+
   lib LibC
     fun waitid(idtype : Int, id : UInt32, info : SiginfoT*, options : Int) : Int
   end
@@ -261,14 +262,6 @@ module Iyi::Lsp
       end
 
       while @running
-        # Input cannot postpone the death check indefinitely.
-        if Time.instant >= @death_check
-          @death_check = Time.instant + RETIRE_IDLE
-          if (worker = @worker) && !worker.idle? && dead?(worker)
-            bury(worker)
-            next
-          end
-        end
         if @eof
           # `absorb` may have read frames immediately before EOF. Record
           # their session controls without waiting for the worker backlog.
@@ -285,6 +278,14 @@ module Iyi::Lsp
           receive_answer(packet)
           next
         else
+        end
+        # Input cannot postpone the death check indefinitely.
+        if Time.instant >= @death_check
+          @death_check = Time.instant + RETIRE_IDLE
+          if (worker = @worker) && !worker.idle? && dead?(worker)
+            bury(worker)
+            next
+          end
         end
         if @worker.try(&.fence).nil? && !@hydrating && !@dispatch_pending
           if retry = @retry
@@ -869,6 +870,17 @@ module Iyi::Lsp
       end
       worker = @worker
       if worker && dead?(worker)
+        # Let the stdout reader hand over replies it has already read
+        # before claiming this generation and closing its pipes.
+        Fiber.yield
+        loop do
+          select
+          when packet = @answers.receive
+            receive_answer(packet)
+          else
+            break
+          end
+        end
         claimed = bury(worker, retry: body, id: id, request: request, fence: fence,
           method: method, verdict: verdict, recovery: recovery)
         @retry = {body, id, request, fence, method, verdict, recovery} unless claimed
@@ -1205,10 +1217,13 @@ module Iyi::Lsp
     # A successful WNOWAIT check leaves its status to Process#wait.
     private def dead?(worker : Worker) : Bool
       {% if flag?(:linux) %}
-        info = LibC::SiginfoT.new
+        # Linux writes a 128-byte siginfo_t; some target bindings expose
+        # a smaller structure, so supply a zeroed, aligned full buffer.
+        storage = StaticArray(UInt64, 16).new(0_u64)
+        info = pointerof(storage).as(LibC::SiginfoT*)
         # P_PID, WNOHANG | WEXITED | WNOWAIT.
-        checked = LibC.waitid(1, worker.process.pid.to_u32, pointerof(info), 0x01000005)
-        return info.si_signo != 0 if checked == 0
+        checked = LibC.waitid(1, worker.process.pid.to_u32, info, 0x01000005)
+        return info.value.si_signo != 0 if checked == 0
       {% end %}
       worker.process.terminated?
     end
@@ -1472,6 +1487,7 @@ module Iyi::Lsp
         end
       end.to_slice
     end
+
     private def shutdown_reply(key : String) : Bytes
       JSON.build do |json|
         json.object do
@@ -1481,7 +1497,6 @@ module Iyi::Lsp
         end
       end.to_slice
     end
-
 
     private def refuse_private(id : JSON::Any) : Nil
       @outbox.send(JSON.build do |json|

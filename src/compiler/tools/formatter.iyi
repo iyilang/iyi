@@ -501,18 +501,7 @@ pub class Formatter < Visitor
       end
       return false
     end
-    write_token(TokenKind::OP_LSQUARE)
-    skip_space_or_newline
-    node.elements.each_with_index do |elem, i|
-      accept(elem)
-      skip_space_or_newline
-      if @token.type == TokenKind::OP_COMMA
-        write(", ") unless i == node.elements.size - 1
-        next_token_skip_space_or_newline
-      end
-    end
-    skip_space_or_newline
-    write_token(TokenKind::OP_RSQUARE)
+    format_literal_elements(node.elements.size, TokenKind::OP_LSQUARE, TokenKind::OP_RSQUARE, node.elements, nil, nil)
     if of_node = node.of
       write_keyword(" ", Keyword::OF, " ")
       skip_space_or_newline
@@ -522,24 +511,7 @@ pub class Formatter < Visitor
   end
 
   def visit(node : HashLiteral) : Bool
-    write_token(TokenKind::OP_LCURLY)
-    skip_space_or_newline
-    space_at_end = write_space_before_brace(!node.entries.empty?)
-    node.entries.each_with_index do |entry, i|
-      accept(entry.key)
-      skip_space_or_newline
-      write_token(" ", TokenKind::OP_EQ_GT, " ")
-      skip_space_or_newline
-      accept(entry.value)
-      skip_space_or_newline
-      if @token.type == TokenKind::OP_COMMA
-        write(", ") unless i == node.entries.size - 1
-        next_token_skip_space_or_newline
-      end
-    end
-    skip_space_or_newline
-    write(" ") if space_at_end
-    write_token(TokenKind::OP_RCURLY)
+    format_literal_elements(node.entries.size, TokenKind::OP_LCURLY, TokenKind::OP_RCURLY, nil, node, nil)
     if of_entry = node.of
       write_keyword(" ", Keyword::OF, " ")
       accept(of_entry.key)
@@ -550,54 +522,148 @@ pub class Formatter < Visitor
     false
   end
 
-  # Hosted format_literal_elements: a space after `{` when the first element starts with `{` or `%`, so the output
-  # does not open `{{` or `{%` (macro code); the space is written before the closing `}` too.
-  private def write_space_before_brace(has_elements : Bool) : Bool
-    return false unless has_elements
-    type = @token.type
-    if type == TokenKind::OP_LCURLY || type == TokenKind::OP_LCURLY_LCURLY || type == TokenKind::OP_LCURLY_PERCENT ||
-       type == TokenKind::OP_PERCENT || @token.raw.starts_with?("%")
-      write(" ")
-      return true
-    end
-    false
-  end
-
   def visit(node : TupleLiteral) : Bool
-    write_token(TokenKind::OP_LCURLY)
-    skip_space_or_newline
-    space_at_end = write_space_before_brace(!node.elements.empty?)
-    node.elements.each_with_index do |elem, i|
-      accept(elem)
-      skip_space_or_newline
-      if @token.type == TokenKind::OP_COMMA
-        write(", ") unless i == node.elements.size - 1
-        next_token_skip_space_or_newline
-      end
-    end
-    skip_space_or_newline
-    write(" ") if space_at_end
-    write_token(TokenKind::OP_RCURLY)
+    format_literal_elements(node.elements.size, TokenKind::OP_LCURLY, TokenKind::OP_RCURLY, node.elements, nil, nil)
     false
   end
 
-  def visit(node : NamedTupleLiteral) : Bool
-    write_token(TokenKind::OP_LCURLY)
-    skip_space_or_newline
-    node.entries.each_with_index do |entry, i|
+  # Hosted format_literal_elements: elements on the opener's line stay there; an element after a newline (or a
+  # newline after the opener) keeps its line, indented, and the closer goes on its own line after a trailing comma.
+  private def format_literal_elements(size : Int32, prefix : TokenKind, suffix : TokenKind, elements : Array(ASTNode)?, hash : HashLiteral?, named : NamedTupleLiteral?) : Nil
+    @lexer.slash_is_regex = true
+    write_token(prefix)
+    has_newlines = false
+    wrote_newline = false
+    write_space_at_end = false
+    next_needs_indent = false
+    found_first_newline = false
+    found_comment = skip_space(@indent + 2)
+    offset = @indent
+    start_column = @column
+    if found_comment || @token.type == TokenKind::NEWLINE
+      offset = @indent + 2
+      start_column = @indent + 2
+      if size == 0
+        skip_space_or_newline(offset, last: true, at_least_one: true)
+        write_token(suffix)
+        return
+      end
+      old_indent = @indent
+      @indent = offset
+      consume_newlines
+      @indent = old_indent
+      skip_space_or_newline
+      wrote_newline = true
+      next_needs_indent = true
+      has_newlines = true
+      found_first_newline = true
+    end
+
+    i = 0
+    while i < size
+      # This is to prevent writing `{{` and `{%`
+      if prefix == TokenKind::OP_LCURLY && i == 0 && !wrote_newline &&
+         (@token.type == TokenKind::OP_LCURLY || @token.type == TokenKind::OP_LCURLY_LCURLY || @token.type == TokenKind::OP_LCURLY_PERCENT ||
+         @token.type == TokenKind::OP_PERCENT || @token.raw.starts_with?("%"))
+        write(" ")
+        write_space_at_end = true
+      end
+
+      write_indent(offset) if next_needs_indent
+      old_indent = @indent
+      @indent = offset
+      format_literal_element(i, elements, hash, named)
+      @passed_backslash_newline = false
+      @indent = old_indent
+      has_heredoc_in_line = !@heredocs.empty?
+      last = i == size - 1
+
+      found_comment = skip_space(offset, (last || has_heredoc_in_line) && has_newlines)
+
+      if @token.type == TokenKind::OP_COMMA
+        wrote_comma = false
+        if !found_comment && (!last || has_heredoc_in_line)
+          write(",")
+          wrote_comma = true
+        end
+
+        @lexer.slash_is_regex = true
+        next_token
+        found_comment = skip_space(offset, last && has_newlines)
+        if @token.type == TokenKind::NEWLINE
+          if last && !found_comment && !wrote_comma
+            write(",")
+            found_comment = true
+          end
+          old_indent = @indent
+          @indent = offset
+          consume_newlines
+          @indent = old_indent
+          skip_space_or_newline
+          next_needs_indent = true
+          has_newlines = true
+          offset = start_column
+        else
+          if !last && !found_comment
+            write(" ")
+            next_needs_indent = false
+          elsif found_comment
+            next_needs_indent = true
+            offset = start_column
+          end
+        end
+      end
+      i = i + 1
+    end
+
+    # Hosted finish_list.
+    if @token.type == suffix && !found_first_newline
+      if @wrote_newline
+        write_indent(@indent)
+      else
+        write(" ") if write_space_at_end
+      end
+    else
+      found_comment = skip_space_or_newline || found_comment
+      check(suffix)
+      if @wrote_newline
+        write_indent(@indent)
+      elsif has_newlines
+        unless found_comment
+          write(",")
+          write_line
+        end
+        write_indent(@indent)
+      elsif write_space_at_end
+        write(" ")
+      end
+      skip_space_or_newline
+    end
+    write_token(suffix)
+  end
+
+  private def format_literal_element(i : Int32, elements : Array(ASTNode)?, hash : HashLiteral?, named : NamedTupleLiteral?) : Nil
+    if e = elements
+      accept(e[i])
+    elsif h = hash
+      entry = h.entries[i]
+      accept(entry.key)
+      skip_space_or_newline
+      write_token(" ", TokenKind::OP_EQ_GT, " ")
+      skip_space_or_newline
+      accept(entry.value)
+    elsif n = named
+      entry = n.entries[i]
       write(entry.key)
       next_token
       write_token(TokenKind::OP_COLON, " ")
       skip_space_or_newline
       accept(entry.value)
-      skip_space_or_newline
-      if @token.type == TokenKind::OP_COMMA
-        write(", ") unless i == node.entries.size - 1
-        next_token_skip_space_or_newline
-      end
     end
-    skip_space_or_newline
-    write_token(TokenKind::OP_RCURLY)
+  end
+
+  def visit(node : NamedTupleLiteral) : Bool
+    format_literal_elements(node.entries.size, TokenKind::OP_LCURLY, TokenKind::OP_RCURLY, nil, nil, node)
     false
   end
 

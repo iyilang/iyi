@@ -1427,9 +1427,8 @@ pub class MainVisitor < TypeNodeHost
   # The literal kind of a number type, nil for another type: hosted check_automatic_cast writes it on the literal it
   # casts (`value.kind = restricted.kind`), so `c = 2` to a Float64 local prints and reads as `2_f64`.
   def literal_kind_of(type : Type) : NumberKind?
-    # Two literals, not one written over two lines: the port's formatter joins an array literal's lines (hosted keeps them).
-    kinds = [NumberKind::I8, NumberKind::I16, NumberKind::I32, NumberKind::I64, NumberKind::I128, NumberKind::U8]
-    kinds.concat([NumberKind::U16, NumberKind::U32, NumberKind::U64, NumberKind::U128, NumberKind::F32, NumberKind::F64])
+    kinds = [NumberKind::I8, NumberKind::I16, NumberKind::I32, NumberKind::I64, NumberKind::I128, NumberKind::U8,
+             NumberKind::U16, NumberKind::U32, NumberKind::U64, NumberKind::U128, NumberKind::F32, NumberKind::F64]
     kinds.find { |kind| type_from_literal_kind(kind) == type }
   end
 

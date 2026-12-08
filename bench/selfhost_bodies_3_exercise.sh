@@ -736,5 +736,5 @@ body_prove prove_mutation "a with scope that is a call ends at yield" "$REPO/src
   '        nil' -- typecheck_with_yield || status=1
 body_prove prove_mutation "an undefined call in a with block names the with scope" "$MAIN_VISITOR" \
   '    if (ws = @with_scope) && call_node.obj.nil? && ws.full_name != rec_type.full_name' \
-  '    if false' -- typecheck_at_expected bodies_with_yield_undefined.iyi || status=1
+  '    if (ws = @with_scope) && false' -- typecheck_at_expected bodies_with_yield_undefined.iyi || status=1
 bodies_verdict

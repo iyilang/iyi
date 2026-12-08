@@ -501,14 +501,14 @@ exercise_broken "a block that keeps its lock after a panic" lock_block std \
     block.call
   end
 
-  # The block's answer, run with a shared lock held and unlocked after it,
+  # The block'"'"'s answer, run with a shared lock held and unlocked after it,
   # even when the block panics; `Cancelled` if the task was cancelled
   # before the lock was taken.
   def flock_shared(&block' \
   '    block.call
   end
 
-  # The block's answer, run with a shared lock held and unlocked after it,
+  # The block'"'"'s answer, run with a shared lock held and unlocked after it,
   # even when the block panics; `Cancelled` if the task was cancelled
   # before the lock was taken.
   def flock_shared(&block' \

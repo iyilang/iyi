@@ -497,14 +497,26 @@ describe "Semantic: iyi" do
 
     it "names the std module that reopens the type with the method" do
       # `std/text` reopens `String` rather than implementing a trait for
-      # it, so the trait walk did not see `gsub` or `split(String)`, and
-      # the reader was told the prelude is small by rule.
-      assert_error <<-CODE, "`std/text` adds `split` to String: `import std/text` puts it on this receiver."
-        "a,b".split(",")
+      # it, so the trait walk did not see `gsub` or `chars`, and the
+      # reader was told the prelude is small by rule.
+      assert_error <<-CODE, "`std/text` adds `chars` to String: `import std/text` puts it on this receiver."
+        "abc".chars
         CODE
       assert_error <<-CODE, "`std/regex` and `std/text` each add `gsub` to String, for different arguments"
         "a,b".gsub("a", "b")
         CODE
+    end
+
+    it "names the std module rather than a near spelling of another method" do
+      # `to_i` is one edit from `to_i64` and a different method answering
+      # a different type; the suggestion won and the import went unsaid,
+      # and `iyi fix` would have applied it (#319).
+      exception = expect_raises(Iyi::TypeException) do
+        semantic %("42".to_i64)
+      end
+      exception.to_s.should contain("`std/text` adds `to_i64` to String: `import std/text` puts it on this receiver.")
+      exception.to_s.should_not contain("Did you mean")
+      assert_error %("42".to_i64?), "`std/text` adds `to_i64?` to String"
     end
 
     it "names the std module that implements the trait the method is on" do

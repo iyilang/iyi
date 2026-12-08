@@ -931,6 +931,14 @@
 
 ### Changed
 
+- **`"42".to_i64` without `import std/text` names the import.** The error
+  said "Did you mean 'to_i'?", a different method answering a different
+  type that `iyi fix` would have written in, and the `import std/text`
+  hint `"abc".chars` gets went unsaid. When a std module adds the very
+  method to a prelude receiver, the import is now the answer and no near
+  spelling is offered; a name no std module has still gets the suggestion
+  (#319, reported by @Lillevang).
+
 - **The body-typing checks run as three independently runnable gates.**
   The second gate's checks and mutation proofs are split between parts 2
   and 3, with the same shared setup and only part 1 writing the fixture

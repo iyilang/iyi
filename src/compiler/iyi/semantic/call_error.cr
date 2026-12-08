@@ -1582,6 +1582,14 @@ class Iyi::Call
     # near spelling: `a.reverse!` is no request for the copy `reversed`.
     in_place = iyi_in_place_for(def_name, owner) if iyi_banged?
     similar_name = nil if in_place
+    # iyi: std has this very name for this very receiver, so the import is
+    # the answer and a near spelling is not: `"42".to_i64` was offered
+    # `to_i`, a different method answering a different type, and the
+    # suggestion travels as `suggested_edit`, which `iyi fix` applies
+    # (#319). Read on the error path only, for a receiver the prelude
+    # declares.
+    std_reach = iyi_std_method_hint(program, def_name, owner) if obj && !in_place && iyi_prelude_type?(owner)
+    similar_name = nil if std_reach
 
     # The name that the span under this error can be *replaced with* — set
     # only where that is literally true: the suggestion names a different
@@ -1710,23 +1718,19 @@ class Iyi::Call
         msg << '\n' << Iyi::IYI_ARRIVAL_METHOD_HINTS[key] if fits
       elsif obj && (shadowed = iyi_shadowed_type_hint(def_name, owner, obj))
         msg << '\n' << shadowed
-      elsif obj && !similar_name && !participle && iyi_prelude_type?(owner)
+      elsif obj && std_reach && !participle
+        msg << '\n' << std_reach
+      elsif obj && !similar_name && !participle && iyi_prelude_type?(owner) && !receiver_hinted
         # iyi: a method Crystal's library has and this one does not, on a
-        # type the prelude declares, with nothing near it in spelling:
-        # the reader is looking at the library's size rule, not a typo —
-        # unless std has the method for this very type, in which case the
-        # rule is not what they need to hear and the import is.
+        # type the prelude declares, with nothing near it in spelling and
+        # nothing in std that puts it there: the reader is looking at the
+        # library's size rule, not a typo. Not for a nil or an error
+        # member: the other library's `Nil` has no `+` either, nor has any
+        # library `Cancelled#+`, and the receiver's other members are what
+        # the call was written for, so the note sent a nilable `x + 1` to
+        # `--crystal` under the hint that is the answer.
         bare = owner.instance_type.to_s.split('(').first
-        if reachable = iyi_std_method_hint(program, def_name, owner)
-          msg << '\n' << reachable
-        elsif !receiver_hinted
-          # Not for a nil or an error member: the other library's `Nil`
-          # has no `+` either, nor has any library `Cancelled#+`, and the
-          # receiver's other members are what the call was written for, so
-          # the note sent a nilable `x + 1` to `--crystal` under the hint
-          # that is the answer.
-          msg << '\n' << "iyi's prelude has no `#{def_name}` on #{owner}: it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc #{bare}` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, \"The library a program has\")."
-        end
+        msg << '\n' << "iyi's prelude has no `#{def_name}` on #{owner}: it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc #{bare}` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, \"The library a program has\")."
       end
 
       # Check if it's an instance variable that was never assigned a value

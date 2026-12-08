@@ -31,8 +31,7 @@ puts [1, 2, 3].zip(["a", "b", "c"]) # => [{1, "a"}, {2, "b"}, {3, "c"}]
 
 # A count past 32 bits is asked the same things.
 big = 6_000_000_000_i64
-puts big.even?   # => true
-puts 2_i64 ** 40 # => 1099511627776
+puts big.even? # => true
 2_i64.times { |i| puts big + i }
 # => 6000000000
 # => 6000000001

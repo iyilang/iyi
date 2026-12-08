@@ -394,18 +394,8 @@ class String
   # The pieces between separators, empty ones included: `"a,,b".split(',')`
   # is three, `"a,".split(',')` is two, and `"".split(',')` is one empty
   # piece - the count the other library gives, so a program reads the same
-  # under both.
-  def split(separator : Char) : Array(String)
-    split(separator.to_s)
-  end
-
-  # The same pieces between a separator of any length: `"a, b".split(", ")`
-  # is `["a", "b"]`. The empty separator splits between characters, so
-  # `"abc".split("")` is `["a", "b", "c"]`, a byte that begins no character
-  # a U+FFFD piece of its own; `"".split("")` is still one empty piece. Only
-  # a `Char` was taken, and `"a,b".split(",")` did not compile (#319). The
-  # separator is found by `byte_index`, so one that keeps almost matching
-  # costs no more than it does there.
+  # under both. A separator may be a string (#319), and the empty one splits
+  # between characters: `"abc".split("")` is `["a", "b", "c"]`.
   def split(separator : String) : Array(String)
     return [self] if bytesize == 0
     pieces = [] of String
@@ -422,6 +412,10 @@ class String
     end
     pieces << byte_slice(start, bytesize - start)
     pieces
+  end
+
+  def split(separator : Char) : Array(String)
+    split(separator.to_s)
   end
 
   # The lines of a text, blank ones included, a final newline ending the last

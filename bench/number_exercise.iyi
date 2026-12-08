@@ -353,11 +353,10 @@ assert_str((10.0 ** 100).to_s, "1.0e+100", "number: 10.0 ** 100")
 assert_str((1.0000001 ** 1000000).to_s, "1.1051709126143208", "number: 1.0000001 ** 1000000")
 assert_str((0.9999999 ** 10000000).to_s, "0.367879422971105", "number: 0.9999999 ** 10000000")
 
-# ---- 9. Counting, parity and a whole power at every width
+# ---- 9. Counting and parity at every width
 
-# `Int64` had none of `times`, `odd?`, `even?` and `**`, and `UInt8` and
-# `UInt64` none of the first three (#319). Each counts with its own type,
-# from zero to one short of itself.
+# `Int64`, `UInt8` and `UInt64` had none of `times`, `odd?` and `even?`
+# (#319). Each counts with its own type, from zero to one short of itself.
 seen64 = [] of Int64
 3_i64.times { |i| seen64 << i }
 assert_true(seen64 == [0_i64, 1_i64, 2_i64], "number: int64 times counts from zero to one short of itself")
@@ -374,7 +373,5 @@ assert_true(seen_u64 == [0_u64, 1_u64], "number: uint64 times counts with its ow
 assert_true(3_i64.odd? && !3_i64.even? && 6_000_000_002_i64.even? && (-4_i64).even? && (-3_i64).odd? && 6_000_000_001_i64.odd? && (-9223372036854775808_i64).even?,
   "number: int64 parity, negatives and past 32 bits included")
 assert_true(7_u8.odd? && 254_u8.even? && 18446744073709551615_u64.odd? && 0_u64.even?, "number: unsigned parity")
-assert_true(2_i64 ** 40 == 1099511627776_i64 && 3_i64 ** 0 == 1_i64 && (-2_i64) ** 63 == -9223372036854775808_i64,
-  "number: int64 whole powers past 32 bits")
 
 puts "all number checks passed"

@@ -4139,7 +4139,12 @@ pub class MainVisitor < TypeNodeHost
             merged_vars[name] = cond_var
           end
         else
-          if cond_var
+          # The else branch's filter left the variable no type (hosted: a filtered MetaVar of no type); when neither
+          # branch rebound it, the variable before the `if` stands, as when both branches keep it.
+          if cond_var && !else_unreachable && !else_frame.rebound?(name) && then_frame.kept?(name, then_var, cond_var)
+            merged_vars[name] = cond_var
+            restored = true
+          elsif cond_var
             merged_vars[name] = then_var
           elsif else_unreachable || else_untyped.has_key?(name)
             # Unreachable, or the else branch assigns it a value that has no type there (a branch a filter
@@ -4158,7 +4163,10 @@ pub class MainVisitor < TypeNodeHost
             merged_vars[name] = cond_var
           end
         else
-          if cond_var
+          if cond_var && !then_unreachable && !then_frame.rebound?(name) && else_frame.kept?(name, else_var, cond_var)
+            merged_vars[name] = cond_var
+            restored = true
+          elsif cond_var
             merged_vars[name] = else_var
           elsif then_unreachable || then_untyped.has_key?(name)
             merged_vars[name] = else_var
@@ -4952,6 +4960,9 @@ pub class MainVisitor < TypeNodeHost
     saved_super_barrier = @super_barrier
     @super_barrier = "a block"
     entry_untyped_locals = @untyped_locals.dup
+    # The caller's block is typed apart from the callee's flow: its rebinds are not the callee's branches'.
+    saved_rebind_frames = @rebind_frames
+    @rebind_frames = [] of RebindFrame
     blk.body.accept(self)
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
@@ -4975,6 +4986,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     @block_may_repeat = saved_block_may_repeat
+    @rebind_frames = saved_rebind_frames
     @super_barrier = saved_super_barrier
     @current_type = callee_type
     @var_owners = callee_var_owners

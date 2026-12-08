@@ -48,7 +48,7 @@ bench/fixtures/sem_bodies_generic_alias_restriction.iyi 19
 bench/fixtures/sem_bodies_generic_ivar.iyi 26
 bench/fixtures/sem_bodies_generic_pointer_restriction.iyi 9
 bench/fixtures/sem_bodies_global_fun.iyi 4
-bench/fixtures/sem_bodies_if_keeps_union.iyi 59
+bench/fixtures/sem_bodies_if_keeps_union.iyi 64
 bench/fixtures/sem_bodies_impl_associated_name.iyi 24
 bench/fixtures/sem_bodies_impl_forall_rename.iyi 43
 bench/fixtures/sem_bodies_import_later.iyi 10

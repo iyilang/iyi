@@ -4,6 +4,7 @@ import compiler/syntax/ast::{ASTNode, Assign, Block, Break, Call, Def, FunDef, I
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
 import compiler/types/types::{ProcInstanceType}
+import compiler/types/merge::{TypeMerge}
 import compiler/semantic/main_visitor::{MainVisitor}
 
 pub enum FrameKind
@@ -114,8 +115,10 @@ pub class ClosureFrame
   # union, it refuses rather than read the closure's slot as the wrong type. A variable only `defer` cleanups close
   # over (MetaVar#iyi_defer_only?) keeps the scope's narrowing, since a cleanup runs as the scope is left: only the
   # cleanups' own reads take the union, and the scope's reads, flow-typed as hosted's, read the slot as a narrowed
-  # local reads its union.
-  def finish : Nil
+  # local reads its union. That union is hosted's meta var type: the members of every assignment combined
+  # (Program#combined_union_of), so `(GMeta | Ty+ | Nil)`, assigned once or with `nil`, is `(Ty+ | Nil)`, the
+  # subclass folded into the virtual type above it. A read an `if` left at the unfolded union is then refused.
+  def finish(program : SemanticProgram) : Nil
     @closured.clear
     visible_names.each do |name|
       binding = local?(name)
@@ -126,6 +129,7 @@ pub class ClosureFrame
           @errors << "closured variable #{binding.variable.name} assigned values of more than one type"
         end
         if binding.variable.mutably && @refusal.nil?
+          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.assigned_types))
           whole = binding.variable.type.full_name
           odd = binding.defer_read_types.find { |type| type.full_name != whole }
           if odd.nil? && binding.ordinary
@@ -399,7 +403,7 @@ pub class ClosureWalk < Visitor
   def visit(node : Block) : Bool
     if literal = node.fun_literal
       if @visitor.type_of?(node) || @visitor.type_of?(node.body)
-        @facts.add_frame(FrameKind::Block, node, @frame).finish
+        @facts.add_frame(FrameKind::Block, node, @frame).finish(@visitor.program)
       end
       literal.accept(self)
       return false
@@ -412,7 +416,7 @@ pub class ClosureWalk < Visitor
       end
     end
     node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @inside_while))
-    frame.finish
+    frame.finish(@visitor.program)
     false
   end
 
@@ -426,7 +430,7 @@ pub class ClosureWalk < Visitor
       end
     end
     proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @inside_while))
-    frame.finish
+    frame.finish(@visitor.program)
     false
   end
 end
@@ -477,7 +481,7 @@ pub class ClosureFacts
       end
     end
     def_node.body.accept(ClosureWalk.new(self, @visitor, frame))
-    frame.finish
+    frame.finish(@visitor.program)
     frame
   end
 
@@ -487,7 +491,7 @@ pub class ClosureFacts
     end
     frame = add_frame(FrameKind::Program, root, nil)
     root.accept(ClosureWalk.new(self, @visitor, frame))
-    frame.finish
+    frame.finish(@visitor.program)
     frame
   end
 

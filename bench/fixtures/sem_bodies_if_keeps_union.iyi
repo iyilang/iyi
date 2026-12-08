@@ -98,6 +98,16 @@ def ucol_and(t : Ty?, k : Int32)
   t
 end
 
+# The then branch's filter leaves `t` no type (no member is an Int32); neither branch rebinds it, so it is still the
+# union after the `if`, as when both branches keep it.
+def ucol_dead(t : Ty?)
+  n = 0
+  if t.is_a?(Int32)
+    n = 1
+  end
+  t
+end
+
 v = ucol_pick(2)
 if v.is_a?(Meta) && !v.is_a?(GMeta)
   w = 0
@@ -108,4 +118,5 @@ else
   block = ucol_block(v)
   early = ucol_early(v)
   both = ucol_and(v, 2)
+  dead = ucol_dead(v)
 end

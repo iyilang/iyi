@@ -1506,6 +1506,27 @@ else
   echo "  FAIL: the port did not refuse pipeline_closure_widen_refused"
   status=1
 fi
+# The closured variable's type folds its assignments as hosted's meta var does: `(GMeta | Ty+ | Nil)` assigned `nil`
+# is `(Ty+ | Nil)`. A variable an `if` kept at the unfolded union before the proc then has reads that differ from it,
+# and the port refuses by name; with the unfolded merge it matched them and printed `Box(GMeta | Ty+ | Nil)` where
+# hosted prints `Box(Ty | Nil)`.
+CLOSURE_FOLD_REFUSED="not ported: variable 'x' is captured by a proc literal or captured block and assigned again; hosted types every read of it as (Ty+ | Nil)"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_fold.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_fold.iyi" > "$WORK/closure_fold.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_fold"
+  cat "$WORK/closure_fold.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_fold "$CLOSURE_FOLD_REFUSED"; then
+  echo "  pipeline_closure_fold built by hosted, refused by native: $CLOSURE_FOLD_REFUSED"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_fold"
+  status=1
+fi
+prove_mutation "a closured variable's type is the unfolded merge of its assignments" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.assigned_types))' \
+  '          binding.variable.type = program.type_merge(binding.assigned_types)' -- \
+  refuses_with_mutation_check pipeline_closure_fold "$CLOSURE_FOLD_REFUSED" || status=1
 prove_mutation "a closured variable assigned a new type is lowered with its reads' flow types" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '        if binding.variable.mutably && @refusal.nil?' '        if false' -- \
@@ -1519,7 +1540,7 @@ prove_mutation "a closured variable assigned before its capture is refused as if
   builds_mutation_check pipeline_closure_widen "not ported: variable 's' is captured" || status=1
 prove_mutation "a closured variable's type is its last assignment, not the merge of all of them" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '      @variable.type = program.type_merge(@assigned_types)' '      @variable.type = @assigned_types.last' -- \
+  '          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.assigned_types))' '          binding.variable.type = binding.assigned_types.last' -- \
   builds_mutation_check pipeline_closure_widen "not ported: variable 'z' is captured" || status=1
 prove_mutation "a declared local's closured type is its declared type, not the union of its values" \
   "$REPO/src/compiler/semantic/closures.iyi" \

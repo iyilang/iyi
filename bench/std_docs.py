@@ -287,12 +287,21 @@ def block_module(root: str, index: int, block: Block, source: pathlib.Path) -> s
     # module that path names, and an example's `enum` declared "in" the std
     # file was refused as that module's type, not imported here (R-1).
     path = (source.relative_to(REPO) if source.is_relative_to(REPO) else pathlib.Path(source.name)).as_posix()
+    annotations: list[str] = []
+    # The compiler asks the file a location names whether it is marked
+    # `@[Unsafe]`, so a block that marks itself is left at its own lines.
+    located = not any(text.startswith("@[") for _, _, text in block.lines)
     for number, column, text in block.lines:
         stripped = text.strip()
         if IMPORT.match(stripped) and text == stripped:
             imports.append(stripped)
             continue
-        pragma = f'#<loc:"{path}",{number},{column}>'
+        # A module annotation (`@[Unsafe("...")]`) the example opens with is
+        # its file's, written above the `module` line the gate supplies.
+        if text.startswith("@[") and not body:
+            annotations.append(stripped)
+            continue
+        pragma = f'#<loc:"{path}",{number},{column}>' if located else ""
         expect = EXPECT.match(text)
         if expect and not stripped.startswith("#"):
             expr = expect.group("expr").strip()
@@ -311,7 +320,7 @@ def block_module(root: str, index: int, block: Block, source: pathlib.Path) -> s
             body.append(f"{indent}doc_check({subject}.inspect, {literal}, \"{where}\")")
             continue
         body.append(f"{pragma}{text}" if stripped else "")
-    lines = [f"module {root}/b{index}", f"import {root}/check::{{doc_check}}", *imports]
+    lines = [*annotations, f"module {root}/b{index}", f"import {root}/check::{{doc_check}}", *imports]
     lines.append(f'STDOUT.puts "DOCEX-BLOCK {index} {source.name}:{block.line}"')
     lines.extend(body)
     return "\n".join(lines) + "\n"

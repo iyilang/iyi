@@ -1,22 +1,8 @@
-# Terminal colour and style: `"text".colorize.red.on_blue.bold` is the
-# text wrapped in the ANSI SGR escape that paints it, and back to plain
-# text with `\e[0m`. Sixteen named colours (`ColorANSI`), the 256-colour
-# palette (`Color256`, `fore(200_u8)`), 24-bit RGB (`ColorRGB`,
-# `fore(r, g, b)`), and one style slot (`Mode`: bold, dim, underline,
-# blink, reverse, hidden — the last one asked for wins, and `bright` is
-# `bold`).
-#
-# `Colorize.enabled?` decides whether escapes are written at all. Until
-# set, it asks two things: whether standard output is a terminal, and
-# whether the environment refuses colour the way the NO_COLOR convention
-# asks — false when `NO_COLOR` is set to anything but the empty string,
-# false when `TERM` is `dumb`, true otherwise. The terminal question is
-# the prelude's `__iyi_isatty`, which is `isatty` on POSIX and
-# `GetConsoleMode` answering at all on Windows; before it existed this
-# module wrote escapes into pipes and files and said so here, and a
-# program redirecting its own output had to set `Colorize.enabled = false`
-# by hand. `Colorize.reset(io)` writes `\e[0m`; `Colorize.with` is an
-# empty coloured object to build a prefix from.
+# The terminal question is the prelude's `__iyi_isatty`, which is
+# `isatty` on POSIX and `GetConsoleMode` answering at all on Windows;
+# before it existed this module wrote escapes into pipes and files and
+# said so here, and a program redirecting its own output had to set
+# `Colorize.enabled = false` by hand.
 #
 # `.colorize` is added to every value by reopening the prelude's
 # `Object` at the end of this file: the method is the whole of the
@@ -24,9 +10,50 @@
 # `42.colorize.yellow` can take. That reopen is the only thing this
 # module puts outside its own namespace.
 
+# Terminal colour and style: `"text".colorize.red.on_blue.bold` is the
+# text wrapped in the ANSI SGR escape that paints it, and back to plain
+# text with `\e[0m`.
+#
+# ```iyi
+# import std/colorize::{Colorize}
+#
+# Colorize.enabled = true
+# "ok".colorize.green.to_s                # => "\e[32mok\e[0m"
+# "!".colorize.red.on_white.bold.to_s     # => "\e[1;31;107m!\e[0m"
+# 42.colorize(208_u8).to_s                # => "\e[38;5;208m42\e[0m"
+# "x".colorize(255_u8, 128_u8, 0_u8).to_s # => "\e[38;2;255;128;0mx\e[0m"
+# Colorize.enabled = false
+# "ok".colorize.green.to_s # => "ok"
+# ```
+#
+# * `.colorize` on any value: a `Colorize::Object` to chain colours on;
+# * the colour methods (`red`, `light_blue`, …), their `on_` backgrounds,
+#   and `fore`/`back` for a symbol, a 256-colour index or RGB;
+# * the styles `bold` (and `bright`), `dim`, `underline`, `blink`,
+#   `reverse`, `hidden`: one slot, the last one asked for wins;
+# * `Colorize.enabled=` to force colour on or off.
+#
+# Sixteen named colours (`ColorANSI`), the 256-colour palette
+# (`Color256`), and 24-bit RGB (`ColorRGB`).
+#
+# `Colorize.enabled?` decides whether escapes are written at all. Until
+# set, it asks two things: whether standard output and standard error are
+# both terminals, and whether the environment refuses colour the way the
+# NO_COLOR convention asks: false when `NO_COLOR` is set to anything but
+# the empty string, false when `TERM` is `dumb`, true otherwise. So a
+# program writing to a pipe or a file writes plain text.
+# `Colorize.reset(io)` writes `\e[0m`; `Colorize.with` is an empty
+# coloured object to build a prefix from.
+#
+# A colour or style named by a symbol that is not one (`fore(:purple)`)
+# panics.
+
 module std/colorize
 
+# The namespace: the colour types, the global switch and `reset`.
 pub struct Colorize
+  # The sixteen named colours and the terminal's default, each valued at
+  # its SGR foreground code (the background code is 10 more).
   enum ColorANSI
     Default      = 39
     Black        = 30
@@ -47,28 +74,53 @@ pub struct Colorize
     White        = 97
   end
 
+  # A colour of the 256-colour palette, by index.
+  #
+  # ```iyi
+  # import std/colorize::{Colorize}
+  #
+  # Colorize.enabled = true
+  # "a".colorize.fore(Colorize::Color256.new(33_u8)).to_s # => "\e[38;5;33ma\e[0m"
+  # ```
   struct Color256
+    # The palette index.
     getter value : UInt8
 
+    # The colour at palette index *value*.
     def initialize(@value : UInt8)
     end
 
+    # The palette index.
     def to_u8 : UInt8
       @value
     end
   end
 
+  # A 24-bit colour.
+  #
+  # ```iyi
+  # import std/colorize::{Colorize}
+  #
+  # Colorize.enabled = true
+  # "a".colorize.back(Colorize::ColorRGB.new(0_u8, 0_u8, 255_u8)).to_s # => "\e[48;2;0;0;255ma\e[0m"
+  # ```
   struct ColorRGB
+    # The red component.
     getter red : UInt8
+    # The green component.
     getter green : UInt8
+    # The blue component.
     getter blue : UInt8
 
+    # The colour of *red*, *green* and *blue*.
     def initialize(@red : UInt8, @green : UInt8, @blue : UInt8)
     end
   end
 
+  # Any colour `fore` and `back` take.
   alias Color = ColorANSI | Color256 | ColorRGB
 
+  # The text style, valued at its SGR code; one at a time.
   enum Mode
     Default   = 0
     Bold      = 1
@@ -81,6 +133,8 @@ pub struct Colorize
 
   @@enabled : Bool? = nil
 
+  # Whether escapes are written: what `enabled=` set, or else what the
+  # environment allows (see the module overview), asked once and kept.
   def self.enabled? : Bool
     e = @@enabled
     return e if e.is_a?(Bool)
@@ -89,24 +143,28 @@ pub struct Colorize
     on
   end
 
+  # The same as `enabled?`.
   def self.enabled : Bool
     enabled?
   end
 
+  # Turns escapes on or off for the whole program, whatever the terminal
+  # and the environment say, and answers *value*.
   def self.enabled=(value : Bool) : Bool
     @@enabled = value
   end
 
-  # The environment's answer, read once: standard output and standard
-  # error must both be terminals, `NO_COLOR` set to anything but `""`
-  # refuses, `TERM=dumb` refuses, and nothing else is asked. The terminal
-  # test is first because it is the one a reader cannot set: escapes in a
+  # The terminal test is first because it is the one a reader cannot set: escapes in a
   # file are a defect in every environment, and this module wrote them
   # there until the prelude could answer the question (`__iyi_isatty`).
   # Both, as Crystal's `on_tty_only!` asks, because the answer is one for
   # the program and text is painted before anyone knows which stream it
   # goes to: with only standard output asked, `prog 2> err.log` from a
   # terminal wrote escapes into err.log.
+
+  # The environment's answer, read afresh on each call: standard output
+  # and standard error must both be terminals, `NO_COLOR` set to anything
+  # but `""` refuses, `TERM=dumb` refuses, and nothing else is asked.
   def self.environment_allows? : Bool
     return false unless __iyi_isatty(1) && __iyi_isatty(2)
     if no_color = Program.env("NO_COLOR")
@@ -118,24 +176,62 @@ pub struct Colorize
     true
   end
 
+  # Writes `\e[0m`, the escape that ends every colour and style, to *io*
+  # when colour is enabled; nothing otherwise.
+  #
+  # ```iyi
+  # import std/colorize::{Colorize}
+  # import std/io::{Memory}
+  #
+  # Colorize.enabled = true
+  # io = Memory.new
+  # Colorize.reset(io)
+  # io.to_s # => "\e[0m"
+  # ```
   def self.reset(io : IO) : Nil
     io.write("\e[0m") if enabled?
   end
 
+  # `reset` on standard output.
   def self.reset : Nil
     reset(STDOUT)
   end
 
+  # An empty string, coloured: a prefix to chain colours on.
   def self.with : Object(String)
     "".colorize
   end
 
+  # A value with a foreground, a background and a style to paint it with.
+  # Every method answers a new object; `to_s` paints the value's `to_s`,
+  # `inspect` its `inspect`.
+  #
+  # ```iyi
+  # import std/colorize::{Colorize}
+  #
+  # Colorize.enabled = true
+  # base = "warn".colorize.yellow
+  # base.underline.to_s  # => "\e[4;33mwarn\e[0m"
+  # base.to_s            # => "\e[33mwarn\e[0m"
+  # "a".colorize.inspect # => "\"a\""
+  # ```
   struct Object(T)
     @target : T
 
+    # *target* with the given colours and style; *enabled* false writes it
+    # plain whatever `Colorize.enabled?` says.
     def initialize(@target : T, @fore : Color? = nil, @back : Color? = nil, @mode : Mode = Mode::Default, @enabled : Bool = true)
     end
 
+    # A copy painted only when *enabled* (and `Colorize.enabled?`): a
+    # switch for one value, such as a flag the user gave.
+    #
+    # ```iyi
+    # import std/colorize::{Colorize}
+    #
+    # Colorize.enabled = true
+    # "a".colorize.red.toggle(false).to_s # => "a"
+    # ```
     def toggle(enabled : Bool) : self
       Object(T).new(@target, @fore, @back, @mode, enabled)
     end
@@ -166,42 +262,61 @@ pub struct Colorize
       end
     end
 
+    # The value with foreground *color*.
     def fore(color : Color) : self
       Object(T).new(@target, color, @back, @mode, @enabled)
     end
 
+    # The value with the named foreground colour: `:red`, `:light_blue`,
+    # `:default` and the rest of `ColorANSI` in snake case. Any other name
+    # panics.
     def fore(color : Symbol) : self
       fore(parse_color(color))
     end
 
+    # The value with foreground *val* of the 256-colour palette.
     def fore(val : UInt8) : self
       fore(Color256.new(val))
     end
 
+    # The value with the 24-bit foreground *r*, *g*, *b*.
     def fore(r : UInt8, g : UInt8, b : UInt8) : self
       fore(ColorRGB.new(r, g, b))
     end
 
+    # The value with background *color*.
     def back(color : Color) : self
       Object(T).new(@target, @fore, color, @mode, @enabled)
     end
 
+    # The value with the named background colour; any other name panics.
     def back(color : Symbol) : self
       back(parse_color(color))
     end
 
+    # The value with background *val* of the 256-colour palette.
     def back(val : UInt8) : self
       back(Color256.new(val))
     end
 
+    # The value with the 24-bit background *r*, *g*, *b*.
     def back(r : UInt8, g : UInt8, b : UInt8) : self
       back(ColorRGB.new(r, g, b))
     end
 
+    # `back(color)`, for any colour `back` takes.
+    #
+    # ```iyi
+    # import std/colorize::{Colorize}
+    #
+    # Colorize.enabled = true
+    # "a".colorize.on(:blue).to_s # => "\e[44ma\e[0m"
+    # ```
     def on(color) : self
       back(color)
     end
 
+    # The value with style *mode*, replacing the one it had.
     def mode(mode : Mode) : self
       Object(T).new(@target, @fore, @back, mode, @enabled)
     end
@@ -209,6 +324,10 @@ pub struct Colorize
     # `:bright` is `:bold`, as the `bright` method is; a name that is no mode
     # raises rather than answering `Default`, which cleared the mode already
     # set: `bold.mode(:italic)` printed the text plain.
+
+    # The value with the named style: `:bold` (or `:bright`), `:dim`,
+    # `:underline`, `:blink`, `:reverse`, `:hidden` or `:default`. Any other
+    # name panics.
     def mode(sym : Symbol) : self
       m = case sym
           when :default       then Mode::Default
@@ -223,173 +342,213 @@ pub struct Colorize
       mode(m)
     end
 
-    # Colors
+    # The value in black.
     def black : self
       fore(:black)
     end
 
+    # The value in red.
     def red : self
       fore(:red)
     end
 
+    # The value in green.
     def green : self
       fore(:green)
     end
 
+    # The value in yellow.
     def yellow : self
       fore(:yellow)
     end
 
+    # The value in blue.
     def blue : self
       fore(:blue)
     end
 
+    # The value in magenta.
     def magenta : self
       fore(:magenta)
     end
 
+    # The value in cyan.
     def cyan : self
       fore(:cyan)
     end
 
+    # The value in light grey.
     def light_gray : self
       fore(:light_gray)
     end
 
+    # The value in dark grey.
     def dark_gray : self
       fore(:dark_gray)
     end
 
+    # The value in light red.
     def light_red : self
       fore(:light_red)
     end
 
+    # The value in light green.
     def light_green : self
       fore(:light_green)
     end
 
+    # The value in light yellow.
     def light_yellow : self
       fore(:light_yellow)
     end
 
+    # The value in light blue.
     def light_blue : self
       fore(:light_blue)
     end
 
+    # The value in light magenta.
     def light_magenta : self
       fore(:light_magenta)
     end
 
+    # The value in light cyan.
     def light_cyan : self
       fore(:light_cyan)
     end
 
+    # The value in white.
     def white : self
       fore(:white)
     end
 
+    # The value in the terminal's default foreground.
     def default : self
       fore(:default)
     end
 
-    # Backgrounds
+    # The value on a black background.
     def on_black : self
       back(:black)
     end
 
+    # The value on a red background.
     def on_red : self
       back(:red)
     end
 
+    # The value on a green background.
     def on_green : self
       back(:green)
     end
 
+    # The value on a yellow background.
     def on_yellow : self
       back(:yellow)
     end
 
+    # The value on a blue background.
     def on_blue : self
       back(:blue)
     end
 
+    # The value on a magenta background.
     def on_magenta : self
       back(:magenta)
     end
 
+    # The value on a cyan background.
     def on_cyan : self
       back(:cyan)
     end
 
+    # The value on a light grey background.
     def on_light_gray : self
       back(:light_gray)
     end
 
+    # The value on a dark grey background.
     def on_dark_gray : self
       back(:dark_gray)
     end
 
+    # The value on a light red background.
     def on_light_red : self
       back(:light_red)
     end
 
+    # The value on a light green background.
     def on_light_green : self
       back(:light_green)
     end
 
+    # The value on a light yellow background.
     def on_light_yellow : self
       back(:light_yellow)
     end
 
+    # The value on a light blue background.
     def on_light_blue : self
       back(:light_blue)
     end
 
+    # The value on a light magenta background.
     def on_light_magenta : self
       back(:light_magenta)
     end
 
+    # The value on a light cyan background.
     def on_light_cyan : self
       back(:light_cyan)
     end
 
+    # The value on a white background.
     def on_white : self
       back(:white)
     end
 
+    # The value on the terminal's default background.
     def on_default : self
       back(:default)
     end
 
-    # Modes
+    # The value in bold.
     def bold : self
       mode(Mode::Bold)
     end
 
+    # `bold`: terminals show bold as the bright form of a colour.
     def bright : self
       bold
     end
 
+    # The value dimmed.
     def dim : self
       mode(Mode::Dim)
     end
 
+    # The value underlined.
     def underline : self
       mode(Mode::Underline)
     end
 
+    # The value blinking, where the terminal blinks.
     def blink : self
       mode(Mode::Blink)
     end
 
+    # The value with foreground and background swapped.
     def reverse : self
       mode(Mode::Reverse)
     end
 
+    # The value hidden: painted in a style terminals do not show.
     def hidden : self
       mode(Mode::Hidden)
     end
 
+    # The value's `to_s` inside the escape, or plain when colour is off
+    # or nothing was asked for.
     def to_s : String
       wrap(@target.to_s)
     end
@@ -398,6 +557,13 @@ pub struct Colorize
     # escape around `"\"hi\""`, the way the other library has it. It was
     # `to_s`, so a coloured string inspected lost its quotes and read as a
     # name.
+    #
+    # ```iyi
+    # import std/colorize::{Colorize}
+    #
+    # Colorize.enabled = true
+    # "hi".colorize.red.inspect # => "\e[31m\"hi\"\e[0m"
+    # ```
     def inspect : String
       wrap(@target.inspect)
     end
@@ -444,32 +610,48 @@ pub struct Colorize
       escape + target_str + "\e[0m"
     end
 
+    # Writes `to_s` to *io*.
     def to_s(io) : Nil
       io.write(to_s)
     end
 
+    # Writes `inspect` to *io*.
     def inspect(io) : Nil
       io.write(inspect)
     end
   end
 
+  # `colorize` for every value, included into `Object` by this module.
   module ObjectExtensions
+    # This value, to paint: chain colours and styles on what this answers.
+    #
+    # ```iyi
+    # import std/colorize::{Colorize}
+    #
+    # Colorize.enabled = true
+    # 3.colorize.blue.to_s # => "\e[34m3\e[0m"
+    # ```
     def colorize : Colorize::Object(self)
       Colorize::Object.new(self)
     end
 
+    # This value in the named foreground colour (`:red`); any other name
+    # panics.
     def colorize(fore : Symbol) : Colorize::Object(self)
       colorize.fore(fore)
     end
 
+    # This value in foreground *fore*.
     def colorize(fore : Color) : Colorize::Object(self)
       colorize.fore(fore)
     end
 
+    # This value in foreground *fore* of the 256-colour palette.
     def colorize(fore : UInt8) : Colorize::Object(self)
       colorize.fore(fore)
     end
 
+    # This value in the 24-bit foreground *r*, *g*, *b*.
     def colorize(r : UInt8, g : UInt8, b : UInt8) : Colorize::Object(self)
       colorize.fore(r, g, b)
     end

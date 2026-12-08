@@ -1,7 +1,26 @@
+# The other library's `StringScanner` is Ruby's `strscan`.
+
 # A lexical scanner over one string: an offset that moves forward as
-# patterns match at it, and the last match kept for its groups - the other
-# library's `StringScanner`, which is Ruby's `strscan`, for the tokenizer a
-# small language or a wire format needs.
+# patterns match at it, and the last match kept for its groups, for the
+# tokenizer a small language or a wire format needs.
+#
+# ```iyi
+# import std/string_scanner::{StringScanner}
+# import std/regex::{Regex}
+#
+# s = StringScanner.new("width = 42")
+# s.scan(Regex.new("\\w+"))       # => "width"
+# s.skip(Regex.new("\\s*=\\s*"))  # => 3
+# s.scan(Regex.new("(?<n>\\d+)")) # => "42"
+# s["n"]                          # => "42"
+# s.eos?                          # => true
+# s.scan("x")                     # => nil
+# ```
+#
+# * `StringScanner.new(text)`: the scanner, at offset 0;
+# * `scan`, `skip`, `check`, `matches?`: match at the offset;
+# * `scan_until`, `skip_until`, `check_until`: search forward;
+# * `[]` and `[]?`: the last match's groups; `offset`, `rest`, `eos?`.
 #
 # `scan` matches at the offset and moves past what matched; `skip` does the
 # same and answers how far it moved; `check` and `matches?` look without
@@ -34,8 +53,7 @@
 # any group when the last scan matched nothing. `[]?` answers nil for
 # those instead. What the scanner reads is never refused: a pattern that
 # does not match is nil, and whether input is malformed is the tokenizer's
-# to say with an error value of its own, as bench/std_string_scanner_exercise
-# does.
+# to say with an error value of its own.
 #
 # Left out: `peek_behind`, `rewind`, `current_char`, `previous_byte` and
 # `beginning_of_line?`, which read `string` and `offset` in a line each.
@@ -45,6 +63,16 @@ module std/string_scanner
 
 import std/regex::{Regex}
 
+# A scanner over one string, with an offset in bytes and the last match.
+#
+# ```iyi
+# import std/string_scanner::{StringScanner}
+#
+# s = StringScanner.new("a,b")
+# s.scan_until(',') # => "a,"
+# s.rest            # => "b"
+# s.inspect         # => "#<StringScanner 2/3 \"a,‣b\">"
+# ```
 pub class StringScanner
   @string : String
   @offset : Int32
@@ -55,6 +83,7 @@ pub class StringScanner
   @last_end : Int32
   @last_data : Regex::MatchData?
 
+  # A scanner at the start of *string*, with no last match.
   def initialize(@string : String)
     @offset = 0
     @last_start = -1
@@ -93,7 +122,17 @@ pub class StringScanner
   end
 
   # Matches *pattern* at the offset and moves past it, answering what
-  # matched, or nil without moving.
+  # matched, or nil without moving. An `Int32` pattern takes that many
+  # characters, and fails when fewer are left.
+  #
+  # ```iyi
+  # import std/string_scanner::{StringScanner}
+  #
+  # s = StringScanner.new("文字列")
+  # s.scan(2)   # => "文字"
+  # s.scan('x') # => nil
+  # s.offset    # => 6
+  # ```
   def scan(pattern : Regex | String | Char | Int32) : String?
     start = @offset
     return nil unless here(pattern)
@@ -102,7 +141,16 @@ pub class StringScanner
   end
 
   # Searches for *pattern* from the offset and moves past the match,
-  # answering everything from the offset to the match's end.
+  # answering everything from the offset to the match's end, or nil
+  # without moving.
+  #
+  # ```iyi
+  # import std/string_scanner::{StringScanner}
+  #
+  # s = StringScanner.new("key: value")
+  # s.scan_until(": ") # => "key: "
+  # s.rest             # => "value"
+  # ```
   def scan_until(pattern : Regex | String | Char) : String?
     start = @offset
     return nil unless ahead(pattern)
@@ -165,6 +213,17 @@ pub class StringScanner
   # Group *n* of the last match, the whole match being 0; a negative *n*
   # counts from the last group. No last match, a group it does not have and
   # one that took no part are mistakes, and panic with which.
+  #
+  # ```iyi
+  # import std/string_scanner::{StringScanner}
+  # import std/regex::{Regex}
+  #
+  # s = StringScanner.new("3x4")
+  # s.scan(Regex.new("(\\d)x(\\d)")) # => "3x4"
+  # s[1]                             # => "3"
+  # s[-1]                            # => "4"
+  # s[3]?                            # => nil
+  # ```
   def [](n : Int32) : String
     raise "string_scanner: the last scan matched nothing, so it has no group #{n}" unless matched?
     if data = @last_data

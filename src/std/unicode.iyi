@@ -1,16 +1,26 @@
 # The Unicode Character Database, as questions a program asks of a character
 # and of a string: which general category a code point is in, what its upper,
 # lower, title and folded case are, whether a byte sequence is well-formed
-# UTF-8, how a string reads in UTF-16, and the four normalization forms.
+# UTF-8, how a string reads in UTF-16, the four normalization forms, and
+# where one user-perceived character (a grapheme) ends and the next begins.
 #
-# The tables between `# tables-begin` and `# tables-end` are written by
-# `scripts/generate_unicode_std.py` from the UCD data the repository already
-# carries (`VERSION` says which release) and, for Cased and Case_Ignorable,
-# from `DerivedCoreProperties.txt` of the same release; they are not to be
-# edited by hand.
-# Each is a string of decimal integers decoded into an `Array(Int32)` the
-# first time it is asked for, and every lookup is a binary search over rows of
-# two, three or four integers.
+# ```iyi
+# import std/unicode::{Unicode}
+#
+# Unicode::VERSION                                          # => "17.0.0"
+# Unicode.general_category('€')                             # => "Sc"
+# Unicode.script('Ж')                                       # => "Cyrillic"
+# Unicode.upcase("straße")                                  # => "STRASSE"
+# Unicode.downcase("ΟΔΟΣ")                                  # => "οδος"
+# Unicode.foldcase("Straße") == Unicode.foldcase("STRASSE") # => true
+# Unicode.normalize("e\u0301") == "é"                       # => true
+# Unicode.valid?([0xC0_u8, 0x80_u8])                        # => false
+# Unicode.encode_utf16("a😀")                               # => [97, 55357, 56832]
+# "🇹🇷🇩🇪e\u0301".graphemes.size                              # => 3
+# ```
+#
+# The tables are Unicode 17.0.0 (`Unicode::VERSION`), from the Unicode
+# Character Database of that release.
 #
 # What it answers, all under `Unicode.`:
 #   * `letter?`, `number?`, `mark?`, `whitespace?`, `control?`, `lowercase?`,
@@ -47,12 +57,38 @@
 # encoded or normalized, it panics with the byte offset ("invalid UTF-8 at
 # byte 3"); an unpaired surrogate in UTF-16 is `nil` from `decode_utf16?` and
 # a panic from `decode_utf16`.
+#
+# Case mapping is the UCD's simple mapping for a `Char` and the full
+# (SpecialCasing) mapping for a `String` and the block forms, with no
+# locale but the Turkic option. Normalization is UAX #15. Display width
+# (East Asian Width, how many terminal columns a character takes) is not
+# here; `grapheme_size` counts clusters, not columns.
 @[Unsafe("tables and text are read byte by byte through raw pointers, for speed")]
 module std/unicode
+
+# The tables between `# tables-begin` and `# tables-end` are written by
+# `scripts/generate_unicode_std.py` from the UCD data the repository already
+# carries (`VERSION` says which release) and, for Cased and Case_Ignorable,
+# from `DerivedCoreProperties.txt` of the same release; they are not to be
+# edited by hand.
+# Each is a string of decimal integers decoded into an `Array(Int32)` the
+# first time it is asked for, and every lookup is a binary search over rows of
+# two, three or four integers.
 
 import std/int
 import std/lazy::{Lazy}
 
+# The namespace for every question: `Unicode.letter?(c)`,
+# `Unicode.normalize(s)` and the rest, as the module overview lists them.
+#
+# ```iyi
+# import std/unicode::{Unicode}
+#
+# Unicode.letter?('ß')                                     # => true
+# Unicode.titlecase('ǆ')                                   # => 'ǅ'
+# Unicode.case_orbit('k').size                             # => 3
+# Unicode.normalize("ﬁ", Unicode::NormalizationForm::NFKC) # => "fi"
+# ```
 pub struct Unicode
   # tables-begin
   # The version of the Unicode Character Database the tables below were written from.
@@ -3020,6 +3056,7 @@ pub struct Unicode
   # General categories
   # ---------------------------------------------------------------------
 
+  # Whether *char* is ASCII, U+0000 to U+007F.
   def self.ascii?(char : Char) : Bool
     char.ord < 0x80
   end
@@ -3093,6 +3130,13 @@ pub struct Unicode
   # (`"Greek"`). Nil for a name that is none of those. A class is built
   # from the ranges once rather than asking per character, which is what a
   # regex's `\p{..}` needs: ranges it can negate and case-fold.
+  #
+  # ```iyi
+  # import std/unicode::{Unicode}
+  #
+  # (Unicode.property_ranges("Nd") || [] of Int32)[0, 2] # => [48, 57]
+  # Unicode.property_ranges("Klingon")                   # => nil
+  # ```
   def self.property_ranges(name : String) : Array(Int32)?
     categories = category_list
     wanted = [] of Int32
@@ -3210,6 +3254,15 @@ pub struct Unicode
 
   # The full uppercase mapping, one character at a time: `ß` yields `S` twice,
   # `ŉ` yields `ʼ` and `N`.
+  #
+  # ```iyi
+  # import std/unicode::{Unicode}
+  #
+  # out = [] of Char
+  # Unicode.upcase('ß') { |c| out << c }
+  # out                 # => ['S', 'S']
+  # Unicode.upcase('ß') # => 'ß'
+  # ```
   def self.upcase(char : Char, options : CaseOptions = CaseOptions::None, & : Char -> Nil) : Nil
     cp = char.ord
     if ascii_upcase?(cp, options)
@@ -3645,6 +3698,12 @@ pub struct Unicode
 
   # The string with every maximal ill-formed subpart replaced by U+FFFD; a
   # well-formed string is answered as it is.
+  #
+  # ```iyi
+  # import std/unicode::{Unicode}
+  #
+  # Unicode.clean([0x61_u8, 0xFF_u8, 0x62_u8]) # => "a�b"
+  # ```
   def self.clean(text : String) : String
     return text if valid?(text)
     clean_bytes(text.to_unsafe, text.bytesize)
@@ -3742,6 +3801,13 @@ pub struct Unicode
   end
 
   # The string the UTF-16 code units spell, or nil at an unpaired surrogate.
+  #
+  # ```iyi
+  # import std/unicode::{Unicode}
+  #
+  # Unicode.decode_utf16?([104_u16, 0xD83D_u16, 0xDE00_u16]) # => "h😀"
+  # Unicode.decode_utf16?([0xD83D_u16])                      # => nil
+  # ```
   def self.decode_utf16?(units : Array(UInt16)) : String?
     at = unpaired_surrogate(units)
     return nil if at >= 0
@@ -3810,6 +3876,16 @@ pub struct Unicode
   HANGUL_S_COUNT =  11172 # L_COUNT * N_COUNT
 
   # The string in the given normalization form, NFC when none is named.
+  #
+  # ```iyi
+  # import std/unicode::{Unicode}
+  #
+  # nfd = Unicode.normalize("é", Unicode::NormalizationForm::NFD)
+  # nfd.size                                                  # => 2
+  # Unicode.normalize(nfd) == "é"                             # => true
+  # Unicode.normalize("x²", Unicode::NormalizationForm::NFKC) # => "x2"
+  # Unicode.normalized?(nfd)                                  # => false
+  # ```
   def self.normalize(text : String, form : NormalizationForm = NormalizationForm::NFC) : String
     check_utf8(text)
     return text if ascii_only?(text)
@@ -4099,15 +4175,32 @@ pub struct Unicode
 end
 
 # The other library's names for the same questions, on the string.
+# `import std/unicode` brings them.
 class ::String
+  # `Unicode.graphemes(self)`: the extended grapheme clusters.
+  #
+  # ```iyi
+  # import std/unicode
+  #
+  # "noe\u0308l".graphemes.size # => 4
+  # ```
   def graphemes : Array(String)
     Std::Unicode::Unicode.graphemes(self)
   end
 
+  # `Unicode.grapheme_size(self)`: how many clusters a reader counts.
+  #
+  # ```iyi
+  # import std/unicode
+  #
+  # "👨‍👩‍👧".grapheme_size # => 1
+  # "👨‍👩‍👧".size          # => 5
+  # ```
   def grapheme_size : Int32
     Std::Unicode::Unicode.grapheme_size(self)
   end
 
+  # `Unicode.each_grapheme(self)`: yields each cluster in order.
   def each_grapheme(&block : String -> _) : Nil
     Std::Unicode::Unicode.each_grapheme(self, &block)
   end

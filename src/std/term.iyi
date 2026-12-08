@@ -1,12 +1,71 @@
 # Terminals: whether a stream is one, how big it is, and the two modes a
-# program asks a terminal for — raw, and echo off — for the length of a
-# block, with the previous mode put back however the block ends.
+# program asks a terminal for, raw and echo off, for the length of a block,
+# with the previous mode put back however the block ends.
 #
-#     import std/term::{Term}
+# ```iyi
+# import std/term::{Term, TermError}
+# import std/io::{Memory}
 #
-#     rows, columns = Term.size || {24, 80}
-#     key = Term.raw { STDIN.read_bytes(1) }.or_panic
-#     secret = Term.read_password("Password: ")
+# memory = Memory.new
+# Term.tty?(memory)                       # => false
+# Term.size(memory)                       # => nil
+# Term.raw(memory) { 1 }.is_a?(TermError) # => true
+# ```
+#
+# On a real terminal:
+#
+# ```iyi compile
+# import std/term::{Term}
+#
+# rows, columns = Term.size || {24, 80}
+# key = Term.raw { STDIN.read_bytes(1) }.or_panic
+# secret = Term.read_password("Password: ")
+# ```
+#
+# * `Term.tty?`: whether a stream or descriptor is a terminal;
+# * `Term.size`: `{rows, columns}`, or nil;
+# * `Term.raw`, `Term.no_echo`: run a block in that mode;
+# * `Term.read_password`: prompt and read a line without echo.
+#
+# `Term.tty?(io)` (or a descriptor) is the same test `std/colorize` uses
+# to decide whether to colour.
+# `Term.size` answers `{rows, columns}`, in that order because it is the
+# order the kernel's `struct winsize` and `stty size` give them; on
+# Windows it is the visible window of the console, not its scrollback
+# buffer. With no stream given it asks standard output, then standard
+# error, then standard input, and the first terminal answers: `prog |
+# less` still learns the width of the terminal it is running in. Nil is
+# no terminal on any of them, and also a terminal that says 0 by 0, as a
+# pseudo-terminal nobody set a size on does: a program dividing by the
+# width is told it does not know rather than handed a zero.
+#
+# `Term.raw(io = STDIN) { }` puts the terminal in raw mode, runs the block
+# and answers its value; `Term.no_echo(io = STDIN) { }` turns echo off in
+# the same way. The mode the terminal had before is restored when the
+# block returns, when a `!` in it returns early and when it panics. A
+# stream that is not a terminal is a `TermError` and the block does not
+# run: standard input redirected from a file is a condition a program
+# meets, not a mistake in it. A closed stream is a mistake and panics. A
+# signal that ends the process runs no cleanup; inside `raw` that does
+# not arise from the keyboard, because Ctrl-C is a byte there. Changes
+# take effect at once, so input typed ahead of the block is kept.
+#
+# `Term.read_password(prompt)` turns echo off, then writes the prompt to
+# standard error (standard output is the program's data), reads a line
+# from standard input, writes the newline the terminal did not echo, and
+# answers the line without its line ending; nil at the end of the input
+# (Ctrl-D on an empty line). Standard input that is not a terminal is read
+# as it is, so `echo secret | prog` hands a program a password. A terminal
+# that refuses the change panics, without the prompt, because reading the
+# password anyway would show it on the screen.
+#
+# Supported on Linux (x86_64, aarch64), macOS and Windows; other targets
+# fail to compile with the module imported.
+
+@[Unsafe("the terminal's modes and size are read and set through the platform's raw calls")]
+module std/term
+
+# Maintainers' notes: how each call reaches the platform, and the flag sets.
 #
 # `Term.tty?(io)` (or a descriptor) asks the question the prelude's
 # `__iyi_isatty` already answers for `std/colorize`, and is that function
@@ -15,19 +74,6 @@
 # Windows. Only Windows' standard handles go through the prelude there —
 # its probe is cached per standard stream — and any other handle, a
 # `CONIN$` opened by hand, is asked directly.
-#
-# `Term.size` answers `{rows, columns}`, in that order because it is the
-# order the kernel's `struct winsize` and `stty size` give them: TIOCGWINSZ
-# on Linux and darwin, and on Windows the visible window of the console
-# screen buffer (`srWindow`, as Go's x/term reads it — the buffer itself is
-# thousands of rows of scrollback). With no stream given it asks standard
-# output, then standard error, then standard input, and the first terminal
-# answers: `prog | less` still learns the width of the terminal it is
-# running in. Nil is no terminal on any of them, and also a terminal that
-# says 0 by 0 — a pseudo-terminal nobody set a size on answers exactly
-# that, and a program dividing by the width should be told it does not
-# know rather than handed a zero.
-#
 # `Term.raw(io = STDIN) { }` puts the terminal in raw mode, runs the block
 # and answers its value; `Term.no_echo(io = STDIN) { }` turns echo off in
 # the same way. The mode the terminal had before is saved and written back
@@ -106,9 +152,6 @@
 # Linux's (ECHONL is 0x10, ICANON 0x100, CS8 0x300). On Windows kernel32's
 # `GetConsoleMode`, `SetConsoleMode` and `GetConsoleScreenBufferInfo`.
 
-@[Unsafe("the terminal's modes and size are read and set through the platform's raw calls")]
-module std/term
-
 {% unless (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32) %}
   {% raise "std/term reaches the terminal through Linux's ioctl, darwin's libSystem or Windows' console " \
            "calls, and this target has none of them." %}
@@ -138,11 +181,24 @@ module std/term
 # A terminal that could not be put in the mode asked for, and the
 # platform's error number for why: errno on Linux and darwin, the
 # `GetLastError` code on Windows.
+#
+# ```iyi
+# import std/term::{Term, TermError}
+# import std/io::{Memory}
+#
+# error = Term.no_echo(Memory.new) { 0 }.as(TermError)
+# error.operation # => "turn echo off"
+# ```
 pub struct TermError
+  # What was attempted: `"enter raw mode"` or `"turn echo off"`.
   getter operation : String
+  # The descriptor (on Windows, the handle) it was attempted on.
   getter fd : Int64
+  # The platform's error number: errno, or the `GetLastError` code.
   getter code : Int32
 
+  # An error for *operation* on *fd*, with the platform's *code*;
+  # *terminal* false when the stream is not a terminal at all.
   def initialize(@operation : String, @fd : Int64, @code : Int32, @terminal : Bool)
   end
 
@@ -153,6 +209,8 @@ pub struct TermError
     !@terminal
   end
 
+  # Why, in words: `"not a terminal"`, a few common error numbers by name,
+  # or `"error N"`.
   def reason : String
     return "not a terminal" if not_a_terminal?
     {% if flag?(:win32) %}
@@ -164,6 +222,8 @@ pub struct TermError
     "error #{@code}"
   end
 
+  # The stream in words: `"standard input"`, `"standard output"`,
+  # `"standard error"` or `"descriptor N"`.
   def stream : String
     return "standard input" if @fd == 0_i64
     return "standard output" if @fd == 1_i64
@@ -173,11 +233,14 @@ pub struct TermError
 end
 
 impl Error for TermError
+  # `cannot <operation> on <stream>: <reason>`.
   def message : String
     "cannot #{operation} on #{stream}: #{reason}"
   end
 end
 
+# The terminal calls, as class methods: `tty?`, `size`, `raw`, `no_echo`
+# and `read_password`. The module overview shows them together.
 pub struct Term
   # Bytes enough for the largest saved mode: darwin's 72-byte termios.
   STATE = 72
@@ -266,6 +329,7 @@ pub struct Term
     tty?(fd.to_i64)
   end
 
+  # Whether descriptor *fd* is a terminal; false for a negative one.
   def self.tty?(fd : Int64) : Bool
     return false if fd < 0_i64
     {% if flag?(:win32) %}
@@ -298,10 +362,13 @@ pub struct Term
     size(io.handle)
   end
 
+  # `{rows, columns}` of the terminal on descriptor *fd*, or nil.
   def self.size(fd : Int32) : {Int32, Int32}?
     size(fd.to_i64)
   end
 
+  # `{rows, columns}` of the terminal on descriptor *fd*, or nil: nil for a
+  # negative descriptor, one that is not a terminal, or a 0 by 0 terminal.
   @[Effect(:stdio)]
   def self.size(fd : Int64) : {Int32, Int32}?
     return nil if fd < 0_i64

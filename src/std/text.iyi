@@ -1,3 +1,52 @@
+# Everyday string and character operations: stripping, splitting,
+# searching, substituting, `tr`/`squeeze`/`count`/`delete` over character
+# sets, padding, and number parsing that answers nil instead of panicking.
+#
+# ```iyi
+# import std/text
+#
+# "  name = Ada \n".strip.partition(" = ") # => {"name", " = ", "Ada"}
+# "a,b,,c".split(",")                      # => ["a", "b", "", "c"]
+# "one two  three".split                   # => ["one", "two", "three"]
+# "héllo".index('l')                       # => 3
+# "banana".gsub("an", "AN")                # => "bANANa"
+# "hello world".count("a-z")               # => 10
+# "aaabbb".squeeze                         # => "ab"
+# "hello".tr("el", "ip")                   # => "hippo"
+# "ok".center(6, '*')                      # => "**ok**"
+# " 42\n".to_i?                            # => 42
+# "4x".to_i?                               # => nil
+# "ff".to_i(16)                            # => 255
+# ```
+#
+# `import std/text` adds methods to the prelude's `String`, `Char` and
+# `Array`; there is no type to import. The ones to reach for:
+#
+# * `strip`, `lstrip`, `rstrip` (whitespace, a character, or a set of
+#   characters), `chomp`, `chop`, `blank?`, `presence`;
+# * `split` (by a string, a character or whitespace, with a limit),
+#   `partition`, `rpartition`, `each_line`, `chars`, `bytes`;
+# * `index`, `rindex`, `sub`, `gsub` for exact text; `std/regex` adds the
+#   same names taking a `Regex`;
+# * `tr`, `delete`, `squeeze`, `count` over sets like `"a-z"` and `"^0-9"`;
+# * `capitalize`, `center`, `reverse`;
+# * `to_i?`, `to_i64?`, `to_u64?`, `to_f?` and their panicking forms.
+#
+# Positions are bytes: `index` and `rindex` answer byte offsets and take
+# byte offsets, as every iyi position does, so `"héllo".index('l')` is 3
+# while `"héllo".size` is 5. Widths (`center`) and set operations work on
+# characters, and no operation splits a multi-byte character. Case
+# operations here (`capitalize`, `Char#upcase`) touch ASCII letters only:
+# `std/unicode` has the full case mappings, normalization and graphemes.
+#
+# The `?` parsers answer nil for text that is not a number, or a number
+# out of range; the forms without `?` panic with the text, so they suit
+# values the program wrote itself. A base outside 2 to 36, an empty pad
+# for `center` and a backwards range in a set (`"z-a"`) panic as mistakes.
+
+@[Unsafe("stripping and squeezing use a lookup mask in a buffer it allocates and indexes itself")]
+module std/text
+
 # Standard text processing library for iyi.
 #
 # Answers the two architectural questions:
@@ -53,54 +102,80 @@
 # `import std/text` in a `--crystal` program is refused rather than replacing
 # the library's methods under the whole program (SPEC.md III.6).
 
-@[Unsafe("stripping and squeezing use a lookup mask in a buffer it allocates and indexes itself")]
-module std/text
-
 struct ::Char
+  # Whether this is an ASCII letter, `a`-`z` or `A`-`Z`.
   def ascii_letter? : Bool
     (self >= 'a' && self <= 'z') || (self >= 'A' && self <= 'Z')
   end
 
+  # Whether this is an ASCII digit, `0`-`9`.
   def ascii_number? : Bool
     self >= '0' && self <= '9'
   end
 
+  # Whether this is `a`-`z`.
   def ascii_lowercase? : Bool
     self >= 'a' && self <= 'z'
   end
 
+  # Whether this is `A`-`Z`.
   def ascii_uppercase? : Bool
     self >= 'A' && self <= 'Z'
   end
 
+  # Whether this is an ASCII letter or digit.
   def ascii_alphanumeric? : Bool
     ascii_letter? || ascii_number?
   end
 
+  # Whether this is a space, `\t`, `\n`, `\r`, `\v` or `\f`.
   def ascii_whitespace? : Bool
     self == ' ' || self == '\t' || self == '\n' || self == '\r' || self == '\v' || self == '\f'
   end
 
+  # The ASCII upper case of this character; any other character is itself.
+  # `Unicode.upcase` maps the rest.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # 'q'.upcase # => 'Q'
+  # 'é'.upcase # => 'é'
+  # ```
   def upcase : Char
     (self >= 'a' && self <= 'z') ? (ord - 32).unsafe_chr : self
   end
 
+  # The ASCII lower case of this character; any other character is itself.
   def downcase : Char
     (self >= 'A' && self <= 'Z') ? (ord + 32).unsafe_chr : self
   end
 
+  # The digit's value in base 10; panics when this is not a digit.
   def to_i : Int32
     to_i(10)
   end
 
+  # The digit's value in base 10, or nil.
   def to_i? : Int32?
     to_i?(10)
   end
 
+  # The digit's value in *base*; panics when this is not a digit of it.
   def to_i(base : Int32) : Int32
     to_i?(base) || raise "not a digit in base #{base}: #{inspect}"
   end
 
+  # The digit's value in *base* (2 to 36, letters in either case), or nil
+  # when this is not a digit of it. A base out of range panics.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # 'f'.to_i?(16) # => 15
+  # 'F'.to_i?(16) # => 15
+  # '9'.to_i?(8)  # => nil
+  # ```
   def to_i?(base : Int32) : Int32?
     raise "base #{base} out of range (2..36)" if base < 2 || base > 36
     o = ord
@@ -123,14 +198,26 @@ class ::String
   # The whitespace `blank?`, `lstrip` and `rstrip` look through is the
   # prelude's `Char#whitespace?`, decoded, so `strip` with no argument agrees
   # with these and with the other library: `"\u3000".blank?` was false.
+
+  # Whether the string is empty or all whitespace, by `Char#whitespace?`
+  # (so a no-break space or U+3000 counts).
+  #
+  # ```iyi
+  # import std/text
+  #
+  # " \t\u3000".blank? # => true
+  # " x ".blank?       # => false
+  # ```
   def blank? : Bool
     space_end == bytesize
   end
 
+  # The string, or nil when it is `blank?`: `name.presence || "anonymous"`.
   def presence : String?
     blank? ? nil : self
   end
 
+  # The string without its leading whitespace.
   def lstrip : String
     first = space_end
     byte_slice(first, bytesize - first)
@@ -140,6 +227,14 @@ class ::String
   # to one with a checked convert: `"a☃b".index('☃', 0)` panicked with
   # "arithmetic overflow", and so did nine of its siblings. Each asks the
   # character's own bytes now, which is what the string holds.
+
+  # The string without the copies of *char* it starts with.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "xxaxx".lstrip('x') # => "axx"
+  # ```
   def lstrip(char : Char) : String
     text = char.to_s
     at = 0
@@ -152,6 +247,15 @@ class ::String
   # Characters of *chars*, not bytes: a byte mask built from `"©"` (C2 A9)
   # took the last byte of `é` (C3 A9) with it and answered a lone C3, which
   # is not a string. ASCII is the mask; a wider character is looked up whole.
+
+  # The string without the leading characters that are any of *chars*.
+  # An empty *chars* strips nothing.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "-=-a-".lstrip("=-") # => "a-"
+  # ```
   def lstrip(chars : String) : String
     return self if chars.empty?
     mask = ascii_mask(chars)
@@ -229,10 +333,12 @@ class ::String
     true
   end
 
+  # The string without its trailing whitespace.
   def rstrip : String
     byte_slice(0, space_start(0))
   end
 
+  # The string without the copies of *char* it ends with.
   def rstrip(char : Char) : String
     text = char.to_s
     last = bytesize
@@ -252,6 +358,13 @@ class ::String
     matched == text.bytesize
   end
 
+  # The string without the trailing characters that are any of *chars*.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "path///".rstrip("/") # => "path"
+  # ```
   def rstrip(chars : String) : String
     return self if chars.empty?
     mask = ascii_mask(chars)
@@ -264,14 +377,30 @@ class ::String
     byte_slice(0, last)
   end
 
+  # The string without *char* at either end, however many times.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "**bold**".strip('*') # => "bold"
+  # ```
   def strip(char : Char) : String
     lstrip(char).rstrip(char)
   end
 
+  # The string without any of *chars* at either end.
   def strip(chars : String) : String
     lstrip(chars).rstrip(chars)
   end
 
+  # The string without one line ending: `\r\n`, `\n` or `\r`.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "line\r\n".chomp # => "line"
+  # "a\n\n".chomp    # => "a\n"
+  # ```
   def chomp : String
     if bytesize >= 2 && to_unsafe[bytesize - 2] == 13_u8 && to_unsafe[bytesize - 1] == 10_u8
       return byte_slice(0, bytesize - 2)
@@ -283,12 +412,31 @@ class ::String
 
   # `"\n"` is every line ending, as `chomp` with no argument reads it and as
   # the other library answers: `"a\r\n".chomp("\n")` is `"a"`.
+
+  # The string without *suffix* when it ends with it; `"\n"` removes any
+  # one line ending, as `chomp` does.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "file.txt".chomp(".txt") # => "file"
+  # "a\r\n".chomp("\n")      # => "a"
+  # ```
   def chomp(suffix : String) : String
     return chomp if suffix == "\n"
     return self unless ends_with?(suffix)
     byte_slice(0, bytesize - suffix.bytesize)
   end
 
+  # The string without its last character, a `\r\n` counting as one; the
+  # empty string stays empty.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "hé".chop    # => "h"
+  # "a\r\n".chop # => "a"
+  # ```
   def chop : String
     return "" if empty?
     if bytesize >= 2 && to_unsafe[bytesize - 2] == 13_u8 && to_unsafe[bytesize - 1] == 10_u8
@@ -301,6 +449,7 @@ class ::String
     byte_slice(0, cut)
   end
 
+  # Whether the string ends with *char*.
   def ends_with?(char : Char) : Bool
     ends_with?(char.to_s)
   end
@@ -310,6 +459,19 @@ class ::String
   # stood for none: `"a,b".split(",", -1)` was `["a", "b"]` here and
   # `["a,b"]` there. An empty string is one empty piece whatever the
   # limit, as it is without one: `"".split(",", -1)` was `[]`.
+
+  # The pieces between occurrences of *separator*, empty pieces kept. With
+  # a *limit* above 1, at most that many pieces, the last holding the
+  # rest; a limit of 1 or less answers the string whole. An empty
+  # separator splits into characters; an empty string is one empty piece.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "a,b,c".split(",", 2) # => ["a", "b,c"]
+  # "a,".split(",")       # => ["a", ""]
+  # "héj".split("")       # => ["h", "é", "j"]
+  # ```
   def split(separator : String, limit : Int32? = nil) : Array(String)
     return [self] if empty? || (limit && limit <= 1)
     limit = limit || 0
@@ -342,14 +504,30 @@ class ::String
     pieces
   end
 
+  # `split` by the character *separator*, with *limit* as there.
   def split(separator : Char, limit : Int32?) : Array(String)
     split(separator.to_s, limit)
   end
 
+  # The words: pieces separated by runs of ASCII whitespace, none empty.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "  a \t b\n".split # => ["a", "b"]
+  # ```
   def split : Array(String)
     split(nil)
   end
 
+  # The words, at most *limit* of them, the last holding the rest of the
+  # string from its first non-space byte.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "cmd  arg one".split(2) # => ["cmd", "arg one"]
+  # ```
   def split(limit : Int32?) : Array(String)
     return [self] if limit && limit <= 1
     limit = limit || 0
@@ -388,10 +566,21 @@ class ::String
     pieces
   end
 
+  # The byte offset of the first *char* at or after byte *offset*, or nil.
   def index(char : Char, offset : Int32) : Int32?
     index(char.to_s, offset)
   end
 
+  # The byte offset of the first *search* at or after byte *offset*, or
+  # nil; a negative *offset* counts from the end.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "abcabc".index("bc")    # => 1
+  # "abcabc".index("bc", 2) # => 4
+  # "abc".index("bc", -2)   # => 1
+  # ```
   def index(search : String, offset : Int32 = 0) : Int32?
     offset = bytesize + offset if offset < 0
     return nil if offset < 0
@@ -402,14 +591,24 @@ class ::String
     byte_index(search, offset)
   end
 
+  # The byte offset of the last *char* at or before byte *offset*, or nil.
   def rindex(char : Char, offset : Int32) : Int32?
     rindex(char.to_s, offset)
   end
 
+  # The byte offset of the last *char*, or nil.
   def rindex(char : Char) : Int32?
     rindex(char.to_s)
   end
 
+  # The byte offset of the last *search* starting at or before byte
+  # *offset*, or nil; a negative *offset* counts from the end.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "abcabc".rindex("bc", 3) # => 1
+  # ```
   def rindex(search : String, offset : Int32) : Int32?
     offset = bytesize + offset if offset < 0
     return nil if offset < 0
@@ -470,24 +669,43 @@ class ::String
     end
   end
 
+  # The byte offset of the last *search*, or nil.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "a/b/c".rindex("/") # => 3
+  # ```
   def rindex(search : String) : Int32?
     rindex(search, bytesize - search.bytesize)
   end
 
+  # The string with the first *search* replaced by *replacement*, taken as
+  # written. The string itself when *search* does not occur.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "a.b.c".sub(".", "/") # => "a/b.c"
+  # ```
   def sub(search : String, replacement : String) : String
     idx = index(search)
     return self unless idx
     byte_slice(0, idx) + replacement + byte_slice(idx + search.bytesize, bytesize - idx - search.bytesize)
   end
 
+  # The string with the first *search* replaced by *replacement*.
   def sub(search : Char, replacement : Char) : String
     sub(search.to_s, replacement.to_s)
   end
 
+  # The string with the first *search* replaced by *replacement*.
   def sub(search : Char, replacement : String) : String
     sub(search.to_s, replacement)
   end
 
+  # The string with the first *search* replaced by what the block answers
+  # for it.
   def sub(search : String, & : String -> String) : String
     idx = index(search)
     return self unless idx
@@ -497,6 +715,9 @@ class ::String
 
   # The character's own bytes, as the non-block form asks: narrowed to one
   # byte, `'☃'` panicked with "arithmetic overflow" and `'é'` matched nothing.
+
+  # The string with the first *search* replaced by what the block answers
+  # for it.
   def sub(search : Char, & : Char -> String) : String
     text = search.to_s
     idx = index(text)
@@ -509,20 +730,41 @@ class ::String
   # `sub` matches it at the start: `"abc".gsub("", "-")` is `"-a-b-c-"`, the
   # other library's answer, where it was `"abc"`. A byte that begins no
   # character is kept, a unit of its own.
+
+  # The string with every *search* replaced by *replacement*. An empty
+  # *search* matches before every character and at the end.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "1,2,3".gsub(",", ", ") # => "1, 2, 3"
+  # "abc".gsub("", "-")     # => "-a-b-c-"
+  # ```
   def gsub(search : String, replacement : String) : String
     return gsub(search) { replacement } if search.empty?
     pieces = split(search)
     pieces.join(replacement)
   end
 
+  # The string with every *search* replaced by *replacement*.
   def gsub(search : Char, replacement : Char) : String
     gsub(search.to_s, replacement.to_s)
   end
 
+  # The string with every *search* replaced by *replacement*.
   def gsub(search : Char, replacement : String) : String
     gsub(search.to_s, replacement)
   end
 
+  # The string with every *search* replaced by what the block answers for
+  # it, the block called once a match.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # n = 0
+  # "a?b?".gsub("?") { |s| n += 1; n.to_s } # => "a1b2"
+  # ```
   def gsub(search : String, & : String -> String) : String
     # The empty search of `gsub("", replacement)` above.
     if search.empty?
@@ -552,6 +794,8 @@ class ::String
     end
   end
 
+  # The string with every *search* replaced by what the block answers for
+  # it.
   def gsub(search : Char, & : Char -> String) : String
     text = search.to_s
     idx = index(text)
@@ -569,6 +813,14 @@ class ::String
     end
   end
 
+  # The string with its first byte upper-cased and the rest lower-cased,
+  # ASCII letters only.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "hELLO wORLD".capitalize # => "Hello world"
+  # ```
   def capitalize : String
     return "" if empty?
     String.new(bytesize) do |buffer|
@@ -602,6 +854,20 @@ class ::String
   # deletes the character. Each character was looked up in an array of
   # one-character strings and the answer appended to a string rebuilt every
   # time, and a 130 MB `tr` did not finish.
+
+  # Each character of *from* replaced by the one at the same place in
+  # *to*. Both name sets the way `count` reads them, without `^`: `a-z`
+  # is a run, a `-` at either end is itself. A *to* shorter than *from*
+  # repeats its last character; an empty *to* deletes. A range that runs
+  # backwards panics.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "Hello".tr("a-y", "b-z")  # => "Hfmmp"
+  # "ACGT".tr("ACGT", "TGCA") # => "TGCA"
+  # "a-b-c".tr("-", "")       # => "abc"
+  # ```
   def tr(from : String, to : String) : String
     return self if from.empty?
     sources = tr_set(from)
@@ -693,6 +959,7 @@ class ::String
     named
   end
 
+  # The string without any *char*.
   def delete(char : Char) : String
     deleted { |c| c == char }
   end
@@ -700,6 +967,16 @@ class ::String
   # The characters in every one of *sets*, as `count` reads them. Characters,
   # not bytes: a 256-entry byte mask cannot hold a character above ASCII,
   # and deleting one byte of one leaves the rest behind.
+
+  # The string without the characters that are in every one of *sets*,
+  # each read as `count` reads it.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "a1b22c".delete("0-9")    # => "abc"
+  # "hello".delete("l", "lo") # => "heo"
+  # ```
   def delete(*sets : String) : String
     compiled = compiled_sets(sets)
     deleted { |c| in_sets?(c.ord, compiled) }
@@ -717,6 +994,14 @@ class ::String
   # as it was. A byte at a time, `"耀".squeeze` (E8 80 80) dropped a
   # continuation byte and answered two bytes that are not a string, and
   # `"éé"` stayed two.
+
+  # The string with every run of one repeated character made one.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "mississippi".squeeze # => "misisipi"
+  # ```
   def squeeze : String
     String.build(bytesize) do |io|
       previous = -1
@@ -728,6 +1013,13 @@ class ::String
     end
   end
 
+  # The string with every run of *char* made one.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "a  b   c".squeeze(' ') # => "a b c"
+  # ```
   def squeeze(char : Char) : String
     squeezed { |c| c == char }
   end
@@ -753,6 +1045,7 @@ class ::String
     end
   end
 
+  # How many times *char* occurs.
   def count(char : Char) : Int32
     total = 0
     each_char { |c| total = total + 1 if c == char }
@@ -765,6 +1058,18 @@ class ::String
   # `"banana".count("an")` was 2 here and 5 there, and a range or a `^`
   # was text: `count("a-z")` was 0, and `delete` and `squeeze` took the
   # set as a list of the characters written.
+
+  # How many characters are in every one of *sets*. A set lists
+  # characters, `a-z` is a run, a `^` first negates it, a `-` first or last
+  # and a `\` before `^` or `-` make those characters themselves.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "banana".count("an")             # => 5
+  # "hello".count("^l")              # => 3
+  # "hello world".count("a-z", "^o") # => 8
+  # ```
   def count(*sets : String) : Int32
     compiled = compiled_sets(sets)
     total = 0
@@ -851,10 +1156,28 @@ class ::String
   # back seven characters wide on one side and eight long in all. The pad
   # travels as its own bytes, so a multi-byte one is a character rather than
   # its first byte three times.
+
+  # The string centred in *width* characters, padded with *pad* on both
+  # sides, the odd one on the right; the string itself when it is as wide.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "abc".center(7)     # => "  abc  "
+  # "ab".center(5, '.') # => ".ab.."
+  # ```
   def center(width : Int32, pad : Char = ' ') : String
     center(width, pad.to_s)
   end
 
+  # The string centred in *width* characters, padded with *pad* repeated
+  # character by character. An empty *pad* panics.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "hello".center(12, "-=") # => "-=-hello-=-="
+  # ```
   def center(width : Int32, pad : String) : String
     raise "empty padding" if pad.empty?
     count = size
@@ -882,6 +1205,7 @@ class ::String
     end
   end
 
+  # The characters, as `each_char` reads them.
   def chars : Array(Char)
     arr = [] of Char
     each_char do |c|
@@ -890,6 +1214,7 @@ class ::String
     arr
   end
 
+  # The bytes.
   def bytes : Array(UInt8)
     arr = [] of UInt8
     i = 0
@@ -900,6 +1225,7 @@ class ::String
     arr
   end
 
+  # Yields each byte in order.
   def each_byte(& : UInt8 -> Nil) : Nil
     i = 0
     while i < bytesize
@@ -912,6 +1238,17 @@ class ::String
   # million strings for a 143 MB text - and `chomp` a second string for each.
   # The same lines, a final newline closing the last rather than opening an
   # empty one, and a `\r` before a newline left off.
+
+  # Yields each line without its line ending (`\n`, or `\r\n`); a final
+  # line ending does not start an empty line.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # lines = [] of String
+  # "a\r\nb\n\nc".each_line { |l| lines << l }
+  # lines # => ["a", "b", "", "c"]
+  # ```
   def each_line(& : String -> Nil) : Nil
     source = to_unsafe
     start = 0
@@ -930,6 +1267,7 @@ class ::String
     end
   end
 
+  # The integer in *base*; panics with the text when `to_i?` answers nil.
   def to_i(base : Int32) : Int32
     to_i?(base) || raise "not a number in base #{base}: #{inspect}"
   end
@@ -938,6 +1276,18 @@ class ::String
   # library reads one (`Char#whitespace?`, so a no-break space too); inside
   # it is still refused. `" 42".to_i64?`, `"ff ".to_i?(16)` and a line
   # read with its `\n` were nil here, and 42 and 255 there.
+
+  # The `Int32` the string spells in *base* (2 to 36), or nil: an optional
+  # sign, then digits of the base, letters in either case, whitespace
+  # around them ignored. Nil for anything else, or a value out of range.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "-7f".to_i?(16)        # => -127
+  # "2147483648".to_i?(10) # => nil
+  # "1_000".to_i?(10)      # => nil
+  # ```
   def to_i?(base : Int32) : Int32?
     raise "base #{base} out of range (2..36)" if base < 2 || base > 36
     index = space_end
@@ -987,18 +1337,28 @@ class ::String
   # The unsigned 64-bit reading, for the checksums and hashes a port keeps
   # in `UInt64`: digits in *base*, an optional `+`, and nil for a sign,
   # anything that is not a digit, or a value past 18446744073709551615.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "18446744073709551615".to_u64 # => 18446744073709551615
+  # "-1".to_u64?                  # => nil
+  # ```
   def to_u64 : UInt64
     to_u64? || raise "not a number: #{inspect}"
   end
 
+  # `to_u64` in *base*.
   def to_u64(base : Int32) : UInt64
     to_u64?(base) || raise "not a number in base #{base}: #{inspect}"
   end
 
+  # The `UInt64` in base 10, or nil.
   def to_u64? : UInt64?
     to_u64?(10)
   end
 
+  # The `UInt64` in *base* (2 to 36), or nil.
   def to_u64?(base : Int32) : UInt64?
     raise "base #{base} out of range (2..36)" if base < 2 || base > 36
     index = space_end
@@ -1038,18 +1398,29 @@ class ::String
     self[range.begin, count < 0 ? 0 : (count > bytesize ? bytesize : count.to_i32)]
   end
 
+  # The `Int64` in base 10; panics with the text when it is not one.
   def to_i64 : Int64
     to_i64? || raise "not a number: #{inspect}"
   end
 
+  # The `Int64` in *base*; panics with the text when it is not one.
   def to_i64(base : Int32) : Int64
     to_i64?(base) || raise "not a number in base #{base}: #{inspect}"
   end
 
+  # The `Int64` in base 10, or nil, read as `to_i?` reads an `Int32`.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "-9223372036854775808".to_i64? # => -9223372036854775808
+  # "x".to_i64?                    # => nil
+  # ```
   def to_i64? : Int64?
     to_i64?(10)
   end
 
+  # The `Int64` in *base* (2 to 36), or nil.
   def to_i64?(base : Int32) : Int64?
     raise "base #{base} out of range (2..36)" if base < 2 || base > 36
     index = space_end
@@ -1100,6 +1471,20 @@ class ::String
   # round to zero, or digits that round past the largest double. Here
   # `"1e400".to_f?` was Infinity, `"1e-400".to_f?` 0.0, and only `Infinity`
   # and `NaN` spelled so were words: `"inf".to_f?` was nil.
+
+  # The `Float64` the string spells, or nil: a sign, then digits with an
+  # optional point and exponent, or `inf`, `infinity` or `nan` in any case;
+  # whitespace around it ignored. Nil for a value that overflows to
+  # infinity or underflows to zero.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # " 2.5e3 ".to_f? # => 2500.0
+  # "-INF".to_f?    # => -Infinity
+  # "1e400".to_f?   # => nil
+  # "1.2.3".to_f?   # => nil
+  # ```
   def to_f? : Float64?
     bytes = to_unsafe
     first = space_end
@@ -1185,6 +1570,15 @@ class ::String
   # with the lead before it kept `C0 80` and a stray byte after `é` whole.
   # It decoded the whole string into an array of `Char`s first - four
   # bytes each, 520 MB to reverse 130 MB of ASCII.
+
+  # The characters in reverse order; a byte that begins no character
+  # stays a unit of its own.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "héllo".reverse # => "olléh"
+  # ```
   def reverse : String
     source = to_unsafe
     String.new(bytesize) do |buffer|
@@ -1203,6 +1597,15 @@ class ::String
     end
   end
 
+  # The text before the first *separator*, the separator, and the text
+  # after it; `{self, "", ""}` when it does not occur.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "k=v=w".partition("=") # => {"k", "=", "v=w"}
+  # "kv".partition("=")    # => {"kv", "", ""}
+  # ```
   def partition(separator : String) : Tuple(String, String, String)
     idx = index(separator)
     if idx
@@ -1212,10 +1615,19 @@ class ::String
     end
   end
 
+  # `partition` at the first *separator*.
   def partition(separator : Char) : Tuple(String, String, String)
     partition(separator.to_s)
   end
 
+  # The text before the last *separator*, the separator, and the text
+  # after it; `{"", "", self}` when it does not occur.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # "a/b/c".rpartition('/') # => {"a/b", "/", "c"}
+  # ```
   def rpartition(separator : String) : Tuple(String, String, String)
     idx = rindex(separator)
     if idx
@@ -1225,15 +1637,25 @@ class ::String
     end
   end
 
+  # `rpartition` at the last *separator*.
   def rpartition(separator : Char) : Tuple(String, String, String)
     rpartition(separator.to_s)
   end
 
+  # *items* joined with *separator* between them.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # String.join(["a", "b"], "+") # => "a+b"
+  # ```
   def self.join(items : Array(String), separator : String = "") : String
     items.join(separator)
   end
 
   # Into one builder, as `Enumerable#join` is and for its reason.
+
+  # The `to_s` of each of *items*, any enumerable, joined with *separator*.
   def self.join(items, separator : String = "") : String
     String.build do |io|
       first = true
@@ -1251,6 +1673,13 @@ class ::String
 end
 
 class ::Array(T)
+  # The elements joined with the character *separator*.
+  #
+  # ```iyi
+  # import std/text
+  #
+  # [1, 2, 3].join('-') # => "1-2-3"
+  # ```
   def join(separator : Char) : String
     join(separator.to_s)
   end

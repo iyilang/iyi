@@ -42,12 +42,21 @@ pub class LibCallTarget
   getter out_type : Array(Type)
   getter to_unsafe_index : Array(Int32)
   getter to_unsafe_target : Array(CallTarget)
+  # Whether an argument has no type: hosted lib.cr 14-19 (`unless obj_and_args_types_set?`) then gives the call the
+  # fun's declared type and checks nothing more. Only a narrowed-out branch keeps such a call (see record_lib_call).
+  property untyped_args : Bool = false
 
   def initialize(@lib_fun : LibFun?, @result_type : Type?, @error : String?, @arg_nodes : Array(ASTNode), @literal_index : Array(Int32), @literal_type : Array(Type), @out_index : Array(Int32), @out_type : Array(Type), @to_unsafe_index : Array(Int32), @to_unsafe_target : Array(CallTarget))
   end
 
   def self.failed(message : String) : LibCallTarget
     LibCallTarget.new(nil, nil, message, [] of ASTNode, [] of Int32, [] of Type, [] of Int32, [] of Type, [] of Int32, [] of CallTarget)
+  end
+
+  def self.untyped_arguments(lib_fun : LibFun, result_type : Type) : LibCallTarget
+    target = LibCallTarget.new(lib_fun, result_type, nil, [] of ASTNode, [] of Int32, [] of Type, [] of Int32, [] of Type, [] of Int32, [] of CallTarget)
+    target.untyped_args = true
+    target
   end
 end
 
@@ -80,7 +89,7 @@ pub class LibCall
       return LibCallTarget.failed("undefined fun '#{name}' for #{target_lib.to_s}")
     end
     target = LibCall.recalculate_fun(found.as(LibFun), "#{target_lib.full_name}##{name}", prog, ts, args)
-    if target.error.nil?
+    if target.error.nil? && !target.untyped_args
       target_lib.used = true
       found.as(LibFun).used = true
     end
@@ -186,6 +195,17 @@ pub class LibCall
       end
     end
 
+    declared = lib_fun.resolved_return
+    result_type = prog.types["Nil"].as(Type)
+    if declared && !LibCall.unalias(declared.as(Type)).is_a?(VoidType)
+      result_type = declared.as(Type)
+    end
+    # Hosted lib.cr 14-19: with an argument not typed the call has the fun's type, and its arguments are not checked.
+    # An `out` argument is typed by the call itself.
+    if ordered.any? { |arg| !arg.node.is_a?(Out) && arg.arg_type.nil? }
+      return LibCallTarget.untyped_arguments(lib_fun, result_type)
+    end
+
     # check_fun_args_types_match: the fixed parameters, then the variadic arguments.
     # An `out` argument is skipped: its type is the parameter's pointee by construction.
     literal_index = [] of Int32
@@ -197,22 +217,15 @@ pub class LibCall
     while i < ordered.size
       arg = ordered[i]
       if !arg.node.is_a?(Out)
-        actual = arg.arg_type
-        return LibCallTarget.failed("can't deduce argument type") if actual.nil?
+        actual = arg.arg_type.as(Type)
         if i < lib_fun.args.size
-          check_error = LibCall.check_fixed(prog, owner, lib_fun, i, arg.node, actual.as(Type), ts, literal_index, literal_type, to_unsafe_index, to_unsafe_target)
+          check_error = LibCall.check_fixed(prog, owner, lib_fun, i, arg.node, actual, ts, literal_index, literal_type, to_unsafe_index, to_unsafe_target)
         else
-          check_error = LibCall.check_variadic(prog, owner, i, actual.as(Type), ts, to_unsafe_index, to_unsafe_target)
+          check_error = LibCall.check_variadic(prog, owner, i, actual, ts, to_unsafe_index, to_unsafe_target)
         end
         return LibCallTarget.failed(check_error.as(String)) if check_error
       end
       i += 1
-    end
-
-    declared = lib_fun.resolved_return
-    result_type = prog.types["Nil"].as(Type)
-    if declared && !LibCall.unalias(declared.as(Type)).is_a?(VoidType)
-      result_type = declared.as(Type)
     end
 
     nodes = [] of ASTNode

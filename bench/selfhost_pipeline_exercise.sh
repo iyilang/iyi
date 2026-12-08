@@ -1398,6 +1398,27 @@ prove_mutation "a block given to a def that takes none never names the def's _by
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          unless paired_defs.empty?' '          if false' -- \
   refuses_with_mutation_check pipeline_unyielded_block_by_broken "\`rank_by\` is the block form" || status=1
+# A late subclass's new lookup over Base+ (pipeline_virtual_late_generic_twice) meets K (`K < GB(Int32)`) twice with
+# one def, next to GD(Int32) (`GD(T) < GB(T)`). Hosted's dispatch drops the call for GD(Int32) (it prints only `no`;
+# NEEDS.md), so the port refuses by name rather than print `gd`. BoxKid, met twice without such a sibling, still runs
+# (pipeline_virtual_late_twice).
+GENERIC_TWICE_REFUSAL="not ported: the call name dispatched on an argument on Base+, whose subclass GD(Int32) is made after the call was typed (hosted semantic/call.cr Call#on_new_subclass)"
+"$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_twice.iyi" > "$WORK/generic_twice.hosted" 2> "$WORK/generic_twice.hosted.err" || true
+if [ "$(cat "$WORK/generic_twice.hosted")" != "no" ]; then
+  echo "  FAIL: hosted no longer drops the call of pipeline_virtual_late_generic_twice; revisit the refusal (NEEDS.md)"
+  cat "$WORK/generic_twice.hosted" "$WORK/generic_twice.hosted.err"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_virtual_late_generic_twice "$GENERIC_TWICE_REFUSAL"; then
+  echo "  pipeline_virtual_late_generic_twice refused by name, where hosted drops the call"
+  prove_mutation "a class met twice next to a generic sibling instance runs its late dispatch" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        next if known.object_id == arm.definition.object_id && !generic_sibling_arm?(arms.as(Array(Match)), arm.owner)' \
+    '        next if known.object_id == arm.definition.object_id' -- \
+    refuses_with_mutation_check pipeline_virtual_late_generic_twice "$GENERIC_TWICE_REFUSAL" || status=1
+else
+  echo "  FAIL: pipeline_virtual_late_generic_twice is not refused by name: $GENERIC_TWICE_REFUSAL"
+  status=1
+fi
 prove_mutation "a typed block parameter the body never reads leaves its block untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '(y_nodes = @current_yield_nodes) && y_nodes.empty?' '(y_nodes = @current_yield_nodes) && y_nodes.empty? && false' -- \
@@ -1581,9 +1602,20 @@ closure_run_check() {
   echo "  $2: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$2.runcheck.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$2.runcheck.hosted.out")"
   return 1
 }
+# closure_run_mutation_check FIXTURE: as closure_run_check with a tool built from the mutated tree. The unmutated tree
+# builds FIXTURE and runs it as hosted's (checked above), so a mutant the typed pipeline refuses to build as not ported
+# (a type the mutant gives that the lowering has no path for) is a divergence too, not an invalid proof.
 closure_run_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
-  closure_run_check "$WORK/closure_run_tool$EXE" "$1"
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
+     grep -q 'is not ported yet$' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 'is not ported yet$' "$WORK/$1.runcheck.log")"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
 }
 # closure_panic_check TOOL: 0 when TOOL builds pipeline_closure_defer_panic for a target this host runs and it exits as
 # hosted's build does, with the same stdout (a panic's report names the executable and its addresses, so stderr is not
@@ -1710,6 +1742,44 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
 else
   host_limited "selfhost_pipeline: pipeline_closure_defer's run checks need a host that runs the programs it builds"
+fi
+
+# A lib call in a branch the type filters narrowed out, whose argument reads the narrowed-out local (std/process.iyi's
+# darwin ProcessChild#start: `if directory = chdir` in the instance whose chdir is Nil). Hosted gives the call its
+# fun's declared type and refuses nothing (lib.cr, `unless obj_and_args_types_set?`), and the lib is not used, so its
+# library is not linked. The port refused it as "can't deduce argument type" once a narrowed-out branch surfaced what
+# it refused, and compile_native's self-build stopped at execute.iyi. pipeline_dead_lib_call builds and runs as
+# hosted's; each mutation below undoes one part, and the port refuses the fixture.
+DEAD_LIB_REFUSED="can't deduce argument type"
+if port_builds_fixture "$WORK/tool$EXE" pipeline_dead_lib_call "$DEAD_LIB_REFUSED"; then
+  echo "  pipeline_dead_lib_call built by native"
+else
+  echo "  FAIL: the port did not build pipeline_dead_lib_call"
+  status=1
+fi
+prove_mutation "a narrowed-out lib call whose argument has no type is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      return refuse(node, \"can't deduce argument type\") unless @dead_depth > 0" \
+  "      return refuse(node, \"can't deduce argument type\")" -- \
+  builds_mutation_check pipeline_dead_lib_call "$DEAD_LIB_REFUSED" || status=1
+prove_mutation "a narrowed-out lib call whose argument has no type has no type either" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      return refuse(node, \"can't deduce argument type\") unless @dead_depth > 0" \
+  "      return untyped(node, \"can't deduce argument type\")" -- \
+  builds_mutation_check pipeline_dead_lib_call "read before assignment to local variable 'length'" || status=1
+prove_mutation "a narrowed-out lib call whose argument has no type uses its lib" \
+  "$REPO/src/compiler/semantic/lib_call.iyi" \
+  '    if target.error.nil? && !target.untyped_args' '    if target.error.nil?' -- \
+  builds_mutation_check pipeline_dead_lib_call "the program links the library iyi_dead_call_absent" || status=1
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_dead_lib_call; then
+    echo "  pipeline_dead_lib_call runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_dead_lib_call.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_dead_lib_call does not run as hosted's"
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: pipeline_dead_lib_call's run check needs a host that runs the program it builds"
 fi
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"

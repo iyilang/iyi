@@ -1560,9 +1560,20 @@ closure_run_check() {
   echo "  $2: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$2.runcheck.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$2.runcheck.hosted.out")"
   return 1
 }
+# closure_run_mutation_check FIXTURE: as closure_run_check with a tool built from the mutated tree. The unmutated tree
+# builds FIXTURE and runs it as hosted's (checked above), so a mutant the typed pipeline refuses to build as not ported
+# (a type the mutant gives that the lowering has no path for) is a divergence too, not an invalid proof.
 closure_run_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
-  closure_run_check "$WORK/closure_run_tool$EXE" "$1"
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
+     grep -q 'is not ported yet$' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 'is not ported yet$' "$WORK/$1.runcheck.log")"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
 }
 # closure_panic_check TOOL: 0 when TOOL builds pipeline_closure_defer_panic for a target this host runs and it exits as
 # hosted's build does, with the same stdout (a panic's report names the executable and its addresses, so stderr is not

@@ -1131,6 +1131,20 @@
   minutes on Linux (it was 81) and 89 of 150 on Windows (94); master
   0977f4780's darwin seconds would hold it to 50 of 120.
 
+- **The self-host shards are dealt by each gate's largest share of a host's
+  limit.** One deal serves Linux, darwin and Windows, and a gate's cost
+  differs by host, so a deal by Linux seconds balanced Linux and left
+  Windows uneven. A weight in `bench/selfhost_gates.weights` is now
+  `max(linux, darwin * 5400 / 7200, windows * 5400 / 9000)`: each host's
+  median-runner seconds, scaled by the Linux limit over that host's (#310).
+  The rows are measured again from upstream runs 47544491229 and
+  47614234822; the split body, calls, lowering core, pipeline, prelude,
+  backend-select and self-compile gates keep the host figures of the
+  earlier re-measurement, which has three or four samples each, and
+  `selfhost_lower_globals_exercise` was weighed 966 and is now 1,670.
+  Before setup, each host's longer lane in the largest shard takes 53 of 90
+  minutes on Linux, 84 of 150 on Windows and 56 of 120 on darwin.
+
 - **The Linux and Windows self-host shards run two gates at a time, within a
   memory limit (#296).** `SELFHOST_LANES=N` runs a shard's gates N at a time
   in `bench/selfhost_gates.sh`: lane 1 in the checkout, and every other lane
@@ -1820,6 +1834,29 @@
 
 ### Gates
 
+- **The compiler written in iyi builds and runs the std exercise programs
+  (#307).** `bench/selfhost_std_programs_exercise.sh` builds stage one,
+  then builds and runs each `bench/std_*_exercise.iyi` with it on macOS,
+  Linux and Windows. `bench/selfhost_std_programs.floor` holds one row per
+  program and host: `passes` (built, exit 0, its success line; such a row
+  never falls), `fails` (stage one builds it and the program fails its own
+  checks while the hosted build passes them) or `refused` (its first
+  diagnostic). Linux passes 59 of 113, macOS 58 and Windows 57; the port
+  builds one program wrong, `std_indexable`. A program with no row is
+  printed as
+  `UNLISTED` and does not fail the gate.
+
+- **CI counts the examples iyi still writes as Crystal specs, per file
+  (#306).** `bench/spec_census.py` compares every `spec/**/*.cr` file with
+  Crystal at the commit iyi took its library from and counts the examples
+  iyi added: 1,615 on the compiler side, held per file in
+  `bench/spec_census.ceiling`, and 159 in the library, printed only. The
+  docs job fails on an added example (`ABOVE CEILING`), a removed one
+  (`LOWER THE CEILING`), a new spec file (`NO CEILING`) or a deleted one
+  (`STALE ROW`); `SPEC_CENSUS_WRITE=1 python3 bench/spec_census.py`
+  rewrites the rows. `--prove` adds one example and drops another in
+  memory and needs both lines.
+
 - **The fixed-point gate measures Linux x86_64 too.**
   `bench/selfhost_fixed_point_exercise.sh` now runs its three stages on
   Linux x86_64 hosts with 12 GB, building static ELF executables
@@ -2195,6 +2232,22 @@
   those refusals, first, when the loop settles. What the narrow types
   satisfy (an `Array(Int32)` handed to an `Array(Int32 | String)`
   parameter, a return the declared union admits) still builds.
+
+- **wasm32's mark queue grows past its second page (#271).** The queue of
+  objects still to scan starts with room for 7,936. When it filled it took
+  one page and called that 8,192 entries; the second time it took one page
+  again, copied 8,192 entries into it and wrote the next one past the
+  page, which is the end of linear memory. A program holding more than
+  8,192 objects in one array trapped in `IyiMark::push_queue` at its next
+  collection: `keep << i.to_s` 100,000 times did. The queue now doubles
+  each time it fills, and a growth the host refuses ends the program with
+  `iyi: out of memory`; the object used to stay marked and unscanned, and
+  what it alone held was swept while in use. `bench/wasm32_exercise.sh`
+  holds 40,000 nodes in one array, each holding another, across a
+  collection, and catches a queue grown a page at a time and a refused
+  growth. Native targets are unchanged: the code is the wasm32
+  collector's. The pages a smaller queue leaves are not reused. The cause
+  and the patch are @cagataycali's, from the report.
 
 - **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
   `fptosi`/`fptoui` to i128, and the saturating form it expands around
@@ -32177,7 +32230,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,353-line library and nothing else. Every other
+  written against iyi's own 37,361-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

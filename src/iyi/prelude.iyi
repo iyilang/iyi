@@ -10630,26 +10630,34 @@ require "./file"
 
         def self.push_queue(base : UInt64) : Nil
           ensure_queue
-          if @@queue_len < @@queue_cap
-            (@@queue + @@queue_len.to_i64).value = base
-            @@queue_len = @@queue_len + 1_u64
-          else
-            prev = LibWasmMem.memory_grow(0, 1)
-            if prev >= 0
-              page = prev.to_u64.unsafe_shl(16_u64)
-              IyiHeap.update_heap_limits(page, 1_u64)
-              new_q = Pointer(UInt64).new(page)
-              idx = 0_u64
-              while idx < @@queue_len
-                (new_q + idx.to_i64).value = (@@queue + idx.to_i64).value
-                idx = idx + 1_u64
-              end
-              @@queue = new_q
-              @@queue_cap = 65536_u64.unsafe_div(8_u64)
-              (@@queue + @@queue_len.to_i64).value = base
-              @@queue_len = @@queue_len + 1_u64
-            end
+          grow_queue if @@queue_len >= @@queue_cap
+          (@@queue + @@queue_len.to_i64).value = base
+          @@queue_len = @@queue_len + 1_u64
+        end
+
+        # The queue is full: it moves to pages of its own with twice the room.
+        # It used to take one page each time and call that 8,192 entries, so
+        # the second time it copied 8,192 entries into a page they filled and
+        # wrote the next one past the end of linear memory (#271). A queue
+        # that cannot grow ends the program: an object left gray and unqueued
+        # is never scanned, and what it alone reaches is swept while in use.
+        def self.grow_queue : Nil
+          pages = (@@queue_cap * 16_u64 + IyiHeap::PAGE - 1_u64).unsafe_div(IyiHeap::PAGE)
+          prev = LibWasmMem.memory_grow(0, pages.to_i32)
+          if prev < 0
+            __iyi_write(2, "iyi: out of memory\n".to_unsafe.as(Void*), 19_u64)
+            __iyi_exit(1)
           end
+          page = prev.to_u64.unsafe_shl(16_u64)
+          IyiHeap.update_heap_limits(page, pages)
+          new_q = Pointer(UInt64).new(page)
+          idx = 0_u64
+          while idx < @@queue_len
+            (new_q + idx.to_i64).value = (@@queue + idx.to_i64).value
+            idx = idx + 1_u64
+          end
+          @@queue = new_q
+          @@queue_cap = (pages * IyiHeap::PAGE).unsafe_div(8_u64)
         end
 
         def self.auto=(value : Bool) : Nil

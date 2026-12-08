@@ -3,4 +3,5 @@ hello 994 994 811 811
 parse 5269 5269 4556 4556
 # compile_native 43136/38722 -> 43128/38715: fmt-array-lines reverts 8fc8671ae's two literals plus concat in literal_kind_of,
 # whose defs 13c907ed9 added (42350/37955 -> 42358/37962: +8 reached/typed, +7 lowered/probed); 43136-8 = 43128, 38722-7 = 38715.
-compile_native 43128 43128 38715 38715
+# 43128/38715 -> 43163/38749 (+35/+34): generic-module-isa f1746a03c and main-return-type 4355224ad merged (tmac RAISE at 20594bc4f).
+compile_native 43163 43163 38749 38749

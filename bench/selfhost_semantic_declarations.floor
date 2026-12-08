@@ -90,7 +90,7 @@ src/compiler/llvm/values.iyi 0
 src/compiler/loader.iyi 71
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
-src/compiler/lower/block.iyi 11
+src/compiler/lower/block.iyi 12
 # file shrank: the file holds 57 declarations and every one agrees; this row was 59 while the file held more
 src/compiler/lower/call.iyi 58
 src/compiler/lower/cast.iyi 49
@@ -99,9 +99,9 @@ src/compiler/lower/class_var.iyi 34
 src/compiler/lower/closure.iyi 5
 src/compiler/lower/cond.iyi 3
 src/compiler/lower/const.iyi 63
-src/compiler/lower/context.iyi 126
+src/compiler/lower/context.iyi 128
 src/compiler/lower/ensure.iyi 13
-src/compiler/lower/fun.iyi 45
+src/compiler/lower/fun.iyi 46
 src/compiler/lower/gc_table.iyi 8
 src/compiler/lower/globals.iyi 41
 src/compiler/lower/headed.iyi 6
@@ -110,9 +110,9 @@ src/compiler/lower/instance_var.iyi 18
 src/compiler/lower/layouts.iyi 22
 src/compiler/lower/locals.iyi 17
 # file shrank: the file holds 62 declarations and every one agrees; this row was 65 while the file held more
-src/compiler/lower/lower.iyi 64
+src/compiler/lower/lower.iyi 65
 src/compiler/lower/pending.iyi 5
-src/compiler/lower/phi.iyi 17
+src/compiler/lower/phi.iyi 19
 src/compiler/lower/preempt.iyi 56
 # file shrank: the file holds 96 declarations and every one agrees; this row was 97 while the file held more
 src/compiler/lower/primitives.iyi 96

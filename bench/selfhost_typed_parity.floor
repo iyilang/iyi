@@ -90,7 +90,7 @@ src/compiler/llvm/values.iyi 109
 src/compiler/loader.iyi 77
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
-src/compiler/lower/block.iyi 46
+src/compiler/lower/block.iyi 47
 src/compiler/lower/call.iyi 136
 src/compiler/lower/cast.iyi 88
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
@@ -99,9 +99,9 @@ src/compiler/lower/closure.iyi 31
 src/compiler/lower/cond.iyi 25
 src/compiler/lower/const.iyi 101
 # file shrank: the file holds 150 nodes and every one matches; this row was 151 while the file held more
-src/compiler/lower/context.iyi 155
+src/compiler/lower/context.iyi 158
 src/compiler/lower/ensure.iyi 43
-src/compiler/lower/fun.iyi 91
+src/compiler/lower/fun.iyi 92
 src/compiler/lower/gc_table.iyi 24
 src/compiler/lower/globals.iyi 49
 src/compiler/lower/headed.iyi 16
@@ -109,9 +109,9 @@ src/compiler/lower/helpers.iyi 64
 src/compiler/lower/instance_var.iyi 44
 src/compiler/lower/layouts.iyi 31
 src/compiler/lower/locals.iyi 31
-src/compiler/lower/lower.iyi 198
+src/compiler/lower/lower.iyi 200
 src/compiler/lower/pending.iyi 5
-src/compiler/lower/phi.iyi 31
+src/compiler/lower/phi.iyi 33
 src/compiler/lower/preempt.iyi 75
 # file shrank: the file holds 154 nodes and every one matches; this row was 155 while the file held more
 src/compiler/lower/primitives.iyi 154

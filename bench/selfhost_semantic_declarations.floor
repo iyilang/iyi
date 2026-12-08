@@ -158,7 +158,7 @@ src/compiler/native/amd64/win64_eh.iyi 74
 src/compiler/native/asm/constraints.iyi 31
 src/compiler/native/asm/inventory.iyi 88
 src/compiler/native/const_expr.iyi 12
-src/compiler/native/driver.iyi 27
+src/compiler/native/driver.iyi 30
 src/compiler/native/emit.iyi 31
 src/compiler/native/frame.iyi 8
 src/compiler/native/jump_table.iyi 13
@@ -166,6 +166,7 @@ src/compiler/native/link/codesign.iyi 22
 src/compiler/native/link/elf_exe.iyi 130
 src/compiler/native/link/host_exports.iyi 8
 src/compiler/native/link/imports.iyi 12
+src/compiler/native/link/libc_link.iyi 4
 src/compiler/native/link/link.iyi 133
 src/compiler/native/link/macho_exe.iyi 153
 src/compiler/native/link/pe_exe.iyi 168
@@ -212,7 +213,7 @@ src/compiler/semantic/instance_vars.iyi 95
 src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 703
+src/compiler/semantic/main_visitor.iyi 704
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 33
@@ -224,7 +225,7 @@ src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 228
-src/compiler/semantic/top_level.iyi 911
+src/compiler/semantic/top_level.iyi 913
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197

@@ -242,7 +242,7 @@ src/compiler/tools/compile.iyi 15
 src/compiler/tools/compile_native.iyi 51
 src/compiler/tools/format.iyi 8
 # file shrank: the duplicate visit(Metaclass) the train5 merge kept went (oracle 354 -> 353, one matched node); the 41 unmatched nodes are unchanged; this row was 313 while the file held more
-src/compiler/tools/formatter.iyi 312
+src/compiler/tools/formatter.iyi 314
 src/compiler/tools/ir.iyi 66
 src/compiler/tools/ir_core.iyi 48
 src/compiler/tools/ir_opt.iyi 29

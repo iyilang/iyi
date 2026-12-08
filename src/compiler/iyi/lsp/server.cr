@@ -384,10 +384,12 @@ module Iyi::Lsp
       id = message["id"]?
       params = message["params"]?
 
-      # The managed proxy uses a private request as a FIFO turn fence.
-      # It is valid before initialization and after shutdown as well.
-      if method == "iyi/proxy/fence" && id
-        respond_null(id)
+      # The proxy's FIFO fence has its own notification shape, separate
+      # from client request IDs, including before init and after shutdown.
+      if method == "iyi/proxy/fence" && (token = params.try(&.["token"]?).try(&.as_s?))
+        notify("iyi/proxy/fenceAck") do |json|
+          json.object { json.field "token", token }
+        end
         return
       end
 

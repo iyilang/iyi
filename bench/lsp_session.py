@@ -4285,6 +4285,42 @@ def main():
     traits_disk_and_completion()
     held_verdict_step()
     held_release_step()
+    # Client IDs remain client IDs even when they resemble proxy IDs.
+    private_uri = opened(c, work, "proxy_private.iyi", "def legitimate\nend\n")
+    client_id = "iyi/proxy:1"
+    reply = c.send_raw_request(
+        {"jsonrpc": "2.0", "id": client_id, "method": "textDocument/documentSymbol",
+         "params": {"textDocument": {"uri": private_uri}}}, client_id)
+    names = [item["name"] for item in reply.get("result") or []]
+    step("74c", "a client ID resembling a proxy ID receives its own reply",
+         names == ["legitimate"], f"outline {names}")
+
+    # An editor cannot impersonate the private handover or fence.
+    denied = [
+        c.send("iyi/proxy/fence", {"token": "editor"}),
+        c.send("iyi/adopt", {"documents": [
+            {"uri": private_uri, "text": "def replaced\nend\n", "version": 7}]}),
+    ]
+    reply = c.send("textDocument/documentSymbol", {"textDocument": {"uri": private_uri}})
+    names = [item["name"] for item in reply.get("result") or []]
+    step("74d", "private worker controls cannot be invoked by the editor",
+         all(item.get("error", {}).get("code") == -32601 for item in denied)
+         and names == ["legitimate"], f"outline {names}")
+
+    # EOF after already-received shutdown and exit preserves the session
+    # exit code even if the worker still has queued work.
+    eof_client = Client()
+    eof_client.send("initialize", {"rootUri": file_uri(work), "capabilities": {}})
+    eof_client.send("initialized", {}, wait=False)
+    eof_client.write_batch([
+        ("textDocument/hover", {"textDocument": {"uri": private_uri},
+                                "position": {"line": 0, "character": 0}}, True),
+        ("shutdown", {}, True),
+        ("exit", {}, False),
+    ])
+    eof_client.proc.stdin.close()
+    status = eof_client.proc.wait(timeout=10)
+    step("74e", "EOF after shutdown and exit keeps a clean exit", status == 0, f"exit {status}")
     # 53. shutdown/exit: the server leaves when told, not before — and
     # between the two it answers a request with the code the protocol has
     # for it rather than an empty result.

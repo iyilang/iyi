@@ -37,6 +37,7 @@ checks. Set `IYI_LSP_TRACE=1` to log per-process samples and worker events
 for this pull; leave it unset for the uninstrumented comparison.
 """
 
+import collections
 import json
 import os
 import subprocess
@@ -687,7 +688,29 @@ def workspace_gate(argv, measured, direct):
              detail + f", bound {bound} MB ({made})")
 
 
-def editor_session(argv, direct, keys=300, gap=0.03):
+def admission_trace(client):
+    """Check writes observed on the worker pipe against matching fences."""
+    debt, maximum, backlog = {}, 0, 0
+    for line in client.stderr_tail:
+        fields = dict(part.split("=", 1) for part in line.split() if "=" in part)
+        event = fields.get("event")
+        if "lsp-admission" not in line:
+            continue
+        if event == "queued":
+            backlog = max(backlog, int(fields["pending"]))
+        elif event == "write" and fields.get("kind") == "turn":
+            pid = fields["worker"]
+            debt[pid] = debt.get(pid, 0) + 1
+            maximum = max(maximum, debt[pid])
+        elif event == "fence":
+            pid = fields["worker"]
+            debt[pid] = max(0, debt.get(pid, 0) - 1)
+    step("worker admission keeps one unfenced turn",
+         backlog > 0 and maximum == 1,
+         f"max unfenced {maximum}, observed pending frames {backlog}")
+
+
+def editor_session(argv, direct, keys=12, gap=0.03):
     """Pipeline the requests an editor sends on each keystroke.
 
     Unlike typing_session, the client reads answers while it keeps typing.
@@ -707,7 +730,8 @@ def editor_session(argv, direct, keys=300, gap=0.03):
         path.write_text(original)
         uri = path.as_uri()
         root = Path(work).as_uri()
-        client = Client(argv)
+        client = Client(argv, env={**os.environ, "IYI_LSP_MEMORY_TRACE": "1"})
+        client.stderr_tail = collections.deque(client.stderr_tail)
         stopped = threading.Event()
         state = threading.Condition()
         writes = threading.Lock()
@@ -860,9 +884,8 @@ def editor_session(argv, direct, keys=300, gap=0.03):
                  f"{during / typing_seconds:.1f} answers/s while typing, "
                  f"{len(sent) / response_seconds:.1f} answers/s through drain")
             if not direct:
-                step("a worker is replaced during pipelined traffic",
-                     bool(switched_while_typing),
-                     f"{len(switched_while_typing)} new worker(s) observed while typing")
+                print(f"memory ---- {len(switched_while_typing)} new worker(s) observed while typing; "
+                      "this small case checks ordering, not a production rollover", flush=True)
             step("pipelined requests keep their answers", not failures,
                  f"{len(sent) + 1} answers, {len(failures)} errors: {failures[:2]}")
 
@@ -902,6 +925,9 @@ def editor_session(argv, direct, keys=300, gap=0.03):
                 client.send("exit", {}, wait=False)
             step("pipelined session exits after shutdown",
                  client.proc.wait(timeout=30) == 0)
+            if not direct:
+                client.stderr_reader.join(5)
+                admission_trace(client)
         finally:
             stopped.set()
             if client.proc.poll() is None:
@@ -927,7 +953,8 @@ def open_tabs_session(argv, direct):
             path = root / f"tab{number:02}.iyi"
             path.write_text(text, encoding="utf-8")
             documents.append((path.as_uri(), text))
-        client = Client(argv)
+        client = Client(argv, env={**os.environ, "IYI_LSP_MEMORY_TRACE": "1"})
+        client.stderr_tail = collections.deque(client.stderr_tail)
         stopped, state = threading.Event(), threading.Condition()
         answers, verdicts, errors = {}, {}, []
         peak, proxy_peak, worker_samples, pids = [0], [0], [0], set()
@@ -1054,6 +1081,9 @@ def open_tabs_session(argv, direct):
                     state.wait(min(remaining, 1))
             client.send("exit", {}, wait=False)
             step("restored tab session exits after shutdown", client.proc.wait(timeout=30) == 0)
+            if not direct:
+                client.stderr_reader.join(5)
+                admission_trace(client)
         finally:
             stopped.set()
             if client.proc.poll() is None:

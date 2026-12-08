@@ -384,6 +384,13 @@ module Iyi::Lsp
       id = message["id"]?
       params = message["params"]?
 
+      # The managed proxy uses a private request as a FIFO turn fence.
+      # It is valid before initialization and after shutdown as well.
+      if method == "iyi/proxy/fence" && id
+        respond_null(id)
+        return
+      end
+
       # After `shutdown` the session is over but the process is not: the
       # client owes an `exit` and nothing else, and anything it does send
       # is answered by the code the protocol has for it rather than with
@@ -454,6 +461,9 @@ module Iyi::Lsp
         # it needs the fallback.
         params.not_nil!["documents"].as_a.each do |document|
           uri = document["uri"].as_s
+          if version = document["version"]?.try(&.as_i64?)
+            @versions[uri] = version
+          end
           text = document["text"].as_s
           @documents[uri] = text
           @analysis.open(path_of(uri))
@@ -1137,6 +1147,7 @@ module Iyi::Lsp
         next false unless method
         next false if method == "$/cancelRequest"
         next false if method == "workspace/diagnostic"
+        next false if method == "iyi/proxy/fence"
         true
       end
     end

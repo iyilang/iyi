@@ -946,6 +946,13 @@ bench/fixtures/norm_until.iyi
 bench/fixtures/ownty_generic_arg.iyi
 bench/fixtures/ownty_trait_union.iyi
 bench/fixtures/pipeline_captured_yield.iyi
+bench/fixtures/pipeline_check_alias_not_generic.iyi
+bench/fixtures/pipeline_check_bang_no_error.iyi
+bench/fixtures/pipeline_check_exports/lib.iyi
+bench/fixtures/pipeline_check_import_clash.iyi
+bench/fixtures/pipeline_check_import_unexported.iyi
+bench/fixtures/pipeline_check_or_no_error.iyi
+bench/fixtures/pipeline_check_private_trait.iyi
 bench/fixtures/pipeline_emptied_branch_call.iyi
 bench/fixtures/pipeline_extern_union.iyi
 bench/fixtures/pipeline_folded_branch_paths.iyi
@@ -979,6 +986,7 @@ bench/fixtures/pipeline_top_level_constant.iyi
 bench/fixtures/pipeline_trait_late_implementer.iyi
 bench/fixtures/pipeline_unit_cvar_array.iyi
 bench/fixtures/pipeline_unsafe_fun.iyi
+bench/fixtures/pipeline_unsafe_ivar_decl.iyi
 bench/fixtures/pipeline_virtual_ivar.iyi
 bench/fixtures/pipeline_yield_probe.iyi
 bench/fixtures/preempt_pool.iyi

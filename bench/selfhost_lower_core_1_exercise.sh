@@ -420,12 +420,12 @@ main_ret_check() {
   "$WORK/port-main-ret$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_main_ret_tuple.iyi" "$WORK_NATIVE/lower_main_ret_tuple.oracle.ll" > "$WORK/main-ret.out" 2> "$WORK/main-ret.err" || { cat "$WORK/main-ret.err"; return 2; }
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/main-ret.out"
 }
-echo "== 2c1. The program's entry is called with its own result type, identical to hosted"
+echo "== 2c0. The program's entry is called with its own result type, identical to hosted"
 if main_ret_check; then
   echo "  lower_main_ret_tuple: IR identical to hosted"
   prove_mutation "a lib call to a fun the module defines takes the lib's declared type" "$REPO/src/compiler/lower/call.iyi" \
     '      fn_type = func.as(Function).fn_type' \
-    '      fn_type = fn_type' -- main_ret_check || status=1
+    '      fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' -- main_ret_check || status=1
 else
   echo "FAIL: lower_main_ret_tuple differs from hosted"
   awk 'NR<=12' "$WORK/main-ret.err" "$WORK/main-ret.out" "$WORK/main-ret.build.log"

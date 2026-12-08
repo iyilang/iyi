@@ -1,4 +1,6 @@
 # The program's last expression never returns: the program's entry is typed NoReturn, and the program exits with 7.
+# The lib is marked unsafe so the program builds under the iyi prelude too (bench/selfhost_lower_core_1_exercise.sh 2c0).
+@[Unsafe("calls C exit to end the program with a known status")]
 lib LibC
   fun exit(status : Int32) : NoReturn
 end

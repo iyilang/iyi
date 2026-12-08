@@ -1864,6 +1864,11 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
       made = low.module.add_function(real, fn_type, CallConv::C)
       made.import_library = import_from
       func = made
+    else
+      # Hosted codegen_call_or_invoke calls the module's function with its own type (`call func`): a fun the module
+      # already defines, as `__iyi_main` with the root expression's result (codegen.cr:315-316), is called as it is
+      # defined, not as the lib declares it.
+      fn_type = func.as(Function).fn_type
     end
     inst = call_or_invoke(low, CallAux.new(fn_type, func.as(Function).call_convention), func.as(Function), values, invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real))
   end

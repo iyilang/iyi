@@ -1,0 +1,95 @@
+# `is_a?`, `case`/`when` and a def restriction against a generic module written without its arguments (`Named`, a
+# `module Named(T)` included as `Named(Int32)` or `Named(T)`). Hosted: an instance of a generic type implements what
+# its generic type implements (types.cr GenericInstanceType#implements?, 2457-2460) and its own parents (Plain, through
+# `include Plain` in Named); a virtual Base+ narrowed by a module, generic or not, is the subclasses that meet it
+# (type_intersect.cr 200 `type2.module?`). Per value of a Base+ and of a Lone | Int32 union: 1 for `is_a?(Named)`, 2 for
+# `is_a?(Plain)`, 4 for the `when Named` arm, 8 for the restricted `tag` overload; each folded as h * 7 + bits.
+# Hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k); taking Named as matching no instance
+# answers 0 for every value (bench/selfhost_pipeline_exercise.sh, 4k).
+@[Unsafe("calls C exit to report the tests")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+module Plain
+end
+
+module Named(T)
+  include Plain
+end
+
+module Other(T)
+end
+
+class Base
+end
+
+class Kid < Base
+  include Named(Int32)
+end
+
+class Gb(T) < Base
+  include Named(T)
+end
+
+class Odd < Base
+  include Other(Int32)
+end
+
+class Lone
+  include Named(Int32)
+end
+
+def pick(i : Int32) : Base
+  if i == 0
+    Base.new
+  elsif i == 1
+    Kid.new
+  elsif i == 2
+    Gb(Int32).new
+  else
+    Odd.new
+  end
+end
+
+def tag(x : Named) : Int32
+  8
+end
+
+def tag(x) : Int32
+  0
+end
+
+def arm(x) : Int32
+  case x
+  when Other
+    0
+  when Named
+    4
+  else
+    0
+  end
+end
+
+h = 0
+i = 0
+while i < 4
+  o = pick(i)
+  bits = 0
+  bits = bits &+ 1 if o.is_a?(Named)
+  bits = bits &+ 2 if o.is_a?(Plain)
+  bits = bits &+ arm(o) &+ tag(o)
+  h = h &* 7 &+ bits
+  i = i &+ 1
+end
+i = 0
+while i < 2
+  u = i == 0 ? Lone.new : 5
+  bits = 0
+  bits = bits &+ 1 if u.is_a?(Named)
+  bits = bits &+ 2 if u.is_a?(Plain)
+  bits = bits &+ arm(u) &+ tag(u)
+  h = h &* 7 &+ bits
+  i = i &+ 1
+end
+LibC.exit(h & 255)

@@ -63,13 +63,6 @@ pub class TypeIntersect
       return found unless found.nil?
       return including_descendent(program, t1, t2)
     end
-    if t1.is_a?(GenericModuleInstanceType) && t2.is_a?(GenericModuleType)
-      # Hosted type_intersect.cr 66-71: an instance of the generic module itself is it.
-      return t1 if t1.as(GenericModuleInstanceType).generic_type == t2
-      found = instance_and_generic(program, t1, t2)
-      return found unless found.nil?
-      return including_descendent(program, t1, t2)
-    end
     if module_like?(t1)
       found = base_descendent(t1, t2)
       return found unless found.nil?
@@ -354,10 +347,6 @@ pub class TypeIntersect
     end
     if t.is_a?(ModuleType)
       return t.as(ModuleType).parents
-    end
-    if t.is_a?(GenericModuleInstanceType)
-      # Hosted GenericModuleInstanceType#parents (types.cr:2369-2372): the generic's parents at this instance's arguments.
-      return t.as(GenericModuleInstanceType).parents
     end
     result = [] of Type
     if t.is_a?(GenericClassInstanceType)

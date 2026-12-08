@@ -1,5 +1,40 @@
-# `Deque`, a double-ended queue over a ring buffer.
+# `Deque(T)`, a double-ended queue: adds and removes at both ends in
+# amortised `O(1)`, and indexes like an array.
 #
+# ```iyi
+# import std/deque::{Deque}
+#
+# q = Deque(Int32).new
+# q.push(2).push(3).unshift(1)
+# q          # => Deque{1, 2, 3}
+# q.shift    # => 1
+# q.pop      # => 3
+# q.pop?     # => 2
+# q.pop?     # => nil
+#
+# d = Deque.new([1, 2, 3, 4])
+# d[-1]                # => 4
+# d.rotated(1)         # => Deque{2, 3, 4, 1}
+# d.map { |x| x * 2 } # => [2, 4, 6, 8]
+# ```
+#
+# * `push`/`<<` and `pop` at the back, `unshift` and `shift` at the front;
+#   their `?` forms answer nil on an empty deque.
+# * `[]`, `[]=` and the rest of `Indexable`/`IndexableMutable` (`first`,
+#   `last`, `each`, `index`, `swap`, `reverse_in_place`, ...), with
+#   negative indices counting from the end.
+# * `insert` and `delete_at` anywhere, moving the shorter side;
+#   `rotate_in_place` and its copying twin `rotated`.
+# * `Enumerable` (`map`, `select`, `sum`, ...), which answers arrays.
+#
+# It panics, never answers an error: `pop`, `shift`, `first` or `last` of an
+# empty deque ("pop of an empty deque"; use the `?` forms), an index out of
+# range ("index 5 out of range for 3 elements"), a negative count, size or
+# capacity. A deque is not safe to share between tasks without a lock.
+
+@[Unsafe("the ring buffer is a Pointer(T) it allocates, grows, wraps and indexes itself")]
+module std/deque
+
 # A `Deque(T)` adds and removes at both ends in amortised O(1) (`push`,
 # `pop`, `shift`, `unshift`), is indexable (`[]`, `[]=`, negative indices
 # count from the end), rotates in O(min(n, size - n)), and inserts or
@@ -28,12 +63,18 @@
 # index past the end (`index 5 out of range for 3 elements`), a negative
 # count (`negative count: -1`), a negative size or capacity.
 
-@[Unsafe("the ring buffer is a Pointer(T) it allocates, grows, wraps and indexes itself")]
-module std/deque
-
 import std/indexable::{Indexable, IndexableMutable}
 import std/enumerable::{Enumerable}
 
+# A double-ended queue of *T* over a ring buffer that doubles when full.
+#
+# ```iyi
+# import std/deque::{Deque}
+#
+# d = Deque{1, 2}
+# d << 3
+# d.unshift(0) # => Deque{0, 1, 2, 3}
+# ```
 pub class Deque(T)
   @buffer : Pointer(T)
   @capacity : Int32
@@ -41,6 +82,12 @@ pub class Deque(T)
   @start : Int32
 
   # An empty deque; the first push allocates.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # Deque(String).new.empty? # => true
+  # ```
   def initialize
     @start = 0
     @size = 0
@@ -48,7 +95,16 @@ pub class Deque(T)
     @buffer = Pointer(T).new(0_u64)
   end
 
-  # An empty deque with room for initial_capacity elements before it grows.
+  # An empty deque with room for *initial_capacity* elements before it
+  # grows. Panics when *initial_capacity* is negative.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # d = Deque(Int32).new(10)
+  # d.size     # => 0
+  # d.capacity # => 10
+  # ```
   def initialize(initial_capacity : Int32)
     raise "negative capacity" if initial_capacity < 0
     @start = 0
@@ -57,7 +113,13 @@ pub class Deque(T)
     @buffer = initial_capacity == 0 ? Pointer(T).new(0_u64) : Pointer(T).malloc(initial_capacity.to_u64)
   end
 
-  # size copies of value.
+  # A deque of *size* copies of *value*. Panics when *size* is negative.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # Deque.new(3, 0) # => Deque{0, 0, 0}
+  # ```
   def initialize(size : Int32, value : T)
     raise "negative size" if size < 0
     @start = 0
@@ -71,7 +133,14 @@ pub class Deque(T)
     end
   end
 
-  # size elements, each what the block answers for its index.
+  # A deque of *size* elements, each what the block answers for its index,
+  # from 0. Panics when *size* is negative.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # Deque(Int32).new(3) { |i| i * i } # => Deque{0, 1, 4}
+  # ```
   def self.new(size : Int32, & : Int32 -> T) : Deque(T)
     raise "negative size" if size < 0
     deq = Deque(T).new(size)
@@ -83,28 +152,47 @@ pub class Deque(T)
     deq
   end
 
-  # The array's elements, in its order.
+  # A deque of a copy of *items*' elements, in their order.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # Deque.new(["a", "b"]) # => Deque{"a", "b"}
+  # ```
   def self.new(items : Array(T)) : Deque(T)
     deq = Deque(T).new(items.size)
     items.each { |x| deq.push(x) }
     deq
   end
 
+  # The number of elements.
   def size : Int32
     @size
   end
 
-  # Slots allocated, live or not.
+  # How many elements fit before the buffer grows, `size` included.
   def capacity : Int32
     @capacity
   end
 
-  # The element at a logical index, no bounds check; `Indexable#[]` does
-  # the checking.
+  # The element at *index*, from 0, without a bounds check: an index
+  # outside `0...size` reads whatever the buffer holds there. Use `[]`,
+  # which checks.
   def unsafe_fetch(index : Int32) : T
     @buffer[slot_of(index)]
   end
 
+  # Replaces the element at *index* with *value* and answers *value*; a
+  # negative index counts from the end. Panics when there is no such
+  # element: `[]=` never grows the deque.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # d = Deque{1, 2, 3}
+  # d[-1] = 9
+  # d # => Deque{1, 2, 9}
+  # ```
   def []=(index : Int32, value : T) : T
     asked = index
     index = @size + index if index < 0
@@ -112,7 +200,14 @@ pub class Deque(T)
     @buffer[slot_of(index)] = value
   end
 
-  # Appends value; answers the deque.
+  # Adds *value* at the back and answers the deque, so pushes chain.
+  # Amortised `O(1)`. See `unshift` for the front.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # Deque(Int32).new.push(1).push(2) # => Deque{1, 2}
+  # ```
   def push(value : T) : Deque(T)
     ensure_capacity_for(1)
     @buffer[slot_of(@size)] = value
@@ -120,11 +215,21 @@ pub class Deque(T)
     self
   end
 
+  # The same as `push`.
   def <<(value : T) : Deque(T)
     push(value)
   end
 
-  # Removes and answers the last element.
+  # Removes and answers the last element. Panics on an empty deque; `pop?`
+  # answers nil instead.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # d = Deque{1, 2}
+  # d.pop # => 2
+  # d     # => Deque{1}
+  # ```
   def pop : T
     raise "pop of an empty deque" if @size == 0
     @size = @size - 1
@@ -134,11 +239,27 @@ pub class Deque(T)
     value
   end
 
+  # Removes and answers the last element, or nil when the deque is empty.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # Deque(Int32).new.pop? # => nil
+  # ```
   def pop? : T?
     @size == 0 ? nil : pop
   end
 
-  # Removes the last n elements, or all of them when there are fewer.
+  # Removes the last *n* elements, or all of them when there are fewer, and
+  # answers nothing. Panics when *n* is negative.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # d = Deque{1, 2, 3}
+  # d.pop(2)
+  # d # => Deque{1}
+  # ```
   def pop(n : Int32) : Nil
     raise "negative count: #{n}" if n < 0
     count = n > @size ? @size : n
@@ -149,7 +270,13 @@ pub class Deque(T)
     end
   end
 
-  # Prepends value; answers the deque.
+  # Adds *value* at the front and answers the deque. Amortised `O(1)`.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # Deque{2}.unshift(1) # => Deque{1, 2}
+  # ```
   def unshift(value : T) : Deque(T)
     ensure_capacity_for(1)
     @start = @start - 1
@@ -159,7 +286,16 @@ pub class Deque(T)
     self
   end
 
-  # Removes and answers the first element.
+  # Removes and answers the first element. Panics on an empty deque;
+  # `shift?` answers nil instead.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # d = Deque{1, 2}
+  # d.shift # => 1
+  # d       # => Deque{2}
+  # ```
   def shift : T
     raise "shift of an empty deque" if @size == 0
     value = @buffer[@start]
@@ -170,11 +306,21 @@ pub class Deque(T)
     value
   end
 
+  # Removes and answers the first element, or nil when the deque is empty.
   def shift? : T?
     @size == 0 ? nil : shift
   end
 
-  # Removes the first n elements, or all of them when there are fewer.
+  # Removes the first *n* elements, or all of them when there are fewer,
+  # and answers nothing. Panics when *n* is negative.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # d = Deque{1, 2, 3}
+  # d.shift(5)
+  # d.empty? # => true
+  # ```
   def shift(n : Int32) : Nil
     raise "negative count: #{n}" if n < 0
     count = n > @size ? @size : n
@@ -185,9 +331,21 @@ pub class Deque(T)
     end
   end
 
-  # Rotates in place so that the element at position n comes first; a
-  # negative n rotates the other way. A full buffer only moves `@start`;
+  # A full buffer only moves `@start`;
   # otherwise the shorter end is walked around.
+
+  # Rotates the deque in place so that the element at position *n* comes
+  # first, and answers it; a negative *n* rotates the other way, and *n*
+  # wraps modulo the size. `O(min(n, size - n))`. `rotated` answers a
+  # rotated copy instead.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # d = Deque{1, 2, 3, 4}
+  # d.rotate_in_place(1)  # => Deque{2, 3, 4, 1}
+  # d.rotate_in_place(-2) # => Deque{4, 1, 2, 3}
+  # ```
   def rotate_in_place(n : Int32 = 1) : Deque(T)
     return self if @size <= 1
     steps = n % @size
@@ -213,15 +371,36 @@ pub class Deque(T)
     self
   end
 
-  # A copy rotated by n, this deque untouched.
+  # A copy rotated as `rotate_in_place(n)` would rotate it; this deque does
+  # not change.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # d = Deque{1, 2, 3}
+  # d.rotated(-1) # => Deque{3, 1, 2}
+  # d             # => Deque{1, 2, 3}
+  # ```
   def rotated(n : Int32 = 1) : Deque(T)
     copy = dup
     copy.rotate_in_place(n)
     copy
   end
 
-  # Inserts value before index; `size` appends, `-1` appends too (the
-  # position after the last). The shorter side moves.
+  # Inserts *value* so that it ends up at *index*, and answers the deque.
+  # `size` appends; a negative index counts positions from the end, so
+  # `-1` appends too and `-2` goes before the last element. Panics when
+  # *index* is outside `-(size + 1)..size`. Moves the shorter side,
+  # `O(min(index, size - index))`.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # d = Deque{1, 3}
+  # d.insert(1, 2)  # => Deque{1, 2, 3}
+  # d.insert(-1, 4) # => Deque{1, 2, 3, 4}
+  # d.insert(-2, 9) # => Deque{1, 2, 3, 9, 4}
+  # ```
   def insert(index : Int32, value : T) : Deque(T)
     asked = index
     index = @size + 1 + index if index < 0
@@ -263,8 +442,17 @@ pub class Deque(T)
     self
   end
 
-  # Removes and answers the element at index; the shorter side closes
-  # the gap.
+  # Removes and answers the element at *index*, counting from the end when
+  # negative. Panics when there is no such element. Moves the shorter
+  # side, `O(min(index, size - index))`.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # d = Deque{1, 2, 3}
+  # d.delete_at(-2) # => 2
+  # d               # => Deque{1, 3}
+  # ```
   def delete_at(index : Int32) : T
     asked = index
     index = @size + index if index < 0
@@ -307,9 +495,19 @@ pub class Deque(T)
     value
   end
 
-  # Appends every element of other; answers the deque. The count is read
+  # The count is read
   # once: walking `other.size` while pushing grew it along with this deque
   # when the two were one, so `d.concat(d)` never ended.
+
+  # Adds every element of *other* at the back and answers this deque;
+  # *other* may be this deque. `+` answers a new deque instead.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # d = Deque{1, 2}
+  # d.concat(d) # => Deque{1, 2, 1, 2}
+  # ```
   def concat(other : Deque(T)) : Deque(T)
     count = other.size
     i = 0
@@ -320,19 +518,33 @@ pub class Deque(T)
     self
   end
 
+  # Adds every element of *items* at the back and answers the deque.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # Deque{1}.concat([2, 3]) # => Deque{1, 2, 3}
+  # ```
   def concat(items : Array(T)) : Deque(T)
     items.each { |x| push(x) }
     self
   end
 
-  # A new deque: this one's elements, then other's.
+  # A new deque of this one's elements and then *other*'s; neither changes.
+  # `concat` adds to this deque instead.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # Deque{1} + Deque{2} # => Deque{1, 2}
+  # ```
   def +(other : Deque(T)) : Deque(T)
     copy = dup
     copy.concat(other)
     copy
   end
 
-  # Forgets every element; the capacity stays.
+  # Removes every element and answers the deque; the capacity stays.
   def clear : Deque(T)
     while @size > 0
       pop
@@ -341,7 +553,8 @@ pub class Deque(T)
     self
   end
 
-  # A copy with the same elements, contiguous from slot 0.
+  # A new deque with the same elements; changing one leaves the other as
+  # it was. The elements themselves are not copied.
   def dup : Deque(T)
     copy = Deque(T).new(@size)
     i = 0
@@ -352,10 +565,19 @@ pub class Deque(T)
     copy
   end
 
-  # The same elements in the same order, where one element type holds the
-  # other, as tuples compare (src/iyi/object.iyi). Restricted to
+  # As tuples compare (src/iyi/object.iyi). Restricted to
   # `Deque(T)`, a `Deque(Int32)` was taken for a `Deque(Int32?)` and not
   # back: the one equality answered true one way and false the other.
+
+  # Whether *other* holds equal elements in the same order. Deques whose
+  # element types are unrelated are never equal.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # Deque{1, 2} == Deque{1, 2}         # => true
+  # Deque{1, 2} == Deque(Int32?).new(2) { |i| i + 1 } # => true
+  # ```
   def ==(other : Deque(U)) : Bool forall U
     return false unless {{ T <= U || U <= T }} && @size == other.size
     i = 0
@@ -366,13 +588,20 @@ pub class Deque(T)
     true
   end
 
-  # `Deque{1, 2, 3}`, elements inspected.
+  # The deque written as `Deque{1, 2, 3}`, elements inspected.
+  #
+  # ```iyi
+  # import std/deque::{Deque}
+  #
+  # Deque{"a"}.to_s # => "Deque{\"a\"}"
+  # ```
   def to_s : String
     parts = [] of String
     each { |value| parts << value.inspect }
     "Deque{" + parts.join(", ") + "}"
   end
 
+  # The same as `to_s`.
   def inspect : String
     to_s
   end
@@ -442,18 +671,26 @@ pub class Deque(T)
   end
 end
 
+# `[]`, `[]?`, `first`, `last`, `each`, `index`, `join` and the rest of
+# `Indexable` for a deque.
 impl Indexable for Deque(T) forall T
   type Elem = T
 end
 
+# `swap`, `fill`, `update`, `reverse_in_place` and the rest of
+# `IndexableMutable` for a deque.
 impl IndexableMutable for Deque(T) forall T
   type Elem = T
 
+  # Writes *value* at *index* without a bounds check and answers it. Use
+  # `[]=`, which checks.
   def unsafe_put(index : Int32, value : T) : T
     @buffer[slot_of(index)] = value
   end
 end
 
+# `map`, `select`, `sum` and the rest of `Enumerable` for a deque; they
+# answer arrays.
 impl Enumerable for Deque(T) forall T
   type Elem = T
 end

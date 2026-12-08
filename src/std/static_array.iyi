@@ -1,6 +1,32 @@
-# Fixed-size stack-allocated array for iyi.
+# `StaticArray(T, N)`, an array of exactly *N* elements of *T* held in the
+# value itself, with no heap allocation.
 #
-# A fixed-size array on the stack: `StaticArray(T, N)`.
+# ```iyi
+# import std/static_array::{StaticArray}
+#
+# a = StaticArray(Int32, 3).new { |i| [3, 1, 2][i] }
+# a.size      # => 3
+# a[-1]       # => 2
+# a[5]?       # => nil
+# a.sort      # => StaticArray[1, 2, 3]
+# a.map { |x| x * 10 } # => StaticArray[30, 10, 20]
+# a[0] = 9
+# a           # => StaticArray[9, 1, 2]
+# a.to_a      # => [9, 1, 2]
+# ```
+#
+# * `StaticArray(T, N).new(value)` and `.new { |i| ... }` build one;
+#   `StaticArray[a, b, c]` too, in a module marked `@[Unsafe]`;
+# * `[]`, `[]?`, `[]=`, `first`, `last`, `index`, `includes?`: access;
+# * `sort`, `sort_by`, `map`, `dup`, `to_a`, `to_slice`: answer a new value;
+# * `sort_in_place`, `sort_by_in_place`, `fill`, `rotate_in_place`,
+#   `reverse_in_place`, `[]=`: change this array.
+#
+# A static array is a struct: assigning it or passing it copies all *N*
+# elements, so a method that changes it changes the copy it was called on.
+# Keep the array in one variable and change it there. The size is part of
+# the type and never changes. `[]`, `[]=`, `first` and `last` panic when
+# there is no such element; `[]?`, `first?` and `last?` answer nil.
 
 @[Unsafe("the elements live in the value itself, read and written through pointerof(@buffer), and new fills it from uninitialized memory")]
 module std/static_array
@@ -8,17 +34,25 @@ module std/static_array
 import std/slice::{Slice}
 
 struct ::StaticArray(T, N)
-  # Returns a pointer to this static array's data.
+  # A pointer to the first element. It is valid only while this value
+  # lives where it is: a copy of the array has its own elements.
   def to_unsafe : Pointer(T)
     pointerof(@buffer)
   end
 
-  # Returns the size of self.
+  # The number of elements, *N*.
   def size : Int32
     N
   end
 
-  # Creates a new StaticArray filled by invoking the block for each index.
+  # A static array whose element at each index is what the block answers
+  # for that index, from 0.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # StaticArray(Int32, 4).new { |i| i * i } # => StaticArray[0, 1, 4, 9]
+  # ```
   def self.new(& : Int32 -> T) : self
     array = uninitialized self
     i = 0
@@ -29,40 +63,78 @@ struct ::StaticArray(T, N)
     array
   end
 
-  # Creates a new StaticArray filled with the given value.
+  # A static array with every element *value*.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # StaticArray(String, 2).new("x") # => StaticArray["x", "x"]
+  # ```
   def self.new(value : T) : self
     new { value }
   end
 
-  # Returns true when the static array contains zero elements.
+  # Whether *N* is 0.
   def empty? : Bool
     N == 0
   end
 
-  # Returns the element at *index* without bounds checking.
+  # The element at *index* without a bounds check: an index outside
+  # `0...N` reads memory that is not the array's. Use `[]`, which checks.
   def unsafe_fetch(index : Int) : T
     to_unsafe[index]
   end
 
-  # Sets the element at *index* to *value* without bounds checking.
+  # Writes *value* at *index* without a bounds check and answers it. Use
+  # `[]=`, which checks.
   def unsafe_put(index : Int, value : T) : T
     to_unsafe[index] = value
     value
   end
 
-  # Returns the element at the given *index*. Negative indices count backward.
+  # The element at *index*; a negative index counts from the end. Panics
+  # with "Index out of bounds: 5 (size: 3)" when there is no such element;
+  # `[]?` answers nil instead.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 3).new { |i| [10, 20, 30][i] }
+  # a[0]  # => 10
+  # a[-1] # => 30
+  # ```
   def [](index : Int) : T
     idx = index_within(index) || raise "Index out of bounds: #{index} (size: #{N})"
     to_unsafe[idx]
   end
 
-  # Returns the element at *index*, or nil if out of bounds.
+  # The element at *index*, counting from the end when negative, or nil
+  # when there is no such element.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 2).new { |i| [10, 20][i] }
+  # a[1]?  # => 20
+  # a[2]?  # => nil
+  # a[-3]? # => nil
+  # ```
   def []?(index : Int) : T?
     idx = index_within(index)
     idx ? to_unsafe[idx] : nil
   end
 
-  # Sets the element at *index* to *value*.
+  # Replaces the element at *index* with *value* and answers *value*; a
+  # negative index counts from the end. Panics when there is no such
+  # element.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 3).new { |i| [1, 2, 3][i] }
+  # a[-1] = 0
+  # a # => StaticArray[1, 2, 0]
+  # ```
   def []=(index : Int, value : T) : T
     idx = index_within(index) || raise "Index out of bounds: #{index} (size: #{N})"
     to_unsafe[idx] = value
@@ -79,25 +151,25 @@ struct ::StaticArray(T, N)
     idx < 0 || idx >= N ? nil : idx.to_i
   end
 
-  # Returns the first element. Raises if empty.
+  # The first element. Panics with "Empty StaticArray" when *N* is 0.
   def first : T
     raise "Empty StaticArray" if N == 0
     to_unsafe[0]
   end
 
-  # Returns the first element or nil if empty.
+  # The first element, or nil when *N* is 0.
   def first? : T?
     return nil if N == 0
     to_unsafe[0]
   end
 
-  # Returns the last element. Raises if empty.
+  # The last element. Panics with "Empty StaticArray" when *N* is 0.
   def last : T
     raise "Empty StaticArray" if N == 0
     to_unsafe[N - 1]
   end
 
-  # Returns the last element or nil if empty.
+  # The last element, or nil when *N* is 0.
   def last? : T?
     return nil if N == 0
     to_unsafe[N - 1]
@@ -108,6 +180,17 @@ struct ::StaticArray(T, N)
   # Restricted to `StaticArray(T, N)`, a `StaticArray(Int32, 2)` was taken
   # for a `StaticArray(Int32?, 2)` and not back: the one equality answered
   # true one way and false the other.
+
+  # Whether *other* has the same size and equal elements in the same
+  # order. Arrays of unrelated element types are never equal.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 2).new { |i| i + 1 }
+  # a == StaticArray(Int32, 2).new { |i| i + 1 } # => true
+  # a == StaticArray(Int32, 3).new { |i| i + 1 } # => false
+  # ```
   def ==(other : StaticArray(U, M)) : Bool forall U, M
     return false unless {{ T <= U || U <= T }} && N == M
     i = 0
@@ -118,6 +201,7 @@ struct ::StaticArray(T, N)
     true
   end
 
+  # Always false: a static array equals only another static array.
   def ==(other : Object) : Bool
     false
   end
@@ -125,6 +209,17 @@ struct ::StaticArray(T, N)
   # Comparison based on lexicographical element order. Written out here: it
   # forwarded to `Slice#<=>`, which the slice module does not have, so any
   # call of this method failed to compile.
+
+  # Compares element by element and answers the first non-zero comparison,
+  # or 0 when every element is equal.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 2).new { |i| [1, 2][i] }
+  # a <=> StaticArray(Int32, 2).new { |i| [1, 3][i] } # => -1
+  # a <=> StaticArray(Int32, 2).new { |i| [0, 9][i] } # => 1
+  # ```
   def <=>(other : StaticArray(T, N)) : Int32
     i = 0
     while i < N
@@ -135,12 +230,22 @@ struct ::StaticArray(T, N)
     0
   end
 
-  # Returns a Slice backed by this static array.
+  # A writable `Slice` over this array's own elements, without a copy:
+  # writing through the slice changes the array. It is valid only while the
+  # array lives where it is.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 3).new { |i| [1, 2, 3][i] }
+  # a.to_slice[0] = 7
+  # a # => StaticArray[7, 2, 3]
+  # ```
   def to_slice : Std::Slice::Slice(T)
     Std::Slice::Slice(T).new(to_unsafe, N, read_only: false)
   end
 
-  # Converts this static array into a heap Array.
+  # A new `Array` with the elements in order.
   def to_a : Array(T)
     arr = Array(T).new(N)
     i = 0
@@ -151,7 +256,15 @@ struct ::StaticArray(T, N)
     arr
   end
 
-  # Fills the entire static array with *value*.
+  # Sets every element to *value* and answers the array.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 3).new { |i| [1, 2, 3][i] }
+  # a.fill(0)
+  # a # => StaticArray[0, 0, 0]
+  # ```
   def fill(value : T) : self
     i = 0
     while i < N
@@ -167,6 +280,21 @@ struct ::StaticArray(T, N)
   # filled, as the other library and `Slice#fill` refuse them: an early
   # return for `c <= 0` came first, so `fill(7, 0, -1)` and `fill(7, 9, 0)`
   # of four elements answered the array untouched and said nothing.
+
+  # Sets *count* elements from *start* to *value* and answers the array;
+  # a negative *start* counts from the end, and a count that runs past the
+  # end stops there. Panics when *count* is negative or *start* is outside
+  # `-N..N`.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 4).new { |i| [1, 2, 3, 4][i] }
+  # a.fill(0, 1, 2)
+  # a # => StaticArray[1, 0, 0, 4]
+  # a.fill(9, -1, 100)
+  # a # => StaticArray[1, 0, 0, 9]
+  # ```
   def fill(value : T, start : Int, count : Int) : self
     s = start.to_i64
     s += N if s < 0
@@ -196,7 +324,15 @@ struct ::StaticArray(T, N)
     end
   end
 
-  # Yields each element alongside its index.
+  # Yields each element and its index, counting from *offset*.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # out = [] of String
+  # StaticArray(String, 2).new { |i| ["a", "b"][i] }.each_with_index(1) { |v, i| out << "#{i}#{v}" }
+  # out # => ["1a", "2b"]
+  # ```
   def each_with_index(offset : Int = 0, & : (T, Int32) -> Nil) : Nil
     i = 0
     off = offset.to_i
@@ -206,7 +342,7 @@ struct ::StaticArray(T, N)
     end
   end
 
-  # Yields elements in reverse order.
+  # Yields each element, last first.
   def reverse_each(& : T -> Nil) : Nil
     i = N - 1
     while i >= 0
@@ -215,12 +351,26 @@ struct ::StaticArray(T, N)
     end
   end
 
-  # Returns a new StaticArray with mapped elements.
+  # A new static array of what the block answers for each element; this
+  # one does not change.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # StaticArray(Int32, 2).new { |i| [1, 2][i] }.map { |x| x.to_s } # => StaticArray["1", "2"]
+  # ```
   def map(&block : T -> U) : StaticArray(U, N) forall U
     StaticArray(U, N).new { |i| yield to_unsafe[i] }
   end
 
-  # Returns a new StaticArray with mapped elements and indices.
+  # A new static array of what the block answers for each element and its
+  # index, counting from *offset*.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # StaticArray(Int32, 2).new { |i| [5, 5][i] }.map_with_index { |x, i| x + i } # => StaticArray[5, 6]
+  # ```
   def map_with_index(offset : Int = 0, &block : (T, Int32) -> U) : StaticArray(U, N) forall U
     off = offset.to_i
     StaticArray(U, N).new { |i| yield to_unsafe[i], off + i }
@@ -230,18 +380,49 @@ struct ::StaticArray(T, N)
   # back. It was an insertion sort of its own, quadratic: 8,000 elements in
   # reverse order took 31,996,000 comparisons where the array's sort takes
   # under 100,000. Equal elements keep their order, as they did.
+
+  # Sorts the elements in place, smallest first, and answers the array. The
+  # sort is stable, `O(n log n)`, and copies through a temporary `Array`.
+  # `sort` answers a sorted copy instead.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 3).new { |i| [3, 1, 2][i] }
+  # a.sort_in_place
+  # a # => StaticArray[1, 2, 3]
+  # ```
   def sort_in_place : self
     sort_in_place { |a, b| a > b ? 1 : 0 }
   end
 
-  # Returns a new sorted static array.
+  # A sorted copy, smallest first; this array does not change. Stable.
+  # `sort_in_place` sorts this array instead.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 3).new { |i| [3, 1, 2][i] }
+  # a.sort # => StaticArray[1, 2, 3]
+  # a      # => StaticArray[3, 1, 2]
+  # ```
   def sort : StaticArray(T, N)
     ary = dup
     ary.sort_in_place
     ary
   end
 
-  # In-place sort with custom block comparator, by the same merge sort.
+  # Sorts the elements in place by the block, which answers a negative
+  # number, 0 or a positive number as its first argument sorts before, with
+  # or after its second, and answers the array. Stable.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 3).new { |i| [1, 3, 2][i] }
+  # a.sort_in_place { |x, y| y <=> x }
+  # a # => StaticArray[3, 2, 1]
+  # ```
   def sort_in_place(&block : (T, T) -> Int32) : self
     write_back(to_a.sort_in_place { |a, b| yield a, b })
   end
@@ -256,28 +437,49 @@ struct ::StaticArray(T, N)
     self
   end
 
+  # A copy sorted by the block, as `sort_in_place` with a block sorts; this
+  # array does not change.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # StaticArray(Int32, 3).new { |i| [1, 3, 2][i] }.sort { |x, y| y <=> x } # => StaticArray[3, 2, 1]
+  # ```
   def sort(&block : (T, T) -> Int32) : StaticArray(T, N)
     ary = dup
     ary.sort_in_place(&block)
     ary
   end
 
+  # The same as `sort_in_place`; the sort is stable anyway.
   def unstable_sort_in_place : self
     sort_in_place
   end
 
+  # The same as `sort`; the sort is stable anyway.
   def unstable_sort : StaticArray(T, N)
     sort
   end
 
+  # The same as `sort_in_place` with a block.
   def unstable_sort_in_place(&block : (T, T) -> Int32) : self
     sort_in_place(&block)
   end
 
+  # The same as `sort` with a block.
   def unstable_sort(&block : (T, T) -> Int32) : StaticArray(T, N)
     sort(&block)
   end
 
+  # A copy sorted by the key the block answers for each element, smallest
+  # key first; stable, and each key is computed once. `sort_by_in_place`
+  # sorts this array instead.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # StaticArray(String, 3).new { |i| ["ccc", "a", "bb"][i] }.sort_by { |s| s.size } # => StaticArray["a", "bb", "ccc"]
+  # ```
   def sort_by(&block : T -> _) : StaticArray(T, N)
     ary = dup
     ary.sort_by_in_place { |e| yield e }
@@ -287,14 +489,19 @@ struct ::StaticArray(T, N)
   # Each key computed once, by `Array#sort_in_place_by`, the merge sort of
   # key and element pairs: a comparison of `yield(a) <=> yield(b)` computed
   # it twice per comparison, 63,992,000 times for 8,000 elements.
+
+  # Sorts this array in place by the key the block answers for each
+  # element, and answers it; stable, each key computed once.
   def sort_by_in_place(&block : T -> _) : self
     write_back(to_a.sort_in_place_by { |e| yield e })
   end
 
+  # The same as `sort_by`.
   def unstable_sort_by(&block : T -> _) : StaticArray(T, N)
     sort_by { |e| yield e }
   end
 
+  # The same as `sort_by_in_place`.
   def unstable_sort_by_in_place(&block : T -> _) : self
     sort_by_in_place { |e| yield e }
   end
@@ -303,6 +510,20 @@ struct ::StaticArray(T, N)
   # is narrowed, as `index_within` and `BitArray`'s rotation count: `n.to_i`
   # panicked "arithmetic overflow" for 3000000001_i64, which rotates four
   # elements by one.
+
+  # Rotates the elements in place so that the one at *n* comes first, and
+  # answers the array; a negative *n* rotates the other way, and *n* wraps
+  # modulo the size.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 4).new { |i| [1, 2, 3, 4][i] }
+  # a.rotate_in_place(1)
+  # a # => StaticArray[2, 3, 4, 1]
+  # a.rotate_in_place(-1)
+  # a # => StaticArray[1, 2, 3, 4]
+  # ```
   def rotate_in_place(n : Int = 1) : self
     return self if N <= 1
     k = (n.to_i64 % N.to_i64).to_i
@@ -315,7 +536,7 @@ struct ::StaticArray(T, N)
     self
   end
 
-  # Reverses elements in place.
+  # Reverses the elements in place and answers the array.
   def reverse_in_place : self
     reverse_range(0, N)
     self
@@ -333,7 +554,8 @@ struct ::StaticArray(T, N)
     end
   end
 
-  # Duplicates this static array.
+  # A copy of the array; changing one leaves the other as it was. The
+  # elements themselves are not copied.
   def dup : self
     array = uninitialized self
     i = 0
@@ -344,11 +566,23 @@ struct ::StaticArray(T, N)
     array
   end
 
+  # The same as `dup`.
   def clone : self
     dup
   end
 
-  # Returns the index of *object*, or nil if not found.
+  # The first index at or after *offset* whose element equals *object*, or
+  # nil. A negative *offset* counts from the end; one outside the array
+  # answers nil.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 3).new { |i| [1, 2, 1][i] }
+  # a.index(1)    # => 0
+  # a.index(1, 1) # => 2
+  # a.index(5)    # => nil
+  # ```
   def index(object, offset : Int = 0) : Int32?
     i = index_within(offset)
     return nil unless i
@@ -359,7 +593,16 @@ struct ::StaticArray(T, N)
     nil
   end
 
-  # Returns the last index of *object*, or nil if not found.
+  # The last index at or before *offset* whose element equals *object*, or
+  # nil. A negative *offset* counts from the end.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # a = StaticArray(Int32, 3).new { |i| [1, 2, 1][i] }
+  # a.rindex(1)    # => 2
+  # a.rindex(1, 1) # => 0
+  # ```
   def rindex(object, offset : Int = N - 1) : Int32?
     i = index_within(offset)
     return nil unless i
@@ -370,11 +613,19 @@ struct ::StaticArray(T, N)
     nil
   end
 
-  # Returns true if *object* is in the array.
+  # Whether some element equals *object*.
   def includes?(object) : Bool
     !index(object).nil?
   end
 
+  # Whether every element is truthy (neither `false` nor nil). True when
+  # *N* is 0.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # StaticArray(Int32?, 2).new { |i| i == 0 ? 1 : nil }.all? # => false
+  # ```
   def all? : Bool
     i = 0
     while i < N
@@ -384,6 +635,7 @@ struct ::StaticArray(T, N)
     true
   end
 
+  # Whether some element is truthy (neither `false` nor nil).
   def any? : Bool
     i = 0
     while i < N
@@ -393,10 +645,18 @@ struct ::StaticArray(T, N)
     false
   end
 
+  # Whether no element is truthy.
   def none? : Bool
     !any?
   end
 
+  # Whether exactly one element is truthy.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # StaticArray(Int32?, 3).new { |i| i == 1 ? 2 : nil }.one? # => true
+  # ```
   def one? : Bool
     count = 0
     i = 0
@@ -410,10 +670,12 @@ struct ::StaticArray(T, N)
     count == 1
   end
 
+  # The number of elements, *N*.
   def count : Int32
     N
   end
 
+  # How many elements equal *item*.
   def count(item) : Int32
     c = 0
     i = 0
@@ -428,6 +690,8 @@ struct ::StaticArray(T, N)
   # asked each element for `inspect(io)`, which no prelude type has, and
   # `IyiIO` for `<<`, which only `import std/io` gives it: `to_s(STDOUT)`
   # of a `StaticArray(Int32, 3)` did not compile, and `inspect(io)` with it.
+
+  # Writes `to_s` to *io*.
   def to_s(io : IO) : Nil
     io.write(to_s)
   end
@@ -435,6 +699,14 @@ struct ::StaticArray(T, N)
   # Into one builder: adding each element to the text so far copied that
   # text once per element, and 10,000 elements took 1.4 s where `to_a.to_s`
   # of the same took 1 ms.
+
+  # The array written as `StaticArray[1, 2]`, elements inspected.
+  #
+  # ```iyi
+  # import std/static_array::{StaticArray}
+  #
+  # StaticArray(String, 2).new { |i| ["a", "b"][i] }.to_s # => "StaticArray[\"a\", \"b\"]"
+  # ```
   def to_s : String
     String.build do |io|
       io << "StaticArray["
@@ -448,10 +720,12 @@ struct ::StaticArray(T, N)
     end
   end
 
+  # Writes `inspect` to *io*.
   def inspect(io : IO) : Nil
     to_s(io)
   end
 
+  # The same as `to_s`.
   def inspect : String
     to_s
   end
@@ -461,6 +735,8 @@ struct ::StaticArray(T, N)
   # `Object#hash` answered the type's id: every `StaticArray(Int32, 2)` was
   # one slot, and 40,000 of them took 13 s to insert where the same pairs
   # as tuples took 3 ms.
+
+  # A hash code that agrees with `==`, so a static array can be a `Hash` key.
   def hash : Int32
     value = 0x9E3779B97F4A7C15_u64 ^ N.to_i64.unsafe_to_u64
     i = 0
@@ -472,6 +748,12 @@ struct ::StaticArray(T, N)
     value.hash
   end
 
+  # A static array of the arguments, its element type their union and its
+  # size their count: `StaticArray[1, 2, 3]`.
+  #
+  # The expansion starts from an `uninitialized` value, so it compiles only
+  # in a module marked `@[Unsafe]`; elsewhere build one with `new` and a
+  # block.
   macro [](*args)
     %array = uninitialized ::StaticArray(typeof({{args.splat}}), {{args.size}})
     {% for arg, i in args %}
@@ -481,4 +763,5 @@ struct ::StaticArray(T, N)
   end
 end
 
+# The prelude's `StaticArray`, by a name a module can import.
 pub alias StaticArray = ::StaticArray

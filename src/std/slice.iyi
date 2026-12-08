@@ -1,3 +1,47 @@
+# `Slice(T)`, a bounds-checked view of a run of elements in memory, and
+# `Bytes`, the slice of bytes that IO and binary formats trade in.
+#
+# ```iyi
+# import std/slice::{Slice, Bytes}
+#
+# s = Slice.new(4) { |i| i * 10 }
+# s           # => Slice[0, 10, 20, 30]
+# s[-1]       # => 30
+# s[4]?       # => nil
+# tail = s + 2
+# tail        # => Slice[20, 30]
+# tail[0] = 7
+# s           # => Slice[0, 10, 7, 30]
+# s[1..2]     # => Slice[10, 7]
+# s.sum       # => 47
+#
+# Bytes.of("Hi")           # => Bytes[72, 105]
+# Bytes.of("Hi").hexstring # => "4869"
+# ```
+#
+# A slice is a pointer, a size and a read-only flag. It does not own what it
+# points at: a subslice (`+`, `[start, count]`, `[range]`) shares the
+# elements, so writing through one shows in the other, and `dup` is the way
+# to a copy. Every read and write is checked against the size.
+#
+# * `Slice.new(size, value)`, `Slice.new(size) { |i| ... }`, `Bytes.of`:
+#   build one;
+# * `[]`, `[]?`, `[]=`; `+`, `[start, count]`, `[range]` and their `?`
+#   forms: elements and subslices;
+# * `fill`, `swap`, `reverse`, `copy_from`, `move_to` and the rest: change
+#   the elements in place; `dup`: copy them;
+# * `Indexable` and `Enumerable` (`first`, `last`, `index`, `map`, `sum`,
+#   ...), and `SliceIterator` for a lazy walk.
+#
+# Every mistake panics: an index, offset or range out of bounds, a
+# negative size or count, a write to a read-only slice ("cannot write to
+# read-only Slice"). The `?` forms of `[]` answer nil instead. Building a
+# slice over a `Pointer` (`Slice.new(pointer, size)`) needs a module marked
+# `@[Unsafe]`.
+
+@[Unsafe("a slice is a raw pointer and a length into a buffer it allocates or borrows, indexed directly")]
+module std/slice
+
 # `Slice`, a bounded pointer — SPEC.md III.
 #
 # A `Slice(T)` is a `Pointer(T)` with a size and a read-only flag.
@@ -8,51 +52,88 @@
 # `Bytes` is an alias for `Slice(UInt8)`, the currency of IO, sockets, and
 # binary protocols.
 
-@[Unsafe("a slice is a raw pointer and a length into a buffer it allocates or borrows, indexed directly")]
-module std/slice
-
 import std/enumerable::{Enumerable}
 import std/indexable::{Indexable}
 import std/iterator::{Iterator, Stop}
 
 # `pub`, because an alias is part of a module's surface like anything else: an
 # unexported one is unreachable from a consumer, which R-2 now says out loud.
+
+# A slice of bytes: what IO reads into and writes from, and what hashes,
+# ciphers and binary formats take.
+#
+# ```iyi
+# import std/slice::{Bytes}
+#
+# b = Bytes.new(3, 0_u8)
+# b[0] = 255_u8
+# b # => Bytes[255, 0, 0]
+# ```
 pub alias Bytes = Slice(UInt8)
 
+# A pointer to *size* elements of *T*, with every access checked against
+# the size, and a flag that refuses writes. Copying a slice copies the
+# view, not the elements.
+#
+# ```iyi
+# import std/slice::{Slice}
+#
+# a = Slice.new(3, 0)
+# b = a
+# b[0] = 1
+# a # => Slice[1, 0, 0]
+# ```
 pub struct Slice(T)
   @pointer : Pointer(T)
   @size : Int32
   @read_only : Bool
 
+  # The number of elements.
   getter size : Int32
 
+  # Whether writes through this slice are refused. A subslice inherits the
+  # flag.
   def read_only? : Bool
     @read_only
   end
 
-  # Creates a slice wrapping *pointer* bounded by *size*.
-  #
   # `read_only` is named in this and every `Slice.new`, as in the other
   # library. Positional, it took the value's place when `T` is `Bool`:
   # `Slice(Bool).new(3, true)` was `Slice[false, false, false]`, read-only.
+
+  # A slice over the *size* elements at *pointer*, which must stay valid as
+  # long as the slice is used; nothing is copied or allocated. Panics when
+  # *size* is negative. Pass `read_only: true` to refuse writes. Needs a
+  # module marked `@[Unsafe]`; `Bytes.of` views a string's bytes without one.
   def initialize(@pointer : Pointer(T), size : Int32, *, @read_only : Bool = false)
     raise "negative size: #{size}" if size < 0
     @size = size
   end
 
-  # Allocates a slice of *size* elements on the heap.
+  # A new slice of *size* elements on the heap, which are not set: write
+  # each before reading it, or use the forms that take a value or a block.
+  # Panics when *size* is negative.
   def self.new(size : Int32, *, read_only : Bool = false) : self
     raise "negative size: #{size}" if size < 0
     pointer = size == 0 ? Pointer(T).new(0_u64) : Pointer(T).malloc(size.to_u64)
     new(pointer, size, read_only: read_only)
   end
 
-  # Allocates a slice of *size* elements initialized to *value*.
-  #
   # These three answer `Slice(T)`, not `self`, as `Array.new` does: when the
   # element type is left to the value or the block, `self` is still the
   # unbound `Slice(T)` while the body builds `Slice(Int32)`, so
   # `Slice.new(3) { |i| i + 1 }` and `Slice.new(3, 7)` did not compile.
+
+  # A new slice of *size* elements, each *value*. Panics when *size* is
+  # negative. With `read_only: true` the slice is filled first and then
+  # refuses writes.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # Slice.new(3, 7) # => Slice[7, 7, 7]
+  # Slice.new(2, true, read_only: true).read_only? # => true
+  # ```
   def self.new(size : Int32, value : T, *, read_only : Bool = false) : Slice(T)
     raise "negative size: #{size}" if size < 0
     pointer = size == 0 ? Pointer(T).new(0_u64) : Pointer(T).malloc(size.to_u64)
@@ -61,7 +142,14 @@ pub struct Slice(T)
     new(pointer, size, read_only: read_only)
   end
 
-  # Allocates a slice of *size* elements initialized by yielding each index.
+  # A new slice of *size* elements, each what the block answers for its
+  # index. Panics when *size* is negative.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # Slice.new(3) { |i| i * i } # => Slice[0, 1, 4]
+  # ```
   def self.new(size : Int32, & : Int32 -> T) : Slice(T)
     raise "negative size: #{size}" if size < 0
     pointer = size == 0 ? Pointer(T).new(0_u64) : Pointer(T).malloc(size.to_u64)
@@ -73,6 +161,15 @@ pub struct Slice(T)
     new(pointer, size, read_only: false)
   end
 
+  # A new slice filled by the block, as the form without *read_only*, that
+  # then refuses writes when *read_only* is true.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(2, read_only: true) { |i| i }
+  # s.read_only? # => true
+  # ```
   def self.new(size : Int32, *, read_only : Bool, & : Int32 -> T) : Slice(T)
     raise "negative size: #{size}" if size < 0
     pointer = size == 0 ? Pointer(T).new(0_u64) : Pointer(T).malloc(size.to_u64)
@@ -84,63 +181,120 @@ pub struct Slice(T)
     new(pointer, size, read_only: read_only)
   end
 
-  # Returns an empty slice of size 0.
+  # A slice with no elements, which allocates nothing.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # Slice(Int32).empty.size # => 0
+  # ```
   def self.empty : self
     new(Pointer(T).new(0_u64), 0, read_only: false)
   end
 
-  # *text*'s bytes, read-only, without a copy: `Bytes.of("GET")`. A string
+  # A string
   # is never written once it is made (it is `Share` by that), so the view is
   # read-only, and it is what a module that does not handle raw memory reads
   # a string's bytes through, where `Bytes.new(text.to_unsafe, ...)` needs
   # the module marked `@[Unsafe]` (SPEC.md III.13).
+
+  # *text*'s bytes as a read-only slice, without a copy. Writing through it
+  # panics; `dup` gives a writable copy.
+  #
+  # ```iyi
+  # import std/slice::{Bytes}
+  #
+  # Bytes.of("GET")           # => Bytes[71, 69, 84]
+  # Bytes.of("").empty?       # => true
+  # Bytes.of("é").size        # => 2
+  # ```
   def self.of(text : String) : Slice(UInt8)
     Slice(UInt8).new(text.to_unsafe, text.bytesize, read_only: true)
   end
 
-  # Raw pointer to the underlying buffer.
+  # The pointer to the first element, unchecked.
   def to_unsafe : Pointer(T)
     @pointer
   end
 
-  # Returns the total size in bytes of this slice's elements.
+  # The size of the elements in bytes: `size * sizeof(T)`.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # Slice.new(3, 0_i64).bytesize # => 24
+  # ```
   def bytesize : Int32
     @size * sizeof(T)
   end
 
-  # Returns true if the slice contains no elements.
+  # Whether the slice has no elements.
   def empty? : Bool
     @size == 0
   end
 
-  # Raw element access without bounds checks (required for Indexable).
+  # The element at *index* without a bounds check: an index outside
+  # `0...size` reads memory that is not the slice's. Use `[]`, which checks.
   def unsafe_fetch(index : Int32) : T
     @pointer[index]
   end
 
-  # Raw element write without bounds checks.
+  # Writes *value* at *index* without a bounds check or a read-only check,
+  # and answers it. Use `[]=`, which checks both.
   def unsafe_put(index : Int32, value : T) : T
     @pointer[index] = value
   end
 
-  # Element access with bounds checking. A negative index counts from the end,
-  # so `s[-1]` is the last element; the message names the index as typed rather
+  # The message names the index as typed rather
   # than the wrapped one, and words it exactly as `Array#[]` and
   # `Indexable#[]` do — the same mistake reads the same way in all three.
+
+  # The element at *index*; a negative index counts from the end. Panics
+  # with "index 5 out of range for 3 elements" when there is no such
+  # element; `[]?` answers nil instead.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(3) { |i| i + 1 }
+  # s[0]  # => 1
+  # s[-1] # => 3
+  # ```
   def [](index : Int32) : T
     actual = index < 0 ? index + @size : index
     raise "index #{index} out of range for #{@size} elements" if actual < 0 || actual >= @size
     @pointer[actual]
   end
 
-  # Element access with bounds checking, returning nil if out of bounds.
+  # The element at *index*, counting from the end when negative, or nil
+  # when there is no such element.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(2, 5)
+  # s[1]?  # => 5
+  # s[2]?  # => nil
+  # s[-3]? # => nil
+  # ```
   def []?(index : Int32) : T?
     actual = index < 0 ? index + @size : index
     return nil if actual < 0 || actual >= @size
     @pointer[actual]
   end
 
-  # Element assignment with bounds checking and write-protection check.
+  # Replaces the element at *index* with *value* and answers *value*; a
+  # negative index counts from the end. Panics when the slice is read-only
+  # or there is no such element. Every slice sharing the memory sees the
+  # change.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(3, 0)
+  # s[-1] = 9
+  # s # => Slice[0, 0, 9]
+  # ```
   def []=(index : Int32, value : T) : T
     raise "cannot write to read-only Slice" if @read_only
     actual = index < 0 ? index + @size : index
@@ -148,13 +302,35 @@ pub struct Slice(T)
     @pointer[actual] = value
   end
 
-  # Returns a subslice starting *offset* elements in, extending to the end.
+  # The subslice from *offset* to the end, sharing this slice's elements
+  # and its read-only flag. *offset* may be `size`, which answers an empty
+  # slice; panics when it is negative or past the end.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(4) { |i| i }
+  # s + 1 # => Slice[1, 2, 3]
+  # s + 4 # => Slice[]
+  # ```
   def +(offset : Int32) : Slice(T)
     raise "offset out of bounds: #{offset} for size #{@size}" if offset < 0 || offset > @size
     Slice(T).new(@pointer + offset.to_i64, @size - offset, read_only: @read_only)
   end
 
-  # Returns a subslice of *count* elements starting at *start*.
+  # The subslice of *count* elements from *start*, sharing this slice's
+  # elements and read-only flag; a negative *start* counts from the end.
+  # Panics when *count* is negative or the run does not fit; `[]?` answers
+  # nil instead.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(5) { |i| i }
+  # s[1, 3]  # => Slice[1, 2, 3]
+  # s[-2, 2] # => Slice[3, 4]
+  # s[5, 0]  # => Slice[]
+  # ```
   def [](start : Int32, count : Int32) : Slice(T)
     # `[]?` tells the two mistakes apart and then answers nil for both, so a
     # negative count has to be refused by name here, before the nil becomes a
@@ -164,7 +340,16 @@ pub struct Slice(T)
     self[start, count]? || raise "subslice out of bounds: start #{start}, count #{count} for size #{@size}"
   end
 
-  # Returns a subslice of *count* elements starting at *start*, or nil if out of bounds.
+  # The subslice of *count* elements from *start*, or nil when *count* is
+  # negative or the run does not fit.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(3, 0)
+  # s[1, 2]? # => Slice[0, 0]
+  # s[2, 2]? # => nil
+  # ```
   def []?(start : Int32, count : Int32) : Slice(T)?
     return nil if count < 0
     actual_start = start < 0 ? start + @size : start
@@ -172,7 +357,19 @@ pub struct Slice(T)
     Slice(T).new(@pointer + actual_start.to_i64, count, read_only: @read_only)
   end
 
-  # Returns a subslice covering *range*.
+  # The subslice *range* covers, sharing this slice's elements; negative
+  # ends count from the end, and a range that ends before it begins is
+  # empty. Panics when the range reaches outside; `[]?` answers nil
+  # instead.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(5) { |i| i }
+  # s[1..2]   # => Slice[1, 2]
+  # s[1...-1] # => Slice[1, 2, 3]
+  # s[3..1]   # => Slice[]
+  # ```
   def [](range : Range(Int32, Int32)) : Slice(T)
     result = self[range]?
     return result if result
@@ -183,13 +380,21 @@ pub struct Slice(T)
     raise "range out of bounds: #{range.begin}#{dots}#{range.end} for size #{@size}"
   end
 
-  # Returns a subslice covering *range*, or nil if out of bounds.
-  #
   # A range that ends before it begins is empty, not out of bounds, as the
   # other library counts it: `s[3..1]` is the empty slice at 3. The count is
   # taken only once the end is known to be past the start, and the
   # inclusive end is added only while the count can still fit, so an end
   # near the top of `Int32` answers nil instead of overflowing.
+
+  # The subslice *range* covers, or nil when it reaches outside the slice.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(3, 0)
+  # s[0..5]? # => nil
+  # s[-2..-1]? # => Slice[0, 0]
+  # ```
   def []?(range : Range(Int32, Int32)) : Slice(T)?
     b = range.begin
     e = range.end
@@ -204,7 +409,9 @@ pub struct Slice(T)
     self[b, count]?
   end
 
-  # Copies *count* elements from raw *source* pointer into this slice.
+  # Copies *count* elements from *source* to the start of this slice. The
+  # two must not overlap; `move_from` allows that. Panics when this slice is
+  # read-only, or *count* is negative or larger than the slice.
   def copy_from(source : Pointer(T), count : Int32) : Nil
     raise "cannot write to read-only Slice" if @read_only
     raise "negative count: #{count}" if count < 0
@@ -212,26 +419,41 @@ pub struct Slice(T)
     @pointer.copy_from(source, count)
   end
 
-  # Copies *count* elements from this slice to raw *target* pointer.
+  # Copies the first *count* elements of this slice to *target*. The two
+  # must not overlap; `move_to` allows that. Panics when *count* is negative
+  # or larger than the slice.
   def copy_to(target : Pointer(T), count : Int32) : Nil
     raise "negative count: #{count}" if count < 0
     raise "copy count #{count} exceeds source size #{@size}" if count > @size
     target.copy_from(@pointer, count)
   end
 
-  # Copies all elements from this slice to *target* slice.
+  # Copies every element of this slice to the start of *target*. Panics when
+  # *target* is read-only or shorter than this slice. The two must not
+  # overlap; `move_to` allows that.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # dst = Slice.new(4, 0)
+  # Slice.new(2, 1).copy_to(dst)
+  # dst # => Slice[1, 1, 0, 0]
+  # ```
   def copy_to(target : Slice(T)) : Nil
     raise "cannot write to read-only target Slice" if target.read_only?
     raise "destination slice size #{target.size} too small for source size #{@size}" if target.size < @size
     target.to_unsafe.copy_from(@pointer, @size)
   end
 
-  # Copies all elements from *source* slice into this slice.
+  # Copies every element of *source* to the start of this slice, as
+  # `source.copy_to(self)`.
   def copy_from(source : Slice(T)) : Nil
     source.copy_to(self)
   end
 
-  # Moves *count* elements from *source* pointer into this slice, safely handling overlaps.
+  # Copies *count* elements from *source* to the start of this slice,
+  # correctly when the two overlap. Panics when this slice is read-only, or
+  # *count* is negative or larger than the slice.
   def move_from(source : Pointer(T), count : Int32) : Nil
     raise "cannot write to read-only Slice" if @read_only
     raise "negative count: #{count}" if count < 0
@@ -252,7 +474,9 @@ pub struct Slice(T)
     end
   end
 
-  # Moves *count* elements from this slice into *target* pointer, safely handling overlaps.
+  # Copies the first *count* elements of this slice to *target*, correctly
+  # when the two overlap. Panics when *count* is negative or larger than the
+  # slice.
   def move_to(target : Pointer(T), count : Int32) : Nil
     raise "negative count: #{count}" if count < 0
     raise "move count #{count} exceeds source size #{@size}" if count > @size
@@ -272,19 +496,30 @@ pub struct Slice(T)
     end
   end
 
-  # Moves all elements from this slice into *target* slice, safely handling overlaps.
+  # Copies every element of this slice to the start of *target*, correctly
+  # when the two overlap. Panics when *target* is read-only or shorter.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(5) { |i| i }
+  # s[0, 3].move_to(s + 1)
+  # s # => Slice[0, 0, 1, 2, 4]
+  # ```
   def move_to(target : Slice(T)) : Nil
     raise "cannot write to read-only target Slice" if target.read_only?
     raise "destination slice size #{target.size} too small for source size #{@size}" if target.size < @size
     move_to(target.to_unsafe, @size)
   end
 
-  # Moves all elements from *source* slice into this slice, safely handling overlaps.
+  # Copies every element of *source* to the start of this slice, correctly
+  # when the two overlap, as `source.move_to(self)`.
   def move_from(source : Slice(T)) : Nil
     source.move_to(self)
   end
 
-  # Fills the entire slice with *value*.
+  # Sets every element to *value* and answers the slice. Panics when it is
+  # read-only.
   def fill(value : T) : self
     raise "cannot write to read-only Slice" if @read_only
     i = 0
@@ -295,7 +530,15 @@ pub struct Slice(T)
     self
   end
 
-  # Fills *count* elements starting at *start* with *value*.
+  # Sets *count* elements from *start* to *value* and answers the slice; a
+  # negative *start* counts from the end. Panics when the slice is
+  # read-only, *count* is negative, or the run does not fit.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # Slice.new(4, 0).fill(1, 1, 2) # => Slice[0, 1, 1, 0]
+  # ```
   def fill(value : T, start : Int32, count : Int32) : self
     raise "cannot write to read-only Slice" if @read_only
     raise "negative count: #{count}" if count < 0
@@ -309,7 +552,14 @@ pub struct Slice(T)
     self
   end
 
-  # Fills the entire slice by yielding each index to the block.
+  # Sets each element to what the block answers for its index and answers
+  # the slice. Panics when it is read-only.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # Slice.new(3, 0).fill { |i| i * 2 } # => Slice[0, 2, 4]
+  # ```
   def fill(& : Int32 -> T) : self
     raise "cannot write to read-only Slice" if @read_only
     i = 0
@@ -320,7 +570,9 @@ pub struct Slice(T)
     self
   end
 
-  # Swaps elements at index *i* and index *j*.
+  # Swaps the elements at *i* and *j*, either counting from the end when
+  # negative, and answers the slice. Panics when it is read-only or either
+  # index is out of range.
   def swap(i : Int32, j : Int32) : self
     raise "cannot write to read-only Slice" if @read_only
     ai = i < 0 ? i + @size : i
@@ -333,7 +585,17 @@ pub struct Slice(T)
     self
   end
 
-  # Reverses the elements of the slice in-place.
+  # Reverses the elements in place and answers the slice; unlike
+  # `Array#reverse`, this changes the slice. Panics when it is read-only.
+  # `dup.reverse` answers a reversed copy.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(3) { |i| i }
+  # s.reverse
+  # s # => Slice[2, 1, 0]
+  # ```
   def reverse : self
     raise "cannot write to read-only Slice" if @read_only
     left = 0
@@ -348,11 +610,12 @@ pub struct Slice(T)
     self
   end
 
+  # The same as `reverse`: reverses this slice in place.
   def reverse_in_place : self
     reverse
   end
 
-  # Yields each element to the block.
+  # Yields each element in order.
   def each(& : T -> Nil) : Nil
     i = 0
     while i < @size
@@ -361,7 +624,7 @@ pub struct Slice(T)
     end
   end
 
-  # Yields each element and its index to the block.
+  # Yields each element and its index, from 0.
   def each_with_index(& : T, Int32 -> Nil) : Nil
     i = 0
     while i < @size
@@ -370,7 +633,7 @@ pub struct Slice(T)
     end
   end
 
-  # Returns an Array containing all elements in this slice.
+  # A new `Array` with a copy of the elements.
   def to_a : Array(T)
     ary = Array(T).new(@size)
     i = 0
@@ -381,21 +644,40 @@ pub struct Slice(T)
     ary
   end
 
-  # Returns a new slice with copied contents. The copy is filled before it
+  # The copy is filled before it
   # takes this slice's read-only flag: `copy_from` into a read-only copy
   # refused, so a read-only slice could not be duplicated at all.
+
+  # A new slice with a copy of the elements in its own memory, with this
+  # slice's read-only flag.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # a = Slice.new(2, 0)
+  # b = a.dup
+  # b[0] = 1
+  # a # => Slice[0, 0]
+  # ```
   def dup : Slice(T)
     ptr = @size == 0 ? Pointer(T).new(0_u64) : Pointer(T).malloc(@size.to_u64)
     ptr.copy_from(@pointer, @size) if @size > 0
     Slice(T).new(ptr, @size, read_only: @read_only)
   end
 
-  # Returns a copy of this slice.
+  # The same as `dup`.
   def clone : Slice(T)
     dup
   end
 
-  # String representation: Bytes[...] for Slice(UInt8), Slice[...] for others.
+  # The slice written as `Slice[1, 2]`, or `Bytes[1, 2]` for bytes, the
+  # elements inspected.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # Slice.new(1, "a").to_s # => "Slice[\"a\"]"
+  # ```
   def to_s : String
     # Inspected, not printed, which is what `Array#to_s` does: a slice of
     # strings read back as `Slice[a, b]` where the array beside it says
@@ -409,11 +691,19 @@ pub struct Slice(T)
     {% end %}
   end
 
+  # The same as `to_s`.
   def inspect : String
     to_s
   end
 
-  # Returns a lowercase hex string representation of Bytes.
+  # The bytes as lowercase hexadecimal, two digits each. Only for `Bytes`:
+  # on any other slice it panics.
+  #
+  # ```iyi
+  # import std/slice::{Bytes}
+  #
+  # Bytes.of("\n\xFF").hexstring # => "0aff"
+  # ```
   def hexstring : String
     {% if T == UInt8 %}
       str_size = @size * 2
@@ -435,17 +725,34 @@ pub struct Slice(T)
     {% end %}
   end
 
-  # Returns true if this slice and *other* point to the exact same memory and have the same size.
+  # Whether *other* is a view of the same memory with the same size, not
+  # merely equal elements.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # s = Slice.new(2, 0)
+  # s.same?(s + 0)  # => true
+  # s.same?(s.dup)  # => false
+  # ```
   def same?(other : Slice(T)) : Bool
     @pointer.address == other.to_unsafe.address && @size == other.size
   end
 
-  # Returns true if sizes match and all elements are equal.
-  #
   # A slice of its own element type, as `Array#==` takes an `Array(T)`. It
   # took any `Slice(U)`, and numbers that compare equal across types hash
   # apart: `Slice[-1, -2]` of `Int32` was `==` to the same of `Int64` with
   # hashes 204952928 and -1576659145, so a table missed one by the other.
+
+  # Whether *other* has the same size and equal elements; a slice of
+  # another element type is never equal, even with equal numbers.
+  #
+  # ```iyi
+  # import std/slice::{Slice}
+  #
+  # Slice.new(2, 1) == Slice.new(2, 1)    # => true
+  # Slice.new(2, 1) == Slice.new(2, 1_i64) # => false
+  # ```
   def ==(other : Slice(T)) : Bool
     return false if @size != other.size
     return true if @pointer.address == other.to_unsafe.address
@@ -457,6 +764,7 @@ pub struct Slice(T)
     true
   end
 
+  # Always false: a slice equals only another slice of its element type.
   def ==(other : Object) : Bool
     false
   end
@@ -477,6 +785,9 @@ end
 # `last`, `fetch`, `values_at`, `each_index`, `reverse_each`, `bsearch`,
 # `dig`, `equals?`, `rindex` or `sample` while `Array` had all ten through
 # this same trait. Nothing in the file, SPEC.md or CHANGELOG.md said why.
+
+# `first`, `last`, `fetch`, `index`, `rindex`, `bsearch`, `reverse_each`,
+# `hash` and the rest of `Indexable` for a slice.
 impl Indexable for Slice(T) forall T
   type Elem = T
 end
@@ -486,9 +797,13 @@ end
 # wants both says both. The `each` here is the struct's own walk rather than
 # the trait's `unsafe_fetch` loop, which is one bounds-free read per element
 # either way.
+
+# `map`, `select`, `sum`, `min`, `max` and the rest of `Enumerable` for a
+# slice; they answer arrays.
 impl Enumerable for Slice(T) forall T
   type Elem = T
 
+  # Yields each element in order.
   def each(& : T -> Nil) : Nil
     i = 0
     while i < @size
@@ -508,11 +823,25 @@ end
 # by value, and a struct source was copied into it, so `it.first(2).to_a`
 # and then `it.to_a` gave [1, 2] and [1, 2, 3, 4] where an array's iterator
 # gives [1, 2] and [3, 4].
+
+# A lazy walk over a slice, with every `Iterator` adaptor. Adaptors share
+# the walk, and the elements are read as the walk reaches them, so a write
+# to the slice before then is seen.
+#
+# ```iyi
+# import std/slice::{Slice, SliceIterator}
+#
+# it = SliceIterator.new(Slice.new(4) { |i| i + 1 })
+# it.first(2).to_a # => [1, 2]
+# it.to_a          # => [3, 4]
+# ```
 pub class SliceIterator(T)
+  # An iterator at the start of *slice*.
   def initialize(@slice : Slice(T))
     @index = 0
   end
 
+  # The next element, or `Stop` after the last.
   def next : T | Stop
     return Stop.new if @index >= @slice.size
     item = @slice[@index]
@@ -521,14 +850,24 @@ pub class SliceIterator(T)
   end
 end
 
+# Every `Iterator` adaptor for a slice's iterator.
 impl Iterator for SliceIterator(T) forall T
   type Elem = T
 end
 
 class ::String
-  # A string holding a copy of *bytes*, as they are: what a module turns
+  # What a module turns
   # bytes it read into text with, where `String.new(n) { |buffer| ... }`
   # hands it a `Pointer` (SPEC.md III.13).
+
+  # A string of a copy of *bytes*, taken as they are: they are not checked
+  # to be UTF-8.
+  #
+  # ```iyi
+  # import std/slice::{Bytes}
+  #
+  # String.new(Bytes.of("hi").dup) # => "hi"
+  # ```
   def self.new(bytes : Std::Slice::Slice(UInt8)) : String
     String.new(bytes.size) do |buffer|
       buffer.copy_from(bytes.to_unsafe, bytes.size)
@@ -537,7 +876,7 @@ class ::String
 end
 
 class ::IyiIO
-  # Writes *bytes*, all of them.
+  # Writes all of *bytes*.
   def write(bytes : Std::Slice::Slice(UInt8)) : Nil
     write(bytes.to_unsafe, bytes.size)
   end

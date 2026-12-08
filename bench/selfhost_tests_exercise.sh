@@ -79,7 +79,8 @@ for directory, dirs, names in os.walk("test", followlinks=False):
                 seen.add(real)
 if not files:
     sys.exit("no test files discovered")
-Path(sys.argv[1]).write_text("".join(path + "\n" for path in files), encoding="utf-8")
+# Bytes, not text: text mode on Windows ends each line with CRLF, and `read -r` would keep the CR in the path.
+Path(sys.argv[1]).write_bytes("".join(path + "\n" for path in files).encode("utf-8"))
 PY
 files_count=$(wc -l < "$WORK/files" | tr -d '[:space:]')
 printf '%s passed, 0 failed\n' "$files_count" > "$WORK/expected"

@@ -44,8 +44,9 @@ run_stage1() {
     esac
     native_args+=("$arg")
   done
+  # STAGE1_PATH replaces the tripwire's PATH for a build that links libc, which runs the host's cc by design.
   env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS \
-    TMPDIR="$WORK_NATIVE/tmp" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" "$STAGE1" "${native_args[@]}"
+    TMPDIR="$WORK_NATIVE/tmp" PATH="${STAGE1_PATH:-$TRIPWIRE_PATH:$ORIGINAL_PATH}" "$STAGE1" "${native_args[@]}"
 }
 
 invoke_stage1() {
@@ -574,7 +575,7 @@ end
 
 LibC.getppid
 IYI
-  invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$WORK/calls-c.iyi"
+  STAGE1_PATH="$ORIGINAL_PATH" invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$WORK/calls-c.iyi"
   [ "$RC" -eq 0 ] && [ -x "$WORK/out/calls-c" ] && readelf -lW "$WORK/out/calls-c" 2>/dev/null | grep -q INTERP ||
     { show_failure "a program that calls getppid was not linked with libc (exit $RC)"; return 1; }
   "$WORK/out/calls-c" >/dev/null 2>&1 || { show_failure "the program that calls getppid, linked with libc, exits $?"; return 1; }
@@ -592,7 +593,8 @@ end
 LibZ.zlibVersion
 IYI
   rm -f "$WORK/out/library"
-  invoke_stage1 build --prelude empty -o "$WORK/out/library" "$WORK/library.iyi"
+  # On Linux the link runs the host's cc (libc); elsewhere the tripwire still guards it.
+  STAGE1_PATH="$([ "$HOST_OS" = linux ] && printf %s "$ORIGINAL_PATH")" invoke_stage1 build --prelude empty -o "$WORK/out/library" "$WORK/library.iyi"
   if [ "$HOST_OS" = linux ]; then
     [ "$RC" -eq 0 ] && [ -x "$WORK/out/library" ] && readelf -dW "$WORK/out/library" 2>/dev/null | grep -q 'NEEDED.*libz\.so' ||
       { show_failure 'the library annotation was not linked as -lz with libc'; return 1; }

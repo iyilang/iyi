@@ -946,7 +946,7 @@
   the way it was written (`2_i32` keeps its suffix, `3000000000` gains none),
   which is how a body travels in an artifact. Migration: convert one operand
   where the compiler asks, as its message spells (`total + n.to_i64`); the
-  repository needed 69 such lines, and the rule fixed `samples/iyi/cores.iyi`'s
+  repository needed 70 such lines, and the rule fixed `samples/iyi/cores.iyi`'s
   `collatz_steps` and `std/debug`'s 64-bit DWARF unit check (SPEC.md, "0.1.0",
   item 3). Reported by @Lillevang.
 

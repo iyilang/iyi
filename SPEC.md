@@ -384,7 +384,7 @@ Shifts are left alone, because the count may be any integer and does not
 decide the result; so are comparisons, which answer a `Bool` and cannot
 overflow, and mixing an integer with a float. A `.cr` file, and a program
 built with `--prelude empty`, keep Crystal's rule, as the refusals of
-`rescue` and `ensure` do. Moving the repository to the rule changed 69 lines,
+`rescue` and `ensure` do. Moving the repository to the rule changed 70 lines,
 each an explicit conversion; the samples' `collatz_steps` was one of the
 programs the old rule broke (`3 * n + 1` was an `Int32` for an `Int64` `n`),
 and `std/debug`'s DWARF reader masked an `Int32` with `0xffffffff_i64`, which

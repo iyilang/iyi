@@ -64,7 +64,7 @@ for phrase in \
   "testing call and block parsing... ok (calls and blocks verified)" \
   "testing control expressions (if, unless, while, until, case, modifiers)... ok (control expressions verified)" \
   "testing declaration parsing... ok (declarations verified)" \
-  "testing real syntax fixtures parsing... ok (2549 nodes across 38 fixtures)" \
+  "testing real syntax fixtures parsing... ok (2639 nodes across 38 fixtures)" \
   "ALL SELFHOST PARSER CHECKS PASSED SUCCESSFULLY!"; do
   if ! grep -qF "$phrase" "$WORK/plain.out"; then
     echo "  MISSING REPORTED CHECK: '$phrase'"
@@ -2136,6 +2136,11 @@ run_proof_in "mutation 31: self after a type list starts a type whatever follows
 run_proof_in "mutation 32: a global path after a type list starts a type whatever follows it" "$PARSER" \
   $'    when TokenKind::OP_COLON_COLON\n      next_token\n      type_path_start?\n' \
   $'    when TokenKind::OP_COLON_COLON\n      true\n'
+# Mutations 81 and 82: after `of` a comma goes on with the type only into a list `->` ends (#321).
+run_proof_in "mutation 81: after of a comma goes on with the type whatever ends the list" "$PARSER" \
+  '(!of_literal || proc_type_inputs_ahead?)' 'true'
+run_proof_in "mutation 82: after of a comma never goes on with the type" "$PARSER" \
+  '(!of_literal || proc_type_inputs_ahead?)' '!of_literal'
 
 # Mutations 33-38: the proc pointer rules. The refused sources are run by the check
 # proc_pointer_refusals_hold; the parser fixture trees by new_fixtures_match.

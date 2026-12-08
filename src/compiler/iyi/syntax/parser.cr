@@ -3991,7 +3991,7 @@ module Iyi
       next_token_skip_space
       if @token.keyword?(:of)
         next_token_skip_space_or_newline
-        of = parse_bare_proc_type
+        of = parse_bare_proc_type(of_literal: true)
         ArrayLiteral.new(of: of).at_end(of)
       else
         raise "for empty arrays use '[] of ElementType'", line, column
@@ -4039,7 +4039,7 @@ module Iyi
       of = nil
       if @token.keyword?(:of)
         next_token_skip_space_or_newline
-        of = parse_bare_proc_type
+        of = parse_bare_proc_type(of_literal: true)
         end_location = of.end_location
       elsif exps.size == 0
         raise "for empty arrays use '[] of ElementType'", line, column
@@ -4226,7 +4226,7 @@ module Iyi
           of_key = parse_bare_proc_type
           check :OP_EQ_GT
           next_token_skip_space_or_newline
-          of_value = parse_bare_proc_type
+          of_value = parse_bare_proc_type(of_literal: true)
           of = HashLiteral::Entry.new(of_key, of_value)
           end_location = of_value.end_location
         end
@@ -7013,13 +7013,14 @@ module Iyi
     # Parse a **bare** proc type like `A, B, C -> D`.
     # Generally it is entry point of type parsing and
     # it is used on the context expected type (e.g. type restrictions, rhs of `alias` and more)
-    def parse_bare_proc_type
+    def parse_bare_proc_type(*, of_literal = false)
       type = parse_type_splat { parse_union_type }
 
       # To determine to consume comma, looking-ahead is needed.
       # Consider `[ [] of Int32, Foo.new ]`, we want to parse it as `[ ([] of Int32), Foo.new ]` of course.
       # If the parser consumes comma after Int32 quickly, it may cause parsing error.
-      unless @token.type.op_minus_gt? || (@token.type.op_comma? && type_start?(consume_newlines: true))
+      unless @token.type.op_minus_gt? ||
+             (@token.type.op_comma? && type_start?(consume_newlines: true) && (!of_literal || proc_type_inputs_ahead?))
         if type.is_a?(Splat)
           raise "invalid type splat", type.location.not_nil!
         end
@@ -7036,6 +7037,59 @@ module Iyi
       end
 
       parse_proc_type_output(input_types, input_types.first.location)
+    end
+
+    # iyi: after `of` a comma goes on with the type only into a proc type's
+    # inputs, a list `->` ends: `[] of Int32, String -> Nil`. Otherwise the
+    # comma ends the literal: in `total({} of String => Int32, ZERO)` the
+    # constant is the next argument, where it was read as a second type and
+    # refused as a list of types (#321). The look reads tokens only, as the
+    # port's twin does: inside brackets anything but a string (whose text
+    # only the string's own lexing reads), outside them what a type list
+    # holds (constants, `::`, suffixes, `|`, `_`, `.class`, `typeof`,
+    # `self`) up to a `->` that no comma comes right before.
+    def proc_type_inputs_ahead?
+      peek_ahead do
+        depth = 0
+        after_comma = true
+        result = nil
+        while result.nil?
+          after_comma ? next_token_skip_space_or_newline : next_token_skip_space
+          comma = false
+          case @token.type
+          when .op_lparen?, .op_lsquare?, .op_lcurly?
+            depth += 1
+          when .op_rparen?, .op_rsquare?, .op_rcurly?
+            if depth == 0
+              result = false
+            else
+              depth -= 1
+            end
+          when .eof?, .delimiter_start?, .string_array_start?, .symbol_array_start?
+            result = false
+          when .op_minus_gt?
+            result = !after_comma if depth == 0
+          when .op_comma?
+            comma = true
+          else
+            result = false unless depth > 0 || type_list_token?
+          end
+          after_comma = comma
+        end
+        result
+      end
+    end
+
+    # A token a type list holds outside brackets; see `proc_type_inputs_ahead?`.
+    def type_list_token?
+      case @token.type
+      when .const?, .op_colon_colon?, .op_bar?, .op_question?, .op_star?, .op_star_star?, .underscore?, .op_period?
+        true
+      when .ident?
+        @token.value.in?(Keyword::TYPEOF, Keyword::SELF, Keyword::CLASS, "self?")
+      else
+        false
+      end
     end
 
     def parse_union_type

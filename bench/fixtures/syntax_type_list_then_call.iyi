@@ -27,3 +27,16 @@ def groups(a, b)
   x = f([] of Arg, ::Foo -> Arg)
   y = f([] of Arg, typeof(a) -> Arg)
 end
+
+# After `of` a comma goes on only into a list `->` ends (#321). Elsewhere, as after
+# `uninitialized` or in a type declaration, the token after the comma decides alone:
+# each of these keeps its second argument an expression.
+def outside(a, b)
+  f(x = uninitialized Arg, Foo.new)
+  f(x = uninitialized Arg, (a + b))
+  f(x = uninitialized Arg, {1, 2})
+  f(x = uninitialized Arg, self.name)
+  f(x = uninitialized Arg, ::Foo.new)
+  f(y : Arg, Foo.new)
+  f({} of String => Arg, LIMIT, [] of Arg, Bounds::MAX)
+end

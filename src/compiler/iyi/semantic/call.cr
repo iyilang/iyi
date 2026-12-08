@@ -155,13 +155,14 @@ class Iyi::Call
   # cannot overflow.
   IYI_INTEGER_OPERATORS = %w(+ - * / // % ** &+ &- &* & | ^)
 
-  # iyi: integer operands of two different types have no winner. Crystal gave
-  # the left one the result, so `2 * big` was an `Int32` that overflowed at run
-  # time while `big * 2` was the `Int64` it was meant to be. A literal written
-  # without a suffix takes the other operand's type, as Go's untyped constants
-  # and Rust's unsuffixed literals do; a suffix is a type, so `9_i64 * n` is two
-  # typed operands like any other pair, and two typed operands are a compile
-  # error that names the conversion. A `.cr` file keeps Crystal's rule.
+  # iyi: integer operands of two different types have no winner. The left one
+  # used to give the result its type, so `2 * big` was an `Int32` that
+  # overflowed at run time while `big * 2` was the `Int64` it was meant to
+  # be. A literal written without a suffix takes the other operand's type, as
+  # Go's untyped constants and Rust's unsuffixed literals do; a suffix is a
+  # type, so `9_i64 * n` is two typed operands like any other pair, and two
+  # typed operands are a compile error that names the conversion. A `.cr`
+  # file keeps Crystal's rule.
   private def iyi_check_integer_operands : Nil
     return unless args.size == 1 && !named_args && !block && !block_arg
     return unless IYI_INTEGER_OPERATORS.includes?(name)
@@ -246,7 +247,7 @@ class Iyi::Call
     to_right = "#{left}.to_#{arg_type.kind} #{name} #{right}"
     first, second = widen_left ? {to_right, to_left} : {to_left, to_right}
     "`#{obj_type} #{name} #{arg_type}`: integer operands of different types; convert one: `#{first}`, or `#{second}`\n\n" \
-    "iyi does not choose a type for mixed integer arithmetic: Crystal took the left operand's, " \
+    "iyi does not choose a type for mixed integer arithmetic: the left operand's type used to be the result's, " \
     "so swapping the operands changed the result's type and `2 * big` overflowed where `big * 2` did not (SPEC.md, \"0.1.0\", item 3)"
   end
 

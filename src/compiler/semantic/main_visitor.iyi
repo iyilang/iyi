@@ -7140,7 +7140,7 @@ pub class MainVisitor < TypeNodeHost
       second = to_left
     end
     "`#{left.full_name} #{node.name} #{right.full_name}`: integer operands of different types; convert one: `#{first}`, or `#{second}`\n\n" \
-    "iyi does not choose a type for mixed integer arithmetic: Crystal took the left operand's, " \
+    "iyi does not choose a type for mixed integer arithmetic: the left operand's type used to be the result's, " \
     "so swapping the operands changed the result's type and `2 * big` overflowed where `big * 2` did not (SPEC.md, \"0.1.0\", item 3)"
   end
 

@@ -1449,4 +1449,60 @@ describe "Semantic: a package's modules, one name in every build" do
       compiler.warnings.infos.join.should_not contain("`T` is")
     end
   end
+
+  # A type declared with its module's own name is a type in that module,
+  # `Repro::Fraction::Fraction`, and not the module by its old spelling: the
+  # warning landed on the declaration, and `iyi fix` turned it into `struct
+  # Repro::Fraction`, which broke every importer (#318).
+  it "leaves a type named like its own package module alone, where it is declared and used" do
+    with_tempdir("iyi_package_own_name") do
+      File.write("iyi.mod", "module repro\n")
+      File.write("fraction.iyi", <<-IYI)
+        module fraction
+
+        pub struct Fraction
+          ONE = 1
+
+          def initialize(@top : Int32)
+          end
+
+          def top : Int32
+            @top
+          end
+
+          def self.one : Fraction
+            Fraction.new(Fraction::ONE)
+          end
+        end
+        IYI
+      File.write("widget.iyi", <<-IYI)
+        module widget
+
+        pub abstract class Widget
+        end
+
+        pub class Gadget < Widget
+        end
+        IYI
+      File.write("size.iyi", "module size\n\npub alias Size = Int32\n\npub def big : Size\n  10\nend\n")
+      File.write("main.iyi", <<-IYI)
+        import fraction::{Fraction}
+        import widget::{Gadget}
+        import size::{big}
+
+        Fraction.one.top
+        Gadget.new
+        big
+        IYI
+      _, compiler = compile_iyi_package_file("main.iyi")
+      compiler.warnings.infos.join.should_not contain("` is `Repro::")
+
+      # The module by its old spelling is still the one the warning is for.
+      File.write("old.iyi", "import fraction\n\n::Fraction::Fraction.one\n")
+      _, compiler = compile_iyi_package_file("old.iyi")
+      report = compiler.warnings.reports.first.as(Iyi::TypeException)
+      report.message.to_s.should contain("`::Fraction::Fraction` is `::Repro::Fraction::Fraction`")
+      report.suggestion.should eq("::Repro::Fraction")
+    end
+  end
 end

@@ -395,6 +395,7 @@ async def iyi_client(peer, scenario):
 
         def protocol(quic, stream_handler=None):
             if upload:
+                # Same three peer streams that precede HTTP/3 requests, without HTTP/3.
                 for prelude in (b"\x00\x04\x00", b"\x02", b"\x03"):
                     stream_id = quic.get_next_available_stream_id(is_unidirectional=True)
                     quic.send_stream_data(stream_id, prelude)

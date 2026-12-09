@@ -72,34 +72,66 @@ fi
 # A frame's facts cost its own bindings. ClosureFrame#finish once listed every name visible from the frame, kept
 # unique with Array#includes?, so each block and proc frame paid the square of the program frame's names; the
 # definition probes bind a program local per definition, and std_http's stage-one build spent over 300 s there
-# (closures af6d7f806). This program of 8,000 locals and 500 blocks is analysed in about 25 s on a 20-core Linux test
-# host, and took over 300 s that way; the bound leaves room both ways for slower and faster hosts.
-SCALE_SECONDS=150
-awk 'BEGIN {
-  print "def run_block\n  yield 1\nend"
-  for (i = 0; i < 8000; i++) print "v" i " = " i
-  for (i = 0; i < 500; i++) print "run_block { |b" i "| b" i " }"
-}' > "$WORK/scale.iyi"
-# scale_check: 1 when the driver does not analyse the program within the bound, 2 when it fails on it.
+# (closures af6d7f806). The check is a ratio, so it holds on fast and slow hosts alike: with the same 300 blocks,
+# four times the program's locals must take under SCALE_RATIO times as long. The driver's own work grows with the
+# locals, so the fixed analysis gives about 4; the quadratic finish gave about 13 to 15 at these sizes, and its
+# larger run is stopped at the bound rather than waited for.
+SCALE_SMALL=2000
+SCALE_LARGE=8000
+SCALE_RATIO=8
+for locals in "$SCALE_SMALL" "$SCALE_LARGE"; do
+  awk -v locals="$locals" 'BEGIN {
+    print "def run_block\n  yield 1\nend"
+    for (i = 0; i < locals; i++) print "v" i " = " i
+    for (i = 0; i < 300; i++) print "run_block { |b" i "| b" i " }"
+  }' > "$WORK/scale$locals.iyi"
+done
+# scale_time LOCALS DEADLINE: the driver's seconds on the program of LOCALS locals; `timeout` past DEADLINE seconds,
+# `fail` when the driver fails.
+scale_time() {
+  "$PY" - "$(native_path "$PORT")" "$WORK_NATIVE/scale$1.iyi" "$2" "$WORK_NATIVE/scale.out" <<'PY'
+import subprocess
+import sys
+import time
+
+executable, program, deadline, log = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4]
+with open(log, 'wb') as out:
+    started = time.monotonic()
+    child = subprocess.Popen([executable, program], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+    try:
+        rc = child.wait(timeout=deadline)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+        print('timeout')
+        sys.exit(0)
+    print('%.2f' % (time.monotonic() - started) if rc == 0 else 'fail')
+PY
+}
+# scale_check: 1 when the larger program takes SCALE_RATIO times the smaller one's time or more, 2 when the driver
+# fails on either.
 scale_check() {
-  local rc=0
-  timeout -k 5 "$SCALE_SECONDS" "$PORT" "$WORK_NATIVE/scale.iyi" > "$WORK/scale.out" 2>&1 || rc=$?
-  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-    echo "decisive: 8,000 locals and 500 blocks not analysed within ${SCALE_SECONDS}s"
-    return 1
-  fi
-  if [ "$rc" -ne 0 ]; then
-    awk 'NR<=10' "$WORK/scale.out"
-    return 2
-  fi
+  local small large limit
+  small="$(scale_time "$SCALE_SMALL" 900)"
+  case "$small" in
+    timeout|fail|'') echo "  $SCALE_SMALL locals: $small"; awk 'NR<=10' "$WORK/scale.out"; return 2 ;;
+  esac
+  limit="$(awk -v s="$small" -v r="$SCALE_RATIO" 'BEGIN { printf "%.2f", s * r }')"
+  large="$(scale_time "$SCALE_LARGE" "$limit")"
+  case "$large" in
+    timeout)
+      echo "decisive: $SCALE_LARGE locals not analysed within ${SCALE_RATIO}x the ${small}s of $SCALE_SMALL"
+      return 1 ;;
+    fail|'') echo "  $SCALE_LARGE locals: $large"; awk 'NR<=10' "$WORK/scale.out"; return 2 ;;
+  esac
+  SCALE_REPORT="$SCALE_SMALL locals ${small}s, $SCALE_LARGE locals ${large}s (bound ${limit}s)"
   return 0
 }
-scale_started=$(date +%s)
 if ! scale_check; then
-  printf '%s\n' 'SLOW OR FAILED: closure facts for 8,000 locals and 500 blocks'
+  printf '%s\n' "SLOW OR FAILED: closure facts for $SCALE_SMALL and $SCALE_LARGE locals"
   exit 1
 fi
-printf '  8,000 locals and 500 blocks: analysed in %ss (bound %ss)\n' "$(( $(date +%s) - scale_started ))" "$SCALE_SECONDS"
+printf '  closure facts scale with the locals: %s\n' "$SCALE_REPORT"
 invalid_mutant() {
   echo "INVALID MUTANT: $*"
   [ "${_PM_ARMED:-0}" = 1 ]

@@ -1,0 +1,500 @@
+# HTTP alternative service field values and an in-memory cache (RFC 7838).
+#
+# Parses and formats Alt-Svc and Alt-Used, and keeps fresh h3 alternatives
+# on the origin's own host. Callers supply the clock and decide when to use
+# an alternative, verify its certificate, or clear entries on network changes.
+module std/alt_svc
+
+pub struct AltSvcEntry
+  getter protocol : String
+  getter host : String
+  getter port : Int32
+  getter max_age : Int64
+  getter persist : Bool
+
+  def initialize(@protocol : String, @host : String, @port : Int32, @max_age : Int64 = 86400_i64, @persist : Bool = false)
+  end
+end
+
+pub struct AltSvcHeader
+  getter clear : Bool
+  getter entries : Array(AltSvcEntry)
+
+  def initialize(@clear : Bool, @entries : Array(AltSvcEntry))
+  end
+end
+
+pub struct AltSvcError
+  getter message : String
+
+  def initialize(@message : String)
+  end
+
+  def to_s : String
+    @message
+  end
+end
+
+impl Error for AltSvcError
+  def message : String
+    @message
+  end
+end
+
+pub struct AltSvcChoice
+  getter host : String
+  getter port : Int32
+
+  def initialize(@host : String, @port : Int32)
+  end
+end
+
+# Byte-level helpers preserve ALPN identifiers, which need not be UTF-8.
+class AltSvcSyntax
+  def self.token?(b : UInt8) : Bool
+    (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8) ||
+      b == 33_u8 || b == 35_u8 || b == 36_u8 || b == 37_u8 || b == 38_u8 || b == 39_u8 ||
+      b == 42_u8 || b == 43_u8 || b == 45_u8 || b == 46_u8 || b == 94_u8 || b == 95_u8 ||
+      b == 96_u8 || b == 124_u8 || b == 126_u8
+  end
+
+  def self.hex(b : UInt8) : Int32
+    if b >= 48_u8 && b <= 57_u8
+      b.to_i32 - 48
+    elsif b >= 65_u8 && b <= 70_u8
+      b.to_i32 - 55
+    elsif b >= 97_u8 && b <= 102_u8
+      b.to_i32 - 87
+    else
+      -1
+    end
+  end
+
+  def self.hex_byte(n : Int32) : UInt8
+    (n < 10 ? n + 48 : n + 55).to_u8
+  end
+
+  def self.protocol(encoded : String) : String?
+    i = 0
+    while i < encoded.bytesize
+      if encoded.byte_at(i) == 37_u8
+        return nil if i + 2 >= encoded.bytesize || hex(encoded.byte_at(i + 1)) < 0 || hex(encoded.byte_at(i + 2)) < 0
+        i = i + 3
+      else
+        i = i + 1
+      end
+    end
+    String.build(encoded.bytesize) do |writer|
+      i = 0
+      while i < encoded.bytesize
+        b = encoded.byte_at(i)
+        if b == 37_u8
+          writer.write_byte((hex(encoded.byte_at(i + 1)) * 16 + hex(encoded.byte_at(i + 2))).to_u8)
+          i = i + 3
+        else
+          writer.write_byte(b)
+          i = i + 1
+        end
+      end
+    end
+  end
+
+  # Delta-seconds larger than Int64 can represent are treated as the
+  # largest lifetime, rather than wrapping or raising on an untrusted field.
+  def self.decimal(text : String) : Int64?
+    return nil if text.empty?
+    n = 0_i64
+    i = 0
+    while i < text.bytesize
+      b = text.byte_at(i)
+      return nil if b < 48_u8 || b > 57_u8
+      digit = (b - 48_u8).to_i64
+      if n > (9223372036854775807_i64 - digit) // 10_i64
+        n = 9223372036854775807_i64
+      else
+        n = n * 10_i64 + digit
+      end
+      i = i + 1
+    end
+    n
+  end
+
+  def self.reg_name?(host : String) : Bool
+    i = 0
+    while i < host.bytesize
+      b = host.byte_at(i)
+      if b == 37_u8
+        return false if i + 2 >= host.bytesize || hex(host.byte_at(i + 1)) < 0 || hex(host.byte_at(i + 2)) < 0
+        i = i + 3
+      elsif (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8) ||
+            b == 45_u8 || b == 46_u8 || b == 95_u8 || b == 126_u8 || b == 33_u8 || b == 36_u8 ||
+            b == 38_u8 || b == 39_u8 || b == 40_u8 || b == 41_u8 || b == 42_u8 || b == 43_u8 ||
+            b == 44_u8 || b == 59_u8 || b == 61_u8
+        i = i + 1
+      else
+        return false
+      end
+    end
+    true
+  end
+
+  def self.authority(authority : String) : Tuple(String, Int32)?
+    return nil if authority.empty?
+    host = ""
+    port_start = 0
+    if authority.byte_at(0) == 91_u8
+      close = authority.index(']')
+      return nil unless close && close > 1 && close + 1 < authority.bytesize && authority.byte_at(close + 1) == 58_u8
+      host = authority[1, close - 1]
+      # Brackets are reserved for URI IP literals, never reg-names.
+      return nil unless host.includes?(":") || host.starts_with?("v") || host.starts_with?("V")
+      i = 0
+      while i < host.bytesize
+        b = host.byte_at(i)
+        return nil unless (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) ||
+                          (b >= 97_u8 && b <= 122_u8) || b == 58_u8 || b == 46_u8 || b == 45_u8 ||
+                          b == 95_u8 || b == 126_u8 || b == 33_u8 || b == 36_u8 || b == 38_u8 ||
+                          b == 39_u8 || b == 40_u8 || b == 41_u8 || b == 42_u8 || b == 43_u8 ||
+                          b == 44_u8 || b == 59_u8 || b == 61_u8
+        i = i + 1
+      end
+      port_start = close + 2
+    else
+      colon = authority.index(':')
+      return nil unless colon
+      host = authority[0, colon]
+      return nil unless reg_name?(host)
+      port_start = colon + 1
+    end
+    port_text = authority[port_start, authority.bytesize - port_start]
+    port = decimal(port_text)
+    return nil unless port && port > 0_i64 && port <= 65535_i64
+    {host, port.to_i32}
+  end
+
+  def self.named_host(host : String) : String
+    if host.includes?(":") && !host.starts_with?("[")
+      "[#{host}]"
+    else
+      host
+    end
+  end
+
+  # HTTP origin keys are scheme://host:port. Brackets are also accepted,
+  # as is std/http's unbracketed IPv6 host followed by its origin port.
+  def self.origin_host(origin : String) : String
+    text = origin
+    scheme = 0
+    while scheme + 2 < text.bytesize
+      if text.byte_at(scheme) == 58_u8 && text.byte_at(scheme + 1) == 47_u8 && text.byte_at(scheme + 2) == 47_u8
+        text = text[scheme + 3, text.bytesize - scheme - 3]
+        break
+      end
+      scheme = scheme + 1
+    end
+    i = 0
+    while i < text.bytesize
+      b = text.byte_at(i)
+      if b == 47_u8 || b == 63_u8 || b == 35_u8
+        text = text[0, i]
+        break
+      end
+      i = i + 1
+    end
+    return "" if text.empty? || text.includes?("@")
+    if text.byte_at(0) == 91_u8
+      close = text.index(']')
+      return "" unless close && close > 1
+      return text[1, close - 1].downcase
+    end
+    last = -1
+    i = 0
+    while i < text.bytesize
+      last = i if text.byte_at(i) == 58_u8
+      i = i + 1
+    end
+    if last >= 0
+      text = text[0, last]
+    end
+    text.downcase
+  end
+
+  def self.deadline(now_ms : Int64, duration_ms : Int64) : Int64
+    limit = 9223372036854775807_i64
+    now_ms > limit - duration_ms ? limit : now_ms + duration_ms
+  end
+end
+
+class AltSvcParser
+  @at : Int32 = 0
+
+  def initialize(@text : String)
+  end
+
+  private def space : Nil
+    while @at < @text.bytesize && (@text.byte_at(@at) == 32_u8 || @text.byte_at(@at) == 9_u8)
+      @at = @at + 1
+    end
+  end
+
+  private def token : String
+    start = @at
+    while @at < @text.bytesize && AltSvcSyntax.token?(@text.byte_at(@at))
+      @at = @at + 1
+    end
+    @text[start, @at - start]
+  end
+
+  private def quoted : String?
+    return nil if @at >= @text.bytesize || @text.byte_at(@at) != 34_u8
+    @at = @at + 1
+    start = @at
+    escaped = false
+    while @at < @text.bytesize
+      b = @text.byte_at(@at)
+      if b == 34_u8
+        finish = @at
+        @at = @at + 1
+        return @text[start, finish - start] unless escaped
+        return String.build(finish - start) do |writer|
+          i = start
+          while i < finish
+            i = i + 1 if @text.byte_at(i) == 92_u8
+            writer.write_byte(@text.byte_at(i))
+            i = i + 1
+          end
+        end
+      elsif b == 92_u8
+        escaped = true
+        @at = @at + 1
+        return nil if @at >= @text.bytesize
+        b = @text.byte_at(@at)
+        return nil if b < 32_u8 && b != 9_u8
+        return nil if b == 127_u8
+      elsif (b < 32_u8 && b != 9_u8) || b == 127_u8
+        return nil
+      end
+      @at = @at + 1
+    end
+    nil
+  end
+
+  def parse : AltSvcHeader | AltSvcError
+    space
+    return AltSvcError.new("empty Alt-Svc") if @at >= @text.bytesize
+    entries = [] of AltSvcEntry
+    loop do
+      encoded = token
+      return AltSvcError.new("expected protocol identifier") if encoded.empty?
+      space
+      if encoded == "clear" && @at == @text.bytesize && entries.empty?
+        return AltSvcHeader.new(true, entries)
+      end
+      return AltSvcError.new("expected protocol equals authority") if @at >= @text.bytesize || @text.byte_at(@at) != 61_u8
+      @at = @at + 1
+      protocol = AltSvcSyntax.protocol(encoded)
+      return AltSvcError.new("invalid protocol identifier") unless protocol && !protocol.empty?
+      authority = quoted
+      return AltSvcError.new("authority must be quoted") unless authority
+      address = AltSvcSyntax.authority(authority)
+      return AltSvcError.new("invalid alternative authority") unless address
+      age = 86400_i64
+      persist = false
+      space
+      while @at < @text.bytesize && @text.byte_at(@at) == 59_u8
+        @at = @at + 1
+        space
+        name = token.downcase
+        return AltSvcError.new("expected parameter name") if name.empty?
+        return AltSvcError.new("expected parameter equals value") if @at >= @text.bytesize || @text.byte_at(@at) != 61_u8
+        @at = @at + 1
+        is_quoted = @at < @text.bytesize && @text.byte_at(@at) == 34_u8
+        parameter = is_quoted ? quoted : token
+        return AltSvcError.new("invalid parameter value") unless parameter && (is_quoted || !parameter.empty?)
+        if name == "ma"
+          number = AltSvcSyntax.decimal(parameter)
+          return AltSvcError.new("invalid max-age") unless number
+          age = number
+        elsif name == "persist"
+          persist = parameter == "1"
+        end
+        space
+      end
+      entries << AltSvcEntry.new(protocol, address[0], address[1], age, persist)
+      return AltSvcHeader.new(false, entries) if @at == @text.bytesize
+      return AltSvcError.new("expected comma") unless @text.byte_at(@at) == 44_u8
+      @at = @at + 1
+      space
+      return AltSvcError.new("expected alternative after comma") if @at == @text.bytesize
+    end
+  end
+end
+
+pub struct AltSvc
+  def self.parse(value : String) : AltSvcHeader | AltSvcError
+    AltSvcParser.new(value).parse
+  end
+
+  def self.h3(port : Int32, max_age : Int64 = 86400_i64) : String
+    value([AltSvcEntry.new("h3", "", port, max_age)])
+  end
+
+  def self.value(entries : Array(AltSvcEntry)) : String
+    return "clear" if entries.empty?
+    String.build do |writer|
+      first = true
+      entries.each do |entry|
+        raise "invalid Alt-Svc entry" if entry.protocol.empty? || entry.port < 1 || entry.port > 65535 || entry.max_age < 0_i64
+        authority = "#{AltSvcSyntax.named_host(entry.host)}:#{entry.port}"
+        raise "invalid Alt-Svc host" unless AltSvcSyntax.authority(authority)
+        writer << ", " unless first
+        first = false
+        i = 0
+        while i < entry.protocol.bytesize
+          b = entry.protocol.byte_at(i)
+          if AltSvcSyntax.token?(b) && b != 37_u8
+            writer.write_byte(b)
+          else
+            writer.write_byte(37_u8)
+            writer.write_byte(AltSvcSyntax.hex_byte(b.to_i32 // 16))
+            writer.write_byte(AltSvcSyntax.hex_byte(b.to_i32 % 16))
+          end
+          i = i + 1
+        end
+        writer << "=\"" << authority << "\"; ma=" << entry.max_age
+        writer << "; persist=1" if entry.persist
+      end
+    end
+  end
+
+  def self.used(host : String, port : Int32) : String
+    raise "invalid Alt-Used port" if port < 1 || port > 65535
+    "#{AltSvcSyntax.named_host(host)}:#{port}"
+  end
+end
+
+class AltSvcStored
+  getter host : String
+  getter port : Int32
+  getter expires : Int64
+  property broken_until : Int64 = 0_i64
+  property delay : Int64 = 0_i64
+
+  def initialize(@host : String, @port : Int32, @expires : Int64)
+  end
+end
+
+pub class AltSvcCache
+  MAX_ORIGINS      =         1024
+  MAX_ALTERNATIVES =            8
+  BROKEN_MS        =   300000_i64
+  BROKEN_MAX_MS    = 86400000_i64
+
+  @origins : Hash(String, Array(AltSvcStored))
+  @order : Array(String)
+
+  def initialize
+    @origins = {} of String => Array(AltSvcStored)
+    @order = [] of String
+  end
+
+  # Multiple field values are one update. Refuse a malformed update whole;
+  # a clear in any field clears the origin. Preserve backoff on unchanged
+  # alternatives, so a TCP fallback cannot immediately re-enable one.
+  def update(origin : String, values : Array(String), now_ms : Int64, age_s : Int64 = 0_i64) : Nil
+    return if values.empty?
+    host = AltSvcSyntax.origin_host(origin)
+    return if host.empty?
+    old = @origins[origin]?
+    kept = [] of AltSvcStored
+    clear = false
+    age = age_s < 0_i64 ? 0_i64 : age_s
+    values.each do |value|
+      header = AltSvc.parse(value)
+      return if header.is_a?(AltSvcError)
+      if header.clear
+        clear = true
+        next
+      end
+      header.entries.each do |entry|
+        next unless entry.protocol == "h3"
+        next unless entry.host.empty? || entry.host.downcase == host
+        next if entry.max_age <= age
+        next if kept.size >= MAX_ALTERNATIVES
+        duplicate = false
+        kept.each { |item| duplicate = true if item.port == entry.port }
+        next if duplicate
+        seconds = entry.max_age - age
+        duration = seconds > 9223372036854775_i64 ? 9223372036854775807_i64 : seconds * 1000_i64
+        stored = AltSvcStored.new(host, entry.port, AltSvcSyntax.deadline(now_ms, duration))
+        if old
+          old.each do |item|
+            if item.host == host && item.port == entry.port
+              stored.delay = item.delay
+              stored.broken_until = item.broken_until
+              break
+            end
+          end
+        end
+        kept << stored
+      end
+    end
+    if clear || kept.empty?
+      @origins.delete(origin)
+      @order.delete(origin)
+      return
+    end
+    if !old && @order.size >= MAX_ORIGINS
+      oldest = @order.shift
+      @origins.delete(oldest)
+    end
+    @order.delete(origin) if old
+    @order << origin
+    @origins[origin] = kept
+  end
+
+  def lookup(origin : String, now_ms : Int64) : AltSvcChoice?
+    if items = @origins[origin]?
+      items.each do |item|
+        next if now_ms >= item.expires || now_ms < item.broken_until
+        return AltSvcChoice.new(item.host, item.port)
+      end
+    end
+    nil
+  end
+
+  def broken(origin : String, choice : AltSvcChoice, now_ms : Int64) : Nil
+    if items = @origins[origin]?
+      items.each do |item|
+        next unless item.host == choice.host.downcase && item.port == choice.port
+        item.delay = item.delay == 0_i64 ? BROKEN_MS : (item.delay >= BROKEN_MAX_MS // 2_i64 ? BROKEN_MAX_MS : item.delay * 2_i64)
+        item.broken_until = AltSvcSyntax.deadline(now_ms, item.delay)
+        return
+      end
+    end
+  end
+
+  def worked(origin : String, choice : AltSvcChoice) : Nil
+    if items = @origins[origin]?
+      items.each do |item|
+        next unless item.host == choice.host.downcase && item.port == choice.port
+        item.delay = 0_i64
+        item.broken_until = 0_i64
+        return
+      end
+    end
+  end
+
+  def remove(origin : String, choice : AltSvcChoice) : Nil
+    if items = @origins[origin]?
+      kept = [] of AltSvcStored
+      items.each { |item| kept << item unless item.host == choice.host.downcase && item.port == choice.port }
+      if kept.empty?
+        @origins.delete(origin)
+        @order.delete(origin)
+      else
+        @origins[origin] = kept
+      end
+    end
+  end
+end

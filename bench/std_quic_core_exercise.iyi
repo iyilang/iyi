@@ -4,7 +4,7 @@
 # work on one unit can outlast a loopback PTO even with no packet loss.
 module bench/std_quic_core_exercise
 
-import std/quic::{QuicError}
+import std/quic::{QuicError, VarInt}
 import std/quic_core::{QuicBell, QuicCore, QuicSettings, QuicState}
 import std/quic_packet::{PacketHeader, PacketType}
 import std/quic_recovery::{Space}
@@ -253,6 +253,7 @@ def run_unidirectional(client : QuicCore, server : QuicCore, now : Int64) : Int6
     sleep(0)
   end
   check(client_accepted == server_id && server_accepted == client_id, "accept unidirectional stream IDs")
+  check(server.stream_send_drained?(client_id).is_a?(QuicError), "receive-only stream has no send-drain state")
   check(client_fin && server_fin && at_client.size == from_server.size && at_server.size == from_client.size, "unidirectional streams incomplete")
   at_client.each_with_index { |byte, i| check(byte == from_server[i], "server unidirectional bytes differ") }
   at_server.each_with_index { |byte, i| check(byte == from_client[i], "client unidirectional bytes differ") }
@@ -448,7 +449,56 @@ def run_reset_stop(client : QuicCore, server : QuicCore, now : Int64) : Int64
   check(server.state == QuicState::Established, "stream reset did not close connection")
   refused = server.write(stop_id, byte)
   check(refused.is_a?(QuicError), "peer stop refuses subsequent writes")
+  check(server.stream_send_drained?(stop_id) == true, "peer stop abandons the send side")
   puts "reset and stop codes passed"
+  now
+end
+
+def run_drain_ack(client : QuicCore, server : QuicCore, now : Int64) : Int64
+  check(client.stream_send_drained?(VarInt::MAX).is_a?(QuicError), "unknown stream has no send-drain state")
+  id = client.open_stream(true)
+  check(id.is_a?(UInt64), "open stream for drain")
+  return now unless id.is_a?(UInt64)
+  body = Bytes.new(1) { 41_u8 }
+  check(client.write(id, body) == 1 && client.finish(id).nil?, "write and finish drain stream")
+  check(client.stream_send_drained?(id) == false, "written and finished stream is not drained before ACK")
+  bell = client.stream_bell(id)
+  while bell.wait(1) == true
+  end
+  ready = [] of Int32
+  woken = [] of Int32
+  group do |g|
+    g.spawn(unit: :same) do
+      ready << 1
+      while true
+        signalled = bell.wait(1000)
+        break unless signalled == true
+        if client.stream_send_drained?(id) == true
+          woken << 1
+          break
+        end
+      end
+      0
+    end
+    while ready.empty?
+      sleep(0)
+    end
+    deadline = now + 500000000_i64
+    while now < deadline && woken.empty?
+      now = now + 10000_i64
+      pump_pair(client, server, now)
+      sleep(0)
+    end
+    0
+  end
+  check(woken.size == 1 && client.stream_send_drained?(id) == true, "completing ACK did not wake a drained-stream waiter")
+  reset_id = client.open_stream(true)
+  check(reset_id.is_a?(UInt64), "open stream for reset drain")
+  if reset_id.is_a?(UInt64)
+    check(client.write(reset_id, body) == 1 && client.stream_send_drained?(reset_id) == false, "queued bytes are not drained")
+    check(client.reset(reset_id, 7_u64).nil? && client.stream_send_drained?(reset_id) == true, "local reset abandons queued bytes")
+  end
+  puts "stream send drain passed"
   now
 end
 
@@ -639,6 +689,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
     end
     now = run_unidirectional(client, current, now) if !loss && update_mode.empty? && current
     now = run_reset_stop(client, current, now) if !loss && update_mode.empty? && current
+    now = run_drain_ack(client, current, now) if !loss && update_mode.empty? && current
     if loss && current
       check(dropped > 0, "drop schedule did not drop a datagram")
       check(client.stats.packets_lost > 0_u64 && current.stats.packets_lost > 0_u64, "both peers must detect packet loss")

@@ -104,3 +104,7 @@ mutation terminal-wake \
   '@broadcast = true if @waiters > 0' \
   '@broadcast = false' \
   'untrusted woke all connection waiters'
+mutation drain-ack-wake \
+  $'          record.send.on_acked(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64)\n          stream_bell(frame.a).ring_all' \
+  $'          record.send.on_acked(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64)\n          nil' \
+  'completing ACK did not wake a drained-stream waiter' 'streams-only'

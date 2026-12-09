@@ -1,0 +1,103 @@
+# Loopback HTTP/3 and TLS origin for independent interoperability peers.
+# Both listeners stop when the caller creates the named stop file.
+module bench/fixtures/http3_peer
+
+import std/alt_svc::{AltSvc}
+import std/http::{Request, Response, Server}
+import std/http3::{Http3Server, Http3Settings, QuicSettings}
+import std/socket::{IyiSocket, SocketError}
+import std/time::{Time}
+import std/tls::{TlsServerConfig}
+
+class Arrivals
+  def initialize
+    @count = 0
+  end
+
+  def arrive : Nil
+    @count = @count + 1
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+def application(request : Request, arrivals : Arrivals) : Response
+  if request.path.starts_with?("/bytes/")
+    size = request.path[7, request.path.bytesize - 7].to_i
+    Response.stream(200, {"content-length" => size.to_s}) do |output|
+      offset = 0
+      while offset < size
+        count = size - offset
+        count = 16384 if count > 16384
+        bytes = Array(UInt8).new(count) { |i| (((offset + i) * 31 + 7) & 255).to_u8 }
+        output.write(String.new(bytes, 0, bytes.size))
+        offset = offset + count
+      end
+    end
+  elsif request.path == "/echo"
+    Response.new(200, request.body)
+  elsif request.path == "/barrier/8"
+    arrivals.arrive
+    deadline = Time.monotonic.total_milliseconds + 15000
+    while arrivals.count < 8 && Time.monotonic.total_milliseconds < deadline
+      sleep(1)
+    end
+    arrivals.count >= 8 ? Response.new(200, "8") : Response.new(504, "barrier deadline")
+  else
+    Response.new(404, "missing")
+  end
+end
+
+def server(directory : String, stop_file : String) : Nil
+  cert = File.read(directory + "/leaf.pem")
+  key = File.read(directory + "/leaf.key")
+  h3_tls = TlsServerConfig.from_pem(cert, key).or_panic
+  h3_tls.alpn = ["h3"]
+  tcp_tls = TlsServerConfig.from_pem(cert, key).or_panic
+  tcp_tls.alpn = ["h2", "http/1.1"]
+  quic = QuicSettings.new
+  quic.handshake_timeout_ms = 5000
+  quic.idle_timeout_ms = 120000_u64
+  quic.close_linger_ms = 300
+  quic.max_data = 131072_u64
+  quic.max_stream_data = 65536_u64
+  h3 = Http3Server.bind("127.0.0.1", 0, h3_tls, Http3Settings.new, quic)
+  raise h3.message if h3.is_a?(SocketError)
+  tcp = IyiSocket.listen("127.0.0.1", 0)
+  alt = AltSvc.h3(h3.local_port)
+  arrivals = Arrivals.new
+  puts "PORT #{h3.local_port}"
+  puts "TCP #{tcp.local_port}"
+  STDOUT.flush
+  group do |g|
+    g.spawn(unit: :same) do
+      h3.serve { |request| application(request, arrivals) }
+      0
+    end
+    g.spawn(unit: :same) do
+      Server.serve(tcp, tls: tcp_tls, workers: 1) do |request|
+        response = application(request, arrivals)
+        response.headers["Alt-Svc"] = alt
+        response
+      end
+      0
+    end
+    deadline = Time.monotonic.total_milliseconds + 600000
+    while !File.exists?(stop_file) && Time.monotonic.total_milliseconds < deadline
+      sleep(10)
+    end
+    tcp.close
+    h3.stop
+    raise "peer stop deadline expired" unless File.exists?(stop_file)
+    0
+  end
+  stats = h3.stats
+  puts "STATS {\"connections\":#{stats.connections},\"requests\":#{stats.requests},\"responses\":#{stats.responses},\"rejected\":#{stats.rejected},\"peak_in_flight\":#{stats.peak_in_flight},\"qpack_dynamic_sections\":#{stats.qpack_dynamic_sections},\"qpack_blocked_sections\":#{stats.qpack_blocked_sections},\"qpack_inserts\":#{stats.qpack_inserts},\"unknown_frames\":#{stats.unknown_frames},\"unknown_streams\":#{stats.unknown_streams}}"
+  STDOUT.flush
+end
+
+args = Program.args
+raise "server needs PKI directory and stop file" unless args.size == 3 && args[0] == "server"
+server(args[1], args[2])

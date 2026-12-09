@@ -2580,10 +2580,6 @@ if [ "$decl_baseline" -eq 1 ]; then
     '    if base_type.full_name != inst.generic_type.full_name
       return RestrictResult.no_match' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
-  prove_mutation "a generic instance's virtual metaclass does not devirtualize to its metaclass" "$REPO/src/compiler/types/merge.iyi" \
-    '      return base.as(GenericClassInstanceType).metaclass if base.is_a?(GenericClassInstanceType)' \
-    '      nil' \
-    -- decl_mutation lower_generic_module_virtual_call 66 || status=1
   prove_mutation "a union receiver's generic class is looked up as itself, not over its including types in its place" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      return receiver_dispatch_arms(node, expanded, infer_class_vars) unless expanded.object_id == receiver.object_id' \
     '      nil' \

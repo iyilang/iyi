@@ -562,13 +562,16 @@ else
   status=1
 fi
 # A union holding the unbound generic class sorts it by its `to_s`, `Gb(T)` (hosted union_of), so its ~match tests the
-# members in hosted's order. (The merge of the narrowed value's classes into Base+.class is proved in the pipeline
-# gate, 4k: without it the port refuses the fixture, so this check cannot say caught.)
+# members in hosted's order; a generic instance's virtual metaclass devirtualizes to its own metaclass, so the classes
+# of the narrowed Base+ merge into Base+.class (an i32 local), not a union of metaclasses.
 if genmod_virtual_check; then
   echo "  lower_generic_module_virtual_call: every function as hosted (~match member order, c:Base+.class)"
   prove_mutation "a union sorts an unbound generic class by its bare name" "$REPO/src/compiler/types/unification.iyi" \
     '    type.is_a?(GenericClassType) ? type.to_s : type.full_name' \
     '    type.full_name' -- genmod_virtual_check || status=1
+  prove_mutation "a generic instance's virtual metaclass does not devirtualize to its metaclass" "$REPO/src/compiler/types/merge.iyi" \
+    '      return base.as(GenericClassInstanceType).metaclass if base.is_a?(GenericClassInstanceType)' \
+    '      nil' -- genmod_virtual_check || status=1
 else
   echo "FAIL: generic module virtual call fixture's functions differ from hosted"
   awk 'NR<=12' "$WORK/genmod-virtual.err" "$WORK/genmod-virtual.out" "$WORK/genmod-virtual.build.log"

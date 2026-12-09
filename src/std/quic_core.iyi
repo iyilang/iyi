@@ -18,51 +18,80 @@ import std/tls::{TlsClient, TlsConfig, TlsConnection, TlsError, TlsQuicLevel, Tl
 import std/quic_params::{TransportParameters}
 import std/x509::{Certificate}
 
-# A one-slot wakeup. Its owner and every waiter must run on the same unit.
-pub class QuicBell
+# A waiter has its own token so it cannot consume a notification meant for
+# another task. All participants run on the same unit.
+class QuicBellWaiter
+  getter channel : Channel(Int32)
+  property signalled : Bool
+
   def initialize
     @channel = Channel(Int32).new(1)
-    @waiters = 0
-    @broadcast = false
+    @signalled = false
+  end
+end
+
+pub class QuicBell
+  def initialize
+    @waiters = [] of QuicBellWaiter
+    @pending = false
   end
 
   def ring : Nil
-    select
-    when @channel.send(1)
-      nil
-    else
-      nil
-    end
+    signal_waiters(false)
   end
 
-  # Terminal state wakes every task already waiting on this one-slot bell.
   def ring_all : Nil
-    @broadcast = true if @waiters > 0
-    ring
+    signal_waiters(true)
+  end
+
+  private def signal_waiters(all : Bool) : Nil
+    delivered = false
+    @waiters.each do |waiter|
+      next if waiter.signalled
+      sent = false
+      select
+      when waiter.channel.send(1)
+        sent = true
+      else
+        nil
+      end
+      if sent
+        waiter.signalled = true
+        delivered = true
+        return unless all
+      end
+    end
+    @pending = true unless delivered
   end
 
   def wait(ms : Int32? = nil) : Bool | Cancelled
-    @waiters = @waiters + 1
+    if @pending
+      @pending = false
+      return true
+    end
+    waiter = QuicBellWaiter.new
+    @waiters << waiter
     answer : Bool | Cancelled = false
     if ms
       select
-      when received = @channel.receive
+      when received = waiter.channel.receive
         answer = received.is_a?(Cancelled) ? received : true
       when timeout(ms)
         nil
       end
     else
-      received = @channel.receive
+      received = waiter.channel.receive
       answer = received.is_a?(Cancelled) ? received : true
     end
-    @waiters = @waiters - 1
-    if @broadcast
-      if @waiters > 0
-        ring
-      else
-        @broadcast = false
+    i = 0
+    while i < @waiters.size
+      if @waiters[i].object_id == waiter.object_id
+        @waiters.delete_at(i)
+        break
       end
+      i = i + 1
     end
+    @pending = true if answer != true && waiter.signalled
     answer
   end
 end

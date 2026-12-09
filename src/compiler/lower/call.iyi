@@ -2125,7 +2125,7 @@ end
 # body leaves (emit_single_call, through `address_node`), or the spill of a call's result; any other value is put in a
 # temporary (self_argument). A receiver that is not passed by pointer is its value. When evaluating *obj* ends the
 # block, its value is returned and nothing more is emitted.
-def struct_address(low : Lowerer, obj : ASTNode, st : Type) : Value
+pub def struct_address(low : Lowerer, obj : ASTNode, st : Type) : Value
   storage = struct_storage(low, obj, st)
   return storage.as(Value) unless storage.nil?
   prev_address = low.address_node

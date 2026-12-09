@@ -3164,6 +3164,9 @@ pub class Call < ASTNode
   property global : Bool = false
   property iyi_group : Bool = false
   property iyi_synthetic : Bool = false
+  # The receiver is a with ... yield's scope standing for a receiverless call (MainVisitor#with_scope_call): a private
+  # def answers as it does receiverless, a protected one is checked against the call's own scope.
+  property with_scope_receiver : Bool = false
   property expanded : ASTNode? = nil
   property expansion : Bool = false
   # The receiverless `allocate` of a generated `new` stands for hosted's `Cell(T).allocate` (new.cr:153-163):
@@ -3238,6 +3241,7 @@ pub class Call < ASTNode
       clone_node(@expanded),
     )
     copy.iyi_synthetic = @iyi_synthetic
+    copy.with_scope_receiver = @with_scope_receiver
     copy.expansion = @expansion
     copy.generic_receiver = @generic_receiver
     copy

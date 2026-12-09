@@ -508,11 +508,17 @@ bodies_previous_def_private_new.iyi	private method 'initialize' called for TcPre
 bodies_previous_def_none.iyi	there is no previous definition of 'p'
 bodies_previous_def_outside.iyi	can't use 'previous_def' outside method
 bodies_with_yield_undefined.iyi	undefined local variable or method 'w' for TcWyInner (with ... yield) and top-level (current scope)
+bodies_with_yield_union.iyi	undefined local variable or method 'v' for (TcWyUa | TcWyUb) (with ... yield) and top-level (current scope)
+bodies_with_yield_protected.iyi	protected method 'prot' called for TcWyProt
 ROWS
 TYPECHECK_ALLOWED=bodies_type_checks_allowed.iyi
 TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 203 307 393 6 s 1005 11 267)"
 TYPECHECK_NAMED="$WORK/typecheck_named.tsv"
 cat > "$TYPECHECK_NAMED" <<'ROWS'
+bodies_with_yield_module.iyi	!	not ported: a receiverless call in a with ... yield block whose scope is the module type TcWyMod (hosted call.cr:285 looks in the module's including types, and hosted itself fails at call.cr:622 for two of them)
+bodies_with_yield_macro.iyi	7	not ported: a macro call in a with ... yield block that the scope TcWyMac answers (hosted call.cr:1216 in_macro_target)
+bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope, and casts each later yield's scope to it)
+bodies_with_yield_autocast_virtual.iyi	scope-i64	not ported: a receiverless call in a with ... yield block that the scope answers only with autocast, written where self is TcWyAcBase+ (hosted call.cr:155-165 asks the block's own scope first, without autocast)
 bodies_previous_def_block.iyi	3	not ported: previous_def inside a block (hosted call.cr enclosing_def types it through the enclosing def)
 bodies_previous_def_proc.iyi	1	not ported: previous_def inside a proc literal (hosted call.cr enclosing_def types it through the enclosing def)
 bodies_previous_def_forwards.iyi	-	not ported: previous_def through a default-argument expansion that forwards its arguments (hosted default_arguments.cr: the expansion calls the def by name, and that reaches the newest def, not the previous one)
@@ -737,4 +743,22 @@ body_prove prove_mutation "a with scope that is a call ends at yield" "$REPO/src
 body_prove prove_mutation "an undefined call in a with block names the with scope" "$MAIN_VISITOR" \
   '    if (ws = @with_scope) && call_node.obj.nil? && ws.full_name != rec_type.full_name' \
   '    if (ws = @with_scope) && false' -- typecheck_at_expected bodies_with_yield_undefined.iyi || status=1
+body_prove prove_mutation "a with scope's private method answers as it does receiverless" "$MAIN_VISITOR" \
+  '      return true if obj.nil? || node.with_scope_receiver' \
+  '      return true if obj.nil?' -- typecheck_with_yield || status=1
+body_prove prove_mutation "a with scope's protected method is checked against the call's own scope" "$MAIN_VISITOR" \
+  '    return true if node.iyi_synthetic' \
+  '    return true if node.iyi_synthetic || node.with_scope_receiver' -- typecheck_at_expected bodies_with_yield_protected.iyi || status=1
+body_prove prove_mutation "a module-typed with scope is refused by name" "$MAIN_VISITOR" \
+  '    if (ws.is_a?(NonGenericModuleType) && !ws.is_a?(SemanticProgram) && !ws.is_a?(FileModule) && !ws.is_a?(LibType)) || ws.is_a?(GenericModuleInstanceType)' \
+  '    if false' -- typecheck_at_expected bodies_with_yield_module.iyi || status=1
+body_prove prove_mutation "a macro only the with scope defines is refused by name" "$MAIN_VISITOR" \
+  '            if a_macro.nil? || a_macro.object_id != ws_macro.object_id' \
+  '            if false' -- typecheck_at_expected bodies_with_yield_macro.iyi || status=1
+body_prove prove_mutation "yields with different scopes to one block are refused by name" "$MAIN_VISITOR" \
+  '        if recorded.nil? != scope_type.nil? || (recorded && scope_type && recorded.as(Type).full_name != scope_type.as(Type).full_name)' \
+  '        if false' -- typecheck_at_expected bodies_with_yield_two_scopes.iyi || status=1
+body_prove prove_mutation "an autocast-only scope match where self is virtual is refused by name" "$MAIN_VISITOR" \
+  '    if rec_type.is_a?(VirtualType) || rec_type.is_a?(UnionType)' \
+  '    if false' -- typecheck_at_expected bodies_with_yield_autocast_virtual.iyi || status=1
 bodies_verdict

@@ -47,7 +47,7 @@ import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_al
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, static_is_a}
+import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, static_is_a, struct_address}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
@@ -1678,6 +1678,10 @@ end
 impl BodyVisit for CoreBody
   def visit_body(low : Lowerer, node : ASTNode) : Nil
     codegen_node(low, node)
+  end
+
+  def struct_receiver(low : Lowerer, node : ASTNode, st : Type) : Value
+    struct_address(low, node, st)
   end
 end
 

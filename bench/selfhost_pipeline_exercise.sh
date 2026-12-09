@@ -1766,9 +1766,13 @@ fi
 # one the scope does not answer falls back to the writer's scope. pipeline_with_yield covers a scope method that wins
 # over self's of the same name, a private one, arguments, a scope with no such def (program and writer fallbacks), a
 # struct, a class method, a virtual scope, nested with blocks and a block nested in a with block; bodies_with_yield is
-# the bodies_3 fixture it once refused. Both run as hosted's; each mutation undoes one rule.
+# the bodies_3 fixture it once refused. pipeline_with_yield_scopes covers where the scope does not simply win: a
+# restricted block parameter (no scope), a virtual scope whose abstract base has no def (its subtypes answer), a
+# struct scope the block changes (its own address), an exact match outside the scope beating the scope's autocast
+# one, a partial match in the scope (falls back), a captured block and a def's own block (no scope), and a union
+# scope (answers nothing). All run as hosted's; each mutation undoes one rule.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for wy in pipeline_with_yield bodies_with_yield; do
+  for wy in pipeline_with_yield pipeline_with_yield_scopes bodies_with_yield; do
     if closure_run_check "$WORK/tool$EXE" "$wy"; then
       echo "  $wy runs as hosted's: $(tr '\n' ' ' < "$WORK/$wy.runcheck.typed.out")"
     else
@@ -1782,8 +1786,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_with_yield "undefined local variable or method 'v' for WyScope (with ... yield) and top-level (current scope)" || status=1
   prove_mutation "the with scope's lookup does not fall back to the program's defs" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false)' \
-    '    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, true)' -- \
+    '    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast)' \
+    '    found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, true, autocast)' -- \
     builds_mutation_check pipeline_with_yield "undefined method 'u' for WyScope" || status=1
   prove_mutation "a block written in a with block looks in the same scope" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -1794,6 +1798,42 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      block_vars[name] = var if name == "self" || name == "%scope" || writer_vars.has_key?(name)' \
     '      block_vars[name] = var if name == "self" || writer_vars.has_key?(name)' -- \
     builds_mutation_check pipeline_with_yield "variable %scope is read before it is assigned" || status=1
+  prove_mutation "a def that keeps a restricted block parameter gives its block no scope" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      scope_type = nil' '      scope_type = scope_type' -- \
+    closure_run_mutation_check pipeline_with_yield_scopes || status=1
+  prove_mutation "a virtual scope's subtypes answer for its abstract base" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    return false unless ws.is_a?(VirtualType)' '    return false' -- \
+    closure_run_mutation_check pipeline_with_yield_scopes || status=1
+  prove_mutation "a struct scope is its own address" \
+    "$REPO/src/compiler/lower/block.iyi" \
+    '    if self_by_pointer?(st)' '    if false' -- \
+    closure_run_mutation_check pipeline_with_yield_scopes || status=1
+  prove_mutation "the scope is asked without autocast first" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    return true if with_scope_covers?(node, ws, false)' '    return true if with_scope_covers?(node, ws, true)' -- \
+    closure_run_mutation_check pipeline_with_yield_scopes || status=1
+  prove_mutation "an autocast retry asks the scope before the block's own scope" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    !own.cover_all?' '    false' -- \
+    builds_mutation_check pipeline_with_yield_scopes "undefined method 'h'" || status=1
+  prove_mutation "a partial match in the scope does not answer" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    return true if found.cover_all?' '    return true unless found.matches.empty?' -- \
+    builds_mutation_check pipeline_with_yield_scopes "expected argument #1 to" || status=1
+  prove_mutation "a captured block in a with block has no scope" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'                @with_scope = nil\n                blk.body.accept(self)' '                blk.body.accept(self)' -- \
+    builds_mutation_check pipeline_with_yield_scopes "variable %scope is read before it is assigned" || status=1
+  prove_mutation "a def's body starts with no with scope" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    old_with_scope = @with_scope\n    @with_scope = nil' '    old_with_scope = @with_scope' -- \
+    builds_mutation_check pipeline_with_yield_scopes "variable %scope is read before it is assigned" || status=1
+  prove_mutation "a union scope answers nothing" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    return false if ws.is_a?(UnionType)' '    return true if ws.is_a?(UnionType)' -- \
+    closure_run_mutation_check pipeline_with_yield_scopes || status=1
 else
   host_limited "selfhost_pipeline: pipeline_with_yield's run checks need a host that runs the programs it builds"
 fi

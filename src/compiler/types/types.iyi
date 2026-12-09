@@ -559,12 +559,6 @@ pub class GenericClassInstanceMetaclassType < MetaclassType
     @instance_type.as(GenericClassInstanceType)
   end
 
-  # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in
-  # (types.cr:3390-3407); this one holds the generic's metaclass instead, so its comparisons are refused.
-  def macro_answerable? : Bool
-    false
-  end
-
   # The class methods of a generic instance are the generic class's own (hosted
   # `delegate defs, macros, to: generic_type`, types.cr 3400).
   def defs : Hash(String, Array(Def))
@@ -582,6 +576,12 @@ pub class GenericClassInstanceMetaclassType < MetaclassType
   def type_desc : String
     "metaclass"
   end
+
+  # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in
+  # (types.cr:3390-3407); this one holds the generic's metaclass instead, so its comparisons are refused.
+  def macro_answerable? : Bool
+    false
+  end
 end
 
 pub class GenericModuleInstanceMetaclassType < MetaclassType
@@ -591,12 +591,6 @@ pub class GenericModuleInstanceMetaclassType < MetaclassType
 
   def generic_instance_type : GenericModuleInstanceType
     @instance_type.as(GenericModuleInstanceType)
-  end
-
-  # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in
-  # (types.cr:3390-3407); this one holds the generic's metaclass instead, so its comparisons are refused.
-  def macro_answerable? : Bool
-    false
   end
 
   def full_name : String
@@ -609,6 +603,12 @@ pub class GenericModuleInstanceMetaclassType < MetaclassType
 
   def type_desc : String
     "metaclass"
+  end
+
+  # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in
+  # (types.cr:3390-3407); this one holds the generic's metaclass instead, so its comparisons are refused.
+  def macro_answerable? : Bool
+    false
   end
 end
 

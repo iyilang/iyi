@@ -339,12 +339,19 @@ dead_return_tail_at_expected() {
     return 2
   fi
 }
+# defined_names IR PREFIX: the functions an IR file defines whose names start with PREFIX, one per line, sorted. An
+# MSVC target escapes a symbol's punctuation as `.XX.` (`*` is `.2A.`, `<` is `.3C.`) and leaves it unquoted, so
+# names are read back unescaped before matching.
+defined_names() {
+  PREFIX="$2" perl -ne 'next unless /^define [^@]*@(?:"([^"]*)"|([^\s(]+))\(/; my $n = defined $1 ? $1 : $2;
+    $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; print "$n\n" if index($n, $ENV{PREFIX}) == 0' "$1" | LC_ALL=C sort -u
+}
 # A `return`/`next`/`break` in an `is_a?` branch that the argument's type rules out carries an untyped value.
 # Hosted binds nothing from it, so the def, the block and the call keep the types of the other exits
 # (`dead_isa_return<DeadMod+>:DeadMod+`, not the declared DeadTy+). Checked on the functions both compilers emit
 # for the fixture: the typed dump leaves the block calls of lines 42-43 untyped either way.
 dead_isa_names() {
-  grep '^define' "$1" | sed -E 's/^define [^@]*@("([^"]*)"|([^( ]*))\(.*/\2\3/' | grep '^\*dead_' | sort -u
+  defined_names "$1" '*dead_'
 }
 dead_isa_jump_at_expected() {
   "$IYI" build -o "$WORK_NATIVE/dead_isa_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_isa_build.log" 2>&1 || { body_build_failed "$WORK/dead_isa_build.log"; return $?; }
@@ -402,7 +409,7 @@ dead_first_callee_at_expected() {
         return 1
       fi
       for side in hosted port; do
-        grep '^define' "$WORK/${name}_$side.ll" | sed -E 's/^define [^@]*@("([^"]*)"|([^( ]*))\(.*/\2\3/' | grep '^\*first_' | sort -u > "$WORK/$name.$side.names"
+        defined_names "$WORK/${name}_$side.ll" '*first_' > "$WORK/$name.$side.names"
       done
       if [ ! -s "$WORK/$name.hosted.names" ]; then
         echo "INVALID PROOF: hosted emits no first_ function for $name" >&9
@@ -451,7 +458,7 @@ dead_block_at_expected() {
     return 1
   fi
   for side in hosted port; do
-    grep '^define' "$WORK/dead_block_$side.ll" | sed -E 's/^define [^@]*@("([^"]*)"|([^( ]*))\(.*/\2\3/' | grep '^\*dblk_' | sort -u > "$WORK/dead_block.$side.names"
+    defined_names "$WORK/dead_block_$side.ll" '*dblk_' > "$WORK/dead_block.$side.names"
   done
   if ! grep -Fxq '*dblk_captured<DblkMod+>:(Float64 | Int32 | String)' "$WORK/dead_block.hosted.names"; then
     echo "INVALID PROOF: hosted's dblk_captured is not (Float64 | Int32 | String)" >&9
@@ -561,7 +568,7 @@ dead_typed_literals_at_expected() {
     return 1
   fi
   for side in hosted port; do
-    grep '^define' "$WORK/dead_typed_$side.ll" | sed -E 's/^define [^@]*@("([^"]*)"|([^( ]*))\(.*/\2\3/' | grep '^\*dtl_' | sort -u > "$WORK/dead_typed.$side.names"
+    defined_names "$WORK/dead_typed_$side.ll" '*dtl_' > "$WORK/dead_typed.$side.names"
   done
   if ! grep -Fxq '*dtl_arr<DtlMod+>:(Array(Int32) | Int32)' "$WORK/dead_typed.hosted.names"; then
     echo "INVALID PROOF: hosted did not widen dtl_arr with the narrowed-out branch's Array(Int32)" >&9

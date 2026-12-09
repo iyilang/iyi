@@ -150,7 +150,7 @@ class EchoState
   property server_done : Bool = false
 end
 
-def stream_echo(directory : String) : Nil
+def stream_echo(directory : String, immediate : Bool = false) : Nil
   client_tls = TlsConfig.new
   client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
   client_tls.alpn = ["iyi-quic-test"]
@@ -177,7 +177,7 @@ def stream_echo(directory : String) : Nil
           check(written.nil?, "server echo write")
         end
         check(stream.finish.nil?, "server echo finish")
-        while !state.received
+        while !immediate && !state.received
           before(deadline, "client echo incomplete")
           sleep(1)
         end
@@ -199,6 +199,14 @@ def stream_echo(directory : String) : Nil
         piece.each { |byte| received << byte }
       end
       check(received == payload, "64 KiB echo bytes differ")
+      if immediate
+        while !connection.closed?
+          before(deadline, "server return close missing")
+          sleep(1)
+        end
+        info = connection.close_info
+        check(!!(info && info.remote && info.code == 0_u64), "server return did not close with NO_ERROR")
+      end
       state.received = true
     end
     check(result.is_a?(QuicCloseInfo) && result.code == 0_u64, "stream echo connection close")
@@ -208,7 +216,328 @@ def stream_echo(directory : String) : Nil
     end
     0
   end
-  puts "64 KiB stream echo passed"
+  puts immediate ? "immediate handler return drained 64 KiB passed" : "64 KiB stream echo passed"
+end
+
+class DrainState
+  property server_ready : Bool = false
+  property server_done : Bool = false
+  property returned_at : Int64 = 0_i64
+end
+
+def bounded_drain(directory : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  client_settings = QuicSettings.new
+  client_settings.handshake_timeout_ms = 3000
+  client_settings.close_linger_ms = 120
+  server_settings = QuicSettings.new
+  server_settings.max_data = 1_u64
+  server_settings.max_stream_data = 1_u64
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, server_settings)
+  raise server.message if server.is_a?(SocketError)
+  state = DrainState.new
+  port = server.local_port
+  deadline = Time.monotonic_nanoseconds.to_i64 + 12000000000_i64
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) do |connection|
+        state.server_ready = true
+        while !connection.closed?
+          before(deadline, "bounded drain server waited for close")
+          sleep(1)
+        end
+      end
+      state.server_done = true
+      0
+    end
+    result = QuicClient.connect("127.0.0.1", port, "localhost", client_tls, client_settings) do |connection|
+      while !state.server_ready
+        before(deadline, "bounded drain server did not establish")
+        sleep(1)
+      end
+      stream = connection.open_stream
+      raise "bounded drain stream unavailable: #{stream}" unless stream.is_a?(QuicStream)
+      check(stream.write(Array(UInt8).new(65536, 7_u8)).nil?, "bounded drain write")
+      check(stream.finish.nil?, "bounded drain finish")
+      state.returned_at = Time.monotonic_nanoseconds.to_i64
+    end
+    elapsed = Time.monotonic_nanoseconds.to_i64 - state.returned_at
+    check(result.is_a?(QuicCloseInfo) && result.code == 0_u64, "bounded drain close")
+    check(elapsed >= 100000000_i64 && elapsed < 2000000000_i64, "bounded drain timeout: #{elapsed} ns")
+    while !state.server_done
+      before(deadline, "bounded drain server did not stop")
+      sleep(1)
+    end
+    0
+  end
+  puts "automatic stream drain bound passed"
+end
+
+class StreamCodeState
+  property checked : Bool = false
+  property server_done : Bool = false
+end
+
+def stream_codes(directory : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = 3000
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, settings)
+  raise server.message if server.is_a?(SocketError)
+  port = server.local_port
+  state = StreamCodeState.new
+  deadline = Time.monotonic_nanoseconds.to_i64 + 12000000000_i64
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) do |connection|
+        first = connection.accept_stream
+        second = connection.accept_stream
+        raise "server did not accept reset stream: #{first}" unless first.is_a?(QuicStream)
+        raise "server did not accept stop stream: #{second}" unless second.is_a?(QuicStream)
+        check(first.id == 0_u64 && second.id == 4_u64, "bidi acceptance order")
+        check(first.reset(7_u64).nil?, "peer reset request")
+        check(second.stop_sending(9_u64).nil?, "peer stop request")
+        while !state.checked
+          before(deadline, "client did not observe reset and stop")
+          sleep(1)
+        end
+      end
+      state.server_done = true
+      0
+    end
+    result = QuicClient.connect("127.0.0.1", port, "localhost", client_tls, settings) do |connection|
+      reset = connection.open_stream
+      stopped = connection.open_stream
+      raise "client did not open reset stream: #{reset}" unless reset.is_a?(QuicStream)
+      raise "client did not open stop stream: #{stopped}" unless stopped.is_a?(QuicStream)
+      check(reset.write([1_u8]).nil? && stopped.write([2_u8]).nil?, "stream control openers")
+      while reset.reset_code.nil? || stopped.stop_code.nil?
+        before(deadline, "peer reset or stop did not arrive")
+        sleep(1)
+      end
+      check(reset.reset_code == 7_u64 && stopped.stop_code == 9_u64, "peer reset and stop codes")
+      check(!connection.closed?, "stream control closed the connection")
+      read_result = reset.read
+      check(read_result.is_a?(QuicError) && read_result.code == 7_u64, "reset read did not carry peer code")
+      write_result = stopped.write([3_u8])
+      check(write_result.is_a?(QuicError) && write_result.code == 9_u64, "stopped write did not carry peer code")
+      state.checked = true
+    end
+    check(result.is_a?(QuicCloseInfo), "reset and stop client close")
+    while !state.server_done
+      before(deadline, "reset and stop server did not stop")
+      sleep(1)
+    end
+    0
+  end
+  check(state.checked, "reset and stop checks were not reached")
+  puts "peer reset and stop codes passed"
+end
+
+class DirectionState
+  property checked : Bool = false
+  property client_done : Bool = false
+  property server_done : Bool = false
+end
+
+def stream_directions(directory : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = 3000
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, settings)
+  raise server.message if server.is_a?(SocketError)
+  port = server.local_port
+  state = DirectionState.new
+  deadline = Time.monotonic_nanoseconds.to_i64 + 12000000000_i64
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) do |connection|
+        bidi = [] of UInt64
+        uni = [] of UInt64
+        4.times do
+          stream = connection.accept_stream
+          raise "server did not accept stream: #{stream}" unless stream.is_a?(QuicStream)
+          if (stream.id & 2_u64) == 0_u64
+            bidi << stream.id
+          else
+            uni << stream.id
+          end
+        end
+        check(bidi == [0_u64, 4_u64] && uni == [2_u64, 6_u64], "stream acceptance direction order")
+        state.checked = true
+        while !state.client_done
+          before(deadline, "client did not finish direction check")
+          sleep(1)
+        end
+      end
+      state.server_done = true
+      0
+    end
+    result = QuicClient.connect("127.0.0.1", port, "localhost", client_tls, settings) do |connection|
+      uni0 = connection.open_stream(false)
+      bidi0 = connection.open_stream
+      uni1 = connection.open_stream(false)
+      bidi1 = connection.open_stream
+      raise "uni stream 2 unavailable" unless uni0.is_a?(QuicStream)
+      raise "bidi stream 0 unavailable" unless bidi0.is_a?(QuicStream)
+      raise "uni stream 6 unavailable" unless uni1.is_a?(QuicStream)
+      raise "bidi stream 4 unavailable" unless bidi1.is_a?(QuicStream)
+      check(uni0.id == 2_u64 && bidi0.id == 0_u64 && uni1.id == 6_u64 && bidi1.id == 4_u64, "opened stream identifiers")
+      [uni0, bidi0, uni1, bidi1].each do |stream|
+        check(stream.write([1_u8]).nil? && stream.finish.nil?, "start direction stream")
+      end
+      while !state.checked
+        before(deadline, "server did not accept both stream directions")
+        sleep(1)
+      end
+      state.client_done = true
+    end
+    check(result.is_a?(QuicCloseInfo), "stream directions client close")
+    while !state.server_done
+      before(deadline, "stream directions server did not stop")
+      sleep(1)
+    end
+    0
+  end
+  check(state.checked, "direction checks were not reached")
+  puts "bidirectional and unidirectional acceptance passed"
+end
+
+# A failed initial handshake cannot have endpoint stream waiters: neither
+# connect's block nor a server handler runs before Established. The untrusted
+# case checks that boundary; core-level tests cover handshake-failure bells.
+class WakeState
+  property server_ready : Bool = false
+  property server_done : Bool = false
+  property fire : Bool = false
+  property ready : Int32 = 0
+  property completed : Int32 = 0
+end
+
+def stream_waiters(directory : String, scenario : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  client_settings = QuicSettings.new
+  client_settings.handshake_timeout_ms = 3000
+  server_settings = QuicSettings.new
+  server_settings.handshake_timeout_ms = 3000
+  server_settings.max_streams_bidi = 1_u64
+  server_settings.max_stream_data = 1_u64
+  server_settings.max_data = 1_u64
+  if scenario == "idle"
+    client_settings.idle_timeout_ms = 700_u64
+    server_settings.idle_timeout_ms = 700_u64
+  end
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, server_settings)
+  raise server.message if server.is_a?(SocketError)
+  port = server.local_port
+  state = WakeState.new
+  data = Bytes.new(524288) { |i| (i & 255).to_u8 }
+  deadline = Time.monotonic_nanoseconds.to_i64 + 15000000000_i64
+  local_stream_action = scenario == "reset" || scenario == "stop"
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) do |connection|
+        state.server_ready = true
+        while !state.fire && !connection.closed?
+          before(deadline, "wake server waited for trigger")
+          sleep(1)
+        end
+        connection.close(0x155_u64) if scenario == "peer"
+        while !connection.closed?
+          before(deadline, "wake server waited for connection close")
+          sleep(1)
+        end
+      end
+      state.server_done = true
+      0
+    end
+    result = QuicClient.connect("127.0.0.1", port, "localhost", client_tls, client_settings) do |connection|
+      stream = connection.open_stream
+      raise "wake test did not open stream: #{stream}" unless stream.is_a?(QuicStream)
+      while !state.server_ready
+        before(deadline, "wake server did not establish")
+        sleep(1)
+      end
+      group do |workers|
+        unless local_stream_action
+          workers.spawn(unit: :same) do
+            state.ready = state.ready + 1
+            answer = connection.accept_stream
+            check(answer.is_a?(QuicError), "#{scenario} did not wake accept with QuicError")
+            state.completed = state.completed + 1
+            0
+          end
+          workers.spawn(unit: :same) do
+            state.ready = state.ready + 1
+            answer = connection.open_stream
+            check(answer.is_a?(QuicError), "#{scenario} did not wake open with QuicError")
+            state.completed = state.completed + 1
+            0
+          end
+        end
+        workers.spawn(unit: :same) do
+          state.ready = state.ready + 1
+          answer = stream.read
+          check(answer.is_a?(QuicError), "#{scenario} did not wake read with QuicError")
+          state.completed = state.completed + 1
+          0
+        end
+        workers.spawn(unit: :same) do
+          state.ready = state.ready + 1
+          answer = stream.write(data)
+          check(answer.is_a?(QuicError), "#{scenario} did not wake write with QuicError")
+          state.completed = state.completed + 1
+          0
+        end
+        expected = local_stream_action ? 2 : 4
+        while state.ready < expected
+          before(deadline, "#{scenario} waiters did not start")
+          sleep(1)
+        end
+        sleep(30)
+        check(state.completed == 0, "#{scenario} calls completed before trigger")
+        state.fire = true
+        if scenario == "local"
+          connection.close(0x144_u64)
+        elsif scenario == "reset"
+          check(stream.reset(7_u64).nil?, "local reset failed")
+        elsif scenario == "stop"
+          check(stream.stop_sending(9_u64).nil?, "local stop failed")
+        end
+        while state.completed < expected
+          before(deadline, "#{scenario} waiters did not wake")
+          sleep(1)
+        end
+        0
+      end
+    end
+    check(result.is_a?(QuicCloseInfo), "#{scenario} client did not return close info")
+    if scenario == "idle" && result.is_a?(QuicCloseInfo)
+      check(result.idle, "idle waiter case did not time out")
+    end
+    while !state.server_done
+      before(deadline, "#{scenario} server did not stop")
+      sleep(1)
+    end
+    0
+  end
+  puts "#{scenario} stream waiters passed"
 end
 
 class DispatchState
@@ -411,10 +740,25 @@ end
 
 if Program.args.size > 1 && Program.args[1] == "no-confirmation"
   run_case(Program.args[0], "confirmation")
+elsif Program.args.size > 1 && Program.args[1] == "stream-echo-only"
+  stream_echo(Program.args[0], true)
+elsif Program.args.size > 1 && Program.args[1] == "stream-codes-only"
+  stream_codes(Program.args[0])
+elsif Program.args.size > 1 && Program.args[1] == "stream-directions-only"
+  stream_directions(Program.args[0])
+elsif Program.args.size > 1 && Program.args[1] == "stream-drain-bound-only"
+  bounded_drain(Program.args[0])
+elsif Program.args.size > 1 && Program.args[1] == "stream-waiters-only"
+  ["local", "peer", "idle", "reset", "stop"].each { |scenario| stream_waiters(Program.args[0], scenario) }
 else
   ["clean", "localhost", "application", "return", "return-fast", "idle"].each { |scenario| run_case(Program.args[0], scenario) }
   concurrent_dispatch(Program.args[0])
   stream_echo(Program.args[0])
+  stream_echo(Program.args[0], true)
+  bounded_drain(Program.args[0])
+  stream_codes(Program.args[0])
+  stream_directions(Program.args[0])
+  ["local", "peer", "idle", "reset", "stop"].each { |scenario| stream_waiters(Program.args[0], scenario) }
   untrusted(Program.args[0])
   unanswered(Program.args[0])
   negotiation(Program.args[0])

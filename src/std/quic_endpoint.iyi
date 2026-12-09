@@ -2,6 +2,10 @@
 # handshake, recovery, bidirectional and unidirectional streams, and close.
 # HTTP/3 framing and explicit key-update controls belong elsewhere.
 #
+# When a connect block or server handler returns, automatic close waits up
+# to close_linger_ms for written bytes and requested FINs to be acknowledged.
+# An explicit connection close does not wait and abandons undelivered data.
+#
 # Endpoint tasks run on one unit and switch only when they park. A handler
 # that computes without parking also prevents its endpoint from progressing.
 @[Unsafe("datagrams are passed as bounded views of their owned byte arrays")]
@@ -150,6 +154,7 @@ pub class QuicConnection
     @send_errors = 0_u64
     @close_request = nil.as(Tuple(UInt64, String)?)
     @close_deadline = nil.as(Int64?)
+    @close_flush_handshake = false
     @stream_ids = [] of UInt64
     @write_ids = [] of UInt64
   end
@@ -240,6 +245,35 @@ pub class QuicConnection
     @write_ids << id unless @write_ids.includes?(id)
   end
 
+  # Automatic close preserves buffered writes and requested FINs until the
+  # peer acknowledges them, bounded by the endpoint's configured linger.
+  protected def close_when_drained : Nil | QuicError | Cancelled
+    linger = @close_linger_ms > 0 ? @close_linger_ms.to_i64 * 1000000_i64 : 0_i64
+    deadline = QuicNetwork.now + linger
+    index = 0
+    while index < @write_ids.size && !closed?
+      id = @write_ids[index]
+      drained = @core.stream_send_drained?(id)
+      return drained if drained.is_a?(QuicError)
+      if drained
+        index = index + 1
+        next
+      end
+      remaining = deadline - QuicNetwork.now
+      break if remaining <= 0_i64
+      milliseconds = remaining // 1000000_i64
+      milliseconds = milliseconds + 1_i64 if remaining % 1000000_i64 != 0_i64
+      milliseconds = 2147483647_i64 if milliseconds > 2147483647_i64
+      waited = @core.stream_bell(id).wait(milliseconds.to_i32)
+      return waited if waited.is_a?(Cancelled)
+    end
+    unless closed?
+      close
+      @close_flush_handshake = @write_ids.empty?
+    end
+    nil
+  end
+
   # The driver applies the request after refreshing the core's clock.
   def close(code : UInt64 = 0_u64, reason : String = "") : Nil
     return if closed?
@@ -258,6 +292,10 @@ pub class QuicConnection
 
   protected def close_deadline : Int64?
     @close_deadline
+  end
+
+  protected def close_flush_handshake? : Bool
+    @close_flush_handshake
   end
 
   protected def apply_close : Nil
@@ -319,6 +357,8 @@ pub class QuicStream
     return error if error
     reset = @local_reset
     return QuicError.new("stream sending was reset locally", reset) if reset
+    stopped = stop_code
+    return QuicError.new("peer stopped the stream", stopped) if stopped
     return QuicError.new("stream sending was finished", QuicError::STREAM_STATE_ERROR) if @finished
     if bytes.size == 0
       result = @connection.core.write(@id, Bytes.new(bytes.to_unsafe, 0))
@@ -334,6 +374,8 @@ pub class QuicStream
       if @interrupt != generation
         return @last_interrupt || QuicError.new("stream was interrupted")
       end
+      stopped = stop_code
+      return QuicError.new("peer stopped the stream", stopped) if stopped
       return QuicError.new("stream sending was finished", QuicError::STREAM_STATE_ERROR) if @finished
       view = Bytes.new(bytes.to_unsafe + offset, bytes.size - offset)
       count = @connection.core.write(@id, view)
@@ -341,7 +383,6 @@ pub class QuicStream
       if count > 0
         @connection.note_stream_write(@id)
         offset = offset + count
-        bell.ring
       else
         waited = bell.wait
         return waited if waited.is_a?(Cancelled)
@@ -418,9 +459,13 @@ pub class QuicClient
       close_by = nil.as(Int64?)
       if answer.nil? && established
         block.call(connection)
-        connection.close
-        linger = linger_ms > 0 ? linger_ms.to_i64 * 1000000_i64 : 0_i64
-        close_by = QuicNetwork.now + linger
+        close_result = connection.close_when_drained
+        if close_result.is_a?(QuicError) || close_result.is_a?(Cancelled)
+          answer = close_result
+        else
+          linger = linger_ms > 0 ? linger_ms.to_i64 * 1000000_i64 : 0_i64
+          close_by = QuicNetwork.now + linger
+        end
       end
       if answer.nil?
         while core.state != QuicState::Closed
@@ -492,11 +537,10 @@ pub class QuicClient
       dropped = total
       now = QuicNetwork.now
       core.service(now)
-      # The TLS Finished flight must reach the server before an application
-      # close replaces handshake output. Wait for HANDSHAKE_DONE within the
-      # close linger bound, then send the close even if confirmation is lost.
+      # A handshake-only automatic close lets the TLS Finished flight reach
+      # the server before close. Explicit close never waits for confirmation.
       close_by = connection.close_deadline
-      if core.state != QuicState::Established || core.discarded?(Space::Handshake) || (close_by && now >= close_by)
+      if !connection.close_flush_handshake? || core.state != QuicState::Established || core.discarded?(Space::Handshake) || (close_by && now >= close_by)
         connection.apply_close
       end
       network.flush(connection, now)
@@ -598,7 +642,7 @@ pub class QuicServer
           core = connection.core
           core.service(now)
           connection.close if @stopping
-          @network.flush(connection, now) if connection.close_pending?
+          @network.flush(connection, now) if connection.close_pending? && connection.close_flush_handshake?
           connection.apply_close
           @network.flush(connection, now)
           if core.state == QuicState::Established && !connection.handler_started
@@ -652,7 +696,8 @@ pub class QuicServer
   private def start_handler(g : IyiGroup, connection : QuicConnection, handler : Proc(QuicConnection, Nil)) : Nil
     g.spawn(unit: :same) do
       handler.call(connection)
-      connection.close
+      result = connection.close_when_drained
+      raise "QUIC stream drain failed: #{result.message}" if result.is_a?(QuicError)
       0
     end
   end

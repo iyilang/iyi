@@ -150,6 +150,36 @@ if ! grep -qF 'failed client did not establish connection' "$WORK/broken.out"; t
 fi
 echo 'reader wake mutation rejected at expected assertion'
 
+# Corrupt one echoed byte in the endpoint's receive path. The loopback check
+# must fail at its byte comparison, not merely compile the mutated copy.
+mkdir -p "$WORK/broken-stream/std"
+python3 - "$REPO/src/std/quic_endpoint.iyi" "$WORK/broken-stream/std/quic_endpoint.iyi" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old = '      if result.is_a?(Array(UInt8))\n        result.empty? ? bell.ring_all : bell.ring'
+new = '      if result.is_a?(Array(UInt8))\n        result[0] = result[0] ^ 1_u8 unless result.empty?\n        result.empty? ? bell.ring_all : bell.ring'
+if source.count(old) != 1:
+    raise SystemExit('stream read mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/broken-stream${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-stream-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-stream.build.log" 2>&1 || {
+  echo 'stream mutation build failed'
+  tail -40 "$WORK/broken-stream.build.log"
+  exit 1
+}
+if "$WORK/broken-stream-exercise" "$WORK/pki" stream-echo-only >"$WORK/broken-stream.out" 2>&1; then
+  echo 'corrupted stream bytes were accepted'
+  exit 1
+fi
+if ! grep -qF 'failed 64 KiB echo bytes differ' "$WORK/broken-stream.out"; then
+  echo 'stream mutation failed at the wrong assertion'
+  cat "$WORK/broken-stream.out"
+  exit 1
+fi
+echo 'stream byte mutation rejected at expected assertion'
+
 echo '== aioquic interoperability'
 QUIC_PYTHON="${QUIC_PYTHON:-python3}"
 if ! command -v "$QUIC_PYTHON" >/dev/null 2>&1 || ! "$QUIC_PYTHON" -c 'import aioquic' >/dev/null 2>&1; then

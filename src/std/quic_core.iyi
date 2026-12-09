@@ -360,16 +360,16 @@ pub class QuicCore
     @peer_initial_cid = @peer_cid
     @peer_cid_sequence = 0_u64
     @peer_retire_before = 0_u64
-    @peer_cids = {} of UInt64 => Array(UInt8)
+    @peer_cids = Hash(UInt64, Array(UInt8)).new
     @peer_cids[0_u64] = @peer_cid
-    @peer_reset_tokens = {} of UInt64 => Array(UInt8)
+    @peer_reset_tokens = Hash(UInt64, Array(UInt8)).new
     @stream_table = nil.as(StreamTable?)
     @stream_ids = [] of UInt64
-    @stream_bells = {} of UInt64 => QuicBell
+    @stream_bells = Hash(UInt64, QuicBell).new
     @accept_bell = QuicBell.new
     @open_bell = QuicBell.new
     @controls = [] of Frame
-    @latest_controls = {} of String => Frame
+    @latest_controls = Hash(String, Frame).new
     @round_robin = 0
     @read_phase = false
     @write_phase = false

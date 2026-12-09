@@ -10,6 +10,7 @@ module std/quic_endpoint
 import std/quic::{QuicError}
 import std/quic_core::{QuicBell, QuicCloseInfo, QuicCore, QuicSettings, QuicState, QuicStats}
 import std/quic_packet::{PacketHeader, PacketType}
+import std/quic_recovery::{Space}
 import std/slice::{Bytes}
 import std/socket::{IyiSocket, SocketError}
 import std/time::{Time}
@@ -143,10 +144,11 @@ pub class QuicConnection
   getter local_port : Int32
   property handler_started : Bool
 
-  def initialize(@core : QuicCore, @server : Bool, @local_port : Int32, @wake : QuicBell)
+  def initialize(@core : QuicCore, @server : Bool, @local_port : Int32, @wake : QuicBell, @close_linger_ms : Int32)
     @handler_started = false
     @send_errors = 0_u64
     @close_request = nil.as(Tuple(UInt64, String)?)
+    @close_deadline = nil.as(Int64?)
   end
 
   def server? : Bool
@@ -166,6 +168,8 @@ pub class QuicConnection
   end
 
   def close_info : QuicCloseInfo?
+    request = @close_request
+    return QuicCloseInfo.new(request[0], nil, request[1], true, false, false) if request
     @core.close_info
   end
 
@@ -185,13 +189,24 @@ pub class QuicConnection
   def close(code : UInt64 = 0_u64, reason : String = "") : Nil
     return if closed?
     @close_request = {code, reason}
+    linger = @close_linger_ms > 0 ? @close_linger_ms.to_i64 * 1000000_i64 : 0_i64
+    @close_deadline = QuicNetwork.now + linger
     @wake.ring
+  end
+
+  def close_pending? : Bool
+    !@close_request.nil?
+  end
+
+  def close_deadline : Int64?
+    @close_deadline
   end
 
   def apply_close : Nil
     request = @close_request
     return unless request
     @close_request = nil
+    @close_deadline = nil
     @core.close(request[0], request[1], true)
   end
 
@@ -214,7 +229,8 @@ pub class QuicClient
     network = QuicNetwork.new(socket)
     core = QuicCore.client(settings, tls, peer, server_name, port, network.wake, QuicNetwork.now)
     return core if core.is_a?(QuicError)
-    connection = QuicConnection.new(core, false, socket.local_port, network.wake)
+    linger_ms = settings.close_linger_ms
+    connection = QuicConnection.new(core, false, socket.local_port, network.wake, linger_ms)
     answer = nil.as(QuicCloseInfo | QuicError | Cancelled | Nil)
     group do |g|
       start_reader(g, network)
@@ -225,13 +241,27 @@ pub class QuicClient
         answer = waited if waited.is_a?(Cancelled)
       end
       established = core.state == QuicState::Established
+      close_by = nil.as(Int64?)
       if answer.nil? && established
         block.call(connection)
         connection.close
+        linger = linger_ms > 0 ? linger_ms.to_i64 * 1000000_i64 : 0_i64
+        close_by = QuicNetwork.now + linger
       end
       if answer.nil?
         while core.state != QuicState::Closed
-          waited = core.state_bell.wait
+          wait_ms = nil.as(Int32?)
+          if close_by
+            remaining = close_by - QuicNetwork.now
+            break if remaining <= 0_i64 && !connection.close_pending?
+            if remaining > 0_i64
+              milliseconds = remaining // 1000000_i64
+              milliseconds = milliseconds + 1_i64 if remaining % 1000000_i64 != 0_i64
+              milliseconds = 2147483647_i64 if milliseconds > 2147483647_i64
+              wait_ms = milliseconds.to_i32
+            end
+          end
+          waited = core.state_bell.wait(wait_ms)
           if waited.is_a?(Cancelled)
             answer = waited
             break
@@ -239,7 +269,7 @@ pub class QuicClient
         end
       end
       if answer.nil?
-        info = core.close_info
+        info = connection.close_info
         if established && info
           answer = info
         elsif info
@@ -288,10 +318,19 @@ pub class QuicClient
       dropped = total
       now = QuicNetwork.now
       core.service(now)
-      connection.apply_close
+      # The TLS Finished flight must reach the server before an application
+      # close replaces handshake output. Wait for HANDSHAKE_DONE within the
+      # close linger bound, then send the close even if confirmation is lost.
+      close_by = connection.close_deadline
+      if core.state != QuicState::Established || core.discarded?(Space::Handshake) || (close_by && now >= close_by)
+        connection.apply_close
+      end
       network.flush(connection, now)
       break if core.state == QuicState::Closed
-      waited = network.wait(core.deadline)
+      deadline = core.deadline
+      close_by = connection.close_deadline
+      deadline = close_by if close_by && (deadline.nil? || close_by < deadline)
+      waited = network.wait(deadline)
       break if waited.is_a?(Cancelled)
     end
     core.state_bell.ring
@@ -342,6 +381,14 @@ pub class QuicServer
     group do |g|
       start_reader(g, @network)
       while true
+        # TLS can establish a connection between driver turns. Start its
+        # handler before a queued peer close can move it to Draining.
+        active.each do |connection|
+          if connection.core.state == QuicState::Established && !connection.handler_started
+            connection.handler_started = true
+            start_handler(g, connection, handler)
+          end
+        end
         while datagram = @network.inbox.take
           bytes = Bytes.new(datagram.data.to_unsafe, datagram.data.size)
           header = PacketHeader.parse(bytes, 0, QuicCore::CID_LENGTH)
@@ -362,7 +409,7 @@ pub class QuicServer
               collision = true if by_cid.has_key?(String.new(cid, 0, cid.size))
             end
             next if collision
-            connection = QuicConnection.new(core, true, @socket.local_port, @network.wake)
+            connection = QuicConnection.new(core, true, @socket.local_port, @network.wake, @settings.close_linger_ms)
             active << connection
             core.local_cids.each { |cid| by_cid[String.new(cid, 0, cid.size)] = connection }
             accepted = accepted + 1
@@ -377,6 +424,7 @@ pub class QuicServer
           core = connection.core
           core.service(now)
           connection.close if @stopping
+          @network.flush(connection, now) if connection.close_pending?
           connection.apply_close
           @network.flush(connection, now)
           if core.state == QuicState::Established && !connection.handler_started
@@ -386,18 +434,19 @@ pub class QuicServer
           deadline = core.deadline
           next_deadline = deadline if deadline && (next_deadline.nil? || deadline < next_deadline)
         end
-        survivors = [] of QuicConnection
-        active.each do |connection|
+        index = 0
+        while index < active.size
+          connection = active[index]
           if connection.core.state == QuicState::Closed
             finished = finished + 1
             expired = [] of String
             by_cid.each { |key, value| expired << key if value == connection }
             expired.each { |key| by_cid.delete(key) }
+            active.delete_at(index)
           else
-            survivors << connection
+            index = index + 1
           end
         end
-        active = survivors
         break if (@stopping && active.empty?) || (connections && finished >= connections)
         waited = @network.wait(next_deadline)
         if waited.is_a?(Cancelled)

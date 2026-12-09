@@ -27,6 +27,8 @@ class CaseState
   property server_host : String = ""
   property server_port : Int32 = 0
   property client_port : Int32 = 0
+  property server_return_at : Int64 = 0_i64
+  property client_return_at : Int64 = 0_i64
   property server_info : QuicCloseInfo?
   property client_info : QuicCloseInfo?
 
@@ -45,6 +47,7 @@ def run_case(directory : String, scenario : String) : Nil
   settings = QuicSettings.new
   settings.handshake_timeout_ms = 2000
   settings.close_linger_ms = 300
+  settings.close_linger_ms = 120 if scenario == "confirmation"
   settings.idle_timeout_ms = 300_u64 if scenario == "idle"
   server = QuicServer.bind("127.0.0.1", 0, server_tls, settings)
   raise server.message if server.is_a?(SocketError)
@@ -58,11 +61,12 @@ def run_case(directory : String, scenario : String) : Nil
         state.server_host = connection.peer_host
         state.server_port = connection.peer_port
         state.server_seen = true
-        if scenario == "return"
-          while !state.client_seen
+        if scenario == "return" || scenario == "return-fast"
+          while scenario == "return" && !state.client_seen
             before(deadline, "server handler waited for client")
             sleep(1)
           end
+          state.server_return_at = Time.monotonic_nanoseconds.to_i64
         else
           while connection.close_info.nil?
             before(deadline, "server waited for close")
@@ -91,20 +95,32 @@ def run_case(directory : String, scenario : String) : Nil
       if scenario == "application"
         connection.close(0x100_u64, "")
         check(connection.closed?, "local close visible")
-      elsif scenario == "return" || scenario == "idle"
+        info = connection.close_info
+        check(!!(info && info.code == 0x100_u64 && info.application && !info.remote), "local close info visible")
+      elsif scenario == "return" || scenario == "return-fast" || scenario == "idle"
         while connection.close_info.nil?
           before(deadline, "client waited for close")
           sleep(1)
         end
+        check(connection.closed?, "remote or idle close visible")
+        if scenario == "return" || scenario == "return-fast"
+          elapsed = Time.monotonic_nanoseconds.to_i64 - state.server_return_at
+          check(state.server_return_at > 0_i64 && elapsed <= settings.close_linger_ms.to_i64 * 1000000_i64, "handler close exceeded linger: #{elapsed} ns")
+        end
         state.client_info = connection.close_info
       end
+      state.client_return_at = Time.monotonic_nanoseconds.to_i64
     end
     check(answer.is_a?(QuicCloseInfo), "client did not establish connection")
     if answer.is_a?(QuicCloseInfo)
       check(answer.code == 0_u64, "client NO_ERROR close") unless scenario == "application"
       check(answer.code == 0x100_u64 && answer.application, "client application close") if scenario == "application"
       check(answer.idle, "client idle timeout") if scenario == "idle"
-      check(answer.remote, "client received handler close") if scenario == "return"
+      check(answer.remote, "client received handler close") if scenario == "return" || scenario == "return-fast"
+    end
+    if scenario == "confirmation"
+      elapsed = Time.monotonic_nanoseconds.to_i64 - state.client_return_at
+      check(elapsed >= 100000000_i64 && elapsed < 500000000_i64, "unconfirmed close deadline: #{elapsed} ns")
     end
     while !state.server_done
       before(deadline, "serve did not return after connection closed")
@@ -115,7 +131,7 @@ def run_case(directory : String, scenario : String) : Nil
   check(state.server_host == "127.0.0.1", "server peer host")
   check(state.client_port > 0 && state.server_port == state.client_port, "server peer port")
   info = state.server_info
-  if scenario == "clean" || scenario == "localhost"
+  if scenario == "clean" || scenario == "localhost" || scenario == "confirmation"
     check(!!(info && info.remote && info.code == 0_u64), "server remote NO_ERROR close")
   elsif scenario == "application"
     check(!!(info && info.remote && info.application && info.code == 0x100_u64), "server remote application close")
@@ -126,6 +142,81 @@ def run_case(directory : String, scenario : String) : Nil
     check(!!(client_info && client_info.remote && client_info.code == 0_u64), "handler return close")
   end
   puts "#{scenario} passed"
+end
+
+class DispatchState
+  getter expected : Hash(Int32, UInt64)
+  property entered : Int32 = 0
+  property started : Int32 = 0
+  property served : Int32 = 0
+  property completed : Int32 = 0
+  property server_done : Bool = false
+
+  def initialize
+    @expected = {} of Int32 => UInt64
+  end
+end
+
+def dispatch_client(g : IyiGroup, port : Int32, tls : TlsConfig, settings : QuicSettings, code : UInt64, state : DispatchState, deadline : Int64) : Nil
+  g.spawn(unit: :same) do
+    result = QuicClient.connect("127.0.0.1", port, "localhost", tls, settings) do |connection|
+      state.expected[connection.local_port] = code
+      state.entered = state.entered + 1
+      while state.entered < 2
+        before(deadline, "two clients were not established together")
+        sleep(1)
+      end
+      connection.close(code)
+    end
+    check(result.is_a?(QuicCloseInfo), "dispatch client failed")
+    if result.is_a?(QuicCloseInfo)
+      check(result.application && result.code == code, "dispatch client close code")
+    end
+    state.completed = state.completed + 1
+    0
+  end
+end
+
+def concurrent_dispatch(directory : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = 2000
+  settings.close_linger_ms = 300
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, settings)
+  raise server.message if server.is_a?(SocketError)
+  state = DispatchState.new
+  port = server.local_port
+  deadline = Time.monotonic_nanoseconds.to_i64 + 8000000000_i64
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 2) do |connection|
+        state.started = state.started + 1
+        while connection.close_info.nil?
+          before(deadline, "dispatch server waited for close")
+          sleep(1)
+        end
+        info = connection.close_info
+        expected = state.expected[connection.peer_port]?
+        check(!!(info && expected && info.remote && info.application && info.code == expected), "CID dispatch crossed client connections")
+        state.served = state.served + 1
+      end
+      state.server_done = true
+      0
+    end
+    dispatch_client(g, port, client_tls, settings, 0x101_u64, state, deadline)
+    dispatch_client(g, port, client_tls, settings, 0x102_u64, state, deadline)
+    while !state.server_done
+      before(deadline, "two-connection serve did not return")
+      sleep(1)
+    end
+    0
+  end
+  check(state.entered == 2 && state.served == 2 && state.completed == 2, "two-connection completion counts: entered=#{state.entered} started=#{state.started} served=#{state.served} completed=#{state.completed}")
+  puts "concurrent CID dispatch passed"
 end
 
 def untrusted(directory : String) : Nil
@@ -153,6 +244,9 @@ def untrusted(directory : String) : Nil
       state.client_seen = true
     end
     check(answer.is_a?(QuicError), "untrusted certificate accepted")
+    if answer.is_a?(QuicError)
+      check(answer.code == 0x12a_u64, "untrusted certificate error: #{answer.message} #{answer.code}")
+    end
     check(!state.client_seen, "untrusted certificate ran block")
     server.stop
     deadline = Time.monotonic_nanoseconds.to_i64 + 3000000000_i64
@@ -182,7 +276,11 @@ def unanswered(directory : String) : Nil
   elapsed = Time.monotonic_nanoseconds.to_i64 - started
   check(answer.is_a?(QuicError), "unanswered handshake accepted")
   check(!state.client_seen, "unanswered handshake ran block")
-  check(elapsed >= 80000000_i64 && elapsed < 3000000000_i64, "handshake timeout bounds: #{elapsed} ns, #{answer}")
+  if answer.is_a?(QuicError)
+    check(answer.message.includes?("timed out"), "unanswered handshake error: #{answer.message}")
+  end
+  # The scheduler uses integer milliseconds; allow its clock resolution.
+  check(elapsed >= 70000000_i64 && elapsed < 3000000000_i64, "handshake timeout bounds: #{elapsed} ns, #{answer}")
   puts "unanswered passed"
 end
 
@@ -244,8 +342,13 @@ def negotiation(directory : String) : Nil
   puts "version negotiation and stop passed"
 end
 
-["clean", "localhost", "application", "return", "idle"].each { |scenario| run_case(Program.args[0], scenario) }
-untrusted(Program.args[0])
-unanswered(Program.args[0])
-negotiation(Program.args[0])
+if Program.args.size > 1 && Program.args[1] == "no-confirmation"
+  run_case(Program.args[0], "confirmation")
+else
+  ["clean", "localhost", "application", "return", "return-fast", "idle"].each { |scenario| run_case(Program.args[0], scenario) }
+  concurrent_dispatch(Program.args[0])
+  untrusted(Program.args[0])
+  unanswered(Program.args[0])
+  negotiation(Program.args[0])
+end
 puts "ALL CHECKS PASSED"

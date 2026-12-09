@@ -56,6 +56,41 @@ build_and_run() {
 build_and_run plain
 build_and_run release --release
 
+# Hold the client handshake space open to exercise the bounded close path
+# when confirmation never arrives. The core copy exists only for this run.
+mkdir -p "$WORK/no-confirmation/std"
+python3 - "$REPO/src/std/quic_core.iyi" "$WORK/no-confirmation/std/quic_core.iyi" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old = '''      @confirmed = true
+      @recovery.handshake_confirmed = true
+      @recovery.peer_completed_address_validation = true
+      discard_space(@handshake)
+    elsif kind == 0x07_u64'''
+new = '''      nil
+    elsif kind == 0x07_u64'''
+if source.count(old) != 1:
+    raise SystemExit('handshake confirmation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/no-confirmation${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/no-confirmation-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/no-confirmation.build.log" 2>&1 || {
+  echo 'no-confirmation exercise build failed'
+  tail -40 "$WORK/no-confirmation.build.log"
+  exit 1
+}
+"$WORK/no-confirmation-exercise" "$WORK/pki" no-confirmation >"$WORK/no-confirmation.out" 2>&1 || {
+  echo 'no-confirmation exercise failed'
+  cat "$WORK/no-confirmation.out"
+  exit 1
+}
+grep -qF 'ALL CHECKS PASSED' "$WORK/no-confirmation.out" || {
+  echo 'no-confirmation exercise missing pass sentinel'
+  exit 1
+}
+echo 'unconfirmed handshake close deadline passed'
+
 mkdir -p "$WORK/broken/std"
 python3 - "$REPO/src/std/quic_endpoint.iyi" "$WORK/broken/std/quic_endpoint.iyi" <<'PY'
 from pathlib import Path

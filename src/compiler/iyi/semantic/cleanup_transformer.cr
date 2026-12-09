@@ -288,8 +288,16 @@ module Iyi
       super
 
       # check superclass for deprecation if the node isn't deprecated
-      if (type = node.type.lookup_type?(node.name)) && !type.annotation(@program.deprecated_annotation)
-        if ((superclass = node.superclass).is_a?(Path) && (stype = superclass.type? || node.type.lookup_type?(superclass)))
+      #
+      # iyi: the declared type and its superclass are the ones the
+      # declaration resolved. Looking `node.name` up again went through
+      # `node.type`, which is `Nil` by now, so from the root: a nested
+      # type was never found, and a type named like its own package
+      # module, `struct Fraction` in `module fraction`, found the module
+      # by its old spelling and warned that the declaration should say
+      # `Repro::Fraction` (#318).
+      if (type = node.resolved_type?) && !type.annotation(@program.deprecated_annotation)
+        if (superclass = node.superclass).is_a?(Path) && (stype = superclass.type? || type.superclass)
           @program.check_deprecated_type(stype, superclass)
         end
       end

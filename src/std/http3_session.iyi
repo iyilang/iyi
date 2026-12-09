@@ -412,7 +412,7 @@ pub class Http3Message
       return stream_error(Http3Error::MESSAGE_ERROR, flaw) if flaw
     else
       found = HTTPFields.answer_status(fields)
-      return stream_error(Http3Error::MESSAGE_ERROR, "invalid response fields") unless found
+      return stream_error(Http3Error::MESSAGE_ERROR, Http3Message.answer_head_flaw(fields)) unless found
       status = found
       fields.each do |field|
         flaw = Http3Message.field_context_flaw(field, 1)
@@ -457,6 +457,17 @@ pub class Http3Message
     error = Http3Error.new(code, message, false)
     @stream_failure = error
     error
+  end
+
+  # Why `HTTPFields.answer_status` refused a response head: the regular field
+  # that is malformed, when one is. Otherwise its pseudo-headers are.
+  def self.answer_head_flaw(fields : Array(HeaderField)) : String
+    fields.each do |field|
+      next if field.name.starts_with?(":")
+      flaw = HTTPFields.field_flaw(field)
+      return flaw if flaw
+    end
+    "invalid response fields"
   end
 
   # RFC 9114 4.3.1 request rules, then the field rules of 4.2 by context.

@@ -208,6 +208,7 @@ else
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server-loss --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-stream --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-upload --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-retry-stream --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server-stream --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" full-s1 --peer "$WORK/quic-endpoint-peer"

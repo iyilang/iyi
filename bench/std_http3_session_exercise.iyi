@@ -722,6 +722,11 @@ def test_request_errors : Nil
       end
     end
   end
+  session = Http3Session.new(false)
+  incoming = message(session.own_request(0_u64, false), "uppercase response field")
+  named = incoming.input(static_head([HeaderField.new(":status", "200"), HeaderField.new("X-Bad", "value")]), true)
+  check(named.is_a?(Http3Error) && named.code == Http3Error::MESSAGE_ERROR && !named.connection && named.message == "the field name \"X-Bad\" is not lower case", "uppercase response field not named")
+  check(session.failure.nil?, "uppercase response field: stream error closed connection")
 
   limited = Http3Settings.new
   limited.max_field_section_size = 16_u64

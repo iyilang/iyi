@@ -2,8 +2,10 @@
 #
 # An HTTPS response can advertise an h3 service on the same host. The client
 # remembers fresh alternatives in memory and uses one on later requests. TCP
-# handles proxied requests, non-HTTPS URLs and streaming request bodies. The
-# caller owns the HTTP client, cache, TLS roots and any network-change policy.
+# handles proxied requests, non-HTTPS URLs and streaming request bodies.
+# A connect error before the client block is entered marks the alternative
+# broken, even if the handshake finished before HTTP/3 became usable.
+# The caller owns the HTTP client, cache, TLS roots and network-change policy.
 # Redirects, cookies and decompression are left to the caller.
 module std/alt_svc_client
 
@@ -17,6 +19,7 @@ import std/uri::{URI}
 
 class AltSvcAnswer
   property result : Response | Http3Error | HTTPError | Cancelled | Nil = nil
+  property entered : Bool = false
 end
 
 pub class AltSvcClient
@@ -71,6 +74,7 @@ pub class AltSvcClient
     answer = AltSvcAnswer.new
     @h3_attempts = @h3_attempts + 1
     connected = Http3Client.connect(host, choice.port, @http.tls || HTTP.tls_config, @settings, quic, authority: authority) do |client|
+      answer.entered = true
       @last_protocol = "h3"
       @h3_requests = @h3_requests + 1
       answer.result = client.request(method, target, sent, body)
@@ -83,14 +87,30 @@ pub class AltSvcClient
         @fallbacks = @fallbacks + 1
         return tcp(method, url, headers, body, origin)
       end
+      @cache.worked(origin, choice)
       remember(origin, result)
       return result
     end
-    return result if result
+    return result if result.is_a?(Cancelled)
+    idempotent = method == "GET" || method == "HEAD" || method == "PUT" || method == "DELETE" || method == "OPTIONS" || method == "TRACE"
+    if result
+      refused = result.is_a?(Http3Error) && (result.unprocessed || result.code == Http3Error::VERSION_FALLBACK)
+      return result unless refused || idempotent
+      @fallbacks = @fallbacks + 1
+      return tcp(method, url, headers, body, origin)
+    end
     return connected if connected.is_a?(Cancelled)
-    return Http3Error.new(connected.code, connected.message) if connected.is_a?(QuicError)
-    return Http3Error.new(nil, "HTTP/3 connection closed before a response") if connected.is_a?(QuicCloseInfo)
-    Http3Error.new(nil, connected.message)
+    if answer.entered
+      unless idempotent
+        return Http3Error.new(connected.code, connected.message) if connected.is_a?(QuicError)
+        return Http3Error.new(connected.code, connected.reason, true, connected.remote) if connected.is_a?(QuicCloseInfo)
+        return Http3Error.new(nil, connected.message)
+      end
+    elsif !connected.is_a?(QuicCloseInfo)
+      @cache.broken(origin, choice, now)
+    end
+    @fallbacks = @fallbacks + 1
+    tcp(method, url, headers, body, origin)
   end
 
   def get(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError | Http3Error

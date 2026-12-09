@@ -79,7 +79,10 @@ build_and_run() {
     '== 421 removes and ignores the alternative' \
     '== always TCP: proxy, HTTP and IyiIO' \
     '== request methods and TCP options' \
-    '== alternative certificate checks the origin host'; do
+    '== alternative certificate checks the origin host' \
+    '== broken alternative and backoff' \
+    '== post-send failures and VERSION_FALLBACK' \
+    '== unprocessed request'; do
     if ! grep -qxF "$phrase" "$WORK/$name.out"; then
       echo "$name missing section: $phrase"
       return 1
@@ -91,4 +94,35 @@ build_and_run() {
 
 build_and_run plain || exit 1
 build_and_run release --release || exit 1
+
+echo '== negative control: ignoring the broken mark'
+mkdir -p "$WORK/broken/std"
+if ! python3 - "$REPO/src/std/alt_svc_client.iyi" "$WORK/broken/std/alt_svc_client.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = '      @cache.broken(origin, choice, now)'
+if source.count(old) != 1:
+    raise SystemExit('broken mark mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, '      nil'))
+PY
+then
+  echo 'could not create broken copy'
+  exit 1
+fi
+if ! IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-exercise" "$REPO/bench/std_alt_svc_client_exercise.iyi" >"$WORK/broken.build.log" 2>&1; then
+  echo 'broken copy did not compile'
+  tail -50 "$WORK/broken.build.log"
+  exit 1
+fi
+if "$WORK/broken-exercise" "$WORK/pki" </dev/null >"$WORK/broken.out" 2>&1; then
+  echo 'exercise accepted an ignored broken mark'
+  exit 1
+fi
+if ! grep -qF 'broken alternative tried again' "$WORK/broken.out"; then
+  echo 'broken copy failed at the wrong assertion'
+  cat "$WORK/broken.out"
+  exit 1
+fi
+echo 'ignored broken mark rejected at broken alternative tried again'
 echo 'ALL CHECKS PASSED'

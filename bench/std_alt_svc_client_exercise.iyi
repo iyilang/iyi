@@ -1,0 +1,198 @@
+# A TLS origin and an HTTP/3 alternative in one process. The PKI directory is
+# supplied by the driver; the bare self-host run reports its skipped sections.
+module bench/std_alt_svc_client_exercise
+
+import std/alt_svc::{AltSvc, AltSvcCache}
+import std/alt_svc_client::{AltSvcClient}
+import std/http::{HTTPClient, HTTPError, Request, Response, Server}
+import std/http3::{Http3Server, Http3Error, Http3Settings, QuicSettings}
+import std/socket::{IyiSocket, SocketError}
+import std/tls::{TlsConfig, TlsServerConfig}
+import std/x509::{Certificate}
+import std/file::{File}
+
+class TestClock
+  property now : Int64 = 0_i64
+end
+
+def check(ok : Bool, message : String) : Nil
+  raise "ASSERTION FAILED: #{message}" unless ok
+end
+
+def response(result : Response | Cancelled | SocketError | HTTPError | Http3Error, label : String) : Response
+  raise "ASSERTION FAILED: #{label}: #{result}" unless result.is_a?(Response)
+  result
+end
+
+def origin_answer(request : Request, alt_port : Int32) : Response
+  if request.path == "/advertise"
+    Response.new(200, "tcp-advertised", {"Alt-Svc" => AltSvc.h3(alt_port, 60_i64)})
+  elsif request.path == "/aged"
+    Response.new(200, "tcp-aged", {"Alt-Svc" => "h%33=\":\\#{alt_port}\"; ma=60", "Age" => "30"})
+  elsif request.path == "/redirect"
+    Response.new(302, "redirect", {"Location" => "/check"})
+  elsif request.path == "/encoding"
+    Response.new(200, request.header("accept-encoding") || "none")
+  elsif request.path == "/methods"
+    Response.new(200, "tcp|#{request.method}|#{request.body}", {"X-Method" => request.method})
+  else
+    Response.new(200, "tcp|#{request.path}")
+  end
+end
+
+def alternative_answer(request : Request, alt_port : Int32) : Response
+  if request.path == "/clear"
+    Response.new(200, "h3-clear", {"Alt-Svc" => "clear"})
+  elsif request.path == "/reject"
+    Response.new(421, "wrong origin", {"Alt-Svc" => AltSvc.h3(alt_port, 60_i64)})
+  elsif request.path == "/methods"
+    Response.new(200, "h3|#{request.method}|#{request.body}", {"X-Method" => request.method})
+  else
+    Response.new(200, "h3|#{request.header("alt-used")}|#{request.header("host")}|#{request.path}|#{request.query || ""}")
+  end
+end
+
+def run(directory : String) : Nil
+  roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls = TlsConfig.new
+  client_tls.roots = roots
+  client_tls.alpn = ["http/1.1"]
+  tcp_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  tcp_tls.alpn = ["http/1.1"]
+  h3_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  h3_tls.alpn = ["h3"]
+  quic = QuicSettings.new
+  quic.handshake_timeout_ms = 5000
+  quic.close_linger_ms = 100
+  h3 = Http3Server.bind("127.0.0.1", 0, h3_tls, Http3Settings.new, quic)
+  raise h3.message if h3.is_a?(SocketError)
+  h3_port = h3.local_port
+  tcp_listener = IyiSocket.listen("127.0.0.1", 0)
+  plain_listener = IyiSocket.listen("127.0.0.1", 0)
+  proxy_listener = IyiSocket.listen("127.0.0.1", 0)
+  base = "https://127.0.0.1:#{tcp_listener.local_port}"
+  origin = base
+  plain_base = "http://127.0.0.1:#{plain_listener.local_port}"
+  clock = TestClock.new
+  cache = AltSvcCache.new
+  http = HTTPClient.new(tls: client_tls, timeout_ms: 5000)
+  client = AltSvcClient.new(http, cache, Http3Settings.new, quic, -> { clock.now })
+  h3_done = false
+  proxy_request = ""
+
+  group do |g|
+    g.spawn(unit: :same) do
+      Server.serve(tcp_listener, tls: tcp_tls, workers: 1) { |request| origin_answer(request, h3_port) }
+      0
+    end
+    g.spawn(unit: :same) do
+      Server.serve(plain_listener, workers: 1) { |request| origin_answer(request, h3_port) }
+      0
+    end
+    g.spawn(unit: :same) do
+      result = h3.serve(connections: 9) { |request| alternative_answer(request, h3_port) }
+      check(!result.is_a?(Cancelled), "HTTP/3 server cancelled")
+      h3_done = true
+      0
+    end
+    g.spawn(unit: :same) do
+      socket = proxy_listener.accept.or_panic
+      while !proxy_request.includes?("\r\n\r\n")
+        piece = socket.read(4096).or_panic
+        break if piece.empty?
+        proxy_request = proxy_request + piece
+      end
+      socket.write("HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").or_panic
+      socket.close
+      proxy_listener.close
+      0
+    end
+
+    puts "== upgrade and origin authority"
+    first = response(client.get(base + "/advertise"), "advertise over TCP")
+    check(first.body == "tcp-advertised" && client.last_protocol == "tcp", "first request did not use TCP")
+    check(client.tcp_requests == 1 && client.h3_attempts == 0 && client.h3_requests == 0, "first request counters")
+    upgraded = response(client.get(base + "/facts?value=one", {"Alt-Used" => "wrong"}), "upgrade")
+    expected = "h3|127.0.0.1:#{h3_port}|127.0.0.1:#{tcp_listener.local_port}|/facts|value=one"
+    check(upgraded.body == expected, "HTTP/3 Alt-Used, origin authority or target differs: #{upgraded.body.inspect}")
+    check(client.last_protocol == "h3" && client.h3_attempts == 1 && client.h3_requests == 1, "upgrade counters")
+
+    puts "== clear"
+    cleared = response(client.get(base + "/clear"), "clear over h3")
+    check(cleared.body == "h3-clear" && client.cache.lookup(origin, clock.now).nil?, "clear did not remove the alternative")
+    after_clear = response(client.get(base + "/check"), "after clear")
+    check(after_clear.body == "tcp|/check" && client.last_protocol == "tcp" && client.h3_attempts == 2, "request after clear did not use TCP")
+
+    puts "== age, percent encoding, quoted pair and expiry"
+    response(client.get(base + "/aged"), "aged advertisement")
+    clock.now = 29999_i64
+    fresh = response(client.get(base + "/fresh"), "aged alternative still fresh")
+    check(fresh.body.starts_with?("h3|") && client.h3_attempts == 3, "aged alternative expired early or was not parsed")
+    clock.now = 30000_i64
+    expired = response(client.get(base + "/check"), "expired alternative")
+    check(expired.body == "tcp|/check" && client.h3_attempts == 3, "expired alternative offered")
+
+    puts "== 421 removes and ignores the alternative"
+    response(client.get(base + "/advertise"), "advertise before 421")
+    rejected = response(client.get(base + "/reject"), "421 retry")
+    check(rejected.status == 200 && rejected.body == "tcp|/reject", "421 was not retried over TCP")
+    check(client.cache.lookup(origin, clock.now).nil?, "421 response reinstalled its own alternative")
+    check(client.fallbacks == 1 && client.last_protocol == "tcp", "421 fallback counters")
+    after_421 = response(client.get(base + "/check"), "after 421")
+    check(after_421.body == "tcp|/check" && client.h3_attempts == 4, "removed 421 alternative tried again")
+
+    puts "== always TCP: proxy, HTTP and IyiIO"
+    response(client.get(base + "/advertise"), "advertise before bypasses")
+    attempts = client.h3_attempts
+    file_path = directory + "/upload.txt"
+    File.write(file_path, "stream body")
+    file = File.open(file_path)
+    streamed = response(client.post(base + "/methods", file), "IyiIO request")
+    file.close
+    check(streamed.body == "tcp|POST|stream body" && client.last_protocol == "tcp" && client.h3_attempts == attempts, "IyiIO was not sent over TCP")
+    cache.update(plain_base, [AltSvc.h3(h3_port, 60_i64)], clock.now)
+    plain = response(client.get(plain_base + "/check"), "plain HTTP request")
+    check(plain.body == "tcp|/check" && client.last_protocol == "tcp" && client.h3_attempts == attempts, "http URL attempted h3")
+    proxied_http = HTTPClient.new(tls: client_tls, timeout_ms: 5000, proxy: "127.0.0.1:#{proxy_listener.local_port}")
+    proxied = AltSvcClient.new(proxied_http, cache, Http3Settings.new, quic, -> { clock.now })
+    refused = proxied.get(base + "/check")
+    check(refused.is_a?(HTTPError) && refused.message.includes?("407"), "proxy refusal was not returned: #{refused}")
+    check(proxy_request.starts_with?("CONNECT 127.0.0.1:#{tcp_listener.local_port} HTTP/1.1\r\n"), "proxy did not receive CONNECT")
+    check(proxied.h3_attempts == 0 && proxied.tcp_requests == 1 && proxied.last_protocol == "tcp", "proxied request attempted h3")
+    proxied_http.close
+
+    puts "== request methods and TCP options"
+    head = response(client.head(base + "/methods"), "HEAD")
+    check(head.status == 200 && head.body.empty? && head.header("X-Method") == "HEAD", "HEAD response differs")
+    post = response(client.post(base + "/methods", "post"), "POST")
+    check(post.body == "h3|POST|post", "POST request differs")
+    put = response(client.put(base + "/methods", "put"), "PUT")
+    check(put.body == "h3|PUT|put", "PUT request differs")
+    deleted = response(client.delete(base + "/methods"), "DELETE")
+    check(deleted.body == "h3|DELETE|", "DELETE request differs")
+    patched = response(client.request("PATCH", base + "/methods", {} of String => String, "patch"), "PATCH")
+    check(patched.body == "h3|PATCH|patch", "request method differs")
+    check(client.h3_requests == 9 && client.h3_attempts == 9 && quic.handshake_timeout_ms == 5000, "request counters or caller QUIC settings changed")
+    plain_client = AltSvcClient.new(HTTPClient.new(tls: client_tls, timeout_ms: 5000))
+    redirect = response(plain_client.get(base + "/redirect"), "redirect")
+    check(redirect.status == 302 && redirect.body == "redirect", "TCP followed a redirect")
+    encoding = response(plain_client.get(base + "/encoding"), "encoding")
+    check(encoding.body == "none", "TCP requested decompression")
+
+    while !h3_done
+      sleep(1)
+    end
+    check(h3.stats.requests == 9, "HTTP/3 server request count differs")
+    http.close
+    tcp_listener.close
+    plain_listener.close
+    0
+  end
+end
+
+if Program.args.empty?
+  puts "SKIP: no test PKI directory was given; upgrade, clear, expiry, 421, TCP bypasses and request methods did not run"
+else
+  run(Program.args[0])
+end
+puts "ALL CHECKS PASSED"

@@ -652,6 +652,7 @@ def untrusted(directory : String) : Nil
     end
     0
   end
+  check(!state.server_seen, "untrusted handshake started server handler")
   puts "untrusted passed"
 end
 

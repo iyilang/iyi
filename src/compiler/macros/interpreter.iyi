@@ -43,6 +43,7 @@ pub class MacroFreeBinding
   # Per member of a tuple or union binding: the facts that let `<=` ask the member type
   # (macro_bindings.iyi keyed_binding). Empty when the caller keyed none.
   property member_facts : Array(MacroTypeFacts) = [] of MacroTypeFacts
+  property nilable : Bool? = nil
 
   def initialize(@name : String, @printed : String, @kind : String, @members : Array(String), @splat : Bool)
   end
@@ -146,6 +147,11 @@ pub class MacroInterpreter
     sized = binding.kind == "tuple" || binding.kind == "named_tuple"
     node = TypeNode.new(binding.printed, binding.members, sized)
     node.member_facts = binding.member_facts
+    unless binding.nilable.nil?
+      facts = MacroTypeFacts.new
+      facts.nilable = binding.nilable
+      node.facts = facts
+    end
     node
   end
 

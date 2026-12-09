@@ -37,9 +37,10 @@ src/compiler/backend/llvm/translate.iyi 66
 # file shrank: the file holds 13 nodes and every one matches; this row was 22 while the file held more
 src/compiler/backend/native.iyi 13
 src/compiler/command/daemon.iyi 87
-src/compiler/command/driver.iyi 268
-src/compiler/command/execute.iyi 29
-src/compiler/compiler.iyi 85
+src/compiler/command/driver.iyi 292
+src/compiler/command/execute.iyi 35
+src/compiler/command/test_runner.iyi 32
+src/compiler/compiler.iyi 86
 src/compiler/exception_handlers.iyi 24
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
@@ -127,12 +128,12 @@ src/compiler/macros/answers.iyi 18
 src/compiler/macros/ast.iyi 38
 src/compiler/macros/confinement.iyi 31
 src/compiler/macros/engine.iyi 59
-src/compiler/macros/interpreter.iyi 107
+src/compiler/macros/interpreter.iyi 108
 src/compiler/macros/macro_parser.iyi 38
 src/compiler/macros/methods.iyi 45
 src/compiler/macros/site_scan.iyi 46
 src/compiler/macros/target_flags.iyi 37
-src/compiler/macros/type_facts.iyi 33
+src/compiler/macros/type_facts.iyi 34
 src/compiler/native/aarch64/abi.iyi 10
 src/compiler/native/aarch64/asm.iyi 73
 # file shrank: the file holds 56 nodes and every one matches; this row was 65 while the file held more
@@ -209,7 +210,7 @@ src/compiler/semantic/inline_macros.iyi 70
 src/compiler/semantic/instance_vars.iyi 111
 src/compiler/semantic/lib_call.iyi 54
 src/compiler/semantic/literal_expander.iyi 77
-src/compiler/semantic/macro_bindings.iyi 23
+src/compiler/semantic/macro_bindings.iyi 24
 src/compiler/semantic/main_visitor.iyi 649
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
@@ -380,7 +381,7 @@ src/std/parallel.iyi 43
 src/std/password.iyi 57
 src/std/path.iyi 89
 src/std/png.iyi 117
-src/std/process.iyi 98
+src/std/process.iyi 99
 src/std/qpack.iyi 77
 src/std/quic.iyi 341
 src/std/random.iyi 79

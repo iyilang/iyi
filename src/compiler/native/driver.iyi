@@ -642,13 +642,34 @@ pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifie
 end
 
 # A native program: the program's module and the runtime module each compile to an object by this backend, and
-# the linker writes the executable from them; on x86_64 Linux a program that calls C beyond the C subset, or names a
-# library, is linked with libc by the host's C compiler driver (link_native_objects). A refusal or link error comes
-# back as its reason, which names the function, object, symbol or library.
+# the linker writes the executable from them; on x86_64 Linux a program that calls C beyond the C subset, names a
+# library, or calls a `pthread_` function from its own code (ir_thread_call) is linked with libc by the host's C
+# compiler driver (link_native_objects). A refusal or link error comes back as its reason, which names the function,
+# object, symbol or library.
 pub def link_native_program(mod : Module, runtime : Module, identifier : String, libraries : Array(String) = [] of String) : LinkedImage | String
   objects = native_program_objects(mod, runtime)
   return objects.as(String) if objects.is_a?(String)
-  link_native_objects(mod, objects.as(Array(ObjectFile)), identifier, libraries_of(mod, libraries))
+  link_native_objects(mod, objects.as(Array(ObjectFile)), identifier, libraries_of(mod, libraries), [] of String, ir_thread_call(mod))
+end
+
+# The first `pthread_` function a function of `mod` calls, other than the runtime's own thread start and join
+# (IyiThread.start_by_libc, IyiThread#join), whose calls the C subset's thread functions serve; nil when there is none.
+# IR given to the tool carries no typing, so this reads the calls the program makes, where a source build reads
+# SemanticProgram#iyi_libc_thread_call.
+pub def ir_thread_call(mod : Module) : String?
+  found : String? = nil
+  mod.functions.each do |fn|
+    next if fn.declaration? || !found.nil?
+    next if fn.name.starts_with?("*IyiThread::start_by_libc<") || fn.name.starts_with?("*IyiThread#join") # ir-runtime-thread-callers
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        next unless found.nil? && (inst.op == Op::Call || inst.op == Op::Invoke) && !inst.args.empty?
+        callee = inst.args[0]
+        found = callee.as(Function).name if callee.is_a?(Function) && callee.as(Function).name.starts_with?("pthread_")
+      end
+    end
+  end
+  found
 end
 
 # Object bytes for the Mach-O writer.

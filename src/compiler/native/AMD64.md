@@ -1201,14 +1201,17 @@ file, read and written by that host alone:
   the import and `iyi-compile-native --target`, each a static ELF that runs
   equal to the hosted executable; the parser and the parser exercise agree
   with their hosted twins over the source corpus; a program that calls
-  `getppid` (outside the C subset) links libc and prints as the hosted build
-  does; an aarch64 Linux module is refused for this target by its target, on
-  every host; no host tool runs for a program that calls nothing beyond the
-  C subset. The floor's own check is tried on copies each run (a lowered
-  row, a program below its row, a missing row). Five mutations: the runtime
-  compiled under its own target lines, the entry `main` in place of `_start`,
-  a named library left off the libc link, the linker's symbols not declared
-  for asm templates, and any Linux module taken for an x86_64 Linux program.
+  `getppid` (outside the C subset), and one that calls `pthread_create`
+  itself, each link libc from their imported IR and print as the hosted
+  build does; an aarch64 Linux module is refused for this target by its
+  target, on every host; no host tool runs for a program that calls nothing
+  beyond the C subset. The floor's own check is tried on copies each run (a
+  lowered row, a program below its row, a missing row). Six mutations: the
+  runtime compiled under its own target lines, the entry `main` in place of
+  `_start`, a named library left off the libc link, a program's own
+  `pthread_create` in its IR taken for the runtime's, the linker's symbols not
+  declared for asm templates, and any Linux module taken for an x86_64 Linux
+  program.
 - `bench/selfhost_pipeline_exercise.sh`, step 3b: the typed pipeline's 370
   fixtures, hello and parse built for the target. With the C subset, 314
   fixtures and hello run equal; one fixture stops at the link, which names

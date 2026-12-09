@@ -28,3 +28,15 @@ pub class Open
     3
   end
 end
+
+class Late
+  def a : Int32
+    1
+  end
+end
+
+pub class Late
+  def b : Int32
+    2
+  end
+end

@@ -1328,6 +1328,8 @@ echo "== 4i-b2. Checks hosted makes of code nothing uses, and an instance variab
 #   - `private` on a trait: top_level_visitor.cr visit(VisibilityModifier);
 #   - a selective import of a name its module does not mark `pub`: top_level_visitor.cr visit(UsingDecl), R-2b;
 #   - `.or` and `!` on a value with no error member, in a def nothing calls: check_error_union_operand.
+#   - a type its unit declares unmarked and then reopens `pub`: still private, so no lookup finds it, though its
+#     name is exported and the import is not refused (top_level_visitor.cr sets `private` and never back).
 # The port refuses each with the same sentence. Each mutation below accepts one again.
 while IFS='|' read -r bad text; do
   [ -n "$bad" ] || continue
@@ -1348,6 +1350,7 @@ pipeline_check_private_trait|can't apply visibility modifier
 pipeline_check_import_unexported|PipelineCheckExports::Lib does not export `Inner`, `Util`. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)
 pipeline_check_or_no_error|`.or` has no error to recover: no member of Int32 implements `Error`. `.or` is for a union with an error member — see SPEC.md III.1.3
 pipeline_check_bang_no_error|`!` has no error to propagate: no member of Int32 implements `Error`. `!` is for a union with an error member — see SPEC.md III.1
+pipeline_check_import_reopened_late|undefined constant Late
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
   "          return \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\"" '          return nil' -- \
@@ -1377,6 +1380,9 @@ fi
 prove_mutation "a unit's exports are its types that are not private" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return unit.exported_names.includes?(name) if unit.iyi_unit' '    return !found.private? if unit.iyi_unit' -- \
   builds_mutation_check pipeline_import_reopened_pub "does not export \`Shown\`, \`Mode\`" || status=1
+prove_mutation "a \`pub\` reopening makes a private type public again" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if (vis = node.visibility) && !type.private?' '    if vis = node.visibility' -- \
+  after_typing_mutation_check pipeline_check_import_reopened_late "undefined constant Late" || status=1
 # Instance and class variables declared with a Pointer type and never read or written hold no value the unsafe check
 # refuses (hosted types the declaration Nil and leaves its `@p` or `@@p` untyped, main_visitor.cr 474-492): both
 # build pipeline_unsafe_ivar_decl. Each mutation reads one of the two declarations as a value again.

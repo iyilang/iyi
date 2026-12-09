@@ -4762,7 +4762,9 @@ pub class TopLevelVisitor < Visitor
     if loc = node.location
       type.add_location(loc)
     end
-    if vis = node.visibility
+    # Hosted sets a type private and never back (top_level_visitor.cr 231, 653, 2351): a `pub` reopening of a
+    # type its unit first declared unmarked leaves it private.
+    if (vis = node.visibility) && !type.private?
       type.visibility = vis
     end
     record_export(scope, name, node.visibility)
@@ -5033,7 +5035,9 @@ pub class TopLevelVisitor < Visitor
     if loc = node.location
       type.add_location(loc)
     end
-    if vis = node.visibility
+    # Hosted sets a type private and never back (top_level_visitor.cr 231, 653, 2351): a `pub` reopening of a
+    # type its unit first declared unmarked leaves it private.
+    if (vis = node.visibility) && !type.private?
       type.visibility = vis
     end
     record_export(scope, name, node.visibility)
@@ -6524,7 +6528,9 @@ pub class TopLevelVisitor < Visitor
     if loc = node.location
       enum_type.add_location(loc)
     end
-    if vis = node.visibility
+    # Hosted sets a type private and never back (top_level_visitor.cr 231, 653, 2351): a `pub` reopening of a
+    # type its unit first declared unmarked leaves it private.
+    if (vis = node.visibility) && !enum_type.private?
       enum_type.visibility = vis
     end
     record_export(scope, name, node.visibility)

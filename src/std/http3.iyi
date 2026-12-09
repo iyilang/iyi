@@ -547,9 +547,16 @@ class H3Exchange
     closed_error(error.message)
   end
 
+  # A connection that closed first: a request the GOAWAY made unprocessed is a
+  # stream error with REQUEST_REJECTED, so it can be retried elsewhere, and any
+  # other request sees the connection's close.
   private def closed_error(message : String) : Http3Error
-    info = @connection.transport.close_info
-    error = info ? Http3Error.new(info.code, message, true, info.remote) : Http3Error.new(nil, message, true, false)
+    if @connection.session.unprocessed?(@id)
+      error = Http3Error.new(Http3Error::REQUEST_REJECTED, "request was not processed before GOAWAY", false, true, true)
+    else
+      info = @connection.transport.close_info
+      error = info ? Http3Error.new(info.code, message, true, info.remote) : Http3Error.new(nil, message, true, false)
+    end
     @failure = error
     error
   end

@@ -220,7 +220,7 @@ src/compiler/semantic/method_lookup.iyi 45
 src/compiler/semantic/new.iyi 31
 src/compiler/semantic/normalizer.iyi 81
 src/compiler/semantic/recursive_struct_checker.iyi 14
-src/compiler/semantic/restrictions.iyi 62
+src/compiler/semantic/restrictions.iyi 64
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
@@ -271,7 +271,7 @@ src/compiler/types/restrictions.iyi 22
 src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 58
 src/compiler/types/types.iyi 267
-src/compiler/types/unification.iyi 19
+src/compiler/types/unification.iyi 20
 src/iyi/array.iyi 118
 src/iyi/atomic.iyi 10
 src/iyi/chaos.iyi 0

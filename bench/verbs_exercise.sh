@@ -1367,6 +1367,26 @@ if [ "$crlf_code" -eq 0 ] && cmp -s "$WORK/crlfusing/app/main.iyi" "$WORK/crlfus
 else
   echo "  fix of a using in a CRLF file (exit $crlf_code):"; sed 's/^/    /' "$WORK/crlfusing.txt" | head -3; status=1
 fi
+# A type declared with its package module's own name is the module's type,
+# not the module by its old spelling: `check` warned on the declaration and
+# `fix` rewrote it to `pub struct Ownname::Fraction`, which broke the file
+# importing it (#318). A real old-spelling reference is still rewritten.
+mkdir -p "$WORK/ownname"
+printf 'module ownname\n' > "$WORK/ownname/iyi.mod"
+printf 'module fraction\n\npub struct Fraction\n  getter top : Int64\n\n  def initialize(@top : Int64)\n  end\nend\n' > "$WORK/ownname/fraction.iyi"
+printf 'import fraction::{Fraction}\n\nputs Fraction.new(3_i64).top\n' > "$WORK/ownname/main.iyi"
+printf 'import fraction\n\nputs ::Fraction::Fraction.new(4_i64).top\n' > "$WORK/ownname/old.iyi"
+cp "$WORK/ownname/fraction.iyi" "$WORK/ownname.want"
+(cd "$WORK/ownname" && "$IYI" check fraction.iyi && "$IYI" fix fraction.iyi old.iyi) > "$WORK/ownname.txt" 2>&1; ownname_code=$?
+if [ "$ownname_code" -eq 0 ] && ! grep -q "Warning" "$WORK/ownname.txt" &&
+   cmp -s "$WORK/ownname/fraction.iyi" "$WORK/ownname.want" &&
+   grep -qF 'puts ::Ownname::Fraction::Fraction.new' "$WORK/ownname/old.iyi" &&
+   [ "$(cd "$WORK/ownname" && "$IYI" run main.iyi 2>&1)" = "3" ] &&
+   [ "$(cd "$WORK/ownname" && "$IYI" run old.iyi 2>&1)" = "4" ]; then
+  echo "  a type named like its package module: no warning, fix leaves it, and an old spelling is still fixed"
+else
+  echo "  a type named like its package module (exit $ownname_code):"; sed 's/^/    /' "$WORK/ownname.txt" | head -6; status=1
+fi
 # And the flag that was being dropped is read now, from either side.
 if "$IYI" fix good.iyi --json | head -1 | grep -q '^{'; then
   echo "  fix reads --json after the file, too"

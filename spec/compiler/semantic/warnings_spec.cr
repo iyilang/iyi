@@ -34,6 +34,19 @@ describe "Semantic: warnings" do
         end
         CODE
         "warning in line 5\nWarning: Deprecated Foo."
+
+      # iyi: and inside a namespace, which a lookup from the root never found.
+      assert_warning <<-CODE,
+        module Outer
+          @[Deprecated]
+          class Foo
+          end
+
+          class Bar < Foo
+          end
+        end
+        CODE
+        "warning in line 6\nWarning: Deprecated Outer::Foo."
     end
 
     it "doesn't check superclass when the class is deprecated" do

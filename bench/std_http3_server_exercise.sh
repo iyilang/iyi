@@ -68,7 +68,7 @@ full() {
   if ! guard 900 "$WORK/$name.bin" "$WORK/pki" </dev/null >"$WORK/$name.out" 2>&1; then
     cat "$WORK/$name.out"; return 1
   fi
-  for section in 'F3 admission' 'F15 within limit' 'F15 past limit' 'F27 oversized String' 'F35 buffered cap' 'F28 early stop' 'F16 unread FIN retirement'; do
+  for section in 'F3 admission' 'F15 within limit' 'F15 past limit' 'F27 oversized String' 'F35 buffered cap' 'F28 early stop' 'F16 unread FIN retirement' 'F11 source close' 'F23 response fields' 'F24 response status' 'F25 content lengths' 'F25 streamed lengths' 'F36 raw 205'; do
     if ! grep -qE "^${section}: .*: PASS$" "$WORK/$name.out"; then
       echo "$name: missing $section PASS"
       cat "$WORK/$name.out"
@@ -96,7 +96,7 @@ start_job plain full plain
 build release --release || abort 'release build failed'
 start_job release full release
 
-for name in early-stop declared; do
+for name in early-stop declared source-close status; do
   mkdir -p "$WORK/broken-$name/std"
   python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-$name/std/http3.iyi" "$name" <<'PY' || abort "could not create broken $name copy"
 import sys
@@ -117,6 +117,15 @@ if name == 'early-stop':
           exchange.stop(Http3Error::NO_ERROR)
         end
 '''
+elif name == 'source-close':
+    old, new = '    defer close_answer_source(source)\n', ''
+elif name == 'status':
+    old = '''    if response.status < 200 || response.status > 599
+      exchange.reset(Http3Error::INTERNAL_ERROR)
+      return
+    end
+'''
+    new = ''
 else:
     old = '''    if declared && declared > limit
       exchange.stop(Http3Error::NO_ERROR)
@@ -133,6 +142,8 @@ PY
 done
 start_job early-stop negative broken-early-stop early-response 'F28: upload was not stopped before response backpressure'
 start_job declared negative broken-declared oversized-string 'F27: declared oversized String was not rejected before the handler'
+start_job source-close negative broken-source-close source-close 'F11: HEAD response sources were not all closed'
+start_job status negative broken-status response-validation 'F24: invalid final status was not reset before its head'
 
 status=0
 for name in "${JOBS[@]}"; do wait "${PIDS[$name]}" || status=1; done

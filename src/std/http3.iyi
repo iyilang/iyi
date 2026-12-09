@@ -520,41 +520,119 @@ class H3Connection
   end
 
   # The response's head, then its body unless the request was HEAD or the status
-  # has none: the body is the given string, the source's bytes, or what the
-  # handler's block writes as it goes. The stream then ends.
+  # has none. A handler that answers Response.upgrade over HTTP/3 has already run,
+  # and the client may send the request again over HTTP/1.1: decide an upgrade
+  # before acting on the request.
   private def answer(exchange : H3Exchange, response : Response, head : Bool) : Nil
+    source = response.source
+    defer close_answer_source(source)
     if response.takeover
       exchange.reset(Http3Error::VERSION_FALLBACK)
       return
     end
-    source = response.source
-    writer = response.writer
-    length = nil.as(Int64?)
-    if source.nil? && writer.nil?
-      length = response.body.bytesize.to_i64
-    elsif declared = response.header("content-length")
-      length = HTTP.content_length(declared)
-    end
-    sent = exchange.write_head(HTTPFields.answer_fields(response, length, head))
-    exchange.reset(Http3Error::INTERNAL_ERROR) if sent.is_a?(Http3Error)
-    unless sent.nil?
+    if response.status < 200 || response.status > 599
+      exchange.reset(Http3Error::INTERNAL_ERROR)
       return
     end
-    unless head || HTTP.bodiless?(response.status)
-      output = BodyWriter.new(BodySink.new { |text| exchange.write_body(text) }, false)
+    bodiless = head || HTTP.bodiless?(response.status) || response.status == 205
+    lengths = [] of Int64
+    unless valid_answer_headers?(response, lengths)
+      exchange.reset(Http3Error::INTERNAL_ERROR)
+      return
+    end
+    declared = lengths.empty? ? nil : lengths[0]
+    if (response.status == 204 && !declared.nil?) || (response.status == 205 && declared && declared != 0_i64)
+      exchange.reset(Http3Error::INTERNAL_ERROR)
+      return
+    end
+    writer = response.writer
+    length = nil.as(Int64?)
+    if response.status == 205
+      length = 0_i64
+    elsif source.nil? && writer.nil?
+      length = response.body.bytesize.to_i64
+      if !bodiless && declared && declared != length
+        exchange.reset(Http3Error::INTERNAL_ERROR)
+        return
+      end
+    else
+      length = declared
+    end
+    fields = HTTPFields.answer_fields(response, length, head)
+    fields.each do |field|
+      next if field.name == ":status"
+      if HTTPFields.field_flaw(field) || Http3Message.field_context_flaw(field, 1)
+        exchange.reset(Http3Error::INTERNAL_ERROR)
+        return
+      end
+    end
+    sent = exchange.write_head(fields)
+    exchange.reset(Http3Error::INTERNAL_ERROR) if sent.is_a?(Http3Error)
+    return unless sent.nil?
+    unless bodiless
+      output = BodyWriter.new(BodySink.new { |text| write_answer_body(exchange, text, declared) }, false)
       if source
         while true
           piece = source.read_bytes(16384)
           break if piece.bytesize == 0
           break unless output.write(piece).nil?
         end
-        source.close
       elsif writer
         writer.call(output)
       else
         output.write(response.body)
       end
-      output.finish
+      return unless output.finish.nil?
+    end
+    finish_answer(exchange, declared, bodiless)
+  end
+
+  private def close_answer_source(source : IyiIO?) : Nil
+    source.close if source
+  end
+
+  private def valid_answer_field?(name : String, value : String, lengths : Array(Int64)) : Bool
+    return false unless HTTP.token?(name)
+    return false if HTTP.has_break?(value) || HTTP.control?(value)
+    lower = name.downcase
+    return false if lower == "te" || lower == "transfer-encoding"
+    if lower == "content-length"
+      length = HTTP.content_length(value)
+      return false if length.nil?
+      return false if !lengths.empty? && lengths[0] != length
+      lengths << length if lengths.empty?
+    end
+    true
+  end
+
+  private def valid_answer_headers?(response : Response, lengths : Array(Int64)) : Bool
+    response.headers.each do |name, value|
+      return false unless valid_answer_field?(name, value, lengths)
+    end
+    if apart = response.apart
+      apart.each do |name, values|
+        return false unless HTTP.token?(name)
+        return false if name.downcase == "te" || name.downcase == "transfer-encoding"
+        values.each do |value|
+          return false unless valid_answer_field?(name, value, lengths)
+        end
+      end
+    end
+    true
+  end
+
+  private def write_answer_body(exchange : H3Exchange, text : String, declared : Int64?) : Int32 | Cancelled | SocketError
+    if declared && text.bytesize.to_i64 > declared - exchange.body_sent
+      exchange.reset(Http3Error::INTERNAL_ERROR)
+      return SocketError.layered("write an HTTP/3 answer", "body exceeds content-length")
+    end
+    exchange.write_body(text)
+  end
+
+  private def finish_answer(exchange : H3Exchange, declared : Int64?, bodiless : Bool) : Nil
+    if !bodiless && declared && exchange.body_sent != declared
+      exchange.reset(Http3Error::INTERNAL_ERROR)
+      return
     end
     exchange.finish
     nil

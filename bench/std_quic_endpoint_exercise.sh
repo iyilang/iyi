@@ -214,6 +214,12 @@ else
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" full-s3 --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" full-iyi1 --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" full-iyi3 --peer "$WORK/quic-endpoint-peer"
+  for role in full-s1 full-s3; do
+    for initiator in aioquic iyi; do
+      "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" "$role" --peer "$WORK/quic-endpoint-peer" --no-loss --update "$initiator"
+      "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" "$role" --peer "$WORK/quic-endpoint-peer" --update "$initiator"
+    done
+  done
 
   # N1 loses retransmission. The handshake must finish, a stream must make
   # partial progress, and the full echo must remain incomplete after a loss.

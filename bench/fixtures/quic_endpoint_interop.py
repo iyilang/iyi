@@ -11,9 +11,11 @@ import tempfile
 from pathlib import Path
 
 import aioquic
+from aioquic import tls
 from aioquic.asyncio import QuicConnectionProtocol, connect, serve
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import ConnectionTerminated, HandshakeCompleted, StreamDataReceived
+from aioquic.quic.logger import QuicLogger
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -89,6 +91,15 @@ class Relay(asyncio.DatagramProtocol):
         self.d1_indices = {"client": [], "server": []}
         self.held = {"client": None, "server": None}
         self.reordered = {"client": 0, "server": 0}
+        self.phase_watch = None
+        self.phase_crossing = None
+
+    def watch_phase(self, direction, observer, sender_is_aioquic, after, on_hold=None):
+        self.phase_watch = {
+            "direction": direction, "observer": observer,
+            "sender_is_aioquic": sender_is_aioquic, "after": after,
+            "on_hold": on_hold, "held": None,
+        }
 
     def release(self, direction):
         pending = self.held[direction]
@@ -133,6 +144,34 @@ class Relay(asyncio.DatagramProtocol):
             self.drops[drop_key] += 1
             self.d1_indices[direction].append(short_index)
             return
+        watch = self.phase_watch
+        if watch and short and data[0] & 0x80 == 0 and direction == watch["direction"] and short_index >= watch["after"]:
+            protocol = watch["observer"].protocol
+            if protocol is not None:
+                pair = protocol._quic._cryptos[tls.Epoch.ONE_RTT]
+                context = pair.send if watch["sender_is_aioquic"] else pair.recv
+                try:
+                    unmasked, _ = context.hp.remove(data, 9)
+                    phase = 1 if unmasked[0] & 0x04 else 0
+                except ValueError:
+                    phase = None
+                if phase is not None:
+                    pending = watch["held"]
+                    if pending is None and phase == context.key_phase:
+                        watch["held"] = (data, target, phase, short_index)
+                        if watch["on_hold"]:
+                            asyncio.get_running_loop().call_soon(watch["on_hold"])
+                        return
+                    if pending and phase != pending[2]:
+                        self.transport.sendto(data, target)
+                        self.transport.sendto(pending[0], pending[1])
+                        self.phase_crossing = {
+                            "direction": direction, "forwarded_phase": phase,
+                            "late_phase": pending[2], "held_at": pending[3],
+                            "new_at": short_index,
+                        }
+                        self.phase_watch = None
+                        return
         # R1 is an explicit deterministic reorder in addition to the
         # plan's loss schedules: hold each 17th short datagram after the
         # first 20, then send the next datagram ahead of it, at most 12
@@ -148,7 +187,7 @@ class Relay(asyncio.DatagramProtocol):
             self.transport.sendto(data, target)
 
     def report(self):
-        return {"drops": self.drops, "short_datagrams": self.short, "reordered": self.reordered}
+        return {"drops": self.drops, "short_datagrams": self.short, "reordered": self.reordered, "phase_crossing": self.phase_crossing}
 
 
 async def open_relay(server, schedules):
@@ -204,12 +243,15 @@ class Observer:
         self.handshakes = []
         self.terminations = []
         self.terminated = asyncio.Event()
+        self.protocol = None
+        self.update_at = None
 
 
 class ObservedProtocol(QuicConnectionProtocol):
     def __init__(self, quic, *, observer, stream_handler=None):
         super().__init__(quic, stream_handler=stream_handler)
         self.observer = observer
+        observer.protocol = self
 
     def quic_event_received(self, event):
         super().quic_event_received(event)
@@ -536,12 +578,50 @@ def check_loss_stats(stats, client):
         assert stats["pto_count"] >= 1 or stats["crypto_retransmit_bytes"] > 0, stats
 
 
-async def full_s1(peer, loss=True, negative=None):
+def qlog_key_updates(logger, is_client):
+    # Each aioquic phase change logs both traffic secrets. Counting only
+    # the local send secret counts the phase transition once.
+    label = ("client" if is_client else "server") + "_1rtt_secret"
+    result = {"local": 0, "remote": 0}
+    traces = logger.to_dict()["traces"]
+    assert len(traces) == 1, f"expected one aioquic trace: {len(traces)}"
+    for event in traces[0]["events"]:
+        data = event["data"]
+        if event["name"] == "quic:key_updated" and data.get("key_type") == label:
+            if data.get("trigger") == "local_update":
+                result["local"] += 1
+            elif data.get("trigger") == "remote_update":
+                result["remote"] += 1
+    return result
+
+
+def initiate_aioquic_update(observer, relay, direction, loss):
+    protocol = observer.protocol
+
+    def update():
+        protocol.request_key_update()
+        # Ensure a new-phase packet is sent even when only ACKs are pending.
+        protocol._quic.send_ping(0x5149)
+        protocol.transmit()
+
+    if loss:
+        # Retain one authenticated-header old-phase datagram, trigger the
+        # update, then forward the first new-phase datagram ahead of it.
+        relay.watch_phase(direction, observer, True, 0, update)
+        protocol._quic.send_ping(0x5148)
+        protocol.transmit()
+    else:
+        update()
+
+
+async def full_s1(peer, loss=True, negative=None, update=None):
     with tempfile.TemporaryDirectory(prefix="iyi-quic-full-s1-") as tmp:
         root, cert, key = write_certificates(tmp)
         server_config, _ = configs(root, cert, key)
         server_config.max_stream_data = 32768
         server_config.max_data = 65536
+        logger = QuicLogger() if update else None
+        server_config.quic_logger = logger
         observer = Observer()
         echoed = {}
         received_sizes = {}
@@ -550,10 +630,17 @@ async def full_s1(peer, loss=True, negative=None):
         async def echo_stream(reader, writer):
             stream_id = writer.get_extra_info("stream_id")
             data = bytearray()
-            while chunk := await reader.read(8192):
+            while True:
+                take = min(8192, 131072 - len(data)) if update == "aioquic" and stream_id == 0 and len(data) < 131072 else 8192
+                chunk = await reader.read(take)
+                if not chunk:
+                    break
                 data.extend(chunk)
                 received_sizes[stream_id] = len(data)
                 writer.write(chunk)
+                if update == "aioquic" and stream_id == 0 and len(data) == 131072 and observer.update_at is None:
+                    observer.update_at = len(data)
+                    initiate_aioquic_update(observer, relay, "server", loss)
                 await writer.drain()
             writer.write_eof()
             echoed[stream_id] = expected_transfer(bytes(data))
@@ -584,10 +671,12 @@ async def full_s1(peer, loss=True, negative=None):
         server = await serve("127.0.0.1", 0, configuration=server_config, create_protocol=protocol, stream_handler=stream_handler)
         server_address = server._transport.get_extra_info("sockname")
         transport, relay, address = await open_relay(server_address, {"H1", "H2", "D1", "R1"} if loss else set())
+        if loss and update == "iyi":
+            relay.watch_phase("client", observer, False, 120)
         process = None
         try:
             process = await asyncio.create_subprocess_exec(
-                peer, "client", address[0], str(address[1]), "localhost", str(root), "12000", "classic", "full1",
+                peer, "client", address[0], str(address[1]), "localhost", str(root), "12000", "classic", "full1", "128" if update == "iyi" else "0",
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
             first = await process.stdout.readline()
@@ -624,7 +713,18 @@ async def full_s1(peer, loss=True, negative=None):
             if loss:
                 check_relay(relay)
                 check_loss_stats(stats, True)
-            print(json.dumps({"scenario": "full-s1", "transfers": result, "stats": stats, **relay.report()}, sort_keys=True), flush=True)
+            report = {"scenario": "full-s1", "transfers": result, "stats": stats, **relay.report()}
+            if update:
+                if loss:
+                    assert relay.phase_crossing is not None, f"update did not cross an old-phase datagram: {relay.report()}"
+                counts = qlog_key_updates(logger, False)
+                if update == "aioquic":
+                    assert observer.update_at == 131072 and counts["local"] >= 1, (observer.update_at, counts)
+                    assert stats["key_updates"] >= 1, stats
+                else:
+                    assert stats["key_updates"] >= 2 and counts["remote"] >= 2, (stats, counts)
+                report.update({"initiator": update, "aioquic_updates": counts, "update_at_bytes": observer.update_at})
+            print(json.dumps(report, sort_keys=True), flush=True)
         finally:
             if process and process.returncode is None:
                 process.kill()
@@ -638,12 +738,14 @@ async def full_s1(peer, loss=True, negative=None):
                 await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def full_s3(peer, loss=True):
+async def full_s3(peer, loss=True, update=None):
     with tempfile.TemporaryDirectory(prefix="iyi-quic-full-s3-") as tmp:
         root, cert, key = write_certificates(tmp)
         _, client_config = configs(root, cert, key)
         client_config.max_stream_data = 32768
         client_config.max_data = 65536
+        logger = QuicLogger() if update else None
+        client_config.quic_logger = logger
         observer = Observer()
         uni_reply = asyncio.get_running_loop().create_future()
         tasks = []
@@ -660,7 +762,7 @@ async def full_s3(peer, loss=True):
             return ObservedProtocol(quic, observer=observer, stream_handler=stream_handler)
 
         process = await asyncio.create_subprocess_exec(
-            peer, "server", "127.0.0.1", str(cert), str(key), "12000", "full3",
+            peer, "server", "127.0.0.1", str(cert), str(key), "12000", "full3", "128" if update == "iyi" else "0",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         transport = None
@@ -669,6 +771,8 @@ async def full_s3(peer, loss=True):
             assert port_line.startswith(b"PORT "), f"server did not print port: {port_line!r}"
             server = ("127.0.0.1", int(port_line.split()[1]))
             transport, relay, address = await open_relay(server, {"H1", "H2", "D1", "R1"} if loss else set())
+            if loss and update == "iyi":
+                relay.watch_phase("server", observer, False, 120)
             async with connect(address[0], address[1], configuration=client_config, create_protocol=protocol, stream_handler=stream_handler) as client:
                 line = await process.stdout.readline()
                 assert line.strip() == b"HANDSHAKE", f"server handshake did not complete: {line!r}"
@@ -679,9 +783,19 @@ async def full_s3(peer, loss=True):
                 async def exchange(reader, writer, payload):
                     writer.write(payload)
                     writer.write_eof()
-                    received = await reader.read()
+                    received = bytearray()
+                    stream_id = writer.get_extra_info("stream_id")
+                    while True:
+                        take = min(8192, 131072 - len(received)) if update == "aioquic" and stream_id == 0 and len(received) < 131072 else 8192
+                        chunk = await reader.read(take)
+                        if not chunk:
+                            break
+                        received.extend(chunk)
+                        if update == "aioquic" and stream_id == 0 and len(received) == 131072 and observer.update_at is None:
+                            observer.update_at = len(received)
+                            initiate_aioquic_update(observer, relay, "client", loss)
                     assert received == payload, f"echo incomplete: {len(received)} of {len(payload)}"
-                    return expected_transfer(received)
+                    return expected_transfer(bytes(received))
 
                 uni.write(full_pattern(8192, 59))
                 uni.write_eof()
@@ -711,7 +825,18 @@ async def full_s3(peer, loss=True):
             if loss:
                 check_relay(relay)
                 check_loss_stats(stats, False)
-            print(json.dumps({"scenario": "full-s3", "transfers": result, "server_transfers": server_transfers, "stats": stats, **relay.report()}, sort_keys=True), flush=True)
+            report = {"scenario": "full-s3", "transfers": result, "server_transfers": server_transfers, "stats": stats, **relay.report()}
+            if update:
+                if loss:
+                    assert relay.phase_crossing is not None, f"update did not cross an old-phase datagram: {relay.report()}"
+                counts = qlog_key_updates(logger, True)
+                if update == "aioquic":
+                    assert observer.update_at == 131072 and counts["local"] >= 1, (observer.update_at, counts)
+                    assert stats["key_updates"] >= 1, stats
+                else:
+                    assert stats["key_updates"] >= 2 and counts["remote"] >= 2, (stats, counts)
+                report.update({"initiator": update, "aioquic_updates": counts, "update_at_bytes": observer.update_at})
+            print(json.dumps(report, sort_keys=True), flush=True)
         finally:
             if process.returncode is None:
                 process.kill()
@@ -788,6 +913,7 @@ def main():
     ])
     parser.add_argument("--peer")
     parser.add_argument("--no-loss", action="store_true")
+    parser.add_argument("--update", choices=["aioquic", "iyi"])
     args = parser.parse_args()
     if args.mode == "selftest":
         run = relay_selftest()
@@ -795,11 +921,11 @@ def main():
         if not args.peer:
             parser.error("--peer is required for interoperability")
         if args.mode == "full-s1":
-            run = full_s1(args.peer, not args.no_loss)
+            run = full_s1(args.peer, not args.no_loss, update=args.update)
         elif args.mode in ("negative-n1", "negative-n3"):
             run = full_s1(args.peer, True, args.mode[-2:])
         elif args.mode == "full-s3":
-            run = full_s3(args.peer, not args.no_loss)
+            run = full_s3(args.peer, not args.no_loss, update=args.update)
         elif args.mode in ("full-iyi1", "full-iyi3"):
             run = full_iyi(args.peer, "full1" if args.mode == "full-iyi1" else "full3", not args.no_loss)
         else:

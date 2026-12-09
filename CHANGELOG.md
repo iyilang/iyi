@@ -42,6 +42,53 @@
   build there. A `--stub-refused` build's stub writes its message with
   ucrtbase's `_write` on Windows, where there is no `write`.
 
+- **The self-hosted compiler runs `iyi test`.** `iyi test [--release]
+  [-D NAME]... [--run TEXT] [paths]` finds the test files as the hosted
+  command does, builds each with this compiler, runs it, and prints the
+  hosted command's report and exit status. That is: the walk from `.` that
+  skips dot directories, `lib`, a directory holding `iyi.mod` and linked
+  directories; a file named twice counted once, by its real path; on macOS
+  and Windows a typed name replaced by the name the directory stores; a
+  test's output and errors read from one pipe in the order it wrote them;
+  the 60 s deadline, after which the test is killed and reported `hung`;
+  the sentence for a test that died of a signal or a Windows exception;
+  and `--run`, with its line when no named case matched. Tests run one at
+  a time. Every other flag of the hosted command (`--json`, `--timeout`,
+  `--affected`, `--cached`, `--fresh`, `--explain`, `--shard`, the import
+  indexes, `--chaos`, `-p`, `-v`) is refused by name before anything is
+  built, and so are a valued `-D NAME=VALUE` and a non-empty `IYI_OPTS` or
+  `CRYSTAL_OPTS`. Three things came with it. `build` and `run` take `-D
+  NAME`, which reaches `flag?` as the hosted compiler's does. `std/process`
+  has `Redirect::Output` for `error:`, which sends a child's errors where
+  its output goes, as one stream in the order the child wrote it. The
+  macro interpreter answers `TypeNode#nilable?` for a type bound to a
+  def's free variable, which `bench/std_box_test.iyi` needed.
+  `bench/selfhost_stage_one_exercise.sh` runs the hosted command and this
+  one on the same test files from the same directory and requires the same
+  output, errors and exit status, setting aside only the compilers' own
+  diagnostics, backtrace frames and the directory of a panic's site; 13
+  more broken copies are caught there, and
+  `bench/std_process_exercise.sh` holds the joined stream with one more.
+  Two differences from the hosted command are kept. It runs several tests
+  at once and this runs one. It puts each test in a process group of its
+  own, so on Linux and macOS a hung test's own children outlive the kill
+  here, and a signal sent to `iyi test` alone does not reach the test
+  (#308, jwaldrip).
+
+- **iyi's own tests start moving from `spec/` into iyi: `test/`.** Five
+  codegen examples (a range arm, pointer equality, two dispatches over
+  generic instances' type ids, and a program that names both streams) are
+  named cases in `test/language/*_test.iyi`, run by `iyi test test/` in
+  the `iyi` job and by `make iyi_test`, which `make test` includes.
+  `test/MOVED.tsv` records each moved example, and `bench/test_ledger.py`
+  fails when a moved case is deleted, renamed or skipped, or when its
+  example is found again anywhere under `spec/`.
+  `bench/selfhost_tests_exercise.sh` runs the tests with the hosted
+  compiler and with stage one on every host and requires each test's
+  output to be the same under both. Four examples of
+  `iyi_case_equality_spec.cr` stay in `spec/`, because stage one refuses
+  them (#309, jwaldrip).
+
 - **The self-hosted compiler runs its optimizer when a build asks for it.**
   The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`
   tool; `Compiler#compile` now runs a tier between the verifier and the back
@@ -928,6 +975,55 @@
   so `std/slice`'s `SliceIterator#next : T | Stop` was "can't resolve return
   type". Fixtures: `pipeline_import_shorthand`, `pipeline_import_return`
   (pipeline section 4h).
+
+- **The port refuses `new` on an abstract type and an assignment with no
+  effect, as hosted refuses them.** `Ab.new` on an `abstract class Ab` and
+  `Sh(Int32).new` on an abstract generic class built and ran; both are
+  now "can't instantiate abstract class Ab" / "can't instantiate abstract
+  generic class Sh(Int32)". A
+  local, parameter, block parameter, instance or class variable assigned to
+  itself (`x = x`, `x = (x)`, `x ||= x`, `@a = @a` in a def) is now
+  "expression has no effect" wherever hosted's cleanup reaches it, also in a
+  def first called from a literal-false branch; code that branch holds, code
+  after a `return` and a class variable's initializer still build. Fixtures:
+  `pipeline_abstract_new`, `pipeline_self_assign` and their broken copies
+  (pipeline sections 4i, 4i-b).
+
+- **A block given to a def that never yields it builds, as on hosted.**
+  `def f(&) : Int32; 1; end; f { 1 }` was "no overload matches" and a typed
+  block parameter the body never reads (`&block : Int32 -> Int32`) was a
+  port panic ("BUG: node has no type"). Behind an untyped block parameter
+  the block is never typed, as hosted types it only at a `yield`, so its
+  body may call what its parameters lack and its assignments change
+  nothing. Behind a typed one it is typed against the parameter, as hosted
+  does at the call: its parameters take the inputs, its writes reach the
+  caller, and a body that does not type or a result that does not fit the
+  output (`expected block to return Bool, not String`) is refused, also
+  for a forwarded `&proc`. A block given to a def that takes none, or none
+  given to a def that needs one, is refused with hosted's sentence ("'f' is
+  not expected to be invoked with a block, but a block was given"), with
+  the `_by` hint where the sibling exists. Fixtures:
+  `pipeline_unyielded_block`, `pipeline_unread_typed_block` and their
+  broken copies (pipeline sections 4i, 4i-c).
+
+- **A captured `&block` can be forwarded, and an initialize may leave its
+  typed block parameter unread.** `def outer(&block); f(&block); end` and
+  `initialize(&block : Int32 -> Int32)` with a body that never reads it
+  were refused with "undefined local variable or method 'block'". An
+  untyped captured block is now a proc of no arguments returning nil, as
+  on hosted, and the generated `new` yields to a block its initialize never
+  reads instead of forwarding it. A captured block parameter written with
+  inputs and no output (`&block : Int32 ->`) returns nil where the port
+  returned the block's value, and a block naming more parameters than the
+  inputs is refused ("wrong number of block parameters (given 2, expected
+  1)") where the port built it. Fixtures: `pipeline_block_forward` and its
+  broken copies (pipeline sections 4i, 4i-c).
+
+- **A local's declared type may hold `typeof`.** `y : typeof(x) = 2` and
+  `z : Array(typeof(u)) = ...` were "undefined constant typeof(x)"; the
+  declared type is now typed where the declaration stands, as hosted types
+  it. Fixtures: `pipeline_typeof_declaration` and its broken copy (pipeline
+  sections 4i, 4i-c).
 
 ### Changed
 
@@ -1853,7 +1949,19 @@
   Linux the gate also proves itself: the typed pipeline's link is patched
   to append the running compiler's size to every executable it writes,
   the three stages are built again, and stage two and stage three must
-  then differ. The gate took 436 s there; Windows stays host-limited.
+  then differ. The gate took 436 s there.
+
+- **The fixed-point gate measures Windows x86_64 too.** On Windows hosts
+  with 12 GB it builds PE32+ executables (`--target
+  x86_64-pc-windows-msvc`), and stage two and stage three are
+  byte-identical: on tssh at e469cad44, 14,354,432 bytes (md5
+  30cc26717fb436581cc68abd3fc84e1f). The stages peaked at 2,774, 3,485
+  and 4,797 MB working set in 29, 75 and 87 s; stage two builds each of
+  the 28 samples byte-identically to stage one, and the gate took 459 s.
+  The mutation proof runs there too: the running compiler's path comes
+  from `IYI_FP_SELF`, which each stage sets, since iyi's prelude has no
+  executable path. An interrupt stops the running stage's compiler, which
+  Windows does not stop with its parent, and restores the source.
 
 - **The inline-macros gate's port dump declares the instance variables
   only an assignment types.** The hosted oracle dumps after
@@ -2211,6 +2319,17 @@
   file in a subdirectory loaded a different file of that path, or none,
   while the declarations pass read hosted's.
   `bench/fixtures/loader_late_import.iyi` holds the program
+
+- **The self-hosted compiler refuses what a loop's first pass meets, as
+  hosted does.** In a def declared `: Array(Int32 | String)`, a `while`
+  holding `return [x]` before `x` widens to `Int32 | String` built and
+  ran; hosted refuses it ("method ::f must return Array(Int32 | String)
+  but it is returning Array(Int32)"), since it types the loop body once at
+  the types before the loop. The port types the body in passes until the
+  types settle and dropped what a discarded pass refused; it now keeps
+  those refusals, first, when the loop settles. What the narrow types
+  satisfy (an `Array(Int32)` handed to an `Array(Int32 | String)`
+  parameter, a return the declared union admits) still builds.
 
 - **wasm32's mark queue grows past its second page (#271).** The queue of
   objects still to scan starts with room for 7,936. When it filled it took

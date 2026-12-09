@@ -407,6 +407,17 @@ pub class CallMatch
               end
             end
           end
+          # A generated `new` does not carry an initialize's block parameter it never reads (hosted new.cr
+          # 144-148), so a variable only that parameter's output names is bound by the initialize's call.
+          if signature.block && definition.block_arg.nil? && ts.program.generated_new?(definition)
+            named = false
+            definition.args.each do |arg|
+              if arg_restriction = arg.restriction
+                named = true if FreeBindings.mentions?(arg_restriction, [free_names[j]])
+              end
+            end
+            deferred = true unless named
+          end
           return MatchAttempt.failed("undefined constant #{free_names[j]}") unless deferred
         end
         j += 1

@@ -1,0 +1,39 @@
+# A proc literal that reads a declared local before a later write widens it captures the local's MetaVar in hosted:
+# `p` is Proc((Int32 | String)) and `b` Proc(Box(Int32 | String)), in a def too, and when the widening write is in
+# another proc literal.
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+def g(x : T) forall T
+  x
+end
+
+c : Int32 | String = 1
+p = -> { c }
+b = -> { Box.new(c) }
+c = "s"
+
+def in_def
+  d : Int32 | Char = 1
+  q = -> { d }
+  r = g(d)
+  d = 'z'
+  q
+end
+
+in_def
+e : Int32 | Bool = 1
+w = -> { e = true; 1 }
+v = -> { e }
+
+# A literal in a literal reads the local too: Proc(Proc((Bool | Int32))).
+def nested
+  d : Int32 | Bool = 1
+  v = -> { -> { d } }
+  d = true
+  v
+end
+
+nested

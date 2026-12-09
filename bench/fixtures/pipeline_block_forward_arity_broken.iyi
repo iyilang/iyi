@@ -1,0 +1,6 @@
+# Broken: the captured block parameter gives one input, and the block names two.
+def calls(&block : Int32 -> Int32) : Int32
+  block.call(1)
+end
+
+puts calls { |a, b| 1 }

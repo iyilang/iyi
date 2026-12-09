@@ -1,0 +1,6 @@
+# Broken: two parameters besides the splat, and the block parameter has one input.
+def one(&block : Int32 -> Int32) : Int32
+  12
+end
+
+puts one { |a, b, *r| a }

@@ -1000,7 +1000,7 @@ block_loop_rw_check() {
   summary_check "$WORK/block-loop-rw-mut.out"
 }
 prove_mutation "a loop yield sees only the first block invocation" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if @block_may_repeat' '      if false && @block_may_repeat' -- block_loop_rw_check || status=1
+  '    if @block_may_repeat' '    if false && @block_may_repeat' -- block_loop_rw_check || status=1
 
 block_branch_rw_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/block-branch-rw-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/block-branch-rw-mut.build.log" 2>&1; then
@@ -1011,7 +1011,7 @@ block_branch_rw_check() {
   summary_check "$WORK/block-branch-rw-mut.out"
 }
 prove_mutation "one yield overwrites another yield's entry flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '            ctx[k] = @program.type_merge(ctx[k], new_v)' '            ctx[k] = new_v' -- block_branch_rw_check || status=1
+  '          ctx[k] = @program.type_merge(ctx[k], new_v)' '          ctx[k] = new_v' -- block_branch_rw_check || status=1
 
 block_lexical_locals_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/block-lexical-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/block-lexical-mut.build.log" 2>&1; then
@@ -1095,8 +1095,8 @@ prove_mutation "a block local misses its nested blocks' writes" "$REPO/src/compi
   '        storage = low.analysed.program.type_merge(storage, written)' \
   '        storage = t.nil? ? low.analysed.program.nil_type : t.as(Type)' -- block_nested_storage_check || status=1
 prove_mutation "a nested block writes into its yielding def's storage" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        @var_unions = owner.local_storage.unions' \
-  '        @var_unions = callee_var_unions' -- block_nested_storage_check || status=1
+  '      @var_unions = owner.local_storage.unions' \
+  '      @var_unions = callee_var_unions' -- block_nested_storage_check || status=1
 
 block_cache_check() {
   local name="$1"
@@ -1110,12 +1110,12 @@ block_cache_check() {
 prove_mutation "a reused block instance drops its writes" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          replay_block_flow(flow)' '          flow' -- block_cache_check lowcall_block_cached_writes || status=1
 prove_mutation "a reused block instance ignores its entry flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    block_entry_holds?(flow)' '    true' -- block_cache_check lowcall_block_cached_entry || status=1
+  '    return false unless block_entry_holds?(flow)' '    return false unless true' -- block_cache_check lowcall_block_cached_entry || status=1
 prove_mutation "a reused block instance ignores its writer storage" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return false unless flow.storage.object_id == @var_unions.object_id' \
   '    return false unless true' -- block_cache_check lowcall_block_cached_entry '^lower: visit\(assign Int32 to Nil \(hosted assign_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "a while next carries no flow to its loop head" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      @while_next_vars.last << @vars.dup unless @while_next_vars.empty?' '      nil' -- block_cache_check lowcall_while_next_flow || status=1
+  '        @while_next_vars.last << @vars.dup' '        nil' -- block_cache_check lowcall_while_next_flow || status=1
 prove_mutation "a revisited literal is expanded again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    tree = @expansions[node]?' '    tree = nil' -- block_cache_check lowcall_while_next_flow || status=1
 prove_mutation "a block next carries no flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \

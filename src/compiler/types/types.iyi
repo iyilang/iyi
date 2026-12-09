@@ -665,10 +665,10 @@ pub class ProcInstanceType < GenericClassInstanceType
     all_args = [] of Type
     @arg_types.each { |a| all_args << a }
     all_args << @return_type
-    # Hosted ProcInstanceType#initialize (types.cr:2758-2765) binds the
-    # splatted arguments as T and the result as R.
+    # Hosted ProcInstanceType#initialize (types.cr:2779-2786) binds the
+    # splatted arguments as T, the program's Tuple of them, and the result as R.
     vars = Hash(String, Type).new
-    vars["T"] = TupleInstanceType.new(program, @arg_types)
+    vars["T"] = TypeQueries.tuple_of(program, @arg_types)
     vars["R"] = @return_type
     super(program, program.types["Proc"], vars, all_args, program.struct_type)
     @struct = true
@@ -929,6 +929,12 @@ pub class TypeQueries
     type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
   end
 
+  # Whether *type* is Class itself: Object's metaclass (program.cr 1551), the one metaclass that is its own
+  # metaclass (types.cr 3327). Hosted treats it as its own instance type where an owner is asked for.
+  def self.class_itself?(type : Type) : Bool
+    type.is_a?(MetaclassType) && type.as(MetaclassType).metaclass.object_id == type.object_id
+  end
+
   # Hosted Type#replace_type_parameters (types.cr): the type with each type parameter replaced by the
   # instance argument of that name, rebuilt only where something changed. A generic instance
   # is rebuilt through the type system's hook, since its arguments may name other instances.
@@ -995,14 +1001,14 @@ pub class TypeQueries
   end
 
   # A generic instance, rebuilt with its replaced arguments. The built-in instances (tuple,
-  # named tuple, proc, pointer, static array) are rebuilt by their own constructors, as the
-  # hosted replace_type_parameters of each class does.
+  # named tuple, proc, pointer, static array) are made by their factories below, as the
+  # hosted replace_type_parameters of each class asks the program for them.
   def self.replace_generic_instance(inst : GenericClassInstanceType, tv_map : Hash(String, Type)) : Type
     if inst.is_a?(TupleInstanceType)
       tuple_types = inst.as(TupleInstanceType).tuple_types
       replaced = replace_list(tuple_types, tv_map)
       return inst if same_types?(replaced, tuple_types)
-      return TupleInstanceType.new(inst.program, replaced)
+      return tuple_of(inst.program, replaced)
     end
     if inst.is_a?(NamedTupleInstanceType)
       entries = inst.as(NamedTupleInstanceType).entries
@@ -1014,26 +1020,26 @@ pub class TypeQueries
         replaced_entries << NamedArgumentType.new(entry.name, replaced_type)
       end
       return inst unless changed
-      return NamedTupleInstanceType.new(inst.program, replaced_entries)
+      return named_tuple_of(inst.program, replaced_entries)
     end
     if inst.is_a?(ProcInstanceType)
       proc_type = inst.as(ProcInstanceType)
       args = replace_list(proc_type.arg_types, tv_map)
       ret = replace_type_parameters(proc_type.return_type, tv_map)
       return inst if same_types?(args, proc_type.arg_types) && ret == proc_type.return_type
-      return ProcInstanceType.new(inst.program, args, ret)
+      return proc_of(inst.program, args, ret)
     end
     if inst.is_a?(PointerInstanceType)
       element = inst.as(PointerInstanceType).element_type
       replaced = replace_type_parameters(element, tv_map)
       return inst if replaced == element
-      return PointerInstanceType.new(inst.program, replaced)
+      return pointer_of(inst.program, replaced)
     end
     if inst.is_a?(StaticArrayInstanceType)
       array_type = inst.as(StaticArrayInstanceType)
       replaced = replace_type_parameters(array_type.element_type, tv_map)
       return inst if replaced == array_type.element_type
-      return StaticArrayInstanceType.new(inst.program, replaced, array_type.size_int)
+      return static_array_of(inst.program, replaced, array_type.size_int)
     end
     generic = inst.generic_type
     if generic.is_a?(GenericClassType)
@@ -1044,6 +1050,76 @@ pub class TypeQueries
       end
     end
     inst
+  end
+
+  # The built-in instances, one object per spelling (hosted `program.tuple_of`, `named_tuple_of`,
+  # `proc_of`, `pointer_of`, `static_array_of`). Each is made once and recorded in its generic's
+  # instantiated types, so it joins Struct's subclasses once and the type-id walk numbers it under
+  # its generic, where the hosted walk does.
+  def self.tuple_of(program : SemanticProgram, elements : Array(Type)) : TupleInstanceType
+    generic = program.types["Tuple"].as(GenericClassType)
+    key = elements.map(&.full_name).join(", ")
+    if cached = generic.builtin_instances[key]?
+      return cached.as(TupleInstanceType)
+    end
+    inst = TupleInstanceType.new(program, elements)
+    record_builtin(generic, key, inst)
+    inst
+  end
+
+  def self.named_tuple_of(program : SemanticProgram, entries : Array(NamedArgumentType)) : NamedTupleInstanceType
+    generic = program.types["NamedTuple"].as(GenericClassType)
+    key = entries.map { |e| "#{e.name}: #{e.type.full_name}" }.join(", ")
+    if cached = generic.builtin_instances[key]?
+      return cached.as(NamedTupleInstanceType)
+    end
+    inst = NamedTupleInstanceType.new(program, entries)
+    record_builtin(generic, key, inst)
+    inst
+  end
+
+  # A Void result is Nil (hosted ProcType#instantiate).
+  def self.proc_of(program : SemanticProgram, arg_types : Array(Type), return_type : Type) : ProcInstanceType
+    ret = return_type
+    ret = program.nil_type if return_type.is_a?(VoidType)
+    generic = program.types["Proc"].as(GenericClassType)
+    key = "#{arg_types.map(&.full_name).join(", ")} -> #{ret.full_name}"
+    if cached = generic.builtin_instances[key]?
+      return cached.as(ProcInstanceType)
+    end
+    inst = ProcInstanceType.new(program, arg_types, ret)
+    record_builtin(generic, key, inst)
+    inst
+  end
+
+  # Kept apart from a Pointer(T) that the generic instantiation makes: that one is cached by the
+  # type system's instances, not here.
+  def self.pointer_of(program : SemanticProgram, element_type : Type) : PointerInstanceType
+    generic = program.types["Pointer"].as(GenericClassType)
+    key = element_type.full_name
+    if cached = generic.builtin_instances[key]?
+      return cached.as(PointerInstanceType)
+    end
+    inst = PointerInstanceType.new(program, element_type)
+    record_builtin(generic, key, inst)
+    inst
+  end
+
+  def self.static_array_of(program : SemanticProgram, element_type : Type, size : Int64) : StaticArrayInstanceType
+    generic = program.types["StaticArray"].as(GenericClassType)
+    key = "#{element_type.full_name}, #{size}"
+    if cached = generic.builtin_instances[key]?
+      return cached.as(StaticArrayInstanceType)
+    end
+    inst = StaticArrayInstanceType.new(program, element_type, size)
+    record_builtin(generic, key, inst)
+    inst
+  end
+
+  def self.record_builtin(generic : GenericClassType, key : String, inst : Type) : Nil
+    generic.builtin_instances[key] = inst
+    generic.instantiated_types << inst
+    nil
   end
 
   # Hosted reference_like?: a single pointer represents the value. Nil and the

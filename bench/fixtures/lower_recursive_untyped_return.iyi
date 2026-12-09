@@ -1,0 +1,75 @@
+# A recursive def with a declared return type whose body the port cannot type (an untyped
+# `return inner if inner.is_a?(Err)` value, which hosted's bindings skip) settles at its declared
+# type, as hosted's does: bound is named :(Err | Ty+), and union, which reads bound's type at its
+# call, is named :(A | Err), not with the values bound had returned before union was reached.
+@[Unsafe("calls C exit to end the program")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract class Ty
+end
+
+class A < Ty
+end
+
+class SplatT < Ty
+end
+
+class Err
+end
+
+abstract class Node
+end
+
+class SelfN < Node
+end
+
+class SplatN < Node
+  def initialize(@exp : Node)
+  end
+
+  def exp : Node
+    @exp
+  end
+end
+
+class UnionN < Node
+  def initialize(@a : Node)
+  end
+
+  def a : Node
+    @a
+  end
+end
+
+class Leaf < Node
+end
+
+module R
+  def self.bound(node : Node, owner : Ty?, self_type : Ty? = nil) : Ty | Err
+    if node.is_a?(SelfN)
+      if receiver = self_type
+        return receiver
+      end
+    end
+    if node.is_a?(SplatN)
+      inner = R.bound(node.as(SplatN).exp, owner, self_type)
+      return inner if inner.is_a?(Err)
+      return SplatT.new
+    end
+    if node.is_a?(UnionN)
+      return R.union(node.as(UnionN), owner, self_type)
+    end
+    A.new
+  end
+
+  def self.union(node : UnionN, owner : Ty?, self_type : Ty?) : Ty | Err
+    x = R.bound(node.a, owner, self_type)
+    return x if x.is_a?(Err)
+    A.new
+  end
+end
+
+R.bound(Leaf.new.as(Node), A.new.as(Ty?))
+LibC.exit(0)

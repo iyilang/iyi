@@ -1,0 +1,37 @@
+# A lib call in a branch the type filters narrowed out, whose argument reads the narrowed-out local (`if directory =
+# chdir` where chdir is Nil): hosted gives the call its fun's declared type and refuses nothing (lib.cr, `unless
+# obj_and_args_types_set?`), so the local it assigns is UInt64 there. The call is never made: the lib is not used, and
+# its library and its C function are not linked. A top-level fun called there has no type, as any def's call. Each
+# def is instantiated with a Nil argument, so its `if` branch is the narrowed-out one.
+@[Unsafe("This fixture declares a C function that only a narrowed-out branch calls")]
+@[Link("iyi_dead_call_absent")]
+lib LibDeadCall
+  fun dead_call_length(text : UInt8*) : UInt64
+end
+
+fun dead_call_twice(value : Int32) : Int32
+  value * 2
+end
+
+def dead_call_text(text : String) : Pointer(UInt8)
+  text.to_unsafe
+end
+
+def dead_call_lib(chdir : String?)
+  if directory = chdir
+    length = LibDeadCall.dead_call_length(dead_call_text(directory))
+  end
+  [length]
+end
+
+def dead_call_fun(value : Int32?)
+  if number = value
+    twice = [dead_call_twice(number), nil]
+  end
+  [twice]
+end
+
+puts dead_call_lib(nil).class
+puts dead_call_fun(nil).class
+puts dead_call_fun(4)
+puts dead_call_twice(21)

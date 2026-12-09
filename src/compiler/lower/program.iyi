@@ -43,7 +43,7 @@ import compiler/lower/context::{Lowerer}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/lower/lower::{codegen_program, emit_probe_well_known, lower_def_probe}
 import compiler/lower/primitives::{primitive_name}
-import compiler/lower/fun::{mangled_name, next_depth, private_scope_name, safe_mangling, discard_probe_functions}
+import compiler/lower/fun::{mangled_name, metaclass_class_owner, next_depth, private_scope_name, safe_mangling, discard_probe_functions}
 import compiler/lower/call::{import_libraries_only?}
 import compiler/native/link/pe_imports::{pe_floor_dlls}
 import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects, libsystem_library?, elf_program?}
@@ -700,7 +700,7 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
         class_owner : Type? = nil
         if st = self_for
           if st.is_a?(MetaclassType) && !st.is_a?(GenericClassInstanceMetaclassType)
-            class_owner = st.as(MetaclassType).instance_type
+            class_owner = metaclass_class_owner(st.as(MetaclassType))
             self_for = nil
           end
         end

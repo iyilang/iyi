@@ -172,5 +172,23 @@ else
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-untrusted --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server-loss --peer "$WORK/quic-endpoint-peer"
+
+  mkdir -p "$WORK/no-padding/std"
+  python3 - "$REPO/src/std/quic_core.iyi" "$WORK/no-padding/std/quic_core.iyi" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old = 'if kind == PacketType::Initial && (!@server || eliciting)'
+if source.count(old) != 1:
+    raise SystemExit('Initial padding mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, 'if false'))
+PY
+  IYI_PATH="$WORK/no-padding${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/no-padding-peer" "$REPO/bench/fixtures/quic_endpoint_peer.iyi" >"$WORK/no-padding-peer.build.log" 2>&1 || {
+    echo 'no-padding peer build failed'
+    tail -40 "$WORK/no-padding-peer.build.log"
+    exit 1
+  }
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-no-padding --peer "$WORK/no-padding-peer"
 fi
 echo 'the std/quic_endpoint exercise holds'

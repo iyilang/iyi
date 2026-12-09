@@ -18,6 +18,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+if not __debug__:
+    raise RuntimeError("QUIC interoperability checks require Python assertions")
+
 ALPN = "iyi-quic-test"
 SCENARIO_TIMEOUT = 60
 
@@ -79,8 +82,10 @@ class Relay(asyncio.DatagramProtocol):
         self.client = None
         self.transport = None
         self.client_datagrams = 0
+        self.first_client_size = None
         self.short = {"client": 0, "server": 0}
         self.drops = {"h1": 0, "h2": 0, "d1_client": 0, "d1_server": 0}
+        self.d1_indices = {"client": [], "server": []}
 
     def connection_made(self, transport):
         self.transport = transport
@@ -99,6 +104,8 @@ class Relay(asyncio.DatagramProtocol):
             direction = "client"
             target = self.server
             self.client_datagrams += 1
+            if self.client_datagrams == 1:
+                self.first_client_size = len(data)
 
         handshake, short = classify(data)
         if short:
@@ -113,6 +120,7 @@ class Relay(asyncio.DatagramProtocol):
         short_index = self.short[direction]
         if short and "D1" in self.schedules and short_index > 20 and (short_index - 20) % 13 == 0 and self.drops[drop_key] < 12:
             self.drops[drop_key] += 1
+            self.d1_indices[direction].append(short_index)
             return
         self.transport.sendto(data, target)
 
@@ -252,7 +260,8 @@ async def relay_selftest():
             for direction in ("client", "server"):
                 expected = min(12, max(0, relay.short[direction] - 20) // 13)
                 actual = relay.drops["d1_" + direction]
-                assert expected > 0 and actual == expected, relay.report()
+                assert expected == 12 and actual == expected, relay.report()
+                assert relay.d1_indices[direction] == [20 + 13 * n for n in range(1, 13)], relay.d1_indices
             print(json.dumps({"scenario": "selftest", "aioquic": aioquic.__version__, **relay.report()}, sort_keys=True), flush=True)
         finally:
             transport.close()
@@ -288,11 +297,13 @@ async def iyi_client(peer, scenario):
         try:
             if scenario in ("iyi-client-loss", "iyi-client-loss-hybrid"):
                 relay_transport, relay, address = await open_relay(address, {"H1", "H2"})
+            elif scenario == "iyi-client-no-padding":
+                relay_transport, relay, address = await open_relay(address, set())
             roots = "-" if scenario == "iyi-client-untrusted" else str(root)
             handshake_ms = "2000" if scenario == "iyi-client-no-padding" else "6000"
             # The default hybrid ClientHello spans two Initials. An ACK of
             # the second can trigger loss recovery before a probe timeout.
-            key_share = "classic" if scenario == "iyi-client-loss" else "default"
+            key_share = "classic" if scenario in ("iyi-client-loss", "iyi-client-no-padding") else "default"
             process = await asyncio.create_subprocess_exec(
                 peer, "client", address[0], str(address[1]), "localhost", roots, handshake_ms, key_share,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -304,15 +315,24 @@ async def iyi_client(peer, scenario):
                 assert process.returncode != 0, f"{scenario} unexpectedly completed: {stdout!r}"
                 assert "ERROR handshake did not complete" in stdout, f"{scenario} failed for the wrong reason: {stdout!r} {stderr!r}"
                 assert "HANDSHAKE" not in stdout.splitlines(), f"{scenario} ran its client block"
+                lines = stdout.splitlines()
+                assert lines[-1].startswith("STATS "), f"{scenario} did not end with STATS: {stdout!r}"
+                stats = parse_stats(stdout)
+                assert stats["pto_count"] is None and stats["remote"] is None, stats
+                error = next(line for line in lines if line.startswith("ERROR "))
+                report = {"scenario": scenario, "error": error, "stats": stats}
                 if scenario == "iyi-client-untrusted":
                     assert "certificat" in stdout.lower(), f"untrusted refusal did not name the certificate: {stdout!r}"
                 else:
+                    assert relay and relay.first_client_size is not None and relay.first_client_size < 1200, "mutated Initial was not below 1200 bytes"
                     assert not observer.handshakes, "aioquic accepted an unpadded Initial"
-                print(json.dumps({"scenario": scenario, "error": stdout.strip()}, sort_keys=True), flush=True)
+                    report["first_initial_bytes"] = relay.first_client_size
+                print(json.dumps(report, sort_keys=True), flush=True)
                 return
             if process.returncode:
                 raise AssertionError(f"{scenario} exited {process.returncode}: {stdout}\n{stderr}")
             assert "HANDSHAKE" in stdout.splitlines(), f"iyi handshake did not complete: {stdout!r}"
+            assert stdout.splitlines()[-1].startswith("STATS "), f"iyi client did not end with STATS: {stdout!r}"
             stats = parse_stats(stdout)
             assert stats["code"] == 0 and not stats["remote"] and not stats["idle"], stats
             await asyncio.wait_for(observer.terminated.wait(), timeout=10)
@@ -374,6 +394,7 @@ async def iyi_server(peer, scenario):
             stderr = raw_stderr.decode(errors="replace")
             if process.returncode:
                 raise AssertionError(f"iyi server exited {process.returncode}: {stdout}\n{stderr}")
+            assert stdout.splitlines() and stdout.splitlines()[-1].startswith("STATS "), f"iyi server did not end with STATS: {stdout!r}"
             stats = parse_stats(stdout)
             assert stats["remote"] and stats["code"] == 0 and not stats["idle"], stats
             assert observer.handshakes and observer.handshakes[0].alpn_protocol == ALPN, "aioquic client handshake missing"

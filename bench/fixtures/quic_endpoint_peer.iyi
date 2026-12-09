@@ -23,6 +23,16 @@ def print_stats(stats : QuicStats, info : QuicCloseInfo) : Nil
   STDOUT.flush
 end
 
+# A refused handshake never exposes a connection to the callback. Preserve
+# unknown values as null instead of inventing counters or close properties.
+def fail_handshake(message : String, code : UInt64?) : Nil
+  puts "ERROR handshake did not complete: #{message}"
+  value = code ? code.to_s : "null"
+  puts "STATS {\"pto_count\":null,\"packets_lost\":null,\"crypto_retransmit_bytes\":null,\"retry_received\":null,\"code\":#{value},\"application\":null,\"remote\":null,\"idle\":null}"
+  STDOUT.flush
+  exit(1)
+end
+
 def client(address : String, port : Int32, name : String, roots : String, handshake_timeout_ms : Int32, classic : Bool) : Nil
   tls = TlsConfig.new
   tls.roots = roots == "-" ? [] of Certificate : Certificate.from_pem(File.read(roots)).or_panic
@@ -40,13 +50,11 @@ def client(address : String, port : Int32, name : String, roots : String, handsh
     STDOUT.flush
   end
   if result.is_a?(QuicError)
-    puts "ERROR handshake did not complete: #{result.message}"
-    STDOUT.flush
-    exit(1)
+    fail_handshake(result.message, result.code)
+    return
   elsif result.is_a?(Cancelled)
-    puts "ERROR handshake cancelled"
-    STDOUT.flush
-    exit(1)
+    fail_handshake("cancelled", nil)
+    return
   end
   stats = state.stats
   raise "handshake did not expose statistics" unless stats
@@ -73,10 +81,16 @@ def server(host : String, cert : String, key : String, handshake_timeout_ms : In
     end
     state.close_info = connection.close_info
   end
-  raise "server cancelled" if result.is_a?(Cancelled)
+  if result.is_a?(Cancelled)
+    fail_handshake("server cancelled", nil)
+    return
+  end
   stats = state.stats
   info = state.close_info
-  raise "handshake did not complete" unless stats && info
+  unless stats && info
+    fail_handshake("server did not establish a connection", nil)
+    return
+  end
   print_stats(stats, info)
 end
 

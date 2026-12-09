@@ -92,6 +92,21 @@ def test_openings : Nil
   check(!client.pending_encoder? && !server.pending_encoder?, "encoder remains pending")
   check(!client.pending_decoder? && !server.pending_decoder?, "decoder remains pending")
   check(client.take_encoder.empty? && client.take_decoder.empty?, "critical opening repeated")
+
+  # SETTINGS can arrive after the opening byte has already been written.
+  early = Http3Session.new(false)
+  decoder_settings = Http3Settings.new
+  decoder_settings.qpack_max_table_capacity = 512_u64
+  receiver = Http3Session.new(true, decoder_settings)
+  first = early.take_encoder
+  check(first == [2_u8] && !early.pending_encoder?, "empty encoder opening")
+  ok(receiver.uni_input(2_u64, first, false), "early encoder opening")
+  advertised = Http3Frames.settings([{Http3Frames::SETTING_QPACK_MAX_TABLE_CAPACITY, 512_u64}])
+  ok(early.uni_input(3_u64, [0_u8] + advertised, false), "late peer settings")
+  check(early.pending_encoder?, "late SETTINGS did not queue encoder capacity")
+  capacity = early.take_encoder
+  check(!capacity.empty? && !early.pending_encoder?, "late encoder capacity was not drained")
+  ok(receiver.uni_input(2_u64, capacity, false), "late encoder capacity input")
 end
 
 def test_control_errors : Nil

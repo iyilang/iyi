@@ -163,6 +163,11 @@ check_full() {
     '== close-wake: server closes' \
     '== close-wake: idle timeout' \
     '== close-wake: client request waiting on QPACK when the server closes' \
+    '== close-wake: client request waiting on QPACK when the client closes' \
+    '== close-wake: client request waiting on QPACK when the connection idles out' \
+    '== client writer parked on credit: client closes' \
+    '== client writer parked on credit: server closes' \
+    '== client writer parked on credit: idle timeout' \
     '== GOAWAY wakes a request waiting on QPACK; a request parked across a close ends unprocessed'; do
     if ! grep -qF "$phrase" "$WORK/$name.out"; then
       echo "$name missing section: $phrase"
@@ -197,6 +202,11 @@ check_full() {
   check_line '^close-wake \(server closes, client QPACK wait\): Http3Error .+ ms after the server closed: PASS$' 'the client request waiting on QPACK woken by the server close' || return 1
   check_line '^GOAWAY wakes a request waiting on QPACK: Http3Error H3_REQUEST_REJECTED unprocessed, [0-9]+ ms after the GOAWAY and [0-9]+ ms before the server closed: PASS$' 'the GOAWAY wake of a request waiting on QPACK' || return 1
   check_line '^unprocessed request parked across the close: Http3Error H3_REQUEST_REJECTED unprocessed, [0-9]+ ms after the server closed: PASS$' 'the unprocessed request parked across the close' || return 1
+  check_line '^client writer parked on credit \(client closes\): .+ after [0-9]+ ms, bound 1300; the handler read 65536 of 2097152 bytes: PASS$' 'the client writer parked on credit, client closes' || return 1
+  check_line '^client writer parked on credit \(server closes\): .+ after [0-9]+ ms, bound 1300; the handler read 65536 of 2097152 bytes: PASS$' 'the client writer parked on credit, server closes' || return 1
+  check_line '^client writer parked on credit \(idle timeout\): .+ after [0-9]+ ms, bound 3300; the handler read 65536 of 2097152 bytes: PASS$' 'the client writer parked on credit, idle timeout' || return 1
+  check_line '^close-wake \(client closes, client QPACK wait\): .+ ms after the client closed: PASS$' 'the client request waiting on QPACK woken by the client close' || return 1
+  check_line '^close-wake \(idle timeout, client QPACK wait\): .+ ms after the connection idled out: PASS$' 'the client request waiting on QPACK woken by the idle timeout' || return 1
   check_line '^stream_bodies past max_body: handler read HTTPError 413 with body past 1048576 bytes after [0-9]+ bytes; client status 413 in [0-9]+ ms; next GET 200; upload stopped with stop code 0x100 after [0-9]+ of 2097152 bytes: PASS$' 'the body past max_body refused and the upload stopped' || return 1
   check_line '^stream_bodies answer before the body: handler answered without reading; client status 200 in [0-9]+ ms with no upload error; next GET 200; upload stopped with stop code 0x100 after [0-9]+ of 2097152 bytes: PASS$' 'the answer before the body was read and the upload stopped' || return 1
   check_line '^graceful drain: drain_ms 200 with a request in flight: stop returned after [0-9]+ ms; the in-flight call ended after [0-9]+ ms with connection code 0x100; handler cancelled after [0-9]+ of 2000 ms; in_flight 0, live connections 0; close 0x100: PASS$' 'the drain stop with a request in flight' || return 1

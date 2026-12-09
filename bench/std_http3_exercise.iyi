@@ -240,7 +240,12 @@ def run(directory : String) : Nil
   close_wake_section(server_tls, client_tls, "client closes")
   close_wake_section(server_tls, client_tls, "server closes")
   close_wake_section(server_tls, client_tls, "idle timeout")
-  qpack_close_wake(server_tls, client_tls)
+  qpack_close_wake(server_tls, client_tls, "server closes")
+  qpack_close_wake(server_tls, client_tls, "client closes")
+  qpack_close_wake(server_tls, client_tls, "idle timeout")
+  client_writer_parked(server_tls, client_tls, "client closes")
+  client_writer_parked(server_tls, client_tls, "server closes")
+  client_writer_parked(server_tls, client_tls, "idle timeout")
   goaway_wake_section(server_tls, client_tls)
 end
 
@@ -832,6 +837,7 @@ class WakeProbe
   property handler_returns : Int32
   property goaway_at : Int64
   property closed_at : Int64
+  property triggered_at : Int64
 
   def initialize
     @big_written = 0_i64
@@ -840,6 +846,7 @@ class WakeProbe
     @handler_returns = 0
     @goaway_at = 0_i64
     @closed_at = 0_i64
+    @triggered_at = 0_i64
   end
 end
 
@@ -1330,19 +1337,29 @@ def goaway_wake_section(server_tls : TlsServerConfig, client_tls : TlsConfig) : 
   nil
 end
 
-# A client request waiting on QPACK when the server closes. Its exchange parks on its own
+# A client request waiting on QPACK when the connection ends. Its exchange parks on its own
 # bell, which only the end of the client's connection rings, so the call returns an error
-# within the bound only if that end wakes it. The server answers with a HEADERS section
-# that waits on an insert that never arrives, holds 400 ms, then closes.
-def qpack_close_wake(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
-  puts "== close-wake: client request waiting on QPACK when the server closes"
-  server = QuicServer.bind("127.0.0.1", 0, server_tls, wake_quic(120000_u64, 262144_u64, 16_u64))
+# within the bound only if that end wakes it. The server answers with a HEADERS section that
+# waits on an insert that never arrives. Then the trigger ends the connection: "server closes"
+# holds 400 ms and closes; "client closes" ends the client's block 400 ms after the call
+# starts; "idle timeout" sends nothing, and both ends idle out after 2000 ms.
+def qpack_close_wake(server_tls : TlsServerConfig, client_tls : TlsConfig, trigger : String) : Nil
+  idle = trigger == "idle timeout"
+  if trigger == "server closes"
+    puts "== close-wake: client request waiting on QPACK when the server closes"
+  elsif trigger == "client closes"
+    puts "== close-wake: client request waiting on QPACK when the client closes"
+  else
+    puts "== close-wake: client request waiting on QPACK when the connection idles out"
+  end
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, wake_quic(idle ? 2000_u64 : 120000_u64, 262144_u64, 16_u64))
   raise server.message if server.is_a?(SocketError)
   probe = WakeProbe.new
   clients = [] of Http3Client
   kinds = [""]
   errored = [false]
   done_at = [0_i64]
+  closing = [false]
   group do |outer|
     outer.spawn(unit: :same) do
       server.serve(connections: 1) do |transport|
@@ -1358,21 +1375,29 @@ def qpack_close_wake(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
         if request.is_a?(QuicStream)
           sleep(100)
           request.write(Http3Frames.frame(Http3Frames::HEADERS, [0x02_u8, 0x00_u8, 0x80_u8]))
-          sleep(400)
-          probe.closed_at = now_ms
-          transport.close(0x100_u64, "close-wake: the server closes") unless transport.closed?
+          if trigger == "server closes"
+            sleep(400)
+            probe.closed_at = now_ms
+            transport.close(0x100_u64, "close-wake: the server closes") unless transport.closed?
+          else
+            # The client's close, or the idle timeout, ends the connection: wait for it here.
+            limit = now_ms + 10000
+            while !transport.closed? && now_ms < limit
+              sleep(5)
+            end
+            probe.closed_at = now_ms
+          end
         end
         nil
       end
       0
     end
     outer.spawn(unit: :same) do
-      Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, wake_client_quic(false)) do |client|
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, wake_client_quic(idle)) do |client|
         clients << client
-        # The block stays open until the call returns, so the end of the connection is
-        # the only thing that can wake the call: a block that left first would wake it.
+        # The block stays open until the call returns or the trigger ends it.
         limit = now_ms + 30000
-        while done_at[0] == 0_i64 && now_ms < limit
+        while done_at[0] == 0_i64 && !closing[0] && now_ms < limit
           sleep(1)
         end
         nil
@@ -1383,19 +1408,132 @@ def qpack_close_wake(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
     while clients.empty? && now_ms < limit
       sleep(1)
     end
-    check(!clients.empty?, "close-wake (server closes, client QPACK wait): the client did not connect")
+    check(!clients.empty?, "close-wake (#{trigger}, client QPACK wait): the client did not connect")
     start_get(outer, clients[0], "/qpack-parked", 0, kinds, errored, done_at)
+    if trigger == "client closes"
+      sleep(400)
+      probe.triggered_at = now_ms
+      closing[0] = true
+    end
     limit = now_ms + 15000
     while done_at[0] == 0_i64 && now_ms < limit
       sleep(1)
     end
-    check(done_at[0] != 0_i64, "close-wake (server closes, client QPACK wait): the parked call did not return within 15000 ms, still waiting on QPACK after the close")
+    check(done_at[0] != 0_i64, "close-wake (#{trigger}, client QPACK wait): the parked call did not return within 15000 ms, still waiting on QPACK after the end")
+    closing[0] = true
     0
   end
-  check(done_at[0] >= probe.closed_at, "close-wake (server closes, client QPACK wait): the call returned before the server closed: #{kinds[0]}")
-  check(done_at[0] - probe.closed_at <= 1300_i64, "close-wake (server closes, client QPACK wait): the call returned #{done_at[0] - probe.closed_at} ms after the server closed, bound 1300")
-  check(errored[0] && kinds[0].starts_with?("Http3Error"), "close-wake (server closes, client QPACK wait): the call did not end with an error: #{kinds[0]}")
-  puts "close-wake (server closes, client QPACK wait): #{kinds[0]}, #{done_at[0] - probe.closed_at} ms after the server closed: PASS"
+  if trigger == "server closes"
+    check(done_at[0] >= probe.closed_at, "close-wake (server closes, client QPACK wait): the call returned before the server closed: #{kinds[0]}")
+    check(done_at[0] - probe.closed_at <= 1300_i64, "close-wake (server closes, client QPACK wait): the call returned #{done_at[0] - probe.closed_at} ms after the server closed, bound 1300")
+  elsif trigger == "client closes"
+    check(done_at[0] >= probe.triggered_at, "close-wake (client closes, client QPACK wait): the call returned before the client closed: #{kinds[0]}")
+    check(done_at[0] - probe.triggered_at <= 1300_i64, "close-wake (client closes, client QPACK wait): the call returned #{done_at[0] - probe.triggered_at} ms after the client closed, bound 1300")
+  else
+    check(done_at[0] - probe.closed_at <= 3300_i64, "close-wake (idle timeout, client QPACK wait): the call returned #{done_at[0] - probe.closed_at} ms after the connection idled out, bound 3300")
+  end
+  check(errored[0] && kinds[0].starts_with?("Http3Error"), "close-wake (#{trigger}, client QPACK wait): the call did not end with an error: #{kinds[0]}")
+  if trigger == "server closes"
+    puts "close-wake (server closes, client QPACK wait): #{kinds[0]}, #{done_at[0] - probe.closed_at} ms after the server closed: PASS"
+  elsif trigger == "client closes"
+    puts "close-wake (client closes, client QPACK wait): #{kinds[0]}, #{done_at[0] - probe.triggered_at} ms after the client closed: PASS"
+  else
+    puts "close-wake (idle timeout, client QPACK wait): #{kinds[0]}, #{done_at[0] - probe.closed_at} ms after the connection idled out: PASS"
+  end
+  nil
+end
+
+# Item 3: the client's upload writer parks on credit. The handler reads exactly 64 KiB of a
+# 2 MiB upload and then holds the request without reading, so the client can send only the
+# window the server offers beyond that. The trigger then ends the connection while the call
+# waits: "client closes" ends the client's block; "server closes" stops the server, whose
+# 100 ms drain expires with the handler still running; "idle timeout" leaves the connection
+# silent until both ends idle out after 2000 ms. The call must return an error within the bound.
+class ParkProbe
+  property read : Int64
+
+  def initialize
+    @read = 0_i64
+  end
+end
+
+def park_application(request : Request, probe : ParkProbe) : Response
+  reader = request.body_io
+  while probe.read < 65536_i64
+    piece = reader.read((65536_i64 - probe.read).to_i32)
+    break unless piece.is_a?(String) && !piece.empty?
+    probe.read = probe.read + piece.bytesize.to_i64
+  end
+  sleep(5000)
+  Response.new(200, "ok")
+end
+
+def client_writer_parked(server_tls : TlsServerConfig, client_tls : TlsConfig, trigger : String) : Nil
+  puts "== client writer parked on credit: #{trigger}"
+  idle = trigger == "idle timeout"
+  settings = Http3Settings.new
+  settings.stream_bodies = true
+  settings.drain_ms = 100
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, wake_server_quic(idle))
+  raise server.message if server.is_a?(SocketError)
+  probe = ParkProbe.new
+  clients = [] of Http3Client
+  kinds = [""]
+  errored = [false]
+  done_at = [0_i64]
+  closing = [false]
+  gate = [false, false, false]
+  triggered_at = 0_i64
+  stopped = false
+  group do |outer|
+    outer.spawn(unit: :same) do
+      result = server.serve(connections: 1) { |request| park_application(request, probe) }
+      check(!result.is_a?(Cancelled), "client writer parked (#{trigger}): the server was cancelled")
+      0
+    end
+    outer.spawn(unit: :same) do
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, wake_client_quic(idle)) do |client|
+        clients << client
+        limit = now_ms + 30000
+        while done_at[0] == 0_i64 && !closing[0] && now_ms < limit
+          sleep(1)
+        end
+        nil
+      end
+      0
+    end
+    limit = now_ms + 15000
+    while clients.empty? && now_ms < limit
+      sleep(1)
+    end
+    check(!clients.empty?, "client writer parked (#{trigger}): the client did not connect")
+    start_open(outer, clients[0], "POST", "/park", pattern(2097152), 0, gate, kinds, errored, done_at)
+    limit = now_ms + 5000
+    while probe.read < 65536_i64 && now_ms < limit
+      sleep(1)
+    end
+    check(probe.read == 65536_i64, "client writer parked (#{trigger}): the handler read #{probe.read} bytes, not 65536")
+    sleep(300)
+    triggered_at = now_ms
+    if trigger == "server closes"
+      stopped = true
+      server.stop
+    elsif trigger == "client closes"
+      closing[0] = true
+    end
+    limit = now_ms + 15000
+    while done_at[0] == 0_i64 && now_ms < limit
+      sleep(1)
+    end
+    check(done_at[0] != 0_i64, "client writer parked (#{trigger}): the call did not return within 15000 ms")
+    closing[0] = true
+    server.stop unless stopped
+    0
+  end
+  check(done_at[0] >= triggered_at, "client writer parked (#{trigger}): the call returned before the trigger: #{kinds[0]}")
+  check(done_at[0] - triggered_at <= close_bound(idle), "client writer parked (#{trigger}): the call returned #{done_at[0] - triggered_at} ms after the trigger, bound #{close_bound(idle)}")
+  check(errored[0], "client writer parked (#{trigger}): the call did not end with an error: #{kinds[0]}")
+  puts "client writer parked on credit (#{trigger}): #{kinds[0]} after #{done_at[0] - triggered_at} ms, bound #{close_bound(idle)}; the handler read #{probe.read} of 2097152 bytes: PASS"
   nil
 end
 

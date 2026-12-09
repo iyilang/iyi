@@ -1,0 +1,213 @@
+module bench/std_http3_client_exercise
+
+import std/http3::{Http3Client, Http3Server, Http3Error, Http3Settings, Http3Stats, QuicSettings, QuicCloseInfo}
+import std/http3_frame::{Http3Frames}
+import std/http3_session::{Http3Session}
+import std/http::{HTTPError, Request, Response}
+import std/hpack::{HeaderField}
+import std/quic::{QuicError}
+import std/quic_endpoint::{QuicServer, QuicConnection, QuicStream}
+import std/socket::{SocketError}
+import std/time::{Time}
+import std/tls::{TlsConfig, TlsServerConfig}
+import std/x509::{Certificate}
+import std/file::{File}
+
+class RawState
+  property answered : Bool = false
+  property sent : Bool = false
+end
+
+def check(ok : Bool, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}" unless ok
+end
+
+def now_ms : Int64
+  Time.monotonic.total_milliseconds.to_i64
+end
+
+def check_bad(client : Http3Client, server : Http3Server, method : String, target : String, headers : Hash(String, String), label : String) : Nil
+  client_before = client.stats.requests
+  server_before = server.stats.requests
+  got = client.request(method, target, headers)
+  check(got.is_a?(HTTPError), "F34 #{label}: expected HTTPError, got #{got}")
+  check(client.stats.requests == client_before && server.stats.requests == server_before, "F34 #{label}: a request stream opened")
+end
+
+def construction(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
+  settings = Http3Settings.new
+  settings.max_field_section_size = 1024_u64
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic)
+  raise server.message if server.is_a?(SocketError)
+  puts "== F22: authority follows the dialled host"
+  before = server.stats.connections
+  group do |trial|
+    task = trial.spawn(unit: :same) do
+      Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic, "origin.example:44444") { |client| nil }
+      0
+    end
+    check(task.value.is_a?(Panicked), "F22 foreign authority did not panic")
+    0
+  end
+  group do |trial|
+    task = trial.spawn(unit: :same) do
+      Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic, "localhost:99999") { |client| nil }
+      0
+    end
+    check(task.value.is_a?(Panicked), "F22 invalid port did not panic")
+    0
+  end
+  check(server.stats.connections == before, "F22 refused authority opened a connection")
+  group do |g|
+    g.spawn(unit: :same) do
+      served = server.serve(connections: 2) do |request|
+        Response.new(200, "#{request.header("host")}|#{request.header("content-length") || "none"}|#{request.body}")
+      end
+      check(!served.is_a?(Cancelled), "construction server cancelled")
+      0
+    end
+    connected = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic, "localhost:44444") do |client|
+      first = client.get("/first")
+      check(first.is_a?(Response) && first.body == "localhost:44444|none|", "F22 authority did not reach handler: #{first}")
+      puts "F22: foreign host and invalid port refused before connecting; handler saw localhost:44444: PASS"
+
+      puts "== F26: String content-length"
+      before_requests = server.stats.requests
+      mismatch = client.post("/echo", "abc", {"Content-Length" => "5"})
+      check(mismatch.is_a?(HTTPError) && server.stats.requests == before_requests, "F26 mismatch was sent")
+      invalid = client.post("/echo", "abc", {"Content-Length" => "x"})
+      check(invalid.is_a?(HTTPError) && server.stats.requests == before_requests, "F26 invalid length was sent")
+      conflict = client.post("/echo", "abc", {"Content-Length" => "3", "content-length" => "4"})
+      check(conflict.is_a?(HTTPError) && server.stats.requests == before_requests, "F26 conflicting lengths were sent")
+      padded = client.post("/echo", "abc", {"Content-Length" => " 3"})
+      check(padded.is_a?(HTTPError) && server.stats.requests == before_requests, "F26 padded length was sent")
+      right = client.post("/echo", "abc", {"Content-Length" => "3"})
+      check(right.is_a?(Response) && right.body == "localhost:44444|3|abc", "F26 valid length was not echoed exactly: #{right}")
+      repeated = client.post("/echo", "abc", {"Content-Length" => "3", "content-length" => "3"})
+      check(repeated.is_a?(Response) && repeated.body == "localhost:44444|3|abc", "F26 equal lengths were not emitted once: #{repeated}")
+      puts "F26: bad, conflicting and mismatched lengths refused; one length 3 reached the handler: PASS"
+
+      puts "== F34: malformed requests fail locally"
+      check_bad(client, server, "GE T", "/", {} of String => String, "method")
+      check_bad(client, server, "GET", "http://localhost/x", {} of String => String, "absolute target")
+      check_bad(client, server, "GET", "/a b", {} of String => String, "target with space")
+      check_bad(client, server, "GET", "/", {"x-test" => " padded"}, "padded value")
+      check_bad(client, server, "GET", "/", {"bad name" => "value"}, "field name")
+      puts "F34: malformed methods, targets and fields refused before opening streams: PASS"
+
+      puts "== F30: peer field section limit"
+      deadline = now_ms + 5000
+      while client.stats.peer_settings.nil? && now_ms < deadline
+        sleep(1)
+      end
+      check(!client.stats.peer_settings.nil?, "F30 peer SETTINGS did not arrive")
+      before_limit = server.stats.requests
+      big = client.get("/large", {"x-large" => "x" * 2000})
+      check(big.is_a?(Http3Error) && big.code.nil? && !big.connection, "F30 oversized request did not return a local stream error: #{big}")
+      check(server.stats.requests == before_limit, "F30 oversized request reached server")
+      puts "F30: 2000-byte field refused locally before server request count changed: PASS"
+      nil
+    end
+    check(connected.is_a?(QuicCloseInfo), "F22 first connection failed: #{connected}")
+    uppercase = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic, "LOCALHOST:44444") do |client|
+      result = client.get("/upper")
+      check(result.is_a?(Response) && result.body == "LOCALHOST:44444|none|", "F22 uppercase authority failed: #{result}")
+      nil
+    end
+    check(uppercase.is_a?(QuicCloseInfo), "F22 uppercase connection failed: #{uppercase}")
+    puts "F22: uppercase LOCALHOST:44444 accepted on the wire: PASS"
+    0
+  end
+end
+
+def duplicate_settings_peer(transport : QuicConnection, state : RawState) : Nil
+  settings = Http3Settings.new
+  settings.grease = false
+  session = Http3Session.new(true, settings, Http3Stats.new)
+  control = transport.open_stream(false)
+  check(control.is_a?(QuicStream), "F31 control stream did not open")
+  return unless control.is_a?(QuicStream)
+  check(control.write(session.take_control).nil?, "F31 initial SETTINGS failed")
+  encoder = transport.open_stream(false)
+  check(encoder.is_a?(QuicStream), "F31 encoder stream did not open")
+  return unless encoder.is_a?(QuicStream)
+  check(encoder.write(session.take_encoder).nil?, "F31 encoder stream write failed")
+  decoder = transport.open_stream(false)
+  check(decoder.is_a?(QuicStream), "F31 decoder stream did not open")
+  return unless decoder.is_a?(QuicStream)
+  check(decoder.write(session.take_decoder).nil?, "F31 decoder stream write failed")
+  request = nil.as(QuicStream?)
+  while request.nil?
+    incoming = transport.accept_stream
+    break unless incoming.is_a?(QuicStream)
+    request = incoming if (incoming.id & 2_u64) == 0_u64
+  end
+  check(request.is_a?(QuicStream), "F31 request stream did not arrive")
+  return unless request.is_a?(QuicStream)
+  head = request.read(16384)
+  check(head.is_a?(Array(UInt8)) && !head.empty?, "F31 first request head did not arrive")
+  fields = [HeaderField.new(":status", "200"), HeaderField.new("content-length", "0")]
+  check(request.write(session.encode_head(request.id, fields)).nil?, "F31 response head failed")
+  check(request.finish.nil?, "F31 response FIN failed")
+  deadline = now_ms + 5000
+  while !state.answered && now_ms < deadline
+    sleep(1)
+  end
+  check(state.answered, "F31 first response did not arrive")
+  check(control.write(Http3Frames.settings([] of {UInt64, UInt64})).nil?, "F31 second SETTINGS write failed")
+  state.sent = true
+  deadline = now_ms + 5000
+  while !transport.closed? && now_ms < deadline
+    sleep(1)
+  end
+  check(transport.closed?, "F31 client did not close after second SETTINGS")
+end
+
+def failure_order(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
+  puts "== F31: session failure before GOAWAY refusal"
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
+  raise server.message if server.is_a?(SocketError)
+  state = RawState.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) { |transport| duplicate_settings_peer(transport, state) }
+      0
+    end
+    connected = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+      initial = client.get("/first")
+      check(initial.is_a?(Response) && initial.status == 200, "F31 first GET failed: #{initial}")
+      state.answered = true
+      deadline = now_ms + 5000
+      while (!state.sent || client.stats.close_sent.nil?) && now_ms < deadline
+        sleep(1)
+      end
+      check(state.sent && !client.stats.close_sent.nil?, "F31 duplicate SETTINGS was not processed")
+      after = client.get("/after")
+      check(after.is_a?(Http3Error) && after.code == 0x105_u64 && after.connection && !after.unprocessed, "F31 stored failure lost: #{after}")
+      puts "F31: second SETTINGS returned 0x105, connection true, unprocessed false: PASS"
+      nil
+    end
+    check(connected.is_a?(QuicCloseInfo), "F31 connection failed: #{connected}")
+    0
+  end
+end
+
+def run(directory : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["h3"]
+  quic = QuicSettings.new
+  quic.handshake_timeout_ms = 5000
+  quic.idle_timeout_ms = 15000_u64
+  quic.close_linger_ms = 100
+  construction(server_tls, client_tls, quic)
+  failure_order(server_tls, client_tls, quic)
+end
+
+if Program.args.empty?
+  puts "SKIP: no test PKI directory was given, so these sections did not run: F22, F26, F34, F30, F31"
+else
+  run(Program.args[0])
+end
+puts "ALL CHECKS PASSED"

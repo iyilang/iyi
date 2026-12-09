@@ -56,7 +56,10 @@ for phrase in \
   '== openings and SETTINGS exchange' \
   '== control stream error table' \
   '== unidirectional stream error table' \
-  '== QPACK streams and sticky failure'; do
+  '== QPACK streams and sticky failure' \
+  '== message rules' \
+  '== message size and too-large flags' \
+  '== GOAWAY cutoff and processed requests'; do
   if ! grep -qF "$phrase" "$WORK/session-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -183,6 +186,14 @@ negative_control 'unsent encoder feedback' \
   '@encoder.feed_decoder_stream(data, @encoder_handed_inserts)' \
   '@encoder.feed_decoder_stream(data)' \
   'unsent insert increment accepted' 1
+negative_control 'host and authority equality' \
+  'return "host differs from :authority" if authority && !ascii_equal?(field.value, authority)' \
+  'return "host differs from :authority" if false && authority && !ascii_equal?(field.value, authority)' \
+  'host differing from :authority accepted' 1
+negative_control 'DATA past content-length' \
+  'return stream_error(Http3Error::MESSAGE_ERROR, "DATA past content-length") if event.length > remaining' \
+  'return stream_error(Http3Error::MESSAGE_ERROR, "DATA past content-length") if false && event.length > remaining' \
+  'DATA past content-length not refused at its frame' 1
 
 echo '== negative control: malformed QPACK error scope'
 cp "$REPO/src/std/http3_session.iyi" "$WORK/broken/std/http3_session.iyi"

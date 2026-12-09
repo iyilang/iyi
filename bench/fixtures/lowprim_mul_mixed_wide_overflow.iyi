@@ -1,0 +1,14 @@
+# A product that fits UInt64 but cannot be narrowed back to UInt32 must raise.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def product(a : UInt32, b : Int64) : UInt32
+  a * b
+end
+
+LibC.exit(product(3_u32, 4294967296_i64).to_i32)

@@ -4,8 +4,8 @@
 # A: `{{ @type.name.stringify }}` in a def body is expanded by the macro engine with the enclosing type as @type, as the
 #    hosted compiler expands it. The native tool (the typed pipeline, no prelude, the host's own target) must run
 #    typename_site equal to the hosted build: it exits with the size of the stringified name, so a wrong @type
-#    moves the exit, it calls no String method, so the builtin stand-ins build it, and it allocates nothing, so it
-#    calls no C function and links on every host (Windows' PE import floor has no malloc).
+#    moves the exit, and it calls no String method, so the builtin stand-ins build it. Gadget is a class, so the program
+#    allocates through C's malloc, which every host's native link provides (on Windows from ucrtbase.dll).
 # B: the declaration pass and the typed pipeline evaluate `flag?` against the TARGET's flags. The same source,
 #    macro_target_flag, built to IR with no prelude for aarch64-apple-darwin and x86_64-unknown-linux-gnu takes each
 #    target's branch: the linux IR holds "linux-branch" and the darwin IR holds "other-branch". With no prelude the
@@ -65,8 +65,8 @@ echo "   built the native tool from $NATIVE_SRC"
 echo "== 2. A: {{ @type.name.stringify }} in a def body: hosted build and the native tool"
 SITE_FIX="$REPO_NATIVE/bench/fixtures/typename_site.iyi"
 # The fixture carries its own @[Unsafe] header (the hosted checker requires it for a C fun), so the reference is built as written.
-# Its fun main replaces the runtime's start, so the owned collector is never set up; the reference takes -Dgc_none,
-# as every such fixture's reference does.
+# Its fun main replaces the runtime's start, so the owned collector's heap is never set up and the first
+# allocation faults; the reference takes -Dgc_none, whose bump allocator needs no start.
 hosted_rc="missing"
 if "$IYI" build -Dgc_none -o "$WORK_NATIVE/site_hosted$EXE" "$SITE_FIX" >"$WORK/site_hosted.log" 2>&1; then
   hosted_rc=$(site_exit "$WORK/site_hosted$EXE")
@@ -272,8 +272,8 @@ check_target_flags() {
 }
 mut_run=$((mut_run + 1))
 if prove_mutation "the typed pipeline takes the host's flags for the target" "$COMPILER_SRC" \
-    '    flags = MacroTargetFlags.for_triple(triple, [] of String)' \
-    '    flags = MacroTargetFlags.host([] of String)' -- check_target_flags; then
+    '    flags = MacroTargetFlags.for_triple(triple, @config.release ? ["release"] : [] of String)' \
+    '    flags = MacroTargetFlags.host(@config.release ? ["release"] : [] of String)' -- check_target_flags; then
   mut_caught=$((mut_caught + 1))
 else
   status=1

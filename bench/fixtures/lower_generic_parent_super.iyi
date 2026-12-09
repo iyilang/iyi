@@ -1,0 +1,20 @@
+# `super` from a class under a generic instance (`class K < P(Int32)`) reaches P's def through the instance: the
+# argument is checked against `x : T` with `T` Int32 (hosted call.cr lookup_super_matches; the parent's defs are
+# its generic's). Exit 4 + 2 + 1 = 7 (bench/selfhost_pipeline_exercise.sh, section 4l).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class P(T)
+  def f(x : T)
+    x &+ 2
+  end
+end
+
+class K < P(Int32)
+  def f(x : Int32)
+    super(x) &+ 1
+  end
+end
+
+LibC.exit(K.new.f(4))

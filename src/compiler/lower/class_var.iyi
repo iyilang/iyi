@@ -288,16 +288,24 @@ pub def declare_cvar_global(low : Lowerer, cvar : MetaTypeVar, name : String, ir
   g = low.module.add_global(name, ir)
   g.linkage = Linkage::Internal
   if cvar.thread_local
-    # Hosted declare_thread_local (class_var.cr:27-34): COFF has no local-exec, so a Windows thread-local is
-    # general-dynamic, reached through `_tls_index` and the thread's array of blocks.
-    g.tls = low.module.target.windows? ? TlsModel::GeneralDynamic : TlsModel::LocalExec # windows-tls-model
+    # Hosted declare_thread_local (class_var.cr:27-34).
+    g.tls = cvar_tls_model(low)
   end
   st.global = g
   g
 end
 
-# The initialised flag of a class variable, declared once, false (hosted `declare_class_var_initialized_flag`).
-pub def declare_cvar_flag(low : Lowerer, name : String, st : ClassVarState) : Global
+# The thread-local model of a @[ThreadLocal] class variable's global and of its initialised flag (hosted
+# declare_thread_local, class_var.cr:27-34): local-exec, except on Windows, where COFF has no local-exec, so a
+# thread-local is general-dynamic, reached through `_tls_index` and the thread's array of blocks.
+pub def cvar_tls_model(low : Lowerer) : TlsModel
+  low.module.target.windows? ? TlsModel::GeneralDynamic : TlsModel::LocalExec # windows-tls-model
+end
+
+# The initialised flag of a class variable, declared once, false (hosted `declare_class_var_initialized_flag`). A
+# thread-local variable's flag is thread-local too (class_var.cr:60): a shared flag tells a second thread its own
+# copy is initialised when that thread never ran the initialiser, so it reads a zero slot.
+pub def declare_cvar_flag(low : Lowerer, cvar : MetaTypeVar, name : String, st : ClassVarState) : Global
   if f = st.flag
     return f.as(Global)
   end
@@ -310,6 +318,7 @@ pub def declare_cvar_flag(low : Lowerer, name : String, st : ClassVarState) : Gl
   f = low.module.add_global(flag_name, i1)
   f.initializer = low.builder.const_int(i1, 0_i64)
   f.linkage = Linkage::Internal
+  f.tls = cvar_tls_model(low) if cvar.thread_local
   st.flag = f
   f
 end
@@ -333,7 +342,7 @@ pub def create_cvar_read_function(low : Lowerer, cvar : MetaTypeVar, name : Stri
     init = make_cvar_init_function(low, cvar, "~" + name + ":init", global, st)
     st.init_fn = init
   end
-  flag = declare_cvar_flag(low, name, st)
+  flag = declare_cvar_flag(low, cvar, name, st)
   saved = low.enter_main
   ptr = low.module.types.ptr(0)
   fun_type = low.module.types.func([] of IrType, ptr)
@@ -456,7 +465,7 @@ pub def initialize_class_var(low : Lowerer, cvar : MetaTypeVar) : Nil
   if st.read
     # Hosted initialize_class_var when the variable was already read (class_var.cr:118-132): the flag stays, and
     # this site calls once. A block that already ended (a NoReturn call before this declaration) gets no call.
-    flag = declare_cvar_flag(low, name, st)
+    flag = declare_cvar_flag(low, cvar, name, st)
     if !block_ended?(low)
       run_once(low, flag, fn.as(Function))
     end

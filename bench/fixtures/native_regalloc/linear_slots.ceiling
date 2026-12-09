@@ -39,6 +39,8 @@ fp_result_call first 0
 fp_result_call second 0
 fp_result_call result 0
 fp_result_call main 0
+live_in_backward late 0
+live_in_backward main 0
 live_out_call scrub 0
 live_out_call live_out 0
 live_out_call main 0

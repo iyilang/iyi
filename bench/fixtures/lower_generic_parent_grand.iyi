@@ -1,0 +1,131 @@
+# A def of a generic grandparent reads its type parameters in the receiver's instance of the class that defines it,
+# not in the nearest ancestor that has a parameter of that name: `T` of SizeA(T)'s defs is Int64 for SizeC <
+# SizeB(Int16) < SizeA(Int64), in sizeof, a type argument, a class method, `uninitialized`, `is_a?` and `when`
+# (`as?` and a virtual receiver: gparent_virtual_cast). Its nested types and constants are the defining class's too
+# (SizeP's Inner and LIMIT for SizeK, which declares its own), and a generic receiver binds the parent's `T` through
+# its instance of the parent (`SizeRen(Int8, Int32)` of `SizeRen(T, U) < SizeCell(U)`; `SizeKid < SizeWrap(Int32)` of
+# `SizeWrap(T) < SizeCell(SizeBox(T))`; an included `SizeM(T)` of SizeGen(T) for `SizeD < SizeGen(Int64)`). SizeP's
+# and SizeK's Inners are declared where the classes are reopened, so the classes are numbered alike (hosted adds a
+# class to its superclass's subclasses after its body, the port when it is declared).
+# Exit 75 (bench/selfhost_pipeline_exercise.sh, section 4l).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class SizeTag(X)
+  def sz : Int32
+    sizeof(X)
+  end
+end
+
+class SizeA(T)
+  def asize : Int32
+    sizeof(T)
+  end
+
+  def tag : Int32
+    SizeTag(T).new.sz
+  end
+
+  def self.csize : Int32
+    sizeof(T)
+  end
+
+  def un : Int32
+    y = uninitialized T
+    w(y)
+  end
+
+  def w(y : Int64) : Int32
+    8
+  end
+
+  def w(y : Int16) : Int32
+    2
+  end
+
+  def isa(x : Int64 | Int16) : Int32
+    x.is_a?(T) ? 0 : 5
+  end
+
+  def pick(x : Int64 | Int16) : Int32
+    case x
+    when T
+      0
+    else
+      7
+    end
+  end
+end
+
+class SizeB(T) < SizeA(Int64)
+end
+
+class SizeC < SizeB(Int16)
+end
+
+class SizeP(T)
+  LIMIT = 1
+
+  def g : Int32
+    Inner.new.v &+ LIMIT
+  end
+end
+
+class SizeP(T)
+  class Inner
+    def v : Int32
+      10
+    end
+  end
+end
+
+class SizeK < SizeP(Int32)
+  LIMIT = 2
+end
+
+class SizeK
+  class Inner
+    def v : Int32
+      20
+    end
+  end
+end
+
+class SizeBox(X)
+  def initialize(@x : X)
+  end
+end
+
+class SizeCell(T)
+  def tsize : Int32
+    sizeof(T)
+  end
+end
+
+class SizeRen(T, U) < SizeCell(U)
+end
+
+class SizeWrap(T) < SizeCell(SizeBox(T))
+end
+
+class SizeKid < SizeWrap(Int32)
+end
+
+module SizeM(T)
+  def msize : Int32
+    sizeof(T)
+  end
+end
+
+class SizeGen(T)
+  include SizeM(T)
+end
+
+class SizeD < SizeGen(Int64)
+end
+
+c = SizeC.new
+total = c.asize &+ c.tag &+ SizeC.csize &+ c.un &+ c.isa(1_i16) &+ c.pick(1_i16)
+total = total &+ SizeK.new.g &+ SizeRen(Int8, Int32).new.tsize &+ SizeKid.new.tsize &+ SizeD.new.msize
+LibC.exit(total)

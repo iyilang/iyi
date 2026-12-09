@@ -202,10 +202,12 @@ def walk_reaches?(start : Type, target : Type, seen : Array(UInt64)) : Bool
   false
 end
 
-# A superclass written as a generic instance (`Cell(T)` of `Kid(T) < Cell(T)`) declares its defs on its generic type,
-# which is the hosted original_owner (`*Kid(Int32)^Cell(T)#initialize`).
+# A parent written as a generic instance declares its defs on its generic type, which is the hosted
+# original_owner: a superclass (`Cell(T)` of `Kid(T) < Cell(T)`, `*Kid(Int32)^Cell(T)#initialize`), an
+# included module, or a trait an impl stands for (`impl Enumerable for Array(T)`, whose associated type
+# makes it the instance `Enumerable(T)`: `*Array(Int32)^Enumerable#max`).
 def declaring_parent(parent : Type) : Type
-  return parent.as(GenericClassInstanceType).generic_type if parent.is_a?(GenericClassInstanceType)
+  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)
   parent
 end
 
@@ -225,7 +227,7 @@ def defining_type(start : Type, name : String, seen : Array(UInt64)) : Type?
   parents = mod.parents
   pi = 0
   while pi < parents.size
-    found = defining_type(parents[pi], name, seen)
+    found = defining_type(declaring_parent(parents[pi]), name, seen)
     return found if found
     pi += 1
   end
@@ -559,9 +561,19 @@ def emit_refused_stub(low : Lowerer, fn : Function, name : String, reason : Stri
   data.initializer = b.const_string(text, false)
   entry = fn.append_basic_block("entry")
   b.position_at_end(entry)
-  write_type = m.types.func([m.types.int32, m.types.ptr(0), m.types.int64] of IrType, m.types.int64)
-  write_fn = m.get_function?("write") || m.add_function("write", write_type, CallConv::C)
-  b.call(write_type, write_fn, [b.const_int(m.types.int32, 2), data.as(Value), b.const_int(m.types.int64, text.bytesize.to_i64)] of Value, "")
+  # The C runtime of an MSVC target, ucrtbase.dll, has no POSIX `write`: its `_write` takes the count as an unsigned
+  # int and gives an int (link/pe_imports lists it).
+  if m.target.msvc?
+    count_type = m.types.int32
+    write_type = m.types.func([m.types.int32, m.types.ptr(0), count_type] of IrType, m.types.int32)
+    write_name = "_write"
+  else
+    count_type = m.types.int64
+    write_type = m.types.func([m.types.int32, m.types.ptr(0), count_type] of IrType, m.types.int64)
+    write_name = "write"
+  end
+  write_fn = m.get_function?(write_name) || m.add_function(write_name, write_type, CallConv::C)
+  b.call(write_type, write_fn, [b.const_int(m.types.int32, 2), data.as(Value), b.const_int(count_type, text.bytesize.to_i64)] of Value, "")
   exit_type = m.types.func([m.types.int32] of IrType, m.types.void)
   exit_fn = m.get_function?("exit") || m.add_function("exit", exit_type, CallConv::C)
   b.call(exit_type, exit_fn, [b.const_int(m.types.int32, 70)] of Value, "")

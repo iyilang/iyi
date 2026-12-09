@@ -41,6 +41,72 @@
   framing remain separate. The exercise checks the RFC Appendix B exchanges
   and refusals, and can compare both directions with `pylsqpack`.
 
+- **The self-hosted compiler lowers checked multiplication of signed and
+  unsigned integers.** It follows the hosted compiler's overflow checks and
+  allows a negative result at the signed minimum; constant operands fold as
+  the hosted IR builder folds them, including 128-bit ones. The primitives
+  gate compares the emitted instructions with the hosted module and runs
+  mixed-sign products and overflow cases to fixed exit statuses (#300, with
+  jwaldrip's fixtures).
+
+- **An x86_64 Windows program the native backend builds may call the x86_64
+  Linux C subset's functions from ucrtbase.dll** (decided by the owner, 2026-12-05). The
+  own PE linker's import table (`src/compiler/native/link/pe_imports.iyi`)
+  lists `exit`, `malloc`, `calloc`, `realloc`, `free`, `putchar`, `puts`,
+  `strchr`, `memset`, `memcmp`, `abs` and `labs` under ucrtbase.dll, the C
+  runtime Windows ships, each measured as code in that DLL and not a
+  forwarder, so a program with no prelude that allocates, prints or exits
+  through C links and runs on Windows as on Linux, except that `labs` is
+  32-bit there (C `long` is 32 bits on Windows): a program that declares it
+  over `Int64` gets another answer for a value of 2³¹ or more, as its hosted
+  build does. `getpid` and `time`,
+  which ucrtbase exports only as `_getpid` and `_time64`, are still refused
+  at the link by name. With it 327 `@windows-x86_64` rows of
+  `bench/selfhost_pipeline.floor` rose from native to run-equal (409 of the
+  typed pipeline's 478 fixtures run equal on Windows), and every compile
+  fixture of `bench/selfhost_compile_exercise.sh` runs equal to the hosted
+  build there. A `--stub-refused` build's stub writes its message with
+  ucrtbase's `_write` on Windows, where there is no `write`.
+
+- **The self-hosted compiler runs its optimizer when a build asks for it.**
+  The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`
+  tool; `Compiler#compile` now runs a tier between the verifier and the back
+  end as a phase of its own, `opt`. `--release` and `-O3` name the release
+  tier, for `iyi-compile-native` and for `iyi build` (`-O 3` there), and
+  the `release` compile-time flag follows the hosted compiler's rule: it is
+  set at `-O 3` in a single module, which `--release` asks for, so `-O3`
+  alone leaves it unset and a later `-O0` clears it. On an IR input the tool
+  refuses both flags by name. A build
+  with no `-O` flag, and `-O0`, runs no pass and has no `opt` phase: the two
+  are byte-identical, and `bench/selfhost_fixed_point_exercise.sh` holds as
+  it was. `-O1`, `-O2`,
+  `-Os` and `-Oz` are refused by name in both. Measured
+  on macOS arm64, compiling the compiler's own source at `-O0`: the tool
+  built at the release tier takes 347 to 359 billion instructions, built
+  with no tier 752 billion, built by LLVM with `--release` 155 to 161
+  billion and by LLVM plain 854 billion. Three gates come with it. They
+  measure on macOS arm64, and the first measures everything but the
+  compiler's own release build on Linux x86_64 as well.
+  `bench/native_opt_pipeline_exercise.sh` holds the flags and the tool's
+  refusals, the IR at each flag (the compiler's release IR equals `iyi-opt
+  run release` on its unoptimized IR), the `release` flag, every sample
+  built plain and at `--release` (all 28 build at both and run the
+  same), and the release tier compiling the compiler twice to the same
+  bytes. `bench/native_release_exercise.sh` builds
+  ten programs with `--release` by LLVM and by the native back end under
+  each register allocator, and they print and exit the same; a wrong fold,
+  a store that leaves earlier loads valid and a wrong inverse of a signed
+  `<` in the optimizer each change what one prints. On every host stage one
+  builds for, `bench/selfhost_stage_one_exercise.sh` requires a tier's hello
+  not to be the plain one, and the `release` flag to follow the hosted rule.
+  `bench/native_speed_exercise.sh` times thirteen workloads against LLVM's
+  builds in the matched mode and holds fifteen instruction ratios in
+  `bench/native_speed.ceiling`, which may only fall, to within one percent.
+  With no optimizer pass the native build takes 0.68 to 0.94 times LLVM
+  `-O0`'s instructions; at `--release` 1.45 to 5.39 times LLVM `-O3`'s, and
+  77 times on `copy256`, a loop of pointer copies. The default tier stays
+  at none: making a tier the default is a later change.
+
 - **An x86_64 Linux program the native backend builds may call a small C
   subset, still with no libc** (decided by the owner, 2026-12-01).
   `src/compiler/native/rt/libc_linux_x86_64.ir` holds `exit`, `malloc`,
@@ -947,6 +1013,30 @@
   call (`hazards.ir` run on x86_64 Linux, `native_regalloc/live_out_call.ir`
   on macOS arm64, both allocators).
 
+- **The shared linear register allocator builds its intervals from the set
+  bits of each liveness row.** `build_intervals` asked `bit?` of every
+  virtual register against every block's live-in and live-out, and in a
+  large function few of those bits are set. `extend_row` walks a row a word
+  at a time, skips a zero word and leaves a word at its highest set bit, and
+  `bool_row`, `bit_row` and `int_row` make their row at its size in one
+  allocation instead of growing it an element at a time. The allocator
+  decides nothing differently: the compiler's own source and every sample
+  compile to the same bytes as before, for x86_64 Linux and macOS arm64.
+  On macOS arm64 that compile takes 19.7 %
+  fewer instructions on the compile thread when the LLVM-built compiler does
+  it (108.23 to 86.94 billion) and 24.1 % fewer when the self-built one does
+  (566.45 to 429.82 billion); on x86_64 Linux it took about 7 to 11 % less
+  wall time. Broken copies hold the walk in
+  `bench/native_regalloc_exercise.sh`: one that numbers a later word's
+  registers wrongly is rejected by the spill table on every host, and one
+  that ends a value before the end of a block it is live out of runs a
+  fixture wrong on macOS arm64. A value live into a block laid out before
+  its definition, which the block never reads, now holds the live-in walk
+  and a word's highest bit: `native_regalloc/live_row_bits.iyi` (every
+  host) catches a copy that skips the live-in rows and one that drops bit
+  63, and `native_regalloc/live_in_backward.ir` runs wrong on macOS arm64
+  without the live-in rows.
+
 - **Whether a type holds a `Pointer` no longer depends on which type the
   unsafe check asks about first, and a spawn's reach of unsafe code is
   settled once per call-graph cycle.** `alias R = Array(R) |
@@ -1017,6 +1107,20 @@
   weights, that run's seconds would hold the slowest shard to 64 of 90
   minutes on Linux (it was 81) and 89 of 150 on Windows (94); master
   0977f4780's darwin seconds would hold it to 50 of 120.
+
+- **The self-host shards are dealt by each gate's largest share of a host's
+  limit.** One deal serves Linux, darwin and Windows, and a gate's cost
+  differs by host, so a deal by Linux seconds balanced Linux and left
+  Windows uneven. A weight in `bench/selfhost_gates.weights` is now
+  `max(linux, darwin * 5400 / 7200, windows * 5400 / 9000)`: each host's
+  median-runner seconds, scaled by the Linux limit over that host's (#310).
+  The rows are measured again from upstream runs 47544491229 and
+  47614234822; the split body, calls, lowering core, pipeline, prelude,
+  backend-select and self-compile gates keep the host figures of the
+  earlier re-measurement, which has three or four samples each, and
+  `selfhost_lower_globals_exercise` was weighed 966 and is now 1,670.
+  Before setup, each host's longer lane in the largest shard takes 53 of 90
+  minutes on Linux, 84 of 150 on Windows and 56 of 120 on darwin.
 
 - **The Linux and Windows self-host shards run two gates at a time, within a
   memory limit (#296).** `SELFHOST_LANES=N` runs a shard's gates N at a time
@@ -1707,6 +1811,41 @@
 
 ### Gates
 
+- **The compiler written in iyi builds and runs the std exercise programs
+  (#307).** `bench/selfhost_std_programs_exercise.sh` builds stage one,
+  then builds and runs each `bench/std_*_exercise.iyi` with it on macOS,
+  Linux and Windows. `bench/selfhost_std_programs.floor` holds one row per
+  program and host: `passes` (built, exit 0, its success line; such a row
+  never falls), `fails` (stage one builds it and the program fails its own
+  checks while the hosted build passes them) or `refused` (its first
+  diagnostic). Linux passes 59 of 113, macOS 58 and Windows 57; the port
+  builds one program wrong, `std_indexable`. A program with no row is
+  printed as
+  `UNLISTED` and does not fail the gate.
+
+- **CI counts the examples iyi still writes as Crystal specs, per file
+  (#306).** `bench/spec_census.py` compares every `spec/**/*.cr` file with
+  Crystal at the commit iyi took its library from and counts the examples
+  iyi added: 1,615 on the compiler side, held per file in
+  `bench/spec_census.ceiling`, and 159 in the library, printed only. The
+  docs job fails on an added example (`ABOVE CEILING`), a removed one
+  (`LOWER THE CEILING`), a new spec file (`NO CEILING`) or a deleted one
+  (`STALE ROW`); `SPEC_CENSUS_WRITE=1 python3 bench/spec_census.py`
+  rewrites the rows. `--prove` adds one example and drops another in
+  memory and needs both lines.
+
+- **The fixed-point gate measures Linux x86_64 too.**
+  `bench/selfhost_fixed_point_exercise.sh` now runs its three stages on
+  Linux x86_64 hosts with 12 GB, building static ELF executables
+  (`--target x86_64-unknown-linux-gnu`): stage two and stage three are
+  byte-identical there as on macOS arm64. On tasus at c202c79c4 the
+  stages peaked at 3.14, 3.37 and 3.48 GiB in 14, 80 and 84 s, and stage
+  two builds each of the 28 samples byte-identically to stage one. On
+  Linux the gate also proves itself: the typed pipeline's link is patched
+  to append the running compiler's size to every executable it writes,
+  the three stages are built again, and stage two and stage three must
+  then differ. The gate took 436 s there; Windows stays host-limited.
+
 - **The inline-macros gate's port dump declares the instance variables
   only an assignment types.** The hosted oracle dumps after
   `top_level_semantic`, whose type declaration processor guesses a
@@ -2018,6 +2157,56 @@
   Its rotation budget now covers 16 modules per build instead of 12; 14
   modules currently carry `@[SafeReach]` claims. The cache rotation exercise
   checks the same bound.
+
+- **An inherited class variable's copy is thread-local exactly when its
+  origin is, and a lazily initialised thread-local is initialised on each
+  thread.** A subclass's copy of a `@[ThreadLocal]` class variable took the
+  annotation only if the hosted compiler reached the declaration before
+  anything named the copy: a fully typed def calling `Sub.value` earlier
+  in the file made `Sub`'s copy a plain global every thread shared. The
+  copy now follows its origin wherever it is named. In the self-hosted
+  compiler, the flag that records whether a thread-local class variable
+  with a computed initialiser has run was one global for every thread, so
+  a second thread skipped its own initialiser and read 0; the flag is now
+  thread-local, as the hosted compiler declares it.
+
+- **The self-hosted compiler reads the working directory as the hosted
+  one does.** Hosted joins a relative file name to `Dir.current`, which is
+  `PWD` when `PWD` is absolute and names the working directory; the port
+  read `getcwd`, which resolves a symbolic link. Built from a linked
+  directory, a file imported through an `IYI_PATH` entry spelled through
+  the link and required by a relative path was two files to the port, and
+  its top-level code ran twice. The loader's file keys, R-3's file names,
+  the file names in proc symbols and unsafe-code refusals, `doc`'s and
+  `build`'s file names and the daemon request's directory now read the
+  directory hosted reads (`compiler/foundation/working_dir.iyi`), and a
+  file is named relative to it as written, so a `PWD` with a trailing `/`
+  names the file by its full path, as hosted does;
+  `bench/fixtures/loader_cwd_link.iyi` holds the program
+
+- **The self-hosted compiler reads every import's path from the entry
+  file's directory.** Hosted resolves `import a/b` from the directory of
+  the file being built, whichever file writes it; the port's loader read
+  it from the importing file's own directory, so a required or imported
+  file in a subdirectory loaded a different file of that path, or none,
+  while the declarations pass read hosted's.
+  `bench/fixtures/loader_late_import.iyi` holds the program
+
+- **wasm32's mark queue grows past its second page (#271).** The queue of
+  objects still to scan starts with room for 7,936. When it filled it took
+  one page and called that 8,192 entries; the second time it took one page
+  again, copied 8,192 entries into it and wrote the next one past the
+  page, which is the end of linear memory. A program holding more than
+  8,192 objects in one array trapped in `IyiMark::push_queue` at its next
+  collection: `keep << i.to_s` 100,000 times did. The queue now doubles
+  each time it fills, and a growth the host refuses ends the program with
+  `iyi: out of memory`; the object used to stay marked and unscanned, and
+  what it alone held was swept while in use. `bench/wasm32_exercise.sh`
+  holds 40,000 nodes in one array, each holding another, across a
+  collection, and catches a queue grown a page at a time and a refused
+  growth. Native targets are unchanged: the code is the wasm32
+  collector's. The pages a smaller queue leaves are not reused. The cause
+  and the patch are @cagataycali's, from the report.
 
 - **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
   `fptosi`/`fptoui` to i128, and the saturating form it expands around
@@ -32000,7 +32189,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,353-line library and nothing else. Every other
+  written against iyi's own 37,361-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

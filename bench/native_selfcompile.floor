@@ -15,6 +15,7 @@ src/compiler/foundation/enums.iyi verify
 src/compiler/foundation/errors.iyi verify
 src/compiler/foundation/location.iyi verify
 src/compiler/foundation/string_pool.iyi verify
+src/compiler/foundation/working_dir.iyi verify
 src/compiler/ir/builder.iyi verify
 src/compiler/ir/function.iyi verify
 src/compiler/ir/inst.iyi verify

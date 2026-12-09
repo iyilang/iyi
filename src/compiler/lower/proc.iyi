@@ -18,25 +18,18 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/types/types::{ProcInstanceType}
+import compiler/foundation/working_dir::{hosted_working_dir, relative_to}
 
-# The hosted `Iyi.relative_filename` (util.cr:4): the file with the working directory and its separator taken
-# off the front. A file outside the directory, or one that only starts with its text, keeps its full path. Both
-# are spelled as the host spells them (`host_filename`), and the separator is one of the host's
+# The hosted `Iyi.relative_filename` (util.cr:4): the file with the working directory (hosted_working_dir) and its
+# separator taken off the front. A file outside the directory, or one that only starts with its text, keeps its full
+# path. Both are spelled as the host spells them (`host_filename`), and the separator is one of the host's
 # (`Path::SEPARATORS`): `/`, and on a Windows host `\` as well.
 pub def relative_filename(filename : String) : String
-  cwd = Program.cwd
+  cwd = hosted_working_dir
   windows = windows_host?
   spelled = host_filename(filename, windows)
   return spelled unless cwd.is_a?(String)
   relative_to(spelled, host_filename(cwd.as(String), windows), windows)
-end
-
-# `filename` with the directory `base` and one separator taken off its front, or `filename` itself.
-pub def relative_to(filename : String, base : String, windows : Bool) : String
-  return filename unless filename.starts_with?(base)
-  rest = filename[base.size, filename.size - base.size]
-  return rest[1, rest.size - 1] if rest.starts_with?("/") || (windows && rest.starts_with?("\\"))
-  filename
 end
 
 # The hosted `fun_literal_name` (codegen.cr:1094-1130) for a literal of this proc type, at its place. The name

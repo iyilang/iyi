@@ -1,0 +1,37 @@
+# A def of a generic grandparent reads `T` in the receiver's instance of the class that defines it, in `as?` and
+# through a virtual receiver: `T` of CastA(T)'s defs is Int64 for CastC < CastB(Int16) < CastA(Int64), and
+# `cast_pick(...)` typed CastA(Int64) dispatches to CastC and CastC2 reading the same. Run-equal only: the IR differs
+# from hosted's in the `as?` temporary and the name of cast_pick (the port types its body's union, hosted the
+# declared virtual type).
+# Exit 19 (bench/selfhost_pipeline_exercise.sh, section 4l).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class CastA(T)
+  def asize : Int32
+    sizeof(T)
+  end
+
+  def cast(x : Int64 | Int16) : Int32
+    if x.as?(T)
+      return 1
+    end
+    3
+  end
+end
+
+class CastB(T) < CastA(Int64)
+end
+
+class CastC < CastB(Int16)
+end
+
+class CastC2 < CastA(Int64)
+end
+
+def cast_pick(b : Bool) : CastA(Int64)
+  b ? CastC.new : CastC2.new
+end
+
+LibC.exit(CastC.new.cast(1_i16) &+ cast_pick(true).asize &+ cast_pick(false).asize)

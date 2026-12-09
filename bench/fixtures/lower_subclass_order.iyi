@@ -1,0 +1,37 @@
+# A class joins its superclass's subclasses after its body (hosted top_level_visitor.cr force_add_subclass), so a
+# subclass nested in the body comes before it, and the type ids follow that order: Base's id less Outer's is 2, less
+# Outer::In's 3, less Zed's 1, and Foo's id is above Foo::Bar's (mark 2). Joining at the declaration gives 3, 2, 1 and
+# mark 1. The marks 2312 & 255 = 8 (bench/selfhost_pipeline_exercise.sh, section 4k).
+@[Unsafe("calls C exit to report the type ids")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Object
+  @[Primitive(:object_crystal_type_id)]
+  def type_id_probe : Int32
+  end
+end
+
+class Base
+end
+
+class Outer < Base
+  class In < Base
+  end
+end
+
+class Zed < Base
+end
+
+class Foo
+  class Bar < Foo
+  end
+end
+
+base = Base.new.type_id_probe
+marks = base &- Outer.new.type_id_probe
+marks = marks &* 10 &+ (base &- Outer::In.new.type_id_probe)
+marks = marks &* 10 &+ (base &- Zed.new.type_id_probe)
+marks = marks &* 10 &+ (Foo.new.type_id_probe < Foo::Bar.new.type_id_probe ? 1 : 2)
+LibC.exit(marks)

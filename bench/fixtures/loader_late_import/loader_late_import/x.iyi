@@ -1,0 +1,3 @@
+# Not the module loader_late_import/l.iyi imports: an import's path is read from the entry file's directory, whichever
+# file writes it (hosted Program#iyi_import_root), and this file is that path read from l.iyi's own directory.
+puts "Y"

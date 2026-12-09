@@ -1,0 +1,84 @@
+# A lazily initialised @[ThreadLocal] class variable (hosted lazy_initialize_class_var): its initialised flag is
+# thread-local as the variable is (class_var.cr declare_class_var_initialized_flag), for Base's own variable, read
+# before its declaration, for Sub's copy, and for Re's redeclaration, which keeps the annotation. The gate builds this
+# file with --prelude iyi/prelude (bench/fixtures/lowglob_abi), as lowglob_cvar_lazy.iyi, whose runtime declarations
+# follow.
+@[Unsafe("declares __iyi_once, the runtime the compiler calls by name, and the C entry")]
+class IyiRuntimeLock
+end
+
+struct Pointer(T)
+  @[Primitive(:pointer_get)]
+  def value : T
+  end
+
+  @[Primitive(:pointer_set)]
+  def value=(value : T)
+  end
+
+  @[Primitive(:pointer_address)]
+  def address : UInt64
+  end
+end
+
+struct Proc
+  @[Primitive(:proc_call)]
+  def call(*args : *T) : R
+  end
+end
+
+fun __iyi_once(flag : Bool*, initializer : Void*) : Nil
+  if !flag.value
+    cell = {initializer.address, 0_u64}
+    pointerof(cell).as(Pointer(Proc(Nil))).value.call
+    flag.value = true
+  end
+end
+
+# An MSVC program names its C runtime, as the hosted empty prelude does (src/empty.cr): `mainCRTStartup`, which
+# calls `main`, and `exit` are there. Every other target's linker driver adds its own.
+{% if flag?(:msvc) %}
+  @[Link("msvcrt")]
+{% end %}
+lib LibIyiMain
+  fun __iyi_main(argc : Int32, argv : UInt8**)
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  LibIyiMain.__iyi_main(argc, argv)
+  0
+end
+
+class Seed
+  def self.mk : Int32
+    7
+  end
+end
+
+class Base
+  def self.lazy : Int32
+    @@lazy
+  end
+end
+
+class Sub < Base
+end
+
+class Re < Base
+  @[ThreadLocal]
+  @@lazy : Int32 = Seed.mk
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+first = Base.lazy
+re = Re.lazy
+
+class Base
+  @[ThreadLocal]
+  @@lazy : Int32 = Seed.mk
+end
+
+LibC.exit(Sub.lazy)

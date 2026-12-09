@@ -2298,6 +2298,13 @@ Each stage is independently verifiable; the tree is never left broken between th
      keeps an object alive with only a third-page pointer, and checks sweep,
      weak references and realloc. Mutations restoring the overlapping header
      or limiting lookup to the first page must fail.
+   - The mark queue starts in the first heap page with room for 7,936
+     entries. When it fills it moves to pages of its own with twice the
+     room, and the pages it leaves are not reused; a growth the host
+     refuses ends the program with `iyi: out of memory`. The exercise holds
+     40,000 nodes in one array, each holding another, across a collection.
+     Mutations growing the queue a page at a time or refusing its pages
+     must fail.
    - **Locals are roots (closed).** The walk reads linear memory, and a wasm
      local is not in it: an object held only by a value the backend kept in
      a local was freed by a collection that came while it was held. Under

@@ -10,6 +10,8 @@
 #    the collection, before its memory is reused.
 # 7. Objects held by locals alone survive, in plain and optimised builds.
 # 8. Large-object header integrity, interior roots and reclamation.
+# 9. The mark queue: one array holding 40,000 objects, five times what the
+#    queue starts with room for, each holding another, across a collection.
 
 @[Unsafe("it keeps allocations' addresses in a raw buffer of words from IyiHeap.alloc_atomic, which the collector does not scan")]
 import std/weak_ref::{WeakRef}
@@ -552,5 +554,37 @@ raise "large: realloc changed its first byte" unless large_grown[0] == 0x2a_u8
 raise "large: realloc changed its last byte" unless large_grown[199_999] == 0x7d_u8
 
 puts "large: 12 strings of 1048592 bytes survived collections; interior root, sweep, weak cells and realloc hold"
+
+# === 9. The mark queue ===
+puts "== the mark queue =="
+
+# A collection that scans this array's buffer queues every node in it
+# before it scans one of them. The queue starts with room for 7,936 and
+# has to grow three times to take these. Each node holds a second that
+# nothing else reaches: an entry the queue dropped is a node never
+# scanned, its child swept, and the allocations after the collection are
+# handed the child's memory.
+QUEUE_NODES = 40_000
+
+queue_held = [] of Node
+QUEUE_NODES.times do |i|
+  queue_parent = Node.new(i)
+  queue_parent.next = Node.new(i + QUEUE_NODES)
+  queue_held << queue_parent
+end
+collect_clean
+churn(QUEUE_NODES)
+queue_seen = 0
+queue_held.each_with_index do |parent, i|
+  raise "queue: node #{i} holds #{parent.value}" unless parent.value == i
+  if child = parent.next
+    raise "queue: node #{i}'s child holds #{child.value}, not #{i + QUEUE_NODES}" unless child.value == i + QUEUE_NODES
+  else
+    raise "queue: node #{i} lost its child"
+  end
+  queue_seen = queue_seen + 1
+end
+raise "queue: the array holds #{queue_seen} nodes, not #{QUEUE_NODES}" unless queue_seen == QUEUE_NODES
+puts "queue: 40000 nodes in one array, each holding another, survived a collection that queued them at once"
 
 puts "all wasm32 collector checks passed"

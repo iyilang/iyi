@@ -9,15 +9,23 @@ module compiler/native/link/pe_imports
 # order the import directory lists them, and under each the names the runtime and the standard library import from
 # it. A name that is not listed is not an import: the linker refuses it by name rather than guess a DLL.
 #
-# kernel32.dll is the process interface. ucrtbase.dll, the C runtime Windows itself ships, is listed for the three
-# names the hosted code generator still leaves to a C runtime: `fflush` at exit, and the MSVC exception personality
-# and throw, `__CxxFrameHandler3` and `_CxxThrowException`. The hosted link takes those two from vcruntime140.dll,
-# which is the Visual C++ redistributable's and not Windows' own; ucrtbase carries its own copies, and the own
-# linker binds to those, so an image needs nothing a Windows installation does not have. Measured on Windows
-# 10.0.26200.9974 (ucrtbase.dll 10.0.26100.9711): the export directory is RVA 0x128a20 to 0x135f2f, and
-# `_CxxThrowException` (RVA 0xae7a0), `__CxxFrameHandler3` (0xae640) and `fflush` (0x1c0a0) lie outside it, so
-# each is code in ucrtbase and none is a forwarder to another DLL. advapi32.dll, ws2_32.dll and crypt32.dll are
-# the three a program may add (FLOOR_DLLS_PROGRAM), each reached by the standard library modules floor_base.sh
+# kernel32.dll is the process interface. ucrtbase.dll is the C runtime Windows itself ships. It is listed for the
+# three names the hosted code generator still leaves to a C runtime: `fflush` at exit, and the MSVC exception
+# personality and throw, `__CxxFrameHandler3` and `_CxxThrowException`. The hosted link takes those two from
+# vcruntime140.dll, which is the Visual C++ redistributable's and not Windows' own; ucrtbase carries its own copies,
+# and the own linker binds to those, so an image needs nothing a Windows installation does not have. It is listed
+# too for the C functions a program may declare in a lib of its own and that the x86_64 Linux start code's C subset
+# defines (rt/libc_linux_x86_64.ir), under the same names: `exit`, `malloc`, `calloc`, `realloc`, `free`, `putchar`,
+# `puts`, `strchr`, `memset`, `memcmp`, `abs` and `labs` (C `long` is 32 bits on Windows, and ucrtbase's labs is
+# its abs), so a program with no prelude that allocates, prints or exits through C runs on Windows as on Linux. The
+# subset's `getpid` and `time` have no export of that name in ucrtbase (`_getpid`, `_time64`), and stay refused by
+# name. `_write` is the one a diagnostic build's stub of a refused def writes its message with (lower/fun.iyi
+# emit_refused_stub): ucrtbase has no POSIX `write`. Measured on Windows 10.0.26200.9974 (ucrtbase.dll
+# 10.0.26100.9711): the export directory is RVA 0x128a20 to 0x135f2f, and every name listed here lies outside it
+# (`_CxxThrowException` RVA 0xae7a0, `__CxxFrameHandler3` 0xae640, `fflush` 0x1c0a0, `exit` 0x91700, `malloc`
+# 0xada0, `putchar` 0xc3550, `puts` 0x1b480, `_write` 0x830a0; `check_imports.py --where ucrtbase.dll` prints them
+# all), so each is code in ucrtbase and none is a forwarder to another DLL. advapi32.dll, ws2_32.dll and crypt32.dll
+# are the three a program may add (FLOOR_DLLS_PROGRAM), each reached by the standard library modules floor_base.sh
 # names. The registry functions are listed under advapi32, their documented home, although kernel32 forwards
 # them too.
 #
@@ -172,7 +180,20 @@ pub def pe_floor_names(dll : Int32) : Array(String)
     # DLL ucrtbase.dll
     names << "_CxxThrowException"
     names << "__CxxFrameHandler3"
+    names << "_write"
+    names << "abs"
+    names << "calloc"
+    names << "exit"
     names << "fflush"
+    names << "free"
+    names << "labs"
+    names << "malloc"
+    names << "memcmp"
+    names << "memset"
+    names << "putchar"
+    names << "puts"
+    names << "realloc"
+    names << "strchr"
   end
   if dll == 2
     # DLL advapi32.dll

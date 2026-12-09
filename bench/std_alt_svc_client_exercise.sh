@@ -41,8 +41,8 @@ bare_run() {
     cat "$WORK/$label.bare.out"
     return 1
   fi
-  if ! grep -qF "$SKIP_LINE" "$WORK/$label.bare.out" || ! grep -qxF 'ALL CHECKS PASSED' "$WORK/$label.bare.out"; then
-    echo "$label bare run missed the skip line or sentinel"
+  if ! grep -qxF '== always TCP: proxy and HTTP' "$WORK/$label.bare.out" || ! grep -qF "$SKIP_LINE" "$WORK/$label.bare.out" || ! grep -qxF 'ALL CHECKS PASSED' "$WORK/$label.bare.out"; then
+    echo "$label bare run missed a TCP section, the skip line or sentinel"
     cat "$WORK/$label.bare.out"
     return 1
   fi
@@ -69,6 +69,7 @@ build_and_run() {
     return 1
   fi
   for phrase in \
+    '== always TCP: proxy and HTTP' \
     '== upgrade and origin authority' \
     '== clear' \
     '== age, percent encoding, quoted pair and expiry' \

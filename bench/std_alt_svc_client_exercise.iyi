@@ -56,6 +56,49 @@ def alternative_answer(request : Request, alt_port : Int32) : Response
   end
 end
 
+def tcp_only : Nil
+  puts "== always TCP: proxy and HTTP"
+  listener = IyiSocket.listen("127.0.0.1", 0)
+  proxy_listener = IyiSocket.listen("127.0.0.1", 0)
+  plain_base = "http://127.0.0.1:#{listener.local_port}"
+  cache = AltSvcCache.new
+  cache.update(plain_base, [AltSvc.h3(4433, 60_i64)], 0_i64)
+  cache.update("https://example.test:443", [AltSvc.h3(4433, 60_i64)], 0_i64)
+  proxy_request = ""
+  group do |g|
+    g.spawn(unit: :same) do
+      Server.serve(listener, workers: 1) { |request| origin_answer(request, 4433) }
+      0
+    end
+    g.spawn(unit: :same) do
+      socket = proxy_listener.accept.or_panic
+      while !proxy_request.includes?("\r\n\r\n")
+        piece = socket.read(4096).or_panic
+        break if piece.empty?
+        proxy_request = proxy_request + piece
+      end
+      socket.write("HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").or_panic
+      socket.close
+      proxy_listener.close
+      0
+    end
+    http = HTTPClient.new(timeout_ms: 5000)
+    plain = AltSvcClient.new(http, cache, Http3Settings.new, nil, -> { 0_i64 })
+    answer = response(plain.get(plain_base + "/check"), "plain HTTP request")
+    check(answer.body == "tcp|/check" && plain.last_protocol == "tcp" && plain.h3_attempts == 0, "http URL attempted h3")
+    proxied_http = HTTPClient.new(timeout_ms: 5000, proxy: "127.0.0.1:#{proxy_listener.local_port}")
+    proxied = AltSvcClient.new(proxied_http, cache, Http3Settings.new, nil, -> { 0_i64 })
+    refused = proxied.get("https://example.test/check")
+    check(refused.is_a?(HTTPError) && refused.message.includes?("407"), "proxy refusal was not returned: #{refused}")
+    check(proxy_request.starts_with?("CONNECT example.test:443 HTTP/1.1\r\n"), "proxy did not receive CONNECT")
+    check(proxied.h3_attempts == 0 && proxied.tcp_requests == 1 && proxied.last_protocol == "tcp", "proxied request attempted h3")
+    http.close
+    proxied_http.close
+    listener.close
+    0
+  end
+end
+
 def run(directory : String) : Nil
   roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
   client_tls = TlsConfig.new
@@ -198,8 +241,9 @@ def run(directory : String) : Nil
   end
 end
 
+tcp_only
 if Program.args.empty?
-  puts "SKIP: no test PKI directory was given; upgrade, clear, expiry, 421, TCP bypasses and request methods did not run"
+  puts "SKIP: no test PKI directory was given; upgrade, clear, expiry, 421, IyiIO and request methods did not run"
 else
   run(Program.args[0])
 end

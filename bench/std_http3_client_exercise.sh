@@ -73,7 +73,13 @@ full_run() {
     '== F26: String content-length' \
     '== F34: malformed requests fail locally' \
     '== F30: peer field section limit' \
-    '== F31: session failure before GOAWAY refusal'; do
+    '== F31: session failure before GOAWAY refusal' \
+    '== F9 response reset' \
+    '== F20 refusal' \
+    '== F20 early response' \
+    '== F26 file long' \
+    '== F26 file short' \
+    '== F24 status 600'; do
     grep -qxF "$phrase" "$WORK/$name.out" || { echo "$name missing $phrase"; cat "$WORK/$name.out"; return 1; }
   done
   check_line() {
@@ -85,6 +91,12 @@ full_run() {
   check_line '^F34: malformed methods, targets and fields refused before opening streams: PASS$' 'F34' || return 1
   check_line '^F30: 2000-byte field refused locally before server request count changed: PASS$' 'F30' || return 1
   check_line '^F31: second SETTINGS returned 0x105, connection true, unprocessed false: PASS$' 'F31' || return 1
+  check_line '^F9 response reset: PASS$' 'F9 response reset' || return 1
+  check_line '^F20 refusal: PASS$' 'F20 refusal' || return 1
+  check_line '^F20 early response: PASS$' 'F20 early response' || return 1
+  check_line '^F26 file long: PASS$' 'F26 file long' || return 1
+  check_line '^F26 file short: PASS$' 'F26 file short' || return 1
+  check_line '^F24 status 600: PASS$' 'F24 status 600' || return 1
   echo "== $name: bare and full runs"
   cat "$WORK/$name.out"
 }
@@ -106,23 +118,31 @@ start_job plain full_run plain
 build release --release || abort 'release build failed'
 start_job release full_run release
 
-mkdir -p "$WORK/broken-order/std" "$WORK/broken-head/std"
-python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-order/std/http3.iyi" "$WORK/broken-head/std/http3.iyi" <<'PY' || abort 'mutation failed'
+mkdir -p "$WORK/broken-order/std" "$WORK/broken-head/std" "$WORK/broken-f9/std" "$WORK/broken-f20/std"
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-order/std/http3.iyi" "$WORK/broken-head/std/http3.iyi" "$WORK/broken-f9/std/http3.iyi" "$WORK/broken-f20/std/http3.iyi" <<'PY' || abort 'mutation failed'
 import sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
 failure = '    if failure = @connection.session.failure\n      return failure\n    end\n'
 goaway = '    unless @connection.session.may_request?\n      return Http3Error.new(Http3Error::REQUEST_REJECTED, "the connection is going away", false, false, true)\n    end\n'
 head = '    if flaw = Http3Message.request_head_flaw(fields)\n      return HTTPError.new("HTTP/3 request: #{flaw}")\n    end\n'
-if source.count(failure + goaway) != 1 or source.count(head) != 1:
+reset = '      else\n        # The response failed before its final head. Cancel the upload, or the\n        # group waits for a body that is parked on credit.\n        exchange.reset(Http3Error::REQUEST_CANCELLED)\n        answer = head\n'
+stopped = '        fail_send(Http3Error.new(code, "the server stopped the request upload", false, true, unprocessed))\n'
+if any(source.count(site) != 1 for site in (failure + goaway, head, reset, stopped)):
     raise SystemExit('mutation sites missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(failure + goaway, goaway + failure))
 Path(sys.argv[3]).write_text(source.replace(head, ''))
+Path(sys.argv[4]).write_text(source.replace(reset, '      else\n        answer = head\n'))
+Path(sys.argv[5]).write_text(source.replace(stopped, ''))
 PY
 IYI_PATH="$WORK/broken-order${PSEP}$IYI_PATH" build broken-order || abort 'F31 control build failed'
 start_job broken-order negative_run broken-order 'ASSERTION FAILED: F31 stored failure lost'
 IYI_PATH="$WORK/broken-head${PSEP}$IYI_PATH" build broken-head || abort 'F34 control build failed'
 start_job broken-head negative_run broken-head 'ASSERTION FAILED: F34 method: expected HTTPError'
+IYI_PATH="$WORK/broken-f9${PSEP}$IYI_PATH" build broken-f9 || abort 'F9 control build failed'
+start_job broken-f9 negative_run broken-f9 'ASSERTION FAILED: F9 response reset did not return promptly'
+IYI_PATH="$WORK/broken-f20${PSEP}$IYI_PATH" build broken-f20 || abort 'F20 control build failed'
+start_job broken-f20 negative_run broken-f20 'ASSERTION FAILED: F20 refusal did not return promptly'
 
 status=0
 for name in "${JOBS[@]}"; do wait "${PIDS[$name]}" || status=1; done

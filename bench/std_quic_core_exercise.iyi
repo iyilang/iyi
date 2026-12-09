@@ -158,11 +158,11 @@ def run_handshake(directory : String, scenario : String) : Nil
   puts "#{scenario} passed"
 end
 
-def run_unidirectional(client : QuicCore, server : QuicCore, now : Int64) : Nil
+def run_unidirectional(client : QuicCore, server : QuicCore, now : Int64) : Int64
   client_id = client.open_stream(false)
   server_id = server.open_stream(false)
   check(client_id.is_a?(UInt64) && server_id.is_a?(UInt64), "open unidirectional streams")
-  return unless client_id.is_a?(UInt64) && server_id.is_a?(UInt64)
+  return now unless client_id.is_a?(UInt64) && server_id.is_a?(UInt64)
   from_client = Bytes.new(4096) { |i| (i % 239).to_u8 }
   from_server = Bytes.new(3072) { |i| ((i * 7) % 251).to_u8 }
   check(client.write(client_id, from_client) == from_client.size, "write client unidirectional stream")
@@ -220,6 +220,60 @@ def run_unidirectional(client : QuicCore, server : QuicCore, now : Int64) : Nil
   at_client.each_with_index { |byte, i| check(byte == from_server[i], "server unidirectional bytes differ") }
   at_server.each_with_index { |byte, i| check(byte == from_client[i], "client unidirectional bytes differ") }
   puts "unidirectional streams passed"
+  now
+end
+
+def pump_pair(client : QuicCore, server : QuicCore, now : Int64) : Nil
+  client.service(now)
+  packets = [] of Array(UInt8)
+  client.transmit(now, packets)
+  packets.each { |packet| server.receive(bytes(packet), "127.0.0.1", 1234, now) }
+  server.service(now)
+  packets = [] of Array(UInt8)
+  server.transmit(now, packets)
+  packets.each { |packet| client.receive(bytes(packet), "127.0.0.1", 443, now) }
+end
+
+def run_reset_stop(client : QuicCore, server : QuicCore, now : Int64) : Int64
+  reset_id = client.open_stream(true)
+  stop_id = server.open_stream(true)
+  check(reset_id.is_a?(UInt64) && stop_id.is_a?(UInt64), "open reset and stop streams")
+  return now unless reset_id.is_a?(UInt64) && stop_id.is_a?(UInt64)
+  byte = Bytes.new(1) { 42_u8 }
+  check(client.write(reset_id, byte) == 1 && server.write(stop_id, byte) == 1, "send reset and stop stream openers")
+  got_reset_stream = nil.as(UInt64?)
+  got_stop_stream = nil.as(UInt64?)
+  controls_sent = false
+  deadline = now + 8000000000_i64
+  while now < deadline
+    now = now + 10000_i64
+    pump_pair(client, server, now)
+    unless got_reset_stream
+      id = server.accept_stream
+      raise id.message if id.is_a?(QuicError)
+      got_reset_stream = id if id
+    end
+    unless got_stop_stream
+      id = client.accept_stream
+      raise id.message if id.is_a?(QuicError)
+      got_stop_stream = id if id
+    end
+    if got_reset_stream && got_stop_stream && !controls_sent
+      check(got_reset_stream == reset_id && got_stop_stream == stop_id, "accept reset and stop stream IDs")
+      check(client.reset(reset_id, 7_u64).nil?, "send RESET_STREAM")
+      check(client.stop_sending(stop_id, 9_u64).nil?, "send STOP_SENDING")
+      controls_sent = true
+    end
+    break if server.peer_reset_code(reset_id) == 7_u64 && server.peer_stop_code(stop_id) == 9_u64
+    sleep(0)
+  end
+  check(server.peer_reset_code(reset_id) == 7_u64, "peer RESET_STREAM code")
+  check(server.peer_stop_code(stop_id) == 9_u64, "peer STOP_SENDING code")
+  check(server.state == QuicState::Established, "stream reset did not close connection")
+  refused = server.write(stop_id, byte)
+  check(refused.is_a?(QuicError), "peer stop refuses subsequent writes")
+  puts "reset and stop codes passed"
+  now
 end
 
 def run_stream_smoke(directory : String, loss : Bool) : Nil
@@ -348,7 +402,8 @@ def run_stream_smoke(directory : String, loss : Bool) : Nil
     check(finished && echoed.size == payload.size, "echo incomplete")
     echoed.each_with_index { |byte, i| check(byte == payload[i], "echo bytes differ") }
     current = server
-    run_unidirectional(client, current, now) if !loss && current
+    now = run_unidirectional(client, current, now) if !loss && current
+    now = run_reset_stop(client, current, now) if !loss && current
     if loss && current
       check(dropped > 0, "drop schedule did not drop a datagram")
       check(client.stats.packets_lost + current.stats.packets_lost > 0_u64, "loss was not detected")

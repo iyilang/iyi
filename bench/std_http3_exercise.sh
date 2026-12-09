@@ -92,13 +92,17 @@ build_and_run() {
     '== client API and conversions' \
     '== concurrency: 16 requests on one connection' \
     '== streamed request body: 2 MiB echo as it reads' \
+    '== stream_bodies: a body past max_body is refused, and the upload stops' \
+    '== stream_bodies: an answer before the body is read stops the upload' \
     '== refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR' \
     '== header timeout: 300 ms before REQUEST_REJECTED' \
     '== QPACK dynamic table, iyi to iyi' \
     '== untrusted chain' \
     '== graceful stop: GOAWAY, drain, NO_ERROR close' \
+    '== graceful stop: drain_ms expires with a request in flight' \
     '== client abort: a request reset mid-body counts at the server' \
     '== raw frames: an unknown uni stream, and trailers past max_field_section_size' \
+    '== client: response trailers past max_field_section_size' \
     '== close-wake: client closes' \
     '== close-wake: server closes' \
     '== close-wake: idle timeout' \
@@ -145,6 +149,10 @@ build_and_run() {
   check_line '^close-wake \(server closes, client QPACK wait\): Http3Error .+ ms after the server closed: PASS$' 'the client request waiting on QPACK woken by the server close' || return 1
   check_line '^GOAWAY wakes a request waiting on QPACK: Http3Error H3_REQUEST_REJECTED unprocessed, [0-9]+ ms after the GOAWAY and [0-9]+ ms before the server closed: PASS$' 'the GOAWAY wake of a request waiting on QPACK' || return 1
   check_line '^unprocessed request parked across the close: Http3Error H3_REQUEST_REJECTED unprocessed, [0-9]+ ms after the server closed: PASS$' 'the unprocessed request parked across the close' || return 1
+  check_line '^stream_bodies past max_body: handler read HTTPError 413 with body past 1048576 bytes after [0-9]+ bytes; client status 413 in [0-9]+ ms; next GET 200; upload stopped with stop code 0x100 after [0-9]+ of 2097152 bytes: PASS$' 'the body past max_body refused and the upload stopped' || return 1
+  check_line '^stream_bodies answer before the body: handler answered without reading; client status 200 in [0-9]+ ms with no upload error; next GET 200; upload stopped with stop code 0x100 after [0-9]+ of 2097152 bytes: PASS$' 'the answer before the body was read and the upload stopped' || return 1
+  check_line '^graceful drain: drain_ms 200 with a request in flight: stop returned after [0-9]+ ms; the in-flight call ended after [0-9]+ ms with connection code 0x100; handler cancelled after [0-9]+ of 2000 ms; in_flight 0, live connections 0; close 0x100: PASS$' 'the drain stop with a request in flight' || return 1
+  check_line '^client trailers past max_field_section_size 1024: response 200 with 1000 body bytes exact, trailers dropped, next GET 200 on the same connection: PASS$' 'the client trailers past the limit' || return 1
   cat "$WORK/$name.out"
   echo "$name passed"
   return 0
@@ -255,8 +263,8 @@ python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-close/std/http3.iyi" <<'PY'
 import sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
-old = '      record_close\n      wake_all\n      0\n'
-new = '      record_close\n      @control_bell.ring_all\n      @encoder_bell.ring_all\n      @decoder_bell.ring_all\n      @watchdog_bell.ring_all\n      0\n'
+old = '      record_close\n      wake_all\n'
+new = '      record_close\n      @control_bell.ring_all\n      @encoder_bell.ring_all\n      @decoder_bell.ring_all\n      @watchdog_bell.ring_all\n'
 if source.count(old) != 2:
     raise SystemExit('dispatcher-end wake mutation sites missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, new))
@@ -282,4 +290,36 @@ if ! grep -qF 'ASSERTION FAILED: close-wake (server closes, client QPACK wait): 
   exit 1
 fi
 echo 'exchange bells not rung at dispatcher end: close-wake (server closes, client QPACK wait): the parked call did not return within'
+echo '== negative control: open without the GOAWAY branch'
+mkdir -p "$WORK/broken-open/std"
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-open/std/http3.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = '      unless @connection.session.goaway_received.nil?\n        return Http3Error.new(Http3Error::REQUEST_REJECTED, "request was not processed before GOAWAY", false, true, true)\n      end\n'
+if source.count(old) != 1:
+    raise SystemExit('open GOAWAY mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, ''))
+PY
+if [ "$?" -ne 0 ]; then
+  echo 'could not create broken open copy'
+  exit 1
+fi
+if ! IYI_PATH="$WORK/broken-open${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-open-exercise" "$REPO/bench/std_http3_exercise.iyi" >"$WORK/broken-open.build.log" 2>&1; then
+  echo 'broken open copy did not compile'
+  tail -50 "$WORK/broken-open.build.log"
+  exit 1
+fi
+guard 600 "$WORK/broken-open-exercise" "$WORK/pki" </dev/null >"$WORK/broken-open.out" 2>&1
+broken_status=$?
+if [ "$broken_status" -eq 0 ]; then
+  echo 'exercise accepted a parked request that did not end unprocessed'
+  exit 1
+fi
+if ! grep -qF 'ASSERTION FAILED: unprocessed across close: the parked request did not end REQUEST_REJECTED unprocessed' "$WORK/broken-open.out"; then
+  echo "broken open copy failed at the wrong assertion (status $broken_status)"
+  cat "$WORK/broken-open.out"
+  exit 1
+fi
+echo 'open without the GOAWAY branch rejected at unprocessed across close: the parked request did not end REQUEST_REJECTED unprocessed'
 echo 'ALL CHECKS PASSED'

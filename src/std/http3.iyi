@@ -40,6 +40,7 @@ pub alias QuicCloseInfo = Std::QuicCore::QuicCloseInfo
 class H3Connection
   getter session : Http3Session
   getter transport : QuicConnection
+  property cancel_at_close : Bool
 
   def initialize(@transport : QuicConnection, server : Bool, @settings : Http3Settings, @stats : Http3Stats)
     @session = Http3Session.new(server, @settings, @stats)
@@ -48,6 +49,7 @@ class H3Connection
     @decoder_bell = QuicBell.new
     @watchdog_bell = QuicBell.new
     @exchanges = {} of UInt64 => H3Exchange
+    @cancel_at_close = false
   end
 
   def changed : Nil
@@ -122,6 +124,9 @@ class H3Connection
       end
       record_close
       wake_all
+      # A stop past drain_ms leaves the group early: each task still running is
+      # cancelled, so its blocking calls answer Cancelled and the connection ends.
+      return if @cancel_at_close
       0
     end
   end
@@ -665,7 +670,9 @@ pub class Http3Server
 
   # Stops the server. Each live connection gets a GOAWAY, the requests already
   # accepted get drain_ms to finish, then each connection closes with H3_NO_ERROR
-  # and the QUIC server stops accepting.
+  # and the tasks still running on it are cancelled, so their blocking calls answer
+  # Cancelled. The QUIC server then stops accepting. Stop returns once no connection
+  # is served, or 500 ms after the close, whichever comes first.
   def stop : Nil
     connections = [] of H3Connection
     @live.each { |_, connection| connections << connection }
@@ -676,9 +683,21 @@ pub class Http3Server
       break if left <= 0_i64
       break if @drain.wait(10).is_a?(Cancelled)
     end
+    connections.each { |connection| connection.cancel_at_close = true }
     connections.each { |connection| connection.transport.close(Http3Error::NO_ERROR, "") }
     @server.stop
+    ended = Time.monotonic.total_milliseconds.to_i64 + 500_i64
+    while !@live.empty?
+      left = ended - Time.monotonic.total_milliseconds.to_i64
+      break if left <= 0_i64
+      break if @drain.wait(10).is_a?(Cancelled)
+    end
     nil
+  end
+
+  # The connections being served: zero once every one has ended.
+  def live_connections : Int32
+    @live.size
   end
 end
 

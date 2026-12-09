@@ -23,10 +23,12 @@ def print_stats(stats : QuicStats, info : QuicCloseInfo) : Nil
   STDOUT.flush
 end
 
-def client(address : String, port : Int32, name : String, roots : String, handshake_timeout_ms : Int32) : Nil
+def client(address : String, port : Int32, name : String, roots : String, handshake_timeout_ms : Int32, classic : Bool) : Nil
   tls = TlsConfig.new
   tls.roots = roots == "-" ? [] of Certificate : Certificate.from_pem(File.read(roots)).or_panic
   tls.alpn = ["iyi-quic-test"]
+  # One-packet ClientHello makes loss of its first Initial require a PTO.
+  tls.post_quantum = false if classic
   settings = QuicSettings.new
   settings.handshake_timeout_ms = handshake_timeout_ms
   state = PeerState.new
@@ -82,7 +84,7 @@ args = Program.args
 raise "missing peer mode" if args.empty?
 if args[0] == "client"
   raise "client needs address port server-name roots-pem timeout-ms" unless args.size >= 6
-  client(args[1], args[2].to_i, args[3], args[4], args[5].to_i)
+  client(args[1], args[2].to_i, args[3], args[4], args[5].to_i, args.size > 6 && args[6] == "classic")
 elsif args[0] == "server"
   raise "server needs address cert-pem key-pem timeout-ms" unless args.size >= 5
   server(args[1], args[2], args[3], args[4].to_i)

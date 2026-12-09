@@ -286,12 +286,15 @@ async def iyi_client(peer, scenario):
         relay_transport = None
         relay = None
         try:
-            if scenario == "iyi-client-loss":
+            if scenario in ("iyi-client-loss", "iyi-client-loss-hybrid"):
                 relay_transport, relay, address = await open_relay(address, {"H1", "H2"})
             roots = "-" if scenario == "iyi-client-untrusted" else str(root)
             handshake_ms = "2000" if scenario == "iyi-client-no-padding" else "6000"
+            # The default hybrid ClientHello spans two Initials. An ACK of
+            # the second can trigger loss recovery before a probe timeout.
+            key_share = "classic" if scenario == "iyi-client-loss" else "default"
             process = await asyncio.create_subprocess_exec(
-                peer, "client", address[0], str(address[1]), "localhost", roots, handshake_ms,
+                peer, "client", address[0], str(address[1]), "localhost", roots, handshake_ms, key_share,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
             raw_stdout, raw_stderr = await process.communicate()
@@ -319,7 +322,10 @@ async def iyi_client(peer, scenario):
                 assert stats["retry_received"] == 1, stats
             if relay:
                 assert relay.drops["h1"] == 1 and relay.drops["h2"] == 1, relay.report()
-                assert stats["pto_count"] >= 1, stats
+                if scenario == "iyi-client-loss":
+                    assert stats["pto_count"] >= 1, stats
+                else:
+                    assert stats["pto_count"] >= 1 or stats["crypto_retransmit_bytes"] > 0, stats
             report = {"scenario": scenario, "stats": stats, "peer_error_code": observer.terminations[0].error_code}
             if relay:
                 report.update(relay.report())
@@ -335,7 +341,7 @@ async def iyi_client(peer, scenario):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["selftest", "iyi-client", "iyi-client-retry", "iyi-client-loss", "iyi-client-untrusted", "iyi-client-no-padding"])
+    parser.add_argument("mode", choices=["selftest", "iyi-client", "iyi-client-retry", "iyi-client-loss", "iyi-client-loss-hybrid", "iyi-client-untrusted", "iyi-client-no-padding"])
     parser.add_argument("--peer")
     args = parser.parse_args()
     if args.mode == "selftest":

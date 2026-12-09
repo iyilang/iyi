@@ -239,8 +239,21 @@ pub struct Http3Oversize
 end
 
 pub class Http3FrameReader
+  # Leaves ample Int32 headroom for array growth and the caller's feed piece.
+  MAX_BUFFER = 16777216_u64
+
   # 0 type, 1 length, 2 DATA, 3 skip, 4 held payload.
   def initialize(@max_headers : UInt64, @max_control : UInt64 = Http3Frames::MAX_CONTROL_PAYLOAD)
+    raise "HTTP/3 frame limit exceeds 16 MiB" if @max_headers > MAX_BUFFER || @max_control > MAX_BUFFER
+    @buffer = [] of UInt8
+    @offset = 0
+    @state = 0
+    @type = 0_u64
+    @length = 0_u64
+    @remaining = 0_u64
+  end
+
+  def clear : Nil
     @buffer = [] of UInt8
     @offset = 0
     @state = 0

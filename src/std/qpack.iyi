@@ -302,12 +302,14 @@ class Wire
     IntegerResult.new(0)
   end
 
-  def self.span(bytes : Array(UInt8) | Bytes, pos : Int32, bits : Int32, limit : UInt64) : StringSpan
+  def self.span(bytes : Array(UInt8) | Bytes, pos : Int32, bits : Int32, limit : UInt64, whole : Bool = false) : StringSpan
     return StringSpan.new(0) if pos >= bytes.size
     flag = (1_u8.unsafe_shl(bits - 1))
     huffman = (bytes[pos] & flag) != 0_u8
     n = integer(bytes, pos, bits - 1)
     return StringSpan.new(n.status) if n.status != 1
+    # A complete field section cannot acquire more literal bytes later.
+    return StringSpan.new(0) if whole && n.value > (bytes.size - n.next_pos).to_u64
     return StringSpan.new(3) if n.value > limit
     # Array and Bytes offsets are Int32; reject a length that cannot fit
     # before retaining any of its payload.
@@ -436,13 +438,13 @@ pub class Decoder
         return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid Required Insert Count")
       end
       if @table.insert_count > Wire::MAX - max_entries
-        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Required Insert Count overflow", true)
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Required Insert Count overflow")
       end
       max_value = @table.insert_count + max_entries
       wrapped = (max_value // full_range) * full_range
       addition = encoded.value - 1_u64
       if wrapped > Wire::MAX - addition
-        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Required Insert Count overflow", true)
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Required Insert Count overflow")
       end
       required = wrapped + addition
       if required > max_value
@@ -462,7 +464,7 @@ pub class Decoder
       base = required - delta.value - 1_u64
     else
       if required > Wire::MAX - delta.value
-        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Base overflow", true)
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Base overflow")
       end
       base = required + delta.value
     end
@@ -507,7 +509,7 @@ pub class Decoder
   end
 
   private def section_integer_error(status : Int32) : QpackError
-    QpackError.new(QpackError::DECOMPRESSION_FAILED, status == 0 ? "Truncated field section" : "Field section implementation limit exceeded", status != 0)
+    QpackError.new(QpackError::DECOMPRESSION_FAILED, status == 0 ? "Truncated field section" : "Invalid field section integer or length")
   end
 
   private def encoder_error(message : String) : QpackError
@@ -622,7 +624,7 @@ pub class Decoder
                 end
         return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid name index") if field.nil?
         name = field.name
-        span = Wire.span(bytes, pos, 8, Wire::MAX)
+        span = Wire.span(bytes, pos, 8, Wire::MAX, true)
         return section_integer_error(span.status) if span.status != 1
         text = Wire.string(bytes, span)
         return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid Huffman value") if text.is_a?(HpackError)
@@ -630,12 +632,12 @@ pub class Decoder
         pos = span.next_pos
       elsif (b & 0x20_u8) != 0_u8
         never = (b & 0x10_u8) != 0_u8
-        name_span = Wire.span(bytes, pos, 4, Wire::MAX)
+        name_span = Wire.span(bytes, pos, 4, Wire::MAX, true)
         return section_integer_error(name_span.status) if name_span.status != 1
         text = Wire.string(bytes, name_span)
         return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid Huffman name") if text.is_a?(HpackError)
         name = text
-        span = Wire.span(bytes, name_span.next_pos, 8, Wire::MAX)
+        span = Wire.span(bytes, name_span.next_pos, 8, Wire::MAX, true)
         return section_integer_error(span.status) if span.status != 1
         text = Wire.string(bytes, span)
         return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid Huffman value") if text.is_a?(HpackError)
@@ -644,7 +646,7 @@ pub class Decoder
       elsif (b & 0x10_u8) != 0_u8
         index = Wire.integer(bytes, pos, 4)
         return section_integer_error(index.status) if index.status != 1
-        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Post-Base index overflow", true) if base > Wire::MAX - index.value
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Post-Base index overflow") if base > Wire::MAX - index.value
         field = post_entry(base, index.value, required)
         return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid post-Base index") if field.nil?
         name = field.name
@@ -654,11 +656,11 @@ pub class Decoder
         never = (b & 0x08_u8) != 0_u8
         index = Wire.integer(bytes, pos, 3)
         return section_integer_error(index.status) if index.status != 1
-        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Post-Base index overflow", true) if base > Wire::MAX - index.value
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Post-Base index overflow") if base > Wire::MAX - index.value
         field = post_entry(base, index.value, required)
         return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid post-Base name index") if field.nil?
         name = field.name
-        span = Wire.span(bytes, index.next_pos, 8, Wire::MAX)
+        span = Wire.span(bytes, index.next_pos, 8, Wire::MAX, true)
         return section_integer_error(span.status) if span.status != 1
         text = Wire.string(bytes, span)
         return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid Huffman value") if text.is_a?(HpackError)
@@ -822,7 +824,7 @@ pub class Encoder
     result
   end
 
-  def feed_decoder_stream(data : Bytes) : Nil | QpackError
+  def feed_decoder_stream(data : Bytes, handed_inserts : UInt64? = nil) : Nil | QpackError
     i = 0
     while i < data.size
       @dec_buf << data[i]
@@ -860,7 +862,8 @@ pub class Encoder
           end
         end
       else
-        if parsed.value == 0_u64 || parsed.value > @table.insert_count - @known_received_count
+        limit = handed_inserts || @table.insert_count
+        if parsed.value == 0_u64 || @known_received_count >= limit || parsed.value > limit - @known_received_count
           return QpackError.new(QpackError::DECODER_STREAM_ERROR, "Invalid Insert Count Increment")
         end
         @known_received_count = @known_received_count + parsed.value

@@ -438,6 +438,7 @@ pub class Http3Session
     @encoder_started = false
     @decoder_started = false
     @encoder_pending = [] of UInt8
+    @encoder_handed_inserts = 0_u64
     @decoder_pending = [] of UInt8
     @decoder_increment = 0_u64
     @unblocked = [] of UInt64
@@ -475,6 +476,7 @@ pub class Http3Session
       bytes << 2_u8
     end
     bytes.concat(@encoder_pending)
+    @encoder_handed_inserts = @encoder.insert_count
     @encoder_pending = [] of UInt8
     bytes
   end
@@ -591,7 +593,7 @@ pub class Http3Session
       return previous if previous
     elsif type == Http3Frames::DECODER_STREAM
       data = Bytes.new(bytes.size - offset) { |i| bytes[offset + i] }
-      result = @encoder.feed_decoder_stream(data)
+      result = @encoder.feed_decoder_stream(data, @encoder_handed_inserts)
       return fail(result.code, result.message) if result.is_a?(QpackError)
     end
     return fail(Http3Error::CLOSED_CRITICAL_STREAM, "peer closed a critical HTTP/3 stream") if fin

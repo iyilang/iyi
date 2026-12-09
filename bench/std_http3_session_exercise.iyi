@@ -4,6 +4,7 @@ import std/http3_frame::{Http3Error, Http3Frames}
 import std/http3_session::{Http3Settings, Http3Stats, Http3Session, Http3Message, Http3Abandon, Http3Head, Http3Body, Http3Trailers, Http3Blocked, Http3End, Http3TooLarge}
 import std/qpack::{Encoder, QpackError, HeaderField}
 import std/slice::{Bytes}
+import std/hpack::{Integer}
 
 def check(condition : Bool, message : String) : Nil
   raise "ASSERTION FAILED: #{message}" unless condition
@@ -463,6 +464,63 @@ def test_qpack_decompression_errors : Nil
   end
 end
 
+def malformed_immediate(tail : Array(UInt8)) : Array(TestEvent) | Http3Error
+  session = Http3Session.new(true)
+  incoming = message(session.peer_bidi(0_u64), "malformed section")
+  incoming.input(frame(Http3Frames::HEADERS, [0_u8, 0_u8] + tail), false)
+end
+
+def malformed_resumed(tail : Array(UInt8)) : Http3Abandon | Http3Error | Nil
+  session = Http3Session.new(true)
+  source = Encoder.new(4096_u64)
+  check(source.apply_peer_settings(4096_u64, 16_u64).nil?, "malformed resume settings")
+  check(!source.insert(HeaderField.new("x-insert", "v")).nil?, "malformed resume insert")
+  incoming = message(session.peer_bidi(0_u64), "malformed blocked section")
+  blocked = events(incoming.input(frame(Http3Frames::HEADERS, [2_u8, 0_u8] + tail), false), "malformed blocked section")
+  check(blocked.size == 1 && blocked[0].is_a?(Http3Blocked), "malformed section did not block")
+  session.uni_input(6_u64, [2_u8] + as_array(source.take_encoder_stream), false)
+end
+
+def test_qpack_error_classification : Nil
+  puts "== malformed QPACK section classification"
+  huge = [] of UInt8
+  Integer.encode(2147483648_u64, 3, 0x20_u8, huge)
+  overflow = [0xff_u8] + Array(UInt8).new(10, 0xff_u8) + [0x7f_u8]
+  cases = [
+    {"malformed field integer", overflow},
+    {"truncated literal", [0x21_u8]},
+    {"truncated huge literal", huge},
+    {"reference outside Base", [0x81_u8]},
+    {"reference past required insert count", [0x10_u8]},
+  ]
+  cases.each do |row|
+    immediate = malformed_immediate(row[1])
+    check(immediate.is_a?(Http3Error) && immediate.code == Http3Error::QPACK_DECOMPRESSION_FAILED && immediate.connection, "#{row[0]} was not a connection error")
+    resumed = malformed_resumed(row[1])
+    check(resumed.is_a?(Http3Error) && resumed.code == Http3Error::QPACK_DECOMPRESSION_FAILED && resumed.connection, "#{row[0]} resumed without a connection error")
+  end
+end
+
+def test_unsent_feedback : Nil
+  puts "== unsent QPACK feedback"
+  sender = Http3Session.new(false)
+  peer = Http3Session.new(true)
+  ok(sender.uni_input(3_u64, peer.take_control, false), "unsent feedback settings")
+  sender.take_encoder
+  sender.encode_head(0_u64, get_fields + [HeaderField.new("x-unsent", "v")])
+  check(sender.pending_encoder?, "unsent feedback fixture has no instructions")
+  result = sender.uni_input(11_u64, [3_u8, 1_u8], false)
+  check(result.is_a?(Http3Error) && result.code == Http3Error::QPACK_DECODER_STREAM_ERROR, "unsent insert increment accepted")
+
+  sender = Http3Session.new(false)
+  peer = Http3Session.new(true)
+  ok(sender.uni_input(3_u64, peer.take_control, false), "sent feedback settings")
+  sender.take_encoder
+  sender.encode_head(0_u64, get_fields + [HeaderField.new("x-sent", "v")])
+  check(!sender.take_encoder.empty?, "sent feedback fixture did not hand out instructions")
+  ok(sender.uni_input(11_u64, [3_u8, 1_u8], false), "sent insert increment")
+end
+
 def test_resource_bounds : Nil
   puts "== stream and feedback bounds"
   session = Http3Session.new(false)
@@ -810,6 +868,8 @@ test_receive_teardown
 test_resource_bounds
 test_block_and_cancel
 test_qpack_decompression_errors
+test_qpack_error_classification
+test_unsent_feedback
 test_request_errors
 test_session_lifecycle
 test_openings

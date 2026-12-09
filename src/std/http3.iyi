@@ -732,7 +732,14 @@ pub class Http3Client
     end
     opened = @connection.transport.open_stream
     return opened if opened.is_a?(Cancelled)
-    return Http3Error.new(opened.code, opened.message) if opened.is_a?(QuicError)
+    if opened.is_a?(QuicError)
+      # A stream that never opened was never sent. A GOAWAY received before the close
+      # made the request unprocessed, so it ends as REQUEST_REJECTED, not as the close.
+      unless @connection.session.goaway_received.nil?
+        return Http3Error.new(Http3Error::REQUEST_REJECTED, "request was not processed before GOAWAY", false, true, true)
+      end
+      return Http3Error.new(opened.code, opened.message)
+    end
     message = @connection.session.own_request(opened.id, method == "HEAD")
     return message if message.is_a?(Http3Error)
     exchange = H3Exchange.new(@connection, opened, message, nil)

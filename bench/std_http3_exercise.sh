@@ -19,6 +19,7 @@ case "$(uname -s)" in
 esac
 export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
 SKIP_LINE='SKIP: no test PKI directory was given'
+guard() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 
 mkdir -p "$WORK/pki"
 (
@@ -41,7 +42,7 @@ mkdir -p "$WORK/pki"
 bare_run() {
   local binary="$1" label="$2" dir
   dir="$(mktemp -d "$WORK/bare.XXXXXX")"
-  if ! (cd "$dir" && "$binary" </dev/null >"$WORK/$label.bare.out" 2>&1); then
+  if ! (cd "$dir" && guard 900 "$binary" </dev/null >"$WORK/$label.bare.out" 2>&1); then
     echo "$label bare run exited non-zero"
     cat "$WORK/$label.bare.out"
     return 1
@@ -69,7 +70,7 @@ build_and_run() {
     return 1
   fi
   bare_run "$WORK/$name" "$name" || return 1
-  if ! "$WORK/$name" "$WORK/pki" </dev/null >"$WORK/$name.out" 2>&1; then
+  if ! guard 900 "$WORK/$name" "$WORK/pki" </dev/null >"$WORK/$name.out" 2>&1; then
     echo "$name exercise failed"
     cat "$WORK/$name.out"
     return 1
@@ -97,7 +98,12 @@ build_and_run() {
     '== untrusted chain' \
     '== graceful stop: GOAWAY, drain, NO_ERROR close' \
     '== client abort: a request reset mid-body counts at the server' \
-    '== raw frames: an unknown uni stream, and trailers past max_field_section_size'; do
+    '== raw frames: an unknown uni stream, and trailers past max_field_section_size' \
+    '== close-wake: client closes' \
+    '== close-wake: server closes' \
+    '== close-wake: idle timeout' \
+    '== close-wake: client request waiting on QPACK when the server closes' \
+    '== GOAWAY wakes a request waiting on QPACK; a request parked across a close ends unprocessed'; do
     if ! grep -qF "$phrase" "$WORK/$name.out"; then
       echo "$name missing section: $phrase"
       return 1
@@ -130,6 +136,15 @@ build_and_run() {
   check_line '^client abort: server resets_received 0x10c: [1-9][0-9]*$' 'the client abort counted at the server' || return 1
   check_line '^unknown uni stream type 0x21: stop_code 0x103 seen$' 'the unknown uni stream abandoned with 0x103' || return 1
   check_line '^trailers past max_field_section_size: 1 response head, 1000 body bytes$' 'one response for trailers past the field-section limit' || return 1
+  check_line '^close-wake \(client closes, raw\): PASS$' 'the client-closes close-wake on the raw connection' || return 1
+  check_line '^close-wake \(client closes, adapter\): PASS$' 'the client-closes close-wake on the adapter connection' || return 1
+  check_line '^close-wake \(server closes, raw\): PASS$' 'the server-closes close-wake on the raw connection' || return 1
+  check_line '^close-wake \(server closes, adapter\): PASS$' 'the server-closes close-wake on the adapter connection' || return 1
+  check_line '^close-wake \(idle timeout, raw\): PASS$' 'the idle close-wake on the raw connection' || return 1
+  check_line '^close-wake \(idle timeout, adapter\): PASS$' 'the idle close-wake on the adapter connection' || return 1
+  check_line '^close-wake \(server closes, client QPACK wait\): Http3Error .+ ms after the server closed: PASS$' 'the client request waiting on QPACK woken by the server close' || return 1
+  check_line '^GOAWAY wakes a request waiting on QPACK: Http3Error H3_REQUEST_REJECTED unprocessed, [0-9]+ ms after the GOAWAY and [0-9]+ ms before the server closed: PASS$' 'the GOAWAY wake of a request waiting on QPACK' || return 1
+  check_line '^unprocessed request parked across the close: Http3Error H3_REQUEST_REJECTED unprocessed, [0-9]+ ms after the server closed: PASS$' 'the unprocessed request parked across the close' || return 1
   cat "$WORK/$name.out"
   echo "$name passed"
   return 0
@@ -234,4 +249,37 @@ if ! grep -qF 'ASSERTION FAILED: graceful stop: a request after GOAWAY reached t
   exit 1
 fi
 echo 'request after GOAWAY refused at graceful stop: graceful stop: a request after GOAWAY reached the server'
+echo '== negative control: the adapter skips the exchange bells when the dispatcher ends'
+mkdir -p "$WORK/broken-close/std"
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-close/std/http3.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = '      record_close\n      wake_all\n      0\n'
+new = '      record_close\n      @control_bell.ring_all\n      @encoder_bell.ring_all\n      @decoder_bell.ring_all\n      @watchdog_bell.ring_all\n      0\n'
+if source.count(old) != 2:
+    raise SystemExit('dispatcher-end wake mutation sites missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+if [ "$?" -ne 0 ]; then
+  echo 'could not create broken close-wake copy'
+  exit 1
+fi
+if ! IYI_PATH="$WORK/broken-close${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-close-exercise" "$REPO/bench/std_http3_exercise.iyi" >"$WORK/broken-close.build.log" 2>&1; then
+  echo 'broken close-wake copy did not compile'
+  tail -50 "$WORK/broken-close.build.log"
+  exit 1
+fi
+guard 600 "$WORK/broken-close-exercise" "$WORK/pki" </dev/null >"$WORK/broken-close.out" 2>&1
+broken_status=$?
+if [ "$broken_status" -eq 0 ]; then
+  echo 'exercise accepted a park that never woke on close'
+  exit 1
+fi
+if ! grep -qF 'ASSERTION FAILED: close-wake (server closes, client QPACK wait): the parked call did not return within' "$WORK/broken-close.out"; then
+  echo "broken close-wake copy failed at the wrong assertion (status $broken_status)"
+  cat "$WORK/broken-close.out"
+  exit 1
+fi
+echo 'exchange bells not rung at dispatcher end: close-wake (server closes, client QPACK wait): the parked call did not return within'
 echo 'ALL CHECKS PASSED'

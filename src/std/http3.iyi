@@ -888,6 +888,47 @@ pub class Http3Client
   # alternative needs; the dial address, SNI and certificate checks stay on `host`.
   def self.connect(host : String, port : Int32 = 443, tls : TlsConfig = HTTP.tls_config, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new, authority : String? = nil, &block : Http3Client -> Nil) : QuicCloseInfo | QuicError | DnsError | Cancelled
     raise "HTTP/3 requires at least three unidirectional streams" if quic.max_streams_uni < 3_u64
+    if authority
+      dial_host = host
+      if host.starts_with?('[') && host.ends_with?(']')
+        dial_host = host[1, host.bytesize - 2]
+      end
+      authority_host = authority
+      port_text = nil.as(String?)
+      valid = true
+      if authority.starts_with?('[')
+        bracket = authority.index(']')
+        if bracket
+          authority_host = authority[1, bracket - 1]
+          valid = false unless authority_host.includes?(":")
+          rest = authority[bracket + 1, authority.bytesize - bracket - 1]
+          if rest.starts_with?(':')
+            port_text = rest[1, rest.bytesize - 1]
+          elsif !rest.empty?
+            valid = false
+          end
+        else
+          valid = false
+        end
+      elsif colon = authority.index(':')
+        authority_host = authority[0, colon]
+        port_text = authority[colon + 1, authority.bytesize - colon - 1]
+      end
+      if text = port_text
+        valid = false if text.empty?
+        bytes = Http3Message.bytes_of(text)
+        i = 0
+        while i < bytes.size
+          valid = false if bytes[i] < 48_u8 || bytes[i] > 57_u8
+          i = i + 1
+        end
+        number = text.to_i?
+        valid = false if number.nil? || number < 1 || number > 65535
+      end
+      unless valid && !authority_host.empty? && Http3Message.ascii_equal?(authority_host, dial_host)
+        raise "HTTP/3 authority #{authority.inspect} must name the dialled host #{host}"
+      end
+    end
     addresses = IyiSocket.resolve(host)
     return addresses if addresses.is_a?(DnsError) || addresses.is_a?(Cancelled)
     copied = tls.dup
@@ -920,8 +961,16 @@ pub class Http3Client
   # One request on a new stream. The block gets the response with its body still
   # on the stream; a block that leaves the body unread resets the stream.
   def open(method : String, target : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "", &block : Response -> R) : R | Http3Error | HTTPError | Cancelled forall R
+    fields = request_fields(method, target, headers, body)
+    return fields if fields.is_a?(HTTPError)
+    if failure = @connection.session.failure
+      return failure
+    end
     unless @connection.session.may_request?
       return Http3Error.new(Http3Error::REQUEST_REJECTED, "the connection is going away", false, false, true)
+    end
+    unless @connection.session.fits_peer?(fields)
+      return Http3Error.new(nil, "the request head exceeds the server's max_field_section_size", false)
     end
     opened = @connection.transport.open_stream
     return opened if opened.is_a?(Cancelled)
@@ -938,7 +987,6 @@ pub class Http3Client
     exchange = H3Exchange.new(@connection, opened, message, nil)
     @connection.register(exchange)
     defer @connection.forget(opened.id)
-    fields = request_fields(method, target, headers, body)
     answer = nil.as(R | Http3Error | HTTPError | Cancelled | Nil)
     group do |g|
       spawn_body(g, exchange, fields, body)
@@ -983,21 +1031,36 @@ pub class Http3Client
   # The request's fields: the pseudo-headers, then the caller's own without the
   # connection-specific ones and `host`, with `te` only as "trailers" and a
   # content-length for a string body (as HTTP/2 sends one).
-  private def request_fields(method : String, target : String, headers : Hash(String, String), body : String | IyiIO) : Array(HeaderField)
+  private def request_fields(method : String, target : String, headers : Hash(String, String), body : String | IyiIO) : Array(HeaderField) | HTTPError
     fields = [HeaderField.new(":method", method), HeaderField.new(":scheme", "https"), HeaderField.new(":authority", @authority), HeaderField.new(":path", target)]
-    given_length = false
+    lengths = [] of Int64
     headers.each do |name, value|
       lower = name.downcase
       next if HTTPFields.connection_specific?(lower) || lower == "host"
       next if lower == "te" && value != "trailers"
-      raise "HTTP: not a header name: #{name.inspect}" unless HTTP.token?(name)
-      raise "HTTP: header #{name} contains a line break" if HTTP.has_break?(value)
-      raise "HTTP: header #{name} contains a control character" if HTTP.control?(value)
-      given_length = true if lower == "content-length"
+      return HTTPError.new("HTTP: not a header name: #{name.inspect}") unless HTTP.token?(name)
+      return HTTPError.new("HTTP: header #{name} contains a line break") if HTTP.has_break?(value)
+      return HTTPError.new("HTTP: header #{name} contains a control character") if HTTP.control?(value)
+      if lower == "content-length"
+        if flaw = HTTPFields.field_flaw(HeaderField.new(lower, value))
+          return HTTPError.new("HTTP/3 request: #{flaw}")
+        end
+        length = HTTP.content_length(value)
+        return HTTPError.new("HTTP/3 request: invalid content-length") if length.nil?
+        return HTTPError.new("HTTP/3 request: conflicting content-length") if !lengths.empty? && lengths[0] != length
+        return HTTPError.new("HTTP/3 request: content-length does not match the body") if body.is_a?(String) && length != body.bytesize.to_i64
+        lengths << length
+        next
+      end
       fields << HeaderField.new(lower, value, lower == "authorization" || lower == "proxy-authorization")
     end
-    if body.is_a?(String) && !given_length && (body.bytesize > 0 || method == "POST" || method == "PUT" || method == "PATCH")
+    if !lengths.empty?
+      fields << HeaderField.new("content-length", lengths[0].to_s)
+    elsif body.is_a?(String) && (body.bytesize > 0 || method == "POST" || method == "PUT" || method == "PATCH")
       fields << HeaderField.new("content-length", body.bytesize.to_s)
+    end
+    if flaw = Http3Message.request_head_flaw(fields)
+      return HTTPError.new("HTTP/3 request: #{flaw}")
     end
     fields
   end

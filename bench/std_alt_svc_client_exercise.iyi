@@ -31,10 +31,12 @@ def origin_answer(request : Request, alt_port : Int32) : Response
     Response.new(200, "tcp-aged", {"Alt-Svc" => "h%33=\":\\#{alt_port}\"; ma=60", "Age" => "30"})
   elsif request.path == "/ancient"
     Response.new(200, "tcp-ancient", {"Alt-Svc" => AltSvc.h3(alt_port, 60_i64), "Age" => "999999999999999999999999"})
+  elsif request.path == "/foreign"
+    Response.new(200, "tcp-foreign", {"Alt-Svc" => "h3=\"other.example:#{alt_port}\"; ma=60"})
   elsif request.path == "/redirect"
     Response.new(302, "redirect", {"Location" => "/check"})
   elsif request.path == "/encoding"
-    Response.new(200, request.header("accept-encoding") || "none")
+    Response.new(200, "opaque", {"Content-Encoding" => "gzip", "X-Accept-Encoding" => request.header("accept-encoding") || "none"})
   elsif request.path == "/methods"
     Response.new(200, "tcp|#{request.method}|#{request.body}", {"X-Method" => request.method})
   else
@@ -135,6 +137,8 @@ def run(directory : String) : Nil
     check(expired.body == "tcp|/check" && client.h3_attempts == 3, "expired alternative offered")
     response(client.get(base + "/ancient"), "overflowing Age")
     check(client.cache.lookup(origin, clock.now).nil?, "overflowing Age kept an expired alternative")
+    response(client.get(base + "/foreign"), "foreign-host advertisement")
+    check(client.cache.lookup(origin, clock.now).nil?, "foreign-host alternative was cached")
 
     puts "== 421 removes and ignores the alternative"
     response(client.get(base + "/advertise"), "advertise before 421")
@@ -176,12 +180,12 @@ def run(directory : String) : Nil
     check(deleted.body == "h3|DELETE|", "DELETE request differs")
     patched = response(client.request("PATCH", base + "/methods", {} of String => String, "patch"), "PATCH")
     check(patched.body == "h3|PATCH|patch", "request method differs")
-    check(client.h3_requests == 9 && client.h3_attempts == 9 && quic.handshake_timeout_ms == 5000, "request counters or caller QUIC settings changed")
+    check(client.h3_requests == 9 && client.h3_attempts == 9 && client.tcp_requests == 12 && client.fallbacks == 1 && quic.handshake_timeout_ms == 5000, "request counters or caller QUIC settings changed")
     plain_client = AltSvcClient.new(HTTPClient.new(tls: client_tls, timeout_ms: 5000))
     redirect = response(plain_client.get(base + "/redirect"), "redirect")
     check(redirect.status == 302 && redirect.body == "redirect", "TCP followed a redirect")
     encoding = response(plain_client.get(base + "/encoding"), "encoding")
-    check(encoding.body == "none", "TCP requested decompression")
+    check(encoding.body == "opaque" && encoding.header("X-Accept-Encoding") == "none", "TCP requested or applied decompression")
 
     while !h3_done
       sleep(1)

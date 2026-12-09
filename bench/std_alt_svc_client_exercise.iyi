@@ -99,6 +99,34 @@ def tcp_only : Nil
   end
 end
 
+def wrong_certificate(directory : String, base : String, tls : TlsConfig, quic : QuicSettings, clock : TestClock) : Nil
+  puts "== alternative certificate checks the origin host"
+  wrong = TlsServerConfig.from_pem(File.read(directory + "/wrong.pem"), File.read(directory + "/wrong.key")).or_panic
+  wrong.alpn = ["h3"]
+  server = Http3Server.bind("127.0.0.1", 0, wrong, Http3Settings.new, quic)
+  raise server.message if server.is_a?(SocketError)
+  cache = AltSvcCache.new
+  cache.update(base, [AltSvc.h3(server.local_port, 60_i64)], clock.now)
+  http = HTTPClient.new(tls: tls, timeout_ms: 5000)
+  client = AltSvcClient.new(http, cache, Http3Settings.new, quic, -> { clock.now })
+  group do |g|
+    g.spawn(unit: :same) do
+      served = server.serve(connections: 1) { |request| Response.new(200, "wrong-host-accepted") }
+      check(!served.is_a?(Cancelled), "wrong certificate server cancelled")
+      0
+    end
+    answer = client.get(base + "/check")
+    if answer.is_a?(Response)
+      check(answer.body == "tcp|/check", "wrong-host certificate carried an h3 request")
+    else
+      check(answer.is_a?(Http3Error), "wrong certificate returned an unexpected error: #{answer}")
+    end
+    check(client.h3_attempts == 1 && client.h3_requests == 0 && server.stats.requests == 0, "wrong-host certificate was accepted")
+    http.close
+    0
+  end
+end
+
 def run(directory : String) : Nil
   roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
   client_tls = TlsConfig.new
@@ -234,6 +262,7 @@ def run(directory : String) : Nil
       sleep(1)
     end
     check(h3.stats.requests == 9, "HTTP/3 server request count differs")
+    wrong_certificate(directory, base, client_tls, quic, clock)
     http.close
     tcp_listener.close
     plain_listener.close
@@ -243,7 +272,7 @@ end
 
 tcp_only
 if Program.args.empty?
-  puts "SKIP: no test PKI directory was given; upgrade, clear, expiry, 421, IyiIO and request methods did not run"
+  puts "SKIP: no test PKI directory was given; upgrade, clear, expiry, 421, IyiIO, request methods and certificate checks did not run"
 else
   run(Program.args[0])
 end

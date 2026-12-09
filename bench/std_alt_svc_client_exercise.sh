@@ -27,6 +27,9 @@ mkdir -p "$WORK/pki"
   "$OPENSSL" req -x509 -config ca.cnf -extensions ca -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30
   "$OPENSSL" req -new -config leaf.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout leaf.key -out leaf.csr
   "$OPENSSL" x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 20 -extfile leaf.ext
+  printf 'subjectAltName=DNS:wrong.example\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' >wrong.ext
+  "$OPENSSL" req -new -config leaf.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout wrong.key -out wrong.csr
+  "$OPENSSL" x509 -req -in wrong.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out wrong.pem -days 20 -extfile wrong.ext
 ) >"$WORK/pki.log" 2>&1 || {
   echo 'test certificate generation failed'
   cat "$WORK/pki.log"
@@ -75,7 +78,8 @@ build_and_run() {
     '== age, percent encoding, quoted pair and expiry' \
     '== 421 removes and ignores the alternative' \
     '== always TCP: proxy, HTTP and IyiIO' \
-    '== request methods and TCP options'; do
+    '== request methods and TCP options' \
+    '== alternative certificate checks the origin host'; do
     if ! grep -qxF "$phrase" "$WORK/$name.out"; then
       echo "$name missing section: $phrase"
       return 1

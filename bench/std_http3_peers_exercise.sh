@@ -46,24 +46,45 @@ PY
 }
 
 skip_or_fail() {
+  local peer="$1" sections="$2" reason="$3"
   if [ "${QUIC_REQUIRE_PEER:-0}" = 1 ]; then
-    echo "curl is required: $1"
+    echo "$peer is required: $reason"
     exit 1
   fi
-  echo "SKIP: C1 through C7 and N1: $1"
-  echo 'ALL CHECKS PASSED'
-  exit 0
+  echo "SKIP: $sections: $reason"
 }
 
-[ -n "${H3_CURL:-}" ] || skip_or_fail 'H3_CURL is unset'
-command -v "$H3_CURL" >/dev/null 2>&1 || skip_or_fail "H3_CURL is unavailable: $H3_CURL"
-if ! run_deadline 10 'curl version' "$H3_CURL" --version >"$WORK/curl.version" 2>&1; then
-  skip_or_fail "H3_CURL cannot run: $H3_CURL"
+HAS_CURL=0
+if [ -z "${H3_CURL:-}" ]; then
+  skip_or_fail curl 'C1 through C7 and N1' 'H3_CURL is unset'
+elif ! command -v "$H3_CURL" >/dev/null 2>&1; then
+  skip_or_fail curl 'C1 through C7 and N1' "H3_CURL is unavailable: $H3_CURL"
+elif ! run_deadline 10 'curl version' "$H3_CURL" --version >"$WORK/curl.version" 2>&1; then
+  skip_or_fail curl 'C1 through C7 and N1' "H3_CURL cannot run: $H3_CURL"
+elif ! grep -qE '^Features:.*(^|[[:space:]])HTTP3([[:space:]]|$)' "$WORK/curl.version"; then
+  skip_or_fail curl 'C1 through C7 and N1' 'H3_CURL has no HTTP3 support'
+else
+  HAS_CURL=1
+  printf 'curl: '
+  head -1 "$WORK/curl.version"
 fi
-grep -qE '^Features:.*(^|[[:space:]])HTTP3([[:space:]]|$)' "$WORK/curl.version" || skip_or_fail 'H3_CURL has no HTTP3 support'
-printf 'curl: '
-head -1 "$WORK/curl.version"
-echo 'aioquic: not used in this stage'
+
+HAS_AIOQUIC=0
+if [ -z "${QUIC_PYTHON:-}" ]; then
+  skip_or_fail aioquic 'A1 through A10 including A5L, R1 through R7, N2 and N3' 'QUIC_PYTHON is unset'
+elif ! command -v "$QUIC_PYTHON" >/dev/null 2>&1; then
+  skip_or_fail aioquic 'A1 through A10 including A5L, R1 through R7, N2 and N3' "QUIC_PYTHON is unavailable: $QUIC_PYTHON"
+elif ! run_deadline 10 'aioquic version' "$QUIC_PYTHON" -c 'import aioquic, pylsqpack; import aioquic.h3.connection; print(aioquic.__version__ + " pylsqpack " + pylsqpack.__version__)' >"$WORK/aioquic.version" 2>&1; then
+  skip_or_fail aioquic 'A1 through A10 including A5L, R1 through R7, N2 and N3' "$QUIC_PYTHON cannot import aioquic HTTP/3 and pylsqpack"
+else
+  HAS_AIOQUIC=1
+  printf 'aioquic: '
+  cat "$WORK/aioquic.version"
+fi
+if [ "$HAS_CURL" = 0 ] && [ "$HAS_AIOQUIC" = 0 ]; then
+  echo 'ALL CHECKS PASSED'
+  exit 0
+fi
 
 mkdir -p "$WORK/pki"
 (
@@ -236,14 +257,43 @@ build_peer() {
   fi
 }
 
-build_peer plain
-run_curl_cases plain "$WORK/plain"
-build_peer release --release
-run_curl_cases release "$WORK/release"
+run_aio_cases() {
+  local label="$1" binary="$2" failed=0
+  echo "== $label aioquic"
+  start_peer "$binary" "$label aioquic" || return 1
+  run_deadline 360 "$label aioquic cases" "$QUIC_PYTHON" "$REPO/bench/fixtures/http3_interop.py" --port "$H3_PORT" --ca "$WORK/pki/ca.pem" --cases A1,A2,A3,A4,A5,A5L,A6,A7,A8,A9,R1,R2,R3,R4,R5,R6,R7 || failed=1
+  stop_peer "$label aioquic" || return 1
+  start_peer "$binary" "$label A10" || return 1
+  run_deadline 150 "$label A10" "$QUIC_PYTHON" "$REPO/bench/fixtures/http3_interop.py" --port "$H3_PORT" --ca "$WORK/pki/ca.pem" --cases A10 || failed=1
+  stop_peer "$label A10" || return 1
+  if ! python3 - "$WORK/server.out" <<'PY'
+import json
+from pathlib import Path
+import sys
+line = next(line for line in Path(sys.argv[1]).read_text().splitlines() if line.startswith("STATS "))
+count = json.loads(line[6:])["qpack_dynamic_sections"]
+print(f"A10: server qpack_dynamic_sections={count}")
+if count <= 0:
+    raise SystemExit("A10: server saw no dynamic QPACK sections")
+PY
+  then
+    failed=1
+  fi
+  return "$failed"
+}
 
-echo '== N1: response FIN suppressed'
-mkdir -p "$WORK/broken/std"
-python3 - "$REPO/src/std/http3.iyi" "$WORK/broken/std/http3.iyi" <<'PY'
+failed=0
+build_peer plain
+if [ "$HAS_CURL" = 1 ]; then run_curl_cases plain "$WORK/plain" || failed=1; fi
+if [ "$HAS_AIOQUIC" = 1 ]; then run_aio_cases plain "$WORK/plain" || failed=1; fi
+build_peer release --release
+if [ "$HAS_CURL" = 1 ]; then run_curl_cases release "$WORK/release" || failed=1; fi
+if [ "$HAS_AIOQUIC" = 1 ]; then run_aio_cases release "$WORK/release" || failed=1; fi
+
+if [ "$HAS_CURL" = 1 ]; then
+  echo '== N1: response FIN suppressed'
+  mkdir -p "$WORK/broken/std"
+  python3 - "$REPO/src/std/http3.iyi" "$WORK/broken/std/http3.iyi" <<'PY'
 from pathlib import Path
 import sys
 source = Path(sys.argv[1]).read_text()
@@ -253,18 +303,76 @@ if source.count(old) != 1:
     raise SystemExit('N1: response FIN mutation site missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, new))
 PY
-IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" build_peer broken-peer
-start_peer "$WORK/broken-peer" N1
-if case_c1 10 >"$WORK/n1.out" 2>&1; then
-  echo 'N1: C1 accepted an answer with no FIN'
-  exit 1
+  IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" build_peer broken-peer
+  start_peer "$WORK/broken-peer" N1
+  if case_c1 10 >"$WORK/n1.out" 2>&1; then
+    echo 'N1: C1 accepted an answer with no FIN'
+    failed=1
+  elif ! grep -q '^C1: curl did not complete$' "$WORK/n1.out"; then
+    echo 'N1: C1 failed at the wrong assertion'
+    cat "$WORK/n1.out"
+    failed=1
+  else
+    cat "$WORK/n1.out"
+    echo 'N1: missing FIN rejected at C1: curl did not complete'
+  fi
+  stop_peer N1
 fi
-if ! grep -q '^C1: curl did not complete$' "$WORK/n1.out"; then
-  echo 'N1: C1 failed at the wrong assertion'
-  cat "$WORK/n1.out"
-  exit 1
+
+if [ "$HAS_AIOQUIC" = 1 ]; then
+  echo '== N2: peer encoder stream ignored'
+  mkdir -p "$WORK/broken-encoder/std"
+  python3 - "$REPO/src/std/http3_session.iyi" "$WORK/broken-encoder/std/http3_session.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '      ready = @decoder.feed_encoder_stream(data)'
+new = '      ready = @decoder.feed_encoder_stream(Bytes.new(0))'
+if source.count(old) != 1:
+    raise SystemExit('N2: encoder stream mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+  IYI_PATH="$WORK/broken-encoder${PSEP}$IYI_PATH" build_peer broken-encoder-peer
+  start_peer "$WORK/broken-encoder-peer" N2
+  if run_deadline 40 N2 "$QUIC_PYTHON" "$REPO/bench/fixtures/http3_interop.py" --port "$H3_PORT" --ca "$WORK/pki/ca.pem" --cases A10 >"$WORK/n2.out" 2>&1; then
+    echo 'N2: A10 accepted an ignored encoder stream'
+    failed=1
+  elif ! grep -qxF 'A10: no response within 10 s' "$WORK/n2.out"; then
+    echo 'N2: A10 failed at the wrong assertion'
+    cat "$WORK/n2.out"
+    failed=1
+  else
+    cat "$WORK/n2.out"
+    echo 'N2: ignored encoder stream rejected at A10: no response within 10 s'
+  fi
+  stop_peer N2
+
+  echo '== N3: content-length check suppressed'
+  mkdir -p "$WORK/broken-length/std"
+  python3 - "$REPO/src/std/http3_session.iyi" "$WORK/broken-length/std/http3_session.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '      if expected && !@suppress_body_check && @received != expected'
+new = '      if false'
+if source.count(old) != 1:
+    raise SystemExit('N3: content-length mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+  IYI_PATH="$WORK/broken-length${PSEP}$IYI_PATH" build_peer broken-length-peer
+  start_peer "$WORK/broken-length-peer" N3
+  if run_deadline 40 N3 "$QUIC_PYTHON" "$REPO/bench/fixtures/http3_interop.py" --port "$H3_PORT" --ca "$WORK/pki/ca.pem" --cases R3 >"$WORK/n3.out" 2>&1; then
+    echo 'N3: R3 accepted a missing content-length check'
+    failed=1
+  elif ! grep -qxF 'R3: mismatched content-length was answered' "$WORK/n3.out"; then
+    echo 'N3: R3 failed at the wrong assertion'
+    cat "$WORK/n3.out"
+    failed=1
+  else
+    cat "$WORK/n3.out"
+    echo 'N3: missing length check rejected at R3: mismatched content-length was answered'
+  fi
+  stop_peer N3
 fi
-cat "$WORK/n1.out"
-echo 'N1: missing FIN rejected at C1: curl did not complete'
-stop_peer N1
+[ "$failed" = 0 ] || exit 1
 echo 'ALL CHECKS PASSED'

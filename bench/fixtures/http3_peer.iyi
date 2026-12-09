@@ -11,15 +11,15 @@ import std/tls::{TlsServerConfig}
 
 class Arrivals
   def initialize
-    @count = 0
+    @counts = Hash(Int32, Int32).new
   end
 
-  def arrive : Nil
-    @count = @count + 1
+  def arrive(size : Int32) : Nil
+    @counts[size] = (@counts[size]? || 0) + 1
   end
 
-  def count : Int32
-    @count
+  def count(size : Int32) : Int32
+    @counts[size]? || 0
   end
 end
 
@@ -38,13 +38,18 @@ def application(request : Request, arrivals : Arrivals) : Response
     end
   elsif request.path == "/echo"
     Response.new(200, request.body)
-  elsif request.path == "/barrier/8"
-    arrivals.arrive
+  elsif request.path == "/barrier/8" || request.path == "/barrier/16"
+    size = request.path == "/barrier/8" ? 8 : 16
+    arrivals.arrive(size)
     deadline = Time.monotonic.total_milliseconds + 15000
-    while arrivals.count < 8 && Time.monotonic.total_milliseconds < deadline
+    while arrivals.count(size) < size && Time.monotonic.total_milliseconds < deadline
       sleep(1)
     end
-    arrivals.count >= 8 ? Response.new(200, "8") : Response.new(504, "barrier deadline")
+    arrivals.count(size) >= size ? Response.new(200, size.to_s) : Response.new(504, "barrier deadline")
+  elsif request.path == "/upgrade"
+    Response.upgrade({} of String => String) { |socket, leftover| nil }
+  elsif request.path == "/panic"
+    raise "handler panic on purpose"
   else
     Response.new(404, "missing")
   end
@@ -63,7 +68,9 @@ def server(directory : String, stop_file : String) : Nil
   quic.close_linger_ms = 300
   quic.max_data = 131072_u64
   quic.max_stream_data = 65536_u64
-  h3 = Http3Server.bind("127.0.0.1", 0, h3_tls, Http3Settings.new, quic)
+  settings = Http3Settings.new
+  settings.max_body = 1048576_i64
+  h3 = Http3Server.bind("127.0.0.1", 0, h3_tls, settings, quic)
   raise h3.message if h3.is_a?(SocketError)
   tcp = IyiSocket.listen("127.0.0.1", 0)
   alt = AltSvc.h3(h3.local_port)

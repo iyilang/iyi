@@ -2,6 +2,12 @@
 # Exercise the HTTP/3 server and client over loopback in plain and optimized
 # builds. Each build also runs bare, as the selfhost std gate runs it: no
 # arguments, an empty working directory, and the skip line plus the sentinel.
+#
+# The builds run one after another, since they share the compiler's cache. Each
+# build's full run and each negative control's broken copy run as jobs of their own,
+# all at once. A full run gets its own copy of the test PKI, because the exercise
+# writes a file into the directory it is given. The driver prints the wall seconds of
+# every build, bare run, full run and negative control at the end.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -20,6 +26,10 @@ esac
 export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
 SKIP_LINE='SKIP: no test PKI directory was given'
 guard() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+DRIVER_START="$EPOCHREALTIME"
+JOB=driver
+JOBS=()
+declare -A PIDS
 
 mkdir -p "$WORK/pki"
 (
@@ -36,6 +46,55 @@ mkdir -p "$WORK/pki"
   echo 'test certificate generation failed'
   cat "$WORK/pki.log"
   exit 1
+}
+
+# Wall seconds from one EPOCHREALTIME reading to a later one.
+seconds_between() {
+  awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'
+}
+
+# Runs one command and records its wall seconds in the phase file of the current job.
+timed() {
+  local label="$1" t0 rc
+  shift
+  t0="$EPOCHREALTIME"
+  "$@"
+  rc=$?
+  printf '%s %s\n' "$label" "$(seconds_between "$t0" "$EPOCHREALTIME")" >>"$WORK/$JOB.sec"
+  return "$rc"
+}
+
+# Stops the driver: the jobs started so far are killed and waited for.
+abort() {
+  local name
+  echo "$1"
+  for name in "${JOBS[@]}"; do
+    kill "${PIDS[$name]}" 2>/dev/null
+  done
+  wait 2>/dev/null
+  exit 1
+}
+
+# Builds the exercise into OUTPUT with the given flags. The compiler's output goes to
+# NAME.build.log, which is shown on failure.
+build_exercise() {
+  local name="$1" output="$2"
+  shift 2
+  if ! timed "build $name" "$IYI" build "$@" -o "$output" "$REPO/bench/std_http3_exercise.iyi" >"$WORK/$name.build.log" 2>&1; then
+    echo "$name build failed"
+    tail -50 "$WORK/$name.build.log"
+    return 1
+  fi
+  return 0
+}
+
+# Starts FUNCTION ARGS... as a job: in the background, with its output in NAME.log.
+start_job() {
+  local name="$1"
+  shift
+  JOBS+=("$name")
+  ("$@") >"$WORK/$name.log" 2>&1 &
+  PIDS[$name]=$!
 }
 
 # The selfhost gate's run: no arguments, an empty working directory.
@@ -61,20 +120,17 @@ bare_run() {
   return 0
 }
 
-build_and_run() {
+# The checks on a full run's output: the sections ran, and every check line printed.
+check_full() {
   local name="$1"
-  shift
-  if ! "$IYI" build "$@" -o "$WORK/$name" "$REPO/bench/std_http3_exercise.iyi" >"$WORK/$name.build.log" 2>&1; then
-    echo "$name build failed"
-    tail -50 "$WORK/$name.build.log"
-    return 1
-  fi
-  bare_run "$WORK/$name" "$name" || return 1
-  if ! guard 900 "$WORK/$name" "$WORK/pki" </dev/null >"$WORK/$name.out" 2>&1; then
-    echo "$name exercise failed"
-    cat "$WORK/$name.out"
-    return 1
-  fi
+  check_line() {
+    if ! grep -qE "$1" "$WORK/$name.out"; then
+      echo "$name output lacks $2: $1"
+      cat "$WORK/$name.out"
+      return 1
+    fi
+    return 0
+  }
   if grep -qF 'SKIP:' "$WORK/$name.out"; then
     echo "$name full run printed the skip line: it ran the reduced set"
     cat "$WORK/$name.out"
@@ -113,14 +169,6 @@ build_and_run() {
       return 1
     fi
   done
-  check_line() {
-    if ! grep -qE "$1" "$WORK/$name.out"; then
-      echo "$name output lacks $2: $1"
-      cat "$WORK/$name.out"
-      return 1
-    fi
-    return 0
-  }
   check_line '^16 MiB exact under max_data [0-9]+ and max_stream_data [0-9]+, both below 16 MiB$' '16 MiB exact under windows below 16 MiB' || return 1
   check_line '^concurrent answers equal to 16: 16 of 16$' 'sixteen concurrent answers' || return 1
   check_line '^server connections: 1, peak in flight: 16$' 'one connection and a peak of 16' || return 1
@@ -158,12 +206,51 @@ build_and_run() {
   return 0
 }
 
-build_and_run plain || exit 1
-build_and_run release --release || exit 1
+# A plain or release build's job: the bare run, then the full run and its checks.
+job_full() {
+  local name="$1" binary="$2"
+  JOB="$name"
+  cp -R "$WORK/pki" "$WORK/pki-$name" || return 1
+  timed "bare $name" bare_run "$binary" "$name" || return 1
+  if ! timed "run $name" guard 900 "$binary" "$WORK/pki-$name" </dev/null >"$WORK/$name.out" 2>&1; then
+    echo "$name exercise failed"
+    cat "$WORK/$name.out"
+    return 1
+  fi
+  check_full "$name"
+}
 
-echo '== negative control: DATA frame header'
+# A broken copy's job: it must fail, and its output must carry the named assertion.
+job_negative() {
+  local name="$1" binary="$2" fragment="$3" success="$4" header="$5" status
+  JOB="$name"
+  echo "$header"
+  cp -R "$WORK/pki" "$WORK/pki-$name" || return 1
+  timed "run $name" guard 600 "$binary" "$WORK/pki-$name" </dev/null >"$WORK/$name.out" 2>&1
+  status=$?
+  if [ "$status" -eq 0 ]; then
+    echo "$name: the exercise accepted the broken copy"
+    return 1
+  fi
+  if ! grep -qF "$fragment" "$WORK/$name.out"; then
+    echo "$name failed at the wrong assertion (status $status)"
+    cat "$WORK/$name.out"
+    return 1
+  fi
+  echo "$success"
+  return 0
+}
+
+JOB=plain
+build_exercise plain "$WORK/plain" || abort 'plain build failed'
+start_job plain job_full plain "$WORK/plain"
+JOB=release
+build_exercise release "$WORK/release" --release || abort 'release build failed'
+start_job release job_full release "$WORK/release"
+
+JOB=data
 mkdir -p "$WORK/broken/std"
-python3 - "$REPO/src/std/http3.iyi" "$WORK/broken/std/http3.iyi" <<'PY'
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken/std/http3.iyi" <<'PY' || abort 'could not create broken copy'
 import sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
@@ -173,29 +260,12 @@ if source.count(old) != 1:
     raise SystemExit('DATA header mutation site missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, new))
 PY
-if [ "$?" -ne 0 ]; then
-  echo 'could not create broken copy'
-  exit 1
-fi
-if ! IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-exercise" "$REPO/bench/std_http3_exercise.iyi" >"$WORK/broken.build.log" 2>&1; then
-  echo 'broken copy did not compile'
-  tail -50 "$WORK/broken.build.log"
-  exit 1
-fi
-if "$WORK/broken-exercise" "$WORK/pki" </dev/null >"$WORK/broken.out" 2>&1; then
-  echo 'exercise accepted a missing DATA header'
-  exit 1
-fi
-if ! grep -qF 'stream answer not byte-exact' "$WORK/broken.out"; then
-  echo 'broken copy failed at the wrong assertion'
-  cat "$WORK/broken.out"
-  exit 1
-fi
-echo 'missing DATA header rejected at stream answer not byte-exact'
+IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" build_exercise data "$WORK/broken-exercise" || abort 'broken DATA copy did not compile'
+start_job data job_negative data "$WORK/broken-exercise" 'stream answer not byte-exact' 'missing DATA header rejected at stream answer not byte-exact' '== negative control: DATA frame header'
 
-echo '== negative control: request body buffered instead of streamed'
+JOB=stream
 mkdir -p "$WORK/broken-stream/std"
-python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-stream/std/http3.iyi" <<'PY'
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-stream/std/http3.iyi" <<'PY' || abort 'could not create broken streaming copy'
 import sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
@@ -205,28 +275,12 @@ if source.count(old) != 1:
     raise SystemExit('stream_bodies mutation site missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, new))
 PY
-if [ "$?" -ne 0 ]; then
-  echo 'could not create broken streaming copy'
-  exit 1
-fi
-if ! IYI_PATH="$WORK/broken-stream${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-stream-exercise" "$REPO/bench/std_http3_exercise.iyi" >"$WORK/broken-stream.build.log" 2>&1; then
-  echo 'broken streaming copy did not compile'
-  tail -50 "$WORK/broken-stream.build.log"
-  exit 1
-fi
-if "$WORK/broken-stream-exercise" "$WORK/pki" </dev/null >"$WORK/broken-stream.out" 2>&1; then
-  echo 'exercise accepted a buffered request body'
-  exit 1
-fi
-if ! grep -qF 'streamed echo did not complete' "$WORK/broken-stream.out"; then
-  echo 'broken streaming copy failed at the wrong assertion'
-  cat "$WORK/broken-stream.out"
-  exit 1
-fi
-echo 'buffered request body rejected at streamed echo did not complete'
-echo '== negative control: a request sent after GOAWAY'
+IYI_PATH="$WORK/broken-stream${PSEP}$IYI_PATH" build_exercise stream "$WORK/broken-stream-exercise" || abort 'broken streaming copy did not compile'
+start_job stream job_negative stream "$WORK/broken-stream-exercise" 'streamed echo did not complete' 'buffered request body rejected at streamed echo did not complete' '== negative control: request body buffered instead of streamed'
+
+JOB=goaway
 mkdir -p "$WORK/broken-goaway/std"
-python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-goaway/std/http3.iyi" "$REPO/src/std/http3_session.iyi" "$WORK/broken-goaway/std/http3_session.iyi" <<'PY'
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-goaway/std/http3.iyi" "$REPO/src/std/http3_session.iyi" "$WORK/broken-goaway/std/http3_session.iyi" <<'PY' || abort 'could not create broken GOAWAY copy'
 import sys
 from pathlib import Path
 adapter = Path(sys.argv[1]).read_text()
@@ -238,28 +292,12 @@ if adapter.count(old_adapter) != 1 or session.count(old_session) != 1:
 Path(sys.argv[2]).write_text(adapter.replace(old_adapter, ''))
 Path(sys.argv[4]).write_text(session.replace(old_session, ''))
 PY
-if [ "$?" -ne 0 ]; then
-  echo 'could not create broken GOAWAY copy'
-  exit 1
-fi
-if ! IYI_PATH="$WORK/broken-goaway${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-goaway-exercise" "$REPO/bench/std_http3_exercise.iyi" >"$WORK/broken-goaway.build.log" 2>&1; then
-  echo 'broken GOAWAY copy did not compile'
-  tail -50 "$WORK/broken-goaway.build.log"
-  exit 1
-fi
-if "$WORK/broken-goaway-exercise" "$WORK/pki" </dev/null >"$WORK/broken-goaway.out" 2>&1; then
-  echo 'exercise accepted a request after GOAWAY'
-  exit 1
-fi
-if ! grep -qF 'ASSERTION FAILED: graceful stop: a request after GOAWAY reached the server' "$WORK/broken-goaway.out"; then
-  echo 'broken GOAWAY copy failed at the wrong assertion'
-  cat "$WORK/broken-goaway.out"
-  exit 1
-fi
-echo 'request after GOAWAY refused at graceful stop: graceful stop: a request after GOAWAY reached the server'
-echo '== negative control: the adapter skips the exchange bells when the dispatcher ends'
+IYI_PATH="$WORK/broken-goaway${PSEP}$IYI_PATH" build_exercise goaway "$WORK/broken-goaway-exercise" || abort 'broken GOAWAY copy did not compile'
+start_job goaway job_negative goaway "$WORK/broken-goaway-exercise" 'ASSERTION FAILED: graceful stop: a request after GOAWAY reached the server' 'request after GOAWAY refused at graceful stop: graceful stop: a request after GOAWAY reached the server' '== negative control: a request sent after GOAWAY'
+
+JOB=close
 mkdir -p "$WORK/broken-close/std"
-python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-close/std/http3.iyi" <<'PY'
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-close/std/http3.iyi" <<'PY' || abort 'could not create broken close-wake copy'
 import sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
@@ -269,30 +307,12 @@ if source.count(old) != 2:
     raise SystemExit('dispatcher-end wake mutation sites missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, new))
 PY
-if [ "$?" -ne 0 ]; then
-  echo 'could not create broken close-wake copy'
-  exit 1
-fi
-if ! IYI_PATH="$WORK/broken-close${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-close-exercise" "$REPO/bench/std_http3_exercise.iyi" >"$WORK/broken-close.build.log" 2>&1; then
-  echo 'broken close-wake copy did not compile'
-  tail -50 "$WORK/broken-close.build.log"
-  exit 1
-fi
-guard 600 "$WORK/broken-close-exercise" "$WORK/pki" </dev/null >"$WORK/broken-close.out" 2>&1
-broken_status=$?
-if [ "$broken_status" -eq 0 ]; then
-  echo 'exercise accepted a park that never woke on close'
-  exit 1
-fi
-if ! grep -qF 'ASSERTION FAILED: close-wake (server closes, client QPACK wait): the parked call did not return within' "$WORK/broken-close.out"; then
-  echo "broken close-wake copy failed at the wrong assertion (status $broken_status)"
-  cat "$WORK/broken-close.out"
-  exit 1
-fi
-echo 'exchange bells not rung at dispatcher end: close-wake (server closes, client QPACK wait): the parked call did not return within'
-echo '== negative control: open without the GOAWAY branch'
+IYI_PATH="$WORK/broken-close${PSEP}$IYI_PATH" build_exercise close "$WORK/broken-close-exercise" || abort 'broken close-wake copy did not compile'
+start_job close job_negative close "$WORK/broken-close-exercise" 'ASSERTION FAILED: close-wake (server closes, client QPACK wait): the parked call did not return within' 'exchange bells not rung at dispatcher end: close-wake (server closes, client QPACK wait): the parked call did not return within' '== negative control: the adapter skips the exchange bells when the dispatcher ends'
+
+JOB=open
 mkdir -p "$WORK/broken-open/std"
-python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-open/std/http3.iyi" <<'PY'
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-open/std/http3.iyi" <<'PY' || abort 'could not create broken open copy'
 import sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
@@ -301,25 +321,23 @@ if source.count(old) != 1:
     raise SystemExit('open GOAWAY mutation site missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, ''))
 PY
-if [ "$?" -ne 0 ]; then
-  echo 'could not create broken open copy'
+IYI_PATH="$WORK/broken-open${PSEP}$IYI_PATH" build_exercise open "$WORK/broken-open-exercise" || abort 'broken open copy did not compile'
+start_job open job_negative open "$WORK/broken-open-exercise" 'ASSERTION FAILED: unprocessed across close: the parked request did not end REQUEST_REJECTED unprocessed' 'open without the GOAWAY branch rejected at unprocessed across close: the parked request did not end REQUEST_REJECTED unprocessed' '== negative control: open without the GOAWAY branch'
+
+status=0
+for name in "${JOBS[@]}"; do
+  wait "${PIDS[$name]}" || status=1
+done
+for name in "${JOBS[@]}"; do
+  cat "$WORK/$name.log"
+done
+echo '== phase seconds'
+for name in "${JOBS[@]}"; do
+  cat "$WORK/$name.sec"
+done
+echo "total wall seconds: $(seconds_between "$DRIVER_START" "$EPOCHREALTIME")"
+if [ "$status" -ne 0 ]; then
+  echo 'FAILED: a job above did not pass'
   exit 1
 fi
-if ! IYI_PATH="$WORK/broken-open${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-open-exercise" "$REPO/bench/std_http3_exercise.iyi" >"$WORK/broken-open.build.log" 2>&1; then
-  echo 'broken open copy did not compile'
-  tail -50 "$WORK/broken-open.build.log"
-  exit 1
-fi
-guard 600 "$WORK/broken-open-exercise" "$WORK/pki" </dev/null >"$WORK/broken-open.out" 2>&1
-broken_status=$?
-if [ "$broken_status" -eq 0 ]; then
-  echo 'exercise accepted a parked request that did not end unprocessed'
-  exit 1
-fi
-if ! grep -qF 'ASSERTION FAILED: unprocessed across close: the parked request did not end REQUEST_REJECTED unprocessed' "$WORK/broken-open.out"; then
-  echo "broken open copy failed at the wrong assertion (status $broken_status)"
-  cat "$WORK/broken-open.out"
-  exit 1
-fi
-echo 'open without the GOAWAY branch rejected at unprocessed across close: the parked request did not end REQUEST_REJECTED unprocessed'
 echo 'ALL CHECKS PASSED'

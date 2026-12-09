@@ -158,7 +158,7 @@ def run(directory : String) : Nil
       done = true
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       puts "== GET exact bodies and flow control"
       check(quic.max_data < 16777216_u64 && quic.max_stream_data < 16777216_u64, "the flow-control windows are not below 16 MiB")
       [0, 1, 70000, 16777216].each do |size|
@@ -182,16 +182,16 @@ def run(directory : String) : Nil
       response = checked(client.head("/bytes/70000"), "HEAD failed")
       check(response.header("content-length") == "70000" && response.body.empty?, "HEAD length or body differs")
       puts "== client API and conversions"
-      check(client.authority == "localhost:#{server.local_port}", "client authority")
+      check(client.authority == "127.0.0.1:#{server.local_port}", "client authority")
       check(client.stats.connections == 1 && client.stats.requests > 0, "client statistics")
       seen = client.get("/facts")
-      check(seen.is_a?(Response) && seen.body.starts_with?("HTTP/3|127.0.0.1|localhost:#{server.local_port}|"), "dialled authority not sent: #{describe(seen)}")
+      check(seen.is_a?(Response) && seen.body.starts_with?("HTTP/3|127.0.0.1|127.0.0.1:#{server.local_port}|"), "dialled authority not sent: #{describe(seen)}")
       alternative = "origin.example:44444"
-      aliased_result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic, alternative) do |aliased|
+      aliased_result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic, alternative) do |aliased|
         check(aliased.authority == alternative, "alternative authority not reported: #{aliased.authority}")
         aliased_seen = aliased.get("/facts")
         check(aliased_seen.is_a?(Response) && aliased_seen.body.starts_with?("HTTP/3|127.0.0.1|#{alternative}|"), "alternative authority not sent: #{describe(aliased_seen)}")
-        puts "alternative authority on the wire: #{alternative} (dialled localhost:#{server.local_port})"
+        puts "alternative authority on the wire: #{alternative} (dialled 127.0.0.1:#{server.local_port})"
         nil
       end
       check(aliased_result.is_a?(QuicCloseInfo), "alternative connection did not finish: #{aliased_result}")
@@ -208,7 +208,7 @@ def run(directory : String) : Nil
     end
     check(result.is_a?(QuicCloseInfo), "client did not finish its connection: #{result}")
     check(client_tls.alpn == ["http/1.1"], "client changed the caller's TLS ALPN")
-    url = "https://localhost:#{server.local_port}/bytes/1"
+    url = "https://127.0.0.1:#{server.local_port}/bytes/1"
     static_get = Http3.get(url, {} of String => String, client_tls, Http3Settings.new, quic)
     check(static_get.is_a?(Response), "Http3.get failed")
     if static_get.is_a?(Response)
@@ -260,7 +260,7 @@ def concurrency(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qui
       check(!result.is_a?(Cancelled), "concurrency server cancelled")
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       group do |tasks|
         16.times do |index|
           spawn_get(tasks, client, index, answers)
@@ -438,7 +438,7 @@ def refusals(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSe
       check(!result.is_a?(Cancelled), "refusal server cancelled")
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       big = String.new(Array(UInt8).new(70000) { 104_u8 }, 0, 70000)
       posted = client.post("/echo", pattern(2097152))
       puts "2 MiB POST past max_body 1 MiB: #{describe(posted)}"
@@ -524,7 +524,7 @@ def qpack(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSetti
       check(!result.is_a?(Cancelled), "QPACK server cancelled")
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       answered = 0
       40.times do |index|
         response = client.get("/facts", {"x-trace" => "repeated-field-value"})
@@ -558,7 +558,7 @@ def untrusted(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicS
       check(!result.is_a?(Cancelled), "untrusted server cancelled")
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, wrong, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, wrong, Http3Settings.new, quic) do |client|
       nil
     end
     if result.is_a?(QuicError)
@@ -601,7 +601,7 @@ def graceful(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSe
       server.stop
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       group do |cg|
         cg.spawn(unit: :same) do
           trickle = client.get("/trickle")
@@ -1129,7 +1129,7 @@ def close_wake_adapter(server_tls : TlsServerConfig, client_tls : TlsConfig, tri
       0
     end
     outer.spawn(unit: :same) do
-      Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, wake_client_quic(idle)) do |client|
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, wake_client_quic(idle)) do |client|
         clients << client
         flags[0] = true
         limit = now_ms + 8000
@@ -1293,7 +1293,7 @@ def goaway_case(server_tls : TlsServerConfig, client_tls : TlsConfig, mode : Int
       0
     end
     outer.spawn(unit: :same) do
-      Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, wake_client_quic(false)) do |client|
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, wake_client_quic(false)) do |client|
         got = client.get("/parked")
         outcome.returned_at = now_ms
         outcome.kind = kind_of(got)
@@ -1367,7 +1367,7 @@ def qpack_close_wake(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
       0
     end
     outer.spawn(unit: :same) do
-      Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, wake_client_quic(false)) do |client|
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, wake_client_quic(false)) do |client|
         clients << client
         # The block stays open until the call returns, so the end of the connection is
         # the only thing that can wake the call: a block that left first would wake it.
@@ -1514,7 +1514,7 @@ def upload_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qui
       check(!result.is_a?(Cancelled), "stream upload server cancelled")
       0
     end
-    Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       started = now_ms
       posted = client.post(path, body)
       post_ms = now_ms - started
@@ -1628,7 +1628,7 @@ def drain_section(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Q
       live_after = server.live_connections.to_i64
       0
     end
-    closing = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    closing = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       result = client.get("/late")
       call_ms = now_ms - stop_started
       if result.is_a?(Http3Error)
@@ -1737,7 +1737,7 @@ def client_trailers_section(server_tls : TlsServerConfig, client_tls : TlsConfig
       check(!result.is_a?(Cancelled), "trailers server cancelled")
       0
     end
-    Http3Client.connect("localhost", server.local_port, client_tls, settings, quic) do |client|
+    Http3Client.connect("127.0.0.1", server.local_port, client_tls, settings, quic) do |client|
       one = client.get("/trailers")
       if one.is_a?(Response)
         first_text = "Response #{one.status}"

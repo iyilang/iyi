@@ -68,6 +68,42 @@ def alternative_answer(request : Request, alt_port : Int32) : Response
   end
 end
 
+# Declared before every def that uses a client. The stage-one compiler types
+# defs in declaration order and refuses the program (variable 'k' already
+# declared) unless its first path to TLS signing runs through a raw QUIC server.
+def unprocessed_fallback(base : String, tls : TlsConfig, server_tls : TlsServerConfig, quic : QuicSettings, counts : Counts) : Nil
+  puts "== unprocessed request"
+  clock = TestClock.new
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
+  raise server.message if server.is_a?(SocketError)
+  cache = AltSvcCache.new
+  cache.update(base, [AltSvc.h3(server.local_port, 600_i64)], clock.now)
+  http = HTTPClient.new(tls: tls, timeout_ms: 5000)
+  client = AltSvcClient.new(http, cache, Http3Settings.new, quic, -> { clock.now })
+  tcp_before = counts.tcp
+  done = false
+  group do |g|
+    g.spawn(unit: :same) do
+      served = server.serve(connections: 2) { |transport| raw_reject_then_answer(transport, counts) }
+      check(!served.is_a?(Cancelled), "unprocessed server cancelled")
+      done = true
+      0
+    end
+    rejected = response(client.post(base + "/unprocessed", "safe to retry"), "unprocessed POST fallback")
+    check(rejected.body == "tcp|/unprocessed" && client.last_protocol == "tcp", "unprocessed POST did not fall back")
+    check(client.h3_attempts == 1 && client.h3_requests == 1 && client.fallbacks == 1 && counts.tcp == tcp_before + 1, "unprocessed fallback counters")
+    retried = response(client.get(base + "/raw-success"), "after unprocessed")
+    check(retried.body == "h3-raw" && client.last_protocol == "h3" && client.h3_attempts == 2, "unprocessed marked the alternative broken")
+    while !done
+      sleep(1)
+    end
+    check(counts.raw_requests == 2 && counts.tcp == tcp_before + 1 && client.fallbacks == 1, "unprocessed server counts")
+    puts "unprocessed: h3 attempts #{client.h3_attempts}, h3 requests #{client.h3_requests}, TCP requests #{counts.tcp - tcp_before}, fallbacks #{client.fallbacks}, raw requests #{counts.raw_requests}"
+    http.close
+    0
+  end
+end
+
 def tcp_only : Nil
   puts "== always TCP: proxy and HTTP"
   listener = IyiSocket.listen("127.0.0.1", 0)
@@ -248,39 +284,6 @@ def raw_reject_then_answer(transport : QuicConnection, counts : Counts) : Nil
       check(incoming.write(Http3Frames.frame(Http3Frames::DATA, payload)).nil?, "raw response body failed")
       check(incoming.finish.nil?, "raw response FIN failed")
     end
-  end
-end
-
-def unprocessed_fallback(base : String, tls : TlsConfig, server_tls : TlsServerConfig, quic : QuicSettings, counts : Counts) : Nil
-  puts "== unprocessed request"
-  clock = TestClock.new
-  server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
-  raise server.message if server.is_a?(SocketError)
-  cache = AltSvcCache.new
-  cache.update(base, [AltSvc.h3(server.local_port, 600_i64)], clock.now)
-  http = HTTPClient.new(tls: tls, timeout_ms: 5000)
-  client = AltSvcClient.new(http, cache, Http3Settings.new, quic, -> { clock.now })
-  tcp_before = counts.tcp
-  done = false
-  group do |g|
-    g.spawn(unit: :same) do
-      served = server.serve(connections: 2) { |transport| raw_reject_then_answer(transport, counts) }
-      check(!served.is_a?(Cancelled), "unprocessed server cancelled")
-      done = true
-      0
-    end
-    rejected = response(client.post(base + "/unprocessed", "safe to retry"), "unprocessed POST fallback")
-    check(rejected.body == "tcp|/unprocessed" && client.last_protocol == "tcp", "unprocessed POST did not fall back")
-    check(client.h3_attempts == 1 && client.h3_requests == 1 && client.fallbacks == 1 && counts.tcp == tcp_before + 1, "unprocessed fallback counters")
-    retried = response(client.get(base + "/raw-success"), "after unprocessed")
-    check(retried.body == "h3-raw" && client.last_protocol == "h3" && client.h3_attempts == 2, "unprocessed marked the alternative broken")
-    while !done
-      sleep(1)
-    end
-    check(counts.raw_requests == 2 && counts.tcp == tcp_before + 1 && client.fallbacks == 1, "unprocessed server counts")
-    puts "unprocessed: h3 attempts #{client.h3_attempts}, h3 requests #{client.h3_requests}, TCP requests #{counts.tcp - tcp_before}, fallbacks #{client.fallbacks}, raw requests #{counts.raw_requests}"
-    http.close
-    0
   end
 end
 

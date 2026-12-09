@@ -35,13 +35,6 @@ bench/fixtures/bodies_forward_block_key_probe.iyi
 bench/fixtures/expr_collections.iyi
 bench/fixtures/expr_combined.iyi
 bench/fixtures/expr_hashes_and_arrays.iyi
-bench/fixtures/lowhead_builtins.iyi
-bench/fixtures/lowhead_string.iyi
-bench/fixtures/lowty_class_assigned.iyi
-bench/fixtures/lowty_class_layout.iyi
-bench/fixtures/lowty_enums.iyi
-bench/fixtures/lowty_unions.iyi
-bench/fixtures/lowtyid_generic.iyi
 bench/fixtures/spawnshare_corpus.iyi
 bench/selfhost_ast_exercise.iyi
 bench/selfhost_ir_fold_exercise.iyi

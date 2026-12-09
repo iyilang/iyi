@@ -9,8 +9,8 @@
 #   - the tool runs with --probe-phase and reaches a phase: parse, declarations, bodies, lower,
 #     verify, native, link. A refusal names its phase on stdout and exits 1 with no output file.
 #   - a fixture that reaches link is run; its stdout and exit status must equal the hosted
-#     executable (built with --prelude empty, except lowglob_cvar_lazy, lowglob_cvar_lazy_aggregate and
-#     lowglob_cvar_lazy_inherited, which use the lowglob_abi prelude). That is run-equal.
+#     executable (built with --prelude empty, except lowglob_cvar_lazy, lowglob_cvar_lazy_aggregate,
+#     lowglob_cvar_lazy_inherited and lowglob_cvar_lazy_tls, which use the lowglob_abi prelude). That is run-equal.
 #   - a fixture that reaches link and differs is a failure. A refused fixture must exit nonzero
 #     and write no output.
 # The floor (bench/selfhost_pipeline.floor) records the phase each fixture reaches. A phase may
@@ -74,6 +74,7 @@ PROGRAM_SRC="$REPO/src/compiler/lower/program.iyi"
 LOWER_SRC="$REPO/src/compiler/lower/lower.iyi"
 COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
 LOADER_SRC="$REPO/src/compiler/loader.iyi"
+WORKING_DIR_SRC="$REPO/src/compiler/foundation/working_dir.iyi"
 ROOTS="samples/iyi/hello.iyi src/compiler/tools/parse.iyi src/compiler/tools/compile_native.iyi"
 
 # The compile_native root is the compiler's own tool. Built from source as section 3 builds it (--pipeline typed
@@ -253,7 +254,7 @@ for fixture in $fixtures; do
     fi
     prelude=empty
     hosted_path="$REPO_NATIVE/src"
-    if [ "$name" = lowglob_cvar_lazy ] || [ "$name" = lowglob_cvar_lazy_aggregate ] || [ "$name" = lowglob_cvar_lazy_inherited ]; then
+    if [ "$name" = lowglob_cvar_lazy ] || [ "$name" = lowglob_cvar_lazy_aggregate ] || [ "$name" = lowglob_cvar_lazy_inherited ] || [ "$name" = lowglob_cvar_lazy_tls ]; then
       prelude=iyi/prelude
       path_sep=:
       [ "$HOST_OS" = windows ] && path_sep=';'
@@ -386,7 +387,7 @@ done
 hosted_fixture() {
   local name="$1" fixture="$2" prelude=empty hosted_path="$REPO_NATIVE/src"
   [ -x "$WORK/$name.hosted$EXE" ] && return 0
-  if [ "$name" = lowglob_cvar_lazy ] || [ "$name" = lowglob_cvar_lazy_aggregate ] || [ "$name" = lowglob_cvar_lazy_inherited ]; then
+  if [ "$name" = lowglob_cvar_lazy ] || [ "$name" = lowglob_cvar_lazy_aggregate ] || [ "$name" = lowglob_cvar_lazy_inherited ] || [ "$name" = lowglob_cvar_lazy_tls ]; then
     prelude=iyi/prelude
     hosted_path="$REPO_NATIVE/bench/fixtures/lowglob_abi:$hosted_path"
   fi
@@ -1532,7 +1533,7 @@ echo "== 4k. Declarations in the order hosted reads the program, and R-3"
 # other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
 # sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
 # below are caught on Linux as on darwin.
-DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125"
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179"
 DECL_TARGET=()
 [ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
 # decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
@@ -1763,6 +1764,41 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a private top-level macro is the program's" "$TOP_LEVEL_SRC" \
     '      holder = @program.file_module(written.filename)' '      nil' \
     -- decl_mutation lower_decl_private_macro 12 || status=1
+  # A def that reads `@type` in a macro is copied onto each subclass a virtual call reaches; without the copy, or
+  # without the parser's mark on such a def, `@type` expands for the base only (Kid's tag 1, Grandkid's width 4).
+  # Without the copy's `self` restriction naming the base, Grandkid's `pick(Base)` finds no copy and expands for Base.
+  prove_mutation "a macro def is not copied onto a subclass a virtual call reaches" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if copies_macro_defs && found.empty?' '      if false' \
+    -- decl_mutation lower_macro_type_subclass 118 || status=1
+  prove_mutation "a def reading @type in a macro is not marked as a macro def" "$REPO/src/compiler/syntax/parser.iyi" \
+    '      @is_macro_def = true if @in_macro_expression && @token.value == "@type"' '      nil' \
+    -- decl_mutation lower_macro_type_subclass 118 || status=1
+  prove_mutation "a macro def's self restriction names the subclass while its copy is looked up" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      @self_restrictions[match.definition.node_id] = base if match.definition.macro_def' '      nil' \
+    -- decl_mutation lower_macro_type_subclass 118 || status=1
+  # A generic instance's copy goes on its generic type once the walk is done, where Box(UInt8)'s `@type.methods` sees
+  # it; put on the instance, or not put anywhere, Box's methods stay 1. (Adding each copy during the walk instead of
+  # after it changes no program here: only another instance of the same generic could find an earlier copy as its
+  # own, and it would take that copy instead of a new one, which expands for its receiver all the same.)
+  prove_mutation "a generic instance's macro-def copy is put on the instance, not its generic type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    change_owner = subtype.as(GenericInstanceType).generic_type if subtype.is_a?(GenericInstanceType)' '    nil' \
+    -- decl_mutation lower_macro_type_generic 236 || status=1
+  prove_mutation "the macro-def copies are not added to their subtypes after the walk" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    copies.each { |copy| copy[0].add_def(copy[1]) }' '    nil' \
+    -- decl_mutation lower_macro_type_generic 236 || status=1
+  # A class joins its superclass's subclasses after its body; joined at the declaration, a subclass nested in the
+  # body takes the later type id (Outer 3 and Outer::In 2 below Base, Foo above Foo::Bar: 140).
+  prove_mutation "a class joins its superclass's subclasses at the declaration" "$TOP_LEVEL_SRC" \
+    '      subclass_of = superclass' '      superclass.register_subclass_after_body(type)' \
+    -- decl_mutation lower_subclass_order 8 || status=1
+  # The macro def is copied onto each subclass's metaclass too; without that copy `@type` is Base for all (28), and
+  # a String-returning class method on a Base+.class an `if` picks names Base three times (188).
+  prove_mutation "a macro def is not copied onto a subclass's metaclass a virtual metaclass call reaches" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    copies_macro_defs = base_matches.matches.any?' '    copies_macro_defs = !metaclass && base_matches.matches.any?' \
+    -- decl_mutation lower_virtual_metaclass_macro 70 || status=1
+  prove_mutation "a macro def returning its type's name is not copied onto a subclass's metaclass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    copies_macro_defs = base_matches.matches.any?' '    copies_macro_defs = !metaclass && base_matches.matches.any?' \
+    -- decl_mutation lower_virtual_metaclass_name 179 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1
@@ -2304,6 +2340,150 @@ else
 fi
 
 echo
+echo "== 4l. Classes under a generic instance read its type parameters through it"
+# A class written under a generic instance (`class Fixed < Cell(Int32)`, `class Ren(U) < Cell(U)`) has the instance
+# among its parents, and a def of the generic reached through it reads `T` there (hosted path_lookup.cr 159-162,
+# method_lookup.cr 93): the `new` the class is given, the parent's defs, `super`, a virtual call over the instance's
+# subclasses. Each fixture runs as hosted's build does, with the hosted exit status written in the fixture.
+GENERIC_PARENT_RUNS="lower_generic_parent_fixed:33 lower_generic_parent_renamed:18 lower_generic_parent_inherited:28 lower_generic_parent_super:7 lower_generic_parent_virtual:28 lower_generic_parent_wrap:21 lower_generic_parent_grand:75 gparent_virtual_cast:19 lower_generic_parent_dispatch:35 gparent_new_walk:10"
+# Refused as hosted refuses them: a name the defining generic class does not bind (`U` of its subclass B(U)) is
+# undefined in its def, in sizeof and in a proc parameter.
+GENERIC_PARENT_REFUSALS="gparent_undefined gparent_undefined_proc"
+# generic_parent_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the
+# tool refuses it (a refusal or an error that names what it could not type, and no executable) or the program exits
+# with another status; 2 when either fails another way.
+generic_parent_run() {
+  local tool="$1" fixture="$2" want="$3" rc=0 said
+  rm -f "$WORK/$fixture.gp$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gp$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+    --pipeline typed --probe-phase > "$WORK/$fixture.gp.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    said=$(grep -m1 -E '^(iyi-compile-native|Error): ' "$WORK/$fixture.gp.log")
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.gp$EXE" ] && [ -n "$said" ]; then
+      echo "decisive: $fixture refused: $(echo "$said" | cut -c1-160)"
+      return 1
+    fi
+    return 2
+  fi
+  run_fixture "$WORK/$fixture.gp$EXE" "$fixture.gp" || return 2
+  [ "$RUN_KIND" = exit ] || return 2
+  [ "$RUN_STATUS" = "$want" ] && return 0
+  echo "decisive: $fixture exits $RUN_STATUS, hosted's status is $want"
+  return 1
+}
+# generic_parent_mutation FIXTURE STATUS: generic_parent_run with the tool rebuilt from the patched source.
+generic_parent_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/gp_tool" || return 2
+  generic_parent_run "$WORK/gp_tool$EXE" "$1" "$2"
+}
+# generic_parent_refused TOOL FIXTURE: 0 when TOOL refuses FIXTURE with the message hosted's build gives; 1 when it
+# builds it or words the refusal otherwise; 2 when hosted builds it.
+generic_parent_refused() {
+  local tool="$1" fixture="$2" expected actual
+  expected=$("$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gpr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" 2>&1 | grep -m1 '^Error: ' | sed 's/^Error: //')
+  [ -n "$expected" ] || { echo "INVALID: the hosted build accepts $fixture"; return 2; }
+  rm -f "$WORK/$fixture.gpr$EXE"
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.gpr$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+    --pipeline typed --probe-phase > "$WORK/$fixture.gpr.log" 2>&1
+  actual=$(grep -m1 -E '^(iyi-compile-native|Error): ' "$WORK/$fixture.gpr.log" | sed -E 's/^Error: //; s/^iyi-compile-native: [a-z_]+: //')
+  if [ -e "$WORK/$fixture.gpr$EXE" ] || [ "$actual" != "$expected" ]; then
+    echo "decisive: $fixture: expected '$expected', the tool gave '${actual:-no refusal}'"
+    return 1
+  fi
+  return 0
+}
+generic_parent_refused_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/gp_tool" || return 2
+  generic_parent_refused "$WORK/gp_tool$EXE" "$1"
+}
+generic_parent_baseline=0
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  generic_parent_baseline=1
+  for pair in $GENERIC_PARENT_RUNS; do
+    fixture="${pair%%:*}"
+    want="${pair##*:}"
+    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/$fixture.gp.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.gp.hosted.log" 2>&1 ||
+       ! run_fixture "$WORK/$fixture.gp.hosted$EXE" "$fixture.gp.hosted" || [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != "$want" ]; then
+      echo "  FAIL: the hosted build of $fixture does not exit $want ($RUN_KIND $RUN_STATUS)"
+      cat "$WORK/$fixture.gp.hosted.log"
+      status=1; generic_parent_baseline=0; continue
+    fi
+    rc=0; generic_parent_run "$WORK/tool$EXE" "$fixture" "$want" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture exits $want, as hosted"
+    else
+      echo "  FAIL: $fixture does not exit $want as hosted does (rc $rc)"
+      cat "$WORK/$fixture.gp.log"
+      status=1; generic_parent_baseline=0
+    fi
+  done
+  for fixture in $GENERIC_PARENT_REFUSALS; do
+    rc=0; generic_parent_refused "$WORK/tool$EXE" "$fixture" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture is refused as hosted refuses it"
+    else
+      echo "  FAIL: $fixture is not refused as hosted refuses it (rc $rc)"
+      status=1; generic_parent_baseline=0
+    fi
+  done
+else
+  host_limited "selfhost_pipeline: the generic-parent programs run on macOS arm64 and Linux x86_64 only"
+fi
+SEMANTIC_MAIN_SRC="$REPO/src/compiler/semantic/main_visitor.iyi"
+RESTRICTIONS_SRC="$REPO/src/compiler/semantic/restrictions.iyi"
+if [ "$generic_parent_baseline" -eq 1 ]; then
+  # The non-generic class keeps the bare generic as its superclass: K's own `h : T` is refused as `T`.
+  prove_mutation "a non-generic class under a generic instance keeps the bare generic as its superclass" "$TOP_LEVEL_SRC" \
+    '      if node.superclass.is_a?(Generic) && @program.merge_hook.nil?' \
+    '      if type.is_a?(GenericClassType) && node.superclass.is_a?(Generic) && @program.merge_hook.nil?' \
+    -- generic_parent_mutation lower_generic_parent_inherited 28 || status=1
+  # Cell's initialize, called from the `new` Fixed was given, reads `T` in Cell and refuses Int32.
+  prove_mutation "a parent generic's def reads its type parameters unbound" "$RESTRICTIONS_SRC" \
+    '    ArgRestriction.ancestor_instance(receiver, declared, Set(UInt64).new)' '    nil' \
+    -- generic_parent_mutation lower_generic_parent_fixed 33 || status=1
+  # SizeA(T)'s defs on a SizeC read `T` lexically in SizeA, unbound.
+  prove_mutation "a parent generic's body reads its type parameters by name in the receiver" "$SEMANTIC_MAIN_SRC" \
+    '        return ArgRestriction.defining_instance(defining, owner)' '        return nil' \
+    -- generic_parent_mutation lower_generic_parent_grand 75 || status=1
+  prove_mutation "super does not read a generic instance ancestor's defs" "$SEMANTIC_MAIN_SRC" \
+    '      return generic.as(ModuleType) if generic.is_a?(ModuleType)' '      return nil' \
+    -- generic_parent_mutation lower_generic_parent_super 7 || status=1
+  # Under a virtual receiver the instance binds nothing and its generic is not the body's scope: each is refused
+  # (`T`, `Inner`). A restriction or declared local over the virtual receiver binds through its instance
+  # (restrictions.iyi lookup_bound; lower_generic_parent_dispatch below).
+  prove_mutation "a virtual receiver's generic instance does not bind the body's type parameters" "$SEMANTIC_MAIN_SRC" \
+    $'    if o.is_a?(VirtualType)\n      o = o.as(VirtualType).base_type\n    end\n' '' \
+    -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
+  prove_mutation "a virtual receiver's body keeps the caller's scope" "$SEMANTIC_MAIN_SRC" \
+    $'    if owner.is_a?(VirtualType)\n      owner = owner.as(VirtualType).base_type\n    end\n' '' \
+    -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
+  # SizeA(T)'s defs on a SizeC (< SizeB(Int16) < SizeA(Int64)) read `T` as SizeB's Int16, the nearest ancestor
+  # answering `T`: sizes 2, `is_a?` and `when` take the other branch.
+  prove_mutation "a generic grandparent's def reads its type parameter from the nearest ancestor answering it" "$SEMANTIC_MAIN_SRC" \
+    '    inherited_instance = inherited_body_instance(@scope)' '    inherited_instance = inherited_body_instance(nil)' \
+    -- generic_parent_mutation lower_generic_parent_grand 75 || status=1
+  # SizeP(T)#g typed for a SizeK reads SizeK's Inner and LIMIT (22) instead of SizeP's (11).
+  prove_mutation "an inherited generic def resolves nested types and constants in the receiver" "$SEMANTIC_MAIN_SRC" \
+    '    if inherited = ArgRestriction.defining_instance(owner, rec_type)' '    if inherited = ArgRestriction.defining_instance(owner, nil)' \
+    -- generic_parent_mutation lower_generic_parent_grand 75 || status=1
+  # `calc(x : T)` over DispGen(Int32)+ reads `T` unbound and refuses the Int32 argument.
+  prove_mutation "a virtual generic receiver does not bind a restriction's type parameters" "$RESTRICTIONS_SRC" \
+    '      binding = binding.as(VirtualType).base_type' '      binding = owner' \
+    -- generic_parent_mutation lower_generic_parent_dispatch 35 || status=1
+  # DispShape(Int32) is not abstract: its abstract `area` alone covers nothing and the call is refused.
+  prove_mutation "a generic class instance is not abstract when its generic is" "$REPO/src/compiler/types/types.iyi" \
+    '    @generic_type.abstract?' '    false' \
+    -- generic_parent_mutation lower_generic_parent_dispatch 35 || status=1
+  # NwExt's metaclass walks NwExtend first and stops at its `new(a, b)`; NwKid's never reaches NwMake's `self.new`.
+  prove_mutation "a new is looked up in the metaclass's own parents" "$REPO/src/compiler/semantic/method_lookup.iyi" \
+    '    return parents_of(type) if name != "new"' '    return parents_of(type)' \
+    -- generic_parent_mutation gparent_new_walk 10 || status=1
+elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  echo "  INVALID: the generic-parent mutations have no passing baseline" >&2
+  status=1
+fi
+
+echo
 echo "== 5. Mutation proofs: the gate must catch each patch"
 # The check rebuilds the tool from the patched source and requires: one fixture that links and runs equal, a
 # fixture that must exit nonzero and write nothing (the refusal), and the typed build of a program with its
@@ -2470,16 +2650,17 @@ else
 fi
 
 # A generic subclass with no initialize takes its `new` from the superclass written as an instance (hosted new.cr:87-104,
-# lower_new_inherited_generic: `Kid(T) < Cell(T)`). Without the copied `new`, compile_native refuses `Kid.new(8)` with
-# hosted's overload words: "expected argument #1 to 'Kid.new' to be T, not Int32". inherited_generic_check TOOL: 0 when
-# the tool builds the fixture, 1 when it refuses it with that message, 2 otherwise.
+# lower_new_inherited_generic: `Kid(T) < Cell(T)`). Without the copied `new`, Kid gets the argless pair, and a `new`
+# lookup stops at a generic class's own (hosted lookup_new_in_ancestors?, method_lookup.cr:233), so compile_native
+# refuses `Kid.new(8)`: "wrong number of arguments for 'Kid.new' (given 1, expected 0)". inherited_generic_check TOOL:
+# 0 when the tool builds the fixture, 1 when it refuses it with that message, 2 otherwise.
 inherited_generic_check() {
   local rc=0
   rm -f "$WORK/geninit$EXE"
   "$1" "$REPO_NATIVE/bench/fixtures/lower_new_inherited_generic.iyi" -o "$WORK_NATIVE/geninit$EXE" --pipeline typed --probe-phase >"$WORK/geninit.log" 2>"$WORK/geninit.err" || rc=$?
   [ "$rc" -eq 0 ] && [ -f "$WORK/geninit$EXE" ] && return 0
-  if expected_refusal "$rc" "$WORK/geninit.err" src/compiler/semantic/main_visitor.iyi "^expected argument #1 to 'Kid\\.new' to be T, not Int32\$"; then
-    echo "decisive: compile_native refuses Kid.new(8) with hosted's words for the uncopied new"
+  if expected_refusal "$rc" "$WORK/geninit.err" src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for 'Kid\\.new' \\(given 1, expected 0\\)\$"; then
+    echo "decisive: compile_native refuses Kid.new(8): the argless new is the only one Kid's lookup reads"
     return 1
   fi
   echo "  INVALID: lower_new_inherited_generic stopped otherwise (exit $rc)" >&2
@@ -2975,6 +3156,173 @@ if spellings_check; then
 else
   echo "    unmutated: FAIL (the load list cannot prove anything)"
   status=1
+fi
+
+# A relative name is joined to the working directory as hosted's Dir.current reads it (hosted_working_dir): PWD when
+# it is absolute and is the same file as `.`, else getcwd. loader_cwd_link imports loader_cwd_mod through an IYI_PATH
+# entry and requires it by a relative path; hosted and the tool build it in one directory with one PWD, and the tool's
+# program must print what hosted's prints, M E (the module's code once). Through a link to bench/fixtures with PWD
+# naming the link, the import's name and the require's are one file only when the require is joined to PWD; in the
+# directory itself with PWD `/` (not the working directory) or `.` (not absolute), PWD is not read. Windows has no such
+# rule (hosted reads GetCurrentDirectoryW).
+# cwd_run TOOL DIR PWD ENTRY: 0 when TOOL's program, built in DIR with PWD and the IYI_PATH entry ENTRY, prints what
+# hosted's prints; 1 when it prints something else; 2 when a build or a run fails, or hosted's does not print M E.
+cwd_run() {
+  local tool="$1" dir="$2" pwd="$3" entry="$4"
+  rm -f "$WORK/cwd.hosted$EXE" "$WORK/cwd.native$EXE"
+  if ! (cd "$dir" && PWD="$pwd" IYI_PATH="$entry:$REPO_NATIVE/src" "$IYI" build -o "$WORK_NATIVE/cwd.hosted$EXE" loader_cwd_link.iyi) \
+    > "$WORK/cwd.hosted.log" 2>&1 || ! run_fixture "$WORK/cwd.hosted$EXE" cwd.hosted || [ "$RUN_KIND" != exit ]; then
+    echo "  INVALID: hosted's loader_cwd_link in $dir (PWD $pwd) did not build and run" >&2
+    cat "$WORK/cwd.hosted.log" >&2
+    return 2
+  fi
+  if [ "$(tr '\n' ' ' < "$WORK/cwd.hosted.out")" != "M E " ]; then
+    echo "  INVALID: hosted's loader_cwd_link in $dir (PWD $pwd) printed $(tr '\n' ' ' < "$WORK/cwd.hosted.out")" >&2
+    return 2
+  fi
+  if ! (cd "$dir" && PWD="$pwd" IYI_PATH="$entry:$REPO_NATIVE/src" "$tool" loader_cwd_link.iyi -o "$WORK_NATIVE/cwd.native$EXE" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude) > "$WORK/cwd.native.log" 2>&1; then
+    echo "decisive: loader_cwd_link in $dir (PWD $pwd) refused: $(grep -v '^BUILT' "$WORK/cwd.native.log" | head -1 | cut -c1-160)"
+    return 1
+  fi
+  run_fixture "$WORK/cwd.native$EXE" cwd.native || return 2
+  [ "$RUN_KIND" = exit ] || return 2
+  cmp -s "$WORK/cwd.native.out" "$WORK/cwd.hosted.out" && return 0
+  echo "decisive: loader_cwd_link in $dir (PWD $pwd) prints $(tr '\n' ' ' < "$WORK/cwd.native.out")where hosted's prints M E"
+  return 1
+}
+cwd_check() {
+  cwd_run "$1" "$WORK/fxlink" "$WORK/fxlink" "$WORK/fxlink/loader_cwd_link" || return $?
+  cwd_run "$1" "$REPO/bench/fixtures" / "$REPO/bench/fixtures/loader_cwd_link" || return $?
+  cwd_run "$1" "$REPO/bench/fixtures" . "$REPO/bench/fixtures/loader_cwd_link"
+}
+cwd_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/cwd_tool" || return 2
+  cwd_check "$WORK/cwd_tool$EXE"
+}
+# R-3's sentence names files as hosted does from a linked working directory: pipeline_r3_method, its root relative,
+# built from a link to the checkout. Hosted expands the root against Dir.current (PWD, the link's spelling) and names
+# the file that wrote the method with Dir.current as written taken off its front (Iyi.relative_filename); the port's
+# TopLevelVisitor expanded_source and relative_source read hosted_working_dir. With PWD written with a trailing `/`,
+# Dir.current keeps the `/`, no separator follows it in the file's name, and hosted names the file by its full path.
+# r3_link TOOL TAG PWD: 0 when TOOL, run in the link with PWD, refuses pipeline_r3_method with hosted's sentence
+# ($WORK/r3_link.TAG.hosted); 1 when it says another; 2 otherwise.
+r3_link() {
+  local rc=0
+  rm -f "$WORK/r3_link$EXE"
+  (cd "$WORK/repolink" && PWD="$3" "$1" bench/fixtures/pipeline_r3_method.iyi -o "$WORK_NATIVE/r3_link$EXE" --pipeline typed --prelude --probe-phase) \
+    > "$WORK/r3_link.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/r3_link$EXE" ] || return 2
+  sed -n 's/^iyi-compile-native: declarations: /Error: /p' "$WORK/r3_link.log" > "$WORK/r3_link.native"
+  [ -s "$WORK/r3_link.native" ] || return 2
+  cmp -s "$WORK/r3_link.native" "$WORK/r3_link.$2.hosted" && return 0
+  echo "decisive: pipeline_r3_method from the link (PWD $3) is refused with: $(cut -c1-200 "$WORK/r3_link.native")"
+  return 1
+}
+r3_link_check() {
+  r3_link "$1" link "$WORK/repolink" || return $?
+  r3_link "$1" slash "$WORK/repolink/"
+}
+r3_link_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/r3_link_tool" || return 2
+  r3_link_check "$WORK/r3_link_tool$EXE"
+}
+echo "  a relative name is joined to the working directory as hosted reads it (PWD through a link):"
+if [ "$HOST_OS" = windows ]; then
+  host_limited "selfhost_pipeline: the PWD rule of hosted's Dir.current is posix only"
+elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  ln -s "$REPO/bench/fixtures" "$WORK/fxlink"
+  ln -s "$REPO" "$WORK/repolink"
+  hs=0; hs2=0
+  (cd "$WORK/repolink" && "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_link.hosted.log" 2>&1 || hs=$?
+  grep '^Error: ' "$WORK/r3_link.hosted.log" | head -1 > "$WORK/r3_link.link.hosted"
+  (cd "$WORK/repolink" && PWD="$WORK/repolink/" "$IYI" build -o "$WORK_NATIVE/r3_link.hosted$EXE" bench/fixtures/pipeline_r3_method.iyi) > "$WORK/r3_slash.hosted.log" 2>&1 || hs2=$?
+  grep '^Error: ' "$WORK/r3_slash.hosted.log" | head -1 > "$WORK/r3_link.slash.hosted"
+  rc=0; cwd_check "$WORK/tool$EXE" || rc=$?
+  rc3=0; r3_link_check "$WORK/tool$EXE" || rc3=$?
+  if [ "$hs" -ne 1 ] || ! grep -q "^Error: <Program>#answer is bench/fixtures/pipeline_r3_method.iyi's method, .*($WORK/repolink/bench/fixtures/pipeline_r3_method.iyi:" "$WORK/r3_link.link.hosted"; then
+    echo "    FAIL: hosted's R-3 sentence from the link does not name the files by the link"
+    head -4 "$WORK/r3_link.hosted.log"
+    status=1
+  elif [ "$hs2" -ne 1 ] || ! grep -q "^Error: <Program>#answer is $WORK/repolink/bench/fixtures/pipeline_r3_method.iyi's method, " "$WORK/r3_link.slash.hosted"; then
+    echo "    FAIL: hosted's R-3 sentence with PWD ending in / does not name the file by its full path"
+    head -4 "$WORK/r3_slash.hosted.log"
+    status=1
+  elif [ "$rc" -ne 0 ] || [ "$rc3" -ne 0 ]; then
+    echo "    unmutated: FAIL (loader_cwd_link rc $rc, R-3 from the link rc $rc3)"
+    cat "$WORK/cwd.native.log" "$WORK/r3_link.native" 2> /dev/null | head -6
+    status=1
+  else
+    echo "    unmutated: pass (loader_cwd_link prints M E in all three; R-3 from the link, PWD with and without a trailing /, says hosted's sentence)"
+    prove_mutation "the loader joins a relative name to getcwd" "$LOADER_SRC" \
+      '    @working_dir = hosted_working_dir' \
+      '    @working_dir = Program.cwd' -- cwd_mutation || status=1
+    prove_mutation "PWD is read when it is not the working directory" "$WORKING_DIR_SRC" \
+      $'      return pwd if pwd.starts_with?(\'/\') && File.same?(pwd, ".")' \
+      $'      return pwd if pwd.starts_with?(\'/\')' -- cwd_mutation || status=1
+    prove_mutation "PWD is read when it is not absolute" "$WORKING_DIR_SRC" \
+      $'      return pwd if pwd.starts_with?(\'/\') && File.same?(pwd, ".")' \
+      '      return pwd if File.same?(pwd, ".")' -- cwd_mutation || status=1
+    prove_mutation "a source file's expanded name joins it to getcwd" "$REPO/src/compiler/semantic/top_level.iyi" \
+      '    Loader.collapse(Loader.absolute(filename, hosted_working_dir))' \
+      '    Loader.collapse(Loader.absolute(filename, Program.cwd))' -- r3_link_mutation || status=1
+    prove_mutation "a file's relative name takes getcwd off its front" "$REPO/src/compiler/semantic/top_level.iyi" \
+      '    return spelled unless cwd = hosted_working_dir' \
+      '    return spelled unless cwd = Program.cwd' -- r3_link_mutation || status=1
+    prove_mutation "a file's relative name takes the collapsed working directory off its front" "$REPO/src/compiler/semantic/top_level.iyi" \
+      '    relative_to(spelled, TopLevelVisitor.host_spelling(cwd), ' \
+      '    relative_to(spelled, TopLevelVisitor.host_spelling(Loader.collapse(cwd)), ' -- r3_link_mutation || status=1
+  fi
+else
+  host_limited "selfhost_pipeline: the working-directory programs run on macOS arm64 and Linux x86_64 only"
+fi
+
+# A required file's code and the modules it imports (loader_late_import): hosted runs a, then l's module x after the
+# header block, then 1, l and Z: A X 1 L Z. x is imported by l, in a subdirectory, and its path is read from the entry
+# file's directory, as hosted reads every import's (Program#iyi_import_root); read from l's directory it names
+# loader_late_import/loader_late_import/x.iyi, which prints Y.
+# late_run TOOL: 0 when TOOL's program prints what hosted's prints; 1 when it prints something else or is refused;
+# 2 when a build or a run fails another way, or hosted's does not print A X 1 L Z.
+late_run() {
+  rm -f "$WORK/late.native$EXE"
+  if ! "$1" "$REPO_NATIVE/bench/fixtures/loader_late_import.iyi" -o "$WORK_NATIVE/late.native$EXE" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude > "$WORK/late.native.log" 2>&1; then
+    echo "decisive: loader_late_import refused: $(grep -v '^BUILT' "$WORK/late.native.log" | head -1 | cut -c1-160)"
+    return 1
+  fi
+  run_fixture "$WORK/late.native$EXE" late.native || return 2
+  [ "$RUN_KIND" = exit ] || return 2
+  cmp -s "$WORK/late.native.out" "$WORK/late.hosted.out" && return 0
+  echo "decisive: loader_late_import prints $(tr '\n' ' ' < "$WORK/late.native.out")where hosted's prints A X 1 L Z"
+  return 1
+}
+late_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/late_tool" || return 2
+  late_run "$WORK/late_tool$EXE"
+}
+echo "  a file required below code, and the module it imports, run where hosted runs them:"
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if ! "$IYI" build -o "$WORK_NATIVE/late.hosted$EXE" "$REPO_NATIVE/bench/fixtures/loader_late_import.iyi" > "$WORK/late.hosted.log" 2>&1 ||
+     ! run_fixture "$WORK/late.hosted$EXE" late.hosted || [ "$RUN_KIND" != exit ] ||
+     [ "$(tr '\n' ' ' < "$WORK/late.hosted.out")" != "A X 1 L Z " ]; then
+    echo "    FAIL: hosted's loader_late_import does not print A X 1 L Z"
+    cat "$WORK/late.hosted.log" "$WORK/late.hosted.out" 2> /dev/null | head -6
+    status=1
+  elif late_run "$WORK/tool$EXE"; then
+    echo "    unmutated: pass (A X 1 L Z, as hosted)"
+    prove_mutation "an import's path is read from the directory of the file that writes it" "$LOADER_SRC" \
+      '      resolved = @iyi_path.find(mod_path, entry.is_import ? @project_root : relative_dir, @header_root, !entry.is_import)' \
+      '      resolved = @iyi_path.find(mod_path, relative_dir, @header_root, !entry.is_import)' -- late_mutation || status=1
+    prove_mutation "only the entry's imports run as initialisers" "$LOADER_SRC" \
+      $'    modules.each do |info|\n      info.user_imports.each { |fn| imported[fn] = true }' \
+      $'    modules[modules.size - 1, 1].each do |info|\n      info.user_imports.each { |fn| imported[fn] = true }' -- late_mutation || status=1
+  else
+    echo "    unmutated: FAIL"
+    cat "$WORK/late.native.log" "$WORK/late.native.out" 2> /dev/null | head -6
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: loader_late_import runs on macOS arm64 and Linux x86_64 only"
 fi
 
 # A single-file build names its root as resolve does: collapsed, as hosted expands the root.

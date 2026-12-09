@@ -252,13 +252,19 @@ function flush_function(   i, count, thresholds, operands, k, lt, j, temp, folds
 }
 # LLVM writes the personality on the function (`define ... personality ptr @p {`) and each
 # landingpad clause on a line of its own; the IR text writes one line,
-# `landingpad T personality ptr @p cleanup catch ptr @c`.
+# `landingpad T personality ptr @p cleanup catch ptr @c`. The cases of a switch are on lines of their
+# own too, up to the `]`; the IR text writes `switch i32 %0, label %d [i32 0, label %a, i32 1, label %b]`.
 function emit(line,   clause) {
   if (pad != "") {
     if (line ~ /^[ \t]+(cleanup|catch |filter )/) { clause = line; sub(/^[ \t]+/, "", clause); pad = pad " " clause; return }
     print pad
     pad = ""
   }
+  if (cases != "") {
+    if (line ~ /^[ \t]+\]$/) { print cases "]"; cases = ""; ncase = 0; return }
+    clause = line; sub(/^[ \t]+/, "", clause); cases = cases (ncase++ ? ", " : "") clause; return
+  }
+  if (line ~ /^  switch .*\[$/) { cases = line; ncase = 0; return }
   line = atomic_memory(line)
   if (line ~ /^define /) {
     personality = ""

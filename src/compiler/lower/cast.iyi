@@ -37,11 +37,12 @@ import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/typer::{primitive_kind, primitive_bytes, passed_by_value?, reference_union?}
 import compiler/lower/unions::{mixed_union_value_area}
-import compiler/semantic/top_level::{EnumType, MetaclassType, NilType, Type, UnionType, VoidType}
+import compiler/semantic/top_level::{EnumType, GenericClassType, MetaclassType, NilType, Type, UnionType, VoidType}
 import compiler/syntax/ast::{ASTNode, Var}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/rendering::{TypeRenderer}
-import compiler/types/types::{MixedUnionType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, MixedUnionType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import compiler/types/unification::{TypeUnification}
 
 # Hosted type_id.cr 168-169 names the global using the codegen spelling of
 # the type, including virtual and generic arguments.
@@ -1008,8 +1009,23 @@ private def match_any_type_id_with_function(low : Lowerer, type : Type, tid : Va
       upper = low.builder.icmp(IntPredicate::SLE, param_tid, max_id)
       acc = low.builder.bitwise_and(lower, upper)
     elsif type.is_a?(VirtualMetaclassType)
-      pending_visit_node("match_type_id against #{type.full_name} (hosted match.cr: virtual metaclass concrete types)")
-      return low.builder.const_int(low.module.types.int1, 0_i64)
+      # Hosted create_match_fun_body (match.cr 173-180) over VirtualMetaclassType#each_concrete_type (types.cr
+      # 3962-3966): the metaclass of each subtype of the instance type, the base first, then its subclasses depth
+      # first, abstract ones included and generic types and unbound instances left out (collect_subtypes).
+      base = type.as(VirtualMetaclassType).instance_type.base_type
+      subtypes = [base] of Type
+      TypeQueries.all_subclasses(base).each { |sub| subtypes << sub }
+      subtypes.each do |sub|
+        next if sub.is_a?(GenericClassType) || TypeQueries.unbound?(sub)
+        meta = sub.is_a?(GenericClassInstanceType) ? sub.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(sub)
+        raise "BUG: no metaclass for #{sub.full_name} in a virtual metaclass match" if meta.nil?
+        is_meta = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)
+        if prior = acc
+          acc = low.builder.bitwise_or(prior, is_meta)
+        else
+          acc = is_meta
+        end
+      end
     else
       type.as(UnionType).union_types.each do |sub_type|
         cond = match_any_type_id(low, sub_type, param_tid)

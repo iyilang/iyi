@@ -1,0 +1,2 @@
+# Required by bench/fixtures/loader_late_import.iyi in its header block.
+puts "A"

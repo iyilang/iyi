@@ -1,0 +1,15 @@
+# A checked `*` of UInt32 by Int32 that overflows must raise: a nonzero unsigned operand times a negative one.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def multiply(a : UInt32, b : Int32) : UInt32
+  a * b
+end
+
+multiply(3_u32, -1)
+LibC.exit(0)

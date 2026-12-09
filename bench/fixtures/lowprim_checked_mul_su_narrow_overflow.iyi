@@ -1,0 +1,15 @@
+# A checked `*` of Int8 by UInt64 that overflows must raise: a wider unsigned operand whose product does not fit the left width.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def multiply(a : Int8, b : UInt64) : Int8
+  a * b
+end
+
+multiply(2_i8, 4294967296_u64)
+LibC.exit(0)

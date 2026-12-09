@@ -1,0 +1,34 @@
+class Base
+  @[ThreadLocal]
+  @@inh : Int32 = 5
+
+  def self.inh : Int32
+    @@inh
+  end
+
+  def self.set(value : Int32)
+    @@inh = value
+  end
+end
+
+class Sub < Base
+end
+
+# A subclass that redeclares the variable with the annotation has its own thread-local global.
+class Re < Base
+  @[ThreadLocal]
+  @@inh : Int32 = 9
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+# A fully typed def is typed before the class body sets the @[ThreadLocal] flag, so it makes Sub's copy of `@@inh`
+# first. The copy is thread-local as its origin is (hosted MetaTypeVar#thread_local?, ast.cr iyi_copy_of).
+def sub_inh : Int32
+  Sub.inh
+end
+
+Sub.set(60)
+LibC.exit(sub_inh &+ Base.inh &+ Re.inh)

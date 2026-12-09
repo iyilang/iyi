@@ -2,7 +2,7 @@
 # for aarch64-apple-darwin, the default, a static ELF for x86_64-unknown-linux-gnu, or a PE32+ console executable
 # for x86_64-pc-windows-msvc. The target is chosen by --target on any host: the linkers read nothing of the host.
 #
-#   iyi-compile-native <program.iyi> -o <exe> [--prelude] [--backend native] [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc]
+#   iyi-compile-native <program.iyi> -o <exe> [--prelude] [--backend native] [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc] [-O0|-O3|--release]
 #   iyi-compile-native <program.ir>  -o <exe> [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc]
 #   iyi-compile-native <program.ir>  -o <exe>   with <program.ir>.imports beside it: one library per line, loaded too
 #   iyi-compile-native <program.iyi> -o <exe> --probe-phase   prints the phase each stage reached, and writes no executable on a refusal
@@ -26,6 +26,7 @@ module compiler/tools/compile_native
 import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
+import compiler/ir/opt/pipeline::{OptTier}
 import compiler/native/driver::{link_native_program, elf_program?, pe_program?, native_runtime_text}
 import compiler/native/rt/start_wasm32_text::{start_wasm32_ir}
 import compiler/native/wasm/codegen::{compile_wasm}
@@ -93,7 +94,7 @@ module CompileNative
     IyiFiber.stack_bytes = PHASE_STACK_BYTES
     args = Program.args
     if args.size < 3 || args[1] != "-o"
-      fail("usage: iyi-compile-native <program.iyi|program.ir> -o <exe> [--backend native] [--target #{TARGET}]")
+      fail("usage: iyi-compile-native <program.iyi|program.ir> -o <exe> [--backend native] [--target #{TARGET}] [-O0|-O3|--release]")
     end
     input = args[0]
     output = args[2]
@@ -107,6 +108,9 @@ module CompileNative
     keep_going = false
     stub_refused = false
     stub_also = [] of String
+    single_module = false
+    tier_flag = ""
+    opt_tier = OptTier::None
     i = 3
     while i < args.size
       if args[i] == "--target" && i + 1 < args.size
@@ -149,12 +153,27 @@ module CompileNative
       elsif args[i] == "--emit" && i + 1 < args.size && args[i + 1] == "ir"
         emit_ir = true
         i = i + 2
+      elsif args[i] == "-O0"
+        opt_tier = OptTier::None
+        i = i + 1
+      elsif args[i] == "--release" || args[i] == "-O3"
+        opt_tier = OptTier::Release
+        # As the hosted compiler's `--release`, it asks for one module too; the `release` flag is set when the tier
+        # that ends the arguments is the release tier in one module, so `--release -O0` leaves it unset.
+        single_module = true if args[i] == "--release"
+        tier_flag = args[i]
+        i = i + 1
+      elsif args[i] == "-O1" || args[i] == "-O2" || args[i] == "-Os" || args[i] == "-Oz"
+        fail("-O #{args[i][2..-1]} is not in the self-hosted compiler yet")
       else
         fail("unknown argument #{args[i]}")
       end
     end
     fail("--stub-refused builds a source program, and #{input} is already IR") if stub_refused && !input.ends_with?(".iyi")
     fail("--stub-also requires --stub-refused") if !stub_also.empty? && !stub_refused
+    # The tiers are the source pipeline's. An IR input runs no optimizer pass, so a flag that names a tier there
+    # would be taken and change nothing.
+    fail("#{tier_flag} optimizes a source program, and #{input} is already IR") if !tier_flag.empty? && !input.ends_with?(".iyi")
     if asked_llvm
       STDERR.puts(Backend.no_backend_message(target))
       LibC.exit(1)
@@ -180,6 +199,8 @@ module CompileNative
       config.keep_going = keep_going
       config.stub_refused = stub_refused
       config.stub_also = stub_also
+      config.opt_tier = opt_tier
+      config.release = opt_tier == OptTier::Release && single_module
       loader = Loader.new
       loader.load_prelude = prelude
       compiler = Compiler.new(config, loader)

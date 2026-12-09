@@ -1,0 +1,41 @@
+# A def of a generic class reached through a class under its instance (`class K < P(Int32)`) reads `T` in that
+# instance (hosted method_lookup.cr 93: the parent is the path lookup): `g : T` returns Int32, a class method's
+# `x : T` takes Int32, and a number literal is cast to the parent's Int64 as to any Int64 parameter. A def K writes
+# itself reads `T` through K's parents (path_lookup.cr 159-162), and so do G < K and Top(X) < K. Exit
+# 1 + 1 + 5 + 3 + 4 + 6 + 1 + 7 = 28 (bench/selfhost_pipeline_exercise.sh, section 4l).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class P(T)
+  def g : T
+    1
+  end
+
+  def self.make(x : T) : T
+    x
+  end
+end
+
+class K < P(Int32)
+  def h : T
+    5
+  end
+end
+
+class G < K
+end
+
+class Top(X) < K
+  def x(v : X) : T
+    v &+ 0
+  end
+end
+
+class Wide < P(Int64)
+  def same(x : T) : Int32
+    7
+  end
+end
+
+LibC.exit(K.new.g &+ G.new.g &+ G.new.h &+ K.make(3) &+ G.make(4) &+ Top(Int32).new.x(6) &+ Top(Int32).new.g &+ Wide.new.same(2))

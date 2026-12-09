@@ -1,0 +1,7 @@
+# The file's only statement is followed by a blank line and comments: the port's finish keeps the blank line, as
+# hosted's does (skip_space_or_newline last: true).
+class Lone
+end
+
+# a trailing comment
+# and another

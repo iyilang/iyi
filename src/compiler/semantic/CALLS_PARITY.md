@@ -175,13 +175,10 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
     A field typed `self`, `self?`, `Array(self)`, `Name.class` or `Union(Int32, String)`
     is refused by name under derive, as are a union of a type and a generic module
     instance it includes, and a member whose generic superclass is bound through a splat.
-    Outside derive, a non-generic subclass of a generic instance (`class GSub <
-    GBase(Int32)`) keeps the bare generic as its superclass
-    (`resolve_pending_generic_superclasses` fixes only generic subclasses), so an ivar
-    typed `GSub | GBase(Int32)` is `GBase(T)` where hosted has `GBase(Int32)+`, and
-    `Name | Show` stays a union where hosted folds it into `Show`. Ivar and def argument
-    types print a splat generic's union argument and a union of procs without hosted's
-    parentheses (`Many(Int32 | String, Ref)`, `Int32 -> Nil | String -> Nil`).
+    Outside derive, `Name | Show` stays a union where hosted folds it into `Show`. Ivar
+    and def argument types print a splat generic's union argument and a union of procs
+    without hosted's parentheses (`Many(Int32 | String, Ref)`, `Int32 -> Nil | String ->
+    Nil`).
 12. **Found in review, not chased.** `T.class` in a generic body (`T doesn't have a
     metaclass`); a method's `forall U` not bound by a parameter restriction
     (`undefined constant U`); `uninitialized T` and a `lib` body without the III.13

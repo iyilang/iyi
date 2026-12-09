@@ -1,0 +1,27 @@
+# A negative product at Int32::MIN or Int64::MIN must not raise.
+# Each correct result adds one to the exit status, for a total of 3.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def product32(a : Int32, b : UInt32) : Int32
+  a * b
+end
+
+def product64(a : Int64, b : UInt32) : Int64
+  a * b
+end
+
+def score(ok : Bool) : Int32
+  if ok
+    1
+  else
+    0
+  end
+end
+
+LibC.exit(score(product32(-2147483648, 1_u32) == -2147483648) &+ score(product32(-1073741824, 2_u32) == -2147483648) &+ score(product64(-9223372036854775807_i64 - 1_i64, 1_u32) == -9223372036854775807_i64 - 1_i64))

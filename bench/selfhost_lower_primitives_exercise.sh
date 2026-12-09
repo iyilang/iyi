@@ -98,6 +98,17 @@ e2e_waiting_on() {
   case "$1" in
   esac
 }
+# These fixtures assert a specific result as well as agreement with the hosted executable.
+expected_status() {
+  case "$1" in
+    lowprim_checked_mul_literal) echo 31 ;;
+    lowprim_checked_mul_mixed) echo 127 ;;
+    lowprim_mul_mixed) echo 10 ;;
+    lowprim_mul_mixed_boundary) echo 3 ;;
+    lowprim_checked_mul_su_narrow_overflow|lowprim_checked_mul_su_neg_overflow|lowprim_checked_mul_su_overflow|lowprim_checked_mul_us_overflow) echo 99 ;;
+    lowprim_mul_mixed_negative|lowprim_mul_mixed_positive_overflow|lowprim_mul_mixed_negative_overflow|lowprim_mul_mixed_inner_overflow|lowprim_mul_mixed_wide_overflow) echo 99 ;;
+  esac
+}
 for fixture in "$REPO"/bench/fixtures/lowprim_*.iyi; do
   name="$(basename "$fixture" .iyi)"
   oracle_options=(--prelude empty)
@@ -211,7 +222,8 @@ if "$IYI" build -o "$WORK_NATIVE/compile_native$EXE" "$REPO_NATIVE/src/compiler/
     fi
     timeout 30 "$WORK/$name.native" > "$WORK/$name.native.out" 2>&1; ns=$?
     timeout 30 "$WORK/$name$EXE" > "$WORK/$name.hosted.out" 2>&1; hs=$?
-    if [ "$ns" = "$hs" ] && cmp -s "$WORK/$name.native.out" "$WORK/$name.hosted.out"; then
+    expected="$(expected_status "$name")"
+    if [ "$ns" = "$hs" ] && { [ -z "$expected" ] || [ "$hs" = "$expected" ]; } && cmp -s "$WORK/$name.native.out" "$WORK/$name.hosted.out"; then
       echo "  $name: native executable runs to the hosted result (status $hs, stdout identical)"
       e2e_pass=$((e2e_pass + 1))
       if [ -n "$(e2e_waiting_on "$name")" ]; then
@@ -219,7 +231,7 @@ if "$IYI" build -o "$WORK_NATIVE/compile_native$EXE" "$REPO_NATIVE/src/compiler/
         e2e_fail=$((e2e_fail + 1))
       fi
     else
-      echo "  $name: native status $ns, hosted $hs; stdout differs or status differs"
+      echo "  $name: native status $ns, hosted $hs, expected ${expected:-hosted}; stdout or status differs"
       e2e_fail=$((e2e_fail + 1))
     fi
   done
@@ -356,6 +368,10 @@ prove_mutation "Pointer#malloc falls back to the other program allocator kind wh
 if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: fallback-to-other-kind mutant failed to build"; status=1; fi
 # The baseline: the unmutated port must pass the check, or every mutation below is caught for the wrong reason.
 lower_primitives_check || { echo "  baseline: the unmutated primitives do not pass the check"; status=1; }
+# #300's three mixed-multiply mutations (a negative signed factor ignored, the extra
+# negative-result value dropped, the signedness arms swapped) are not repeated: re-anchored
+# on this lowering, each is caught by the lowprim_checked_mul_* fixtures alone, and the
+# mixed-sign `*` mutations below cover the same lines.
 prove_mutation "a concrete metaclass type id is replaced by zero" "$REPO/src/compiler/lower/primitives.iyi" \
   '    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
       low.last = recv' '    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
@@ -399,6 +415,30 @@ prove_mutation "a by-value pointer_set copies the destination" "$REPO/src/compil
   pending_visit_node("primitive #{name} (hosted codegen_primitive, primitives.cr)")' -- lower_primitives_check || status=1
 prove_mutation "checked addition returns its overflow bit" "$REPO/src/compiler/lower/primitives.iyi" \
   "  pair[0]" "  pair[1]" -- lower_primitives_check || status=1
+prove_mutation "a mixed-sign checked * multiplies as one signedness" "$REPO/src/compiler/lower/primitives.iyi" \
+  "    return mul_signed_unsigned_with_overflow(low, t1, t2, p1, p2)" "    return mul_same_signedness_with_overflow(low, t1, t2, p1, p2)" -- lower_primitives_check || status=1
+prove_mutation "an unsigned-by-signed checked * ignores a zero left operand" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  raise_overflow_cond(low, low.builder.build_and(nonzero, negative))" "  raise_overflow_cond(low, negative)" -- lower_primitives_check || status=1
+prove_mutation "a signed-by-unsigned checked * drops the negative bound" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  max_result = low.builder.add(signed_max_const(low, t1), low.builder.zext(negative, t1.ir))" "  max_result = signed_max_const(low, t1)" -- lower_primitives_check || status=1
+prove_mutation "a signed-by-unsigned checked * does not negate back" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  low.builder.select(negative, minus_tmp, tmp)" "  low.builder.select(negative, tmp, minus_tmp)" -- lower_primitives_check || status=1
+prove_mutation "the 128-bit signed maximum is the unsigned one" "$REPO/src/compiler/lower/primitives.iyi" \
+  "    return low.builder.const_wide(t.ir, 9223372036854775807_i64, 0_i64 &- 1_i64)" "    return low.builder.const_wide(t.ir, 0_i64 &- 1_i64, 0_i64 &- 1_i64)" -- lower_primitives_check || status=1
+prove_mutation "an unsigned-by-signed checked * multiplies as one signedness" "$REPO/src/compiler/lower/primitives.iyi" \
+  "    return mul_unsigned_signed_with_overflow(low, t1, t2, p1, p2)" "    return mul_same_signedness_with_overflow(low, t1, t2, p1, p2)" -- lower_primitives_check || status=1
+prove_mutation "a signed-by-unsigned checked * multiplies the negated operand" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  abs = low.builder.select(negative, minus_p1, p1)" "  abs = low.builder.select(negative, p1, minus_p1)" -- lower_primitives_check || status=1
+prove_mutation "a narrow signed maximum is one more than the maximum" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  int_const(low, 0_i64 &- 1_i64 &- sign_bit_value(t.bytes), t)" "  int_const(low, 0_i64 &- sign_bit_value(t.bytes), t)" -- lower_primitives_check || status=1
+prove_mutation "a select on constants is not folded" "$REPO/src/compiler/ir/builder.iyi" \
+  "      return (cond.as(Inst).aux_int & 1_i64) == 1_i64 ? then_value.as(Inst) : else_value.as(Inst)" "      return emit(Op::Select, then_value.type, [cond, then_value, else_value] of Value, 0_i64, nil, nil, nil, name)" -- lower_primitives_check || status=1
+prove_mutation "an extension of a constant is not folded" "$REPO/src/compiler/ir/builder.iyi" \
+  "    if folded = fold_int_cast(op, value, dest)" "    if folded = fold_int_cast(Op::BitCast, value, dest)" -- lower_primitives_check || status=1
+prove_mutation "a wide comparison of constants is not folded" "$REPO/src/compiler/ir/builder.iyi" \
+  "    return fold_wide_icmp(predicate, signed_words(left, bits), signed_words(right, bits)) if bits > 64" "    return nil if bits > 64" -- lower_primitives_check || status=1
+prove_mutation "wide arithmetic on constants is not folded" "$REPO/src/compiler/ir/builder.iyi" \
+  "    return fold_wide_binop(op, lhs.type, left, right) if bits > 64" "    return nil if bits > 64" -- lower_primitives_check || status=1
 prove_mutation "an acquire atomic load is sequentially consistent" "$REPO/src/compiler/lower/primitives.iyi" \
   '  when "acquire"                 then Ordering::Acquire' '  when "acquire"                 then Ordering::SeqCst' -- lower_primitives_check || status=1
 prove_mutation "a release atomic store is sequentially consistent" "$REPO/src/compiler/lower/primitives.iyi" \

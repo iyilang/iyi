@@ -1,0 +1,33 @@
+# A macro def copied onto a generic instance a virtual call reaches goes on its generic type (hosted
+# method_lookup.cr 553-556), where every instance's lookup and its macros find it. Box(Int32) below Base has no
+# `width`, so the call through Base+ copies Base's onto Box: `width` is 10 (Box(Int32)'s name), and `count`, the size
+# of `@type.methods`, is 2 (count and the copied width) on Box(UInt8) and Box(UInt16) alike. Marks: 2, 10, 2, 4 (Base
+# through Base+): 2100204 & 255 = 236 (bench/selfhost_pipeline_exercise.sh, section 4k).
+@[Unsafe("the C entry takes argc and argv, which the compiler does not check")]
+class Base
+  def width : Int32
+    {{ @type.name.size }}
+  end
+end
+
+class Box(T) < Base
+  def count : Int32
+    {{ @type.methods.size }}
+  end
+end
+
+# The branches' classes merge to Base+, so a call on the value dispatches virtually.
+def any_base(first : Bool) : Base
+  if first
+    Base.new
+  else
+    Box(Int32).new
+  end
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  digits = Box(UInt8).new.count
+  digits = digits &* 100 &+ any_base(false).width
+  digits = digits &* 100 &+ Box(UInt16).new.count
+  digits &* 100 &+ any_base(true).width
+end

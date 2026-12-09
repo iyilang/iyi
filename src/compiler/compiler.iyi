@@ -27,6 +27,7 @@ import compiler/lower/proc::{relative_filename}
 
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
+import compiler/ir/opt/pipeline::{OptTier, PassOptions, tier_passes, run_passes}
 import compiler/ir/printer::{print}
 import std/file
 
@@ -41,6 +42,10 @@ pub struct CompilerConfig
   property keep_going : Bool
   property stub_refused : Bool
   property stub_also : Array(String)
+  property opt_tier : OptTier
+  # `--release` was asked for: the program is compiled with the `release` compile-time flag set, as the hosted
+  # compiler sets it, so `flag?(:release)` answers the same in both. A tier named by `-O 3` alone leaves it unset.
+  property release : Bool
 
   def initialize(
     @output_filename : String,
@@ -49,6 +54,8 @@ pub struct CompilerConfig
     @keep_going : Bool = false,
     @stub_refused : Bool = false,
     @stub_also : Array(String) = [] of String,
+    @opt_tier : OptTier = OptTier::None,
+    @release : Bool = false,
   )
   end
 end
@@ -84,7 +91,7 @@ pub class Compiler
   # and records its phase and reason in `refusal`. The output is written at the link.
   def compile(root_filename : String) : CompileResult
     triple = @config.target_triple
-    flags = MacroTargetFlags.for_triple(triple, [] of String)
+    flags = MacroTargetFlags.for_triple(triple, @config.release ? ["release"] : [] of String)
     @loader.macro_engine = MacroEngine.new(flags)
     typed_start("parse")
     parsed = group do |g|
@@ -111,7 +118,7 @@ pub class Compiler
     return CompileResult.new(@config.output_filename, [] of ModuleInfo) if built.nil?
     mod = built
     links = @typed_links
-    reached = "verify"
+    reached = tier_passes(@config.opt_tier).empty? ? "verify" : "opt"
     if @emit_ir
       File.write(@config.output_filename, print(mod))
       return CompileResult.new(@config.output_filename, resolved_modules)
@@ -247,6 +254,26 @@ pub class Compiler
       return nil
     end
     reached = typed_pass("verify")
+
+    # The optimizer runs between the verifier and the back end. A tier with no passes (the default) is no phase at
+    # all: nothing is printed for it and the module is not verified a second time. After a tier's passes the whole
+    # module is verified again, also when IYI_VERIFY_PASSES=1 verified each function a pass changed: that check
+    # reads one function at a time and never the module's globals.
+    passes = tier_passes(@config.opt_tier)
+    unless passes.empty?
+      typed_start("opt")
+      options = PassOptions.from_env
+      if refusal = run_passes(mod, passes, options)
+        typed_refuse("opt", reached, refusal)
+        return nil
+      end
+      opt_errors = verify(mod)
+      unless opt_errors.empty?
+        typed_refuse("opt", reached, "the IR verifier refused the module: " + opt_errors[0].to_s)
+        return nil
+      end
+      reached = typed_pass("opt")
+    end
     if @config.stub_refused
       lines = [] of String
       stubbed_defs.each do |name, reason|

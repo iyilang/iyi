@@ -63,7 +63,9 @@ pub class ClosureFrame
   getter closured : Array(ClosureVar)
   property closure : Bool = false
   property self_closured : Bool = false
-  getter bindings : Array(ClosureBinding)
+  getter depth : Int32
+  @bindings : Array(ClosureBinding)
+  @first_index : Hash(String, Int32)
   getter errors : Array(String)
   property generated : Bool = false
   property self_type : Type? = nil
@@ -73,7 +75,25 @@ pub class ClosureFrame
   def initialize(@kind : FrameKind, @node : ASTNode, @parent : ClosureFrame?)
     @closured = [] of ClosureVar
     @bindings = [] of ClosureBinding
+    @first_index = Hash(String, Int32).new
     @errors = [] of String
+    @depth = 0
+    if parent = @parent
+      @depth = parent.depth + 1
+    end
+  end
+
+  # Binds a local in this frame. The first binding of a name is the one local? finds.
+  def bind(binding : ClosureBinding) : ClosureBinding
+    name = binding.variable.name
+    @first_index[name] = @bindings.size unless @first_index.has_key?(name)
+    @bindings << binding
+    binding
+  end
+
+  # The index in this frame's bindings of the first binding of `name`, or nil.
+  def first_index?(name : String) : Int32?
+    @first_index[name]?
   end
 
   def closured?(name : String) : Bool
@@ -81,7 +101,10 @@ pub class ClosureFrame
   end
 
   def local?(name : String) : ClosureBinding?
-    @bindings.find { |v| v.variable.name == name }
+    if index = @first_index[name]?
+      return @bindings[index]
+    end
+    nil
   end
 
   def resolve?(name : String) : ClosureBinding?
@@ -94,20 +117,6 @@ pub class ClosureFrame
     nil
   end
 
-  # Hosted duplicates the visible hash, so a shadowing parameter retains its
-  # outer name's position rather than its position in the parameter list.
-  def visible_names : Array(String)
-    names = if parent = @parent
-              parent.visible_names
-            else
-              [] of String
-            end
-    @bindings.each do |binding|
-      names << binding.variable.name unless names.includes?(binding.variable.name)
-    end
-    names
-  end
-
   # Hosted check_mutably_closured (main_visitor.cr 4180-4190): once a captured variable is assigned inside a
   # closure, after it was captured, or in a loop, every read of it, before and after, takes the union of all
   # its assignments. The port types each read by the flow instead; where one read's type differs from that
@@ -117,9 +126,8 @@ pub class ClosureFrame
   # local reads its union.
   def finish : Nil
     @closured.clear
-    visible_names.each do |name|
-      binding = local?(name)
-      next unless binding
+    visible_bindings.each do |binding|
+      name = binding.variable.name
       if binding.captured
         @closured << binding.variable
         if binding.assigned_types.size > 1
@@ -137,6 +145,45 @@ pub class ClosureFrame
         end
       end
     end
+  end
+
+  # This frame's bindings, the first of each name, in the order of hosted's visible hash. Hosted duplicates the
+  # parent's hash, so a name keeps the position its outermost binding gave it (a shadowing parameter retains its
+  # outer name's position rather than its position in the parameter list), and the names new to this frame follow
+  # in the order they were bound: the order is the outermost binding frame's depth, then the name's first index
+  # there. Only the shadowing names need placing, so the parents' names are never listed.
+  def visible_bindings : Array(ClosureBinding)
+    ordered = [] of ClosureBinding
+    outer_depths = [] of Int32
+    outer_indexes = [] of Int32
+    own = [] of ClosureBinding
+    @bindings.each_with_index do |binding, index|
+      name = binding.variable.name
+      next unless @first_index[name]? == index
+      depth = -1
+      at = -1
+      frame = @parent
+      while current = frame
+        if found = current.first_index?(name)
+          depth = current.depth
+          at = found
+        end
+        frame = current.parent
+      end
+      if depth < 0
+        own << binding
+      else
+        slot = outer_depths.size
+        while slot > 0 && (outer_depths[slot - 1] > depth || (outer_depths[slot - 1] == depth && outer_indexes[slot - 1] > at))
+          slot = slot - 1
+        end
+        outer_depths.insert(slot, depth)
+        outer_indexes.insert(slot, at)
+        ordered.insert(slot, binding)
+      end
+    end
+    own.each { |binding| ordered << binding }
+    ordered
   end
 end
 
@@ -253,8 +300,8 @@ pub class ClosureWalk < Visitor
       binding.variable.mutably = true if @inside_while
       capture(name, true)
     elsif type = fresh
-      @frame.bindings << ClosureBinding.new(ClosureVar.new(name, type))
-      @frame.bindings.last.variable.mutably = true if @inside_while
+      bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))
+      bound.variable.mutably = true if @inside_while
     end
   end
 
@@ -408,7 +455,7 @@ pub class ClosureWalk < Visitor
     frame = @facts.add_frame(FrameKind::Block, node, @frame)
     node.args.each do |arg|
       if type = @visitor.type_of?(arg)
-        frame.bindings << ClosureBinding.new(ClosureVar.new(arg.name, type))
+        frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
     node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @inside_while))
@@ -422,7 +469,7 @@ pub class ClosureWalk < Visitor
     refuse_inside_proc("nested proc literal", false)
     proc_def.args.each do |arg|
       if type = @visitor.type_of?(arg)
-        frame.bindings << ClosureBinding.new(ClosureVar.new(arg.name, type))
+        frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
     proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @inside_while))
@@ -468,12 +515,12 @@ pub class ClosureFacts
     end
     def_node.args.each do |arg|
       if type = @visitor.type_of?(arg)
-        frame.bindings << ClosureBinding.new(ClosureVar.new(arg.name, type))
+        frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
     if block_arg = def_node.block_arg
       if type = @visitor.type_of?(block_arg)
-        frame.bindings << ClosureBinding.new(ClosureVar.new(block_arg.name, type))
+        frame.bind(ClosureBinding.new(ClosureVar.new(block_arg.name, type)))
       end
     end
     def_node.body.accept(ClosureWalk.new(self, @visitor, frame))

@@ -166,6 +166,12 @@ pub class MacroBindings
   # one site's bindings, so `T[i] <= U[i]` asks the member type (hosted TypeNode#<=,
   # methods.cr:2542-2549, `implements?`) whichever binding the other node came from.
   def self.binding(name : String, type : Type, splat : Bool, keyed : Array(Type)) : MacroFreeBinding
+    made = binding_of(name, type, splat, keyed)
+    made.nilable = type.nil_type? || type.program.nil_type.implements?(type)
+    made
+  end
+
+  def self.binding_of(name : String, type : Type, splat : Bool, keyed : Array(Type)) : MacroFreeBinding
     if type.is_a?(NamedTupleInstanceType)
       entries = [] of String
       type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{entry.name}:#{entry.type.to_s}" }

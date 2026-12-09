@@ -860,14 +860,12 @@ pub class FreeBindings
       alternative = node.types[a]
       if FreeBindings.mentions?(alternative, free)
         if alternative.is_a?(Generic)
+          # The first member that meets the generic binds it, by the same walk as a single argument (`Named(T)?` takes
+          # T from a Kid that includes Named(Int32)).
           generic_node = alternative.as(Generic)
           l = 0
           while l < left.size
-            member = left[l]
-            if member.is_a?(GenericInstanceType) && member.as(GenericInstanceType).type_args.size == generic_node.type_vars.size
-              return false if !FreeBindings.bind(alternative, member, free, bound)
-              l = left.size
-            end
+            l = left.size if FreeBindings.bind_generic(generic_node, left[l], free, bound, nil, Set(UInt64).new)
             l += 1
           end
         elsif left.size == 1

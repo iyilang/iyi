@@ -531,6 +531,7 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
       if TypeQueries.reference_like?(vt) && vt.implements?(ut)
         member = true
       end
+      member = true if metaclass_under?(vt, ut)
     end
     unless member
       pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: #{vt.full_name} is not a member (hosted assign_distinct, cast of compatible members)")
@@ -572,13 +573,9 @@ pub def assign_mixed_union(low : Lowerer, pointer : Value, target : MixedUnionTy
       member = true if value_type.implements?(ut)
     end
   end
-  # So is a metaclass id under a virtual metaclass member (`Kid.class` in `Base+.class | Int32`): store_value stores the
-  # value's own id (cast.cr 197-209).
-  if !member && (value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType))
+  if !member
     target.union_types.each do |ut|
-      if ut.is_a?(VirtualMetaclassType)
-        member = true if TypeQueries.instance_type(value_type).implements?(ut.as(VirtualMetaclassType).instance_type.base_type)
-      end
+      member = true if metaclass_under?(value_type, ut)
     end
   end
   unless member
@@ -586,6 +583,14 @@ pub def assign_mixed_union(low : Lowerer, pointer : Value, target : MixedUnionTy
     return
   end
   store_in_union(low, target, pointer, value_type, value)
+end
+
+# A metaclass id under a virtual metaclass member of a mixed union (`Kid.class` in `Base+.class | Int32`) is stored with
+# its own id, as hosted store_value stores it (cast.cr 197-209).
+def metaclass_under?(value_type : Type, member : Type) : Bool
+  return false unless member.is_a?(VirtualMetaclassType)
+  return false unless value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType)
+  TypeQueries.instance_type(value_type).implements?(member.as(VirtualMetaclassType).instance_type.base_type)
 end
 
 # A Bool widened to the area's width. A constant bool is folded here to the constant 0 or 1, as

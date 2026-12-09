@@ -7,8 +7,8 @@
 # `Named(V)` with the owner's V takes a type through its parents and its superclass's (Hold#take on Kid and KidK); a
 # `Kid` overload declared after `Named(T)` does not come first (d); and an instance that fails part way keeps what it
 # bound (hp: E2's last include, Pair(Int64, UInt8), binds T to Int64 before UInt8 fails, so Pair(Int32, Int32) fails
-# too). Each answer is a small number; they fold as h * 7 + answer and hosted exits with the status in
-# bench/selfhost_pipeline_exercise.sh (4k).
+# too); `Named(T)?` binds T from a `Ks | Nil` argument (fn). Each answer is a small number; they fold as h * 7 +
+# answer and hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
   fun exit(status : Int32) : NoReturn
@@ -160,6 +160,10 @@ class Hold(V)
   end
 end
 
+def fn(x : Named(T)?) : Int32 forall T
+  w(T)
+end
+
 def hp(x : Pair(T, T)) : Int32 forall T
   w(T)
 end
@@ -202,5 +206,7 @@ h = h &* 7 &+ Hold(Int32).new.take(Kid.new)
 h = h &* 7 &+ Hold(Int32).new.take(Ks.new)
 h = h &* 7 &+ d(Kid.new)
 h = h &* 7 &+ hp(E2.new)
+nk = 1 == 1 ? Ks.new : nil
+h = h &* 7 &+ fn(nk)
 h = h &* 7 &+ Hold(Int32).new.take(KidK.new)
 LibC.exit(h & 255)

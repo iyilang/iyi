@@ -2074,7 +2074,7 @@ echo "== 4k. Declarations in the order hosted reads the program, and R-3"
 # other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
 # sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
 # below are caught on Linux as on darwin.
-DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179 lower_virtual_metaclass_generic:148 lower_metaclass_is_a:117 lower_restrict_splat_self:43 lower_generic_subclass_order:71 lower_builtin_instance_ids:109 lower_generic_module_is_a:33 lower_generic_module_virtual_call:66 pipeline_generic_module_late_instance:74 pipeline_generic_restriction_bind:219 pipeline_metaclass_virtual_union:147"
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179 lower_virtual_metaclass_generic:148 lower_metaclass_is_a:117 lower_restrict_splat_self:43 lower_generic_subclass_order:71 lower_builtin_instance_ids:109 lower_generic_module_is_a:33 lower_generic_module_virtual_call:66 pipeline_generic_module_late_instance:74 pipeline_generic_restriction_bind:5 pipeline_metaclass_virtual_union:147"
 DECL_TARGET=()
 [ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
 # decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
@@ -2551,35 +2551,35 @@ if [ "$decl_baseline" -eq 1 ]; then
   # restriction of a generic written with the other def's free variables (Path#restriction_of?(Generic)).
   prove_mutation "a union argument does not bind a generic restriction's free variables" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '        return true if FreeBindings.bind_generic(node, member, free, bound, ts, seen)' '        next' \
-    -- decl_mutation pipeline_generic_restriction_bind 219 || status=1
+    -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a generic restriction is told from another generic by its last name only" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    full == written || (!name_node.as(Path).global && full.ends_with?("::" + written))' \
     '    generic.name == name_node.as(Path).names.last' \
-    -- decl_mutation pipeline_generic_restriction_bind 219 || status=1
+    -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a generic restriction's parent walk goes into non-generic modules" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '      next if parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
       # Each parent in turn' \
     '      # Each parent in turn' \
-    -- decl_mutation pipeline_generic_restriction_bind 219 || status=1
+    -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a virtual argument does not meet a generic restriction through its subclasses" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if arg_type.is_a?(VirtualType)
       # Hosted VirtualType#restrict(Generic)' '    if false
       # Hosted VirtualType#restrict(Generic)' \
-    -- decl_mutation pipeline_generic_restriction_bind 219 || status=1
+    -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a non-instance argument does not meet a generic restriction without free names through its parents" "$REPO/src/compiler/semantic/match.iyi" \
     '        if restricted.nil? && written.is_a?(Generic)
           generic_match' '        if restricted.nil? && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
           generic_match' \
-    -- decl_mutation pipeline_generic_restriction_bind 219 || status=1
+    -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a path is a restriction of a generic written with the other def's free variables" "$TOP_LEVEL_SRC" \
     '        return false if writes_free?(second, second_vars)' '        nil' \
-    -- decl_mutation pipeline_generic_restriction_bind 219 || status=1
+    -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "an instance of another generic does not meet a generic restriction through its parents" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if base_type.full_name != inst.generic_type.full_name
       return ArgRestriction.restrict_generic_parents(ts, scope, node, inst, owner, free, bound, self_type)' \
     '    if base_type.full_name != inst.generic_type.full_name
       return RestrictResult.no_match' \
-    -- decl_mutation pipeline_generic_restriction_bind 219 || status=1
+    -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a generic instance's virtual metaclass does not devirtualize to its metaclass" "$REPO/src/compiler/types/merge.iyi" \
     '      return base.as(GenericClassInstanceType).metaclass if base.is_a?(GenericClassInstanceType)' \
     '      nil' \
@@ -2608,15 +2608,19 @@ if [ "$decl_baseline" -eq 1 ]; then
         trial.each { |name, bound_type| bound[name] = bound_type }
         return true
       end' \
-    -- decl_mutation pipeline_generic_restriction_bind 219 || status=1
+    -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a superclass's parents are read as a lookup of a restriction without free names" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '      restricted = ArgRestriction.restrict_generic_or_parents(ts, scope, node, parent, owner, free, bound, self_type)' \
     '      restricted = ArgRestriction.restrict_argument(ts, scope, node, parent, owner, free, bound, self_type)' \
-    -- decl_mutation pipeline_generic_restriction_bind 219 || status=1
+    -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
+  prove_mutation "a union restriction's generic alternative binds only from an instance of it" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '            l = left.size if FreeBindings.bind_generic(generic_node, left[l], free, bound, nil, Set(UInt64).new)' \
+    '            l = left.size if left[l].is_a?(GenericInstanceType) && FreeBindings.bind_generic(generic_node, left[l], free, bound, nil, Set(UInt64).new)' \
+    -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   # A metaclass id under a virtual metaclass member of a mixed union keeps its own id (hosted store_value).
   prove_mutation "a metaclass under a virtual metaclass member is not stored into a mixed union" "$REPO/src/compiler/lower/cast.iyi" \
-    '        member = true if TypeQueries.instance_type(value_type).implements?(ut.as(VirtualMetaclassType).instance_type.base_type)' \
-    '        member = false' \
+    '  TypeQueries.instance_type(value_type).implements?(member.as(VirtualMetaclassType).instance_type.base_type)' \
+    '  false' \
     -- decl_mutation pipeline_metaclass_virtual_union 147 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2

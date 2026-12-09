@@ -869,6 +869,69 @@ print(f"fall-through liveness: v is {v} in definer and use; w is {w} in carry")
 PY
 }
 
+# The live-row fixture builds one MIR shape twice: v is live into and out of carry, laid out before v's definer, and
+# carry never reads v. live_in has v at bit 0 of its rows, high_bit at bit 63. Only carry's live-in row keeps v live
+# through carry; without it, or without a word's highest bit, w or sink takes v's register.
+check_live_row_bits() {
+  local ignored=$1 exe="$WORK/live-row-bits-$RANDOM$EXE"
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/live_row_bits.iyi")" \
+       >"$WORK/live-row-bits.log" 2>&1; then
+    cat "$WORK/live-row-bits.log"
+    return 2
+  fi
+  if ! "$exe" >"$WORK/live-row-bits.mir" 2>&1; then
+    cat "$WORK/live-row-bits.mir"
+    echo "the live-row fixture could not run"
+    return 2
+  fi
+  "$PY" - "$(native_path "$WORK/live-row-bits.mir")" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+functions = {}
+blocks = None
+for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+    match = re.match(r"^function (\S+)$", line)
+    if match:
+        blocks = functions.setdefault(match.group(1), {})
+        continue
+    match = re.match(r"^block (\d+) (\S+)$", line)
+    if match and blocks is not None:
+        number = int(match.group(1))
+        blocks[number] = (match.group(2), [])
+    elif blocks and line.startswith("  "):
+        blocks[max(blocks)][1].append(line.strip())
+if list(functions) != ["live_in", "high_bit"]:
+    print(f"INVALID: the live-row fixture's functions changed: {list(functions)}")
+    sys.exit(2)
+status = 0
+for name, blocks in functions.items():
+    if [blocks.get(i, ("", []))[0] for i in range(4)] != ["entry", "carry", "use", "definer"]:
+        print(f"INVALID: {name}'s blocks changed")
+        sys.exit(2)
+    carry, reader, definer = blocks[1][1], blocks[2][1], blocks[3][1]
+    written = re.match(r"^MovImm/64 (x\d+) #imm=7$", definer[0]) if definer else None
+    read = re.match(r"^AddImm/64 x\d+, (x\d+) #imm=1$", reader[0]) if reader else None
+    made = re.match(r"^MovImm/64 (x\d+) #imm=9$", carry[0]) if carry else None
+    summed = re.match(r"^AddImm/64 (x\d+), x\d+ #imm=1$", carry[1]) if len(carry) > 1 else None
+    if (not (written and read and made and summed) or carry[-1] != "B/64 target=2"
+            or not reader[-1].startswith("Ret/") or definer[-1] != "B/64 target=1"):
+        print(f"INVALID: {name} lost its shape")
+        sys.exit(2)
+    v = read.group(1)
+    if written.group(1) != v:
+        print(f"decisive: {name}'s v has two homes, {written.group(1)} in definer and {v} in use")
+        status = 1
+    elif v in (made.group(1), summed.group(1)):
+        print(f"decisive: {name}: carry writes {v}, v's register, while v is live through it")
+        status = 1
+    else:
+        print(f"{name}: v is {v} in definer and use; carry writes {made.group(1)} and {summed.group(1)}")
+sys.exit(status)
+PY
+}
+
 check_fpr_frame() {
   local ignored=$1 exe="$WORK/fpr-frame-$RANDOM$EXE" values
   if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/fpr_frame_probe.iyi")" >"$WORK/fpr-frame.log" 2>&1; then
@@ -1670,6 +1733,14 @@ prove_mutation "linear: liveness drops the fall-through successor" \
   src/compiler/native/regalloc_linear.iyi check_fallthrough_liveness \
   '  if falls && b + 1 < fn.blocks.size' \
   '  if false && falls && b + 1 < fn.blocks.size'
+prove_mutation "intervals: a value live into a block laid out before its definition starts at the block's end" \
+  src/compiler/native/regalloc_linear.iyi check_live_row_bits \
+  '        extend_row(@live_in[b], @block_first[b])' \
+  '        nil'
+prove_mutation "intervals: the row walk drops bit 63 of every word" \
+  src/compiler/native/regalloc_linear.iyi check_live_row_bits \
+  '      bits = row[w]' \
+  '      bits = row[w] & 9223372036854775807_u64'
 prove_mutation "linear slots: keep uses live through every definition (more spills than the table allows)" \
   src/compiler/native/regalloc_linear.iyi check_slot_mutant \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \
@@ -1778,6 +1849,10 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '        extend_row(@live_out[b], @block_last[b])' \
     '        nil'
+  prove_mutation "intervals: a value live into a block laid out before its definition starts at the block's end (runtime)" \
+    src/compiler/native/regalloc_linear.iyi check_linear_outputs \
+    '        extend_row(@live_in[b], @block_first[b])' \
+    '        nil'
   prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" \
     src/compiler/native/frame.iyi check_linear_outputs \
     '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
@@ -1786,6 +1861,7 @@ else
   host_limited "runtime mutation: a value live into a call-headed block is not counted as crossing (macOS arm64)"
   host_limited "runtime mutation: a value live out of its block is not counted as crossing its call (macOS arm64)"
   host_limited "runtime mutation: a value live out of a block ends before the block does (macOS arm64)"
+  host_limited "runtime mutation: a value live into a block laid out before its definition starts at the block's end (macOS arm64)"
   host_limited "runtime mutation: a callee-saved register an asm input is staged into is not saved (macOS arm64)"
 fi
 prove_mutation "hoisting: a constant moves into the block that reads it, not into its preheader" \

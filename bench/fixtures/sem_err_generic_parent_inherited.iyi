@@ -1,0 +1,10 @@
+class SemGpBase(T)
+  def put(x : T)
+    x
+  end
+end
+
+class SemGpKid < SemGpBase(Int32)
+end
+
+SemGpKid.new.put("x")

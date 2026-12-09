@@ -1,0 +1,23 @@
+# The false edge of a signed `<` leaves `a >= b`, so an equal pair reaches the `==` test and takes it.
+def p1_order(a : Int32, b : Int32) : Int32
+  if a < b
+    1
+  elsif a == b
+    2
+  else
+    3
+  end
+end
+
+values = [-1, 0, 0, 1]
+total = 0
+left = 0
+while left < values.size
+  right = 0
+  while right < values.size
+    total = total * 3 + p1_order(values[left], values[right])
+    right = right + 1
+  end
+  left = left + 1
+end
+puts "order=#{total}"

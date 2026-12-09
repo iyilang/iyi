@@ -1,0 +1,14 @@
+# A nonzero unsigned operand multiplied by a negative signed operand must raise.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def product(a : UInt32, b : Int32) : UInt32
+  a * b
+end
+
+LibC.exit(product(3_u32, -1).to_i32)

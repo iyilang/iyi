@@ -13,7 +13,7 @@ module bench/selfhost_lower_calls_exercise
 import bench/lib/lower_gate::{analyse, ir_module, run_emit, run_lower, run_oracle}
 import compiler/lower/fun::{darwin_triple?, def_context_type, def_convention, probe_stack_triple?, safe_mangling, target_def_fun}
 import compiler/lower/helpers::{host_filename, host_location_text}
-import compiler/lower/proc::{relative_to}
+import compiler/foundation/working_dir::{relative_to}
 import compiler/platform/target::{Target}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType}
 import compiler/ir/types::{IrType}

@@ -1,0 +1,35 @@
+# A captured block a narrowed-out branch writes is typed all the same: hosted refuses `a.nope` on its typed parameter.
+abstract class DrefTy
+end
+
+class DrefMod < DrefTy
+  def v : Int32
+    1
+  end
+end
+
+class DrefMod2 < DrefMod
+end
+
+class DrefUnres < DrefTy
+  def v : Int32
+    9
+  end
+end
+
+def dref_pick(n : Int32) : DrefMod
+  n > 5 ? DrefMod2.new : DrefMod.new
+end
+
+def dref_call(&block : Int32 -> Int32)
+  block.call(2)
+end
+
+def dref_f(t : DrefTy)
+  if t.is_a?(DrefUnres)
+    return dref_call { |a| a.nope }
+  end
+  5
+end
+
+puts dref_f(dref_pick(3))

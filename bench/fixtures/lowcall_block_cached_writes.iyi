@@ -57,7 +57,7 @@ end
 def resolved : Int32
   total = 0
   each_name do |name|
-    answer : Answer? = nil
+    answer = nil
     each_entry { |item| answer = item.value if item.name == name }
     total = total &+ (answer.nil? ? 0 : answer.code)
   end
@@ -68,7 +68,7 @@ end
 def looped : Int32
   total = 0
   repeat(3) do |round|
-    found : Answer? = nil
+    found = nil
     each_entry { |item| found = item.value if item.name == round &+ 1 }
     total = total &+ (found.nil? ? 0 : found.code)
   end
@@ -80,7 +80,7 @@ def nested : Int32
   total = 0
   repeat(1) do |outer|
     repeat(3) do |round|
-      found : Answer? = nil
+      found = nil
       each_entry { |item| found = item.value if item.name == round &+ outer &+ 1 }
       total = total &+ (found.nil? ? 0 : found.code)
     end
@@ -92,7 +92,7 @@ end
 def untouched : Int32
   misses = 0
   each_name do |name|
-    seen : Answer? = nil
+    seen = nil
     repeat(0) { |never| seen = Left.new }
     misses = misses &+ 1 if seen.nil?
   end
@@ -113,7 +113,7 @@ end
 
 picked = 0
 each_name do |name|
-  pick : Answer? = nil
+  pick = nil
   each_entry { |item| pick = item.value if item.name == name }
   picked = picked &+ 1 unless pick.nil?
 end

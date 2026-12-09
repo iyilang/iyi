@@ -193,6 +193,15 @@ jobs:
       - name: The numbers the docs quote from a measurement
         run: python3 bench/measured_numbers.py
 
+      - name: Count iyi-authored specs
+        run: |
+          pin="$(python3 bench/spec_census.py --pin)"
+          if ! git cat-file -e "$pin^{commit}" 2>/dev/null; then
+            git -c safe.directory='*' fetch --depth=1 origin "$pin"
+          fi
+          python3 bench/spec_census.py
+          python3 bench/spec_census.py --prove
+
       # What a pull request is tested by is the planner's answer, and it was
       # checked by nothing: it credited a gate to the job a comment about it
       # sat in, and ran no module exercise a script finds by a glob. Here,
@@ -309,6 +318,11 @@ jobs:
         run: |
           make -o .build/crystal iyi
           echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
+
+      - name: iyi's own tests, in iyi
+        run: |
+          python3 bench/test_ledger.py
+          ./bin/iyi test test/
 
       # Stale tests are a separate proof, not an assertion over YAML. The
       # acceptance suite includes the local rows; stale-fresh below owns the
@@ -6137,11 +6151,11 @@ jobs:
   # that cannot fit beside the largest measured peak under the default memory
   # budget, then places the other gates by weight. The weights and their
   # measurement limits are in bench/selfhost_gates.weights.
-  # The body-typing gate is split into four and the calls gate into two. Dealt
-  # by bench/selfhost_gates.weights, the gates' seconds in #302's run
-  # 47488069430, three of whose Linux jobs ran 1.5 to 1.7 times slower than
-  # the medians, would hold the slowest shard to 64 of 90 minutes on Linux and
-  # 89 of 150 on Windows, and master 0977f4780's darwin seconds to 50 of 120.
+  # The body-typing gate is split into four and the calls gate into two. A
+  # weight is a gate's largest share of any host's limit, so one deal holds
+  # on three hosts. By the median-runner seconds in bench/selfhost_gates.weights,
+  # each host's lanes, before setup, the largest shard takes 53 of 90 minutes
+  # on Linux, 84 of 150 on Windows and 56 of 120 on darwin.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build]

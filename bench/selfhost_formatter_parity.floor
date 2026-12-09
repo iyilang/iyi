@@ -1,11 +1,31 @@
 # Newly matching files are reported as notices, not failures.
 # Once listed here, a file's continued parity is required.
 bench/fixtures/aggregate_cvar_atomic.iyi
+bench/fixtures/arg_arms_generic_extend.iyi
 bench/fixtures/backend_select_exit.iyi
 bench/fixtures/bodies_capture_wildcard.iyi
 bench/fixtures/bodies_const_owner_lib.iyi
 bench/fixtures/bodies_cycle_helper.iyi
+bench/fixtures/bodies_dead_block.iyi
+bench/fixtures/bodies_dead_first_case.iyi
+bench/fixtures/bodies_dead_first_error.iyi
+bench/fixtures/bodies_dead_first_widen.iyi
+bench/fixtures/bodies_dead_isa_jump.iyi
+bench/fixtures/bodies_dead_only_error.iyi
+bench/fixtures/bodies_dead_refuse_after_call.iyi
+bench/fixtures/bodies_dead_refuse_after_yield.iyi
+bench/fixtures/bodies_dead_refuse_block.iyi
+bench/fixtures/bodies_dead_refuse_captured.iyi
+bench/fixtures/bodies_dead_refuse_else.iyi
+bench/fixtures/bodies_dead_refuse_if.iyi
+bench/fixtures/bodies_dead_refuse_infer.iyi
+bench/fixtures/bodies_dead_refuse_literal.iyi
+bench/fixtures/bodies_dead_refuse_output.iyi
+bench/fixtures/bodies_dead_refuse_proc.iyi
+bench/fixtures/bodies_dead_refuse_tail.iyi
 bench/fixtures/bodies_dead_return_tail.iyi
+bench/fixtures/bodies_dead_typed_literals.iyi
+bench/fixtures/bodies_dead_untyped_literals.iyi
 bench/fixtures/bodies_digest_leaf_bad.iyi
 bench/fixtures/bodies_digest_reach_helper.iyi
 bench/fixtures/bodies_enum_primitive.iyi
@@ -147,6 +167,7 @@ bench/fixtures/formatter_macro_if_def.iyi
 bench/fixtures/formatter_macro_if_nested.iyi
 bench/fixtures/formatter_proc_literal.iyi
 bench/fixtures/formatter_string_continuation.fixture
+bench/fixtures/formatter_trailing_comments.fixture
 bench/fixtures/formatter_tuple_type.iyi
 bench/fixtures/formatter_when_values.fixture
 bench/fixtures/formatter_wrapping_operators.iyi
@@ -627,7 +648,9 @@ bench/fixtures/lowglob_cvar_tls_uint64.iyi
 bench/fixtures/lowglob_cvar_tuple.iyi
 bench/fixtures/lowglob_nested_body_scope.iyi
 bench/fixtures/lowglob_type_path.iyi
+bench/fixtures/lowhead_builtins.iyi
 bench/fixtures/lowhead_census.iyi
+bench/fixtures/lowhead_string.iyi
 bench/fixtures/lowpool_generic_group_forward.iyi
 bench/fixtures/lowpre_cover.iyi
 bench/fixtures/lowprim_add.iyi
@@ -683,9 +706,12 @@ bench/fixtures/lowprim_runtime_type_id.iyi
 bench/fixtures/lowprim_tuple_call.iyi
 bench/fixtures/lowprim_tuple_metaclass.iyi
 bench/fixtures/lowprim_virtual_class_identity.iyi
+bench/fixtures/lowty_class_assigned.iyi
 bench/fixtures/lowty_class_explicit.iyi
+bench/fixtures/lowty_class_layout.iyi
 bench/fixtures/lowty_class_pointers.iyi
 bench/fixtures/lowty_composites.iyi
+bench/fixtures/lowty_enums.iyi
 bench/fixtures/lowty_generic_struct.iyi
 bench/fixtures/lowty_modules.iyi
 bench/fixtures/lowty_pointers.iyi
@@ -695,8 +721,10 @@ bench/fixtures/lowty_ref_union.iyi
 bench/fixtures/lowty_refunions.iyi
 bench/fixtures/lowty_traits.iyi
 bench/fixtures/lowty_union_modules.iyi
+bench/fixtures/lowty_unions.iyi
 bench/fixtures/lowtyid_builtin_instances.iyi
 bench/fixtures/lowtyid_builtin_order.iyi
+bench/fixtures/lowtyid_generic.iyi
 bench/fixtures/lowtyid_hierarchy.iyi
 bench/fixtures/lowtyid_lazy.iyi
 bench/fixtures/lowtyid_metaclass.iyi
@@ -1276,6 +1304,7 @@ bench/fixtures/semcall_errors.iyi
 bench/fixtures/semcall_forward_order.iyi
 bench/fixtures/semcall_free_pointer.iyi
 bench/fixtures/semcall_free_vars.iyi
+bench/fixtures/semcall_generic_class_method.iyi
 bench/fixtures/semcall_generic_ret.iyi
 bench/fixtures/semcall_instance.iyi
 bench/fixtures/semcall_interpolation.iyi

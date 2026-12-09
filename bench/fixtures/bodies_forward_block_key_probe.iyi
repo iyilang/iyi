@@ -63,7 +63,8 @@ flow_def = Def.new("once")
 flow_def.block_arg = Arg.new("block")
 flow_call = Call.new(nil, "once", [] of ASTNode, written)
 flow_key = flow_visitor.def_instance_key(flow_def, program, flow_call).as(String)
-flow = flow_visitor.capture_block_flow(written, flow_visitor.vars, flow_visitor.var_unions, flow_visitor.vars.dup)
+# The call is written at the top level: there is no caller's block whose yields this block's yields run.
+flow = flow_visitor.capture_block_flow(written, flow_visitor.vars, flow_visitor.var_unions, flow_visitor.vars.dup, nil, nil)
 flow_visitor.remember_def_instance(flow_key, flow_def, nil_type, flow)
 raise "same-entry proc-only cache missed" if flow_visitor.cached_instance(flow_key).nil?
 flow_visitor.vars["seen"] = int32

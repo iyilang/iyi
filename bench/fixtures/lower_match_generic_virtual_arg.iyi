@@ -1,0 +1,32 @@
+# An is_a? against a union calls the `~match<T>` function, named by the type's codegen spelling
+# (hosted match.cr `type.llvm_name`): a generic argument keeps its `+`, so `Box(Node)?` is
+# `~match<(Box(Node+) | Nil)>`.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract class Node
+end
+
+class Leaf < Node
+end
+
+class Box(T)
+  def initialize(@value : T)
+  end
+end
+
+class Holder
+  def initialize(@item : Box(Node) | Int32 | Nil)
+  end
+
+  def item : Box(Node) | Int32 | Nil
+    @item
+  end
+end
+
+holder = Holder.new(Box(Node).new(Leaf.new))
+# The getter's result is a local: hosted carries an inlined getter's union field by its address, which the port
+# copies to a temporary first (a separate gap); the variable keeps this fixture on the ~match name.
+item = holder.item
+LibC.exit(item.is_a?(Box(Node)?) ? 0 : 1)

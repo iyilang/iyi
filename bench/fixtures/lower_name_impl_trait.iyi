@@ -1,0 +1,45 @@
+# A def a trait gives is named after the trait, without its associated type
+# (hosted GenericTraitType#to_s_with_options): `impl Measured for Bag(T)` makes
+# Bag(T) include the instance Measured(T), and `measure` is
+# `*Bag(Int32)^Measured#measure`. A generic module the class includes is the
+# owner by its generic name: `*Bag(Int32)^Counted(T)#tally`.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+trait Measured
+  type Elem
+
+  abstract def size : Int32
+
+  def measure : Int32
+    n = size
+    n
+  end
+end
+
+module Counted(T)
+  def tally : Int32
+    n = 2
+    n
+  end
+end
+
+class Bag(T)
+  include Counted(T)
+
+  def initialize(@item : T)
+  end
+
+  def size : Int32
+    3
+  end
+end
+
+impl Measured for Bag(T) forall T
+  type Elem = T
+end
+
+bag = Bag(Int32).new(1)
+bag.tally
+LibC.exit(bag.measure)

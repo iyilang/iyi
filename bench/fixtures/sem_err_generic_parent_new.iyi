@@ -1,0 +1,9 @@
+class SemGpCell(T)
+  def initialize(@value : T)
+  end
+end
+
+class SemGpFixed < SemGpCell(Int32)
+end
+
+SemGpFixed.new("x")

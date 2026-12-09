@@ -126,6 +126,7 @@ pub class MacroBindings
   # free variables up first.
   def self.of(scope : Type?, free : Hash(String, Type)) : Array(MacroFreeBinding)
     out = [] of MacroFreeBinding
+    keyed = [] of Type
     splat_name : String? = nil
     if receiver = scope
       owner : Type = receiver
@@ -134,7 +135,7 @@ pub class MacroBindings
       end
       if owner.is_a?(UnionType)
         splat_name = "T"
-        out << binding("T", owner, true) unless free.has_key?("T")
+        out << binding("T", owner, true, keyed) unless free.has_key?("T")
       elsif owner.is_a?(GenericInstanceType)
         inst = owner.as(GenericInstanceType)
         names = type_var_names(inst.generic_type)
@@ -146,39 +147,57 @@ pub class MacroBindings
           # parameter, so the parameter is bound to the instance here.
           own = splat_name || "T"
           splat_name = own
-          out << binding(own, owner, true) unless free.has_key?(own)
+          out << binding(own, owner, true, keyed) unless free.has_key?(own)
         else
           inst.type_vars.each do |name, type|
-            out << binding(name, type, name == splat_name) unless free.has_key?(name)
+            out << binding(name, type, name == splat_name, keyed) unless free.has_key?(name)
           end
         end
       end
     end
     free.each do |name, type|
-      out << binding(name, type, name == splat_name)
+      out << binding(name, type, name == splat_name, keyed)
     end
     out
   end
 
   # One type parameter: a tuple, named tuple or union keeps its members, anything
-  # else is its printed name.
-  def self.binding(name : String, type : Type, splat : Bool) : MacroFreeBinding
+  # else is its printed name. Each tuple or union member is keyed in *keyed*, shared by
+  # one site's bindings, so `T[i] <= U[i]` asks the member type (hosted TypeNode#<=,
+  # methods.cr:2542-2549, `implements?`) whichever binding the other node came from.
+  def self.binding(name : String, type : Type, splat : Bool, keyed : Array(Type)) : MacroFreeBinding
+    made = binding_of(name, type, splat, keyed)
+    made.nilable = type.nil_type? || type.program.nil_type.implements?(type)
+    made
+  end
+
+  def self.binding_of(name : String, type : Type, splat : Bool, keyed : Array(Type)) : MacroFreeBinding
     if type.is_a?(NamedTupleInstanceType)
       entries = [] of String
       type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{entry.name}:#{entry.type.to_s}" }
       return MacroFreeBinding.new(name, type.to_s, "named_tuple", entries, splat)
     end
     if type.is_a?(TupleInstanceType)
-      members = [] of String
-      type.as(TupleInstanceType).tuple_types.each { |member| members << member.to_s }
-      return MacroFreeBinding.new(name, type.to_s, "tuple", members, splat)
+      return keyed_binding(name, type.to_s, "tuple", type.as(TupleInstanceType).tuple_types, splat, keyed)
     end
     if type.is_a?(UnionType)
-      members = [] of String
-      type.as(UnionType).union_types.each { |member| members << member.to_s }
-      return MacroFreeBinding.new(name, type.to_s, "union", members, splat)
+      return keyed_binding(name, type.to_s, "union", type.as(UnionType).union_types, splat, keyed)
     end
     MacroFreeBinding.new(name, type.to_s, "type", [] of String, splat)
+  end
+
+  def self.keyed_binding(name : String, printed : String, kind : String, types : Array(Type), splat : Bool, keyed : Array(Type)) : MacroFreeBinding
+    members = [] of String
+    types.each { |member| members << member.to_s }
+    result = MacroFreeBinding.new(name, printed, kind, members, splat)
+    types.each do |member|
+      keyed << member
+      facts = MacroTypeFacts.new
+      facts.type_key = keyed.size.to_u64
+      facts.implements = ->(other : UInt64) : Bool { member.implements?(keyed[other.to_i32 - 1]) }
+      result.member_facts << facts
+    end
+    result
   end
 
   def self.type_var_names(generic : Type) : Array(String)

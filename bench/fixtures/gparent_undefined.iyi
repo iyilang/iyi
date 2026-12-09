@@ -1,0 +1,13 @@
+class SemGpUndefA(T)
+  def bad : Int32
+    sizeof(U)
+  end
+end
+
+class SemGpUndefB(U) < SemGpUndefA(Int64)
+end
+
+class SemGpUndefC < SemGpUndefB(Int16)
+end
+
+SemGpUndefC.new.bad

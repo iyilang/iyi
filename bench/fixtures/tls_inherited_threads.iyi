@@ -1,0 +1,40 @@
+# A subclass's copy of a @[ThreadLocal] class variable is thread-local, as its origin is
+# (bench/selfhost_samples_exercise.sh, 3d). `report` is fully typed, so the hosted typer makes Sub's copy before it
+# reaches the declaration's annotation: the copy used to come out a plain global every thread shares.
+class Base
+  @[ThreadLocal]
+  @@inh : Int32 = 5
+
+  def self.inh : Int32
+    @@inh
+  end
+
+  def self.inh=(value : Int32)
+    @@inh = value
+  end
+end
+
+class Sub < Base
+end
+
+class Own < Base
+  @@inh : Int32 = 8
+end
+
+def report(tag : String) : String
+  "#{tag}: base=#{Base.inh} sub=#{Sub.inh} own=#{Own.inh}"
+end
+
+Base.inh = 6
+Sub.inh = 60
+Own.inh = 80
+puts report("main")
+thread = IyiThread.start do
+  puts report("thread")
+  Sub.inh = 61
+  Own.inh = 81
+  puts report("thread2")
+  nil
+end
+thread.join
+puts report("main2")

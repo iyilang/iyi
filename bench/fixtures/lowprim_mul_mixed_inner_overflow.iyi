@@ -1,0 +1,14 @@
+# The unsigned magnitude multiplication overflows before the signed range check.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def product(a : Int32, b : UInt32) : Int32
+  a * b
+end
+
+LibC.exit(product(-1073741824, 5_u32))

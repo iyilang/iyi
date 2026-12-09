@@ -1,0 +1,9 @@
+# One file reached through a symbolic link is loaded once (Loader.working_dir; bench/selfhost_pipeline_exercise.sh).
+# Run from a link to bench/fixtures with PWD naming the link, as the shell's `cd` leaves it, loader_cwd_mod is imported
+# through the IYI_PATH entry <link>/loader_cwd_link and then required by a relative path. Hosted joins the relative name
+# to Dir.current, which is PWD when PWD is absolute and is the working directory, so both are one file and its code runs
+# once: M E. Joined to getcwd's spelling, the link resolved, the require named a second file and ran it again: M M E.
+import loader_cwd_mod
+require "./loader_cwd_link/loader_cwd_mod"
+
+puts "E"

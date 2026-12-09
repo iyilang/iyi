@@ -37,6 +37,7 @@ module BenchIrFold
       {Op::Shl, 32, 1_i64, 31_i64, -2147483648_i64},
       {Op::LShr, 64, -1_i64, 1_i64, 9223372036854775807_i64},
       {Op::AShr, 1, 1_i64, 0_i64, 1_i64},
+      {Op::Add, 128, 1_i64, 1_i64, 2_i64},
     ]
     # No insertion point: these results must also work as global initializers.
     cases.each do |row|
@@ -53,7 +54,7 @@ module BenchIrFold
     b.position_at_end(fn.append_basic_block("entry"))
     instruction(b.add(param, b.const_int(t.int32, 1_i64)), Op::Add)
     instruction(b.add(b.const_int(t.int32, 1_i64), b.const_int(t.int64, 1_i64)), Op::Add)
-    instruction(b.add(b.const_int(t.int128, 1_i64), b.const_int(t.int128, 1_i64)), Op::Add)
+    instruction(b.mul(b.const_int(t.int128, 3_i64), b.const_int(t.int128, 5_i64)), Op::Mul)
     instruction(b.binop(Op::Add, b.const_int(t.int8, 255_i64), b.const_int(t.int8, 1_i64), 1_i64), Op::Add)
     instruction(b.binop(Op::Add, b.const_int(t.int8, 127_i64), b.const_int(t.int8, 1_i64), 2_i64), Op::Add)
     instruction(b.binop(Op::LShr, b.const_int(t.int32, 3_i64), b.const_int(t.int32, 1_i64), 4_i64), Op::LShr)

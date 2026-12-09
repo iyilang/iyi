@@ -1,0 +1,25 @@
+class C1Box
+  property value : Int64
+
+  def initialize(@value : Int64)
+  end
+end
+
+# `first` and `second` are one object reached by two loads, so the store through `second` changes what the second
+# read of `first` sees.
+def c1_reread(first : C1Box, second : C1Box) : Int64
+  before = first.value
+  second.value = before + 5_i64
+  after = first.value
+  before * 100_i64 + after
+end
+
+box = C1Box.new(7_i64)
+boxes = [box, C1Box.new(1_i64), box]
+index = 0
+total = 0_i64
+while index < 2
+  total = total + c1_reread(boxes[index], boxes[2 - index])
+  index = index + 1
+end
+puts "reread=#{total} final=#{box.value}"

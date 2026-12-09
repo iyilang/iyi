@@ -516,6 +516,24 @@ pub class MacroMethods
         end
         return MacroId.new(name)
       end
+      # Hosted methods.cr:2407-2408 asks the semantic type whether it is nilable.
+      if method == "nilable?"
+        if block
+          return refuse("macro 'TypeNode#nilable?' is not expected to be invoked with a block, but a block was given")
+        end
+        if named = named_args
+          named.each_key do |name|
+            return refuse("no parameter named '#{name}'")
+          end
+        end
+        unless args.empty?
+          return refuse("wrong number of arguments for macro 'TypeNode#nilable?' (given #{args.size}, expected 0)")
+        end
+        if known = tn.facts
+          answer = known.nilable
+          return BoolLiteral.new(answer) unless answer.nil?
+        end
+      end
       # Hosted `TypeNode#size`: the type argument count of a tuple or named
       # tuple instance. Any other type, a union included, is refused.
       if method == "size"
@@ -542,7 +560,9 @@ pub class MacroMethods
             idx = tn.type_args.size + idx
           end
           if idx >= 0 && idx < tn.type_args.size
-            return TypeNode.new(tn.type_args[idx])
+            member = TypeNode.new(tn.type_args[idx])
+            member.facts = tn.member_facts[idx]?
+            return member
           end
           return NilLiteral.new
         end

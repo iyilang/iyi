@@ -1,0 +1,24 @@
+# `Gen(Int32)` and `Plain` (`class Plain < Gen(Int32)`) merge into `Gen(Int32)+`, as hosted: Plain's superclass is the
+# instance Gen(Int32), one level up (type_merge.cr least_common_ancestor), not the generic class Gen. A call on the
+# merge dispatches to Plain's def. Exit 1 + 3 * 10 = 31 (bench/selfhost_pipeline_exercise.sh).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Gen(T)
+  def tag : Int32
+    1
+  end
+end
+
+class Plain < Gen(Int32)
+  def tag : Int32
+    3
+  end
+end
+
+def gp(b : Bool)
+  b ? Gen(Int32).new : Plain.new
+end
+
+LibC.exit(gp(true).tag &+ gp(false).tag &* 10)

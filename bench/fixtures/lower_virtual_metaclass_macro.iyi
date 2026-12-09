@@ -1,0 +1,61 @@
+# A call on a virtual metaclass (`pick(i).klass`, Base+.class) reaches a def reading `@type` in a macro, an instance
+# def of Object as `to_s` is, and a class method of Base. Hosted copies each onto the subclass's metaclass (method_lookup.cr
+# 526-569), so `@type` is P1, Kid22, Gnd and Base by turn: name sizes 2, 5, 3, 4 twice. Expanding for Base only gives 4
+# eight times. The marks are 25342534 & 255 = 70 (bench/selfhost_pipeline_exercise.sh, section 4k). Base's own arm
+# matches the runtime metaclass with `~match<Base+.class>`: Base's metaclass id, then P1's, Kid22's and Gnd's, depth
+# first (match.cr, VirtualMetaclassType#each_concrete_type; bench/selfhost_lower_core_exercise.sh, section 2c1).
+@[Unsafe("calls C exit to report the name sizes")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Object
+  # The `class` primitive, under a name the empty prelude does not have.
+  @[Primitive(:class)]
+  def klass
+  end
+
+  def name_size : Int32
+    {{ @type.name.size }}
+  end
+end
+
+class Base
+  def self.own_size : Int32
+    {{ @type.name.size }}
+  end
+end
+
+class P1 < Base
+end
+
+class Kid22 < Base
+end
+
+class Gnd < Kid22
+end
+
+def pick(i : Int32) : Base
+  if i == 0
+    P1.new
+  elsif i == 1
+    Kid22.new
+  elsif i == 2
+    Gnd.new
+  else
+    Base.new
+  end
+end
+
+marks = 0
+i = 0
+while i < 4
+  marks = marks &* 10 &+ pick(i).klass.name_size
+  i = i &+ 1
+end
+j = 0
+while j < 4
+  marks = marks &* 10 &+ pick(j).klass.own_size
+  j = j &+ 1
+end
+LibC.exit(marks)

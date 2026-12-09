@@ -31,6 +31,7 @@ bench/fixtures/lowcast_named_tuple_upcast.iyi
 bench/fixtures/lower_cast.iyi
 bench/fixtures/lower_macro_expansions.iyi
 bench/fixtures/lower_macro_local_call.iyi
+bench/fixtures/lower_name_splat_owner.iyi
 bench/fixtures/lower_out.iyi
 bench/fixtures/lownaked_return.iyi
 bench/fixtures/lowprim_tuple_narrowed.iyi
@@ -64,6 +65,9 @@ bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
 bench/fixtures/pipeline_import_shorthand.iyi
 bench/fixtures/pipeline_macro_local_declared.iyi
+bench/fixtures/pipeline_unread_typed_block.iyi
+bench/fixtures/pipeline_unread_typed_block_splat_arity_broken.iyi
+bench/fixtures/pipeline_unread_typed_block_splat_broken.iyi
 bench/fixtures/pipeline_unsafe_asm.iyi
 bench/fixtures/sem_bodies_derive_types.iyi
 bench/fixtures/sem_bodies_ensure.iyi
@@ -97,6 +101,7 @@ bench/fixtures/syntax_string_keys.iyi
 bench/fixtures/types_tuples.iyi
 bench/fixtures/types_unions.iyi
 
+src/compiler/command/test_runner.iyi
 src/compiler/foundation/location.iyi
 src/compiler/syntax/ast.iyi
 src/compiler/syntax/lexer.iyi

@@ -1,0 +1,5 @@
+# A proc literal's body declares a name its enclosing scope binds: hosted's proc visitor starts with the scope's meta
+# vars, and visit(TypeDeclaration) refuses a name it already has.
+x = 1
+p = -> { x : Int32 = 5; x }
+puts p.call

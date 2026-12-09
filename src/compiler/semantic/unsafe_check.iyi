@@ -29,7 +29,7 @@ import compiler/types/types::{GenericInstanceType, NamedTupleInstanceType, Point
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import std/file
-import std/dir::{Dir}
+import compiler/foundation/working_dir::{hosted_current_dir}
 
 # The first unsafe operation of one module, and what its refusal says.
 class UnsafeFinding
@@ -569,7 +569,7 @@ pub class UnsafeCheck < Visitor
     end
     spelled = file.split("\\").join("/")
     drive = spelled.size > 2 && spelled[1] == ':' && spelled[2] == '/'
-    absolute = spelled.starts_with?("/") || drive ? spelled : "#{Dir.current.split("\\").join("/")}/#{spelled}"
+    absolute = spelled.starts_with?("/") || drive ? spelled : "#{UnsafeCheck.working_dir}/#{spelled}"
     found = normalize_path(absolute)
     @canonical[file] = found
     found
@@ -622,10 +622,15 @@ pub class UnsafeCheck < Visitor
   # A file as messages name it: relative to the working directory, spelled with `/` as
   # `canonical` spells a file (hosted Iyi.relative_filename).
   def self.relative_filename(file : String) : String
-    base = Dir.current.split("\\").join("/")
+    base = UnsafeCheck.working_dir
     if file.starts_with?(base + "/")
       return file[base.size + 1, file.size - base.size - 1]
     end
     file
+  end
+
+  # The working directory as hosted reads it (hosted_current_dir), spelled with `/`.
+  def self.working_dir : String
+    hosted_current_dir.split("\\").join("/")
   end
 end

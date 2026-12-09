@@ -259,7 +259,7 @@ block_parameter_shadow_at_expected() {
 }
 block_parameter_shadow_at_expected || status=1
 body_prove prove_mutation "block parameter overwrites the caller's flow type" "$MAIN_VISITOR" \
-  '          next if shadowed' '          nil' -- block_parameter_shadow_at_expected || status=1
+  '        next if shadowed' '        nil' -- block_parameter_shadow_at_expected || status=1
 block_generic_inference_matches() {
   if ! "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/block_generic_mut_build.log" 2>&1; then
     body_build_failed "$WORK/block_generic_mut_build.log"
@@ -339,6 +339,258 @@ dead_return_tail_at_expected() {
     return 2
   fi
 }
+# defined_names IR PREFIX: the functions an IR file defines whose names start with PREFIX, one per line, sorted. An
+# MSVC target escapes a symbol's punctuation as `.XX.` (`*` is `.2A.`, `<` is `.3C.`) and leaves it unquoted, so
+# names are read back unescaped before matching.
+defined_names() {
+  PREFIX="$2" perl -ne 'next unless /^define [^@]*@(?:"([^"]*)"|([^\s(]+))\(/; my $n = defined $1 ? $1 : $2;
+    $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; print "$n\n" if index($n, $ENV{PREFIX}) == 0' "$1" | LC_ALL=C sort -u
+}
+# A `return`/`next`/`break` in an `is_a?` branch that the argument's type rules out carries an untyped value.
+# Hosted binds nothing from it, so the def, the block and the call keep the types of the other exits
+# (`dead_isa_return<DeadMod+>:DeadMod+`, not the declared DeadTy+). Checked on the functions both compilers emit
+# for the fixture: the typed dump leaves the block calls of lines 42-43 untyped either way.
+dead_isa_names() {
+  defined_names "$1" '*dead_'
+}
+dead_isa_jump_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/dead_isa_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_isa_build.log" 2>&1 || { body_build_failed "$WORK/dead_isa_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_isa_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/bodies_dead_isa_jump.iyi" name
+  rm -f "$WORK/dead_isa_hosted.ll" "$WORK/dead_isa.port.ll"
+  ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/dead_isa_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_isa.err" 2>&1 || { cat "$WORK/dead_isa.err" >&9; return 2; }
+  # A mutant may leave a block untyped, and the port then refuses the fixture (the hosted compiler built it).
+  if ! "$WORK/dead_isa_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_isa.port.ll" --pipeline typed --prelude --emit ir > "$WORK/dead_isa.err" 2>&1; then
+    echo "decisive: the port refused the fixture: $(grep -m1 -E 'Error|panic|refused' "$WORK/dead_isa.err")"
+    return 1
+  fi
+  dead_isa_names "$WORK/dead_isa_hosted.ll" > "$WORK/dead_isa.hosted"
+  dead_isa_names "$WORK/dead_isa.port.ll" > "$WORK/dead_isa.port"
+  for name in "$@"; do
+    if ! grep -Fxq "$name" "$WORK/dead_isa.hosted"; then
+      echo "INVALID PROOF: hosted emits no function '$name'" >&9
+      cat "$WORK/dead_isa.hosted" >&9
+      return 2
+    fi
+    if ! grep -Fxq "$name" "$WORK/dead_isa.port"; then
+      echo "decisive: a narrowed-out branch's untyped jump changed '$name'"
+      return 1
+    fi
+  done
+  if ! diff -q "$WORK/dead_isa.hosted" "$WORK/dead_isa.port" >/dev/null; then
+    echo "INVALID PROOF: the fixture's functions differ outside the checked names" >&9
+    diff -u "$WORK/dead_isa.hosted" "$WORK/dead_isa.port" >&9
+    return 2
+  fi
+}
+
+# A callee first typed from a branch a type filter narrowed out is typed on its own, as hosted types it: its live
+# return widens it, its error is the program's even when only the narrowed-out branch reaches it, and its exhaustive
+# case gets the `raise "Unhandled case: ..."` arm hosted's cleanup adds (an unreachable branch's own case gets none).
+dead_first_callee_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/dead_first_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_first_build.log" 2>&1 || { body_build_failed "$WORK/dead_first_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_first_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local name fixture rc side
+  for name in bodies_dead_first_widen bodies_dead_first_case bodies_dead_first_error bodies_dead_only_error; do
+    fixture="$REPO/bench/fixtures/$name.iyi"
+    rm -f "$WORK/${name}_hosted.ll" "$WORK/${name}_port.ll"
+    # A program both compile is compared on the functions they emit for it (the port's default output is not this
+    # host's executable); a program hosted rejects must be refused by the port with hosted's message. Hosted names
+    # its IR after `-o` without the extension, so the outputs are `<name>_hosted.ll` and `<name>_port.ll`.
+    if ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/${name}_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$name.hosted.err" 2>&1; then
+      if ! "$WORK/dead_first_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/${name}_port.ll" --pipeline typed --prelude --emit ir > "$WORK/$name.port.err" 2>&1; then
+        echo "decisive: the port refused $name: $(grep -m1 -E 'Error|panic|refused' "$WORK/$name.port.err")"
+        return 1
+      fi
+      for side in hosted port; do
+        defined_names "$WORK/${name}_$side.ll" '*first_' > "$WORK/$name.$side.names"
+      done
+      if [ ! -s "$WORK/$name.hosted.names" ]; then
+        echo "INVALID PROOF: hosted emits no first_ function for $name" >&9
+        return 2
+      fi
+      if ! cmp -s "$WORK/$name.hosted.names" "$WORK/$name.port.names"; then
+        echo "decisive: $name's functions differ from hosted's"
+        return 1
+      fi
+      # The live call reuses the instance the narrowed-out branch typed; its arm for a value outside the members
+      # must call the raise, not end in the bare `unreachable` a dead case keeps.
+      if [ "$name" = bodies_dead_first_case ]; then
+        for side in hosted port; do
+          awk '/^define .*first_number/ { f = 1 } f && /Unhandled case/ { found = 1 } f && /^}/ { f = 0 } END { exit !found }' "$WORK/${name}_$side.ll" && continue
+          [ "$side" = hosted ] && { echo "INVALID PROOF: hosted's first_number does not raise the unhandled case" >&9; return 2; }
+          echo "decisive: the port's first_number has no unhandled-case raise"
+          return 1
+        done
+      fi
+    else
+      grep -Fq "Error: undefined method 'nope' for Int32" "$WORK/$name.hosted.err" || { echo "INVALID PROOF: hosted $name failed otherwise" >&9; cat "$WORK/$name.hosted.err" >&9; return 2; }
+      rc=0
+      "$WORK/dead_first_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name.port$EXE" --pipeline typed --prelude > "$WORK/$name.port.out" 2> "$WORK/$name.port.err" || rc=$?
+      if ! expected_refusal "$rc" "$WORK/$name.port.err" src/compiler/semantic/main_visitor.iyi "^undefined method 'nope' for Int32$"; then
+        echo "decisive: the port did not refuse $name as hosted does (exit $rc)"
+        return 1
+      fi
+    fi
+  done
+}
+
+# Blocks a narrowed-out branch writes leave their bodies untyped; the live callees that yield or capture them
+# type as hosted's do (the yield binds nothing; a captured block keeps its declared output). Checked on the
+# `dblk_` functions both compilers emit for the fixture.
+dead_block_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/dead_block_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_block_build.log" 2>&1 || { body_build_failed "$WORK/dead_block_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_block_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/bodies_dead_block.iyi" side
+  rm -f "$WORK/dead_block_hosted.ll" "$WORK/dead_block_port.ll"
+  ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/dead_block_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_block.hosted.err" 2>&1 || { echo "INVALID PROOF: hosted rejected the dead-block fixture" >&9; cat "$WORK/dead_block.hosted.err" >&9; return 2; }
+  if ! "$WORK/dead_block_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_block_port.ll" --pipeline typed --prelude --emit ir > "$WORK/dead_block.port.err" 2>&1; then
+    echo "decisive: the port refused the dead-block fixture: $(grep -m1 -E 'Error|BUG|panic|refused|undefined' "$WORK/dead_block.port.err")"
+    return 1
+  fi
+  for side in hosted port; do
+    defined_names "$WORK/dead_block_$side.ll" '*dblk_' > "$WORK/dead_block.$side.names"
+  done
+  if ! grep -Fxq '*dblk_captured<DblkMod+>:(Float64 | Int32 | String)' "$WORK/dead_block.hosted.names"; then
+    echo "INVALID PROOF: hosted's dblk_captured is not (Float64 | Int32 | String)" >&9
+    return 2
+  fi
+  if ! cmp -s "$WORK/dead_block.hosted.names" "$WORK/dead_block.port.names"; then
+    echo "decisive: the dead-block fixture's functions differ from hosted's"
+    return 1
+  fi
+}
+
+# What a narrowed-out branch (an `if` branch, the tail after it, a block, the callee flow after a yield or call it
+# leaves unbound) refuses on typed values is still the program's: hosted types that code and rejects each fixture;
+# the port must refuse it with hosted's message.
+dead_refusal_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/dead_refusal_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_refusal_build.log" 2>&1 || { body_build_failed "$WORK/dead_refusal_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_refusal_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local name message fixture rc
+  for name in after_yield after_call block captured output proc if else tail literal infer; do
+    case "$name" in
+      output) message="expected block to return Int32, not String" ;;
+      literal) message="undefined method 'nope' for Array(Int32)" ;;
+      infer) message="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says" ;;
+      *) message="undefined method 'nope' for Int32" ;;
+    esac
+    fixture="$REPO/bench/fixtures/bodies_dead_refuse_$name.iyi"
+    if "$IYI" build --no-codegen "$(native_path "$fixture")" > "$WORK/dead_refuse_$name.hosted.err" 2>&1 ||
+       ! grep -Fq "Error: $message" "$WORK/dead_refuse_$name.hosted.err"; then
+      echo "INVALID PROOF: hosted did not refuse bodies_dead_refuse_$name with \"$message\"" >&9
+      cat "$WORK/dead_refuse_$name.hosted.err" >&9
+      return 2
+    fi
+    rc=0
+    "$WORK/dead_refusal_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_refuse_$name.port$EXE" --pipeline typed --prelude > "$WORK/dead_refuse_$name.port.out" 2> "$WORK/dead_refuse_$name.port.err" || rc=$?
+    if ! expected_refusal "$rc" "$WORK/dead_refuse_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
+      echo "decisive: the port did not refuse bodies_dead_refuse_$name as hosted does (exit $rc)"
+      return 1
+    fi
+  done
+}
+
+# Literals and proc literals holding a value with no type, in a narrowed-out branch's block and the callee flow after
+# the yield it leaves unbound: hosted builds the fixture, and the port's build for the host's own target must run as
+# hosted's does (where the port has no target the host runs, the port must build it).
+dead_untyped_literals_at_expected() {
+  local target=() runs=1
+  case "$HOST_ID" in
+    darwin-arm64) ;;
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+    *) runs=0 ;;
+  esac
+  "$IYI" build -o "$WORK_NATIVE/dead_literals_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_literals_build.log" 2>&1 || { body_build_failed "$WORK/dead_literals_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_literals_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/bodies_dead_untyped_literals.iyi"
+  if ! ( cd "$WORK" && "$IYI" build --no-debug -o "$WORK_NATIVE/dead_literals_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_literals.hosted.err" 2>&1 ||
+     ! "$WORK/dead_literals_hosted$EXE" > "$WORK/dead_literals.hosted.out" 2>&1 || [ ! -s "$WORK/dead_literals.hosted.out" ]; then
+    echo "INVALID PROOF: hosted did not build and run the dead-literals fixture" >&9
+    cat "$WORK/dead_literals.hosted.err" "$WORK/dead_literals.hosted.out" >&9
+    return 2
+  fi
+  rm -f "$WORK/dead_literals_port$EXE"
+  if ! "$WORK/dead_literals_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_literals_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/dead_literals.port.err" 2>&1; then
+    echo "decisive: the port refused the dead-literals fixture: $(grep -m1 -E 'Error|BUG|panic|refused|undefined' "$WORK/dead_literals.port.err")"
+    return 1
+  fi
+  [ "$runs" = 1 ] || return 0
+  "$WORK/dead_literals_port$EXE" > "$WORK/dead_literals.port.out" 2>&1 || { echo "decisive: the port's dead-literals build failed to run"; return 1; }
+  if ! cmp -s "$WORK/dead_literals.hosted.out" "$WORK/dead_literals.port.out"; then
+    echo "decisive: the port's dead-literals build prints otherwise than hosted's"
+    return 1
+  fi
+}
+
+# Literals and proc literals with an untyped part in a narrowed-out `if` branch are typed from their other parts, as
+# hosted binds them, and widen the defs they reach: the functions both compilers emit must be the same
+# (`dtl_arr<DtlMod+>:(Array(Int32) | Int32)`), and the port's build for the host's own target must run as hosted's.
+dead_typed_literals_at_expected() {
+  local target=() runs=1 side
+  case "$HOST_ID" in
+    darwin-arm64) ;;
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+    *) runs=0 ;;
+  esac
+  "$IYI" build -o "$WORK_NATIVE/dead_typed_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_typed_build.log" 2>&1 || { body_build_failed "$WORK/dead_typed_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_typed_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/bodies_dead_typed_literals.iyi"
+  rm -f "$WORK/dead_typed_hosted.ll" "$WORK/dead_typed_port.ll" "$WORK/dead_typed_run$EXE"
+  if ! ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/dead_typed_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_typed.hosted.err" 2>&1 ||
+     ! "$WORK/dead_typed_hosted$EXE" > "$WORK/dead_typed.hosted.out" 2>&1 || [ ! -s "$WORK/dead_typed.hosted.out" ]; then
+    echo "INVALID PROOF: hosted did not build and run the dead-typed-literals fixture" >&9
+    cat "$WORK/dead_typed.hosted.err" "$WORK/dead_typed.hosted.out" >&9
+    return 2
+  fi
+  if ! "$WORK/dead_typed_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_typed_port.ll" --pipeline typed --prelude --emit ir > "$WORK/dead_typed.port.err" 2>&1; then
+    echo "decisive: the port refused the dead-typed-literals fixture: $(grep -m1 -E 'Error|BUG|panic|refused|undefined' "$WORK/dead_typed.port.err")"
+    return 1
+  fi
+  for side in hosted port; do
+    defined_names "$WORK/dead_typed_$side.ll" '*dtl_' > "$WORK/dead_typed.$side.names"
+  done
+  if ! grep -Fxq '*dtl_arr<DtlMod+>:(Array(Int32) | Int32)' "$WORK/dead_typed.hosted.names"; then
+    echo "INVALID PROOF: hosted did not widen dtl_arr with the narrowed-out branch's Array(Int32)" >&9
+    cat "$WORK/dead_typed.hosted.names" >&9
+    return 2
+  fi
+  if ! cmp -s "$WORK/dead_typed.hosted.names" "$WORK/dead_typed.port.names"; then
+    echo "decisive: the dead-typed-literals fixture's functions differ from hosted's"
+    diff -u "$WORK/dead_typed.hosted.names" "$WORK/dead_typed.port.names" >&9
+    return 1
+  fi
+  if ! "$WORK/dead_typed_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_typed_run$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/dead_typed.run.err" 2>&1; then
+    echo "decisive: the port did not build the dead-typed-literals fixture: $(grep -m1 -E 'Error|BUG|panic|refused|undefined' "$WORK/dead_typed.run.err")"
+    return 1
+  fi
+  [ "$runs" = 1 ] || return 0
+  "$WORK/dead_typed_run$EXE" > "$WORK/dead_typed.port.out" 2>&1 || { echo "decisive: the port's dead-typed-literals build failed to run"; return 1; }
+  if ! cmp -s "$WORK/dead_typed.hosted.out" "$WORK/dead_typed.port.out"; then
+    echo "decisive: the port's dead-typed-literals build prints otherwise than hosted's"
+    return 1
+  fi
+}
 
 
 strict_typing_at_expected() {
@@ -374,6 +626,72 @@ body_prove prove_mutation "virtual metaclass calls dispatch to concrete metaclas
 body_prove prove_mutation "an untyped unreachable tail does not erase returns" "$MAIN_VISITOR" \
   "      last_type = @program.no_return_type if dead_here && last_type.nil?" \
   "      nil" -- dead_return_tail_at_expected || status=1
+body_prove prove_mutation "a narrowed-out branch's untyped return does not widen the def" "$MAIN_VISITOR" \
+  "        if (rts = @return_types) && @dead_depth == 0" \
+  "        if rts = @return_types" -- dead_isa_jump_at_expected '*dead_isa_return<DeadMod+>:DeadMod+' || status=1
+body_prove prove_mutation "a narrowed-out branch's untyped next does not widen the block" "$MAIN_VISITOR" \
+  "      nts << value_t if value_t || @dead_depth == 0" \
+  "      nts << value_t" -- dead_isa_jump_at_expected '*dead_isa_next<DeadMod+>:Array(DeadMod+)' || status=1
+body_prove prove_mutation "a narrowed-out branch's untyped break does not widen the call" "$MAIN_VISITOR" \
+  "      bts << value_t if value_t || @dead_depth == 0" \
+  "      bts << value_t" -- dead_isa_jump_at_expected '*dead_isa_break<DeadMod+>:Nil' || status=1
+body_prove prove_mutation "a callee first typed from a narrowed-out branch is typed on its own" "$MAIN_VISITOR" \
+  "    @dead_depth = 0" \
+  "    @dead_depth = old_dead_depth" -- dead_first_callee_at_expected || status=1
+body_prove prove_mutation "a block a narrowed-out branch writes may leave its yield untyped" "$MAIN_VISITOR" \
+  "    body_type = child_type(blk.body) unless body_type || blk_dead_extra > 0" \
+  "    body_type = child_type(blk.body) unless body_type" -- dead_block_at_expected || status=1
+body_prove prove_mutation "a captured block a narrowed-out branch writes keeps its declared output" "$MAIN_VISITOR" \
+  "                if block_type.nil? && @dead_depth > 0" \
+  "                if false" -- dead_block_at_expected || status=1
+body_prove prove_mutation "what a narrowed-out block or the flow after it refuses is still refused" "$MAIN_VISITOR" \
+  "    nodes.each_with_index { |refused, index| refuse_live(refused, messages[index]) }" \
+  "    nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a captured block's body must fit its declared output" "$MAIN_VISITOR" \
+  "                    unless expected.is_a?(VoidType) || return_fits?(bt, expected)" \
+  "                    unless true" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a proc literal a narrowed-out block writes still refuses what its body refused" "$MAIN_VISITOR" \
+  "    inner.surface_dead_refusals(0) if @dead_depth > 0" \
+  "    nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "an untyped typeof leaves its generic untyped, not refused" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  "  return if arg.is_a?(TypeOf)" \
+  "  nil" -- dead_untyped_literals_at_expected || status=1
+body_prove prove_mutation "a proc literal a narrowed-out branch writes reads its untyped locals as no type" "$MAIN_VISITOR" \
+  "      inner.untyped_locals = @untyped_locals.dup" \
+  "      nil" -- dead_untyped_literals_at_expected || status=1
+body_prove prove_mutation "a narrowed-out branch's proc literal with an untyped body is a NoReturn proc, not refused" "$MAIN_VISITOR" \
+  "    body_type = @program.no_return_type if body_type.nil? && @dead_depth > 0" \
+  "    nil" -- dead_untyped_literals_at_expected || status=1
+body_prove prove_mutation "a local untyped on both paths of an if stays untyped after it" "$MAIN_VISITOR" \
+  "      merged_untyped[name] = reason if else_unreachable || (!then_unreachable && else_untyped.has_key?(name))" \
+  "      nil" -- dead_untyped_literals_at_expected || status=1
+body_prove prove_mutation "a local untyped past an if whose then branch returns stays untyped" "$MAIN_VISITOR" \
+  "        merged_untyped[name] = reason unless keys.includes?(name)" \
+  "        nil" -- dead_untyped_literals_at_expected || status=1
+# The block a narrowed-out branch passes stays narrowed out while its live callee yields it: typed live, its proc
+# literals (`->{ t }`) would read the narrowed-out `t` as never assigned. (sem_bodies_narrowed_block_capture's `other`
+# no longer tells: a local narrowed out on the path past its `if`s now reads as no type there too.)
+body_prove prove_mutation "a yielded block keeps its writer's narrowed-out branch" "$MAIN_VISITOR" \
+  "      @dead_depth = @dead_depth + owner.dead_depth" \
+  "      @dead_depth = old_yield_dead_depth" -- dead_untyped_literals_at_expected || status=1
+body_prove prove_mutation "a narrowed-out if branch still refuses what it refused on typed values" "$MAIN_VISITOR" \
+  "    surface_dead_refusals(then_mark) if then_dead" \
+  "    nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a narrowed-out else branch still refuses what it refused on typed values" "$MAIN_VISITOR" \
+  "    surface_dead_refusals(else_mark) if else_dead" \
+  "    nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a narrowed-out branch's typeof has the type of its typed expressions" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  "  return false if types.empty? || !(complete || visitor.dead?)" \
+  "  return false if types.empty? || !complete" -- dead_typed_literals_at_expected || status=1
+body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
+  "      if @dead_depth > 0 && @speculation.depth == 0" \
+  "      if false" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "the tail after a narrowed-out branch's returning if still refuses what it refused" "$MAIN_VISITOR" \
+  "        surface_dead_refusals(dead_mark)" \
+  "        nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a narrowed-out block a callee yields from its own block may stay untyped" "$MAIN_VISITOR" \
+  "      if final_blk_t = ((written_dead || untyped_reason?(blk).nil?) ? type_of?(blk) : child_type(blk))" \
+  "      if final_blk_t = child_type(blk)" -- dead_typed_literals_at_expected || status=1
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \
@@ -523,28 +841,22 @@ body_prove prove_mutation "a super target in a generic parent is named by the un
   '      @return_owner = super_owner(rec_type, @program.def_owner(target_def)) || rec_type' \
   '      @return_owner = @program.def_owner(target_def) || rec_type' -- return_mismatch_mutant_at_expected \
   bodies_return_super_generic 'method BodiesSuperGenericBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
-body_prove prove_mutation "a super target in a generic parent reads its declared type in the child" "$MAIN_VISITOR" \
-  '      contract_owner = @return_owner.as(Type) if @return_owner.is_a?(GenericClassInstanceType)' \
-  '      nil' -- return_mismatch_mutant_at_expected \
+# A super target in a generic parent reads its declared type, at the body and at a `return`, in the parent's instance
+# as any inherited def does: the instance is among the class's parents (BodiesSuperGenericKid <
+# BodiesSuperGenericBase(Int32)), and the def's generic is found there (inherited_body_instance, proven in
+# selfhost_pipeline section 4l). The mutant leaves the bare generic as the superclass, through which `T` is not
+# bound: `must return T`.
+body_prove prove_mutation "a non-generic class under a generic instance keeps the bare generic as its superclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if node.superclass.is_a?(Generic) && @program.merge_hook.nil?' \
+  '      if type.is_a?(GenericClassType) && node.superclass.is_a?(Generic) && @program.merge_hook.nil?' -- return_mismatch_mutant_at_expected \
   bodies_return_super_generic 'method BodiesSuperGenericBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
-body_prove prove_mutation "a return in a super target in a generic parent reads its declared type in the child" "$MAIN_VISITOR" \
-  '        contract_owner = @return_owner.is_a?(GenericClassInstanceType) ? @return_owner : @scope' \
-  '        contract_owner = @scope' -- return_mismatch_mutant_at_expected \
-  bodies_return_super_generic_return 'method BodiesSuperReturnBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
-# Through a non-generic class into a generic grandparent the receiver's own scope does not see `T`: the
-# provisional type registered before the body is read in the ancestor's instance too (hosted: `method
-# BodiesSuperGrandBase(Int32)#label must return Int32`; read in the child the port stops on `undefined constant T`).
-body_prove prove_mutation "a super target's provisional type is read in the child" "$MAIN_VISITOR" \
-  '        provisional = return_contract(declared, contract_owner, target_def)' \
-  '        provisional = return_contract(declared, rec_type, target_def)' -- return_mismatch_mutant_at_expected \
-  bodies_return_super_grandparent 'method BodiesSuperGrandBase(Int32)#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a def in a module file is named as an instance method" "$MAIN_VISITOR" \
   '                  "#{owner.full_name}.#{definition.name}"' \
   '                  "#{owner.full_name}##{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_unit 'method BodiesReturnUnit.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a return in a block names the yielding method's receiver" "$MAIN_VISITOR" \
-  '        @return_owner = owner.return_owner' \
-  '        nil' -- return_mismatch_mutant_at_expected \
+  '      @return_owner = owner.return_owner' \
+  '      nil' -- return_mismatch_mutant_at_expected \
   bodies_return_block 'method BodiesBlockOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a private top-level def is named as a public one" "$MAIN_VISITOR" \
   '                  "#{File.expand_path(loc.filename)}.#{definition.name}"' \

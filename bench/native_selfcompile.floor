@@ -9,12 +9,14 @@ src/compiler/backend/native.iyi verify
 src/compiler/command/daemon.iyi declarations
 src/compiler/command/driver.iyi verify
 src/compiler/command/execute.iyi verify
+src/compiler/command/test_runner.iyi verify
 src/compiler/compiler.iyi verify
 src/compiler/exception_handlers.iyi verify
 src/compiler/foundation/enums.iyi verify
 src/compiler/foundation/errors.iyi verify
 src/compiler/foundation/location.iyi verify
 src/compiler/foundation/string_pool.iyi verify
+src/compiler/foundation/working_dir.iyi verify
 src/compiler/ir/builder.iyi verify
 src/compiler/ir/function.iyi verify
 src/compiler/ir/inst.iyi verify

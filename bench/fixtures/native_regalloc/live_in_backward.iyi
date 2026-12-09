@@ -1,0 +1,12 @@
+module live_in_backward
+
+def late(n : Int64) : Int64
+  x = n * 7_i64
+  a1 = n * 3_i64
+  a2 = a1 + 5_i64
+  s = a2 * a1
+  x + s
+end
+
+puts "#{late(4_i64)}"
+puts "#{late(-9_i64)}"

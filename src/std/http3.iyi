@@ -903,7 +903,9 @@ pub class Http3Server
     @server.local_port
   end
 
-  # Serves up to *connections* connections, or until closed.
+  # Serves up to *connections* connections, or until closed. A connection accepted
+  # while stopping gets a GOAWAY first. One accepted once closing has begun is closed
+  # with H3_NO_ERROR at once.
   def serve(connections : Int32? = nil, &handler : Request -> Response) : Nil | Cancelled
     @server.serve(connections: connections) do |transport|
       if @closing
@@ -921,11 +923,13 @@ pub class Http3Server
     end
   end
 
-  # Stops the server. Each live connection gets a GOAWAY, the requests already
-  # accepted get drain_ms to finish, then each connection closes with H3_NO_ERROR
-  # and the tasks still running on it are cancelled, so their blocking calls answer
-  # Cancelled. The QUIC server then stops accepting. Stop returns once no connection
-  # is served, or 500 ms after the close, whichever comes first.
+  # Stops the server. Each live connection gets a GOAWAY, and the requests already
+  # accepted get drain_ms to finish. Within that same deadline each live connection,
+  # one at a time, has its control stream and written response bytes flushed. Then
+  # each connection closes with H3_NO_ERROR, and the tasks still running on it are
+  # cancelled, so their blocking calls answer Cancelled. The QUIC server then stops
+  # accepting. Stop returns once no connection is served, or 500 ms after the close,
+  # whichever comes first.
   def stop : Nil
     @stopping = true
     @live.each { |_, connection| connection.goaway }

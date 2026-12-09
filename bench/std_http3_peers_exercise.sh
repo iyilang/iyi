@@ -25,6 +25,13 @@ case "$(uname -s)" in
     REPO="$(cygpath -m "$REPO")"
     WORK="$(cygpath -m "$WORK")"
     PSEP=';'
+    # run_deadline starts its command from Python, and Windows cannot start
+    # bin/iyi from there: it is a shell script that only execs this binary.
+    case "$IYI" in
+      */bin/iyi)
+        if [ -x "${IYI%/bin/iyi}/.build/iyi.exe" ]; then IYI="$(cygpath -m "${IYI%/bin/iyi}/.build/iyi.exe")"; fi
+        ;;
+    esac
     ;;
   *) PSEP=':' ;;
 esac
@@ -34,10 +41,15 @@ run_deadline() {
   local seconds="$1" label="$2"
   shift 2
   python3 - "$seconds" "$label" "$@" <<'PY'
+import os
 import subprocess
 import sys
+command = sys.argv[3:]
+# Windows is handed the exact file: for `-o NAME` the compiler writes NAME.exe there.
+if os.name == "nt" and not os.path.splitext(command[0])[1] and os.path.isfile(command[0] + ".exe"):
+    command[0] += ".exe"
 try:
-    result = subprocess.run(sys.argv[3:], timeout=int(sys.argv[1]))
+    result = subprocess.run(command, timeout=int(sys.argv[1]))
 except subprocess.TimeoutExpired:
     print(f'{sys.argv[2]}: deadline expired', file=sys.stderr, flush=True)
     sys.exit(124)

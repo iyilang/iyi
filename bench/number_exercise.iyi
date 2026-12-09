@@ -366,5 +366,17 @@ assert_true(big * 2 == 2 * big, "number: the operands swap")
 small = 200_u8
 assert_str("#{typeof(55 + small)}", "UInt8", "number: a literal takes a byte's type")
 assert_true(18446744073709551615_u64 & 4294967295 == 4294967295_u64, "number: a literal past Int32 takes a UInt64's type")
+# A tree of unsuffixed literals takes the other operand's type as one literal
+# does, so the steps compute in it: `24 * 60 * 60 * 1000 * 1000` is past Int32.
+assert_str("#{typeof(60 * 60 * big)}", "Int64", "number: a literal tree takes the other operand's type")
+assert_str("#{typeof(big * (60 * 60))}", "Int64", "number: a literal tree on the right takes the left's type")
+assert_true(60 * 60 * big == 10_800_000_000_000_i64, "number: 60 * 60 * big does not overflow")
+one = 1_i64
+assert_true(24 * 60 * 60 * 1000 * 1000 * one == 86_400_000_000_i64, "number: a tree past Int32 folds in Int64")
+assert_str("#{typeof(60 * 60)}", "Int32", "number: a literal tree alone keeps its own type")
+# A literal left of a union takes its one integer type.
+mixed = big || 1.5
+assert_str("#{typeof(2 * mixed)}", "(Float64 | Int64)", "number: a literal left of a union takes its integer type")
+assert_true(2 * mixed == 6_000_000_000_i64, "number: 2 * a union holding big does not overflow")
 
 puts "all number checks passed"

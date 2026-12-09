@@ -675,11 +675,40 @@ describe "Semantic: iyi" do
         inject_primitives: true, filename: "prog.iyi"
     end
 
-    it "counts a suffix as a type" do
+    it "counts a suffix as a type, and names the other suffix as the conversion" do
       assert_error "rounds = 3; 9_i64 * rounds",
-        "`Int64 * Int32`: integer operands of different types; convert one: `9_i64 * rounds.to_i64`, or `9_i64.to_i32 * rounds`",
+        "`Int64 * Int32`: integer operands of different types; convert one: `9_i64 * rounds.to_i64`, or `9_i32 * rounds`, or drop the suffix: `9 * rounds`",
         inject_primitives: true, filename: "prog.iyi"
       assert_error "2_i32 * 3_i64", "`Int32 * Int64`: integer operands of different types",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "gives a tree of unsuffixed literals the other operand's type, on either side" do
+      assert_type("x = 1_i64; 60 * 60 * x", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("x = 1_i64; x * (60 * 60)", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("x = 1_i64; (2) * x", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("x = 1_i64; x * (1 - 24 * 60)", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("x = 1_u8; x + 2 * 3", inject_primitives: true, filename: "prog.iyi") { uint8 }
+    end
+
+    it "folds a literal tree in the other operand's type, past Int32" do
+      assert_type("x = 1_i64; 24 * 60 * 60 * 1000 * 1000 * x", inject_primitives: true, filename: "prog.iyi") { int64 }
+    end
+
+    it "keeps a tree of literals alone at its own type" do
+      assert_type("60 * 60", inject_primitives: true, filename: "prog.iyi") { int32 }
+    end
+
+    it "refuses a literal tree whose value the other operand's type does not hold, naming the value" do
+      assert_error "x = 1_u8; x + 200 * 2",
+        "`200 * 2` is 400, which doesn't fit in an UInt8, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "x = 1_i8; x + 200 * 2", "200 doesn't fit in an Int8, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "quotes a literal that does not fit as written" do
+      assert_error "x = 1_u8; x + 0x1ff", "0x1ff doesn't fit in an UInt8, the type of the other operand of `+`",
         inject_primitives: true, filename: "prog.iyi"
     end
 
@@ -699,6 +728,17 @@ describe "Semantic: iyi" do
       assert_error "x = 1 || 1_i64; y = 2_i64; x + y", "integer operands of different types; narrow the union",
         inject_primitives: true, filename: "prog.iyi"
       assert_type("x = 1 || 1_i64; x + 1", inject_primitives: true, filename: "prog.iyi") { union_of(int32, int64) }
+    end
+
+    it "gives a literal left of a union the union's one integer type" do
+      assert_type("z = 1.5 || 2_i64; 2 * z", inject_primitives: true, filename: "prog.iyi") { union_of(float64, int64) }
+      assert_type("z = 1.5 || 2_i64; 2 * 3 * z", inject_primitives: true, filename: "prog.iyi") { union_of(float64, int64) }
+    end
+
+    it "refuses a literal left of a union of two integer types, saying why" do
+      assert_error "z = 1 || 2_i64; 2 * z",
+        "`2 * (Int32 | Int64)`: an integer literal left of a union takes one type, and the union has 2 integer types (Int32, Int64)",
+        inject_primitives: true, filename: "prog.iyi"
     end
 
     it "leaves comparisons and shifts alone" do

@@ -471,6 +471,40 @@ for return_case in \
     status=1
   fi
 done
+# The integer operand rule (SPEC.md, "0.1.0", item 3) in both compilers (#320): a tree of unsuffixed literals takes the
+# other operand's type, a value past Int64 fits a UInt128, and a literal left of a union takes its one integer type
+# (bodies_int_operands.iyi, typed by declared locals); a tree's value past the type, a literal as written, a literal
+# left of two integer types and a suffixed literal's hint are refused in one text.
+int_operands="$REPO_NATIVE/bench/fixtures/bodies_int_operands.iyi"
+if ! "$IYI" build --no-codegen "$int_operands" > "$WORK/int_operands.hosted.log" 2>&1; then
+  echo "  FAIL: hosted refused bodies_int_operands"
+  cat "$WORK/int_operands.hosted.log"
+  status=1
+fi
+if ! "$WORK/leaf_bad.compiler$EXE" "$int_operands" -o "$WORK_NATIVE/int_operands.native" --pipeline typed --prelude --probe-phase > "$WORK/int_operands.port.log" 2>&1; then
+  echo "  FAIL: port refused bodies_int_operands"
+  cat "$WORK/int_operands.port.log"
+  status=1
+fi
+for int_case in \
+  'bodies_int_tree_fit;`200 * 2` is 400, which doesn'"'"'t fit in an UInt8, the type of the other operand of `+`' \
+  'bodies_int_written;0x1ff doesn'"'"'t fit in an UInt8, the type of the other operand of `+`' \
+  'bodies_int_union_left;`2 * (Int32 | Int64)`: an integer literal left of a union takes one type, and the union has 2 integer types (Int32, Int64); whichever it takes, another member meets it as integer operands of different types. Narrow the union to one integer type first' \
+  'bodies_int_suffix_hint;`Int64 * Int32`: integer operands of different types; convert one: `9_i64 * rounds.to_i64`, or `9_i32 * rounds`, or drop the suffix: `9 * rounds`'; do
+  IFS=';' read -r int_fixture int_line <<< "$int_case"
+  if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$int_fixture.iyi" > "$WORK/$int_fixture.hosted.log" 2>&1 ||
+     ! grep -Fxq "Error: $int_line" "$WORK/$int_fixture.hosted.log"; then
+    echo "  FAIL: hosted did not refuse $int_fixture with its message"
+    cat "$WORK/$int_fixture.hosted.log"
+    status=1
+  fi
+  if "$WORK/leaf_bad.compiler$EXE" "$REPO_NATIVE/bench/fixtures/$int_fixture.iyi" -o "$WORK_NATIVE/$int_fixture.native" --pipeline typed --prelude --probe-phase > "$WORK/$int_fixture.port.log" 2>&1 ||
+     ! grep -Fxq "iyi: panic: $int_line" "$WORK/$int_fixture.port.log"; then
+    echo "  FAIL: port did not refuse $int_fixture with hosted's message"
+    cat "$WORK/$int_fixture.port.log"
+    status=1
+  fi
+done
 return_mismatch_mutant_at_expected() {
   "$IYI" build -o "$WORK_NATIVE/return_mut$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/return_mut.build.log" 2>&1 || { body_build_failed "$WORK/return_mut.build.log"; return $?; }
   return_mismatch_at_expected "$WORK/return_mut$EXE" "$@"

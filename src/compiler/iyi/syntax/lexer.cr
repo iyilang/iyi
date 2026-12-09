@@ -1480,6 +1480,9 @@ module Iyi
 
       # Sanitize string (or convert to decimal unless number is in base 10)
       pos_before_suffix = current_pos - suffix_size
+      # iyi: the digits as written where the value reads otherwise (`0xffffffff`,
+      # `1_000`), for a message that quotes the literal.
+      @token.number_written = base != 10 || has_underscores ? string_range(start, pos_before_suffix) : nil
       raw_number_string = string_range(pos_after_prefix, pos_before_suffix)
       if base == 10
         raw_number_string = raw_number_string.delete('_') if has_underscores

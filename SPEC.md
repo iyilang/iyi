@@ -64,7 +64,7 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 37,361 lines, of which 4,785 are the library held to the 4,785 ceiling (7,694 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 157,292 lines of Crystal |
+| hosted compiler | 157,613 lines of Crystal |
 | artifact format | `.iyimod` v65, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -352,6 +352,63 @@ divisor was checked to avoid, with the overflow beside it left unchecked.
 Both are panics with names now, and the minimum `% -1` answers the zero it
 mathematically is. `bench/number_exercise.sh` holds all of it, with a proof
 that asks for SIGFPE itself to show the guard is load-bearing.
+
+**And integers of two types have no winner.** Crystal gives the left operand's
+type to `+`, `-`, `*` and the rest, so swapping the operands of a commutative
+operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
+`Int64` and `2 * big` an `Int32` that type-checked and then panicked with
+"arithmetic overflow" (#320). In an iyi file the rule is Go's and Rust's:
+
+- An integer literal written without a suffix takes the other operand's
+  integer type, on either side: `2 * big` and `big * 2` are both `Int64`, and
+  `small_u8 + 1` is a `UInt8`. A literal that type does not hold is a compile
+  error naming both, the literal as written (`0x1ff doesn't fit in an
+  UInt8`). Of two such literals the right one takes the left's type where it
+  fits, so `2 * 3000000000` is an `Int64`.
+- So does a tree of them: unsuffixed literals joined by `+ - * // % &+ &- &*
+  & | ^`, unary minus and parentheses, as in `60 * 60 * secs`, `24 * 60 * 60 *
+  n`, `1024 * 1024 * size` and `(2) * secs`. The whole tree takes the other
+  operand's type, as a Go constant expression or a Rust literal does, and its
+  value is folded in that type at compile time, every step of it, so
+  `24 * 60 * 60 * 1000 * 1000 * n` with an `Int64` `n` does not overflow, and
+  `x_u8 + 200 * 2` is refused naming the value: "`200 * 2` is 400, which
+  doesn't fit in an UInt8". `/` answers a float and `**` does not fold, so
+  neither is part of a tree. A tree alone keeps its own type: `60 * 60` is an
+  `Int32`.
+- A suffix is a type. `9_i64 * rounds`, with `rounds` an `Int32`, is two typed
+  operands, as it is in Rust; taking the literal as untyped would have made it
+  an `Int32`, the very overflow this rule removes, and two lines of the bench
+  (`parallel_exercise`, `ct_timing`) were written exactly so. The lexer keeps
+  whether a suffix was written, so `2_i32` is typed and `3000000000`, an
+  `Int64` with no suffix, is not, and the printer writes a literal back the
+  way it was written, which is how a body travels in an artifact. The rule
+  asks where a body was written, not which file it was read from, so a body
+  read from an `.iyimod` follows it as its source does.
+- Two typed operands of different types, in width or in signedness, are a
+  compile error in `+ - * / // % ** &+ &- &* & | ^` and their compound
+  assignments, naming both types and both conversions: "`Int32 * Int64`:
+  integer operands of different types; convert one: `a.to_i64 * b`, or `a *
+  b.to_i32`". A suffixed literal is converted by its suffix: `9_i32 *
+  rounds`, or the suffix dropped.
+- A union is checked member by member, since it reaches each member's method:
+  `(Int32 | Int64) + Int64` is refused. A literal (or a tree) on its right
+  only has to fit every integer member, because each member's method answers
+  its own type. On its left the literal's own method is the one reached, so
+  it takes the union's integer type: with `z : Float64 | Int64`, `2 * z` is
+  `Float64 | Int64` as `z * 2` is. A union of two integer types leaves the
+  literal none to take, since either would meet the other member as two
+  typed operands, and the refusal says so.
+
+Shifts are left alone, because the count may be any integer and does not
+decide the result; so are comparisons, which answer a `Bool` and cannot
+overflow, and mixing an integer with a float. A `.cr` file, and a program
+built with `--prelude empty`, keep Crystal's rule, as the refusals of
+`rescue` and `ensure` do. Moving the repository to the rule changed 70 lines,
+each an explicit conversion; the samples' `collatz_steps` was one of the
+programs the old rule broke (`3 * n + 1` was an `Int32` for an `Int64` `n`),
+and `std/debug`'s DWARF reader masked an `Int32` with `0xffffffff_i64`, which
+left it an `Int32`, so the 64-bit unit's marker never matched and a length
+past 2 GiB read negative.
 
 **And a value type owes an `==` before it owes a `hash`.** The requirement
 runs one way: equal values must hash equally, because a `Hash` finds a key
@@ -1094,9 +1151,9 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 157,292 lines, Crystal, forked |
+| Compiler | 24,984 lines, **written in Crystal** | 157,613 lines, Crystal, forked |
 | Library | 8,161 lines (3,551 of it core) | 37,361-line own prelude + 131,337 in std |
-| Specs | 21,146 lines | 18,419 for iyi |
+| Specs | 21,146 lines | 18,539 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
 | Own status line | *"pre-alpha: we are still designing the language"* | design largely settled, 0.2.0 released, a language written in it |

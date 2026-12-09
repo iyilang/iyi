@@ -1,0 +1,3 @@
+# A tree of literals whose value the other operand's type does not hold is refused, the value named (#320).
+small = 1_u8
+puts small + 200 * 2

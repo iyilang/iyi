@@ -604,12 +604,14 @@ pub class NumberLiteral < ASTNode
   # Written with a suffix (hosted NumberLiteral#suffixed?): one written without takes the other operand's integer type
   # in an iyi file, and the kind cannot say which it was (`2` and `2_i32` are both `i32`).
   property suffixed : Bool
+  # Hosted NumberLiteral#written: the literal as written, where its value reads otherwise (`0xffffffff`, `1_000`).
+  property written : String?
 
-  def initialize(@value : String, @kind : NumberKind = NumberKind::I32, @suffixed : Bool = false)
+  def initialize(@value : String, @kind : NumberKind = NumberKind::I32, @suffixed : Bool = false, @written : String? = nil)
   end
 
   def clone_without_location : self
-    NumberLiteral.new(@value, @kind, @suffixed)
+    NumberLiteral.new(@value, @kind, @suffixed, @written)
   end
 
   # Hosted NumberLiteral.unsuffixed_integer_kind: the kind the lexer gives *value* written with no suffix, nil when a

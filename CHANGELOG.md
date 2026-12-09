@@ -938,17 +938,28 @@
   and then panicked with "arithmetic overflow" while `big * 2` was fine. In
   an iyi file a literal written without a suffix now takes the other
   operand's type on either side, and a literal that type does not hold is a
-  compile error (`300 doesn't fit in an UInt8`). Two typed operands of
-  different types, a suffixed literal included (`9_i64 * rounds`), are a
-  compile error that names both conversions; a union is checked member by
-  member. Shifts, comparisons, integer-float mixing, `.cr` files and
+  compile error quoting it as written (`0x1ff doesn't fit in an UInt8`). A
+  tree of such literals does the same, as a Go constant expression does:
+  `60 * 60 * secs`, `24 * 60 * 60 * n` and `(2) * secs` take the type of
+  `secs` or `n`, folded in it at compile time, so a step past it is refused
+  naming the value ("`200 * 2` is 400, which doesn't fit in an UInt8"), and
+  `60 * 60` alone stays an `Int32`. Two typed operands of different types, a
+  suffixed literal included (`9_i64 * rounds`), are a compile error that
+  names both conversions, a suffixed literal's as another suffix (`9_i32 *
+  rounds`). A union is checked member by member: a literal right of it fits
+  every integer member, and a literal left of it takes its one integer type
+  (`2 * z` with `z : Float64 | Int64`) or is refused when it has two. The
+  rule asks where a body was written, so a body read from an `.iyimod`
+  follows it too. Shifts, comparisons, integer-float mixing, `.cr` files and
   `--prelude empty` programs are unchanged. The printer writes a literal back
   the way it was written (`2_i32` keeps its suffix, `3000000000` gains none),
   which is how a body travels in an artifact. Migration: convert one operand
-  where the compiler asks, as its message spells (`total + n.to_i64`); the
-  repository needed 70 such lines, and the rule fixed `samples/iyi/cores.iyi`'s
-  `collatz_steps` and `std/debug`'s 64-bit DWARF unit check (SPEC.md, "0.1.0",
-  item 3). Reported by @Lillevang.
+  where the compiler asks, as its message spells (`total + n.to_i64`); a
+  constant written as a tree of literals needs nothing. The left operand's
+  type used to be the result's, so swapping the operands changed the type;
+  the repository needed 70 such lines, and the rule fixed
+  `samples/iyi/cores.iyi`'s `collatz_steps` and `std/debug`'s 64-bit DWARF
+  unit check (SPEC.md, "0.1.0", item 3). Reported by @Lillevang.
 
 - **The body-typing checks run as three independently runnable gates.**
   The second gate's checks and mutation proofs are split between parts 2

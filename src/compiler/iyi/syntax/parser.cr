@@ -1568,7 +1568,7 @@ module Iyi
         parse_annotation
       when .number?
         @wants_regex = false
-        node_and_next_token NumberLiteral.new(@token.value.to_s, @token.number_kind, @token.number_suffixed?)
+        node_and_next_token NumberLiteral.new(@token.value.to_s, @token.number_kind, @token.number_suffixed?, @token.number_written)
       when .char?
         node_and_next_token CharLiteral.new(@token.value.as(Char))
       when .string?, .delimiter_start?

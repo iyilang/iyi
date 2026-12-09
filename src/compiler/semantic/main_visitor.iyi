@@ -41,6 +41,7 @@ import compiler/types/lookup::{LookupError}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
 import compiler/semantic/match::{CallSignature, CallMatch}
 import compiler/semantic/match::{Match, NumericAutocast}
+import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathValue}
 import compiler/semantic/method_lookup::{ArmWalk, Matches, MethodLookup}
 import compiler/semantic/cover::{CallCover}
 import compiler/semantic/call::{CallRecalculation}
@@ -7036,13 +7037,13 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted call.cr iyi_check_integer_operands (SPEC.md, "0.1.0", item 3): in an iyi file, integer operands of two
-  # different types have no winner in an arithmetic or bitwise operator. A literal takes the other operand's type, a
-  # literal right of a union only has to fit each member, and two typed operands are refused with the conversion
-  # named. Shifts and comparisons are not checked. False after a refusal.
+  # different types have no winner in an arithmetic or bitwise operator. A literal (or a tree of them) takes the other
+  # operand's type, a literal right of a union only has to fit each member, a literal left of a union takes its one
+  # integer type, and two typed operands are refused with the conversion named. Shifts and comparisons are not checked.
+  # False after a refusal.
   def integer_operands_agree(node : Call) : Bool
-    obj = node.obj
-    return true if obj.nil? || node.args.size != 1 || node.named_args || node.block || node.block_arg
-    return true unless integer_operator?(node.name)
+    return true unless integer_rule?(node)
+    obj = node.obj.as(ASTNode)
     arg = node.args[0]
     obj_found = child_type(obj)
     arg_found = child_type(arg)
@@ -7054,19 +7055,16 @@ pub class MainVisitor < TypeNodeHost
     return true if obj_type.object_id == arg_type.object_id
     plain = integer_type?(obj_type) && integer_type?(arg_type)
     return true unless plain || obj_type.is_a?(UnionType) || arg_type.is_a?(UnionType)
-    return true unless @program.iyi_prelude?
-    loc = node.location
-    return true if loc.nil? || !loc.filename.ends_with?(".iyi")
 
     obj_literal = unsuffixed_literal(obj)
     arg_literal = unsuffixed_literal(arg)
     unless plain
-      return integer_union_operands_agree(node, obj_type, arg_literal, arg_type)
+      return integer_union_operands_agree(node, obj, obj_type, obj_literal, arg, arg_type)
     end
     # Two literals: the right one takes the left's type where it fits, so `3000000000 * 2` and `2 * 3000000000` are
     # both `Int64`.
     if lit = arg_literal
-      if obj_literal.nil? || NumericAutocast.value_fits?(lit, obj_type)
+      if obj_literal.nil? || literal_fit_error(lit, obj_type).nil?
         return adopt_integer_type(node, lit, obj_type)
       end
     end
@@ -7074,6 +7072,149 @@ pub class MainVisitor < TypeNodeHost
       return adopt_integer_type(node, lit, arg_type)
     end
     refuse(node, mixed_integer_message(node, obj, obj_type, arg, arg_type))
+  end
+
+  # Hosted Call#iyi_integer_rule?: an arithmetic or bitwise operator with one argument, in an iyi file built with
+  # iyi's prelude.
+  def integer_rule?(node : Call) : Bool
+    return false if node.obj.nil? || node.args.size != 1 || node.named_args || node.block || node.block_arg
+    case node.name
+    when "+", "-", "*", "/", "//", "%", "**", "&+", "&-", "&*", "&", "|", "^"
+      return false unless @program.iyi_prelude?
+      loc = node.location
+      !loc.nil? && loc.filename.ends_with?(".iyi")
+    else
+      false
+    end
+  end
+
+  # Hosted Call#iyi_literal_tree?: integer literals written without a suffix, through the operators a constant folds,
+  # unary minus and parentheses around one expression (`60 * 60`, `-(24 * 60)`, `(2)`). `/` answers a float and `**`
+  # does not fold, so neither is in a tree.
+  def literal_tree?(node : ASTNode) : Bool
+    if node.is_a?(NumberLiteral)
+      literal = node.as(NumberLiteral)
+      return !literal.suffixed && (literal.kind.signed? || literal.kind.unsigned?)
+    end
+    if node.is_a?(Expressions)
+      expressions = node.as(Expressions).expressions
+      return expressions.size == 1 && literal_tree?(expressions[0])
+    end
+    return false unless node.is_a?(Call)
+    call = node.as(Call)
+    obj = call.obj
+    return false if obj.nil? || call.named_args || call.block || call.block_arg
+    if call.args.size == 0
+      return call.name == "-" && literal_tree?(obj.as(ASTNode))
+    end
+    return false unless call.args.size == 1
+    case call.name
+    when "+", "-", "*", "//", "%", "&+", "&-", "&*", "&", "|", "^"
+      literal_tree?(obj.as(ASTNode)) && literal_tree?(call.args[0])
+    else
+      false
+    end
+  end
+
+  # Hosted Call#iyi_literal_tree_operand: before the operands are typed, the operand that is a literal tree other than
+  # a single literal, which visit_call types after the other operand. Two trees take the widest kind among their
+  # literals where the whole folds in it, and nothing waits.
+  def literal_tree_operand(node : Call) : ASTNode?
+    return nil unless integer_rule?(node)
+    obj = node.obj.as(ASTNode)
+    arg = node.args[0]
+    obj_tree = literal_tree?(obj)
+    arg_tree = literal_tree?(arg)
+    if obj_tree && arg_tree
+      widen_literal_trees(node) unless obj.is_a?(NumberLiteral) && arg.is_a?(NumberLiteral)
+      return nil
+    end
+    return obj if obj_tree && !obj.is_a?(NumberLiteral)
+    return arg if arg_tree && !arg.is_a?(NumberLiteral)
+    nil
+  end
+
+  def widen_literal_trees(node : Call) : Nil
+    literals = [] of NumberLiteral
+    tree_literals(node, literals)
+    kind = NumberKind::I32
+    literals.each do |literal|
+      if literal.kind == NumberKind::U64 || (literal.kind == NumberKind::I64 && kind != NumberKind::U64)
+        kind = literal.kind
+      end
+    end
+    return unless literal_fit_error(node, type_from_literal_kind(kind)).nil?
+    literals.each { |literal| literal.kind = kind }
+  end
+
+  # Hosted Call#iyi_type_literal_tree: the literal tree *tree*, not yet typed, takes the type of the other operand,
+  # typed already: an integer type, or the one integer type of a union right of the tree. False after a refusal.
+  def type_literal_tree(node : Call, tree : ASTNode, other : Type?) : Bool
+    return true if other.nil?
+    found = other.as(Type)
+    found = @program.remove_alias(found) if found.is_a?(AliasType)
+    target : Type? = nil
+    if integer_type?(found)
+      target = found
+    elsif found.is_a?(UnionType) && tree.object_id == node.obj.as(ASTNode).object_id
+      members = integer_members(found)
+      target = members[0] if members.size == 1
+    end
+    return true if target.nil?
+    if error = literal_fit_error(tree, target.as(Type))
+      return refuse(tree, "#{error}, the type of the other operand of `#{node.name}`")
+    end
+    literals = [] of NumberLiteral
+    tree_literals(tree, literals)
+    kind = integer_kind(target.as(Type))
+    literals.each { |literal| literal.kind = kind }
+    true
+  end
+
+  def tree_literals(node : ASTNode, into : Array(NumberLiteral)) : Nil
+    if node.is_a?(NumberLiteral)
+      into << node.as(NumberLiteral)
+    elsif node.is_a?(Expressions)
+      node.as(Expressions).expressions.each { |expression| tree_literals(expression, into) }
+    elsif node.is_a?(Call)
+      call = node.as(Call)
+      if obj = call.obj
+        tree_literals(obj, into)
+      end
+      call.args.each { |argument| tree_literals(argument, into) }
+    end
+  end
+
+  # Hosted Call#iyi_literal_fit_error: why the literal tree *node* does not fold in *type*, innermost first: a literal
+  # as written, or a step with the value it has. Nil when it fits.
+  def literal_fit_error(node : ASTNode, type : Type) : String?
+    if node.is_a?(Expressions)
+      return literal_fit_error(node.as(Expressions).expressions[0], type)
+    end
+    if node.is_a?(Call)
+      call = node.as(Call)
+      if obj = call.obj
+        if error = literal_fit_error(obj, type)
+          return error
+        end
+      end
+      if call.args.size > 0
+        if error = literal_fit_error(call.args[0], type)
+          return error
+        end
+      end
+    end
+    kind = integer_kind(type)
+    return nil unless MathInterpreter.new(kind).interpret(node).is_a?(MathError)
+    if node.is_a?(NumberLiteral)
+      literal = node.as(NumberLiteral)
+      return "#{literal.written || literal.value} doesn't fit in an #{type.full_name}"
+    end
+    wide = MathInterpreter.new(NumberKind::I128).interpret(node)
+    if wide.is_a?(MathValue)
+      return "`#{node.to_s}` is #{wide.as(MathValue).decimal}, which doesn't fit in an #{type.full_name}"
+    end
+    "`#{node.to_s}` doesn't fit in an #{type.full_name}"
   end
 
   # The prelude's integer types are named, as NumericAutocast reads them.
@@ -7088,18 +7229,8 @@ pub class MainVisitor < TypeNodeHost
 
   # The literal kind of an integer type, the inverse of `type_from_literal_kind`.
   def integer_kind(type : Type) : NumberKind
-    case type.full_name
-    when "Int8"    then NumberKind::I8
-    when "Int16"   then NumberKind::I16
-    when "Int64"   then NumberKind::I64
-    when "Int128"  then NumberKind::I128
-    when "UInt8"   then NumberKind::U8
-    when "UInt16"  then NumberKind::U16
-    when "UInt32"  then NumberKind::U32
-    when "UInt64"  then NumberKind::U64
-    when "UInt128" then NumberKind::U128
-    else                NumberKind::I32
-    end
+    kind = NumericAutocast.integer_kind(type.full_name)
+    kind.nil? ? NumberKind::I32 : kind.as(NumberKind)
   end
 
   # A suffix is a type: only a literal written without one takes the other operand's.
@@ -7109,39 +7240,49 @@ pub class MainVisitor < TypeNodeHost
     literal.suffixed ? nil : literal
   end
 
-  def integer_operator?(name : String) : Bool
-    case name
-    when "+", "-", "*", "/", "//", "%", "**", "&+", "&-", "&*", "&", "|", "^"
-      true
-    else
-      false
-    end
-  end
-
   # The literal becomes a value of the other operand's type, or it is refused where it was written.
   def adopt_integer_type(node : Call, literal : NumberLiteral, type : Type) : Bool
-    unless NumericAutocast.value_fits?(literal, type)
-      return refuse(literal, "#{literal.value} doesn't fit in an #{type.full_name}, the type of the other operand of `#{node.name}`")
+    if error = literal_fit_error(literal, type)
+      return refuse(literal, "#{error}, the type of the other operand of `#{node.name}`")
     end
     literal.kind = integer_kind(type)
     set_type(literal, type)
     true
   end
 
+  # Hosted Call#iyi_mixed_integer_message: each way out converts one operand to the other's type; a suffixed literal
+  # takes the other suffix instead, or none.
   def mixed_integer_message(node : Call, obj : ASTNode, left : Type, arg : ASTNode, right : Type) : String
     left_text = integer_operand_text(obj)
     right_text = integer_operand_text(arg)
-    to_left = "#{left_text} #{node.name} #{right_text}.to_#{integer_suffix(left)}"
-    to_right = "#{left_text}.to_#{integer_suffix(right)} #{node.name} #{right_text}"
+    to_left = "#{left_text} #{node.name} #{integer_converted(arg, right_text, left)}"
+    to_right = "#{integer_converted(obj, left_text, right)} #{node.name} #{right_text}"
     first = to_left
     second = to_right
     if NumericAutocast.integer_bits(left) < NumericAutocast.integer_bits(right)
       first = to_right
       second = to_left
     end
-    "`#{left.full_name} #{node.name} #{right.full_name}`: integer operands of different types; convert one: `#{first}`, or `#{second}`\n\n" \
-    "iyi does not choose a type for mixed integer arithmetic: the left operand's type used to be the result's, " \
-    "so swapping the operands changed the result's type and `2 * big` overflowed where `big * 2` did not (SPEC.md, \"0.1.0\", item 3)"
+    message = "`#{left.full_name} #{node.name} #{right.full_name}`: integer operands of different types; convert one: `#{first}`, or `#{second}`"
+    if obj.is_a?(NumberLiteral) || arg.is_a?(NumberLiteral)
+      unsuffixed_left = obj.is_a?(NumberLiteral) ? unsuffixed_text(obj.as(NumberLiteral)) : left_text
+      unsuffixed_right = arg.is_a?(NumberLiteral) ? unsuffixed_text(arg.as(NumberLiteral)) : right_text
+      message += ", or drop the suffix: `#{unsuffixed_left} #{node.name} #{unsuffixed_right}`"
+    end
+    message + "\n\niyi does not choose a type for mixed integer arithmetic (SPEC.md, \"0.1.0\", item 3)"
+  end
+
+  # A suffixed literal is converted by its suffix: `9_i32`, not `9_i64.to_i32`.
+  def integer_converted(node : ASTNode, text : String, type : Type) : String
+    if node.is_a?(NumberLiteral) && literal_fit_error(node, type).nil?
+      return "#{unsuffixed_text(node.as(NumberLiteral))}_#{integer_suffix(type)}"
+    end
+    "#{text}.to_#{integer_suffix(type)}"
+  end
+
+  def unsuffixed_text(literal : NumberLiteral) : String
+    written = literal.written
+    written.nil? ? literal.value : written.as(String)
   end
 
   def integer_operand_text(node : ASTNode) : String
@@ -7150,20 +7291,33 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # A union reaches each of its members' methods, so `Int32 | Int64` plus an `Int64` is an `Int32 + Int64` on one
-  # path. A literal right operand is one node and cannot take each member's type; every member's method answers its
-  # own type, so the literal has only to fit each of them.
-  def integer_union_operands_agree(node : Call, obj_type : Type, arg_literal : NumberLiteral?, arg_type : Type) : Bool
+  # path. A literal (or a tree of them) right of a union is one node and cannot take each member's type; every
+  # member's method answers its own type, so it has only to fit each of them. Left of a union, the literal's own method
+  # is the one reached, so it takes the union's integer type, and a union of two integer types leaves it none to take.
+  def integer_union_operands_agree(node : Call, obj : ASTNode, obj_type : Type, obj_literal : NumberLiteral?, arg : ASTNode, arg_type : Type) : Bool
     lefts = integer_members(obj_type)
-    return true if lefts.empty?
-    if literal = arg_literal
+    rights = integer_members(arg_type)
+    if obj_type.is_a?(UnionType) && literal_tree?(arg)
       lefts.each do |left|
-        unless NumericAutocast.value_fits?(literal, left)
-          return refuse(literal, "#{literal.value} doesn't fit in an #{left.full_name}, a type of the other operand of `#{node.name}`")
+        if error = literal_fit_error(arg, left)
+          return refuse(arg, "#{error}, a type of the other operand of `#{node.name}`")
         end
       end
       return true
     end
-    rights = integer_members(arg_type)
+    if arg_type.is_a?(UnionType) && literal_tree?(obj)
+      return true if rights.empty?
+      if rights.size == 1
+        if literal = obj_literal
+          return adopt_integer_type(node, literal, rights[0])
+        end
+        return true
+      end
+      return refuse(node, "`#{integer_operand_text(obj)} #{node.name} #{arg_type.full_name}`: an integer literal left of a union takes one type, and the union has #{rights.size} integer types (#{rights.map(&.full_name).join(", ")}); " \
+                          "whichever it takes, another member meets it as integer operands of different types. Narrow the union to one integer type first\n\n" \
+                          "iyi does not choose a type for mixed integer arithmetic (SPEC.md, \"0.1.0\", item 3)")
+    end
+    return true if lefts.empty?
     return true unless lefts.any? { |left| rights.any? { |right| left.object_id != right.object_id } }
     refuse(node, "`#{obj_type.full_name} #{node.name} #{arg_type.full_name}`: integer operands of different types; narrow the union to one integer type first, then convert one where they differ\n\n" \
                  "iyi does not choose a type for mixed integer arithmetic, and a union reaches each of its members' methods (SPEC.md, \"0.1.0\", item 3)")
@@ -7210,16 +7364,36 @@ pub class MainVisitor < TypeNodeHost
     saved_call_ntf = @needs_type_filters
     @needs_type_filters = 0
     rec_type : Type
+    # Hosted main_visitor.cr visit(Call): a tree of unsuffixed literals takes the other operand's type, so that operand
+    # is typed first (literal_tree_operand).
+    literal_tree = literal_tree_operand(node)
+    tree_receiver = false
+    if (tree = literal_tree) && (receiver = node.obj)
+      tree_receiver = tree.object_id == receiver.object_id
+    end
     if obj = node.obj
+      if tree_receiver
+        node.args[0].accept(self)
+        unless type_literal_tree(node, obj, child_type(node.args[0]))
+          @needs_type_filters = saved_call_ntf
+          @type_filters = nil
+          return false
+        end
+      end
       obj.accept(self)
       if ot = child_type(obj)
         rec_type = ot
+        if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
+          @needs_type_filters = saved_call_ntf
+          @type_filters = nil
+          return false
+        end
       else
         # Total analysis still records independent argument nodes when the
         # receiver cannot be typed. The call itself remains unresolved.
         if @total || @speculation.depth > 0
-          node.args.each do |arg|
-            arg.accept(self)
+          node.args.each_with_index do |arg, index|
+            arg.accept(self) unless tree_receiver && index == 0
           end
           if named = node.named_args
             named.each do |arg|
@@ -7240,8 +7414,8 @@ pub class MainVisitor < TypeNodeHost
       return lib_struct_named_new(node)
     end
     return false unless expand_call_splats(node)
-    node.args.each do |arg|
-      arg.accept(self)
+    node.args.each_with_index do |arg, index|
+      arg.accept(self) unless tree_receiver && index == 0
     end
     if named = node.named_args
       named.each do |arg|

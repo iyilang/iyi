@@ -1192,7 +1192,7 @@ pub class Parser < Lexer
       parse_percent_macro_control
     when TokenKind::NUMBER
       @wants_regex = false
-      node_and_next_token(NumberLiteral.new(@token.value, @token.number_kind, @token.number_suffixed).at(location))
+      node_and_next_token(NumberLiteral.new(@token.value, @token.number_kind, @token.number_suffixed, @token.number_written).at(location))
     when TokenKind::CHAR
       char_val = utf8_first_codepoint(@token.value)
       node_and_next_token(CharLiteral.new(char_val).at(location))
@@ -3170,6 +3170,7 @@ pub class Parser < Lexer
     t.keyword = tok.keyword
     t.number_kind = tok.number_kind
     t.number_suffixed = tok.number_suffixed
+    t.number_written = tok.number_written
     t.line_number = tok.line_number
     t.column_number = tok.column_number
     t.filename = tok.filename

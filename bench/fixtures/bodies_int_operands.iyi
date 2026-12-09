@@ -1,0 +1,23 @@
+# The integer operand rule (SPEC.md, "0.1.0", item 3), typed by declared locals: each right side is refused as
+# integer operands of different types unless it is the declared type (#320).
+import std/int
+
+x64 = 3_000_000_000_i64
+x8 = 1_i8
+# A tree of unsuffixed literals takes the other operand's type, on either side.
+hours : Int64 = 60 * 60 * x64
+hours_right : Int64 = x64 * (60 * 60)
+micros : Int64 = 24 * 60 * 60 * 1000 * 1000 * x64
+negative : Int64 = -(24 * 60) * x64
+paren : Int64 = (2) * x64
+small : Int8 = x8 + 2 * 3
+# Alone, a tree keeps its own type.
+alone : Int32 = 60 * 60
+# A value past Int64 fits a UInt128.
+wide = 5_u128
+mask : UInt128 = wide & 18446744073709551615
+# A literal left of a union takes its one integer type.
+z = 1.5 || 2_i64
+left : Float64 | Int64 = 2 * z
+right : Float64 | Int64 = z * 2
+puts hours, hours_right, micros, negative, paren, small, alone, mask, left, right

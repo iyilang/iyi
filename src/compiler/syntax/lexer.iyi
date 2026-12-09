@@ -1666,6 +1666,8 @@ pub class Lexer
     @token.number_suffixed = suffix_size > 0
     set_token_raw_from_start(start_pos)
     pos_before_suffix = current_pos - suffix_size
+    # Hosted lexer.cr: the digits as written where the value reads otherwise (`0xffffffff`, `1_000`).
+    @token.number_written = base != 10 || has_underscores ? string_range(start_pos, pos_before_suffix) : nil
     raw_num = string_range(pos_after_prefix, pos_before_suffix)
 
     if base == 10

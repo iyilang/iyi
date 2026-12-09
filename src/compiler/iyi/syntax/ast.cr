@@ -406,8 +406,11 @@ module Iyi
     # kind cannot say which it was: `2` and `2_i32` are both `i32`, and
     # `3000000000` is `i64` with no suffix.
     property? suffixed : Bool
+    # iyi: the literal as written, where its value reads otherwise
+    # (`0xffffffff`, `1_000`), for a message that quotes it.
+    property written : String?
 
-    def initialize(@value : String, @kind : NumberKind = :i32, @suffixed : Bool = false)
+    def initialize(@value : String, @kind : NumberKind = :i32, @suffixed : Bool = false, @written : String? = nil)
     end
 
     # The kind the lexer gives *value* written with no suffix, nil when a suffix is the only way to write it.
@@ -473,7 +476,7 @@ module Iyi
     end
 
     def clone_without_location
-      NumberLiteral.new(@value, @kind, @suffixed)
+      NumberLiteral.new(@value, @kind, @suffixed, @written)
     end
 
     # Integers are equal by value: `value.to_f64` has 53 bits, so 2^55 - 1

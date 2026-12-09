@@ -274,6 +274,9 @@ module Iyi
     # iyi: a number written with a suffix (`2_i32`, `9_i64`), which its kind
     # alone does not tell from one written without.
     property? number_suffixed = false
+    # iyi: the number as written, without its suffix, where its value reads
+    # otherwise (`0xffffffff`, `1_000`).
+    property number_written : String?
     property line_number : Int32
     property column_number : Int32
     property filename : String | VirtualFile | Nil
@@ -392,6 +395,7 @@ module Iyi
       @value = other.value
       @number_kind = other.number_kind
       @number_suffixed = other.number_suffixed?
+      @number_written = other.number_written
       @line_number = other.line_number
       @column_number = other.column_number
       @filename = other.filename

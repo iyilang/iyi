@@ -31,7 +31,7 @@ def quic_settings : QuicSettings
   quic
 end
 
-# Declared before any def that reaches TLS signing through a client: stage one types defs in declaration order and refuses `variable 'k' already declared` otherwise (local://stage-one-uninitialized-defect.md). Never called.
+# Declared before any def that reaches TLS signing through a client. Stage one types defs in declaration order and refuses `variable 'k' already declared` when a client def comes first; this raw-server def is the workaround. Never called.
 def stage_one_server(server_tls : TlsServerConfig, quic : QuicSettings) : Nil
   server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
   return if server.is_a?(SocketError)

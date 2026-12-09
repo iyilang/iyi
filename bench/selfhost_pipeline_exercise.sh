@@ -2593,8 +2593,7 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      return RestrictResult.no_match' \
     -- decl_mutation lower_generic_module_virtual_call 66 || status=1
   prove_mutation "a free variable of a generic restriction is bound positionally against another generic's instance" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      inst = ancestor.nil? ? arg_type.as(GenericInstanceType) : ancestor.as(GenericInstanceType)' \
-    '      inst = arg_type.is_a?(GenericInstanceType) ? arg_type.as(GenericInstanceType) : ancestor.as(GenericInstanceType)' \
+    '      if FreeBindings.names_generic?(node, inst.generic_type)' '      if true' \
     -- decl_mutation lower_generic_module_virtual_call 66 || status=1
   prove_mutation "a metaclass is not stored into a union" "$REPO/src/compiler/lower/cast.iyi" \
     '  if kind == "int" || kind == "char" || kind == "symbol" || kind == "float" || value_type.is_a?(EnumType) || value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType)' \

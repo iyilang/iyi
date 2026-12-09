@@ -3,6 +3,8 @@
 # The caller supplies received datagrams, a monotonic clock and a wakeup;
 # the core does not open sockets. Streams, key update and HTTP/3 framing
 # are not implemented here yet.
+# The no-loss exercise uses a deterministic clock to check progress without a
+# probe. On one unit, TLS computation can exceed a real-clock loopback PTO.
 module std/quic_core
 
 import std/quic::{Frame, PacketKeys, PacketNumber, PlainPacket, QuicError, VarInt}

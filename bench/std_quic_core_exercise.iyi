@@ -1,5 +1,7 @@
 # Exercises QUIC connection cores without a network. Datagrams pass through a
 # deterministic in-process relay while each TLS handshake runs in its own task.
+# Its synthetic ticks test progress without probe timeouts; real-clock TLS
+# work on one unit can outlast a loopback PTO even with no packet loss.
 module bench/std_quic_core_exercise
 
 import std/quic::{QuicError}

@@ -126,7 +126,7 @@ source = Path(sys.argv[1]).read_text()
 failure = '    if failure = @connection.session.failure\n      return failure\n    end\n'
 goaway = '    unless @connection.session.may_request?\n      return Http3Error.new(Http3Error::REQUEST_REJECTED, "the connection is going away", false, false, true)\n    end\n'
 head = '    if flaw = Http3Message.request_head_flaw(fields)\n      return HTTPError.new("HTTP/3 request: #{flaw}")\n    end\n'
-reset = '      else\n        exchange.reset(Http3Error::REQUEST_CANCELLED)\n        answer = head\n'
+reset = '      else\n        # The response failed before its final head. Cancel the upload, or the\n        # group waits for a body that is parked on credit.\n        exchange.reset(Http3Error::REQUEST_CANCELLED)\n        answer = head\n'
 stopped = '        fail_send(Http3Error.new(code, "the server stopped the request upload", false, true, unprocessed))\n'
 if any(source.count(site) != 1 for site in (failure + goaway, head, reset, stopped)):
     raise SystemExit('mutation sites missing or ambiguous')

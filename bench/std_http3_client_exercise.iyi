@@ -288,6 +288,8 @@ end
 def outcome_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings, directory : String, mode : Int32) : Nil
   title = mode == 0 ? "F9 response reset" : (mode == 1 ? "F20 refusal" : (mode == 2 ? "F20 early response" : (mode == 3 ? "F26 file long" : (mode == 4 ? "F26 file short" : "F24 status 600"))))
   puts "== #{title}"
+  upload = directory + "/upload-#{mode}-#{now_ms}"
+  File.write(upload, "x" * 1000) if mode == 3 || mode == 4
   server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
   raise server.message if server.is_a?(SocketError)
   probe = OutcomeProbe.new
@@ -301,7 +303,7 @@ def outcome_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qu
         if mode <= 2
           probe.result = client.post("/upload", "x" * 2097152)
         elsif mode == 3 || mode == 4
-          file = File.open(directory + "/upload")
+          file = File.open(upload)
           length = mode == 3 ? "900" : "1100"
           probe.result = client.post("/upload", file, {"content-length" => length})
           file.close
@@ -372,7 +374,6 @@ def run(directory : String) : Nil
   quic.close_linger_ms = 100
   construction(server_tls, client_tls, quic)
   failure_order(server_tls, client_tls, quic)
-  File.write(directory + "/upload", "x" * 1000)
   outcome_case(server_tls, client_tls, quic, directory, 0)
   outcome_case(server_tls, client_tls, quic, directory, 1)
   outcome_case(server_tls, client_tls, quic, directory, 2)

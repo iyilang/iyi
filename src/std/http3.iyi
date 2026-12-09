@@ -708,7 +708,8 @@ class H3Exchange
     reset(Http3Error::REQUEST_CANCELLED)
   end
 
-  # A peer may refuse an upload while leaving its response direction open.
+  # Publishes a stop code the peer sent for the upload, other than NO_ERROR, as the
+  # failure. NO_ERROR only ends the upload.
   def fail_stopped_send : Nil
     if code = @stream.stop_code
       unless code == Http3Error::NO_ERROR
@@ -1095,6 +1096,8 @@ pub class Http3Client
         exchange.reset(Http3Error::REQUEST_CANCELLED)
         answer = Http3Error.new(Http3Error::REQUEST_CANCELLED, "HTTP/3 response head is larger than max_field_section_size", false)
       else
+        # The response failed before its final head. Cancel the upload, or the
+        # group waits for a body that is parked on credit.
         exchange.reset(Http3Error::REQUEST_CANCELLED)
         answer = head
       end
@@ -1195,8 +1198,10 @@ pub class Http3Client
       end
     else
       declared = nil.as(Int64?)
-      fields.each do |field|
-        declared = HTTP.content_length(field.value) if field.name == "content-length"
+      i = 0
+      while i < fields.size
+        declared = HTTP.content_length(fields[i].value) if fields[i].name == "content-length"
+        i = i + 1
       end
       while true
         piece = body.read_bytes(16384)
@@ -1222,7 +1227,7 @@ pub class Http3Client
 
   # The response from the head: the fields without pseudo-headers, the lines of
   # each repeated field kept apart (as Set-Cookie needs), and the body reader.
-  # Final status codes 600 through 999 are returned to the caller unchanged.
+  # The status is returned as received, so a status from 600 to 999 comes back as a Response.
   private def response_for(head : Http3Head, target : String, reader : BodyReader) : Response
     headers = {} of String => String
     repeated = {} of String => Array(String)

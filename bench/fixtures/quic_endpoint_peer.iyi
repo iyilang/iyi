@@ -20,7 +20,7 @@ class PeerState
 end
 
 def print_stats(stats : QuicStats, info : QuicCloseInfo) : Nil
-  puts "STATS {\"pto_count\":#{stats.pto_count},\"packets_lost\":#{stats.packets_lost},\"crypto_retransmit_bytes\":#{stats.crypto_retransmit_bytes},\"stream_retransmit_bytes\":#{stats.stream_retransmit_bytes},\"blocked_frames_sent\":#{stats.blocked_frames_sent},\"retry_received\":#{stats.retry_received},\"code\":#{info.code},\"application\":#{info.application},\"remote\":#{info.remote},\"idle\":#{info.idle}}"
+  puts "STATS {\"pto_count\":#{stats.pto_count},\"packets_lost\":#{stats.packets_lost},\"crypto_retransmit_bytes\":#{stats.crypto_retransmit_bytes},\"stream_retransmit_bytes\":#{stats.stream_retransmit_bytes},\"blocked_frames_sent\":#{stats.blocked_frames_sent},\"retry_received\":#{stats.retry_received},\"key_updates\":#{stats.key_updates},\"code\":#{info.code},\"application\":#{info.application},\"remote\":#{info.remote},\"idle\":#{info.idle}}"
   STDOUT.flush
 end
 
@@ -205,7 +205,7 @@ def server_full(connection : QuicConnection, mode : String) : Nil
   end
 end
 
-def client(address : String, port : Int32, name : String, roots : String, handshake_timeout_ms : Int32, classic : Bool, mode : String) : Nil
+def client(address : String, port : Int32, name : String, roots : String, handshake_timeout_ms : Int32, classic : Bool, mode : String, seal_limit : UInt64) : Nil
   tls = TlsConfig.new
   tls.roots = roots == "-" ? [] of Certificate : Certificate.from_pem(File.read(roots)).or_panic
   tls.alpn = ["iyi-quic-test"]
@@ -213,6 +213,7 @@ def client(address : String, port : Int32, name : String, roots : String, handsh
   tls.post_quantum = false if classic
   settings = QuicSettings.new
   settings.handshake_timeout_ms = handshake_timeout_ms
+  settings.aead_seal_limit = seal_limit if seal_limit > 0_u64
   if mode == "full1" || mode == "full3"
     settings.max_data = 49152_u64
     settings.max_stream_data = 16384_u64
@@ -239,11 +240,12 @@ def client(address : String, port : Int32, name : String, roots : String, handsh
   print_stats(stats, result)
 end
 
-def server(host : String, cert : String, key : String, handshake_timeout_ms : Int32, mode : String) : Nil
+def server(host : String, cert : String, key : String, handshake_timeout_ms : Int32, mode : String, seal_limit : UInt64) : Nil
   tls = TlsServerConfig.from_pem(File.read(cert), File.read(key)).or_panic
   tls.alpn = ["iyi-quic-test"]
   settings = QuicSettings.new
   settings.handshake_timeout_ms = handshake_timeout_ms
+  settings.aead_seal_limit = seal_limit if seal_limit > 0_u64
   if mode == "full1" || mode == "full3"
     settings.max_data = 49152_u64
     settings.max_stream_data = 16384_u64
@@ -282,10 +284,10 @@ args = Program.args
 raise "missing peer mode" if args.empty?
 if args[0] == "client"
   raise "client needs address port server-name roots-pem timeout-ms" unless args.size >= 6
-  client(args[1], args[2].to_i, args[3], args[4], args[5].to_i, args.size > 6 && args[6] == "classic", args.size > 7 ? args[7] : "handshake")
+  client(args[1], args[2].to_i, args[3], args[4], args[5].to_i, args.size > 6 && args[6] == "classic", args.size > 7 ? args[7] : "handshake", args.size > 8 ? args[8].to_i.to_u64 : 0_u64)
 elsif args[0] == "server"
   raise "server needs address cert-pem key-pem timeout-ms" unless args.size >= 5
-  server(args[1], args[2], args[3], args[4].to_i, args.size > 5 ? args[5] : "handshake")
+  server(args[1], args[2], args[3], args[4].to_i, args.size > 5 ? args[5] : "handshake", args.size > 6 ? args[6].to_i.to_u64 : 0_u64)
 else
   raise "unknown peer mode: #{args[0]}"
 end

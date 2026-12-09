@@ -314,6 +314,7 @@ pub class QuicCore
   @retry_cid : Array(UInt8)?
   @close_at : Int64?
   @stream_bells : Hash(UInt64, QuicBell)
+  @stream_watchers : Hash(UInt64, Array(QuicBell))
   @peer_cids : Hash(UInt64, Array(UInt8))
   @peer_reset_tokens : Hash(UInt64, Array(UInt8))
   @stream_ids : Array(UInt64)
@@ -368,6 +369,7 @@ pub class QuicCore
     @stream_table = nil.as(StreamTable?)
     @stream_ids = [] of UInt64
     @stream_bells = Hash(UInt64, QuicBell).new
+    @stream_watchers = Hash(UInt64, Array(QuicBell)).new
     @accept_bell = QuicBell.new
     @open_bell = QuicBell.new
     @controls = [] of Frame
@@ -591,6 +593,35 @@ pub class QuicCore
     bell
   end
 
+  def notify_stream(id : UInt64, bell : QuicBell) : Nil
+    if @state != QuicState::Established
+      bell.ring_all
+      return
+    end
+    watchers = @stream_watchers[id]?
+    unless watchers
+      watchers = [] of QuicBell
+      @stream_watchers[id] = watchers
+    end
+    watchers.each { |watcher| return if watcher.object_id == bell.object_id }
+    watchers << bell
+  end
+
+  private def notify_stream_event(id : UInt64) : Nil
+    watchers = @stream_watchers[id]?
+    watchers.each { |bell| bell.ring_all } if watchers
+  end
+
+  def end_stream_notifications : Nil
+    @stream_watchers.each { |id, watchers| watchers.each { |bell| bell.ring_all } }
+    @stream_watchers.clear
+  end
+
+  def peer_max_streams_uni : UInt64
+    parameters = @peer_parameters
+    parameters ? parameters.initial_max_streams_uni : 0_u64
+  end
+
   def peer_reset_code(id : UInt64) : UInt64?
     table = @stream_table
     record = table ? table.stream(id) : nil
@@ -609,6 +640,13 @@ pub class QuicCore
     record = table ? table.stream(id) : nil
     return QuicError.new("stream cannot be sent", QuicError::STREAM_STATE_ERROR) unless record && record.can_send
     record.send.drained?
+  end
+
+  def stream_send_acknowledged?(id : UInt64) : Bool | QuicError
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    return QuicError.new("stream cannot be sent", QuicError::STREAM_STATE_ERROR) unless record && record.can_send
+    record.local_reset_code ? record.reset_acked : record.send.drained?
   end
 
   private def remember_stream(id : UInt64) : Nil
@@ -641,6 +679,7 @@ pub class QuicCore
     @accept_bell.ring_all
     @open_bell.ring_all
     @stream_bells.each { |id, bell| bell.ring_all }
+    end_stream_notifications
   end
 
   private def stream_error : QuicError
@@ -708,6 +747,7 @@ pub class QuicCore
     error = table.reset_write(id, final_size, code)
     return error if error
     queue_control(Frame.new(4_u64, [id, code, final_size]))
+    notify_stream_event(id)
     stream_bell(id).ring_all
     nil
   end
@@ -719,6 +759,7 @@ pub class QuicCore
     record = table ? table.stream(id) : nil
     return QuicError.new("stream cannot be stopped", QuicError::STREAM_STATE_ERROR) unless record && record.can_recv
     queue_control(Frame.new(5_u64, [id, code]))
+    notify_stream_event(id)
     stream_bell(id).ring_all
     nil
   end
@@ -1246,6 +1287,7 @@ pub class QuicCore
       return error if error
       remember_stream(id)
       @accept_bell.ring
+      notify_stream_event(id)
       stream_bell(id).ring_all
       limit = table.connection_credit_update
       queue_control(Frame.new(0x10_u64, [limit])) if limit
@@ -1262,6 +1304,7 @@ pub class QuicCore
         return error if error
         queue_control(Frame.new(4_u64, [id, code, final_size]))
       end
+      notify_stream_event(id)
       stream_bell(id).ring_all
     elsif kind >= 8_u64 && kind <= 15_u64
       id = frame.values[0]
@@ -1269,15 +1312,15 @@ pub class QuicCore
       return error if error
       remember_stream(id)
       @accept_bell.ring
-      stream_bell(id).ring
+      stream_bell(id).ring_all
     elsif kind == 0x10_u64
       table.increase_send_connection(frame.values[0])
-      @stream_bells.each { |id, bell| bell.ring }
+      @stream_bells.each { |id, bell| bell.ring_all }
       @wake.ring
     elsif kind == 0x11_u64
       error = table.increase_send_stream(frame.values[0], frame.values[1])
       return error if error
-      stream_bell(frame.values[0]).ring
+      stream_bell(frame.values[0]).ring_all
       @wake.ring
     elsif kind == 0x12_u64 || kind == 0x13_u64
       error = table.update_local_streams(kind == 0x12_u64, frame.values[0])

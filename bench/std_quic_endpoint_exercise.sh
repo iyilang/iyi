@@ -163,8 +163,8 @@ from pathlib import Path
 import sys
 
 source = Path(sys.argv[1]).read_text()
-old = '      if result.is_a?(Array(UInt8))\n        result.empty? ? bell.ring_all : bell.ring'
-new = '      if result.is_a?(Array(UInt8))\n        result[0] = result[0] ^ 1_u8 if !@connection.server? && !result.empty?\n        result.empty? ? bell.ring_all : bell.ring'
+old = '      if result.is_a?(Array(UInt8))\n        bell.ring_all'
+new = '      if result.is_a?(Array(UInt8))\n        result[0] = result[0] ^ 1_u8 if !@connection.server? && !result.empty?\n        bell.ring_all'
 if source.count(old) != 1:
     raise SystemExit('stream read mutation site missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, new))
@@ -184,6 +184,62 @@ if ! grep -qF 'failed 64 KiB echo bytes differ' "$WORK/broken-stream.out"; then
   exit 1
 fi
 echo 'stream byte mutation rejected at expected assertion'
+
+# A peer reset must reach a registered watcher.
+mkdir -p "$WORK/broken-notify/std"
+python3 - "$REPO/src/std/quic_core.iyi" "$WORK/broken-notify/std/quic_core.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '      @accept_bell.ring\n      notify_stream_event(id)\n      stream_bell(id).ring_all'
+new = '      @accept_bell.ring\n      stream_bell(id).ring_all'
+if source.count(old) != 1:
+    raise SystemExit('reset notification mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/broken-notify${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-notify-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-notify.build.log" 2>&1 || {
+  echo 'reset notification mutation build failed'
+  tail -40 "$WORK/broken-notify.build.log"
+  exit 1
+}
+if python3 -c 'import subprocess,sys; p=subprocess.run(sys.argv[1:],timeout=15); sys.exit(p.returncode)' "$WORK/broken-notify-exercise" "$WORK/pki" q1-peer-reset-only >"$WORK/broken-notify.out" 2>&1; then
+  echo 'reset notification mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'notify: peer RESET_STREAM did not ring within 1000 ms' "$WORK/broken-notify.out"; then
+  echo 'reset notification mutation failed at the wrong assertion'
+  cat "$WORK/broken-notify.out"
+  exit 1
+fi
+echo 'reset notification mutation rejected at expected assertion'
+
+# A response must wake a reader even when a writer is waiting first.
+mkdir -p "$WORK/broken-duplex/std"
+python3 - "$REPO/src/std/quic_core.iyi" "$WORK/broken-duplex/std/quic_core.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '      stream_bell(id).ring_all\n    elsif kind == 0x10_u64'
+new = '      stream_bell(id).ring\n    elsif kind == 0x10_u64'
+if source.count(old) != 1:
+    raise SystemExit('duplex wake mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/broken-duplex${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-duplex-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-duplex.build.log" 2>&1 || {
+  echo 'duplex wake mutation build failed'
+  tail -40 "$WORK/broken-duplex.build.log"
+  exit 1
+}
+if python3 -c 'import subprocess,sys; p=subprocess.run(sys.argv[1:],timeout=15); sys.exit(p.returncode)' "$WORK/broken-duplex-exercise" "$WORK/pki" q1-duplex-response >"$WORK/broken-duplex.out" 2>&1; then
+  echo 'duplex wake mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'duplex response lost wake' "$WORK/broken-duplex.out"; then
+  echo 'duplex wake mutation failed at the wrong assertion'
+  cat "$WORK/broken-duplex.out"
+  exit 1
+fi
+echo 'duplex wake mutation rejected at expected assertion'
 
 echo '== aioquic interoperability'
 QUIC_PYTHON="${QUIC_PYTHON:-python3}"

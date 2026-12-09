@@ -1,0 +1,25 @@
+# Self-assignments the hosted cleanup never walks build (cleanup_transformer.cr:511-516 refuses `x = x` only where
+# it transforms the assignment): one in a literal-false branch, one after a `return`, one in a def no code calls
+# and one in a def only the literal-false branch calls. pipeline_self_assign_broken assigns a local to itself
+# where the program runs; the port built it.
+def unused(x)
+  x = x
+end
+
+def only_dead(x)
+  x = x
+  x
+end
+
+def early(x)
+  return x + 1
+  x = x
+end
+
+x = 1
+if false
+  x = x
+  only_dead(x)
+end
+puts early(x)
+puts x

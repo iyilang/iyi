@@ -1,0 +1,43 @@
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun free(ptr : Void*) : Nil
+  fun exit(status : Int32) : NoReturn
+end
+
+macro exception_runtime
+  fun {{ ("__cry" + "stal_personality").id }}(version : Int32, actions : Int32, exception_class : UInt64, exception_object : Void*, context : Void*) : Int32
+    0
+  end
+  fun {{ ("__cry" + "stal_get_exception").id }}(exception : Void*) : UInt64
+    0_u64
+  end
+  fun {{ ("__cry" + "stal_raise").id }}(exception : Void*) : NoReturn
+    LibC.exit(99)
+  end
+end
+
+exception_runtime
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(98)
+end
+
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): never's body ends
+# before its `yield`, so the lowering never lowers full's block, which hosted's cleanup transforms all the same, before
+# never's body, and whose checked add marks full: the walk has a step this lowering cannot place.
+def never(n : Int32, &)
+  LibC.exit(n)
+  yield n
+end
+
+def full(n : Int32) : Int32
+  never(n) { |v| v + 1 }
+end
+
+def work(x : Int32) : Int32
+  ptr = LibC.malloc(8_u64)
+  defer LibC.free(ptr)
+  full(x)
+end
+
+LibC.exit(work(2))

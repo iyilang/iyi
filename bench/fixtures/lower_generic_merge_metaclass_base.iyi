@@ -1,0 +1,24 @@
+# `Base.class` and `Box(Int32).class` (`Box(T) < Base`) merge into `Base+.class`, as hosted. A class method call on it
+# dispatches on the metaclass id; Box(Int32)'s arm is matched against the virtual metaclass `Box(Int32)+.class`,
+# whose members are compared by their metaclass ids (hosted create_match_fun_body). Exit 1 + 2 * 10 = 21.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Base
+  def self.tag : Int32
+    1
+  end
+end
+
+class Box(T) < Base
+  def self.tag : Int32
+    2
+  end
+end
+
+def pick(n : Int32)
+  n == 1 ? Base : Box(Int32)
+end
+
+LibC.exit(pick(1).tag &+ pick(2).tag &* 10)

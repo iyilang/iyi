@@ -1,0 +1,25 @@
+# `top`'s second pass types `g` again, in place, with a wider yield. `g`'s first pass then types `h` for a new entry
+# of its block's flow ({r: Int32 | Nil}), and its second pass takes the instance its first typing made for
+# {r: Int32 | String | Nil}, whose clone the new typing has just changed: that pass is typed again with a clone of its
+# own, so `h`'s yield and the block's `r` are (Int32 | String | Nil), as hosted binds them to the MetaVar.
+def h(&)
+  yield
+end
+
+def g(&) : Int32
+  j = yield
+  r : Int32 | String | Nil = j
+  h { r }
+  r = "s"
+  r = 1
+  0
+end
+
+def top : Int32
+  s : Int32 | Nil = nil
+  g { s }
+  s = 1
+  0
+end
+
+top

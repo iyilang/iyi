@@ -1,0 +1,4 @@
+# Broken: the parenthesized value is the local itself, so the assignment has no effect.
+x = 1
+x = (x)
+puts x

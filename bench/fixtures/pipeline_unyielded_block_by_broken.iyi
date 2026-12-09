@@ -1,0 +1,10 @@
+# Broken: `rank` takes no block; its block form is the `_by` sibling, which the refusal names.
+def rank(x : Int32) : Int32
+  x
+end
+
+def rank_by(x : Int32, &) : Int32
+  yield x
+end
+
+puts rank(1) { |a| a }

@@ -1,0 +1,12 @@
+# Broken: an instance variable assigned to itself in a def has no effect.
+class Box
+  def initialize
+    @a = 1
+  end
+
+  def reset
+    @a = @a
+  end
+end
+
+puts Box.new.reset

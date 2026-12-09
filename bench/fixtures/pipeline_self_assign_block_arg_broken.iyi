@@ -1,0 +1,5 @@
+# Broken: a block parameter assigned to itself has no effect.
+[1, 2].each do |e|
+  e = e
+  puts e
+end

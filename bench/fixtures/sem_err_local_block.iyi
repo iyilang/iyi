@@ -1,0 +1,8 @@
+def run(&)
+  yield
+end
+
+c : Int32 = 1
+run do
+  c = "s"
+end

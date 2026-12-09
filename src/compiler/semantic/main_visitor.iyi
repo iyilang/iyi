@@ -6222,6 +6222,9 @@ pub class MainVisitor < TypeNodeHost
     if owner = @program.def_owner(target_def)
       key = key + "^#{owner.full_name}"
     end
+    # A private top-level def's file instance and the program's one an expansion forwards to are two typed defs
+    # (SemanticProgram#forget_private_def_scope): a recursive call in the program's reaches the file's.
+    key = key + "|file" unless @program.private_def_scope(target_def).nil?
     # Hosted keys a typed def by the def itself (call.cr DefInstanceKey's def_object_id). A def `previous_def` reaches
     # has the signature of the def that redefined it, so the number of defs it redefined tells the two apart. An
     # instance counts its written def's (Def#origin).
@@ -9405,6 +9408,12 @@ pub class MainVisitor < TypeNodeHost
   def instantiate_call_target(node : Call, rec_type : Type, instance_owner : Type, original_def : Def, trait_receiver : Bool) : Bool
     return false unless check_visibility(node, original_def, nil)
     dkey = def_instance_key(original_def, instance_owner, node)
+    # A default-argument expansion's forwarding call to a private top-level def makes the program's instance, apart
+    # from the file's one direct calls make (SemanticProgram#forget_private_def_scope).
+    program_instance = node.expansion && node.obj.nil? && !@program.private_def_scope(original_def).nil?
+    if program_instance && (key = dkey)
+      dkey = "#{key}|program"
+    end
     expanded = call_expansion(node, original_def)
     return false if expanded.nil?
     target_def = expanded.as(CallExpansion).target
@@ -9426,6 +9435,7 @@ pub class MainVisitor < TypeNodeHost
         instantiated_def.origin = original_def
         defaults_bind_splat(original_def, instantiated_def, node.args)
         @program.copy_def_owner(target_def, instantiated_def)
+        @program.forget_private_def_scope(instantiated_def) if program_instance
       end
       @call_target_defs[node] = instantiated_def
       if blk = node.block

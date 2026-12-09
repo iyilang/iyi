@@ -2357,6 +2357,15 @@ pub class SemanticProgram < NonGenericModuleType
     @private_def_scopes[definition.node_id]?
   end
 
+  # The instance of a private top-level def that a default-argument expansion forwards to: hosted resolves that call in
+  # the def's file (lookup_matches_checking_expansion, call.cr) but instantiates it for the call's owner, which for a
+  # file's scope is the program (lookup_matches_in(FileModule) asks the program), so the instance is the program's and
+  # its name carries no file (Def#mangled_name). *instance* is that instance's clone.
+  def forget_private_def_scope(instance : Def) : Nil
+    @private_def_scopes.delete(instance.node_id)
+    nil
+  end
+
   # `@[Unsafe("why")]`, first in its file: one reason, a string with something in it
   # (hosted Program#iyi_mark_unsafe_file, unsafe_check.cr 35-44).
   def mark_unsafe_file(mark : Annotation) : Nil

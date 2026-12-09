@@ -5,6 +5,55 @@
 # A connection runs on one unit, so a handler or client block that computes
 # without parking holds its connection. TLS identities and a server's lifetime
 # belong to the caller.
+#
+# Bounds. Each figure names the setting or constant that caps it. Defaults are
+# those of Http3Settings and QuicSettings. A task is one this module spawns.
+#
+# Per server connection, tasks live at once: the three critical-stream pumps and
+# the watchdog, always; one per peer unidirectional stream still open, at most
+# max_streams_uni (16); two per request stream still open, the request task and
+# its handler task, at most max_streams_bidi (100). So at most
+# 4 + max_streams_uni + 2 * max_streams_bidi (220 by default). The dispatcher is
+# the connection's serving task, not one this module spawns. A client connection
+# has the same pumps, watchdog and uni tasks, one block task, and one body task
+# per request still open.
+#
+# Connections: the QUIC server serves at most max_connections (128) at once.
+#
+# Per request: the head is buffered up to max_field_section_size (65536), and a
+# larger head is refused with 431. A setting above the frame reader's 16 MiB
+# buffer is refused (the session raises). A body with stream_bodies false is read
+# whole into memory up to max_body (64 MiB), then 413, so a connection can hold up
+# to max_streams_bidi * max_body bytes at once, and nothing caps their sum. A body
+# with stream_bodies true is read only as the handler asks, 16384 bytes per stream
+# read; the rest waits in QUIC flow control (max_stream_data per stream, max_data
+# per connection). A response is written in DATA frames of at most 16384 bytes,
+# each accepted by the QUIC stream. The adapter copies one frame at a time,
+# but a response built as a String is in memory before it starts, and the stream's
+# send buffer belongs to quic_endpoint (the exercise saw a response park with
+# 311296 bytes in it). An exchange is registered when its request stream is
+# accepted and removed when the request ends.
+#
+# Per connection, the session: QPACK's dynamic table up to qpack_max_table_capacity
+# (4096) and blocked streams up to qpack_blocked_streams (16), both passed to the
+# QPACK decoder as its limits. The session also keeps per-stream tables for
+# requests. This file has no count of them, so their size is not measured here.
+#
+# Per server: the Http3Stats counters are fixed in size. resets_sent and
+# resets_received are keyed by error bucket, so their keys are the HTTP/3 codes in
+# two ranges plus one other.
+#
+# Not bounded:
+#   request_timeout_ms (300000), response_timeout_ms (0) and max_requests (1024)
+#   are declared in Http3Settings and read by nothing. So no request time, response
+#   time or count of requests per connection is capped beyond QUIC's stream limit.
+#   A handler's work and memory are its own; a handler that never parks holds its
+#   connection's unit. The client's calls in flight are the caller's, held back only
+#   by the stream limit: the exercise's 17th GET waits with 16 streams open.
+#
+# Proof: the bounds check, built with -D h3_probe, runs 200 sequential requests on
+# one connection and reads its exchanges, tasks and retained uni streams before,
+# inside, and after them. The probe methods exist only under -D h3_probe.
 module std/http3
 
 pub import std/http3_frame
@@ -40,6 +89,8 @@ pub alias QuicCloseInfo = Std::QuicCore::QuicCloseInfo
 class H3Connection
   getter session : Http3Session
   getter transport : QuicConnection
+  property cancel_at_close : Bool
+  @probe_tasks : Int32
 
   def initialize(@transport : QuicConnection, server : Bool, @settings : Http3Settings, @stats : Http3Stats)
     @session = Http3Session.new(server, @settings, @stats)
@@ -48,6 +99,8 @@ class H3Connection
     @decoder_bell = QuicBell.new
     @watchdog_bell = QuicBell.new
     @exchanges = {} of UInt64 => H3Exchange
+    @cancel_at_close = false
+    @probe_tasks = 0
   end
 
   def changed : Nil
@@ -122,6 +175,9 @@ class H3Connection
       end
       record_close
       wake_all
+      # A stop past drain_ms leaves the group early: each task still running is
+      # cancelled, so its blocking calls answer Cancelled and the connection ends.
+      return if @cancel_at_close
       0
     end
   end
@@ -180,7 +236,13 @@ class H3Connection
   end
 
   private def spawn_pump(g : IyiGroup, stream : QuicStream, kind : Int32, bell : QuicBell) : Nil
+    {% if flag?(:h3_probe) %}
+      probe_begin
+    {% end %}
     g.spawn(unit: :same) do
+      {% if flag?(:h3_probe) %}
+        defer probe_end
+      {% end %}
       pump(stream, kind, bell)
       0
     end
@@ -202,7 +264,13 @@ class H3Connection
   # Runs the header timeouts. It parks until the nearest pending head is due, or
   # until a request registers or the connection ends.
   private def spawn_watchdog(g : IyiGroup) : Nil
+    {% if flag?(:h3_probe) %}
+      probe_begin
+    {% end %}
     g.spawn(unit: :same) do
+      {% if flag?(:h3_probe) %}
+        defer probe_end
+      {% end %}
       while !@transport.closed?
         left = expire_heads
         break if @watchdog_bell.wait(left).is_a?(Cancelled)
@@ -237,7 +305,13 @@ class H3Connection
   end
 
   private def spawn_uni(g : IyiGroup, stream : QuicStream) : Nil
+    {% if flag?(:h3_probe) %}
+      probe_begin
+    {% end %}
     g.spawn(unit: :same) do
+      {% if flag?(:h3_probe) %}
+        defer probe_end
+      {% end %}
       read_uni(stream)
       0
     end
@@ -277,7 +351,13 @@ class H3Connection
   end
 
   private def spawn_request(g : IyiGroup, stream : QuicStream, handler : Proc(Request, Response)) : Nil
+    {% if flag?(:h3_probe) %}
+      probe_begin
+    {% end %}
     g.spawn(unit: :same) do
+      {% if flag?(:h3_probe) %}
+        defer probe_end
+      {% end %}
       serve_request(stream, handler)
       0
     end
@@ -358,7 +438,13 @@ class H3Connection
     end
     request.peer_certificates = @transport.peer_certificates
     group do |own|
+      {% if flag?(:h3_probe) %}
+        probe_begin
+      {% end %}
       task = own.spawn(unit: :same) do
+        {% if flag?(:h3_probe) %}
+          defer probe_end
+        {% end %}
         answer(exchange, handler.call(request), method == "HEAD")
         0
       end
@@ -437,6 +523,21 @@ class H3Connection
       @stats.close_sent = info.code
     end
   end
+
+  {% if flag?(:h3_probe) %}
+    # Exercise-only (built with -D h3_probe): the task count the bounds check reads.
+    def probe_begin : Nil
+      @probe_tasks = @probe_tasks + 1
+    end
+
+    def probe_end : Nil
+      @probe_tasks = @probe_tasks - 1
+    end
+
+    def probe_state : Array(Int32)
+      [@exchanges.size, @probe_tasks, @session.retained_uni_streams]
+    end
+  {% end %}
 end
 
 # One request stream as its connection sees it. Events are folded into plain
@@ -665,7 +766,9 @@ pub class Http3Server
 
   # Stops the server. Each live connection gets a GOAWAY, the requests already
   # accepted get drain_ms to finish, then each connection closes with H3_NO_ERROR
-  # and the QUIC server stops accepting.
+  # and the tasks still running on it are cancelled, so their blocking calls answer
+  # Cancelled. The QUIC server then stops accepting. Stop returns once no connection
+  # is served, or 500 ms after the close, whichever comes first.
   def stop : Nil
     connections = [] of H3Connection
     @live.each { |_, connection| connections << connection }
@@ -676,10 +779,31 @@ pub class Http3Server
       break if left <= 0_i64
       break if @drain.wait(10).is_a?(Cancelled)
     end
+    connections.each { |connection| connection.cancel_at_close = true }
     connections.each { |connection| connection.transport.close(Http3Error::NO_ERROR, "") }
     @server.stop
+    ended = Time.monotonic.total_milliseconds.to_i64 + 500_i64
+    while !@live.empty?
+      left = ended - Time.monotonic.total_milliseconds.to_i64
+      break if left <= 0_i64
+      break if @drain.wait(10).is_a?(Cancelled)
+    end
     nil
   end
+
+  # The connections being served: zero once every one has ended.
+  def live_connections : Int32
+    @live.size
+  end
+
+  {% if flag?(:h3_probe) %}
+    # Exercise-only (built with -D h3_probe): one state per live connection.
+    def probe_connections : Array(Array(Int32))
+      states = [] of Array(Int32)
+      @live.each { |_, connection| states << connection.probe_state }
+      states
+    end
+  {% end %}
 end
 
 pub class Http3Client

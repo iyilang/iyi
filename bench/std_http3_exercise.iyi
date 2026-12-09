@@ -135,6 +135,87 @@ def application(request : Request, arrivals : Arrivals) : Response
   end
 end
 
+{% if flag?(:h3_probe) %}
+  # Exercise-only (built with -D h3_probe): the state each request's handler saw.
+  class BoundsSamples
+    getter states : Array(Array(Int32))
+
+    def initialize
+      @states = [] of Array(Int32)
+    end
+
+    def add(state : Array(Int32)) : Nil
+      @states << state
+    end
+
+    def reset : Nil
+      @states = [] of Array(Int32)
+    end
+  end
+
+  # The one connection's state once its requests have ended: none in flight, no
+  # exchange registered, and the same state on two polls in a row, so its request
+  # and handler tasks have finished as well. Fails if that does not happen in 2000 ms.
+  def settled_state(server : Http3Server) : Array(Int32)
+    deadline = Time.monotonic.total_milliseconds.to_i64 + 2000_i64
+    previous = [-1, -1, -1]
+    while Time.monotonic.total_milliseconds.to_i64 < deadline
+      states = server.probe_connections
+      if states.size == 1 && server.stats.in_flight == 0_i64 && states[0][0] == 0
+        return states[0] if states[0] == previous
+        previous = states[0]
+      else
+        previous = [-1, -1, -1]
+      end
+      sleep(5)
+    end
+    check(false, "bounds: the connection did not settle within 2000 ms")
+    [-1, -1, -1]
+  end
+
+  # 200 sequential GETs on one connection. After a warm-up request has settled, the
+  # connection's exchanges, tasks and retained uni streams are recorded. Inside each
+  # request the handler records what it sees. After the 200, they must be back where
+  # they started, and every request must have seen the same state.
+  def bounds_sequential(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
+    puts "== bounds: 200 sequential requests on one connection"
+    server = Http3Server.bind("127.0.0.1", 0, server_tls, Http3Settings.new, quic)
+    raise server.message if server.is_a?(SocketError)
+    samples = BoundsSamples.new
+    group do |g|
+      g.spawn(unit: :same) do
+        result = server.serve(connections: 1) do |request|
+          states = server.probe_connections
+          samples.add(states[0]) unless states.empty?
+          Response.new(200, "bounds")
+        end
+        check(!result.is_a?(Cancelled), "bounds: server cancelled")
+        0
+      end
+      result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+        checked(client.get("/bounds"), "bounds: warm-up request failed")
+        base = settled_state(server)
+        samples.reset
+        200.times do
+          response = checked(client.get("/bounds"), "bounds: sequential request failed")
+          check(response.status == 200, "bounds: sequential request answered #{response.status}")
+        end
+        final = settled_state(server)
+        check(samples.states.size == 200, "bounds: #{samples.states.size} of 200 requests reached the handler")
+        inside = base[1] + 2
+        samples.states.each do |state|
+          check(state[0] == 1 && state[1] == inside && state[2] == base[2], "bounds: inside a request the state was #{state.inspect}, expected [1, #{inside}, #{base[2]}]")
+        end
+        check(final[0] == base[0] && final[1] == base[1] && final[2] == base[2], "bounds: after 200 requests the state was #{final.inspect}, not #{base.inspect}")
+        puts "bounds, 200 sequential requests on one connection: exchanges #{base[0]} -> #{final[0]}, tasks #{base[1]} -> #{final[1]} (inside each request #{inside}), retained uni streams #{base[2]} -> #{final[2]}, in flight 0 -> 0 after 200 requests: PASS"
+        nil
+      end
+      check(!result.is_a?(QuicError), "bounds: the client connection failed")
+      0
+    end
+  end
+{% end %}
+
 def run(directory : String) : Nil
   client_tls = TlsConfig.new
   client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -158,7 +239,7 @@ def run(directory : String) : Nil
       done = true
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       puts "== GET exact bodies and flow control"
       check(quic.max_data < 16777216_u64 && quic.max_stream_data < 16777216_u64, "the flow-control windows are not below 16 MiB")
       [0, 1, 70000, 16777216].each do |size|
@@ -182,16 +263,16 @@ def run(directory : String) : Nil
       response = checked(client.head("/bytes/70000"), "HEAD failed")
       check(response.header("content-length") == "70000" && response.body.empty?, "HEAD length or body differs")
       puts "== client API and conversions"
-      check(client.authority == "localhost:#{server.local_port}", "client authority")
+      check(client.authority == "127.0.0.1:#{server.local_port}", "client authority")
       check(client.stats.connections == 1 && client.stats.requests > 0, "client statistics")
       seen = client.get("/facts")
-      check(seen.is_a?(Response) && seen.body.starts_with?("HTTP/3|127.0.0.1|localhost:#{server.local_port}|"), "dialled authority not sent: #{describe(seen)}")
+      check(seen.is_a?(Response) && seen.body.starts_with?("HTTP/3|127.0.0.1|127.0.0.1:#{server.local_port}|"), "dialled authority not sent: #{describe(seen)}")
       alternative = "origin.example:44444"
-      aliased_result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic, alternative) do |aliased|
+      aliased_result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic, alternative) do |aliased|
         check(aliased.authority == alternative, "alternative authority not reported: #{aliased.authority}")
         aliased_seen = aliased.get("/facts")
         check(aliased_seen.is_a?(Response) && aliased_seen.body.starts_with?("HTTP/3|127.0.0.1|#{alternative}|"), "alternative authority not sent: #{describe(aliased_seen)}")
-        puts "alternative authority on the wire: #{alternative} (dialled localhost:#{server.local_port})"
+        puts "alternative authority on the wire: #{alternative} (dialled 127.0.0.1:#{server.local_port})"
         nil
       end
       check(aliased_result.is_a?(QuicCloseInfo), "alternative connection did not finish: #{aliased_result}")
@@ -208,7 +289,7 @@ def run(directory : String) : Nil
     end
     check(result.is_a?(QuicCloseInfo), "client did not finish its connection: #{result}")
     check(client_tls.alpn == ["http/1.1"], "client changed the caller's TLS ALPN")
-    url = "https://localhost:#{server.local_port}/bytes/1"
+    url = "https://127.0.0.1:#{server.local_port}/bytes/1"
     static_get = Http3.get(url, {} of String => String, client_tls, Http3Settings.new, quic)
     check(static_get.is_a?(Response), "Http3.get failed")
     if static_get.is_a?(Response)
@@ -226,18 +307,30 @@ def run(directory : String) : Nil
   end
   concurrency(server_tls, client_tls, quic)
   streamed(server_tls, client_tls, quic)
+  upload_case(server_tls, client_tls, quic, true)
+  upload_case(server_tls, client_tls, quic, false)
   refusals(server_tls, client_tls, quic)
   header_timeout(server_tls, client_tls, quic)
   qpack(server_tls, client_tls, quic)
   untrusted(server_tls, client_tls, quic, directory)
   graceful(server_tls, client_tls, quic)
+  drain_section(server_tls, client_tls, quic)
   client_abort(server_tls, client_tls, quic)
   raw_frames(server_tls, client_tls, quic)
+  client_trailers_section(server_tls, client_tls, quic)
   close_wake_section(server_tls, client_tls, "client closes")
   close_wake_section(server_tls, client_tls, "server closes")
   close_wake_section(server_tls, client_tls, "idle timeout")
-  qpack_close_wake(server_tls, client_tls)
+  qpack_close_wake(server_tls, client_tls, "server closes")
+  qpack_close_wake(server_tls, client_tls, "client closes")
+  qpack_close_wake(server_tls, client_tls, "idle timeout")
+  client_writer_parked(server_tls, client_tls, "client closes")
+  client_writer_parked(server_tls, client_tls, "server closes")
+  client_writer_parked(server_tls, client_tls, "idle timeout")
   goaway_wake_section(server_tls, client_tls)
+  {% if flag?(:h3_probe) %}
+    bounds_sequential(server_tls, client_tls, quic)
+  {% end %}
 end
 
 # Sixteen tasks inside one connection each request /barrier/16, which answers only
@@ -256,7 +349,7 @@ def concurrency(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qui
       check(!result.is_a?(Cancelled), "concurrency server cancelled")
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       group do |tasks|
         16.times do |index|
           spawn_get(tasks, client, index, answers)
@@ -434,7 +527,7 @@ def refusals(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSe
       check(!result.is_a?(Cancelled), "refusal server cancelled")
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       big = String.new(Array(UInt8).new(70000) { 104_u8 }, 0, 70000)
       posted = client.post("/echo", pattern(2097152))
       puts "2 MiB POST past max_body 1 MiB: #{describe(posted)}"
@@ -520,7 +613,7 @@ def qpack(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSetti
       check(!result.is_a?(Cancelled), "QPACK server cancelled")
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       answered = 0
       40.times do |index|
         response = client.get("/facts", {"x-trace" => "repeated-field-value"})
@@ -554,7 +647,7 @@ def untrusted(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicS
       check(!result.is_a?(Cancelled), "untrusted server cancelled")
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, wrong, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, wrong, Http3Settings.new, quic) do |client|
       nil
     end
     if result.is_a?(QuicError)
@@ -597,7 +690,7 @@ def graceful(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSe
       server.stop
       0
     end
-    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+    result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
       group do |cg|
         cg.spawn(unit: :same) do
           trickle = client.get("/trickle")
@@ -828,6 +921,7 @@ class WakeProbe
   property handler_returns : Int32
   property goaway_at : Int64
   property closed_at : Int64
+  property triggered_at : Int64
 
   def initialize
     @big_written = 0_i64
@@ -836,6 +930,7 @@ class WakeProbe
     @handler_returns = 0
     @goaway_at = 0_i64
     @closed_at = 0_i64
+    @triggered_at = 0_i64
   end
 end
 
@@ -1125,7 +1220,7 @@ def close_wake_adapter(server_tls : TlsServerConfig, client_tls : TlsConfig, tri
       0
     end
     outer.spawn(unit: :same) do
-      Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, wake_client_quic(idle)) do |client|
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, wake_client_quic(idle)) do |client|
         clients << client
         flags[0] = true
         limit = now_ms + 8000
@@ -1289,7 +1384,7 @@ def goaway_case(server_tls : TlsServerConfig, client_tls : TlsConfig, mode : Int
       0
     end
     outer.spawn(unit: :same) do
-      Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, wake_client_quic(false)) do |client|
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, wake_client_quic(false)) do |client|
         got = client.get("/parked")
         outcome.returned_at = now_ms
         outcome.kind = kind_of(got)
@@ -1326,19 +1421,29 @@ def goaway_wake_section(server_tls : TlsServerConfig, client_tls : TlsConfig) : 
   nil
 end
 
-# A client request waiting on QPACK when the server closes. Its exchange parks on its own
+# A client request waiting on QPACK when the connection ends. Its exchange parks on its own
 # bell, which only the end of the client's connection rings, so the call returns an error
-# within the bound only if that end wakes it. The server answers with a HEADERS section
-# that waits on an insert that never arrives, holds 400 ms, then closes.
-def qpack_close_wake(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
-  puts "== close-wake: client request waiting on QPACK when the server closes"
-  server = QuicServer.bind("127.0.0.1", 0, server_tls, wake_quic(120000_u64, 262144_u64, 16_u64))
+# within the bound only if that end wakes it. The server answers with a HEADERS section that
+# waits on an insert that never arrives. Then the trigger ends the connection: "server closes"
+# holds 400 ms and closes; "client closes" ends the client's block 400 ms after the call
+# starts; "idle timeout" sends nothing, and both ends idle out after 2000 ms.
+def qpack_close_wake(server_tls : TlsServerConfig, client_tls : TlsConfig, trigger : String) : Nil
+  idle = trigger == "idle timeout"
+  if trigger == "server closes"
+    puts "== close-wake: client request waiting on QPACK when the server closes"
+  elsif trigger == "client closes"
+    puts "== close-wake: client request waiting on QPACK when the client closes"
+  else
+    puts "== close-wake: client request waiting on QPACK when the connection idles out"
+  end
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, wake_quic(idle ? 2000_u64 : 120000_u64, 262144_u64, 16_u64))
   raise server.message if server.is_a?(SocketError)
   probe = WakeProbe.new
   clients = [] of Http3Client
   kinds = [""]
   errored = [false]
   done_at = [0_i64]
+  closing = [false]
   group do |outer|
     outer.spawn(unit: :same) do
       server.serve(connections: 1) do |transport|
@@ -1354,21 +1459,29 @@ def qpack_close_wake(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
         if request.is_a?(QuicStream)
           sleep(100)
           request.write(Http3Frames.frame(Http3Frames::HEADERS, [0x02_u8, 0x00_u8, 0x80_u8]))
-          sleep(400)
-          probe.closed_at = now_ms
-          transport.close(0x100_u64, "close-wake: the server closes") unless transport.closed?
+          if trigger == "server closes"
+            sleep(400)
+            probe.closed_at = now_ms
+            transport.close(0x100_u64, "close-wake: the server closes") unless transport.closed?
+          else
+            # The client's close, or the idle timeout, ends the connection: wait for it here.
+            limit = now_ms + 10000
+            while !transport.closed? && now_ms < limit
+              sleep(5)
+            end
+            probe.closed_at = now_ms
+          end
         end
         nil
       end
       0
     end
     outer.spawn(unit: :same) do
-      Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, wake_client_quic(false)) do |client|
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, wake_client_quic(idle)) do |client|
         clients << client
-        # The block stays open until the call returns, so the end of the connection is
-        # the only thing that can wake the call: a block that left first would wake it.
+        # The block stays open until the call returns or the trigger ends it.
         limit = now_ms + 30000
-        while done_at[0] == 0_i64 && now_ms < limit
+        while done_at[0] == 0_i64 && !closing[0] && now_ms < limit
           sleep(1)
         end
         nil
@@ -1379,24 +1492,495 @@ def qpack_close_wake(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
     while clients.empty? && now_ms < limit
       sleep(1)
     end
-    check(!clients.empty?, "close-wake (server closes, client QPACK wait): the client did not connect")
+    check(!clients.empty?, "close-wake (#{trigger}, client QPACK wait): the client did not connect")
     start_get(outer, clients[0], "/qpack-parked", 0, kinds, errored, done_at)
+    if trigger == "client closes"
+      sleep(400)
+      probe.triggered_at = now_ms
+      closing[0] = true
+    end
     limit = now_ms + 15000
     while done_at[0] == 0_i64 && now_ms < limit
       sleep(1)
     end
-    check(done_at[0] != 0_i64, "close-wake (server closes, client QPACK wait): the parked call did not return within 15000 ms, still waiting on QPACK after the close")
+    check(done_at[0] != 0_i64, "close-wake (#{trigger}, client QPACK wait): the parked call did not return within 15000 ms, still waiting on QPACK after the end")
+    closing[0] = true
     0
   end
-  check(done_at[0] >= probe.closed_at, "close-wake (server closes, client QPACK wait): the call returned before the server closed: #{kinds[0]}")
-  check(done_at[0] - probe.closed_at <= 1300_i64, "close-wake (server closes, client QPACK wait): the call returned #{done_at[0] - probe.closed_at} ms after the server closed, bound 1300")
-  check(errored[0] && kinds[0].starts_with?("Http3Error"), "close-wake (server closes, client QPACK wait): the call did not end with an error: #{kinds[0]}")
-  puts "close-wake (server closes, client QPACK wait): #{kinds[0]}, #{done_at[0] - probe.closed_at} ms after the server closed: PASS"
+  if trigger == "server closes"
+    check(done_at[0] >= probe.closed_at, "close-wake (server closes, client QPACK wait): the call returned before the server closed: #{kinds[0]}")
+    check(done_at[0] - probe.closed_at <= 1300_i64, "close-wake (server closes, client QPACK wait): the call returned #{done_at[0] - probe.closed_at} ms after the server closed, bound 1300")
+  elsif trigger == "client closes"
+    check(done_at[0] >= probe.triggered_at, "close-wake (client closes, client QPACK wait): the call returned before the client closed: #{kinds[0]}")
+    check(done_at[0] - probe.triggered_at <= 1300_i64, "close-wake (client closes, client QPACK wait): the call returned #{done_at[0] - probe.triggered_at} ms after the client closed, bound 1300")
+  else
+    check(done_at[0] - probe.closed_at <= 3300_i64, "close-wake (idle timeout, client QPACK wait): the call returned #{done_at[0] - probe.closed_at} ms after the connection idled out, bound 3300")
+  end
+  check(errored[0] && kinds[0].starts_with?("Http3Error"), "close-wake (#{trigger}, client QPACK wait): the call did not end with an error: #{kinds[0]}")
+  if trigger == "server closes"
+    puts "close-wake (server closes, client QPACK wait): #{kinds[0]}, #{done_at[0] - probe.closed_at} ms after the server closed: PASS"
+  elsif trigger == "client closes"
+    puts "close-wake (client closes, client QPACK wait): #{kinds[0]}, #{done_at[0] - probe.triggered_at} ms after the client closed: PASS"
+  else
+    puts "close-wake (idle timeout, client QPACK wait): #{kinds[0]}, #{done_at[0] - probe.closed_at} ms after the connection idled out: PASS"
+  end
+  nil
+end
+
+# Item 3: the client's upload writer parks on credit. The handler reads exactly 64 KiB of a
+# 2 MiB upload and then holds the request without reading, so the client can send only the
+# window the server offers beyond that. The trigger then ends the connection while the call
+# waits: "client closes" ends the client's block; "server closes" stops the server, whose
+# 100 ms drain expires with the handler still running; "idle timeout" leaves the connection
+# silent until both ends idle out after 2000 ms. The call must return an error within the bound.
+class ParkProbe
+  property read : Int64
+
+  def initialize
+    @read = 0_i64
+  end
+end
+
+def park_application(request : Request, probe : ParkProbe) : Response
+  reader = request.body_io
+  while probe.read < 65536_i64
+    piece = reader.read((65536_i64 - probe.read).to_i32)
+    break unless piece.is_a?(String) && !piece.empty?
+    probe.read = probe.read + piece.bytesize.to_i64
+  end
+  sleep(5000)
+  Response.new(200, "ok")
+end
+
+def client_writer_parked(server_tls : TlsServerConfig, client_tls : TlsConfig, trigger : String) : Nil
+  puts "== client writer parked on credit: #{trigger}"
+  idle = trigger == "idle timeout"
+  settings = Http3Settings.new
+  settings.stream_bodies = true
+  settings.drain_ms = 100
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, wake_server_quic(idle))
+  raise server.message if server.is_a?(SocketError)
+  probe = ParkProbe.new
+  clients = [] of Http3Client
+  kinds = [""]
+  errored = [false]
+  done_at = [0_i64]
+  closing = [false]
+  gate = [false, false, false]
+  triggered_at = 0_i64
+  stopped = false
+  group do |outer|
+    outer.spawn(unit: :same) do
+      result = server.serve(connections: 1) { |request| park_application(request, probe) }
+      check(!result.is_a?(Cancelled), "client writer parked (#{trigger}): the server was cancelled")
+      0
+    end
+    outer.spawn(unit: :same) do
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, wake_client_quic(idle)) do |client|
+        clients << client
+        limit = now_ms + 30000
+        while done_at[0] == 0_i64 && !closing[0] && now_ms < limit
+          sleep(1)
+        end
+        nil
+      end
+      0
+    end
+    limit = now_ms + 15000
+    while clients.empty? && now_ms < limit
+      sleep(1)
+    end
+    check(!clients.empty?, "client writer parked (#{trigger}): the client did not connect")
+    start_open(outer, clients[0], "POST", "/park", pattern(2097152), 0, gate, kinds, errored, done_at)
+    limit = now_ms + 5000
+    while probe.read < 65536_i64 && now_ms < limit
+      sleep(1)
+    end
+    check(probe.read == 65536_i64, "client writer parked (#{trigger}): the handler read #{probe.read} bytes, not 65536")
+    sleep(300)
+    triggered_at = now_ms
+    if trigger == "server closes"
+      stopped = true
+      server.stop
+    elsif trigger == "client closes"
+      closing[0] = true
+    end
+    limit = now_ms + 15000
+    while done_at[0] == 0_i64 && now_ms < limit
+      sleep(1)
+    end
+    check(done_at[0] != 0_i64, "client writer parked (#{trigger}): the call did not return within 15000 ms")
+    closing[0] = true
+    server.stop unless stopped
+    0
+  end
+  check(done_at[0] >= triggered_at, "client writer parked (#{trigger}): the call returned before the trigger: #{kinds[0]}")
+  check(done_at[0] - triggered_at <= close_bound(idle), "client writer parked (#{trigger}): the call returned #{done_at[0] - triggered_at} ms after the trigger, bound #{close_bound(idle)}")
+  check(errored[0], "client writer parked (#{trigger}): the call did not end with an error: #{kinds[0]}")
+  puts "client writer parked on credit (#{trigger}): #{kinds[0]} after #{done_at[0] - triggered_at} ms, bound #{close_bound(idle)}; the handler read #{probe.read} of 2097152 bytes: PASS"
+  nil
+end
+
+# Items 1 and 2: a stream-mode server with max_body 1 MiB and a 2 MiB upload. /limit reads
+# its body and returns the HTTPError the body reader gives past max_body. /answer-now
+# answers without reading. A raw connection shows the upload is stopped, not drained: the
+# server's STOP_SENDING with NO_ERROR (stop code 0x100) arrives before the upload is sent.
+class UploadProbe
+  property limit_status : Int32
+  property limit_reason : String
+  property limit_read : Int64
+
+  def initialize
+    @limit_status = 0
+    @limit_reason = ""
+    @limit_read = -1_i64
+  end
+end
+
+def upload_application(request : Request, probe : UploadProbe) : Response
+  if request.path == "/limit"
+    reader = request.body_io
+    total = 0_i64
+    while true
+      piece = reader.read(16384)
+      if piece.is_a?(HTTPError)
+        probe.limit_status = piece.status
+        probe.limit_reason = piece.reason
+        probe.limit_read = total
+        return Response.new(piece.status)
+      end
+      break unless piece.is_a?(String) && !piece.empty?
+      total = total + piece.bytesize.to_i64
+    end
+    probe.limit_read = total
+    Response.new(200, "read whole")
+  elsif request.path == "/answer-now"
+    Response.new(200, "answered")
+  else
+    Response.new(200, "ok")
+  end
+end
+
+# One raw POST of total bytes: the critical streams, the head, then DATA frames of 16 KiB,
+# each frame's bytes written only once its header is accepted. Returns "" or the step that
+# failed; result gets the bytes accepted and the stop code the peer sent (0 for none).
+def raw_upload(transport : QuicConnection, path : String, total : Int64, result : Array(Int64)) : String
+  settings = Http3Settings.new
+  settings.qpack_max_table_capacity = 0_u64
+  settings.encoder_table_capacity = 0_u64
+  session = Http3Session.new(false, settings, Http3Stats.new)
+  index = 0
+  while index < 3
+    stream = transport.open_stream(false)
+    return "no critical stream could open" unless stream.is_a?(QuicStream)
+    critical = session.take_control
+    critical = session.take_encoder if index == 1
+    critical = session.take_decoder if index == 2
+    return "a critical stream write failed" unless stream.write(critical).nil?
+    index = index + 1
+  end
+  request = transport.open_stream
+  return "no request stream could open" unless request.is_a?(QuicStream)
+  return "the session refused the request" if session.own_request(request.id, false).is_a?(Http3Error)
+  fields = [HeaderField.new(":method", "POST"), HeaderField.new(":scheme", "https"), HeaderField.new(":authority", "localhost"), HeaderField.new(":path", path), HeaderField.new("content-length", total.to_s)]
+  return "the request head write failed" unless request.write(session.encode_head(request.id, fields)).nil?
+  written = 0_i64
+  while written < total
+    count = total - written
+    count = 16384_i64 if count > 16384_i64
+    header = request.write(Http3Frames.header(Http3Frames::DATA, count.to_u64))
+    break if header.is_a?(QuicError)
+    return "the DATA frame header was cancelled" if header.is_a?(Cancelled)
+    outcome = request.write(bytes_of(count.to_i32))
+    break if outcome.is_a?(QuicError)
+    return "the body write was cancelled" if outcome.is_a?(Cancelled)
+    written = written + count
+  end
+  code = 0_i64
+  if stopped = request.stop_code
+    code = stopped.to_i64
+  end
+  result << written
+  result << code
+  ""
+end
+
+# Items 1 and 2: the adapter client's POST gets its response and a GET on the same
+# connection succeeds. A raw connection's upload is stopped by the server before its end.
+def upload_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings, limit : Bool) : Nil
+  path = limit ? "/limit" : "/answer-now"
+  if limit
+    puts "== stream_bodies: a body past max_body is refused, and the upload stops"
+  else
+    puts "== stream_bodies: an answer before the body is read stops the upload"
+  end
+  settings = Http3Settings.new
+  settings.stream_bodies = true
+  settings.max_body = 1048576_i64
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic)
+  raise server.message if server.is_a?(SocketError)
+  raw_tls = client_tls.dup
+  raw_tls.alpn = ["h3"]
+  probe = UploadProbe.new
+  body = pattern(2097152)
+  post_status = 0
+  post_text = ""
+  post_ms = -1_i64
+  next_status = 0
+  next_body = ""
+  written = [] of Int64
+  raw_failure = "the raw upload did not run"
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve(connections: 2) { |request| upload_application(request, probe) }
+      check(!result.is_a?(Cancelled), "stream upload server cancelled")
+      0
+    end
+    Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+      started = now_ms
+      posted = client.post(path, body)
+      post_ms = now_ms - started
+      if posted.is_a?(Response)
+        post_status = posted.status
+        post_text = posted.body
+      else
+        post_text = describe(posted)
+      end
+      fetched = client.get("/after")
+      if fetched.is_a?(Response)
+        next_status = fetched.status
+        next_body = fetched.body
+      end
+      nil
+    end
+    QuicClient.connect("127.0.0.1", server.local_port, "localhost", raw_tls, quic) do |transport|
+      timer = QuicBell.new
+      group do |own|
+        own.spawn(unit: :same) do
+          expired = timer.wait(10000)
+          transport.close(0x100_u64, "upload deadline") if expired.is_a?(Bool) && !expired
+          0
+        end
+        raw_failure = raw_upload(transport, path, 2097152_i64, written)
+        timer.ring_all
+        0
+      end
+      nil
+    end
+    0
+  end
+  check(post_ms >= 0_i64 && post_ms < 5000_i64, "stream upload: the POST did not return within 5000 ms: #{post_ms} ms, #{post_text}")
+  if limit
+    check(post_status == 413, "stream upload: the POST did not get a 413 response: #{post_status} #{post_text}")
+    check(probe.limit_status == 413 && probe.limit_reason == "body past 1048576 bytes", "stream upload: the body read was not the HTTPError 413 past 1048576 bytes: #{probe.limit_status} #{probe.limit_reason}")
+  else
+    check(post_status == 200 && post_text == "answered", "stream upload: the POST did not get the answer 200: #{post_status} #{post_text}")
+    check(probe.limit_read == -1_i64, "stream upload: the handler read the body before it answered")
+  end
+  check(next_status == 200 && next_body == "ok", "stream upload: the next GET on the same connection did not answer 200 ok: #{next_status} #{next_body}")
+  check(raw_failure.empty?, "stream upload: the raw connection failed: #{raw_failure}")
+  check(written.size == 2 && written[1] == 256_i64 && written[0] < 2097152_i64, "stream upload: the raw upload was not stopped with stop code 0x100 before its end: #{written}")
+  if limit
+    puts "stream_bodies past max_body: handler read HTTPError 413 with body past 1048576 bytes after #{probe.limit_read} bytes; client status #{post_status} in #{post_ms} ms; next GET #{next_status}; upload stopped with stop code 0x100 after #{written[0]} of 2097152 bytes: PASS"
+  else
+    puts "stream_bodies answer before the body: handler answered without reading; client status #{post_status} in #{post_ms} ms with no upload error; next GET #{next_status}; upload stopped with stop code 0x100 after #{written[0]} of 2097152 bytes: PASS"
+  end
+  nil
+end
+
+# Item 3: drain_ms 200 with a request in flight. The handler sleeps 2000 ms unless its
+# connection is cancelled.
+class DrainProbe
+  property started : Bool
+  property cancelled : Bool
+  property returned : Bool
+  property slept_ms : Int64
+
+  def initialize
+    @started = false
+    @cancelled = false
+    @returned = false
+    @slept_ms = -1_i64
+  end
+end
+
+def drain_application(request : Request, probe : DrainProbe) : Response
+  probe.started = true
+  begun = now_ms
+  woke = sleep(2000)
+  probe.slept_ms = now_ms - begun
+  probe.cancelled = woke.is_a?(Cancelled)
+  probe.returned = true
+  Response.new(200, "late")
+end
+
+def drain_section(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
+  puts "== graceful stop: drain_ms expires with a request in flight"
+  settings = Http3Settings.new
+  settings.drain_ms = 200
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic)
+  raise server.message if server.is_a?(SocketError)
+  probe = DrainProbe.new
+  stop_started = 0_i64
+  stop_ms = -1_i64
+  call_ms = -1_i64
+  call_connection = false
+  call_code = -1_i64
+  call_text = "the call did not return"
+  close_code = -1_i64
+  in_flight_after = -1_i64
+  live_after = -1_i64
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve(connections: 1) { |request| drain_application(request, probe) }
+      check(!result.is_a?(Cancelled), "drain server cancelled")
+      0
+    end
+    g.spawn(unit: :same) do
+      waited = 0
+      while !probe.started && waited < 5000
+        sleep(1)
+        waited = waited + 1
+      end
+      check(probe.started, "drain stop: the handler never started")
+      stop_started = now_ms
+      server.stop
+      stop_ms = now_ms - stop_started
+      in_flight_after = server.stats.in_flight
+      live_after = server.live_connections.to_i64
+      0
+    end
+    closing = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+      result = client.get("/late")
+      call_ms = now_ms - stop_started
+      if result.is_a?(Http3Error)
+        call_connection = result.connection
+        call_text = result.message
+        if code = result.code
+          call_code = code.to_i64
+        end
+      else
+        call_text = describe(result)
+      end
+      nil
+    end
+    if closing.is_a?(QuicCloseInfo)
+      close_code = closing.code.to_i64
+    end
+    0
+  end
+  check(stop_ms >= 0_i64 && stop_ms <= 700_i64, "drain stop: stop returned after #{stop_ms} ms, bound 200 ms plus 500 ms")
+  check(call_ms >= 0_i64 && call_ms <= 700_i64, "drain stop: the in-flight call ended #{call_ms} ms after stop began, bound 700 ms: #{call_text}")
+  check(call_connection && call_code == 256_i64, "drain stop: the in-flight call did not end with the connection code 0x100: #{call_text} #{call_code}")
+  check(probe.started && probe.returned, "drain stop: the handler had not returned when stop returned")
+  check(probe.cancelled && probe.slept_ms < 2000_i64, "drain stop: the handler slept #{probe.slept_ms} ms and was not cancelled")
+  check(in_flight_after == 0_i64, "drain stop: #{in_flight_after} requests in flight after stop")
+  check(live_after == 0_i64, "drain stop: #{live_after} connections still served after stop")
+  check(close_code == 256_i64, "drain stop: the connection closed with #{close_code}, not 0x100")
+  puts "graceful drain: drain_ms 200 with a request in flight: stop returned after #{stop_ms} ms; the in-flight call ended after #{call_ms} ms with connection code 0x100; handler cancelled after #{probe.slept_ms} of 2000 ms; in_flight 0, live connections 0; close 0x100: PASS"
+  nil
+end
+
+# Item 4, client side: a raw server with its critical streams, then for each request a 200
+# head, 1000 body bytes and a trailer section of 2000 bytes, which is past the client's
+# max_field_section_size of 1024. The fields are encoded by hand from the static table.
+def raw_trailers_server(connection : QuicConnection) : Nil
+  settings = Http3Settings.new
+  settings.qpack_max_table_capacity = 0_u64
+  settings.encoder_table_capacity = 0_u64
+  session = Http3Session.new(true, settings, Http3Stats.new)
+  index = 0
+  while index < 3
+    stream = connection.open_stream(false)
+    break unless stream.is_a?(QuicStream)
+    critical = session.take_control
+    critical = session.take_encoder if index == 1
+    critical = session.take_decoder if index == 2
+    stream.write(critical)
+    index = index + 1
+  end
+  big = String.new(Array(UInt8).new(2000) { 118_u8 }, 0, 2000)
+  while true
+    request = connection.accept_stream
+    break unless request.is_a?(QuicStream)
+    if (request.id & 2_u64) == 0_u64
+      request.write(Http3Frames.frame(Http3Frames::HEADERS, [0x00_u8, 0x00_u8, 0xD9_u8]))
+      request.write(Http3Frames.header(Http3Frames::DATA, 1000_u64))
+      request.write(bytes_of(1000))
+      request.write(Http3Frames.frame(Http3Frames::HEADERS, [0x00_u8, 0x00_u8] + qpack_literal("x-big", big)))
+      request.finish
+    end
+  end
+  nil
+end
+
+# A QPACK literal field: a name under 7 bytes and a value of any length, as plain bytes,
+# with no Huffman coding and no dynamic table.
+def qpack_literal(name : String, value : String) : Array(UInt8)
+  bytes = [(0x20 | name.bytesize).to_u8]
+  index = 0
+  while index < name.bytesize
+    bytes << name.byte_at(index)
+    index = index + 1
+  end
+  length = value.bytesize
+  if length < 127
+    bytes << length.to_u8
+  else
+    bytes << 0x7F_u8
+    rest = length - 127
+    while rest >= 128
+      bytes << ((rest & 127) | 128).to_u8
+      rest = rest >> 7
+    end
+    bytes << rest.to_u8
+  end
+  index = 0
+  while index < value.bytesize
+    bytes << value.byte_at(index)
+    index = index + 1
+  end
+  bytes
+end
+
+def client_trailers_section(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
+  puts "== client: response trailers past max_field_section_size"
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
+  raise server.message if server.is_a?(SocketError)
+  settings = Http3Settings.new
+  settings.max_field_section_size = 1024_u64
+  expected = String.new(bytes_of(1000), 0, 1000)
+  first_text = "the call did not return"
+  first_ok = false
+  again_ok = false
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve(connections: 1) { |connection| raw_trailers_server(connection) }
+      check(!result.is_a?(Cancelled), "trailers server cancelled")
+      0
+    end
+    Http3Client.connect("127.0.0.1", server.local_port, client_tls, settings, quic) do |client|
+      one = client.get("/trailers")
+      if one.is_a?(Response)
+        first_text = "Response #{one.status}"
+        first_ok = one.status == 200 && one.body == expected
+      else
+        first_text = describe(one)
+      end
+      two = client.get("/again")
+      again_ok = two.is_a?(Response) && two.status == 200 && two.body == expected
+      nil
+    end
+    0
+  end
+  check(first_ok, "client trailers: the first response was not 200 with 1000 exact body bytes: #{first_text}")
+  check(again_ok, "client trailers: the next GET on the same connection did not answer 200 with 1000 exact body bytes")
+  puts "client trailers past max_field_section_size 1024: response 200 with 1000 body bytes exact, trailers dropped, next GET 200 on the same connection: PASS"
   nil
 end
 
 if Program.args.empty?
-  puts "SKIP: no test PKI directory was given, so these sections did not run: GET exact bodies and flow control, POST String and IyiIO, HEAD metadata, client API and conversions, concurrency: 16 requests on one connection, streamed request body: 2 MiB echo as it reads, refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR, header timeout: 300 ms before REQUEST_REJECTED, QPACK dynamic table, iyi to iyi, untrusted chain, graceful stop: GOAWAY, drain, NO_ERROR close, client abort: a request reset mid-body counts at the server, raw frames: an unknown uni stream, and trailers past max_field_section_size, close-wake: client closes, server closes, idle timeout, client request waiting on QPACK when the server closes, GOAWAY wakes a request waiting on QPACK, unprocessed request parked across the close"
+  puts "SKIP: no test PKI directory was given, so these sections did not run: GET exact bodies and flow control, POST String and IyiIO, HEAD metadata, client API and conversions, concurrency: 16 requests on one connection, streamed request body: 2 MiB echo as it reads, refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR, header timeout: 300 ms before REQUEST_REJECTED, QPACK dynamic table, iyi to iyi, untrusted chain, graceful stop: GOAWAY, drain, NO_ERROR close, client abort: a request reset mid-body counts at the server, raw frames: an unknown uni stream, and trailers past max_field_section_size, close-wake: client closes, server closes, idle timeout, client request waiting on QPACK when the server closes, GOAWAY wakes a request waiting on QPACK, unprocessed request parked across the close, stream_bodies: a body past max_body is refused and the upload stops, stream_bodies: an answer before the body is read stops the upload, graceful stop: drain_ms expires with a request in flight, client: response trailers past max_field_section_size"
 else
   run(Program.args[0])
 end

@@ -1,6 +1,7 @@
 # Real loopback handshakes and endpoint lifecycle checks for std/quic_endpoint.
 module bench/std_quic_endpoint_exercise
 
+import std/gc::{GC}
 import std/quic::{QuicError}
 import std/quic_core::{QuicBell}
 import std/quic_endpoint::{QuicClient, QuicCloseInfo, QuicConnection, QuicServer, QuicSettings, QuicStream}
@@ -1349,6 +1350,70 @@ def q2_stop_receive(directory : String, fin : Bool) : Nil
   puts "F16 #{label} stop_sending releases the receive side: PASS"
 end
 
+{% if flag?(:iyi_quic_open_count) %}
+  def q2_retired_accept(directory : String) : Nil
+    client_tls = TlsConfig.new
+    client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+    client_tls.alpn = ["iyi-quic-test"]
+    server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+    server_tls.alpn = ["iyi-quic-test"]
+    server = QuicServer.bind("127.0.0.1", 0, server_tls, QuicSettings.new)
+    raise server.message if server.is_a?(SocketError)
+    state = Q2State.new
+    deadline = Time.monotonic_nanoseconds.to_i64 + 8000000000_i64
+    group do |g|
+      g.spawn(unit: :same) do
+        server.serve(connections: 1) do |connection|
+          while !connection.test_stream_retired?(2_u64)
+            before(deadline, "retired accept: RESET_STREAM did not retire before accept")
+            sleep(1)
+          end
+          q2_settle(connection, "retired accept before")
+          stream = connection.accept_stream
+          raise "retired accept: stream unavailable" unless stream.is_a?(QuicStream)
+          check(stream.id == 2_u64, "retired accept: wrong stream")
+          check(connection.test_tracked_stream_ids == 0, "retired accept: id was tracked")
+          received = stream.read
+          check(received.is_a?(QuicError) && received.code == 0x123_u64, "retired accept: reset not reported")
+          check(!connection.test_stored_bell?(2_u64), "F12 stored bell after released read")
+          check(stream.stop_sending(0x100_u64).nil?, "retired accept: stop failed")
+          check(!connection.test_stored_bell?(2_u64), "F12 stored bell after released stop")
+          check(connection.test_tracked_stream_ids == 0, "retired accept: id was tracked after stop")
+          bell = connection.test_stream_bell(2_u64)
+          group do |waiters|
+            waiters.spawn(unit: :same) do
+              state.stopped = bell.wait(1000) == true
+              0
+            end
+            sleep(10)
+            connection.close
+            0
+          end
+          check(state.stopped, "retired bell did not wake on local close")
+        end
+        state.done = true
+        0
+      end
+      result = QuicClient.connect("127.0.0.1", server.local_port, "localhost", client_tls, QuicSettings.new) do |connection|
+        stream = connection.open_stream(false)
+        raise "retired accept: client stream unavailable" unless stream.is_a?(QuicStream)
+        check(stream.id == 2_u64 && stream.reset(0x123_u64).nil?, "retired accept: client reset")
+        while !state.done && !connection.closed?
+          before(deadline, "retired accept: client waited for close")
+          sleep(1)
+        end
+      end
+      check(result.is_a?(QuicCloseInfo), "retired accept: client result")
+      while !state.done
+        before(deadline, "retired accept: server did not stop")
+        sleep(1)
+      end
+      0
+    end
+    puts "retired accept and bell wake: PASS"
+  end
+{% end %}
+
 def q2_retention(directory : String) : Nil
   client_tls = TlsConfig.new
   client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -1392,6 +1457,17 @@ def q2_retention(directory : String) : Nil
         check(stream.write(Array(UInt8).new(16384, 3_u8)).nil?, "F12 client upload write #{index}")
         check(stream.finish.nil?, "F12 client upload finish #{index}")
         check(q2_read_all(stream) == 65536, "F12 client download bytes #{index}")
+        {% if flag?(:iyi_quic_open_count) %}
+          until connection.test_stream_retired?(stream.id)
+            before(deadline, "F12 client stream did not retire")
+            sleep(1)
+          end
+          check(q2_read_all(stream) == 0, "F12 released read returned data")
+          check(!connection.test_stored_bell?(stream.id), "F12 stored bell after released read")
+          check(!connection.test_write_tracked?(stream.id), "F12 write tracking before released finish")
+          check(stream.finish.nil?, "F12 released finish")
+          check(!connection.test_write_tracked?(stream.id), "F12 write tracking after released finish")
+        {% end %}
         index = index + 1
       end
       state.exchanges = index
@@ -1408,7 +1484,99 @@ def q2_retention(directory : String) : Nil
   puts "F12 retention after 500 exchanges: PASS"
 end
 
-if Program.args.empty?
+{% if flag?(:iyi_quic_open_count) %}
+  # Resident heap per completed stream. Each side runs in its own process so its
+  # heap is counted alone: the server writes its port to port_file, and the
+  # client starts once that file exists.
+  def q2_measure_server(directory : String, port_file : String, count : Int32) : Nil
+    server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+    server_tls.alpn = ["iyi-quic-test"]
+    server = QuicServer.bind("127.0.0.1", 0, server_tls, QuicSettings.new)
+    raise server.message if server.is_a?(SocketError)
+    File.write(port_file, server.local_port.to_s)
+    state = Q2State.new
+    deadline = Time.monotonic_nanoseconds.to_i64 + 300000000000_i64
+    group do |g|
+      g.spawn(unit: :same) do
+        server.serve(connections: 1) do |connection|
+          GC.collect
+          kept_before = GC.stats.bytes_kept_by_last_sweep
+          index = 0
+          while index < count
+            stream = connection.accept_stream
+            raise "measure server stream #{index} unavailable" unless stream.is_a?(QuicStream)
+            check(q2_read_all(stream) == 1024, "measure server upload #{index}")
+            check(stream.write(Array(UInt8).new(1024, 7_u8)).nil?, "measure server reply #{index}")
+            check(stream.finish.nil?, "measure server finish #{index}")
+            index = index + 1
+          end
+          while connection.test_tracked_stream_ids != 0
+            before(deadline, "measure server streams did not release")
+            sleep(1)
+          end
+          GC.collect
+          kept_after = GC.stats.bytes_kept_by_last_sweep
+          puts "server side: #{count} completed streams, kept #{kept_before} -> #{kept_after} bytes, #{(kept_after.to_i64 - kept_before.to_i64) / count.to_i64} bytes per completed stream"
+          connection.close
+        end
+        state.done = true
+        0
+      end
+      while !state.done
+        before(deadline, "measure server did not stop")
+        sleep(1)
+      end
+      0
+    end
+  end
+
+  def q2_measure_client(directory : String, port_file : String, count : Int32) : Nil
+    client_tls = TlsConfig.new
+    client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+    client_tls.alpn = ["iyi-quic-test"]
+    port = File.read(port_file).to_i
+    deadline = Time.monotonic_nanoseconds.to_i64 + 300000000000_i64
+    result = QuicClient.connect("127.0.0.1", port, "localhost", client_tls, QuicSettings.new) do |connection|
+      GC.collect
+      kept_before = GC.stats.bytes_kept_by_last_sweep
+      index = 0
+      while index < count
+        stream = connection.open_stream
+        raise "measure client stream #{index} unavailable" unless stream.is_a?(QuicStream)
+        check(stream.write(Array(UInt8).new(1024, 3_u8)).nil?, "measure client upload #{index}")
+        check(stream.finish.nil?, "measure client finish #{index}")
+        check(q2_read_all(stream) == 1024, "measure client reply #{index}")
+        index = index + 1
+      end
+      while connection.test_tracked_stream_ids != 0
+        before(deadline, "measure client streams did not release")
+        sleep(1)
+      end
+      GC.collect
+      kept_after = GC.stats.bytes_kept_by_last_sweep
+      puts "client side: #{count} completed streams, kept #{kept_before} -> #{kept_after} bytes, #{(kept_after.to_i64 - kept_before.to_i64) / count.to_i64} bytes per completed stream"
+      while !connection.closed?
+        before(deadline, "measure client: server did not close the connection")
+        sleep(1)
+      end
+    end
+    check(result.is_a?(QuicCloseInfo), "measure client result")
+  end
+{% end %}
+
+if Program.args.size > 3 && Program.args[1] == "q2-measure-server"
+  {% if flag?(:iyi_quic_open_count) %}
+    q2_measure_server(Program.args[0], Program.args[2], Program.args[3].to_i)
+  {% else %}
+    raise "measurement needs -Diyi_quic_open_count"
+  {% end %}
+elsif Program.args.size > 3 && Program.args[1] == "q2-measure-client"
+  {% if flag?(:iyi_quic_open_count) %}
+    q2_measure_client(Program.args[0], Program.args[2], Program.args[3].to_i)
+  {% else %}
+    raise "measurement needs -Diyi_quic_open_count"
+  {% end %}
+elsif Program.args.empty?
   puts "SKIPPED endpoint scenarios: test certificates were not supplied"
 elsif Program.args.size > 1 && Program.args[1] == "q1-duplex-response"
   q1_duplex(Program.args[0], true)
@@ -1426,6 +1594,12 @@ elsif Program.args.size > 1 && Program.args[1] == "q2-stop-nofin-only"
   q2_stop_receive(Program.args[0], false)
 elsif Program.args.size > 1 && Program.args[1] == "q2-retention-only"
   q2_retention(Program.args[0])
+elsif Program.args.size > 1 && Program.args[1] == "q2-retired-accept-only"
+  {% if flag?(:iyi_quic_open_count) %}
+    q2_retired_accept(Program.args[0])
+  {% else %}
+    raise "retired accept needs -Diyi_quic_open_count"
+  {% end %}
 elsif Program.args.size > 1 && Program.args[1] == "no-confirmation"
   run_case(Program.args[0], "confirmation")
 elsif Program.args.size > 1 && Program.args[1] == "stream-echo-only"

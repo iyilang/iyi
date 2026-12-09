@@ -326,6 +326,7 @@ pub class QuicCore
     @test_open_counter : QuicOpenCounter = QuicOpenCounter.new
     @test_open_key : Int32 = 0
     @test_ack_only_packets = [] of Array(UInt8)
+    @test_stream_packets = [] of Array(UInt8)
   {% end %}
 
   def initialize(settings : QuicSettings, @server : Bool, @original_cid : Array(UInt8), @local_cid : Array(UInt8), @peer_cid : Array(UInt8), @peer_host : String, @peer_port : Int32, @wake : QuicBell, now : Int64)
@@ -550,6 +551,11 @@ pub class QuicCore
       false
     end
 
+    def test_stream_packet?(packet : Array(UInt8)) : Bool
+      @test_stream_packets.each { |sent| return true if sent.object_id == packet.object_id }
+      false
+    end
+
     def test_set_validation(validated : Bool) : Nil
       @address_validated = validated
       nil
@@ -712,6 +718,15 @@ pub class QuicCore
 
     def test_tracked_stream_ids : Int32
       @stream_ids.size + @stream_bells.size
+    end
+
+    def test_credit_state : Array(UInt64)
+      table = @stream_table
+      table ? table.test_credit_state : [] of UInt64
+    end
+
+    def test_stored_bell?(id : UInt64) : Bool
+      @stream_bells.has_key?(id)
     end
   {% end %}
 
@@ -1627,6 +1642,7 @@ pub class QuicCore
   def transmit(now : Int64, datagrams : Array(Array(UInt8))) : Nil
     {% if flag?(:iyi_quic_open_count) %}
       @test_ack_only_packets.clear
+      @test_stream_packets.clear
     {% end %}
     @now = now
     return if @state == QuicState::Closed || @state == QuicState::Draining
@@ -1991,6 +2007,12 @@ pub class QuicCore
     end
     {% if flag?(:iyi_quic_open_count) %}
       @test_ack_only_packets << packet if ack_included && !in_flight
+      descriptors.each do |frame|
+        if frame.kind >= 8_u64 && frame.kind <= 15_u64
+          @test_stream_packets << packet
+          break
+        end
+      end
     {% end %}
     packet
   end

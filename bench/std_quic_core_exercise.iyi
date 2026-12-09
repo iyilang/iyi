@@ -1089,6 +1089,207 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   end
 end
 
+def same_numbers(a : Array(UInt64), b : Array(UInt64)) : Bool
+  return false unless a.size == b.size
+  i = 0
+  while i < a.size
+    return false unless a[i] == b[i]
+    i = i + 1
+  end
+  true
+end
+
+# Delivers a datagram held past its loss recovery after the stream it carried
+# was released. Nothing on the receiver may change: the datagram is not dropped
+# before its frames run, no stream is created or offered, no credit moves,
+# retained bytes and tracked ids stay put, the connection stays open, and a
+# readable receive side returns end of stream.
+def late_delivery(receiver : QuicCore, packet : Array(UInt8), host : String, port : Int32, now : Int64, label : String, id : UInt64, readable : Bool) : Nil
+  {% if flag?(:iyi_quic_open_count) %}
+    check(receiver.test_tracked_stream_ids == 0, "#{label}: stream was not released before the late frame")
+    check(receiver.stream_retired?(id), "#{label}: stream record was not retired before the late frame")
+    before_credit = receiver.test_credit_state
+    before_retained = receiver.test_retained_stream_bytes
+    before_tracked = receiver.test_tracked_stream_ids
+    before_dropped = receiver.stats.inbound_dropped
+    receive_counted(receiver, packet, host, port, now)
+    check(receiver.stats.inbound_dropped == before_dropped, "#{label}: datagram was dropped before its frames ran")
+    after_credit = receiver.test_credit_state
+    check(before_credit[0] == after_credit[0], "#{label} created a stream")
+    check(same_numbers(before_credit, after_credit), "#{label} moved credit")
+    check(receiver.test_retained_stream_bytes == before_retained, "#{label} changed retained bytes")
+    check(receiver.test_tracked_stream_ids == before_tracked, "#{label} changed tracked stream ids")
+    offered = receiver.accept_stream
+    check(offered.nil?, "#{label} offered a stream to accept")
+    check(receiver.state == QuicState::Established, "#{label} closed the connection")
+    if readable
+      data = receiver.read(id, 64)
+      check(data.is_a?(Array(UInt8)), "#{label}: released stream read failed")
+      if data.is_a?(Array(UInt8))
+        check(data.empty?, "#{label} made released data readable")
+      end
+    end
+  {% else %}
+    raise "late-frame checks need -Diyi_quic_open_count"
+  {% end %}
+end
+
+# A STREAM-carrying datagram ("stream") or an ACK-only datagram ("ack") is held
+# back past loss recovery and delivered after its stream was released. The
+# upload is a 64 KiB unidirectional stream from the client, and the server sends
+# only ACK-only datagrams after the handshake, so no acknowledged ACK frame
+# raises the server's packet-number floor past the held datagram.
+def run_late_frame(directory : String, scenario : String) : Nil
+  {% if flag?(:iyi_quic_open_count) %}
+    client_config = TlsConfig.new
+    client_config.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+    client_config.alpn = ["iyi-quic-test"]
+    server_config = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+    server_config.alpn = ["iyi-quic-test"]
+    settings = QuicSettings.new
+    now = Time.monotonic_nanoseconds.to_i64
+    client = QuicCore.client(settings, client_config, "127.0.0.1", "localhost", 443, QuicBell.new, now)
+    raise client.message if client.is_a?(QuicError)
+    server = nil.as(QuicCore?)
+    payload = Bytes.new(65536) { |i| (i % 251).to_u8 }
+    offset = 0
+    stream = nil.as(UInt64?)
+    accepted = nil.as(UInt64?)
+    received = 0
+    stream_packets = 0
+    ack_packets = 0
+    held = nil.as(Array(UInt8)?)
+    upload_finished = false
+    server_done = false
+    released = false
+    deadline = now + 8000000000_i64
+    group do |g|
+      g.spawn(unit: :same) do
+        client.run_tls
+        0
+      end
+      while !released && now < deadline
+        now = now + 10000_i64
+        client.service(now)
+        outgoing = [] of Array(UInt8)
+        client.transmit(now, outgoing)
+        outgoing.each do |packet|
+          if scenario == "stream" && held.nil? && stream_packets == 3 && client.test_stream_packet?(packet)
+            held = packet
+          else
+            stream_packets = stream_packets + 1 if client.test_stream_packet?(packet)
+            current = server
+            unless current
+              header = PacketHeader.parse(bytes(packet), 0, QuicCore::CID_LENGTH)
+              raise header.message if header.is_a?(QuicError)
+              created = QuicCore.server(settings, server_config, header, "127.0.0.1", 1234, QuicBell.new, now)
+              raise created.message if created.is_a?(QuicError)
+              server = created
+              current = created
+              g.spawn(unit: :same) do
+                created.run_tls
+                0
+              end
+            end
+            receive_counted(current, packet, "127.0.0.1", 1234, now)
+          end
+        end
+        current = server
+        if current
+          current.service(now)
+          answers = [] of Array(UInt8)
+          current.transmit(now, answers)
+          answers.each do |answer|
+            ack_only = (answer[0] & 0x80_u8) == 0_u8 && current.test_ack_only?(answer)
+            ack_packets = ack_packets + 1 if ack_only
+            if scenario == "ack" && held.nil? && ack_only && ack_packets == 3
+              held = answer
+            else
+              receive_counted(client, answer, "127.0.0.1", 443, now)
+            end
+          end
+        end
+        if client.state == QuicState::Established && !upload_finished
+          if stream.nil?
+            opened = client.open_stream(false)
+            raise opened.message if opened.is_a?(QuicError)
+            if opened.is_a?(UInt64)
+              stream = opened
+            end
+          end
+          sid = stream
+          if sid && offset < payload.size
+            count = client.write(sid, payload[offset, payload.size - offset])
+            raise count.message if count.is_a?(QuicError)
+            if count.is_a?(Int32)
+              offset = offset + count
+            end
+          end
+          if sid && offset == payload.size
+            error = client.finish(sid)
+            raise error.message if error
+            upload_finished = true
+          end
+        end
+        current = server
+        if current
+          if accepted.nil? && current.state == QuicState::Established
+            taken = current.accept_stream
+            raise taken.message if taken.is_a?(QuicError)
+            if taken.is_a?(UInt64)
+              accepted = taken
+            end
+          end
+          aid = accepted
+          if aid && !server_done
+            data = current.read(aid, 65536)
+            raise data.message if data.is_a?(QuicError)
+            if data.is_a?(Array(UInt8))
+              if data.empty?
+                check(received == payload.size, "#{scenario}: upload length #{received}")
+                server_done = true
+              else
+                received = received + data.size
+              end
+            end
+          end
+          if upload_finished && server_done && !held.nil?
+            released = client.test_tracked_stream_ids == 0 && current.test_tracked_stream_ids == 0
+          end
+        end
+        sleep(0)
+      end
+      check(!held.nil?, "#{scenario}: no datagram was held back")
+      check(released, "#{scenario}: stream was not released before the held datagram was delivered")
+      held_packet = held
+      stream_id = stream
+      if held_packet
+        if stream_id
+          if scenario == "stream"
+            check(client.stats.packets_lost > 0_u64, "late STREAM: loss recovery declared no packet lost")
+            check(client.stats.stream_retransmit_bytes > 0_u64, "late STREAM: held datagram was not retransmitted")
+            current = server
+            if current
+              late_delivery(current, held_packet, "127.0.0.1", 1234, now, "late STREAM frame", stream_id, true)
+            end
+          else
+            late_delivery(client, held_packet, "127.0.0.1", 443, now, "late ACK", stream_id, false)
+          end
+        end
+      end
+      current = server
+      if current
+        current.close(0_u64, "done", true)
+      end
+      client.close(0_u64, "done", true)
+      0
+    end
+    puts "late #{scenario} frame: PASS"
+  {% else %}
+    raise "late-frame checks need -Diyi_quic_open_count"
+  {% end %}
+end
+
 if Program.args.empty?
   puts "certificate-dependent sections skipped: no test PKI directory was given"
 elsif Program.args[1]? == "illegal-only"
@@ -1097,6 +1298,11 @@ elsif Program.args[1]? == "contention-only"
   run_stream_smoke(Program.args[0], false, false, "contention")
 elsif Program.args[1]? == "updates-only"
   run_stream_smoke(Program.args[0], false, false, "force")
+elsif Program.args[1]? == "late-only"
+  {% if flag?(:iyi_quic_open_count) %}
+    run_late_frame(Program.args[0], "stream")
+    run_late_frame(Program.args[0], "ack")
+  {% end %}
 else
   if Program.args[1]? != "streams-only"
     ["clean", "loss", "untrusted", "idle", "snapshot", "close", "pre-close", "h3-close", "stream-limit"].each do |scenario|
@@ -1112,6 +1318,10 @@ else
     run_stream_smoke(Program.args[0], false, false, "integrity")
     run_stream_smoke(Program.args[0], false, false, "reorder")
     run_stream_smoke(Program.args[0], false, false, "expiry")
+    {% if flag?(:iyi_quic_open_count) %}
+      run_late_frame(Program.args[0], "stream")
+      run_late_frame(Program.args[0], "ack")
+    {% end %}
   end
   run_stream_smoke(Program.args[0], false, false)
   run_stream_smoke(Program.args[0], true, false)

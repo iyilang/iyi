@@ -281,7 +281,24 @@ pub class QuicConnection
 
     def test_tracked_stream_ids : Int32
       reap_released_streams
-      @stream_ids.size + @core.test_tracked_stream_ids
+      @stream_ids.size + @write_ids.size + @core.test_tracked_stream_ids
+    end
+
+    def test_stream_retired?(id : UInt64) : Bool
+      @core.stream_retired?(id)
+    end
+
+    def test_stream_bell(id : UInt64) : QuicBell
+      @core.stream_bell(id)
+    end
+
+    def test_stored_bell?(id : UInt64) : Bool
+      @core.test_stored_bell?(id)
+    end
+
+    def test_write_tracked?(id : UInt64) : Bool
+      reap_released_streams
+      @write_ids.has_key?(id)
     end
   {% end %}
 

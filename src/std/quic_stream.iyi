@@ -741,6 +741,12 @@ pub class StreamTable
       @streams.each { |id, record| size[0] = size[0] + record.send.retained_bytes.to_i64 + record.recv.retained_bytes.to_i64 }
       size[0]
     end
+
+    def test_credit_state : Array(UInt64)
+      [@streams.size.to_u64, @recv_connection.limit, @recv_highest, @recv_consumed,
+       @peer_bidi.limit, @peer_uni.limit, @local_bidi, @local_uni,
+       @closed_bidi, @closed_uni, @send_connection, @send_highest]
+    end
   {% end %}
 
   def max_streams_update : Tuple(Bool, UInt64)?

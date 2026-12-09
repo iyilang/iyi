@@ -239,3 +239,10 @@ grep -qF 'illegal key update passed' "$WORK/illegal-peer.out" || {
   exit 1
 }
 echo 'unacknowledged peer key update rejected with 0x0e'
+
+# A late STREAM frame for a released stream must not re-track its id: the
+# STREAM path must keep its retired guards.
+mutation late-stream-guard \
+  $'      return nil if record && record.retired\n      limit = table.connection_credit_update\n      queue_control(Frame.new(0x10_u64, [limit])) if limit\n      retire_stream(table, id) if record && record.recv.abandoned\n      return nil if record && record.retired\n' \
+  $'      limit = table.connection_credit_update\n      queue_control(Frame.new(0x10_u64, [limit])) if limit\n      retire_stream(table, id) if record && record.recv.abandoned\n' \
+  'late STREAM frame changed tracked stream ids' 'late-only'

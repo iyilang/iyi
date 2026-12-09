@@ -266,7 +266,7 @@ def run_stream_smoke(directory : String, loss : Bool) : Nil
             end
           end
           id = opened
-          if id
+          if id && (!loss || current.stats.blocked_frames_sent > 0_u64)
             data = client.read(id, 8192)
             raise data.message if data.is_a?(QuicError)
             if data
@@ -288,6 +288,8 @@ def run_stream_smoke(directory : String, loss : Bool) : Nil
       check(dropped > 0, "drop schedule did not drop a datagram")
       check(client.stats.packets_lost + current.stats.packets_lost > 0_u64, "loss was not detected")
       check(client.stats.stream_retransmit_bytes + current.stats.stream_retransmit_bytes > 0_u64, "lost stream bytes were not requeued")
+      check(client.stats.blocked_frames_sent > 0_u64 && current.stats.blocked_frames_sent > 0_u64,
+        "both peers must send a blocked frame: client=#{client.stats.blocked_frames_sent} server=#{current.stats.blocked_frames_sent}")
     end
     client.close(0_u64, "done", true)
     current.close(0_u64, "done", true) if current

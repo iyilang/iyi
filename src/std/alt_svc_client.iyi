@@ -5,6 +5,9 @@
 # handles proxied requests, non-HTTPS URLs and streaming request bodies.
 # A connect error before the client block is entered marks the alternative
 # broken, even if the handshake finished before HTTP/3 became usable.
+# Once a request was sent, a transport close never replays a non-idempotent
+# request. A POST is replayed over TCP on VERSION_FALLBACK before a final
+# response head, even when the server has already run its handler.
 # The caller owns the HTTP client, cache, TLS roots and network-change policy.
 # Redirects, cookies and decompression are left to the caller.
 module std/alt_svc_client
@@ -94,7 +97,7 @@ pub class AltSvcClient
     return result if result.is_a?(Cancelled)
     idempotent = method == "GET" || method == "HEAD" || method == "PUT" || method == "DELETE" || method == "OPTIONS" || method == "TRACE"
     if result
-      refused = result.is_a?(Http3Error) && (result.unprocessed || result.code == Http3Error::VERSION_FALLBACK)
+      refused = result.is_a?(Http3Error) && (result.unprocessed || result.fallback)
       return result unless refused || idempotent
       @fallbacks = @fallbacks + 1
       return tcp(method, url, headers, body, origin)
@@ -102,8 +105,8 @@ pub class AltSvcClient
     return connected if connected.is_a?(Cancelled)
     if answer.entered
       unless idempotent
-        return Http3Error.new(connected.code, connected.message) if connected.is_a?(QuicError)
-        return Http3Error.new(connected.code, connected.reason, true, connected.remote) if connected.is_a?(QuicCloseInfo)
+        return Http3Error.closed(connected.code, false, false, connected.message) if connected.is_a?(QuicError)
+        return Http3Error.closed(connected.code, connected.application, connected.remote, connected.reason) if connected.is_a?(QuicCloseInfo)
         return Http3Error.new(nil, connected.message)
       end
     elsif !connected.is_a?(QuicCloseInfo)

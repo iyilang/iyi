@@ -5,6 +5,7 @@ import std/http3_frame::{Http3Frames}
 import std/http3_session::{Http3Session}
 import std/http::{Request, Response}
 import std/hpack::{HeaderField}
+import std/quic::{QuicError}
 import std/quic_endpoint::{QuicClient, QuicConnection, QuicServer, QuicStream}
 import std/socket::{SocketError}
 import std/time::{Time}
@@ -247,6 +248,10 @@ def server_qpack_case(server_tls : TlsServerConfig, client_tls : TlsConfig, time
         end
         probe.returned_at = now_ms
         check(server.stats.in_flight == 0_i64 && probe.returned_at - probe.event_at <= 1500_i64, "#{title}: QPACK-blocked exchange stayed in flight")
+        if timeout_case
+          resets = server.stats.resets_sent[Http3Error::REQUEST_REJECTED]? || 0_i64
+          check(resets == 1_i64, "F32 header timeout: reset 0x10b was not counted exactly once")
+        end
         probe.finished = true
         nil
       end
@@ -261,6 +266,7 @@ def server_qpack_case(server_tls : TlsServerConfig, client_tls : TlsConfig, time
   end
   if timeout_case
     puts "F5 server timeout: reset 0x10b after #{probe.reset_at - probe.sent_at} ms; in_flight 0 in #{probe.returned_at - probe.event_at} ms: PASS"
+    puts "F32 header timeout: reset 0x10b counted once after settle: PASS"
   else
     puts "F5 server reset: peer reset 0x10c; in_flight 0 in #{probe.returned_at - probe.event_at} ms: PASS"
   end
@@ -712,6 +718,284 @@ def field_limit_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
   puts "F30 peer field limit: 2000-byte response head reset 0x102 without new QPACK inserts: PASS"
 end
 
+def partial_request(transport : QuicConnection, session : Http3Session) : QuicStream
+  request = transport.open_stream
+  check(request.is_a?(QuicStream), "partial request: stream did not open")
+  request = request.as(QuicStream)
+  fields = [HeaderField.new(":method", "POST"), HeaderField.new(":scheme", "https"), HeaderField.new(":authority", "localhost"), HeaderField.new(":path", "/partial"), HeaderField.new("content-length", "100000")]
+  check(request.write(session.encode_head(request.id, fields)).nil?, "partial request: head write failed")
+  data = Array(UInt8).new(1000) { 120_u8 }
+  check(request.write(Http3Frames.frame(Http3Frames::DATA, data)).nil?, "partial request: DATA write failed")
+  request
+end
+
+def timeout_body_handler(request : Request, probe : LifecycleProbe) : Response
+  probe.started = true
+  reader = request.body_io
+  loop do
+    piece = reader.read(16384)
+    unless piece.is_a?(String)
+      probe.cancelled = !piece.is_a?(Cancelled)
+      break
+    end
+    break if piece.empty?
+  end
+  Response.new(200, "finished")
+end
+
+def request_timeout_case(server_tls : TlsServerConfig, client_tls : TlsConfig, mode : Int32) : Nil
+  title = mode == 0 ? "F4 buffered" : (mode == 1 ? "F4 stream_bodies" : "F4 disabled")
+  puts "== #{title}"
+  config = Http3Settings.new
+  config.stream_bodies = mode == 1
+  config.request_timeout_ms = mode == 2 ? 0 : 600
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, config, settings)
+  raise server.message if server.is_a?(SocketError)
+  tls = client_tls.dup
+  tls.alpn = ["h3"]
+  probe = LifecycleProbe.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) { |request| timeout_body_handler(request, probe) }
+      0
+    end
+    g.spawn(unit: :same) do
+      QuicClient.connect("127.0.0.1", server.local_port, "localhost", tls, settings) do |transport|
+        raw_critical(transport, false)
+        encoder = Http3Settings.new
+        encoder.encoder_table_capacity = 0_u64
+        session = Http3Session.new(false, encoder)
+        request = partial_request(transport, session)
+        probe.sent_at = now_ms
+        limit = probe.sent_at + (mode == 2 ? 2000_i64 : 2500_i64)
+        while request.reset_code.nil? && now_ms < limit
+          sleep(2)
+        end
+        probe.reset_at = now_ms
+        probe.peer_reset = request.reset_code
+        if mode == 2
+          check(probe.peer_reset.nil? && probe.reset_at - probe.sent_at >= 2000_i64, "F4 disabled: request was reset with the timeout disabled")
+          request.reset(Http3Error::REQUEST_CANCELLED)
+        else
+          check(probe.peer_reset == Http3Error::REQUEST_CANCELLED, "#{title}: no request timeout reset 0x10c")
+          check(probe.reset_at - probe.sent_at >= 550_i64 && probe.reset_at - probe.sent_at <= 2500_i64, "#{title}: reset did not arrive between 550 and 2500 ms")
+        end
+        limit = now_ms + 1500_i64
+        while (server.stats.in_flight != 0_i64 || (mode == 1 && !probe.cancelled)) && now_ms < limit
+          sleep(2)
+        end
+        check(server.stats.in_flight == 0_i64, "#{title}: request stayed in flight")
+        if mode == 1
+          check(probe.started && probe.cancelled, "F4 stream_bodies: handler body read did not return an error")
+        elsif mode == 0
+          resets = server.stats.resets_sent[Http3Error::REQUEST_CANCELLED]? || 0_i64
+          check(resets == 1_i64, "F4 buffered: timeout reset was not counted exactly once")
+        end
+        probe.finished = true
+        nil
+      end
+      0
+    end
+    limit = now_ms + 8000_i64
+    while !probe.finished && now_ms < limit
+      sleep(2)
+    end
+    check(probe.finished, "#{title}: the test did not complete within its deadline")
+    0
+  end
+  if mode == 2
+    puts "F4 disabled: no reset within #{probe.reset_at - probe.sent_at} ms: PASS"
+  elsif mode == 1
+    puts "F4 stream_bodies: reset 0x10c after #{probe.reset_at - probe.sent_at} ms; handler body read returned an error; in_flight 0: PASS"
+  else
+    puts "F4 buffered: reset 0x10c after #{probe.reset_at - probe.sent_at} ms; in_flight 0; reset counted once: PASS"
+  end
+end
+
+def response_timeout_case(server_tls : TlsServerConfig, client_tls : TlsConfig, enabled : Bool) : Nil
+  title = enabled ? "F18 response timeout" : "F18 disabled"
+  puts "== #{title}"
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, settings)
+  raise server.message if server.is_a?(SocketError)
+  config = Http3Settings.new
+  config.response_timeout_ms = enabled ? 600 : 0
+  probe = LifecycleProbe.new
+  clients = [] of Http3Client
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) do |transport|
+        raw_critical(transport, true)
+        request = accept_bidi(transport)
+        bytes = request.read(16384)
+        check(bytes.is_a?(Array(UInt8)) && !bytes.empty?, "#{title}: request head did not arrive")
+        probe.sent_at = now_ms
+        raw = Http3Settings.new
+        raw.encoder_table_capacity = 0_u64
+        session = Http3Session.new(true, raw)
+        check(request.write(session.encode_head(request.id, [HeaderField.new(":status", "103")])).nil?, "#{title}: interim response write failed")
+        if enabled
+          limit = probe.sent_at + 2500_i64
+          while request.reset_code.nil? && now_ms < limit
+            sleep(2)
+          end
+          probe.peer_reset = request.reset_code
+        else
+          limit = probe.sent_at + 2000_i64
+          while now_ms < limit && !transport.closed?
+            sleep(2)
+          end
+          probe.event_at = now_ms
+          transport.close(Http3Error::NO_ERROR, "response timeout disabled") unless transport.closed?
+        end
+        probe.ready = true
+        nil
+      end
+      0
+    end
+    g.spawn(unit: :same) do
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, config, settings) do |client|
+        clients << client
+        result = client.get("/interim")
+        probe.returned_at = now_ms
+        probe.failure = result if result.is_a?(Http3Error)
+        probe.finished = true
+        nil
+      end
+      0
+    end
+    limit = now_ms + 8000_i64
+    while !probe.finished && now_ms < limit
+      sleep(2)
+    end
+    check(probe.finished && probe.sent_at != 0_i64, "#{title}: request did not return within its deadline")
+    if enabled
+      failure = probe.failure
+      check(!failure.nil? && failure.code == Http3Error::REQUEST_CANCELLED && !failure.connection && !failure.remote, "F18 response timeout: client did not receive local stream error 0x10c")
+      check(probe.returned_at - probe.sent_at >= 550_i64 && probe.returned_at - probe.sent_at <= 2500_i64, "F18 response timeout: request did not expire between 550 and 2500 ms")
+      limit = now_ms + 1500_i64
+      while !probe.ready && now_ms < limit
+        sleep(2)
+      end
+      check(probe.peer_reset == Http3Error::REQUEST_CANCELLED, "F18 response timeout: peer did not receive reset 0x10c")
+    else
+      check(probe.returned_at - probe.sent_at >= 1900_i64 && probe.event_at != 0_i64 && probe.returned_at >= probe.event_at, "F18 disabled: request returned before the peer closed at 2000 ms")
+    end
+    0
+  end
+  if enabled
+    puts "F18 response timeout: 103 then local error 0x10c after #{probe.returned_at - probe.sent_at} ms; peer reset 0x10c: PASS"
+  else
+    puts "F18 disabled: 103 then peer close after #{probe.returned_at - probe.sent_at} ms: PASS"
+  end
+end
+
+def panic_response(request : Request) : Response
+  raise "F32 handler panic"
+  Response.new(200, "unreachable")
+end
+
+def panic_count_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F32 handler panic"
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, Http3Settings.new, settings)
+  raise server.message if server.is_a?(SocketError)
+  probe = LifecycleProbe.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) { |request| panic_response(request) }
+      0
+    end
+    g.spawn(unit: :same) do
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, settings) do |client|
+        result = client.get("/panic")
+        probe.failure = result if result.is_a?(Http3Error)
+        limit = now_ms + 1500_i64
+        while server.stats.in_flight != 0_i64 && now_ms < limit
+          sleep(2)
+        end
+        probe.finished = true
+        nil
+      end
+      0
+    end
+    limit = now_ms + 8000_i64
+    while !probe.finished && now_ms < limit
+      sleep(2)
+    end
+    failure = probe.failure
+    resets = server.stats.resets_sent[Http3Error::INTERNAL_ERROR]? || 0_i64
+    check(probe.finished && !failure.nil? && failure.code == Http3Error::INTERNAL_ERROR && resets == 1_i64 && server.stats.in_flight == 0_i64, "F32 handler panic: reset 0x102 was not counted exactly once")
+    0
+  end
+  puts "F32 handler panic: reset 0x102 counted once after settle: PASS"
+end
+
+def settle_reset_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F33 response reset"
+  quic = settings
+  quic.max_streams_bidi = 4_u64
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, Http3Settings.new, quic)
+  raise server.message if server.is_a?(SocketError)
+  tls = client_tls.dup
+  tls.alpn = ["h3"]
+  probe = LifecycleProbe.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) { |request| Response.new(200, "unexpected") }
+      0
+    end
+    g.spawn(unit: :same) do
+      QuicClient.connect("127.0.0.1", server.local_port, "localhost", tls, settings) do |transport|
+        group do |timer|
+          timer.spawn(unit: :same) do
+            sleep(5000)
+            transport.close(Http3Error::NO_ERROR, "F33 deadline") unless probe.finished
+            0
+          end
+          raw_critical(transport, false)
+          encoder = Http3Settings.new
+          encoder.encoder_table_capacity = 0_u64
+          session = Http3Session.new(false, encoder)
+          count = 0
+          while count < 12
+            request = partial_request(transport, session)
+            limit = now_ms + 1500_i64
+            while server.stats.in_flight == 0_i64 && now_ms < limit
+              sleep(2)
+            end
+            check(server.stats.in_flight == 1_i64, "F33: request #{count} did not enter the server")
+            check(request.reset(Http3Error::REQUEST_CANCELLED).nil?, "F33: request #{count} reset failed")
+            limit = now_ms + 1500_i64
+            while request.reset_code.nil? && now_ms < limit
+              sleep(2)
+            end
+            check(request.reset_code == Http3Error::REQUEST_CANCELLED, "F33: response did not reset with 0x10c after the upload reset")
+            response = request.read(16384)
+            check(response.is_a?(QuicError), "F33: reset response read did not return QuicError")
+            limit = now_ms + 1500_i64
+            while server.stats.in_flight != 0_i64 && now_ms < limit
+              sleep(2)
+            end
+            check(server.stats.in_flight == 0_i64, "F33: request #{count} remained in flight")
+            count = count + 1
+          end
+          probe.finished = true
+          timer.cancel_children
+          0
+        end
+        nil
+      end
+      0
+    end
+    limit = now_ms + 8000_i64
+    while !probe.finished && now_ms < limit
+      sleep(2)
+    end
+    check(probe.finished, "F33: twelve request streams did not complete within the deadline")
+    0
+  end
+  puts "F33 response reset: 12 sequential uploads reset response 0x10c with four stream credits: PASS"
+end
+
 def run(directory : String, which : String) : Nil
   client_tls = TlsConfig.new
   client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -736,10 +1020,17 @@ def run(directory : String, which : String) : Nil
   uni_limit_client_case(server_tls, client_tls) if which.empty? || which == "uni-client"
   uni_limit_server_case(server_tls, client_tls) if which.empty? || which == "uni-server"
   field_limit_case(server_tls, client_tls) if which.empty? || which == "field-limit"
+  request_timeout_case(server_tls, client_tls, 0) if which.empty? || which == "request-buffered"
+  request_timeout_case(server_tls, client_tls, 1) if which.empty? || which == "request-stream"
+  request_timeout_case(server_tls, client_tls, 2) if which.empty? || which == "request-disabled"
+  response_timeout_case(server_tls, client_tls, true) if which.empty? || which == "response-timeout"
+  response_timeout_case(server_tls, client_tls, false) if which.empty? || which == "response-disabled"
+  panic_count_case(server_tls, client_tls) if which.empty? || which == "panic-count"
+  settle_reset_case(server_tls, client_tls) if which.empty? || which == "settle-reset"
 end
 
 if Program.args.empty?
-  puts "SKIP: no test PKI directory was given, so these sections did not run: F5 client, F5 server reset, F5 server timeout, F6 read, F29 QPACK, F13 server control, F13 server encoder, F13 client, F8 server connection close, F1 rejected after head, F1 rejected before head, F1 fallback before head, F1 fallback after head, F2 close mapping, F2 idle close, F19 client uni limit, F19 server uni limit, F30 peer field limit"
+  puts "SKIP: no test PKI directory was given, so these sections did not run: F5 client, F5 server reset, F5 server timeout, F6 read, F29 QPACK, F13 server control, F13 server encoder, F13 client, F8 server connection close, F1 rejected after head, F1 rejected before head, F1 fallback before head, F1 fallback after head, F2 close mapping, F2 idle close, F19 client uni limit, F19 server uni limit, F30 peer field limit, F4 buffered, F4 stream_bodies, F4 disabled, F18 response timeout, F18 disabled, F32 header timeout, F32 handler panic, F33 response reset"
 else
   which = Program.args.size > 1 ? Program.args[1] : ""
   run(Program.args[0], which)

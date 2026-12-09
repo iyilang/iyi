@@ -1,0 +1,1161 @@
+# QUIC v1 connection core, with independent Initial, Handshake and 1-RTT
+# packet spaces, a record-free TLS handshake, ACKs, loss recovery and close.
+# The caller supplies received datagrams, a monotonic clock and a wakeup;
+# the core does not open sockets. Streams, key update and HTTP/3 framing
+# are not implemented here yet.
+module std/quic_core
+
+import std/quic::{Frame, PacketKeys, PacketNumber, PlainPacket, QuicError, VarInt}
+import std/quic_packet::{PacketHeader, PacketType}
+import std/quic_recovery::{AckRanges, AckResult, Recovery, SentFrame, SentPacket, Space}
+import std/quic_stream::{RecvBuffer, SendBuffer}
+import std/random::{Random}
+import std/slice::{Bytes}
+import std/time::{Time}
+import std/tls::{TlsClient, TlsConfig, TlsConnection, TlsError, TlsQuicLevel, TlsQuicLink, TlsServer, TlsServerConfig, TlsFrozenServerConfig}
+import std/quic_params::{TransportParameters}
+import std/x509::{Certificate}
+
+# A one-slot wakeup. Its owner and every waiter must run on the same unit.
+pub class QuicBell
+  def initialize
+    @channel = Channel(Int32).new(1)
+  end
+
+  def ring : Nil
+    select
+    when @channel.send(1)
+      nil
+    else
+      nil
+    end
+  end
+
+  def wait(ms : Int32? = nil) : Bool | Cancelled
+    if ms
+      answer : Bool | Cancelled = false
+      select
+      when received = @channel.receive
+        answer = received.is_a?(Cancelled) ? received : true
+      when timeout(ms)
+        nil
+      end
+      answer
+    else
+      received = @channel.receive
+      received.is_a?(Cancelled) ? received : true
+    end
+  end
+end
+
+pub enum QuicState
+  Handshaking
+  Established
+  Closing
+  Draining
+  Closed
+end
+
+pub class QuicSettings
+  property idle_timeout_ms : UInt64 = 30000_u64
+  property handshake_timeout_ms : Int32 = 10000
+  property max_data : UInt64 = 1048576_u64
+  property max_stream_data : UInt64 = 262144_u64
+  property max_streams_bidi : UInt64 = 100_u64
+  property max_streams_uni : UInt64 = 16_u64
+  property close_linger_ms : Int32 = 1000
+  property max_connections : Int32 = 128
+
+  def initialize
+  end
+
+  def dup : QuicSettings
+    copy = QuicSettings.new
+    copy.idle_timeout_ms = @idle_timeout_ms
+    copy.handshake_timeout_ms = @handshake_timeout_ms
+    copy.max_data = @max_data
+    copy.max_stream_data = @max_stream_data
+    copy.max_streams_bidi = @max_streams_bidi
+    copy.max_streams_uni = @max_streams_uni
+    copy.close_linger_ms = @close_linger_ms
+    copy.max_connections = @max_connections
+    copy
+  end
+end
+
+pub struct QuicCloseInfo
+  getter code : UInt64
+  getter frame_type : UInt64?
+  getter reason : String
+  getter application : Bool
+  getter remote : Bool
+  getter idle : Bool
+
+  def initialize(@code : UInt64, @frame_type : UInt64?, @reason : String, @application : Bool, @remote : Bool, @idle : Bool)
+  end
+end
+
+pub class QuicStats
+  property datagrams_sent : UInt64 = 0_u64
+  property datagrams_received : UInt64 = 0_u64
+  property packets_lost : UInt64 = 0_u64
+  property pto_count : UInt64 = 0_u64
+  property crypto_retransmit_bytes : UInt64 = 0_u64
+  property stream_retransmit_bytes : UInt64 = 0_u64
+  property keyless_buffered : UInt64 = 0_u64
+  property keyless_dropped : UInt64 = 0_u64
+  property inbound_dropped : UInt64 = 0_u64
+  property unvalidated_sent : UInt64 = 0_u64
+  property unvalidated_received : UInt64 = 0_u64
+  property blocked_frames_sent : UInt64 = 0_u64
+  property retry_received : UInt64 = 0_u64
+  property post_handshake_crypto_bytes : UInt64 = 0_u64
+  property key_updates : UInt64 = 0_u64
+  property close_frames_sent : UInt64 = 0_u64
+  property smoothed_rtt_us : Int64 = 0_i64
+  property cwnd : Int64 = 0_i64
+
+  def initialize
+  end
+end
+
+# Each space has an independent packet-number sequence and independent CRYPTO
+# offsets. ACK pruning must not remove the reconstruction reference.
+class CryptoSpace
+  WINDOW = 65536_u64
+
+  getter space : Space
+  getter send_buffer : SendBuffer
+  getter receive_buffer : RecvBuffer
+  getter received : AckRanges
+  property read_keys : PacketKeys?
+  property write_keys : PacketKeys?
+  property largest_received : UInt64?
+  property largest_acked : UInt64?
+  property largest_received_at : Int64
+  property next_number : UInt64
+  property ack_pending : Bool
+  property ack_eliciting_count : Int32
+  property ack_deadline : Int64?
+  property discarded : Bool
+  property probes : Int32
+
+  def initialize(@space : Space)
+    @send_buffer = SendBuffer.new
+    @receive_buffer = RecvBuffer.new(WINDOW)
+    @received = AckRanges.new
+    @read_keys = nil
+    @write_keys = nil
+    @largest_received = nil
+    @largest_acked = nil
+    @largest_received_at = 0_i64
+    @next_number = 0_u64
+    @ack_pending = false
+    @ack_eliciting_count = 0
+    @ack_deadline = nil
+    @discarded = false
+    @probes = 0
+  end
+
+  def append(bytes : Array(UInt8)) : QuicError?
+    return QuicError.new("CRYPTO keys were discarded", QuicError::PROTOCOL_VIOLATION) if @discarded
+    return QuicError.new("CRYPTO send buffer is full", QuicError::CRYPTO_BUFFER_EXCEEDED) unless @send_buffer.write(bytes) == bytes.size
+    nil
+  end
+
+  def insert(offset : UInt64, bytes : Array(UInt8)) : QuicError?
+    consumed = @receive_buffer.consumed
+    return QuicError.new("CRYPTO offset exceeds QUIC integer", QuicError::FRAME_ENCODING_ERROR) if offset > VarInt::MAX || bytes.size.to_u64 > VarInt::MAX - offset
+    last = offset + bytes.size.to_u64
+    ceiling = consumed > VarInt::MAX - WINDOW ? VarInt::MAX : consumed + WINDOW
+    return QuicError.new("CRYPTO receive window exceeded", QuicError::CRYPTO_BUFFER_EXCEEDED) if last > ceiling
+    # RecvBuffer is also used by streams, so its credit errors are translated
+    # to the distinct QUIC CRYPTO error.
+    error = @receive_buffer.insert(offset, bytes, false)
+    return QuicError.new(error.message, QuicError::CRYPTO_BUFFER_EXCEEDED) if error
+    nil
+  end
+
+  def take(max : Int32) : Array(UInt8)
+    bytes = @receive_buffer.read(max)
+    @receive_buffer.credit_update
+    consumed = @receive_buffer.consumed
+    ceiling = consumed > VarInt::MAX - WINDOW ? VarInt::MAX : consumed + WINDOW
+    @receive_buffer.increase_limit(ceiling)
+    bytes
+  end
+
+  def received_packet(number : UInt64, ack_eliciting : Bool, now : Int64) : Bool
+    return false unless @received.insert(number)
+    previous = @largest_received
+    gap = previous && (number < previous || (number > previous && number - previous > 1_u64))
+    if previous.nil? || number > previous
+      @largest_received = number
+      @largest_received_at = now
+    end
+    if ack_eliciting
+      @ack_eliciting_count = @ack_eliciting_count + 1
+      if @space != Space::Application || @ack_eliciting_count >= 2 || gap
+        @ack_pending = true
+        @ack_deadline = nil
+      elsif @ack_deadline.nil?
+        @ack_deadline = now > 9223372036834775807_i64 ? 9223372036854775807_i64 : now + 20000000_i64
+      end
+    end
+    true
+  end
+
+  def ack(now : Int64) : Frame?
+    due = @ack_deadline
+    return nil unless @ack_pending || (due && now >= due)
+    @received.frame(now, @largest_received_at, 3_u64)
+  end
+
+  def ack_sent : Nil
+    @ack_pending = false
+    @ack_eliciting_count = 0
+    @ack_deadline = nil
+  end
+
+  def discard : Nil
+    @read_keys = nil
+    @write_keys = nil
+    @send_buffer.abandon
+    @received = AckRanges.new
+    @ack_pending = false
+    @ack_deadline = nil
+    @probes = 0
+    @discarded = true
+  end
+end
+
+class HeldPacket
+  getter bytes : Array(UInt8)
+  getter type : PacketType
+
+  def initialize(@bytes : Array(UInt8), @type : PacketType)
+  end
+end
+
+pub class QuicCore
+  CID_LENGTH       =     8
+  MAX_DATAGRAM     =  1200
+  MAX_HELD_PACKETS =    16
+  MAX_HELD_BYTES   = 32768
+
+  getter state : QuicState
+  getter close_info : QuicCloseInfo?
+  getter stats : QuicStats
+  getter peer_host : String
+  getter peer_port : Int32
+  getter state_bell : QuicBell
+
+  @tls : TlsConnection?
+  @peer_parameters : TransportParameters?
+  @retry_cid : Array(UInt8)?
+  @close_at : Int64?
+
+  def initialize(settings : QuicSettings, @server : Bool, @original_cid : Array(UInt8), @local_cid : Array(UInt8), @peer_cid : Array(UInt8), @peer_host : String, @peer_port : Int32, @wake : QuicBell, now : Int64)
+    @settings = settings.dup
+    @initial = CryptoSpace.new(Space::Initial)
+    @handshake = CryptoSpace.new(Space::Handshake)
+    @application = CryptoSpace.new(Space::Application)
+    @recovery = Recovery.new(now)
+    # A server has no client-style anti-deadlock PTO before it sends.
+    @recovery.peer_completed_address_validation = @server
+    @state = QuicState::Handshaking
+    @close_info = nil
+    @stats = QuicStats.new
+    @state_bell = QuicBell.new
+    @tls_bell = QuicBell.new
+    @tls = nil
+    @peer_parameters = nil
+    @retry_cid = nil
+    @token = [] of UInt8
+    @held = [] of HeldPacket
+    @held_bytes = 0
+    @seen_server = false
+    @address_validated = !@server
+    @confirmed = false
+    @handshake_done_pending = false
+    @handshake_done_acked = false
+    @close_pending = false
+    @close_last_sent = nil.as(Int64?)
+    @close_at = nil
+    @pacing_at = nil.as(Int64?)
+    @now = now
+    @idle_at = now
+    @idle_send_armed = true
+    @path_responses = [] of Array(UInt8)
+    @retire_cids = [] of UInt64
+    @peer_initial_cid = @peer_cid
+    @peer_cid_sequence = 0_u64
+    @peer_retire_before = 0_u64
+    @peer_cids = {} of UInt64 => Array(UInt8)
+    @peer_cids[0_u64] = @peer_cid
+    @peer_reset_tokens = {} of UInt64 => Array(UInt8)
+  end
+
+  def self.client(settings : QuicSettings, tls : TlsConfig, address : String, server_name : String, port : Int32, wake : QuicBell, now : Int64) : QuicCore | QuicError
+    original = Random::Secure.random_bytes(CID_LENGTH)
+    local = Random::Secure.random_bytes(CID_LENGTH)
+    core = QuicCore.new(settings, false, original, local, original, address, port, wake, now)
+    error = core.prepare_initial(original)
+    return error if error
+    params = core.parameters
+    return params if params.is_a?(QuicError)
+    connection = TlsClient.quic(QuicTlsLink.new(core, params), server_name, port, tls)
+    return QuicError.new(connection.message, connection.quic_code) if connection.is_a?(TlsError)
+    core.attach_tls(connection)
+    core
+  end
+
+  def self.server(settings : QuicSettings, tls : TlsServerConfig | TlsFrozenServerConfig, first : PacketHeader, host : String, port : Int32, wake : QuicBell, now : Int64) : QuicCore | QuicError
+    return QuicError.new("first packet is not a QUIC v1 Initial", QuicError::PROTOCOL_VIOLATION) unless first.type == PacketType::Initial && first.version == 1_u32
+    return QuicError.new("Initial destination connection ID is too short", QuicError::PROTOCOL_VIOLATION) if first.dcid.size < 8
+    local = Random::Secure.random_bytes(CID_LENGTH)
+    core = QuicCore.new(settings, true, first.dcid, local, first.scid, host, port, wake, now)
+    error = core.prepare_initial(first.dcid)
+    return error if error
+    params = core.parameters
+    return params if params.is_a?(QuicError)
+    connection = TlsServer.quic(QuicTlsLink.new(core, params), tls)
+    return QuicError.new(connection.message, connection.quic_code) if connection.is_a?(TlsError)
+    core.attach_tls(connection)
+    core
+  end
+
+  def attach_tls(connection : TlsConnection) : Nil
+    @tls = connection
+  end
+
+  def prepare_initial(dcid : Array(UInt8)) : QuicError?
+    read = PacketKeys.initial(dcid, @server)
+    return read if read.is_a?(QuicError)
+    write = PacketKeys.initial(dcid, !@server)
+    return write if write.is_a?(QuicError)
+    @initial.read_keys = read
+    @initial.write_keys = write
+    nil
+  end
+
+  def parameters : Array(UInt8) | QuicError
+    params = TransportParameters.new
+    params.initial_source_connection_id = @local_cid
+    params.original_destination_connection_id = @original_cid if @server
+    params.disable_active_migration = true
+    params.max_idle_timeout_ms = @settings.idle_timeout_ms
+    params.max_udp_payload_size = MAX_DATAGRAM.to_u64
+    params.initial_max_data = @settings.max_data
+    params.initial_max_stream_data_bidi_local = @settings.max_stream_data
+    params.initial_max_stream_data_bidi_remote = @settings.max_stream_data
+    params.initial_max_stream_data_uni = @settings.max_stream_data
+    params.initial_max_streams_bidi = @settings.max_streams_bidi
+    params.initial_max_streams_uni = @settings.max_streams_uni
+    params.encode
+  end
+
+  def peer_parameters(bytes : Array(UInt8)) : TlsError?
+    peer = TransportParameters.decode(bytes, !@server)
+    return TlsError.new(peer.message, nil, false, false, nil, QuicError::TRANSPORT_PARAMETER_ERROR) if peer.is_a?(QuicError)
+    error = TransportParameters.authenticate(peer, !@server, @peer_cid, @original_cid, @retry_cid)
+    return TlsError.new(error.message, nil, false, false, nil, QuicError::TRANSPORT_PARAMETER_ERROR) if error
+    @peer_parameters = peer
+    @recovery.peer_max_ack_delay_ns = peer.max_ack_delay_ms.to_i64 * 1000000_i64
+    nil
+  end
+
+  def alpn_protocol : String?
+    tls = @tls
+    tls ? tls.alpn_protocol : nil
+  end
+
+  def peer_certificates : Array(Certificate)
+    tls = @tls
+    tls ? tls.peer_certificates : [] of Certificate
+  end
+
+  def local_cids : Array(Array(UInt8))
+    if @server && !@initial.discarded
+      [@local_cid, @original_cid]
+    else
+      [@local_cid]
+    end
+  end
+
+  def discarded?(space : Space) : Bool
+    crypto(space).discarded
+  end
+
+  private def crypto(space : Space) : CryptoSpace
+    return @initial if space == Space::Initial
+    return @handshake if space == Space::Handshake
+    @application
+  end
+
+  private def level(level : TlsQuicLevel) : CryptoSpace?
+    return @initial if level == TlsQuicLevel::Initial
+    return @handshake if level == TlsQuicLevel::Handshake
+    return @application if level == TlsQuicLevel::OneRtt
+    nil
+  end
+
+  private def packet_space(type : PacketType) : CryptoSpace?
+    return @initial if type == PacketType::Initial
+    return @handshake if type == PacketType::Handshake
+    return @application if type == PacketType::OneRtt
+    nil
+  end
+
+  def tls_send(at : TlsQuicLevel, bytes : Array(UInt8)) : TlsError?
+    buffer = level(at)
+    return TlsError.new("unsupported QUIC CRYPTO level", nil, false, false, nil, QuicError::INTERNAL_ERROR) unless buffer
+    error = buffer.append(bytes)
+    return TlsError.new(error.message, nil, false, false, nil, error.code) if error
+    @wake.ring
+    nil
+  end
+
+  def tls_receive(at : TlsQuicLevel, left_ms : Int32?) : Array(UInt8) | TlsError
+    buffer = level(at)
+    return TlsError.new("unsupported QUIC CRYPTO level", nil, false, false, nil, QuicError::INTERNAL_ERROR) unless buffer
+    started = Time.monotonic_nanoseconds.to_i64
+    @wake.ring
+    loop do
+      if buffer.receive_buffer.readable?
+        return buffer.take(65536)
+      end
+      if @state == QuicState::Closing || @state == QuicState::Draining || @state == QuicState::Closed
+        info = @close_info
+        return TlsError.new("QUIC connection closed", nil, false, false, nil, info ? info.code : QuicError::NO_ERROR)
+      end
+      remaining = left_ms
+      if remaining
+        elapsed = (Time.monotonic_nanoseconds.to_i64 - started) // 1000000_i64
+        return TlsError.new("QUIC handshake timed out", nil, true) if elapsed >= remaining.to_i64
+        remaining = remaining - elapsed.to_i32
+      end
+      signalled = @tls_bell.wait(remaining)
+      return TlsError.new("QUIC handshake cancelled", nil, false, true) if signalled.is_a?(Cancelled)
+      return TlsError.new("QUIC handshake timed out", nil, true) unless signalled
+    end
+  end
+
+  def tls_secret(at : TlsQuicLevel, write : Bool, suite : Int32, secret : Array(UInt8)) : Nil
+    buffer = level(at)
+    unless buffer
+      fail_connection(QuicError::INTERNAL_ERROR, "unsupported QUIC traffic secret", nil)
+      return
+    end
+    keys = PacketKeys.derive(secret, suite)
+    if keys.is_a?(QuicError)
+      fail_connection(QuicError::INTERNAL_ERROR, keys.message, nil)
+      return
+    end
+    if write
+      buffer.write_keys = keys
+      @recovery.handshake_keys_available = true if at == TlsQuicLevel::Handshake
+    else
+      buffer.read_keys = keys
+    end
+    @wake.ring
+  end
+
+  def run_tls : Nil
+    tls = @tls
+    return unless tls
+    error = tls.quic_handshake(@settings.handshake_timeout_ms)
+    if error
+      fail_connection(tls.quic_error_code(error), error.message, nil) if @state == QuicState::Handshaking
+      return
+    end
+    return unless @state == QuicState::Handshaking
+    unless @peer_parameters
+      fail_connection(QuicError::TRANSPORT_PARAMETER_ERROR, "missing peer transport parameters", nil)
+      return
+    end
+    @state = QuicState::Established
+    if @server
+      @confirmed = true
+      @recovery.handshake_confirmed = true
+      @handshake_done_pending = true
+      discard_space(@handshake)
+    end
+    @state_bell.ring
+    @wake.ring
+  end
+
+  private def discard_space(buffer : CryptoSpace) : Nil
+    return if buffer.discarded
+    @recovery.discard(buffer.space)
+    buffer.discard
+  end
+
+  private def fail_connection(code : UInt64, reason : String, frame_type : UInt64?) : Nil
+    return unless @state == QuicState::Handshaking || @state == QuicState::Established
+    @close_info = QuicCloseInfo.new(code, frame_type, reason, false, false, false)
+    @state = QuicState::Closing
+    @close_pending = true
+    @close_at = closing_deadline(@now)
+    @tls_bell.ring
+    @state_bell.ring
+    @wake.ring
+  end
+
+  def close(code : UInt64, reason : String, application : Bool) : Nil
+    return unless @state == QuicState::Handshaking || @state == QuicState::Established
+    @close_info = QuicCloseInfo.new(code, nil, reason, application, false, false)
+    @state = QuicState::Closing
+    @close_pending = true
+    @close_at = closing_deadline(@now)
+    @tls_bell.ring
+    @state_bell.ring
+    @wake.ring
+  end
+
+  private def pto_duration : Int64
+    max = 9223372036854775807_i64
+    variation = @recovery.rttvar > max // 4_i64 ? max : @recovery.rttvar * 4_i64
+    variation = 1000000_i64 if variation < 1000000_i64
+    smoothed = @recovery.smoothed_rtt
+    return max if smoothed > max - variation
+    result = smoothed + variation
+    delay = @confirmed ? @recovery.peer_max_ack_delay_ns : 0_i64
+    return max if delay > 0_i64 && result > max - delay
+    result + delay
+  end
+
+  private def closing_deadline(now : Int64) : Int64
+    max = 9223372036854775807_i64
+    pto = pto_duration
+    duration = pto > max // 3_i64 ? max : pto * 3_i64
+    linger = @settings.close_linger_ms > 0 ? @settings.close_linger_ms.to_i64 * 1000000_i64 : 0_i64
+    duration = linger if duration > linger
+    now > max - duration ? max : now + duration
+  end
+
+  def receive(datagram : Bytes, host : String, port : Int32, now : Int64) : Nil
+    @now = now
+    return if @state == QuicState::Closed || @state == QuicState::Draining
+    unless host == @peer_host && port == @peer_port
+      @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
+      return
+    end
+    @stats.datagrams_received = @stats.datagrams_received + 1_u64
+    unless @address_validated
+      @stats.unvalidated_received = @stats.unvalidated_received + datagram.size.to_u64
+      @recovery.amplification_blocked = false
+    end
+    if @state == QuicState::Closing
+      last = @close_last_sent
+      if last.nil? || (now >= last && now - last >= pto_duration)
+        @close_pending = true
+        @wake.ring
+      end
+      return
+    end
+    offset = 0
+    while offset < datagram.size
+      header = PacketHeader.parse(datagram, offset, CID_LENGTH)
+      if header.is_a?(QuicError)
+        @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
+        return
+      end
+      finish = header.packet_end
+      return if finish <= offset || finish > datagram.size
+      if header.type == PacketType::VersionNegotiation
+        version_negotiation(datagram, header)
+      elsif header.type == PacketType::Retry
+        retry_packet(datagram, header)
+      elsif header.type == PacketType::UnknownVersion || header.type == PacketType::ZeroRtt
+        @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
+      elsif @server && header.type == PacketType::Initial && datagram.size < MAX_DATAGRAM
+        @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
+      elsif header.dcid != @local_cid && !(@server && header.type == PacketType::Initial && header.dcid == @original_cid)
+        @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
+      else
+        bytes = Array(UInt8).new(finish - offset) { |i| datagram[offset + i] }
+        receive_packet(bytes, header.type, now, true)
+      end
+      return unless @state == QuicState::Handshaking || @state == QuicState::Established
+      offset = finish
+    end
+  end
+
+  private def version_negotiation(datagram : Bytes, header : PacketHeader) : Nil
+    return if @server || @seen_server || @retry_cid
+    return unless header.dcid == @local_cid && header.scid == @original_cid
+    versions = PacketHeader.versions(datagram, header)
+    return if versions.is_a?(QuicError) || versions.includes?(1_u32)
+    @close_info = QuicCloseInfo.new(QuicError::NO_ERROR, nil, "no common version", false, true, false)
+    @state = QuicState::Closed
+    @tls_bell.ring
+    @state_bell.ring
+    @wake.ring
+  end
+
+  private def retry_packet(datagram : Bytes, header : PacketHeader) : Nil
+    return if @server || @seen_server || @retry_cid
+    return unless header.dcid == @local_cid && header.scid != @original_cid && !header.token.empty?
+    result = PacketHeader.retry(datagram, @original_cid)
+    return if result.is_a?(QuicError)
+    error = prepare_initial(result[0])
+    if error
+      fail_connection(QuicError::INTERNAL_ERROR, error.message, nil)
+      return
+    end
+    @retry_cid = result[0]
+    @peer_cid = result[0]
+    @token = result[1]
+    @initial.send_buffer.on_lost(0_u64, VarInt::MAX, false)
+    @recovery.reset_for_retry(@now)
+    @stats.retry_received = @stats.retry_received + 1_u64
+    @wake.ring
+  end
+
+  private def receive_packet(bytes : Array(UInt8), type : PacketType, now : Int64, hold : Bool) : Nil
+    buffer = packet_space(type)
+    return unless buffer
+    return if buffer.discarded
+    keys = buffer.read_keys
+    unless keys
+      if hold && @held.size < MAX_HELD_PACKETS && bytes.size <= MAX_HELD_BYTES - @held_bytes
+        @held << HeldPacket.new(bytes, type)
+        @held_bytes = @held_bytes + bytes.size
+        @stats.keyless_buffered = @stats.keyless_buffered + 1_u64
+      else
+        @stats.keyless_dropped = @stats.keyless_dropped + 1_u64
+      end
+      return
+    end
+    packet_bytes = Bytes.new(bytes.size) { |i| bytes[i] }
+    header = PacketHeader.parse(packet_bytes, 0, CID_LENGTH)
+    return if header.is_a?(QuicError)
+    return unless header.type == type
+    plain = keys.open(bytes, header.pn_offset, buffer.largest_received)
+    if plain.is_a?(QuicError)
+      if plain.code == QuicError::PROTOCOL_VIOLATION
+        fail_connection(QuicError::PROTOCOL_VIOLATION, plain.message, nil)
+      else
+        @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
+      end
+      return
+    end
+    if type == PacketType::Initial && !@server && !@seen_server
+      @peer_cid = header.scid
+      @peer_initial_cid = header.scid
+      @peer_cids[0_u64] = header.scid
+      @seen_server = true
+    elsif type != PacketType::OneRtt && header.scid != @peer_initial_cid
+      @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
+      return
+    end
+    if type == PacketType::Handshake && @server && !@address_validated
+      @address_validated = true
+      @recovery.amplification_blocked = false
+      discard_space(@initial)
+    end
+    payload = plain.payload
+    if payload.bytesize == 0
+      fail_connection(QuicError::PROTOCOL_VIOLATION, "packet has no frames", nil)
+      return
+    end
+    frame_bytes = Bytes.new(payload.bytesize) { |i| payload.byte_at(i) }
+    frames = [] of Frame
+    offset = 0
+    eliciting = false
+    while offset < frame_bytes.size
+      if frame_bytes[offset] == 0_u8
+        offset = offset + 1
+        next
+      end
+      decoded = Frame.decode(frame_bytes, offset)
+      if decoded.is_a?(QuicError)
+        fail_connection(QuicError::FRAME_ENCODING_ERROR, decoded.message, nil)
+        return
+      end
+      frame = decoded[0]
+      unless allowed_frame?(type, frame.kind)
+        fail_connection(QuicError::PROTOCOL_VIOLATION, "frame forbidden at this encryption level", frame.kind)
+        return
+      end
+      frames << frame
+      eliciting = true unless frame.kind == 0_u64 || frame.kind == 2_u64 || frame.kind == 3_u64 || frame.kind == 0x1c_u64 || frame.kind == 0x1d_u64
+      offset = decoded[1]
+    end
+    unless buffer.received_packet(plain.number, eliciting, now)
+      @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
+      return
+    end
+    @idle_at = now
+    @idle_send_armed = true
+    frames.each do |frame|
+      error = process_frame(buffer, frame, now)
+      if error
+        fail_connection(error.code || QuicError::INTERNAL_ERROR, error.message, frame.kind)
+        return
+      end
+      return if @state == QuicState::Draining || @state == QuicState::Closed
+    end
+    @wake.ring if eliciting
+  end
+
+  private def allowed_frame?(type : PacketType, kind : UInt64) : Bool
+    return true if type == PacketType::OneRtt
+    kind == 0_u64 || kind == 1_u64 || kind == 2_u64 || kind == 3_u64 || kind == 6_u64 || kind == 0x1c_u64
+  end
+
+  private def process_frame(buffer : CryptoSpace, frame : Frame, now : Int64) : QuicError?
+    kind = frame.kind
+    if kind == 2_u64 || kind == 3_u64
+      peer = @peer_parameters
+      exponent = peer ? peer.ack_delay_exponent : 3_u64
+      result = @recovery.on_ack(buffer.space, frame, exponent, now)
+      return result if result.is_a?(QuicError)
+      largest = frame.values[0]
+      previous = buffer.largest_acked
+      buffer.largest_acked = largest if previous.nil? || largest > previous
+      result.acked.each { |packet| acknowledge(buffer, packet) }
+      result.lost.each { |packet| requeue(packet) }
+    elsif kind == 6_u64
+      error = buffer.insert(frame.values[0], frame.data)
+      return error if error
+      @tls_bell.ring if buffer.receive_buffer.readable?
+    elsif kind == 0x1c_u64 || kind == 0x1d_u64
+      reason = String.new(frame.data, 0, frame.data.size)
+      trigger = kind == 0x1c_u64 ? frame.values[1] : nil
+      @close_info = QuicCloseInfo.new(frame.values[0], trigger, reason, kind == 0x1d_u64, true, false)
+      @state = QuicState::Draining
+      @close_at = closing_deadline(now)
+      @tls_bell.ring
+      @state_bell.ring
+    elsif kind == 0x1e_u64
+      return QuicError.new("server received HANDSHAKE_DONE", QuicError::PROTOCOL_VIOLATION) if @server
+      @confirmed = true
+      @recovery.handshake_confirmed = true
+      @recovery.peer_completed_address_validation = true
+      discard_space(@handshake)
+    elsif kind == 0x07_u64
+      return QuicError.new("server received NEW_TOKEN", QuicError::PROTOCOL_VIOLATION) if @server
+    elsif kind == 0x1a_u64
+      @path_responses << frame.data if @path_responses.size < 16
+    elsif kind == 0x19_u64
+      return QuicError.new("peer retired an unissued connection ID", QuicError::PROTOCOL_VIOLATION)
+    elsif kind == 0x18_u64
+      return accept_peer_cid(frame)
+    elsif (kind >= 0x04_u64 && kind <= 0x05_u64) || (kind >= 0x08_u64 && kind <= 0x17_u64)
+      return QuicError.new("stream frames cannot be delivered without the stream driver", QuicError::STREAM_STATE_ERROR)
+    end
+    nil
+  end
+
+  private def accept_peer_cid(frame : Frame) : QuicError?
+    sequence = frame.values[0]
+    retire_before = frame.values[1]
+    if sequence < @peer_retire_before
+      @retire_cids << sequence unless @retire_cids.includes?(sequence)
+      return nil
+    end
+    length = frame.data.size - 16
+    cid = frame.data[0, length]
+    token = frame.data[length, 16]
+    existing = @peer_cids[sequence]?
+    known_token = @peer_reset_tokens[sequence]?
+    if (existing && existing != cid) || (known_token && known_token != token)
+      return QuicError.new("connection ID sequence changed", QuicError::PROTOCOL_VIOLATION)
+    end
+    @peer_cids.each do |number, known|
+      if number != sequence && known == cid
+        return QuicError.new("connection ID reused for a different sequence", QuicError::PROTOCOL_VIOLATION)
+      end
+    end
+    @peer_reset_tokens.each do |number, known|
+      if number != sequence && known == token
+        return QuicError.new("reset token reused for a different sequence", QuicError::PROTOCOL_VIOLATION)
+      end
+    end
+    @peer_retire_before = retire_before if retire_before > @peer_retire_before
+    retired = [] of UInt64
+    @peer_cids.each do |number, known|
+      retired << number if number < @peer_retire_before
+    end
+    retired.each do |number|
+      @peer_cids.delete(number)
+      @peer_reset_tokens.delete(number)
+      @retire_cids << number unless @retire_cids.includes?(number)
+    end
+    @peer_cids[sequence] = cid
+    @peer_reset_tokens[sequence] = token
+    return QuicError.new("peer connection ID limit exceeded", QuicError::CONNECTION_ID_LIMIT_ERROR) if @peer_cids.size > 2
+    if @peer_cid_sequence < @peer_retire_before
+      @peer_cid_sequence = sequence
+      @peer_cid = cid
+    end
+    nil
+  end
+
+  private def acknowledge(buffer : CryptoSpace, packet : SentPacket) : Nil
+    packet.frames.each do |frame|
+      if frame.kind == 6_u64
+        buffer.send_buffer.on_acked(frame.a, frame.b, false)
+      elsif frame.kind == 2_u64
+        buffer.received.prune(frame.a + 1_u64) if frame.a < VarInt::MAX
+      elsif frame.kind == 0x1e_u64
+        @handshake_done_acked = true
+        @handshake_done_pending = false
+      end
+    end
+  end
+
+  private def requeue(packet : SentPacket) : Nil
+    @stats.packets_lost = @stats.packets_lost + 1_u64
+    packet.frames.each do |frame|
+      if frame.kind == 6_u64
+        buffer = frame.c == 0_u64 ? @initial : frame.c == 1_u64 ? @handshake : @application
+        buffer.send_buffer.on_lost(frame.a, frame.b, false) unless buffer.discarded
+        @stats.crypto_retransmit_bytes = @stats.crypto_retransmit_bytes + frame.b
+      elsif frame.kind == 0x1e_u64 && !@handshake_done_acked
+        @handshake_done_pending = true
+      elsif frame.kind == 0x19_u64
+        @retire_cids << frame.a unless @retire_cids.includes?(frame.a)
+      end
+    end
+  end
+
+  def service(now : Int64) : Nil
+    @now = now
+    close_at = @close_at
+    if close_at && now >= close_at
+      @state = QuicState::Closed
+      @state_bell.ring
+      @tls_bell.ring
+      return
+    end
+    return if @state == QuicState::Closed || @state == QuicState::Closing || @state == QuicState::Draining
+    timeout = idle_deadline
+    if timeout && now >= timeout
+      @state = QuicState::Closed
+      @close_info = QuicCloseInfo.new(QuicError::NO_ERROR, nil, "idle timeout", false, false, true)
+      @state_bell.ring
+      @tls_bell.ring
+      return
+    end
+    pending = @held
+    @held = [] of HeldPacket
+    @held_bytes = 0
+    pending.each do |packet|
+      buffer = packet_space(packet.type)
+      if buffer && buffer.read_keys && !buffer.discarded
+        receive_packet(packet.bytes, packet.type, now, false)
+      elsif buffer && !buffer.discarded
+        @held << packet
+        @held_bytes = @held_bytes + packet.bytes.size
+      end
+    end
+    return unless @state == QuicState::Handshaking || @state == QuicState::Established
+    if @state == QuicState::Established
+      tls = @tls
+      if tls && @application.receive_buffer.readable?
+        bytes = @application.take(65536)
+        @stats.post_handshake_crypto_bytes = @stats.post_handshake_crypto_bytes + bytes.size.to_u64
+        error = tls.quic_receive(TlsQuicLevel::OneRtt, bytes)
+        fail_connection(tls.quic_error_code(error), error.message, 6_u64) if error
+      end
+    end
+    due = @recovery.deadline
+    if due && now >= due
+      result = @recovery.on_timeout(now)
+      result.lost.each { |packet| requeue(packet) }
+      probe = result.probe_space
+      if probe
+        target = crypto(probe)
+        oldest = @recovery.oldest_probe_packet(probe)
+        if oldest
+          oldest.frames.each do |frame|
+            target.send_buffer.on_lost(frame.a, frame.b, false) if frame.kind == 6_u64
+          end
+        end
+        target.probes = result.probes
+        @stats.pto_count = @stats.pto_count + 1_u64
+      end
+    end
+    @stats.smoothed_rtt_us = @recovery.smoothed_rtt // 1000_i64
+    @stats.cwnd = @recovery.cwnd
+  end
+
+  private def idle_deadline : Int64?
+    ours = @settings.idle_timeout_ms
+    peer = @peer_parameters
+    theirs = peer ? peer.max_idle_timeout_ms : 0_u64
+    idle = if ours == 0_u64
+             theirs
+           elsif theirs == 0_u64
+             ours
+           else
+             ours < theirs ? ours : theirs
+           end
+    return nil if idle == 0_u64
+    pto = pto_duration
+    minimum = pto > 3074457345618258602_i64 ? 9223372036854775807_i64 : pto * 3_i64
+    duration = idle > 9223372036854_u64 ? 9223372036854775807_i64 : idle.to_i64 * 1000000_i64
+    duration = minimum if duration < minimum
+    @idle_at > 9223372036854775807_i64 - duration ? 9223372036854775807_i64 : @idle_at + duration
+  end
+
+  def deadline : Int64?
+    best = @close_at
+    return best if @state == QuicState::Closed || @state == QuicState::Closing || @state == QuicState::Draining
+    candidate = idle_deadline
+    best = candidate if candidate && (best.nil? || candidate < best)
+    candidate = @recovery.deadline
+    best = candidate if candidate && (best.nil? || candidate < best)
+    candidate = @application.ack_deadline
+    best = candidate if candidate && (best.nil? || candidate < best)
+    candidate = @pacing_at
+    best = candidate if candidate && (best.nil? || candidate < best)
+    best
+  end
+
+  def transmit(now : Int64, datagrams : Array(Array(UInt8))) : Nil
+    @now = now
+    return if @state == QuicState::Closed || @state == QuicState::Draining
+    closing = @state == QuicState::Closing
+    return if closing && !@close_pending
+    @pacing_at = nil
+    emitted = 0
+    current = [] of UInt8
+    short_header = false
+    previous_space = nil.as(Space?)
+    [@initial, @handshake, @application].each do |buffer|
+      next if buffer.discarded || !buffer.write_keys
+      loop do
+        packet = make_packet(buffer, now, closing)
+        break unless packet
+        if !current.empty? && (short_header || previous_space == buffer.space || current.size + packet.size > MAX_DATAGRAM)
+          datagrams << current
+          @stats.datagrams_sent = @stats.datagrams_sent + 1_u64
+          current = [] of UInt8
+        end
+        if current.empty?
+          current = packet
+        else
+          packet.each { |byte| current << byte }
+        end
+        short_header = (packet[0] & 0x80_u8) == 0_u8
+        previous_space = buffer.space
+        emitted = emitted + 1
+        break if closing || emitted >= 16
+      end
+      break if emitted >= 16
+    end
+    unless current.empty?
+      datagrams << current
+      @stats.datagrams_sent = @stats.datagrams_sent + 1_u64
+    end
+    if closing && emitted > 0
+      @close_pending = false
+      @close_last_sent = now
+    end
+  end
+
+  private def make_packet(buffer : CryptoSpace, now : Int64, closing : Bool) : Array(UInt8)?
+    keys = buffer.write_keys
+    return nil unless keys
+    number = buffer.next_number
+    number_bytes = PacketNumber.encode(number, buffer.largest_acked)
+    if number_bytes.is_a?(QuicError)
+      fail_connection(QuicError::INTERNAL_ERROR, number_bytes.message, nil)
+      return nil
+    end
+    kind = buffer.space == Space::Initial ? PacketType::Initial : buffer.space == Space::Handshake ? PacketType::Handshake : PacketType::OneRtt
+    empty = [] of UInt8
+    token = kind == PacketType::Initial ? @token : empty
+    first_header = if kind == PacketType::OneRtt
+                     PacketHeader.short_header(@peer_cid, false, number_bytes)
+                   else
+                     PacketHeader.long_header(kind, @peer_cid, @local_cid, token, number_bytes, 0)
+                   end
+    if first_header.is_a?(QuicError)
+      fail_connection(QuicError::INTERNAL_ERROR, first_header.message, nil)
+      return nil
+    end
+    capacity = MAX_DATAGRAM - first_header.size - 16
+    if capacity < 4
+      fail_connection(QuicError::INTERNAL_ERROR, "QUIC packet header exceeds datagram size", nil)
+      return nil
+    end
+    payload = [] of UInt8
+    descriptors = [] of SentFrame
+    ack_included = false
+    eliciting = false
+    sent_done = false
+    sent_response = false
+    sent_retire = false
+    chunk_offset = 0_u64
+    chunk_size = 0_u64
+    if closing
+      info = @close_info
+      return nil unless info
+      application = info.application && kind == PacketType::OneRtt
+      code = info.application && !application ? QuicError::APPLICATION_ERROR : info.code
+      reason = Array(UInt8).new(info.reason.bytesize < 256 ? info.reason.bytesize : 256) { |i| info.reason.byte_at(i) }
+      values = application ? [code] : [code, info.frame_type || 0_u64]
+      encoded = Frame.new(application ? 0x1d_u64 : 0x1c_u64, values, reason).encode
+      return nil if encoded.is_a?(QuicError) || encoded.size > capacity
+      encoded.each { |byte| payload << byte }
+    else
+      ack = buffer.ack(now)
+      if ack
+        encoded = ack.encode
+        if !encoded.is_a?(QuicError) && encoded.size <= capacity
+          encoded.each { |byte| payload << byte }
+          descriptors << SentFrame.new(2_u64, ack.values[0])
+          ack_included = true
+        end
+      end
+      remaining = capacity - payload.size
+      if remaining > 32
+        chunk = buffer.send_buffer.next_chunk(remaining - 32)
+        if chunk
+          chunk_offset = chunk[0]
+          chunk_size = chunk[1].size.to_u64
+          encoded = Frame.new(6_u64, [chunk_offset], chunk[1]).encode
+          if encoded.is_a?(QuicError)
+            buffer.send_buffer.on_lost(chunk_offset, chunk_size, false)
+            fail_connection(QuicError::INTERNAL_ERROR, encoded.message, nil)
+            return nil
+          end
+          encoded.each { |byte| payload << byte }
+          space_id = buffer.space == Space::Initial ? 0_u64 : buffer.space == Space::Handshake ? 1_u64 : 2_u64
+          descriptors << SentFrame.new(6_u64, chunk_offset, chunk_size, space_id)
+          eliciting = true
+        end
+      end
+      if buffer.space == Space::Application && @server && @handshake_done_pending && payload.size < capacity
+        payload << 0x1e_u8
+        descriptors << SentFrame.new(0x1e_u64)
+        sent_done = true
+        eliciting = true
+      end
+      if buffer.space == Space::Application && !@path_responses.empty? && capacity - payload.size >= 9
+        encoded = Frame.new(0x1b_u64, [] of UInt64, @path_responses[0]).encode
+        unless encoded.is_a?(QuicError)
+          encoded.each { |byte| payload << byte }
+          sent_response = true
+          eliciting = true
+        end
+      end
+      if buffer.space == Space::Application && !@retire_cids.empty?
+        sequence = @retire_cids[0]
+        encoded = Frame.new(0x19_u64, [sequence]).encode
+        if !encoded.is_a?(QuicError) && encoded.size <= capacity - payload.size
+          encoded.each { |byte| payload << byte }
+          descriptors << SentFrame.new(0x19_u64, sequence)
+          sent_retire = true
+          eliciting = true
+        end
+      end
+      if buffer.probes > 0 && !eliciting && payload.size < capacity
+        payload << 1_u8
+        eliciting = true
+      end
+      return nil if payload.empty?
+    end
+    while payload.size + number_bytes.size < 4
+      payload << 0_u8
+    end
+    if kind == PacketType::Initial && (!@server || eliciting)
+      while payload.size < capacity
+        payload << 0_u8
+      end
+    end
+    size = first_header.size + payload.size + 16
+    unvalidated_budget = @stats.unvalidated_received > 6148914691236517205_u64 ? 18446744073709551615_u64 : @stats.unvalidated_received * 3_u64
+    if !@address_validated && (unvalidated_budget < @stats.unvalidated_sent || size.to_u64 > unvalidated_budget - @stats.unvalidated_sent)
+      buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
+      @recovery.amplification_blocked = true
+      return nil
+    end
+    in_flight = eliciting || (kind == PacketType::Initial && !@server)
+    if !closing && in_flight && buffer.probes == 0
+      allowed = @recovery.can_send?(size)
+      budget = @recovery.pacing_budget(now)
+      unless allowed && budget >= size
+        if allowed && budget < size
+          max = 9223372036854775807_i64
+          @pacing_at = now > max - Recovery::GRANULARITY ? max : now + Recovery::GRANULARITY
+        end
+        buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
+        return nil
+      end
+    end
+    header = if kind == PacketType::OneRtt
+               PacketHeader.short_header(@peer_cid, false, number_bytes)
+             else
+               PacketHeader.long_header(kind, @peer_cid, @local_cid, token, number_bytes, payload.size)
+             end
+    if header.is_a?(QuicError)
+      buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
+      fail_connection(QuicError::INTERNAL_ERROR, header.message, nil)
+      return nil
+    end
+    packet = keys.seal(header, payload, header.size - number_bytes.size, number)
+    if packet.is_a?(QuicError)
+      buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
+      fail_connection(QuicError::INTERNAL_ERROR, packet.message, nil)
+      return nil
+    end
+    unless closing
+      error = @recovery.on_sent(buffer.space, SentPacket.new(number, now, packet.size, eliciting, in_flight, descriptors), now)
+      if error
+        buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
+        fail_connection(QuicError::INTERNAL_ERROR, error.message, nil)
+        return nil
+      end
+      buffer.ack_sent if ack_included
+      @handshake_done_pending = false if sent_done
+      @path_responses.delete_at(0) if sent_response
+      @retire_cids.delete_at(0) if sent_retire
+      if buffer.probes > 0
+        @stats.crypto_retransmit_bytes = @stats.crypto_retransmit_bytes + chunk_size
+        buffer.probes = buffer.probes - 1
+      end
+      if eliciting && @idle_send_armed
+        @idle_at = now
+        @idle_send_armed = false
+      end
+    end
+    buffer.next_number = number + 1_u64
+    @stats.close_frames_sent = @stats.close_frames_sent + 1_u64 if closing
+    @stats.unvalidated_sent = @stats.unvalidated_sent + packet.size.to_u64 unless @address_validated
+    if !@server && buffer.space == Space::Handshake
+      discard_space(@initial)
+    end
+    packet
+  end
+end
+
+class QuicTlsLink < TlsQuicLink
+  def initialize(@core : QuicCore, @parameters : Array(UInt8))
+  end
+
+  def transport_parameters : Array(UInt8)
+    @parameters
+  end
+
+  def peer_transport_parameters(bytes : Array(UInt8)) : TlsError?
+    @core.peer_parameters(bytes)
+  end
+
+  def send(level : TlsQuicLevel, bytes : Array(UInt8)) : TlsError?
+    @core.tls_send(level, bytes)
+  end
+
+  def receive(level : TlsQuicLevel, left_ms : Int32?) : Array(UInt8) | TlsError
+    @core.tls_receive(level, left_ms)
+  end
+
+  def secret(level : TlsQuicLevel, write : Bool, suite : Int32, secret : Array(UInt8)) : Nil
+    @core.tls_secret(level, write, suite, secret)
+  end
+end

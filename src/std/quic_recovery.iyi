@@ -651,6 +651,17 @@ pub class Recovery
     timer ? timer[0] : nil
   end
 
+  # PTO probes may retransmit the oldest CRYPTO or STREAM range without
+  # declaring every outstanding packet lost.
+  def oldest_probe_packet(space : Space) : SentPacket?
+    state(space).pending.each do |tracked|
+      tracked.packet.frames.each do |frame|
+        return tracked.packet if frame.kind == 6_u64 || (frame.kind >= 8_u64 && frame.kind <= 15_u64)
+      end
+    end
+    nil
+  end
+
   def on_timeout(now : Int64) : TimeoutResult
     time = deadline
     return TimeoutResult.new([] of SentPacket, nil, 0) if time.nil? || now < time

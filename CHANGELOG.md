@@ -17,10 +17,12 @@
 
 - **QUIC connection building blocks.** Separate modules encode and validate
   transport parameters and packet headers, track acknowledgments and loss,
-  and buffer streams with flow control. Packet keys can advance to a new
-  key phase. These modules do not yet make a UDP connection or implement
-  HTTP/3. Recovery does not retain descriptors for packets acknowledged
-  after they were declared lost, or timestamps for ACK-only packets.
+  and buffer streams with flow control. A transport-independent core drives
+  the TLS handshake, packet spaces, recovery and close. Packet keys can
+  advance to a new key phase, but the core does not yet perform key updates
+  or deliver streams. A UDP endpoint and HTTP/3 are not implemented.
+  Recovery does not retain descriptors for packets acknowledged after they
+  were declared lost, or timestamps for ACK-only packets.
 
 - **A QUIC transport can drive the TLS 1.3 handshake without TLS records.**
   `TlsClient.quic` and `TlsServer.quic` use a `TlsQuicLink` to exchange
@@ -31,9 +33,9 @@
 - **QUIC version 1 primitives (RFC 9000 and RFC 9001).** `std/quic`
   provides variable-length integers, packet numbers, transport frames,
   Initial key derivation, Retry integrity, and AES-GCM or ChaCha20-Poly1305
-  packet and header protection. QUIC connection state and HTTP/3 framing
-  remain to be implemented. The exercise checks RFC packet vectors and can
-  compare packet protection against `aioquic`.
+  packet and header protection. A UDP endpoint and HTTP/3 framing remain
+  to be implemented. The exercise checks RFC packet vectors and can compare
+  packet protection against `aioquic`.
 
 - **QPACK field compression (RFC 9204).** `std/qpack` encodes and decodes
   field sections, dynamic-table instructions and decoder feedback, including

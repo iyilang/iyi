@@ -1,0 +1,162 @@
+# Exercises QUIC connection cores without a network. Datagrams pass through a
+# deterministic in-process relay while each TLS handshake runs in its own task.
+module bench/std_quic_core_exercise
+
+import std/quic::{QuicError}
+import std/quic_core::{QuicBell, QuicCore, QuicSettings, QuicState}
+import std/quic_packet::{PacketHeader, PacketType}
+import std/quic_recovery::{Space}
+import std/slice::{Bytes}
+import std/time::{Time}
+import std/tls::{TlsConfig, TlsServerConfig}
+import std/x509::{Certificate}
+
+def check(condition : Bool, label : String) : Nil
+  raise "failed #{label}" unless condition
+end
+
+def bytes(data : Array(UInt8)) : Bytes
+  Bytes.new(data.size) { |i| data[i] }
+end
+
+def contains_type(data : Array(UInt8), kind : PacketType) : Bool
+  wire = bytes(data)
+  offset = 0
+  while offset < wire.size
+    header = PacketHeader.parse(wire, offset, QuicCore::CID_LENGTH)
+    raise header.message if header.is_a?(QuicError)
+    return true if header.type == kind
+    return false if header.packet_end <= offset
+    offset = header.packet_end
+  end
+  false
+end
+
+def run_handshake(directory : String, scenario : String) : Nil
+  client_config = TlsConfig.new
+  client_config.roots = scenario == "untrusted" ? [] of Certificate : Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_config.alpn = ["iyi-quic-test"]
+  server_config = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_config.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.idle_timeout_ms = 300_u64 if scenario == "idle" || scenario == "snapshot"
+  now = Time.monotonic_nanoseconds.to_i64
+  client = QuicCore.client(settings, client_config, "127.0.0.1", "localhost", 443, QuicBell.new, now)
+  raise client.message if client.is_a?(QuicError)
+  settings.idle_timeout_ms = 600000_u64 if scenario == "snapshot"
+  server = nil.as(QuicCore?)
+  lost_client = false
+  lost_server = false
+  silenced = false
+  closing = false
+  completed = false
+  group do |g|
+    g.spawn(unit: :same) do
+      client.run_tls
+      0
+    end
+    deadline = now + 8000000000_i64
+    loop do
+      now = now + (scenario == "loss" || silenced ? 100000_i64 : 10000_i64)
+      break if now >= deadline
+      client.service(now)
+      client_packets = [] of Array(UInt8)
+      client.transmit(now, client_packets) unless silenced
+      client_packets.each do |packet|
+        header = PacketHeader.parse(bytes(packet), 0, QuicCore::CID_LENGTH)
+        raise header.message if header.is_a?(QuicError)
+        check(packet.size >= 1200, "client Initial below 1200") if header.type == PacketType::Initial
+        if scenario == "loss" && !lost_client
+          lost_client = true
+          next
+        end
+        current = server
+        unless current
+          created = QuicCore.server(settings, server_config, header, "127.0.0.1", 1234, QuicBell.new, now)
+          raise created.message if created.is_a?(QuicError)
+          server = created
+          current = created
+          g.spawn(unit: :same) do
+            created.run_tls
+            0
+          end
+        end
+        current.receive(bytes(packet), "127.0.0.1", 1234, now)
+      end
+      current = server
+      if current
+        current.service(now)
+        server_packets = [] of Array(UInt8)
+        current.transmit(now, server_packets) unless silenced
+        server_packets.each do |packet|
+          if scenario == "loss" && !lost_server && contains_type(packet, PacketType::Handshake)
+            lost_server = true
+            next
+          end
+          client.receive(bytes(packet), "127.0.0.1", 443, now)
+        end
+        if scenario == "untrusted"
+          info = current.close_info
+          if info && info.remote
+            check(info.code == 0x12a_u64, "untrusted certificate alert: #{info.code}")
+            completed = true
+            break
+          end
+        elsif silenced
+          if client.state == QuicState::Closed && current.state == QuicState::Closed
+            a = client.close_info
+            b = current.close_info
+            check(!!(a && a.idle) && !!(b && b.idle), "idle close state")
+            check(client.stats.close_frames_sent == 0_u64 && current.stats.close_frames_sent == 0_u64, "idle timeout sent close frames")
+            completed = true
+            break
+          end
+        elsif closing
+          info = current.close_info
+          if info && info.remote
+            check(info.code == 0x1234_u64 && info.application && info.reason == "bye", "application close information")
+            completed = true
+            break
+          end
+        elsif client.state == QuicState::Established && current.state == QuicState::Established && client.stats.post_handshake_crypto_bytes > 0_u64 && client.discarded?(Space::Handshake)
+          check(client.discarded?(Space::Initial) && current.discarded?(Space::Initial), "Initial keys were not discarded")
+          check(current.discarded?(Space::Handshake), "server Handshake keys were not discarded")
+          check(current.stats.unvalidated_sent <= 3_u64 * current.stats.unvalidated_received, "server amplification limit")
+          if scenario == "loss"
+            check(lost_client && lost_server, "handshake drop schedule")
+            check(client.stats.pto_count > 0_u64, "client did not probe after lost Initial")
+            check(current.stats.crypto_retransmit_bytes > 0_u64, "server did not retransmit lost CRYPTO")
+            completed = true
+            break
+          end
+          check(client.stats.pto_count == 0_u64 && current.stats.pto_count == 0_u64, "handshake needed a PTO without loss: client=#{client.stats.pto_count} server=#{current.stats.pto_count}")
+          check(client.stats.keyless_buffered > 0_u64, "handshake packets were not held for their keys")
+          if scenario == "idle" || scenario == "snapshot"
+            silenced = true
+          elsif scenario == "close"
+            client.close(0x1234_u64, "bye", true)
+            closing = true
+          else
+            completed = true
+            break
+          end
+        end
+      end
+      sleep(0)
+    end
+    current = server
+    if current
+      check(completed, "#{scenario} incomplete: client=#{client.state} #{client.close_info.inspect}, server=#{current.state} #{current.close_info.inspect}, pto=#{client.stats.pto_count}/#{current.stats.pto_count}")
+      client.close(0_u64, "done", true)
+      current.close(0_u64, "done", true)
+    else
+      check(false, "#{scenario} server was not created")
+    end
+  end
+  puts "#{scenario} passed"
+end
+
+["clean", "loss", "untrusted", "idle", "snapshot", "close"].each do |scenario|
+  run_handshake(Program.args[0], scenario)
+end
+puts "ALL CHECKS PASSED"

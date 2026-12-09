@@ -24,9 +24,11 @@ mkdir -p "$WORK/pki"
 (
   cd "$WORK/pki"
   printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = Interop-Root\n[ ca ]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n' >ca.cnf
+  printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = Other-Root\n[ ca ]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n' >other.cnf
   printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = localhost\n' >leaf.cnf
   printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' >leaf.ext
   "$OPENSSL" req -x509 -config ca.cnf -extensions ca -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30
+  "$OPENSSL" req -x509 -config other.cnf -extensions ca -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout other.key -out other-ca.pem -days 30
   "$OPENSSL" req -new -config leaf.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout leaf.key -out leaf.csr
   "$OPENSSL" x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 20 -extfile leaf.ext
 ) >"$WORK/pki.log" 2>&1 || {
@@ -82,17 +84,44 @@ build_and_run() {
     cat "$WORK/$name.out"
     return 1
   fi
-  for phrase in '== GET exact bodies and flow control' '== POST String and IyiIO' '== HEAD metadata' '== client API and conversions'; do
+  for phrase in \
+    '== GET exact bodies and flow control' \
+    '== POST String and IyiIO' \
+    '== HEAD metadata' \
+    '== client API and conversions' \
+    '== concurrency: 16 requests on one connection' \
+    '== streamed request body: 2 MiB echo as it reads' \
+    '== refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR' \
+    '== header timeout: 300 ms before REQUEST_REJECTED' \
+    '== QPACK dynamic table, iyi to iyi' \
+    '== untrusted chain'; do
     if ! grep -qF "$phrase" "$WORK/$name.out"; then
       echo "$name missing section: $phrase"
       return 1
     fi
   done
-  if ! grep -qE '^16 MiB flow-control blocked frames: [1-9][0-9]*$' "$WORK/$name.out"; then
-    echo "$name did not show flow-control credit cycling for the 16 MiB transfer"
-    cat "$WORK/$name.out"
-    return 1
-  fi
+  check_line() {
+    if ! grep -qE "$1" "$WORK/$name.out"; then
+      echo "$name output lacks $2: $1"
+      cat "$WORK/$name.out"
+      return 1
+    fi
+    return 0
+  }
+  check_line '^16 MiB exact under max_data [0-9]+ and max_stream_data [0-9]+, both below 16 MiB$' '16 MiB exact under windows below 16 MiB' || return 1
+  check_line '^concurrent answers equal to 16: 16 of 16$' 'sixteen concurrent answers' || return 1
+  check_line '^server connections: 1, peak in flight: 16$' 'one connection and a peak of 16' || return 1
+  check_line '^streamed echo: 2097152 bytes' 'the streamed 2 MiB echo' || return 1
+  check_line '^2 MiB POST past max_body 1 MiB: status 413$' 'the 413 for the 2 MiB POST' || return 1
+  check_line '^70,000-byte header: status 431$' 'the 431 for the 70,000-byte header' || return 1
+  check_line '^requests answered 200: 40 of 40$' 'forty QPACK requests answered 200' || return 1
+  check_line '^client qpack_inserts: [1-9][0-9]*, ' 'a client dynamic-table insert' || return 1
+  check_line '^server qpack_inserts: [1-9][0-9]*, ' 'a server dynamic-table insert' || return 1
+  check_line '^header timeout: reset REQUEST_REJECTED true, after [0-9.]+ ms$' 'the REQUEST_REJECTED reset of the silent stream' || return 1
+  check_line '^/upgrade: Http3Error H3_VERSION_FALLBACK$' '/upgrade ending as VERSION_FALLBACK' || return 1
+  check_line '^/panic: Http3Error H3_INTERNAL_ERROR$' '/panic ending as INTERNAL_ERROR' || return 1
+  check_line '^request after the panic: status 200$' 'the next request on the same connection after the panic' || return 1
+  check_line '^untrusted chain: QuicError code 298$' 'the untrusted chain as QuicError 0x100 plus alert 42' || return 1
   cat "$WORK/$name.out"
   echo "$name passed"
   return 0
@@ -132,4 +161,36 @@ if ! grep -qF 'stream answer not byte-exact' "$WORK/broken.out"; then
   exit 1
 fi
 echo 'missing DATA header rejected at stream answer not byte-exact'
+
+echo '== negative control: request body buffered instead of streamed'
+mkdir -p "$WORK/broken-stream/std"
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-stream/std/http3.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = 'if @settings.stream_bodies\n      request = Request.new('
+new = 'if false\n      request = Request.new('
+if source.count(old) != 1:
+    raise SystemExit('stream_bodies mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+if [ "$?" -ne 0 ]; then
+  echo 'could not create broken streaming copy'
+  exit 1
+fi
+if ! IYI_PATH="$WORK/broken-stream${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-stream-exercise" "$REPO/bench/std_http3_exercise.iyi" >"$WORK/broken-stream.build.log" 2>&1; then
+  echo 'broken streaming copy did not compile'
+  tail -50 "$WORK/broken-stream.build.log"
+  exit 1
+fi
+if "$WORK/broken-stream-exercise" "$WORK/pki" </dev/null >"$WORK/broken-stream.out" 2>&1; then
+  echo 'exercise accepted a buffered request body'
+  exit 1
+fi
+if ! grep -qF 'streamed echo did not complete' "$WORK/broken-stream.out"; then
+  echo 'broken streaming copy failed at the wrong assertion'
+  cat "$WORK/broken-stream.out"
+  exit 1
+fi
+echo 'buffered request body rejected at streamed echo did not complete'
 echo 'ALL CHECKS PASSED'

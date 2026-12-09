@@ -348,6 +348,94 @@ pub class MacroMethods
     nil
   end
 
+  # A node as hosted interpolates it into a message (`#{node}`, its to_s).
+  def self.node_text(node : ASTNode) : String
+    sb = StringBuilder.new
+    node.to_s(sb)
+    sb.to_s
+  end
+
+  # Hosted interpret_compare (methods.cr:698-700, 813-815, 1222-1224, 2361-2363): a number against a number
+  # by value, a string or identifier against a string or identifier by bytes; any other pair has no order,
+  # nil here, which hosted raises as "can't compare".
+  def self.compare_nodes(a : ASTNode, b : ASTNode) : Int32?
+    if a.is_a?(NumberLiteral) && b.is_a?(NumberLiteral)
+      x = a.as(NumberLiteral)
+      y = b.as(NumberLiteral)
+      if float_kind?(x.kind) || float_kind?(y.kind)
+        fx = x.value.to_f? || 0.0
+        fy = y.value.to_f? || 0.0
+        return fx < fy ? -1 : (fx > fy ? 1 : 0)
+      end
+      ix = eval_int(x)
+      iy = eval_int(y)
+      return ix < iy ? -1 : (ix > iy ? 1 : 0)
+    end
+    if (a.is_a?(StringLiteral) || a.is_a?(MacroId)) && (b.is_a?(StringLiteral) || b.is_a?(MacroId))
+      sa = to_macro_id(a)
+      sb = to_macro_id(b)
+      return sa < sb ? -1 : (sb < sa ? 1 : 0)
+    end
+    nil
+  end
+
+  def self.float_kind?(kind : NumberKind) : Bool
+    kind == NumberKind::F32 || kind == NumberKind::F64
+  end
+
+  # Hosted interpret_check_args (methods.cr:3731-3780) for a method that takes no block and no named
+  # argument and *min* to *max* arguments: true when the call passes, else its refusal recorded.
+  def self.plain_args?(class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?, min : Int32, max : Int32) : Bool
+    if block
+      refuse("macro '#{class_name}##{method}' is not expected to be invoked with a block, but a block was given")
+      return false
+    end
+    if named = named_args
+      named.each_key do |name|
+        refuse("no parameter named '#{name}'")
+        return false
+      end
+    end
+    if args.size < min || args.size > max
+      expected = min == max ? min.to_s : "#{min}..#{max}"
+      refuse("wrong number of arguments for macro '#{class_name}##{method}' (given #{args.size}, expected #{expected})")
+      return false
+    end
+    true
+  end
+
+  # Whether type *a* implements type *b* (hosted `a.devirtualize.implements?(b.devirtualize)`): asked of
+  # the type when the caller keyed both nodes, else answered from the ancestors a caller supplied, and
+  # the same name implements itself; nil when none of these knows.
+  def self.type_implements?(a : TypeNode, b : TypeNode) : Bool?
+    if (mine = a.facts) && (theirs = b.facts)
+      if (query = mine.implements) && theirs.type_key != 0_u64
+        return query.call(theirs.type_key)
+      end
+    end
+    return true if a.name == b.name
+    if known = a.facts
+      if known.ancestors_known
+        known.ancestors.each do |ancestor|
+          return true if ancestor.name == b.name
+        end
+        return false
+      end
+    end
+    nil
+  end
+
+  # Whether two type nodes are one type (hosted `self_type != other_type` after devirtualizing): by the
+  # keyed types' printed names when the caller keyed both, else by the nodes' names.
+  def self.same_type?(a : TypeNode, b : TypeNode) : Bool
+    if (mine = a.facts) && (theirs = b.facts)
+      if (x = mine.identity) && (y = theirs.identity)
+        return x == y
+      end
+    end
+    a.name == b.name
+  end
+
   # The value a macro method called on `receiver` answers, or nil when this port
   # has no branch for it. Whether the hosted compiler answers `method` on that
   # receiver at all is `MacroAnswers.receiver?`, which the interpreter asks
@@ -419,25 +507,34 @@ pub class MacroMethods
 
     if rec.is_a?(TypeNode)
       tn = rec.as(TypeNode)
-      # Hosted TypeNode#interpret `<=` (methods.cr:2542-2549): whether the type implements the
-      # other. Asked of the type when the caller keyed both nodes, else answered from the
-      # ancestors a caller supplied; without either it is not answered.
-      if method == "<=" && args.size == 1 && args[0].is_a?(TypeNode)
+      # Hosted TypeNode#interpret `<`, `<=`, `>`, `>=` (methods.cr:2536-2556): whether one type implements
+      # the other, `<` and `>` only between two different types (type_implements?, same_type?).
+      if method == "<" || method == "<=" || method == ">" || method == ">="
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 1, 1)
+        unless args[0].is_a?(TypeNode)
+          return refuse("TypeNode##{method} expects TypeNode, not #{node_class_name(args[0])}")
+        end
         other = args[0].as(TypeNode)
-        if (mine = tn.facts) && (theirs = other.facts)
-          if (query = mine.implements) && theirs.type_key != 0_u64
-            return BoolLiteral.new(query.call(theirs.type_key))
-          end
+        if method == "<" || method == "<="
+          answer = type_implements?(tn, other)
+        else
+          answer = type_implements?(other, tn)
         end
-        return BoolLiteral.new(true) if tn.name == other.name
+        return nil if answer.nil?
+        if (method == "<" || method == ">") && same_type?(tn, other)
+          return BoolLiteral.new(false)
+        end
+        return BoolLiteral.new(answer.as(Bool))
+      end
+      # Hosted TypeNode#nilable? (methods.cr:2407-2408): Nil, or a type Nil implements, as the caller that
+      # keyed the node worked it out.
+      if method == "nilable?"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
         if known = tn.facts
-          if known.ancestors_known
-            known.ancestors.each do |ancestor|
-              return BoolLiteral.new(true) if ancestor.name == other.name
-            end
-            return BoolLiteral.new(false)
-          end
+          nilable = known.nilable
+          return BoolLiteral.new(nilable.as(Bool)) unless nilable.nil?
         end
+        return nil
       end
       # Hosted methods.cr:2301-2311, 2618-2640: names are identifiers and
       # `constant` returns the constant's syntax, not its string value.
@@ -630,6 +727,23 @@ pub class MacroMethods
       when "includes?"
         sub = args.size > 0 ? to_macro_id(args[0]) : ""
         return BoolLiteral.new(str.value.includes?(sub))
+      when "split"
+        # Hosted StringLiteral#split (methods.cr:1114-1137): no argument splits at whitespace, a char or a
+        # string at each occurrence, and the pieces are an array literal `of ::String`. A regex, and the
+        # deprecated split by any other node (a warning in hosted), are not ported.
+        return nil unless plain_args?("StringLiteral", method, args, named_args, block, 0, 1)
+        separator = args.empty? ? nil : args[0]
+        return nil unless separator.nil? || separator.is_a?(CharLiteral) || separator.is_a?(StringLiteral)
+        pieces = if separator.is_a?(CharLiteral)
+                   str.value.split(separator.as(CharLiteral).value)
+                 elsif separator.is_a?(StringLiteral)
+                   str.value.split(separator.as(StringLiteral).value)
+                 else
+                   str.value.split
+                 end
+        parts = [] of ASTNode
+        pieces.each { |piece| parts << StringLiteral.new(piece) }
+        return ArrayLiteral.new(parts, Path.global("String"))
       when "tr"
         if args.size == 2 && args[0].is_a?(StringLiteral) && args[1].is_a?(StringLiteral)
           return StringLiteral.new(translate_chars(str.value, args[0].as(StringLiteral).value, args[1].as(StringLiteral).value))

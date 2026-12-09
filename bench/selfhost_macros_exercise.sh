@@ -1821,6 +1821,22 @@ prove_mutation "TypeNode#[] ignores the index" "$METHODS" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# ArrayLiteral#sort_by is stable, as Crystal's sort_by is (macro_array_sort_by.iyi): elements whose block values
+# are equal keep their order. Swapping equal values too prints ["d", "a", "ee", "cc", "bb"] for hosted's
+# ["a", "d", "bb", "cc", "ee"].
+prove_mutation "ArrayLiteral#sort_by is not stable" "$INTERP" \
+  "        break if cmp <= 0" \
+  "        break if cmp < 0" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# StringLiteral#split answers an array literal `of ::String` (macro_string_split.iyi), which its stringify prints.
+prove_mutation "StringLiteral#split drops the array's element type" "$METHODS" \
+  '        return ArrayLiteral.new(parts, Path.global("String"))' \
+  '        return ArrayLiteral.new(parts)' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 
 
 

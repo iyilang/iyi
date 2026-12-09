@@ -202,10 +202,11 @@ pub abstract class Type
   end
 
   # The facts a site expanded while the declarations are read (a type body, a constant's value) has of this
-  # type. Its constants, methods and instance variables are not all declared yet, so none; a generic type
-  # gives its name without generic arguments.
-  def macro_name_facts : MacroTypeFacts?
-    nil
+  # type. Its constants, methods and instance variables are not all declared yet, so none; the type itself
+  # answers `<`, `<=` and `nilable?` (MacroTypeKeys), and a generic type gives its name without generic
+  # arguments.
+  def macro_name_facts : MacroTypeFacts
+    MacroTypeKeys.keyed(self, MacroTypeFacts.new)
   end
 
   # The name this type takes inside a union. The hosted printer devirtualizes
@@ -1468,8 +1469,8 @@ pub class GenericClassType < ClassType
     "#{full_name}(#{printed.join(", ")})"
   end
 
-  def macro_name_facts : MacroTypeFacts?
-    facts = MacroTypeFacts.new
+  def macro_name_facts : MacroTypeFacts
+    facts = MacroTypeKeys.keyed(self, MacroTypeFacts.new)
     facts.bare_name = full_name
     facts
   end
@@ -1702,8 +1703,8 @@ pub class GenericModuleType < ModuleType
     "#{full_name}(#{printed.join(", ")})"
   end
 
-  def macro_name_facts : MacroTypeFacts?
-    facts = MacroTypeFacts.new
+  def macro_name_facts : MacroTypeFacts
+    facts = MacroTypeKeys.keyed(self, MacroTypeFacts.new)
     facts.bare_name = full_name
     facts
   end
@@ -2130,6 +2131,67 @@ pub class DeriveType
       return members.map(&.printed).join(" | ")
     end
     @printed
+  end
+
+  # Hosted TypeNode#<= (macros/methods.cr:2536-2556): `self.devirtualize.implements?(other.devirtualize)`.
+  # The same type implements itself; a union implements what each of its members does
+  # (UnionType#implements?); a type implements a union one of whose members it implements;
+  # an instance implements what its generic does (GenericInstanceType#implements?, types.cr:2457).
+  def implements?(other : DeriveType) : Bool
+    return true if @printed == other.printed
+    if members = @members
+      return members.all? { |member| member.implements?(other) }
+    end
+    if alternatives = other.members
+      return alternatives.any? { |alternative| implements?(alternative) }
+    end
+    target = other.type
+    return false if target.nil? || other.generic
+    if generic = @generic
+      return generic.implements?(target.as(Type))
+    end
+    type = @type
+    return false if type.nil?
+    type.as(Type).implements?(target.as(Type))
+  end
+end
+
+# The types the macro engine's type nodes stand for, in one key space for the whole program: a node's
+# facts carry its key, and `<`, `<=`, `>`, `>=` (hosted TypeNode#interpret, macros/methods.cr:2536-2556)
+# ask the node's type about the type of the other node's key, whichever caller made that node (a
+# def's type parameter, a path, `@type`, a derive's field). A made type is keyed once; a derive's
+# described type, which is not made, gets a key of its own.
+pub class MacroTypeKeys
+  @@described = [] of DeriveType
+  @@made = Hash(UInt64, UInt64).new
+
+  # *facts* keyed for a made type, devirtualized as hosted devirtualizes both sides of the comparison.
+  def self.keyed(type : Type, facts : MacroTypeFacts) : MacroTypeFacts
+    plain = type.devirtualize
+    nil_type = type.program.nil_type
+    if known = @@made[plain.object_id]?
+      return attach(known, nil_type, facts)
+    end
+    @@described << DeriveType.plain(plain, false)
+    key = @@described.size.to_u64
+    @@made[plain.object_id] = key
+    attach(key, nil_type, facts)
+  end
+
+  # *facts* keyed for a derive's described type.
+  def self.described(described : DeriveType, nil_type : Type, facts : MacroTypeFacts) : MacroTypeFacts
+    @@described << described
+    attach(@@described.size.to_u64, nil_type, facts)
+  end
+
+  def self.attach(key : UInt64, nil_type : Type, facts : MacroTypeFacts) : MacroTypeFacts
+    mine = @@described[key.to_i32 - 1]
+    facts.type_key = key
+    facts.identity = mine.printed
+    # Hosted Type#nilable? (types.cr:339-341): Nil itself, or a type Nil implements.
+    facts.nilable = DeriveType.plain(nil_type, false).implements?(mine)
+    facts.implements = ->(other : UInt64) : Bool { mine.implements?(@@described[other.to_i32 - 1]) }
+    facts
   end
 end
 
@@ -3679,7 +3741,10 @@ pub class SemanticProgram < NonGenericModuleType
       if found.is_a?(Const)
         found.as(Const).value
       elsif found.is_a?(ModuleType)
-        TypeNode.new(found.as(ModuleType).macro_scope_name)
+        # Hosted interpreter.cr:555-568: a type reads as TypeNode.new(type), which `<`, `<=` and `nilable?` ask.
+        node = TypeNode.new(found.as(ModuleType).macro_scope_name)
+        node.facts = found.as(ModuleType).macro_name_facts
+        node
       end
     end
   end
@@ -7399,20 +7464,15 @@ pub class TopLevelVisitor < Visitor
     nil
   end
 
-  # The types the type nodes of this file's derives stand for; a node's key is its place here.
-  @derive_types : Array(DeriveType) = [] of DeriveType
   # A generic class's parameters bound to an instance's arguments while its written superclass is
   # described (derive_superclass?); nil otherwise.
   @derive_bindings : Hash(String, DeriveType)? = nil
 
   # A type as a derive macro reads it (hosted TypeNode.new(type)): its printed name, the
-  # ancestors `.ancestors` lists, and `<=` asked of the type (derive_implements?).
+  # ancestors `.ancestors` lists, and `<`, `<=`, `nilable?` asked of the type (MacroTypeKeys).
   def derive_type_node(described : DeriveType) : ASTNode
     node = derive_named_node(described.printed, described.generic || described.type)
-    facts = node.facts.as(MacroTypeFacts)
-    @derive_types << described
-    facts.type_key = @derive_types.size.to_u64
-    facts.implements = ->(other : UInt64) : Bool { derive_implements?(described, @derive_types[other.to_i32 - 1]) }
+    MacroTypeKeys.described(described, @program.nil_type, node.facts.as(MacroTypeFacts))
     node
   end
 
@@ -7744,7 +7804,7 @@ pub class TopLevelVisitor < Visitor
       return false if holder.nil? || !holder.as(Type).implements?(generic)
       refuse_port("derive: a union of `#{described.printed}` and the generic module instance `#{target.printed}` it includes (hosted type_merge through least_common_ancestor, type_merge.cr:355-369) is not described by this front end yet")
     end
-    derive_implements?(described, target)
+    described.implements?(target)
   end
 
   # Hosted least_common_ancestor's ClassType | GenericClassInstanceType overload: a class or an
@@ -7838,28 +7898,6 @@ pub class TopLevelVisitor < Visitor
       end
     end
     true
-  end
-
-  # Hosted TypeNode#<= (macros/methods.cr:2542-2549): `self.devirtualize.implements?(other.devirtualize)`.
-  # The same type implements itself; a union implements what each of its members does
-  # (UnionType#implements?); a type implements a union one of whose members it implements;
-  # an instance implements what its generic does (GenericInstanceType#implements?, types.cr:2457).
-  def derive_implements?(described : DeriveType, other : DeriveType) : Bool
-    return true if described.printed == other.printed
-    if members = described.members
-      return members.all? { |member| derive_implements?(member, other) }
-    end
-    if alternatives = other.members
-      return alternatives.any? { |alternative| derive_implements?(described, alternative) }
-    end
-    target = other.type
-    return false if target.nil? || other.generic
-    if generic = described.generic
-      return generic.implements?(target.as(Type))
-    end
-    type = described.type
-    return false if type.nil?
-    type.as(Type).implements?(target.as(Type))
   end
 
   # Hosted derive_macro_name (2940-2952).

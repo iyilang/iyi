@@ -1,0 +1,11 @@
+macro array_sort_by
+  puts({{ [3, 1, 2, 10, -5].sort_by { |x| x }.stringify }})
+  puts({{ ["pear", "apple", "fig", "banana"].sort_by { |x| x.size }.stringify }})
+  puts({{ ["bb", "a", "cc", "d", "ee"].sort_by { |x| x.size }.stringify }})
+  puts({{ {"b", "a", "c"}.sort_by { |x| x }.stringify }})
+  puts({{ %w(zeta alpha mid).map { |x| x.id }.sort_by { |x| x }.stringify }})
+  puts({{ [2.5, 1, 1.5, 0].sort_by { |x| x }.stringify }})
+  puts({{ ([] of Int32).sort_by { |x| x }.stringify }})
+end
+
+array_sort_by

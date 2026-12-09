@@ -1,0 +1,101 @@
+# Hosted TypeNode#<, <=, >, >= and nilable? (macros/methods.cr:2407, 2536-2556) ask the types themselves: a def's
+# free variable, a generic owner's parameter, a path and `@type` each name a type. `<=` is whether one implements
+# the other, `<` and `>` only between two different types; `nilable?` is whether the type is Nil or Nil implements
+# it. The port refused each of these by name (std_math, std_weak_ref, std_deque, std_set, std_json).
+module Mo
+end
+
+class A
+  include Mo
+end
+
+class B < A
+end
+
+class C
+end
+
+struct S
+end
+
+def cmp(a : T, b : U) : String forall T, U
+  {{ (T < U).stringify + (T <= U).stringify + (T > U).stringify + (T >= U).stringify }}
+end
+
+puts cmp(B.new, A.new)
+puts cmp(A.new, B.new)
+puts cmp(A.new, A.new)
+puts cmp(B.new, C.new)
+puts cmp(1, 1)
+puts cmp(1, 2_i64)
+
+def to_mo(a : T) : String forall T
+  {% if T < Mo %} "mo" {% else %} "no" {% end %}
+end
+
+puts to_mo(B.new)
+puts to_mo(C.new)
+puts to_mo(S.new)
+
+def ref?(a : T) : String forall T
+  {% if T < Reference %} "ref" {% elsif T <= Value %} "value" {% else %} "?" {% end %}
+end
+
+puts ref?(B.new)
+puts ref?(S.new)
+puts ref?(1)
+
+def intish(a : T) : Bool forall T
+  {{ T < ::Int }}
+end
+
+puts intish(1)
+puts intish(1.5)
+
+class Box(T)
+  def initialize(@v : T)
+  end
+
+  def nil_ok : Bool
+    {{ T.nilable? }}
+  end
+
+  def same(other : Box(U)) : Bool forall U
+    {{ T <= U || U <= T }}
+  end
+end
+
+def maybe(flag : Bool) : String?
+  flag ? "s" : nil
+end
+
+def either(flag : Bool) : Int32 | String
+  flag ? 1 : "s"
+end
+
+puts Box.new(maybe(true)).nil_ok
+puts Box.new("a").nil_ok
+puts Box.new(nil).nil_ok
+puts Box.new(either(true)).same(Box.new(2))
+puts Box.new(1).same(Box.new("s"))
+
+def nilable_paths : String
+  {{ Nil.nilable?.stringify + Int32.nilable?.stringify + Object.nilable?.stringify + Value.nilable?.stringify + Reference.nilable?.stringify }}
+end
+
+puts nilable_paths
+
+class Base
+  NILABLE = {{ @type.nilable? }}
+
+  def self.kind : String
+    {% if @type < Base %} "sub" {% else %} "base" {% end %}
+  end
+end
+
+class Sub < Base
+end
+
+puts Base.kind
+puts Sub.kind
+puts Base::NILABLE

@@ -1648,6 +1648,27 @@ else
   host_limited "selfhost_pipeline: pipeline_closure_widen's and pipeline_closure_declared's run checks need a host that runs the programs they build"
 fi
 
+# TypeNode#<, <=, >, >= and nilable? on a def's free variable, a generic owner's parameter, a path and `@type`
+# (pipeline_macro_typenode; hosted macros/methods.cr:2407, 2536-2556): each node's type is keyed (MacroTypeKeys) and
+# the operators ask it. The port refused each by name; the run check compares the program's output with hosted's.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_typenode; then
+    echo "  pipeline_macro_typenode runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_typenode.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_macro_typenode does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "TypeNode#> and #>= ask whether the receiver implements the argument" "$REPO/src/compiler/macros/methods.iyi" \
+    '          answer = type_implements?(other, tn)' '          answer = type_implements?(tn, other)' -- \
+    closure_run_mutation_check pipeline_macro_typenode || status=1
+  prove_mutation "TypeNode#nilable? asks whether the type implements Nil" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    facts.nilable = DeriveType.plain(nil_type, false).implements?(mine)' \
+    '    facts.nilable = mine.implements?(DeriveType.plain(nil_type, false))' -- \
+    closure_run_mutation_check pipeline_macro_typenode || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_typenode's run check needs a host that runs the programs it builds"
+fi
+
 # A `defer` whose cleanup writes a local the scope reads (hosted MetaVar#iyi_defer_only?, main_visitor.cr 4183): a
 # variable only cleanups close over keeps the scope's narrowing, since a cleanup runs as the scope is left, and a
 # cleanup's own reads take every type the scope assigns the variable (iyi_defer_read?). The port refused each shape of

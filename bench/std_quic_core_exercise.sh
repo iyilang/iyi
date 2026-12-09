@@ -56,6 +56,24 @@ build_and_run() {
     echo 'bounded streams-only baseline missing pass sentinel'
     exit 1
   }
+  "$WORK/core" "$WORK/pki" updates-only >"$WORK/updates-only.out" 2>&1 || {
+    echo 'bounded updates-only baseline failed'
+    cat "$WORK/updates-only.out"
+    exit 1
+  }
+  grep -qF 'ALL CHECKS PASSED' "$WORK/updates-only.out" || {
+    echo 'bounded updates-only baseline missing pass sentinel'
+    exit 1
+  }
+  "$WORK/core" "$WORK/pki" contention-only >"$WORK/contention-only.out" 2>&1 || {
+    echo 'contention-only baseline failed'
+    cat "$WORK/contention-only.out"
+    exit 1
+  }
+  grep -qF 'reader and writer bell contention passed' "$WORK/contention-only.out" || {
+    echo 'contention-only baseline missing pass sentinel'
+    exit 1
+  }
 }
 
 mutation() {
@@ -101,10 +119,86 @@ mutation stream-requeue \
   $'  private def requeue_lost(packet : SentPacket) : Nil\n    return' \
   'echo incomplete' 'streams-only'
 mutation terminal-wake \
-  '@broadcast = true if @waiters > 0' \
-  '@broadcast = false' \
+  '    signal_waiters(true)' \
+  '    signal_waiters(false)' \
   'untrusted woke all connection waiters'
 mutation drain-ack-wake \
   $'          record.send.on_acked(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64)\n          stream_bell(frame.a).ring_all' \
   $'          record.send.on_acked(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64)\n          nil' \
   'completing ACK did not wake a drained-stream waiter' 'streams-only'
+mutation responder-update \
+  '    if @write_phase != phase' \
+  '    if false && @write_phase != phase' \
+  'two acknowledged key updates did not complete on both peers' 'updates-only'
+
+# Restore the shared-token broadcast that let a writer consume its own wake.
+mkdir -p "$WORK/bell-livelock/std"
+python3 - "$REPO/src/std/quic_core.iyi" "$WORK/bell-livelock/std/quic_core.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+start = source.index("# A waiter has its own token")
+end = source.index("pub enum QuicState", start)
+old = '''# Deliberately broken shared-token bell.
+pub class QuicBell
+  def initialize
+    @channel = Channel(Int32).new(1)
+    @waiters = 0
+    @broadcast = false
+  end
+  def ring : Nil
+    select
+    when @channel.send(1)
+      nil
+    else
+      nil
+    end
+  end
+  def ring_all : Nil
+    @broadcast = true if @waiters > 0
+    ring
+  end
+  def wait(ms : Int32? = nil) : Bool | Cancelled
+    @waiters = @waiters + 1
+    answer : Bool | Cancelled = false
+    if ms
+      select
+      when received = @channel.receive
+        answer = received.is_a?(Cancelled) ? received : true
+      when timeout(ms)
+        nil
+      end
+    else
+      received = @channel.receive
+      answer = received.is_a?(Cancelled) ? received : true
+    end
+    @waiters = @waiters - 1
+    if @broadcast
+      if @waiters > 0
+        ring
+      else
+        @broadcast = false
+      end
+    end
+    answer
+  end
+end
+
+'''
+Path(sys.argv[2]).write_text(source[:start] + old + source[end:])
+PY
+IYI_PATH="$WORK/bell-livelock${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/bell-livelock-core" "$REPO/bench/std_quic_core_exercise.iyi" >"$WORK/bell-livelock.build.log" 2>&1 || {
+  echo 'bell-livelock mutation build failed'
+  tail -40 "$WORK/bell-livelock.build.log"
+  exit 1
+}
+if "$WORK/bell-livelock-core" "$WORK/pki" contention-only >"$WORK/bell-livelock.out" 2>&1; then
+  echo 'shared-token bell mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'writer consumed its own broadcast repeatedly' "$WORK/bell-livelock.out"; then
+  echo 'shared-token bell failed at the wrong assertion'
+  cat "$WORK/bell-livelock.out"
+  exit 1
+fi
+echo 'shared-token bell rejected at the wake-count assertion'

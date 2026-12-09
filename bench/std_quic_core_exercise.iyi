@@ -502,6 +502,138 @@ def run_drain_ack(client : QuicCore, server : QuicCore, now : Int64) : Int64
   now
 end
 
+def run_bell_contention(client : QuicCore, server : QuicCore, now : Int64) : Int64
+  id = client.open_stream(true)
+  check(id.is_a?(UInt64), "open stream for bell contention")
+  return now unless id.is_a?(UInt64)
+  bell = client.stream_bell(id)
+  while bell.wait(1) == true
+  end
+  payload = Bytes.new(270336) { |i| (i % 251).to_u8 }
+  reader_parked = [false]
+  writer_parked = [false]
+  reader_done = [false]
+  writer_done = [false]
+  spin = [false]
+  events = [0]
+  reader_wakes = [0]
+  writer_wakes = [0]
+  reply = [] of UInt8
+  group do |g|
+    g.spawn(unit: :same) do
+      while !reader_done[0] && !spin[0]
+        data = client.read(id, 8192)
+        if data.is_a?(QuicError)
+          spin[0] = true
+          break
+        elsif data.nil?
+          reader_parked[0] = true
+          signalled = bell.wait(5000)
+          break unless signalled == true
+          reader_wakes[0] = reader_wakes[0] + 1
+          spin[0] = true if reader_wakes[0] > 8 + events[0] * 16
+        elsif data.empty?
+          reader_done[0] = true
+        else
+          data.each { |byte| reply << byte }
+        end
+      end
+      0
+    end
+    while !reader_parked[0] && !spin[0]
+      sleep(0)
+    end
+    g.spawn(unit: :same) do
+      offset = 0
+      while offset < payload.size && !spin[0]
+        count = client.write(id, payload[offset, payload.size - offset])
+        if count.is_a?(QuicError)
+          spin[0] = true
+          break
+        elsif count == 0
+          writer_parked[0] = true
+          signalled = bell.wait(5000)
+          break unless signalled == true
+          writer_wakes[0] = writer_wakes[0] + 1
+          spin[0] = true if writer_wakes[0] > 8 + events[0] * 16
+        else
+          offset = offset + count
+          events[0] = events[0] + 1
+        end
+      end
+      unless spin[0]
+        error = client.finish(id)
+        spin[0] = true if error
+        events[0] = events[0] + 1
+        writer_done[0] = true
+      end
+      0
+    end
+    while !writer_parked[0] && !spin[0]
+      sleep(0)
+    end
+    check(!spin[0], "writer consumed its own broadcast repeatedly")
+    incoming = nil.as(UInt64?)
+    received = 0
+    server_done = false
+    deadline = now + 8000000000_i64
+    while now < deadline && !spin[0] && !(writer_done[0] && reader_done[0] && server_done)
+      now = now + 10000_i64
+      client.service(now)
+      packets = [] of Array(UInt8)
+      client.transmit(now, packets)
+      packets.each do |packet|
+        events[0] = events[0] + 1
+        server.receive(bytes(packet), "127.0.0.1", 1234, now)
+      end
+      server.service(now)
+      packets = [] of Array(UInt8)
+      server.transmit(now, packets)
+      packets.each do |packet|
+        events[0] = events[0] + 1
+        client.receive(bytes(packet), "127.0.0.1", 443, now)
+      end
+      unless incoming
+        while true
+          accepted = server.accept_stream
+          raise accepted.message if accepted.is_a?(QuicError)
+          break unless accepted
+          if accepted == id
+            incoming = accepted
+            break
+          end
+        end
+      end
+      stream = incoming
+      if stream && !server_done
+        data = server.read(stream, 8192)
+        raise data.message if data.is_a?(QuicError)
+        if data
+          if data.empty?
+            check(received == payload.size, "contention transfer length")
+            response = Bytes.new(1) { 77_u8 }
+            check(server.write(stream, response) == 1 && server.finish(stream).nil?, "contention response")
+            events[0] = events[0] + 2
+            server_done = true
+          else
+            data.each do |byte|
+              check(received < payload.size && byte == payload[received], "contention transfer bytes")
+              received = received + 1
+            end
+          end
+        end
+      end
+      sleep(0)
+    end
+    check(!spin[0], "bell wakeups exceeded the event bound")
+    check(writer_done[0] && reader_done[0] && server_done && reply == [77_u8], "bell contention transfer incomplete")
+    check(reader_wakes[0] <= 8 + events[0] * 16 && writer_wakes[0] <= 8 + events[0] * 16, "bell wakeups exceeded the event bound")
+    0
+  end
+  puts "reader and writer bell contention passed"
+  now
+end
+
 def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, update_mode : String = "") : Nil
   client_config = TlsConfig.new
   client_config.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -533,25 +665,29 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   echoed = [] of UInt8
   finished = false
   echoed_fin = false
-  payload = Bytes.new(loss || update_mode == "force" || update_mode == "auto" ? 262144 : 4096) { |i| (i % 251).to_u8 }
+  large = loss || update_mode == "force" || update_mode == "auto" || update_mode == "reorder" || update_mode == "expiry"
+  payload = Bytes.new(large ? 262144 : 4096) { |i| (i % 251).to_u8 }
   updates_requested = 0
   first_update_seen = false
   client_short = 0
   server_short = 0
   dropped = 0
   injected = false
+  held_packet = nil.as(Array(UInt8)?)
+  held_delivered = false
   group do |g|
     g.spawn(unit: :same) do
       client.run_tls
       0
     end
-    deadline = now + (Program.args[1]? == "streams-only" ? 500000000_i64 : 8000000000_i64)
+    bounded = Program.args[1]? == "streams-only" || Program.args[1]? == "updates-only" || Program.args[1]? == "contention-only"
+    deadline = now + (bounded ? 500000000_i64 : 8000000000_i64)
     while now < deadline
       now = now + 10000_i64
       client.service(now)
       outgoing = [] of Array(UInt8)
       client.transmit(now, outgoing)
-      outgoing.each do |packet|
+      outgoing.each_with_index do |packet, packet_index|
         if loss && (packet[0] & 0x80_u8) == 0_u8
           client_short = client_short + 1
           if client_short > 20 && (client_short - 20) % 13 == 0
@@ -585,11 +721,35 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
           injected = true
           next
         end
+        if (update_mode == "reorder" || update_mode == "expiry") && held_packet.nil? && packet_index == outgoing.size - 1 &&
+           echoed.size >= 32768 && client.state == QuicState::Established &&
+           current.state == QuicState::Established && (packet[0] & 0x80_u8) == 0_u8
+          if client.request_key_update.nil?
+            held_packet = packet
+            next
+          end
+        end
         current.receive(bytes(packet), "127.0.0.1", 1234, now)
       end
       break if injected
       current = server
       if current
+        held = held_packet
+        if held && !held_delivered && current.stats.key_updates > 0_u64
+          if update_mode == "expiry"
+            now = now + 1000000000_i64
+            current.service(now)
+          end
+          before = current.stats.inbound_dropped
+          current.receive(bytes(held), "127.0.0.1", 1234, now)
+          if update_mode == "expiry"
+            check(current.stats.inbound_dropped == before + 1_u64, "old phase packet accepted after retention expired")
+          else
+            check(current.stats.inbound_dropped == before && current.state == QuicState::Established,
+              "old phase packet rejected inside retention window: dropped=#{before}/#{current.stats.inbound_dropped} state=#{current.state} close=#{current.close_info.inspect}")
+          end
+          held_delivered = true
+        end
         current.service(now)
         outgoing = [] of Array(UInt8)
         current.transmit(now, outgoing)
@@ -677,6 +837,10 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
       check(first_update_seen && updates_requested == 2 && client.stats.key_updates == 2_u64 && current.stats.key_updates == 2_u64,
         "two acknowledged key updates did not complete on both peers")
     end
+    if update_mode == "reorder" || update_mode == "expiry"
+      check(held_delivered && !!(current && client.stats.key_updates == 1_u64 && current.stats.key_updates == 1_u64),
+        "old phase packet test did not complete an update")
+    end
     if update_mode == "auto" && current
       check(client.stats.key_updates > 0_u64 && current.stats.key_updates > 0_u64, "lowered seal limit did not update both peers")
       check(client.effective_aead_seal_limit == 64_u64 && current.effective_aead_seal_limit == 64_u64, "lowered seal limit was not applied")
@@ -690,6 +854,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
     now = run_unidirectional(client, current, now) if !loss && update_mode.empty? && current
     now = run_reset_stop(client, current, now) if !loss && update_mode.empty? && current
     now = run_drain_ack(client, current, now) if !loss && update_mode.empty? && current
+    now = run_bell_contention(client, current, now) if !loss && (update_mode.empty? || update_mode == "contention") && current
     if loss && current
       check(dropped > 0, "drop schedule did not drop a datagram")
       check(client.stats.packets_lost > 0_u64 && current.stats.packets_lost > 0_u64, "both peers must detect packet loss")
@@ -703,21 +868,31 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   end
   if update_mode.empty?
     puts loss ? "#{server_origin ? "server" : "client"}-initiated lossy echo passed" : "bidirectional echo passed"
+  elsif update_mode == "contention"
+    puts "contention-only passed"
   else
     puts "#{update_mode} key update passed"
   end
 end
 
-if Program.args[1]? != "streams-only"
-  ["clean", "loss", "untrusted", "idle", "snapshot", "close", "pre-close", "h3-close", "stream-limit"].each do |scenario|
-    run_handshake(Program.args[0], scenario)
-  end
+if Program.args[1]? == "contention-only"
+  run_stream_smoke(Program.args[0], false, false, "contention")
+elsif Program.args[1]? == "updates-only"
   run_stream_smoke(Program.args[0], false, false, "force")
-  run_stream_smoke(Program.args[0], false, false, "auto")
-  run_stream_smoke(Program.args[0], false, false, "clamp")
-  run_stream_smoke(Program.args[0], false, false, "integrity")
+else
+  if Program.args[1]? != "streams-only"
+    ["clean", "loss", "untrusted", "idle", "snapshot", "close", "pre-close", "h3-close", "stream-limit"].each do |scenario|
+      run_handshake(Program.args[0], scenario)
+    end
+    run_stream_smoke(Program.args[0], false, false, "force")
+    run_stream_smoke(Program.args[0], false, false, "auto")
+    run_stream_smoke(Program.args[0], false, false, "clamp")
+    run_stream_smoke(Program.args[0], false, false, "integrity")
+    run_stream_smoke(Program.args[0], false, false, "reorder")
+    run_stream_smoke(Program.args[0], false, false, "expiry")
+  end
+  run_stream_smoke(Program.args[0], false, false)
+  run_stream_smoke(Program.args[0], true, false)
+  run_stream_smoke(Program.args[0], true, true)
 end
-run_stream_smoke(Program.args[0], false, false)
-run_stream_smoke(Program.args[0], true, false)
-run_stream_smoke(Program.args[0], true, true)
 puts "ALL CHECKS PASSED"

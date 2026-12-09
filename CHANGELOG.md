@@ -26,7 +26,10 @@
   the hosted compiler does, so a program that calls only subset C starts
   its threads through `pthread_create` too; the subset gained the five
   thread functions the runtime calls, a raw clone, so that program stays
-  static.
+  static. A program that calls a `pthread_` function itself links glibc.
+  A lib's `ldflags:` go on the link line, split into words as the shell
+  splits them; one that asks the shell for more (an expansion, a pipe) is
+  refused by name. `pkg_config:` is still refused.
 
 - **The self-hosted compiler lowers checked multiplication of signed and
   unsigned integers.** It follows the hosted compiler's overflow checks and

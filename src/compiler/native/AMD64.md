@@ -438,22 +438,25 @@ and glibc. A function joins only when a program a gate builds calls it, with
 its comparison against glibc in 7e.
 
 **The libc link (Go's model), decided by the owner on 2026-12-08.** A
-program that leaves a C name outside the subset undefined, or whose used libs
-name a library beyond libc's own (`c`, `m`, `pthread`, `dl`) or ldflags, is
-linked with glibc instead, as Go links a program that uses cgo and as the
-hosted compiler links every Linux program: the program's and the runtime's
-objects are written as ELF relocatable objects and the host's C compiler
-driver (`$CC` or `cc`) links them, `-rdynamic` and the libs' ldflags and
-`-l` libraries after them (`link/libc_link.iyi`; the decision is
-`driver.iyi` `link_native_objects`). The start code and the subset take no
-part: crt1 calls `main`, ld.so relocates, glibc makes the main thread's TLS
-from the executable's PT_TLS, and the code's local-exec thread-locals and PIC
+program that leaves a C name outside the subset undefined, whose used libs
+name a library beyond libc's own (`c`, `m`, `pthread`, `dl`) or other ldflags,
+or whose own code calls a `pthread_` function, is linked with glibc instead,
+as Go links a program that uses cgo and as the hosted compiler links every
+Linux program: the program's and the runtime's objects are written as ELF
+relocatable objects and the host's C compiler driver (`$CC` or `cc`) links
+them, `-rdynamic` and the libs' ldflags and `-l` libraries after them, the
+ldflags and `$CC` split into words as the shell splits hosted's line
+(`link/libc_link.iyi` `shell_words`; the decision is `driver.iyi`
+`link_native_objects`). The start code and the subset take no part: crt1
+calls `main`, ld.so relocates, glibc makes the main thread's TLS from the
+executable's PT_TLS, and the code's local-exec thread-locals and PIC
 addressing are what a PIE executable takes. The subset's five thread
 functions (`pthread_attr_init`, `pthread_attr_setstack`,
 `pthread_attr_destroy`, `pthread_create`, `pthread_join`) cover only what the
 runtime's libc branch calls (`IyiThread.start_by_libc`, `join`): a raw clone
 on the runtime's stack with the TLS block carved from its top, as the start
-code lays out the main thread's.
+code lays out the main thread's. A program's own call of one of them is
+glibc's.
 
 What the hosted IR of a real program needed from the back end:
 

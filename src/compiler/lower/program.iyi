@@ -49,6 +49,7 @@ import compiler/native/link/pe_imports::{pe_floor_dlls}
 import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects, libsystem_library?, elf_program?}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}
+import compiler/native/link/libc_link::{shell_words}
 import compiler/backend/native::{NativeBackend}
 import std/file
 import std/dir::{Dir}
@@ -204,11 +205,13 @@ end
 # The linker orders what it loads by the first import bound to each, so the order shows only in which name a refusal
 # names. On an MSVC target a library is a DLL: one of the floor's (native/link/pe_imports.iyi `pe_floor_dlls`,
 # kernel32 and the like) loads nothing more, as the PE linker binds each import by its own table; any other is
-# refused by name. On x86_64 Linux a lib's ldflags (split at white space, as the shell splits hosted's line) and
-# then its library as `-l` go on the link line in hosted's order; a library beyond libc's own, or ldflags, make the
-# program one that links libc (native/driver.iyi `link_native_objects`).
+# refused by name. On x86_64 Linux a lib's ldflags (split into words as the shell splits hosted's line,
+# native/link/libc_link.iyi `shell_words`, or refused by its reason) and then its library as `-l` go on the link line
+# in hosted's order; a library beyond libc's own, or ldflags, make the program one that links libc (native/driver.iyi
+# `link_native_objects`), and so does `thread_call`, the first `pthread_` function the program's own code calls
+# (SemanticProgram#iyi_libc_thread_call), since the C subset's thread functions serve only the runtime's threads.
 # Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
-pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord)) : String?
+pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil) : String?
   msvc = mod.target.msvc?
   elf = elf_program?(mod)
   frameworks = [] of String
@@ -221,7 +224,9 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
     end
     if elf
       if flags = ann.ldflags
-        flags.split(' ').each { |flag| link_args << flag unless flag.empty? }
+        words = shell_words(flags)
+        return "the program links with ldflags: #{flags.inspect}, which is refused: #{words.as(String)}" if words.is_a?(String)
+        words.as(Array(String)).each { |flag| link_args << flag }
       end
     end
     if library = ann.library
@@ -243,7 +248,7 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   if elf && !frameworks.empty?
     return "the program links the framework #{frameworks[0]}, and an x86_64 Linux program links none"
   end
-  result = link_native_objects(mod, objects, identifier, frameworks, link_args)
+  result = link_native_objects(mod, objects, identifier, frameworks, link_args, thread_call)
   return result.as(String) if result.is_a?(String)
   image = result.as(LinkedImage)
   # Create a fresh inode in the output directory. A previously executed inode

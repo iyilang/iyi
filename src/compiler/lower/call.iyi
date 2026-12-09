@@ -1659,10 +1659,11 @@ end
 # Contract 6b (hosted `import_library`): the library a fun of this lib is imported from. It is the framework
 # the lib's first `@[Link]` names, else its library, else nil for a lib with no `@[Link]`. A lib with several
 # annotations takes the first that names one. Its `ldflags:`, `pkg_config:`, `dll:` and `static:` arguments
-# are refused by name: the hosted link line is not ported. One form of `ldflags:` is not a link line to port: for
-# an MSVC target, words that each name an import library (`msvcrt.lib ucrt.lib vcruntime.lib`, which the prelude's
-# LibC names for the C runtime's entry). The native PE linker reads no import library: it binds each import by its
-# own table (native/link/pe_imports.iyi) and refuses a name outside it, and its start code is the entry.
+# are refused by name: the hosted link line is not ported. Two forms of `ldflags:` are not refused here. For an
+# MSVC target, words that each name an import library (`msvcrt.lib ucrt.lib vcruntime.lib`, which the prelude's
+# LibC names for the C runtime's entry): the native PE linker reads no import library, it binds each import by its
+# own table (native/link/pe_imports.iyi) and refuses a name outside it, and its start code is the entry. For an x86_64
+# Linux target, any: they go on the program's libc link line (lower/program.iyi `link_program`).
 pub def lib_import_library(low : Lowerer, node : Compiler::Syntax::Ast::Call) : String?
   recv = node.obj
   # No receiver: the lib call record names a top-level fun with a body (`__iyi_main` and the like, the hosted External
@@ -1673,9 +1674,12 @@ pub def lib_import_library(low : Lowerer, node : Compiler::Syntax::Ast::Call) : 
   owner_lib = t.as(Type)
   raise "BUG: the receiver of #{node.name} is not a lib (hosted call.cr: codegen_extern_call)" unless owner_lib.is_a?(LibType)
   name : String? = nil
+  target = low.module.target
+  elf = target.linux? && target.architecture == "x86_64"
   owner_lib.as(LibType).link_annotations.each do |ann|
     flags = ann.ldflags
-    libs_only = low.module.target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags
+    libs_only = target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags
+    libs_only = true if elf # elf-ldflags-linked
     if (!flags.nil? && !libs_only) || !ann.pkg_config.nil? || !ann.dll.nil? || ann.is_static
       pending_visit_node("a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)")
     end

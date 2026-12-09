@@ -335,7 +335,7 @@ check_c_threads() {
   if [ "$kind" = none ] && LC_ALL=C grep -aq pthread_create "$hosted"; then
     echo "the hosted build starts its threads through libc, so the fixture proves nothing"
     return 2
-  elif [ "$kind" != none ] && ! LC_ALL=C grep -aq pthread_create "$hosted"; then
+  elif { [ "$kind" = subset ] || [ "$kind" = libc ]; } && ! LC_ALL=C grep -aq pthread_create "$hosted"; then
     echo "the hosted build does not start its threads through libc, so the fixture proves nothing"
     return 2
   fi
@@ -346,8 +346,8 @@ check_c_threads() {
   interp=0
   readelf -lW "$built" 2>/dev/null | grep -q 'INTERP' && interp=1
   case "$kind:$interp" in
-    libc:0) echo "decisive: stage one's build of $3 is static, and it calls glibc beyond the C subset"; return 1 ;;
-    subset:1|none:1) echo "decisive: stage one's build of $3 links libc (it has an interpreter), and it calls no C beyond the C subset"; return 1 ;;
+    libc:0|libc-link:0) echo "decisive: stage one's build of $3 is static, and it calls glibc beyond the C subset"; return 1 ;;
+    subset:1|none:1|static-link:1) echo "decisive: stage one's build of $3 links libc (it has an interpreter), and it calls no C beyond the C subset"; return 1 ;;
   esac
   if [ "$kind" = none ] && LC_ALL=C grep -aqE 'pthread_create|start_by_libc' "$built"; then
     echo "decisive: stage one's build of $3 starts its threads through pthread_create, and it calls no C"
@@ -362,14 +362,30 @@ check_c_threads() {
     different*)
       echo "decisive: stage one's build prints [$("$built" 2>&1 | head -n 1)], the hosted build [$("$hosted" 2>&1 | head -n 1)]: ${outcome#*$'\t'}"
       return 1 ;;
-    *) echo "the comparison did not run: ${outcome#*$'\t'}"; return 2 ;;
+    *)
+      # A stage-one build that never ends, where the hosted build does, is the finding (a join that waits forever).
+      local hung=0
+      timeout 20 "$built" > /dev/null 2>&1 || hung=$?
+      if [ "$hung" -eq 124 ] && timeout 20 "$hosted" > /dev/null 2>&1; then
+        echo "decisive: stage one's build of $3 does not finish in 20 s, and the hosted build does: ${outcome#*$'\t'}"
+        return 1
+      fi
+      echo "the comparison did not run: ${outcome#*$'\t'}"; return 2 ;;
   esac
 }
 echo
-echo '== 3c. Programs that run threads, calling glibc, the C subset, or no C'
+echo '== 3c. Programs that run threads or link C: glibc, the C subset, or no C'
+# libc_pthread_user calls pthread_create and pthread_join itself, so it links glibc although the subset has those
+# names. calls_c_tls_threads reads a thread-local's initial value on a thread the subset's pthread_create started.
+# libc_ldflags links with ldflags the shell splits into words (a tab, a quoted space); libc_link_m_subset names libm,
+# libc's own, and calls only the subset, so it stays static. The last two start no thread of their own.
 for c_threads in 'libc_threads libc glibc-linked, its threads glibc'"'"'s' \
+                 'libc_pthread_user libc glibc-linked, its own pthread_create glibc'"'"'s' \
                  'calls_c_threads subset static, its threads the C subset'"'"'s pthread_create' \
-                 'noc_threads none static, its threads the runtime'"'"'s own clones'; do
+                 'calls_c_tls_threads subset static, its thread'"'"'s TLS block the C subset'"'"'s copy of the image' \
+                 'noc_threads none static, its threads the runtime'"'"'s own clones' \
+                 'libc_ldflags libc-link glibc-linked with its ldflags as the shell splits them' \
+                 'libc_link_m_subset static-link static, libm being libc'"'"'s own'; do
   read -r fixture kind what <<< "$c_threads"
   if [ "$HOST_ID" != linux-x86_64 ]; then
     host_limited "$fixture: the C subset and the libc link exist on x86_64 Linux only"
@@ -628,6 +644,13 @@ if [ "$HOST_ID" != linux-x86_64 ]; then
   host_limited 'mutation: a program that calls no C links libc: its detector builds an x86_64 Linux program'
   host_limited "mutation: the C subset's pthread_create hands the thread its attributes for its argument: its detector builds an x86_64 Linux program"
   host_limited "mutation: the C subset's pthread_create runs the thread from the stack's top, over its TLS block: its detector builds an x86_64 Linux program"
+  host_limited "mutation: a program that calls pthread_create itself takes the C subset's: its detector builds an x86_64 Linux program"
+  host_limited "mutation: the C subset's thread is cloned without CLONE_CHILD_CLEARTID, so join waits forever: its detector builds an x86_64 Linux program"
+  host_limited "mutation: the C subset's pthread_create leaves the thread's TLS block zero, not the image: its detector builds an x86_64 Linux program"
+  host_limited "mutation: a lib's ldflags are refused at the lowering on x86_64 Linux: its detector builds an x86_64 Linux program"
+  host_limited "mutation: ldflags are split at spaces only, not at tabs: its detector builds an x86_64 Linux program"
+  host_limited "mutation: a quote in ldflags is taken as a character: its detector builds an x86_64 Linux program"
+  host_limited "mutation: libm, libc's own, makes a program that calls only the subset link libc: its detector builds an x86_64 Linux program"
   host_limited 'mutation: a thread-local class variable on x86_64 Linux is refused as on other Linux targets: its detector builds an x86_64 Linux program'
   host_limited "mutation: a thread-local class variable's initialised flag is a plain global: its detector builds an x86_64 Linux program"
 else
@@ -675,6 +698,50 @@ else
     -- mutation_c_threads calls_c_threads subset "stage one's build prints"; then
     status=1
   fi
+  # Review P1: the subset's pthread_create refuses a NULL attribute and its join keeps no value; a program's own
+  # pthread_create runs wrong on it.
+  if ! prove_mutation "a program that calls pthread_create itself takes the C subset's" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if @program.iyi_libc_thread_call.nil? && found.real_name.starts_with?("pthread_") # user-pthread-call' \
+    '    if false # user-pthread-call' \
+    -- mutation_c_threads libc_pthread_user libc "stage one's build of libc_pthread_user is static"; then
+    status=1
+  fi
+  if ! prove_mutation "the C subset's thread is cloned without CLONE_CHILD_CLEARTID, so join waits forever" "$LIBC_TEXT" \
+    'movq $$0x013d0f00, %rdi' \
+    'movq $$0x011d0f00, %rdi' \
+    -- mutation_c_threads calls_c_threads subset "stage one's build of calls_c_threads does not finish"; then
+    status=1
+  fi
+  if ! prove_mutation "the C subset's pthread_create leaves the thread's TLS block zero, not the image" "$LIBC_TEXT" \
+    'lines << "  %init = icmp ult i64 %k, %fsz"' \
+    'lines << "  %init = icmp ult i64 %k, 0"' \
+    -- mutation_c_threads calls_c_tls_threads subset "stage one's build prints"; then
+    status=1
+  fi
+  if ! prove_mutation "a lib's ldflags are refused at the lowering on x86_64 Linux" "$REPO/src/compiler/lower/call.iyi" \
+    '    libs_only = true if elf # elf-ldflags-linked' \
+    '    libs_only = libs_only # elf-ldflags-linked' \
+    -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture"; then
+    status=1
+  fi
+  if ! prove_mutation "ldflags are split at spaces only, not at tabs" "$REPO/src/compiler/native/link/libc_link.iyi" \
+    '    if c == 32_u8 || c == 9_u8 || c == 10_u8 # shell-word-separators' \
+    '    if c == 32_u8 # shell-word-separators' \
+    -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture"; then
+    status=1
+  fi
+  if ! prove_mutation "a quote in ldflags is taken as a character" "$REPO/src/compiler/native/link/libc_link.iyi" \
+    '    elsif c == 39_u8' \
+    '    elsif c == 0_u8' \
+    -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture"; then
+    status=1
+  fi
+  if ! prove_mutation "libm, libc's own, makes a program that calls only the subset link libc" "$REPO/src/compiler/native/driver.iyi" \
+    '  arg.starts_with?("-l") && libsystem_library?(arg[2, arg.bytesize - 2]) && arg != "-lSystem"' \
+    '  false' \
+    -- mutation_c_threads libc_link_m_subset static-link "stage one's build of libc_link_m_subset links libc"; then
+    status=1
+  fi
   if ! prove_mutation 'a thread-local class variable on x86_64 Linux is refused as on other Linux targets' "$REPO/src/compiler/lower/class_var.iyi" \
     '  if low.module.target.linux? && low.module.target.architecture != "x86_64"' \
     '  if low.module.target.linux?' \
@@ -698,7 +765,7 @@ if [ "$HOST_ID" != windows-x86_64 ]; then
   host_limited 'mutation: Crystal::IYI_UNSAFE_MODULES is not defined: its detector builds an x86_64 Windows program'
 else
   if ! prove_mutation "the import libraries the prelude's LibC names for the MSVC link are refused as a link line" "$REPO/src/compiler/lower/call.iyi" \
-    '    libs_only = low.module.target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags' \
+    '    libs_only = target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags' \
     '    libs_only = false # msvc-import-library-ldflags' \
     -- mutation_refuses_hello 'iyi: panic: lower: visit(a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)) (hosted codegen.cr) is not ported yet'; then
     status=1

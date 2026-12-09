@@ -2309,6 +2309,11 @@ pub class SemanticProgram < NonGenericModuleType
   # call is typed (MainVisitor#note_c_call).
   property iyi_calls_c : Bool = false
 
+  # The first `pthread_` function code outside the prelude calls, or nil. The C subset's thread functions cover only
+  # what the runtime's own threads call, so a program that calls one itself links libc (native/driver.iyi
+  # `link_native_objects`), where they are glibc's.
+  property iyi_libc_thread_call : String? = nil
+
   # Hosted Program#iyi_runs_c?, which answers `IyiThread.program_calls_c?` (lower.iyi `codegen_branch`): the program's
   # own C calls. Hosted adds an imported artifact's libs; the port imports no artifact object code.
   def iyi_runs_c? : Bool

@@ -41,6 +41,7 @@ def run_handshake(directory : String, scenario : String) : Nil
   server_config = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
   server_config.alpn = ["iyi-quic-test"]
   settings = QuicSettings.new
+  settings.max_streams_bidi = 4_u64 if scenario == "stream-limit"
   settings.idle_timeout_ms = 300_u64 if scenario == "idle" || scenario == "snapshot"
   now = Time.monotonic_nanoseconds.to_i64
   client = QuicCore.client(settings, client_config, "127.0.0.1", "localhost", 443, QuicBell.new, now)
@@ -138,6 +139,10 @@ def run_handshake(directory : String, scenario : String) : Nil
           elsif scenario == "close"
             client.close(0x1234_u64, "bye", true)
             closing = true
+          elsif scenario == "stream-limit"
+            now = run_stream_limit(client, current, now)
+            completed = true
+            break
           else
             completed = true
             break
@@ -232,6 +237,73 @@ def pump_pair(client : QuicCore, server : QuicCore, now : Int64) : Nil
   packets = [] of Array(UInt8)
   server.transmit(now, packets)
   packets.each { |packet| client.receive(bytes(packet), "127.0.0.1", 443, now) }
+end
+
+def run_stream_limit(client : QuicCore, server : QuicCore, now : Int64) : Int64
+  opened = [] of UInt64
+  accepted = [] of UInt64
+  replied = [] of UInt64
+  received = [] of UInt64
+  done = [] of UInt64
+  4.times do |i|
+    id = client.open_stream(true)
+    check(id.is_a?(UInt64), "initial stream limit permits four streams")
+    if id.is_a?(UInt64)
+      opened << id
+      body = Bytes.new(1) { (65 + i).to_u8 }
+      check(client.write(id, body) == 1 && client.finish(id).nil?, "start limited stream")
+    end
+  end
+  check(client.open_stream(true).nil?, "fifth stream must wait for MAX_STREAMS")
+  deadline = now + 8000000000_i64
+  while now < deadline && done.size < 6
+    now = now + 10000_i64
+    pump_pair(client, server, now)
+    while true
+      id = server.accept_stream
+      raise id.message if id.is_a?(QuicError)
+      break unless id
+      accepted << id
+    end
+    accepted.each do |id|
+      next if replied.includes?(id)
+      data = server.read(id, 16)
+      raise data.message if data.is_a?(QuicError)
+      if data
+        if data.empty?
+          check(server.finish(id).nil?, "finish limited stream reply")
+          replied << id
+        else
+          check(server.write(id, bytes(data)) == data.size, "echo limited stream")
+        end
+      end
+    end
+    opened.each do |id|
+      next if done.includes?(id)
+      data = client.read(id, 16)
+      raise data.message if data.is_a?(QuicError)
+      if data
+        if data.empty?
+          done << id
+        else
+          check(data.size == 1 && data[0] == (65_u64 + id // 4_u64).to_u8, "limited stream reply bytes")
+          received << id
+        end
+      end
+    end
+    while opened.size < 6
+      id = client.open_stream(true)
+      raise id.message if id.is_a?(QuicError)
+      break unless id
+      body = Bytes.new(1) { (65 + opened.size).to_u8 }
+      opened << id
+      check(client.write(id, body) == 1 && client.finish(id).nil?, "start newly permitted stream")
+    end
+    sleep(0)
+  end
+  check(opened.size == 6 && done.size == 6 && received.size == 6, "six streams did not complete after MAX_STREAMS")
+  puts "stream limit and MAX_STREAMS passed"
+  now
 end
 
 def run_reset_stop(client : QuicCore, server : QuicCore, now : Int64) : Int64
@@ -417,7 +489,7 @@ def run_stream_smoke(directory : String, loss : Bool) : Nil
   puts loss ? "lossy bidirectional echo passed" : "bidirectional echo passed"
 end
 
-["clean", "loss", "untrusted", "idle", "snapshot", "close"].each do |scenario|
+["clean", "loss", "untrusted", "idle", "snapshot", "close", "stream-limit"].each do |scenario|
   run_handshake(Program.args[0], scenario)
 end
 run_stream_smoke(Program.args[0], false)

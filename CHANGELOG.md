@@ -2139,6 +2139,22 @@
   elements alike. Both compilers read it the same way (#321, reported by
   @Lillevang).
 
+- **A type declared with its module's own name is no longer taken for the
+  module.** In a package, `pub struct Fraction` in `module fraction` drew
+  the moved-package-path warning (SPEC.md III.7) on its own declaration -
+  "`Fraction` is `Repro::Fraction`" - and `iyi fix` rewrote it to `pub
+  struct Repro::Fraction`, after which every file importing
+  `fraction::{Fraction}` failed. The same happened to a class's superclass
+  named like its module (`class Gadget < Widget` in `module widget`). The
+  deprecation check on a class declaration looked the declared name and
+  its superclass up again from the root, where the moved package module
+  answered; it now reads the types the declaration resolved, so such a
+  file builds with no warning and `iyi fix` leaves it alone, while a real
+  old-spelling reference such as `::Fraction::Fraction` still warns and is
+  still rewritten. The deprecated-superclass warning now also reaches a
+  class declared inside a namespace, which the root lookup never found
+  (#318, reported by @Lillevang).
+
 - **An inherited class variable's copy is thread-local exactly when its
   origin is, and a lazily initialised thread-local is initialised on each
   thread.** A subclass's copy of a `@[ThreadLocal]` class variable took the

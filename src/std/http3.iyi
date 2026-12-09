@@ -16,13 +16,14 @@ import std/http3_session::{Http3Session, Http3Message, Http3Head, Http3Body, Htt
 import std/http::{HTTP, HTTPError, HTTPFields, Request, Response, BodyReader, BodySink, BodyWriter}
 import std/hpack::{HeaderField}
 import std/quic::{QuicError}
-import std/quic_endpoint::{QuicConnection, QuicStream, QuicServer, QuicClient, QuicStats}
+import std/quic_endpoint::{QuicConnection, QuicStream, QuicServer, QuicClient}
 import std/quic_core::{QuicBell}
 import std/socket::{IyiSocket, SocketError}
 import std/dns::{DnsError}
 import std/tls::{TlsConfig, TlsServerConfig, TlsFrozenServerConfig}
 import std/slice::{Bytes}
 import std/uri::{URI}
+import std/time::{Time}
 
 pub alias Http3Settings = Std::Http3Session::Http3Settings
 pub alias Http3Stats = Std::Http3Session::Http3Stats
@@ -55,6 +56,7 @@ class H3Connection
 
   def register(exchange : H3Exchange) : Nil
     @exchanges[exchange.id] = exchange
+    @watchdog_bell.ring
   end
 
   def forget(id : UInt64) : Nil
@@ -179,15 +181,41 @@ class H3Connection
     end
   end
 
-  # Parks until the connection ends. The header and request timeouts of a later
-  # stage run here.
+  # Runs the header timeouts. It parks until the nearest pending head is due, or
+  # until a request registers or the connection ends.
   private def spawn_watchdog(g : IyiGroup) : Nil
     g.spawn(unit: :same) do
       while !@transport.closed?
-        break if @watchdog_bell.wait.is_a?(Cancelled)
+        left = expire_heads
+        break if @watchdog_bell.wait(left).is_a?(Cancelled)
       end
       0
     end
+  end
+
+  # Rejects each request whose head is overdue, as REQUEST_REJECTED before any
+  # processing, and returns the milliseconds until the next head is due, or nil
+  # when none is pending.
+  private def expire_heads : Int32?
+    now = Time.monotonic.total_milliseconds.to_i64
+    overdue = [] of H3Exchange
+    pending = false
+    nearest = 0_i64
+    @exchanges.each do |_, exchange|
+      deadline = exchange.header_deadline
+      next unless deadline
+      next unless exchange.head_pending?
+      if deadline <= now
+        overdue << exchange
+      elsif !pending || deadline < nearest
+        pending = true
+        nearest = deadline
+      end
+    end
+    overdue.each { |exchange| exchange.reset(Http3Error::REQUEST_REJECTED) }
+    return nil unless pending
+    left = nearest - now
+    left < 1_i64 ? 1 : left.to_i32
   end
 
   private def spawn_uni(g : IyiGroup, stream : QuicStream) : Nil
@@ -250,7 +278,7 @@ class H3Connection
       end
       return
     end
-    exchange = H3Exchange.new(self, stream, message)
+    exchange = H3Exchange.new(self, stream, message, Time.monotonic.total_milliseconds.to_i64 + @settings.header_timeout_ms.to_i64)
     register(exchange)
     defer forget(stream.id)
     head = exchange.head
@@ -287,22 +315,26 @@ class H3Connection
       end
     end
     reader = BodyReader.pieces(@settings.max_body) { |max| exchange.body_piece(max) }
-    body = reader.read_all(@settings.max_body)
-    if body.is_a?(HTTPError)
-      if body.status == 413
-        answer(exchange, Response.new(413), false)
-        exchange.stop(Http3Error::NO_ERROR)
-      end
-      return
-    end
-    return unless body.is_a?(String)
     path = target
     query = nil.as(String?)
     if mark = target.index('?')
       path = target[0, mark]
       query = target[mark + 1, target.bytesize - mark - 1]
     end
-    request = Request.new(method, path, query, headers, body, "HTTP/3", @transport.peer_host)
+    if @settings.stream_bodies
+      request = Request.new(method, path, query, headers, "HTTP/3", reader, @transport.peer_host)
+    else
+      body = reader.read_all(@settings.max_body)
+      if body.is_a?(HTTPError)
+        if body.status == 413
+          answer(exchange, Response.new(413), false)
+          exchange.stop(Http3Error::NO_ERROR)
+        end
+        return
+      end
+      return unless body.is_a?(String)
+      request = Request.new(method, path, query, headers, body, "HTTP/3", @transport.peer_host)
+    end
     request.peer_certificates = @transport.peer_certificates
     group do |own|
       task = own.spawn(unit: :same) do
@@ -311,6 +343,7 @@ class H3Connection
       end
       outcome = task.value
       exchange.reset(Http3Error::INTERNAL_ERROR) if outcome.is_a?(Panicked)
+      exchange.stop(Http3Error::NO_ERROR) if @settings.stream_bodies && !reader.finished? && !outcome.is_a?(Panicked)
       0
     end
   end
@@ -375,20 +408,29 @@ end
 # One request stream as its connection sees it. Events are folded into plain
 # state as they arrive: the heads, the bytes of the body not yet taken, and the
 # end and too-large flags. No field holds a union of event types, since the
-# stage-one compiler will not type one.
+# compiler does not type an instance variable as one.
 class H3Exchange
   getter id : UInt64
   getter failure : Http3Error?
+  # When a server's request head must be complete, in monotonic milliseconds;
+  # nil for a client's response.
+  getter header_deadline : Int64?
 
-  def initialize(@connection : H3Connection, @stream : QuicStream, @message : Http3Message)
+  def initialize(@connection : H3Connection, @stream : QuicStream, @message : Http3Message, @header_deadline : Int64?)
     @id = @stream.id
     @heads = [] of Http3Head
     @pending = [] of UInt8
     @pending_offset = 0
     @too_large = false
+    @head_seen = false
     @ended = false
     @bell = QuicBell.new
     @failure = nil
+  end
+
+  # Whether the head is still to be read and no error has ended the exchange.
+  def head_pending? : Bool
+    !@head_seen && @failure.nil?
   end
 
   def wake : Nil
@@ -437,6 +479,7 @@ class H3Exchange
       return result
     end
     result.each do |event|
+      @head_seen = true if event.is_a?(Http3Head) || event.is_a?(Http3TooLarge)
       if event.is_a?(Http3Head)
         @heads << event
       elsif event.is_a?(Http3Body)
@@ -538,7 +581,6 @@ end
 
 pub class Http3Server
   getter stats : Http3Stats
-  getter transport_stats : QuicStats?
 
   def self.bind(host : String, port : Int32, tls : TlsServerConfig | TlsFrozenServerConfig, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new) : Http3Server | SocketError
     raise "HTTP/3 requires the h3 ALPN protocol in tls.alpn" unless tls.alpn.includes?("h3")
@@ -550,18 +592,15 @@ pub class Http3Server
 
   def initialize(@server : QuicServer, @settings : Http3Settings)
     @stats = Http3Stats.new
-    @transport_stats = nil
   end
 
   def local_port : Int32
     @server.local_port
   end
 
-  # Serves up to *connections* connections, or until closed. `transport_stats`
-  # is the QUIC statistics of the most recent connection.
+  # Serves up to *connections* connections, or until closed.
   def serve(connections : Int32? = nil, &handler : Request -> Response) : Nil | Cancelled
     @server.serve(connections: connections) do |transport|
-      @transport_stats = transport.stats
       H3Connection.new(transport, true, @settings, @stats).serve(handler)
     end
   end
@@ -617,15 +656,13 @@ pub class Http3Client
     return Http3Error.new(opened.code, opened.message) if opened.is_a?(QuicError)
     message = @connection.session.own_request(opened.id, method == "HEAD")
     return message if message.is_a?(Http3Error)
-    exchange = H3Exchange.new(@connection, opened, message)
+    exchange = H3Exchange.new(@connection, opened, message, nil)
     @connection.register(exchange)
     defer @connection.forget(opened.id)
-    sent = exchange.write_head(request_fields(method, target, headers, body))
-    return sent if sent.is_a?(Cancelled)
-    return Http3Error.new(sent.code, sent.message) if sent.is_a?(QuicError)
+    fields = request_fields(method, target, headers, body)
     answer = nil.as(R | Http3Error | HTTPError | Cancelled | Nil)
     group do |g|
-      spawn_body(g, exchange, body)
+      spawn_body(g, exchange, fields, body)
       head = exchange.head
       if head.is_a?(Http3Head)
         reader = BodyReader.pieces(9223372036854775807_i64) { |max| exchange.body_piece(max) }
@@ -686,16 +723,21 @@ pub class Http3Client
     fields
   end
 
-  private def spawn_body(g : IyiGroup, exchange : H3Exchange, body : String | IyiIO) : Nil
+  # The request head and body, written by one task while the caller reads the
+  # response: a server may answer before the body ends, and then the rest of
+  # the body is refused by stop sending.
+  private def spawn_body(g : IyiGroup, exchange : H3Exchange, fields : Array(HeaderField), body : String | IyiIO) : Nil
     g.spawn(unit: :same) do
-      send_body(exchange, body)
+      send_body(exchange, fields, body)
       0
     end
   end
 
-  # The request body on the stream, then its end. A string goes in one piece;
-  # an IyiIO is read and sent as it comes.
-  private def send_body(exchange : H3Exchange, body : String | IyiIO) : Nil
+  # The head, then the request body on the stream, then its end. A string goes in
+  # one piece; an IyiIO is read and sent as it comes. A refused head sends no
+  # body: the response read reports the stream's error.
+  private def send_body(exchange : H3Exchange, fields : Array(HeaderField), body : String | IyiIO) : Nil
+    return unless exchange.write_head(fields).nil?
     if body.is_a?(String)
       exchange.write_body(body) unless body.empty?
     else

@@ -155,6 +155,16 @@ pub struct PlainPacket
   end
 end
 
+{% if flag?(:iyi_quic_open_count) %}
+  # Exercise-only counter shared by a connection's current, old and next keys.
+  pub class QuicOpenCounter
+    property count : UInt64 = 0_u64
+
+    def initialize
+    end
+  end
+{% end %}
+
 # One direction's key material. A QUIC packet uses a distinct nonce for
 # every packet number, and header protection samples the ciphertext.
 pub class PacketKeys
@@ -167,6 +177,10 @@ pub class PacketKeys
   getter iv : Array(UInt8)
   getter hp : Array(UInt8)
   getter suite : Int32
+
+  {% if flag?(:iyi_quic_open_count) %}
+    property test_open_counter : QuicOpenCounter? = nil
+  {% end %}
 
   def initialize(@secret : Array(UInt8), @key : Array(UInt8), @iv : Array(UInt8), @hp : Array(UInt8), @suite : Int32)
     @aes = nil.as(AesGcm?)
@@ -207,7 +221,11 @@ pub class PacketKeys
   end
 
   def self.update(previous : PacketKeys) : PacketKeys | QuicError
-    derive_with_hp(previous.secret, previous.suite, previous.hp, true)
+    result = derive_with_hp(previous.secret, previous.suite, previous.hp, true)
+    {% if flag?(:iyi_quic_open_count) %}
+      result.test_open_counter = previous.test_open_counter if result.is_a?(PacketKeys)
+    {% end %}
+    result
   end
 
   private def self.derive_with_hp(secret : Array(UInt8), suite : Int32, hp : Array(UInt8)?, update : Bool) : PacketKeys | QuicError
@@ -299,8 +317,9 @@ pub class PacketKeys
     packet
   end
 
-  # A header is trusted only after its payload tag has been authenticated.
-  def open(packet : Array(UInt8), pn_offset : Int32, largest_received : UInt64? = nil) : PlainPacket | QuicError
+  # The result is untrusted until open_prepared authenticates the payload.
+  # Header protection stays constant across application key updates.
+  def prepare_open(packet : Array(UInt8), pn_offset : Int32, largest_received : UInt64? = nil) : Tuple(Array(UInt8), UInt64) | QuicError
     mask_bytes = mask(packet, pn_offset)
     return mask_bytes if mask_bytes.is_a?(QuicError)
     first_mask = (packet[0] & 0x80_u8) == 0_u8 ? 0x1f_u8 : 0x0f_u8
@@ -318,8 +337,18 @@ pub class PacketKeys
     end
     number = PacketNumber.decode(truncated, width, largest_received)
     return number if number.is_a?(QuicError)
+    {header, number}
+  end
+
+  # Authenticates a packet against its unprotected header and packet number.
+  def open_prepared(packet : Array(UInt8), header : Array(UInt8), number : UInt64) : PlainPacket | QuicError
+    return QuicError.new("invalid prepared QUIC header") if header.empty? || header.size > packet.size
     encrypted = packet[header.size, packet.size - header.size]
     n = nonce(number)
+    {% if flag?(:iyi_quic_open_count) %}
+      counter = @test_open_counter
+      counter.count = counter.count + 1_u64 if counter
+    {% end %}
     plaintext = if aes = @aes
                   aes.open(n, encrypted, header)
                 elsif chacha = @chacha
@@ -328,9 +357,17 @@ pub class PacketKeys
                   return QuicError.new("unsupported QUIC cipher suite")
                 end
     return QuicError.new("QUIC packet authentication failed") if plaintext.is_a?(AeadError)
+    first = header[0]
     reserved_mask = (first & 0x80_u8) == 0_u8 ? 0x18_u8 : 0x0c_u8
     return QuicError.new("nonzero protected reserved bits", QuicError::PROTOCOL_VIOLATION) if (first & reserved_mask) != 0_u8
     PlainPacket.new(number, header, plaintext)
+  end
+
+  # A header is trusted only after its payload tag has been authenticated.
+  def open(packet : Array(UInt8), pn_offset : Int32, largest_received : UInt64? = nil) : PlainPacket | QuicError
+    prepared = prepare_open(packet, pn_offset, largest_received)
+    return prepared if prepared.is_a?(QuicError)
+    open_prepared(packet, prepared[0], prepared[1])
   end
 end
 

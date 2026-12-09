@@ -9,6 +9,7 @@ src/compiler/backend/native.iyi 3
 src/compiler/command/daemon.iyi 4
 src/compiler/command/driver.iyi 7
 src/compiler/command/execute.iyi 2
+src/compiler/command/test_runner.iyi 4
 # file shrank: the file declares 4 types and every one is identical; this row was 5 while the file declared more
 src/compiler/compiler.iyi 4
 src/compiler/exception_handlers.iyi 2
@@ -171,7 +172,7 @@ src/compiler/semantic/instance_vars.iyi 8
 src/compiler/semantic/lib_call.iyi 4
 src/compiler/semantic/literal_expander.iyi 3
 src/compiler/semantic/macro_bindings.iyi 2
-src/compiler/semantic/main_visitor.iyi 28
+src/compiler/semantic/main_visitor.iyi 30
 src/compiler/semantic/match.iyi 7
 src/compiler/semantic/math_interpreter.iyi 8
 src/compiler/semantic/method_lookup.iyi 4

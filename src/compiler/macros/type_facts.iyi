@@ -34,6 +34,8 @@ pub class MacroTypeFacts
   # The type's name without generic arguments, hosted `to_s(generic_args: false)` (types.cr:2225-2235, 2480-2482):
   # `Box` for `Box(T)` and for `Box(Int32)`. Nil when the caller did not work it out.
   property bare_name : String? = nil
+  # Hosted types.cr:339-341 and methods.cr:2407-2408 ask whether Nil implements this type.
+  property nilable : Bool? = nil
 
   def initialize
     @constants = Hash(String, String).new

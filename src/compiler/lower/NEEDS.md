@@ -250,3 +250,47 @@ Stage one and `iyi-compile-native` build an x86_64 Windows program with no LLVM 
 |---|---|---|---|---|
 | 1 | CLOSED (local-decl): a declared local's reads after its declaration take the type of every value the scope writes to it, later writes too. Hosted binds the declaration's variable to its MetaVar (`visit(TypeDeclaration)`, `var.bind_to(meta_var)`), so `c : Int32 \| String = 1; r = g(c); c = "s"` binds `T` of `def g(x : T) forall T` to `(Int32 \| String)`, and `sizeof(T)` is 16, not 4; a value yielded or returned from such a read before the write, and a proc literal reading it, are widened with it. Hosted checks each statement when it first types it, with what the local holds there, so a refusal there stands after the widening write, and what it types after that write sees the wider type. | `src/compiler/iyi/semantic/main_visitor.cr` `visit(TypeDeclaration)`, `bindings.cr` `bind`/`propagate` | `visit(Expressions)` types the statements from the first declaration that it or a later statement writes (`declared_settle_index`, `DeclaredWrites`) in passes, as a loop body is. A declaration typed again starts its reads from every value written to the local so far (`DeclaredLocal#flow`), and the passes stop when none widens. A pass thrown away is thrown away with each instance it typed with a block and what it added to block parameters, proc literal types, storage, return, break and next values (`SettleUndo`, `sem_expr_declared_{escape,proc}`); an instance typed without a block is kept with its own writes, so a callee is typed once. A refusal the pass met before its first widening write is kept (`sem_err_local_declared_{return,first_visit,ivar}`), a later one is typed again (`sem_expr_declared_later_write`). Refused by name: locals that still widen after 32 passes (`sem_local_declared_unsettled`); a write the statements do not show before typing (a macro expanded in a def while it is typed) that widens a declaration after a read (`sem_local_declared_macro_write`). | `sem_expr_declared_{widened,escape,proc,later_write}` (typed tree), `lower_declared_local_widened` (run, exit 15) |
 | 2 | A declared recursive def whose only untyped return follows a flow-dead `unless`: in `lower_recursive_untyped_return`'s `R.bound`, `unless inner.is_a?(Err); return SplatT.new; end; return inner` (the recursive call read `Ty+`, so the flow after the `unless` is narrowed out). Hosted's bindings skip the untyped `return inner` and leave the def its body's type. | `src/compiler/iyi/semantic/bindings.cr` `type_from_dependencies` | The live untyped return makes the body untyped, so the def settles at its declared type: `R::bound<Node+, (Ty+ \| Nil)>:(Err \| Ty+)` where hosted names `:Ty+`, and `Err:type_id` is emitted. The `elsif` in `type_method_body_in_file` that settles an untyped recursive body is not the cause (`elsif false` gives the same names). | lower_core_1's hosted-names check run on that variant of the fixture (the probe is named in the comment above its `lower_recursive_untyped_return` check) |
+
+### Hosted drops a dispatch to a generic instance met twice (a hosted bug; the port refuses)
+
+`bench/fixtures/pipeline_virtual_late_generic_twice.iyi`: `show(o : Base)` is typed over `Base+` while only Base exists; `K < GB(Int32)` and `GD(Int32)` (`class GD(T) < GB(T)`) are made after it.
+
+```iyi
+class Base
+  def name : String
+    "base"
+  end
+end
+class GB(T) < Base
+  def name : String
+    "gb"
+  end
+end
+class GD(T) < GB(T)
+  def name : String
+    "gd"
+  end
+end
+class K < GB(Int32)
+  def name : String
+    "k"
+  end
+end
+def show(o : Base) : Nil
+  case o
+  when GB
+    puts o.name
+  else
+    puts "no"
+  end
+end
+arr = [Base.new] of Base
+arr.each { |x| show(x) }
+arr << K.new
+arr << GD(Int32).new
+show(arr[2])
+```
+
+- Hosted prints `no` and then nothing: for `show(arr[2])` (a GD(Int32)) it prints neither `gd` nor `no`, so its dispatch drops the call.
+- The port refuses it: `not ported: the call name dispatched on an argument on Base+, whose subclass GD(Int32) is made after the call was typed (hosted semantic/call.cr Call#on_new_subclass)`. The new lookup over Base+ meets K twice with one def (under the generic GB and under GB(Int32)), next to GD(Int32), whose superclass GB(Int32) is K's too. Running it would print `no` then `gd`, which no hosted output matches, so the late-subclass recalculation (`recalculate_subclass_call`, `generic_sibling_arm?`) keeps refusing that shape; a class met twice without such a generic sibling (BoxKid of `pipeline_virtual_late_twice`) still runs equal to hosted.
+- Without lateness the same hosted drop happens (`3.times { show(pick(i)) }` over Base, K and GD(Int32): hosted `no k`, the port `no k gd`); that shape is not refused yet.

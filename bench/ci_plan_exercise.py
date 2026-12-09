@@ -186,6 +186,12 @@ for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
           not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
           f"{reason}: {sorted(jobs)}")
 
+reason, jobs = planned("test/language/x_test.iyi")
+check("an iyi test change selects the fast tier without self-host jobs",
+      reason.startswith("the fast tier") and "iyi" in jobs
+      and not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
+      f"{reason}: {sorted(jobs)}")
+
 # The parser gate already reads std exercises on master. This set holds the
 # selection a change to one such exercise had before the program floor.
 reason, jobs = planned("bench/" + "std_base32" + "_exercise.iyi")

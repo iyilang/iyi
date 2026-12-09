@@ -214,7 +214,7 @@ pub class QuicConnection
       opened = @core.open_stream(bidi)
       return opened if opened.is_a?(QuicError)
       if opened.is_a?(UInt64)
-        @stream_ids[opened] = true
+        @stream_ids[opened] = true unless @core.stream_retired?(opened)
         bell.ring
         return QuicStream.new(self, opened)
       end
@@ -234,7 +234,7 @@ pub class QuicConnection
       accepted = @core.accept_stream
       return accepted if accepted.is_a?(QuicError)
       if accepted.is_a?(UInt64)
-        @stream_ids[accepted] = true
+        @stream_ids[accepted] = true unless @core.stream_retired?(accepted)
         bell.ring
         return QuicStream.new(self, accepted)
       end
@@ -255,7 +255,7 @@ pub class QuicConnection
   end
 
   protected def note_stream_write(id : UInt64) : Nil
-    @write_ids[id] = true
+    @write_ids[id] = true unless @core.stream_retired?(id)
   end
 
   protected def reap_released_streams : Nil
@@ -281,7 +281,24 @@ pub class QuicConnection
 
     def test_tracked_stream_ids : Int32
       reap_released_streams
-      @stream_ids.size + @core.test_tracked_stream_ids
+      @stream_ids.size + @write_ids.size + @core.test_tracked_stream_ids
+    end
+
+    def test_stream_retired?(id : UInt64) : Bool
+      @core.stream_retired?(id)
+    end
+
+    def test_stream_bell(id : UInt64) : QuicBell
+      @core.stream_bell(id)
+    end
+
+    def test_stored_bell?(id : UInt64) : Bool
+      @core.test_stored_bell?(id)
+    end
+
+    def test_write_tracked?(id : UInt64) : Bool
+      reap_released_streams
+      @write_ids.has_key?(id)
     end
   {% end %}
 

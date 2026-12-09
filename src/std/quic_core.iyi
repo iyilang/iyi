@@ -314,6 +314,7 @@ pub class QuicCore
   @retry_cid : Array(UInt8)?
   @close_at : Int64?
   @stream_bells : Hash(UInt64, QuicBell)
+  @retired_stream_bell : QuicBell
   @stream_watchers : Hash(UInt64, Array(QuicBell))
   @peer_cids : Hash(UInt64, Array(UInt8))
   @peer_reset_tokens : Hash(UInt64, Array(UInt8))
@@ -325,6 +326,7 @@ pub class QuicCore
     @test_open_counter : QuicOpenCounter = QuicOpenCounter.new
     @test_open_key : Int32 = 0
     @test_ack_only_packets = [] of Array(UInt8)
+    @test_stream_packets = [] of Array(UInt8)
   {% end %}
 
   def initialize(settings : QuicSettings, @server : Bool, @original_cid : Array(UInt8), @local_cid : Array(UInt8), @peer_cid : Array(UInt8), @peer_host : String, @peer_port : Int32, @wake : QuicBell, now : Int64)
@@ -372,6 +374,7 @@ pub class QuicCore
     @stream_previous = Hash(UInt64, UInt64).new
     @released_streams = [] of UInt64
     @stream_bells = Hash(UInt64, QuicBell).new
+    @retired_stream_bell = QuicBell.new
     @stream_watchers = Hash(UInt64, Array(QuicBell)).new
     @accept_bell = QuicBell.new
     @open_bell = QuicBell.new
@@ -548,6 +551,11 @@ pub class QuicCore
       false
     end
 
+    def test_stream_packet?(packet : Array(UInt8)) : Bool
+      @test_stream_packets.each { |sent| return true if sent.object_id == packet.object_id }
+      false
+    end
+
     def test_set_validation(validated : Bool) : Nil
       @address_validated = validated
       nil
@@ -588,6 +596,7 @@ pub class QuicCore
   end
 
   def stream_bell(id : UInt64) : QuicBell
+    return @retired_stream_bell if stream_retired?(id)
     bell = @stream_bells[id]?
     unless bell
       bell = QuicBell.new
@@ -623,6 +632,7 @@ pub class QuicCore
 
   def end_stream_notifications : Nil
     @stream_watchers.each { |id, watchers| watchers.each { |bell| bell.ring_all } }
+    @retired_stream_bell.ring_all
     @stream_watchers.clear
   end
 
@@ -641,6 +651,12 @@ pub class QuicCore
     table = @stream_table
     record = table ? table.stream(id) : nil
     record ? record.stop_code : nil
+  end
+
+  def stream_retired?(id : UInt64) : Bool
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    !!(record && record.retired)
   end
 
   # A reset or an acknowledged FIN leaves no application bytes outstanding.
@@ -701,7 +717,16 @@ pub class QuicCore
     end
 
     def test_tracked_stream_ids : Int32
-      @stream_ids.size
+      @stream_ids.size + @stream_bells.size
+    end
+
+    def test_credit_state : Array(UInt64)
+      table = @stream_table
+      table ? table.test_credit_state : [] of UInt64
+    end
+
+    def test_stored_bell?(id : UInt64) : Bool
+      @stream_bells.has_key?(id)
     end
   {% end %}
 
@@ -757,7 +782,7 @@ pub class QuicCore
     table = @stream_table
     return QuicError.new("missing stream limits", QuicError::INTERNAL_ERROR) unless table
     id = table.accept_next
-    remember_stream(id) if id
+    remember_stream(id) if id && !stream_retired?(id)
     id
   end
 
@@ -1617,6 +1642,7 @@ pub class QuicCore
   def transmit(now : Int64, datagrams : Array(Array(UInt8))) : Nil
     {% if flag?(:iyi_quic_open_count) %}
       @test_ack_only_packets.clear
+      @test_stream_packets.clear
     {% end %}
     @now = now
     return if @state == QuicState::Closed || @state == QuicState::Draining
@@ -1981,6 +2007,12 @@ pub class QuicCore
     end
     {% if flag?(:iyi_quic_open_count) %}
       @test_ack_only_packets << packet if ack_included && !in_flight
+      descriptors.each do |frame|
+        if frame.kind >= 8_u64 && frame.kind <= 15_u64
+          @test_stream_packets << packet
+          break
+        end
+      end
     {% end %}
     packet
   end

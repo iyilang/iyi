@@ -286,6 +286,72 @@ if ! grep -qF 'F12 retention after 500 exchanges: PASS' "$WORK/retention.out"; t
   exit 1
 fi
 echo 'retention after 500 exchanges passed'
+"$WORK/retention-exercise" "$WORK/pki" q2-retired-accept-only >"$WORK/retired-accept.out" 2>&1 || {
+  echo 'retired accept exercise failed'
+  cat "$WORK/retired-accept.out"
+  exit 1
+}
+grep -qF 'retired accept and bell wake: PASS' "$WORK/retired-accept.out" || {
+  echo 'retired accept exercise missing pass line'
+  cat "$WORK/retired-accept.out"
+  exit 1
+}
+echo 'retired accept and bell wake: PASS'
+
+# An EOF read after release must not restore a stored bell.
+mkdir -p "$WORK/broken-bell/std"
+python3 - "$REPO/src/std/quic_core.iyi" "$WORK/broken-bell/std/quic_core.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '    return @retired_stream_bell if stream_retired?(id)\n'
+if source.count(old) != 1:
+    raise SystemExit('retired bell mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, ''))
+PY
+IYI_PATH="$WORK/broken-bell${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/broken-bell-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-bell.build.log" 2>&1 || {
+  echo 'retired bell mutation build failed'
+  tail -40 "$WORK/broken-bell.build.log"
+  exit 1
+}
+if "$WORK/broken-bell-exercise" "$WORK/pki" q2-retired-accept-only >"$WORK/broken-bell.out" 2>&1; then
+  echo 'retired bell mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'F12 stored bell after released read' "$WORK/broken-bell.out"; then
+  echo 'retired bell mutation failed at the wrong assertion'
+  cat "$WORK/broken-bell.out"
+  exit 1
+fi
+echo 'retired bell mutation rejected at expected assertion'
+
+# A retired id must not be tracked when accepted: the accept path skips it.
+mkdir -p "$WORK/broken-accept/std"
+python3 - "$REPO/src/std/quic_endpoint.iyi" "$WORK/broken-accept/std/quic_endpoint.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '        @stream_ids[accepted] = true unless @core.stream_retired?(accepted)\n'
+if source.count(old) != 1:
+    raise SystemExit('accept mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, '        @stream_ids[accepted] = true\n'))
+PY
+IYI_PATH="$WORK/broken-accept${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/broken-accept-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-accept.build.log" 2>&1 || {
+  echo 'accept mutation build failed'
+  tail -40 "$WORK/broken-accept.build.log"
+  exit 1
+}
+if "$WORK/broken-accept-exercise" "$WORK/pki" q2-retired-accept-only >"$WORK/broken-accept.out" 2>&1; then
+  echo 'accept mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'retired accept: id was tracked' "$WORK/broken-accept.out"; then
+  echo 'accept mutation failed at the wrong assertion'
+  cat "$WORK/broken-accept.out"
+  exit 1
+fi
+echo 'retired accept tracking mutation rejected at expected assertion'
+
 
 # A release that keeps a released stream's ids must fail the retention check.
 mkdir -p "$WORK/broken-release/std"
@@ -307,12 +373,66 @@ if "$WORK/broken-release-exercise" "$WORK/pki" q2-retention-only >"$WORK/broken-
   echo 'release mutation was accepted'
   exit 1
 fi
-if ! grep -qF 'tracked stream ids' "$WORK/broken-release.out"; then
+if ! grep -qE 'tracked stream ids|F12 stored bell after released read' "$WORK/broken-release.out"; then
   echo 'release mutation failed at the wrong assertion'
   cat "$WORK/broken-release.out"
   exit 1
 fi
 echo 'release mutation rejected at expected assertion'
+
+# The F12 retention check must fail when a released stream keeps its bell.
+mkdir -p "$WORK/broken-retention-bell/std"
+python3 - "$REPO/src/std/quic_core.iyi" "$WORK/broken-retention-bell/std/quic_core.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '    return @retired_stream_bell if stream_retired?(id)\n'
+if source.count(old) != 1:
+    raise SystemExit('retention bell mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, ''))
+PY
+IYI_PATH="$WORK/broken-retention-bell${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/broken-retention-bell-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-retention-bell.build.log" 2>&1 || {
+  echo 'retention bell mutation build failed'
+  tail -40 "$WORK/broken-retention-bell.build.log"
+  exit 1
+}
+if "$WORK/broken-retention-bell-exercise" "$WORK/pki" q2-retention-only >"$WORK/broken-retention-bell.out" 2>&1; then
+  echo 'retention bell mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'F12 stored bell after released read' "$WORK/broken-retention-bell.out"; then
+  echo 'retention bell mutation failed at the wrong assertion'
+  cat "$WORK/broken-retention-bell.out"
+  exit 1
+fi
+echo 'retention stored-bell mutation rejected at expected assertion'
+
+# The F12 write-tracking check must fail when a finish after release re-tracks the id.
+mkdir -p "$WORK/broken-write-tracking/std"
+python3 - "$REPO/src/std/quic_endpoint.iyi" "$WORK/broken-write-tracking/std/quic_endpoint.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '    @write_ids[id] = true unless @core.stream_retired?(id)\n'
+if source.count(old) != 1:
+    raise SystemExit('write tracking mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, '    @write_ids[id] = true\n'))
+PY
+IYI_PATH="$WORK/broken-write-tracking${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/broken-write-tracking-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-write-tracking.build.log" 2>&1 || {
+  echo 'write tracking mutation build failed'
+  tail -40 "$WORK/broken-write-tracking.build.log"
+  exit 1
+}
+if "$WORK/broken-write-tracking-exercise" "$WORK/pki" q2-retention-only >"$WORK/broken-write-tracking.out" 2>&1; then
+  echo 'write tracking mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'F12 write tracking after released finish' "$WORK/broken-write-tracking.out"; then
+  echo 'write tracking mutation failed at the wrong assertion'
+  cat "$WORK/broken-write-tracking.out"
+  exit 1
+fi
+echo 'write tracking mutation rejected at expected assertion'
 
 echo '== aioquic interoperability'
 QUIC_PYTHON="${QUIC_PYTHON:-python3}"

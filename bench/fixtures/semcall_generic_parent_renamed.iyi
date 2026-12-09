@@ -1,0 +1,38 @@
+# A def of a generic class under an instance of another generic written with its own parameters (`class Ren(U) <
+# Cell(U)`) reads `T` as the parameter Cell was written with (`U`), solved in the receiver's instance (hosted
+# path_lookup.cr 70-93): Int32 for RenamedRen(Int32) and RenamedTwo(String, Int32).
+class RenamedCell(T)
+  def initialize(@value : T)
+  end
+end
+
+class RenamedRen(U) < RenamedCell(U)
+  def keep(value : T) : Int32
+    2
+  end
+
+  def keep_pointer(value : Pointer(T)) : Int32
+    3
+  end
+end
+
+class RenamedTwo(A, B) < RenamedCell(B)
+  def keep(value : T) : Int32
+    4
+  end
+end
+
+def renamed_ren : RenamedRen(Int32)
+  nil
+end
+
+def renamed_two : RenamedTwo(String, Int32)
+  nil
+end
+
+# call renamed_ren.keep(1)
+# call renamed_ren.keep(instance(String))
+# call renamed_ren.keep_pointer(instance(Pointer(Int32)))
+# call renamed_ren.keep_pointer(instance(Pointer(String)))
+# call renamed_two.keep(1)
+# call renamed_two.keep(instance(String))

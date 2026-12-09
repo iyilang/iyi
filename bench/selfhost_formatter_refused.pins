@@ -31,6 +31,7 @@ bench/fixtures/lowcast_named_tuple_upcast.iyi
 bench/fixtures/lower_cast.iyi
 bench/fixtures/lower_macro_expansions.iyi
 bench/fixtures/lower_macro_local_call.iyi
+bench/fixtures/lower_name_splat_owner.iyi
 bench/fixtures/lower_out.iyi
 bench/fixtures/lownaked_return.iyi
 bench/fixtures/lowprim_tuple_narrowed.iyi

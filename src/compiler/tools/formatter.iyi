@@ -3907,7 +3907,8 @@ pub class Formatter < Visitor
   def finish : String
     skip_space
     write_line unless @wrote_newline
-    skip_space_or_newline
+    # As hosted's finish, `last: true`: comments after the file's only statement keep the blank line before them.
+    skip_space_or_newline(last: true)
     result = rstrip(@output.to_s)
     unless @when_infos.empty? && @assign_infos.empty?
       lines = result.split('\n')

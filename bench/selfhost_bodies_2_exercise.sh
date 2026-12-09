@@ -114,6 +114,11 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
     else
       rec_type = @scope || @current_type
     end
+    if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
+      @needs_type_filters = saved_call_ntf
+      @type_filters = nil
+      return lib_struct_named_new(node)
+    end
     return false unless expand_call_splats(node)
     node.args.each do |arg|
       arg.accept(self)
@@ -145,6 +150,11 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       end
     else
       rec_type = @scope || @current_type
+    end
+    if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
+      @needs_type_filters = saved_call_ntf
+      @type_filters = nil
+      return lib_struct_named_new(node)
     end
     return false unless expand_call_splats(node)" -- bodies_at_floor || status=1
 body_prove prove_mutation "a proc literal inherits its enclosing scope" "$MAIN_VISITOR" \

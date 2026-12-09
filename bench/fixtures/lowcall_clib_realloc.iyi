@@ -1,0 +1,20 @@
+# realloc keeps what the block held when it grows it: memcmp finds its first 16 bytes equal to another block memset
+# the same way. Linux links realloc from the x86_64 C subset, Windows imports ucrtbase's.
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun realloc(ptr : Void*, size : UInt64) : Void*
+  fun memset(dest : Void*, c : Int32, n : UInt64) : Void*
+  fun memcmp(a : Void*, b : Void*, n : UInt64) : Int32
+  fun free(ptr : Void*) : Void
+  fun exit(status : Int32) : NoReturn
+end
+
+a = LibC.malloc(16_u64)
+LibC.memset(a, 7, 16_u64)
+grown = LibC.realloc(a, 65536_u64)
+want = LibC.malloc(16_u64)
+LibC.memset(want, 7, 16_u64)
+same = LibC.memcmp(grown, want, 16_u64)
+LibC.free(grown)
+LibC.free(want)
+LibC.exit(same == 0 ? 42 : 1)

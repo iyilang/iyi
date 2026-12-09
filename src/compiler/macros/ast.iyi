@@ -75,6 +75,8 @@ pub class TypeNode < ASTNode
   property type_args : Array(String)
   property sized : Bool
   property facts : MacroTypeFacts? = nil
+  # Per type argument, the facts `[]` gives the member's node; empty when none were supplied.
+  property member_facts : Array(MacroTypeFacts) = [] of MacroTypeFacts
 
   def initialize(@name : String, @type_args : Array(String) = [] of String, @sized : Bool = false)
   end
@@ -90,6 +92,7 @@ pub class TypeNode < ASTNode
   def clone_without_location : self
     copy = TypeNode.new(@name, @type_args.dup, @sized)
     copy.facts = @facts
+    copy.member_facts = @member_facts
     copy
   end
 

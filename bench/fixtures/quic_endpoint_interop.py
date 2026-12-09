@@ -614,13 +614,100 @@ async def full_s1(peer, loss=True):
                 await asyncio.gather(*tasks, return_exceptions=True)
 
 
+async def full_s3(peer, loss=True):
+    with tempfile.TemporaryDirectory(prefix="iyi-quic-full-s3-") as tmp:
+        root, cert, key = write_certificates(tmp)
+        _, client_config = configs(root, cert, key)
+        client_config.max_stream_data = 32768
+        client_config.max_data = 65536
+        observer = Observer()
+        uni_reply = asyncio.get_running_loop().create_future()
+        tasks = []
+
+        async def receive_uni(reader, writer):
+            result = await reader.read()
+            if not uni_reply.done():
+                uni_reply.set_result((writer.get_extra_info("stream_id"), result))
+
+        def stream_handler(reader, writer):
+            tasks.append(asyncio.create_task(receive_uni(reader, writer)))
+
+        def protocol(quic, stream_handler=None):
+            return ObservedProtocol(quic, observer=observer, stream_handler=stream_handler)
+
+        process = await asyncio.create_subprocess_exec(
+            peer, "server", "127.0.0.1", str(cert), str(key), "12000", "full3",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        transport = None
+        try:
+            port_line = await process.stdout.readline()
+            assert port_line.startswith(b"PORT "), f"server did not print port: {port_line!r}"
+            server = ("127.0.0.1", int(port_line.split()[1]))
+            transport, relay, address = await open_relay(server, {"H1", "H2", "D1", "R1"} if loss else set())
+            async with connect(address[0], address[1], configuration=client_config, create_protocol=protocol, stream_handler=stream_handler) as client:
+                line = await process.stdout.readline()
+                assert line.strip() == b"HANDSHAKE", f"server handshake did not complete: {line!r}"
+                reader0, writer0 = await client.create_stream()
+                reader4, writer4 = await client.create_stream()
+                _, uni = await client.create_stream(is_unidirectional=True)
+
+                async def exchange(reader, writer, payload):
+                    writer.write(payload)
+                    writer.write_eof()
+                    received = await reader.read()
+                    assert received == payload, f"echo incomplete: {len(received)} of {len(payload)}"
+                    return expected_transfer(received)
+
+                uni.write(full_pattern(8192, 59))
+                uni.write_eof()
+                big, small = await asyncio.gather(
+                    exchange(reader0, writer0, full_pattern(524288, 7)),
+                    exchange(reader4, writer4, full_pattern(3072, 93)),
+                )
+                stream_id, digest = await uni_reply
+                expected_uni = hashlib.sha256(full_pattern(8192, 59)).digest()
+                assert stream_id == 3 and digest == expected_uni, (stream_id, digest.hex())
+                result = {"bidi0": big, "bidi4": small, "server-uni": expected_transfer(digest)}
+                check_full_transfers(result, "bidi", "full3")
+                client.close(error_code=0)
+                await client.wait_closed()
+            raw_stdout, raw_stderr = await process.communicate()
+            stdout, stderr = raw_stdout.decode(errors="replace"), raw_stderr.decode(errors="replace")
+            assert process.returncode == 0, f"iyi full S3 failed: {stdout}\n{stderr}"
+            server_transfers = transfers(stdout)
+            expected_server = {
+                "server-bidi0": expected_transfer(full_pattern(524288, 7)),
+                "server-bidi4": expected_transfer(full_pattern(3072, 93)),
+                "client-uni": expected_transfer(full_pattern(8192, 59)),
+            }
+            assert server_transfers == expected_server, (server_transfers, expected_server)
+            stats = parse_stats(stdout)
+            assert stats["remote"] and stats["code"] == 0 and not stats["idle"], stats
+            if loss:
+                check_relay(relay)
+                check_loss_stats(stats, False)
+            print(json.dumps({"scenario": "full-s3", "transfers": result, "server_transfers": server_transfers, "stats": stats, **relay.report()}, sort_keys=True), flush=True)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+            if transport:
+                transport.close()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=[
         "selftest", "iyi-client", "iyi-client-retry", "iyi-client-loss",
         "iyi-client-loss-hybrid", "iyi-client-untrusted", "iyi-client-no-padding",
         "iyi-server", "iyi-server-loss", "iyi-client-stream",
-        "iyi-client-retry-stream", "iyi-server-stream", "full-s1",
+        "iyi-client-retry-stream", "iyi-server-stream", "full-s1", "full-s3",
     ])
     parser.add_argument("--peer")
     parser.add_argument("--no-loss", action="store_true")
@@ -632,6 +719,8 @@ def main():
             parser.error("--peer is required for interoperability")
         if args.mode == "full-s1":
             run = full_s1(args.peer, not args.no_loss)
+        elif args.mode == "full-s3":
+            run = full_s3(args.peer, not args.no_loss)
         else:
             run = iyi_server(args.peer, args.mode) if args.mode.startswith("iyi-server") else iyi_client(args.peer, args.mode)
     asyncio.run(asyncio.wait_for(run, timeout=SCENARIO_TIMEOUT))

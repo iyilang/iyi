@@ -122,6 +122,7 @@ build_and_run() {
   check_line '^/panic: Http3Error H3_INTERNAL_ERROR$' '/panic ending as INTERNAL_ERROR' || return 1
   check_line '^request after the panic: status 200$' 'the next request on the same connection after the panic' || return 1
   check_line '^untrusted chain: QuicError code 298$' 'the untrusted chain as QuicError 0x100 plus alert 42' || return 1
+  check_line '^alternative authority on the wire: origin.example:44444 ' 'the alternative authority on the wire' || return 1
   cat "$WORK/$name.out"
   echo "$name passed"
   return 0

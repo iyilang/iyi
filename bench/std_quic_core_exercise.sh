@@ -56,6 +56,15 @@ build_and_run() {
     echo 'bounded streams-only baseline missing pass sentinel'
     exit 1
   }
+  "$WORK/core" "$WORK/pki" updates-only >"$WORK/updates-only.out" 2>&1 || {
+    echo 'bounded updates-only baseline failed'
+    cat "$WORK/updates-only.out"
+    exit 1
+  }
+  grep -qF 'ALL CHECKS PASSED' "$WORK/updates-only.out" || {
+    echo 'bounded updates-only baseline missing pass sentinel'
+    exit 1
+  }
 }
 
 mutation() {
@@ -108,3 +117,7 @@ mutation drain-ack-wake \
   $'          record.send.on_acked(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64)\n          stream_bell(frame.a).ring_all' \
   $'          record.send.on_acked(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64)\n          nil' \
   'completing ACK did not wake a drained-stream waiter' 'streams-only'
+mutation responder-update \
+  '    if @write_phase != phase' \
+  '    if false && @write_phase != phase' \
+  'two acknowledged key updates did not complete on both peers' 'updates-only'

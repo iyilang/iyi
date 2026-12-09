@@ -548,7 +548,8 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
       client.run_tls
       0
     end
-    deadline = now + (Program.args[1]? == "streams-only" ? 500000000_i64 : 8000000000_i64)
+    bounded = Program.args[1]? == "streams-only" || Program.args[1]? == "updates-only"
+    deadline = now + (bounded ? 500000000_i64 : 8000000000_i64)
     while now < deadline
       now = now + 10000_i64
       client.service(now)
@@ -739,18 +740,22 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   end
 end
 
-if Program.args[1]? != "streams-only"
-  ["clean", "loss", "untrusted", "idle", "snapshot", "close", "pre-close", "h3-close", "stream-limit"].each do |scenario|
-    run_handshake(Program.args[0], scenario)
-  end
+if Program.args[1]? == "updates-only"
   run_stream_smoke(Program.args[0], false, false, "force")
-  run_stream_smoke(Program.args[0], false, false, "auto")
-  run_stream_smoke(Program.args[0], false, false, "clamp")
-  run_stream_smoke(Program.args[0], false, false, "integrity")
-  run_stream_smoke(Program.args[0], false, false, "reorder")
-  run_stream_smoke(Program.args[0], false, false, "expiry")
+else
+  if Program.args[1]? != "streams-only"
+    ["clean", "loss", "untrusted", "idle", "snapshot", "close", "pre-close", "h3-close", "stream-limit"].each do |scenario|
+      run_handshake(Program.args[0], scenario)
+    end
+    run_stream_smoke(Program.args[0], false, false, "force")
+    run_stream_smoke(Program.args[0], false, false, "auto")
+    run_stream_smoke(Program.args[0], false, false, "clamp")
+    run_stream_smoke(Program.args[0], false, false, "integrity")
+    run_stream_smoke(Program.args[0], false, false, "reorder")
+    run_stream_smoke(Program.args[0], false, false, "expiry")
+  end
+  run_stream_smoke(Program.args[0], false, false)
+  run_stream_smoke(Program.args[0], true, false)
+  run_stream_smoke(Program.args[0], true, true)
 end
-run_stream_smoke(Program.args[0], false, false)
-run_stream_smoke(Program.args[0], true, false)
-run_stream_smoke(Program.args[0], true, true)
 puts "ALL CHECKS PASSED"

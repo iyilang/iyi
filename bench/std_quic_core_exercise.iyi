@@ -452,7 +452,7 @@ def run_reset_stop(client : QuicCore, server : QuicCore, now : Int64) : Int64
   now
 end
 
-def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool) : Nil
+def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, update_mode : String = "") : Nil
   client_config = TlsConfig.new
   client_config.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
   client_config.alpn = ["iyi-quic-test"]
@@ -466,13 +466,18 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool) : Ni
   now = Time.monotonic_nanoseconds.to_i64
   client = QuicCore.client(settings, client_config, "127.0.0.1", "localhost", 443, QuicBell.new, now)
   raise client.message if client.is_a?(QuicError)
+  if update_mode == "force"
+    check(client.request_key_update.is_a?(QuicError), "key update before confirmation refused")
+  end
   server = nil.as(QuicCore?)
   opened = nil.as(UInt64?)
   accepted = nil.as(UInt64?)
   echoed = [] of UInt8
   finished = false
   echoed_fin = false
-  payload = Bytes.new(loss ? 262144 : 4096) { |i| (i % 251).to_u8 }
+  payload = Bytes.new(loss || update_mode == "force" ? 262144 : 4096) { |i| (i % 251).to_u8 }
+  updates_requested = 0
+  first_update_seen = false
   client_short = 0
   server_short = 0
   dropped = 0
@@ -482,7 +487,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool) : Ni
       0
     end
     deadline = now + (Program.args[1]? == "streams-only" ? 500000000_i64 : 8000000000_i64)
-    while now < deadline && !finished
+    while now < deadline
       now = now + 10000_i64
       client.service(now)
       outgoing = [] of Array(UInt8)
@@ -528,6 +533,13 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool) : Ni
         if client.state == QuicState::Established && current.state == QuicState::Established
           initiator = server_origin ? current : client
           receiver = server_origin ? client : current
+          if update_mode == "force"
+            first_update_seen = true if updates_requested == 1 && initiator.stats.key_updates == 1_u64 && receiver.stats.key_updates == 1_u64
+            if (updates_requested == 0 && echoed.size >= 32768) || (updates_requested == 1 && first_update_seen && echoed.size >= 131072)
+              problem = initiator.request_key_update
+              updates_requested = updates_requested + 1 if problem.nil?
+            end
+          end
           unless opened
             id = initiator.open_stream(true)
             raise id.message if id.is_a?(QuicError)
@@ -575,13 +587,21 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool) : Ni
           end
         end
       end
+      if finished
+        current = server
+        break if update_mode != "force" || (current && client.stats.key_updates >= 2_u64 && current.stats.key_updates >= 2_u64)
+      end
       sleep(0)
     end
     check(finished && echoed.size == payload.size, "echo incomplete")
     echoed.each_with_index { |byte, i| check(byte == payload[i], "echo bytes differ") }
     current = server
-    now = run_unidirectional(client, current, now) if !loss && current
-    now = run_reset_stop(client, current, now) if !loss && current
+    if update_mode == "force" && current
+      check(first_update_seen && updates_requested == 2 && client.stats.key_updates == 2_u64 && current.stats.key_updates == 2_u64,
+        "two acknowledged key updates did not complete on both peers")
+    end
+    now = run_unidirectional(client, current, now) if !loss && update_mode.empty? && current
+    now = run_reset_stop(client, current, now) if !loss && update_mode.empty? && current
     if loss && current
       check(dropped > 0, "drop schedule did not drop a datagram")
       check(client.stats.packets_lost > 0_u64 && current.stats.packets_lost > 0_u64, "both peers must detect packet loss")
@@ -589,17 +609,18 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool) : Ni
       check(client.stats.blocked_frames_sent > 0_u64 && current.stats.blocked_frames_sent > 0_u64,
         "both peers must send a blocked frame: client=#{client.stats.blocked_frames_sent} server=#{current.stats.blocked_frames_sent}")
     end
-    run_connection_wake(client) unless loss
+    run_connection_wake(client) if !loss && update_mode.empty?
     client.close(0_u64, "done", true)
     current.close(0_u64, "done", true) if current
   end
-  puts loss ? "#{server_origin ? "server" : "client"}-initiated lossy echo passed" : "bidirectional echo passed"
+  puts update_mode == "force" ? "two forced key updates passed" : (loss ? "#{server_origin ? "server" : "client"}-initiated lossy echo passed" : "bidirectional echo passed")
 end
 
 if Program.args[1]? != "streams-only"
   ["clean", "loss", "untrusted", "idle", "snapshot", "close", "pre-close", "h3-close", "stream-limit"].each do |scenario|
     run_handshake(Program.args[0], scenario)
   end
+  run_stream_smoke(Program.args[0], false, false, "force")
 end
 run_stream_smoke(Program.args[0], false, false)
 run_stream_smoke(Program.args[0], true, false)

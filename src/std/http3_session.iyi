@@ -290,7 +290,7 @@ pub class Http3Message
     @deferred = nil
     @deferred_fin = false
     @reader.clear
-    @stream_failure = Http3Error.new(code, "HTTP/3 receive side stopped", false, remote, remote && code == Http3Error::REQUEST_REJECTED)
+    @stream_failure = Http3Error.new(code, "HTTP/3 receive side stopped", false, remote, remote && code == Http3Error::REQUEST_REJECTED && !@final_seen)
     true
   end
 
@@ -361,6 +361,10 @@ pub class Http3Message
     end
     if type == Http3Frames::HEADERS
       return @session.fail(Http3Error::FRAME_UNEXPECTED, "HEADERS after trailers") if @phase == 2
+      expected = @expected_length
+      if @phase == 1 && expected && !@suppress_body_check && @received != expected
+        return stream_error(Http3Error::MESSAGE_ERROR, "content-length does not match DATA")
+      end
       if event.is_a?(Http3Oversize)
         @too_large = true
         events << Http3TooLarge.new(@phase == 1)
@@ -825,6 +829,10 @@ pub class Http3Session
     unless accepts?(id)
       @stats.rejected = @stats.rejected + 1
       return Http3Error.new(Http3Error::REQUEST_REJECTED, "request is past GOAWAY", false, false, true)
+    end
+    if @stats.in_flight >= @settings.max_requests.to_i64
+      @stats.rejected = @stats.rejected + 1
+      return Http3Error.new(Http3Error::REQUEST_REJECTED, "the server is at max_requests", false, false, true)
     end
     highest = @highest_request
     @highest_request = id if highest.nil? || id > highest

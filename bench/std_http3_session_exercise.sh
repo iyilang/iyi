@@ -59,12 +59,19 @@ for phrase in \
   '== QPACK streams and sticky failure' \
   '== message rules' \
   '== message size and too-large flags' \
-  '== GOAWAY cutoff and processed requests'; do
+  '== GOAWAY cutoff and processed requests' \
+  '== server-wide request admission' \
+  '== content-length before refused trailers' \
+  '== request rejection and final response' \
+  '  max_requests: PASS' \
+  '  trailer lengths: PASS' \
+  '  final response rejection: PASS'; do
   if ! grep -qF "$phrase" "$WORK/session-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
   fi
 done
+grep -E '^  (max_requests|trailer lengths|final response rejection): PASS$' "$WORK/session-plain.out" 2>/dev/null || true
 build_and_run release session-release --release || true
 
 echo '== negative control: SETTINGS must be first'
@@ -198,6 +205,18 @@ negative_control 'host count' \
   'return "host twice" if host_count > 1' \
   'return "host twice" if false && host_count > 1' \
   'host twice accepted' 1
+negative_control 'server-wide max_requests' \
+  'if @stats.in_flight >= @settings.max_requests.to_i64' \
+  'if false && @stats.in_flight >= @settings.max_requests.to_i64' \
+  'max_requests: the third request was not refused' 1
+negative_control 'content-length before trailers' \
+  'if @phase == 1 && expected && !@suppress_body_check && @received != expected' \
+  'if false && @phase == 1 && expected && !@suppress_body_check && @received != expected' \
+  'trailer after short body: no MESSAGE_ERROR' 1
+negative_control 'request rejection after final response' \
+  'remote && code == Http3Error::REQUEST_REJECTED && !@final_seen' \
+  'remote && code == Http3Error::REQUEST_REJECTED' \
+  'reset after final head incorrectly marked unprocessed' 1
 
 echo '== negative control: malformed QPACK error scope'
 cp "$REPO/src/std/http3_session.iyi" "$WORK/broken/std/http3_session.iyi"

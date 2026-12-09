@@ -188,7 +188,7 @@ check_full() {
   check_line '^/panic: Http3Error H3_INTERNAL_ERROR$' '/panic ending as INTERNAL_ERROR' || return 1
   check_line '^request after the panic: status 200$' 'the next request on the same connection after the panic' || return 1
   check_line '^untrusted chain: QuicError code 298$' 'the untrusted chain as QuicError 0x100 plus alert 42' || return 1
-  check_line '^alternative authority on the wire: origin.example:44444 ' 'the alternative authority on the wire' || return 1
+  check_line '^alternative authority on the wire: localhost:44444 ' 'the alternative authority on the wire' || return 1
   check_line '^graceful stop: GOAWAY id 4, trickle 262144 bytes byte-exact, refused request made no stream, close 0x100 seen$' 'the graceful stop' || return 1
   check_line '^client abort: server resets_received 0x10c: [1-9][0-9]*$' 'the client abort counted at the server' || return 1
   check_line '^unknown uni stream type 0x21: stop_code 0x103 seen$' 'the unknown uni stream abandoned with 0x103' || return 1

@@ -267,12 +267,12 @@ def run(directory : String) : Nil
       check(client.stats.connections == 1 && client.stats.requests > 0, "client statistics")
       seen = client.get("/facts")
       check(seen.is_a?(Response) && seen.body.starts_with?("HTTP/3|127.0.0.1|127.0.0.1:#{server.local_port}|"), "dialled authority not sent: #{describe(seen)}")
-      alternative = "origin.example:44444"
-      aliased_result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic, alternative) do |aliased|
+      alternative = "localhost:44444"
+      aliased_result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic, alternative) do |aliased|
         check(aliased.authority == alternative, "alternative authority not reported: #{aliased.authority}")
         aliased_seen = aliased.get("/facts")
         check(aliased_seen.is_a?(Response) && aliased_seen.body.starts_with?("HTTP/3|127.0.0.1|#{alternative}|"), "alternative authority not sent: #{describe(aliased_seen)}")
-        puts "alternative authority on the wire: #{alternative} (dialled 127.0.0.1:#{server.local_port})"
+        puts "alternative authority on the wire: #{alternative} (dialled localhost:#{server.local_port})"
         nil
       end
       check(aliased_result.is_a?(QuicCloseInfo), "alternative connection did not finish: #{aliased_result}")

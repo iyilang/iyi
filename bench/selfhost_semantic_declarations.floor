@@ -300,6 +300,8 @@ src/iyi/testing.iyi 16
 src/iyi/thread.iyi 0
 src/std/acme.iyi 146
 src/std/aead.iyi 115
+src/std/alt_svc.iyi 78
+src/std/alt_svc_client.iyi 29
 src/std/annotations.iyi 7
 src/std/asn1.iyi 88
 src/std/atomic.iyi 23
@@ -347,8 +349,10 @@ src/std/heap.iyi 13
 src/std/hpack.iyi 102
 src/std/hpke.iyi 135
 src/std/html.iyi 10
-src/std/http.iyi 642
-src/std/http3.iyi 0
+src/std/http.iyi 660
+src/std/http3.iyi 139
+src/std/http3_frame.iyi 114
+src/std/http3_session.iyi 202
 src/std/http_proxy.iyi 5
 src/std/idna.iyi 56
 src/std/indexable.iyi 64
@@ -389,11 +393,13 @@ src/std/png.iyi 130
 src/std/process.iyi 116
 src/std/process.iyi@windows 118
 src/std/qpack.iyi 142
-src/std/quic.iyi 95
+src/std/quic.iyi 97
+src/std/quic_core.iyi 265
+src/std/quic_endpoint.iyi 123
 src/std/quic_packet.iyi 26
 src/std/quic_params.iyi 38
-src/std/quic_recovery.iyi 147
-src/std/quic_stream.iyi 161
+src/std/quic_recovery.iyi 148
+src/std/quic_stream.iyi 172
 src/std/random.iyi 72
 src/std/reference_storage.iyi 11
 src/std/regex.iyi 264
@@ -427,7 +433,7 @@ src/std/tls.iyi 808
 src/std/toml.iyi 221
 src/std/traits.iyi 18
 src/std/tuple.iyi 32
-src/std/udp.iyi 60
+src/std/udp.iyi 61
 src/std/unicode.iyi 182
 src/std/unit.iyi 10
 src/std/uri.iyi 87

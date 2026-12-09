@@ -35,10 +35,10 @@ end
 # The words a POSIX shell reads in `text`, which hosted puts on its link command line as written (an `ldflags:`, the
 # `$CC`): split at spaces, tabs and newlines; `'...'` is literal; `"..."` keeps its spaces and takes `\` before `$`,
 # a backquote, `"`, `\` and a newline; `\` outside quotes takes the next character as it is, and a `\` before a
-# newline joins the lines; a `#` that starts a word starts a comment to the end. What would ask the shell for more
-# than words - an expansion (`$`, a backquote, a `~` that starts a word, a glob), a redirection, a pipe, a list, a
-# subshell - or an unclosed quote is refused, as the reason. A glob is refused although the shell leaves one that
-# matches nothing as it is: whether it matches is the host's file system's to say.
+# newline joins the lines; a `#` that starts a word starts a comment to the end of its line. What would ask the shell
+# for more than words - an expansion (`$`, a backquote, a `~` that starts a word, a glob), a redirection, a pipe, a
+# list, a subshell - or an unclosed quote is refused, as the reason. A glob is refused although the shell leaves one
+# that matches nothing as it is: whether it matches is the host's file system's to say.
 pub def shell_words(text : String) : Array(String) | String
   words = [] of String
   word = [] of UInt8
@@ -52,7 +52,9 @@ pub def shell_words(text : String) : Array(String) | String
       word = [] of UInt8
       in_word = false
     elsif c == 35_u8 && !in_word
-      i = n
+      while i + 1 < n && text.byte_at(i + 1) != 10_u8
+        i += 1
+      end
     elsif c == 39_u8
       in_word = true
       i += 1

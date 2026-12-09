@@ -204,3 +204,19 @@ end
 puts GenParam(Int32).p_0
 puts GenParam(Int32).p_1
 puts GenParam(Int32).p_2
+
+# A metaclass's parents are its instance's superclass's metaclass, or Class (hosted MetaclassType#parents);
+# NoReturn implements every type (types.cr:1771-1773).
+def meta(a : T) : String forall T
+  {{ (T <= Class).stringify + (T <= Object).stringify + (T < A.class).stringify + (T <= Mo.class).stringify }}
+end
+
+puts meta(B)
+puts meta(A)
+puts meta(C)
+
+def no_return_paths : String
+  {{ (NoReturn <= Int32).stringify + (Int32 <= NoReturn).stringify + (NoReturn < A).stringify }}
+end
+
+puts no_return_paths

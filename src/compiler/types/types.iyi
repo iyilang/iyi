@@ -113,8 +113,16 @@ pub class VirtualMetaclassType < Type
     super(program, nil, "#{@instance_type.name}.class")
   end
 
-  def macro_answerable? : Bool
-    false
+  # Hosted VirtualMetaclassType#implements? (types.cr:3986-3988): its base type's metaclass's answer.
+  def macro_implements?(other : Type) : Bool?
+    base = @instance_type.base_type
+    return nil unless base.is_a?(ModuleType)
+    base.as(ModuleType).metaclass.macro_implements?(other)
+  end
+
+  def macro_same?(other : Type) : Bool
+    return true if object_id == other.object_id
+    other.is_a?(VirtualMetaclassType) && @instance_type.macro_same?(other.as(VirtualMetaclassType).instance_type)
   end
 
   def full_name : String
@@ -551,6 +559,12 @@ pub class GenericClassInstanceMetaclassType < MetaclassType
     @instance_type.as(GenericClassInstanceType)
   end
 
+  # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in
+  # (types.cr:3390-3407); this one holds the generic's metaclass instead, so its comparisons are refused.
+  def macro_answerable? : Bool
+    false
+  end
+
   # The class methods of a generic instance are the generic class's own (hosted
   # `delegate defs, macros, to: generic_type`, types.cr 3400).
   def defs : Hash(String, Array(Def))
@@ -577,6 +591,12 @@ pub class GenericModuleInstanceMetaclassType < MetaclassType
 
   def generic_instance_type : GenericModuleInstanceType
     @instance_type.as(GenericModuleInstanceType)
+  end
+
+  # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in
+  # (types.cr:3390-3407); this one holds the generic's metaclass instead, so its comparisons are refused.
+  def macro_answerable? : Bool
+    false
   end
 
   def full_name : String

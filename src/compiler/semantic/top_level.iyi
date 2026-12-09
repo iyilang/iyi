@@ -397,9 +397,10 @@ pub abstract class Type
     nil
   end
 
-  # Whether macro_implements? follows hosted's rules for this kind of type. A metaclass, an alias, a
-  # typedef, a type splat and an unresolved type are not: their comparisons are refused. A type
-  # parameter is: hosted's has no parents, so it implements only itself.
+  # Whether macro_implements? follows hosted's rules for this kind of type. An alias, a typedef, a type
+  # splat, an unresolved type and a generic instance's metaclass are not: their comparisons are refused.
+  # A type parameter is (hosted's has no parents, so it implements only itself), and so is a metaclass,
+  # whose parents are hosted's (its instance's superclass's metaclass, or Class).
   def macro_answerable? : Bool
     true
   end
@@ -1375,12 +1376,6 @@ end
 
 pub class MetaclassType < ClassType
   getter instance_type : Type
-
-  # A metaclass's parents are its instance's superclass's metaclass in hosted (MetaclassType#parents);
-  # the macro comparisons refuse it.
-  def macro_answerable? : Bool
-    false
-  end
 
   # iyi: as the hosted MetaclassType is a ClassType (types.cr), the metaclass records its superclass too.
   # iyi: a metaclass is abstract when its instance type is (hosted MetaclassType delegates abstract?, types.cr 3310).
@@ -3937,6 +3932,10 @@ pub class SemanticProgram < NonGenericModuleType
         # Hosted interpreter.cr:555-568: a type reads as TypeNode.new(type), which `<`, `<=` and `nilable?` ask.
         node = TypeNode.new(found.as(ModuleType).macro_scope_name)
         node.facts = found.as(ModuleType).macro_name_facts
+        node
+      elsif found.is_a?(NoReturnType) || found.is_a?(VoidType)
+        node = TypeNode.new(found.to_s)
+        node.facts = found.macro_name_facts
         node
       end
     end

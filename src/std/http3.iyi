@@ -89,18 +89,25 @@ pub alias QuicCloseInfo = Std::QuicCore::QuicCloseInfo
 class H3Connection
   getter session : Http3Session
   getter transport : QuicConnection
-  property cancel_at_close : Bool
   @probe_tasks : Int32
 
-  def initialize(@transport : QuicConnection, server : Bool, @settings : Http3Settings, @stats : Http3Stats)
-    @session = Http3Session.new(server, @settings, @stats)
+  def initialize(@transport : QuicConnection, @server : Bool, @settings : Http3Settings, @stats : Http3Stats)
+    @session = Http3Session.new(@server, @settings, @stats)
     @control_bell = QuicBell.new
     @encoder_bell = QuicBell.new
     @decoder_bell = QuicBell.new
     @watchdog_bell = QuicBell.new
-    @exchanges = {} of UInt64 => H3Exchange
-    @cancel_at_close = false
+    @exchanges = Hash(UInt64, H3Exchange).new
+    @control_writing = false
     @probe_tasks = 0
+  end
+
+  def server? : Bool
+    @server
+  end
+
+  def control_flushed? : Bool
+    !@control_writing && !@session.pending_control?
   end
 
   def changed : Nil
@@ -175,10 +182,7 @@ class H3Connection
       end
       record_close
       wake_all
-      # A stop past drain_ms leaves the group early: each task still running is
-      # cancelled, so its blocking calls answer Cancelled and the connection ends.
-      return if @cancel_at_close
-      0
+      return
     end
   end
 
@@ -251,10 +255,22 @@ class H3Connection
   # Writes what the session queues on one of our critical streams, in the order
   # it was queued, and parks on the bell until `changed` rings it.
   private def pump(stream : QuicStream, kind : Int32, bell : QuicBell) : Nil
+    stream.notify(bell)
     while !@transport.closed?
+      if stream.stop_code
+        fail(Http3Error.new(Http3Error::CLOSED_CRITICAL_STREAM, "the peer stopped an HTTP/3 critical stream"))
+        break
+      end
       bytes = take(kind)
       unless bytes.empty?
-        break unless stream.write(bytes).nil?
+        @control_writing = true if kind == 0
+        written = stream.write(bytes)
+        @control_writing = false if kind == 0
+        if written.is_a?(QuicError)
+          fail(Http3Error.new(Http3Error::CLOSED_CRITICAL_STREAM, "the peer stopped an HTTP/3 critical stream")) unless @transport.closed?
+          break
+        end
+        break if written.is_a?(Cancelled)
         next
       end
       break if bell.wait.is_a?(Cancelled)
@@ -298,7 +314,7 @@ class H3Connection
         nearest = deadline
       end
     end
-    overdue.each { |exchange| exchange.reset(Http3Error::REQUEST_REJECTED) }
+    overdue.each { |exchange| exchange.expire_head }
     return nil unless pending
     left = nearest - now
     left < 1_i64 ? 1 : left.to_i32
@@ -333,7 +349,13 @@ class H3Connection
       end
       result = @session.uni_input(stream.id, bytes, bytes.empty?)
       changed
-      wake_exchanges if result.is_a?(Http3GoAway)
+      if result.is_a?(Http3GoAway)
+        unless server?
+          @exchanges.each { |_, exchange| exchange.reject_unprocessed }
+          @transport.interrupt_opens
+        end
+        wake_exchanges
+      end
       @session.take_unblocked.each do |id|
         exchange = @exchanges[id]?
         exchange.wake if exchange
@@ -562,6 +584,7 @@ class H3Exchange
     @ended = false
     @bell = QuicBell.new
     @failure = nil
+    @stream.notify(@bell)
   end
 
   # Whether the head is still to be read and no error has ended the exchange.
@@ -573,12 +596,26 @@ class H3Exchange
     @bell.ring_all
   end
 
+  def reject_unprocessed : Nil
+    return unless @connection.session.unprocessed?(@id)
+    return unless @failure.nil?
+    @failure = Http3Error.new(Http3Error::REQUEST_REJECTED, "request was not processed before GOAWAY", false, true, true)
+    reset(Http3Error::REQUEST_CANCELLED)
+  end
+
+  def expire_head : Nil
+    return unless @failure.nil?
+    @failure = Http3Error.new(Http3Error::REQUEST_REJECTED, "the request head did not arrive within header_timeout_ms", false)
+    reset(Http3Error::REQUEST_REJECTED)
+  end
+
   # A stream error resets the stream and stops the peer's sending on it. The
   # session drops this id's state with it.
   def reset(code : UInt64) : Nil
     @stream.reset(code)
     @stream.stop_sending(code)
     @connection.session.abandon(@id)
+    wake
     @connection.changed
   end
 
@@ -587,7 +624,7 @@ class H3Exchange
   def stop(code : UInt64) : Nil
     @stream.stop_sending(code)
     @connection.session.abandon(@id)
-    nil
+    wake
   end
 
   # Reads or resumes the message once and folds what it produced into this
@@ -597,12 +634,21 @@ class H3Exchange
     if @message.blocked?
       waited = @bell.wait
       return waited if waited.is_a?(Cancelled)
+      failure = @failure
+      return failure if failure
+      if code = @stream.reset_code
+        return read_error(QuicError.new("peer reset the stream", code))
+      end
       return closed_error("the connection closed while a request waited for QPACK") if @connection.transport.closed?
       result = @message.resume
     else
       bytes = @stream.read(16384)
       return bytes if bytes.is_a?(Cancelled)
-      return read_error(bytes) if bytes.is_a?(QuicError)
+      if bytes.is_a?(QuicError)
+        failure = @failure
+        return failure if failure
+        return read_error(bytes)
+      end
       result = @message.input(bytes, bytes.empty?)
     end
     @connection.changed
@@ -611,7 +657,9 @@ class H3Exchange
       if result.connection
         @connection.fail(result)
       else
-        reset(result.code || Http3Error::MESSAGE_ERROR)
+        code = result.code || Http3Error::MESSAGE_ERROR
+        code = Http3Error::REQUEST_CANCELLED if !@connection.server? && result.unprocessed
+        reset(code)
       end
       return result
     end
@@ -758,8 +806,8 @@ pub class Http3Server
       @next_key = key + 1
       connection = H3Connection.new(transport, true, @settings, @stats)
       @live[key] = connection
+      defer @live.delete(key)
       connection.serve(handler)
-      @live.delete(key)
       nil
     end
   end
@@ -779,7 +827,6 @@ pub class Http3Server
       break if left <= 0_i64
       break if @drain.wait(10).is_a?(Cancelled)
     end
-    connections.each { |connection| connection.cancel_at_close = true }
     connections.each { |connection| connection.transport.close(Http3Error::NO_ERROR, "") }
     @server.stop
     ended = Time.monotonic.total_milliseconds.to_i64 + 500_i64

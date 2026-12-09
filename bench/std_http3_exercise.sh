@@ -201,7 +201,7 @@ check_full() {
   check_line '^close-wake \(idle timeout, adapter\): PASS$' 'the idle close-wake on the adapter connection' || return 1
   check_line '^close-wake \(server closes, client QPACK wait\): Http3Error .+ ms after the server closed: PASS$' 'the client request waiting on QPACK woken by the server close' || return 1
   check_line '^GOAWAY wakes a request waiting on QPACK: Http3Error H3_REQUEST_REJECTED unprocessed, [0-9]+ ms after the GOAWAY and [0-9]+ ms before the server closed: PASS$' 'the GOAWAY wake of a request waiting on QPACK' || return 1
-  check_line '^unprocessed request parked across the close: Http3Error H3_REQUEST_REJECTED unprocessed, [0-9]+ ms after the server closed: PASS$' 'the unprocessed request parked across the close' || return 1
+  check_line '^unprocessed request waiting for stream credit: Http3Error H3_REQUEST_REJECTED unprocessed, [0-9]+ ms after the GOAWAY: PASS$' 'the unprocessed request waiting for stream credit' || return 1
   check_line '^client writer parked on credit \(client closes\): .+ after [0-9]+ ms, bound 1300; the handler read 65536 of 2097152 bytes: PASS$' 'the client writer parked on credit, client closes' || return 1
   check_line '^client writer parked on credit \(server closes\): .+ after [0-9]+ ms, bound 1300; the handler read 65536 of 2097152 bytes: PASS$' 'the client writer parked on credit, server closes' || return 1
   check_line '^client writer parked on credit \(idle timeout\): .+ after [0-9]+ ms, bound 3300; the handler read 65536 of 2097152 bytes: PASS$' 'the client writer parked on credit, idle timeout' || return 1
@@ -338,11 +338,11 @@ python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-close/std/http3.iyi" <<'PY' ||
 import sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
-old = '      record_close\n      wake_all\n'
-new = '      record_close\n      @control_bell.ring_all\n      @encoder_bell.ring_all\n      @decoder_bell.ring_all\n      @watchdog_bell.ring_all\n'
-if source.count(old) != 2:
-    raise SystemExit('dispatcher-end wake mutation sites missing or ambiguous')
-Path(sys.argv[2]).write_text(source.replace(old, new))
+notify = '    @stream.notify(@bell)\n'
+wake = '    @watchdog_bell.ring_all\n    wake_exchanges\n'
+if source.count(notify) != 1 or source.count(wake) != 1:
+    raise SystemExit('exchange notify or dispatcher wake mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(notify, '').replace(wake, '    @watchdog_bell.ring_all\n'))
 PY
 IYI_PATH="$WORK/broken-close${PSEP}$IYI_PATH" build_exercise close "$WORK/broken-close-exercise" || abort 'broken close-wake copy did not compile'
 start_job close job_negative close "$WORK/broken-close-exercise" 'ASSERTION FAILED: close-wake (server closes, client QPACK wait): the parked call did not return within' 'exchange bells not rung at dispatcher end: close-wake (server closes, client QPACK wait): the parked call did not return within' '== negative control: the adapter skips the exchange bells when the dispatcher ends'

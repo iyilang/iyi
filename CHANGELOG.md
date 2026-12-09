@@ -2153,6 +2153,22 @@
 
 ### Fixed
 
+- **A type declared with its module's own name is no longer taken for the
+  module.** In a package, `pub struct Fraction` in `module fraction` drew
+  the moved-package-path warning (SPEC.md III.7) on its own declaration -
+  "`Fraction` is `Repro::Fraction`" - and `iyi fix` rewrote it to `pub
+  struct Repro::Fraction`, after which every file importing
+  `fraction::{Fraction}` failed. The same happened to a class's superclass
+  named like its module (`class Gadget < Widget` in `module widget`). The
+  deprecation check on a class declaration looked the declared name and
+  its superclass up again from the root, where the moved package module
+  answered; it now reads the types the declaration resolved, so such a
+  file builds with no warning and `iyi fix` leaves it alone, while a real
+  old-spelling reference such as `::Fraction::Fraction` still warns and is
+  still rewritten. The deprecated-superclass warning now also reaches a
+  class declared inside a namespace, which the root lookup never found
+  (#318, reported by @Lillevang).
+
 - **The reach-verdict cache retains entries for the expanded std library.**
   Its rotation budget now covers 16 modules per build instead of 12; 14
   modules currently carry `@[SafeReach]` claims. The cache rotation exercise

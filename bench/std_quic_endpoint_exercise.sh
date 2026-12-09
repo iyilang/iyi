@@ -241,6 +241,79 @@ if ! grep -qF 'duplex response lost wake' "$WORK/broken-duplex.out"; then
 fi
 echo 'duplex wake mutation rejected at expected assertion'
 
+# A bell registered after the stream already saw STOP_SENDING must still ring on the later RESET_STREAM.
+mkdir -p "$WORK/broken-register/std"
+python3 - "$REPO/src/std/quic_endpoint.iyi" "$WORK/broken-register/std/quic_endpoint.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '    @connection.core.notify_stream(@id, bell)\n    bell.ring_all if @local_reset || @local_stop || reset_code || stop_code\n'
+new = '    if @local_reset || @local_stop || reset_code || stop_code\n      bell.ring_all\n    else\n      @connection.core.notify_stream(@id, bell)\n    end\n'
+if source.count(old) != 1:
+    raise SystemExit('late registration mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/broken-register${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-register-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-register.build.log" 2>&1 || {
+  echo 'late registration mutation build failed'
+  tail -40 "$WORK/broken-register.build.log"
+  exit 1
+}
+if python3 -c 'import subprocess,sys; p=subprocess.run(sys.argv[1:],timeout=15); sys.exit(p.returncode)' "$WORK/broken-register-exercise" "$WORK/pki" q1-stop-then-reset-only >"$WORK/broken-register.out" 2>&1; then
+  echo 'late registration mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'notify: peer RESET_STREAM after registration did not ring within 1000 ms' "$WORK/broken-register.out"; then
+  echo 'late registration mutation failed at the wrong assertion'
+  cat "$WORK/broken-register.out"
+  exit 1
+fi
+echo 'late registration mutation rejected at expected assertion'
+
+echo '== retention after 500 exchanges (built with -Diyi_quic_open_count)'
+"$IYI" build -Diyi_quic_open_count -o "$WORK/retention-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/retention.build.log" 2>&1 || {
+  echo 'retention exercise build failed'
+  tail -40 "$WORK/retention.build.log"
+  exit 1
+}
+"$WORK/retention-exercise" "$WORK/pki" q2-retention-only >"$WORK/retention.out" 2>&1 || {
+  echo 'retention exercise failed'
+  cat "$WORK/retention.out"
+  exit 1
+}
+if ! grep -qF 'F12 retention after 500 exchanges: PASS' "$WORK/retention.out"; then
+  echo 'retention exercise missing pass line'
+  cat "$WORK/retention.out"
+  exit 1
+fi
+echo 'retention after 500 exchanges passed'
+
+# A release that keeps a released stream's ids must fail the retention check.
+mkdir -p "$WORK/broken-release/std"
+python3 - "$REPO/src/std/quic_core.iyi" "$WORK/broken-release/std/quic_core.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '    @stream_bells.delete(id)\n    @stream_watchers.delete(id)\n    forget_stream(id)\n    @released_streams << id\n'
+if source.count(old) != 1:
+    raise SystemExit('release mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, ''))
+PY
+IYI_PATH="$WORK/broken-release${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/broken-release-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-release.build.log" 2>&1 || {
+  echo 'release mutation build failed'
+  tail -40 "$WORK/broken-release.build.log"
+  exit 1
+}
+if "$WORK/broken-release-exercise" "$WORK/pki" q2-retention-only >"$WORK/broken-release.out" 2>&1; then
+  echo 'release mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'tracked stream ids' "$WORK/broken-release.out"; then
+  echo 'release mutation failed at the wrong assertion'
+  cat "$WORK/broken-release.out"
+  exit 1
+fi
+echo 'release mutation rejected at expected assertion'
+
 echo '== aioquic interoperability'
 QUIC_PYTHON="${QUIC_PYTHON:-python3}"
 if ! command -v "$QUIC_PYTHON" >/dev/null 2>&1 || ! "$QUIC_PYTHON" -c 'import aioquic' >/dev/null 2>&1; then

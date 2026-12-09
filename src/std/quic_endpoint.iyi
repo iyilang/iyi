@@ -117,6 +117,7 @@ class QuicNetwork
   end
 
   def flush(connection : QuicConnection, now : Int64) : Nil
+    connection.reap_released_streams
     @outgoing.clear
     connection.core.transmit(now, @outgoing)
     @outgoing.each do |packet|
@@ -156,8 +157,8 @@ pub class QuicConnection
     @close_deadline = nil.as(Int64?)
     @close_flush_handshake = false
     @open_generation = 0_u64
-    @stream_ids = [] of UInt64
-    @write_ids = [] of UInt64
+    @stream_ids = Hash(UInt64, Bool).new
+    @write_ids = Hash(UInt64, Bool).new
   end
 
   def server? : Bool
@@ -213,7 +214,7 @@ pub class QuicConnection
       opened = @core.open_stream(bidi)
       return opened if opened.is_a?(QuicError)
       if opened.is_a?(UInt64)
-        @stream_ids << opened unless @stream_ids.includes?(opened)
+        @stream_ids[opened] = true
         bell.ring
         return QuicStream.new(self, opened)
       end
@@ -233,7 +234,7 @@ pub class QuicConnection
       accepted = @core.accept_stream
       return accepted if accepted.is_a?(QuicError)
       if accepted.is_a?(UInt64)
-        @stream_ids << accepted unless @stream_ids.includes?(accepted)
+        @stream_ids[accepted] = true
         bell.ring
         return QuicStream.new(self, accepted)
       end
@@ -254,31 +255,52 @@ pub class QuicConnection
   end
 
   protected def note_stream_write(id : UInt64) : Nil
-    @write_ids << id unless @write_ids.includes?(id)
+    @write_ids[id] = true
   end
 
+  protected def reap_released_streams : Nil
+    while id = @core.take_released_stream
+      @stream_ids.delete(id)
+      @write_ids.delete(id)
+    end
+  end
+
+  private def pending_write : UInt64 | QuicError | Nil
+    @write_ids.each do |id, present|
+      drained = @core.stream_send_acknowledged?(id)
+      return drained if drained.is_a?(QuicError)
+      return id unless drained
+    end
+    nil
+  end
+
+  {% if flag?(:iyi_quic_open_count) %}
+    def test_retained_stream_bytes : Int64
+      @core.test_retained_stream_bytes
+    end
+
+    def test_tracked_stream_ids : Int32
+      reap_released_streams
+      @stream_ids.size + @core.test_tracked_stream_ids
+    end
+  {% end %}
+
   def drain(ms : Int32) : Bool | Cancelled
+    reap_released_streams
     duration = ms > 0 ? ms.to_i64 * 1000000_i64 : 0_i64
     deadline = QuicNetwork.now + duration
-    index = 0
-    while index < @write_ids.size
+    loop do
       return false if closed?
-      id = @write_ids[index]
-      drained = @core.stream_send_acknowledged?(id)
-      return false if drained.is_a?(QuicError)
-      if drained
-        index = index + 1
-        next
-      end
+      id = pending_write
+      return false if id.is_a?(QuicError)
+      return true unless id
       remaining = deadline - QuicNetwork.now
       return false if remaining <= 0_i64
       milliseconds = remaining // 1000000_i64
       milliseconds = milliseconds + 1_i64 if remaining % 1000000_i64 != 0_i64
       waited = @core.stream_bell(id).wait(milliseconds.to_i32)
       return waited if waited.is_a?(Cancelled)
-      index = 0
     end
-    true
   end
 
   # Automatic close waits for acknowledged stream writes within the linger.
@@ -296,13 +318,14 @@ pub class QuicConnection
   def close(code : UInt64 = 0_u64, reason : String = "") : Nil
     return if closed?
     @close_request = {code, reason}
+    reap_released_streams
     @close_flush_handshake = @write_ids.empty?
     linger = @close_linger_ms > 0 ? @close_linger_ms.to_i64 * 1000000_i64 : 0_i64
     @close_deadline = QuicNetwork.now + linger
     @core.accept_bell.ring_all
     @core.open_bell.ring_all
     @core.end_stream_notifications
-    @stream_ids.each { |id| @core.stream_bell(id).ring_all }
+    @stream_ids.each { |id, present| @core.stream_bell(id).ring_all }
     @wake.ring
   end
 
@@ -350,12 +373,15 @@ pub class QuicStream
     @connection.core.peer_stop_code(@id)
   end
 
+  # Registers the bell for the stream's next lifecycle event. An event that has
+  # already happened rings the bell at once, and so does an ended connection.
   def notify(bell : QuicBell) : Nil
-    if @connection.closed? || @local_reset || @local_stop || reset_code || stop_code
+    if @connection.closed?
       bell.ring_all
-    else
-      @connection.core.notify_stream(@id, bell)
+      return
     end
+    @connection.core.notify_stream(@id, bell)
+    bell.ring_all if @local_reset || @local_stop || reset_code || stop_code
   end
 
   def read(max : Int32 = 65536) : Array(UInt8) | QuicError | Cancelled

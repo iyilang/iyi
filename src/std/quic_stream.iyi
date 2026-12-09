@@ -163,6 +163,19 @@ pub class SendBuffer
     @abandoned = true
   end
 
+  def release : Nil
+    @base = @base + @bytes.size.to_u64
+    @bytes = [] of UInt8
+    @states = [] of UInt8
+    @head = 0
+  end
+
+  {% if flag?(:iyi_quic_open_count) %}
+    def retained_bytes : Int32
+      @bytes.size
+    end
+  {% end %}
+
   def done? : Bool
     @fin_acked && @head == @states.size
   end
@@ -239,6 +252,7 @@ pub class RecvBuffer
   @tail : RecvChunk?
   @credit : Credit
   @reset : Bool
+  getter abandoned : Bool
 
   def initialize(window : UInt64 = 262144_u64)
     @head = nil
@@ -248,6 +262,7 @@ pub class RecvBuffer
     @consumed = 0_u64
     @final_size = nil
     @reset = false
+    @abandoned = false
   end
 
   def limit : UInt64
@@ -284,6 +299,10 @@ pub class RecvBuffer
     last = offset + data.size.to_u64
     @final_size = last if fin
     @highest = last if last > @highest
+    if @abandoned
+      @consumed = @highest
+      return nil
+    end
     return nil if @reset
     position = offset > @consumed ? offset : @consumed
     return nil if position >= last
@@ -366,6 +385,25 @@ pub class RecvBuffer
     chunk = @head
     !!(chunk && chunk.offset == @consumed)
   end
+
+  def abandon : Nil
+    @abandoned = true
+    @consumed = @highest
+    @head = nil
+    @tail = nil
+  end
+
+  {% if flag?(:iyi_quic_open_count) %}
+    def retained_bytes : Int32
+      size = 0
+      chunk = @head
+      while chunk
+        size = size + chunk.remaining
+        chunk = chunk.next
+      end
+      size
+    end
+  {% end %}
 
   def finished? : Bool
     final_size = @final_size
@@ -464,6 +502,7 @@ pub class StreamRecord
   end
 
   def retire : Nil
+    @send.release
     @retired = true
   end
 end
@@ -685,6 +724,25 @@ pub class StreamTable
     nil
   end
 
+  def retire_local(id : UInt64) : QuicError?
+    record = @streams[id]?
+    return QuicError.new("local stream is not open", QuicError::STREAM_STATE_ERROR) unless record && StreamId.local?(id, @server)
+    return nil if record.retired
+    if (record.can_recv && !record.recv.finished?) || (record.can_send && !record.send.done? && !record.reset_acked)
+      return QuicError.new("local stream is not closed", QuicError::STREAM_STATE_ERROR)
+    end
+    record.retire
+    nil
+  end
+
+  {% if flag?(:iyi_quic_open_count) %}
+    def retained_stream_bytes : Int64
+      size = [0_i64]
+      @streams.each { |id, record| size[0] = size[0] + record.send.retained_bytes.to_i64 + record.recv.retained_bytes.to_i64 }
+      size[0]
+    end
+  {% end %}
+
   def max_streams_update : Tuple(Bool, UInt64)?
     bidi = @pending_bidi_update
     if bidi
@@ -707,9 +765,11 @@ pub class StreamTable
     last = offset + bytes.size.to_u64
     delta = last > record.recv.highest ? last - record.recv.highest : 0_u64
     return QuicError.new("connection flow control exceeded", QuicError::FLOW_CONTROL_ERROR) if delta > @recv_connection.limit - @recv_highest
+    old_consumed = record.recv.consumed
     error = record.recv.insert(offset, bytes, fin)
     return error if error
     @recv_highest = @recv_highest + delta
+    @recv_consumed = @recv_consumed + record.recv.consumed - old_consumed
     nil
   end
 
@@ -720,6 +780,7 @@ pub class StreamTable
     return error if error
     delta = final_size > record.recv.highest ? final_size - record.recv.highest : 0_u64
     return QuicError.new("connection flow control exceeded", QuicError::FLOW_CONTROL_ERROR) if delta > @recv_connection.limit - @recv_highest
+    return nil if record.retired
     old_consumed = record.recv.consumed
     error = record.recv.reset(final_size)
     return error if error
@@ -732,6 +793,7 @@ pub class StreamTable
   def receive_stop(id : UInt64, code : UInt64) : QuicError?
     record = peer_stream(id, 5_u64)
     return record if record.is_a?(QuicError)
+    return nil if record.retired
     record.record_stop(code)
     nil
   end
@@ -742,6 +804,15 @@ pub class StreamTable
     bytes = record.recv.read(max)
     @recv_consumed = @recv_consumed + bytes.size.to_u64
     bytes
+  end
+
+  def stop_receiving(id : UInt64) : QuicError?
+    record = @streams[id]?
+    return QuicError.new("stream cannot be stopped", QuicError::STREAM_STATE_ERROR) unless record && record.can_recv
+    previous = record.recv.consumed
+    record.recv.abandon
+    @recv_consumed = @recv_consumed + record.recv.consumed - previous
+    nil
   end
 
   def stream_credit_update(id : UInt64) : UInt64?

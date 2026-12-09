@@ -358,7 +358,7 @@ src/std/heap.iyi 11
 src/std/hpack.iyi 95
 src/std/hpke.iyi 118
 src/std/html.iyi 12
-src/std/http.iyi 549
+src/std/http.iyi 550
 # file shrank: the file holds 108 declarations and every one agrees; this row was 112, written before master had any src/std/http3.iyi
 src/std/http3.iyi 108
 src/std/http3_frame.iyi 98

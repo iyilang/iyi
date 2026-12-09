@@ -345,7 +345,7 @@ src/std/heap.iyi 17
 src/std/hpack.iyi 107
 src/std/hpke.iyi 125
 src/std/html.iyi 18
-src/std/http.iyi 690
+src/std/http.iyi 693
 src/std/http3.iyi 164
 src/std/http3_frame.iyi 108
 src/std/http3_session.iyi 196

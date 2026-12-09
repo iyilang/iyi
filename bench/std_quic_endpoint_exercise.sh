@@ -380,6 +380,60 @@ if ! grep -qE 'tracked stream ids|F12 stored bell after released read' "$WORK/br
 fi
 echo 'release mutation rejected at expected assertion'
 
+# The F12 retention check must fail when a released stream keeps its bell.
+mkdir -p "$WORK/broken-retention-bell/std"
+python3 - "$REPO/src/std/quic_core.iyi" "$WORK/broken-retention-bell/std/quic_core.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '    return @retired_stream_bell if stream_retired?(id)\n'
+if source.count(old) != 1:
+    raise SystemExit('retention bell mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, ''))
+PY
+IYI_PATH="$WORK/broken-retention-bell${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/broken-retention-bell-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-retention-bell.build.log" 2>&1 || {
+  echo 'retention bell mutation build failed'
+  tail -40 "$WORK/broken-retention-bell.build.log"
+  exit 1
+}
+if "$WORK/broken-retention-bell-exercise" "$WORK/pki" q2-retention-only >"$WORK/broken-retention-bell.out" 2>&1; then
+  echo 'retention bell mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'F12 stored bell after released read' "$WORK/broken-retention-bell.out"; then
+  echo 'retention bell mutation failed at the wrong assertion'
+  cat "$WORK/broken-retention-bell.out"
+  exit 1
+fi
+echo 'retention stored-bell mutation rejected at expected assertion'
+
+# The F12 write-tracking check must fail when a finish after release re-tracks the id.
+mkdir -p "$WORK/broken-write-tracking/std"
+python3 - "$REPO/src/std/quic_endpoint.iyi" "$WORK/broken-write-tracking/std/quic_endpoint.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '    @write_ids[id] = true unless @core.stream_retired?(id)\n'
+if source.count(old) != 1:
+    raise SystemExit('write tracking mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, '    @write_ids[id] = true\n'))
+PY
+IYI_PATH="$WORK/broken-write-tracking${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/broken-write-tracking-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-write-tracking.build.log" 2>&1 || {
+  echo 'write tracking mutation build failed'
+  tail -40 "$WORK/broken-write-tracking.build.log"
+  exit 1
+}
+if "$WORK/broken-write-tracking-exercise" "$WORK/pki" q2-retention-only >"$WORK/broken-write-tracking.out" 2>&1; then
+  echo 'write tracking mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'F12 write tracking after released finish' "$WORK/broken-write-tracking.out"; then
+  echo 'write tracking mutation failed at the wrong assertion'
+  cat "$WORK/broken-write-tracking.out"
+  exit 1
+fi
+echo 'write tracking mutation rejected at expected assertion'
+
 echo '== aioquic interoperability'
 QUIC_PYTHON="${QUIC_PYTHON:-python3}"
 if ! command -v "$QUIC_PYTHON" >/dev/null 2>&1 || ! "$QUIC_PYTHON" -c 'import aioquic' >/dev/null 2>&1; then

@@ -1439,14 +1439,91 @@ describe "Semantic: a package's modules, one name in every build" do
 
   # The old name is answered only where a lookup reaches the root, as it was:
   # a generic's own `T` stops the walk there, so a package module `t.iyi`
-  # does not become what `T` means inside `Box(T)`.
-  it "leaves a type parameter named like a package module alone" do
+  # does not become what `T` means inside `Box(T)`. And a type declared with
+  # its module's own name is a type in that module, `Repro::Fraction::Fraction`,
+  # not the module by its old spelling: the warning landed on the declaration,
+  # and `iyi fix` turned it into `struct Repro::Fraction`, which broke every
+  # importer (#318).
+  it "leaves a type parameter or a type named like a package module alone" do
     with_tempdir("iyi_package_type_parameter") do
       File.write("iyi.mod", "module example.test/x/kit\n")
       File.write("t.iyi", "module t\n\npub def one : Int32\n  1\nend\n")
       File.write("inside.iyi", "module inside\n\nimport t\n\nclass Box(T)\n  def get(x : T) : T\n    x\n  end\nend\n")
       _, compiler = compile_iyi_package_file("inside.iyi")
       compiler.warnings.infos.join.should_not contain("`T` is")
+    end
+
+    with_tempdir("iyi_package_own_name") do
+      File.write("iyi.mod", "module repro\n")
+      File.write("fraction.iyi", <<-IYI)
+        module fraction
+
+        pub struct Fraction
+          ONE = 1
+
+          def initialize(@top : Int32)
+          end
+
+          def top : Int32
+            @top
+          end
+
+          def self.one : Fraction
+            Fraction.new(Fraction::ONE)
+          end
+        end
+        IYI
+      File.write("widget.iyi", <<-IYI)
+        module widget
+
+        pub abstract class Widget
+        end
+
+        pub class Gadget < Widget
+        end
+        IYI
+      File.write("counter.iyi", "module counter\n\npub class Counter\n  def initialize(@n : Int32)\n  end\nend\n")
+      File.write("box.iyi", <<-IYI)
+        module box
+
+        pub trait Show
+          abstract def show : Int32
+        end
+
+        pub struct Box(T)
+          def initialize(@value : T)
+          end
+        end
+
+        impl Show for Box(T) forall T
+          def show : Int32
+            1
+          end
+        end
+        IYI
+      File.write("main.iyi", <<-IYI)
+        import fraction::{Fraction}
+        import widget::{Gadget}
+        import counter::{Counter}
+        import box::{Box, Show}
+
+        Fraction.one.top
+        Gadget.new
+        Counter.new(2)
+        Box.new(1).show
+        IYI
+      # Each file as the one built, as `iyi check` and `iyi fix` build it.
+      {"main.iyi", "fraction.iyi", "widget.iyi", "counter.iyi", "box.iyi"}.each do |file|
+        _, compiler = compile_iyi_package_file(file)
+        compiler.warnings.infos.join.should_not contain("` is `Repro::")
+      end
+
+      # The module by its old spelling is still the one the warning is for.
+      File.write("old.iyi", "import fraction\n\n::Fraction::Fraction.one\n")
+      _, compiler = compile_iyi_package_file("old.iyi")
+      report = compiler.warnings.reports.first.as(Iyi::TypeException)
+      report.message.to_s.should contain("`::Fraction::Fraction` is `::Repro::Fraction::Fraction`")
+      report.suggestion.should eq("::Repro::Fraction")
     end
   end
 end

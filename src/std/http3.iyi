@@ -614,15 +614,18 @@ pub class Http3Client
   end
 
   # One connection to *host*, which the block uses inside. The addresses are
-  # tried in IyiSocket.attempt_order, one at a time.
-  def self.connect(host : String, port : Int32 = 443, tls : TlsConfig = HTTP.tls_config, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new, &block : Http3Client -> Nil) : QuicCloseInfo | QuicError | DnsError | Cancelled
+  # tried in IyiSocket.attempt_order, one at a time. `authority`, when given, is
+  # the `:authority` of every request on the connection, verbatim, as an Alt-Svc
+  # alternative needs; the dial address, SNI and certificate checks stay on `host`.
+  def self.connect(host : String, port : Int32 = 443, tls : TlsConfig = HTTP.tls_config, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new, authority : String? = nil, &block : Http3Client -> Nil) : QuicCloseInfo | QuicError | DnsError | Cancelled
     raise "HTTP/3 requires at least three unidirectional streams" if quic.max_streams_uni < 3_u64
     addresses = IyiSocket.resolve(host)
     return addresses if addresses.is_a?(DnsError) || addresses.is_a?(Cancelled)
     copied = tls.dup
     copied.alpn = ["h3"]
     named = host.includes?(":") ? "[#{host}]" : host
-    authority = port == 443 ? named : "#{named}:#{port}"
+    chosen = port == 443 ? named : "#{named}:#{port}"
+    chosen = authority if authority
     last = QuicError.new("HTTP/3 connect to #{host}: no address to try")
     IyiSocket.attempt_order(addresses).each do |address|
       started = false
@@ -630,7 +633,7 @@ pub class Http3Client
         started = true
         stats = Http3Stats.new
         connection = H3Connection.new(transport, false, settings, stats)
-        connection.run_client(Http3Client.new(connection, authority, stats), block)
+        connection.run_client(Http3Client.new(connection, chosen, stats), block)
       end
       return result if started || result.is_a?(Cancelled) || result.is_a?(QuicCloseInfo)
       last = result

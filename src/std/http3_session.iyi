@@ -47,6 +47,7 @@ pub class Http3Stats
   property responses : Int32
   property rejected : Int32
   property peak_in_flight : Int32
+  property in_flight : Int32
   property resets_sent : Hash(UInt64, Int32)
   property resets_received : Hash(UInt64, Int32)
   property close_sent : UInt64?
@@ -66,6 +67,7 @@ pub class Http3Stats
     @responses = 0
     @rejected = 0
     @peak_in_flight = 0
+    @in_flight = 0
     @resets_sent = {} of UInt64 => Int32
     @resets_received = {} of UInt64 => Int32
     @close_sent = nil
@@ -376,6 +378,7 @@ pub class Http3Session
   def initialize(@server : Bool, @settings : Http3Settings = Http3Settings.new, @stats : Http3Stats = Http3Stats.new)
     @peer_settings = nil
     @streams = {} of UInt64 => PeerUniStream
+    @active_requests = {} of UInt64 => Bool
     @max_field_section_size = @settings.max_field_section_size
     @qpack_max_table_capacity = @settings.qpack_max_table_capacity
     @qpack_blocked_streams = @settings.qpack_blocked_streams
@@ -558,7 +561,7 @@ pub class Http3Session
     end
     highest = @highest_request
     @highest_request = id if highest.nil? || id > highest
-    @stats.requests = @stats.requests + 1
+    track_request(id)
     Http3Message.new(id, self, true, false, @max_field_section_size)
   end
 
@@ -569,11 +572,15 @@ pub class Http3Session
     unless may_request?
       return Http3Error.new(Http3Error::REQUEST_REJECTED, "connection is going away", false, false, true)
     end
-    @stats.requests = @stats.requests + 1
+    track_request(id)
     Http3Message.new(id, self, false, head, @max_field_section_size)
   end
 
   def encode_head(id : UInt64, fields : Array(HeaderField)) : Array(UInt8)
+    if @server
+      status = HTTPFields.answer_status(fields)
+      @stats.responses = @stats.responses + 1 if status && (status < 100 || status >= 200)
+    end
     before = @encoder.insert_count
     section = @encoder.encode(id, fields)
     @stats.qpack_inserts = @stats.qpack_inserts + (@encoder.insert_count - before).to_i32
@@ -627,18 +634,13 @@ pub class Http3Session
   def abandon(id : UInt64) : Nil
     @decoder.cancel_stream(id)
     collect_decoder
-    close_stream(id)
+    clear_blocked(id)
   end
 
   def close_stream(id : UInt64) : Nil
-    @decoded.delete(id)
-    i = 0
-    while i < @unblocked.size
-      if @unblocked[i] == id
-        @unblocked.delete_at(i)
-      else
-        i = i + 1
-      end
+    clear_blocked(id)
+    if @active_requests.delete(id)
+      @stats.in_flight = @stats.in_flight - 1
     end
   end
 
@@ -676,6 +678,28 @@ pub class Http3Session
 
   def may_request? : Bool
     !@server && @goaway_received.nil? && @failure.nil?
+  end
+
+  private def track_request(id : UInt64) : Nil
+    return if @active_requests.has_key?(id)
+    @active_requests[id] = true
+    @stats.requests = @stats.requests + 1
+    @stats.in_flight = @stats.in_flight + 1
+    if @stats.in_flight > @stats.peak_in_flight
+      @stats.peak_in_flight = @stats.in_flight
+    end
+  end
+
+  private def clear_blocked(id : UInt64) : Nil
+    @decoded.delete(id)
+    i = 0
+    while i < @unblocked.size
+      if @unblocked[i] == id
+        @unblocked.delete_at(i)
+      else
+        i = i + 1
+      end
+    end
   end
 
   private def register_uni(id : UInt64, stream : PeerUniStream, type : UInt64) : Http3Abandon | Http3Error | Nil

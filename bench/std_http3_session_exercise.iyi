@@ -345,10 +345,16 @@ def test_dynamic_messages : Nil
     response_events = events(response.input(answer, true), "dynamic response")
     check(response_events.size == 2 && response_events[0].is_a?(Http3Head), "dynamic response did not decode")
     decoder_to(client, server, 10_u64)
+    client.close_stream(id)
+    server.close_stream(id)
     i = i + 1
   end
   check(client.stats.qpack_inserts > 0 && server.stats.qpack_inserts > 0, "dynamic inserts missing")
   check(client.stats.qpack_dynamic_sections > 0 && server.stats.qpack_dynamic_sections > 0, "dynamic sections missing")
+  check(client.stats.requests == 40 && server.stats.requests == 40, "request statistics")
+  check(client.stats.responses == 40 && server.stats.responses == 40, "response statistics")
+  check(client.stats.in_flight == 0 && server.stats.in_flight == 0, "closed streams still in flight")
+  check(client.stats.peak_in_flight == 1 && server.stats.peak_in_flight == 1, "peak in-flight statistics")
 end
 
 def test_block_and_cancel : Nil
@@ -394,10 +400,13 @@ def test_block_and_cancel : Nil
   blocked = events(incoming.input(head, false), "cancelled request")
   check(blocked.size == 1 && blocked[0].is_a?(Http3Blocked), "cancellation setup did not block")
   server.abandon(0_u64)
+  check(server.stats.in_flight == 1, "abandon closed the sending side")
   check(server.pending_decoder?, "stream cancellation not queued")
   decoder_to(server, client, 11_u64)
   encoder_to(client, server, 6_u64)
   check(server.take_unblocked.empty?, "cancelled stream was released")
+  server.close_stream(0_u64)
+  check(server.stats.in_flight == 0, "closed cancelled stream still in flight")
 end
 
 def evicted_reference : Array(TestEvent) | Http3Error
@@ -595,6 +604,7 @@ def test_basic_messages : Nil
     statuses << event.status if event.is_a?(Http3Head)
   end
   check(statuses == [103, 200] && result[result.size - 1].is_a?(Http3End), "interim response sequence")
+  check(client.stats.responses == 5 && server.stats.responses == 5, "interim response counted as final")
 end
 
 def test_session_lifecycle : Nil
@@ -642,6 +652,18 @@ def test_session_lifecycle : Nil
   check(static_client.take_encoder == [2_u8], "static encoder opening")
   static_client.encode_head(0_u64, fields)
   check(!static_client.pending_encoder? && static_client.take_encoder.empty?, "static encoder wrote instructions")
+  tiny = Http3Settings.new
+  tiny.max_field_section_size = 1_u64
+  tiny_peer = Http3Session.new(true, tiny)
+  limited_client = Http3Session.new(false)
+  ok(limited_client.uni_input(3_u64, tiny_peer.take_control, false), "small peer field limit")
+  check(!limited_client.fits_peer?(fields), "peer field limit ignored")
+  invalid_client = Http3Session.new(false)
+  invalid_bidi = invalid_client.peer_bidi(1_u64)
+  check(invalid_bidi.is_a?(Http3Error), "server bidirectional stream accepted")
+  if invalid_bidi.is_a?(Http3Error)
+    check(invalid_bidi.code == Http3Error::STREAM_CREATION_ERROR && invalid_bidi.connection, "server bidirectional stream wrong error")
+  end
 end
 
 test_basic_messages

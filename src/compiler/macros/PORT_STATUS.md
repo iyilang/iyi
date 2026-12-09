@@ -60,7 +60,7 @@ way hosted's `Iyi.unverbatim` does.
 | 27 | `keys` | HashLiteral, NamedTupleLiteral, TypeNode | named |
 | 23 | `symbolize` | ASTNode, MacroId, SymbolLiteral | named |
 | 20 | `includes?` | StringLiteral | named |
-| 13 | `nilable?` | TypeNode | not yet |
+| 13 | `nilable?` | TypeNode | named |
 | 11 | `name` | Alias, Annotation, AnnotationDef, Arg, CStructOrUnionDef, Call, ClassDef, ClassVar, Def, EnumDef, Extend, ExternalVar, FunDef, Generic, Global, Include, InstanceVar, LibDef, Macro, MacroVar, MetaMacroVar, ModuleDef, NamedArgument, Primitive, ProcPointer, ReadInstanceVar, Rescue, RespondsTo, TypeDef, TypeNode | named |
 | 10 | `constant` | TypeNode | not yet |
 | 9 | `empty?` | HashLiteral, NamedTupleLiteral, StringLiteral | named |
@@ -267,11 +267,13 @@ Every entry is an exact match with the hosted compiler, on the fixture named.
 - `includes?`, `starts_with?`, `ends_with?`, `upcase`, `downcase`, `capitalize`:
   StringLiteral (`macro_method_string_search.iyi`).
 - `nil?`: NilLiteral and a node that is not nil (`macro_env_lookup.iyi`).
+- `nilable?`: a TypeNode bound to its receiver's type parameter (`bench/std_box_test.iyi`
+  through `test`, `bench/selfhost_stage_one_exercise.sh`).
 - `strip`: StringLiteral, and its refusals of an argument and a block
   (`macro_method_strip.iyi`, `macro_method_strip_argument.iyi`,
   `macro_method_strip_block.iyi`).
 
-Not checked by any fixture, so not claimed: every TypeNode method, the Def, Arg,
+Not checked by any fixture, so not claimed: every TypeNode method but `nilable?`, the Def, Arg,
 Annotation and Macro accessors (`args`, `name`, `type`, `var`, `exp`,
 `named_args`), and the rest of the StringLiteral methods (`chomp`, `split`,
 `gsub`, `tr`).

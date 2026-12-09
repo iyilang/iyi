@@ -140,6 +140,8 @@ selfhost_spawn_share_exercise 2699
 selfhost_stage_one_exercise 2755
 selfhost_streaming_refusals_exercise 2136
 selfhost_stub_refused_exercise 2092
+# Provisional: one local darwin-arm64 run, Linux and Windows unmeasured.
+selfhost_tests_exercise 3561
 selfhost_tuple_scalar_exercise 7132
 selfhost_typed_bodies_exercise 7139
 selfhost_typed_parity_exercise 7136

@@ -115,13 +115,13 @@ fi
 
 echo
 echo "== every check reported =="
-for check in "allocation:" "reclamation:" "survival:" "precision:" "realloc:" "weak:" "locals:" "large:"; do
+for check in "allocation:" "reclamation:" "survival:" "precision:" "realloc:" "weak:" "locals:" "large:" "queue:"; do
   if ! grep -q "$check" "$WORK/wasm32-ex.out" 2>/dev/null; then
     echo "  MISSING: $check"
     status=1
   fi
 done
-[ "$status" -eq 0 ] && echo "  allocation, reclamation, survival, precision, realloc, weak references, locals and large objects all reported"
+[ "$status" -eq 0 ] && echo "  allocation, reclamation, survival, precision, realloc, weak references, locals, large objects and the mark queue all reported"
 
 echo
 echo "== the same program with optimisation on (--release) =="
@@ -210,6 +210,17 @@ prove_fails "overlapping large headers" old_large_header "large:" \
 # 6. Resolve only the first page and lose an interior-only root.
 prove_fails "large interior root" first_large_page "large:" \
   '{ if ($0 ~ /if word >= large && word < large \+ read64\(large \+ LARGE_PAGES_OFFSET\) \* PAGE/) sub(/if word.*/, "if page == large"); print }'
+
+# 7. Grow the mark queue a page at a time, as it did: the second time it
+#    fills, the entry after the page is past the end of linear memory (#271).
+prove_fails "a mark queue grown a page at a time" one_page_queue "queue:" \
+  '{ if ($0 ~ /pages = \(@@queue_cap \* 16_u64 \+ IyiHeap::PAGE - 1_u64\)\.unsafe_div\(IyiHeap::PAGE\)/) sub(/\(@@queue_cap.*/, "1_u64"); print }' allow_trap
+
+# 8. Refuse the queue its pages, by asking for more than wasm32 has: the
+#    program has to say it is out of memory and stop. It used to leave the
+#    object marked and unscanned and go on, and what it held was swept.
+prove_fails "a mark queue that cannot grow" refused_queue "iyi: out of memory" \
+  '/def self\.grow_queue/ { in_grow = 1 } { if (in_grow && $0 ~ /prev = LibWasmMem\.memory_grow\(0, pages\.to_i32\)/) { sub(/pages\.to_i32/, "65537"); in_grow = 0 } print }'
 
 echo
 if [ "$status" -eq 0 ]; then

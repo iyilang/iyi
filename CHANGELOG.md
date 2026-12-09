@@ -42,6 +42,53 @@
   build there. A `--stub-refused` build's stub writes its message with
   ucrtbase's `_write` on Windows, where there is no `write`.
 
+- **The self-hosted compiler runs `iyi test`.** `iyi test [--release]
+  [-D NAME]... [--run TEXT] [paths]` finds the test files as the hosted
+  command does, builds each with this compiler, runs it, and prints the
+  hosted command's report and exit status. That is: the walk from `.` that
+  skips dot directories, `lib`, a directory holding `iyi.mod` and linked
+  directories; a file named twice counted once, by its real path; on macOS
+  and Windows a typed name replaced by the name the directory stores; a
+  test's output and errors read from one pipe in the order it wrote them;
+  the 60 s deadline, after which the test is killed and reported `hung`;
+  the sentence for a test that died of a signal or a Windows exception;
+  and `--run`, with its line when no named case matched. Tests run one at
+  a time. Every other flag of the hosted command (`--json`, `--timeout`,
+  `--affected`, `--cached`, `--fresh`, `--explain`, `--shard`, the import
+  indexes, `--chaos`, `-p`, `-v`) is refused by name before anything is
+  built, and so are a valued `-D NAME=VALUE` and a non-empty `IYI_OPTS` or
+  `CRYSTAL_OPTS`. Three things came with it. `build` and `run` take `-D
+  NAME`, which reaches `flag?` as the hosted compiler's does. `std/process`
+  has `Redirect::Output` for `error:`, which sends a child's errors where
+  its output goes, as one stream in the order the child wrote it. The
+  macro interpreter answers `TypeNode#nilable?` for a type bound to a
+  def's free variable, which `bench/std_box_test.iyi` needed.
+  `bench/selfhost_stage_one_exercise.sh` runs the hosted command and this
+  one on the same test files from the same directory and requires the same
+  output, errors and exit status, setting aside only the compilers' own
+  diagnostics, backtrace frames and the directory of a panic's site; 13
+  more broken copies are caught there, and
+  `bench/std_process_exercise.sh` holds the joined stream with one more.
+  Two differences from the hosted command are kept. It runs several tests
+  at once and this runs one. It puts each test in a process group of its
+  own, so on Linux and macOS a hung test's own children outlive the kill
+  here, and a signal sent to `iyi test` alone does not reach the test
+  (#308, jwaldrip).
+
+- **iyi's own tests start moving from `spec/` into iyi: `test/`.** Five
+  codegen examples (a range arm, pointer equality, two dispatches over
+  generic instances' type ids, and a program that names both streams) are
+  named cases in `test/language/*_test.iyi`, run by `iyi test test/` in
+  the `iyi` job and by `make iyi_test`, which `make test` includes.
+  `test/MOVED.tsv` records each moved example, and `bench/test_ledger.py`
+  fails when a moved case is deleted, renamed or skipped, or when its
+  example is found again anywhere under `spec/`.
+  `bench/selfhost_tests_exercise.sh` runs the tests with the hosted
+  compiler and with stage one on every host and requires each test's
+  output to be the same under both. Four examples of
+  `iyi_case_equality_spec.cr` stay in `spec/`, because stage one refuses
+  them (#309, jwaldrip).
+
 - **The self-hosted compiler runs its optimizer when a build asks for it.**
   The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`
   tool; `Compiler#compile` now runs a tier between the verifier and the back
@@ -1082,6 +1129,20 @@
   minutes on Linux (it was 81) and 89 of 150 on Windows (94); master
   0977f4780's darwin seconds would hold it to 50 of 120.
 
+- **The self-host shards are dealt by each gate's largest share of a host's
+  limit.** One deal serves Linux, darwin and Windows, and a gate's cost
+  differs by host, so a deal by Linux seconds balanced Linux and left
+  Windows uneven. A weight in `bench/selfhost_gates.weights` is now
+  `max(linux, darwin * 5400 / 7200, windows * 5400 / 9000)`: each host's
+  median-runner seconds, scaled by the Linux limit over that host's (#310).
+  The rows are measured again from upstream runs 47544491229 and
+  47614234822; the split body, calls, lowering core, pipeline, prelude,
+  backend-select and self-compile gates keep the host figures of the
+  earlier re-measurement, which has three or four samples each, and
+  `selfhost_lower_globals_exercise` was weighed 966 and is now 1,670.
+  Before setup, each host's longer lane in the largest shard takes 53 of 90
+  minutes on Linux, 84 of 150 on Windows and 56 of 120 on darwin.
+
 - **The Linux and Windows self-host shards run two gates at a time, within a
   memory limit (#296).** `SELFHOST_LANES=N` runs a shard's gates N at a time
   in `bench/selfhost_gates.sh`: lane 1 in the checkout, and every other lane
@@ -1771,6 +1832,29 @@
 
 ### Gates
 
+- **The compiler written in iyi builds and runs the std exercise programs
+  (#307).** `bench/selfhost_std_programs_exercise.sh` builds stage one,
+  then builds and runs each `bench/std_*_exercise.iyi` with it on macOS,
+  Linux and Windows. `bench/selfhost_std_programs.floor` holds one row per
+  program and host: `passes` (built, exit 0, its success line; such a row
+  never falls), `fails` (stage one builds it and the program fails its own
+  checks while the hosted build passes them) or `refused` (its first
+  diagnostic). Linux passes 59 of 113, macOS 58 and Windows 57; the port
+  builds one program wrong, `std_indexable`. A program with no row is
+  printed as
+  `UNLISTED` and does not fail the gate.
+
+- **CI counts the examples iyi still writes as Crystal specs, per file
+  (#306).** `bench/spec_census.py` compares every `spec/**/*.cr` file with
+  Crystal at the commit iyi took its library from and counts the examples
+  iyi added: 1,615 on the compiler side, held per file in
+  `bench/spec_census.ceiling`, and 159 in the library, printed only. The
+  docs job fails on an added example (`ABOVE CEILING`), a removed one
+  (`LOWER THE CEILING`), a new spec file (`NO CEILING`) or a deleted one
+  (`STALE ROW`); `SPEC_CENSUS_WRITE=1 python3 bench/spec_census.py`
+  rewrites the rows. `--prove` adds one example and drops another in
+  memory and needs both lines.
+
 - **The fixed-point gate measures Linux x86_64 too.**
   `bench/selfhost_fixed_point_exercise.sh` now runs its three stages on
   Linux x86_64 hosts with 12 GB, building static ELF executables
@@ -2090,6 +2174,22 @@
 
 ### Fixed
 
+- **A type declared with its module's own name is no longer taken for the
+  module.** In a package, `pub struct Fraction` in `module fraction` drew
+  the moved-package-path warning (SPEC.md III.7) on its own declaration -
+  "`Fraction` is `Repro::Fraction`" - and `iyi fix` rewrote it to `pub
+  struct Repro::Fraction`, after which every file importing
+  `fraction::{Fraction}` failed. The same happened to a class's superclass
+  named like its module (`class Gadget < Widget` in `module widget`). The
+  deprecation check on a class declaration looked the declared name and
+  its superclass up again from the root, where the moved package module
+  answered; it now reads the types the declaration resolved, so such a
+  file builds with no warning and `iyi fix` leaves it alone, while a real
+  old-spelling reference such as `::Fraction::Fraction` still warns and is
+  still rewritten. The deprecated-superclass warning now also reaches a
+  class declared inside a namespace, which the root lookup never found
+  (#318, reported by @Lillevang).
+
 - **An inherited class variable's copy is thread-local exactly when its
   origin is, and a lazily initialised thread-local is initialised on each
   thread.** A subclass's copy of a `@[ThreadLocal]` class variable took the
@@ -2123,6 +2223,22 @@
   file in a subdirectory loaded a different file of that path, or none,
   while the declarations pass read hosted's.
   `bench/fixtures/loader_late_import.iyi` holds the program
+
+- **wasm32's mark queue grows past its second page (#271).** The queue of
+  objects still to scan starts with room for 7,936. When it filled it took
+  one page and called that 8,192 entries; the second time it took one page
+  again, copied 8,192 entries into it and wrote the next one past the
+  page, which is the end of linear memory. A program holding more than
+  8,192 objects in one array trapped in `IyiMark::push_queue` at its next
+  collection: `keep << i.to_s` 100,000 times did. The queue now doubles
+  each time it fills, and a growth the host refuses ends the program with
+  `iyi: out of memory`; the object used to stay marked and unscanned, and
+  what it alone held was swept while in use. `bench/wasm32_exercise.sh`
+  holds 40,000 nodes in one array, each holding another, across a
+  collection, and catches a queue grown a page at a time and a refused
+  growth. Native targets are unchanged: the code is the wasm32
+  collector's. The pages a smaller queue leaves are not reused. The cause
+  and the patch are @cagataycali's, from the report.
 
 - **A float converted to a 128-bit integer links under MSVC.** LLVM lowers
   `fptosi`/`fptoui` to i128, and the saturating form it expands around
@@ -32105,7 +32221,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,353-line library and nothing else. Every other
+  written against iyi's own 37,361-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

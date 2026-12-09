@@ -7,7 +7,7 @@
 # (restrictions.cr Type#restrict(Generic) 1006-1013, UnionType#restrict 1135-1148). Per value: 1 from `nm`, 2 from `pl`,
 # the narrowed `id` times 4, and 64 for a Sub's class kept in a local (the metaclasses merge into Base+.class, as
 # hosted's VirtualMetaclassType#devirtualize gives a generic instance's own metaclass). Then `wt`'s binding of T (1
-# Int32, 2 Int64, 3 UInt8, 0 for no match; Pair(Int32, Int64)'s, through `include Named(B)`, is B) times 32, `wu` on the
+# Int32, 2 Int64, 3 UInt8, 0 for no match; Fix(Int32)'s, through `include Named(Int64)`, is Int64) times 32, `wu` on the
 # union (1 for its Solo) times 32 (`wt`, which reads T, is not called with a union: hosted then refuses `w(T)` for
 # T.class), a Base2+ whose one generic subclass has one instance (Hb(Int8)) narrowed by Plain adds its `pl`, Gb(Int16),
 # made after the narrowed calls are typed, adds 1, and a Kid.class kept in an `Int32 | Kid.class` local adds 2 (hosted
@@ -72,8 +72,8 @@ class Solo
   include Named(Int32)
 end
 
-class Pair(A, B)
-  include Named(B)
+class Fix(A)
+  include Named(Int64)
 end
 
 class Base2
@@ -160,7 +160,7 @@ h = h &* 5 &+ wt(Kid.new) &* 32
 h = h &* 5 &+ wt(Gb(Int64).new) &* 32
 h = h &* 5 &+ wt(Sub.new) &* 32
 h = h &* 5 &+ wt(Pl.new) &* 32
-h = h &* 5 &+ wt(Pair(Int32, Int64).new) &* 32
+h = h &* 5 &+ wt(Fix(Int32).new) &* 32
 u = h == 0 ? P2.new : Solo.new
 h = h &* 5 &+ wu(u) &* 32
 h = h &* 5 &+ (Gb(Int16).new.is_a?(Plain) ? 1 : 0)

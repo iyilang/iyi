@@ -22,6 +22,8 @@ import std/x509::{Certificate}
 pub class QuicBell
   def initialize
     @channel = Channel(Int32).new(1)
+    @waiters = 0
+    @broadcast = false
   end
 
   def ring : Nil
@@ -33,20 +35,35 @@ pub class QuicBell
     end
   end
 
+  # Terminal state wakes every task already waiting on this one-slot bell.
+  def ring_all : Nil
+    @broadcast = true if @waiters > 0
+    ring
+  end
+
   def wait(ms : Int32? = nil) : Bool | Cancelled
+    @waiters = @waiters + 1
+    answer : Bool | Cancelled = false
     if ms
-      answer : Bool | Cancelled = false
       select
       when received = @channel.receive
         answer = received.is_a?(Cancelled) ? received : true
       when timeout(ms)
         nil
       end
-      answer
     else
       received = @channel.receive
-      received.is_a?(Cancelled) ? received : true
+      answer = received.is_a?(Cancelled) ? received : true
     end
+    @waiters = @waiters - 1
+    if @broadcast
+      if @waiters > 0
+        ring
+      else
+        @broadcast = false
+      end
+    end
+    answer
   end
 end
 
@@ -452,9 +469,9 @@ pub class QuicCore
   end
 
   private def wake_streams : Nil
-    @accept_bell.ring
-    @open_bell.ring
-    @stream_bells.each { |id, bell| bell.ring }
+    @accept_bell.ring_all
+    @open_bell.ring_all
+    @stream_bells.each { |id, bell| bell.ring_all }
   end
 
   private def stream_error : QuicError
@@ -516,7 +533,7 @@ pub class QuicCore
     error = table.reset_write(id, final_size, code)
     return error if error
     queue_control(Frame.new(4_u64, [id, code, final_size]))
-    stream_bell(id).ring
+    stream_bell(id).ring_all
     nil
   end
 
@@ -527,7 +544,7 @@ pub class QuicCore
     record = table ? table.stream(id) : nil
     return QuicError.new("stream cannot be stopped", QuicError::STREAM_STATE_ERROR) unless record && record.can_recv
     queue_control(Frame.new(5_u64, [id, code]))
-    stream_bell(id).ring
+    stream_bell(id).ring_all
     nil
   end
 
@@ -935,7 +952,7 @@ pub class QuicCore
       return error if error
       remember_stream(id)
       @accept_bell.ring
-      stream_bell(id).ring
+      stream_bell(id).ring_all
       limit = table.connection_credit_update
       queue_control(Frame.new(0x10_u64, [limit])) if limit
       retire_stream(table, id)
@@ -951,7 +968,7 @@ pub class QuicCore
         return error if error
         queue_control(Frame.new(4_u64, [id, code, final_size]))
       end
-      stream_bell(id).ring
+      stream_bell(id).ring_all
     elsif kind >= 8_u64 && kind <= 15_u64
       id = frame.values[0]
       error = table.receive(id, frame.values[1], frame.data, (kind & 1_u64) != 0_u64)
@@ -1321,9 +1338,10 @@ pub class QuicCore
     if closing
       info = @close_info
       return nil unless info
-      application = info.application && kind == PacketType::OneRtt
+      application = info.application && kind == PacketType::OneRtt && @confirmed
       code = info.application && !application ? QuicError::APPLICATION_ERROR : info.code
-      reason = Array(UInt8).new(info.reason.bytesize < 256 ? info.reason.bytesize : 256) { |i| info.reason.byte_at(i) }
+      reason_size = info.application && !application ? 0 : (info.reason.bytesize < 256 ? info.reason.bytesize : 256)
+      reason = Array(UInt8).new(reason_size) { |i| info.reason.byte_at(i) }
       values = application ? [code] : [code, info.frame_type || 0_u64]
       encoded = Frame.new(application ? 0x1d_u64 : 0x1c_u64, values, reason).encode
       return nil if encoded.is_a?(QuicError) || encoded.size > capacity

@@ -100,3 +100,7 @@ mutation stream-requeue \
   '  private def requeue_lost(packet : SentPacket) : Nil' \
   $'  private def requeue_lost(packet : SentPacket) : Nil\n    return' \
   'echo incomplete' 'streams-only'
+mutation terminal-wake \
+  '@broadcast = true if @waiters > 0' \
+  '@broadcast = false' \
+  'untrusted woke all connection waiters'

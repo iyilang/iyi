@@ -53,10 +53,16 @@ def run_handshake(directory : String, scenario : String) : Nil
   silenced = false
   closing = false
   completed = false
+  woken = [] of Int32
+  armed = false
   group do |g|
     g.spawn(unit: :same) do
       client.run_tls
       0
+    end
+    if scenario == "untrusted"
+      arm_connection_waiters(g, client, woken)
+      armed = true
     end
     deadline = now + 8000000000_i64
     loop do
@@ -117,10 +123,19 @@ def run_handshake(directory : String, scenario : String) : Nil
         elsif closing
           info = current.close_info
           if info && info.remote
-            check(info.code == 0x1234_u64 && info.application && info.reason == "bye", "application close information")
+            if scenario == "pre-close"
+              check(info.code == QuicError::APPLICATION_ERROR && !info.application && info.reason.empty?, "pre-confirmation close substitution")
+            elsif scenario == "h3-close"
+              check(info.code == 0x100_u64 && info.application && info.reason.empty?, "confirmed H3 application close")
+            else
+              check(info.code == 0x1234_u64 && info.application && info.reason == "bye", "application close information")
+            end
             completed = true
             break
           end
+        elsif scenario == "pre-close" && client.state == QuicState::Established && !client.discarded?(Space::Handshake)
+          client.close(0x100_u64, "private reason", true)
+          closing = true
         elsif client.state == QuicState::Established && current.state == QuicState::Established && client.stats.post_handshake_crypto_bytes > 0_u64 && client.discarded?(Space::Handshake)
           check(client.discarded?(Space::Initial) && current.discarded?(Space::Initial), "Initial keys were not discarded")
           check(current.discarded?(Space::Handshake), "server Handshake keys were not discarded")
@@ -135,9 +150,18 @@ def run_handshake(directory : String, scenario : String) : Nil
           check(client.stats.pto_count == 0_u64 && current.stats.pto_count == 0_u64, "handshake needed a PTO without loss: client=#{client.stats.pto_count} server=#{current.stats.pto_count}")
           check(client.stats.keyless_buffered > 0_u64, "handshake packets were not held for their keys")
           if scenario == "idle" || scenario == "snapshot"
+            if scenario == "idle"
+              arm_connection_waiters(g, client, woken)
+              armed = true
+            end
             silenced = true
           elsif scenario == "close"
+            arm_connection_waiters(g, current, woken)
+            armed = true
             client.close(0x1234_u64, "bye", true)
+            closing = true
+          elsif scenario == "h3-close"
+            client.close(0x100_u64, "", true)
             closing = true
           elsif scenario == "stream-limit"
             now = run_stream_limit(client, current, now)
@@ -154,6 +178,14 @@ def run_handshake(directory : String, scenario : String) : Nil
     current = server
     if current
       check(completed, "#{scenario} incomplete: client=#{client.state} #{client.close_info.inspect}, server=#{current.state} #{current.close_info.inspect}, pto=#{client.stats.pto_count}/#{current.stats.pto_count}")
+      if armed
+        spins = 0
+        while woken.size < 4 && spins < 1000
+          sleep(0)
+          spins = spins + 1
+        end
+        check(woken.size == 4, "#{scenario} woke all connection waiters")
+      end
       client.close(0_u64, "done", true)
       current.close(0_u64, "done", true)
     else
@@ -306,6 +338,78 @@ def run_stream_limit(client : QuicCore, server : QuicCore, now : Int64) : Int64
   now
 end
 
+def run_local_stream_wake(core : QuicCore, id : UInt64, reset : Bool) : Nil
+  bell = core.stream_bell(id)
+  while bell.wait(1) == true
+  end
+  ready = [] of Int32
+  woken = [] of Int32
+  group do |g|
+    2.times do |index|
+      g.spawn(unit: :same) do
+        ready << index
+        result = bell.wait(200)
+        woken << index if result == true
+        0
+      end
+    end
+    while ready.size < 2
+      sleep(0)
+    end
+    error = reset ? core.reset(id, 7_u64) : core.stop_sending(id, 9_u64)
+    check(error.nil?, reset ? "send RESET_STREAM" : "send STOP_SENDING")
+    0
+  end
+  check(woken.size == 2, reset ? "reset woke both stream waiters" : "stop woke both stream waiters")
+end
+
+def spawn_bell_waiter(g : IyiGroup, bell : QuicBell, ready : Array(Int32), woken : Array(Int32), index : Int32) : Nil
+  g.spawn(unit: :same) do
+    ready << index
+    result = bell.wait(1000)
+    woken << index if result == true
+    0
+  end
+  nil
+end
+
+def arm_connection_waiters(g : IyiGroup, core : QuicCore, woken : Array(Int32)) : Nil
+  stream = core.stream_bell(0_u64)
+  bells = [core.accept_bell, core.open_bell, stream, stream]
+  bells.each do |bell|
+    while bell.wait(1) == true
+    end
+  end
+  ready = [] of Int32
+  bells.each_with_index { |bell, index| spawn_bell_waiter(g, bell, ready, woken, index) }
+  while ready.size < bells.size
+    sleep(0)
+  end
+end
+
+def run_connection_wake(core : QuicCore) : Nil
+  id = core.open_stream(true)
+  check(id.is_a?(UInt64), "open stream for connection wakeup")
+  return unless id.is_a?(UInt64)
+  stream = core.stream_bell(id)
+  bells = [core.accept_bell, core.open_bell, stream, stream]
+  bells.each do |bell|
+    while bell.wait(1) == true
+    end
+  end
+  ready = [] of Int32
+  woken = [] of Int32
+  group do |g|
+    bells.each_with_index { |bell, index| spawn_bell_waiter(g, bell, ready, woken, index) }
+    while ready.size < bells.size
+      sleep(0)
+    end
+    core.close(0_u64, "done", true)
+    0
+  end
+  check(woken.size == bells.size, "connection close woke accept, open, read and write waiters")
+end
+
 def run_reset_stop(client : QuicCore, server : QuicCore, now : Int64) : Int64
   reset_id = client.open_stream(true)
   stop_id = server.open_stream(true)
@@ -332,8 +436,8 @@ def run_reset_stop(client : QuicCore, server : QuicCore, now : Int64) : Int64
     end
     if got_reset_stream && got_stop_stream && !controls_sent
       check(got_reset_stream == reset_id && got_stop_stream == stop_id, "accept reset and stop stream IDs")
-      check(client.reset(reset_id, 7_u64).nil?, "send RESET_STREAM")
-      check(client.stop_sending(stop_id, 9_u64).nil?, "send STOP_SENDING")
+      run_local_stream_wake(client, reset_id, true)
+      run_local_stream_wake(client, stop_id, false)
       controls_sent = true
     end
     break if server.peer_reset_code(reset_id) == 7_u64 && server.peer_stop_code(stop_id) == 9_u64
@@ -485,6 +589,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool) : Ni
       check(client.stats.blocked_frames_sent > 0_u64 && current.stats.blocked_frames_sent > 0_u64,
         "both peers must send a blocked frame: client=#{client.stats.blocked_frames_sent} server=#{current.stats.blocked_frames_sent}")
     end
+    run_connection_wake(client) unless loss
     client.close(0_u64, "done", true)
     current.close(0_u64, "done", true) if current
   end
@@ -492,7 +597,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool) : Ni
 end
 
 if Program.args[1]? != "streams-only"
-  ["clean", "loss", "untrusted", "idle", "snapshot", "close", "stream-limit"].each do |scenario|
+  ["clean", "loss", "untrusted", "idle", "snapshot", "close", "pre-close", "h3-close", "stream-limit"].each do |scenario|
     run_handshake(Program.args[0], scenario)
   end
 end

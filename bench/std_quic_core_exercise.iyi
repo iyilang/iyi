@@ -459,6 +459,12 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   server_config = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
   server_config.alpn = ["iyi-quic-test"]
   settings = QuicSettings.new
+  if update_mode == "auto"
+    settings.aead_seal_limit = 64_u64
+  elsif update_mode == "clamp"
+    settings.aead_seal_limit = 18446744073709551615_u64
+    settings.aead_failed_open_limit = 18446744073709551615_u64
+  end
   if loss
     settings.max_stream_data = 16384_u64
     settings.max_data = 49152_u64
@@ -475,7 +481,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   echoed = [] of UInt8
   finished = false
   echoed_fin = false
-  payload = Bytes.new(loss || update_mode == "force" ? 262144 : 4096) { |i| (i % 251).to_u8 }
+  payload = Bytes.new(loss || update_mode == "force" || update_mode == "auto" ? 262144 : 4096) { |i| (i % 251).to_u8 }
   updates_requested = 0
   first_update_seen = false
   client_short = 0
@@ -600,6 +606,16 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
       check(first_update_seen && updates_requested == 2 && client.stats.key_updates == 2_u64 && current.stats.key_updates == 2_u64,
         "two acknowledged key updates did not complete on both peers")
     end
+    if update_mode == "auto" && current
+      check(client.stats.key_updates > 0_u64 && current.stats.key_updates > 0_u64, "lowered seal limit did not update both peers")
+      check(client.effective_aead_seal_limit == 64_u64 && current.effective_aead_seal_limit == 64_u64, "lowered seal limit was not applied")
+    elsif update_mode == "clamp"
+      seal = client.effective_aead_seal_limit
+      integrity = client.effective_aead_failed_open_limit
+      aes = seal == 8388608_u64 && integrity == 4503599627370496_u64
+      chacha = seal == 4611686018427387904_u64 && integrity == 68719476736_u64
+      check(aes || chacha, "AEAD settings raised an RFC limit")
+    end
     now = run_unidirectional(client, current, now) if !loss && update_mode.empty? && current
     now = run_reset_stop(client, current, now) if !loss && update_mode.empty? && current
     if loss && current
@@ -613,7 +629,11 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
     client.close(0_u64, "done", true)
     current.close(0_u64, "done", true) if current
   end
-  puts update_mode == "force" ? "two forced key updates passed" : (loss ? "#{server_origin ? "server" : "client"}-initiated lossy echo passed" : "bidirectional echo passed")
+  if update_mode.empty?
+    puts loss ? "#{server_origin ? "server" : "client"}-initiated lossy echo passed" : "bidirectional echo passed"
+  else
+    puts "#{update_mode} key update passed"
+  end
 end
 
 if Program.args[1]? != "streams-only"
@@ -621,6 +641,8 @@ if Program.args[1]? != "streams-only"
     run_handshake(Program.args[0], scenario)
   end
   run_stream_smoke(Program.args[0], false, false, "force")
+  run_stream_smoke(Program.args[0], false, false, "auto")
+  run_stream_smoke(Program.args[0], false, false, "clamp")
 end
 run_stream_smoke(Program.args[0], false, false)
 run_stream_smoke(Program.args[0], true, false)

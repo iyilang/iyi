@@ -718,6 +718,10 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
           current.receive(bytes(corrupted), "127.0.0.1", 1234, now)
           info = current.close_info
           check(!!(info && info.code == QuicError::AEAD_LIMIT_REACHED), "failed-open limit did not close with 0x0f")
+          check(current.state == QuicState::Closed, "failed-open limit must close immediately")
+          after_limit = [] of Array(UInt8)
+          current.transmit(now, after_limit)
+          check(after_limit.empty?, "failed-open limit allowed further packet protection")
           injected = true
           next
         end

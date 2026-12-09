@@ -417,6 +417,12 @@ pub class Http3Session
       return nil unless event
       next if event.is_a?(Http3DataPiece)
       type = event.type
+      if type == Http3Frames::SETTINGS && !@peer_settings.nil?
+        return fail(Http3Error::FRAME_UNEXPECTED, "duplicate SETTINGS")
+      end
+      if type == Http3Frames::MAX_PUSH_ID && !@server
+        return fail(Http3Error::FRAME_UNEXPECTED, "server sent MAX_PUSH_ID")
+      end
       if event.is_a?(Http3Oversize)
         if type == Http3Frames::SETTINGS
           return fail(Http3Error::EXCESSIVE_LOAD, "SETTINGS payload exceeds the control limit")
@@ -433,7 +439,6 @@ pub class Http3Session
         next
       end
       if type == Http3Frames::SETTINGS
-        return fail(Http3Error::FRAME_UNEXPECTED, "duplicate SETTINGS") unless @peer_settings.nil?
         settings = Http3Frames.read_settings(event.payload)
         if settings.is_a?(Http3Error)
           return fail(settings.code || Http3Error::FRAME_ERROR, settings.message)
@@ -452,7 +457,6 @@ pub class Http3Session
         @goaway_received = value
         @stats.goaway_received = value
       elsif type == Http3Frames::MAX_PUSH_ID
-        return fail(Http3Error::FRAME_UNEXPECTED, "server sent MAX_PUSH_ID") unless @server
         value = Http3Frames.read_id(event.payload)
         return fail(value.code || Http3Error::FRAME_ERROR, value.message) if value.is_a?(Http3Error)
         previous = @max_push_id

@@ -13,7 +13,7 @@ from pathlib import Path
 import aioquic
 from aioquic.asyncio import QuicConnectionProtocol, connect, serve
 from aioquic.quic.configuration import QuicConfiguration
-from aioquic.quic.events import ConnectionTerminated, HandshakeCompleted
+from aioquic.quic.events import ConnectionTerminated, HandshakeCompleted, StreamDataReceived
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -87,6 +87,16 @@ class Relay(asyncio.DatagramProtocol):
         self.short = {"client": 0, "server": 0}
         self.drops = {"h1": 0, "h2": 0, "d1_client": 0, "d1_server": 0}
         self.d1_indices = {"client": [], "server": []}
+        self.held = {"client": None, "server": None}
+        self.reordered = {"client": 0, "server": 0}
+
+    def release(self, direction):
+        pending = self.held[direction]
+        if pending:
+            data, target = pending
+            self.held[direction] = None
+            if not self.transport.is_closing():
+                self.transport.sendto(data, target)
 
     def connection_made(self, transport):
         self.transport = transport
@@ -123,10 +133,22 @@ class Relay(asyncio.DatagramProtocol):
             self.drops[drop_key] += 1
             self.d1_indices[direction].append(short_index)
             return
-        self.transport.sendto(data, target)
+        # R1 is an explicit deterministic reorder in addition to the
+        # plan's loss schedules: hold each 17th short datagram after the
+        # first 20, then send the next datagram ahead of it, at most 12
+        # times per direction. A timer releases a final unpaired datagram.
+        if self.held[direction]:
+            self.transport.sendto(data, target)
+            self.reordered[direction] += 1
+            self.release(direction)
+        elif short and "R1" in self.schedules and short_index > 20 and (short_index - 20) % 17 == 0 and self.reordered[direction] < 12:
+            self.held[direction] = (data, target)
+            asyncio.get_running_loop().call_later(0.01, self.release, direction)
+        else:
+            self.transport.sendto(data, target)
 
     def report(self):
-        return {"drops": self.drops, "short_datagrams": self.short}
+        return {"drops": self.drops, "short_datagrams": self.short, "reordered": self.reordered}
 
 
 async def open_relay(server, schedules):
@@ -464,22 +486,154 @@ async def iyi_server(peer, scenario):
                 relay_transport.close()
 
 
+def full_pattern(size, seed):
+    return bytes((index * 31 + seed) & 255 for index in range(size))
+
+
+def transfers(stdout):
+    result = {}
+    for line in stdout.splitlines():
+        if line.startswith("TRANSFER "):
+            _, label, count, digest = line.split()
+            assert label not in result, f"duplicate transfer {label}"
+            result[label] = {"bytes": int(count), "sha256": digest}
+    return result
+
+
+def expected_transfer(payload):
+    return {"bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+
+
+def check_full_transfers(results, prefix, mode):
+    big = full_pattern(524288, 7)
+    small = full_pattern(3072, 93)
+    uni = full_pattern(4096, 41) if mode == "full1" else hashlib.sha256(full_pattern(8192, 59)).digest()
+    expected = {
+        prefix + "0": expected_transfer(big),
+        prefix + "4": expected_transfer(small),
+        "server-uni": expected_transfer(uni),
+    }
+    assert results == expected, (results, expected)
+    return expected
+
+
+def check_relay(relay):
+    report = relay.report()
+    assert relay.drops["h1"] == 1 and relay.drops["h2"] == 1, report
+    for direction in ("client", "server"):
+        expected = min(12, max(0, relay.short[direction] - 20) // 13)
+        assert relay.drops["d1_" + direction] == expected, report
+        assert relay.d1_indices[direction] == [20 + 13 * n for n in range(1, expected + 1)], report
+        assert relay.reordered[direction] > 0, report
+
+
+def check_loss_stats(stats, client):
+    assert stats["packets_lost"] >= 1 and stats["stream_retransmit_bytes"] > 0, stats
+    if client:
+        assert stats["pto_count"] >= 1 and stats["blocked_frames_sent"] >= 1, stats
+    else:
+        assert stats["pto_count"] >= 1 or stats["crypto_retransmit_bytes"] > 0, stats
+
+
+async def full_s1(peer, loss=True):
+    with tempfile.TemporaryDirectory(prefix="iyi-quic-full-s1-") as tmp:
+        root, cert, key = write_certificates(tmp)
+        server_config, _ = configs(root, cert, key)
+        server_config.max_stream_data = 32768
+        server_config.max_data = 65536
+        observer = Observer()
+        echoed = {}
+        tasks = []
+
+        async def echo_stream(reader, writer):
+            stream_id = writer.get_extra_info("stream_id")
+            data = bytearray()
+            while chunk := await reader.read(8192):
+                data.extend(chunk)
+                writer.write(chunk)
+                await writer.drain()
+            writer.write_eof()
+            echoed[stream_id] = expected_transfer(bytes(data))
+
+        def stream_handler(reader, writer):
+            tasks.append(asyncio.create_task(echo_stream(reader, writer)))
+
+        class ServerProtocol(ObservedProtocol):
+            def quic_event_received(self, event):
+                super().quic_event_received(event)
+                if isinstance(event, StreamDataReceived) and event.stream_id == 0:
+                    # Delay the first credit replenishment until the initial
+                    # 32 KiB window is used. This is legal flow-control
+                    # behavior and makes the BLOCKED-frame assertion load
+                    # bearing even when loopback updates normally arrive early.
+                    stream = self._quic._streams[event.stream_id]
+                    if stream.max_stream_data_local == 32768:
+                        consumed = stream.receiver.starting_offset()
+                        stream.max_stream_data_local_window = 1 if consumed < 32768 else 32768
+                if isinstance(event, HandshakeCompleted):
+                    stream_id = self._quic.get_next_available_stream_id(is_unidirectional=True)
+                    self._quic.send_stream_data(stream_id, full_pattern(4096, 41), end_stream=True)
+                    self.transmit()
+
+        def protocol(quic, stream_handler=None):
+            return ServerProtocol(quic, observer=observer, stream_handler=stream_handler)
+
+        server = await serve("127.0.0.1", 0, configuration=server_config, create_protocol=protocol, stream_handler=stream_handler)
+        server_address = server._transport.get_extra_info("sockname")
+        transport, relay, address = await open_relay(server_address, {"H1", "H2", "D1", "R1"} if loss else set())
+        process = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                peer, "client", address[0], str(address[1]), "localhost", str(root), "12000", "classic", "full1",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            raw_stdout, raw_stderr = await process.communicate()
+            stdout, stderr = raw_stdout.decode(errors="replace"), raw_stderr.decode(errors="replace")
+            assert process.returncode == 0, f"iyi full S1 failed: {stdout}\n{stderr}"
+            result = transfers(stdout)
+            check_full_transfers(result, "bidi", "full1")
+            assert echoed == {0: expected_transfer(full_pattern(524288, 7)), 4: expected_transfer(full_pattern(3072, 93))}, echoed
+            stats = parse_stats(stdout)
+            assert stats["code"] == 0 and not stats["remote"] and not stats["idle"], stats
+            await observer.terminated.wait()
+            assert observer.terminations[0].error_code == 0, observer.terminations[0]
+            if loss:
+                check_relay(relay)
+                check_loss_stats(stats, True)
+            print(json.dumps({"scenario": "full-s1", "transfers": result, "stats": stats, **relay.report()}, sort_keys=True), flush=True)
+        finally:
+            if process and process.returncode is None:
+                process.kill()
+                await process.wait()
+            transport.close()
+            server.close()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=[
         "selftest", "iyi-client", "iyi-client-retry", "iyi-client-loss",
         "iyi-client-loss-hybrid", "iyi-client-untrusted", "iyi-client-no-padding",
         "iyi-server", "iyi-server-loss", "iyi-client-stream",
-        "iyi-client-retry-stream", "iyi-server-stream",
+        "iyi-client-retry-stream", "iyi-server-stream", "full-s1",
     ])
     parser.add_argument("--peer")
+    parser.add_argument("--no-loss", action="store_true")
     args = parser.parse_args()
     if args.mode == "selftest":
         run = relay_selftest()
     else:
         if not args.peer:
             parser.error("--peer is required for interoperability")
-        run = iyi_server(args.peer, args.mode) if args.mode.startswith("iyi-server") else iyi_client(args.peer, args.mode)
+        if args.mode == "full-s1":
+            run = full_s1(args.peer, not args.no_loss)
+        else:
+            run = iyi_server(args.peer, args.mode) if args.mode.startswith("iyi-server") else iyi_client(args.peer, args.mode)
     asyncio.run(asyncio.wait_for(run, timeout=SCENARIO_TIMEOUT))
 
 

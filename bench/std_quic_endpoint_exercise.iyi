@@ -739,7 +739,9 @@ def negotiation(directory : String) : Nil
   puts "version negotiation and stop passed"
 end
 
-if Program.args.size > 1 && Program.args[1] == "no-confirmation"
+if Program.args.empty?
+  puts "SKIPPED endpoint scenarios: test certificates were not supplied"
+elsif Program.args.size > 1 && Program.args[1] == "no-confirmation"
   run_case(Program.args[0], "confirmation")
 elsif Program.args.size > 1 && Program.args[1] == "stream-echo-only"
   stream_echo(Program.args[0], true)

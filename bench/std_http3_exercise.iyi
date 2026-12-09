@@ -1811,6 +1811,8 @@ def upload_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qui
   next_body = ""
   written = [] of Int64
   raw_failure = "the raw upload did not run"
+  file_path = Program.args[0] + "/upload-limit.bin"
+  File.write(file_path, body)
   group do |g|
     g.spawn(unit: :same) do
       result = server.serve(connections: 2) { |request| upload_application(request, probe) }
@@ -1818,8 +1820,15 @@ def upload_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qui
       0
     end
     Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+      if limit
+        refused = client.post(path, body)
+        check(refused.is_a?(Response) && refused.status == 413, "stream upload: declared oversized String did not receive 413")
+        check(probe.limit_read == -1_i64, "stream upload: declared oversized String reached the handler")
+      end
       started = now_ms
-      posted = client.post(path, body)
+      file = File.open(file_path)
+      posted = client.post(path, file)
+      file.close
       post_ms = now_ms - started
       if posted.is_a?(Response)
         post_status = posted.status
@@ -1862,7 +1871,7 @@ def upload_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qui
   check(raw_failure.empty?, "stream upload: the raw connection failed: #{raw_failure}")
   check(written.size == 2 && written[1] == 256_i64 && written[0] < 2097152_i64, "stream upload: the raw upload was not stopped with stop code 0x100 before its end: #{written}")
   if limit
-    puts "stream_bodies past max_body: handler read HTTPError 413 with body past 1048576 bytes after #{probe.limit_read} bytes; client status #{post_status} in #{post_ms} ms; next GET #{next_status}; upload stopped with stop code 0x100 after #{written[0]} of 2097152 bytes: PASS"
+    puts "stream_bodies past max_body: declared String refused before handler; IyiIO handler read HTTPError 413 with body past 1048576 bytes after #{probe.limit_read} bytes; client status #{post_status} in #{post_ms} ms; next GET #{next_status}; upload stopped with stop code 0x100 after #{written[0]} of 2097152 bytes: PASS"
   else
     puts "stream_bodies answer before the body: handler answered without reading; client status #{post_status} in #{post_ms} ms with no upload error; next GET #{next_status}; upload stopped with stop code 0x100 after #{written[0]} of 2097152 bytes: PASS"
   end

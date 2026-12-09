@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# Exercise the HTTP/3 server against an independently implemented curl.
+set -eu
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+IYI="${IYI:-$REPO/bin/iyi}"
+OPENSSL="${OPENSSL:-openssl}"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/http3-peers.XXXXXX")"
+PEER_PID=''
+
+cleanup() {
+  if [ -n "$PEER_PID" ]; then
+    kill "$PEER_PID" 2>/dev/null || true
+    local deadline=$((SECONDS + 5))
+    while kill -0 "$PEER_PID" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.1; done
+    kill -9 "$PEER_PID" 2>/dev/null || true
+    wait "$PEER_PID" 2>/dev/null || true
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT)
+    REPO="$(cygpath -m "$REPO")"
+    WORK="$(cygpath -m "$WORK")"
+    PSEP=';'
+    ;;
+  *) PSEP=':' ;;
+esac
+export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
+
+run_deadline() {
+  local seconds="$1" label="$2"
+  shift 2
+  python3 - "$seconds" "$label" "$@" <<'PY'
+import subprocess
+import sys
+try:
+    result = subprocess.run(sys.argv[3:], timeout=int(sys.argv[1]))
+except subprocess.TimeoutExpired:
+    print(f'{sys.argv[2]}: deadline expired', file=sys.stderr, flush=True)
+    sys.exit(124)
+sys.exit(result.returncode if result.returncode >= 0 else 128 - result.returncode)
+PY
+}
+
+skip_or_fail() {
+  if [ "${QUIC_REQUIRE_PEER:-0}" = 1 ]; then
+    echo "curl is required: $1"
+    exit 1
+  fi
+  echo "SKIP: C1 through C7 and N1: $1"
+  echo 'ALL CHECKS PASSED'
+  exit 0
+}
+
+[ -n "${H3_CURL:-}" ] || skip_or_fail 'H3_CURL is unset'
+command -v "$H3_CURL" >/dev/null 2>&1 || skip_or_fail "H3_CURL is unavailable: $H3_CURL"
+if ! run_deadline 10 'curl version' "$H3_CURL" --version >"$WORK/curl.version" 2>&1; then
+  skip_or_fail "H3_CURL cannot run: $H3_CURL"
+fi
+grep -qE '^Features:.*(^|[[:space:]])HTTP3([[:space:]]|$)' "$WORK/curl.version" || skip_or_fail 'H3_CURL has no HTTP3 support'
+printf 'curl: '
+head -1 "$WORK/curl.version"
+echo 'aioquic: not used in this stage'
+
+mkdir -p "$WORK/pki"
+(
+  cd "$WORK/pki"
+  printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = Interop-Root\n[ ca ]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n' >ca.cnf
+  printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = localhost\n' >leaf.cnf
+  printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' >leaf.ext
+  run_deadline 30 'CA generation' "$OPENSSL" req -x509 -config ca.cnf -extensions ca -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30
+  run_deadline 30 'leaf key generation' "$OPENSSL" req -new -config leaf.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout leaf.key -out leaf.csr
+  run_deadline 30 'leaf signing' "$OPENSSL" x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 20 -extfile leaf.ext
+) >"$WORK/pki.log" 2>&1 || {
+  echo 'test certificate generation failed'
+  cat "$WORK/pki.log"
+  exit 1
+}
+
+python3 - "$WORK" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+block = bytes((i * 31 + 7) & 255 for i in range(256))
+for size in (1000, 1048576, 16777216):
+    with (root / f'pattern-{size}').open('wb') as out:
+        for _ in range(size // len(block)):
+            out.write(block)
+        out.write(block[:size % len(block)])
+(root / 'large-header').write_text('x-big: ' + 'h' * 70000 + '\n')
+PY
+
+start_peer() {
+  local binary="$1" label="$2" deadline
+  rm -f "$WORK/stop" "$WORK/server.out" "$WORK/server.err"
+  "$binary" server "$WORK/pki" "$WORK/stop" >"$WORK/server.out" 2>"$WORK/server.err" &
+  PEER_PID=$!
+  deadline=$((SECONDS + 15))
+  while :; do
+    if grep -q '^PORT [0-9][0-9]*$' "$WORK/server.out" && grep -q '^TCP [0-9][0-9]*$' "$WORK/server.out"; then break; fi
+    if ! kill -0 "$PEER_PID" 2>/dev/null; then
+      echo "$label: server exited before printing ports"
+      cat "$WORK/server.out" "$WORK/server.err"
+      return 1
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "$label: server did not print ports within 15 seconds"
+      cat "$WORK/server.out" "$WORK/server.err"
+      return 1
+    fi
+    sleep 0.1
+  done
+  H3_PORT="$(awk '/^PORT / {print $2; exit}' "$WORK/server.out")"
+  TCP_PORT="$(awk '/^TCP / {print $2; exit}' "$WORK/server.out")"
+}
+
+stop_peer() {
+  local label="$1" deadline
+  : >"$WORK/stop"
+  deadline=$((SECONDS + 15))
+  while kill -0 "$PEER_PID" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "$label: server did not stop within 15 seconds"
+      cat "$WORK/server.out" "$WORK/server.err"
+      return 1
+    fi
+    sleep 0.1
+  done
+  if ! wait "$PEER_PID"; then
+    PEER_PID=''
+    echo "$label: server exited with an error"
+    cat "$WORK/server.out" "$WORK/server.err"
+    return 1
+  fi
+  PEER_PID=''
+  if ! python3 - "$WORK/server.out" <<'PY'
+import json
+from pathlib import Path
+import sys
+lines = Path(sys.argv[1]).read_text().splitlines()
+stats = [line[6:] for line in lines if line.startswith('STATS ')]
+if len(stats) != 1 or not isinstance(json.loads(stats[0]), dict):
+    raise SystemExit('server did not print one STATS JSON object')
+print('STATS ' + stats[0])
+PY
+  then
+    echo "$label: invalid server stats"
+    cat "$WORK/server.out" "$WORK/server.err"
+    return 1
+  fi
+}
+
+hash_of() { shasum -a 256 "$1" | awk '{print $1}'; }
+
+curl_h3() {
+  local case_id="$1" max_time="$2"
+  shift 2
+  if ! "$H3_CURL" --noproxy '*' --http3-only --cacert "$WORK/pki/ca.pem" --resolve "localhost:$H3_PORT:127.0.0.1" --connect-timeout 10 --max-time "$max_time" --silent --show-error "$@" 2>"$WORK/curl.err"; then
+    printf '\n%s: curl did not complete\n' "$case_id"
+    cat "$WORK/curl.err"
+    return 1
+  fi
+}
+
+case_c1() {
+  local limit="$1" info actual expected
+  info="$(curl_h3 C1 "$limit" -o "$WORK/c1.body" -w '%{http_version} %{http_code} %{size_download}' "https://localhost:$H3_PORT/bytes/1000")" || { echo "$info"; return 1; }
+  actual="$(hash_of "$WORK/c1.body")"
+  expected="$(hash_of "$WORK/pattern-1000")"
+  [ "$info" = '3 200 1000' ] && [ "$actual" = "$expected" ] || { echo "C1: unexpected answer $info sha256=$actual expected=$expected"; return 1; }
+  echo "C1: $info sha256=$actual"
+}
+
+run_curl_cases() {
+  local label="$1" info actual expected i
+  start_peer "$2" "$label" || return 1
+  case_c1 30 || return 1
+
+  info="$(curl_h3 C2 120 -X POST --data-binary "@$WORK/pattern-1048576" -o "$WORK/c2.body" -w '%{http_version} %{http_code} %{size_download}' "https://localhost:$H3_PORT/echo")" || { echo "$info"; return 1; }
+  actual="$(hash_of "$WORK/c2.body")"; expected="$(hash_of "$WORK/pattern-1048576")"
+  [ "$info" = '3 200 1048576' ] && [ "$actual" = "$expected" ] || { echo "C2: unexpected answer $info sha256=$actual expected=$expected"; return 1; }
+  echo "C2: $info sha256=$actual"
+
+  info="$(curl_h3 C3 120 -o "$WORK/c3.body" -w '%{http_version} %{http_code} %{size_download}' "https://localhost:$H3_PORT/bytes/16777216")" || { echo "$info"; return 1; }
+  actual="$(hash_of "$WORK/c3.body")"; expected="$(hash_of "$WORK/pattern-16777216")"
+  [ "$info" = '3 200 16777216' ] && [ "$actual" = "$expected" ] || { echo "C3: unexpected answer $info sha256=$actual expected=$expected"; return 1; }
+  echo "C3: $info sha256=$actual"
+
+  local args=()
+  for i in 1 2 3 4 5 6 7 8; do args+=( -o "$WORK/c4.$i" "https://localhost:$H3_PORT/barrier/8" ); done
+  if ! curl_h3 C4 30 -Z --parallel-max 8 -w '%{http_version} %{http_code} %{size_download}\n' "${args[@]}" >"$WORK/c4.info"; then cat "$WORK/c4.info"; return 1; fi
+  [ "$(grep -c '^3 200 1$' "$WORK/c4.info" || true)" = 8 ] && [ "$(wc -l <"$WORK/c4.info" | tr -d ' ')" = 8 ] || { echo 'C4: unexpected versions, statuses or sizes'; cat "$WORK/c4.info"; return 1; }
+  for i in 1 2 3 4 5 6 7 8; do [ "$(cat "$WORK/c4.$i")" = 8 ] && [ "$(wc -c <"$WORK/c4.$i" | tr -d ' ')" = 1 ] || { echo "C4: answer $i differs"; return 1; }; done
+  echo 'C4: 8 answers, each 3 200 1, body=8'
+
+  info="$(curl_h3 C5 30 -H "@$WORK/large-header" -o "$WORK/c5.body" -w '%{http_version} %{http_code} %{size_download}' "https://localhost:$H3_PORT/bytes/1000")" || { echo "$info"; return 1; }
+  case "$info" in '3 431 '*) ;; *) echo "C5: unexpected answer $info"; return 1 ;; esac
+  echo "C5: $info"
+
+  info="$(curl_h3 C6 30 -I -o "$WORK/c6.head" -w '%{http_version} %{http_code} %{size_download}' "https://localhost:$H3_PORT/bytes/70000")" || { echo "$info"; return 1; }
+  [ "$info" = '3 200 0' ] || { echo "C6: unexpected answer $info"; return 1; }
+  python3 - "$WORK/c6.head" <<'PY' || return 1
+from pathlib import Path
+import sys
+headers, separator, body = Path(sys.argv[1]).read_bytes().partition(b'\r\n\r\n')
+if not separator or body or b'content-length: 70000' not in headers.lower().split(b'\r\n'):
+    raise SystemExit('C6: content-length missing or body present')
+PY
+  echo "C6: $info content-length=70000 body=0"
+
+  for i in 1 2; do
+    if ! "$H3_CURL" --noproxy '*' --cacert "$WORK/pki/ca.pem" --resolve "localhost:$TCP_PORT:127.0.0.1" --resolve "localhost:$H3_PORT:127.0.0.1" --connect-timeout 10 --max-time 30 --silent --show-error --alt-svc "$WORK/alt-svc" -o "$WORK/c7.$i" -w '%{http_version} %{http_code} %{size_download}' "https://localhost:$TCP_PORT/bytes/1000" >"$WORK/c7.$i.info" 2>"$WORK/curl.err"; then
+      echo "C7.$i: curl did not complete"; cat "$WORK/curl.err"; return 1
+    fi
+    actual="$(hash_of "$WORK/c7.$i")"; expected="$(hash_of "$WORK/pattern-1000")"
+    [ "$actual" = "$expected" ] || { echo "C7.$i: body differs sha256=$actual expected=$expected"; return 1; }
+  done
+  info="$(cat "$WORK/c7.1.info")"
+  case "$info" in '1.1 200 1000'|'2 200 1000') ;; *) echo "C7.1: unexpected answer $info"; return 1 ;; esac
+  [ "$(cat "$WORK/c7.2.info")" = '3 200 1000' ] || { echo "C7.2: unexpected answer $(cat "$WORK/c7.2.info")"; return 1; }
+  awk -v tp="$TCP_PORT" -v hp="$H3_PORT" '$1 ~ /^h[12]$/ && $2 == "localhost" && $3 == tp && $4 == "h3" && $5 == "localhost" && $6 == hp { found=1 } END { exit !found }' "$WORK/alt-svc" || { echo 'C7: cache did not name the h3 localhost alternative'; cat "$WORK/alt-svc"; return 1; }
+  echo "C7: first=$info second=$(cat "$WORK/c7.2.info") cache=localhost:$H3_PORT sha256=$actual"
+  stop_peer "$label"
+}
+
+build_peer() {
+  local label="$1"
+  shift
+  if ! run_deadline 180 "$label build" "$IYI" build "$@" -o "$WORK/$label" "$REPO/bench/fixtures/http3_peer.iyi" >"$WORK/$label.build.log" 2>&1; then
+    echo "$label build failed"
+    tail -50 "$WORK/$label.build.log"
+    return 1
+  fi
+}
+
+build_peer plain
+run_curl_cases plain "$WORK/plain"
+build_peer release --release
+run_curl_cases release "$WORK/release"
+
+echo '== N1: response FIN suppressed'
+mkdir -p "$WORK/broken/std"
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken/std/http3.iyi" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+old = '    exchange.finish\n    nil\n  end\n\n  private def spawn_user'
+new = '    nil\n    nil\n  end\n\n  private def spawn_user'
+if source.count(old) != 1:
+    raise SystemExit('N1: response FIN mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" build_peer broken-peer
+start_peer "$WORK/broken-peer" N1
+if case_c1 10 >"$WORK/n1.out" 2>&1; then
+  echo 'N1: C1 accepted an answer with no FIN'
+  exit 1
+fi
+if ! grep -q '^C1: curl did not complete$' "$WORK/n1.out"; then
+  echo 'N1: C1 failed at the wrong assertion'
+  cat "$WORK/n1.out"
+  exit 1
+fi
+cat "$WORK/n1.out"
+echo 'N1: missing FIN rejected at C1: curl did not complete'
+stop_peer N1
+echo 'ALL CHECKS PASSED'

@@ -21,7 +21,7 @@ import compiler/macros/interpreter::{MacroInterpreter}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
-import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, check_cleanup, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
+import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
 
@@ -186,7 +186,6 @@ pub class Compiler
       task = g.spawn do
         type_bodies(typed)
         check_unsafe(typed)
-        check_cleanup(typed)
       end
       task.value
     end

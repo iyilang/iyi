@@ -170,12 +170,6 @@ pub def check_unsafe(typed : TypedProgram) : Nil
   UnsafeCheck.run(typed.prog, typed.visitor, typed.root)
 end
 
-# What hosted's cleanup checks of the typed program (semantic.cr 75, after the unsafe check): a class
-# named by a name the entry's imports make ambiguous (SemanticProgram#check_class_def_names).
-pub def check_cleanup(typed : TypedProgram) : Nil
-  typed.prog.check_class_def_names
-end
-
 # Match hosted gc_layouts.cr:40-44: the iyi prelude and its runtime lock select the layout.
 private def iyi_object_layout?(prog : SemanticProgram) : Bool
   prog.iyi_prelude? && !prog.types["IyiRuntimeLock"]?.nil?

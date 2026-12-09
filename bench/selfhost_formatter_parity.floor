@@ -950,7 +950,6 @@ bench/fixtures/pipeline_check_alias_not_generic.iyi
 bench/fixtures/pipeline_check_bang_no_error.iyi
 bench/fixtures/pipeline_check_exports/lib.iyi
 bench/fixtures/pipeline_check_exports/reopen.iyi
-bench/fixtures/pipeline_check_import_clash.iyi
 bench/fixtures/pipeline_check_import_unexported.iyi
 bench/fixtures/pipeline_check_or_no_error.iyi
 bench/fixtures/pipeline_check_private_trait.iyi

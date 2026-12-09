@@ -2451,9 +2451,6 @@ pub class SemanticProgram < NonGenericModuleType
   # names it may write are its own file's (the hosted pass keeps a scope per file).
   getter file_imports : Hash(String, Hash(String, Type)) = Hash(String, Hash(String, Type)).new
   getter file_import_defs : Hash(String, Hash(String, Array(Def))) = Hash(String, Hash(String, Array(Def))).new
-  # The first name of every `class`/`struct` the program writes (`A` of `class A::B`), in the order
-  # they are declared: hosted's cleanup looks each one up (`check_class_def_names`).
-  getter class_def_heads : Set(String) = Set(String).new
   # The impl each def written directly in an impl body came from, and the trait each impl
   # names (hosted TopLevelVisitor @iyi_impl_defs, @iyi_impl_traits), by object id.
   getter impl_def_origins : Hash(UInt64, ImplOrigin) = Hash(UInt64, ImplOrigin).new
@@ -3710,30 +3707,6 @@ pub class SemanticProgram < NonGenericModuleType
     found
   end
 
-  # Hosted CleanupTransformer#transform(ClassDef) (cleanup_transformer.cr 291) looks every class's
-  # name up from its node's type, Nil, whose namespace is the program: past the program's own types,
-  # that lookup reaches the imports of every file with no module header, which are the program's
-  # (path_lookup.cr 163-166). So a name two of those imports export is ambiguous there once any class
-  # anywhere is written with it, even when nothing uses the name (path_lookup.cr 195-222).
-  def check_class_def_names : Nil
-    @class_def_heads.each do |name|
-      next if @types.has_key?(name)
-      exporters = [] of Type
-      @file_imports.each do |file, imports|
-        next if @loaded_units.has_key?(normalize_path(file))
-        [imports[name]?, imports["#{name}:ambiguous"]?].each do |found|
-          if found && !exporters.any? { |seen| seen.object_id == found.object_id }
-            exporters << found
-          end
-        end
-      end
-      if exporters.size > 1
-        raise "'#{name}' is ambiguous here: it is exported by both #{import_unit_name(exporters[0])} and #{import_unit_name(exporters[1])}. Qualify it, or narrow one of the imports' name lists."
-      end
-    end
-    nil
-  end
-
   def import_unit_name(found : Type) : String
     if found.is_a?(NamedType)
       if ns = found.as(NamedType).namespace
@@ -4731,7 +4704,6 @@ pub class TopLevelVisitor < Visitor
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)
-    @program.class_def_heads.add(node.name.names.first)
 
     created_new_type = false
     type : ClassType

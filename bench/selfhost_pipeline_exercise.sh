@@ -1327,8 +1327,6 @@ echo "== 4i-b2. Checks hosted makes of code nothing uses, and an instance variab
 #   - an alias's value: TypeDeclarationVisitor#visit(Alias) resolves every alias (type_lookup.cr 310);
 #   - `private` on a trait: top_level_visitor.cr visit(VisibilityModifier);
 #   - a selective import of a name its module does not mark `pub`: top_level_visitor.cr visit(UsingDecl), R-2b;
-#   - a name two imports of a file with no header export, written as a class's name in an imported unit: the
-#     cleanup looks every class's name up from the program (cleanup_transformer.cr transform(ClassDef));
 #   - `.or` and `!` on a value with no error member, in a def nothing calls: check_error_union_operand.
 # The port refuses each with the same sentence. Each mutation below accepts one again.
 while IFS='|' read -r bad text; do
@@ -1348,7 +1346,6 @@ done <<'UNUSED_CHECKS'
 pipeline_check_alias_not_generic|Int32 is not a generic type, it's a struct
 pipeline_check_private_trait|can't apply visibility modifier
 pipeline_check_import_unexported|PipelineCheckExports::Lib does not export `Inner`, `Util`. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)
-pipeline_check_import_clash|'Shape' is ambiguous here: it is exported by both ImportClash::Left and ImportClash::Right. Qualify it, or narrow one of the imports' name lists.
 pipeline_check_or_no_error|`.or` has no error to recover: no member of Int32 implements `Error`. `.or` is for a union with an error member — see SPEC.md III.1.3
 pipeline_check_bang_no_error|`!` has no error to propagate: no member of Int32 implements `Error`. `!` is for a union with an error member — see SPEC.md III.1
 UNUSED_CHECKS
@@ -1361,9 +1358,6 @@ prove_mutation "a visibility modifier applies to anything" "$REPO/src/compiler/s
 prove_mutation "a selective import reaches a name its module does not export" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if unexported.empty?' '    return' -- \
   after_typing_mutation_check pipeline_check_import_unexported 'PipelineCheckExports::Lib does not export `Inner`, `Util`.' || status=1
-prove_mutation "a class's name is not looked up from the program" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      if exporters.size > 1' '      if false' -- \
-  after_typing_mutation_check pipeline_check_import_clash "'Shape' is ambiguous here" || status=1
 prove_mutation "\`!\` and \`.or\` on a value with no error member are typed as any other" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      verb = construct == "!" ? "propagate" : "recover"' '      return nil' -- \
   after_typing_mutation_check pipeline_check_bang_no_error '`!` has no error to propagate' || status=1

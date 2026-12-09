@@ -130,8 +130,10 @@ def run_case(directory : String, scenario : String) : Nil
   check(state.server_host == "127.0.0.1", "server peer host")
   check(state.client_port > 0 && state.server_port == state.client_port, "server peer port")
   info = state.server_info
-  if scenario == "clean" || scenario == "localhost" || scenario == "confirmation"
+  if scenario == "clean" || scenario == "localhost"
     check(!!(info && info.remote && info.code == 0_u64), "server remote NO_ERROR close")
+  elsif scenario == "confirmation"
+    check(!!(info && info.remote && !info.application && info.code == 0x0c_u64), "pre-confirmation application close becomes transport APPLICATION_ERROR")
   elsif scenario == "application"
     check(!!(info && info.remote && info.application && info.code == 0x100_u64), "server remote application close")
   elsif scenario == "idle"

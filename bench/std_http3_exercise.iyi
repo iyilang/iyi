@@ -12,7 +12,7 @@ import std/http::{HTTPError, Request, Response}
 import std/hpack::{HeaderField}
 import std/quic::{QuicError}
 import std/quic_core::{QuicBell}
-import std/quic_endpoint::{QuicClient, QuicConnection, QuicStream}
+import std/quic_endpoint::{QuicClient, QuicConnection, QuicServer, QuicStream}
 import std/socket::{SocketError}
 import std/time::{Time}
 import std/tls::{TlsConfig, TlsServerConfig}
@@ -233,6 +233,11 @@ def run(directory : String) : Nil
   graceful(server_tls, client_tls, quic)
   client_abort(server_tls, client_tls, quic)
   raw_frames(server_tls, client_tls, quic)
+  close_wake_section(server_tls, client_tls, "client closes")
+  close_wake_section(server_tls, client_tls, "server closes")
+  close_wake_section(server_tls, client_tls, "idle timeout")
+  qpack_close_wake(server_tls, client_tls)
+  goaway_wake_section(server_tls, client_tls)
 end
 
 # Sixteen tasks inside one connection each request /barrier/16, which answers only
@@ -807,8 +812,591 @@ def raw_frames(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Quic
   puts "trailers past max_field_section_size: 1 response head, 1000 body bytes"
 end
 
+# The close-wake proof. Every park must wake on close: each trigger ends the server's
+# connection task and the client's connect, and every parked call returns an error
+# value within the bound. The raw connection parks the server's sites: a response
+# the client does not read, a head that never completes, an upload whose handler
+# stopped reading, and a request waiting on a QPACK insert that never arrives. The
+# adapter connection parks the client's sites: an upload on credit, requests waiting
+# for response heads, and a request waiting for a stream credit that never comes.
+# The bound is close_linger_ms (300) plus a 1000 ms margin; the idle trigger adds the
+# 2000 ms idle timeout.
+class WakeProbe
+  property big_written : Int64
+  property echo_read : Int64
+  property echo_written : Int64
+  property handler_returns : Int32
+  property goaway_at : Int64
+  property closed_at : Int64
+
+  def initialize
+    @big_written = 0_i64
+    @echo_read = 0_i64
+    @echo_written = 0_i64
+    @handler_returns = 0
+    @goaway_at = 0_i64
+    @closed_at = 0_i64
+  end
+end
+
+def now_ms : Int64
+  Time.monotonic.total_milliseconds.to_i64
+end
+
+def probe_sample(probe : WakeProbe) : Array(Int64)
+  [probe.big_written, probe.echo_read, probe.echo_written]
+end
+
+def wake_quic(idle_ms : UInt64, max_data : UInt64, max_streams : UInt64) : QuicSettings
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = 5000
+  settings.idle_timeout_ms = idle_ms
+  settings.max_data = max_data
+  settings.max_stream_data = 65536_u64
+  settings.max_streams_bidi = max_streams
+  settings.close_linger_ms = 300
+  settings
+end
+
+# The server takes at most 262144 bytes from the client and offers 16 request streams.
+def wake_server_quic(idle : Bool) : QuicSettings
+  wake_quic(idle ? 2000_u64 : 120000_u64, 262144_u64, 16_u64)
+end
+
+# The client takes at most 131072 bytes from the server, so the server's bodies fill it.
+def wake_client_quic(idle : Bool) : QuicSettings
+  wake_quic(idle ? 2000_u64 : 120000_u64, 131072_u64, 100_u64)
+end
+
+def close_bound(idle : Bool) : Int64
+  idle ? 3300_i64 : 1300_i64
+end
+
+def raw_client_settings : Http3Settings
+  settings = Http3Settings.new
+  settings.qpack_max_table_capacity = 0_u64
+  settings.encoder_table_capacity = 0_u64
+  settings
+end
+
+# /big/N writes N bytes and counts them, /echo echoes what it reads and counts both
+# ways, and any other path answers "ok". A stream that stops moving stays parked.
+def wake_application(request : Request, probe : WakeProbe) : Response
+  if request.path.starts_with?("/big/")
+    size = request.path[5, request.path.bytesize - 5].to_i
+    Response.stream(200, {"content-length" => size.to_s}) do |output|
+      offset = 0
+      while offset < size
+        count = size - offset
+        count = 16384 if count > 16384
+        bytes = Array(UInt8).new(count) { |i| (((offset + i) * 31 + 7) & 255).to_u8 }
+        break unless output.write(String.new(bytes, 0, bytes.size)).nil?
+        probe.big_written = probe.big_written + count.to_i64
+        offset = offset + count
+      end
+      probe.handler_returns = probe.handler_returns + 1
+      nil
+    end
+  elsif request.path == "/echo"
+    reader = request.body_io
+    Response.stream(200, {} of String => String) do |output|
+      while true
+        piece = reader.read(16384)
+        break unless piece.is_a?(String) && !piece.empty?
+        probe.echo_read = probe.echo_read + piece.bytesize.to_i64
+        break unless output.write(piece).nil?
+        probe.echo_written = probe.echo_written + piece.bytesize.to_i64
+      end
+      probe.handler_returns = probe.handler_returns + 1
+      nil
+    end
+  else
+    Response.new(200, "ok")
+  end
+end
+
+# What a call returned, as a label: a response's status, an HTTP/3 error's code and
+# whether it was unprocessed, or the text a body block returned.
+def kind_of(result : String | Response | Http3Error | HTTPError | Cancelled) : String
+  if result.is_a?(String)
+    result
+  elsif result.is_a?(Response)
+    "response #{result.status}"
+  elsif result.is_a?(Http3Error)
+    code = result.code
+    name = code ? Http3Error.name(code) : "no code"
+    result.unprocessed ? "Http3Error #{name} unprocessed" : "Http3Error #{name}"
+  elsif result.is_a?(HTTPError)
+    "HTTPError"
+  else
+    "Cancelled"
+  end
+end
+
+# The raw client's four parked requests, all on one connection. A is a GET whose
+# response the client never reads. B is a HEADERS frame promising 100 bytes of which
+# 10 come. C is a POST of 262144 bytes of which 16384 come. E is a HEADERS section
+# whose required insert count is 1, which no encoder instruction ever supplies.
+# Returns "" or the step that failed.
+def raw_park_requests(transport : QuicConnection, session : Http3Session, parked : Array(QuicStream)) : String
+  a = transport.open_stream
+  return "no stream for A" unless a.is_a?(QuicStream)
+  parked << a
+  return "the session refused A" if session.own_request(a.id, false).is_a?(Http3Error)
+  fields_a = [HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":authority", "localhost"), HeaderField.new(":path", "/big/1000000")]
+  return "the head of A failed" unless a.write(session.encode_head(a.id, fields_a)).nil?
+  b = transport.open_stream
+  return "no stream for B" unless b.is_a?(QuicStream)
+  return "the head of B failed" unless b.write(Http3Frames.header(Http3Frames::HEADERS, 100_u64)).nil?
+  return "the partial head of B failed" unless b.write(bytes_of(10)).nil?
+  c = transport.open_stream
+  return "no stream for C" unless c.is_a?(QuicStream)
+  return "the session refused C" if session.own_request(c.id, false).is_a?(Http3Error)
+  fields_c = [HeaderField.new(":method", "POST"), HeaderField.new(":scheme", "https"), HeaderField.new(":authority", "localhost"), HeaderField.new(":path", "/echo"), HeaderField.new("content-length", "262144")]
+  return "the head of C failed" unless c.write(session.encode_head(c.id, fields_c)).nil?
+  return "the first DATA frame of C failed" unless c.write(Http3Frames.header(Http3Frames::DATA, 16384_u64)).nil?
+  return "the first 16384 bytes of C failed" unless c.write(bytes_of(16384)).nil?
+  e = transport.open_stream
+  return "no stream for E" unless e.is_a?(QuicStream)
+  return "the section of E failed" unless e.write(Http3Frames.frame(Http3Frames::HEADERS, [0x02_u8, 0x00_u8, 0x80_u8])).nil?
+  ""
+end
+
+# One trigger on the raw connection, after the four parked requests: the client
+# closes, the server stops, or the connection idles out. The server's connection task
+# and the raw connection must end within the bound, and the four request tasks with
+# them.
+def close_wake_raw(server_tls : TlsServerConfig, client_tls : TlsConfig, trigger : String) : Nil
+  idle = trigger == "idle timeout"
+  bound = close_bound(idle)
+  settings = Http3Settings.new
+  settings.stream_bodies = true
+  settings.drain_ms = 0
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, wake_server_quic(idle))
+  raise server.message if server.is_a?(SocketError)
+  probe = WakeProbe.new
+  raw_tls = client_tls.dup
+  raw_tls.alpn = ["h3"]
+  flags = [false, false]
+  stamps = [0_i64, 0_i64, 0_i64]
+  failure = [""]
+  parked = [] of QuicStream
+  group do |outer|
+    outer.spawn(unit: :same) do
+      server.serve(connections: 1) { |request| wake_application(request, probe) }
+      stamps[1] = now_ms
+      0
+    end
+    outer.spawn(unit: :same) do
+      QuicClient.connect("127.0.0.1", server.local_port, "localhost", raw_tls, wake_client_quic(idle)) do |transport|
+        session = Http3Session.new(false, raw_client_settings, Http3Stats.new)
+        failure[0] = open_raw_critical(transport, session)
+        failure[0] = raw_park_requests(transport, session, parked) if failure[0].empty?
+        flags[0] = true
+        limit = now_ms + 8000
+        while !flags[1] && !transport.closed? && now_ms < limit
+          sleep(1)
+        end
+        transport.close(0x100_u64, "close-wake: the client closes") if flags[1] && !transport.closed?
+        nil
+      end
+      stamps[2] = now_ms
+      0
+    end
+    limit = now_ms + 5000
+    while !flags[0] && now_ms < limit
+      sleep(1)
+    end
+    check(flags[0] && failure[0].empty?, "close-wake (#{trigger}, raw): the raw setup failed: #{failure[0]}")
+    sleep(800)
+    a = probe_sample(probe)
+    sleep(300)
+    b = probe_sample(probe)
+    in_flight = server.stats.in_flight
+    check(in_flight == 4_i64, "close-wake (#{trigger}, raw): #{in_flight} requests in flight, expected 4")
+    check(b[0] == a[0] && b[0] >= 16384_i64 && b[0] < 1000000_i64, "close-wake (#{trigger}, raw): response A was not parked: #{a[0]} then #{b[0]} bytes")
+    check(b[1] == a[1] && b[1] == 16384_i64, "close-wake (#{trigger}, raw): the handler of C was not parked reading: #{a[1]} then #{b[1]} bytes")
+    released = parked[0].read(65536)
+    read_count = 0
+    if released.is_a?(Array(UInt8))
+      read_count = released.size
+    end
+    check(read_count > 0, "close-wake (#{trigger}, raw): the client could not read response A: #{released}")
+    sleep(300)
+    resumed = probe_sample(probe)
+    sleep(300)
+    parked_again = probe_sample(probe)
+    check(resumed[0] > b[0], "close-wake (#{trigger}, raw): response A did not resume after the client read #{read_count} bytes: #{b[0]} then #{resumed[0]} bytes")
+    check(parked_again[0] == resumed[0], "close-wake (#{trigger}, raw): response A did not park again after the read: #{resumed[0]} then #{parked_again[0]} bytes")
+    puts "close-wake (#{trigger}, raw): response A parks on credit: stalled at #{b[0]} bytes, released when the client read #{read_count} bytes (written #{resumed[0]}), parked again at #{parked_again[0]}"
+    stamps[0] = now_ms
+    if trigger == "client closes"
+      flags[1] = true
+    elsif trigger == "server closes"
+      server.stop
+    end
+    limit = now_ms + 5000
+    while (stamps[1] == 0_i64 || stamps[2] == 0_i64) && now_ms < limit
+      sleep(1)
+    end
+    check(stamps[1] != 0_i64 && stamps[1] - stamps[0] <= bound, "close-wake (#{trigger}, raw): the server connection task did not end within #{bound} ms of the trigger")
+    check(stamps[2] != 0_i64 && stamps[2] - stamps[0] <= bound, "close-wake (#{trigger}, raw): the raw connection did not end within #{bound} ms of the trigger")
+    ended = server.stats.in_flight
+    check(ended == 0_i64, "close-wake (#{trigger}, raw): #{ended} request tasks did not end")
+    check(probe.handler_returns == 2, "close-wake (#{trigger}, raw): #{probe.handler_returns} of 2 streaming handlers returned")
+    puts "close-wake (#{trigger}, raw): occupied at the trigger: S-X response A parked on credit at #{b[0]} bytes, S-B the handler of C parked reading its body at #{b[1]} bytes, S-H the head of B incomplete (its watchdog parks on the 60000 ms header deadline), S-Q the section of E waiting for an insert, S-K the handlers of A and C, S-D the dispatcher, S-R the uni readers, S-P1 to S-P3 the pumps, S-W the watchdog"
+    puts "close-wake (#{trigger}, raw): not covered by this connection: C-W, C-H, C-OPEN, C-R, C-D, C-P1 to C-P3, C-WD, C-U (a raw client runs no adapter code; the adapter connection covers them)"
+    puts "close-wake (#{trigger}, raw): the server connection task ended #{stamps[1] - stamps[0]} ms after the trigger (bound #{bound}), the raw connection ended #{stamps[2] - stamps[0]} ms after, in flight 0 of 4, handlers returned 2 of 2"
+    puts "close-wake (#{trigger}, raw): PASS"
+    0
+  end
+  nil
+end
+
+# One GET on its own task: its answer, or the error that ended it, goes to the slot.
+def start_get(outer : IyiGroup, client : Http3Client, target : String, slot : Int32, kinds : Array(String), errored : Array(Bool), done_at : Array(Int64)) : Nil
+  outer.spawn(unit: :same) do
+    result = client.get(target)
+    kinds[slot] = kind_of(result)
+    errored[slot] = !kinds[slot].starts_with?("response")
+    done_at[slot] = now_ms
+    0
+  end
+  nil
+end
+
+# One request with a body on its own task. Its block holds the response unread until
+# the gate opens, then loads the body, so the body call ends with the close.
+def start_open(outer : IyiGroup, client : Http3Client, method : String, target : String, body : String, slot : Int32, gate : Array(Bool), kinds : Array(String), errored : Array(Bool), done_at : Array(Int64)) : Nil
+  outer.spawn(unit: :same) do
+    result = client.open(method, target, {} of String => String, body) do |response|
+      limit = now_ms + 20000
+      while !gate[2] && now_ms < limit
+        sleep(1)
+      end
+      loaded = response.load
+      loaded.is_a?(String) ? "loaded #{loaded.bytesize} bytes" : "load failed: #{loaded}"
+    end
+    kinds[slot] = kind_of(result)
+    errored[slot] = !kinds[slot].starts_with?("loaded")
+    done_at[slot] = now_ms
+    0
+  end
+  nil
+end
+
+def all_done(done_at : Array(Int64), first : Int32, last : Int32) : Bool
+  index = first
+  while index <= last
+    return false if done_at[index] == 0_i64
+    index = index + 1
+  end
+  true
+end
+
+# One trigger on the adapter connection. Two bodies and fifteen GETs are parked by the
+# client's own calls: sixteen streams open, and the seventeenth GET waits for a stream
+# credit the server never grants before the trigger. The trigger is applied as on the
+# raw connection.
+def close_wake_adapter(server_tls : TlsServerConfig, client_tls : TlsConfig, trigger : String) : Nil
+  idle = trigger == "idle timeout"
+  bound = close_bound(idle)
+  settings = Http3Settings.new
+  settings.stream_bodies = true
+  settings.drain_ms = 0
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, wake_server_quic(idle))
+  raise server.message if server.is_a?(SocketError)
+  probe = WakeProbe.new
+  flags = [false, false, false]
+  stamps = [0_i64, 0_i64, 0_i64]
+  clients = [] of Http3Client
+  kinds = [] of String
+  errored = [] of Bool
+  done_at = [] of Int64
+  17.times do
+    kinds << ""
+    errored << false
+    done_at << 0_i64
+  end
+  group do |outer|
+    outer.spawn(unit: :same) do
+      server.serve(connections: 1) { |request| wake_application(request, probe) }
+      stamps[1] = now_ms
+      0
+    end
+    outer.spawn(unit: :same) do
+      Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, wake_client_quic(idle)) do |client|
+        clients << client
+        flags[0] = true
+        limit = now_ms + 8000
+        while (trigger == "client closes" ? !flags[1] : (client.stats.close_sent.nil? && client.stats.close_received.nil?)) && now_ms < limit
+          sleep(1)
+        end
+        nil
+      end
+      stamps[2] = now_ms
+      0
+    end
+    limit = now_ms + 15000
+    while clients.empty? && now_ms < limit
+      sleep(1)
+    end
+    check(!clients.empty?, "close-wake (#{trigger}, adapter): the client did not connect")
+    client = clients[0]
+    start_open(outer, client, "GET", "/big/1000000", "", 0, flags, kinds, errored, done_at)
+    start_open(outer, client, "POST", "/echo", pattern(262144), 1, flags, kinds, errored, done_at)
+    sleep(300)
+    slot = 2
+    while slot < 16
+      start_get(outer, client, "/facts", slot, kinds, errored, done_at)
+      slot = slot + 1
+    end
+    sleep(300)
+    start_get(outer, client, "/facts", 16, kinds, errored, done_at)
+    sleep(800)
+    a = probe_sample(probe)
+    sleep(300)
+    b = probe_sample(probe)
+    in_flight = server.stats.in_flight
+    waiting = 0
+    index = 0
+    while index < 17
+      waiting = waiting + 1 if done_at[index] == 0_i64
+      index = index + 1
+    end
+    check(server.stats.requests == 16_i64 && in_flight >= 1_i64, "close-wake (#{trigger}, adapter): the server saw #{server.stats.requests} requests (expected 16) and #{in_flight} in flight (expected at least 1, response A); outcomes #{kinds.join(" | ")}")
+    check(waiting == 17, "close-wake (#{trigger}, adapter): #{waiting} of 17 parked calls had returned before the trigger")
+    check(b[0] == a[0] && b[0] >= 16384_i64 && b[0] < 1000000_i64, "close-wake (#{trigger}, adapter): response A was not parked: #{a[0]} then #{b[0]} bytes")
+    stamps[0] = now_ms
+    if trigger == "client closes"
+      flags[1] = true
+    elsif trigger == "server closes"
+      server.stop
+    end
+    limit = now_ms + 5000
+    while (stamps[1] == 0_i64 || stamps[2] == 0_i64 || !all_done(done_at, 2, 16)) && now_ms < limit
+      sleep(1)
+    end
+    release_at = now_ms
+    flags[2] = true
+    limit = now_ms + 5000
+    while !all_done(done_at, 0, 1) && now_ms < limit
+      sleep(1)
+    end
+    check(stamps[2] != 0_i64 && stamps[2] - stamps[0] <= bound, "close-wake (#{trigger}, adapter): Http3Client.connect did not return within #{bound} ms of the trigger")
+    check(stamps[1] != 0_i64 && stamps[1] - stamps[0] <= bound, "close-wake (#{trigger}, adapter): the server connection task did not end within #{bound} ms of the trigger")
+    slot = 2
+    while slot < 17
+      check(done_at[slot] != 0_i64 && done_at[slot] - stamps[0] <= bound && errored[slot], "close-wake (#{trigger}, adapter): parked call #{slot} did not return an error within #{bound} ms of the trigger: #{kinds[slot]}")
+      slot = slot + 1
+    end
+    slot = 0
+    while slot < 2
+      check(done_at[slot] != 0_i64 && done_at[slot] - release_at <= bound && errored[slot], "close-wake (#{trigger}, adapter): body call #{slot} did not return an error within #{bound} ms of the release: #{kinds[slot]}")
+      slot = slot + 1
+    end
+    ended = server.stats.in_flight
+    check(ended == 0_i64, "close-wake (#{trigger}, adapter): #{ended} request tasks did not end")
+    check(probe.handler_returns == 2, "close-wake (#{trigger}, adapter): #{probe.handler_returns} of 2 streaming handlers returned")
+    latest = 0_i64
+    slot = 2
+    while slot < 17
+      latest = done_at[slot] - stamps[0] if done_at[slot] - stamps[0] > latest
+      slot = slot + 1
+    end
+    puts "close-wake (#{trigger}, adapter): occupied at the trigger: C-H 14 GETs waiting for response heads (their responses are buffered at the server behind the exhausted connection window), C-OPEN the 17th GET waiting for a stream credit with 16 streams open, C-R the bodies of the first two calls held unread, S-X response A parked in its write with the send buffer full at #{b[0]} bytes, S-K the handler of A, S-D the dispatcher, S-R the uni readers, S-P1 to S-P3 the pumps, S-W the watchdog, C-D the client dispatcher, C-P1 to C-P3 the client pumps, C-WD the client watchdog, C-U the client uni readers"
+    puts "close-wake (#{trigger}, adapter): not covered: C-W (the echo read #{b[1]} of 262144 bytes of the upload and echoed them, so the client writer was not parked; a writer parked on credit needs a handler that stops reading, which the raw connection covers as S-B), S-H (the adapter sends complete heads, so no server request waits on a head), S-Q (the adapter references only entries it inserted, so no server request waits on QPACK)"
+    puts "close-wake (#{trigger}, adapter): Http3Client.connect returned #{stamps[2] - stamps[0]} ms after the trigger, the server connection task ended #{stamps[1] - stamps[0]} ms after (bound #{bound}); 17 of 17 parked calls returned an error value, the latest #{latest} ms after the trigger; the two body calls returned #{done_at[0] - release_at} and #{done_at[1] - release_at} ms after the release"
+    puts "close-wake (#{trigger}, adapter): PASS"
+    0
+  end
+  nil
+end
+
+def close_wake_section(server_tls : TlsServerConfig, client_tls : TlsConfig, trigger : String) : Nil
+  puts "== close-wake: #{trigger}"
+  close_wake_raw(server_tls, client_tls, trigger)
+  close_wake_adapter(server_tls, client_tls, trigger)
+  nil
+end
+
+class GoawayOutcome
+  property kind : String
+  property rejected : Bool
+  property returned_at : Int64
+  property goaway_at : Int64
+  property closed_at : Int64
+
+  def initialize
+    @kind = ""
+    @rejected = false
+    @returned_at = 0_i64
+    @goaway_at = 0_i64
+    @closed_at = 0_i64
+  end
+end
+
+# The raw server of the GOAWAY checks. Mode 1 accepts the request and answers with a
+# HEADERS section that waits on a QPACK insert, then sends GOAWAY 0 and holds the
+# connection two seconds. Mode 2 allows no request stream, so the client's request
+# parks on stream credit; GOAWAY does not reach a request parked on credit, so only
+# the close ends it.
+def goaway_connection(transport : QuicConnection, mode : Int32, probe : WakeProbe) : Nil
+  session = Http3Session.new(true, Http3Settings.new, Http3Stats.new)
+  control = transport.open_stream(false)
+  return nil unless control.is_a?(QuicStream)
+  control.write(session.take_control)
+  encoder = transport.open_stream(false)
+  encoder.write(session.take_encoder) if encoder.is_a?(QuicStream)
+  decoder = transport.open_stream(false)
+  decoder.write(session.take_decoder) if decoder.is_a?(QuicStream)
+  if mode == 1
+    request = nil.as(QuicStream?)
+    while request.nil?
+      stream = transport.accept_stream
+      break unless stream.is_a?(QuicStream)
+      request = stream if (stream.id & 2_u64) == 0_u64
+    end
+    return nil unless request.is_a?(QuicStream)
+    sleep(100)
+    request.write(Http3Frames.frame(Http3Frames::HEADERS, [0x02_u8, 0x00_u8, 0x80_u8]))
+    sleep(300)
+    control.write(Http3Frames.id_frame(Http3Frames::GOAWAY, 0_u64))
+    probe.goaway_at = now_ms
+    sleep(2000)
+  else
+    sleep(300)
+    control.write(Http3Frames.id_frame(Http3Frames::GOAWAY, 0_u64))
+    probe.goaway_at = now_ms
+    sleep(400)
+  end
+  probe.closed_at = now_ms
+  transport.close(0x100_u64, "GOAWAY check done") unless transport.closed?
+  nil
+end
+
+def goaway_case(server_tls : TlsServerConfig, client_tls : TlsConfig, mode : Int32, outcome : GoawayOutcome) : Nil
+  streams = (mode == 2) ? 0_u64 : 16_u64
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, wake_quic(120000_u64, 262144_u64, streams))
+  raise server.message if server.is_a?(SocketError)
+  probe = WakeProbe.new
+  group do |outer|
+    outer.spawn(unit: :same) do
+      server.serve(connections: 1) do |transport|
+        goaway_connection(transport, mode, probe)
+        nil
+      end
+      0
+    end
+    outer.spawn(unit: :same) do
+      Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, wake_client_quic(false)) do |client|
+        got = client.get("/parked")
+        outcome.returned_at = now_ms
+        outcome.kind = kind_of(got)
+        outcome.rejected = got.is_a?(Http3Error) && got.code == Http3Error::REQUEST_REJECTED && got.unprocessed
+        nil
+      end
+      0
+    end
+    limit = now_ms + 15000
+    while outcome.returned_at == 0_i64 && now_ms < limit
+      sleep(1)
+    end
+    check(outcome.returned_at != 0_i64, "GOAWAY check (mode #{mode}): the request did not return within 8000 ms")
+    0
+  end
+  outcome.goaway_at = probe.goaway_at
+  outcome.closed_at = probe.closed_at
+  nil
+end
+
+def goaway_wake_section(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== GOAWAY wakes a request waiting on QPACK; a request parked across a close ends unprocessed"
+  wake = GoawayOutcome.new
+  goaway_case(server_tls, client_tls, 1, wake)
+  check(wake.rejected, "GOAWAY wake: the request waiting on QPACK did not end REQUEST_REJECTED unprocessed: #{wake.kind}")
+  check(wake.goaway_at != 0_i64 && wake.returned_at - wake.goaway_at <= 500_i64, "GOAWAY wake: the request waiting on QPACK did not wake on the GOAWAY: returned #{wake.returned_at - wake.goaway_at} ms after it")
+  check(wake.returned_at < wake.closed_at, "GOAWAY wake: the request returned after the server closed: #{wake.kind}")
+  puts "GOAWAY wakes a request waiting on QPACK: #{wake.kind}, #{wake.returned_at - wake.goaway_at} ms after the GOAWAY and #{wake.closed_at - wake.returned_at} ms before the server closed: PASS"
+  parked = GoawayOutcome.new
+  goaway_case(server_tls, client_tls, 2, parked)
+  check(parked.rejected, "unprocessed across close: the parked request did not end REQUEST_REJECTED unprocessed: #{parked.kind}")
+  check(parked.goaway_at != 0_i64 && parked.returned_at >= parked.closed_at, "unprocessed across close: the parked request did not stay parked until the close: #{parked.kind}")
+  puts "unprocessed request parked across the close: #{parked.kind}, #{parked.returned_at - parked.closed_at} ms after the server closed: PASS"
+  nil
+end
+
+# A client request waiting on QPACK when the server closes. Its exchange parks on its own
+# bell, which only the end of the client's connection rings, so the call returns an error
+# within the bound only if that end wakes it. The server answers with a HEADERS section
+# that waits on an insert that never arrives, holds 400 ms, then closes.
+def qpack_close_wake(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== close-wake: client request waiting on QPACK when the server closes"
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, wake_quic(120000_u64, 262144_u64, 16_u64))
+  raise server.message if server.is_a?(SocketError)
+  probe = WakeProbe.new
+  clients = [] of Http3Client
+  kinds = [""]
+  errored = [false]
+  done_at = [0_i64]
+  group do |outer|
+    outer.spawn(unit: :same) do
+      server.serve(connections: 1) do |transport|
+        session = Http3Session.new(true, Http3Settings.new, Http3Stats.new)
+        control = transport.open_stream(false)
+        control.write(session.take_control) if control.is_a?(QuicStream)
+        request = nil.as(QuicStream?)
+        while request.nil?
+          stream = transport.accept_stream
+          break unless stream.is_a?(QuicStream)
+          request = stream if (stream.id & 2_u64) == 0_u64
+        end
+        if request.is_a?(QuicStream)
+          sleep(100)
+          request.write(Http3Frames.frame(Http3Frames::HEADERS, [0x02_u8, 0x00_u8, 0x80_u8]))
+          sleep(400)
+          probe.closed_at = now_ms
+          transport.close(0x100_u64, "close-wake: the server closes") unless transport.closed?
+        end
+        nil
+      end
+      0
+    end
+    outer.spawn(unit: :same) do
+      Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, wake_client_quic(false)) do |client|
+        clients << client
+        # The block stays open until the call returns, so the end of the connection is
+        # the only thing that can wake the call: a block that left first would wake it.
+        limit = now_ms + 30000
+        while done_at[0] == 0_i64 && now_ms < limit
+          sleep(1)
+        end
+        nil
+      end
+      0
+    end
+    limit = now_ms + 15000
+    while clients.empty? && now_ms < limit
+      sleep(1)
+    end
+    check(!clients.empty?, "close-wake (server closes, client QPACK wait): the client did not connect")
+    start_get(outer, clients[0], "/qpack-parked", 0, kinds, errored, done_at)
+    limit = now_ms + 15000
+    while done_at[0] == 0_i64 && now_ms < limit
+      sleep(1)
+    end
+    check(done_at[0] != 0_i64, "close-wake (server closes, client QPACK wait): the parked call did not return within 15000 ms, still waiting on QPACK after the close")
+    0
+  end
+  check(done_at[0] >= probe.closed_at, "close-wake (server closes, client QPACK wait): the call returned before the server closed: #{kinds[0]}")
+  check(done_at[0] - probe.closed_at <= 1300_i64, "close-wake (server closes, client QPACK wait): the call returned #{done_at[0] - probe.closed_at} ms after the server closed, bound 1300")
+  check(errored[0] && kinds[0].starts_with?("Http3Error"), "close-wake (server closes, client QPACK wait): the call did not end with an error: #{kinds[0]}")
+  puts "close-wake (server closes, client QPACK wait): #{kinds[0]}, #{done_at[0] - probe.closed_at} ms after the server closed: PASS"
+  nil
+end
+
 if Program.args.empty?
-  puts "SKIP: no test PKI directory was given, so these sections did not run: GET exact bodies and flow control, POST String and IyiIO, HEAD metadata, client API and conversions, concurrency: 16 requests on one connection, streamed request body: 2 MiB echo as it reads, refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR, header timeout: 300 ms before REQUEST_REJECTED, QPACK dynamic table, iyi to iyi, untrusted chain, graceful stop: GOAWAY, drain, NO_ERROR close, client abort: a request reset mid-body counts at the server, raw frames: an unknown uni stream, and trailers past max_field_section_size"
+  puts "SKIP: no test PKI directory was given, so these sections did not run: GET exact bodies and flow control, POST String and IyiIO, HEAD metadata, client API and conversions, concurrency: 16 requests on one connection, streamed request body: 2 MiB echo as it reads, refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR, header timeout: 300 ms before REQUEST_REJECTED, QPACK dynamic table, iyi to iyi, untrusted chain, graceful stop: GOAWAY, drain, NO_ERROR close, client abort: a request reset mid-body counts at the server, raw frames: an unknown uni stream, and trailers past max_field_section_size, close-wake: client closes, server closes, idle timeout, client request waiting on QPACK when the server closes, GOAWAY wakes a request waiting on QPACK, unprocessed request parked across the close"
 else
   run(Program.args[0])
 end

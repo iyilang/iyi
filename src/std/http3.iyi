@@ -136,6 +136,12 @@ class H3Connection
     wake_all
   end
 
+  def close_error(message : String) : Http3Error
+    info = @transport.close_info
+    return Http3Error.closed(nil, false, false, message) unless info
+    Http3Error.closed(info.code, info.application, info.remote, message)
+  end
+
   def wake_all : Nil
     @control_bell.ring_all
     @encoder_bell.ring_all
@@ -165,6 +171,10 @@ class H3Connection
       @transport.close(Http3Error::GENERAL_PROTOCOL_ERROR, "HTTP/3 requires the h3 ALPN protocol")
       return
     end
+    if @transport.peer_max_streams_uni < 3_u64
+      @transport.close(Http3Error::GENERAL_PROTOCOL_ERROR, "the peer allows fewer than three unidirectional streams")
+      return
+    end
     streams = open_critical
     return unless streams.is_a?(Array(QuicStream))
     group do |g|
@@ -188,6 +198,10 @@ class H3Connection
   def run_client(client : Http3Client, block : Proc(Http3Client, Nil)) : Nil
     unless @transport.alpn_protocol == "h3"
       @transport.close(Http3Error::GENERAL_PROTOCOL_ERROR, "HTTP/3 requires the h3 ALPN protocol")
+      return
+    end
+    if @transport.peer_max_streams_uni < 3_u64
+      @transport.close(Http3Error::GENERAL_PROTOCOL_ERROR, "the peer allows fewer than three unidirectional streams")
       return
     end
     streams = open_critical
@@ -493,6 +507,7 @@ class H3Connection
       length = HTTP.content_length(declared)
     end
     sent = exchange.write_head(HTTPFields.answer_fields(response, length, head))
+    exchange.reset(Http3Error::INTERNAL_ERROR) if sent.is_a?(Http3Error)
     unless sent.nil?
       return
     end
@@ -683,12 +698,18 @@ class H3Exchange
     nil
   end
 
-  # A peer reset is the stream's error, with its code; any other read failure
-  # means the connection has gone.
+  # A peer reset is a stream error. A local interruption and a connection close
+  # remain in their own error namespaces.
   private def read_error(error : QuicError) : Http3Error
     if code = @stream.reset_code
+      final_seen = @message.final_seen?
       @connection.session.reset_stream(@id, code)
-      failure = Http3Error.new(code, error.message, false, true, code == Http3Error::REQUEST_REJECTED)
+      failure = Http3Error.new(code, error.message, false, true, code == Http3Error::REQUEST_REJECTED && !final_seen, code == Http3Error::VERSION_FALLBACK && !final_seen)
+      @failure = failure
+      return failure
+    end
+    unless @connection.transport.closed?
+      failure = Http3Error.new(error.code, error.message, false, false)
       @failure = failure
       return failure
     end
@@ -702,8 +723,7 @@ class H3Exchange
     if @connection.session.unprocessed?(@id)
       error = Http3Error.new(Http3Error::REQUEST_REJECTED, "request was not processed before GOAWAY", false, true, true)
     else
-      info = @connection.transport.close_info
-      error = info ? Http3Error.new(info.code, message, true, info.remote) : Http3Error.new(nil, message, true, false)
+      error = @connection.close_error(message)
     end
     @failure = error
     error
@@ -746,7 +766,10 @@ class H3Exchange
     end
   end
 
-  def write_head(fields : Array(HeaderField)) : Nil | QuicError | Cancelled
+  def write_head(fields : Array(HeaderField)) : Nil | QuicError | Cancelled | Http3Error
+    unless @connection.session.fits_peer?(fields)
+      return Http3Error.new(nil, "the field section exceeds the peer's max_field_section_size", false)
+    end
     bytes = @connection.session.encode_head(@id, fields)
     @connection.changed
     @stream.write(bytes)

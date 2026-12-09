@@ -68,7 +68,7 @@ full() {
   if ! guard 900 "$WORK/$name.bin" "$WORK/pki" </dev/null >"$WORK/$name.out" 2>&1; then
     cat "$WORK/$name.out"; return 1
   fi
-  for section in 'F5 client' 'F5 server reset' 'F5 server timeout' 'F6 read' 'F29 QPACK' 'F13 server control' 'F13 server encoder' 'F13 client' 'F8'; do
+  for section in 'F5 client' 'F5 server reset' 'F5 server timeout' 'F6 read' 'F29 QPACK' 'F13 server control' 'F13 server encoder' 'F13 client' 'F8' 'F1 rejected after head' 'F1 rejected before head' 'F1 fallback before head' 'F1 fallback after head' 'F2 close mapping' 'F2 idle close' 'F19 client uni limit' 'F19 server uni limit' 'F30 peer field limit'; do
     if ! grep -qE "^${section}: .*: PASS$" "$WORK/$name.out"; then
       echo "$name: missing $section PASS"
       cat "$WORK/$name.out"
@@ -119,6 +119,28 @@ done
 start_job notify negative broken-notify client-reset 'F5 client: the request blocked on QPACK did not return after the peer reset'
 start_job goaway negative broken-goaway goaway-read 'F6 read: the request did not return on GOAWAY'
 start_job close negative broken-close server-close 'F8: closed connection did not cancel the handler and clear in_flight and live_connections'
+
+mkdir -p "$WORK/broken-final/std" "$WORK/broken-mapping/std"
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-final/std/http3.iyi" "$REPO/src/std/http3_frame.iyi" "$WORK/broken-mapping/std/http3_frame.iyi" <<'PY' || abort 'could not create E2 negative controls'
+import sys
+from pathlib import Path
+adapter = Path(sys.argv[1]).read_text()
+old = 'code == Http3Error::REQUEST_REJECTED && !final_seen, code == Http3Error::VERSION_FALLBACK && !final_seen'
+new = 'code == Http3Error::REQUEST_REJECTED, code == Http3Error::VERSION_FALLBACK'
+if adapter.count(old) != 1:
+    raise SystemExit('final_seen guard mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(adapter.replace(old, new))
+frame = Path(sys.argv[3]).read_text()
+old = '    Http3Error.new(nil, message, true, remote, false, false, code)\n'
+new = '    Http3Error.new(code, message, true, remote, false, false, code)\n'
+if frame.count(old) != 1:
+    raise SystemExit('transport namespace mutation site missing or ambiguous')
+Path(sys.argv[4]).write_text(frame.replace(old, new))
+PY
+IYI_PATH="$WORK/broken-final${PSEP}$IYI_PATH" build broken-final || abort 'broken final-head build failed'
+IYI_PATH="$WORK/broken-mapping${PSEP}$IYI_PATH" build broken-mapping || abort 'broken mapping build failed'
+start_job final negative broken-final reset-rejected-after 'F1 after head: REQUEST_REJECTED incorrectly marked unprocessed'
+start_job mapping negative broken-mapping close-mapping 'F2 mapping: transport close leaked into the application code'
 
 status=0
 for name in "${JOBS[@]}"; do wait "${PIDS[$name]}" || status=1; done

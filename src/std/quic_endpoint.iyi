@@ -1,6 +1,6 @@
-# Block-scoped QUIC v1 endpoints over UDP. A client and server share the
-# connection core's handshake, recovery and close behavior. Streams, key
-# update and HTTP/3 are not implemented by this module yet.
+# Block-scoped QUIC v1 endpoints over UDP. The connection core supplies
+# handshake, recovery, bidirectional and unidirectional streams, and close.
+# HTTP/3 framing and explicit key-update controls belong elsewhere.
 #
 # Endpoint tasks run on one unit and switch only when they park. A handler
 # that computes without parking also prevents its endpoint from progressing.
@@ -150,6 +150,8 @@ pub class QuicConnection
     @send_errors = 0_u64
     @close_request = nil.as(Tuple(UInt64, String)?)
     @close_deadline = nil.as(Int64?)
+    @stream_ids = [] of UInt64
+    @write_ids = [] of UInt64
   end
 
   def server? : Bool
@@ -186,12 +188,67 @@ pub class QuicConnection
     @core.peer_certificates
   end
 
+  def open_stream(bidi : Bool = true) : QuicStream | QuicError | Cancelled
+    bell = @core.open_bell
+    loop do
+      error = stream_failure
+      return error if error
+      opened = @core.open_stream(bidi)
+      return opened if opened.is_a?(QuicError)
+      if opened.is_a?(UInt64)
+        @stream_ids << opened unless @stream_ids.includes?(opened)
+        bell.ring
+        return QuicStream.new(self, opened)
+      end
+      waited = bell.wait
+      if waited.is_a?(Cancelled)
+        bell.ring
+        return waited
+      end
+    end
+  end
+
+  def accept_stream : QuicStream | QuicError | Cancelled
+    bell = @core.accept_bell
+    loop do
+      error = stream_failure
+      return error if error
+      accepted = @core.accept_stream
+      return accepted if accepted.is_a?(QuicError)
+      if accepted.is_a?(UInt64)
+        @stream_ids << accepted unless @stream_ids.includes?(accepted)
+        bell.ring
+        return QuicStream.new(self, accepted)
+      end
+      waited = bell.wait
+      if waited.is_a?(Cancelled)
+        bell.ring
+        return waited
+      end
+    end
+  end
+
+  protected def stream_failure : QuicError?
+    return nil unless closed?
+    info = close_info
+    return QuicError.new("QUIC connection closed") unless info
+    reason = info.reason.empty? ? "QUIC connection closed" : info.reason
+    QuicError.new(reason, info.code)
+  end
+
+  protected def note_stream_write(id : UInt64) : Nil
+    @write_ids << id unless @write_ids.includes?(id)
+  end
+
   # The driver applies the request after refreshing the core's clock.
   def close(code : UInt64 = 0_u64, reason : String = "") : Nil
     return if closed?
     @close_request = {code, reason}
     linger = @close_linger_ms > 0 ? @close_linger_ms.to_i64 * 1000000_i64 : 0_i64
     @close_deadline = QuicNetwork.now + linger
+    @core.accept_bell.ring_all
+    @core.open_bell.ring_all
+    @stream_ids.each { |id| @core.stream_bell(id).ring_all }
     @wake.ring
   end
 
@@ -213,6 +270,122 @@ pub class QuicConnection
 
   protected def send_failed : Nil
     @send_errors = @send_errors + 1_u64
+  end
+end
+
+pub class QuicStream
+  getter id : UInt64
+
+  def initialize(@connection : QuicConnection, @id : UInt64)
+    @interrupt = 0_u64
+    @local_reset = nil.as(UInt64?)
+    @local_stop = nil.as(UInt64?)
+    @last_interrupt = nil.as(QuicError?)
+    @finished = false
+  end
+
+  def reset_code : UInt64?
+    @connection.core.peer_reset_code(@id)
+  end
+
+  def stop_code : UInt64?
+    @connection.core.peer_stop_code(@id)
+  end
+
+  def read(max : Int32 = 65536) : Array(UInt8) | QuicError | Cancelled
+    stopped = @local_stop
+    return QuicError.new("stream reading was stopped locally", stopped) if stopped
+    generation = @interrupt
+    bell = @connection.core.stream_bell(@id)
+    loop do
+      error = @connection.stream_failure
+      return error if error
+      if @interrupt != generation
+        return @last_interrupt || QuicError.new("stream was interrupted")
+      end
+      result = @connection.core.read(@id, max)
+      return result if result.is_a?(QuicError)
+      if result.is_a?(Array(UInt8))
+        result.empty? ? bell.ring_all : bell.ring
+        return result
+      end
+      waited = bell.wait
+      return waited if waited.is_a?(Cancelled)
+    end
+  end
+
+  def write(bytes : Bytes | Array(UInt8)) : Nil | QuicError | Cancelled
+    error = @connection.stream_failure
+    return error if error
+    reset = @local_reset
+    return QuicError.new("stream sending was reset locally", reset) if reset
+    return QuicError.new("stream sending was finished", QuicError::STREAM_STATE_ERROR) if @finished
+    if bytes.size == 0
+      result = @connection.core.write(@id, Bytes.new(bytes.to_unsafe, 0))
+      return result if result.is_a?(QuicError)
+      return nil
+    end
+    generation = @interrupt
+    bell = @connection.core.stream_bell(@id)
+    offset = 0
+    while offset < bytes.size
+      error = @connection.stream_failure
+      return error if error
+      if @interrupt != generation
+        return @last_interrupt || QuicError.new("stream was interrupted")
+      end
+      return QuicError.new("stream sending was finished", QuicError::STREAM_STATE_ERROR) if @finished
+      view = Bytes.new(bytes.to_unsafe + offset, bytes.size - offset)
+      count = @connection.core.write(@id, view)
+      return count if count.is_a?(QuicError)
+      if count > 0
+        @connection.note_stream_write(@id)
+        offset = offset + count
+        bell.ring
+      else
+        waited = bell.wait
+        return waited if waited.is_a?(Cancelled)
+      end
+    end
+    nil
+  end
+
+  def finish : QuicError?
+    error = @connection.stream_failure
+    return error if error
+    reset = @local_reset
+    return QuicError.new("stream sending was reset locally", reset) if reset
+    stopped = stop_code
+    return QuicError.new("peer stopped the stream", stopped) if stopped
+    result = @connection.core.finish(@id)
+    unless result
+      @finished = true
+      @connection.note_stream_write(@id)
+      @connection.core.stream_bell(@id).ring_all
+    end
+    result
+  end
+
+  def reset(code : UInt64) : QuicError?
+    error = @connection.stream_failure
+    return error if error
+    result = @connection.core.reset(@id, code)
+    return result if result
+    @local_reset = code
+    @last_interrupt = QuicError.new("stream sending was reset locally", code)
+    @interrupt = @interrupt + 1_u64
+    nil
+  end
+
+  def stop_sending(code : UInt64) : QuicError?
+    error = @connection.stream_failure
+    return error if error
+    result = @connection.core.stop_sending(@id, code)
+    return result if result
+    @local_stop = code
+    @last_interrupt = QuicError.new("stream reading was stopped locally", code)
+    @interrupt = @interrupt + 1_u64
+    nil
   end
 end
 

@@ -158,13 +158,17 @@ def run_handshake(directory : String, scenario : String) : Nil
   puts "#{scenario} passed"
 end
 
-def run_stream_smoke(directory : String) : Nil
+def run_stream_smoke(directory : String, loss : Bool) : Nil
   client_config = TlsConfig.new
   client_config.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
   client_config.alpn = ["iyi-quic-test"]
   server_config = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
   server_config.alpn = ["iyi-quic-test"]
   settings = QuicSettings.new
+  if loss
+    settings.max_stream_data = 16384_u64
+    settings.max_data = 49152_u64
+  end
   now = Time.monotonic_nanoseconds.to_i64
   client = QuicCore.client(settings, client_config, "127.0.0.1", "localhost", 443, QuicBell.new, now)
   raise client.message if client.is_a?(QuicError)
@@ -174,7 +178,10 @@ def run_stream_smoke(directory : String) : Nil
   echoed = [] of UInt8
   finished = false
   echoed_fin = false
-  payload = Bytes.new(4096) { |i| (i % 251).to_u8 }
+  payload = Bytes.new(loss ? 262144 : 4096) { |i| (i % 251).to_u8 }
+  client_short = 0
+  server_short = 0
+  dropped = 0
   group do |g|
     g.spawn(unit: :same) do
       client.run_tls
@@ -187,6 +194,13 @@ def run_stream_smoke(directory : String) : Nil
       outgoing = [] of Array(UInt8)
       client.transmit(now, outgoing)
       outgoing.each do |packet|
+        if loss && (packet[0] & 0x80_u8) == 0_u8
+          client_short = client_short + 1
+          if client_short > 20 && (client_short - 20) % 13 == 0
+            dropped = dropped + 1
+            next
+          end
+        end
         current = server
         unless current
           header = PacketHeader.parse(bytes(packet), 0, QuicCore::CID_LENGTH)
@@ -207,7 +221,16 @@ def run_stream_smoke(directory : String) : Nil
         current.service(now)
         outgoing = [] of Array(UInt8)
         current.transmit(now, outgoing)
-        outgoing.each { |packet| client.receive(bytes(packet), "127.0.0.1", 443, now) }
+        outgoing.each do |packet|
+          if loss && (packet[0] & 0x80_u8) == 0_u8
+            server_short = server_short + 1
+            if server_short > 20 && (server_short - 20) % 13 == 0
+              dropped = dropped + 1
+              next
+            end
+          end
+          client.receive(bytes(packet), "127.0.0.1", 443, now)
+        end
         if client.state == QuicState::Established && current.state == QuicState::Established
           unless opened
             id = client.open_stream(true)
@@ -261,14 +284,20 @@ def run_stream_smoke(directory : String) : Nil
     check(finished && echoed.size == payload.size, "echo incomplete")
     echoed.each_with_index { |byte, i| check(byte == payload[i], "echo bytes differ") }
     current = server
+    if loss && current
+      check(dropped > 0, "drop schedule did not drop a datagram")
+      check(client.stats.packets_lost + current.stats.packets_lost > 0_u64, "loss was not detected")
+      check(client.stats.stream_retransmit_bytes + current.stats.stream_retransmit_bytes > 0_u64, "lost stream bytes were not requeued")
+    end
     client.close(0_u64, "done", true)
     current.close(0_u64, "done", true) if current
   end
-  puts "bidirectional echo passed"
+  puts loss ? "lossy bidirectional echo passed" : "bidirectional echo passed"
 end
 
 ["clean", "loss", "untrusted", "idle", "snapshot", "close"].each do |scenario|
   run_handshake(Program.args[0], scenario)
 end
-run_stream_smoke(Program.args[0])
+run_stream_smoke(Program.args[0], false)
+run_stream_smoke(Program.args[0], true)
 puts "ALL CHECKS PASSED"

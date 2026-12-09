@@ -2,6 +2,7 @@
 module std/quic_stream
 
 import std/quic::{QuicError, VarInt}
+import std/slice::{Bytes}
 
 # Buffered bytes retain their absolute offsets until acknowledged. A byte is
 # unsent, in flight, lost, or acknowledged; loss never revives an ACKed byte.
@@ -31,7 +32,7 @@ pub class SendBuffer
     @abandoned = false
   end
 
-  def write(bytes : Array(UInt8)) : Int32
+  def write(bytes : Array(UInt8) | Bytes) : Int32
     return 0 if @finishing
     available = @capacity - (@bytes.size - @head)
     count = bytes.size < available ? bytes.size : available

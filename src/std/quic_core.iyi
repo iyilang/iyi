@@ -491,8 +491,7 @@ pub class QuicCore
     return QuicError.new("stream cannot be written", QuicError::STREAM_STATE_ERROR) if !record || !record.can_send || record.local_reset_code
     stopped = record.stop_code
     return QuicError.new("peer stopped the stream", stopped) if stopped
-    data = Array(UInt8).new(bytes.size) { |i| bytes[i] }
-    count = record.send.write(data)
+    count = record.send.write(bytes)
     @wake.ring if count > 0
     count
   end

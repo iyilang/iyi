@@ -187,13 +187,17 @@ negative_control 'unsent encoder feedback' \
   '@encoder.feed_decoder_stream(data)' \
   'unsent insert increment accepted' 1
 negative_control 'host and authority equality' \
-  'return "host differs from :authority" if authority && !ascii_equal?(field.value, authority)' \
-  'return "host differs from :authority" if false && authority && !ascii_equal?(field.value, authority)' \
+  'return "host differs from :authority" if authority && !ascii_equal?(host, authority)' \
+  'return "host differs from :authority" if false && authority && !ascii_equal?(host, authority)' \
   'host differing from :authority accepted' 1
 negative_control 'DATA past content-length' \
   'return stream_error(Http3Error::MESSAGE_ERROR, "DATA past content-length") if event.length > remaining' \
   'return stream_error(Http3Error::MESSAGE_ERROR, "DATA past content-length") if false && event.length > remaining' \
   'DATA past content-length not refused at its frame' 1
+negative_control 'host count' \
+  'return "host twice" if host_count > 1' \
+  'return "host twice" if false && host_count > 1' \
+  'host twice accepted' 1
 
 echo '== negative control: malformed QPACK error scope'
 cp "$REPO/src/std/http3_session.iyi" "$WORK/broken/std/http3_session.iyi"

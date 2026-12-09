@@ -479,19 +479,27 @@ pub class Http3Message
     return "a :scheme that is not valid" unless valid_scheme?(scheme)
     return "no :path" if path.nil?
     return "a :path that is not origin form" unless path.starts_with?("/") || (path == "*" && method == "OPTIONS")
+    return "space in :path" if contains_byte?(path, 32_u8)
     if authority
       return "an empty :authority" if authority.empty?
+      return "space in :authority" if contains_byte?(authority, 32_u8)
       authority.each_byte { |b| return "userinfo in :authority" if b == 64_u8 }
     end
-    return nil unless ascii_equal?(scheme, "http") || ascii_equal?(scheme, "https")
-    host_seen = false
+    host_count = 0
     fields.each do |field|
       next unless field.name == "host"
-      host_seen = true
-      return "an empty host" if field.value.empty?
-      return "host differs from :authority" if authority && !ascii_equal?(field.value, authority)
+      host_count = host_count + 1
+      return "userinfo in host" if contains_byte?(field.value, 64_u8)
+      return "space in host" if contains_byte?(field.value, 32_u8)
     end
-    return "neither :authority nor host" if authority.nil? && !host_seen
+    return "host twice" if host_count > 1
+    return nil unless ascii_equal?(scheme, "http") || ascii_equal?(scheme, "https")
+    host = HTTPFields.field(fields, "host")
+    if host
+      return "an empty host" if host.empty?
+      return "host differs from :authority" if authority && !ascii_equal?(host, authority)
+    end
+    return "neither :authority nor host" if authority.nil? && host.nil?
     nil
   end
 
@@ -546,6 +554,12 @@ pub class Http3Message
   def self.ascii_lower(b : UInt8) : UInt8
     return b + 32_u8 if b >= 65_u8 && b <= 90_u8
     b
+  end
+
+  # True when the byte occurs in the text. Used for pseudo-header and host values.
+  def self.contains_byte?(text : String, byte : UInt8) : Bool
+    text.each_byte { |b| return true if b == byte }
+    false
   end
 
   # RFC 3986 scheme: ALPHA, then ALPHA, DIGIT, "+", "-" or ".".

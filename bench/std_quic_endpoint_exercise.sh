@@ -159,7 +159,7 @@ import sys
 
 source = Path(sys.argv[1]).read_text()
 old = '      if result.is_a?(Array(UInt8))\n        result.empty? ? bell.ring_all : bell.ring'
-new = '      if result.is_a?(Array(UInt8))\n        result[0] = result[0] ^ 1_u8 unless result.empty?\n        result.empty? ? bell.ring_all : bell.ring'
+new = '      if result.is_a?(Array(UInt8))\n        result[0] = result[0] ^ 1_u8 if !@connection.server? && !result.empty?\n        result.empty? ? bell.ring_all : bell.ring'
 if source.count(old) != 1:
     raise SystemExit('stream read mutation site missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, new))

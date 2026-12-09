@@ -80,6 +80,15 @@ def pq_pkcs8(algorithm : Array(UInt8), choice : Array(UInt8)) : Array(UInt8)
   pq_tlv(0x30_u8, [2_u8, 1_u8, 0_u8] + algorithm + pq_tlv(4_u8, choice))
 end
 
+# The certificate is written by a def of its own. Stage one refuses
+# `X509.self_signed` called from a block inside a def ("variable 'k' already
+# declared"), and bench/selfhost_std_programs.floor holds this program as
+# passing under stage one.
+def mldsa_x509_written(dir : String, level : String, key : SigningKey) : Nil
+  written = X509.self_signed(key, ["localhost"], Time.utc(2020, 1, 1), Time.utc(2040, 1, 1)).or_panic
+  File.write("#{dir}/iyi-#{level}.der", String.new(written.size) { |buffer| buffer.copy_from(written.to_unsafe, written.size) })
+end
+
 # Fresh OpenSSL-issued CA and leaf chains, and the three RFC 9881 private
 # key encodings of each leaf. The shell independently checks our output.
 def mldsa_x509(dir : String) : Nil
@@ -151,8 +160,7 @@ def mldsa_x509(dir : String) : Nil
     check !X509.signature_error(key.public_key, mismatch, nil, signed, valid_signature, "test", "issuer").nil?, "ML-DSA-#{level} wrong algorithm accepted"
     valid_signature[0] = valid_signature[0] ^ 1_u8
     check !X509.signature_error(key.public_key, oid, nil, signed, valid_signature, "test", "issuer").nil?, "ML-DSA-#{level} tampered signature accepted"
-    written = X509.self_signed(key, ["localhost"], Time.utc(2020, 1, 1), Time.utc(2040, 1, 1)).or_panic
-    File.write("#{dir}/iyi-#{level}.der", String.new(written.size) { |buffer| buffer.copy_from(written.to_unsafe, written.size) })
+    mldsa_x509_written(dir, level, key)
     puts "ML-DSA-#{level}: chain, three PKCS #8 forms, negatives and certificate"
   end
 end

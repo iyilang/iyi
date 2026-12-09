@@ -302,35 +302,35 @@ pub class MacroInterpreter
       buf = v[from, mid]
       left = 0
       right = mid
-      out = from
+      dest = from
       while left < mid && right < size
         if sort_cmp(v[from + right], buf[left]) < 0
-          v[out] = v[from + right]
+          v[dest] = v[from + right]
           right = right + 1
         else
-          v[out] = buf[left]
+          v[dest] = buf[left]
           left = left + 1
         end
-        out = out + 1
+        dest = dest + 1
       end
       while left < mid
-        v[out] = buf[left]
-        out = out + 1
+        v[dest] = buf[left]
+        dest = dest + 1
         left = left + 1
       end
     else
       buf = v[from + mid, size - mid]
       left = mid
       right = size - mid
-      out = from + size
+      dest = from + size
       while left > 0 && right > 0
-        out = out - 1
+        dest = dest - 1
         if sort_cmp(buf[right - 1], v[from + left - 1]) < 0
           left = left - 1
-          v[out] = v[from + left]
+          v[dest] = v[from + left]
         else
           right = right - 1
-          v[out] = buf[right]
+          v[dest] = buf[right]
         end
       end
       i = 0

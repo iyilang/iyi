@@ -54,6 +54,11 @@ def test_openings : Nil
   server_settings.qpack_blocked_streams = 7_u64
   client = Http3Session.new(false, client_settings)
   server = Http3Session.new(true, server_settings)
+  # A settings object may be reused; each connection advertises its own snapshot.
+  client_settings.qpack_max_table_capacity = 0_u64
+  client_settings.max_field_section_size = 1_u64
+  client_settings.qpack_blocked_streams = 0_u64
+  client_settings.grease = false
   check(client.pending_control? && client.pending_encoder? && client.pending_decoder?, "client openings not pending")
   check(server.pending_control? && server.pending_encoder? && server.pending_decoder?, "server openings not pending")
   c_control = client.take_control
@@ -144,36 +149,54 @@ end
 
 def test_uni_errors : Nil
   puts "== unidirectional stream error table"
-  # The first byte is the stream type, except control's SETTINGS follows it.
-  critical = [
-    {"control", opening},
-    {"encoder", [2_u8]},
-    {"decoder", [3_u8]},
-  ]
-  critical.each do |row|
-    on_fin = Http3Session.new(false)
-    result = on_fin.uni_input(3_u64, row[1], true)
-    error(result, Http3Error::CLOSED_CRITICAL_STREAM, "#{row[0]} FIN")
-
-    on_reset = Http3Session.new(false)
-    ok(on_reset.uni_input(3_u64, row[1], false), "#{row[0]} opening")
-    error(on_reset.uni_reset(3_u64, 55_u64), Http3Error::CLOSED_CRITICAL_STREAM, "#{row[0]} reset")
-    check(on_reset.stats.resets_received[55_u64]? == 1, "#{row[0]} reset statistics")
-
-    duplicate = Http3Session.new(false)
-    ok(duplicate.uni_input(3_u64, row[1], false), "#{row[0]} first instance")
-    second = duplicate.uni_input(7_u64, row[1], false)
-    error(second, Http3Error::STREAM_CREATION_ERROR, "#{row[0]} second instance")
-  end
+  # Mode selects input, FIN, reset, duplicate, abandon, or incomplete type.
   cases = [
-    {"client opened push at server", true, [1_u8], Http3Error::STREAM_CREATION_ERROR},
-    {"server opened push at client", false, [1_u8], Http3Error::ID_ERROR},
-    {"invalid encoder instruction", false, [2_u8, 0x80_u8, 0_u8], Http3Error::QPACK_ENCODER_STREAM_ERROR},
-    {"invalid decoder instruction", false, [3_u8, 0_u8], Http3Error::QPACK_DECODER_STREAM_ERROR},
+    {"control FIN", false, [] of UInt8, opening, "fin", Http3Error::CLOSED_CRITICAL_STREAM},
+    {"control reset", false, opening, [] of UInt8, "reset", Http3Error::CLOSED_CRITICAL_STREAM},
+    {"second control stream", false, opening, opening, "duplicate", Http3Error::STREAM_CREATION_ERROR},
+    {"encoder FIN", false, [] of UInt8, [2_u8], "fin", Http3Error::CLOSED_CRITICAL_STREAM},
+    {"encoder reset", false, [2_u8], [] of UInt8, "reset", Http3Error::CLOSED_CRITICAL_STREAM},
+    {"second encoder stream", false, [2_u8], [2_u8], "duplicate", Http3Error::STREAM_CREATION_ERROR},
+    {"decoder FIN", false, [] of UInt8, [3_u8], "fin", Http3Error::CLOSED_CRITICAL_STREAM},
+    {"decoder reset", false, [3_u8], [] of UInt8, "reset", Http3Error::CLOSED_CRITICAL_STREAM},
+    {"second decoder stream", false, [3_u8], [3_u8], "duplicate", Http3Error::STREAM_CREATION_ERROR},
+    {"client opened push at server", true, [] of UInt8, [1_u8], "input", Http3Error::STREAM_CREATION_ERROR},
+    {"server opened push at client", false, [] of UInt8, [1_u8], "input", Http3Error::ID_ERROR},
+    {"invalid encoder instruction", false, [] of UInt8, [2_u8, 0x80_u8, 0_u8], "input", Http3Error::QPACK_ENCODER_STREAM_ERROR},
+    {"invalid decoder instruction", false, [] of UInt8, [3_u8, 0_u8], "input", Http3Error::QPACK_DECODER_STREAM_ERROR},
+    {"reserved stream type 0x21", false, [] of UInt8, [0x40_u8, 0x21_u8], "abandon", Http3Error::STREAM_CREATION_ERROR},
+    {"unknown stream type", false, [] of UInt8, [0x22_u8], "abandon", Http3Error::STREAM_CREATION_ERROR},
+    {"FIN before complete stream type", false, [] of UInt8, [0x40_u8], "ignore_fin", 0_u64},
+    {"reset before complete stream type", false, [0x40_u8], [] of UInt8, "ignore_reset", 0_u64},
   ]
   cases.each do |row|
     session = Http3Session.new(row[1])
-    error(session.uni_input(3_u64, row[2], false), row[3], row[0])
+    mode = row[4]
+    if mode == "reset" || mode == "duplicate" || mode == "ignore_reset"
+      ok(session.uni_input(3_u64, row[2], false), "#{row[0]} initial input")
+    end
+    result = if mode == "reset" || mode == "ignore_reset"
+               session.uni_reset(3_u64, 55_u64)
+             elsif mode == "duplicate"
+               session.uni_input(7_u64, row[3], false)
+             else
+               session.uni_input(3_u64, row[3], mode == "fin" || mode == "ignore_fin")
+             end
+    if mode == "abandon"
+      check(result.is_a?(Http3Abandon), row[0])
+      if result.is_a?(Http3Abandon)
+        check(result.code == row[5], "#{row[0]}: wrong stop code")
+      end
+      check(session.failure.nil? && session.stats.unknown_streams == 1, "#{row[0]} closed the connection")
+    elsif mode == "ignore_fin" || mode == "ignore_reset"
+      ok(result, row[0])
+      check(session.failure.nil?, "#{row[0]} closed the connection")
+    else
+      error(result, row[5], row[0])
+    end
+    if mode == "reset"
+      check(session.stats.resets_received[55_u64]? == 1, "#{row[0]} statistics")
+    end
   end
 
   ignored = Http3Session.new(false)

@@ -162,7 +162,11 @@ pub class Http3Session
   def initialize(@server : Bool, @settings : Http3Settings = Http3Settings.new, @stats : Http3Stats = Http3Stats.new)
     @peer_settings = nil
     @streams = {} of UInt64 => PeerUniStream
-    @decoder = Decoder.new(@settings.qpack_max_table_capacity, @settings.qpack_blocked_streams, @settings.max_field_section_size)
+    @max_field_section_size = @settings.max_field_section_size
+    @qpack_max_table_capacity = @settings.qpack_max_table_capacity
+    @qpack_blocked_streams = @settings.qpack_blocked_streams
+    @grease = @settings.grease
+    @decoder = Decoder.new(@qpack_max_table_capacity, @qpack_blocked_streams, @max_field_section_size)
     @encoder = Encoder.new(@settings.encoder_table_capacity)
     @control_first_type_seen = false
     @control_type_prefix = [] of UInt8
@@ -180,16 +184,16 @@ pub class Http3Session
     return [] of UInt8 if @control_started
     @control_started = true
     pairs = [
-      {Http3Frames::SETTING_QPACK_MAX_TABLE_CAPACITY, @settings.qpack_max_table_capacity},
-      {Http3Frames::SETTING_MAX_FIELD_SECTION_SIZE, @settings.max_field_section_size},
-      {Http3Frames::SETTING_QPACK_BLOCKED_STREAMS, @settings.qpack_blocked_streams},
+      {Http3Frames::SETTING_QPACK_MAX_TABLE_CAPACITY, @qpack_max_table_capacity},
+      {Http3Frames::SETTING_MAX_FIELD_SECTION_SIZE, @max_field_section_size},
+      {Http3Frames::SETTING_QPACK_BLOCKED_STREAMS, @qpack_blocked_streams},
     ]
-    if @settings.grease
+    if @grease
       pairs << {Http3Frames.reserved(Random.rand(1048576).to_u64), 0_u64}
     end
     bytes = [0_u8]
     bytes.concat(Http3Frames.settings(pairs))
-    if @settings.grease
+    if @grease
       bytes.concat(Http3Frames.frame(Http3Frames.reserved(Random.rand(1048576).to_u64), [] of UInt8))
     end
     bytes
@@ -246,7 +250,7 @@ pub class Http3Session
     return previous if previous
     stream = @streams[id]?
     unless stream
-      stream = PeerUniStream.new(@settings.max_field_section_size)
+      stream = PeerUniStream.new(@max_field_section_size)
       @streams[id] = stream
     end
     if stream.abandoned

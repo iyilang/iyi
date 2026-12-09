@@ -136,7 +136,6 @@ pub class Http3Message
     @ended = false
     @too_large = false
     @suppress_body_check = false
-    @deferred_offset = 0
     @deferred_fin = false
   end
 
@@ -145,6 +144,8 @@ pub class Http3Message
     return connection_error if connection_error
     stream_error = @stream_failure
     return stream_error if stream_error
+    rejected = goaway_error
+    return rejected if rejected
     raise "HTTP/3 input after stream end" if @ended || @too_large
     raise "HTTP/3 input while QPACK is blocked" if @blocked
     consume(bytes, 0, fin, [] of Http3MessageEvent)
@@ -158,6 +159,8 @@ pub class Http3Message
     end
     stream_error = @stream_failure
     return stream_error if stream_error
+    rejected = goaway_error
+    return rejected if rejected
     raise "HTTP/3 stream is not blocked" unless @blocked
     result = @session.resume_fields(@id)
     return [Http3Blocked.new] of Http3MessageEvent if result.nil?
@@ -179,12 +182,10 @@ pub class Http3Message
       return error
     end
     saved = @deferred
-    offset = @deferred_offset
     fin = @deferred_fin
     @deferred = nil
-    @deferred_offset = 0
     @deferred_fin = false
-    consume(saved || ([] of UInt8), offset, fin, events)
+    consume(saved || ([] of UInt8), 0, fin, events)
   end
 
   def blocked? : Bool
@@ -195,9 +196,9 @@ pub class Http3Message
     @ended
   end
 
-  # At most one caller-supplied input is retained while blocked. The reader
-  # holds one bounded HEADERS frame plus a 4096-byte input piece. The caller
-  # stops reading the QUIC stream until resume, so no input queue can grow.
+  # While blocked, one input's unconsumed suffix is copied and retained.
+  # The reader holds one bounded HEADERS frame plus a 4096-byte input piece.
+  # The caller stops reading until resume, so no input queue can grow.
   private def consume(bytes : Array(UInt8), offset : Int32, fin : Bool, events : Array(Http3MessageEvent)) : Array(Http3MessageEvent) | Http3Error
     loop do
       event = @reader.next
@@ -206,8 +207,9 @@ pub class Http3Message
         return error if error
         return events if @too_large
         if @blocked
-          @deferred = bytes if offset < bytes.size
-          @deferred_offset = offset < bytes.size ? offset : 0
+          if offset < bytes.size
+            @deferred = Array(UInt8).new(bytes.size - offset) { |i| bytes[offset + i] }
+          end
           @deferred_fin = fin
           return events
         end
@@ -326,6 +328,15 @@ pub class Http3Message
     @session.stats.responses = @session.stats.responses + 1 unless @server
     events << Http3Head.new(fields, status)
     nil
+  end
+
+  private def goaway_error : Http3Error?
+    return nil if @server || !@session.unprocessed?(@id)
+    @blocked = false
+    @deferred = nil
+    error = Http3Error.new(Http3Error::REQUEST_REJECTED, "request was not processed before GOAWAY", false, true, true)
+    @stream_failure = error
+    error
   end
 
   private def stream_error(code : UInt64, message : String) : Http3Error

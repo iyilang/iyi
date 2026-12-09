@@ -361,11 +361,13 @@ def test_block_and_cancel : Nil
   ok(client.uni_input(3_u64, server.take_control, false), "blocked pair server control")
   ok(server.uni_input(6_u64, client.take_encoder, false), "blocked pair encoder")
   ok(client.uni_input(11_u64, server.take_decoder, false), "blocked pair decoder")
-  fields = get_fields + [HeaderField.new("x-block", "value"), HeaderField.new("content-length", "5")]
+  fields = get_fields + [HeaderField.new("x-block", "value"), HeaderField.new("content-length", "5000")]
   incoming = message(server.peer_bidi(0_u64), "blocked request")
   head = client.encode_head(0_u64, fields)
-  data = frame(Http3Frames::DATA, [1_u8, 2_u8, 3_u8, 4_u8, 5_u8])
-  result = events(incoming.input(head + data, true), "blocked request")
+  original = Array(UInt8).new(5000) { |i| (i % 251).to_u8 }
+  wire = head + frame(Http3Frames::DATA, original)
+  result = events(incoming.input(wire, true), "blocked request")
+  wire[wire.size - 1] = 0xff_u8
   check(result.size == 1 && result[0].is_a?(Http3Blocked) && incoming.blocked?, "QPACK request did not block")
   waiting = events(incoming.resume, "resume before insert")
   check(waiting.size == 1 && waiting[0].is_a?(Http3Blocked), "unready resume did not stay blocked")
@@ -378,7 +380,7 @@ def test_block_and_cancel : Nil
     body.concat(event.bytes) if event.is_a?(Http3Body)
     heads = heads + 1 if event.is_a?(Http3Head)
   end
-  check(heads == 1 && body == [1_u8, 2_u8, 3_u8, 4_u8, 5_u8] && incoming.ended?, "blocked request lost data or FIN")
+  check(heads == 1 && body == original && incoming.ended?, "blocked request lost data or FIN")
 
   before_ack = client.encode_head(4_u64, fields)
   check(section_prefix(before_ack) == 0_u8, "unacknowledged insert used past blocked limit")
@@ -604,6 +606,8 @@ def test_session_lifecycle : Nil
   check(server.peer_bidi(0_u64).is_a?(Http3Message), "request stream 0")
   check(server.peer_bidi(4_u64).is_a?(Http3Message), "request stream 4")
   check(client.own_request(0_u64, false).is_a?(Http3Message), "client request stream")
+  below = message(client.own_request(4_u64, false), "request below GOAWAY")
+  above = message(client.own_request(8_u64, false), "request at GOAWAY")
   check(server.goaway == 8_u64 && server.pending_control?, "GOAWAY not queued")
   check(server.goaway == 8_u64, "GOAWAY changed on repeat")
   rejected = server.peer_bidi(8_u64)
@@ -614,6 +618,12 @@ def test_session_lifecycle : Nil
   ok(client.uni_input(3_u64, server.take_control, false), "GOAWAY input")
   check(!server.pending_control? && client.goaway_received == 8_u64, "GOAWAY not drained")
   check(!client.may_request? && client.unprocessed?(8_u64) && !client.unprocessed?(4_u64), "GOAWAY client scope")
+  check(events(below.input([] of UInt8, false), "request below GOAWAY").empty?, "request below GOAWAY refused")
+  unprocessed = above.input([] of UInt8, false)
+  check(unprocessed.is_a?(Http3Error), "outstanding request at GOAWAY accepted")
+  if unprocessed.is_a?(Http3Error)
+    check(unprocessed.code == Http3Error::REQUEST_REJECTED && !unprocessed.connection && unprocessed.unprocessed, "outstanding GOAWAY error")
+  end
   check(client.own_request(8_u64, false).is_a?(Http3Error), "request after GOAWAY accepted")
 
   fields = [HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":path", "/")]

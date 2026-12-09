@@ -1,7 +1,7 @@
 module bench/std_http3_session_exercise
 
 import std/http3_frame::{Http3Error, Http3Frames}
-import std/http3_session::{Http3Settings, Http3Stats, Http3Session, Http3Message, Http3Abandon}
+import std/http3_session::{Http3Settings, Http3Stats, Http3Session, Http3Message, Http3Abandon, Http3Head, Http3Body, Http3Trailers, Http3Blocked, Http3End, Http3TooLarge}
 import std/qpack::{Encoder, QpackError, HeaderField}
 import std/slice::{Bytes}
 
@@ -273,6 +273,101 @@ def test_qpack_and_sticky : Nil
   end
 end
 
+alias TestEvent = Http3Head | Http3Body | Http3Trailers | Http3Blocked | Http3End | Http3TooLarge
+
+def message(result : Http3Message | Http3Error, label : String) : Http3Message
+  raise "ASSERTION FAILED: #{label}: #{result.message}" if result.is_a?(Http3Error)
+  result
+end
+
+def events(result : Array(TestEvent) | Http3Error, label : String) : Array(TestEvent)
+  raise "ASSERTION FAILED: #{label}: #{result.message}" if result.is_a?(Http3Error)
+  result
+end
+
+def pair : Tuple(Http3Session, Http3Session)
+  client = Http3Session.new(false)
+  server = Http3Session.new(true)
+  ok(server.uni_input(2_u64, client.take_control, false), "pair client control")
+  ok(client.uni_input(3_u64, server.take_control, false), "pair server control")
+  ok(server.uni_input(6_u64, client.take_encoder, false), "pair client encoder")
+  ok(client.uni_input(7_u64, server.take_encoder, false), "pair server encoder")
+  ok(server.uni_input(10_u64, client.take_decoder, false), "pair client decoder")
+  ok(client.uni_input(11_u64, server.take_decoder, false), "pair server decoder")
+  {client, server}
+end
+
+def encoder_to(sender : Http3Session, receiver : Http3Session, id : UInt64) : Nil
+  bytes = sender.take_encoder
+  ok(receiver.uni_input(id, bytes, false), "encoder instructions") unless bytes.empty?
+end
+
+def decoder_to(sender : Http3Session, receiver : Http3Session, id : UInt64) : Nil
+  bytes = sender.take_decoder
+  ok(receiver.uni_input(id, bytes, false), "decoder instructions") unless bytes.empty?
+end
+
+def get_fields : Array(HeaderField)
+  [HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":path", "/")]
+end
+
+def test_basic_messages : Nil
+  puts "== request and response messages"
+  client, server = pair
+  request = message(server.peer_bidi(0_u64), "incoming request")
+  response = message(client.own_request(0_u64, false), "incoming response")
+  request_head = client.encode_head(0_u64, get_fields)
+  encoder_to(client, server, 6_u64)
+  received = events(request.input(request_head, true), "GET request")
+  check(received.size == 2 && received[0].is_a?(Http3Head) && received[1].is_a?(Http3End), "GET request events")
+  check(request.ended?, "GET did not end")
+
+  data = Array(UInt8).new(300 * 1024) { |i| (i % 251).to_u8 }
+  response_fields = [HeaderField.new(":status", "200"), HeaderField.new("content-length", data.size.to_s)]
+  response_head = server.encode_head(0_u64, response_fields)
+  encoder_to(server, client, 7_u64)
+  wire = response_head + frame(Http3Frames::DATA, data)
+  received = events(response.input(wire, true), "300 KiB response")
+  body = [] of UInt8
+  heads = 0
+  ends = 0
+  received.each do |event|
+    if event.is_a?(Http3Body)
+      body.concat(event.bytes)
+    elsif event.is_a?(Http3Head)
+      heads = heads + 1
+    elsif event.is_a?(Http3End)
+      ends = ends + 1
+    end
+  end
+  check(body == data && heads == 1 && ends == 1, "300 KiB response not byte-exact")
+
+  cases = [
+    {4_u64, "200", true},
+    {8_u64, "204", false},
+    {12_u64, "304", false},
+  ]
+  cases.each do |row|
+    incoming = message(client.own_request(row[0], row[2]), "bodyless response")
+    fields = [HeaderField.new(":status", row[1]), HeaderField.new("content-length", "10")]
+    encoded = server.encode_head(row[0], fields)
+    encoder_to(server, client, 7_u64)
+    result = events(incoming.input(encoded, true), "bodyless response")
+    check(result.size == 2 && result[0].is_a?(Http3Head) && result[1].is_a?(Http3End), "bodyless response rejected")
+  end
+
+  incoming = message(client.own_request(16_u64, false), "interim response")
+  early = server.encode_head(16_u64, [HeaderField.new(":status", "103")])
+  final = server.encode_head(16_u64, [HeaderField.new(":status", "200")])
+  encoder_to(server, client, 7_u64)
+  result = events(incoming.input(early + final, true), "interim and final response")
+  statuses = [] of Int32
+  result.each do |event|
+    statuses << event.status if event.is_a?(Http3Head)
+  end
+  check(statuses == [103, 200] && result[result.size - 1].is_a?(Http3End), "interim response sequence")
+end
+
 def test_session_lifecycle : Nil
   puts "== session lifecycle and GOAWAY"
   client = Http3Session.new(false)
@@ -312,6 +407,7 @@ def test_session_lifecycle : Nil
   check(!static_client.pending_encoder? && static_client.take_encoder.empty?, "static encoder wrote instructions")
 end
 
+test_basic_messages
 test_session_lifecycle
 test_openings
 test_control_errors

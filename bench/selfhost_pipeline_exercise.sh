@@ -1800,7 +1800,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_with_yield "variable %scope is read before it is assigned" || status=1
   prove_mutation "a def that keeps a restricted block parameter gives its block no scope" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      scope_type = nil' '      scope_type = scope_type' -- \
+    '    if (cd = @current_def) && (cd_block = cd.block_arg) && cd_block.restriction' \
+    '    if (cd = @current_def) && (cd_block = cd.block_arg) && cd_block.restriction && false' -- \
     closure_run_mutation_check pipeline_with_yield_scopes || status=1
   prove_mutation "a virtual scope's subtypes answer for its abstract base" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \

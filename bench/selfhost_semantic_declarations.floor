@@ -101,7 +101,7 @@ src/compiler/lower/class_var.iyi 35
 src/compiler/lower/closure.iyi 5
 src/compiler/lower/cond.iyi 3
 src/compiler/lower/const.iyi 64
-src/compiler/lower/context.iyi 177
+src/compiler/lower/context.iyi 178
 src/compiler/lower/ensure.iyi 13
 src/compiler/lower/fun.iyi 45
 src/compiler/lower/gc_table.iyi 8
@@ -112,7 +112,7 @@ src/compiler/lower/instance_var.iyi 18
 src/compiler/lower/layouts.iyi 21
 src/compiler/lower/locals.iyi 17
 # file shrank: the file holds 61 declarations and every one agrees; this row was 62 while the file held more
-src/compiler/lower/lower.iyi 61
+src/compiler/lower/lower.iyi 62
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 17
 src/compiler/lower/preempt.iyi 56
@@ -212,7 +212,7 @@ src/compiler/semantic/instance_vars.iyi 95
 src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 711
+src/compiler/semantic/main_visitor.iyi 712
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 33

@@ -20,9 +20,10 @@ def keep(&b : -> Int32) : Proc(Int32)
   b
 end
 
-def helper : Int32
+# An unrestricted parameter: no definition probe types the body ahead, so the call in the with block instantiates it.
+def helper(x) : Int32
   r = 0
-  [1].each { r = v }
+  [x].each { r = v }
   r
 end
 
@@ -154,5 +155,5 @@ puts WyScoped.new.go { f(1) } # top-i32: an exact match outside the scope beats 
 puts WyScoped.new.go { h(1) } # scope-h64: no exact match anywhere, so the autocast retry asks the scope first
 puts WyScoped.new.go { u(pick(1)) } # top-union: a partial match in the scope does not answer
 puts WyScoped.new.go_i { keep { v }.call } # a captured block has no scope: 100
-puts WyScoped.new.go_i { helper }          # a def's own blocks have no scope: 100
+puts WyScoped.new.go_i { helper(1) }       # a def's own blocks have no scope: 100
 puts union_scope(true) { v }               # 100

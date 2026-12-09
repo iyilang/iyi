@@ -292,3 +292,29 @@ show(arr[2])
 - Hosted prints `no` and then nothing: for `show(arr[2])` (a GD(Int32)) it prints neither `gd` nor `no`, so its dispatch drops the call.
 - The port refuses it: `not ported: the call name dispatched on an argument on Base+, whose subclass GD(Int32) is made after the call was typed (hosted semantic/call.cr Call#on_new_subclass)`. The new lookup over Base+ meets K twice with one def (under the generic GB and under GB(Int32)), next to GD(Int32), whose superclass GB(Int32) is K's too. Running it would print `no` then `gd`, which no hosted output matches, so the late-subclass recalculation (`recalculate_subclass_call`, `generic_sibling_arm?`) keeps refusing that shape; a class met twice without such a generic sibling (BoxKid of `pipeline_virtual_late_twice`) still runs equal to hosted.
 - Without lateness the same hosted drop happens (`3.times { show(pick(i)) }` over Base, K and GD(Int32): hosted `no k`, the port `no k gd`); that shape is not refused yet.
+
+### A private def's program instance has one name across files (a hosted bug; the port copies it)
+
+A default form of a private top-level def forwards to the def's full form, and hosted instantiates that call for the program, not the file (`call.cr` `lookup_matches_checking_expansion`, then `lookup_matches_in(owner : FileModule)` asks the program), so the instance's name is `Def#mangled_name` without the file: `*say<String, Bool, Int32>:Int32` (`bench/fixtures/pipeline_private_default_expand.iyi`). That name is the same for every file's private def of the name and the argument types, and for a public top-level def of them too. Each is typed as its own def, but codegen defines one function under the name, so every call to that name runs one of the bodies.
+
+```iyi
+# main file
+require "./other"
+private def tag(n : Int32, k = 1) : Int32
+  n + k
+end
+puts tag(3)
+puts other_tag(3)
+
+# other.iyi
+def tag(n : Int32, k = 1) : Int32
+  n * 100 + k
+end
+def other_tag(n : Int32) : Int32
+  tag(n) + tag(n, 2)
+end
+```
+
+- Hosted prints `4` and then `9`, not `603`: the public `tag(n)` in other.iyi forwards to `*tag<Int32, Int32>:Int32`, which is the main file's private `tag`, so the PUBLIC def is the one miscompiled. Two files' private defs of one signature called with their defaults (a recursive `say(text, last = false, from = 0)` in each file) collide the same way.
+- The port names and instantiates these as hosted does, under the identical-output rule, so it prints the same. It types each file's def and each file's program instance apart, as hosted does (`MainVisitor#instance_key` names the file of each), so only the shared name is copied (`bench/fixtures/pipeline_private_default_program.iyi`, which is not run for that reason).
+- To fix in hosted first: name the program instance with its def's file as the file's instance is named (or keep the forwarded call's match owner the file's scope), then drop this copy from the port (`MainVisitor#instantiate_call_target`, `SemanticProgram#forget_private_def_scope`).

@@ -2414,65 +2414,107 @@ else
 fi
 # A private top-level def's default forms forward to its full form, which hosted instantiates for the program, not the
 # file (call.cr lookup_matches_checking_expansion): pipeline_private_default_expand defines `say` under the file's
-# scope for each call it writes and once more without the file for the forwarded calls. The port's module defines the
-# same `say` functions as hosted's (the file's path written <file>), and its executable prints what hosted's prints.
+# scope for each call it writes and once more without the file for the forwarded calls. Hosted keys each typed def by
+# the def itself, so two files' private defs of one parameter list are typed apart, file instances
+# (pipeline_private_default_file: each file's default form reaches its own def) and program instances
+# (pipeline_private_default_program: each is typed from its own body while the other's is typed) alike. The port's
+# module defines the same `say` functions as hosted's (each file written by its base name), and the executables of the
+# first two print what hosted's print. The program instances of both files share one name, a hosted bug the port
+# copies (src/compiler/lower/NEEDS.md), so pipeline_private_default_program's calls recurse without end and are not run.
+PRIVATE_EXPANDS="pipeline_private_default_expand pipeline_private_default_file pipeline_private_default_program"
 private_expand_names() {
-  grep '^define' "$1" | grep -oE '@"\*([^"]*\.iyi::)?say<[^"]*"' | sed -E 's#^@"\*[^"]*\.iyi::say<#@"*<file>::say<#' | sort -u
+  grep '^define' "$1" | grep -oE '@"\*([^"]*\.iyi::)?say<[^"]*"' | sed -E 's#^@"\*[^"]*/([^/"]*\.iyi::say<)#@"*\1#' | sort -u
 }
-# private_expand_run TOOL: 0 when TOOL's module defines hosted's `say` functions, 1 when it defines others, 2 when it
-# does not build the module.
+# private_expand_run TOOL FIXTURE: 0 when TOOL's module of FIXTURE defines hosted's `say` functions, 1 when it defines
+# others, 2 when it does not build the module.
 private_expand_run() {
-  rm -f "$WORK/private_expand.ll"
-  "$1" "$REPO_NATIVE/bench/fixtures/pipeline_private_default_expand.iyi" -o "$WORK_NATIVE/private_expand.ll" \
-    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --emit ir > "$WORK/private_expand.log" 2>&1 || return 2
-  private_expand_names "$WORK/private_expand.ll" > "$WORK/private_expand.port.names"
-  cmp -s "$WORK/private_expand.port.names" "$WORK/private_expand.hosted.names" && return 0
-  echo "decisive: pipeline_private_default_expand defines $(tr '\n' ' ' < "$WORK/private_expand.port.names")"
+  rm -f "$WORK/$2.expand.ll"
+  "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/$2.expand.ll" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --emit ir > "$WORK/$2.expand.log" 2>&1 || return 2
+  private_expand_names "$WORK/$2.expand.ll" > "$WORK/$2.expand.port.names"
+  cmp -s "$WORK/$2.expand.port.names" "$WORK/$2.expand.hosted.names" && return 0
+  echo "decisive: $2 defines $(tr '\n' ' ' < "$WORK/$2.expand.port.names")"
   return 1
 }
 private_expand_mutation() {
   build_tool "$TOOL_SRC" "$WORK/private_expand_tool" || return 2
-  private_expand_run "$WORK/private_expand_tool$EXE"
+  private_expand_run "$WORK/private_expand_tool$EXE" "$1"
 }
-private_expand_baseline=0
-mkdir -p "$WORK/private_expand_h"
-if "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/private_expand_h/hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_private_default_expand.iyi" > "$WORK/private_expand.hosted.log" 2>&1 &&
-   private_expand_names "$WORK/private_expand_h/hosted.ll" > "$WORK/private_expand.hosted.names" &&
-   grep -Fqx '@"*say<String, Bool, Int32>:Int32"' "$WORK/private_expand.hosted.names" &&
-   grep -Fqx '@"*<file>::say<String, Bool, Int32>:Int32"' "$WORK/private_expand.hosted.names"; then
-  rc=0; private_expand_run "$WORK/tool$EXE" || rc=$?
+# The names each fixture's hosted module must define for its check to mean anything, one per line.
+private_expand_expected() {
+  case "$1" in
+    pipeline_private_default_expand) printf '%s\n' '@"*say<String, Bool, Int32>:Int32"' '@"*pipeline_private_default_expand.iyi::say<String, Bool, Int32>:Int32"' ;;
+    pipeline_private_default_file) printf '%s\n' '@"*say<Int32, Int32>:Int32"' '@"*say<Int32, String>:Int32"' '@"*other.iyi::say<Int32>:Int32"' ;;
+    pipeline_private_default_program) printf '%s\n' '@"*say<Int32, Int32>:Int32"' '@"*other.iyi::say<Int32, Int32>:Int32"' '@"*pipeline_private_default_program.iyi::say<Int32>:Int32"' ;;
+  esac
+}
+private_expand_ok=""
+for fixture in $PRIVATE_EXPANDS; do
+  mkdir -p "$WORK/$fixture.expand_h"
+  hosted_ok=0
+  if "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/$fixture.expand_h/hosted$EXE" \
+       "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.expand.hosted.log" 2>&1 &&
+     private_expand_names "$WORK/$fixture.expand_h/hosted.ll" > "$WORK/$fixture.expand.hosted.names"; then
+    private_expand_expected "$fixture" > "$WORK/$fixture.expand.expected"
+    if grep -Fxvf "$WORK/$fixture.expand.hosted.names" "$WORK/$fixture.expand.expected" > /dev/null; then hosted_ok=0; else hosted_ok=1; fi
+  fi
+  if [ "$hosted_ok" -ne 1 ]; then
+    echo "  FAIL: hosted's module of $fixture does not define $(private_expand_expected "$fixture" | tr '\n' ' ')"
+    cat "$WORK/$fixture.expand.hosted.names" 2>/dev/null
+    awk 'NR<=12' "$WORK/$fixture.expand.hosted.log"
+    status=1
+    continue
+  fi
+  rc=0; private_expand_run "$WORK/tool$EXE" "$fixture" || rc=$?
   if [ "$rc" -eq 0 ]; then
-    private_expand_baseline=1
-    echo "  pipeline_private_default_expand defines hosted's functions: $(tr '\n' ' ' < "$WORK/private_expand.port.names")"
+    private_expand_ok="$private_expand_ok $fixture"
+    echo "  $fixture defines hosted's functions: $(tr '\n' ' ' < "$WORK/$fixture.expand.port.names")"
   else
-    echo "  FAIL: pipeline_private_default_expand does not define hosted's functions (rc $rc)"
-    cat "$WORK/private_expand.hosted.names" "$WORK/private_expand.port.names" 2>/dev/null
-    awk 'NR<=12' "$WORK/private_expand.log"
+    echo "  FAIL: $fixture does not define hosted's functions (rc $rc)"
+    cat "$WORK/$fixture.expand.hosted.names" "$WORK/$fixture.expand.port.names" 2>/dev/null
+    awk 'NR<=12' "$WORK/$fixture.expand.log"
     status=1
   fi
-else
-  echo "  FAIL: hosted's module of pipeline_private_default_expand does not define say's full form with and without the file"
-  cat "$WORK/private_expand.hosted.names" 2>/dev/null
-  awk 'NR<=12' "$WORK/private_expand.hosted.log"
-  status=1
-fi
-if [ "$private_expand_baseline" -eq 1 ]; then
+done
+case " $private_expand_ok " in *" pipeline_private_default_expand "*)
   prove_mutation "a default form's forwarded call to a private top-level def reaches the file's instance" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    program_instance = node.expansion && node.obj.nil? && !@program.private_def_scope(original_def).nil?' \
     '    program_instance = false' -- \
-    private_expand_mutation || status=1
-fi
+    private_expand_mutation pipeline_private_default_expand || status=1
+  prove_mutation "a private def's file instance and its program instance share one typing key" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if file_scope = @program.private_def_scope(target_def)' \
+    '    if (file_scope = @program.private_def_scope(target_def)) && false' -- \
+    private_expand_mutation pipeline_private_default_expand || status=1
+  ;;
+esac
+case " $private_expand_ok " in *" pipeline_private_default_file "*)
+  prove_mutation "two files' private defs of one parameter list share one typing key" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      key = key + "|file=#{file_scope.name}"' '      key = key + "|file"' -- \
+    private_expand_mutation pipeline_private_default_file || status=1
+  ;;
+esac
+case " $private_expand_ok " in *" pipeline_private_default_program "*)
+  prove_mutation "two files' program instances of their private defs share one typing key" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    elsif (written = target_def.origin) && (program_scope = @program.private_def_scope(written))' \
+    '    elsif (written = target_def.origin) && (program_scope = @program.private_def_scope(written)) && false' -- \
+    private_expand_mutation pipeline_private_default_program || status=1
+  ;;
+esac
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  if closure_run_check "$WORK/tool$EXE" pipeline_private_default_expand; then
-    echo "  pipeline_private_default_expand runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_private_default_expand.runcheck.typed.out")"
-  else
-    echo "  FAIL: pipeline_private_default_expand does not run as hosted's"
-    status=1
-  fi
+  for fixture in pipeline_private_default_expand pipeline_private_default_file; do
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
+      echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $fixture does not run as hosted's"
+      status=1
+    fi
+  done
 else
-  host_limited "selfhost_pipeline: pipeline_private_default_expand's run check needs a host that runs the programs it builds"
+  host_limited "selfhost_pipeline: the run checks of pipeline_private_default_expand and pipeline_private_default_file need a host that runs the programs they build"
 fi
 # A macro defined below the top-level code that calls it is refused (hosted semantic_visitor.cr 2117-2122): each
 # fixture is refused by hosted, and in the port's bodies with hosted's sentence, and the port writes nothing.

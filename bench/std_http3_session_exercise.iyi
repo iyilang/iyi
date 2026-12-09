@@ -1212,9 +1212,6 @@ def test_rejected_after_final : Nil
   puts "  final response rejection: PASS"
 end
 
-test_max_requests
-test_trailer_lengths
-test_rejected_after_final
 test_basic_messages
 test_dynamic_messages
 test_receive_teardown
@@ -1229,6 +1226,9 @@ test_openings
 test_control_errors
 test_uni_errors
 test_qpack_and_sticky
+test_max_requests
+test_trailer_lengths
+test_rejected_after_final
 test_message_rules
 test_message_limits
 test_message_goaway

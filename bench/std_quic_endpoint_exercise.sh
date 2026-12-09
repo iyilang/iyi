@@ -129,5 +129,11 @@ if ! command -v "$QUIC_PYTHON" >/dev/null 2>&1 || ! "$QUIC_PYTHON" -c 'import ai
   echo "skipped: $QUIC_PYTHON cannot import aioquic"
 else
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" selftest
+  "$IYI" build -o "$WORK/quic-endpoint-peer" "$REPO/bench/fixtures/quic_endpoint_peer.iyi" >"$WORK/peer.build.log" 2>&1 || {
+    echo 'interop peer build failed'
+    tail -40 "$WORK/peer.build.log"
+    exit 1
+  }
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client --peer "$WORK/quic-endpoint-peer"
 fi
 echo 'the std/quic_endpoint exercise holds'

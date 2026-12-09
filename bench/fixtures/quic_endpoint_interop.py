@@ -263,12 +263,61 @@ async def relay_selftest():
                 await asyncio.gather(*tasks, return_exceptions=True)
 
 
+def parse_stats(stdout):
+    lines = [line[6:] for line in stdout.splitlines() if line.startswith("STATS ")]
+    if len(lines) != 1:
+        raise AssertionError(f"expected one STATS line, got {stdout!r}")
+    return json.loads(lines[0])
+
+
+async def iyi_client(peer):
+    with tempfile.TemporaryDirectory(prefix="iyi-quic-peer-") as tmp:
+        root, cert, key = write_certificates(tmp)
+        server_config, _ = configs(root, cert, key)
+        observer = Observer()
+
+        def protocol(quic, stream_handler=None):
+            return ObservedProtocol(quic, observer=observer, stream_handler=stream_handler)
+
+        server = await serve("127.0.0.1", 0, configuration=server_config, create_protocol=protocol)
+        address = server._transport.get_extra_info("sockname")
+        process = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                peer, "client", address[0], str(address[1]), "localhost", str(root), "6000",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            raw_stdout, raw_stderr = await process.communicate()
+            stdout = raw_stdout.decode(errors="replace")
+            stderr = raw_stderr.decode(errors="replace")
+            if process.returncode:
+                raise AssertionError(f"iyi client exited {process.returncode}: {stdout}\\n{stderr}")
+            assert "HANDSHAKE" in stdout.splitlines(), f"iyi handshake did not complete: {stdout!r}"
+            stats = parse_stats(stdout)
+            assert stats["code"] == 0 and not stats["remote"] and not stats["idle"], stats
+            await asyncio.wait_for(observer.terminated.wait(), timeout=10)
+            assert observer.handshakes and observer.handshakes[0].alpn_protocol == ALPN, "aioquic handshake missing"
+            assert observer.terminations[0].error_code == 0, observer.terminations[0]
+            print(json.dumps({"scenario": "iyi-client", "stats": stats, "peer_error_code": observer.terminations[0].error_code}, sort_keys=True), flush=True)
+        finally:
+            if process and process.returncode is None:
+                process.kill()
+                await process.wait()
+            server.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["selftest"])
+    parser.add_argument("mode", choices=["selftest", "iyi-client"])
+    parser.add_argument("--peer")
     args = parser.parse_args()
     if args.mode == "selftest":
-        asyncio.run(asyncio.wait_for(relay_selftest(), timeout=SCENARIO_TIMEOUT))
+        run = relay_selftest()
+    else:
+        if not args.peer:
+            parser.error("--peer is required for iyi-client")
+        run = iyi_client(args.peer)
+    asyncio.run(asyncio.wait_for(run, timeout=SCENARIO_TIMEOUT))
 
 
 if __name__ == "__main__":

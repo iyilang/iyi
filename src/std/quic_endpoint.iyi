@@ -7,6 +7,7 @@
 @[Unsafe("datagrams are passed as bounded views of their owned byte arrays")]
 module std/quic_endpoint
 
+pub import std/quic_core
 import std/quic::{QuicError}
 import std/quic_core::{QuicBell, QuicCloseInfo, QuicCore, QuicSettings, QuicState, QuicStats}
 import std/quic_packet::{PacketHeader, PacketType}

@@ -831,6 +831,7 @@ pub class Http3Client
         bracket = authority.index(']')
         if bracket
           authority_host = authority[1, bracket - 1]
+          valid = false unless authority_host.includes?(":")
           rest = authority[bracket + 1, authority.bytesize - bracket - 1]
           if rest.starts_with?(':')
             port_text = rest[1, rest.bytesize - 1]

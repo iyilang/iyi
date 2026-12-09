@@ -150,7 +150,7 @@ check_full() {
     '== streamed request body: 2 MiB echo as it reads' \
     '== stream_bodies: a body past max_body is refused, and the upload stops' \
     '== stream_bodies: an answer before the body is read stops the upload' \
-    '== refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR' \
+    '== refusals: 413, 431, local head limit, VERSION_FALLBACK, INTERNAL_ERROR' \
     '== header timeout: 300 ms before REQUEST_REJECTED' \
     '== QPACK dynamic table, iyi to iyi' \
     '== untrusted chain' \
@@ -179,7 +179,8 @@ check_full() {
   check_line '^server connections: 1, peak in flight: 16$' 'one connection and a peak of 16' || return 1
   check_line '^streamed echo: 2097152 bytes' 'the streamed 2 MiB echo' || return 1
   check_line '^2 MiB POST past max_body 1 MiB: status 413$' 'the 413 for the 2 MiB POST' || return 1
-  check_line '^70,000-byte header: status 431$' 'the 431 for the 70,000-byte header' || return 1
+  check_line '^70,000-byte header: Http3Error with no code$' 'the local refusal of the 70,000-byte header' || return 1
+  check_line '^raw 70,000-byte header past the local check: server status 431: PASS$' 'the server 431 for the raw 70,000-byte header' || return 1
   check_line '^requests answered 200: 40 of 40$' 'forty QPACK requests answered 200' || return 1
   check_line '^client qpack_inserts: [1-9][0-9]*, ' 'a client dynamic-table insert' || return 1
   check_line '^server qpack_inserts: [1-9][0-9]*, ' 'a server dynamic-table insert' || return 1

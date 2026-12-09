@@ -210,6 +210,11 @@ def arguments(source, run_dir, env):
         'std_quic_core_exercise.iyi': 'the generated test certificates',
         'std_quic_endpoint_exercise.iyi': 'the generated test certificates',
         'std_http3_exercise.iyi': 'the generated test certificates',
+        'std_http3_lifecycle_exercise.iyi': 'the generated test certificates',
+        'std_http3_client_exercise.iyi': 'the generated test certificates',
+        'std_http3_server_exercise.iyi': 'the generated test certificates',
+        'std_http3_shutdown_exercise.iyi': 'the generated test certificates',
+        'std_alt_svc_client_exercise.iyi': 'the generated test certificates',
     }
     missing = without.get(name)
     return [], 'without ' + missing if missing else ''

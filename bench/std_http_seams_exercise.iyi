@@ -126,6 +126,28 @@ empty_source = Pieces.new([""])
 empty = BodyReader.pieces(0_i64) { |max| empty_source.read(max) }
 check(text(empty.read(1), "empty body") == "" && empty.finished?, "empty body at zero limit")
 
+oversized_calls = [] of Int32
+oversized = BodyReader.pieces(10_i64) do |max|
+  oversized_calls << max
+  "ab"
+end
+2.times do
+  got = oversized.read(1)
+  check(got.is_a?(HTTPError), "oversized source accepted")
+  if got.is_a?(HTTPError)
+    check(got.reason == "body source exceeds 1 bytes", "oversized source error changed")
+  end
+end
+check(oversized_calls == [1], "oversized source called again after error")
+both_limits = BodyReader.pieces(1_i64) { |max| "ab" }
+both_error = both_limits.read(1)
+check(both_error.is_a?(HTTPError), "piece exceeding both limits accepted")
+if both_error.is_a?(HTTPError)
+  check(both_error.status == 413 && both_error.reason == "body past 1 bytes", "body limit did not take precedence")
+end
+both_again = both_limits.read(1)
+check(both_again.is_a?(HTTPError) && both_again.status == 413, "body limit error after oversized piece changed")
+
 puts "== pieces remember a socket error"
 fault_source = FaultSource.new
 failed_reader = BodyReader.pieces(100_i64) { |max| fault_source.read(max) }
@@ -180,6 +202,41 @@ check(later_error.is_a?(SocketError), "later write lost sink error")
 finish_error = failing_writer.finish
 check(finish_error.is_a?(SocketError), "finish lost sink error")
 check(fault_sink.writes == ["first", "second"], "sink called after error")
+
+short_writes = [] of String
+short_sink = BodySink.new do |part|
+  short_writes << part
+  short_writes.size == 1 ? part.bytesize : 1
+end
+short_writer = BodyWriter.new(short_sink, false)
+check(short_writer.write("ok").nil?, "write before short sink failed")
+check(short_writer.write("abc").is_a?(SocketError), "short sink write accepted")
+check(short_writer.written == 3_i64, "short sink byte count")
+check(short_writer.write("later").is_a?(SocketError), "short sink error not remembered")
+check(short_writer.finish.is_a?(SocketError), "short sink error lost on finish")
+check(short_writer.written == 3_i64 && short_writes == ["ok", "abc"], "short sink called after failure")
+
+chunk_writes = [] of String
+chunk_sink = BodySink.new do |part|
+  chunk_writes << part
+  4
+end
+chunk_writer = BodyWriter.new(chunk_sink, true)
+check(chunk_writer.write("abc").is_a?(SocketError), "short chunked sink write accepted")
+check(chunk_writer.written == 1_i64, "short chunked sink counted framing")
+check(chunk_writer.finish.is_a?(SocketError) && chunk_writes.size == 1, "short chunked sink called after failure")
+
+cancel_writes = [] of String
+cancel_sink = BodySink.new do |part|
+  cancel_writes << part
+  cancel_writes.size == 1 ? part.bytesize : Cancelled.new
+end
+cancel_writer = BodyWriter.new(cancel_sink, false)
+check(cancel_writer.write("first").nil?, "write before sink cancellation failed")
+check(cancel_writer.write("second").is_a?(Cancelled), "sink cancellation lost")
+check(cancel_writer.write("third").is_a?(Cancelled), "sink cancellation not remembered")
+check(cancel_writer.finish.is_a?(Cancelled), "sink cancellation lost on finish")
+check(cancel_writer.written == 5_i64 && cancel_writes == ["first", "second"], "sink called after cancellation")
 
 puts "== HTTP field delegation"
 method = header(":method", "GET")

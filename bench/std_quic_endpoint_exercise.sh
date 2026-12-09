@@ -118,4 +118,16 @@ if ! grep -qF 'failed client did not establish connection' "$WORK/broken.out"; t
   exit 1
 fi
 echo 'reader wake mutation rejected at expected assertion'
+
+echo '== aioquic interoperability'
+QUIC_PYTHON="${QUIC_PYTHON:-python3}"
+if ! command -v "$QUIC_PYTHON" >/dev/null 2>&1 || ! "$QUIC_PYTHON" -c 'import aioquic' >/dev/null 2>&1; then
+  if [ "${QUIC_REQUIRE_PEER:-0}" = 1 ]; then
+    echo "aioquic is required but $QUIC_PYTHON cannot import it"
+    exit 1
+  fi
+  echo "skipped: $QUIC_PYTHON cannot import aioquic"
+else
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" selftest
+fi
 echo 'the std/quic_endpoint exercise holds'

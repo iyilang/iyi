@@ -47,10 +47,19 @@ build_and_run() {
     exit 1
   }
   cat "$WORK/core.out"
+  "$WORK/core" "$WORK/pki" streams-only >"$WORK/streams-only.out" 2>&1 || {
+    echo 'bounded streams-only baseline failed'
+    cat "$WORK/streams-only.out"
+    exit 1
+  }
+  grep -qF 'ALL CHECKS PASSED' "$WORK/streams-only.out" || {
+    echo 'bounded streams-only baseline missing pass sentinel'
+    exit 1
+  }
 }
 
 mutation() {
-  local name="$1" old="$2" replacement="$3" expected="$4"
+  local name="$1" old="$2" replacement="$3" expected="$4" mode="${5:-all}"
   mkdir -p "$WORK/$name/std"
   python3 - "$REPO/src/std/quic_core.iyi" "$WORK/$name/std/quic_core.iyi" "$old" "$replacement" <<'PY'
 import sys
@@ -66,7 +75,7 @@ PY
     tail -40 "$WORK/$name.build.log"
     exit 1
   }
-  if "$WORK/$name-core" "$WORK/pki" >"$WORK/$name.out" 2>&1; then
+  if "$WORK/$name-core" "$WORK/pki" "$mode" >"$WORK/$name.out" 2>&1; then
     echo "$name mutation was accepted"
     exit 1
   fi
@@ -87,3 +96,11 @@ mutation initial-padding \
   'if kind == PacketType::Initial && (!@server || eliciting)' \
   'if false' \
   'client Initial below 1200'
+mutation stream-requeue \
+  '  private def requeue_lost(packet : SentPacket) : Nil' \
+  $'  private def requeue_lost(packet : SentPacket) : Nil\n    return' \
+  'echo incomplete' 'streams-only'
+mutation terminal-wake \
+  '@broadcast = true if @waiters > 0' \
+  '@broadcast = false' \
+  'untrusted woke all connection waiters'

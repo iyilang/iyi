@@ -1,8 +1,8 @@
 # QUIC v1 connection core, with independent Initial, Handshake and 1-RTT
-# packet spaces, a record-free TLS handshake, ACKs, loss recovery and close.
-# The caller supplies received datagrams, a monotonic clock and a wakeup;
-# the core does not open sockets. Streams, key update and HTTP/3 framing
-# are not implemented here yet.
+# packet spaces, a record-free TLS handshake, stream frames, ACKs, recovery
+# and application key updates. The caller supplies datagrams, a monotonic
+# clock and a wakeup; the core does not open sockets. HTTP/3 framing is not
+# implemented here.
 # The no-loss exercise uses a deterministic clock to check progress without a
 # probe. On one unit, TLS computation can exceed a real-clock loopback PTO.
 module std/quic_core
@@ -10,7 +10,7 @@ module std/quic_core
 import std/quic::{Frame, PacketKeys, PacketNumber, PlainPacket, QuicError, VarInt}
 import std/quic_packet::{PacketHeader, PacketType}
 import std/quic_recovery::{AckRanges, AckResult, Recovery, SentFrame, SentPacket, Space}
-import std/quic_stream::{RecvBuffer, SendBuffer}
+import std/quic_stream::{RecvBuffer, SendBuffer, StreamId, StreamRecord, StreamTable}
 import std/random::{Random}
 import std/slice::{Bytes}
 import std/time::{Time}
@@ -22,6 +22,8 @@ import std/x509::{Certificate}
 pub class QuicBell
   def initialize
     @channel = Channel(Int32).new(1)
+    @waiters = 0
+    @broadcast = false
   end
 
   def ring : Nil
@@ -33,20 +35,35 @@ pub class QuicBell
     end
   end
 
+  # Terminal state wakes every task already waiting on this one-slot bell.
+  def ring_all : Nil
+    @broadcast = true if @waiters > 0
+    ring
+  end
+
   def wait(ms : Int32? = nil) : Bool | Cancelled
+    @waiters = @waiters + 1
+    answer : Bool | Cancelled = false
     if ms
-      answer : Bool | Cancelled = false
       select
       when received = @channel.receive
         answer = received.is_a?(Cancelled) ? received : true
       when timeout(ms)
         nil
       end
-      answer
     else
       received = @channel.receive
-      received.is_a?(Cancelled) ? received : true
+      answer = received.is_a?(Cancelled) ? received : true
     end
+    @waiters = @waiters - 1
+    if @broadcast
+      if @waiters > 0
+        ring
+      else
+        @broadcast = false
+      end
+    end
+    answer
   end
 end
 
@@ -67,6 +84,10 @@ pub class QuicSettings
   property max_streams_uni : UInt64 = 16_u64
   property close_linger_ms : Int32 = 1000
   property max_connections : Int32 = 128
+  # Optional ceilings for tests and stricter local policy. Values above the
+  # negotiated cipher's RFC limit never raise that limit.
+  property aead_seal_limit : UInt64? = nil
+  property aead_failed_open_limit : UInt64? = nil
 
   def initialize
   end
@@ -81,6 +102,8 @@ pub class QuicSettings
     copy.max_streams_uni = @max_streams_uni
     copy.close_linger_ms = @close_linger_ms
     copy.max_connections = @max_connections
+    copy.aead_seal_limit = @aead_seal_limit
+    copy.aead_failed_open_limit = @aead_failed_open_limit
     copy
   end
 end
@@ -251,6 +274,8 @@ pub class QuicCore
   getter peer_host : String
   getter peer_port : Int32
   getter state_bell : QuicBell
+  getter accept_bell : QuicBell
+  getter open_bell : QuicBell
 
   @tls : TlsConnection?
   @peer_parameters : TransportParameters?
@@ -296,6 +321,29 @@ pub class QuicCore
     @peer_cids = {} of UInt64 => Array(UInt8)
     @peer_cids[0_u64] = @peer_cid
     @peer_reset_tokens = {} of UInt64 => Array(UInt8)
+    @stream_table = nil.as(StreamTable?)
+    @stream_ids = [] of UInt64
+    @stream_bells = {} of UInt64 => QuicBell
+    @accept_bell = QuicBell.new
+    @open_bell = QuicBell.new
+    @controls = [] of Frame
+    @latest_controls = {} of String => Frame
+    @round_robin = 0
+    @read_phase = false
+    @write_phase = false
+    @read_phase_first = nil.as(UInt64?)
+    @read_phase_largest = nil.as(UInt64?)
+    @previous_phase_largest = nil.as(UInt64?)
+    @previous_read_keys = nil.as(PacketKeys?)
+    @previous_read_until = nil.as(Int64?)
+    @next_read_keys = nil.as(PacketKeys?)
+    @write_phase_first = nil.as(UInt64?)
+    @write_phase_acked = false
+    @peer_phase_ack_sent = false
+    @peer_update_pending_ack = false
+    @sealed_in_phase = 0_u64
+    @failed_opens = 0_u64
+    @key_update_probe = false
   end
 
   def self.client(settings : QuicSettings, tls : TlsConfig, address : String, server_name : String, port : Int32, wake : QuicBell, now : Int64) : QuicCore | QuicError
@@ -363,6 +411,11 @@ pub class QuicCore
     error = TransportParameters.authenticate(peer, !@server, @peer_cid, @original_cid, @retry_cid)
     return TlsError.new(error.message, nil, false, false, nil, QuicError::TRANSPORT_PARAMETER_ERROR) if error
     @peer_parameters = peer
+    @stream_table = StreamTable.new(@server, @settings.max_streams_bidi, @settings.max_streams_uni,
+      peer.initial_max_streams_bidi, peer.initial_max_streams_uni,
+      @settings.max_stream_data, @settings.max_stream_data, @settings.max_stream_data,
+      peer.initial_max_stream_data_bidi_remote, peer.initial_max_stream_data_bidi_local,
+      peer.initial_max_stream_data_uni, @settings.max_data, peer.initial_max_data)
     @recovery.peer_max_ack_delay_ns = peer.max_ack_delay_ms.to_i64 * 1000000_i64
     nil
   end
@@ -387,6 +440,206 @@ pub class QuicCore
 
   def discarded?(space : Space) : Bool
     crypto(space).discarded
+  end
+
+  private def seal_limit(keys : PacketKeys) : UInt64
+    limit = keys.suite == PacketKeys::CHACHA20_POLY1305 ? 4611686018427387904_u64 : 8388608_u64
+    requested = @settings.aead_seal_limit
+    requested && requested < limit ? requested : limit
+  end
+
+  private def failed_open_limit(keys : PacketKeys) : UInt64
+    limit = keys.suite == PacketKeys::CHACHA20_POLY1305 ? 68719476736_u64 : 4503599627370496_u64
+    requested = @settings.aead_failed_open_limit
+    requested && requested < limit ? requested : limit
+  end
+
+  def effective_aead_seal_limit : UInt64?
+    keys = @application.write_keys
+    keys ? seal_limit(keys) : nil
+  end
+
+  def effective_aead_failed_open_limit : UInt64?
+    keys = @application.read_keys
+    keys ? failed_open_limit(keys) : nil
+  end
+
+  # Start a new write phase only after confirmation and an ACK in this phase.
+  def request_key_update : QuicError?
+    return QuicError.new("QUIC handshake is not confirmed") unless @confirmed && @state == QuicState::Established
+    return QuicError.new("current QUIC key phase is not acknowledged") unless @write_phase_acked
+    advance_write_keys(true)
+  end
+
+  private def advance_write_keys(probe : Bool) : QuicError?
+    keys = @application.write_keys
+    return QuicError.new("QUIC application write keys are unavailable", QuicError::INTERNAL_ERROR) unless keys
+    updated = keys.update
+    return updated if updated.is_a?(QuicError)
+    @application.write_keys = updated
+    @write_phase = !@write_phase
+    @write_phase_first = nil
+    @write_phase_acked = false
+    @sealed_in_phase = 0_u64
+    @key_update_probe = probe
+    @stats.key_updates = @stats.key_updates + 1_u64
+    @wake.ring
+    nil
+  end
+
+  def stream_bell(id : UInt64) : QuicBell
+    bell = @stream_bells[id]?
+    unless bell
+      bell = QuicBell.new
+      @stream_bells[id] = bell
+    end
+    bell
+  end
+
+  def peer_reset_code(id : UInt64) : UInt64?
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    record ? record.reset_code : nil
+  end
+
+  def peer_stop_code(id : UInt64) : UInt64?
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    record ? record.stop_code : nil
+  end
+
+  private def remember_stream(id : UInt64) : Nil
+    @stream_ids << id unless @stream_ids.includes?(id)
+  end
+
+  private def control_key(frame : Frame) : String
+    kind = frame.kind
+    per_stream = kind == 4_u64 || kind == 5_u64 || kind == 0x11_u64 || kind == 0x15_u64
+    per_stream ? "#{kind}:#{frame.values[0]}" : "#{kind}"
+  end
+
+  private def queue_control(frame : Frame) : Nil
+    key = control_key(frame)
+    @latest_controls[key] = frame
+    i = 0
+    while i < @controls.size
+      if control_key(@controls[i]) == key
+        @controls[i] = frame
+        @wake.ring
+        return
+      end
+      i = i + 1
+    end
+    @controls << frame
+    @wake.ring
+  end
+
+  private def wake_streams : Nil
+    @accept_bell.ring_all
+    @open_bell.ring_all
+    @stream_bells.each { |id, bell| bell.ring_all }
+  end
+
+  private def stream_error : QuicError
+    info = @close_info
+    info ? QuicError.new(info.reason, info.code) : QuicError.new("QUIC connection is not established")
+  end
+
+  def open_stream(bidi : Bool) : UInt64 | QuicError | Nil
+    return stream_error unless @state == QuicState::Established
+    table = @stream_table
+    return QuicError.new("missing stream limits", QuicError::INTERNAL_ERROR) unless table
+    id = table.open_local(bidi)
+    unless id
+      queue_blocked(Frame.new(bidi ? 0x16_u64 : 0x17_u64, [table.local_stream_limit(bidi)]))
+      return nil
+    end
+    remember_stream(id)
+    id
+  end
+
+  def accept_stream : UInt64 | QuicError | Nil
+    return stream_error unless @state == QuicState::Established
+    table = @stream_table
+    return QuicError.new("missing stream limits", QuicError::INTERNAL_ERROR) unless table
+    id = table.accept_next
+    remember_stream(id) if id
+    id
+  end
+
+  def write(id : UInt64, bytes : Bytes) : Int32 | QuicError
+    return stream_error unless @state == QuicState::Established
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    return QuicError.new("stream cannot be written", QuicError::STREAM_STATE_ERROR) if !record || !record.can_send || record.local_reset_code
+    stopped = record.stop_code
+    return QuicError.new("peer stopped the stream", stopped) if stopped
+    count = record.send.write(bytes)
+    @wake.ring if count > 0
+    count
+  end
+
+  def finish(id : UInt64) : QuicError?
+    return stream_error unless @state == QuicState::Established
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    return QuicError.new("stream cannot be finished", QuicError::STREAM_STATE_ERROR) if !record || !record.can_send
+    error = record.send.finish
+    @wake.ring unless error
+    error
+  end
+
+  def reset(id : UInt64, code : UInt64) : QuicError?
+    return stream_error unless @state == QuicState::Established
+    return QuicError.new("reset code exceeds QUIC integer", QuicError::FRAME_ENCODING_ERROR) if code > VarInt::MAX
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    return QuicError.new("stream cannot be reset", QuicError::STREAM_STATE_ERROR) unless table && record && record.can_send
+    final_size = record.send_highest
+    error = table.reset_write(id, final_size, code)
+    return error if error
+    queue_control(Frame.new(4_u64, [id, code, final_size]))
+    stream_bell(id).ring_all
+    nil
+  end
+
+  def stop_sending(id : UInt64, code : UInt64) : QuicError?
+    return stream_error unless @state == QuicState::Established
+    return QuicError.new("stop code exceeds QUIC integer", QuicError::FRAME_ENCODING_ERROR) if code > VarInt::MAX
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    return QuicError.new("stream cannot be stopped", QuicError::STREAM_STATE_ERROR) unless record && record.can_recv
+    queue_control(Frame.new(5_u64, [id, code]))
+    stream_bell(id).ring_all
+    nil
+  end
+
+  def read(id : UInt64, max : Int32) : Array(UInt8) | QuicError | Nil
+    return stream_error unless @state == QuicState::Established
+    return QuicError.new("stream read size must be positive") if max <= 0
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    return QuicError.new("stream cannot be read", QuicError::STREAM_STATE_ERROR) unless table && record && record.can_recv
+    reset_code = record.reset_code
+    return QuicError.new("peer reset the stream", reset_code) if reset_code
+    return nil unless record.recv.readable? || record.recv.finished?
+    data = table.read_stream(id, max)
+    return data if data.is_a?(QuicError)
+    stream_limit = table.stream_credit_update(id)
+    queue_control(Frame.new(0x11_u64, [id, stream_limit])) if stream_limit
+    connection_limit = table.connection_credit_update
+    queue_control(Frame.new(0x10_u64, [connection_limit])) if connection_limit
+    retire_stream(table, id)
+    data
+  end
+
+  private def retire_stream(table : StreamTable, id : UInt64) : Nil
+    return if StreamId.local?(id, @server)
+    error = table.retire_peer(id)
+    return if error
+    while update = table.max_streams_update
+      queue_control(Frame.new(update[0] ? 0x12_u64 : 0x13_u64, [update[1]]))
+    end
   end
 
   private def crypto(space : Space) : CryptoSpace
@@ -459,6 +712,14 @@ pub class QuicCore
       @recovery.handshake_keys_available = true if at == TlsQuicLevel::Handshake
     else
       buffer.read_keys = keys
+      if at == TlsQuicLevel::OneRtt
+        next_keys = keys.update
+        if next_keys.is_a?(QuicError)
+          fail_connection(QuicError::INTERNAL_ERROR, next_keys.message, nil)
+          return
+        end
+        @next_read_keys = next_keys
+      end
     end
     @wake.ring
   end
@@ -497,6 +758,7 @@ pub class QuicCore
     return unless @state == QuicState::Handshaking || @state == QuicState::Established
     @close_info = QuicCloseInfo.new(code, frame_type, reason, false, false, false)
     @state = QuicState::Closing
+    wake_streams
     @close_pending = true
     @close_at = closing_deadline(@now)
     @tls_bell.ring
@@ -508,6 +770,7 @@ pub class QuicCore
     return unless @state == QuicState::Handshaking || @state == QuicState::Established
     @close_info = QuicCloseInfo.new(code, nil, reason, application, false, false)
     @state = QuicState::Closing
+    wake_streams
     @close_pending = true
     @close_at = closing_deadline(@now)
     @tls_bell.ring
@@ -591,6 +854,7 @@ pub class QuicCore
     return if versions.is_a?(QuicError) || versions.includes?(1_u32)
     @close_info = QuicCloseInfo.new(QuicError::NO_ERROR, nil, "no common version", false, true, false)
     @state = QuicState::Closed
+    wake_streams
     @tls_bell.ring
     @state_bell.ring
     @wake.ring
@@ -615,6 +879,77 @@ pub class QuicCore
     @wake.ring
   end
 
+  private def expire_previous_keys(now : Int64) : Nil
+    expiry = @previous_read_until
+    if expiry && now >= expiry
+      @previous_read_keys = nil
+      @previous_read_until = nil
+    end
+  end
+
+  private def open_application(keys : PacketKeys, bytes : Array(UInt8), offset : Int32, now : Int64) : PlainPacket | QuicError
+    expire_previous_keys(now)
+    phase = keys.key_phase(bytes, offset)
+    return phase if phase.is_a?(QuicError)
+    if phase == @read_phase
+      plain = keys.open(bytes, offset, @application.largest_received)
+      return plain if plain.is_a?(QuicError)
+      previous_largest = @previous_phase_largest
+      if previous_largest && plain.number <= previous_largest
+        return QuicError.new("new key phase used a lower packet number", QuicError::KEY_UPDATE_ERROR)
+      end
+      first = @read_phase_first
+      largest = @read_phase_largest
+      @read_phase_first = plain.number if first.nil? || plain.number < first
+      @read_phase_largest = plain.number if largest.nil? || plain.number > largest
+      return plain
+    end
+
+    previous = @previous_read_keys
+    if previous
+      old = previous.open(bytes, offset, @application.largest_received)
+      if old.is_a?(PlainPacket)
+        first = @read_phase_first
+        if first && old.number >= first
+          return QuicError.new("old key phase used a higher packet number", QuicError::KEY_UPDATE_ERROR)
+        end
+        return old
+      end
+      return old if old.code
+    end
+    next_keys = @next_read_keys
+    return QuicError.new("next QUIC read keys are unavailable", QuicError::INTERNAL_ERROR) unless next_keys
+    plain = next_keys.open(bytes, offset, @application.largest_received)
+    return plain if plain.is_a?(QuicError)
+    largest = @read_phase_largest
+    if largest && plain.number <= largest
+      return QuicError.new("new key phase used a lower packet number", QuicError::KEY_UPDATE_ERROR)
+    end
+    if @write_phase == @read_phase && (!@peer_phase_ack_sent || @peer_update_pending_ack)
+      return QuicError.new("peer updated keys before its previous phase was acknowledged", QuicError::KEY_UPDATE_ERROR)
+    end
+    following = next_keys.update
+    return following if following.is_a?(QuicError)
+    if @write_phase != phase
+      error = advance_write_keys(false)
+      return error if error
+    end
+    @previous_read_keys = keys
+    @previous_phase_largest = largest
+    duration = pto_duration
+    max = 9223372036854775807_i64
+    duration = duration > max // 3_i64 ? max : duration * 3_i64
+    @previous_read_until = now > max - duration ? max : now + duration
+    @application.read_keys = next_keys
+    @next_read_keys = following
+    @read_phase = phase
+    @read_phase_first = plain.number
+    @read_phase_largest = plain.number
+    @peer_phase_ack_sent = false
+    @peer_update_pending_ack = true
+    plain
+  end
+
   private def receive_packet(bytes : Array(UInt8), type : PacketType, now : Int64, hold : Bool) : Nil
     buffer = packet_space(type)
     return unless buffer
@@ -634,12 +969,18 @@ pub class QuicCore
     header = PacketHeader.parse(packet_bytes, 0, CID_LENGTH)
     return if header.is_a?(QuicError)
     return unless header.type == type
-    plain = keys.open(bytes, header.pn_offset, buffer.largest_received)
+    plain = type == PacketType::OneRtt ? open_application(keys, bytes, header.pn_offset, now) : keys.open(bytes, header.pn_offset, buffer.largest_received)
     if plain.is_a?(QuicError)
-      if plain.code == QuicError::PROTOCOL_VIOLATION
-        fail_connection(QuicError::PROTOCOL_VIOLATION, plain.message, nil)
+      if code = plain.code
+        fail_connection(code, plain.message, nil)
       else
         @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
+        if plain.message == "QUIC packet authentication failed"
+          @failed_opens = @failed_opens + 1_u64
+          if @failed_opens >= failed_open_limit(keys)
+            fail_connection(QuicError::AEAD_LIMIT_REACHED, "QUIC packet authentication limit reached", nil)
+          end
+        end
       end
       return
     end
@@ -715,10 +1056,14 @@ pub class QuicCore
       result = @recovery.on_ack(buffer.space, frame, exponent, now)
       return result if result.is_a?(QuicError)
       largest = frame.values[0]
+      if buffer.space == Space::Application
+        first = @write_phase_first
+        @write_phase_acked = true if first && largest >= first
+      end
       previous = buffer.largest_acked
       buffer.largest_acked = largest if previous.nil? || largest > previous
       result.acked.each { |packet| acknowledge(buffer, packet) }
-      result.lost.each { |packet| requeue(packet) }
+      result.lost.each { |packet| requeue_lost(packet) }
     elsif kind == 6_u64
       error = buffer.insert(frame.values[0], frame.data)
       return error if error
@@ -728,6 +1073,7 @@ pub class QuicCore
       trigger = kind == 0x1c_u64 ? frame.values[1] : nil
       @close_info = QuicCloseInfo.new(frame.values[0], trigger, reason, kind == 0x1d_u64, true, false)
       @state = QuicState::Draining
+      wake_streams
       @close_at = closing_deadline(now)
       @tls_bell.ring
       @state_bell.ring
@@ -746,7 +1092,58 @@ pub class QuicCore
     elsif kind == 0x18_u64
       return accept_peer_cid(frame)
     elsif (kind >= 0x04_u64 && kind <= 0x05_u64) || (kind >= 0x08_u64 && kind <= 0x17_u64)
-      return QuicError.new("stream frames cannot be delivered without the stream driver", QuicError::STREAM_STATE_ERROR)
+      return process_stream_frame(frame)
+    end
+    nil
+  end
+
+  private def process_stream_frame(frame : Frame) : QuicError?
+    table = @stream_table
+    return QuicError.new("stream frame before peer parameters", QuicError::PROTOCOL_VIOLATION) unless table
+    kind = frame.kind
+    if kind == 4_u64
+      id = frame.values[0]
+      error = table.receive_reset(id, frame.values[2], frame.values[1])
+      return error if error
+      remember_stream(id)
+      @accept_bell.ring
+      stream_bell(id).ring_all
+      limit = table.connection_credit_update
+      queue_control(Frame.new(0x10_u64, [limit])) if limit
+      retire_stream(table, id)
+    elsif kind == 5_u64
+      id = frame.values[0]
+      code = frame.values[1]
+      error = table.receive_stop(id, code)
+      return error if error
+      record = table.stream(id)
+      if record && record.local_reset_code.nil?
+        final_size = record.send_highest
+        error = table.reset_write(id, final_size, code)
+        return error if error
+        queue_control(Frame.new(4_u64, [id, code, final_size]))
+      end
+      stream_bell(id).ring_all
+    elsif kind >= 8_u64 && kind <= 15_u64
+      id = frame.values[0]
+      error = table.receive(id, frame.values[1], frame.data, (kind & 1_u64) != 0_u64)
+      return error if error
+      remember_stream(id)
+      @accept_bell.ring
+      stream_bell(id).ring
+    elsif kind == 0x10_u64
+      table.increase_send_connection(frame.values[0])
+      @stream_bells.each { |id, bell| bell.ring }
+      @wake.ring
+    elsif kind == 0x11_u64
+      error = table.increase_send_stream(frame.values[0], frame.values[1])
+      return error if error
+      stream_bell(frame.values[0]).ring
+      @wake.ring
+    elsif kind == 0x12_u64 || kind == 0x13_u64
+      error = table.update_local_streams(kind == 0x12_u64, frame.values[0])
+      return error if error
+      @open_bell.ring
     end
     nil
   end
@@ -805,11 +1202,27 @@ pub class QuicCore
       elsif frame.kind == 0x1e_u64
         @handshake_done_acked = true
         @handshake_done_pending = false
+      elsif frame.kind >= 8_u64 && frame.kind <= 15_u64
+        table = @stream_table
+        record = table ? table.stream(frame.a) : nil
+        if table && record
+          record.send.on_acked(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64)
+          stream_bell(frame.a).ring
+          retire_stream(table, frame.a)
+        end
+      elsif frame.kind == 4_u64
+        table = @stream_table
+        record = table ? table.stream(frame.a) : nil
+        if table && record
+          record.ack_reset
+          stream_bell(frame.a).ring
+          retire_stream(table, frame.a)
+        end
       end
     end
   end
 
-  private def requeue(packet : SentPacket) : Nil
+  private def requeue_lost(packet : SentPacket) : Nil
     @stats.packets_lost = @stats.packets_lost + 1_u64
     packet.frames.each do |frame|
       if frame.kind == 6_u64
@@ -820,15 +1233,29 @@ pub class QuicCore
         @handshake_done_pending = true
       elsif frame.kind == 0x19_u64
         @retire_cids << frame.a unless @retire_cids.includes?(frame.a)
+      elsif frame.kind >= 8_u64 && frame.kind <= 15_u64
+        table = @stream_table
+        record = table ? table.stream(frame.a) : nil
+        if record
+          record.send.on_lost(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64)
+          @stats.stream_retransmit_bytes = @stats.stream_retransmit_bytes + (frame.c >> 1)
+        end
+      elsif frame.kind == 4_u64 || frame.kind == 5_u64 || (frame.kind >= 0x10_u64 && frame.kind <= 0x17_u64)
+        per_stream = frame.kind == 4_u64 || frame.kind == 5_u64 || frame.kind == 0x11_u64 || frame.kind == 0x15_u64
+        key = per_stream ? "#{frame.kind}:#{frame.a}" : "#{frame.kind}"
+        latest = @latest_controls[key]?
+        queue_control(latest) if latest
       end
     end
   end
 
   def service(now : Int64) : Nil
+    expire_previous_keys(now)
     @now = now
     close_at = @close_at
     if close_at && now >= close_at
       @state = QuicState::Closed
+      wake_streams
       @state_bell.ring
       @tls_bell.ring
       return
@@ -837,6 +1264,7 @@ pub class QuicCore
     timeout = idle_deadline
     if timeout && now >= timeout
       @state = QuicState::Closed
+      wake_streams
       @close_info = QuicCloseInfo.new(QuicError::NO_ERROR, nil, "idle timeout", false, false, true)
       @state_bell.ring
       @tls_bell.ring
@@ -867,14 +1295,20 @@ pub class QuicCore
     due = @recovery.deadline
     if due && now >= due
       result = @recovery.on_timeout(now)
-      result.lost.each { |packet| requeue(packet) }
+      result.lost.each { |packet| requeue_lost(packet) }
       probe = result.probe_space
       if probe
         target = crypto(probe)
         oldest = @recovery.oldest_probe_packet(probe)
         if oldest
           oldest.frames.each do |frame|
-            target.send_buffer.on_lost(frame.a, frame.b, false) if frame.kind == 6_u64
+            if frame.kind == 6_u64
+              target.send_buffer.on_lost(frame.a, frame.b, false)
+            elsif frame.kind >= 8_u64 && frame.kind <= 15_u64
+              table = @stream_table
+              record = table ? table.stream(frame.a) : nil
+              record.send.on_lost(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64) if record
+            end
           end
         end
         target.probes = result.probes
@@ -914,6 +1348,8 @@ pub class QuicCore
     candidate = @application.ack_deadline
     best = candidate if candidate && (best.nil? || candidate < best)
     candidate = @pacing_at
+    best = candidate if candidate && (best.nil? || candidate < best)
+    candidate = @previous_read_until
     best = candidate if candidate && (best.nil? || candidate < best)
     best
   end
@@ -960,9 +1396,83 @@ pub class QuicCore
     end
   end
 
+  private def queue_blocked(frame : Frame) : Nil
+    previous = @latest_controls[control_key(frame)]?
+    return if previous && previous.values == frame.values
+    queue_control(frame)
+  end
+
+  private def append_stream(capacity : Int32, payload : Array(UInt8), descriptors : Array(SentFrame)) : Bool
+    table = @stream_table
+    return false unless table && !@stream_ids.empty? && capacity - payload.size > 32
+    checked = 0
+    while checked < @stream_ids.size
+      index = (@round_robin + checked) % @stream_ids.size
+      id = @stream_ids[index]
+      record = table.stream(id)
+      if record && record.can_send && record.local_reset_code.nil?
+        credit = table.write_credit(id)
+        limit = record.send_highest + credit
+        chunk = record.send.next_chunk(capacity - payload.size - 32, limit)
+        if chunk
+          last = chunk[0] + chunk[1].size.to_u64
+          error = table.reserve_write(id, last)
+          if error
+            record.send.on_lost(chunk[0], chunk[1].size.to_u64, chunk[2])
+            fail_connection(error.code || QuicError::INTERNAL_ERROR, error.message, nil)
+            return false
+          end
+          kind = chunk[2] ? 0x0f_u64 : 0x0e_u64
+          encoded = Frame.new(kind, [id, chunk[0]], chunk[1]).encode
+          if encoded.is_a?(QuicError)
+            record.send.on_lost(chunk[0], chunk[1].size.to_u64, chunk[2])
+            fail_connection(QuicError::INTERNAL_ERROR, encoded.message, nil)
+            return false
+          end
+          encoded.each { |byte| payload << byte }
+          flags = (chunk[1].size.to_u64 << 1) | (chunk[2] ? 1_u64 : 0_u64)
+          descriptors << SentFrame.new(kind, id, chunk[0], flags)
+          @round_robin = (index + 1) % @stream_ids.size
+          return true
+        end
+        if record.send.end_offset > record.send_highest && credit == 0_u64
+          queue_blocked(Frame.new(0x15_u64, [id, record.send_limit])) if record.send_highest >= record.send_limit
+          if table.send_connection_highest >= table.send_connection_limit
+            queue_blocked(Frame.new(0x14_u64, [table.send_connection_limit]))
+          end
+        end
+      end
+      checked = checked + 1
+    end
+    false
+  end
+
+  private def rollback_stream(descriptors : Array(SentFrame)) : Nil
+    table = @stream_table
+    return unless table
+    descriptors.each do |frame|
+      next unless frame.kind >= 8_u64 && frame.kind <= 15_u64
+      record = table.stream(frame.a)
+      record.send.on_lost(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64) if record
+    end
+  end
+
   private def make_packet(buffer : CryptoSpace, now : Int64, closing : Bool) : Array(UInt8)?
     keys = buffer.write_keys
     return nil unless keys
+    if buffer.space == Space::Application
+      limit = seal_limit(keys)
+      return nil if closing && @sealed_in_phase >= limit
+      if !closing && (@sealed_in_phase >= limit || @sealed_in_phase + 1_u64 >= limit)
+        error = request_key_update
+        if error
+          fail_connection(QuicError::AEAD_LIMIT_REACHED, "QUIC packet confidentiality limit reached", nil)
+          return nil
+        end
+        keys = buffer.write_keys
+        return nil unless keys
+      end
+    end
     number = buffer.next_number
     number_bytes = PacketNumber.encode(number, buffer.largest_acked)
     if number_bytes.is_a?(QuicError)
@@ -973,7 +1483,7 @@ pub class QuicCore
     empty = [] of UInt8
     token = kind == PacketType::Initial ? @token : empty
     first_header = if kind == PacketType::OneRtt
-                     PacketHeader.short_header(@peer_cid, false, number_bytes)
+                     PacketHeader.short_header(@peer_cid, @write_phase, number_bytes)
                    else
                      PacketHeader.long_header(kind, @peer_cid, @local_cid, token, number_bytes, 0)
                    end
@@ -989,18 +1499,21 @@ pub class QuicCore
     payload = [] of UInt8
     descriptors = [] of SentFrame
     ack_included = false
+    ack_largest = nil.as(UInt64?)
     eliciting = false
     sent_done = false
     sent_response = false
     sent_retire = false
+    sent_control = nil.as(Frame?)
     chunk_offset = 0_u64
     chunk_size = 0_u64
     if closing
       info = @close_info
       return nil unless info
-      application = info.application && kind == PacketType::OneRtt
+      application = info.application && kind == PacketType::OneRtt && @confirmed
       code = info.application && !application ? QuicError::APPLICATION_ERROR : info.code
-      reason = Array(UInt8).new(info.reason.bytesize < 256 ? info.reason.bytesize : 256) { |i| info.reason.byte_at(i) }
+      reason_size = info.application && !application ? 0 : (info.reason.bytesize < 256 ? info.reason.bytesize : 256)
+      reason = Array(UInt8).new(reason_size) { |i| info.reason.byte_at(i) }
       values = application ? [code] : [code, info.frame_type || 0_u64]
       encoded = Frame.new(application ? 0x1d_u64 : 0x1c_u64, values, reason).encode
       return nil if encoded.is_a?(QuicError) || encoded.size > capacity
@@ -1013,6 +1526,7 @@ pub class QuicCore
           encoded.each { |byte| payload << byte }
           descriptors << SentFrame.new(2_u64, ack.values[0])
           ack_included = true
+          ack_largest = ack.values[0]
         end
       end
       remaining = capacity - payload.size
@@ -1057,7 +1571,23 @@ pub class QuicCore
           eliciting = true
         end
       end
-      if buffer.probes > 0 && !eliciting && payload.size < capacity
+      if buffer.space == Space::Application && !@controls.empty?
+        control = @controls[0]
+        encoded = control.encode
+        if !encoded.is_a?(QuicError) && encoded.size <= capacity - payload.size
+          encoded.each { |byte| payload << byte }
+          a = control.values.size > 0 ? control.values[0] : 0_u64
+          b = control.values.size > 1 ? control.values[1] : 0_u64
+          c = control.values.size > 2 ? control.values[2] : 0_u64
+          descriptors << SentFrame.new(control.kind, a, b, c)
+          sent_control = control
+          eliciting = true
+        end
+      end
+      if buffer.space == Space::Application && append_stream(capacity, payload, descriptors)
+        eliciting = true
+      end
+      if (buffer.probes > 0 || (buffer.space == Space::Application && @key_update_probe)) && !eliciting && payload.size < capacity
         payload << 1_u8
         eliciting = true
       end
@@ -1075,6 +1605,7 @@ pub class QuicCore
     unvalidated_budget = @stats.unvalidated_received > 6148914691236517205_u64 ? 18446744073709551615_u64 : @stats.unvalidated_received * 3_u64
     if !@address_validated && (unvalidated_budget < @stats.unvalidated_sent || size.to_u64 > unvalidated_budget - @stats.unvalidated_sent)
       buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
+      rollback_stream(descriptors)
       @recovery.amplification_blocked = true
       return nil
     end
@@ -1088,36 +1619,59 @@ pub class QuicCore
           @pacing_at = now > max - Recovery::GRANULARITY ? max : now + Recovery::GRANULARITY
         end
         buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
+        rollback_stream(descriptors)
         return nil
       end
     end
     header = if kind == PacketType::OneRtt
-               PacketHeader.short_header(@peer_cid, false, number_bytes)
+               PacketHeader.short_header(@peer_cid, @write_phase, number_bytes)
              else
                PacketHeader.long_header(kind, @peer_cid, @local_cid, token, number_bytes, payload.size)
              end
     if header.is_a?(QuicError)
       buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
+      rollback_stream(descriptors)
       fail_connection(QuicError::INTERNAL_ERROR, header.message, nil)
       return nil
     end
     packet = keys.seal(header, payload, header.size - number_bytes.size, number)
     if packet.is_a?(QuicError)
       buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
+      rollback_stream(descriptors)
       fail_connection(QuicError::INTERNAL_ERROR, packet.message, nil)
       return nil
+    end
+    if buffer.space == Space::Application
+      @write_phase_first = number if @write_phase_first.nil?
+      @sealed_in_phase = @sealed_in_phase + 1_u64
+      @key_update_probe = false
     end
     unless closing
       error = @recovery.on_sent(buffer.space, SentPacket.new(number, now, packet.size, eliciting, in_flight, descriptors), now)
       if error
         buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
+        rollback_stream(descriptors)
         fail_connection(QuicError::INTERNAL_ERROR, error.message, nil)
         return nil
       end
       buffer.ack_sent if ack_included
+      if buffer.space == Space::Application
+        first = @read_phase_first
+        if first && ack_largest && ack_largest >= first
+          @peer_phase_ack_sent = true
+          @peer_update_pending_ack = false
+        end
+      end
       @handshake_done_pending = false if sent_done
       @path_responses.delete_at(0) if sent_response
       @retire_cids.delete_at(0) if sent_retire
+      if control = sent_control
+        queued = @controls[0]?
+        @controls.delete_at(0) if queued && queued.kind == control.kind && queued.values == control.values
+        if control.kind >= 0x14_u64 && control.kind <= 0x17_u64
+          @stats.blocked_frames_sent = @stats.blocked_frames_sent + 1_u64
+        end
+      end
       if buffer.probes > 0
         @stats.crypto_retransmit_bytes = @stats.crypto_retransmit_bytes + chunk_size
         buffer.probes = buffer.probes - 1

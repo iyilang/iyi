@@ -171,5 +171,6 @@ else
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-loss-hybrid --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-untrusted --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server-loss --peer "$WORK/quic-endpoint-peer"
 fi
 echo 'the std/quic_endpoint exercise holds'

@@ -1191,24 +1191,41 @@ def test_rejected_after_final : Nil
   before = message(client.own_request(0_u64, false), "reset before response")
   client.reset_stream(0_u64, Http3Error::REQUEST_REJECTED)
   early = before.input([] of UInt8, false)
-  check(early.is_a?(Http3Error) && early.code == Http3Error::REQUEST_REJECTED && !early.connection && early.remote && early.unprocessed, "reset before final head did not mark request unprocessed")
+  check(early.is_a?(Http3Error) && early.code == Http3Error::REQUEST_REJECTED && !early.connection && early.remote && early.unprocessed && !early.fallback, "reset before final head did not mark request unprocessed")
 
   interim = message(client.own_request(4_u64, false), "reset after interim response")
   events(interim.input(static_head([HeaderField.new(":status", "103")]), false), "interim response")
   client.reset_stream(4_u64, Http3Error::REQUEST_REJECTED)
   pending = interim.input([] of UInt8, false)
-  check(pending.is_a?(Http3Error) && pending.code == Http3Error::REQUEST_REJECTED && !pending.connection && pending.remote && pending.unprocessed, "reset after interim head did not mark request unprocessed")
+  check(pending.is_a?(Http3Error) && pending.code == Http3Error::REQUEST_REJECTED && !pending.connection && pending.remote && pending.unprocessed && !pending.fallback, "reset after interim head did not mark request unprocessed")
 
   after = message(client.own_request(8_u64, false), "reset after final response")
   events(after.input(static_head([HeaderField.new(":status", "200")]), false), "final response")
   client.reset_stream(8_u64, Http3Error::REQUEST_REJECTED)
   late = after.input([] of UInt8, false)
-  check(late.is_a?(Http3Error) && late.code == Http3Error::REQUEST_REJECTED && !late.connection && late.remote && !late.unprocessed, "reset after final head incorrectly marked unprocessed")
+  check(late.is_a?(Http3Error) && late.code == Http3Error::REQUEST_REJECTED && !late.connection && late.remote && !late.unprocessed && !late.fallback, "reset after final head incorrectly marked unprocessed")
 
   other = message(client.own_request(12_u64, false), "other reset")
   client.reset_stream(12_u64, Http3Error::REQUEST_CANCELLED)
   cancelled = other.input([] of UInt8, false)
   check(cancelled.is_a?(Http3Error) && cancelled.remote && !cancelled.unprocessed, "other reset marked unprocessed")
+
+  fallback_before = message(client.own_request(16_u64, false), "fallback before response")
+  client.reset_stream(16_u64, Http3Error::VERSION_FALLBACK)
+  early_fallback = fallback_before.input([] of UInt8, false)
+  check(early_fallback.is_a?(Http3Error) && early_fallback.fallback && !early_fallback.unprocessed, "fallback before final head was not marked")
+
+  fallback_interim = message(client.own_request(20_u64, false), "fallback after interim response")
+  events(fallback_interim.input(static_head([HeaderField.new(":status", "103")]), false), "fallback interim response")
+  client.reset_stream(20_u64, Http3Error::VERSION_FALLBACK)
+  pending_fallback = fallback_interim.input([] of UInt8, false)
+  check(pending_fallback.is_a?(Http3Error) && pending_fallback.fallback && !pending_fallback.unprocessed, "fallback after interim head was not marked")
+
+  fallback_after = message(client.own_request(24_u64, false), "fallback after final response")
+  events(fallback_after.input(static_head([HeaderField.new(":status", "200")]), false), "fallback final response")
+  client.reset_stream(24_u64, Http3Error::VERSION_FALLBACK)
+  late_fallback = fallback_after.input([] of UInt8, false)
+  check(late_fallback.is_a?(Http3Error) && !late_fallback.fallback && !late_fallback.unprocessed, "fallback after final head was incorrectly marked")
   puts "  final response rejection: PASS"
 end
 

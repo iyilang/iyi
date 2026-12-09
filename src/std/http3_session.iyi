@@ -290,7 +290,7 @@ pub class Http3Message
     @deferred = nil
     @deferred_fin = false
     @reader.clear
-    @stream_failure = Http3Error.new(code, "HTTP/3 receive side stopped", false, remote, remote && code == Http3Error::REQUEST_REJECTED && !@final_seen)
+    @stream_failure = Http3Error.new(code, "HTTP/3 receive side stopped", false, remote, remote && code == Http3Error::REQUEST_REJECTED && !@final_seen, remote && code == Http3Error::VERSION_FALLBACK && !@final_seen)
     true
   end
 

@@ -37,8 +37,15 @@ pub struct Http3Error
   getter connection : Bool
   getter remote : Bool
   getter unprocessed : Bool
+  getter fallback : Bool
+  getter transport_code : UInt64?
 
-  def initialize(@code : UInt64?, @message : String, @connection : Bool = true, @remote : Bool = false, @unprocessed : Bool = false)
+  def initialize(@code : UInt64?, @message : String, @connection : Bool = true, @remote : Bool = false, @unprocessed : Bool = false, @fallback : Bool = false, @transport_code : UInt64? = nil)
+  end
+
+  def self.closed(code : UInt64?, application : Bool, remote : Bool, message : String) : Http3Error
+    return Http3Error.new(code, message, true, remote) if application || code.nil?
+    Http3Error.new(nil, message, true, remote, false, false, code)
   end
 
   def self.name(code : UInt64) : String

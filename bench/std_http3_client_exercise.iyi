@@ -34,6 +34,36 @@ def check_bad(client : Http3Client, server : Http3Server, method : String, targe
   check(client.stats.requests == client_before && server.stats.requests == server_before, "F34 #{label}: a request stream opened")
 end
 
+# Stage one must type the raw QUIC server first to avoid a TLS local redeclaration.
+def failure_order(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
+  puts "== F31: session failure before GOAWAY refusal"
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
+  raise server.message if server.is_a?(SocketError)
+  state = RawState.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) { |transport| duplicate_settings_peer(transport, state) }
+      0
+    end
+    connected = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+      initial = client.get("/first")
+      check(initial.is_a?(Response) && initial.status == 200, "F31 first GET failed: #{initial}")
+      state.answered = true
+      deadline = now_ms + 5000
+      while (!state.sent || client.stats.close_sent.nil?) && now_ms < deadline
+        sleep(1)
+      end
+      check(state.sent && !client.stats.close_sent.nil?, "F31 duplicate SETTINGS was not processed")
+      after = client.get("/after")
+      check(after.is_a?(Http3Error) && after.code == 0x105_u64 && after.connection && !after.unprocessed, "F31 stored failure lost: #{after}")
+      puts "F31: second SETTINGS returned 0x105, connection true, unprocessed false: PASS"
+      nil
+    end
+    check(connected.is_a?(QuicCloseInfo), "F31 connection failed: #{connected}")
+    0
+  end
+end
+
 def construction(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
   settings = Http3Settings.new
   settings.max_field_section_size = 1024_u64
@@ -161,35 +191,6 @@ def duplicate_settings_peer(transport : QuicConnection, state : RawState) : Nil
     sleep(1)
   end
   check(transport.closed?, "F31 client did not close after second SETTINGS")
-end
-
-def failure_order(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
-  puts "== F31: session failure before GOAWAY refusal"
-  server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
-  raise server.message if server.is_a?(SocketError)
-  state = RawState.new
-  group do |g|
-    g.spawn(unit: :same) do
-      server.serve(connections: 1) { |transport| duplicate_settings_peer(transport, state) }
-      0
-    end
-    connected = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
-      initial = client.get("/first")
-      check(initial.is_a?(Response) && initial.status == 200, "F31 first GET failed: #{initial}")
-      state.answered = true
-      deadline = now_ms + 5000
-      while (!state.sent || client.stats.close_sent.nil?) && now_ms < deadline
-        sleep(1)
-      end
-      check(state.sent && !client.stats.close_sent.nil?, "F31 duplicate SETTINGS was not processed")
-      after = client.get("/after")
-      check(after.is_a?(Http3Error) && after.code == 0x105_u64 && after.connection && !after.unprocessed, "F31 stored failure lost: #{after}")
-      puts "F31: second SETTINGS returned 0x105, connection true, unprocessed false: PASS"
-      nil
-    end
-    check(connected.is_a?(QuicCloseInfo), "F31 connection failed: #{connected}")
-    0
-  end
 end
 
 def run(directory : String) : Nil

@@ -701,6 +701,58 @@ async def full_s3(peer, loss=True):
                 await asyncio.gather(*tasks, return_exceptions=True)
 
 
+async def full_iyi(peer, mode, loss=True):
+    with tempfile.TemporaryDirectory(prefix="iyi-quic-full-pair-") as tmp:
+        root, cert, key = write_certificates(tmp)
+        server = await asyncio.create_subprocess_exec(
+            peer, "server", "127.0.0.1", str(cert), str(key), "12000", mode,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        client = None
+        transport = None
+        try:
+            port_line = await server.stdout.readline()
+            assert port_line.startswith(b"PORT "), f"server did not print port: {port_line!r}"
+            server_address = ("127.0.0.1", int(port_line.split()[1]))
+            transport, relay, address = await open_relay(server_address, {"H1", "H2", "D1", "R1"} if loss else set())
+            client = await asyncio.create_subprocess_exec(
+                peer, "client", address[0], str(address[1]), "localhost", str(root), "12000", "classic", mode,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            client_out, client_err = await client.communicate()
+            server_out, server_err = await server.communicate()
+            client_stdout = client_out.decode(errors="replace")
+            server_stdout = server_out.decode(errors="replace")
+            assert client.returncode == 0, f"iyi client failed: {client_stdout}\n{client_err.decode(errors='replace')}"
+            assert server.returncode == 0, f"iyi server failed: {server_stdout}\n{server_err.decode(errors='replace')}"
+            client_transfers = transfers(client_stdout)
+            check_full_transfers(client_transfers, "bidi", mode)
+            server_transfers = transfers(server_stdout)
+            expected_server = {
+                "server-bidi0": expected_transfer(full_pattern(524288, 7)),
+                "server-bidi4": expected_transfer(full_pattern(3072, 93)),
+            }
+            if mode == "full3":
+                expected_server["client-uni"] = expected_transfer(full_pattern(8192, 59))
+            assert server_transfers == expected_server, (server_transfers, expected_server)
+            client_stats = parse_stats(client_stdout)
+            server_stats = parse_stats(server_stdout)
+            assert client_stats["code"] == 0 and not client_stats["remote"], client_stats
+            assert server_stats["code"] == 0 and server_stats["remote"], server_stats
+            if loss:
+                check_relay(relay)
+                check_loss_stats(client_stats, True)
+                check_loss_stats(server_stats, False)
+            print(json.dumps({"scenario": "iyi-" + mode, "transfers": client_transfers, "server_transfers": server_transfers, "client_stats": client_stats, "server_stats": server_stats, **relay.report()}, sort_keys=True), flush=True)
+        finally:
+            for process in (client, server):
+                if process and process.returncode is None:
+                    process.kill()
+                    await process.wait()
+            if transport:
+                transport.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=[
@@ -708,6 +760,7 @@ def main():
         "iyi-client-loss-hybrid", "iyi-client-untrusted", "iyi-client-no-padding",
         "iyi-server", "iyi-server-loss", "iyi-client-stream",
         "iyi-client-retry-stream", "iyi-server-stream", "full-s1", "full-s3",
+        "full-iyi1", "full-iyi3",
     ])
     parser.add_argument("--peer")
     parser.add_argument("--no-loss", action="store_true")
@@ -721,6 +774,8 @@ def main():
             run = full_s1(args.peer, not args.no_loss)
         elif args.mode == "full-s3":
             run = full_s3(args.peer, not args.no_loss)
+        elif args.mode in ("full-iyi1", "full-iyi3"):
+            run = full_iyi(args.peer, "full1" if args.mode == "full-iyi1" else "full3", not args.no_loss)
         else:
             run = iyi_server(args.peer, args.mode) if args.mode.startswith("iyi-server") else iyi_client(args.peer, args.mode)
     asyncio.run(asyncio.wait_for(run, timeout=SCENARIO_TIMEOUT))

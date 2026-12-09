@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Exercise HTTP/3 lifecycle paths with loopback peers and broken-code controls.
+set -u
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+IYI="${IYI:-$REPO/bin/iyi}"
+OPENSSL="${OPENSSL:-openssl}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT)
+    REPO="$(cygpath -m "$REPO")"
+    WORK="$(cygpath -m "$WORK")"
+    PSEP=';'
+    ;;
+  *) PSEP=':' ;;
+esac
+export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
+guard() { perl -e 'alarm shift; exec @ARGV or die "exec failed: $!"' "$@"; }
+START="$EPOCHREALTIME"
+JOBS=()
+declare -A PIDS
+
+mkdir -p "$WORK/pki"
+(
+  cd "$WORK/pki"
+  printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = Interop-Root\n[ ca ]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n' >ca.cnf
+  printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = localhost\n' >leaf.cnf
+  printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' >leaf.ext
+  "$OPENSSL" req -x509 -config ca.cnf -extensions ca -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30
+  "$OPENSSL" req -new -config leaf.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout leaf.key -out leaf.csr
+  "$OPENSSL" x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 20 -extfile leaf.ext
+) >"$WORK/pki.log" 2>&1 || { cat "$WORK/pki.log"; exit 1; }
+
+abort() {
+  echo "$1"
+  for name in "${JOBS[@]}"; do kill "${PIDS[$name]}" 2>/dev/null || :; done
+  wait 2>/dev/null || :
+  exit 1
+}
+
+build() {
+  local name="$1"
+  shift
+  if ! "$IYI" build "$@" -o "$WORK/$name.bin" "$REPO/bench/std_http3_lifecycle_exercise.iyi" >"$WORK/$name.build" 2>&1; then
+    echo "$name build failed"
+    cat "$WORK/$name.build"
+    return 1
+  fi
+}
+
+start_job() {
+  local name="$1"
+  shift
+  JOBS+=("$name")
+  ("$@") >"$WORK/$name.log" 2>&1 &
+  PIDS[$name]=$!
+}
+
+full() {
+  local name="$1" section
+  mkdir -p "$WORK/bare-$name"
+  if ! (cd "$WORK/bare-$name" && guard 900 "$WORK/$name.bin" </dev/null >"$WORK/$name.bare" 2>&1); then
+    cat "$WORK/$name.bare"; return 1
+  fi
+  grep -qF 'SKIP: no test PKI directory was given, so these sections did not run:' "$WORK/$name.bare" || return 1
+  grep -qxF 'ALL CHECKS PASSED' "$WORK/$name.bare" || return 1
+  echo "$name bare: skip and sentinel: PASS"
+  if ! guard 900 "$WORK/$name.bin" "$WORK/pki" </dev/null >"$WORK/$name.out" 2>&1; then
+    cat "$WORK/$name.out"; return 1
+  fi
+  for section in 'F5 client' 'F5 server reset' 'F5 server timeout' 'F6 read' 'F29 QPACK' 'F13 server control' 'F13 server encoder' 'F13 client' 'F8'; do
+    if ! grep -qE "^${section}: .*: PASS$" "$WORK/$name.out"; then
+      echo "$name: missing $section PASS"
+      cat "$WORK/$name.out"
+      return 1
+    fi
+  done
+  grep -qxF 'ALL CHECKS PASSED' "$WORK/$name.out" || return 1
+  cat "$WORK/$name.out"
+  echo "$name lifecycle: PASS"
+}
+
+negative() {
+  local name="$1" mode="$2" assertion="$3" status=0
+  guard 900 "$WORK/$name.bin" "$WORK/pki" "$mode" </dev/null >"$WORK/$name.out" 2>&1 || status=$?
+  if [ "$status" -eq 0 ] || ! grep -qF "ASSERTION FAILED: $assertion" "$WORK/$name.out"; then
+    echo "$name: failed to detect the expected defect (status $status)"
+    cat "$WORK/$name.out"
+    return 1
+  fi
+  echo "negative control $name: ASSERTION FAILED: $assertion: PASS"
+}
+
+build plain || abort 'plain build failed'
+start_job plain full plain
+build release --release || abort 'release build failed'
+start_job release full release
+
+for name in notify goaway close; do
+  mkdir -p "$WORK/broken-$name/std"
+  python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-$name/std/http3.iyi" "$name" <<'PY' || abort "could not create broken $name copy"
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+name = sys.argv[3]
+if name == 'notify':
+    old, new = '    @stream.notify(@bell)\n', ''
+elif name == 'goaway':
+    old, new = '          @exchanges.each { |_, exchange| exchange.reject_unprocessed }\n', ''
+else:
+    old = '      record_close\n      wake_all\n      return\n'
+    new = '      record_close\n      wake_all\n      0\n'
+if source.count(old) != 1:
+    raise SystemExit(name + ' mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+  IYI_PATH="$WORK/broken-$name${PSEP}$IYI_PATH" build "broken-$name" || abort "broken $name build failed"
+done
+start_job notify negative broken-notify client-reset 'F5 client: the request blocked on QPACK did not return after the peer reset'
+start_job goaway negative broken-goaway goaway-read 'F6 read: the request did not return on GOAWAY'
+start_job close negative broken-close server-close 'F8: closed connection did not cancel the handler and clear in_flight and live_connections'
+
+status=0
+for name in "${JOBS[@]}"; do wait "${PIDS[$name]}" || status=1; done
+for name in "${JOBS[@]}"; do cat "$WORK/$name.log"; done
+awk -v a="$START" -v b="$EPOCHREALTIME" 'BEGIN { printf "total wall seconds: %.1f\n", b - a }'
+if [ "$status" -ne 0 ]; then
+  echo 'FAILED: a lifecycle job did not pass'
+  exit 1
+fi
+echo 'ALL CHECKS PASSED'

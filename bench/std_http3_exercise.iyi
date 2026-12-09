@@ -1334,8 +1334,7 @@ end
 # The raw server of the GOAWAY checks. Mode 1 accepts the request and answers with a
 # HEADERS section that waits on a QPACK insert, then sends GOAWAY 0 and holds the
 # connection two seconds. Mode 2 allows no request stream, so the client's request
-# parks on stream credit; GOAWAY does not reach a request parked on credit, so only
-# the close ends it.
+# waits for stream credit and must return on GOAWAY, before the connection closes.
 def goaway_connection(transport : QuicConnection, mode : Int32, probe : WakeProbe) : Nil
   session = Http3Session.new(true, Http3Settings.new, Http3Stats.new)
   control = transport.open_stream(false)
@@ -1363,7 +1362,7 @@ def goaway_connection(transport : QuicConnection, mode : Int32, probe : WakeProb
     sleep(300)
     control.write(Http3Frames.id_frame(Http3Frames::GOAWAY, 0_u64))
     probe.goaway_at = now_ms
-    sleep(400)
+    sleep(2000)
   end
   probe.closed_at = now_ms
   transport.close(0x100_u64, "GOAWAY check done") unless transport.closed?
@@ -1416,8 +1415,8 @@ def goaway_wake_section(server_tls : TlsServerConfig, client_tls : TlsConfig) : 
   parked = GoawayOutcome.new
   goaway_case(server_tls, client_tls, 2, parked)
   check(parked.rejected, "unprocessed across close: the parked request did not end REQUEST_REJECTED unprocessed: #{parked.kind}")
-  check(parked.goaway_at != 0_i64 && parked.returned_at >= parked.closed_at, "unprocessed across close: the parked request did not stay parked until the close: #{parked.kind}")
-  puts "unprocessed request parked across the close: #{parked.kind}, #{parked.returned_at - parked.closed_at} ms after the server closed: PASS"
+  check(parked.goaway_at != 0_i64 && parked.returned_at >= parked.goaway_at && parked.returned_at - parked.goaway_at <= 1500_i64 && parked.returned_at < parked.closed_at, "GOAWAY wake (credit): the request waiting for stream credit did not return on the GOAWAY")
+  puts "unprocessed request waiting for stream credit: #{parked.kind}, #{parked.returned_at - parked.goaway_at} ms after the GOAWAY: PASS"
   nil
 end
 

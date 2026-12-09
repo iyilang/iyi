@@ -128,7 +128,11 @@ build_and_run() {
     '== alternative certificate checks the origin host' \
     '== broken alternative and backoff' \
     '== post-send failures and VERSION_FALLBACK' \
-    '== unprocessed request'; do
+    '== unprocessed request' \
+    '== POST failures after response and idle close' \
+    'H3_REQUEST_REJECTED after final head: stream error returned, TCP 0, fallbacks 0: PASS' \
+    'H3_VERSION_FALLBACK after final head: stream error returned, TCP 0, fallbacks 0: PASS' \
+    'idle POST: transport error returned, TCP 0, fallbacks 0: PASS'; do
     if ! grep -qxF "$phrase" "$WORK/$name.out"; then
       echo "$name missing section: $phrase"
       return 1
@@ -171,6 +175,37 @@ if ! grep -qF 'broken alternative tried again' "$WORK/broken.out"; then
   exit 1
 fi
 echo 'ignored broken mark rejected at broken alternative tried again'
+
+echo '== negative control: VERSION_FALLBACK after a final response'
+if ! python3 - "$REPO/src/std/alt_svc_client.iyi" "$WORK/broken/std/alt_svc_client.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = 'result.unprocessed || result.fallback'
+new = 'result.unprocessed || result.code == Http3Error::VERSION_FALLBACK'
+if source.count(old) != 1:
+    raise SystemExit('retry flag mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+then
+  echo 'could not create retry-flag broken copy'
+  exit 1
+fi
+if ! IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" run_deadline 180 'retry-flag build' "$IYI" build -o "$WORK/retry-broken" "$REPO/bench/std_alt_svc_client_exercise.iyi" >"$WORK/retry-broken.build.log" 2>&1; then
+  echo 'retry-flag broken copy did not compile'
+  tail -50 "$WORK/retry-broken.build.log"
+  exit 1
+fi
+if run_deadline 180 'retry-flag exercise' "$WORK/retry-broken" "$WORK/pki" </dev/null >"$WORK/retry-broken.out" 2>&1; then
+  echo 'exercise accepted a POST replay after a final response'
+  exit 1
+fi
+if ! grep -qF 'POST replayed after VERSION_FALLBACK final head' "$WORK/retry-broken.out"; then
+  echo 'retry-flag broken copy failed at the wrong assertion'
+  cat "$WORK/retry-broken.out"
+  exit 1
+fi
+echo 'POST replayed after VERSION_FALLBACK final head: rejected as expected'
 
 if [ "$HAS_AIOQUIC" = 1 ]; then
   cat >"$WORK/check-peer.py" <<'PY'

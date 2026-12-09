@@ -284,6 +284,105 @@ def unprocessed_fallback(base : String, tls : TlsConfig, server_tls : TlsServerC
   end
 end
 
+def raw_response_then_reset(transport : QuicConnection, counts : Counts, code : UInt64?) : Nil
+  settings = Http3Settings.new
+  settings.grease = false
+  session = Http3Session.new(true, settings)
+  index = 0
+  while index < 3
+    stream = transport.open_stream(false)
+    check(stream.is_a?(QuicStream), "raw retry server critical stream did not open")
+    if stream.is_a?(QuicStream)
+      bytes = session.take_control
+      bytes = session.take_encoder if index == 1
+      bytes = session.take_decoder if index == 2
+      check(stream.write(bytes).nil?, "raw retry server critical stream write failed")
+    end
+    index = index + 1
+  end
+  while true
+    incoming = transport.accept_stream
+    break unless incoming.is_a?(QuicStream)
+    next if (incoming.id & 2_u64) != 0_u64
+    request = incoming.read(16384)
+    check(request.is_a?(Array(UInt8)) && !request.empty?, "raw retry server received no request head")
+    counts.raw_requests = counts.raw_requests + 1
+    if code
+      fields = [HeaderField.new(":status", "200"), HeaderField.new("content-length", "12")]
+      check(incoming.write(session.encode_head(incoming.id, fields)).nil?, "raw retry response head failed")
+      check(incoming.write(Http3Frames.frame(Http3Frames::DATA, [112_u8, 97_u8, 114_u8, 116_u8])).nil?, "raw retry response body failed")
+      check(transport.drain(3000) == true, "raw retry response was not acknowledged")
+      sleep(100)
+      check(incoming.reset(code).nil?, "raw retry response reset failed")
+    end
+  end
+end
+
+def processed_reset_case(base : String, tls : TlsConfig, server_tls : TlsServerConfig, quic : QuicSettings, counts : Counts, code : UInt64) : Nil
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
+  raise server.message if server.is_a?(SocketError)
+  cache = AltSvcCache.new
+  cache.update(base, [AltSvc.h3(server.local_port, 600_i64)], 0_i64)
+  http = HTTPClient.new(tls: tls, timeout_ms: 5000)
+  client = AltSvcClient.new(http, cache, Http3Settings.new, quic, -> { 0_i64 })
+  tcp_before = counts.tcp
+  raw_before = counts.raw_requests
+  group do |g|
+    defer server.stop
+    g.spawn(unit: :same) do
+      served = server.serve(connections: 1) { |transport| raw_response_then_reset(transport, counts, code) }
+      check(!served.is_a?(Cancelled), "raw retry server cancelled")
+      0
+    end
+    result = client.post(base + "/after-final", "processed")
+    label = code == Http3Error::VERSION_FALLBACK ? "POST replayed after VERSION_FALLBACK final head" : "POST replayed after REQUEST_REJECTED final head"
+    check(counts.tcp == tcp_before && client.tcp_requests == 0 && client.fallbacks == 0, label)
+    check(result.is_a?(Http3Error) && result.code == code && !result.connection && result.remote && !result.unprocessed && !result.fallback, "reset after final head lost its stream error")
+    check(counts.raw_requests == raw_before + 1 && client.h3_attempts == 1 && client.h3_requests == 1 && client.last_protocol == "h3", "reset after final head counters")
+    puts "#{Http3Error.name(code)} after final head: stream error returned, TCP 0, fallbacks 0: PASS"
+    http.close
+    server.stop
+    0
+  end
+end
+
+def idle_post_case(base : String, tls : TlsConfig, server_tls : TlsServerConfig, counts : Counts) : Nil
+  quic = QuicSettings.new
+  quic.idle_timeout_ms = 600_u64
+  quic.close_linger_ms = 100
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
+  raise server.message if server.is_a?(SocketError)
+  cache = AltSvcCache.new
+  cache.update(base, [AltSvc.h3(server.local_port, 600_i64)], 0_i64)
+  http = HTTPClient.new(tls: tls, timeout_ms: 5000)
+  client = AltSvcClient.new(http, cache, Http3Settings.new, quic, -> { 0_i64 })
+  tcp_before = counts.tcp
+  raw_before = counts.raw_requests
+  group do |g|
+    defer server.stop
+    g.spawn(unit: :same) do
+      served = server.serve(connections: 1) { |transport| raw_response_then_reset(transport, counts, nil) }
+      check(!served.is_a?(Cancelled), "idle retry server cancelled")
+      0
+    end
+    result = client.post(base + "/idle", "processed")
+    check(result.is_a?(Http3Error) && result.code.nil? && !result.unprocessed && !result.fallback, "idle POST did not return a transport error")
+    check(counts.tcp == tcp_before && client.tcp_requests == 0 && client.fallbacks == 0, "idle POST was replayed over TCP")
+    check(counts.raw_requests == raw_before + 1 && client.h3_attempts == 1 && client.h3_requests == 1 && client.last_protocol == "h3", "idle POST counters")
+    puts "idle POST: transport error returned, TCP 0, fallbacks 0: PASS"
+    http.close
+    server.stop
+    0
+  end
+end
+
+def post_response_retries(base : String, tls : TlsConfig, server_tls : TlsServerConfig, quic : QuicSettings, counts : Counts) : Nil
+  puts "== POST failures after response and idle close"
+  processed_reset_case(base, tls, server_tls, quic, counts, Http3Error::REQUEST_REJECTED)
+  processed_reset_case(base, tls, server_tls, quic, counts, Http3Error::VERSION_FALLBACK)
+  idle_post_case(base, tls, server_tls, counts)
+end
+
 def wrong_certificate(directory : String, base : String, tls : TlsConfig, quic : QuicSettings, clock : TestClock) : Nil
   puts "== alternative certificate checks the origin host"
   wrong = TlsServerConfig.from_pem(File.read(directory + "/wrong.pem"), File.read(directory + "/wrong.key")).or_panic
@@ -499,6 +598,7 @@ def run(directory : String) : Nil
     broken_alternative(base, client_tls, h3_tls, quic, counts)
     reset_and_version_fallback(base, client_tls, h3_tls, quic, counts)
     unprocessed_fallback(base, client_tls, h3_tls, quic, counts)
+    post_response_retries(base, client_tls, h3_tls, quic, counts)
     http.close
     tcp_listener.close
     plain_listener.close
@@ -511,7 +611,7 @@ if Program.args.size == 3 && Program.args[0] == "aioquic"
 else
   tcp_only
   if Program.args.empty?
-    puts "SKIP: no test PKI directory was given; upgrade, clear, expiry, 421, IyiIO, request methods, certificate checks, backoff, post-send retries, VERSION_FALLBACK and unprocessed did not run"
+    puts "SKIP: no test PKI directory was given; upgrade, clear, expiry, 421, IyiIO, request methods, certificate checks, backoff, post-send retries, VERSION_FALLBACK, unprocessed, final-response resets and idle close did not run"
   else
     run(Program.args[0])
   end

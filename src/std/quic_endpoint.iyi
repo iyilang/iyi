@@ -255,7 +255,7 @@ pub class QuicConnection
   end
 
   protected def note_stream_write(id : UInt64) : Nil
-    @write_ids[id] = true
+    @write_ids[id] = true unless @core.stream_retired?(id)
   end
 
   protected def reap_released_streams : Nil

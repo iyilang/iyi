@@ -155,6 +155,7 @@ pub class QuicConnection
     @close_request = nil.as(Tuple(UInt64, String)?)
     @close_deadline = nil.as(Int64?)
     @close_flush_handshake = false
+    @open_generation = 0_u64
     @stream_ids = [] of UInt64
     @write_ids = [] of UInt64
   end
@@ -193,11 +194,22 @@ pub class QuicConnection
     @core.peer_certificates
   end
 
+  def peer_max_streams_uni : UInt64
+    @core.peer_max_streams_uni
+  end
+
+  def interrupt_opens : Nil
+    @open_generation = @open_generation &+ 1_u64
+    @core.open_bell.ring_all
+  end
+
   def open_stream(bidi : Bool = true) : QuicStream | QuicError | Cancelled
     bell = @core.open_bell
+    generation = @open_generation
     loop do
       error = stream_failure
       return error if error
+      return QuicError.new("stream opening was interrupted") if generation != @open_generation
       opened = @core.open_stream(bidi)
       return opened if opened.is_a?(QuicError)
       if opened.is_a?(UInt64)
@@ -245,28 +257,34 @@ pub class QuicConnection
     @write_ids << id unless @write_ids.includes?(id)
   end
 
-  # Automatic close preserves buffered writes and requested FINs until the
-  # peer acknowledges them, bounded by the endpoint's configured linger.
-  protected def close_when_drained : Nil | QuicError | Cancelled
-    linger = @close_linger_ms > 0 ? @close_linger_ms.to_i64 * 1000000_i64 : 0_i64
-    deadline = QuicNetwork.now + linger
+  def drain(ms : Int32) : Bool | Cancelled
+    duration = ms > 0 ? ms.to_i64 * 1000000_i64 : 0_i64
+    deadline = QuicNetwork.now + duration
     index = 0
-    while index < @write_ids.size && !closed?
+    while index < @write_ids.size
+      return false if closed?
       id = @write_ids[index]
-      drained = @core.stream_send_drained?(id)
-      return drained if drained.is_a?(QuicError)
+      drained = @core.stream_send_acknowledged?(id)
+      return false if drained.is_a?(QuicError)
       if drained
         index = index + 1
         next
       end
       remaining = deadline - QuicNetwork.now
-      break if remaining <= 0_i64
+      return false if remaining <= 0_i64
       milliseconds = remaining // 1000000_i64
       milliseconds = milliseconds + 1_i64 if remaining % 1000000_i64 != 0_i64
-      milliseconds = 2147483647_i64 if milliseconds > 2147483647_i64
       waited = @core.stream_bell(id).wait(milliseconds.to_i32)
       return waited if waited.is_a?(Cancelled)
+      index = 0
     end
+    true
+  end
+
+  # Automatic close waits for acknowledged stream writes within the linger.
+  protected def close_when_drained : Nil | QuicError | Cancelled
+    drained = drain(@close_linger_ms)
+    return drained if drained.is_a?(Cancelled)
     unless closed?
       close
       @close_flush_handshake = @write_ids.empty?
@@ -283,6 +301,7 @@ pub class QuicConnection
     @close_deadline = QuicNetwork.now + linger
     @core.accept_bell.ring_all
     @core.open_bell.ring_all
+    @core.end_stream_notifications
     @stream_ids.each { |id| @core.stream_bell(id).ring_all }
     @wake.ring
   end
@@ -331,6 +350,14 @@ pub class QuicStream
     @connection.core.peer_stop_code(@id)
   end
 
+  def notify(bell : QuicBell) : Nil
+    if @connection.closed? || @local_reset || @local_stop || reset_code || stop_code
+      bell.ring_all
+    else
+      @connection.core.notify_stream(@id, bell)
+    end
+  end
+
   def read(max : Int32 = 65536) : Array(UInt8) | QuicError | Cancelled
     stopped = @local_stop
     return QuicError.new("stream reading was stopped locally", stopped) if stopped
@@ -345,7 +372,7 @@ pub class QuicStream
       result = @connection.core.read(@id, max)
       return result if result.is_a?(QuicError)
       if result.is_a?(Array(UInt8))
-        result.empty? ? bell.ring_all : bell.ring
+        bell.ring_all
         return result
       end
       waited = bell.wait
@@ -413,6 +440,7 @@ pub class QuicStream
     return error if error
     result = @connection.core.reset(@id, code)
     return result if result
+    @connection.note_stream_write(@id)
     @local_reset = code
     @last_interrupt = QuicError.new("stream sending was reset locally", code)
     @interrupt = @interrupt + 1_u64

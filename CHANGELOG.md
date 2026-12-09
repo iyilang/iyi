@@ -18,9 +18,9 @@
 - **QUIC connection building blocks.** Separate modules encode and validate
   transport parameters and packet headers, track acknowledgments and loss,
   and buffer streams with flow control. A transport-independent core drives
-  the TLS handshake, packet spaces, recovery and close. Packet keys can
-  advance to a new key phase, but the core does not yet perform key updates
-  or deliver streams. A UDP endpoint and HTTP/3 are not implemented.
+  the TLS handshake, packet spaces, stream frames, recovery and close. Packet
+  keys can advance to a new key phase, but the core does not yet perform key
+  updates. A UDP endpoint and HTTP/3 are not implemented.
   `UdpSocket#send_to?` returns address and socket failures as values.
   Recovery does not retain descriptors for packets acknowledged after they
   were declared lost, or timestamps for ACK-only packets.

@@ -158,7 +158,117 @@ def run_handshake(directory : String, scenario : String) : Nil
   puts "#{scenario} passed"
 end
 
+def run_stream_smoke(directory : String) : Nil
+  client_config = TlsConfig.new
+  client_config.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_config.alpn = ["iyi-quic-test"]
+  server_config = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_config.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  now = Time.monotonic_nanoseconds.to_i64
+  client = QuicCore.client(settings, client_config, "127.0.0.1", "localhost", 443, QuicBell.new, now)
+  raise client.message if client.is_a?(QuicError)
+  server = nil.as(QuicCore?)
+  opened = nil.as(UInt64?)
+  accepted = nil.as(UInt64?)
+  echoed = [] of UInt8
+  finished = false
+  echoed_fin = false
+  payload = Bytes.new(4096) { |i| (i % 251).to_u8 }
+  group do |g|
+    g.spawn(unit: :same) do
+      client.run_tls
+      0
+    end
+    deadline = now + 8000000000_i64
+    while now < deadline && !finished
+      now = now + 10000_i64
+      client.service(now)
+      outgoing = [] of Array(UInt8)
+      client.transmit(now, outgoing)
+      outgoing.each do |packet|
+        current = server
+        unless current
+          header = PacketHeader.parse(bytes(packet), 0, QuicCore::CID_LENGTH)
+          raise header.message if header.is_a?(QuicError)
+          created = QuicCore.server(settings, server_config, header, "127.0.0.1", 1234, QuicBell.new, now)
+          raise created.message if created.is_a?(QuicError)
+          server = created
+          current = created
+          g.spawn(unit: :same) do
+            created.run_tls
+            0
+          end
+        end
+        current.receive(bytes(packet), "127.0.0.1", 1234, now)
+      end
+      current = server
+      if current
+        current.service(now)
+        outgoing = [] of Array(UInt8)
+        current.transmit(now, outgoing)
+        outgoing.each { |packet| client.receive(bytes(packet), "127.0.0.1", 443, now) }
+        if client.state == QuicState::Established && current.state == QuicState::Established
+          unless opened
+            id = client.open_stream(true)
+            raise id.message if id.is_a?(QuicError)
+            if id
+              opened = id
+              written = client.write(id, payload)
+              raise written.message if written.is_a?(QuicError)
+              check(written == payload.size, "buffer complete stream payload")
+              error = client.finish(id)
+              raise error.message if error
+            end
+          end
+          unless accepted
+            id = current.accept_stream
+            raise id.message if id.is_a?(QuicError)
+            accepted = id if id
+          end
+          id = accepted
+          if id && !echoed_fin
+            data = current.read(id, 8192)
+            raise data.message if data.is_a?(QuicError)
+            if data
+              if data.empty?
+                error = current.finish(id)
+                raise error.message if error
+                echoed_fin = true
+              else
+                written = current.write(id, bytes(data))
+                raise written.message if written.is_a?(QuicError)
+                check(written == data.size, "echo accepted")
+              end
+            end
+          end
+          id = opened
+          if id
+            data = client.read(id, 8192)
+            raise data.message if data.is_a?(QuicError)
+            if data
+              if data.empty?
+                finished = true
+              else
+                data.each { |byte| echoed << byte }
+              end
+            end
+          end
+        end
+      end
+      sleep(0)
+    end
+    check(finished && echoed.size == payload.size, "echo incomplete")
+    echoed.each_with_index { |byte, i| check(byte == payload[i], "echo bytes differ") }
+    current = server
+    client.close(0_u64, "done", true)
+    current.close(0_u64, "done", true) if current
+  end
+  puts "bidirectional echo passed"
+end
+
 ["clean", "loss", "untrusted", "idle", "snapshot", "close"].each do |scenario|
   run_handshake(Program.args[0], scenario)
 end
+run_stream_smoke(Program.args[0])
 puts "ALL CHECKS PASSED"

@@ -60,13 +60,15 @@ pub class SendBuffer
     nil
   end
 
-  def next_chunk(max : Int32) : Tuple(UInt64, Array(UInt8), Bool)?
+  # The limit bounds the end offset, including a FIN. Lost bytes remain
+  # eligible when new data is blocked by connection or stream credit.
+  def next_chunk(max : Int32, limit : UInt64 = VarInt::MAX) : Tuple(UInt64, Array(UInt8), Bool)?
     return nil if max < 0 || @abandoned
     start = -1
     wanted = 2_u8
     if max > 0
       i = @head
-      while i < @states.size
+      while i < @states.size && @base + i.to_u64 < limit
         if @states[i] == 2_u8
           start = i
           break
@@ -76,7 +78,7 @@ pub class SendBuffer
       if start < 0
         wanted = 0_u8
         i = @head
-        while i < @states.size
+        while i < @states.size && @base + i.to_u64 < limit
           if @states[i] == 0_u8
             start = i
             break
@@ -88,7 +90,7 @@ pub class SendBuffer
     if start >= 0
       bytes = [] of UInt8
       i = start
-      while i < @states.size && @states[i] == wanted && bytes.size < max
+      while i < @states.size && @states[i] == wanted && bytes.size < max && @base + i.to_u64 < limit
         bytes << @bytes[i]
         @states[i] = 1_u8
         i = i + 1
@@ -100,12 +102,16 @@ pub class SendBuffer
       end
       return {@base + start.to_u64, bytes, fin}
     end
-    if @finishing && !@fin_acked && (!@fin_sent || @fin_lost)
+    if @finishing && @base + @bytes.size.to_u64 <= limit && !@fin_acked && (!@fin_sent || @fin_lost)
       @fin_sent = true
       @fin_lost = false
       return {@base + @bytes.size.to_u64, [] of UInt8, true}
     end
     nil
+  end
+
+  def end_offset : UInt64
+    @base + @bytes.size.to_u64
   end
 
   def on_acked(offset : UInt64, length : UInt64, fin : Bool) : Nil
@@ -158,6 +164,10 @@ pub class SendBuffer
 
   def done? : Bool
     @fin_acked && @head == @states.size
+  end
+
+  def drained? : Bool
+    @head == @states.size && (!@finishing || @fin_acked || @abandoned)
   end
 end
 
@@ -550,6 +560,22 @@ pub class StreamTable
     record = StreamRecord.new(id, can_send, can_recv, send_limit, recv_window, early_limit)
     @streams[id] = record
     record
+  end
+
+  def stream(id : UInt64) : StreamRecord?
+    @streams[id]?
+  end
+
+  def local_stream_limit(bidi : Bool) : UInt64
+    bidi ? @local_bidi : @local_uni
+  end
+
+  def send_connection_limit : UInt64
+    @send_connection
+  end
+
+  def send_connection_highest : UInt64
+    @send_highest
   end
 
   def peer_stream(id : UInt64, frame_kind : UInt64) : StreamRecord | QuicError

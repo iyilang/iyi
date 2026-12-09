@@ -174,6 +174,39 @@ pub class UdpSocket
     send_to(bytes.to_unsafe, bytes.size, host, port)
   end
 
+  # Sends bytes, answering address and socket failures as SocketError values.
+  def send_to?(bytes : Bytes, host : String, port : Int32) : Int32 | SocketError
+    operation = "send to #{IyiSocket.endpoint(host, port)}"
+    return SocketError.layered(operation, "socket is closed") if @fd < 0
+    return SocketError.layered(operation, "port #{port} is not a port: 0 to 65535") if port < 0 || port > 65535
+    size = host.bytesize
+    name = size >= 2 && host[0] == '[' && host[size - 1] == ']' ? host[1, size - 2] : host
+    if name.includes?(":")
+      ip = IyiSocket.read_ipv6(name)
+      return SocketError.layered(operation, ip) if ip.is_a?(String)
+      addr = IyiSocket.make_sockaddr_in6(ip, port)
+      addrlen = SOCKADDR_IN6_SIZE
+    else
+      if IyiSocket.localhost?(name)
+        ip = IPv4Address.new(127_u8, 0_u8, 0_u8, 1_u8)
+      elsif name == "" || name == "0.0.0.0"
+        ip = IPv4Address.new(0_u8, 0_u8, 0_u8, 0_u8)
+      else
+        ip = IyiSocket.read_ipv4(name)
+        return SocketError.layered(operation, ip) if ip.is_a?(String)
+      end
+      addr = IyiSocket.make_sockaddr_in(ip, port)
+      addrlen = SOCKADDR_IN_SIZE
+    end
+    while true
+      result = UdpSocket.__sys_sendto(@fd, bytes.to_unsafe, bytes.size.to_u64, 0, addr, addrlen)
+      return result.to_i32 if result >= 0_i64
+      next if UdpSocket.__is_refused(result)
+      code = IyiSocket.__sys_code(result)
+      return SocketError.new(operation, code, nil, UdpSocket.refusal(result, true))
+    end
+  end
+
   # Sends string contents as a datagram to a destination host and port.
   def send_to(str : String, host : String, port : Int32) : Int32
     send_to(Bytes.new(str.to_unsafe, str.bytesize), host, port)

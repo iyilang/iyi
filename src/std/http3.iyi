@@ -709,12 +709,16 @@ class H3Exchange
   end
 
   # Publishes a stop code the peer sent for the upload, other than NO_ERROR, as the
-  # failure. NO_ERROR only ends the upload.
+  # failure. NO_ERROR only ends the upload. Before a final response head the flags
+  # match a reset with the same code: REQUEST_REJECTED is unprocessed, and
+  # VERSION_FALLBACK is fallback, whichever of the two the caller's tasks see first.
   def fail_stopped_send : Nil
     if code = @stream.stop_code
       unless code == Http3Error::NO_ERROR
-        unprocessed = code == Http3Error::REQUEST_REJECTED && !@message.final_seen?
-        fail_send(Http3Error.new(code, "the server stopped the request upload", false, true, unprocessed))
+        early = !@message.final_seen?
+        unprocessed = code == Http3Error::REQUEST_REJECTED && early
+        fallback = code == Http3Error::VERSION_FALLBACK && early
+        fail_send(Http3Error.new(code, "the server stopped the request upload", false, true, unprocessed, fallback))
       end
     end
   end

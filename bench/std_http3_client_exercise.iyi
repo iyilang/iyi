@@ -252,7 +252,7 @@ def outcome_peer(transport : QuicConnection, mode : Int32, probe : OutcomeProbe)
   else
     head = request.read(16384)
     check(head.is_a?(Array(UInt8)) && !head.empty?, "outcome peer: request head did not arrive")
-    sleep(300) if mode <= 2
+    sleep(300) if mode <= 2 || mode == 6
     if mode == 0
       check(request.reset(Http3Error::REQUEST_CANCELLED).nil?, "F9 peer reset failed")
       probe.event_at = now_ms
@@ -263,6 +263,9 @@ def outcome_peer(transport : QuicConnection, mode : Int32, probe : OutcomeProbe)
       probe.peer_reset = request.reset_code
     elsif mode == 1
       check(request.stop_sending(Http3Error::REQUEST_REJECTED).nil?, "F20 refusal STOP_SENDING failed")
+      probe.event_at = now_ms
+    elsif mode == 6
+      check(request.stop_sending(Http3Error::VERSION_FALLBACK).nil?, "F20 fallback STOP_SENDING failed")
       probe.event_at = now_ms
     elsif mode == 2
       check(request.stop_sending(Http3Error::NO_ERROR).nil?, "F20 early STOP_SENDING failed")
@@ -287,7 +290,7 @@ def outcome_peer(transport : QuicConnection, mode : Int32, probe : OutcomeProbe)
 end
 
 def outcome_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings, directory : String, mode : Int32) : Nil
-  title = mode == 0 ? "F9 response reset" : (mode == 1 ? "F20 refusal" : (mode == 2 ? "F20 early response" : (mode == 3 ? "F26 file long" : (mode == 4 ? "F26 file short" : "F24 status 600"))))
+  title = mode == 0 ? "F9 response reset" : (mode == 1 ? "F20 refusal" : (mode == 2 ? "F20 early response" : (mode == 3 ? "F26 file long" : (mode == 4 ? "F26 file short" : (mode == 5 ? "F24 status 600" : "F20 fallback")))))
   puts "== #{title}"
   upload = directory + "/upload-#{mode}-#{now_ms}"
   File.write(upload, "x" * 1000) if mode == 3 || mode == 4
@@ -301,7 +304,7 @@ def outcome_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qu
     end
     g.spawn(unit: :same) do
       connected = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
-        if mode <= 2
+        if mode <= 2 || mode == 6
           probe.result = client.post("/upload", "x" * 2097152)
         elsif mode == 3 || mode == 4
           file = File.open(upload)
@@ -328,7 +331,7 @@ def outcome_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qu
       sleep(2)
     end
     check(probe.event_at != 0_i64, "#{title}: peer event did not occur within 5000 ms")
-    limit = probe.event_at + (mode <= 1 ? 1500_i64 : 5000_i64)
+    limit = probe.event_at + (mode <= 1 || mode == 6 ? 1500_i64 : 5000_i64)
     while !probe.client_done && now_ms < limit
       sleep(2)
     end
@@ -338,6 +341,8 @@ def outcome_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qu
       check(result.is_a?(Http3Error) && result.code == Http3Error::REQUEST_CANCELLED && result.remote, "F9 response reset returned the wrong error: #{result}")
     elsif mode == 1
       check(result.is_a?(Http3Error) && result.code == Http3Error::REQUEST_REJECTED && result.remote && result.unprocessed, "F20 refusal returned the wrong error: #{result}")
+    elsif mode == 6
+      check(result.is_a?(Http3Error) && result.code == Http3Error::VERSION_FALLBACK && result.remote && result.fallback && !result.unprocessed, "F20 fallback returned the wrong error: #{result}")
     elsif mode == 2
       check(result.is_a?(Response) && result.status == 200 && result.body == "early", "F20 early response was lost: #{result}")
     elsif mode == 3 || mode == 4
@@ -356,7 +361,7 @@ def outcome_case(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : Qu
     if mode == 3 || mode == 4
       check(!probe.peer_fin, "#{title}: peer saw a clean FIN")
     end
-    if mode == 0 || mode == 1
+    if mode == 0 || mode == 1 || mode == 6
       check(probe.returned_at - probe.event_at <= 1500_i64, "#{title} exceeded 1500 ms")
     end
     puts "#{title}: PASS"
@@ -381,10 +386,11 @@ def run(directory : String) : Nil
   outcome_case(server_tls, client_tls, quic, directory, 3)
   outcome_case(server_tls, client_tls, quic, directory, 4)
   outcome_case(server_tls, client_tls, quic, directory, 5)
+  outcome_case(server_tls, client_tls, quic, directory, 6)
 end
 
 if Program.args.empty?
-  puts "SKIP: no test PKI directory was given, so these sections did not run: F22, F26, F34, F30, F31, F9 response reset, F20 refusal, F20 early response, F26 file long, F26 file short, F24 status 600"
+  puts "SKIP: no test PKI directory was given, so these sections did not run: F22, F26, F34, F30, F31, F9 response reset, F20 refusal, F20 early response, F26 file long, F26 file short, F24 status 600, F20 fallback"
 else
   run(Program.args[0])
 end

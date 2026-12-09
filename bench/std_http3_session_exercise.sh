@@ -47,12 +47,19 @@ for phrase in \
   '== dynamic QPACK both directions' \
   '== blocked QPACK, acknowledgements and cancellation' \
   '== QPACK decompression error table' \
+  '== malformed QPACK section classification' \
+  '== unsent QPACK feedback' \
+  '== stream and feedback bounds' \
+  '== blocked receive teardown' \
   '== request stream error table' \
   '== session lifecycle and GOAWAY' \
   '== openings and SETTINGS exchange' \
   '== control stream error table' \
   '== unidirectional stream error table' \
-  '== QPACK streams and sticky failure'; do
+  '== QPACK streams and sticky failure' \
+  '== message rules' \
+  '== message size and too-large flags' \
+  '== GOAWAY cutoff and processed requests'; do
   if ! grep -qF "$phrase" "$WORK/session-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -118,6 +125,129 @@ elif ! grep -qF 'content-length 10 with 9 bytes accepted' "$WORK/length-broken.o
 else
   echo '  content-length 10 with 9 bytes accepted: rejected as expected'
 fi
+
+negative_control() {
+  local label="$1" old="$2" replacement="$3" expected="$4" count="$5"
+  echo "== negative control: $label"
+  if ! python3 - "$REPO/src/std/http3_session.iyi" "$WORK/broken/std/http3_session.iyi" "$old" "$replacement" "$count" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = sys.argv[3].replace("\\n", "\n")
+new = sys.argv[4].replace("\\n", "\n")
+if source.count(old) != int(sys.argv[5]):
+    raise SystemExit("mutation site missing or ambiguous")
+Path(sys.argv[2]).write_text(source.replace(old, new, 1))
+PY
+  then
+    echo "  $label: could not create broken copy"
+    status=1
+  elif ! IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/safety-broken" "$REPO/bench/std_http3_session_exercise.iyi" >"$WORK/safety.build.log" 2>&1; then
+    echo "  $label: broken copy did not compile"
+    tail -30 "$WORK/safety.build.log"
+    status=1
+  elif "$WORK/safety-broken" </dev/null >"$WORK/safety.out" 2>&1; then
+    echo "  $label: broken behavior was accepted"
+    status=1
+  elif ! grep -qF "$expected" "$WORK/safety.out"; then
+    echo "  $label: failed at the wrong assertion"
+    tail -30 "$WORK/safety.out"
+    status=1
+  else
+    echo "  $expected: rejected as expected"
+  fi
+}
+
+negative_control 'decoder byte budget' \
+  'if @decoder_pending.size + count > MAX_PENDING' \
+  'if false && @decoder_pending.size + count > MAX_PENDING' \
+  'decoder feedback budget bypassed' 1
+negative_control 'coalesced increments' \
+  '@decoder_increment = next_increment' \
+  '@decoder_increment = next_increment\n        flush_decoder_increment' \
+  'insert increments were not coalesced' 1
+negative_control 'encoder byte budget' \
+  'if cost > available - total' \
+  'if false && cost > available - total' \
+  'encoder instruction budget bypassed' 1
+negative_control 'reset statistics buckets' \
+  'bucket = Http3Stats.error_bucket(code)' \
+  'bucket = code' \
+  'unknown reset codes were retained' 2
+negative_control 'unknown stream retirement' \
+  '@streams.delete(id) if refused.is_a?(Http3Abandon)' \
+  '@streams.delete(id) if false && refused.is_a?(Http3Abandon)' \
+  'unknown streams were retained' 1
+negative_control 'blocked receive teardown' \
+  'if message && message.stop_receiving(code, remote)' \
+  'if false && message && message.stop_receiving(code, remote)' \
+  'blocked stream retained input after reset' 1
+negative_control 'unsent encoder feedback' \
+  '@encoder.feed_decoder_stream(data, @encoder_handed_inserts)' \
+  '@encoder.feed_decoder_stream(data)' \
+  'unsent insert increment accepted' 1
+negative_control 'host and authority equality' \
+  'return "host differs from :authority" if authority && !ascii_equal?(field.value, authority)' \
+  'return "host differs from :authority" if false && authority && !ascii_equal?(field.value, authority)' \
+  'host differing from :authority accepted' 1
+negative_control 'DATA past content-length' \
+  'return stream_error(Http3Error::MESSAGE_ERROR, "DATA past content-length") if event.length > remaining' \
+  'return stream_error(Http3Error::MESSAGE_ERROR, "DATA past content-length") if false && event.length > remaining' \
+  'DATA past content-length not refused at its frame' 1
+
+echo '== negative control: malformed QPACK error scope'
+cp "$REPO/src/std/http3_session.iyi" "$WORK/broken/std/http3_session.iyi"
+if ! python3 - "$REPO/src/std/qpack.iyi" "$WORK/broken/std/qpack.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = 'QpackError.new(QpackError::DECOMPRESSION_FAILED, status == 0 ? "Truncated field section" : "Invalid field section integer or length")'
+new = 'QpackError.new(QpackError::DECOMPRESSION_FAILED, status == 0 ? "Truncated field section" : "Invalid field section integer or length", status != 0)'
+if source.count(old) != 1:
+    raise SystemExit("malformed QPACK mutation site missing or ambiguous")
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+then
+  echo '  malformed QPACK: could not create broken copy'
+  status=1
+elif ! IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/qpack-scope-broken" "$REPO/bench/std_http3_session_exercise.iyi" >"$WORK/qpack-scope.build.log" 2>&1; then
+  echo '  malformed QPACK: broken copy did not compile'
+  tail -30 "$WORK/qpack-scope.build.log"
+  status=1
+elif "$WORK/qpack-scope-broken" </dev/null >"$WORK/qpack-scope.out" 2>&1; then
+  echo '  malformed QPACK: broken behavior was accepted'
+  status=1
+elif ! grep -qF 'malformed field integer was not a connection error' "$WORK/qpack-scope.out"; then
+  echo '  malformed QPACK: failed at the wrong assertion'
+  tail -30 "$WORK/qpack-scope.out"
+  status=1
+else
+  echo '  malformed field integer was not a connection error: rejected as expected'
+fi
+rm -f "$WORK/broken/std/qpack.iyi"
+
+refuses_limit() {
+  local label="$1" name="$2" body="$3"
+  printf 'module main\nimport std/http3_frame::{Http3FrameReader}\nimport std/http3_session::{Http3Settings, Http3Session}\n%s\n' "$body" >"$WORK/$name.iyi"
+  if ! "$IYI" build -o "$WORK/$name" "$WORK/$name.iyi" >"$WORK/$name.build.log" 2>&1; then
+    echo "  $label: fixture did not compile"
+    tail -20 "$WORK/$name.build.log"
+    status=1
+  elif "$WORK/$name" >"$WORK/$name.out" 2>&1; then
+    echo "  $label: invalid limit was accepted"
+    status=1
+  elif ! grep -qF 'HTTP/3 frame limit exceeds 16 MiB' "$WORK/$name.out"; then
+    echo "  $label: wrong refusal"
+    tail -20 "$WORK/$name.out"
+    status=1
+  else
+    echo "  $label: invalid limit rejected"
+  fi
+}
+echo '== construction limit refusals'
+refuses_limit 'session field limit' limit-session 's = Http3Settings.new; s.max_field_section_size = 16777217_u64; Http3Session.new(false, s)'
+refuses_limit 'reader header limit' limit-header 'Http3FrameReader.new(16777217_u64)'
+refuses_limit 'reader control limit' limit-control 'Http3FrameReader.new(65536_u64, 16777217_u64)'
 
 if [ "$status" -eq 0 ]; then
   echo 'the std/http3_session exercise holds'

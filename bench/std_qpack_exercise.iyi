@@ -299,7 +299,25 @@ end
 section_error(fresh_b2.decode_section(12_u64, hex("03 82")), false, "S=1 with RIC <= Delta Base is refused")
 overflow_int = Integer.encode(18446744073709551615_u64, 7)
 overflow_section = Bytes.new(1 + overflow_int.size) { |n| n == 0 ? 0x03_u8 : overflow_int[n - 1] }
-section_error(fresh_b2.decode_section(12_u64, overflow_section), true, "Base overflow is stream scoped")
+section_error(fresh_b2.decode_section(12_u64, overflow_section), false, "Base overflow is connection scoped")
+invalid_integer = Bytes.new(14) { |n| n < 2 ? 0_u8 : (n == 2 ? 0xff_u8 : (n == 13 ? 0x7f_u8 : 0xff_u8)) }
+section_error(Decoder.new.decode_section(0_u64, invalid_integer), false, "overflowed field integer is connection scoped")
+section_error(Decoder.new.decode_section(0_u64, hex("00 00 21")), false, "truncated literal is connection scoped")
+huge_literal = [0_u8, 0_u8]
+Integer.encode(2147483648_u64, 3, 0x20_u8, huge_literal)
+huge_section = Bytes.new(huge_literal.size) { |n| huge_literal[n] }
+huge_result = Decoder.new.decode_section(0_u64, huge_section)
+section_error(huge_result, false, "truncated huge literal is connection scoped")
+if huge_result.is_a?(QpackError)
+  check(huge_result.message == "Truncated field section", "literal length checked representation before remaining bytes")
+end
+
+unsent = Encoder.new(256_u64, false)
+settings_ok(unsent, 256_u64, 16_u64)
+check(!unsent.insert(HeaderField.new("x-unsent", "value")).nil?, "unsent insertion fixture")
+refused = unsent.feed_decoder_stream(hex("01"), 0_u64)
+check(refused.is_a?(QpackError) && refused.code == QpackError::DECODER_STREAM_ERROR, "unsent insert increment accepted")
+check(unsent.known_received_count == 0_u64, "unsent increment changed known count")
 ack_without_ref = fresh_b2
 decoded(ack_without_ref.decode_section(12_u64, hex("03 00 c1")), [HeaderField.new(":path", "/")], "nonzero RIC without references")
 compare_bytes(hex("8c"), ack_without_ref.take_decoder_stream, "nonzero RIC still acknowledged")

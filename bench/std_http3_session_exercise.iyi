@@ -1,9 +1,10 @@
 module bench/std_http3_session_exercise
 
 import std/http3_frame::{Http3Error, Http3Frames}
-import std/http3_session::{Http3Settings, Http3Stats, Http3Session, Http3Message, Http3Abandon, Http3Head, Http3Body, Http3Trailers, Http3Blocked, Http3End, Http3TooLarge}
+import std/http3_session::{Http3Settings, Http3Stats, Http3Session, Http3Message, Http3Abandon, Http3GoAway, Http3Head, Http3Body, Http3Trailers, Http3Blocked, Http3End, Http3TooLarge}
 import std/qpack::{Encoder, QpackError, HeaderField}
 import std/slice::{Bytes}
+import std/hpack::{Integer}
 
 def check(condition : Bool, message : String) : Nil
   raise "ASSERTION FAILED: #{message}" unless condition
@@ -13,12 +14,12 @@ def as_array(bytes : Bytes) : Array(UInt8)
   Array(UInt8).new(bytes.size) { |i| bytes[i] }
 end
 
-def ok(result : Http3Abandon | Http3Error | Nil, label : String) : Nil
+def ok(result : Http3Abandon | Http3GoAway | Http3Error | Nil, label : String) : Nil
   raise "ASSERTION FAILED: #{label}: #{result.message}" if result.is_a?(Http3Error)
   raise "ASSERTION FAILED: #{label}: stream abandoned" if result.is_a?(Http3Abandon)
 end
 
-def error(result : Http3Abandon | Http3Error | Nil, code : UInt64, label : String) : Nil
+def error(result : Http3Abandon | Http3GoAway | Http3Error | Nil, code : UInt64, label : String) : Nil
   check(result.is_a?(Http3Error), label)
   if result.is_a?(Http3Error)
     check(result.code == code, "#{label}: wrong code #{result.code}")
@@ -212,7 +213,7 @@ def test_uni_errors : Nil
       error(result, row[5], row[0])
     end
     if mode == "reset"
-      check(session.stats.resets_received[55_u64]? == 1, "#{row[0]} statistics")
+      check(session.stats.resets_received[Http3Stats::OTHER_ERROR]? == 1_i64, "#{row[0]} statistics")
     end
   end
 
@@ -308,7 +309,7 @@ def decoder_to(sender : Http3Session, receiver : Http3Session, id : UInt64) : Ni
 end
 
 def get_fields : Array(HeaderField)
-  [HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":path", "/")]
+  [HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":path", "/"), HeaderField.new(":authority", "example.test")]
 end
 
 def static_head(fields : Array(HeaderField)) : Array(UInt8)
@@ -463,6 +464,201 @@ def test_qpack_decompression_errors : Nil
   end
 end
 
+def malformed_immediate(tail : Array(UInt8)) : Array(TestEvent) | Http3Error
+  session = Http3Session.new(true)
+  incoming = message(session.peer_bidi(0_u64), "malformed section")
+  incoming.input(frame(Http3Frames::HEADERS, [0_u8, 0_u8] + tail), false)
+end
+
+def malformed_resumed(tail : Array(UInt8)) : Http3Abandon | Http3GoAway | Http3Error | Nil
+  session = Http3Session.new(true)
+  source = Encoder.new(4096_u64)
+  check(source.apply_peer_settings(4096_u64, 16_u64).nil?, "malformed resume settings")
+  check(!source.insert(HeaderField.new("x-insert", "v")).nil?, "malformed resume insert")
+  incoming = message(session.peer_bidi(0_u64), "malformed blocked section")
+  blocked = events(incoming.input(frame(Http3Frames::HEADERS, [2_u8, 0_u8] + tail), false), "malformed blocked section")
+  check(blocked.size == 1 && blocked[0].is_a?(Http3Blocked), "malformed section did not block")
+  session.uni_input(6_u64, [2_u8] + as_array(source.take_encoder_stream), false)
+end
+
+def test_qpack_error_classification : Nil
+  puts "== malformed QPACK section classification"
+  huge = [] of UInt8
+  Integer.encode(2147483648_u64, 3, 0x20_u8, huge)
+  overflow = [0xff_u8] + Array(UInt8).new(10, 0xff_u8) + [0x7f_u8]
+  cases = [
+    {"malformed field integer", overflow},
+    {"truncated literal", [0x21_u8]},
+    {"truncated huge literal", huge},
+    {"reference outside Base", [0x81_u8]},
+    {"reference past required insert count", [0x10_u8]},
+  ]
+  cases.each do |row|
+    immediate = malformed_immediate(row[1])
+    check(immediate.is_a?(Http3Error) && immediate.code == Http3Error::QPACK_DECOMPRESSION_FAILED && immediate.connection, "#{row[0]} was not a connection error")
+    resumed = malformed_resumed(row[1])
+    check(resumed.is_a?(Http3Error) && resumed.code == Http3Error::QPACK_DECOMPRESSION_FAILED && resumed.connection, "#{row[0]} resumed without a connection error")
+  end
+end
+
+def test_unsent_feedback : Nil
+  puts "== unsent QPACK feedback"
+  sender = Http3Session.new(false)
+  peer = Http3Session.new(true)
+  ok(sender.uni_input(3_u64, peer.take_control, false), "unsent feedback settings")
+  sender.take_encoder
+  sender.encode_head(0_u64, get_fields + [HeaderField.new("x-unsent", "v")])
+  check(sender.pending_encoder?, "unsent feedback fixture has no instructions")
+  result = sender.uni_input(11_u64, [3_u8, 1_u8], false)
+  check(result.is_a?(Http3Error) && result.code == Http3Error::QPACK_DECODER_STREAM_ERROR, "unsent insert increment accepted")
+
+  sender = Http3Session.new(false)
+  peer = Http3Session.new(true)
+  ok(sender.uni_input(3_u64, peer.take_control, false), "sent feedback settings")
+  sender.take_encoder
+  sender.encode_head(0_u64, get_fields + [HeaderField.new("x-sent", "v")])
+  check(!sender.take_encoder.empty?, "sent feedback fixture did not hand out instructions")
+  ok(sender.uni_input(11_u64, [3_u8, 1_u8], false), "sent insert increment")
+end
+
+def test_resource_bounds : Nil
+  puts "== stream and feedback bounds"
+  session = Http3Session.new(false)
+  i = 0
+  while i < 10000
+    id = i.to_u64 * 4_u64 + 3_u64
+    code = 10000_u64 + i.to_u64
+    ok(session.uni_input(id, [0x40_u8], false), "partial type for reset")
+    check(session.uni_reset(id, code).nil?, "unknown reset failed connection")
+    i = i + 1
+  end
+  check(session.stats.resets_received.size == 1 && session.stats.resets_received[Http3Stats::OTHER_ERROR]? == 10000_i64, "unknown reset codes were retained")
+  i = 0
+  while i < 10000
+    id = i.to_u64 * 4_u64 + 3_u64
+    type = Http3Frames.reserved(i.to_u64)
+    abandoned = session.uni_input(id, Http3Frames.encoded(type), false)
+    check(abandoned.is_a?(Http3Abandon), "unknown stream was not abandoned")
+    i = i + 1
+  end
+  check(session.retained_uni_streams == 0, "unknown streams were retained")
+
+  wide = Http3Stats.new
+  wide.connections = 2147483647_i64
+  wide.unknown_streams = 2147483647_i64
+  session = Http3Session.new(false, Http3Settings.new, wide)
+  abandoned = session.uni_input(3_u64, [0x22_u8], false)
+  check(abandoned.is_a?(Http3Abandon) && wide.connections == 2147483648_i64 && wide.unknown_streams == 2147483648_i64, "peer counters overflowed Int32")
+
+  settings = Http3Settings.new
+  settings.qpack_max_table_capacity = 1048576_u64
+  decoder = Http3Session.new(true, settings)
+  decoder.take_decoder
+  source = Encoder.new(1048576_u64)
+  check(source.apply_peer_settings(1048576_u64, 16_u64).nil?, "increment source settings")
+  ok(decoder.uni_input(6_u64, [2_u8] + as_array(source.take_encoder_stream), false), "increment source opening")
+  i = 0
+  while i < 1000
+    check(!source.insert(HeaderField.new("x-#{i}", "v")).nil?, "increment insert failed")
+    ok(decoder.uni_input(6_u64, as_array(source.take_encoder_stream), false), "increment instruction")
+    i = i + 1
+  end
+  check(decoder.pending_decoder_bytes < 10, "insert increments were not coalesced")
+  feedback = decoder.take_decoder
+  result = source.feed_decoder_stream(Bytes.new(feedback.size) { |j| feedback[j] })
+  check(!result.is_a?(QpackError) && source.known_received_count == 1000_u64, "coalesced increment changed value")
+
+  decoder = Http3Session.new(true)
+  decoder.take_decoder
+  i = 0
+  while i < 40000 && decoder.failure.nil?
+    id = i.to_u64 * 4_u64
+    message(decoder.peer_bidi(id), "feedback budget request")
+    decoder.abandon(id)
+    decoder.close_stream(id)
+    i = i + 1
+  end
+  failure = decoder.failure
+  check(!failure.nil? && failure.code == Http3Error::EXCESSIVE_LOAD, "decoder feedback budget bypassed")
+  check(decoder.pending_decoder_bytes <= Http3Session::MAX_PENDING, "decoder feedback exceeded byte budget")
+
+  decoder = Http3Session.new(true)
+  decoder.take_decoder
+  source = Encoder.new(4096_u64)
+  check(source.apply_peer_settings(4096_u64, 16_u64).nil?, "full feedback source settings")
+  ok(decoder.uni_input(6_u64, [2_u8] + as_array(source.take_encoder_stream), false), "full feedback encoder opening")
+  i = 0
+  while i < Http3Session::MAX_PENDING
+    message(decoder.peer_bidi(0_u64), "one-byte cancellation")
+    decoder.abandon(0_u64)
+    decoder.close_stream(0_u64)
+    i = i + 1
+  end
+  check(decoder.pending_decoder_bytes == Http3Session::MAX_PENDING, "feedback queue did not reach byte boundary")
+  check(!source.insert(HeaderField.new("x-boundary", "v")).nil?, "boundary insert failed")
+  full = decoder.uni_input(6_u64, as_array(source.take_encoder_stream), false)
+  check(full.is_a?(Http3Error) && full.code == Http3Error::EXCESSIVE_LOAD, "full feedback queue accepted increment")
+  check(decoder.pending_decoder_bytes == Http3Session::MAX_PENDING, "failed increment exceeded feedback budget")
+
+  settings = Http3Settings.new
+  settings.encoder_table_capacity = 1048576_u64
+  sender = Http3Session.new(false, settings)
+  peer_settings = Http3Frames.settings([{Http3Frames::SETTING_QPACK_MAX_TABLE_CAPACITY, 1048576_u64}])
+  ok(sender.uni_input(3_u64, [0_u8] + peer_settings, false), "large peer encoder table")
+  value = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789"
+  i = 0
+  while i < 1400
+    sender.encode_head(i.to_u64 * 4_u64, [HeaderField.new("x-#{i}", value)])
+    check(sender.pending_encoder_bytes <= Http3Session::MAX_PENDING, "encoder instruction budget bypassed")
+    i = i + 1
+  end
+  check(sender.pending_encoder_bytes > 40000, "encoder budget setup did not fill queue")
+end
+
+def test_receive_teardown : Nil
+  puts "== blocked receive teardown"
+  server = Http3Session.new(true)
+  server.take_decoder
+  source = Encoder.new(4096_u64)
+  check(source.apply_peer_settings(4096_u64, 32_u64).nil?, "teardown source settings")
+  i = 0
+  while i < 16
+    id = i.to_u64 * 4_u64
+    incoming = message(server.peer_bidi(id), "teardown request")
+    head = frame(Http3Frames::HEADERS, as_array(source.encode(id, get_fields + [HeaderField.new("x-wait", "value")])))
+    wire = head + frame(Http3Frames::DATA, Array(UInt8).new(5000, 1_u8))
+    waiting = events(incoming.input(wire, false), "teardown blocked request")
+    check(waiting.size == 1 && waiting[0].is_a?(Http3Blocked), "teardown request did not block")
+    check(incoming.retained_input_bytes > 0_i64, "teardown fixture retained no input")
+    server.reset_stream(id, Http3Error::REQUEST_CANCELLED)
+    check(!incoming.blocked? && incoming.retained_input_bytes == 0_i64, "blocked stream retained input after reset")
+    server.close_stream(id)
+    i = i + 1
+  end
+  feedback = server.take_decoder
+  received = source.feed_decoder_stream(Bytes.new(feedback.size) { |j| feedback[j] })
+  check(!received.is_a?(QpackError), "reset cancellation feedback rejected")
+  id = 64_u64
+  incoming = message(server.peer_bidi(id), "17th after reset")
+  head = frame(Http3Frames::HEADERS, as_array(source.encode(id, get_fields + [HeaderField.new("x-wait", "value")])))
+  waiting = events(incoming.input(head, false), "17th after reset")
+  check(waiting.size == 1 && waiting[0].is_a?(Http3Blocked), "blocked reset did not release slot")
+  ok(server.uni_input(6_u64, [2_u8] + as_array(source.take_encoder_stream), false), "encoder update after reset")
+  check(server.take_unblocked == [64_u64], "closed stream was unblocked")
+
+  client, server = pair
+  incoming = message(server.peer_bidi(0_u64), "idempotent receive stop")
+  head = client.encode_head(0_u64, get_fields + [HeaderField.new("x-stop", "value")])
+  waiting = events(incoming.input(head, false), "idempotent receive stop")
+  check(waiting.size == 1 && waiting[0].is_a?(Http3Blocked), "idempotent stop did not block")
+  server.abandon(0_u64)
+  first = server.take_decoder
+  check(!first.empty?, "receive stop omitted cancellation")
+  server.reset_stream(0_u64, Http3Error::REQUEST_CANCELLED)
+  server.close_stream(0_u64)
+  check(server.take_decoder.empty?, "receive teardown sent multiple cancellations")
+end
+
 def test_request_errors : Nil
   puts "== request stream error table"
   request = static_head(get_fields)
@@ -499,7 +695,7 @@ def test_request_errors : Nil
     {"truncated frame type at FIN", true, [0x40_u8], Http3Error::FRAME_ERROR, true},
     {"truncated DATA at FIN", true, request + [0_u8, 3_u8, 1_u8], Http3Error::FRAME_ERROR, true},
     {"FIN before request head", true, ([] of UInt8), Http3Error::REQUEST_INCOMPLETE, false},
-    {"FIN before final response", false, interim, Http3Error::REQUEST_INCOMPLETE, false},
+    {"FIN before final response", false, interim, Http3Error::MESSAGE_ERROR, false},
     {"uppercase request field", true, bad_case, Http3Error::MESSAGE_ERROR, false},
     {"pseudo-header after regular field", true, bad_order, Http3Error::MESSAGE_ERROR, false},
     {"request lacks method", true, no_method, Http3Error::MESSAGE_ERROR, false},
@@ -666,14 +862,219 @@ def test_session_lifecycle : Nil
   end
 end
 
+def request_events(fields : Array(HeaderField), id : UInt64) : Array(TestEvent) | Http3Error
+  client, server = pair
+  incoming = message(server.peer_bidi(id), "request under test")
+  head = client.encode_head(id, fields)
+  encoder_to(client, server, 6_u64)
+  incoming.input(head, true)
+end
+
+def refused_request(fields : Array(HeaderField), label : String) : Nil
+  result = request_events(fields, 0_u64)
+  check(result.is_a?(Http3Error) && result.code == Http3Error::MESSAGE_ERROR && !result.connection, label)
+end
+
+def accepted_request(fields : Array(HeaderField), label : String) : Nil
+  result = request_events(fields, 0_u64)
+  check(!result.is_a?(Http3Error), label)
+end
+
+def answer_events(fields : Array(HeaderField), tail : Array(UInt8), head : Bool, fin : Bool) : Array(TestEvent) | Http3Error
+  client, server = pair
+  incoming = message(client.own_request(0_u64, head), "answer under test")
+  answer = server.encode_head(0_u64, fields)
+  encoder_to(server, client, 7_u64)
+  incoming.input(answer + tail, fin)
+end
+
+def refused_answer(fields : Array(HeaderField), tail : Array(UInt8), head : Bool, fin : Bool, label : String) : Nil
+  result = answer_events(fields, tail, head, fin)
+  check(result.is_a?(Http3Error) && result.code == Http3Error::MESSAGE_ERROR && !result.connection, label)
+end
+
+def with_field(fields : Array(HeaderField), name : String, value : String) : Array(HeaderField)
+  out = [] of HeaderField
+  replaced = false
+  fields.each do |field|
+    if field.name == name
+      out << HeaderField.new(name, value)
+      replaced = true
+    else
+      out << field
+    end
+  end
+  out << HeaderField.new(name, value) unless replaced
+  out
+end
+
+def pair_with(settings : Http3Settings) : Tuple(Http3Session, Http3Session)
+  client = Http3Session.new(false)
+  server = Http3Session.new(true, settings)
+  ok(server.uni_input(2_u64, client.take_control, false), "settings pair client control")
+  ok(client.uni_input(3_u64, server.take_control, false), "settings pair server control")
+  ok(server.uni_input(6_u64, client.take_encoder, false), "settings pair client encoder")
+  ok(client.uni_input(7_u64, server.take_encoder, false), "settings pair server encoder")
+  ok(server.uni_input(10_u64, client.take_decoder, false), "settings pair client decoder")
+  ok(client.uni_input(11_u64, server.take_decoder, false), "settings pair server decoder")
+  {client, server}
+end
+
+def test_message_rules : Nil
+  puts "== message rules"
+  no_bytes = [] of UInt8
+  client, server = pair
+  base = get_fields
+  accepted_request(base, "well-formed request refused")
+  accepted_request(base + [HeaderField.new("host", "example.test")], "host equal to :authority refused")
+  accepted_request(with_field(base, ":authority", "Example.TEST") + [HeaderField.new("host", "example.test")], "host equal to :authority in other case refused")
+  refused_request(base + [HeaderField.new("host", "")], "empty host accepted")
+  refused_request(base + [HeaderField.new("host", "other.test")], "host differing from :authority accepted")
+  refused_request(with_field(base, ":authority", ""), "empty :authority accepted")
+  refused_request(with_field(base, ":authority", "user@example.test"), "userinfo in :authority accepted")
+  refused_request([HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":path", "/")], "request without :authority or host accepted")
+  refused_request(with_field(base, ":path", "index"), "relative :path accepted")
+  refused_request(with_field(base, ":path", "*"), "asterisk :path accepted for GET")
+  accepted_request(with_field(with_field(base, ":method", "OPTIONS"), ":path", "*"), "asterisk :path refused for OPTIONS")
+  refused_request(with_field(base, ":method", "GE T"), "method that is not a token accepted")
+  refused_request(with_field(base, ":scheme", "1http"), "invalid :scheme accepted")
+  accepted_request([HeaderField.new(":method", "CONNECT"), HeaderField.new(":authority", "example.test:443")], "CONNECT request refused")
+  accepted_request(base + [HeaderField.new("te", "trailers")], "te trailers refused")
+  accepted_request(base + [HeaderField.new("te", "Trailers")], "te in another case refused")
+  refused_request(base + [HeaderField.new("te", "gzip")], "te other than trailers accepted")
+  refused_answer([HeaderField.new(":status", "200"), HeaderField.new("te", "trailers")], no_bytes, false, false, "te accepted in a response")
+  refused_answer([HeaderField.new(":status", "200")], static_head([HeaderField.new("te", "trailers")]), false, false, "te accepted in trailers")
+  refused_request(base + [HeaderField.new("x-a", String.new([97_u8, 127_u8, 98_u8]))], "DEL in a field value accepted")
+  refused_answer([HeaderField.new(":status", "200"), HeaderField.new("x-a", String.new([1_u8]))], no_bytes, false, false, "control character in a response value accepted")
+  accepted_request(base + [HeaderField.new("x-a", String.new([97_u8, 9_u8, 98_u8]))], "interior HTAB refused")
+  accepted_request(base + [HeaderField.new("x-a", String.new([97_u8, 233_u8]))], "obs-text value refused")
+  refused_answer([HeaderField.new(":status", "099")], no_bytes, false, false, "status below 100 accepted")
+  refused_answer([HeaderField.new(":status", "103")], no_bytes, false, true, "FIN after an interim head only accepted")
+  answered = events(answer_events([HeaderField.new(":status", "600")], no_bytes, false, true), "status 600")
+  passed = answered[0]
+  check(passed.is_a?(Http3Head) && passed.status == 600, "status 600 not passed through")
+  silent = message(client.own_request(0_u64, false), "silent response")
+  silent_result = silent.input(no_bytes, true)
+  check(silent_result.is_a?(Http3Error) && silent_result.code == Http3Error::MESSAGE_ERROR && !silent_result.connection, "FIN before any response head accepted")
+  early = message(server.peer_bidi(0_u64), "request without head")
+  early_result = early.input(no_bytes, true)
+  check(early_result.is_a?(Http3Error) && early_result.code == Http3Error::REQUEST_INCOMPLETE && !early_result.connection, "request FIN before its head not REQUEST_INCOMPLETE")
+  content = [1_u8, 2_u8, 3_u8, 4_u8]
+  length_head = [HeaderField.new(":status", "200"), HeaderField.new("content-length", "4")]
+  refused_answer(length_head, frame(Http3Frames::DATA, content + [5_u8]), false, false, "DATA past content-length not refused at its frame")
+  exact = events(answer_events(length_head, frame(Http3Frames::DATA, content), false, true), "DATA to content-length")
+  check(exact.size == 3 && exact[1].is_a?(Http3Body) && exact[2].is_a?(Http3End), "content-length body not read to its FIN")
+  refused_answer([HeaderField.new(":status", "200"), HeaderField.new("content-length", "10")], frame(Http3Frames::DATA, [1_u8, 2_u8, 3_u8]), true, false, "DATA on a HEAD response accepted")
+  refused_answer([HeaderField.new(":status", "204")], frame(Http3Frames::DATA, [1_u8, 2_u8]), false, false, "DATA on a 204 response accepted")
+  refused_answer([HeaderField.new(":status", "304")], frame(Http3Frames::DATA, [1_u8, 2_u8]), false, false, "DATA on a 304 response accepted")
+  check(!answer_events([HeaderField.new(":status", "204")], frame(Http3Frames::DATA, no_bytes), false, true).is_a?(Http3Error), "empty DATA on a 204 response refused")
+end
+
+def test_message_limits : Nil
+  puts "== message size and too-large flags"
+  no_bytes = [] of UInt8
+  small = Http3Settings.new
+  small.max_field_section_size = 100_u64
+  limited = Http3Session.new(true, small)
+  first_request = message(limited.peer_bidi(0_u64), "limited request")
+  first = events(first_request.input(static_head(get_fields), false), "limited head")
+  head_event = first[0]
+  check(first.size == 1 && head_event.is_a?(Http3TooLarge) && !head_event.trailers?, "oversize head not flagged as a head")
+  oversize_request = message(Http3Session.new(true, small).peer_bidi(0_u64), "oversize frame request")
+  framed = events(oversize_request.input(Http3Frames.header(Http3Frames::HEADERS, 300_u64), false), "oversize frame header")
+  frame_event = framed[0]
+  check(framed.size == 1 && frame_event.is_a?(Http3TooLarge) && !frame_event.trailers?, "oversize frame header not flagged as a head")
+  roomy = Http3Settings.new
+  roomy.max_field_section_size = 200_u64
+  roomy_request = message(Http3Session.new(true, roomy).peer_bidi(0_u64), "trailers request")
+  head_part = events(roomy_request.input(static_head(get_fields), false), "trailers head")
+  check(head_part.size == 1 && head_part[0].is_a?(Http3Head), "head within the limit refused")
+  big_value = String.new(Array(UInt8).new(170, 97_u8))
+  overflow = events(roomy_request.input(static_head([HeaderField.new("x-big", big_value)]), false), "oversize trailers")
+  trailer_event = overflow[0]
+  check(overflow.size == 1 && trailer_event.is_a?(Http3TooLarge) && trailer_event.trailers?, "oversize trailers not flagged")
+  framed_request = message(Http3Session.new(true, roomy).peer_bidi(0_u64), "framed trailers request")
+  events(framed_request.input(static_head(get_fields), false), "framed trailers head")
+  trailer_frame = events(framed_request.input(Http3Frames.header(Http3Frames::HEADERS, 300_u64), false), "oversize trailer frame")
+  trailer_header = trailer_frame[0]
+  check(trailer_frame.size == 1 && trailer_header.is_a?(Http3TooLarge) && trailer_header.trailers?, "oversize trailer frame not flagged")
+  client, server = pair_with(roomy)
+  blocked_request = message(server.peer_bidi(0_u64), "blocked trailers request")
+  events(blocked_request.input(static_head(get_fields), false), "blocked trailers head")
+  warm = client.encode_head(0_u64, [HeaderField.new("x-big", big_value)])
+  waiting = events(blocked_request.input(warm, false), "blocked trailers section")
+  check(waiting.size == 1 && waiting[0].is_a?(Http3Blocked), "oversize trailers did not block")
+  encoder_to(client, server, 6_u64)
+  check(server.take_unblocked == [0_u64], "insert did not release the blocked trailers")
+  released = events(blocked_request.resume, "resume blocked trailers")
+  resumed = released[0]
+  check(released.size == 1 && resumed.is_a?(Http3TooLarge) && resumed.trailers?, "resumed trailers not flagged")
+  head_warm = client.encode_head(4_u64, get_fields + [HeaderField.new("x-head", big_value)])
+  head_blocked = message(server.peer_bidi(4_u64), "blocked head request")
+  head_waiting = events(head_blocked.input(head_warm, false), "blocked head section")
+  check(head_waiting.size == 1 && head_waiting[0].is_a?(Http3Blocked), "oversize head did not block")
+  encoder_to(client, server, 6_u64)
+  check(server.take_unblocked == [4_u64], "insert did not release the blocked head")
+  released_head = events(head_blocked.resume, "resume blocked head")
+  head_resumed = released_head[0]
+  check(released_head.size == 1 && head_resumed.is_a?(Http3TooLarge) && !head_resumed.trailers?, "resumed head not flagged as a head")
+  stalled_warm = client.encode_head(12_u64, get_fields + [HeaderField.new("x-stall", big_value)])
+  stalled = message(server.peer_bidi(12_u64), "stalled request")
+  stalled_waiting = events(stalled.input(stalled_warm, false), "stalled head section")
+  check(stalled_waiting.size == 1 && stalled_waiting[0].is_a?(Http3Blocked), "stalled head did not block")
+  open_request = message(server.peer_bidi(8_u64), "open request")
+  injected = server.uni_input(14_u64, [0_u8], false)
+  check(injected.is_a?(Http3Error) && injected.connection, "duplicate control stream was accepted")
+  original = server.failure
+  check(original.is_a?(Http3Error), "no connection failure recorded")
+  resumed_error = stalled.resume
+  check(resumed_error.is_a?(Http3Error) && original.is_a?(Http3Error) && resumed_error.code == original.code && resumed_error.message == original.message, "resume after failure answered another error")
+  input_error = open_request.input(no_bytes, false)
+  check(input_error.is_a?(Http3Error) && original.is_a?(Http3Error) && input_error.code == original.code && input_error.message == original.message, "input after failure answered another error")
+end
+
+def test_message_goaway : Nil
+  puts "== GOAWAY cutoff and processed requests"
+  client, server = pair
+  first = client.uni_input(3_u64, Http3Frames.id_frame(Http3Frames::GOAWAY, 8_u64), false)
+  check(first.is_a?(Http3GoAway) && first.id == 8_u64, "first GOAWAY not returned")
+  repeated = client.uni_input(3_u64, Http3Frames.id_frame(Http3Frames::GOAWAY, 8_u64), false)
+  check(repeated.nil?, "unchanged GOAWAY returned")
+  lower = client.uni_input(3_u64, Http3Frames.id_frame(Http3Frames::GOAWAY, 4_u64), false)
+  check(lower.is_a?(Http3GoAway) && lower.id == 4_u64, "lowering GOAWAY not returned")
+  client, server = pair
+  processed = message(client.own_request(0_u64, false), "processed request")
+  answer = server.encode_head(0_u64, [HeaderField.new(":status", "200")])
+  encoder_to(server, client, 7_u64)
+  heads = events(processed.input(answer, false), "final head before GOAWAY")
+  check(heads.size == 1 && heads[0].is_a?(Http3Head), "final head not delivered")
+  cutoff = client.uni_input(3_u64, Http3Frames.id_frame(Http3Frames::GOAWAY, 0_u64), false)
+  check(cutoff.is_a?(Http3GoAway) && cutoff.id == 0_u64, "GOAWAY at a processed request not returned")
+  check(!client.unprocessed?(0_u64), "final head did not keep the request processed")
+  check(client.unprocessed?(4_u64), "request past GOAWAY not unprocessed")
+  rest = events(processed.input(frame(Http3Frames::DATA, [1_u8, 2_u8, 3_u8]), true), "body after GOAWAY")
+  check(rest.size == 2 && rest[0].is_a?(Http3Body) && rest[1].is_a?(Http3End), "body after GOAWAY not read to its FIN")
+  client, server = pair
+  pushed = server.uni_input(2_u64, Http3Frames.id_frame(Http3Frames::GOAWAY, 1_u64), false)
+  check(pushed.is_a?(Http3GoAway) && pushed.id == 1_u64, "server refused a client GOAWAY with a push id")
+  error(server.uni_input(2_u64, Http3Frames.id_frame(Http3Frames::GOAWAY, 2_u64), false), Http3Error::ID_ERROR, "client GOAWAY increased on the server")
+end
+
 test_basic_messages
 test_dynamic_messages
+test_receive_teardown
+test_resource_bounds
 test_block_and_cancel
 test_qpack_decompression_errors
+test_qpack_error_classification
+test_unsent_feedback
 test_request_errors
 test_session_lifecycle
 test_openings
 test_control_errors
 test_uni_errors
 test_qpack_and_sticky
+test_message_rules
+test_message_limits
+test_message_goaway
 puts "ALL CHECKS PASSED"

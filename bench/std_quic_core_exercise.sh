@@ -32,7 +32,7 @@ mkdir -p "$WORK/pki"
 }
 
 build_and_run() {
-  "$IYI" build -o "$WORK/core" "$REPO/bench/std_quic_core_exercise.iyi" >"$WORK/build.log" 2>&1 || {
+  "$IYI" build -Diyi_quic_open_count -o "$WORK/core" "$REPO/bench/std_quic_core_exercise.iyi" >"$WORK/build.log" 2>&1 || {
     echo 'core exercise build failed'
     tail -40 "$WORK/build.log"
     exit 1
@@ -42,6 +42,10 @@ build_and_run() {
     cat "$WORK/core.out"
     exit 1
   }
+  if grep -qF 'certificate-dependent sections skipped: no test PKI directory was given' "$WORK/core.out"; then
+    echo 'core exercise unexpectedly skipped certificate-dependent checks'
+    exit 1
+  fi
   grep -qF 'ALL CHECKS PASSED' "$WORK/core.out" || {
     echo 'core exercise missing pass sentinel'
     exit 1
@@ -88,7 +92,7 @@ if source.count(old) != 1:
     raise SystemExit('mutation site missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, replacement))
 PY
-  IYI_PATH="$WORK/$name${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/$name-core" "$REPO/bench/std_quic_core_exercise.iyi" >"$WORK/$name.build.log" 2>&1 || {
+  IYI_PATH="$WORK/$name${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/$name-core" "$REPO/bench/std_quic_core_exercise.iyi" >"$WORK/$name.build.log" 2>&1 || {
     echo "$name mutation build failed"
     tail -40 "$WORK/$name.build.log"
     exit 1
@@ -130,6 +134,10 @@ mutation responder-update \
   '    if @write_phase != phase' \
   '    if false && @write_phase != phase' \
   'two acknowledged key updates did not complete on both peers' 'updates-only'
+mutation trial-previous-then-next \
+  '    plain = candidate.open_prepared(bytes, header, number)' \
+  $'    if choice == 2\n      previous = @previous_read_keys\n      previous.open_prepared(bytes, header, number) if previous\n    end\n    plain = candidate.open_prepared(bytes, header, number)' \
+  'one AEAD open for next-phase packet' 'updates-only'
 
 # Restore the shared-token broadcast that let a writer consume its own wake.
 mkdir -p "$WORK/bell-livelock/std"
@@ -187,7 +195,7 @@ end
 '''
 Path(sys.argv[2]).write_text(source[:start] + old + source[end:])
 PY
-IYI_PATH="$WORK/bell-livelock${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/bell-livelock-core" "$REPO/bench/std_quic_core_exercise.iyi" >"$WORK/bell-livelock.build.log" 2>&1 || {
+IYI_PATH="$WORK/bell-livelock${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/bell-livelock-core" "$REPO/bench/std_quic_core_exercise.iyi" >"$WORK/bell-livelock.build.log" 2>&1 || {
   echo 'bell-livelock mutation build failed'
   tail -40 "$WORK/bell-livelock.build.log"
   exit 1
@@ -216,7 +224,7 @@ if source.count(old) != 1:
     raise SystemExit('key-update ACK guard is missing or ambiguous')
 Path(sys.argv[2]).write_text(source.replace(old, new))
 PY
-IYI_PATH="$WORK/illegal-peer${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/illegal-peer-core" "$REPO/bench/std_quic_core_exercise.iyi" >"$WORK/illegal-peer.build.log" 2>&1 || {
+IYI_PATH="$WORK/illegal-peer${PSEP}$IYI_PATH" "$IYI" build -Diyi_quic_open_count -o "$WORK/illegal-peer-core" "$REPO/bench/std_quic_core_exercise.iyi" >"$WORK/illegal-peer.build.log" 2>&1 || {
   echo 'illegal-peer fixture build failed'
   tail -40 "$WORK/illegal-peer.build.log"
   exit 1

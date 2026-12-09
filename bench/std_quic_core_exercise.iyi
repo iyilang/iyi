@@ -34,6 +34,27 @@ def contains_type(data : Array(UInt8), kind : PacketType) : Bool
   false
 end
 
+def receive_counted(core : QuicCore, packet : Array(UInt8), host : String, port : Int32, now : Int64) : Nil
+  {% if flag?(:iyi_quic_open_count) %}
+    before = core.test_aead_opens
+    countable = core.test_application_readable? && core.state != QuicState::Closed &&
+                core.state != QuicState::Closing && core.state != QuicState::Draining &&
+                (packet[0] & 0x80_u8) == 0_u8
+  {% end %}
+  core.receive(bytes(packet), host, port, now)
+  {% if flag?(:iyi_quic_open_count) %}
+    if countable
+      label = case core.test_open_key
+              when 0 then "one AEAD open for current-phase packet"
+              when 1 then "one AEAD open for previous-phase packet"
+              when 2 then "one AEAD open for next-phase packet"
+              else        "one AEAD open for stand-in packet"
+              end
+      check(core.test_aead_opens == before + 1_u64, label)
+    end
+  {% end %}
+end
+
 def run_handshake(directory : String, scenario : String) : Nil
   client_config = TlsConfig.new
   client_config.roots = scenario == "untrusted" ? [] of Certificate : Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -53,6 +74,8 @@ def run_handshake(directory : String, scenario : String) : Nil
   silenced = false
   closing = false
   completed = false
+  preflip_seen = false
+  preflip_packets = [] of Array(UInt8)
   woken = [] of Int32
   armed = false
   group do |g|
@@ -69,6 +92,27 @@ def run_handshake(directory : String, scenario : String) : Nil
       now = now + (scenario == "loss" || silenced ? 100000_i64 : 10000_i64)
       break if now >= deadline
       client.service(now)
+      {% if flag?(:iyi_quic_open_count) %}
+        if scenario == "pre-flip" && !preflip_seen && !preflip_packets.empty? &&
+           client.test_application_readable? && !client.test_confirmed?
+          original = preflip_packets[0]
+          altered = original.dup
+          altered[0] = altered[0] ^ 0x04_u8
+          before = client.stats.inbound_dropped
+          receive_counted(client, altered, "127.0.0.1", 443, now)
+          check(client.stats.inbound_dropped == before + 1_u64 && !client.test_confirmed?,
+            "flipped key phase before confirmation was not rejected")
+          check(client.test_open_key == 2, "pre-confirmation flipped phase did not select next keys")
+          client.test_forget_next_read_key
+          before = client.stats.inbound_dropped
+          receive_counted(client, altered, "127.0.0.1", 443, now)
+          check(client.stats.inbound_dropped == before + 1_u64 && client.test_open_key == 3 && !client.test_confirmed?,
+            "missing next phase did not use stand-in keys before confirmation")
+          preflip_seen = true
+          preflip_packets.each { |saved| receive_counted(client, saved, "127.0.0.1", 443, now) }
+          preflip_packets.clear
+        end
+      {% end %}
       client_packets = [] of Array(UInt8)
       client.transmit(now, client_packets) unless silenced
       client_packets.each do |packet|
@@ -90,7 +134,7 @@ def run_handshake(directory : String, scenario : String) : Nil
             0
           end
         end
-        current.receive(bytes(packet), "127.0.0.1", 1234, now)
+        receive_counted(current, packet, "127.0.0.1", 1234, now)
       end
       current = server
       if current
@@ -98,11 +142,17 @@ def run_handshake(directory : String, scenario : String) : Nil
         server_packets = [] of Array(UInt8)
         current.transmit(now, server_packets) unless silenced
         server_packets.each do |packet|
+          {% if flag?(:iyi_quic_open_count) %}
+            if scenario == "pre-flip" && !preflip_seen && (packet[0] & 0x80_u8) == 0_u8
+              preflip_packets << packet
+              next
+            end
+          {% end %}
           if scenario == "loss" && !lost_server && contains_type(packet, PacketType::Handshake)
             lost_server = true
             next
           end
-          client.receive(bytes(packet), "127.0.0.1", 443, now)
+          receive_counted(client, packet, "127.0.0.1", 443, now)
         end
         if scenario == "untrusted"
           info = current.close_info
@@ -178,6 +228,7 @@ def run_handshake(directory : String, scenario : String) : Nil
     current = server
     if current
       check(completed, "#{scenario} incomplete: client=#{client.state} #{client.close_info.inspect}, server=#{current.state} #{current.close_info.inspect}, pto=#{client.stats.pto_count}/#{current.stats.pto_count}")
+      check(preflip_seen, "pre-confirmation flipped phase case was not exercised") if scenario == "pre-flip"
       if armed
         spins = 0
         while woken.size < 4 && spins < 1000
@@ -217,11 +268,11 @@ def run_unidirectional(client : QuicCore, server : QuicCore, now : Int64) : Int6
     client.service(now)
     packets = [] of Array(UInt8)
     client.transmit(now, packets)
-    packets.each { |packet| server.receive(bytes(packet), "127.0.0.1", 1234, now) }
+    packets.each { |packet| receive_counted(server, packet, "127.0.0.1", 1234, now) }
     server.service(now)
     packets = [] of Array(UInt8)
     server.transmit(now, packets)
-    packets.each { |packet| client.receive(bytes(packet), "127.0.0.1", 443, now) }
+    packets.each { |packet| receive_counted(client, packet, "127.0.0.1", 443, now) }
     unless client_accepted
       id = client.accept_stream
       raise id.message if id.is_a?(QuicError)
@@ -265,11 +316,11 @@ def pump_pair(client : QuicCore, server : QuicCore, now : Int64) : Nil
   client.service(now)
   packets = [] of Array(UInt8)
   client.transmit(now, packets)
-  packets.each { |packet| server.receive(bytes(packet), "127.0.0.1", 1234, now) }
+  packets.each { |packet| receive_counted(server, packet, "127.0.0.1", 1234, now) }
   server.service(now)
   packets = [] of Array(UInt8)
   server.transmit(now, packets)
-  packets.each { |packet| client.receive(bytes(packet), "127.0.0.1", 443, now) }
+  packets.each { |packet| receive_counted(client, packet, "127.0.0.1", 443, now) }
 end
 
 def run_stream_limit(client : QuicCore, server : QuicCore, now : Int64) : Int64
@@ -584,14 +635,14 @@ def run_bell_contention(client : QuicCore, server : QuicCore, now : Int64) : Int
       client.transmit(now, packets)
       packets.each do |packet|
         events[0] = events[0] + 1
-        server.receive(bytes(packet), "127.0.0.1", 1234, now)
+        receive_counted(server, packet, "127.0.0.1", 1234, now)
       end
       server.service(now)
       packets = [] of Array(UInt8)
       server.transmit(now, packets)
       packets.each do |packet|
         events[0] = events[0] + 1
-        client.receive(bytes(packet), "127.0.0.1", 443, now)
+        receive_counted(client, packet, "127.0.0.1", 443, now)
       end
       unless incoming
         while true
@@ -673,6 +724,8 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   server_short = 0
   dropped = 0
   injected = false
+  saw_current_open = false
+  saw_next_open = false
   held_packet = nil.as(Array(UInt8)?)
   held_delivered = false
   group do |g|
@@ -713,9 +766,9 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
           corrupted = packet.dup
           last = corrupted.size - 1
           corrupted[last] = corrupted[last] ^ 1_u8
-          2.times { current.receive(bytes(corrupted), "127.0.0.1", 1234, now) }
+          2.times { receive_counted(current, corrupted, "127.0.0.1", 1234, now) }
           check(current.state == QuicState::Established, "failed-open limit closed too early")
-          current.receive(bytes(corrupted), "127.0.0.1", 1234, now)
+          receive_counted(current, corrupted, "127.0.0.1", 1234, now)
           info = current.close_info
           check(!!(info && info.code == QuicError::AEAD_LIMIT_REACHED), "failed-open limit did not close with 0x0f")
           check(current.state == QuicState::Closed, "failed-open limit must close immediately")
@@ -733,7 +786,20 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
             next
           end
         end
-        current.receive(bytes(packet), "127.0.0.1", 1234, now)
+        {% if flag?(:iyi_quic_open_count) %}
+          prior_updates = current.stats.key_updates
+          prior_opens = current.test_aead_opens
+        {% end %}
+        receive_counted(current, packet, "127.0.0.1", 1234, now)
+        {% if flag?(:iyi_quic_open_count) %}
+          if update_mode == "force" && current.test_aead_opens == prior_opens + 1_u64
+            saw_current_open = true if current.test_open_key == 0
+            if prior_updates == 0_u64 && current.stats.key_updates == 1_u64
+              check(current.test_open_key == 2, "first peer update selected next-phase keys")
+              saw_next_open = true
+            end
+          end
+        {% end %}
         if update_mode == "illegal" && updates_requested == 1 && current.stats.key_updates == 1_u64 && !injected
           problem = client.request_key_update
           check(problem.nil?, "fixture could not initiate an unacknowledged update")
@@ -741,7 +807,23 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
           client.transmit(now, attack)
           check(!attack.empty?, "fixture could not send the illegal update")
           attack.each do |forged|
-            current.receive(bytes(forged), "127.0.0.1", 1234, now)
+            {% if flag?(:iyi_quic_open_count) %}
+              if (forged[0] & 0x80_u8) == 0_u8
+                flipped = forged.dup
+                flipped[0] = flipped[0] ^ 0x04_u8
+                before = current.stats.inbound_dropped
+                receive_counted(current, flipped, "127.0.0.1", 1234, now)
+                check(current.stats.inbound_dropped == before + 1_u64 && current.state == QuicState::Established,
+                  "flipped phase while update unacknowledged was not rejected")
+                check(current.test_open_key == 0, "flipped unacknowledged phase did not select current keys")
+              end
+            {% end %}
+            receive_counted(current, forged, "127.0.0.1", 1234, now)
+            {% if flag?(:iyi_quic_open_count) %}
+              if current.close_info
+                check(current.test_open_key == 2, "unacknowledged peer update selected next-phase keys")
+              end
+            {% end %}
             break if current.close_info
           end
           info = current.close_info
@@ -760,7 +842,14 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
             current.service(now)
           end
           before = current.stats.inbound_dropped
-          current.receive(bytes(held), "127.0.0.1", 1234, now)
+          receive_counted(current, held, "127.0.0.1", 1234, now)
+          {% if flag?(:iyi_quic_open_count) %}
+            if update_mode == "expiry"
+              check(current.test_open_key == 3, "expired previous phase selected stand-in keys")
+            else
+              check(current.test_open_key == 1, "retained previous phase selected previous keys")
+            end
+          {% end %}
           if update_mode == "expiry"
             check(current.stats.inbound_dropped == before + 1_u64, "old phase packet accepted after retention expired")
           else
@@ -780,7 +869,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
               next
             end
           end
-          client.receive(bytes(packet), "127.0.0.1", 443, now)
+          receive_counted(client, packet, "127.0.0.1", 443, now)
         end
         if client.state == QuicState::Established && current.state == QuicState::Established
           initiator = server_origin ? current : client
@@ -864,6 +953,9 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
     if update_mode == "force" && current
       check(first_update_seen && updates_requested == 2 && client.stats.key_updates == 2_u64 && current.stats.key_updates == 2_u64,
         "two acknowledged key updates did not complete on both peers")
+      {% if flag?(:iyi_quic_open_count) %}
+        check(saw_current_open && saw_next_open, "current and next key selections were not both exercised")
+      {% end %}
     end
     if update_mode == "reorder" || update_mode == "expiry"
       check(held_delivered && !!(current && client.stats.key_updates == 1_u64 && current.stats.key_updates == 1_u64),
@@ -903,7 +995,9 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   end
 end
 
-if Program.args[1]? == "illegal-only"
+if Program.args.empty?
+  puts "certificate-dependent sections skipped: no test PKI directory was given"
+elsif Program.args[1]? == "illegal-only"
   run_stream_smoke(Program.args[0], false, false, "illegal")
 elsif Program.args[1]? == "contention-only"
   run_stream_smoke(Program.args[0], false, false, "contention")
@@ -914,6 +1008,9 @@ else
     ["clean", "loss", "untrusted", "idle", "snapshot", "close", "pre-close", "h3-close", "stream-limit"].each do |scenario|
       run_handshake(Program.args[0], scenario)
     end
+    {% if flag?(:iyi_quic_open_count) %}
+      run_handshake(Program.args[0], "pre-flip")
+    {% end %}
     run_stream_smoke(Program.args[0], false, false, "force")
     run_stream_smoke(Program.args[0], false, false, "auto")
     run_stream_smoke(Program.args[0], false, false, "clamp")

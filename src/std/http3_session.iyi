@@ -1,7 +1,53 @@
-# HTTP/3 message and connection state (RFC 9114).
+# HTTP/3 message and connection state (RFC 9114), sans I/O.
 #
-# Parses request and response streams, control frames and QPACK streams.
-# The caller owns QUIC I/O, scheduling, body limits and stream lifetimes.
+# Per connection: take_control, take_encoder and take_decoder hand the bytes of
+# this endpoint's three streams (control, QPACK encoder, QPACK decoder) to the
+# adapter. The first take_control carries SETTINGS. Feed each peer uni stream to
+# uni_input(id, bytes, fin) and call uni_reset when the peer resets one. uni_input
+# returns:
+#   Http3Abandon: stop reading that stream and never feed its id again.
+#   Http3GoAway(id): the peer lowered its cutoff, or set it first. Stop opening
+#     requests at or above id. A request at or above id is unprocessed unless its
+#     final response head was accepted; unprocessed? answers for it.
+#   Http3Error: a connection error closes the connection with its code; a stream
+#     error resets that stream with its code and stops it.
+#   nil: nothing to do.
+# Drain the three take calls again when the previous write has finished, never
+# into a stalled writer. A server's goaway() chooses its GOAWAY id; the frame is
+# written with take_control.
+#
+# Per client request: check may_request?, call own_request(id, head) and
+# fits_peer?(fields), write encode_head(id, fields), then feed the response bytes
+# and FIN to the returned message's input. A GOAWAY that makes the request
+# unprocessed makes its next input or resume answer an Http3Error with code
+# REQUEST_REJECTED (a stream error), so the request can be retried elsewhere.
+# Per server request: peer_bidi(id) answers an Http3Error with code
+# REQUEST_REJECTED for a request past GOAWAY: reset it with that code. Otherwise
+# call fits_peer? and encode_head for each answer, and feed the request bytes and
+# FIN to input.
+#
+# Message events from input and resume:
+#   Http3Head: a request head, an interim head (1xx) or a final head.
+#   Http3Body and Http3Trailers: in order; body bytes never pass Content-Length.
+#   Http3Blocked: stop reading that stream. Once take_unblocked lists its id, call
+#     resume; resume answers Http3Blocked again while the section still waits.
+#   Http3End: the message is complete.
+#   Http3TooLarge(trailers?): the message stops and must not be fed again.
+#     trailers? false: no head was delivered. trailers? true: the head was
+#     delivered and the trailer section is refused. Answer or reset the stream per
+#     the adapter's policy, for example 431 or H3_REQUEST_REJECTED.
+# An Http3Error from input or resume closes the connection when its connection
+# flag is set, and otherwise resets the stream with its code. Either way the
+# message is finished: call close_stream(id).
+#
+# Stream lifecycle: call reset_stream(id, code) when the peer resets a request
+# stream, and abandon(id) when this side stops receiving early (any Stream
+# Cancellation the stream needs is written with take_decoder). Call close_stream(id)
+# at normal completion, after Http3End, or after an error.
+#
+# The adapter owns two bounds. Decoded sections waiting for resume are bounded by
+# the in-flight streams times the field-section limit. A blocked stream holds at
+# most the suffix of the one input call that blocked it.
 
 module std/http3_session
 
@@ -10,6 +56,7 @@ import std/qpack::{HeaderField, Decoder, Encoder, QpackError, DecodedSection, Bl
 import std/slice::{Bytes}
 import std/random::{Random}
 import std/http::{HTTP, HTTPFields}
+import std/hpack::{Integer, HpackError, IndexingMode}
 
 pub class Http3Settings
   property max_field_section_size : UInt64
@@ -42,44 +89,53 @@ pub class Http3Settings
 end
 
 pub class Http3Stats
-  property connections : Int32
-  property requests : Int32
-  property responses : Int32
-  property rejected : Int32
-  property peak_in_flight : Int32
-  property in_flight : Int32
-  property resets_sent : Hash(UInt64, Int32)
-  property resets_received : Hash(UInt64, Int32)
+  # Outside QUIC's 62-bit application error range.
+  OTHER_ERROR = 0xffffffffffffffff_u64
+
+  property connections : Int64
+  property requests : Int64
+  property responses : Int64
+  property rejected : Int64
+  property peak_in_flight : Int64
+  property in_flight : Int64
+  property resets_sent : Hash(UInt64, Int64)
+  property resets_received : Hash(UInt64, Int64)
   property close_sent : UInt64?
   property close_received : UInt64?
-  property qpack_dynamic_sections : Int32
-  property qpack_blocked_sections : Int32
-  property qpack_inserts : Int32
-  property unknown_frames : Int32
-  property unknown_streams : Int32
+  property qpack_dynamic_sections : Int64
+  property qpack_blocked_sections : Int64
+  property qpack_inserts : Int64
+  property unknown_frames : Int64
+  property unknown_streams : Int64
   property goaway_sent : UInt64?
   property goaway_received : UInt64?
   property peer_settings : Http3PeerSettings?
 
   def initialize
-    @connections = 0
-    @requests = 0
-    @responses = 0
-    @rejected = 0
-    @peak_in_flight = 0
-    @in_flight = 0
-    @resets_sent = {} of UInt64 => Int32
-    @resets_received = {} of UInt64 => Int32
+    @connections = 0_i64
+    @requests = 0_i64
+    @responses = 0_i64
+    @rejected = 0_i64
+    @peak_in_flight = 0_i64
+    @in_flight = 0_i64
+    @resets_sent = Hash(UInt64, Int64).new
+    @resets_received = Hash(UInt64, Int64).new
     @close_sent = nil
     @close_received = nil
-    @qpack_dynamic_sections = 0
-    @qpack_blocked_sections = 0
-    @qpack_inserts = 0
-    @unknown_frames = 0
-    @unknown_streams = 0
+    @qpack_dynamic_sections = 0_i64
+    @qpack_blocked_sections = 0_i64
+    @qpack_inserts = 0_i64
+    @unknown_frames = 0_i64
+    @unknown_streams = 0_i64
     @goaway_sent = nil
     @goaway_received = nil
     @peer_settings = nil
+  end
+
+  def self.error_bucket(code : UInt64) : UInt64
+    return code if code >= Http3Error::NO_ERROR && code <= Http3Error::VERSION_FALLBACK
+    return code if code >= Http3Error::QPACK_DECOMPRESSION_FAILED && code <= Http3Error::QPACK_DECODER_STREAM_ERROR
+    OTHER_ERROR
   end
 end
 
@@ -112,6 +168,23 @@ pub struct Http3End
 end
 
 pub struct Http3TooLarge
+  # trailers? is true when the section that overflowed is a trailer section, so
+  # a head was already delivered.
+  def initialize(@trailers : Bool = false)
+  end
+
+  def trailers? : Bool
+    @trailers
+  end
+end
+
+# A received GOAWAY that lowered the cutoff or set it first. Requests at or above
+# id are unprocessed unless their final response head was accepted.
+pub struct Http3GoAway
+  getter id : UInt64
+
+  def initialize(@id : UInt64)
+  end
 end
 
 pub struct Http3Abandon
@@ -127,6 +200,7 @@ pub class Http3Message
   @stream_failure : Http3Error? = nil
   @expected_length : Int64? = nil
   @deferred : Array(UInt8)? = nil
+  @final_seen : Bool = false
 
   getter id : UInt64
 
@@ -137,6 +211,7 @@ pub class Http3Message
     @blocked = false
     @ended = false
     @too_large = false
+    @receive_stopped = false
     @suppress_body_check = false
     @deferred_fin = false
   end
@@ -174,7 +249,7 @@ pub class Http3Message
       @blocked = false
       @too_large = true
       @deferred = nil
-      return [Http3TooLarge.new] of Http3MessageEvent
+      return [Http3TooLarge.new(@phase == 1)] of Http3MessageEvent
     end
     @blocked = false
     events = [] of Http3MessageEvent
@@ -196,6 +271,27 @@ pub class Http3Message
 
   def ended? : Bool
     @ended
+  end
+
+  def final_seen? : Bool
+    @final_seen
+  end
+
+  def retained_input_bytes : Int64
+    deferred = @deferred
+    @reader.buffered.to_i64 + (deferred ? deferred.size.to_i64 : 0_i64)
+  end
+
+  # Returns true only for the transition that must send a cancellation.
+  def stop_receiving(code : UInt64, remote : Bool) : Bool
+    return false if @receive_stopped || @ended
+    @receive_stopped = true
+    @blocked = false
+    @deferred = nil
+    @deferred_fin = false
+    @reader.clear
+    @stream_failure = Http3Error.new(code, "HTTP/3 receive side stopped", false, remote, remote && code == Http3Error::REQUEST_REJECTED)
+    true
   end
 
   # While blocked, one input's unconsumed suffix is copied and retained.
@@ -226,7 +322,10 @@ pub class Http3Message
     end
     if fin
       return @session.fail(Http3Error::FRAME_ERROR, "request stream ended inside a frame") unless @reader.clean?
-      return stream_error(Http3Error::REQUEST_INCOMPLETE, "request stream ended before its head") if @phase == 0
+      if @phase == 0
+        return stream_error(Http3Error::REQUEST_INCOMPLETE, "request stream ended before its head") if @server
+        return stream_error(Http3Error::MESSAGE_ERROR, "response ended before its final head")
+      end
       expected = @expected_length
       if expected && !@suppress_body_check && @received != expected
         return stream_error(Http3Error::MESSAGE_ERROR, "content-length does not match DATA")
@@ -253,13 +352,18 @@ pub class Http3Message
       if @suppress_body_check && event.is_a?(Http3FrameStart) && event.length > 0_u64
         return stream_error(Http3Error::MESSAGE_ERROR, "DATA on a response without a body")
       end
+      expected = @expected_length
+      if expected && !@suppress_body_check && event.is_a?(Http3FrameStart)
+        remaining = (expected - @received).to_u64
+        return stream_error(Http3Error::MESSAGE_ERROR, "DATA past content-length") if event.length > remaining
+      end
       return nil
     end
     if type == Http3Frames::HEADERS
       return @session.fail(Http3Error::FRAME_UNEXPECTED, "HEADERS after trailers") if @phase == 2
       if event.is_a?(Http3Oversize)
         @too_large = true
-        events << Http3TooLarge.new
+        events << Http3TooLarge.new(@phase == 1)
         return nil
       end
       unless event.is_a?(Http3WholeFrame)
@@ -269,7 +373,7 @@ pub class Http3Message
       return result if result.is_a?(Http3Error)
       if result.is_a?(Http3TooLarge)
         @too_large = true
-        events << Http3TooLarge.new
+        events << Http3TooLarge.new(@phase == 1)
       elsif result.is_a?(Blocked)
         @blocked = true
         events << Http3Blocked.new
@@ -293,6 +397,8 @@ pub class Http3Message
     if @phase == 1
       fields.each do |field|
         return stream_error(Http3Error::MESSAGE_ERROR, "pseudo-header in trailers") if field.name.starts_with?(":")
+        flaw = Http3Message.field_context_flaw(field, 2)
+        return stream_error(Http3Error::MESSAGE_ERROR, flaw) if flaw
         flaw = HTTPFields.field_flaw(field)
         return stream_error(Http3Error::MESSAGE_ERROR, flaw) if flaw
       end
@@ -302,12 +408,17 @@ pub class Http3Message
     end
     status = 0
     if @server
-      flaw = HTTPFields.request_flaw(fields)
+      flaw = Http3Message.request_head_flaw(fields)
       return stream_error(Http3Error::MESSAGE_ERROR, flaw) if flaw
     else
       found = HTTPFields.answer_status(fields)
       return stream_error(Http3Error::MESSAGE_ERROR, "invalid response fields") unless found
       status = found
+      fields.each do |field|
+        flaw = Http3Message.field_context_flaw(field, 1)
+        return stream_error(Http3Error::MESSAGE_ERROR, flaw) if flaw
+      end
+      return stream_error(Http3Error::MESSAGE_ERROR, "status below 100") if status < 100
       return stream_error(Http3Error::MESSAGE_ERROR, "101 response on HTTP/3") if status == 101
       if status >= 100 && status < 200
         events << Http3Head.new(fields, status)
@@ -326,6 +437,7 @@ pub class Http3Message
     end
     @expected_length = length
     @suppress_body_check = !@server && (@head_request || status == 204 || status == 304)
+    @final_seen = !@server
     @phase = 1
     @session.stats.responses = @session.stats.responses + 1 unless @server
     events << Http3Head.new(fields, status)
@@ -346,29 +458,135 @@ pub class Http3Message
     @stream_failure = error
     error
   end
+
+  # RFC 9114 4.3.1 request rules, then the field rules of 4.2 by context.
+  # HTTPFields.request_flaw keeps the pseudo-header order and the CONNECT shape.
+  def self.request_head_flaw(fields : Array(HeaderField)) : String?
+    flaw = HTTPFields.request_flaw(comparable_fields(fields))
+    return flaw if flaw
+    fields.each do |field|
+      flaw = field_context_flaw(field, 0)
+      return flaw if flaw
+    end
+    method = HTTPFields.field(fields, ":method")
+    return "no :method" if method.nil?
+    return "a :method that is not a token" unless HTTP.token?(method)
+    return nil if method == "CONNECT"
+    scheme = HTTPFields.field(fields, ":scheme")
+    path = HTTPFields.field(fields, ":path")
+    authority = HTTPFields.field(fields, ":authority")
+    return "no :scheme" if scheme.nil?
+    return "a :scheme that is not valid" unless valid_scheme?(scheme)
+    return "no :path" if path.nil?
+    return "a :path that is not origin form" unless path.starts_with?("/") || (path == "*" && method == "OPTIONS")
+    if authority
+      return "an empty :authority" if authority.empty?
+      authority.each_byte { |b| return "userinfo in :authority" if b == 64_u8 }
+    end
+    return nil unless ascii_equal?(scheme, "http") || ascii_equal?(scheme, "https")
+    host_seen = false
+    fields.each do |field|
+      next unless field.name == "host"
+      host_seen = true
+      return "an empty host" if field.value.empty?
+      return "host differs from :authority" if authority && !ascii_equal?(field.value, authority)
+    end
+    return "neither :authority nor host" if authority.nil? && !host_seen
+    nil
+  end
+
+  # Field rules by context: 0 request head, 1 response head, 2 trailers.
+  def self.field_context_flaw(field : HeaderField, context : Int32) : String?
+    if field.name == "te"
+      return "te outside request headers" unless context == 0
+      return "te other than trailers" unless ascii_equal?(field.value, "trailers")
+    end
+    field.value.each_byte do |b|
+      return "a control character in a field value" if (b < 32_u8 && b != 9_u8) || b == 127_u8
+    end
+    nil
+  end
+
+  # A te value of trailers in any case is passed to HTTPFields as trailers.
+  def self.comparable_fields(fields : Array(HeaderField)) : Array(HeaderField)
+    listed = false
+    fields.each do |field|
+      listed = true if field.name == "te"
+    end
+    return fields unless listed
+    out = [] of HeaderField
+    fields.each do |field|
+      if field.name == "te" && ascii_equal?(field.value, "trailers")
+        out << HeaderField.new("te", "trailers")
+      else
+        out << field
+      end
+    end
+    out
+  end
+
+  def self.ascii_equal?(a : String, b : String) : Bool
+    left = bytes_of(a)
+    right = bytes_of(b)
+    return false unless left.size == right.size
+    i = 0
+    while i < left.size
+      return false unless ascii_lower(left[i]) == ascii_lower(right[i])
+      i = i + 1
+    end
+    true
+  end
+
+  def self.bytes_of(text : String) : Array(UInt8)
+    out = [] of UInt8
+    text.each_byte { |b| out << b }
+    out
+  end
+
+  def self.ascii_lower(b : UInt8) : UInt8
+    return b + 32_u8 if b >= 65_u8 && b <= 90_u8
+    b
+  end
+
+  # RFC 3986 scheme: ALPHA, then ALPHA, DIGIT, "+", "-" or ".".
+  def self.valid_scheme?(scheme : String) : Bool
+    bytes = bytes_of(scheme)
+    return false if bytes.empty?
+    i = 0
+    while i < bytes.size
+      b = bytes[i]
+      alpha = (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8)
+      digit = b >= 48_u8 && b <= 57_u8
+      symbol = b == 43_u8 || b == 45_u8 || b == 46_u8
+      return false unless alpha || (i > 0 && (digit || symbol))
+      i = i + 1
+    end
+    true
+  end
 end
 
 class PeerUniStream
   getter prefix : Array(UInt8)
   property type : UInt64?
-  property abandoned : Bool
   getter reader : Http3FrameReader
 
   def initialize(max_headers : UInt64)
     @prefix = [] of UInt8
     @type = nil
-    @abandoned = false
     @reader = Http3FrameReader.new(max_headers)
   end
 end
 
 pub class Http3Session
+  MAX_PENDING = 65536
+
   @failure : Http3Error? = nil
   @control_id : UInt64? = nil
   @encoder_id : UInt64? = nil
   @decoder_id : UInt64? = nil
   @max_push_id : UInt64? = nil
   @goaway_received : UInt64? = nil
+  @goaway_lowered : UInt64? = nil
   @goaway_sent : UInt64? = nil
   @highest_request : UInt64? = nil
 
@@ -376,9 +594,11 @@ pub class Http3Session
   getter stats : Http3Stats
 
   def initialize(@server : Bool, @settings : Http3Settings = Http3Settings.new, @stats : Http3Stats = Http3Stats.new)
+    raise "HTTP/3 frame limit exceeds 16 MiB" if @settings.max_field_section_size > Http3FrameReader::MAX_BUFFER
     @peer_settings = nil
-    @streams = {} of UInt64 => PeerUniStream
-    @active_requests = {} of UInt64 => Bool
+    @streams = Hash(UInt64, PeerUniStream).new
+    @active_requests = Hash(UInt64, Bool).new
+    @messages = Hash(UInt64, Http3Message).new
     @max_field_section_size = @settings.max_field_section_size
     @qpack_max_table_capacity = @settings.qpack_max_table_capacity
     @qpack_blocked_streams = @settings.qpack_blocked_streams
@@ -392,9 +612,11 @@ pub class Http3Session
     @encoder_started = false
     @decoder_started = false
     @encoder_pending = [] of UInt8
+    @encoder_handed_inserts = 0_u64
     @decoder_pending = [] of UInt8
+    @decoder_increment = 0_u64
     @unblocked = [] of UInt64
-    @decoded = {} of UInt64 => DecodedSection
+    @decoded = Hash(UInt64, DecodedSection).new
     @stats.connections = @stats.connections + 1
   end
 
@@ -428,6 +650,7 @@ pub class Http3Session
       bytes << 2_u8
     end
     bytes.concat(@encoder_pending)
+    @encoder_handed_inserts = @encoder.insert_count
     @encoder_pending = [] of UInt8
     bytes
   end
@@ -438,6 +661,7 @@ pub class Http3Session
       @decoder_started = true
       bytes << 3_u8
     end
+    flush_decoder_increment
     bytes.concat(@decoder_pending)
     @decoder_pending = [] of UInt8
     bytes
@@ -452,11 +676,24 @@ pub class Http3Session
   end
 
   def pending_decoder? : Bool
-    !@decoder_started || !@decoder_pending.empty?
+    !@decoder_started || !@decoder_pending.empty? || @decoder_increment > 0_u64
   end
 
   def failure : Http3Error?
     @failure
+  end
+
+  def retained_uni_streams : Int32
+    @streams.size
+  end
+
+  def pending_encoder_bytes : Int32
+    @encoder_pending.size
+  end
+
+  def pending_decoder_bytes : Int32
+    extra = @decoder_increment > 0_u64 ? Integer.encode(@decoder_increment, 6).size : 0
+    @decoder_pending.size + extra
   end
 
   def fail(code : UInt64, message : String) : Http3Error
@@ -467,17 +704,14 @@ pub class Http3Session
     error
   end
 
-  def uni_input(id : UInt64, bytes : Array(UInt8), fin : Bool) : Http3Abandon | Http3Error | Nil
+  # After Http3Abandon, the adapter stops reading and never feeds this id again.
+  def uni_input(id : UInt64, bytes : Array(UInt8), fin : Bool) : Http3Abandon | Http3GoAway | Http3Error | Nil
     previous = @failure
     return previous if previous
     stream = @streams[id]?
     unless stream
       stream = PeerUniStream.new(@max_field_section_size)
       @streams[id] = stream
-    end
-    if stream.abandoned
-      @streams.delete(id) if fin
-      return Http3Abandon.new(Http3Error::STREAM_CREATION_ERROR)
     end
 
     offset = 0
@@ -488,9 +722,9 @@ pub class Http3Session
         parsed = Http3Frames.stream_type(stream.prefix)
         if parsed
           stream.type = parsed[0]
-          refused = register_uni(id, stream, parsed[0])
+          refused = register_uni(id, parsed[0])
           if refused
-            @streams.delete(id) if fin && refused.is_a?(Http3Abandon)
+            @streams.delete(id) if refused.is_a?(Http3Abandon)
             return refused
           end
         end
@@ -519,7 +753,7 @@ pub class Http3Session
       before = @decoder.insert_count
       ready = @decoder.feed_encoder_stream(data)
       return fail(ready.code, ready.message) if ready.is_a?(QpackError)
-      @stats.qpack_inserts = @stats.qpack_inserts + (@decoder.insert_count - before).to_i32
+      @stats.qpack_inserts = @stats.qpack_inserts + (@decoder.insert_count - before).to_i64
       ready.each do |section|
         result = section.result
         if result.is_a?(QpackError) && !result.stream_error
@@ -529,19 +763,27 @@ pub class Http3Session
         @unblocked << section.stream_id
       end
       collect_decoder
+      previous = @failure
+      return previous if previous
     elsif type == Http3Frames::DECODER_STREAM
       data = Bytes.new(bytes.size - offset) { |i| bytes[offset + i] }
-      result = @encoder.feed_decoder_stream(data)
+      result = @encoder.feed_decoder_stream(data, @encoder_handed_inserts)
       return fail(result.code, result.message) if result.is_a?(QpackError)
     end
     return fail(Http3Error::CLOSED_CRITICAL_STREAM, "peer closed a critical HTTP/3 stream") if fin
+    lowered = @goaway_lowered
+    if lowered
+      @goaway_lowered = nil
+      return Http3GoAway.new(lowered)
+    end
     nil
   end
 
   def uni_reset(id : UInt64, code : UInt64) : Http3Error?
     previous = @failure
     return previous if previous
-    @stats.resets_received[code] = (@stats.resets_received[code]? || 0) + 1
+    bucket = Http3Stats.error_bucket(code)
+    @stats.resets_received[bucket] = (@stats.resets_received[bucket]? || 0_i64) + 1_i64
     stream = @streams.delete(id)
     return nil unless stream
     type = stream.type
@@ -562,7 +804,9 @@ pub class Http3Session
     highest = @highest_request
     @highest_request = id if highest.nil? || id > highest
     track_request(id)
-    Http3Message.new(id, self, true, false, @max_field_section_size)
+    message = Http3Message.new(id, self, true, false, @max_field_section_size)
+    @messages[id] = message
+    message
   end
 
   def own_request(id : UInt64, head : Bool) : Http3Message | Http3Error
@@ -573,7 +817,9 @@ pub class Http3Session
       return Http3Error.new(Http3Error::REQUEST_REJECTED, "connection is going away", false, false, true)
     end
     track_request(id)
-    Http3Message.new(id, self, false, head, @max_field_section_size)
+    message = Http3Message.new(id, self, false, head, @max_field_section_size)
+    @messages[id] = message
+    message
   end
 
   def encode_head(id : UInt64, fields : Array(HeaderField)) : Array(UInt8)
@@ -582,11 +828,32 @@ pub class Http3Session
       @stats.responses = @stats.responses + 1 if status && (status < 100 || status >= 200)
     end
     before = @encoder.insert_count
-    section = @encoder.encode(id, fields)
-    @stats.qpack_inserts = @stats.qpack_inserts + (@encoder.insert_count - before).to_i32
+    section = @encoder.encode(id, fields_with_budget(fields))
+    @stats.qpack_inserts = @stats.qpack_inserts + (@encoder.insert_count - before).to_i64
     collect_encoder
     payload = Array(UInt8).new(section.size) { |i| section[i] }
     Http3Frames.frame(Http3Frames::HEADERS, payload)
+  end
+
+  # Huffman can use up to 30 bits per input byte. Thirty-two bytes of
+  # per-field overhead also covers QPACK integer and string prefixes.
+  private def fields_with_budget(fields : Array(HeaderField)) : Array(HeaderField)
+    available = (MAX_PENDING - @encoder_pending.size).to_i64
+    total = 0_i64
+    fields.each do |field|
+      next unless field.indexing == IndexingMode::Incremental
+      cost = 4_i64 * (field.name.bytesize.to_i64 + field.value.bytesize.to_i64) + 32_i64
+      if cost > available - total
+        result = [] of HeaderField
+        fields.each do |entry|
+          mode = entry.indexing == IndexingMode::Incremental ? IndexingMode::WithoutIndexing : entry.indexing
+          result << HeaderField.new(entry.name, entry.value, mode)
+        end
+        return result
+      end
+      total = total + cost
+    end
+    fields
   end
 
   # Message decoding and the encoder-stream callback share this state. One
@@ -598,6 +865,8 @@ pub class Http3Session
     section = Bytes.new(payload.size) { |i| payload[i] }
     result = @decoder.decode_section(id, section)
     collect_decoder
+    previous = @failure
+    return previous if previous
     if result.is_a?(QpackError)
       return Http3TooLarge.new if result.stream_error
       return fail(result.code, result.message)
@@ -632,13 +901,18 @@ pub class Http3Session
   end
 
   def abandon(id : UInt64) : Nil
-    @decoder.cancel_stream(id)
-    collect_decoder
-    clear_blocked(id)
+    teardown_receive(id, Http3Error::REQUEST_CANCELLED, false)
+  end
+
+  def reset_stream(id : UInt64, code : UInt64) : Nil
+    bucket = Http3Stats.error_bucket(code)
+    @stats.resets_received[bucket] = (@stats.resets_received[bucket]? || 0_i64) + 1_i64
+    teardown_receive(id, code, true)
   end
 
   def close_stream(id : UInt64) : Nil
-    clear_blocked(id)
+    teardown_receive(id, Http3Error::REQUEST_CANCELLED, false)
+    @messages.delete(id)
     if @active_requests.delete(id)
       @stats.in_flight = @stats.in_flight - 1
     end
@@ -673,7 +947,10 @@ pub class Http3Session
 
   def unprocessed?(id : UInt64) : Bool
     received = @goaway_received
-    !@server && !received.nil? && id >= received
+    return false if @server || received.nil? || id < received
+    message = @messages[id]?
+    return false if message && message.final_seen?
+    true
   end
 
   def may_request? : Bool
@@ -690,6 +967,15 @@ pub class Http3Session
     end
   end
 
+  private def teardown_receive(id : UInt64, code : UInt64, remote : Bool) : Nil
+    message = @messages[id]?
+    if message && message.stop_receiving(code, remote)
+      @decoder.cancel_stream(id)
+      collect_decoder
+    end
+    clear_blocked(id)
+  end
+
   private def clear_blocked(id : UInt64) : Nil
     @decoded.delete(id)
     i = 0
@@ -702,7 +988,7 @@ pub class Http3Session
     end
   end
 
-  private def register_uni(id : UInt64, stream : PeerUniStream, type : UInt64) : Http3Abandon | Http3Error | Nil
+  private def register_uni(id : UInt64, type : UInt64) : Http3Abandon | Http3Error | Nil
     case type
     when Http3Frames::CONTROL_STREAM
       return fail(Http3Error::STREAM_CREATION_ERROR, "duplicate control stream") if @control_id
@@ -720,18 +1006,47 @@ pub class Http3Session
       return fail(Http3Error::ID_ERROR, "unpromised push stream")
     else
       @stats.unknown_streams = @stats.unknown_streams + 1
-      stream.abandoned = true
       return Http3Abandon.new(Http3Error::STREAM_CREATION_ERROR)
     end
     nil
+  end
+
+  private def flush_decoder_increment : Nil
+    return if @decoder_increment == 0_u64
+    Integer.encode(@decoder_increment, 6, 0_u8, @decoder_pending)
+    @decoder_increment = 0_u64
   end
 
   private def collect_decoder : Nil
     pending = @decoder.take_decoder_stream
     i = 0
     while i < pending.size
-      @decoder_pending << pending[i]
-      i = i + 1
+      first = pending[i]
+      bits = (first & 0x80_u8) != 0_u8 ? 7 : 6
+      parsed = Integer.decode(pending, i, bits)
+      raise "invalid local QPACK decoder instruction" if parsed.is_a?(HpackError)
+      if (first & 0xc0_u8) == 0_u8
+        next_increment = @decoder_increment + parsed[0]
+        size = Integer.encode(next_increment, 6).size
+        if @decoder_pending.size + size > MAX_PENDING
+          fail(Http3Error::EXCESSIVE_LOAD, "QPACK decoder feedback budget exceeded")
+          return
+        end
+        @decoder_increment = next_increment
+      else
+        flush_decoder_increment
+        count = parsed[1] - i
+        if @decoder_pending.size + count > MAX_PENDING
+          fail(Http3Error::EXCESSIVE_LOAD, "QPACK decoder feedback budget exceeded")
+          return
+        end
+        while i < parsed[1]
+          @decoder_pending << pending[i]
+          i = i + 1
+        end
+        next
+      end
+      i = parsed[1]
     end
   end
 
@@ -805,6 +1120,9 @@ pub class Http3Session
         return fail(Http3Error::ID_ERROR, "GOAWAY is not a client request stream id") if !@server && value % 4_u64 != 0_u64
         previous = @goaway_received
         return fail(Http3Error::ID_ERROR, "GOAWAY increased") if previous && value > previous
+        if previous.nil? || (previous && value < previous)
+          @goaway_lowered = value
+        end
         @goaway_received = value
         @stats.goaway_received = value
       elsif type == Http3Frames::MAX_PUSH_ID

@@ -1,0 +1,41 @@
+# Type ids below generic instances (llvm_id.cr): Gen takes its bound instances Gen(Int32) and Gen(String), then its
+# subclasses. Gen(Int32) holds what joined it in order: Plain (after its body), the instance GKid(Int32) (made by GG's
+# declaration, holding GG) and Two; Gen(String) holds Plain::Inner. So Plain, GG, GKid(Int32), Two, Gen(Int32),
+# Plain::Inner, Gen(String) take consecutive ids: Gen(Int32) less Plain is 4, less GKid(Int32) 2, less GG 3, less Two 1,
+# and Gen(String) less Plain::Inner is 1, 42311 & 255 = 71. A Gen(Int32) that does not hold the classes written under
+# it numbers them after the generic family (bench/selfhost_pipeline_exercise.sh, 4k).
+@[Unsafe("calls C exit to report the type ids")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Object
+  @[Primitive(:object_crystal_type_id)]
+  def type_id_probe : Int32
+  end
+end
+
+class Gen(T)
+end
+
+class GKid(T) < Gen(T)
+end
+
+class Plain < Gen(Int32)
+  class Inner < Gen(String)
+  end
+end
+
+class GG < GKid(Int32)
+end
+
+class Two < Gen(Int32)
+end
+
+g = Gen(Int32).new.type_id_probe
+marks = g &- Plain.new.type_id_probe
+marks = marks &* 10 &+ (g &- GKid(Int32).new.type_id_probe)
+marks = marks &* 10 &+ (g &- GG.new.type_id_probe)
+marks = marks &* 10 &+ (g &- Two.new.type_id_probe)
+marks = marks &* 10 &+ (Gen(String).new.type_id_probe &- Plain::Inner.new.type_id_probe)
+LibC.exit(marks & 255)

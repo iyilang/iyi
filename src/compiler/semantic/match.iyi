@@ -405,6 +405,17 @@ pub class CallMatch
               end
             end
           end
+          # A generated `new` does not carry an initialize's block parameter it never reads (hosted new.cr
+          # 144-148), so a variable only that parameter's output names is bound by the initialize's call.
+          if signature.block && definition.block_arg.nil? && ts.program.generated_new?(definition)
+            named = false
+            definition.args.each do |arg|
+              if arg_restriction = arg.restriction
+                named = true if FreeBindings.mentions?(arg_restriction, [free_names[j]])
+              end
+            end
+            deferred = true unless named
+          end
           return MatchAttempt.failed("undefined constant #{free_names[j]}") unless deferred
         end
         j += 1
@@ -576,7 +587,8 @@ pub class NumericAutocast
   end
 
   # The written integer, or nil when it does not fit in Int64. Underscores are
-  # skipped. Enough for the literals the call fixtures write.
+  # skipped. Enough for the literals the call fixtures write. The digits are
+  # summed below zero, so Int64's minimum is read and one past either end is nil.
   def self.parse_i64(text : String) : Int64?
     negative = false
     i = 0
@@ -584,6 +596,7 @@ pub class NumericAutocast
       negative = true
       i = 1
     end
+    last_digit = negative ? 8_i64 : 7_i64
     n = 0_i64
     saw = false
     while i < text.bytesize
@@ -593,11 +606,11 @@ pub class NumericAutocast
       digit = NumericAutocast.digit(b)
       return nil if digit < 0_i64
       saw = true
-      return nil if n > 922337203685477580_i64
-      n = n * 10_i64 + digit
+      return nil if n < -922337203685477580_i64 || (n == -922337203685477580_i64 && digit > last_digit)
+      n = n * 10_i64 - digit
     end
     return nil if !saw
-    negative ? -n : n
+    negative ? n : -n
   end
 
   def self.digit(b : UInt8) : Int64

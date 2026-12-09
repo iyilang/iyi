@@ -15,7 +15,7 @@ case "$(uname -s)" in
   *) PSEP=':' ;;
 esac
 export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
-guard() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+guard() { perl -e 'alarm shift; exec @ARGV or die "exec failed: $!"' "$@"; }
 START="$EPOCHREALTIME"
 JOBS=()
 declare -A PIDS
@@ -41,7 +41,7 @@ abort() {
 build() {
   local name="$1"
   shift
-  if ! "$IYI" build "$@" -o "$WORK/$name" "$REPO/bench/std_http3_lifecycle_exercise.iyi" >"$WORK/$name.build" 2>&1; then
+  if ! "$IYI" build "$@" -o "$WORK/$name.bin" "$REPO/bench/std_http3_lifecycle_exercise.iyi" >"$WORK/$name.build" 2>&1; then
     echo "$name build failed"
     cat "$WORK/$name.build"
     return 1
@@ -59,13 +59,13 @@ start_job() {
 full() {
   local name="$1" section
   mkdir -p "$WORK/bare-$name"
-  if ! (cd "$WORK/bare-$name" && guard 900 "$WORK/$name" </dev/null >"$WORK/$name.bare" 2>&1); then
+  if ! (cd "$WORK/bare-$name" && guard 900 "$WORK/$name.bin" </dev/null >"$WORK/$name.bare" 2>&1); then
     cat "$WORK/$name.bare"; return 1
   fi
   grep -qF 'SKIP: no test PKI directory was given, so these sections did not run:' "$WORK/$name.bare" || return 1
   grep -qxF 'ALL CHECKS PASSED' "$WORK/$name.bare" || return 1
   echo "$name bare: skip and sentinel: PASS"
-  if ! guard 900 "$WORK/$name" "$WORK/pki" </dev/null >"$WORK/$name.out" 2>&1; then
+  if ! guard 900 "$WORK/$name.bin" "$WORK/pki" </dev/null >"$WORK/$name.out" 2>&1; then
     cat "$WORK/$name.out"; return 1
   fi
   for section in 'F5 client' 'F5 server reset' 'F5 server timeout' 'F6 read' 'F29 QPACK' 'F13 server control' 'F13 server encoder' 'F13 client' 'F8'; do
@@ -82,7 +82,7 @@ full() {
 
 negative() {
   local name="$1" mode="$2" assertion="$3" status=0
-  guard 900 "$WORK/$name" "$WORK/pki" "$mode" </dev/null >"$WORK/$name.out" 2>&1 || status=$?
+  guard 900 "$WORK/$name.bin" "$WORK/pki" "$mode" </dev/null >"$WORK/$name.out" 2>&1 || status=$?
   if [ "$status" -eq 0 ] || ! grep -qF "ASSERTION FAILED: $assertion" "$WORK/$name.out"; then
     echo "$name: failed to detect the expected defect (status $status)"
     cat "$WORK/$name.out"

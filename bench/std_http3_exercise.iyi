@@ -1334,8 +1334,7 @@ end
 # The raw server of the GOAWAY checks. Mode 1 accepts the request and answers with a
 # HEADERS section that waits on a QPACK insert, then sends GOAWAY 0 and holds the
 # connection two seconds. Mode 2 allows no request stream, so the client's request
-# parks on stream credit; GOAWAY does not reach a request parked on credit, so only
-# the close ends it.
+# waits for stream credit and must return on GOAWAY, before the connection closes.
 def goaway_connection(transport : QuicConnection, mode : Int32, probe : WakeProbe) : Nil
   session = Http3Session.new(true, Http3Settings.new, Http3Stats.new)
   control = transport.open_stream(false)

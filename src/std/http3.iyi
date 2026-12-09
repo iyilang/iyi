@@ -83,9 +83,8 @@ pub alias QuicCloseInfo = Std::QuicCore::QuicCloseInfo
 # One connection's HTTP/3 state and its tasks. The session and each stream's
 # state change on the connection's unit, so the tasks share them without locks.
 # A parked task wakes on `changed` (a pump has bytes to write), on its exchange's
-# bell, or on `wake_all`, which the end of the connection calls. A received GOAWAY
-# rings every exchange's bell, so each request re-reads its message, and one the
-# GOAWAY made unprocessed ends with its error.
+# bell, or on `wake_all` when the connection ends. A received GOAWAY rejects
+# unprocessed exchanges and interrupts requests waiting for stream credit.
 class H3Connection
   getter session : Http3Session
   getter transport : QuicConnection

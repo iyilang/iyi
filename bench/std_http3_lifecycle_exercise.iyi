@@ -117,6 +117,7 @@ def response_peer(transport : QuicConnection, mode : Int32, probe : LifecyclePro
   while now_ms < limit && !transport.closed?
     sleep(5)
   end
+  check(!transport.closed? && now_ms >= limit, "raw peer: connection closed before the 3000 ms hold")
   probe.finished = true
   nil
 end
@@ -130,6 +131,7 @@ def response_case(server_tls : TlsServerConfig, client_tls : TlsConfig, mode : I
   clients = [] of Http3Client
   group do |g|
     g.spawn(unit: :same) do
+      # Stage one first instantiates TLS outside a loop to avoid redeclaring Ed25519 locals.
       server.serve(connections: 1) do |transport|
         response_peer(transport, mode, probe)
         nil
@@ -284,6 +286,7 @@ def critical_server_case(server_tls : TlsServerConfig, client_tls : TlsConfig, w
           check(stream.is_a?(QuicStream), "#{title}: critical stream did not arrive")
           stream = stream.as(QuicStream)
           if stream.id == wanted
+            sleep(300)
             check(stream.stop_sending(Http3Error::NO_ERROR).nil?, "#{title}: STOP_SENDING failed")
             probe.event_at = now_ms
             found = true
@@ -328,6 +331,7 @@ def critical_client_case(server_tls : TlsServerConfig, client_tls : TlsConfig) :
           check(stream.is_a?(QuicStream), "F13 client: control stream did not arrive")
           stream = stream.as(QuicStream)
           if stream.id == 2_u64
+            sleep(300)
             check(stream.stop_sending(Http3Error::NO_ERROR).nil?, "F13 client: STOP_SENDING failed")
             probe.event_at = now_ms
             found = true
@@ -343,7 +347,7 @@ def critical_client_case(server_tls : TlsServerConfig, client_tls : TlsConfig) :
     end
     g.spawn(unit: :same) do
       result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, settings) do |client|
-        sleep(700)
+        sleep(1200)
         nil
       end
       probe.returned_at = now_ms
@@ -377,7 +381,7 @@ def connection_close_case(server_tls : TlsServerConfig, client_tls : TlsConfig) 
   clients = [] of Http3Client
   group do |g|
     g.spawn(unit: :same) do
-      server.serve(connections: 1) { |request| sleeping_handler(request, probe) }
+      server.serve { |request| sleeping_handler(request, probe) }
       0
     end
     g.spawn(unit: :same) do
@@ -413,7 +417,8 @@ def connection_close_case(server_tls : TlsServerConfig, client_tls : TlsConfig) 
       sleep(2)
     end
     probe.returned_at = now_ms
-    check(probe.cancelled && server.stats.in_flight == 0_i64 && server.live_connections == 0, "F8: closed connection did not cancel the handler and clear in_flight and live_connections")
+    check(probe.cancelled && server.stats.in_flight == 0_i64 && server.live_connections == 0 && probe.returned_at - probe.event_at <= 1800_i64, "F8: closed connection did not cancel the handler and clear in_flight and live_connections")
+    server.stop
     0
   end
   puts "F8: handler sleep cancelled, in_flight 0, live_connections 0 in #{probe.returned_at - probe.event_at} ms: PASS"

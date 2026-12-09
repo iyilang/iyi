@@ -9084,8 +9084,8 @@ pub class MainVisitor < TypeNodeHost
     receiver.as(UnionType).union_types.each do |member|
       members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)
     end
-    # Hosted lookup_matches_in(UnionType) looks each member up on its own, so the members stay a union
-    # (type_merge_union_of), not merged into their superclass's virtual type.
+    # Hosted keeps a union receiver a union (lookup_matches_in(UnionType)); merged into Base+, a subclass made after the
+    # call is typed would look the call up again on Base, which lacks the module's methods.
     TypeIntersect.union_or_nil(@program, members).as(Type)
   end
 

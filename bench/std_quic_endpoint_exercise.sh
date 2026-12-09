@@ -172,6 +172,9 @@ else
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-untrusted --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server-loss --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-stream --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-retry-stream --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server-stream --peer "$WORK/quic-endpoint-peer"
 
   mkdir -p "$WORK/no-padding/std"
   python3 - "$REPO/src/std/quic_core.iyi" "$WORK/no-padding/std/quic_core.iyi" <<'PY'

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify an iyi HTTP/3 server with aioquic and raw HTTP/3 frames."""
+"""Verify iyi HTTP/3 against aioquic clients and servers."""
 
 import argparse
 import asyncio
@@ -8,13 +8,15 @@ import json
 import ssl
 import sys
 from dataclasses import dataclass, field
-import aioquic
+from pathlib import Path
 
-from aioquic.asyncio import QuicConnectionProtocol, connect
+import aioquic
+from aioquic.asyncio import QuicConnectionProtocol, connect, serve
 from aioquic.h3.connection import FrameType, H3Connection, encode_frame
 from aioquic.h3.events import DataReceived, HeadersReceived
 from aioquic.quic.configuration import QuicConfiguration
-from aioquic.quic.events import ConnectionTerminated, StreamReset
+from aioquic.quic.logger import QuicLogger
+from aioquic.quic.events import ConnectionTerminated, StreamDataReceived, StreamReset
 
 BLOCK = bytes((i * 31 + 7) & 255 for i in range(256))
 
@@ -310,14 +312,152 @@ async def main(args):
     return len(failures)
 
 
+class ServerPeer(QuicConnectionProtocol):
+    def __init__(self, quic, *, stats, stream_handler=None):
+        super().__init__(quic, stream_handler=stream_handler)
+        self.http = H3Connection(quic)
+        self.stats = stats
+        self.stats["connections"] += 1
+        self.requests = {}
+        self.barrier = []
+        self.barrier_timer = None
+        self.goaway_limit = None
+        self.after_goaway = set()
+        self.datagrams = []
+
+    def datagram_received(self, data, addr):
+        trace = self._quic._quic_logger
+        before = len(trace._events) if trace is not None else 0
+        super().datagram_received(data, addr)
+        if trace is not None:
+            events = list(trace._events)[before:]
+            drops = [e["data"].get("trigger") for e in events if e["name"] == "quic:packet_dropped"]
+            packets = [e["data"].get("header") for e in events if e["name"] == "quic:packet_received"]
+            if drops or packets:
+                first = data[0]
+                kind = ("initial", "0rtt", "handshake", "retry")[(first >> 4) & 3] if first & 0x80 else "1rtt"
+                dcid_len = data[5] if first & 0x80 else 8
+                start = 6 if first & 0x80 else 1
+                self.datagrams.append({"kind": kind, "length": len(data), "dcid": data[start : start + dcid_len].hex(), "drops": drops, "packets": packets})
+
+    def quic_event_received(self, event):
+        if isinstance(event, StreamDataReceived) and self.goaway_limit is not None:
+            if event.stream_id % 4 == 0 and event.stream_id >= self.goaway_limit and event.stream_id not in self.after_goaway:
+                self.after_goaway.add(event.stream_id)
+                self.stats["after_goaway_streams"] += 1
+        for item in self.http.handle_event(event):
+            if isinstance(item, HeadersReceived) and not item.is_trailers:
+                fields = dict(item.headers)
+                self.requests[item.stream_id] = {
+                    "method": fields.get(b":method", b""),
+                    "path": fields.get(b":path", b""),
+                    "body": bytearray(),
+                }
+                self.stats["requests"] += 1
+            elif isinstance(item, DataReceived):
+                request = self.requests.get(item.stream_id)
+                if request is not None:
+                    request["body"].extend(item.data)
+                    self.stats["body_bytes_received"] += len(item.data)
+            else:
+                continue
+            if item.stream_ended:
+                request = self.requests.pop(item.stream_id, None)
+                if request is not None:
+                    self.answer(item.stream_id, request)
+
+    def respond(self, stream_id, status, body=b"", *, head=False, length=None):
+        if length is None:
+            length = len(body)
+        headers = [(b":status", str(status).encode()), (b"content-length", str(length).encode())]
+        self.http.send_headers(stream_id, headers, end_stream=head or not body)
+        if body and not head:
+            self.http.send_data(stream_id, body, end_stream=True)
+
+    def barrier_expired(self):
+        for stream_id in self.barrier:
+            self.respond(stream_id, 504, b"barrier deadline")
+        self.barrier.clear()
+        self.transmit()
+
+    def answer(self, stream_id, request):
+        method, path = request["method"], request["path"]
+        if path.startswith(b"/bytes/"):
+            size = int(path[7:])
+            self.respond(stream_id, 200, b"" if method == b"HEAD" else pattern(size), head=method == b"HEAD", length=size)
+        elif path == b"/echo":
+            self.respond(stream_id, 200, bytes(request["body"]))
+        elif path == b"/barrier/16":
+            self.barrier.append(stream_id)
+            if len(self.barrier) == 1:
+                self.barrier_timer = asyncio.get_running_loop().call_later(15, self.barrier_expired)
+            if len(self.barrier) == 16:
+                self.barrier_timer.cancel()
+                for waiting in self.barrier:
+                    self.respond(waiting, 200, b"16")
+                self.barrier.clear()
+        elif path == b"/trailers":
+            body = pattern(1000)
+            self.http.send_headers(stream_id, [(b":status", b"200"), (b"content-length", b"1000")])
+            self.http.send_data(stream_id, body, end_stream=False)
+            self.http.send_headers(stream_id, [(b"x-trailer", b"done")], end_stream=True)
+        elif path == b"/uppercase":
+            fields = [(b":status", b"200"), (b"X-Upper", b"invalid"), (b"content-length", b"0")]
+            block = self.http._encode_headers(stream_id, fields)
+            self._quic.send_stream_data(stream_id, encode_frame(FrameType.HEADERS, block), end_stream=True)
+        elif path == b"/goaway":
+            self.respond(stream_id, 200, b"ok")
+            self.http.send_goaway()
+            self.goaway_limit = self.http._sent_goaway_id
+            self.stats["goaway_sent"] += 1
+        else:
+            self.respond(stream_id, 404, b"missing")
+        self.transmit()
+
+
+async def server_main(args):
+    logger = QuicLogger() if args.qlog else None
+    configuration = QuicConfiguration(is_client=False, alpn_protocols=["h3"], idle_timeout=120, quic_logger=logger)
+    configuration.load_cert_chain(args.cert, args.key)
+    stats = {"connections": 0, "requests": 0, "body_bytes_received": 0, "goaway_sent": 0, "after_goaway_streams": 0}
+    peers = []
+    def factory(quic, stream_handler=None):
+        peer = ServerPeer(quic, stats=stats, stream_handler=stream_handler)
+        peers.append(peer)
+        return peer
+    server = await serve("127.0.0.1", 0, configuration=configuration, create_protocol=factory)
+    print(f"PORT {server._transport.get_extra_info('sockname')[1]}", flush=True)
+    try:
+        async with asyncio.timeout(600):
+            while not Path(args.stop_file).exists():
+                await asyncio.sleep(0.05)
+    finally:
+        server.close()
+    if logger is not None:
+        Path(args.qlog).write_text(json.dumps({"qlog": logger.to_dict(), "datagrams": [p.datagrams for p in peers]}))
+    print("SERVER_STATS " + json.dumps(stats, sort_keys=True), flush=True)
+    return 0
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--ca", required=True)
-    parser.add_argument("--cases", required=True)
+    parser.add_argument("--server", action="store_true")
+    parser.add_argument("--port", type=int)
+    parser.add_argument("--ca")
+    parser.add_argument("--cases")
+    parser.add_argument("--cert")
+    parser.add_argument("--key")
+    parser.add_argument("--stop-file")
+    parser.add_argument("--qlog")
     options = parser.parse_args()
+    if options.server:
+        if not all((options.cert, options.key, options.stop_file)):
+            parser.error("--server needs --cert, --key and --stop-file")
+    elif not all((options.port, options.ca, options.cases)):
+        parser.error("client mode needs --port, --ca and --cases")
     try:
-        sys.exit(1 if asyncio.run(main(options)) else 0)
+        result = asyncio.run(server_main(options) if options.server else main(options))
+        sys.exit(1 if result else 0)
     except (AssertionError, asyncio.TimeoutError, ConnectionError) as error:
         print(str(error), file=sys.stderr, flush=True)
         sys.exit(1)

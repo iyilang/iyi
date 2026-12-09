@@ -55,7 +55,10 @@ skip_or_fail() {
 }
 
 HAS_CURL=0
-if [ -z "${H3_CURL:-}" ]; then
+if [ -n "${H3_PEERS_ONLY:-}" ]; then
+  case "$H3_PEERS_ONLY" in S[1-9]) ;; *) echo "invalid H3_PEERS_ONLY: $H3_PEERS_ONLY"; exit 1 ;; esac
+  echo "SKIP: C1 through C7 and N1: H3_PEERS_ONLY=$H3_PEERS_ONLY"
+elif [ -z "${H3_CURL:-}" ]; then
   skip_or_fail curl 'C1 through C7 and N1' 'H3_CURL is unset'
 elif ! command -v "$H3_CURL" >/dev/null 2>&1; then
   skip_or_fail curl 'C1 through C7 and N1' "H3_CURL is unavailable: $H3_CURL"
@@ -71,11 +74,11 @@ fi
 
 HAS_AIOQUIC=0
 if [ -z "${QUIC_PYTHON:-}" ]; then
-  skip_or_fail aioquic 'A1 through A10 including A5L, R1 through R7, N2 and N3' 'QUIC_PYTHON is unset'
+  skip_or_fail aioquic 'A1 through A10 including A5L, R1 through R7, S1 through S9 and N2 through N4' 'QUIC_PYTHON is unset'
 elif ! command -v "$QUIC_PYTHON" >/dev/null 2>&1; then
-  skip_or_fail aioquic 'A1 through A10 including A5L, R1 through R7, N2 and N3' "QUIC_PYTHON is unavailable: $QUIC_PYTHON"
+  skip_or_fail aioquic 'A1 through A10 including A5L, R1 through R7, S1 through S9 and N2 through N4' "QUIC_PYTHON is unavailable: $QUIC_PYTHON"
 elif ! run_deadline 10 'aioquic version' "$QUIC_PYTHON" -c 'import aioquic, pylsqpack; import aioquic.h3.connection; print(aioquic.__version__ + " pylsqpack " + pylsqpack.__version__)' >"$WORK/aioquic.version" 2>&1; then
-  skip_or_fail aioquic 'A1 through A10 including A5L, R1 through R7, N2 and N3' "$QUIC_PYTHON cannot import aioquic HTTP/3 and pylsqpack"
+  skip_or_fail aioquic 'A1 through A10 including A5L, R1 through R7, S1 through S9 and N2 through N4' "$QUIC_PYTHON cannot import aioquic HTTP/3 and pylsqpack"
 else
   HAS_AIOQUIC=1
   printf 'aioquic: '
@@ -93,6 +96,7 @@ mkdir -p "$WORK/pki"
   printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = localhost\n' >leaf.cnf
   printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' >leaf.ext
   run_deadline 30 'CA generation' "$OPENSSL" req -x509 -config ca.cnf -extensions ca -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30
+  run_deadline 30 'wrong CA generation' "$OPENSSL" req -x509 -config ca.cnf -extensions ca -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout other-ca.key -out other-ca.pem -days 30
   run_deadline 30 'leaf key generation' "$OPENSSL" req -new -config leaf.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout leaf.key -out leaf.csr
   run_deadline 30 'leaf signing' "$OPENSSL" x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 20 -extfile leaf.ext
 ) >"$WORK/pki.log" 2>&1 || {
@@ -172,6 +176,56 @@ PY
     cat "$WORK/server.out" "$WORK/server.err"
     return 1
   fi
+}
+
+start_aio_server() {
+  local label="$1" deadline
+  rm -f "$WORK/stop" "$WORK/server.out" "$WORK/server.err"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/http3_interop.py" --server --cert "$WORK/pki/leaf.pem" --key "$WORK/pki/leaf.key" --stop-file "$WORK/stop" >"$WORK/server.out" 2>"$WORK/server.err" &
+  PEER_PID=$!
+  deadline=$((SECONDS + 15))
+  while ! grep -q '^PORT [0-9][0-9]*$' "$WORK/server.out"; do
+    if ! kill -0 "$PEER_PID" 2>/dev/null || [ "$SECONDS" -ge "$deadline" ]; then
+      echo "$label: aioquic server failed to print its port"
+      cat "$WORK/server.out" "$WORK/server.err"
+      return 1
+    fi
+    sleep 0.1
+  done
+  H3_PORT="$(awk '/^PORT / {print $2; exit}' "$WORK/server.out")"
+}
+
+stop_aio_server() {
+  local label="$1" expected_after="$2" expected_goaway="${3:-1}" deadline
+  : >"$WORK/stop"
+  deadline=$((SECONDS + 15))
+  while kill -0 "$PEER_PID" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "$label: aioquic server did not stop within 15 seconds"
+      cat "$WORK/server.out" "$WORK/server.err"
+      return 1
+    fi
+    sleep 0.1
+  done
+  if ! wait "$PEER_PID"; then
+    PEER_PID=''
+    echo "$label: aioquic server failed"
+    cat "$WORK/server.out" "$WORK/server.err"
+    return 1
+  fi
+  PEER_PID=''
+  python3 - "$WORK/server.out" "$expected_after" "$expected_goaway" <<'PY'
+import json
+from pathlib import Path
+import sys
+lines = [line[13:] for line in Path(sys.argv[1]).read_text().splitlines() if line.startswith("SERVER_STATS ")]
+if len(lines) != 1:
+    raise SystemExit("missing or duplicated SERVER_STATS")
+stats = json.loads(lines[0])
+print("SERVER_STATS " + json.dumps(stats, sort_keys=True))
+if stats["goaway_sent"] != int(sys.argv[3]) or stats["after_goaway_streams"] != int(sys.argv[2]):
+    raise SystemExit("S8: aioquic GOAWAY or post-GOAWAY stream count differs")
+PY
 }
 
 hash_of() { shasum -a 256 "$1" | awk '{print $1}'; }
@@ -282,13 +336,46 @@ PY
   return "$failed"
 }
 
+run_iyi_client_cases() {
+  local label="$1" binary="$2" failed=0 cases='S1,S2,S3,S4,S5,S6,S7,S8,S9' deadline=360
+  local expected_goaway=1
+  if [ -n "${H3_PEERS_ONLY:-}" ]; then
+    cases="$H3_PEERS_ONLY"
+    deadline=30
+    [ "$cases" = S8 ] || expected_goaway=0
+  fi
+  echo "== $label iyi client against aioquic: $cases"
+  start_aio_server "$label iyi client" || return 1
+  run_deadline "$deadline" "$label iyi client cases" "$binary" client "$WORK/pki" "$H3_PORT" "$cases" || failed=1
+  stop_aio_server "$label iyi client" 0 "$expected_goaway" || failed=1
+  return "$failed"
+}
+
+if [ -n "${H3_PEERS_ONLY:-}" ]; then
+  if [ "$HAS_AIOQUIC" != 1 ]; then
+    echo "SKIP: $H3_PEERS_ONLY requires aioquic"
+    exit 0
+  fi
+  echo "SKIP: all cases except $H3_PEERS_ONLY"
+  build_peer plain
+  run_iyi_client_cases plain "$WORK/plain"
+  echo 'ALL CHECKS PASSED'
+  exit 0
+fi
+
 failed=0
 build_peer plain
 if [ "$HAS_CURL" = 1 ]; then run_curl_cases plain "$WORK/plain" || failed=1; fi
-if [ "$HAS_AIOQUIC" = 1 ]; then run_aio_cases plain "$WORK/plain" || failed=1; fi
+if [ "$HAS_AIOQUIC" = 1 ]; then
+  run_aio_cases plain "$WORK/plain" || failed=1
+  run_iyi_client_cases plain "$WORK/plain" || failed=1
+fi
 build_peer release --release
 if [ "$HAS_CURL" = 1 ]; then run_curl_cases release "$WORK/release" || failed=1; fi
-if [ "$HAS_AIOQUIC" = 1 ]; then run_aio_cases release "$WORK/release" || failed=1; fi
+if [ "$HAS_AIOQUIC" = 1 ]; then
+  run_aio_cases release "$WORK/release" || failed=1
+  run_iyi_client_cases release "$WORK/release" || failed=1
+fi
 
 if [ "$HAS_CURL" = 1 ]; then
   echo '== N1: response FIN suppressed'
@@ -373,6 +460,35 @@ PY
     echo 'N3: missing length check rejected at R3: mismatched content-length was answered'
   fi
   stop_peer N3
+
+  echo '== N4: client ignores GOAWAY'
+  mkdir -p "$WORK/broken-goaway/std"
+  python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-goaway/std/http3.iyi" "$REPO/src/std/http3_session.iyi" "$WORK/broken-goaway/std/http3_session.iyi" <<'PY'
+from pathlib import Path
+import sys
+adapter = Path(sys.argv[1]).read_text()
+session = Path(sys.argv[3]).read_text()
+old_adapter = '    unless @connection.session.may_request?\n      return Http3Error.new(Http3Error::REQUEST_REJECTED, "the connection is going away", false, false, true)\n    end\n'
+old_session = '    unless may_request?\n      return Http3Error.new(Http3Error::REQUEST_REJECTED, "connection is going away", false, false, true)\n    end\n'
+if adapter.count(old_adapter) != 1 or session.count(old_session) != 1:
+    raise SystemExit('N4: GOAWAY mutation sites missing or ambiguous')
+Path(sys.argv[2]).write_text(adapter.replace(old_adapter, ''))
+Path(sys.argv[4]).write_text(session.replace(old_session, ''))
+PY
+  IYI_PATH="$WORK/broken-goaway${PSEP}$IYI_PATH" build_peer broken-goaway-peer
+  start_aio_server N4
+  if run_deadline 40 N4 "$WORK/broken-goaway-peer" client "$WORK/pki" "$H3_PORT" S8 >"$WORK/n4.out" 2>&1; then
+    echo 'N4: S8 accepted a client ignoring GOAWAY'
+    failed=1
+  elif ! grep -qxF 'S8: a request was sent after GOAWAY' "$WORK/n4.out"; then
+    echo 'N4: S8 failed at the wrong assertion'
+    cat "$WORK/n4.out"
+    failed=1
+  else
+    cat "$WORK/n4.out"
+    echo 'N4: ignored GOAWAY rejected at S8: a request was sent after GOAWAY'
+  fi
+  stop_aio_server N4 1 || failed=1
 fi
 [ "$failed" = 0 ] || exit 1
 echo 'ALL CHECKS PASSED'

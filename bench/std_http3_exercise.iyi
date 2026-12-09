@@ -1720,7 +1720,6 @@ end
 
 def upload_application(request : Request, probe : UploadProbe) : Response
   if request.path == "/limit"
-    probe.limit_read = 0_i64
     reader = request.body_io
     total = 0_i64
     while true

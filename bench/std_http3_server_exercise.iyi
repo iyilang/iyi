@@ -31,7 +31,7 @@ def quic_settings : QuicSettings
   quic
 end
 
-# The stage-one compiler must encounter raw server TLS signing before client signing.
+# Declared before any def that reaches TLS signing through a client: stage one types defs in declaration order and refuses `variable 'k' already declared` otherwise (local://stage-one-uninitialized-defect.md). Never called.
 def stage_one_server(server_tls : TlsServerConfig, quic : QuicSettings) : Nil
   server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
   return if server.is_a?(SocketError)
@@ -93,9 +93,10 @@ def response_for(request : Request, probe : ServerProbe) : Response
   when "/echo"
     Response.new(200, request.body)
   when "/large"
-    bytes = pattern(307200)
+    bytes = pattern(524288)
     Response.new(200, String.new(bytes, 0, bytes.size))
-  when "/retire"
+  when "/answer-now"
+    # Answers once the client has seen the request FIN acknowledged, so the unread upload is buffered with its FIN.
     count = probe.calls
     deadline = now_ms + 2000_i64
     while probe.permit < count && now_ms < deadline
@@ -350,6 +351,7 @@ def buffered_cap_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Ni
   puts "F35 buffered cap: 2147483648 declared bytes promptly rejected 413; next connection 200: PASS"
 end
 
+# The answer is 512 KiB because the send buffer takes 256 KiB and the 64 KiB stream window frees another 64 KiB as it is acked: a 300 KiB answer is buffered whole and never parks, so reverting the early stop could not fail it.
 def early_response_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
   puts "== F28 early stop"
   settings = Http3Settings.new
@@ -390,8 +392,8 @@ def early_response_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : 
         check(sent < 2097152, "F28: upload finished instead of being stopped")
         response = RawResponse.new
         read_response(request, response, false)
-        expected = pattern(307200)
-        check(response.ended && response.statuses.size == 1 && response.statuses[0] == 200 && SHA256.hexdigest(String.new(response.bytes, 0, response.bytes.size)) == SHA256.hexdigest(String.new(expected, 0, expected.size)), "F28: early 300 KiB response was not byte-exact")
+        expected = pattern(524288)
+        check(response.ended && response.statuses.size == 1 && response.statuses[0] == 200 && SHA256.hexdigest(String.new(response.bytes, 0, response.bytes.size)) == SHA256.hexdigest(String.new(expected, 0, expected.size)), "F28: early 512 KiB response was not byte-exact")
         check(now_ms - started < 3000_i64, "F28: upload and response exceeded 3000 ms")
         timer.cancel_children
         0
@@ -400,7 +402,7 @@ def early_response_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : 
     end
     0
   end
-  puts "F28 early stop: upload stopped 0x100 before reading; 300 KiB exact response within 3000 ms: PASS"
+  puts "F28 early stop: upload stopped 0x100 before reading; 512 KiB exact response within 3000 ms: PASS"
 end
 
 def retired_upload_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
@@ -431,7 +433,7 @@ def retired_upload_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : 
         body = pattern(65536)
         count = 0
         while count < 6
-          request = raw_post(transport, session, "/retire", 65536_i64, false)
+          request = raw_post(transport, session, "/answer-now", 65536_i64, false)
           check(request.stream.write(Http3Frames.frame(Http3Frames::DATA, body)).nil?, "F16: request DATA write failed")
           check(request.stream.finish.nil?, "F16: request FIN failed")
           check(transport.drain(1500) == true, "F16: request DATA and FIN were not acknowledged")

@@ -107,8 +107,16 @@ if name == 'early-stop':
     old = '''        if @settings.stream_bodies && !reader.finished? && response.writer.nil?
           exchange.stop(Http3Error::NO_ERROR)
         end
+        answer(exchange, response, method == "HEAD")
+        if @settings.stream_bodies && !reader.finished? && !response.writer.nil?
+          exchange.stop(Http3Error::NO_ERROR)
+        end
 '''
-    new = ''
+    new = '''        answer(exchange, response, method == "HEAD")
+        if @settings.stream_bodies && !reader.finished?
+          exchange.stop(Http3Error::NO_ERROR)
+        end
+'''
 else:
     old = '''    if declared && declared > limit
       exchange.stop(Http3Error::NO_ERROR)

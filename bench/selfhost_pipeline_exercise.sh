@@ -2085,8 +2085,10 @@ decl_run() {
   "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.decl$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
     --pipeline typed --probe-phase > "$WORK/$fixture.decl.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
-    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.decl$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.decl.log"; then
-      echo "decisive: $fixture refused: $(grep '^iyi-compile-native: ' "$WORK/$fixture.decl.log" | head -1 | cut -c1-160)"
+    # A refusal by name: the driver's `iyi-compile-native:` line, or a type error the port reports as hosted does
+    # (`Error: ...`, as port_refusal in bench/lib/mutation.sh reads refuse_port).
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.decl$EXE" ] && grep -Eq '^(iyi-compile-native|Error): ' "$WORK/$fixture.decl.log"; then
+      echo "decisive: $fixture refused: $(grep -E '^(iyi-compile-native|Error): ' "$WORK/$fixture.decl.log" | head -1 | cut -c1-160)"
       return 1
     fi
     return 2

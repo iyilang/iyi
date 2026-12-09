@@ -158,6 +158,70 @@ def run_handshake(directory : String, scenario : String) : Nil
   puts "#{scenario} passed"
 end
 
+def run_unidirectional(client : QuicCore, server : QuicCore, now : Int64) : Nil
+  client_id = client.open_stream(false)
+  server_id = server.open_stream(false)
+  check(client_id.is_a?(UInt64) && server_id.is_a?(UInt64), "open unidirectional streams")
+  return unless client_id.is_a?(UInt64) && server_id.is_a?(UInt64)
+  from_client = Bytes.new(4096) { |i| (i % 239).to_u8 }
+  from_server = Bytes.new(3072) { |i| ((i * 7) % 251).to_u8 }
+  check(client.write(client_id, from_client) == from_client.size, "write client unidirectional stream")
+  check(server.write(server_id, from_server) == from_server.size, "write server unidirectional stream")
+  check(client.finish(client_id).nil? && server.finish(server_id).nil?, "finish unidirectional streams")
+  client_accepted = nil.as(UInt64?)
+  server_accepted = nil.as(UInt64?)
+  at_client = [] of UInt8
+  at_server = [] of UInt8
+  client_fin = false
+  server_fin = false
+  deadline = now + 8000000000_i64
+  while now < deadline && !(client_fin && server_fin)
+    now = now + 10000_i64
+    client.service(now)
+    packets = [] of Array(UInt8)
+    client.transmit(now, packets)
+    packets.each { |packet| server.receive(bytes(packet), "127.0.0.1", 1234, now) }
+    server.service(now)
+    packets = [] of Array(UInt8)
+    server.transmit(now, packets)
+    packets.each { |packet| client.receive(bytes(packet), "127.0.0.1", 443, now) }
+    unless client_accepted
+      id = client.accept_stream
+      raise id.message if id.is_a?(QuicError)
+      client_accepted = id if id
+    end
+    unless server_accepted
+      id = server.accept_stream
+      raise id.message if id.is_a?(QuicError)
+      server_accepted = id if id
+    end
+    id = client_accepted
+    if id && !client_fin
+      data = client.read(id, 8192)
+      raise data.message if data.is_a?(QuicError)
+      if data
+        client_fin = data.empty?
+        data.each { |byte| at_client << byte }
+      end
+    end
+    id = server_accepted
+    if id && !server_fin
+      data = server.read(id, 8192)
+      raise data.message if data.is_a?(QuicError)
+      if data
+        server_fin = data.empty?
+        data.each { |byte| at_server << byte }
+      end
+    end
+    sleep(0)
+  end
+  check(client_accepted == server_id && server_accepted == client_id, "accept unidirectional stream IDs")
+  check(client_fin && server_fin && at_client.size == from_server.size && at_server.size == from_client.size, "unidirectional streams incomplete")
+  at_client.each_with_index { |byte, i| check(byte == from_server[i], "server unidirectional bytes differ") }
+  at_server.each_with_index { |byte, i| check(byte == from_client[i], "client unidirectional bytes differ") }
+  puts "unidirectional streams passed"
+end
+
 def run_stream_smoke(directory : String, loss : Bool) : Nil
   client_config = TlsConfig.new
   client_config.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -284,6 +348,7 @@ def run_stream_smoke(directory : String, loss : Bool) : Nil
     check(finished && echoed.size == payload.size, "echo incomplete")
     echoed.each_with_index { |byte, i| check(byte == payload[i], "echo bytes differ") }
     current = server
+    run_unidirectional(client, current, now) if !loss && current
     if loss && current
       check(dropped > 0, "drop schedule did not drop a datagram")
       check(client.stats.packets_lost + current.stats.packets_lost > 0_u64, "loss was not detected")

@@ -57,6 +57,11 @@ pub class TypeNodeHost < Visitor
     raise("TypeNodeHost#child_type is implemented by MainVisitor")
   end
 
+  # Whether the branch being typed is one the type filters left unreachable.
+  def dead? : Bool
+    raise("TypeNodeHost#dead? is implemented by MainVisitor")
+  end
+
   def refuse(node : ASTNode, message : String) : Bool
     raise("TypeNodeHost#refuse is implemented by MainVisitor")
   end

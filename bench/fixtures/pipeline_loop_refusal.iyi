@@ -1,0 +1,86 @@
+# A loop's variables widen as the loop repeats. Hosted types the body once, at the
+# types before the loop, and widens through bindings: whatever the narrow types
+# already satisfy is accepted, so each shape below builds and runs.
+def size_of(a : Array(Int32 | String)) : Int32
+  a.size
+end
+
+# An array of the narrow type handed to a parameter of the wide one.
+def call_arg(n : Int32) : Int32
+  x = 1
+  total = 0
+  i = 0
+  while i < n
+    total += size_of([x])
+    x = "s" if i == 1
+    i += 1
+  end
+  total
+end
+
+# A return the declared union admits at every width.
+def union_return(n : Int32) : Int32 | String
+  x = 1
+  i = 0
+  while i < n
+    return x if i == 5
+    x = "s" if i == 1
+    i += 1
+  end
+  x
+end
+
+# A case on a variable that gains its second type on a later pass.
+def widening_case(n : Int32) : Int32
+  x = 1
+  sum = 0
+  i = 0
+  until i >= n
+    case x
+    when Int32  then sum += x + 1
+    when String then sum += x.size
+    end
+    x = "ab" if i == 0
+    i += 1
+  end
+  sum
+end
+
+# Nested loops, the inner one widening the variable the outer one reads.
+def nested(n : Int32) : Int32
+  x = 1
+  sum = 0
+  i = 0
+  while i < n
+    j = 0
+    while j < 2
+      sum += x.to_s.size
+      x = "abc" if j == 1
+      j += 1
+    end
+    i += 1
+  end
+  sum
+end
+
+# `loop do`, a block, with a `next` value.
+def in_loop(n : Int32) : Int32
+  x = 1
+  i = 0
+  sizes = [1, 2, 3].map do |e|
+    next e if e == 1
+    e * 2
+  end
+  loop do
+    break if i >= n
+    i += size_of([x])
+    x = "s"
+  end
+  i + sizes.sum
+end
+
+puts call_arg(3)
+puts union_return(3)
+puts widening_case(3)
+puts nested(2)
+puts in_loop(3)

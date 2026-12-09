@@ -1,0 +1,14 @@
+# As pipeline_loop_refusal_broken, in `loop do`.
+def f(n : Int32) : Array(Int32 | String)
+  x = 1
+  i = 0
+  loop do
+    break if i >= n
+    return [x] if i == 5
+    x = "s" if i == 1
+    i += 1
+  end
+  [x]
+end
+
+puts f(2).size

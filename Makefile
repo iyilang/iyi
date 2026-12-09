@@ -258,8 +258,11 @@ check_llvm_config = $(eval \
 # `crystal` and nothing called `iyi` is a confusing way to build iyi.
 all: crystal iyi iyi-fetch
 
-.PHONY: test
-test: spec ## Run tests
+.PHONY: test iyi_test
+test: spec iyi_test ## Run tests
+
+iyi_test: $(O)/iyi$(EXE) ## Run iyi's own tests (test/)
+	$(O)/iyi$(EXE) test test/
 
 .PHONY: spec
 spec: std_spec primitives_spec compiler_spec

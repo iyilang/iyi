@@ -1,0 +1,19 @@
+# An instance variable written with a value built from a declared local before a later write widens the local: hosted
+# checks the write when it is typed, with what the local holds there, and refuses `Box(Int32)` for
+# `@b : Box(Int32 | String)`; the later write does not take the refusal back.
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+class K
+  @b : Box(Int32 | String)
+
+  def initialize
+    c : Int32 | String = 1
+    @b = Box.new(c)
+    c = "s"
+  end
+end
+
+K.new

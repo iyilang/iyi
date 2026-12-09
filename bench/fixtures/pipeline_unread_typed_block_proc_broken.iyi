@@ -1,0 +1,7 @@
+# Broken: a forwarded proc takes a String where the unread block parameter yields an Int32.
+def typed(&block : Int32 -> Int32) : Int32
+  1
+end
+
+pr = ->(a : String) { a }
+puts typed(&pr)

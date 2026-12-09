@@ -1,0 +1,78 @@
+# Literals and proc literals that hold a value with no type, in a block a narrowed-out `is_a?` branch writes and
+# in the callee flow after the yield that block leaves unbound. Their expansions name the value (`[t, t]` is
+# `Array(typeof(t, t))`), and hosted builds the program: an untyped element is no error there.
+abstract class DutTy
+end
+
+class DutMod < DutTy
+  def v : Int32
+    1
+  end
+end
+
+class DutMod2 < DutMod
+end
+
+class DutUnres < DutTy
+  def v : Int32
+    9
+  end
+end
+
+def dut_pick(n : Int32) : DutMod
+  n > 5 ? DutMod2.new : DutMod.new
+end
+
+def dut_y(n : Int32, &)
+  yield n
+end
+
+# `r` has no type when the yielded block is the narrowed-out one, also after the `if`s an `||=` and an early
+# return make.
+def dut_after(n : Int32, &)
+  r = yield n
+  a = [r, 1]
+  h = {r => [r]}
+  s = "<#{r}>"
+  e = [] of typeof(r)
+  b = Array(typeof(r)).new
+  x = nil
+  x ||= r
+  p, q = r, r
+  pr = -> { {r => 1} }
+  tu = {r, r}
+  nt = {k: r}
+  rg = r..r
+  return 0 if n > 100
+  w = r.to_s
+  puts "#{a.size} #{h.size} #{s} #{e.size} #{b.size} #{x} #{p + q} #{pr.call.size} #{tu.size} #{nt[:k]} #{rg.size} #{w}"
+  n
+end
+
+def dut_block(t : DutTy) : Int32
+  if t.is_a?(DutUnres)
+    dut_y(1) { |i| [t, t] }
+    dut_y(1) { |i| [t.v, i] }
+    dut_y(1) { |i| [[t], [t.v]] }
+    dut_y(1) { |i| {t => i} }
+    dut_y(1) { |i| {i => t.v} }
+    dut_y(1) { |i| "a#{t}b" }
+    dut_y(1) { |i| Array(typeof(t)).new }
+    dut_y(1) { |i| [] of typeof(t) }
+    dut_y(1) { |i| StaticArray(typeof(t), 2) }
+    dut_y(1) { |i| i.as(typeof(t)) }
+    dut_y(1) { |i| x = nil; x ||= t }
+    dut_y(1) { |i| a, b = t, t }
+    dut_y(1) { |i| {t, t} }
+    dut_y(1) { |i| {a: t, b: i} }
+    dut_y(1) { |i| t..t }
+    dut_y(1) { |i| -> { t } }
+    dut_y(1) { |i| x = t; -> { x } }
+    dut_y(1) { |i| -> { [t, 1] } }
+    dut_y(1) { |i| -> { t.v + i } }
+    dut_after(1) { |i| t.v + i }
+  end
+  dut_after(2) { |i| i } + 3
+end
+
+puts dut_block(dut_pick(3))

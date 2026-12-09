@@ -702,6 +702,22 @@ class H3Exchange
     wake
   end
 
+  # Publish a send failure before interrupting the response reader.
+  def fail_send(error : Http3Error) : Nil
+    @failure = error if @failure.nil?
+    reset(Http3Error::REQUEST_CANCELLED)
+  end
+
+  # A peer may refuse an upload while leaving its response direction open.
+  def fail_stopped_send : Nil
+    if code = @stream.stop_code
+      unless code == Http3Error::NO_ERROR
+        unprocessed = code == Http3Error::REQUEST_REJECTED && !@message.final_seen?
+        fail_send(Http3Error.new(code, "the server stopped the request upload", false, true, unprocessed))
+      end
+    end
+  end
+
   # Reads or resumes the message once and folds what it produced into this
   # exchange. Returns the error or cancellation that ended the step, or nil when
   # the step made progress.
@@ -1060,7 +1076,7 @@ pub class Http3Client
       unless @connection.session.goaway_received.nil?
         return Http3Error.new(Http3Error::REQUEST_REJECTED, "request was not processed before GOAWAY", false, true, true)
       end
-      return Http3Error.new(opened.code, opened.message)
+      return @connection.close_error(opened.message)
     end
     message = @connection.session.own_request(opened.id, method == "HEAD")
     return message if message.is_a?(Http3Error)
@@ -1079,6 +1095,7 @@ pub class Http3Client
         exchange.reset(Http3Error::REQUEST_CANCELLED)
         answer = Http3Error.new(Http3Error::REQUEST_CANCELLED, "HTTP/3 response head is larger than max_field_section_size", false)
       else
+        exchange.reset(Http3Error::REQUEST_CANCELLED)
         answer = head
       end
       0
@@ -1156,26 +1173,56 @@ pub class Http3Client
   end
 
   # The head, then the request body on the stream, then its end. A string goes in
-  # one piece; an IyiIO is read and sent as it comes. A refused head sends no
-  # body: the response read reports the stream's error.
+  # one piece; an IyiIO is read and sent as it comes. Send failures interrupt the
+  # response reader, except an upload stopped with NO_ERROR for an early response.
   private def send_body(exchange : H3Exchange, fields : Array(HeaderField), body : String | IyiIO) : Nil
-    return unless exchange.write_head(fields).nil?
+    written = exchange.write_head(fields)
+    if written.is_a?(Http3Error)
+      exchange.fail_send(written)
+      return
+    elsif !written.nil?
+      exchange.fail_stopped_send
+      return
+    end
     exchange.arm_response(@connection.settings.response_timeout_ms)
     if body.is_a?(String)
-      exchange.write_body(body) unless body.empty?
+      unless body.empty?
+        sent = exchange.write_body(body)
+        unless sent.is_a?(Int32)
+          exchange.fail_stopped_send
+          return
+        end
+      end
     else
+      declared = nil.as(Int64?)
+      fields.each do |field|
+        declared = HTTP.content_length(field.value) if field.name == "content-length"
+      end
       while true
         piece = body.read_bytes(16384)
         break if piece.empty?
-        break unless exchange.write_body(piece).is_a?(Int32)
+        if declared && piece.bytesize.to_i64 > declared - exchange.body_sent
+          exchange.fail_send(Http3Error.new(nil, "the request body does not match its content-length", false))
+          return
+        end
+        sent = exchange.write_body(piece)
+        unless sent.is_a?(Int32)
+          exchange.fail_stopped_send
+          return
+        end
+      end
+      if declared && exchange.body_sent != declared
+        exchange.fail_send(Http3Error.new(nil, "the request body does not match its content-length", false))
+        return
       end
     end
-    exchange.finish
+    exchange.fail_stopped_send unless exchange.finish.nil?
     nil
   end
 
   # The response from the head: the fields without pseudo-headers, the lines of
   # each repeated field kept apart (as Set-Cookie needs), and the body reader.
+  # Final status codes 600 through 999 are returned to the caller unchanged.
   private def response_for(head : Http3Head, target : String, reader : BodyReader) : Response
     headers = {} of String => String
     repeated = {} of String => Array(String)

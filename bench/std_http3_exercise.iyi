@@ -135,6 +135,87 @@ def application(request : Request, arrivals : Arrivals) : Response
   end
 end
 
+{% if flag?(:h3_probe) %}
+  # Exercise-only (built with -D h3_probe): the state each request's handler saw.
+  class BoundsSamples
+    getter states : Array(Array(Int32))
+
+    def initialize
+      @states = [] of Array(Int32)
+    end
+
+    def add(state : Array(Int32)) : Nil
+      @states << state
+    end
+
+    def reset : Nil
+      @states = [] of Array(Int32)
+    end
+  end
+
+  # The one connection's state once its requests have ended: none in flight, no
+  # exchange registered, and the same state on two polls in a row, so its request
+  # and handler tasks have finished as well. Fails if that does not happen in 2000 ms.
+  def settled_state(server : Http3Server) : Array(Int32)
+    deadline = Time.monotonic.total_milliseconds.to_i64 + 2000_i64
+    previous = [-1, -1, -1]
+    while Time.monotonic.total_milliseconds.to_i64 < deadline
+      states = server.probe_connections
+      if states.size == 1 && server.stats.in_flight == 0_i64 && states[0][0] == 0
+        return states[0] if states[0] == previous
+        previous = states[0]
+      else
+        previous = [-1, -1, -1]
+      end
+      sleep(5)
+    end
+    check(false, "bounds: the connection did not settle within 2000 ms")
+    [-1, -1, -1]
+  end
+
+  # 200 sequential GETs on one connection. After a warm-up request has settled, the
+  # connection's exchanges, tasks and retained uni streams are recorded. Inside each
+  # request the handler records what it sees. After the 200, they must be back where
+  # they started, and every request must have seen the same state.
+  def bounds_sequential(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
+    puts "== bounds: 200 sequential requests on one connection"
+    server = Http3Server.bind("127.0.0.1", 0, server_tls, Http3Settings.new, quic)
+    raise server.message if server.is_a?(SocketError)
+    samples = BoundsSamples.new
+    group do |g|
+      g.spawn(unit: :same) do
+        result = server.serve(connections: 1) do |request|
+          states = server.probe_connections
+          samples.add(states[0]) unless states.empty?
+          Response.new(200, "bounds")
+        end
+        check(!result.is_a?(Cancelled), "bounds: server cancelled")
+        0
+      end
+      result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+        checked(client.get("/bounds"), "bounds: warm-up request failed")
+        base = settled_state(server)
+        samples.reset
+        200.times do
+          response = checked(client.get("/bounds"), "bounds: sequential request failed")
+          check(response.status == 200, "bounds: sequential request answered #{response.status}")
+        end
+        final = settled_state(server)
+        check(samples.states.size == 200, "bounds: #{samples.states.size} of 200 requests reached the handler")
+        inside = base[1] + 2
+        samples.states.each do |state|
+          check(state[0] == 1 && state[1] == inside && state[2] == base[2], "bounds: inside a request the state was #{state.inspect}, expected [1, #{inside}, #{base[2]}]")
+        end
+        check(final[0] == base[0] && final[1] == base[1] && final[2] == base[2], "bounds: after 200 requests the state was #{final.inspect}, not #{base.inspect}")
+        puts "bounds, 200 sequential requests on one connection: exchanges #{base[0]} -> #{final[0]}, tasks #{base[1]} -> #{final[1]} (inside each request #{inside}), retained uni streams #{base[2]} -> #{final[2]}, in flight 0 -> 0 after 200 requests: PASS"
+        nil
+      end
+      check(!result.is_a?(QuicError), "bounds: the client connection failed")
+      0
+    end
+  end
+{% end %}
+
 def run(directory : String) : Nil
   client_tls = TlsConfig.new
   client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -247,6 +328,9 @@ def run(directory : String) : Nil
   client_writer_parked(server_tls, client_tls, "server closes")
   client_writer_parked(server_tls, client_tls, "idle timeout")
   goaway_wake_section(server_tls, client_tls)
+  {% if flag?(:h3_probe) %}
+    bounds_sequential(server_tls, client_tls, quic)
+  {% end %}
 end
 
 # Sixteen tasks inside one connection each request /barrier/16, which answers only

@@ -230,6 +230,29 @@ job_full() {
   check_full "$name"
 }
 
+# The bounds check on the probe build's output: the section ran and its line passed.
+check_probe() {
+  local name="$1"
+  if ! grep -qF '== bounds: 200 sequential requests on one connection' "$WORK/$name.out"; then
+    echo "$name output lacks the bounds section"
+    cat "$WORK/$name.out"
+    return 1
+  fi
+  if ! grep -qE '^bounds, 200 sequential requests on one connection: exchanges [0-9]+ -> [0-9]+, tasks [0-9]+ -> [0-9]+ \(inside each request [0-9]+\), retained uni streams [0-9]+ -> [0-9]+, in flight 0 -> 0 after 200 requests: PASS$' "$WORK/$name.out"; then
+    echo "$name output lacks the bounds check"
+    cat "$WORK/$name.out"
+    return 1
+  fi
+  return 0
+}
+
+# The probe build's job: the full run and its checks, then the bounds check.
+job_probe() {
+  local name="$1" binary="$2"
+  job_full "$name" "$binary" || return 1
+  check_probe "$name"
+}
+
 # A broken copy's job: it must fail, and its output must carry the named assertion.
 job_negative() {
   local name="$1" binary="$2" fragment="$3" success="$4" header="$5" status
@@ -257,6 +280,10 @@ start_job plain job_full plain "$WORK/plain"
 JOB=release
 build_exercise release "$WORK/release" --release || abort 'release build failed'
 start_job release job_full release "$WORK/release"
+
+JOB=probe
+build_exercise probe "$WORK/probe" -D h3_probe || abort 'probe build failed'
+start_job probe job_probe probe "$WORK/probe"
 
 JOB=data
 mkdir -p "$WORK/broken/std"

@@ -212,7 +212,7 @@ def test_uni_errors : Nil
       error(result, row[5], row[0])
     end
     if mode == "reset"
-      check(session.stats.resets_received[55_u64]? == 1, "#{row[0]} statistics")
+      check(session.stats.resets_received[Http3Stats::OTHER_ERROR]? == 1_i64, "#{row[0]} statistics")
     end
   end
 
@@ -463,6 +463,144 @@ def test_qpack_decompression_errors : Nil
   end
 end
 
+def test_resource_bounds : Nil
+  puts "== stream and feedback bounds"
+  session = Http3Session.new(false)
+  i = 0
+  while i < 10000
+    id = i.to_u64 * 4_u64 + 3_u64
+    code = 10000_u64 + i.to_u64
+    ok(session.uni_input(id, [0x40_u8], false), "partial type for reset")
+    check(session.uni_reset(id, code).nil?, "unknown reset failed connection")
+    i = i + 1
+  end
+  check(session.stats.resets_received.size == 1 && session.stats.resets_received[Http3Stats::OTHER_ERROR]? == 10000_i64, "unknown reset codes were retained")
+  i = 0
+  while i < 10000
+    id = i.to_u64 * 4_u64 + 3_u64
+    type = Http3Frames.reserved(i.to_u64)
+    abandoned = session.uni_input(id, Http3Frames.encoded(type), false)
+    check(abandoned.is_a?(Http3Abandon), "unknown stream was not abandoned")
+    i = i + 1
+  end
+  check(session.retained_uni_streams == 0, "unknown streams were retained")
+
+  wide = Http3Stats.new
+  wide.connections = 2147483647_i64
+  wide.unknown_streams = 2147483647_i64
+  session = Http3Session.new(false, Http3Settings.new, wide)
+  abandoned = session.uni_input(3_u64, [0x22_u8], false)
+  check(abandoned.is_a?(Http3Abandon) && wide.connections == 2147483648_i64 && wide.unknown_streams == 2147483648_i64, "peer counters overflowed Int32")
+
+  settings = Http3Settings.new
+  settings.qpack_max_table_capacity = 1048576_u64
+  decoder = Http3Session.new(true, settings)
+  decoder.take_decoder
+  source = Encoder.new(1048576_u64)
+  check(source.apply_peer_settings(1048576_u64, 16_u64).nil?, "increment source settings")
+  ok(decoder.uni_input(6_u64, [2_u8] + as_array(source.take_encoder_stream), false), "increment source opening")
+  i = 0
+  while i < 1000
+    check(!source.insert(HeaderField.new("x-#{i}", "v")).nil?, "increment insert failed")
+    ok(decoder.uni_input(6_u64, as_array(source.take_encoder_stream), false), "increment instruction")
+    i = i + 1
+  end
+  check(decoder.pending_decoder_bytes < 10, "insert increments were not coalesced")
+  feedback = decoder.take_decoder
+  result = source.feed_decoder_stream(Bytes.new(feedback.size) { |j| feedback[j] })
+  check(!result.is_a?(QpackError) && source.known_received_count == 1000_u64, "coalesced increment changed value")
+
+  decoder = Http3Session.new(true)
+  decoder.take_decoder
+  i = 0
+  while i < 40000 && decoder.failure.nil?
+    id = i.to_u64 * 4_u64
+    message(decoder.peer_bidi(id), "feedback budget request")
+    decoder.abandon(id)
+    decoder.close_stream(id)
+    i = i + 1
+  end
+  failure = decoder.failure
+  check(!failure.nil? && failure.code == Http3Error::EXCESSIVE_LOAD, "decoder feedback budget bypassed")
+  check(decoder.pending_decoder_bytes <= Http3Session::MAX_PENDING, "decoder feedback exceeded byte budget")
+
+  decoder = Http3Session.new(true)
+  decoder.take_decoder
+  source = Encoder.new(4096_u64)
+  check(source.apply_peer_settings(4096_u64, 16_u64).nil?, "full feedback source settings")
+  ok(decoder.uni_input(6_u64, [2_u8] + as_array(source.take_encoder_stream), false), "full feedback encoder opening")
+  i = 0
+  while i < Http3Session::MAX_PENDING
+    message(decoder.peer_bidi(0_u64), "one-byte cancellation")
+    decoder.abandon(0_u64)
+    decoder.close_stream(0_u64)
+    i = i + 1
+  end
+  check(decoder.pending_decoder_bytes == Http3Session::MAX_PENDING, "feedback queue did not reach byte boundary")
+  check(!source.insert(HeaderField.new("x-boundary", "v")).nil?, "boundary insert failed")
+  full = decoder.uni_input(6_u64, as_array(source.take_encoder_stream), false)
+  check(full.is_a?(Http3Error) && full.code == Http3Error::EXCESSIVE_LOAD, "full feedback queue accepted increment")
+  check(decoder.pending_decoder_bytes == Http3Session::MAX_PENDING, "failed increment exceeded feedback budget")
+
+  settings = Http3Settings.new
+  settings.encoder_table_capacity = 1048576_u64
+  sender = Http3Session.new(false, settings)
+  peer_settings = Http3Frames.settings([{Http3Frames::SETTING_QPACK_MAX_TABLE_CAPACITY, 1048576_u64}])
+  ok(sender.uni_input(3_u64, [0_u8] + peer_settings, false), "large peer encoder table")
+  value = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789"
+  i = 0
+  while i < 1400
+    sender.encode_head(i.to_u64 * 4_u64, [HeaderField.new("x-#{i}", value)])
+    check(sender.pending_encoder_bytes <= Http3Session::MAX_PENDING, "encoder instruction budget bypassed")
+    i = i + 1
+  end
+  check(sender.pending_encoder_bytes > 40000, "encoder budget setup did not fill queue")
+end
+
+def test_receive_teardown : Nil
+  puts "== blocked receive teardown"
+  server = Http3Session.new(true)
+  server.take_decoder
+  source = Encoder.new(4096_u64)
+  check(source.apply_peer_settings(4096_u64, 32_u64).nil?, "teardown source settings")
+  i = 0
+  while i < 16
+    id = i.to_u64 * 4_u64
+    incoming = message(server.peer_bidi(id), "teardown request")
+    head = frame(Http3Frames::HEADERS, as_array(source.encode(id, get_fields + [HeaderField.new("x-wait", "value")])))
+    wire = head + frame(Http3Frames::DATA, Array(UInt8).new(5000, 1_u8))
+    waiting = events(incoming.input(wire, false), "teardown blocked request")
+    check(waiting.size == 1 && waiting[0].is_a?(Http3Blocked), "teardown request did not block")
+    check(incoming.retained_input_bytes > 0_i64, "teardown fixture retained no input")
+    server.reset_stream(id, Http3Error::REQUEST_CANCELLED)
+    check(!incoming.blocked? && incoming.retained_input_bytes == 0_i64, "blocked stream retained input after reset")
+    server.close_stream(id)
+    i = i + 1
+  end
+  feedback = server.take_decoder
+  received = source.feed_decoder_stream(Bytes.new(feedback.size) { |j| feedback[j] })
+  check(!received.is_a?(QpackError), "reset cancellation feedback rejected")
+  id = 64_u64
+  incoming = message(server.peer_bidi(id), "17th after reset")
+  head = frame(Http3Frames::HEADERS, as_array(source.encode(id, get_fields + [HeaderField.new("x-wait", "value")])))
+  waiting = events(incoming.input(head, false), "17th after reset")
+  check(waiting.size == 1 && waiting[0].is_a?(Http3Blocked), "blocked reset did not release slot")
+  ok(server.uni_input(6_u64, [2_u8] + as_array(source.take_encoder_stream), false), "encoder update after reset")
+  check(server.take_unblocked == [64_u64], "closed stream was unblocked")
+
+  client, server = pair
+  incoming = message(server.peer_bidi(0_u64), "idempotent receive stop")
+  head = client.encode_head(0_u64, get_fields + [HeaderField.new("x-stop", "value")])
+  waiting = events(incoming.input(head, false), "idempotent receive stop")
+  check(waiting.size == 1 && waiting[0].is_a?(Http3Blocked), "idempotent stop did not block")
+  server.abandon(0_u64)
+  first = server.take_decoder
+  check(!first.empty?, "receive stop omitted cancellation")
+  server.reset_stream(0_u64, Http3Error::REQUEST_CANCELLED)
+  server.close_stream(0_u64)
+  check(server.take_decoder.empty?, "receive teardown sent multiple cancellations")
+end
+
 def test_request_errors : Nil
   puts "== request stream error table"
   request = static_head(get_fields)
@@ -668,6 +806,8 @@ end
 
 test_basic_messages
 test_dynamic_messages
+test_receive_teardown
+test_resource_bounds
 test_block_and_cancel
 test_qpack_decompression_errors
 test_request_errors

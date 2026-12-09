@@ -2537,10 +2537,10 @@ if [ "$decl_baseline" -eq 1 ]; then
     '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleInstanceType)' \
     -- decl_mutation lower_generic_module_is_a 33 || status=1
   # A Base+ narrowed by a module a generic class includes holds Gb itself; a call looks each member up on its own (hosted
-  # call.cr lookup_matches_in(UnionType), Gb over its including types in Gb's place, Hb(Int8) alone too); the classes of
-  # the narrowed value merge into Base+.class (a generic instance's virtual metaclass devirtualizes to its own); a metaclass id is stored into a union (`Int32 |
-  # Kid.class`). A restriction `Named(T)` with a free T is met through a
-  # type's parents (restrictions.cr 1006-1013), T bound to the ancestor instance's argument.
+  # call.cr lookup_matches_in(UnionType), Gb over its including types in Gb's place, Hb(Int8) alone too), and a later
+  # instance adds its arm; a metaclass id is stored into a union (`Int32 | Kid.class`). A restriction `Named(T)` with a
+  # free T is met through a type's parents (restrictions.cr 1006-1013), T bound to the ancestor instance's argument.
+  # (The merge of the narrowed value's classes into Base+.class is held by lower_core_1's function check.)
   prove_mutation "a call on a narrowed union holding a generic class merges its members into Base+" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    TypeIntersect.union_or_nil(@program, members).as(Type)' '    @program.type_merge(members)' \
     -- decl_mutation pipeline_generic_module_late_instance 74 || status=1

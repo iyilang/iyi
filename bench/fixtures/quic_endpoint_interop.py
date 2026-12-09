@@ -270,7 +270,7 @@ def parse_stats(stdout):
     return json.loads(lines[0])
 
 
-async def iyi_client(peer):
+async def iyi_client(peer, scenario):
     with tempfile.TemporaryDirectory(prefix="iyi-quic-peer-") as tmp:
         root, cert, key = write_certificates(tmp)
         server_config, _ = configs(root, cert, key)
@@ -279,36 +279,63 @@ async def iyi_client(peer):
         def protocol(quic, stream_handler=None):
             return ObservedProtocol(quic, observer=observer, stream_handler=stream_handler)
 
-        server = await serve("127.0.0.1", 0, configuration=server_config, create_protocol=protocol)
+        retry = scenario == "iyi-client-retry"
+        server = await serve("127.0.0.1", 0, configuration=server_config, create_protocol=protocol, retry=retry)
         address = server._transport.get_extra_info("sockname")
         process = None
+        relay_transport = None
+        relay = None
         try:
+            if scenario == "iyi-client-loss":
+                relay_transport, relay, address = await open_relay(address, {"H1", "H2"})
+            roots = "-" if scenario == "iyi-client-untrusted" else str(root)
+            handshake_ms = "2000" if scenario == "iyi-client-no-padding" else "6000"
             process = await asyncio.create_subprocess_exec(
-                peer, "client", address[0], str(address[1]), "localhost", str(root), "6000",
+                peer, "client", address[0], str(address[1]), "localhost", roots, handshake_ms,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
             raw_stdout, raw_stderr = await process.communicate()
             stdout = raw_stdout.decode(errors="replace")
             stderr = raw_stderr.decode(errors="replace")
+            if scenario in ("iyi-client-untrusted", "iyi-client-no-padding"):
+                assert process.returncode != 0, f"{scenario} unexpectedly completed: {stdout!r}"
+                assert "ERROR handshake did not complete" in stdout, f"{scenario} failed for the wrong reason: {stdout!r} {stderr!r}"
+                assert "HANDSHAKE" not in stdout.splitlines(), f"{scenario} ran its client block"
+                if scenario == "iyi-client-untrusted":
+                    assert "certificat" in stdout.lower(), f"untrusted refusal did not name the certificate: {stdout!r}"
+                else:
+                    assert not observer.handshakes, "aioquic accepted an unpadded Initial"
+                print(json.dumps({"scenario": scenario, "error": stdout.strip()}, sort_keys=True), flush=True)
+                return
             if process.returncode:
-                raise AssertionError(f"iyi client exited {process.returncode}: {stdout}\\n{stderr}")
+                raise AssertionError(f"{scenario} exited {process.returncode}: {stdout}\n{stderr}")
             assert "HANDSHAKE" in stdout.splitlines(), f"iyi handshake did not complete: {stdout!r}"
             stats = parse_stats(stdout)
             assert stats["code"] == 0 and not stats["remote"] and not stats["idle"], stats
             await asyncio.wait_for(observer.terminated.wait(), timeout=10)
             assert observer.handshakes and observer.handshakes[0].alpn_protocol == ALPN, "aioquic handshake missing"
             assert observer.terminations[0].error_code == 0, observer.terminations[0]
-            print(json.dumps({"scenario": "iyi-client", "stats": stats, "peer_error_code": observer.terminations[0].error_code}, sort_keys=True), flush=True)
+            if retry:
+                assert stats["retry_received"] == 1, stats
+            if relay:
+                assert relay.drops["h1"] == 1 and relay.drops["h2"] == 1, relay.report()
+                assert stats["pto_count"] >= 1, stats
+            report = {"scenario": scenario, "stats": stats, "peer_error_code": observer.terminations[0].error_code}
+            if relay:
+                report.update(relay.report())
+            print(json.dumps(report, sort_keys=True), flush=True)
         finally:
             if process and process.returncode is None:
                 process.kill()
                 await process.wait()
+            if relay_transport:
+                relay_transport.close()
             server.close()
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["selftest", "iyi-client"])
+    parser.add_argument("mode", choices=["selftest", "iyi-client", "iyi-client-retry", "iyi-client-loss", "iyi-client-untrusted", "iyi-client-no-padding"])
     parser.add_argument("--peer")
     args = parser.parse_args()
     if args.mode == "selftest":
@@ -316,7 +343,7 @@ def main():
     else:
         if not args.peer:
             parser.error("--peer is required for iyi-client")
-        run = iyi_client(args.peer)
+        run = iyi_client(args.peer, args.mode)
     asyncio.run(asyncio.wait_for(run, timeout=SCENARIO_TIMEOUT))
 
 

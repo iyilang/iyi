@@ -348,6 +348,9 @@ class ServerPeer(QuicConnectionProtocol):
         for item in self.http.handle_event(event):
             if isinstance(item, HeadersReceived) and not item.is_trailers:
                 fields = dict(item.headers)
+                observed = {name: fields.get(name.encode(), b"").decode("utf-8", errors="replace")
+                            for name in (":method", ":path", ":authority", "alt-used")}
+                print("REQUEST_FIELDS " + json.dumps(observed, sort_keys=True), flush=True)
                 self.requests[item.stream_id] = {
                     "method": fields.get(b":method", b""),
                     "path": fields.get(b":path", b""),

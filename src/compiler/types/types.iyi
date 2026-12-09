@@ -1008,10 +1008,6 @@ pub class TypeParameter < Type
     super(program, nil, @param_name)
   end
 
-  def macro_answerable? : Bool
-    false
-  end
-
   def type_parameter? : Bool
     true
   end

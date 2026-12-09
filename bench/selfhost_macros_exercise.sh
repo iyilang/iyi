@@ -1821,12 +1821,12 @@ prove_mutation "TypeNode#[] ignores the index" "$METHODS" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# ArrayLiteral#sort_by is stable, as Crystal's sort_by is (macro_array_sort_by.iyi): elements whose block values
-# are equal keep their order. Swapping equal values too prints ["d", "a", "ee", "cc", "bb"] for hosted's
-# ["a", "d", "bb", "cc", "ee"].
+# ArrayLiteral#sort_by is stable, as Crystal's merge sort is (macro_array_sort_by.iyi): elements whose block
+# values are equal keep their order. Moving an element past equal ones reorders "a" and "d", and "bb", "cc"
+# and "ee".
 prove_mutation "ArrayLiteral#sort_by is not stable" "$INTERP" \
-  "        break if cmp >= 0" \
-  "        break if cmp > 0" \
+  "    return nil unless to - from >= 2 && sort_cmp(v[from + 1], v[from]) < 0" \
+  "    return nil unless to - from >= 2 && sort_cmp(v[from + 1], v[from]) <= 0" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

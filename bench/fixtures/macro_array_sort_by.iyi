@@ -7,6 +7,7 @@ macro array_sort_by
   puts({{ [2.5, 1, 1.5, 0].sort_by { |x| x }.stringify }})
   puts({{ ([] of Int32).sort_by { |x| x }.stringify }})
   puts({{ [9223372036854775808_u64, 1, 9223372036854775807, 10, 18446744073709551615_u64, -3].sort_by { |x| x }.stringify }})
+  puts({{ [5, 3, 9, 1, 3, 7, 2, 8, 6, 4, 0, 3, 11, 10, 14, 12, 13, 1, 2, 20, 19, 18, 17, 16, 15].sort_by { |x| x % 3 }.stringify }})
   {% item = 5 %}
   {% sorted = [3, 1, 2].sort_by { |item| item } %}
   puts({{ item }})

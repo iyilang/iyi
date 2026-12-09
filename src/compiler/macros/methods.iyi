@@ -447,24 +447,19 @@ pub class MacroMethods
   end
 
   # Whether type *a* implements type *b* (hosted `a.devirtualize.implements?(b.devirtualize)`): asked of
-  # the type when the caller keyed both nodes, else answered from the ancestors a caller supplied, and
-  # the same name implements itself; nil when none of these knows.
+  # the type when the caller keyed both nodes. Of two nodes no caller keyed (the engine's own built-in
+  # type names), the same name implements itself. Nil otherwise: a node the semantic layer did not make
+  # (a written `Kid?` or `Union(...)`) cannot be compared with a type, and the comparison is refused.
   def self.type_implements?(a : TypeNode, b : TypeNode) : Bool?
-    if (mine = a.facts) && (theirs = b.facts)
+    mine = a.facts
+    theirs = b.facts
+    if mine && theirs
       if (query = mine.implements) && theirs.type_key != 0_u64
         # Asked of the type: its nil (a shape the port cannot answer as hosted) refuses the comparison.
         return query.call(theirs.type_key)
       end
     end
     return true if a.name == b.name
-    if known = a.facts
-      if known.ancestors_known
-        known.ancestors.each do |ancestor|
-          return true if ancestor.name == b.name
-        end
-        return false
-      end
-    end
     nil
   end
 

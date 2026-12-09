@@ -155,8 +155,9 @@ pub class MacroInterpreter
 
   # ArrayLiteral#sort_by and TupleLiteral#sort_by (hosted methods.cr:3612-3615, sort_by 3943-3963): the
   # elements ordered by the block's value for each, compared as hosted interpret_compare compares them (a
-  # number with a number, a string or identifier with either; anything else "can't compare"). Crystal's
-  # sort_by is stable, so elements whose values are equal keep their order, as in this insertion sort.
+  # number with a number, a string or identifier with either; anything else "can't compare"). The order is
+  # Crystal's stable Slice.merge_sort! (sort_merge below), comparison for comparison, so a pair that cannot
+  # be compared is the one hosted names.
   def sort_by_call(receiver : ASTNode, call : Call) : ASTNode
     class_name = MacroMethods.node_class_name(receiver)
     # Hosted evaluates the arguments before it checks them (interpreter.cr visit(Call)).
@@ -186,28 +187,172 @@ pub class MacroInterpreter
     keys = collection_block(elements, block.as(Block), "map", false, true).as(ArrayLiteral).elements
     return Nop.new if halted?
     order = [] of Int32
-    i = 0
-    while i < elements.size
-      order << i
-      j = order.size - 1
-      while j > 0
-        # Crystal's insertion sort compares the element it moves with the one before it.
-        cmp = MacroMethods.compare_nodes(keys[order[j]], keys[order[j - 1]])
-        if cmp.nil?
-          fail_at(call, "can't compare #{MacroMethods.node_text(keys[order[j]])} to #{MacroMethods.node_text(keys[order[j - 1]])}")
-          return Nop.new
-        end
-        break if cmp >= 0
-        earlier = order[j - 1]
-        order[j - 1] = order[j]
-        order[j] = earlier
-        j = j - 1
-      end
-      i = i + 1
-    end
+    elements.size.times { |index| order << index }
+    @sort_keys = keys
+    @sort_call = call
+    @sort_failed = false
+    sort_merge(order)
+    return Nop.new if @sort_failed
     sorted = order.map { |index| elements[index] }
     return TupleLiteral.new(sorted) if tuple
     ArrayLiteral.new(sorted)
+  end
+
+  @sort_keys : Array(ASTNode) = [] of ASTNode
+  @sort_call : Call? = nil
+  @sort_failed : Bool = false
+
+  # Crystal's `cmp(v1, v2, comp)` on two sort_by keys (slice/sort.cr): their order, or after the first pair
+  # that cannot be compared (hosted raises "can't compare" there, reported at the call) 0 for the rest.
+  def sort_cmp(a : Int32, b : Int32) : Int32
+    return 0 if @sort_failed
+    order = MacroMethods.compare_nodes(@sort_keys[a], @sort_keys[b])
+    return order.as(Int32) unless order.nil?
+    @sort_failed = true
+    fail_at(@sort_call.as(Call), "can't compare #{MacroMethods.node_text(@sort_keys[a])} to #{MacroMethods.node_text(@sort_keys[b])}")
+    0
+  end
+
+  # Crystal's Slice.merge_sort! (slice/sort.cr:403-449, MAX_INSERTION and MIN_RUN 10): a short slice by
+  # insert_head! from the right, a longer one by natural runs merged as TimSort merges them.
+  def sort_merge(v : Array(Int32)) : Nil
+    size = v.size
+    if size <= 10
+      i = size - 2
+      while i >= 0
+        sort_insert_head(v, i, size)
+        i = i - 1
+      end
+      return nil
+    end
+    run_begins = [] of Int32
+    run_ends = [] of Int32
+    last = size
+    while last > 0
+      start = last - 1
+      if start > 0
+        start = start - 1
+        if sort_cmp(v[start + 1], v[start]) < 0
+          while start > 0 && sort_cmp(v[start], v[start - 1]) < 0
+            start = start - 1
+          end
+          low = start
+          high = last - 1
+          while low < high
+            kept = v[low]
+            v[low] = v[high]
+            v[high] = kept
+            low = low + 1
+            high = high - 1
+          end
+        else
+          while start > 0 && sort_cmp(v[start], v[start - 1]) > 0
+            start = start - 1
+          end
+        end
+      end
+      while start > 0 && last - start < 10
+        start = start - 1
+        sort_insert_head(v, start, last)
+      end
+      run_begins << start
+      run_ends << last
+      last = start
+      r = sort_collapse(run_begins, run_ends)
+      while r >= 0
+        sort_merge_runs(v, run_begins[r + 1], run_ends[r], run_ends[r + 1] - run_begins[r + 1])
+        run_begins[r] = run_begins[r + 1]
+        run_begins = sort_without(run_begins, r + 1)
+        run_ends = sort_without(run_ends, r + 1)
+        r = sort_collapse(run_begins, run_ends)
+      end
+    end
+    nil
+  end
+
+  def sort_without(values : Array(Int32), at : Int32) : Array(Int32)
+    kept = [] of Int32
+    values.each_with_index { |value, index| kept << value unless index == at }
+    kept
+  end
+
+  # insert_head! on v[from...to]: v[from] moves right past the elements less than it.
+  def sort_insert_head(v : Array(Int32), from : Int32, to : Int32) : Nil
+    return nil unless to - from >= 2 && sort_cmp(v[from + 1], v[from]) < 0
+    x = v[from]
+    v[from] = v[from + 1]
+    i = from + 2
+    while i < to
+      if sort_cmp(v[i], x) < 0
+        v[i - 1] = v[i]
+      else
+        v[i - 1] = x
+        return nil
+      end
+      i = i + 1
+    end
+    v[to - 1] = x
+    nil
+  end
+
+  # merge! of the runs v[from...from + mid] and v[from + mid...to] (slice/sort.cr:470-520).
+  def sort_merge_runs(v : Array(Int32), from : Int32, to : Int32, mid : Int32) : Nil
+    size = to - from
+    if mid <= size - mid
+      buf = v[from, mid]
+      left = 0
+      right = mid
+      out = from
+      while left < mid && right < size
+        if sort_cmp(v[from + right], buf[left]) < 0
+          v[out] = v[from + right]
+          right = right + 1
+        else
+          v[out] = buf[left]
+          left = left + 1
+        end
+        out = out + 1
+      end
+      while left < mid
+        v[out] = buf[left]
+        out = out + 1
+        left = left + 1
+      end
+    else
+      buf = v[from + mid, size - mid]
+      left = mid
+      right = size - mid
+      out = from + size
+      while left > 0 && right > 0
+        out = out - 1
+        if sort_cmp(buf[right - 1], v[from + left - 1]) < 0
+          left = left - 1
+          v[out] = v[from + left]
+        else
+          right = right - 1
+          v[out] = buf[right]
+        end
+      end
+      i = 0
+      while i < right
+        v[from + left + i] = buf[i]
+        i = i + 1
+      end
+    end
+    nil
+  end
+
+  # collapse (slice/sort.cr:535-545): the run to merge with the one after it, or -1 to build another run.
+  def sort_collapse(begins : Array(Int32), ends : Array(Int32)) : Int32
+    n = begins.size
+    return -1 unless n >= 2
+    size_at = ->(index : Int32) : Int32 { ends[index] - begins[index] }
+    if begins[n - 1] == 0 || size_at.call(n - 2) <= size_at.call(n - 1) ||
+       (n >= 3 && size_at.call(n - 3) <= size_at.call(n - 2) + size_at.call(n - 1)) ||
+       (n >= 4 && size_at.call(n - 4) <= size_at.call(n - 3) + size_at.call(n - 2))
+      return n >= 3 && size_at.call(n - 3) < size_at.call(n - 1) ? n - 3 : n - 2
+    end
+    -1
   end
 
   # ArrayLiteral#find, hosted methods.cr:3357-3369. The block runs here because

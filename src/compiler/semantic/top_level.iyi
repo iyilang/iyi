@@ -398,7 +398,8 @@ pub abstract class Type
   end
 
   # Whether macro_implements? follows hosted's rules for this kind of type. A metaclass, an alias, a
-  # typedef, a type parameter and an unresolved type are not: their comparisons are refused.
+  # typedef, a type splat and an unresolved type are not: their comparisons are refused. A type
+  # parameter is: hosted's has no parents, so it implements only itself.
   def macro_answerable? : Bool
     true
   end
@@ -1521,10 +1522,6 @@ end
 pub class TypeParameterType < Type
   def initialize(program : SemanticProgram, name : String)
     super(program, nil, name)
-  end
-
-  def macro_answerable? : Bool
-    false
   end
 end
 

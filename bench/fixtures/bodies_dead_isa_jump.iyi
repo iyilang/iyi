@@ -1,0 +1,43 @@
+abstract class DeadTy
+end
+
+class DeadMod < DeadTy
+end
+
+class DeadMod2 < DeadMod
+end
+
+class DeadUnres < DeadTy
+end
+
+def dead_pick(n : Int32) : DeadMod
+  n > 5 ? DeadMod2.new : DeadMod.new
+end
+
+def dead_isa_return(type : DeadTy) : DeadTy
+  if type.is_a?(DeadUnres)
+    return type
+  end
+  type
+end
+
+def dead_isa_next(type : DeadTy)
+  [1].map do |i|
+    if type.is_a?(DeadUnres)
+      next type
+    end
+    type
+  end
+end
+
+def dead_isa_break(type : DeadTy)
+  [1].each do |i|
+    if type.is_a?(DeadUnres)
+      break type
+    end
+  end
+end
+
+r = dead_isa_return(dead_pick(3))
+n = dead_isa_next(dead_pick(3))
+b = dead_isa_break(dead_pick(3))

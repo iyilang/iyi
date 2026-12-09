@@ -1,0 +1,6 @@
+enum Color
+  Red
+  Green
+end
+
+c : Color = :red

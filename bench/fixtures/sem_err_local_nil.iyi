@@ -1,0 +1,9 @@
+def maybe(flag : Bool)
+  c : Int32
+  if flag
+    c = 3
+  end
+  c
+end
+
+maybe(true)

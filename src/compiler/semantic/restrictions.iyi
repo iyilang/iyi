@@ -538,7 +538,7 @@ pub class ArgRestriction
     # the instance's arguments the others leave, as one tuple, which must restrict to itself (a free `U` is bound to
     # `Tuple(Int32, Int32)`). The port keeps a splat generic's arguments spread, which is hosted's `types`.
     if node.type_vars.any? { |tv| tv.is_a?(Splat) }
-      return restrict_generic_splat(ts, scope, node, inst, owner, free, bound)
+      return restrict_generic_splat(ts, scope, node, inst, owner, free, bound, self_type)
     end
     return RestrictResult.no_match if node.type_vars.size != inst.type_args.size
     i = 0
@@ -556,7 +556,7 @@ pub class ArgRestriction
 
   # Hosted restrictions.cr 1240-1261: each written argument takes one of the instance's arguments, a splat the ones
   # the others leave, restricted as a tuple. A second splat is refused, as hosted does.
-  def self.restrict_generic_splat(ts : TypeSystem, scope : ModuleType, node : Generic, inst : GenericInstanceType, owner : Type?, free : Array(String), bound : Hash(String, Type)) : RestrictResult
+  def self.restrict_generic_splat(ts : TypeSystem, scope : ModuleType, node : Generic, inst : GenericInstanceType, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
     types = inst.type_args
     found_splat = false
     i = 0
@@ -567,13 +567,13 @@ pub class ArgRestriction
         count = types.size - (node.type_vars.size - 1)
         return RestrictResult.no_match if count < 0
         tuple = ts.tuple_of(types[i, count])
-        inner = ArgRestriction.restrict_argument(ts, scope, type_var.as(Splat).exp, tuple, owner, free, bound)
+        inner = ArgRestriction.restrict_argument(ts, scope, type_var.as(Splat).exp, tuple, owner, free, bound, self_type)
         return inner if inner.error
         return RestrictResult.no_match if inner.type.nil? || inner.type.as(Type).full_name != tuple.full_name
         i += count
       else
         return RestrictResult.no_match if i >= types.size
-        inner = ArgRestriction.restrict_argument(ts, scope, type_var, types[i], owner, free, bound)
+        inner = ArgRestriction.restrict_argument(ts, scope, type_var, types[i], owner, free, bound, self_type)
         return inner if inner.error
         return RestrictResult.no_match if inner.type.nil? || inner.type.as(Type).full_name != types[i].full_name
         i += 1

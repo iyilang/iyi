@@ -1,0 +1,52 @@
+# Two defs declared `: Node` reach each other: parse_after's body answers an If, and the call to
+# parse_if inside it reaches parse_after again while parse_after is still being typed. Hosted binds
+# that call to the def being typed: it reads the declared Node+ only until the body is typed, then
+# the body's type (bindings.cr type_from_dependencies), so both defs are `:If` (the parser's
+# parse_if/parse_if_after_condition). depth's body answers its own recursive call, so it stays at
+# the declared Node+: the declared type is where the cycle starts, not nil.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract class Node
+end
+
+class If < Node
+  def initialize(@cond : Node, @tail : Node?)
+  end
+end
+
+class Lit < Node
+end
+
+class Parser
+  def initialize(@more : Bool)
+  end
+
+  def parse_if : Node
+    parse_after(Lit.new)
+  end
+
+  def parse_after(cond : Node) : Node
+    tail : Node? = nil
+    if @more
+      @more = false
+      tail = parse_if
+    end
+    If.new(cond, tail)
+  end
+
+  def depth(node : Node) : Node
+    if @more
+      @more = false
+      return depth(node)
+    end
+    Lit.new
+  end
+end
+
+parser = Parser.new(true)
+parser.parse_after(Lit.new)
+parser.parse_if
+parser.depth(Lit.new)
+LibC.exit(0)

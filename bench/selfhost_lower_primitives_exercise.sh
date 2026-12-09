@@ -373,8 +373,8 @@ lower_primitives_check || { echo "  baseline: the unmutated primitives do not pa
 # on this lowering, each is caught by the lowprim_checked_mul_* fixtures alone, and the
 # mixed-sign `*` mutations below cover the same lines.
 prove_mutation "a concrete metaclass type id is replaced by zero" "$REPO/src/compiler/lower/primitives.iyi" \
-  '    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
-      low.last = recv' '    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
+  '    elsif t1.is_a?(MetaclassType)
+      low.last = obj.is_a?(Path) ? recv : type_id_value(low, t1)' '    elsif t1.is_a?(MetaclassType)
       low.last = low.builder.const_zero(recv.type)' -- lower_primitives_check || status=1
 prove_mutation "binary union operand is not refused" "$REPO/src/compiler/lower/primitives.iyi" \
   '    if p1.type.key != low.typer.llvm_type(t1).key || p2.type.key != low.typer.llvm_type(t2).key' '    if false' -- lower_primitives_check || status=1
@@ -522,7 +522,8 @@ prove_mutation "pointer difference divides without exact" "$REPO/src/compiler/lo
 prove_mutation "pointer difference omits inbounds" "$REPO/src/compiler/lower/primitives.iyi" \
   '    offset = low.builder.const_gep(low.typer.llvm_embedded_type(elem), zero, [one] of Value, true)' '    offset = low.builder.const_gep(low.typer.llvm_embedded_type(elem), zero, [one] of Value, false)' -- lower_primitives_check || status=1
 prove_mutation "static class returns the receiver type id" "$REPO/src/compiler/lower/primitives.iyi" \
-  '      low.last = type_id_value(low, meta.as(Type))' '      low.last = type_id_value(low, t1)' -- lower_primitives_check || status=1
+  $'      raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?\n      low.last = type_id_value(low, meta.as(Type))' \
+  $'      raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?\n      low.last = type_id_value(low, t1)' -- lower_primitives_check || status=1
 prove_mutation "virtual class returns the runtime type id" "$REPO/src/compiler/lower/primitives.iyi" \
   '      low.last = primitive_metaclass_id(low, tid)' '      low.last = tid' -- lower_primitives_check || status=1
 prove_mutation "metaclass switch returns the type id" "$REPO/src/compiler/lower/primitives.iyi" \

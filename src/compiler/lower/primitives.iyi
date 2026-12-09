@@ -33,7 +33,7 @@ module compiler/lower/primitives
 # The lowering of the receiver and the arguments is the hosted prepare_call_args order:
 # the receiver first, then each argument, each requested as a value.
 
-import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, Primitive, RangeLiteral, SymbolLiteral, Var}
+import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, Path, Primitive, RangeLiteral, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{IntPredicate, RealPredicate, Attribute, Inst, Op, CallAux, CallConv, Ordering, Block}
 import compiler/types/unification::{TypeUnification}
@@ -142,6 +142,18 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
       low.needs_value = wants
       return
     end
+    if sv.nil? && name == "object_crystal_type_id"
+      # Hosted codegen_primitive_object_crystal_type_id with the owner as self (call.cr 84-96): a class method
+      # called on a non-generic metaclass gets no self argument (passed_as_self? is false), so self is that
+      # metaclass and its id is type_id(type), as `Kid == Kid` reads it in Class#==.
+      ct = low.current_context.type
+      raise "BUG: crystal_type_id has no enclosing type (hosted llvm_self)" if ct.nil?
+      meta = TypeQueries.metaclass?(ct.as(Type)) ? ct : TypeUnification.metaclass_of(ct.as(Type))
+      raise "BUG: no metaclass for #{ct.as(Type).full_name}" if meta.nil?
+      low.last = type_id_value(low, meta.as(Type))
+      low.needs_value = wants
+      return
+    end
     raise "BUG: a primitive call has no receiver (hosted call.cr: codegen_primitive)" if sv.nil?
     recv = sv.as(LowerVar).pointer
     t1 = sv.as(LowerVar).type
@@ -209,9 +221,13 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     return
   end
   if name == "object_crystal_type_id"
-    # The hosted type-id primitive returns the static metaclass id or the value's runtime id.
-    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
+    # Hosted codegen_primitive_object_crystal_type_id: a metaclass's id is read as type_id(type). A path receiver
+    # was not evaluated (its read is that id); any other receiver (a generic instance like `Box(Int32)`, a
+    # computed one) was, and the id is read again. A virtual metaclass value is the runtime id itself.
+    if t1.is_a?(VirtualMetaclassType)
       low.last = recv
+    elsif t1.is_a?(MetaclassType)
+      low.last = obj.is_a?(Path) ? recv : type_id_value(low, t1)
     else
       low.last = type_id_of_value(low, obj || node, values[0], t1)
     end
@@ -235,7 +251,8 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
       tid = type_id_of_value(low, obj || node, recv, t1)
       low.last = primitive_metaclass_id(low, tid)
     else
-      meta = TypeUnification.metaclass_of(t1)
+      # Hosted type_id(type.metaclass): a generic instance (a tuple, a named tuple) has its own metaclass.
+      meta = t1.is_a?(GenericClassInstanceType) ? t1.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(t1)
       raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?
       low.last = type_id_value(low, meta.as(Type))
     end

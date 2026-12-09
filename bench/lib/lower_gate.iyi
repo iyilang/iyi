@@ -57,7 +57,8 @@ end
 # gates pass the triple, so they no longer go through MacroTargetFlags.host_triple: the macro gate holds host detection
 # (bench/selfhost_macros_exercise.sh, `--host-target` against the hosted compiler, and its mutation "the host's flags
 # come from a compile-time triple").
-pub def analyse(source : String, filename : String, stand_in_libs : Bool, triple : String? = nil) : Analysis
+# `total` types on past a refusal and records it (MainVisitor#total) instead of raising it.
+pub def analyse(source : String, filename : String, stand_in_libs : Bool, triple : String? = nil, total : Bool = false) : Analysis
   parser = Parser.new(source, filename)
   root = parser.parse
   normalizer = NormalizerProgram.new
@@ -87,6 +88,7 @@ pub def analyse(source : String, filename : String, stand_in_libs : Bool, triple
   # other driver does (typed_dump, the pipeline). The definition probes below type a def ahead of its class body.
   declare_guessed_instance_vars(prog)
   mv = MainVisitor.new(prog)
+  mv.total = total
   files = Set(String).new
   files.add(normalize_path(filename))
   prog.user_files = files

@@ -977,7 +977,8 @@ pub class QuicCore
         @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
         if plain.message == "QUIC packet authentication failed"
           @failed_opens = @failed_opens + 1_u64
-          if @failed_opens >= failed_open_limit(keys)
+          integrity_keys = @application.read_keys || keys
+          if @failed_opens >= failed_open_limit(integrity_keys)
             fail_connection(QuicError::AEAD_LIMIT_REACHED, "QUIC packet authentication limit reached", nil)
           end
         end

@@ -464,6 +464,8 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   elsif update_mode == "clamp"
     settings.aead_seal_limit = 18446744073709551615_u64
     settings.aead_failed_open_limit = 18446744073709551615_u64
+  elsif update_mode == "integrity"
+    settings.aead_failed_open_limit = 3_u64
   end
   if loss
     settings.max_stream_data = 16384_u64
@@ -487,6 +489,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   client_short = 0
   server_short = 0
   dropped = 0
+  injected = false
   group do |g|
     g.spawn(unit: :same) do
       client.run_tls
@@ -519,8 +522,22 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
             0
           end
         end
+        if update_mode == "integrity" && !injected && client.state == QuicState::Established &&
+           current.state == QuicState::Established && (packet[0] & 0x80_u8) == 0_u8
+          corrupted = packet.dup
+          last = corrupted.size - 1
+          corrupted[last] = corrupted[last] ^ 1_u8
+          2.times { current.receive(bytes(corrupted), "127.0.0.1", 1234, now) }
+          check(current.state == QuicState::Established, "failed-open limit closed too early")
+          current.receive(bytes(corrupted), "127.0.0.1", 1234, now)
+          info = current.close_info
+          check(!!(info && info.code == QuicError::AEAD_LIMIT_REACHED), "failed-open limit did not close with 0x0f")
+          injected = true
+          next
+        end
         current.receive(bytes(packet), "127.0.0.1", 1234, now)
       end
+      break if injected
       current = server
       if current
         current.service(now)
@@ -599,8 +616,12 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
       end
       sleep(0)
     end
-    check(finished && echoed.size == payload.size, "echo incomplete")
-    echoed.each_with_index { |byte, i| check(byte == payload[i], "echo bytes differ") }
+    if update_mode == "integrity"
+      check(injected, "no authenticated packet was available for the integrity-limit test")
+    else
+      check(finished && echoed.size == payload.size, "echo incomplete")
+      echoed.each_with_index { |byte, i| check(byte == payload[i], "echo bytes differ") }
+    end
     current = server
     if update_mode == "force" && current
       check(first_update_seen && updates_requested == 2 && client.stats.key_updates == 2_u64 && current.stats.key_updates == 2_u64,
@@ -643,6 +664,7 @@ if Program.args[1]? != "streams-only"
   run_stream_smoke(Program.args[0], false, false, "force")
   run_stream_smoke(Program.args[0], false, false, "auto")
   run_stream_smoke(Program.args[0], false, false, "clamp")
+  run_stream_smoke(Program.args[0], false, false, "integrity")
 end
 run_stream_smoke(Program.args[0], false, false)
 run_stream_smoke(Program.args[0], true, false)

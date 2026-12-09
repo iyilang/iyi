@@ -2844,6 +2844,8 @@ pub class MainVisitor < TypeNodeHost
         name = node.target.as(Var).name
         @vars.delete(name)
         @untyped_locals[name] = "the value of '#{name}' cannot be typed"
+        # Still a new binding (hosted: a MetaVar of its own), so no enclosing branch keeps the variable it had.
+        note_rebind(name)
       end
       return false
     end

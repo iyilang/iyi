@@ -108,6 +108,21 @@ def ucol_dead(t : Ty?)
   t
 end
 
+# The inner branch assigns `t` a value its filter left no type (`u` is never an Int32): still a new binding, as
+# hosted's own MetaVar, so the outer `if` merges its branches and folds the union.
+def ucol_untyped(t : Ty?)
+  u = ucol_pick(1)
+  n = 0
+  if t.nil?
+    n = 1
+  else
+    if u.is_a?(Int32)
+      t = u
+    end
+  end
+  t
+end
+
 v = ucol_pick(2)
 if v.is_a?(Meta) && !v.is_a?(GMeta)
   w = 0
@@ -119,4 +134,5 @@ else
   early = ucol_early(v)
   both = ucol_and(v, 2)
   dead = ucol_dead(v)
+  untyped = ucol_untyped(v)
 end

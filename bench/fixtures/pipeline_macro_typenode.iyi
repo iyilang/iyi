@@ -180,3 +180,27 @@ end
 puts Gen(Int32).f_0
 puts Gen(Int32).f_1
 puts Gen(Int32).f_2
+
+# A field of a generic's own parameter type compares with the other fields that hold it.
+macro typenode_parameter_answers(declaration)
+  {% for field, index in declaration[:fields] %}
+    def self.p_{{index}} : String
+      {{ (declaration[:fields][0][:type] <= field[:type]).stringify + (declaration[:fields][0][:type] < field[:type]).stringify }}
+    end
+  {% end %}
+end
+
+struct GenParam(T)
+  @v : T
+  @o : T?
+  @b : DBox(T)
+
+  def initialize(@v : T, @o : T?, @b : DBox(T))
+  end
+
+  derive typenode_parameter_answers
+end
+
+puts GenParam(Int32).p_0
+puts GenParam(Int32).p_1
+puts GenParam(Int32).p_2

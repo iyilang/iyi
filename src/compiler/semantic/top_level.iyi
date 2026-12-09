@@ -1523,6 +1523,11 @@ pub class TypeParameterType < Type
   def initialize(program : SemanticProgram, name : String)
     super(program, nil, name)
   end
+
+  # One generic's parameter is one type in hosted; a lookup here may make another object for it.
+  def macro_same?(other : Type) : Bool
+    object_id == other.object_id || (other.is_a?(TypeParameterType) && name == other.name)
+  end
 end
 
 pub class GenericClassType < ClassType

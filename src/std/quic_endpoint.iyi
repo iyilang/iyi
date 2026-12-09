@@ -278,6 +278,7 @@ pub class QuicConnection
   def close(code : UInt64 = 0_u64, reason : String = "") : Nil
     return if closed?
     @close_request = {code, reason}
+    @close_flush_handshake = @write_ids.empty?
     linger = @close_linger_ms > 0 ? @close_linger_ms.to_i64 * 1000000_i64 : 0_i64
     @close_deadline = QuicNetwork.now + linger
     @core.accept_bell.ring_all
@@ -537,8 +538,8 @@ pub class QuicClient
       dropped = total
       now = QuicNetwork.now
       core.service(now)
-      # A handshake-only automatic close lets the TLS Finished flight reach
-      # the server before close. Explicit close never waits for confirmation.
+      # A handshake-only close lets the TLS Finished flight reach the server.
+      # A connection with written streams does not defer an explicit close.
       close_by = connection.close_deadline
       if !connection.close_flush_handshake? || core.state != QuicState::Established || core.discarded?(Space::Handshake) || (close_by && now >= close_by)
         connection.apply_close

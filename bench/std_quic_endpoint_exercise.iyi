@@ -752,6 +752,7 @@ class Q1State
   property writer_ready : Bool = false
   property reader_done : Bool = false
   property writer_done : Bool = false
+  property registered : Bool = false
 end
 
 def q1_notify(directory : String, scenario : String) : Nil
@@ -842,6 +843,74 @@ def q1_notify(directory : String, scenario : String) : Nil
     0
   end
   puts "notify #{scenario}: PASS"
+end
+
+def q1_stop_then_reset(directory : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  client_settings = QuicSettings.new
+  server_settings = QuicSettings.new
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, server_settings)
+  raise server.message if server.is_a?(SocketError)
+  state = Q1State.new
+  deadline = Time.monotonic_nanoseconds.to_i64 + 12000000000_i64
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) do |connection|
+        stream = connection.accept_stream
+        raise "stop-reset server stream unavailable" unless stream.is_a?(QuicStream)
+        marker = stream.read
+        check(marker.is_a?(Array(UInt8)) && marker.size == 1, "stop-reset marker")
+        state.ready = true
+        while !state.fire
+          before(deadline, "stop-reset server waited for trigger")
+          sleep(1)
+        end
+        check(stream.stop_sending(8_u64).nil?, "stop-reset peer stop")
+        while !state.registered
+          before(deadline, "stop-reset client did not register")
+          sleep(1)
+        end
+        check(stream.reset(7_u64).nil?, "stop-reset peer reset")
+        while !connection.closed?
+          before(deadline, "stop-reset server waited for close")
+          sleep(1)
+        end
+      end
+      state.done = true
+      0
+    end
+    result = QuicClient.connect("127.0.0.1", server.local_port, "localhost", client_tls, client_settings) do |connection|
+      stream = connection.open_stream
+      raise "stop-reset client stream unavailable" unless stream.is_a?(QuicStream)
+      check(stream.write([1_u8]).nil?, "stop-reset marker write")
+      while !state.ready
+        before(deadline, "stop-reset peer not ready")
+        sleep(1)
+      end
+      state.fire = true
+      while stream.stop_code.nil?
+        before(deadline, "stop-reset STOP_SENDING did not arrive")
+        sleep(1)
+      end
+      bell = QuicBell.new
+      stream.notify(bell)
+      check(bell.wait(1000) == true, "notify: STOP_SENDING then register did not ring at once")
+      state.registered = true
+      check(bell.wait(1000) == true, "notify: peer RESET_STREAM after registration did not ring within 1000 ms")
+      connection.close unless connection.closed?
+    end
+    check(result.is_a?(QuicCloseInfo), "stop-reset client result")
+    while !state.done
+      before(deadline, "stop-reset server did not stop")
+      sleep(1)
+    end
+    0
+  end
+  puts "notify STOP_SENDING then RESET_STREAM: PASS"
 end
 
 def q1_interrupt(directory : String) : Nil
@@ -1027,6 +1096,7 @@ def q1_exercises(directory : String) : Nil
   ["peer RESET_STREAM", "peer STOP_SENDING", "local reset", "local stop", "local close", "peer close", "idle", "data"].each do |scenario|
     q1_notify(directory, scenario)
   end
+  q1_stop_then_reset(directory)
   q1_interrupt(directory)
   q1_drain(directory, true)
   q1_drain(directory, false)
@@ -1136,6 +1206,208 @@ def q1_duplex(directory : String, response : Bool) : Nil
   puts "duplex #{response ? "response" : "credit"} wake: PASS"
 end
 
+class Q2State
+  property ready : Bool = false
+  property stopped : Bool = false
+  property stopped_at : Int64 = 0_i64
+  property fifth : Bool = false
+  property read_done : Bool = false
+  property read_bytes : Int32 = 0
+  property read_elapsed : Int64 = 0_i64
+  property done : Bool = false
+  property exchanges : Int32 = 0
+end
+
+def q2_read_all(stream : QuicStream) : Int32
+  total = 0
+  finished = false
+  while !finished
+    data = stream.read(65536)
+    raise "stream read failed: #{data}" unless data.is_a?(Array(UInt8))
+    if data.empty?
+      finished = true
+    else
+      total = total + data.size
+    end
+  end
+  total
+end
+
+def q2_settle(connection : QuicConnection, side : String) : Nil
+  {% if flag?(:iyi_quic_open_count) %}
+    waited = 0
+    while waited < 400 && !(connection.test_tracked_stream_ids == 0 && connection.test_retained_stream_bytes <= 1024_i64)
+      sleep(5)
+      waited = waited + 1
+    end
+    check(connection.test_tracked_stream_ids == 0, "F12 #{side} tracked stream ids #{connection.test_tracked_stream_ids}")
+    check(connection.test_retained_stream_bytes <= 1024_i64, "F12 #{side} retained bytes #{connection.test_retained_stream_bytes}")
+  {% else %}
+    raise "F12 retention needs -Diyi_quic_open_count"
+  {% end %}
+end
+
+def q2_stop_receive(directory : String, fin : Bool) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  client_settings = QuicSettings.new
+  server_settings = QuicSettings.new
+  server_settings.max_streams_bidi = fin ? 4_u64 : 1_u64
+  server_settings.max_data = 131072_u64
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, server_settings)
+  raise server.message if server.is_a?(SocketError)
+  state = Q2State.new
+  upload = fin ? 102400 : 51200
+  later_size = fin ? 102400 : 1
+  label = fin ? "FIN" : "no-FIN"
+  deadline = Time.monotonic_nanoseconds.to_i64 + 15000000000_i64
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) do |connection|
+        first = connection.accept_stream
+        raise "F16 server first stream unavailable" unless first.is_a?(QuicStream)
+        head = first.read(1024)
+        check(head.is_a?(Array(UInt8)) && head.size > 0, "F16 #{label} head read")
+        check(first.stop_sending(fin ? 0x100_u64 : 0x101_u64).nil?, "F16 #{label} local stop")
+        check(first.finish.nil?, "F16 #{label} local finish")
+        state.stopped_at = Time.monotonic_nanoseconds.to_i64
+        state.stopped = true
+        if fin
+          index = 0
+          while index < 3
+            held = connection.accept_stream
+            raise "F16 held stream unavailable" unless held.is_a?(QuicStream)
+            check(q2_read_all(held) == 1, "F16 held stream bytes")
+            check(held.finish.nil?, "F16 held finish") if index < 2
+            index = index + 1
+          end
+        end
+        later = connection.accept_stream
+        raise "F16 later stream unavailable" unless later.is_a?(QuicStream)
+        state.read_bytes = q2_read_all(later)
+        state.read_elapsed = Time.monotonic_nanoseconds.to_i64 - state.stopped_at
+        state.read_done = true
+        while !connection.closed?
+          before(deadline, "F16 #{label} server waited for close")
+          sleep(1)
+        end
+      end
+      state.done = true
+      0
+    end
+    result = QuicClient.connect("127.0.0.1", server.local_port, "localhost", client_tls, client_settings) do |connection|
+      first = connection.open_stream
+      raise "F16 client first stream unavailable" unless first.is_a?(QuicStream)
+      check(first.write(Array(UInt8).new(upload, 5_u8)).nil?, "F16 #{label} upload write")
+      check(first.finish.nil?, "F16 #{label} upload finish") if fin
+      if fin
+        index = 0
+        while index < 3
+          held = connection.open_stream
+          raise "F16 held stream did not open" unless held.is_a?(QuicStream)
+          check(held.write([1_u8]).nil?, "F16 held write")
+          check(held.finish.nil?, "F16 held finish")
+          index = index + 1
+        end
+      end
+      while !state.stopped
+        before(deadline, "F16 #{label} stop did not arrive")
+        sleep(1)
+      end
+      group do |w|
+        w.spawn(unit: :same) do
+          while !state.fifth && Time.monotonic_nanoseconds.to_i64 < state.stopped_at + 2000000000_i64
+            sleep(10)
+          end
+          connection.interrupt_opens unless state.fifth
+          0
+        end
+        later = connection.open_stream
+        raise "F16 #{label} later stream did not open within 2000 ms: #{later}" unless later.is_a?(QuicStream)
+        state.fifth = true
+        check(later.write(Array(UInt8).new(later_size, 6_u8)).nil?, "F16 #{label} later write")
+        check(later.finish.nil?, "F16 #{label} later finish")
+      end
+      while !state.read_done
+        before(deadline, "F16 #{label} later read did not finish")
+        sleep(1)
+      end
+      connection.close unless connection.closed?
+    end
+    check(result.is_a?(QuicCloseInfo), "F16 #{label} client result")
+    while !state.done
+      before(deadline, "F16 #{label} server did not stop")
+      sleep(1)
+    end
+    0
+  end
+  check(state.read_bytes == later_size, "F16 #{label} later bytes #{state.read_bytes}")
+  check(state.read_elapsed < 2000000000_i64, "F16 #{label} later stream read after #{state.read_elapsed} ns")
+  puts "F16 #{label} stop_sending releases the receive side: PASS"
+end
+
+def q2_retention(directory : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  client_settings = QuicSettings.new
+  server_settings = QuicSettings.new
+  server_settings.max_streams_bidi = 1024_u64
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, server_settings)
+  raise server.message if server.is_a?(SocketError)
+  state = Q2State.new
+  deadline = Time.monotonic_nanoseconds.to_i64 + 90000000000_i64
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) do |connection|
+        index = 0
+        while index < 500
+          stream = connection.accept_stream
+          raise "F12 server stream #{index} unavailable" unless stream.is_a?(QuicStream)
+          check(q2_read_all(stream) == 16384, "F12 server upload bytes #{index}")
+          check(stream.write(Array(UInt8).new(65536, 7_u8)).nil?, "F12 server download write #{index}")
+          check(stream.finish.nil?, "F12 server download finish #{index}")
+          index = index + 1
+        end
+        state.exchanges = index
+        q2_settle(connection, "server")
+        while !connection.closed?
+          before(deadline, "F12 server waited for close")
+          sleep(1)
+        end
+      end
+      state.done = true
+      0
+    end
+    result = QuicClient.connect("127.0.0.1", server.local_port, "localhost", client_tls, client_settings) do |connection|
+      index = 0
+      while index < 500
+        stream = connection.open_stream
+        raise "F12 client stream #{index} unavailable" unless stream.is_a?(QuicStream)
+        check(stream.write(Array(UInt8).new(16384, 3_u8)).nil?, "F12 client upload write #{index}")
+        check(stream.finish.nil?, "F12 client upload finish #{index}")
+        check(q2_read_all(stream) == 65536, "F12 client download bytes #{index}")
+        index = index + 1
+      end
+      state.exchanges = index
+      q2_settle(connection, "client")
+      connection.close unless connection.closed?
+    end
+    check(result.is_a?(QuicCloseInfo), "F12 client result")
+    while !state.done
+      before(deadline, "F12 server did not stop")
+      sleep(1)
+    end
+    0
+  end
+  puts "F12 retention after 500 exchanges: PASS"
+end
+
 if Program.args.empty?
   puts "SKIPPED endpoint scenarios: test certificates were not supplied"
 elsif Program.args.size > 1 && Program.args[1] == "q1-duplex-response"
@@ -1146,6 +1418,14 @@ elsif Program.args.size > 1 && Program.args[1] == "q1-peer-reset-only"
   q1_notify(Program.args[0], "peer RESET_STREAM")
 elsif Program.args.size > 1 && Program.args[1] == "q1-only"
   q1_exercises(Program.args[0])
+elsif Program.args.size > 1 && Program.args[1] == "q1-stop-then-reset-only"
+  q1_stop_then_reset(Program.args[0])
+elsif Program.args.size > 1 && Program.args[1] == "q2-stop-fin-only"
+  q2_stop_receive(Program.args[0], true)
+elsif Program.args.size > 1 && Program.args[1] == "q2-stop-nofin-only"
+  q2_stop_receive(Program.args[0], false)
+elsif Program.args.size > 1 && Program.args[1] == "q2-retention-only"
+  q2_retention(Program.args[0])
 elsif Program.args.size > 1 && Program.args[1] == "no-confirmation"
   run_case(Program.args[0], "confirmation")
 elsif Program.args.size > 1 && Program.args[1] == "stream-echo-only"
@@ -1168,6 +1448,8 @@ else
   stream_directions(Program.args[0])
   ["local", "peer", "idle", "reset", "stop"].each { |scenario| stream_waiters(Program.args[0], scenario) }
   q1_exercises(Program.args[0])
+  q2_stop_receive(Program.args[0], true)
+  q2_stop_receive(Program.args[0], false)
   untrusted(Program.args[0])
   unanswered(Program.args[0])
   negotiation(Program.args[0])

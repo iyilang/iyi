@@ -137,6 +137,17 @@ end
   end
 {% end %}
 
+# A server core is made inside the loop that feeds it packets. A block there
+# would capture a variable the loop assigns on every pass, and the self-hosted
+# compiler refuses that. A def's parameter is assigned once.
+def spawn_server_tls(g : IyiGroup, core : QuicCore) : Nil
+  g.spawn(unit: :same) do
+    core.run_tls
+    0
+  end
+  nil
+end
+
 def run_handshake(directory : String, scenario : String) : Nil
   client_config = TlsConfig.new
   client_config.roots = scenario == "untrusted" ? [] of Certificate : Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -211,10 +222,7 @@ def run_handshake(directory : String, scenario : String) : Nil
           raise created.message if created.is_a?(QuicError)
           server = created
           current = created
-          g.spawn(unit: :same) do
-            created.run_tls
-            0
-          end
+          spawn_server_tls(g, created)
         end
         receive_counted(current, packet, "127.0.0.1", 1234, now)
       end
@@ -846,10 +854,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
           raise created.message if created.is_a?(QuicError)
           server = created
           current = created
-          g.spawn(unit: :same) do
-            created.run_tls
-            0
-          end
+          spawn_server_tls(g, created)
         end
         if update_mode == "integrity" && !injected && client.state == QuicState::Established &&
            current.state == QuicState::Established && (packet[0] & 0x80_u8) == 0_u8
@@ -1186,10 +1191,7 @@ def run_late_frame(directory : String, scenario : String) : Nil
               raise created.message if created.is_a?(QuicError)
               server = created
               current = created
-              g.spawn(unit: :same) do
-                created.run_tls
-                0
-              end
+              spawn_server_tls(g, created)
             end
             receive_counted(current, packet, "127.0.0.1", 1234, now)
           end

@@ -16,6 +16,7 @@ from aioquic.asyncio import QuicConnectionProtocol, connect, serve
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import ConnectionTerminated, HandshakeCompleted, StreamDataReceived
 from aioquic.quic.logger import QuicLogger
+from aioquic.quic.packet import decode_packet_number
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -151,14 +152,17 @@ class Relay(asyncio.DatagramProtocol):
                 pair = protocol._quic._cryptos[tls.Epoch.ONE_RTT]
                 context = pair.send if watch["sender_is_aioquic"] else pair.recv
                 try:
-                    unmasked, _ = context.hp.remove(data, 9)
+                    unmasked, truncated = context.hp.remove(data, 9)
                     phase = 1 if unmasked[0] & 0x04 else 0
+                    expected = (protocol._quic._packet_number if watch["sender_is_aioquic"]
+                                else protocol._quic._spaces[tls.Epoch.ONE_RTT].expected_packet_number)
+                    number = decode_packet_number(truncated, ((unmasked[0] & 3) + 1) * 8, expected)
                 except ValueError:
                     phase = None
                 if phase is not None:
                     pending = watch["held"]
                     if pending is None and phase == context.key_phase:
-                        watch["held"] = (data, target, phase, short_index)
+                        watch["held"] = (data, target, phase, short_index, number)
                         if watch["on_hold"]:
                             asyncio.get_running_loop().call_soon(watch["on_hold"])
                         return
@@ -168,7 +172,10 @@ class Relay(asyncio.DatagramProtocol):
                         self.phase_crossing = {
                             "direction": direction, "forwarded_phase": phase,
                             "late_phase": pending[2], "held_at": pending[3],
-                            "new_at": short_index,
+                            "new_at": short_index, "late_packet": pending[4],
+                            "new_packet": number,
+                            "late_sha256": hashlib.sha256(pending[0]).hexdigest(),
+                            "new_sha256": hashlib.sha256(data).hexdigest(),
                         }
                         self.phase_watch = None
                         return
@@ -245,6 +252,8 @@ class Observer:
         self.terminated = asyncio.Event()
         self.protocol = None
         self.update_at = None
+        self.relay = None
+        self.phase_arrivals = []
 
 
 class ObservedProtocol(QuicConnectionProtocol):
@@ -252,6 +261,26 @@ class ObservedProtocol(QuicConnectionProtocol):
         super().__init__(quic, stream_handler=stream_handler)
         self.observer = observer
         observer.protocol = self
+
+    def datagram_received(self, data, addr):
+        relay = self.observer.relay
+        crossing = relay.phase_crossing if relay else None
+        digest = hashlib.sha256(data).hexdigest() if crossing else None
+        label = None
+        if crossing and digest == crossing["new_sha256"]:
+            label = "new"
+        elif crossing and digest == crossing["late_sha256"]:
+            label = "late"
+        trace = self._quic._quic_logger if label else None
+        before = len(trace._events) if trace else 0
+        super().datagram_received(data, addr)
+        if label:
+            outcomes = []
+            if trace:
+                for event in list(trace._events)[before:]:
+                    if event["name"] in ("quic:packet_received", "quic:packet_dropped"):
+                        outcomes.append({"event": event["name"], "trigger": event["data"].get("trigger")})
+            self.observer.phase_arrivals.append({"packet": label, "outcomes": outcomes})
 
     def quic_event_received(self, event):
         super().quic_event_received(event)
@@ -595,6 +624,47 @@ def qlog_key_updates(logger, is_client):
     return result
 
 
+def qlog_phase_receipt(logger, crossing):
+    events = logger.to_dict()["traces"][0]["events"]
+    wanted = {crossing["new_packet"], crossing["late_packet"]}
+    received = []
+    acknowledged = set()
+    for event in events:
+        if event["name"] != "quic:packet_received":
+            continue
+        data = event["data"]
+        header = data.get("header", {})
+        if header.get("packet_type") != "1RTT":
+            continue
+        number = header.get("packet_number")
+        if number in wanted:
+            received.append(number)
+        for frame in data.get("frames", []):
+            if frame.get("frame_type") == "ack":
+                for low, high in frame.get("acked_ranges", []):
+                    acknowledged.update(number for number in wanted if low <= number <= high)
+    return {"received": received, "acknowledged": sorted(acknowledged)}
+
+
+def check_phase_receipt(observer, logger, crossing, origin):
+    receipt = qlog_phase_receipt(logger, crossing)
+    if origin == "aioquic":
+        # The held datagram was never forwarded before the new phase. Its
+        # 1-RTT ACK proves the iyi receiver accepted the delayed packet.
+        expected = {crossing["late_packet"], crossing["new_packet"]}
+        assert expected.issubset(set(receipt["acknowledged"])), (crossing, receipt)
+        receipt = {"acknowledged": receipt["acknowledged"], "evidence": "both packet numbers acknowledged by iyi"}
+    else:
+        # Observe the exact encrypted datagrams at aioquic's own UDP
+        # callback, including whether its qlog accepted or dropped them.
+        arrivals = observer.phase_arrivals
+        assert [item["packet"] for item in arrivals[:2]] == ["new", "late"], (crossing, arrivals)
+        assert any(item["event"] == "quic:packet_received" for item in arrivals[0]["outcomes"]), arrivals
+        assert arrivals[1]["outcomes"], arrivals
+        receipt = {"evidence": "encrypted datagrams reached aioquic in new-then-old order", "arrivals": arrivals}
+    return receipt
+
+
 def initiate_aioquic_update(observer, relay, direction, loss):
     protocol = observer.protocol
 
@@ -671,6 +741,8 @@ async def full_s1(peer, loss=True, negative=None, update=None):
         server = await serve("127.0.0.1", 0, configuration=server_config, create_protocol=protocol, stream_handler=stream_handler)
         server_address = server._transport.get_extra_info("sockname")
         transport, relay, address = await open_relay(server_address, {"H1", "H2", "D1", "R1"} if loss else set())
+        if loss and update:
+            observer.relay = relay
         if loss and update == "iyi":
             relay.watch_phase("client", observer, False, 120)
         process = None
@@ -730,6 +802,8 @@ async def full_s1(peer, loss=True, negative=None, update=None):
                 else:
                     assert stats["key_updates"] >= 2 and counts["remote"] >= 2, (stats, counts)
                 report.update({"initiator": update, "aioquic_updates": counts, "update_at_bytes": observer.update_at})
+                if loss:
+                    report["phase_receipt"] = check_phase_receipt(observer, logger, relay.phase_crossing, update)
             print(json.dumps(report, sort_keys=True), flush=True)
         finally:
             if process and process.returncode is None:
@@ -777,6 +851,8 @@ async def full_s3(peer, loss=True, update=None):
             assert port_line.startswith(b"PORT "), f"server did not print port: {port_line!r}"
             server = ("127.0.0.1", int(port_line.split()[1]))
             transport, relay, address = await open_relay(server, {"H1", "H2", "D1", "R1"} if loss else set())
+            if loss and update:
+                observer.relay = relay
             if loss and update == "iyi":
                 relay.watch_phase("server", observer, False, 120)
             async with connect(address[0], address[1], configuration=client_config, create_protocol=protocol, stream_handler=stream_handler) as client:
@@ -842,6 +918,8 @@ async def full_s3(peer, loss=True, update=None):
                 else:
                     assert stats["key_updates"] >= 2 and counts["remote"] >= 2, (stats, counts)
                 report.update({"initiator": update, "aioquic_updates": counts, "update_at_bytes": observer.update_at})
+                if loss:
+                    report["phase_receipt"] = check_phase_receipt(observer, logger, relay.phase_crossing, update)
             print(json.dumps(report, sort_keys=True), flush=True)
         finally:
             if process.returncode is None:

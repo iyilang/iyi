@@ -1,12 +1,12 @@
-# Loopback exercise for the HTTP/3 server and client, stages 1 and 2: bodies and
-# flow control, concurrency, streamed bodies, refusals, the header timeout, the
-# QPACK dynamic table and the untrusted chain. The loopback sections need a test
-# PKI directory as the argument. Without one they do not run, and the one SKIP
-# line names them.
+# Loopback exercise for the HTTP/3 server and client: bodies and flow control,
+# concurrency, streamed bodies, refusals, the header timeout, the QPACK dynamic
+# table, the untrusted chain, the graceful stop, client aborts and raw frames. The
+# loopback sections need a test PKI directory as the argument. Without one they do
+# not run, and the one SKIP line names them.
 module bench/std_http3_exercise
 
 import std/http3::{Http3, Http3Server, Http3Client, Http3Error, Http3Settings, Http3Stats, QuicSettings, QuicCloseInfo}
-import std/http3_frame::{Http3Frames, Http3FrameReader, Http3DataPiece, Http3Oversize}
+import std/http3_frame::{Http3Frames, Http3FrameReader, Http3DataPiece, Http3Oversize, Http3WholeFrame}
 import std/http3_session::{Http3Session}
 import std/http::{HTTPError, Request, Response}
 import std/hpack::{HeaderField}
@@ -63,6 +63,7 @@ end
 class Arrivals
   def initialize
     @count = 0
+    @trickling = false
   end
 
   def arrive : Nil
@@ -71,6 +72,14 @@ class Arrivals
 
   def count : Int32
     @count
+  end
+
+  def trickle_started : Nil
+    @trickling = true
+  end
+
+  def trickling? : Bool
+    @trickling
   end
 end
 
@@ -104,6 +113,17 @@ def application(request : Request, arrivals : Arrivals) : Response
         piece = reader.read(16384)
         break unless piece.is_a?(String) && !piece.empty?
         output.write(piece)
+      end
+    end
+  elsif request.path == "/trickle"
+    arrivals.trickle_started
+    Response.stream(200, {"content-length" => "262144"}) do |output|
+      offset = 0
+      while offset < 262144
+        bytes = Array(UInt8).new(16384) { |i| (((offset + i) * 31 + 7) & 255).to_u8 }
+        output.write(String.new(bytes, 0, bytes.size))
+        offset = offset + 16384
+        sleep(25)
       end
     end
   elsif request.path == "/upgrade"
@@ -210,6 +230,9 @@ def run(directory : String) : Nil
   header_timeout(server_tls, client_tls, quic)
   qpack(server_tls, client_tls, quic)
   untrusted(server_tls, client_tls, quic, directory)
+  graceful(server_tls, client_tls, quic)
+  client_abort(server_tls, client_tls, quic)
+  raw_frames(server_tls, client_tls, quic)
 end
 
 # Sixteen tasks inside one connection each request /barrier/16, which answers only
@@ -537,8 +560,255 @@ def untrusted(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicS
   end
 end
 
+# A graceful stop. The first request is /trickle, a 256 KiB body paced in 16 KiB
+# pieces, and the server stops while it streams, so the GOAWAY id is the highest
+# accepted request id plus 4, which is 4 here. A second request on the same
+# connection, made once the GOAWAY arrives and before the trickle ends, is refused
+# before any stream opens, so the server must never see it. The trickle still
+# finishes byte-exact, and the server's close with H3_NO_ERROR reaches the client.
+def graceful(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
+  puts "== graceful stop: GOAWAY, drain, NO_ERROR close"
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, Http3Settings.new, quic)
+  raise server.message if server.is_a?(SocketError)
+  arrivals = Arrivals.new
+  goaway_id = nil.as(UInt64?)
+  trickle_ok = false
+  refused_ok = false
+  refused_text = ""
+  reached = true
+  closed_ok = false
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve(connections: 1) { |request| application(request, arrivals) }
+      check(!result.is_a?(Cancelled), "graceful server cancelled")
+      0
+    end
+    g.spawn(unit: :same) do
+      waited = 0
+      while !arrivals.trickling? && waited < 5000
+        sleep(1)
+        waited = waited + 1
+      end
+      server.stop
+      0
+    end
+    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+      group do |cg|
+        cg.spawn(unit: :same) do
+          trickle = client.get("/trickle")
+          trickle_ok = trickle.is_a?(Response) && trickle.status == 200 && SHA256.hexdigest(trickle.body) == SHA256.hexdigest(pattern(262144))
+          0
+        end
+        cg.spawn(unit: :same) do
+          waited = 0
+          while client.stats.goaway_received.nil? && waited < 5000
+            sleep(1)
+            waited = waited + 1
+          end
+          goaway_id = client.stats.goaway_received
+          requests = server.stats.requests
+          rejected = server.stats.rejected
+          refused = client.get("/facts")
+          refused_text = describe(refused)
+          refused_ok = refused.is_a?(Http3Error) && refused.code == Http3Error::REQUEST_REJECTED && refused.unprocessed
+          reached = server.stats.requests != requests || server.stats.rejected != rejected
+          0
+        end
+      end
+      waited = 0
+      while client.stats.close_received.nil? && waited < 5000
+        sleep(1)
+        waited = waited + 1
+      end
+      closed_ok = client.stats.close_received == 0x100_u64
+      nil
+    end
+    check(result.is_a?(QuicCloseInfo) && result.code == 0x100_u64 && result.remote, "graceful close: #{result}")
+    0
+  end
+  check(trickle_ok, "trickle not byte-exact across the stop")
+  check(goaway_id == 4_u64, "GOAWAY id: #{goaway_id}")
+  check(refused_ok, "a request after GOAWAY: #{refused_text}")
+  check(!reached, "graceful stop: a request after GOAWAY reached the server")
+  check(closed_ok, "server close seen by the client was not 0x100")
+  puts "graceful stop: GOAWAY id #{goaway_id}, trickle 262144 bytes byte-exact, refused request made no stream, close 0x100 seen"
+end
+
+# A request whose body is cut short: its head, one DATA frame of 16 KiB, then
+# RESET_STREAM with REQUEST_CANCELLED. The server is reading the body, so the reset
+# reaches its reader and counts in resets_received. Returns "" or the step that
+# failed.
+def raw_client_abort(transport : QuicConnection, session : Http3Session) : String
+  request = transport.open_stream
+  return "no request stream could open" unless request.is_a?(QuicStream)
+  return "the session refused the request" if session.own_request(request.id, false).is_a?(Http3Error)
+  fields = [HeaderField.new(":method", "POST"), HeaderField.new(":scheme", "https"), HeaderField.new(":authority", "localhost"), HeaderField.new(":path", "/echo"), HeaderField.new("content-length", "262144")]
+  return "the request head write failed" unless request.write(session.encode_head(request.id, fields)).nil?
+  return "the first body frame header write failed" unless request.write(Http3Frames.header(Http3Frames::DATA, 16384_u64)).nil?
+  return "the first body part write failed" unless request.write(bytes_of(16384)).nil?
+  request.reset(Http3Error::REQUEST_CANCELLED)
+  ""
+end
+
+# A client that resets its request mid-body. The server counts the reset in
+# resets_received under REQUEST_CANCELLED.
+def client_abort(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
+  puts "== client abort: a request reset mid-body counts at the server"
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, Http3Settings.new, quic)
+  raise server.message if server.is_a?(SocketError)
+  arrivals = Arrivals.new
+  raw_tls = client_tls.dup
+  raw_tls.alpn = ["h3"]
+  failure = "the raw client never connected"
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve(connections: 1) { |request| application(request, arrivals) }
+      check(!result.is_a?(Cancelled), "client abort server cancelled")
+      0
+    end
+    QuicClient.connect("127.0.0.1", server.local_port, "localhost", raw_tls, quic) do |transport|
+      settings = Http3Settings.new
+      settings.qpack_max_table_capacity = 0_u64
+      settings.encoder_table_capacity = 0_u64
+      session = Http3Session.new(false, settings, Http3Stats.new)
+      failure = open_raw_critical(transport, session)
+      failure = raw_client_abort(transport, session) if failure.empty?
+      waited = 0
+      while (server.stats.resets_received[Http3Error::REQUEST_CANCELLED]? || 0_i64) == 0_i64 && waited < 5000
+        sleep(1)
+        waited = waited + 1
+      end
+      nil
+    end
+    0
+  end
+  resets = server.stats.resets_received[Http3Error::REQUEST_CANCELLED]? || 0_i64
+  check(failure.empty?, "client abort did not complete: #{failure}")
+  check(resets >= 1_i64, "client abort: server resets_received 0x10c: #{resets}")
+  puts "client abort: server resets_received 0x10c: #{resets}"
+end
+
+# A POST to /echo: the head, one DATA frame of the body, then a trailer section of
+# one 70,000-byte field, past the 64 KiB field-section limit. Response heads are
+# counted into heads[0] and the echoed body goes to echoed, read to the response's
+# end. Returns "" or the step that failed.
+def raw_trailer_post(transport : QuicConnection, session : Http3Session, body : Array(UInt8), echoed : Array(UInt8), heads : Array(Int32)) : String
+  request = transport.open_stream
+  return "no request stream could open" unless request.is_a?(QuicStream)
+  return "the session refused the request" if session.own_request(request.id, false).is_a?(Http3Error)
+  fields = [HeaderField.new(":method", "POST"), HeaderField.new(":scheme", "https"), HeaderField.new(":authority", "localhost"), HeaderField.new(":path", "/echo"), HeaderField.new("content-length", body.size.to_s)]
+  return "the request head write failed" unless request.write(session.encode_head(request.id, fields)).nil?
+  return "the body frame header write failed" unless request.write(Http3Frames.header(Http3Frames::DATA, body.size.to_u64)).nil?
+  return "the body write failed" unless request.write(body).nil?
+  big = String.new(Array(UInt8).new(70000) { |i| 97_u8 }, 0, 70000)
+  trailers = [HeaderField.new("x-trailer", big)]
+  return "the trailer write failed" unless request.write(session.encode_head(request.id, trailers)).nil?
+  request.finish
+  frames = Http3FrameReader.new(65536_u64)
+  while true
+    reply = request.read(65536)
+    break if reply.is_a?(Array(UInt8)) && reply.empty?
+    return "the response read failed: #{reply}" unless reply.is_a?(Array(UInt8))
+    frames.feed(reply)
+    return "an oversize frame in the response" unless drain_counting(frames, echoed, heads)
+  end
+  ""
+end
+
+# Takes every complete frame the reader holds: DATA bytes go to echoed, each HEADERS
+# frame counts into heads[0], and the others are skipped. False at an oversize frame.
+def drain_counting(frames : Http3FrameReader, echoed : Array(UInt8), heads : Array(Int32)) : Bool
+  event = frames.next
+  while !event.nil?
+    return false if event.is_a?(Http3Oversize)
+    echoed.concat(event.bytes) if event.is_a?(Http3DataPiece)
+    heads[0] = heads[0] + 1 if event.is_a?(Http3WholeFrame) && event.type == Http3Frames::HEADERS
+    event = frames.next
+  end
+  true
+end
+
+# The raw client's three critical streams, each carrying what its session queues for
+# it. Returns "" or the step that failed.
+def open_raw_critical(transport : QuicConnection, session : Http3Session) : String
+  index = 0
+  while index < 3
+    stream = transport.open_stream(false)
+    return "no critical stream could open" unless stream.is_a?(QuicStream)
+    critical = session.take_control
+    critical = session.take_encoder if index == 1
+    critical = session.take_decoder if index == 2
+    return "a critical stream write failed" unless stream.write(critical).nil?
+    index = index + 1
+  end
+  ""
+end
+
+# Raw frames on one connection: a unidirectional stream of unknown type 0x21 is
+# abandoned, so the server answers STOP_SENDING 0x103. Then a POST of 1000 bytes whose
+# trailer section is past the field-section limit gets one response: the trailers are
+# refused, not answered a second time.
+def raw_frames(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
+  puts "== raw frames: an unknown uni stream, and trailers past max_field_section_size"
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, Http3Settings.new, quic)
+  raise server.message if server.is_a?(SocketError)
+  arrivals = Arrivals.new
+  raw_tls = client_tls.dup
+  raw_tls.alpn = ["h3"]
+  body = bytes_of(1000)
+  echoed = [] of UInt8
+  heads = [0]
+  stop_code = nil.as(UInt64?)
+  failure = "the raw client never connected"
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve(connections: 1) { |request| application(request, arrivals) }
+      check(!result.is_a?(Cancelled), "raw frames server cancelled")
+      0
+    end
+    QuicClient.connect("127.0.0.1", server.local_port, "localhost", raw_tls, quic) do |transport|
+      timer = QuicBell.new
+      group do |own|
+        own.spawn(unit: :same) do
+          expired = timer.wait(10000)
+          transport.close(0x100_u64, "raw frames deadline") if expired.is_a?(Bool) && !expired
+          0
+        end
+        settings = Http3Settings.new
+        settings.qpack_max_table_capacity = 0_u64
+        settings.encoder_table_capacity = 0_u64
+        session = Http3Session.new(false, settings, Http3Stats.new)
+        failure = open_raw_critical(transport, session)
+        if failure.empty?
+          unknown = transport.open_stream(false)
+          if unknown.is_a?(QuicStream) && unknown.write([0x21_u8]).nil?
+            waited = 0
+            while unknown.stop_code.nil? && waited < 5000
+              sleep(1)
+              waited = waited + 1
+            end
+            stop_code = unknown.stop_code
+          else
+            failure = "the unknown uni stream did not open"
+          end
+        end
+        failure = raw_trailer_post(transport, session, body, echoed, heads) if failure.empty?
+        timer.ring_all
+        0
+      end
+      nil
+    end
+    0
+  end
+  check(failure.empty?, "raw frames did not complete: #{failure}")
+  check(stop_code == 0x103_u64, "unknown uni stream: stop_code #{stop_code}")
+  puts "unknown uni stream type 0x21: stop_code 0x103 seen"
+  check(heads[0] == 1 && echoed.size == body.size && String.new(echoed, 0, echoed.size) == pattern(1000), "trailers past max_field_section_size: #{heads[0]} response heads, #{echoed.size} body bytes")
+  puts "trailers past max_field_section_size: 1 response head, 1000 body bytes"
+end
+
 if Program.args.empty?
-  puts "SKIP: no test PKI directory was given, so these sections did not run: GET exact bodies and flow control, POST String and IyiIO, HEAD metadata, client API and conversions, concurrency: 16 requests on one connection, streamed request body: 2 MiB echo as it reads, refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR, header timeout: 300 ms before REQUEST_REJECTED, QPACK dynamic table, iyi to iyi, untrusted chain"
+  puts "SKIP: no test PKI directory was given, so these sections did not run: GET exact bodies and flow control, POST String and IyiIO, HEAD metadata, client API and conversions, concurrency: 16 requests on one connection, streamed request body: 2 MiB echo as it reads, refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR, header timeout: 300 ms before REQUEST_REJECTED, QPACK dynamic table, iyi to iyi, untrusted chain, graceful stop: GOAWAY, drain, NO_ERROR close, client abort: a request reset mid-body counts at the server, raw frames: an unknown uni stream, and trailers past max_field_section_size"
 else
   run(Program.args[0])
 end

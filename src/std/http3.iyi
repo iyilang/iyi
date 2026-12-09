@@ -12,7 +12,7 @@ pub import std/http3_session
 pub import std/quic_core
 
 import std/http3_frame::{Http3Frames}
-import std/http3_session::{Http3Session, Http3Message, Http3Head, Http3Body, Http3Trailers, Http3Blocked, Http3End, Http3TooLarge, Http3Abandon}
+import std/http3_session::{Http3Session, Http3Message, Http3Head, Http3Body, Http3Trailers, Http3Blocked, Http3End, Http3TooLarge, Http3Abandon, Http3GoAway}
 import std/http::{HTTP, HTTPError, HTTPFields, Request, Response, BodyReader, BodySink, BodyWriter}
 import std/hpack::{HeaderField}
 import std/quic::{QuicError}
@@ -34,13 +34,15 @@ pub alias QuicCloseInfo = Std::QuicCore::QuicCloseInfo
 # One connection's HTTP/3 state and its tasks. The session and each stream's
 # state change on the connection's unit, so the tasks share them without locks.
 # A parked task wakes on `changed` (a pump has bytes to write), on its exchange's
-# bell, or on `wake_all`, which the end of the connection calls.
+# bell, or on `wake_all`, which the end of the connection calls. A received GOAWAY
+# rings every exchange's bell, so each request re-reads its message, and one the
+# GOAWAY made unprocessed ends with its error.
 class H3Connection
   getter session : Http3Session
   getter transport : QuicConnection
 
-  def initialize(@transport : QuicConnection, server : Bool, @settings : Http3Settings, stats : Http3Stats)
-    @session = Http3Session.new(server, @settings, stats)
+  def initialize(@transport : QuicConnection, server : Bool, @settings : Http3Settings, @stats : Http3Stats)
+    @session = Http3Session.new(server, @settings, @stats)
     @control_bell = QuicBell.new
     @encoder_bell = QuicBell.new
     @decoder_bell = QuicBell.new
@@ -80,7 +82,21 @@ class H3Connection
     @encoder_bell.ring_all
     @decoder_bell.ring_all
     @watchdog_bell.ring_all
+    wake_exchanges
+  end
+
+  # Rings every parked request, so each reads or resumes its message and sees a
+  # GOAWAY that made it unprocessed.
+  def wake_exchanges : Nil
     @exchanges.each { |_, exchange| exchange.wake }
+  end
+
+  # Server: a GOAWAY on the control stream, so the peer opens no request at or
+  # above the session's id. Nothing is sent once the transport has closed.
+  def goaway : Nil
+    return if @transport.closed?
+    @session.goaway
+    changed
   end
 
   # The server dispatches the peer's streams and the client's block runs in its
@@ -104,6 +120,7 @@ class H3Connection
           spawn_request(g, stream, handler)
         end
       end
+      record_close
       wake_all
       0
     end
@@ -130,6 +147,7 @@ class H3Connection
           fail(result) if result.is_a?(Http3Error)
         end
       end
+      record_close
       wake_all
       0
     end
@@ -241,6 +259,7 @@ class H3Connection
       end
       result = @session.uni_input(stream.id, bytes, bytes.empty?)
       changed
+      wake_exchanges if result.is_a?(Http3GoAway)
       @session.take_unblocked.each do |id|
         exchange = @exchanges[id]?
         exchange.wake if exchange
@@ -283,7 +302,9 @@ class H3Connection
     defer forget(stream.id)
     head = exchange.head
     if head.is_a?(Http3TooLarge)
-      answer(exchange, Response.new(431), false)
+      # A head too large gets 431. A trailer section refused after the head gets
+      # no second response.
+      answer(exchange, Response.new(431), false) unless head.trailers?
       exchange.stop(Http3Error::NO_ERROR)
       return
     end
@@ -403,6 +424,19 @@ class H3Connection
     @transport.close(Http3Error::INTERNAL_ERROR, "HTTP/3 client block panicked") unless @transport.closed?
     wake_all
   end
+
+  # Records the close this connection saw or sent. It runs as soon as the
+  # transport closes, not when the tasks end, so a block waiting for the peer's
+  # close sees it.
+  private def record_close : Nil
+    info = @transport.close_info
+    return unless info
+    if info.remote
+      @stats.close_received = info.code
+    else
+      @stats.close_sent = info.code
+    end
+  end
 end
 
 # One request stream as its connection sees it. Events are folded into plain
@@ -422,6 +456,7 @@ class H3Exchange
     @pending = [] of UInt8
     @pending_offset = 0
     @too_large = false
+    @too_large_trailers = false
     @head_seen = false
     @ended = false
     @bell = QuicBell.new
@@ -447,9 +482,10 @@ class H3Exchange
   end
 
   # Stops the peer's sending on the stream, for an answer given before the body
-  # was read.
+  # was read or a body refused early, and stops this side receiving.
   def stop(code : UInt64) : Nil
     @stream.stop_sending(code)
+    @connection.session.abandon(@id)
     nil
   end
 
@@ -488,6 +524,12 @@ class H3Exchange
         @ended = true
       elsif event.is_a?(Http3TooLarge)
         @too_large = true
+        @too_large_trailers = event.trailers?
+        # A trailer section refused after the head: nothing more is read from it.
+        if event.trailers?
+          @connection.session.abandon(@id)
+          @stream.stop_sending(Http3Error::NO_ERROR)
+        end
       end
     end
     nil
@@ -497,7 +539,7 @@ class H3Exchange
   # means the connection has gone.
   private def read_error(error : QuicError) : Http3Error
     if code = @stream.reset_code
-      @connection.session.abandon(@id)
+      @connection.session.reset_stream(@id, code)
       failure = Http3Error.new(code, error.message, false, true, code == Http3Error::REQUEST_REJECTED)
       @failure = failure
       return failure
@@ -505,9 +547,16 @@ class H3Exchange
     closed_error(error.message)
   end
 
+  # A connection that closed first: a request the GOAWAY made unprocessed is a
+  # stream error with REQUEST_REJECTED, so it can be retried elsewhere, and any
+  # other request sees the connection's close.
   private def closed_error(message : String) : Http3Error
-    info = @connection.transport.close_info
-    error = info ? Http3Error.new(info.code, message, true, info.remote) : Http3Error.new(nil, message, true, false)
+    if @connection.session.unprocessed?(@id)
+      error = Http3Error.new(Http3Error::REQUEST_REJECTED, "request was not processed before GOAWAY", false, true, true)
+    else
+      info = @connection.transport.close_info
+      error = info ? Http3Error.new(info.code, message, true, info.remote) : Http3Error.new(nil, message, true, false)
+    end
     @failure = error
     error
   end
@@ -522,7 +571,7 @@ class H3Exchange
         return queued if queued.status == 0 || queued.status >= 200
         next
       end
-      return Http3TooLarge.new if @too_large
+      return Http3TooLarge.new(@too_large_trailers) if @too_large
       step = pump
       return step unless step.nil?
     end
@@ -542,7 +591,7 @@ class H3Exchange
         end
         return piece
       end
-      return "" if @ended
+      return "" if @ended || @too_large
       step = pump
       return step if step.is_a?(Cancelled)
       return SocketError.layered("read an HTTP/3 body", step.message) if step.is_a?(Http3Error)
@@ -592,6 +641,9 @@ pub class Http3Server
 
   def initialize(@server : QuicServer, @settings : Http3Settings)
     @stats = Http3Stats.new
+    @live = {} of Int32 => H3Connection
+    @next_key = 0
+    @drain = QuicBell.new
   end
 
   def local_port : Int32
@@ -601,8 +653,32 @@ pub class Http3Server
   # Serves up to *connections* connections, or until closed.
   def serve(connections : Int32? = nil, &handler : Request -> Response) : Nil | Cancelled
     @server.serve(connections: connections) do |transport|
-      H3Connection.new(transport, true, @settings, @stats).serve(handler)
+      key = @next_key
+      @next_key = key + 1
+      connection = H3Connection.new(transport, true, @settings, @stats)
+      @live[key] = connection
+      connection.serve(handler)
+      @live.delete(key)
+      nil
     end
+  end
+
+  # Stops the server. Each live connection gets a GOAWAY, the requests already
+  # accepted get drain_ms to finish, then each connection closes with H3_NO_ERROR
+  # and the QUIC server stops accepting.
+  def stop : Nil
+    connections = [] of H3Connection
+    @live.each { |_, connection| connections << connection }
+    connections.each { |connection| connection.goaway }
+    deadline = Time.monotonic.total_milliseconds.to_i64 + @settings.drain_ms.to_i64
+    while @stats.in_flight > 0_i64
+      left = deadline - Time.monotonic.total_milliseconds.to_i64
+      break if left <= 0_i64
+      break if @drain.wait(10).is_a?(Cancelled)
+    end
+    connections.each { |connection| connection.transport.close(Http3Error::NO_ERROR, "") }
+    @server.stop
+    nil
   end
 end
 

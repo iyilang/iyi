@@ -94,7 +94,10 @@ build_and_run() {
     '== refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR' \
     '== header timeout: 300 ms before REQUEST_REJECTED' \
     '== QPACK dynamic table, iyi to iyi' \
-    '== untrusted chain'; do
+    '== untrusted chain' \
+    '== graceful stop: GOAWAY, drain, NO_ERROR close' \
+    '== client abort: a request reset mid-body counts at the server' \
+    '== raw frames: an unknown uni stream, and trailers past max_field_section_size'; do
     if ! grep -qF "$phrase" "$WORK/$name.out"; then
       echo "$name missing section: $phrase"
       return 1
@@ -123,6 +126,10 @@ build_and_run() {
   check_line '^request after the panic: status 200$' 'the next request on the same connection after the panic' || return 1
   check_line '^untrusted chain: QuicError code 298$' 'the untrusted chain as QuicError 0x100 plus alert 42' || return 1
   check_line '^alternative authority on the wire: origin.example:44444 ' 'the alternative authority on the wire' || return 1
+  check_line '^graceful stop: GOAWAY id 4, trickle 262144 bytes byte-exact, refused request made no stream, close 0x100 seen$' 'the graceful stop' || return 1
+  check_line '^client abort: server resets_received 0x10c: [1-9][0-9]*$' 'the client abort counted at the server' || return 1
+  check_line '^unknown uni stream type 0x21: stop_code 0x103 seen$' 'the unknown uni stream abandoned with 0x103' || return 1
+  check_line '^trailers past max_field_section_size: 1 response head, 1000 body bytes$' 'one response for trailers past the field-section limit' || return 1
   cat "$WORK/$name.out"
   echo "$name passed"
   return 0
@@ -194,4 +201,37 @@ if ! grep -qF 'streamed echo did not complete' "$WORK/broken-stream.out"; then
   exit 1
 fi
 echo 'buffered request body rejected at streamed echo did not complete'
+echo '== negative control: a request sent after GOAWAY'
+mkdir -p "$WORK/broken-goaway/std"
+python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-goaway/std/http3.iyi" "$REPO/src/std/http3_session.iyi" "$WORK/broken-goaway/std/http3_session.iyi" <<'PY'
+import sys
+from pathlib import Path
+adapter = Path(sys.argv[1]).read_text()
+session = Path(sys.argv[3]).read_text()
+old_adapter = '    unless @connection.session.may_request?\n      return Http3Error.new(Http3Error::REQUEST_REJECTED, "the connection is going away", false, false, true)\n    end\n'
+old_session = '    unless may_request?\n      return Http3Error.new(Http3Error::REQUEST_REJECTED, "connection is going away", false, false, true)\n    end\n'
+if adapter.count(old_adapter) != 1 or session.count(old_session) != 1:
+    raise SystemExit('may_request? mutation sites missing or ambiguous')
+Path(sys.argv[2]).write_text(adapter.replace(old_adapter, ''))
+Path(sys.argv[4]).write_text(session.replace(old_session, ''))
+PY
+if [ "$?" -ne 0 ]; then
+  echo 'could not create broken GOAWAY copy'
+  exit 1
+fi
+if ! IYI_PATH="$WORK/broken-goaway${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-goaway-exercise" "$REPO/bench/std_http3_exercise.iyi" >"$WORK/broken-goaway.build.log" 2>&1; then
+  echo 'broken GOAWAY copy did not compile'
+  tail -50 "$WORK/broken-goaway.build.log"
+  exit 1
+fi
+if "$WORK/broken-goaway-exercise" "$WORK/pki" </dev/null >"$WORK/broken-goaway.out" 2>&1; then
+  echo 'exercise accepted a request after GOAWAY'
+  exit 1
+fi
+if ! grep -qF 'ASSERTION FAILED: graceful stop: a request after GOAWAY reached the server' "$WORK/broken-goaway.out"; then
+  echo 'broken GOAWAY copy failed at the wrong assertion'
+  cat "$WORK/broken-goaway.out"
+  exit 1
+fi
+echo 'request after GOAWAY refused at graceful stop: graceful stop: a request after GOAWAY reached the server'
 echo 'ALL CHECKS PASSED'

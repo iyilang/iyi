@@ -44,6 +44,9 @@ echo '== HTTP/3 session exercise'
 build_and_run plain session-plain || true
 for phrase in \
   '== request and response messages' \
+  '== dynamic QPACK both directions' \
+  '== blocked QPACK, acknowledgements and cancellation' \
+  '== QPACK decompression error table' \
   '== request stream error table' \
   '== session lifecycle and GOAWAY' \
   '== openings and SETTINGS exchange' \

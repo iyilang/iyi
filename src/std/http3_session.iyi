@@ -152,13 +152,19 @@ pub class Http3Message
 
   def resume : Array(Http3MessageEvent) | Http3Error
     connection_error = @session.failure
-    return connection_error if connection_error
+    if connection_error
+      @deferred = nil
+      return connection_error
+    end
     stream_error = @stream_failure
     return stream_error if stream_error
     raise "HTTP/3 stream is not blocked" unless @blocked
     result = @session.resume_fields(@id)
     return [Http3Blocked.new] of Http3MessageEvent if result.nil?
-    return result if result.is_a?(Http3Error)
+    if result.is_a?(Http3Error)
+      @deferred = nil
+      return result
+    end
     if result.is_a?(Http3TooLarge)
       @blocked = false
       @too_large = true
@@ -168,7 +174,10 @@ pub class Http3Message
     @blocked = false
     events = [] of Http3MessageEvent
     error = accept_fields(result, events)
-    return error if error
+    if error
+      @deferred = nil
+      return error
+    end
     saved = @deferred
     offset = @deferred_offset
     fin = @deferred_fin

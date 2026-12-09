@@ -316,6 +316,142 @@ def static_head(fields : Array(HeaderField)) : Array(UInt8)
   frame(Http3Frames::HEADERS, as_array(encoder.encode(0_u64, fields)))
 end
 
+def section_prefix(wire : Array(UInt8)) : UInt8
+  type = Http3Frames.varint_at(wire, 0)
+  raise "missing frame type" unless type
+  length = Http3Frames.varint_at(wire, type[1])
+  raise "missing frame length" unless length
+  check(length[1] < wire.size, "missing QPACK section")
+  wire[length[1]]
+end
+
+def test_dynamic_messages : Nil
+  puts "== dynamic QPACK both directions"
+  client, server = pair
+  request_fields = get_fields + [HeaderField.new("x-repeat", "same value")]
+  response_fields = [HeaderField.new(":status", "200"), HeaderField.new("x-repeat", "same value")]
+  i = 0
+  while i < 40
+    id = i.to_u64 * 4_u64
+    request = message(server.peer_bidi(id), "dynamic request")
+    response = message(client.own_request(id, false), "dynamic response")
+    head = client.encode_head(id, request_fields)
+    encoder_to(client, server, 6_u64)
+    request_events = events(request.input(head, true), "dynamic request")
+    check(request_events.size == 2 && request_events[0].is_a?(Http3Head), "dynamic request did not decode")
+    decoder_to(server, client, 11_u64)
+    answer = server.encode_head(id, response_fields)
+    encoder_to(server, client, 7_u64)
+    response_events = events(response.input(answer, true), "dynamic response")
+    check(response_events.size == 2 && response_events[0].is_a?(Http3Head), "dynamic response did not decode")
+    decoder_to(client, server, 10_u64)
+    i = i + 1
+  end
+  check(client.stats.qpack_inserts > 0 && server.stats.qpack_inserts > 0, "dynamic inserts missing")
+  check(client.stats.qpack_dynamic_sections > 0 && server.stats.qpack_dynamic_sections > 0, "dynamic sections missing")
+end
+
+def test_block_and_cancel : Nil
+  puts "== blocked QPACK, acknowledgements and cancellation"
+  settings = Http3Settings.new
+  settings.qpack_blocked_streams = 1_u64
+  client = Http3Session.new(false)
+  server = Http3Session.new(true, settings)
+  ok(server.uni_input(2_u64, client.take_control, false), "blocked pair client control")
+  ok(client.uni_input(3_u64, server.take_control, false), "blocked pair server control")
+  ok(server.uni_input(6_u64, client.take_encoder, false), "blocked pair encoder")
+  ok(client.uni_input(11_u64, server.take_decoder, false), "blocked pair decoder")
+  fields = get_fields + [HeaderField.new("x-block", "value"), HeaderField.new("content-length", "5")]
+  incoming = message(server.peer_bidi(0_u64), "blocked request")
+  head = client.encode_head(0_u64, fields)
+  data = frame(Http3Frames::DATA, [1_u8, 2_u8, 3_u8, 4_u8, 5_u8])
+  result = events(incoming.input(head + data, true), "blocked request")
+  check(result.size == 1 && result[0].is_a?(Http3Blocked) && incoming.blocked?, "QPACK request did not block")
+  waiting = events(incoming.resume, "resume before insert")
+  check(waiting.size == 1 && waiting[0].is_a?(Http3Blocked), "unready resume did not stay blocked")
+  encoder_to(client, server, 6_u64)
+  check(server.take_unblocked == [0_u64], "encoder instructions did not name blocked stream")
+  result = events(incoming.resume, "resume blocked request")
+  body = [] of UInt8
+  heads = 0
+  result.each do |event|
+    body.concat(event.bytes) if event.is_a?(Http3Body)
+    heads = heads + 1 if event.is_a?(Http3Head)
+  end
+  check(heads == 1 && body == [1_u8, 2_u8, 3_u8, 4_u8, 5_u8] && incoming.ended?, "blocked request lost data or FIN")
+
+  before_ack = client.encode_head(4_u64, fields)
+  check(section_prefix(before_ack) == 0_u8, "unacknowledged insert used past blocked limit")
+  decoder_to(server, client, 11_u64)
+  after_ack = client.encode_head(8_u64, fields)
+  check(section_prefix(after_ack) != 0_u8, "section acknowledgement did not advance known inserts")
+
+  client, server = pair
+  incoming = message(server.peer_bidi(0_u64), "cancelled request")
+  head = client.encode_head(0_u64, get_fields + [HeaderField.new("x-cancel", "value")])
+  blocked = events(incoming.input(head, false), "cancelled request")
+  check(blocked.size == 1 && blocked[0].is_a?(Http3Blocked), "cancellation setup did not block")
+  server.abandon(0_u64)
+  check(server.pending_decoder?, "stream cancellation not queued")
+  decoder_to(server, client, 11_u64)
+  encoder_to(client, server, 6_u64)
+  check(server.take_unblocked.empty?, "cancelled stream was released")
+end
+
+def evicted_reference : Array(TestEvent) | Http3Error
+  limited = Http3Settings.new
+  limited.qpack_max_table_capacity = 64_u64
+  server = Http3Session.new(true, limited)
+  server.take_decoder
+  source = Encoder.new(64_u64)
+  check(source.apply_peer_settings(64_u64, 16_u64).nil?, "eviction source settings")
+  old = frame(Http3Frames::HEADERS, as_array(source.encode(0_u64, get_fields + [HeaderField.new("x", "a")])))
+  ok(server.uni_input(6_u64, [2_u8] + as_array(source.take_encoder_stream), false), "first insert")
+  first = message(server.peer_bidi(0_u64), "first dynamic request")
+  decoded = events(first.input(old, true), "first dynamic request")
+  check(decoded.size == 2 && decoded[0].is_a?(Http3Head), "first dynamic request failed")
+  feedback = server.take_decoder
+  applied = source.feed_decoder_stream(Bytes.new(feedback.size) { |i| feedback[i] })
+  check(!applied.is_a?(QpackError) && source.known_received_count == 1_u64, "first insert not acknowledged")
+  check(!source.insert(HeaderField.new("y", "b")).nil?, "second insert did not evict")
+  ok(server.uni_input(6_u64, as_array(source.take_encoder_stream), false), "evicting insert")
+  second = message(server.peer_bidi(4_u64), "evicted reference")
+  second.input(old, true)
+end
+
+def seventeenth_blocked : Array(TestEvent) | Http3Error
+  server = Http3Session.new(true)
+  source = Encoder.new(4096_u64)
+  check(source.apply_peer_settings(4096_u64, 32_u64).nil?, "blocked limit source settings")
+  i = 0
+  while i < 16
+    id = i.to_u64 * 4_u64
+    incoming = message(server.peer_bidi(id), "blocked limit request")
+    head = frame(Http3Frames::HEADERS, as_array(source.encode(id, get_fields + [HeaderField.new("x-block", "value")])))
+    waiting = events(incoming.input(head, false), "blocked limit request")
+    check(waiting.size == 1 && waiting[0].is_a?(Http3Blocked), "permitted blocked stream did not block")
+    i = i + 1
+  end
+  incoming = message(server.peer_bidi(64_u64), "17th blocked request")
+  head = frame(Http3Frames::HEADERS, as_array(source.encode(64_u64, get_fields + [HeaderField.new("x-block", "value")])))
+  incoming.input(head, false)
+end
+
+def test_qpack_decompression_errors : Nil
+  puts "== QPACK decompression error table"
+  cases = [
+    {"evicted entry reference accepted", evicted_reference, Http3Error::QPACK_DECOMPRESSION_FAILED},
+    {"17th blocked stream accepted", seventeenth_blocked, Http3Error::QPACK_DECOMPRESSION_FAILED},
+  ]
+  cases.each do |row|
+    result = row[1]
+    check(result.is_a?(Http3Error), row[0])
+    if result.is_a?(Http3Error)
+      check(result.code == row[2] && result.connection, "#{row[0]}: wrong error or scope")
+    end
+  end
+end
+
 def test_request_errors : Nil
   puts "== request stream error table"
   request = static_head(get_fields)
@@ -499,6 +635,9 @@ def test_session_lifecycle : Nil
 end
 
 test_basic_messages
+test_dynamic_messages
+test_block_and_cancel
+test_qpack_decompression_errors
 test_request_errors
 test_session_lifecycle
 test_openings

@@ -60,7 +60,11 @@ pub class AltSvcClient
     sent = Hash(String, String).new
     headers.each { |name, value| sent[name] = value unless name.downcase == "alt-used" }
     sent["alt-used"] = AltSvc.used(choice.host, choice.port)
-    quic = @quic ? @quic.not_nil!.dup : QuicSettings.new
+    quic = if configured = @quic
+             configured.dup
+           else
+             QuicSettings.new
+           end
     if quic.handshake_timeout_ms <= 0 || quic.handshake_timeout_ms > 3000
       quic.handshake_timeout_ms = 3000
     end
@@ -120,12 +124,28 @@ pub class AltSvcClient
   private def remember(origin : String, response : Response) : Nil
     values = response.header_values("alt-svc")
     return if values.empty?
-    age = 0_i64
-    if value = response.header("age")
-      parsed = value.strip.to_i64?
-      age = parsed if parsed && parsed > 0_i64
+    @cache.update(origin, values, now, age(response.header("age")))
+  end
+
+  # An overflowing, otherwise valid Age is older than any representable ma.
+  private def age(value : String?) : Int64
+    return 0_i64 unless value
+    text = value.strip
+    return 0_i64 if text.empty?
+    result = 0_i64
+    index = 0
+    while index < text.bytesize
+      byte = text.byte_at(index)
+      return 0_i64 if byte < 48_u8 || byte > 57_u8
+      digit = byte.to_i64 - 48_i64
+      if result > (9223372036854775807_i64 - digit) // 10_i64
+        result = 9223372036854775807_i64
+      else
+        result = result * 10_i64 + digit
+      end
+      index = index + 1
     end
-    @cache.update(origin, values, now, age)
+    result
   end
 
   private def now : Int64

@@ -29,6 +29,8 @@ def origin_answer(request : Request, alt_port : Int32) : Response
     Response.new(200, "tcp-advertised", {"Alt-Svc" => AltSvc.h3(alt_port, 60_i64)})
   elsif request.path == "/aged"
     Response.new(200, "tcp-aged", {"Alt-Svc" => "h%33=\":\\#{alt_port}\"; ma=60", "Age" => "30"})
+  elsif request.path == "/ancient"
+    Response.new(200, "tcp-ancient", {"Alt-Svc" => AltSvc.h3(alt_port, 60_i64), "Age" => "999999999999999999999999"})
   elsif request.path == "/redirect"
     Response.new(302, "redirect", {"Location" => "/check"})
   elsif request.path == "/encoding"
@@ -131,6 +133,8 @@ def run(directory : String) : Nil
     clock.now = 30000_i64
     expired = response(client.get(base + "/check"), "expired alternative")
     check(expired.body == "tcp|/check" && client.h3_attempts == 3, "expired alternative offered")
+    response(client.get(base + "/ancient"), "overflowing Age")
+    check(client.cache.lookup(origin, clock.now).nil?, "overflowing Age kept an expired alternative")
 
     puts "== 421 removes and ignores the alternative"
     response(client.get(base + "/advertise"), "advertise before 421")

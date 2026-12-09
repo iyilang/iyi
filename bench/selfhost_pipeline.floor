@@ -889,6 +889,7 @@ bench/fixtures/lower_main_ret_tuple.iyi run-equal
 bench/fixtures/lower_main_ret_tuple.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_main_ret_tuple.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_main_ret_tuple20.iyi run-equal
+bench/fixtures/lower_main_ret_tuple20.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_main_ret_tuple20.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_main_ret_union.iyi run-equal
 bench/fixtures/lower_main_ret_union.iyi@linux-x86_64 run-equal

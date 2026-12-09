@@ -1,0 +1,251 @@
+# Real loopback handshakes and endpoint lifecycle checks for std/quic_endpoint.
+module bench/std_quic_endpoint_exercise
+
+import std/quic::{QuicError}
+import std/quic_core::{QuicState}
+import std/quic_endpoint::{QuicClient, QuicCloseInfo, QuicConnection, QuicServer, QuicSettings}
+import std/quic_packet::{PacketHeader, PacketType}
+import std/slice::{Bytes}
+import std/socket::{SocketError}
+import std/time::{Time}
+import std/tls::{TlsConfig, TlsServerConfig}
+import std/udp::{UdpSocket}
+import std/x509::{Certificate}
+
+def check(condition : Bool, label : String) : Nil
+  raise "failed #{label}" unless condition
+end
+
+def before(deadline : Int64, label : String) : Nil
+  check(Time.monotonic_nanoseconds.to_i64 < deadline, label)
+end
+
+class CaseState
+  property server_seen : Bool = false
+  property server_done : Bool = false
+  property client_seen : Bool = false
+  property server_host : String = ""
+  property server_port : Int32 = 0
+  property client_port : Int32 = 0
+  property server_info : QuicCloseInfo?
+  property client_info : QuicCloseInfo?
+
+  def initialize
+    @server_info = nil
+    @client_info = nil
+  end
+end
+
+def run_case(directory : String, scenario : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = 2000
+  settings.close_linger_ms = 300
+  settings.idle_timeout_ms = 300_u64 if scenario == "idle"
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, settings)
+  raise server.message if server.is_a?(SocketError)
+  port = server.local_port
+  state = CaseState.new
+  deadline = Time.monotonic_nanoseconds.to_i64 + 8000000000_i64
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve(connections: 1) do |connection|
+        check(connection.server?, "server role")
+        state.server_host = connection.peer_host
+        state.server_port = connection.peer_port
+        state.server_seen = true
+        if scenario == "return"
+          while !state.client_seen
+            before(deadline, "server handler waited for client")
+            sleep(1)
+          end
+        else
+          while connection.close_info.nil?
+            before(deadline, "server waited for close")
+            sleep(1)
+          end
+          state.server_info = connection.close_info
+        end
+      end
+      check(!result.is_a?(Cancelled), "server cancelled")
+      state.server_done = true
+      0
+    end
+    address = scenario == "localhost" ? "LOCALHOST." : "127.0.0.1"
+    answer = QuicClient.connect(address, port, "localhost", client_tls, settings) do |connection|
+      check(connection.core.state == QuicState::Established, "client block ran before establishment")
+      check(!connection.server?, "client role")
+      check(connection.alpn_protocol == "iyi-quic-test", "client ALPN")
+      check(!connection.peer_certificates.empty?, "client peer certificate")
+      check(connection.peer_host == "127.0.0.1" && connection.peer_port == port, "client peer address")
+      state.client_port = connection.local_port
+      state.client_seen = true
+      while !state.server_seen
+        before(deadline, "client waited for server handler")
+        sleep(1)
+      end
+      if scenario == "application"
+        connection.close(0x100_u64, "")
+        check(connection.closed?, "local close visible")
+      elsif scenario == "return" || scenario == "idle"
+        while connection.close_info.nil?
+          before(deadline, "client waited for close")
+          sleep(1)
+        end
+        state.client_info = connection.close_info
+      end
+    end
+    check(answer.is_a?(QuicCloseInfo), "client did not establish connection")
+    if answer.is_a?(QuicCloseInfo)
+      check(answer.code == 0_u64, "client NO_ERROR close") unless scenario == "application"
+      check(answer.code == 0x100_u64 && answer.application, "client application close") if scenario == "application"
+      check(answer.idle, "client idle timeout") if scenario == "idle"
+      check(answer.remote, "client received handler close") if scenario == "return"
+    end
+    while !state.server_done
+      before(deadline, "serve did not return after connection closed")
+      sleep(1)
+    end
+    0
+  end
+  check(state.server_host == "127.0.0.1", "server peer host")
+  check(state.client_port > 0 && state.server_port == state.client_port, "server peer port")
+  info = state.server_info
+  if scenario == "clean" || scenario == "localhost"
+    check(!!(info && info.remote && info.code == 0_u64), "server remote NO_ERROR close")
+  elsif scenario == "application"
+    check(!!(info && info.remote && info.application && info.code == 0x100_u64), "server remote application close")
+  elsif scenario == "idle"
+    check(!!(info && info.idle), "server idle timeout")
+  else
+    client_info = state.client_info
+    check(!!(client_info && client_info.remote && client_info.code == 0_u64), "handler return close")
+  end
+  puts "#{scenario} passed"
+end
+
+def untrusted(directory : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = [] of Certificate
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = 2000
+  settings.close_linger_ms = 100
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, settings)
+  raise server.message if server.is_a?(SocketError)
+  state = CaseState.new
+  port = server.local_port
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve do |connection|
+        state.server_seen = true
+      end
+      state.server_done = true
+      0
+    end
+    answer = QuicClient.connect("127.0.0.1", port, "localhost", client_tls, settings) do |connection|
+      state.client_seen = true
+    end
+    check(answer.is_a?(QuicError), "untrusted certificate accepted")
+    check(!state.client_seen, "untrusted certificate ran block")
+    server.stop
+    deadline = Time.monotonic_nanoseconds.to_i64 + 3000000000_i64
+    while !state.server_done
+      before(deadline, "untrusted server did not stop")
+      sleep(1)
+    end
+    0
+  end
+  puts "untrusted passed"
+end
+
+def unanswered(directory : String) : Nil
+  dead = UdpSocket.bind("127.0.0.1", 0)
+  defer dead.close
+  tls = TlsConfig.new
+  tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  tls.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = 80
+  settings.close_linger_ms = 50
+  state = CaseState.new
+  started = Time.monotonic_nanoseconds.to_i64
+  answer = QuicClient.connect("127.0.0.1", dead.local_port, "localhost", tls, settings) do |connection|
+    state.client_seen = true
+  end
+  elapsed = Time.monotonic_nanoseconds.to_i64 - started
+  check(answer.is_a?(QuicError), "unanswered handshake accepted")
+  check(!state.client_seen, "unanswered handshake ran block")
+  check(elapsed >= 80000000_i64 && elapsed < 3000000000_i64, "handshake timeout bounds: #{elapsed} ns, #{answer}")
+  puts "unanswered passed"
+end
+
+def negotiation(directory : String) : Nil
+  tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server = QuicServer.bind("127.0.0.1", 0, tls)
+  raise server.message if server.is_a?(SocketError)
+  client = UdpSocket.bind("127.0.0.1", 0)
+  defer client.close
+  port = server.local_port
+  state = CaseState.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve do |connection|
+        state.server_seen = true
+      end
+      state.server_done = true
+      0
+    end
+    packet = Bytes.new(1200)
+    packet[0] = 0xc0_u8
+    packet[4] = 2_u8
+    packet[5] = 8_u8
+    8.times { |i| packet[6 + i] = (i + 1).to_u8 }
+    packet[14] = 8_u8
+    8.times { |i| packet[15 + i] = (i + 11).to_u8 }
+    client.send_to(packet[0, 1199], "127.0.0.1", port)
+    sleep(30)
+    check(client.receive_from?.nil?, "short unknown version got a response")
+    client.send_to(packet, "127.0.0.1", port)
+    deadline = Time.monotonic_nanoseconds.to_i64 + 3000000000_i64
+    response = client.receive_from?
+    while response.nil?
+      before(deadline, "version negotiation response missing")
+      sleep(1)
+      response = client.receive_from?
+    end
+    if response
+      bytes, host, remote_port = response
+      check(host == "127.0.0.1" && remote_port == port, "version negotiation source")
+      header = PacketHeader.parse(bytes, 0, 8)
+      check(header.is_a?(PacketHeader), "version negotiation header")
+      if header.is_a?(PacketHeader)
+        check(header.type == PacketType::VersionNegotiation, "version negotiation packet type")
+        check(header.dcid == [11_u8, 12_u8, 13_u8, 14_u8, 15_u8, 16_u8, 17_u8, 18_u8], "version negotiation destination CID")
+        check(header.scid == [1_u8, 2_u8, 3_u8, 4_u8, 5_u8, 6_u8, 7_u8, 8_u8], "version negotiation source CID")
+        versions = PacketHeader.versions(bytes, header)
+        check(versions.is_a?(Array(UInt32)) && versions.includes?(1_u32), "version negotiation supported versions")
+      end
+    end
+    check(!state.server_seen, "unknown version started handler")
+    server.stop
+    while !state.server_done
+      before(deadline, "stop did not end serve")
+      sleep(1)
+    end
+    0
+  end
+  puts "version negotiation and stop passed"
+end
+
+["clean", "localhost", "application", "return", "idle"].each { |scenario| run_case(Program.args[0], scenario) }
+untrusted(Program.args[0])
+unanswered(Program.args[0])
+negotiation(Program.args[0])
+puts "ALL CHECKS PASSED"

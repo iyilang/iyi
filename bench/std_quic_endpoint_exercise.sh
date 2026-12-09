@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Exercise QUIC endpoints on loopback in plain and optimized builds.
+set -eu
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+IYI="${IYI:-$REPO/bin/iyi}"
+OPENSSL="${OPENSSL:-openssl}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT)
+    REPO="$(cygpath -m "$REPO")"
+    WORK="$(cygpath -m "$WORK")"
+    PSEP=';'
+    ;;
+  *) PSEP=':' ;;
+esac
+export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
+
+mkdir -p "$WORK/pki"
+(
+  cd "$WORK/pki"
+  printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = Interop-Root\n[ ca ]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n' >ca.cnf
+  printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = localhost\n' >leaf.cnf
+  printf 'subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' >leaf.ext
+  "$OPENSSL" req -x509 -config ca.cnf -extensions ca -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30
+  "$OPENSSL" req -new -config leaf.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout leaf.key -out leaf.csr
+  "$OPENSSL" x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 20 -extfile leaf.ext
+) >"$WORK/pki.log" 2>&1 || {
+  echo 'test certificate generation failed'
+  cat "$WORK/pki.log"
+  exit 1
+}
+
+build_and_run() {
+  local label="$1"
+  shift
+  "$IYI" build "$@" -o "$WORK/$label" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/$label.build.log" 2>&1 || {
+    echo "$label build failed"
+    tail -40 "$WORK/$label.build.log"
+    exit 1
+  }
+  "$WORK/$label" "$WORK/pki" >"$WORK/$label.out" 2>&1 || {
+    echo "$label exercise failed"
+    cat "$WORK/$label.out"
+    exit 1
+  }
+  grep -qF 'ALL CHECKS PASSED' "$WORK/$label.out" || {
+    echo "$label exercise missing pass sentinel"
+    exit 1
+  }
+  echo "== $label"
+  cat "$WORK/$label.out"
+}
+
+build_and_run plain
+build_and_run release --release
+
+mkdir -p "$WORK/broken/std"
+python3 - "$REPO/src/std/quic_endpoint.iyi" "$WORK/broken/std/quic_endpoint.iyi" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old = '      @wake.ring\n    end\n  end\n\n  def take : QuicDatagram?'
+new = '      nil\n    end\n  end\n\n  def take : QuicDatagram?'
+if source.count(old) != 1:
+    raise SystemExit('reader wake mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-endpoint" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken.build.log" 2>&1 || {
+  echo 'reader wake mutation build failed'
+  tail -40 "$WORK/broken.build.log"
+  exit 1
+}
+if "$WORK/broken-endpoint" "$WORK/pki" >"$WORK/broken.out" 2>&1; then
+  echo 'reader wake mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'failed client did not establish connection' "$WORK/broken.out"; then
+  echo 'reader wake mutation failed at the wrong assertion'
+  cat "$WORK/broken.out"
+  exit 1
+fi
+echo 'reader wake mutation rejected at expected assertion'
+echo 'the std/quic_endpoint exercise holds'

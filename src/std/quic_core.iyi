@@ -508,6 +508,14 @@ pub class QuicCore
     record ? record.stop_code : nil
   end
 
+  # A reset or an acknowledged FIN leaves no application bytes outstanding.
+  def stream_send_drained?(id : UInt64) : Bool | QuicError
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    return QuicError.new("stream cannot be sent", QuicError::STREAM_STATE_ERROR) unless record && record.can_send
+    record.send.drained?
+  end
+
   private def remember_stream(id : UInt64) : Nil
     @stream_ids << id unless @stream_ids.includes?(id)
   end
@@ -575,7 +583,10 @@ pub class QuicCore
     stopped = record.stop_code
     return QuicError.new("peer stopped the stream", stopped) if stopped
     count = record.send.write(bytes)
-    @wake.ring if count > 0
+    if count > 0
+      @wake.ring
+      stream_bell(id).ring_all
+    end
     count
   end
 
@@ -585,7 +596,10 @@ pub class QuicCore
     record = table ? table.stream(id) : nil
     return QuicError.new("stream cannot be finished", QuicError::STREAM_STATE_ERROR) if !record || !record.can_send
     error = record.send.finish
-    @wake.ring unless error
+    unless error
+      @wake.ring
+      stream_bell(id).ring_all
+    end
     error
   end
 
@@ -977,7 +991,8 @@ pub class QuicCore
         @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
         if plain.message == "QUIC packet authentication failed"
           @failed_opens = @failed_opens + 1_u64
-          if @failed_opens >= failed_open_limit(keys)
+          integrity_keys = @application.read_keys || keys
+          if @failed_opens >= failed_open_limit(integrity_keys)
             fail_connection(QuicError::AEAD_LIMIT_REACHED, "QUIC packet authentication limit reached", nil)
           end
         end
@@ -1207,7 +1222,7 @@ pub class QuicCore
         record = table ? table.stream(frame.a) : nil
         if table && record
           record.send.on_acked(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64)
-          stream_bell(frame.a).ring
+          stream_bell(frame.a).ring_all
           retire_stream(table, frame.a)
         end
       elsif frame.kind == 4_u64
@@ -1215,7 +1230,7 @@ pub class QuicCore
         record = table ? table.stream(frame.a) : nil
         if table && record
           record.ack_reset
-          stream_bell(frame.a).ring
+          stream_bell(frame.a).ring_all
           retire_stream(table, frame.a)
         end
       end

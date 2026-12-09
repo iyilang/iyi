@@ -1,25 +1,29 @@
-# Loopback HTTP/3 and TLS origin for independent interoperability peers.
-# Both listeners stop when the caller creates the named stop file.
+# Loopback HTTP/3 server and client for independent interoperability peers.
+# Server listeners stop when the caller creates the named stop file.
 module bench/fixtures/http3_peer
 
 import std/alt_svc::{AltSvc}
-import std/http::{Request, Response, Server}
-import std/http3::{Http3Server, Http3Settings, QuicSettings}
+import std/digest::{SHA256}
+import std/http::{HTTPError, Request, Response, Server}
+import std/http3::{Http3Client, Http3Error, Http3Server, Http3Settings, QuicCloseInfo, QuicSettings}
+import std/json::{JSON}
+import std/quic::{QuicError}
 import std/socket::{IyiSocket, SocketError}
 import std/time::{Time}
-import std/tls::{TlsServerConfig}
+import std/tls::{TlsConfig, TlsServerConfig}
+import std/x509::{Certificate}
 
 class Arrivals
   def initialize
-    @count = 0
+    @counts = Hash(Int32, Int32).new
   end
 
-  def arrive : Nil
-    @count = @count + 1
+  def arrive(size : Int32) : Nil
+    @counts[size] = (@counts[size]? || 0) + 1
   end
 
-  def count : Int32
-    @count
+  def count(size : Int32) : Int32
+    @counts[size]? || 0
   end
 end
 
@@ -38,13 +42,18 @@ def application(request : Request, arrivals : Arrivals) : Response
     end
   elsif request.path == "/echo"
     Response.new(200, request.body)
-  elsif request.path == "/barrier/8"
-    arrivals.arrive
+  elsif request.path == "/barrier/8" || request.path == "/barrier/16"
+    size = request.path == "/barrier/8" ? 8 : 16
+    arrivals.arrive(size)
     deadline = Time.monotonic.total_milliseconds + 15000
-    while arrivals.count < 8 && Time.monotonic.total_milliseconds < deadline
+    while arrivals.count(size) < size && Time.monotonic.total_milliseconds < deadline
       sleep(1)
     end
-    arrivals.count >= 8 ? Response.new(200, "8") : Response.new(504, "barrier deadline")
+    arrivals.count(size) >= size ? Response.new(200, size.to_s) : Response.new(504, "barrier deadline")
+  elsif request.path == "/upgrade"
+    Response.upgrade({} of String => String) { |socket, leftover| nil }
+  elsif request.path == "/panic"
+    raise "handler panic on purpose"
   else
     Response.new(404, "missing")
   end
@@ -63,7 +72,9 @@ def server(directory : String, stop_file : String) : Nil
   quic.close_linger_ms = 300
   quic.max_data = 131072_u64
   quic.max_stream_data = 65536_u64
-  h3 = Http3Server.bind("127.0.0.1", 0, h3_tls, Http3Settings.new, quic)
+  settings = Http3Settings.new
+  settings.max_body = 1048576_i64
+  h3 = Http3Server.bind("127.0.0.1", 0, h3_tls, settings, quic)
   raise h3.message if h3.is_a?(SocketError)
   tcp = IyiSocket.listen("127.0.0.1", 0)
   alt = AltSvc.h3(h3.local_port)
@@ -98,6 +109,141 @@ def server(directory : String, stop_file : String) : Nil
   STDOUT.flush
 end
 
+class ClientReport
+  getter failures : Int32
+
+  def initialize
+    @failures = 0
+  end
+
+  def record(name : String, passed : Bool, observed : String) : Nil
+    @failures = @failures + 1 unless passed
+    puts JSON.build { |json| json.object { json.field("case", name); json.field("pass", passed); json.field("observed", observed) } }
+  end
+end
+
+def pattern(size : Int32) : String
+  bytes = Array(UInt8).new(size) { |i| ((i * 31 + 7) & 255).to_u8 }
+  String.new(bytes, 0, bytes.size)
+end
+
+def describe_answer(answer : Response | Http3Error | HTTPError | Cancelled) : String
+  if answer.is_a?(Response)
+    "status #{answer.status}, bytes #{answer.body.bytesize}, sha256 #{SHA256.hexdigest(answer.body)}"
+  elsif answer.is_a?(Http3Error)
+    code = answer.code
+    "Http3Error code #{code ? "0x#{code.to_s(16)}" : "none"}, message #{answer.message}, unprocessed #{answer.unprocessed}"
+  elsif answer.is_a?(HTTPError)
+    "HTTPError #{answer.message}"
+  else
+    "Cancelled"
+  end
+end
+
+def spawn_barrier(tasks : IyiGroup, client : Http3Client, index : Int32, answers : Array(String)) : Nil
+  tasks.spawn(unit: :same) do
+    answer = client.get("/barrier/16")
+    answers[index] = answer.is_a?(Response) && answer.status == 200 ? answer.body : "failed: #{describe_answer(answer)}"
+    0
+  end
+end
+
+def perform_case(name : String, client : Http3Client, report : ClientReport) : Nil
+  case name
+  when "S1", "S2", "S3"
+    size = name == "S1" ? 1000 : name == "S2" ? 1048576 : 16777216
+    expected = pattern(size)
+    answer = name == "S2" ? client.post("/echo", expected) : client.get("/bytes/#{size}")
+    good = answer.is_a?(Response) && answer.status == 200 && SHA256.hexdigest(answer.body) == SHA256.hexdigest(expected)
+    report.record(name, good, describe_answer(answer))
+  when "S4"
+    answers = [] of String
+    16.times { answers << "" }
+    group do |tasks|
+      16.times { |index| spawn_barrier(tasks, client, index, answers) }
+      0
+    end
+    matched = 0
+    answers.each { |answer| matched = matched + 1 if answer == "16" }
+    report.record(name, matched == 16 && client.stats.connections == 1 && client.stats.peak_in_flight == 16, "#{matched} responses status 200 body 16, connections #{client.stats.connections}, peak #{client.stats.peak_in_flight}")
+  when "S5"
+    answer = client.head("/bytes/70000")
+    good = answer.is_a?(Response) && answer.status == 200 && answer.header("content-length") == "70000" && answer.body.empty?
+    report.record(name, good, "#{describe_answer(answer)}, content-length #{answer.is_a?(Response) ? answer.header("content-length") : nil}")
+  when "S6"
+    answer = client.get("/trailers")
+    good = answer.is_a?(Response) && answer.status == 200 && answer.body == pattern(1000) && answer.header("x-trailer").nil?
+    report.record(name, good, "#{describe_answer(answer)}, trailer exposed #{answer.is_a?(Response) ? !answer.header("x-trailer").nil? : false}")
+  when "S7"
+    answer = client.get("/uppercase")
+    after = client.get("/bytes/1000")
+    good = answer.is_a?(Http3Error) && answer.code == Http3Error::MESSAGE_ERROR && answer.message.includes?("X-Upper") && answer.message.includes?("not lower case")
+    good = good && after.is_a?(Response) && after.status == 200 && after.body == pattern(1000)
+    report.record(name, good, "#{describe_answer(answer)}, subsequent #{describe_answer(after)}")
+  when "S8"
+    first = client.get("/goaway")
+    deadline = Time.monotonic.total_milliseconds + 10000
+    while client.stats.goaway_received.nil? && Time.monotonic.total_milliseconds < deadline
+      sleep(1)
+    end
+    id = client.stats.goaway_received
+    if id.nil?
+      report.record(name, false, "GOAWAY not received within 10 seconds")
+      return
+    end
+    before = client.stats.requests
+    refused = client.get("/bytes/1000")
+    sent = client.stats.requests != before
+    puts "S8: a request was sent after GOAWAY" if sent
+    good = first.is_a?(Response) && first.status == 200 && !sent && refused.is_a?(Http3Error) && refused.code == Http3Error::REQUEST_REJECTED && refused.unprocessed
+    report.record(name, good, "GOAWAY #{id}, post-GOAWAY request opened #{sent}, #{describe_answer(refused)}")
+  else
+    report.record(name, false, "unknown client case")
+  end
+end
+
+def client(directory : String, port : Int32, cases : String) : Nil
+  tls = TlsConfig.new
+  tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  quic = QuicSettings.new
+  quic.handshake_timeout_ms = 5000
+  quic.idle_timeout_ms = 120000_u64
+  quic.close_linger_ms = 300
+  quic.max_data = 131072_u64
+  quic.max_stream_data = 65536_u64
+  settings = Http3Settings.new
+  settings.response_timeout_ms = 10000
+  report = ClientReport.new
+  cases.split(",").each do |name|
+    if name == "S9"
+      wrong = tls.dup
+      wrong.roots = Certificate.from_pem(File.read(directory + "/other-ca.pem")).or_panic
+      entered = false
+      result = Http3Client.connect("localhost", port, wrong, settings, quic) do |client|
+        entered = true
+        nil
+      end
+      good = !entered && result.is_a?(QuicError) && result.code == 0x12a_u64
+      report.record(name, good, result.is_a?(QuicError) ? "QuicError code #{result.code}, #{result.message}" : "#{result}")
+    else
+      entered = false
+      result = Http3Client.connect("localhost", port, tls, settings, quic) do |connected|
+        entered = true
+        perform_case(name, connected, report)
+        nil
+      end
+      report.record(name, false, "connection failed: #{result}") unless entered && result.is_a?(QuicCloseInfo)
+    end
+  end
+  STDOUT.flush
+  raise "HTTP/3 client interoperability failed: #{report.failures} case(s)" if report.failures > 0
+end
+
 args = Program.args
-raise "server needs PKI directory and stop file" unless args.size == 3 && args[0] == "server"
-server(args[1], args[2])
+if args.size == 3 && args[0] == "server"
+  server(args[1], args[2])
+elsif args.size == 4 && args[0] == "client"
+  client(args[1], args[2].to_i, args[3])
+else
+  raise "expected server PKI-directory stop-file or client PKI-directory port cases"
+end

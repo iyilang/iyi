@@ -98,7 +98,7 @@ class H3Connection
     @encoder_bell = QuicBell.new
     @decoder_bell = QuicBell.new
     @watchdog_bell = QuicBell.new
-    @exchanges = {} of UInt64 => H3Exchange
+    @exchanges = Hash(UInt64, H3Exchange).new
     @cancel_at_close = false
     @probe_tasks = 0
   end

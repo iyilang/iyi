@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# Exercise QUIC endpoints on loopback in plain and optimized builds.
+set -eu
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+IYI="${IYI:-$REPO/bin/iyi}"
+OPENSSL="${OPENSSL:-openssl}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT)
+    REPO="$(cygpath -m "$REPO")"
+    WORK="$(cygpath -m "$WORK")"
+    PSEP=';'
+    ;;
+  *) PSEP=':' ;;
+esac
+export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
+
+mkdir -p "$WORK/pki"
+(
+  cd "$WORK/pki"
+  printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = Interop-Root\n[ ca ]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n' >ca.cnf
+  printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = localhost\n' >leaf.cnf
+  printf 'subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' >leaf.ext
+  "$OPENSSL" req -x509 -config ca.cnf -extensions ca -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30
+  "$OPENSSL" req -new -config leaf.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout leaf.key -out leaf.csr
+  "$OPENSSL" x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 20 -extfile leaf.ext
+) >"$WORK/pki.log" 2>&1 || {
+  echo 'test certificate generation failed'
+  cat "$WORK/pki.log"
+  exit 1
+}
+
+build_and_run() {
+  local label="$1"
+  shift
+  "$IYI" build "$@" -o "$WORK/$label" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/$label.build.log" 2>&1 || {
+    echo "$label build failed"
+    tail -40 "$WORK/$label.build.log"
+    exit 1
+  }
+  "$WORK/$label" "$WORK/pki" >"$WORK/$label.out" 2>&1 || {
+    echo "$label exercise failed"
+    cat "$WORK/$label.out"
+    exit 1
+  }
+  grep -qF 'ALL CHECKS PASSED' "$WORK/$label.out" || {
+    echo "$label exercise missing pass sentinel"
+    exit 1
+  }
+  echo "== $label"
+  cat "$WORK/$label.out"
+}
+
+build_and_run plain
+build_and_run release --release
+
+# Other classes in std/quic_endpoint may use these helpers; consumers may not.
+refuses_internal() {
+  local label="$1" method="$2" expression="$3"
+  cat >"$WORK/internal-$label.iyi" <<EOF
+module bench/internal_$label
+import std/quic_endpoint::{QuicClient}
+import std/tls::{TlsConfig}
+QuicClient.connect("127.0.0.1", 1, "localhost", TlsConfig.new) do |connection|
+  $expression
+  nil
+end
+EOF
+  if "$IYI" build -o "$WORK/internal-$label" "$WORK/internal-$label.iyi" >"$WORK/internal-$label.log" 2>&1; then
+    echo "internal $method was callable by a consumer"
+    exit 1
+  fi
+  if ! grep -qF "protected method '$method' called" "$WORK/internal-$label.log"; then
+    echo "internal $method failed for an unrelated reason"
+    tail -30 "$WORK/internal-$label.log"
+    exit 1
+  fi
+}
+refuses_internal core core 'connection.core'
+refuses_internal started handler_started 'connection.handler_started'
+refuses_internal set_started 'handler_started=' 'connection.handler_started = true'
+refuses_internal pending 'close_pending?' 'connection.close_pending?'
+refuses_internal deadline close_deadline 'connection.close_deadline'
+refuses_internal apply apply_close 'connection.apply_close'
+refuses_internal send send_failed 'connection.send_failed'
+echo 'driver internals are inaccessible to consumers'
+
+# Hold the client handshake space open to exercise the bounded close path
+# when confirmation never arrives. The core copy exists only for this run.
+mkdir -p "$WORK/no-confirmation/std"
+python3 - "$REPO/src/std/quic_core.iyi" "$WORK/no-confirmation/std/quic_core.iyi" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old = '''      @confirmed = true
+      @recovery.handshake_confirmed = true
+      @recovery.peer_completed_address_validation = true
+      discard_space(@handshake)
+    elsif kind == 0x07_u64'''
+new = '''      nil
+    elsif kind == 0x07_u64'''
+if source.count(old) != 1:
+    raise SystemExit('handshake confirmation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/no-confirmation${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/no-confirmation-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/no-confirmation.build.log" 2>&1 || {
+  echo 'no-confirmation exercise build failed'
+  tail -40 "$WORK/no-confirmation.build.log"
+  exit 1
+}
+"$WORK/no-confirmation-exercise" "$WORK/pki" no-confirmation >"$WORK/no-confirmation.out" 2>&1 || {
+  echo 'no-confirmation exercise failed'
+  cat "$WORK/no-confirmation.out"
+  exit 1
+}
+grep -qF 'ALL CHECKS PASSED' "$WORK/no-confirmation.out" || {
+  echo 'no-confirmation exercise missing pass sentinel'
+  exit 1
+}
+echo 'unconfirmed handshake close deadline passed'
+
+mkdir -p "$WORK/broken/std"
+python3 - "$REPO/src/std/quic_endpoint.iyi" "$WORK/broken/std/quic_endpoint.iyi" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old = '      @wake.ring\n    end\n  end\n\n  def take : QuicDatagram?'
+new = '      nil\n    end\n  end\n\n  def take : QuicDatagram?'
+if source.count(old) != 1:
+    raise SystemExit('reader wake mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-endpoint" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken.build.log" 2>&1 || {
+  echo 'reader wake mutation build failed'
+  tail -40 "$WORK/broken.build.log"
+  exit 1
+}
+if "$WORK/broken-endpoint" "$WORK/pki" >"$WORK/broken.out" 2>&1; then
+  echo 'reader wake mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'failed client did not establish connection' "$WORK/broken.out"; then
+  echo 'reader wake mutation failed at the wrong assertion'
+  cat "$WORK/broken.out"
+  exit 1
+fi
+echo 'reader wake mutation rejected at expected assertion'
+
+# Corrupt one echoed byte in the endpoint's receive path. The loopback check
+# must fail at its byte comparison, not merely compile the mutated copy.
+mkdir -p "$WORK/broken-stream/std"
+python3 - "$REPO/src/std/quic_endpoint.iyi" "$WORK/broken-stream/std/quic_endpoint.iyi" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old = '      if result.is_a?(Array(UInt8))\n        result.empty? ? bell.ring_all : bell.ring'
+new = '      if result.is_a?(Array(UInt8))\n        result[0] = result[0] ^ 1_u8 if !@connection.server? && !result.empty?\n        result.empty? ? bell.ring_all : bell.ring'
+if source.count(old) != 1:
+    raise SystemExit('stream read mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/broken-stream${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-stream-exercise" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/broken-stream.build.log" 2>&1 || {
+  echo 'stream mutation build failed'
+  tail -40 "$WORK/broken-stream.build.log"
+  exit 1
+}
+if "$WORK/broken-stream-exercise" "$WORK/pki" stream-echo-only >"$WORK/broken-stream.out" 2>&1; then
+  echo 'corrupted stream bytes were accepted'
+  exit 1
+fi
+if ! grep -qF 'failed 64 KiB echo bytes differ' "$WORK/broken-stream.out"; then
+  echo 'stream mutation failed at the wrong assertion'
+  cat "$WORK/broken-stream.out"
+  exit 1
+fi
+echo 'stream byte mutation rejected at expected assertion'
+
+echo '== aioquic interoperability'
+QUIC_PYTHON="${QUIC_PYTHON:-python3}"
+if ! command -v "$QUIC_PYTHON" >/dev/null 2>&1 || ! "$QUIC_PYTHON" -c 'import aioquic' >/dev/null 2>&1; then
+  if [ "${QUIC_REQUIRE_PEER:-0}" = 1 ]; then
+    echo "aioquic is required but $QUIC_PYTHON cannot import it"
+    exit 1
+  fi
+  echo "skipped: $QUIC_PYTHON cannot import aioquic"
+else
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" selftest
+  "$IYI" build -o "$WORK/quic-endpoint-peer" "$REPO/bench/fixtures/quic_endpoint_peer.iyi" >"$WORK/peer.build.log" 2>&1 || {
+    echo 'interop peer build failed'
+    tail -40 "$WORK/peer.build.log"
+    exit 1
+  }
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-retry --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-loss --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-loss-hybrid --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-untrusted --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server-loss --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-stream --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-retry-stream --peer "$WORK/quic-endpoint-peer"
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-server-stream --peer "$WORK/quic-endpoint-peer"
+
+  mkdir -p "$WORK/no-padding/std"
+  python3 - "$REPO/src/std/quic_core.iyi" "$WORK/no-padding/std/quic_core.iyi" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old = 'if kind == PacketType::Initial && (!@server || eliciting)'
+if source.count(old) != 1:
+    raise SystemExit('Initial padding mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, 'if false'))
+PY
+  IYI_PATH="$WORK/no-padding${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/no-padding-peer" "$REPO/bench/fixtures/quic_endpoint_peer.iyi" >"$WORK/no-padding-peer.build.log" 2>&1 || {
+    echo 'no-padding peer build failed'
+    tail -40 "$WORK/no-padding-peer.build.log"
+    exit 1
+  }
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" iyi-client-no-padding --peer "$WORK/no-padding-peer"
+fi
+echo 'the std/quic_endpoint exercise holds'

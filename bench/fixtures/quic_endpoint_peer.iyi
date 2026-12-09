@@ -1,0 +1,149 @@
+# QUIC handshake and stream peer for the loopback interoperability harness.
+# The first arguments stay fixed as further scenarios are added.
+module bench/fixtures/quic_endpoint_peer
+
+import std/digest::{SHA256}
+import std/quic::{QuicError}
+import std/quic_endpoint::{QuicClient, QuicCloseInfo, QuicConnection, QuicServer, QuicSettings, QuicStats, QuicStream}
+import std/socket::{SocketError}
+import std/tls::{TlsConfig, TlsServerConfig}
+import std/x509::{Certificate}
+
+class PeerState
+  property stats : QuicStats?
+  property close_info : QuicCloseInfo?
+
+  def initialize
+    @stats = nil
+    @close_info = nil
+  end
+end
+
+def print_stats(stats : QuicStats, info : QuicCloseInfo) : Nil
+  puts "STATS {\"pto_count\":#{stats.pto_count},\"packets_lost\":#{stats.packets_lost},\"crypto_retransmit_bytes\":#{stats.crypto_retransmit_bytes},\"retry_received\":#{stats.retry_received},\"code\":#{info.code},\"application\":#{info.application},\"remote\":#{info.remote},\"idle\":#{info.idle}}"
+  STDOUT.flush
+end
+
+# A refused handshake never exposes a connection to the callback. Preserve
+# unknown values as null instead of inventing counters or close properties.
+def fail_handshake(message : String, code : UInt64?) : Nil
+  puts "ERROR handshake did not complete: #{message}"
+  value = code ? code.to_s : "null"
+  puts "STATS {\"pto_count\":null,\"packets_lost\":null,\"crypto_retransmit_bytes\":null,\"retry_received\":null,\"code\":#{value},\"application\":null,\"remote\":null,\"idle\":null}"
+  STDOUT.flush
+  exit(1)
+end
+
+def client_echo(connection : QuicConnection) : Nil
+  stream = connection.open_stream
+  raise "cannot open echo stream: #{stream}" unless stream.is_a?(QuicStream)
+  payload = Array(UInt8).new(65536) { |i| ((i * 31 + 7) & 255).to_u8 }
+  written = stream.write(payload)
+  raise "echo write failed: #{written}" unless written.nil?
+  error = stream.finish
+  raise "echo finish failed: #{error}" if error
+  received = [] of UInt8
+  loop do
+    piece = stream.read
+    raise "echo read failed: #{piece}" unless piece.is_a?(Array(UInt8))
+    break if piece.empty?
+    piece.each { |byte| received << byte }
+  end
+  raise "echo bytes differ" unless received == payload
+  puts "DIGEST #{SHA256.hexdigest(received)}"
+  STDOUT.flush
+end
+
+def server_echo(connection : QuicConnection) : Nil
+  stream = connection.accept_stream
+  raise "cannot accept echo stream: #{stream}" unless stream.is_a?(QuicStream)
+  received = [] of UInt8
+  loop do
+    piece = stream.read
+    raise "echo read failed: #{piece}" unless piece.is_a?(Array(UInt8))
+    break if piece.empty?
+    piece.each { |byte| received << byte }
+    written = stream.write(piece)
+    raise "echo write failed: #{written}" unless written.nil?
+  end
+  raise "echo length differs: #{received.size}" unless received.size == 65536
+  error = stream.finish
+  raise "echo finish failed: #{error}" if error
+  puts "DIGEST #{SHA256.hexdigest(received)}"
+  STDOUT.flush
+end
+
+def client(address : String, port : Int32, name : String, roots : String, handshake_timeout_ms : Int32, classic : Bool, echo : Bool) : Nil
+  tls = TlsConfig.new
+  tls.roots = roots == "-" ? [] of Certificate : Certificate.from_pem(File.read(roots)).or_panic
+  tls.alpn = ["iyi-quic-test"]
+  # One-packet ClientHello makes loss of its first Initial require a PTO.
+  tls.post_quantum = false if classic
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = handshake_timeout_ms
+  state = PeerState.new
+  result = QuicClient.connect(address, port, name, tls, settings) do |connection|
+    raise "wrong ALPN" unless connection.alpn_protocol == "iyi-quic-test"
+    raise "missing peer certificate" if connection.peer_certificates.empty?
+    state.stats = connection.stats
+    puts "HANDSHAKE"
+    STDOUT.flush
+    client_echo(connection) if echo
+  end
+  if result.is_a?(QuicError)
+    fail_handshake(result.message, result.code)
+    return
+  elsif result.is_a?(Cancelled)
+    fail_handshake("cancelled", nil)
+    return
+  end
+  stats = state.stats
+  raise "handshake did not expose statistics" unless stats
+  print_stats(stats, result)
+end
+
+def server(host : String, cert : String, key : String, handshake_timeout_ms : Int32, echo : Bool) : Nil
+  tls = TlsServerConfig.from_pem(File.read(cert), File.read(key)).or_panic
+  tls.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = handshake_timeout_ms
+  bound = QuicServer.bind(host, 0, tls, settings)
+  raise bound.message if bound.is_a?(SocketError)
+  state = PeerState.new
+  puts "PORT #{bound.local_port}"
+  STDOUT.flush
+  result = bound.serve(connections: 1) do |connection|
+    raise "wrong ALPN" unless connection.alpn_protocol == "iyi-quic-test"
+    state.stats = connection.stats
+    puts "HANDSHAKE"
+    STDOUT.flush
+    server_echo(connection) if echo
+    while connection.close_info.nil?
+      sleep(1)
+    end
+    state.close_info = connection.close_info
+  end
+  if result.is_a?(Cancelled)
+    fail_handshake("server cancelled", nil)
+    return
+  end
+  stats = state.stats
+  info = state.close_info
+  unless stats && info
+    fail_handshake("server did not establish a connection", nil)
+    return
+  end
+  print_stats(stats, info)
+end
+
+args = Program.args
+raise "missing peer mode" if args.empty?
+if args[0] == "client"
+  raise "client needs address port server-name roots-pem timeout-ms" unless args.size >= 6
+  client(args[1], args[2].to_i, args[3], args[4], args[5].to_i, args.size > 6 && args[6] == "classic", args.size > 7 && args[7] == "echo")
+elsif args[0] == "server"
+  raise "server needs address cert-pem key-pem timeout-ms" unless args.size >= 5
+  server(args[1], args[2], args[3], args[4].to_i, args.size > 5 && args[5] == "echo")
+else
+  raise "unknown peer mode: #{args[0]}"
+end

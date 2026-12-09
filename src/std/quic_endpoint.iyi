@@ -1,0 +1,705 @@
+# Block-scoped QUIC v1 endpoints over UDP. The connection core supplies
+# handshake, recovery, bidirectional and unidirectional streams, and close.
+# HTTP/3 framing and explicit key-update controls belong elsewhere.
+#
+# When a connect block or server handler returns, automatic close waits up
+# to close_linger_ms for written bytes and requested FINs to be acknowledged.
+# An explicit connection close does not wait and abandons undelivered data.
+#
+# Endpoint tasks run on one unit and switch only when they park. A handler
+# that computes without parking also prevents its endpoint from progressing.
+@[Unsafe("datagrams are passed as bounded views of their owned byte arrays")]
+module std/quic_endpoint
+
+pub import std/quic_core
+import std/quic::{QuicError}
+import std/quic_core::{QuicBell, QuicCloseInfo, QuicCore, QuicSettings, QuicState, QuicStats}
+import std/quic_packet::{PacketHeader, PacketType}
+import std/quic_recovery::{Space}
+import std/slice::{Bytes}
+import std/socket::{IyiSocket, SocketError}
+import std/time::{Time}
+import std/tls::{TlsConfig, TlsFrozenServerConfig, TlsServerConfig}
+import std/udp::{UdpSocket}
+import std/x509::{Certificate}
+
+pub alias QuicSettings = Std::QuicCore::QuicSettings
+pub alias QuicCloseInfo = Std::QuicCore::QuicCloseInfo
+pub alias QuicStats = Std::QuicCore::QuicStats
+
+# UdpSocket.bind? returns system errors, but its numeric address parser raises.
+class QuicAddress
+  def self.check(host : String, port : Int32, operation : String) : SocketError?
+    return SocketError.layered(operation, "port #{port} is not a port: 0 to 65535") if port < 0 || port > 65535
+    size = host.bytesize
+    name = size >= 2 && host[0] == '[' && host[size - 1] == ']' ? host[1, size - 2] : host
+    if name.includes?(":")
+      parsed = IyiSocket.read_ipv6(name)
+      return SocketError.layered(operation, parsed) if parsed.is_a?(String)
+    elsif name != "" && name != "0.0.0.0" && !IyiSocket.localhost?(name)
+      parsed = IyiSocket.read_ipv4(name)
+      return SocketError.layered(operation, parsed) if parsed.is_a?(String)
+    end
+    nil
+  end
+
+  # The UDP peer is formatted from the received address, not the caller's
+  # spelling. Normalize before the core pins it for path validation.
+  def self.peer(host : String) : String
+    size = host.bytesize
+    name = size >= 2 && host[0] == '[' && host[size - 1] == ']' ? host[1, size - 2] : host
+    return "127.0.0.1" if IyiSocket.localhost?(name)
+    return IyiSocket.parse_ipv6(name).to_s if name.includes?(":")
+    name
+  end
+end
+
+struct QuicDatagram
+  getter data : Array(UInt8)
+  getter host : String
+  getter port : Int32
+
+  def initialize(@data : Array(UInt8), @host : String, @port : Int32)
+  end
+end
+
+# Only the reader owns the reusable buffer. A full queue drops before copying.
+class QuicInbox
+  CAPACITY = 512
+  getter dropped : UInt64
+
+  def initialize(@socket : UdpSocket, @wake : QuicBell)
+    @items = Array(QuicDatagram?).new(CAPACITY, nil)
+    @head = 0
+    @size = 0
+    @dropped = 0_u64
+  end
+
+  def read_loop : Nil
+    buffer = Bytes.new(65536)
+    while !@socket.closed?
+      received = @socket.receive_from(buffer)
+      break if received.is_a?(Cancelled)
+      bytes, host, port = received
+      if @size == CAPACITY
+        @dropped = @dropped + 1_u64
+      else
+        data = Array(UInt8).new(bytes.size) { |i| bytes[i] }
+        @items[(@head + @size) % CAPACITY] = QuicDatagram.new(data, host, port)
+        @size = @size + 1
+      end
+      @wake.ring
+    end
+  end
+
+  def take : QuicDatagram?
+    return nil if @size == 0
+    item = @items[@head]
+    @items[@head] = nil
+    @head = (@head + 1) % CAPACITY
+    @size = @size - 1
+    item
+  end
+end
+
+class QuicNetwork
+  getter wake : QuicBell
+  getter inbox : QuicInbox
+
+  def initialize(@socket : UdpSocket)
+    @wake = QuicBell.new
+    @inbox = QuicInbox.new(@socket, @wake)
+    @outgoing = [] of Array(UInt8)
+  end
+
+  def self.now : Int64
+    Time.monotonic_nanoseconds.to_i64
+  end
+
+  def flush(connection : QuicConnection, now : Int64) : Nil
+    @outgoing.clear
+    connection.core.transmit(now, @outgoing)
+    @outgoing.each do |packet|
+      result = @socket.send_to?(Bytes.new(packet.to_unsafe, packet.size), connection.peer_host, connection.peer_port)
+      connection.send_failed if result.is_a?(SocketError) || result != packet.size
+    end
+  end
+
+  def negotiate(header : PacketHeader, datagram_size : Int32, host : String, port : Int32) : Nil
+    return if datagram_size < 1200
+    packet = PacketHeader.version_negotiation(header.scid, header.dcid, [1_u32])
+    return if packet.is_a?(QuicError)
+    @socket.send_to?(Bytes.new(packet.to_unsafe, packet.size), host, port)
+  end
+
+  def wait(deadline : Int64?) : Bool | Cancelled
+    return @wake.wait if deadline.nil?
+    remaining = deadline - QuicNetwork.now
+    return false if remaining <= 0_i64
+    milliseconds = remaining // 1000000_i64
+    milliseconds = milliseconds + 1_i64 if remaining % 1000000_i64 != 0_i64
+    milliseconds = 2147483647_i64 if milliseconds > 2147483647_i64
+    @wake.wait(milliseconds.to_i32)
+  end
+end
+
+pub class QuicConnection
+  protected getter core : QuicCore
+  getter send_errors : UInt64
+  getter local_port : Int32
+  protected property handler_started : Bool
+
+  def initialize(@core : QuicCore, @server : Bool, @local_port : Int32, @wake : QuicBell, @close_linger_ms : Int32)
+    @handler_started = false
+    @send_errors = 0_u64
+    @close_request = nil.as(Tuple(UInt64, String)?)
+    @close_deadline = nil.as(Int64?)
+    @close_flush_handshake = false
+    @stream_ids = [] of UInt64
+    @write_ids = [] of UInt64
+  end
+
+  def server? : Bool
+    @server
+  end
+
+  def peer_host : String
+    @core.peer_host
+  end
+
+  def peer_port : Int32
+    @core.peer_port
+  end
+
+  def closed? : Bool
+    !@close_request.nil? || @core.state == QuicState::Closing || @core.state == QuicState::Draining || @core.state == QuicState::Closed
+  end
+
+  def close_info : QuicCloseInfo?
+    request = @close_request
+    return QuicCloseInfo.new(request[0], nil, request[1], true, false, false) if request
+    @core.close_info
+  end
+
+  def stats : QuicStats
+    @core.stats
+  end
+
+  def alpn_protocol : String?
+    @core.alpn_protocol
+  end
+
+  def peer_certificates : Array(Certificate)
+    @core.peer_certificates
+  end
+
+  def open_stream(bidi : Bool = true) : QuicStream | QuicError | Cancelled
+    bell = @core.open_bell
+    loop do
+      error = stream_failure
+      return error if error
+      opened = @core.open_stream(bidi)
+      return opened if opened.is_a?(QuicError)
+      if opened.is_a?(UInt64)
+        @stream_ids << opened unless @stream_ids.includes?(opened)
+        bell.ring
+        return QuicStream.new(self, opened)
+      end
+      waited = bell.wait
+      if waited.is_a?(Cancelled)
+        bell.ring
+        return waited
+      end
+    end
+  end
+
+  def accept_stream : QuicStream | QuicError | Cancelled
+    bell = @core.accept_bell
+    loop do
+      error = stream_failure
+      return error if error
+      accepted = @core.accept_stream
+      return accepted if accepted.is_a?(QuicError)
+      if accepted.is_a?(UInt64)
+        @stream_ids << accepted unless @stream_ids.includes?(accepted)
+        bell.ring
+        return QuicStream.new(self, accepted)
+      end
+      waited = bell.wait
+      if waited.is_a?(Cancelled)
+        bell.ring
+        return waited
+      end
+    end
+  end
+
+  protected def stream_failure : QuicError?
+    return nil unless closed?
+    info = close_info
+    return QuicError.new("QUIC connection closed") unless info
+    reason = info.reason.empty? ? "QUIC connection closed" : info.reason
+    QuicError.new(reason, info.code)
+  end
+
+  protected def note_stream_write(id : UInt64) : Nil
+    @write_ids << id unless @write_ids.includes?(id)
+  end
+
+  # Automatic close preserves buffered writes and requested FINs until the
+  # peer acknowledges them, bounded by the endpoint's configured linger.
+  protected def close_when_drained : Nil | QuicError | Cancelled
+    linger = @close_linger_ms > 0 ? @close_linger_ms.to_i64 * 1000000_i64 : 0_i64
+    deadline = QuicNetwork.now + linger
+    index = 0
+    while index < @write_ids.size && !closed?
+      id = @write_ids[index]
+      drained = @core.stream_send_drained?(id)
+      return drained if drained.is_a?(QuicError)
+      if drained
+        index = index + 1
+        next
+      end
+      remaining = deadline - QuicNetwork.now
+      break if remaining <= 0_i64
+      milliseconds = remaining // 1000000_i64
+      milliseconds = milliseconds + 1_i64 if remaining % 1000000_i64 != 0_i64
+      milliseconds = 2147483647_i64 if milliseconds > 2147483647_i64
+      waited = @core.stream_bell(id).wait(milliseconds.to_i32)
+      return waited if waited.is_a?(Cancelled)
+    end
+    unless closed?
+      close
+      @close_flush_handshake = @write_ids.empty?
+    end
+    nil
+  end
+
+  # The driver applies the request after refreshing the core's clock.
+  def close(code : UInt64 = 0_u64, reason : String = "") : Nil
+    return if closed?
+    @close_request = {code, reason}
+    @close_flush_handshake = @write_ids.empty?
+    linger = @close_linger_ms > 0 ? @close_linger_ms.to_i64 * 1000000_i64 : 0_i64
+    @close_deadline = QuicNetwork.now + linger
+    @core.accept_bell.ring_all
+    @core.open_bell.ring_all
+    @stream_ids.each { |id| @core.stream_bell(id).ring_all }
+    @wake.ring
+  end
+
+  protected def close_pending? : Bool
+    !@close_request.nil?
+  end
+
+  protected def close_deadline : Int64?
+    @close_deadline
+  end
+
+  protected def close_flush_handshake? : Bool
+    @close_flush_handshake
+  end
+
+  protected def apply_close : Nil
+    request = @close_request
+    return unless request
+    @close_request = nil
+    @close_deadline = nil
+    @core.close(request[0], request[1], true)
+  end
+
+  protected def send_failed : Nil
+    @send_errors = @send_errors + 1_u64
+  end
+end
+
+pub class QuicStream
+  getter id : UInt64
+
+  def initialize(@connection : QuicConnection, @id : UInt64)
+    @interrupt = 0_u64
+    @local_reset = nil.as(UInt64?)
+    @local_stop = nil.as(UInt64?)
+    @last_interrupt = nil.as(QuicError?)
+    @finished = false
+  end
+
+  def reset_code : UInt64?
+    @connection.core.peer_reset_code(@id)
+  end
+
+  def stop_code : UInt64?
+    @connection.core.peer_stop_code(@id)
+  end
+
+  def read(max : Int32 = 65536) : Array(UInt8) | QuicError | Cancelled
+    stopped = @local_stop
+    return QuicError.new("stream reading was stopped locally", stopped) if stopped
+    generation = @interrupt
+    bell = @connection.core.stream_bell(@id)
+    loop do
+      error = @connection.stream_failure
+      return error if error
+      if @interrupt != generation
+        return @last_interrupt || QuicError.new("stream was interrupted")
+      end
+      result = @connection.core.read(@id, max)
+      return result if result.is_a?(QuicError)
+      if result.is_a?(Array(UInt8))
+        result.empty? ? bell.ring_all : bell.ring
+        return result
+      end
+      waited = bell.wait
+      return waited if waited.is_a?(Cancelled)
+    end
+  end
+
+  def write(bytes : Bytes | Array(UInt8)) : Nil | QuicError | Cancelled
+    error = @connection.stream_failure
+    return error if error
+    reset = @local_reset
+    return QuicError.new("stream sending was reset locally", reset) if reset
+    stopped = stop_code
+    return QuicError.new("peer stopped the stream", stopped) if stopped
+    return QuicError.new("stream sending was finished", QuicError::STREAM_STATE_ERROR) if @finished
+    if bytes.size == 0
+      result = @connection.core.write(@id, Bytes.new(bytes.to_unsafe, 0))
+      return result if result.is_a?(QuicError)
+      return nil
+    end
+    generation = @interrupt
+    bell = @connection.core.stream_bell(@id)
+    offset = 0
+    while offset < bytes.size
+      error = @connection.stream_failure
+      return error if error
+      if @interrupt != generation
+        return @last_interrupt || QuicError.new("stream was interrupted")
+      end
+      stopped = stop_code
+      return QuicError.new("peer stopped the stream", stopped) if stopped
+      return QuicError.new("stream sending was finished", QuicError::STREAM_STATE_ERROR) if @finished
+      view = Bytes.new(bytes.to_unsafe + offset, bytes.size - offset)
+      count = @connection.core.write(@id, view)
+      return count if count.is_a?(QuicError)
+      if count > 0
+        @connection.note_stream_write(@id)
+        offset = offset + count
+      else
+        waited = bell.wait
+        return waited if waited.is_a?(Cancelled)
+      end
+    end
+    nil
+  end
+
+  def finish : QuicError?
+    error = @connection.stream_failure
+    return error if error
+    reset = @local_reset
+    return QuicError.new("stream sending was reset locally", reset) if reset
+    stopped = stop_code
+    return QuicError.new("peer stopped the stream", stopped) if stopped
+    result = @connection.core.finish(@id)
+    unless result
+      @finished = true
+      @connection.note_stream_write(@id)
+      @connection.core.stream_bell(@id).ring_all
+    end
+    result
+  end
+
+  def reset(code : UInt64) : QuicError?
+    error = @connection.stream_failure
+    return error if error
+    result = @connection.core.reset(@id, code)
+    return result if result
+    @local_reset = code
+    @last_interrupt = QuicError.new("stream sending was reset locally", code)
+    @interrupt = @interrupt + 1_u64
+    nil
+  end
+
+  def stop_sending(code : UInt64) : QuicError?
+    error = @connection.stream_failure
+    return error if error
+    result = @connection.core.stop_sending(@id, code)
+    return result if result
+    @local_stop = code
+    @last_interrupt = QuicError.new("stream reading was stopped locally", code)
+    @interrupt = @interrupt + 1_u64
+    nil
+  end
+end
+
+pub class QuicClient
+  def self.connect(address : String, port : Int32, server_name : String, tls : TlsConfig, settings : QuicSettings = QuicSettings.new, &block : QuicConnection -> Nil) : QuicCloseInfo | QuicError | Cancelled
+    invalid = QuicAddress.check(address, port, "connect QUIC")
+    return QuicError.new(invalid.message) if invalid
+    return QuicError.new("QUIC destination port must be nonzero") if port == 0
+    peer = QuicAddress.peer(address)
+    return QuicError.new("QUIC destination must not be an unspecified address") if peer == "" || peer == "0.0.0.0" || peer == "::"
+    wildcard = peer.includes?(":") ? "::" : "0.0.0.0"
+    socket = UdpSocket.bind?(wildcard, 0)
+    return QuicError.new(socket.message) if socket.is_a?(SocketError)
+    defer socket.close
+    network = QuicNetwork.new(socket)
+    core = QuicCore.client(settings, tls, peer, server_name, port, network.wake, QuicNetwork.now)
+    return core if core.is_a?(QuicError)
+    linger_ms = settings.close_linger_ms
+    connection = QuicConnection.new(core, false, socket.local_port, network.wake, linger_ms)
+    answer = nil.as(QuicCloseInfo | QuicError | Cancelled | Nil)
+    group do |g|
+      start_reader(g, network)
+      start_tls(g, core)
+      start_driver(g, network, connection)
+      while core.state == QuicState::Handshaking && answer.nil?
+        waited = core.state_bell.wait
+        answer = waited if waited.is_a?(Cancelled)
+      end
+      established = core.state == QuicState::Established
+      close_by = nil.as(Int64?)
+      if answer.nil? && established
+        block.call(connection)
+        close_result = connection.close_when_drained
+        if close_result.is_a?(QuicError) || close_result.is_a?(Cancelled)
+          answer = close_result
+        else
+          linger = linger_ms > 0 ? linger_ms.to_i64 * 1000000_i64 : 0_i64
+          close_by = QuicNetwork.now + linger
+        end
+      end
+      if answer.nil?
+        while core.state != QuicState::Closed
+          wait_ms = nil.as(Int32?)
+          if close_by
+            remaining = close_by - QuicNetwork.now
+            break if remaining <= 0_i64 && !connection.close_pending?
+            if remaining > 0_i64
+              milliseconds = remaining // 1000000_i64
+              milliseconds = milliseconds + 1_i64 if remaining % 1000000_i64 != 0_i64
+              milliseconds = 2147483647_i64 if milliseconds > 2147483647_i64
+              wait_ms = milliseconds.to_i32
+            end
+          end
+          waited = core.state_bell.wait(wait_ms)
+          if waited.is_a?(Cancelled)
+            answer = waited
+            break
+          end
+        end
+      end
+      if answer.nil?
+        info = connection.close_info
+        if established && info
+          answer = info
+        elsif info
+          answer = QuicError.new(info.reason, info.code)
+        else
+          answer = QuicError.new("QUIC connection ended without close details")
+        end
+      end
+      g.cancel_children
+      0
+    end
+    answer || QuicError.new("QUIC client stopped without a result")
+  end
+
+  private def self.start_reader(g : IyiGroup, network : QuicNetwork) : Nil
+    g.spawn(unit: :same) do
+      network.inbox.read_loop
+      0
+    end
+  end
+
+  private def self.start_tls(g : IyiGroup, core : QuicCore) : Nil
+    g.spawn(unit: :same) do
+      core.run_tls
+      0
+    end
+  end
+
+  private def self.start_driver(g : IyiGroup, network : QuicNetwork, connection : QuicConnection) : Nil
+    g.spawn(unit: :same) do
+      client_driver(network, connection)
+      0
+    end
+  end
+
+  private def self.client_driver(network : QuicNetwork, connection : QuicConnection) : Nil
+    core = connection.core
+    dropped = 0_u64
+    while core.state != QuicState::Closed
+      while datagram = network.inbox.take
+        bytes = Bytes.new(datagram.data.to_unsafe, datagram.data.size)
+        core.receive(bytes, datagram.host, datagram.port, QuicNetwork.now)
+      end
+      total = network.inbox.dropped
+      core.stats.inbound_dropped = core.stats.inbound_dropped + total - dropped
+      dropped = total
+      now = QuicNetwork.now
+      core.service(now)
+      # A handshake-only close lets the TLS Finished flight reach the server.
+      # A connection with written streams does not defer an explicit close.
+      close_by = connection.close_deadline
+      if !connection.close_flush_handshake? || core.state != QuicState::Established || core.discarded?(Space::Handshake) || (close_by && now >= close_by)
+        connection.apply_close
+      end
+      network.flush(connection, now)
+      break if core.state == QuicState::Closed
+      deadline = core.deadline
+      close_by = connection.close_deadline
+      deadline = close_by if close_by && (deadline.nil? || close_by < deadline)
+      waited = network.wait(deadline)
+      break if waited.is_a?(Cancelled)
+    end
+    core.state_bell.ring
+  end
+end
+
+pub class QuicServer
+  def self.bind(host : String, port : Int32, tls : TlsServerConfig | TlsFrozenServerConfig, settings : QuicSettings = QuicSettings.new) : QuicServer | SocketError
+    invalid = QuicAddress.check(host, port, "bind QUIC")
+    return invalid if invalid
+    return SocketError.layered("bind QUIC", "max_connections must be positive") if settings.max_connections <= 0
+    socket = UdpSocket.bind?(host, port)
+    return socket if socket.is_a?(SocketError)
+    QuicServer.new(socket, tls, settings.dup)
+  end
+
+  def initialize(@socket : UdpSocket, @tls : TlsServerConfig | TlsFrozenServerConfig, @settings : QuicSettings)
+    @network = QuicNetwork.new(@socket)
+    @stopping = false
+    @serving = false
+  end
+
+  def local_port : Int32
+    @socket.local_port
+  end
+
+  def inbound_dropped : UInt64
+    @network.inbox.dropped
+  end
+
+  def stop : Nil
+    @stopping = true
+    @network.wake.ring
+    @socket.close unless @serving
+  end
+
+  def serve(connections : Int32? = nil, &handler : QuicConnection -> Nil) : Nil | Cancelled
+    raise "connection count must not be negative" if connections && connections < 0
+    raise "QUIC server is already serving" if @serving
+    return nil if @stopping || connections == 0
+    @serving = true
+    defer @socket.close
+    active = [] of QuicConnection
+    by_cid = {} of String => QuicConnection
+    accepted = 0
+    finished = 0
+    cancelled = false
+    group do |g|
+      start_reader(g, @network)
+      while true
+        # TLS can establish a connection between driver turns. Start its
+        # handler before a queued peer close can move it to Draining.
+        active.each do |connection|
+          if connection.core.state == QuicState::Established && !connection.handler_started
+            connection.handler_started = true
+            start_handler(g, connection, handler)
+          end
+        end
+        while datagram = @network.inbox.take
+          bytes = Bytes.new(datagram.data.to_unsafe, datagram.data.size)
+          header = PacketHeader.parse(bytes, 0, QuicCore::CID_LENGTH)
+          next unless header.is_a?(PacketHeader)
+          if header.type == PacketType::UnknownVersion
+            @network.negotiate(header, bytes.size, datagram.host, datagram.port)
+            next
+          end
+          key = String.new(header.dcid, 0, header.dcid.size)
+          connection = by_cid[key]?
+          if connection.nil?
+            next if @stopping || (connections && accepted >= connections) || active.size >= @settings.max_connections
+            next unless header.type == PacketType::Initial && bytes.size >= 1200 && header.dcid.size >= 8
+            core = QuicCore.server(@settings, @tls, header, datagram.host, datagram.port, @network.wake, QuicNetwork.now)
+            next if core.is_a?(QuicError)
+            collision = false
+            core.local_cids.each do |cid|
+              collision = true if by_cid.has_key?(String.new(cid, 0, cid.size))
+            end
+            next if collision
+            connection = QuicConnection.new(core, true, @socket.local_port, @network.wake, @settings.close_linger_ms)
+            active << connection
+            core.local_cids.each { |cid| by_cid[String.new(cid, 0, cid.size)] = connection }
+            accepted = accepted + 1
+            start_tls(g, core)
+          end
+          connection.core.receive(bytes, datagram.host, datagram.port, QuicNetwork.now)
+        end
+
+        now = QuicNetwork.now
+        next_deadline = nil.as(Int64?)
+        active.each do |connection|
+          core = connection.core
+          core.service(now)
+          connection.close if @stopping
+          @network.flush(connection, now) if connection.close_pending? && connection.close_flush_handshake?
+          connection.apply_close
+          @network.flush(connection, now)
+          if core.state == QuicState::Established && !connection.handler_started
+            connection.handler_started = true
+            start_handler(g, connection, handler)
+          end
+          deadline = core.deadline
+          next_deadline = deadline if deadline && (next_deadline.nil? || deadline < next_deadline)
+        end
+        index = 0
+        while index < active.size
+          connection = active[index]
+          if connection.core.state == QuicState::Closed
+            finished = finished + 1
+            expired = [] of String
+            by_cid.each { |key, value| expired << key if value == connection }
+            expired.each { |key| by_cid.delete(key) }
+            active.delete_at(index)
+          else
+            index = index + 1
+          end
+        end
+        break if (@stopping && active.empty?) || (connections && finished >= connections)
+        waited = @network.wait(next_deadline)
+        if waited.is_a?(Cancelled)
+          cancelled = true
+          break
+        end
+      end
+      g.cancel_children
+      0
+    end
+    return Cancelled.new if cancelled
+    nil
+  end
+
+  private def start_reader(g : IyiGroup, network : QuicNetwork) : Nil
+    g.spawn(unit: :same) do
+      network.inbox.read_loop
+      0
+    end
+  end
+
+  private def start_tls(g : IyiGroup, core : QuicCore) : Nil
+    g.spawn(unit: :same) do
+      core.run_tls
+      0
+    end
+  end
+
+  private def start_handler(g : IyiGroup, connection : QuicConnection, handler : Proc(QuicConnection, Nil)) : Nil
+    g.spawn(unit: :same) do
+      handler.call(connection)
+      result = connection.close_when_drained
+      raise "QUIC stream drain failed: #{result.message}" if result.is_a?(QuicError)
+      0
+    end
+  end
+end

@@ -267,12 +267,12 @@ def run(directory : String) : Nil
       check(client.stats.connections == 1 && client.stats.requests > 0, "client statistics")
       seen = client.get("/facts")
       check(seen.is_a?(Response) && seen.body.starts_with?("HTTP/3|127.0.0.1|127.0.0.1:#{server.local_port}|"), "dialled authority not sent: #{describe(seen)}")
-      alternative = "origin.example:44444"
-      aliased_result = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic, alternative) do |aliased|
+      alternative = "localhost:44444"
+      aliased_result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic, alternative) do |aliased|
         check(aliased.authority == alternative, "alternative authority not reported: #{aliased.authority}")
         aliased_seen = aliased.get("/facts")
         check(aliased_seen.is_a?(Response) && aliased_seen.body.starts_with?("HTTP/3|127.0.0.1|#{alternative}|"), "alternative authority not sent: #{describe(aliased_seen)}")
-        puts "alternative authority on the wire: #{alternative} (dialled 127.0.0.1:#{server.local_port})"
+        puts "alternative authority on the wire: #{alternative} (dialled localhost:#{server.local_port})"
         nil
       end
       check(aliased_result.is_a?(QuicCloseInfo), "alternative connection did not finish: #{aliased_result}")
@@ -515,7 +515,7 @@ end
 # A 70,000-byte header and a 2 MiB POST past max_body 1 MiB, on one connection,
 # then /upgrade, /panic, and a request after the panic on that same connection.
 def refusals(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
-  puts "== refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR"
+  puts "== refusals: 413, 431, local head limit, VERSION_FALLBACK, INTERNAL_ERROR"
   settings = Http3Settings.new
   settings.max_body = 1048576_i64
   server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic)
@@ -532,9 +532,10 @@ def refusals(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSe
       posted = client.post("/echo", pattern(2097152))
       puts "2 MiB POST past max_body 1 MiB: #{describe(posted)}"
       check(posted.is_a?(Response) && posted.status == 413, "2 MiB POST past max_body: #{describe(posted)}")
+      requests = server.stats.requests
       big_header = client.get("/facts", {"x-big" => big})
       puts "70,000-byte header: #{describe(big_header)}"
-      check(big_header.is_a?(Response) && big_header.status == 431, "70,000-byte header: #{describe(big_header)}")
+      check(big_header.is_a?(Http3Error) && big_header.code.nil? && !big_header.connection && server.stats.requests == requests, "70,000-byte header: #{describe(big_header)}")
       upgraded = client.get("/upgrade")
       puts "/upgrade: #{describe(upgraded)}"
       check(upgraded.is_a?(Http3Error) && upgraded.code == Http3Error::VERSION_FALLBACK, "/upgrade: #{describe(upgraded)}")
@@ -549,6 +550,87 @@ def refusals(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSe
     check(result.is_a?(QuicCloseInfo), "refusal client did not finish its connection: #{result}")
     0
   end
+  raw_oversized_head(server_tls, client_tls, quic)
+end
+
+# The 70,000-byte header of `refusals`, sent by a raw client that does not check it first.
+# The server must answer 431 from its own field-section limit, so the adapter's local
+# refusal is not the only thing that stops an oversized head.
+def raw_oversized_head(server_tls : TlsServerConfig, client_tls : TlsConfig, quic : QuicSettings) : Nil
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, Http3Settings.new, quic)
+  raise server.message if server.is_a?(SocketError)
+  arrivals = Arrivals.new
+  raw_tls = client_tls.dup
+  raw_tls.alpn = ["h3"]
+  big = String.new(Array(UInt8).new(70000) { 104_u8 }, 0, 70000)
+  status = [0]
+  outcome = [""]
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve(connections: 1) { |request| application(request, arrivals) }
+      check(!result.is_a?(Cancelled), "raw 431 server cancelled")
+      0
+    end
+    QuicClient.connect("127.0.0.1", server.local_port, "localhost", raw_tls, quic) do |transport|
+      outcome[0] = raw_oversized_request(transport, big, status)
+      nil
+    end
+    0
+  end
+  check(status[0] == 431, "raw 70,000-byte header: server status #{status[0]}, not 431: #{outcome[0]}")
+  puts "raw 70,000-byte header past the local check: server status 431: PASS"
+end
+
+# One raw request whose head is the 70,000-byte header, written without the adapter's
+# check. Its status is the server's, decoded by the session. Returns "" or the step that
+# failed.
+def raw_oversized_request(transport : QuicConnection, big : String, status : Array(Int32)) : String
+  settings = Http3Settings.new
+  settings.qpack_max_table_capacity = 0_u64
+  settings.encoder_table_capacity = 0_u64
+  session = Http3Session.new(false, settings, Http3Stats.new)
+  failure = open_raw_critical(transport, session)
+  return failure unless failure.empty?
+  request = transport.open_stream
+  return "no request stream could open" unless request.is_a?(QuicStream)
+  message = session.own_request(request.id, false)
+  return "the session refused the request" if message.is_a?(Http3Error)
+  fields = [HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":authority", "localhost"), HeaderField.new(":path", "/facts"), HeaderField.new("x-big", big)]
+  head = session.encode_head(request.id, fields)
+  step = [""]
+  group do |own|
+    own.spawn(unit: :same) do
+      request.write(head)
+      request.finish
+      0
+    end
+    timer = QuicBell.new
+    own.spawn(unit: :same) do
+      expired = timer.wait(10000)
+      transport.close(0x100_u64, "raw 431 deadline") if expired.is_a?(Bool) && !expired
+      0
+    end
+    while status[0] == 0
+      reply = request.read(65536)
+      break unless reply.is_a?(Array(UInt8))
+      break if reply.empty?
+      events = message.input(reply, false)
+      if events.is_a?(Http3Error)
+        step[0] = "the response was refused: #{events.message}"
+        break
+      end
+      i = 0
+      while i < events.size
+        event = events[i]
+        status[0] = event.status if event.is_a?(Std::Http3Session::Http3Head)
+        i = i + 1
+      end
+    end
+    transport.close(0x100_u64, "raw 431 done") unless transport.closed?
+    timer.ring_all
+    0
+  end
+  step[0]
 end
 
 # A request stream that opens and sends the first byte of a HEADERS frame, then
@@ -1979,7 +2061,7 @@ def client_trailers_section(server_tls : TlsServerConfig, client_tls : TlsConfig
 end
 
 if Program.args.empty?
-  puts "SKIP: no test PKI directory was given, so these sections did not run: GET exact bodies and flow control, POST String and IyiIO, HEAD metadata, client API and conversions, concurrency: 16 requests on one connection, streamed request body: 2 MiB echo as it reads, refusals: 413, 431, VERSION_FALLBACK, INTERNAL_ERROR, header timeout: 300 ms before REQUEST_REJECTED, QPACK dynamic table, iyi to iyi, untrusted chain, graceful stop: GOAWAY, drain, NO_ERROR close, client abort: a request reset mid-body counts at the server, raw frames: an unknown uni stream, and trailers past max_field_section_size, close-wake: client closes, server closes, idle timeout, client request waiting on QPACK when the server closes, GOAWAY wakes a request waiting on QPACK, unprocessed request parked across the close, stream_bodies: a body past max_body is refused and the upload stops, stream_bodies: an answer before the body is read stops the upload, graceful stop: drain_ms expires with a request in flight, client: response trailers past max_field_section_size"
+  puts "SKIP: no test PKI directory was given, so these sections did not run: GET exact bodies and flow control, POST String and IyiIO, HEAD metadata, client API and conversions, concurrency: 16 requests on one connection, streamed request body: 2 MiB echo as it reads, refusals: 413, 431, local head limit, VERSION_FALLBACK, INTERNAL_ERROR, header timeout: 300 ms before REQUEST_REJECTED, QPACK dynamic table, iyi to iyi, untrusted chain, graceful stop: GOAWAY, drain, NO_ERROR close, client abort: a request reset mid-body counts at the server, raw frames: an unknown uni stream, and trailers past max_field_section_size, close-wake: client closes, server closes, idle timeout, client request waiting on QPACK when the server closes, GOAWAY wakes a request waiting on QPACK, unprocessed request parked across the close, stream_bodies: a body past max_body is refused and the upload stops, stream_bodies: an answer before the body is read stops the upload, graceful stop: drain_ms expires with a request in flight, client: response trailers past max_field_section_size"
 else
   run(Program.args[0])
 end

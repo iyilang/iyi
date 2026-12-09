@@ -4,9 +4,11 @@
 # cannot (kv, w2, ka); a union whose members agree binds T for the body (k); of two includes, the walk takes the
 # first parent that restricts with T as bound so far (g2); `A::Named` and `B::Named` are told apart (ga, gb); a
 # non-generic module's includes are not walked (f on Y); a virtual argument meets it through its subclasses (fv);
-# `Named(V)` with the owner's V takes a type through its parents (Hold#take); and a
-# `Kid` overload declared after `Named(T)` does not come first (d). Each answer is a small number; they fold as h * 7
-# + answer and hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k).
+# `Named(V)` with the owner's V takes a type through its parents and its superclass's (Hold#take on Kid and KidK); a
+# `Kid` overload declared after `Named(T)` does not come first (d); and an instance that fails part way keeps what it
+# bound (hp: E2's last include, Pair(Int64, UInt8), binds T to Int64 before UInt8 fails, so Pair(Int32, Int32) fails
+# too). Each answer is a small number; they fold as h * 7 + answer and hosted exits with the status in
+# bench/selfhost_pipeline_exercise.sh (4k).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
   fun exit(status : Int32) : NoReturn
@@ -53,6 +55,17 @@ end
 
 class Y
   include Mid2
+end
+
+module Pair(P, Q)
+end
+
+class E2
+  include Pair(Int32, Int32)
+  include Pair(Int64, UInt8)
+end
+
+class KidK < Kid
 end
 
 class Base
@@ -147,6 +160,14 @@ class Hold(V)
   end
 end
 
+def hp(x : Pair(T, T)) : Int32 forall T
+  w(T)
+end
+
+def hp(x) : Int32
+  6
+end
+
 def d(x : Named(T)) : Int32 forall T
   1
 end
@@ -180,4 +201,6 @@ h = h &* 7 &+ f(Y.new)
 h = h &* 7 &+ Hold(Int32).new.take(Kid.new)
 h = h &* 7 &+ Hold(Int32).new.take(Ks.new)
 h = h &* 7 &+ d(Kid.new)
+h = h &* 7 &+ hp(E2.new)
+h = h &* 7 &+ Hold(Int32).new.take(KidK.new)
 LibC.exit(h & 255)

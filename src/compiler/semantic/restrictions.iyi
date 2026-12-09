@@ -580,7 +580,7 @@ pub class ArgRestriction
     if arg_type.is_a?(UnionType)
       matched = [] of Type
       arg_type.as(UnionType).union_types.each do |member|
-        attempt = ArgRestriction.restrict_argument(ts, scope, node, member, owner, free, bound, self_type)
+        attempt = ArgRestriction.restrict_generic_or_parents(ts, scope, node, member, owner, free, bound, self_type)
         return attempt if attempt.error
         matched << attempt.type.as(Type) unless attempt.type.nil?
       end
@@ -591,12 +591,12 @@ pub class ArgRestriction
       # Hosted VirtualType#restrict(Generic) (restrictions.cr 1491-1502): the base when it meets the generic, as the
       # virtual type; otherwise each subclass's virtual type restricted in turn, the ones that meet it in a union.
       base = arg_type.as(VirtualType).base_type
-      on_base = ArgRestriction.restrict_argument(ts, scope, node, base, owner, free, bound, self_type)
+      on_base = ArgRestriction.restrict_generic_or_parents(ts, scope, node, base, owner, free, bound, self_type)
       return on_base if on_base.error
       return RestrictResult.matched(arg_type) unless on_base.type.nil?
       subs = [] of Type
       TypeQueries.subclasses(base).each do |sub|
-        attempt = ArgRestriction.restrict_argument(ts, scope, node, TypeQueries.virtual_type(sub), owner, free, bound, self_type)
+        attempt = ArgRestriction.restrict_generic_or_parents(ts, scope, node, TypeQueries.virtual_type(sub), owner, free, bound, self_type)
         return attempt if attempt.error
         subs << attempt.type.as(Type) unless attempt.type.nil?
       end
@@ -613,7 +613,9 @@ pub class ArgRestriction
     end
     parents.each do |parent|
       next if parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
-      restricted = ArgRestriction.restrict_argument(ts, scope, node, parent, owner, free, bound, self_type)
+      # Each parent in turn by the same walk (an ancestor's own parents too: `KidK < Kid` meets `Named(V)` through Kid's
+      # include), so a restriction without free names (`Named(V)` with the owner's V) is not read as a lookup.
+      restricted = ArgRestriction.restrict_generic_or_parents(ts, scope, node, parent, owner, free, bound, self_type)
       return restricted if restricted.error
       return RestrictResult.matched(arg_type) unless restricted.type.nil?
     end
@@ -755,8 +757,7 @@ pub class FreeBindings
   end
 
   # Binds *node*'s free variables against the first instance of the written generic that *type* meets, as hosted's
-  # restrict walk finds it. True when one bound consistently with *bound* (which then holds its bindings); false when
-  # none did, *bound* left as it was.
+  # restrict walk finds it. True when one bound consistently with *bound*, false when none did.
   def self.bind_generic(node : Generic, type : Type, free : Array(String), bound : Hash(String, Type), ts : TypeSystem?, seen : Set(UInt64)) : Bool
     if type.is_a?(UnionType)
       type.as(UnionType).union_types.each do |member|
@@ -777,14 +778,9 @@ pub class FreeBindings
     parents : Array(Type)
     if type.is_a?(GenericInstanceType)
       inst = type.as(GenericInstanceType)
-      if FreeBindings.names_generic?(node, inst.generic_type)
-        trial = bound.dup
-        if FreeBindings.bind_instance(node, inst, free, trial, ts)
-          trial.each { |name, bound_type| bound[name] = bound_type }
-          return true
-        end
-        return false
-      end
+      # Bound in place, as hosted's context is: an instance that fails part way keeps what it bound before the
+      # failing argument (`Pair(T, T)` against `Pair(String, Char)` leaves T as String for the parents after it).
+      return FreeBindings.bind_instance(node, inst, free, bound, ts) if FreeBindings.names_generic?(node, inst.generic_type)
       parents = inst.parents
     elsif type.is_a?(ModuleType)
       parents = type.as(ModuleType).parents

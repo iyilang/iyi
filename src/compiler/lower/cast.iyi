@@ -572,6 +572,15 @@ pub def assign_mixed_union(low : Lowerer, pointer : Value, target : MixedUnionTy
       member = true if value_type.implements?(ut)
     end
   end
+  # So is a metaclass id under a virtual metaclass member (`Kid.class` in `Base+.class | Int32`): store_value stores the
+  # value's own id (cast.cr 197-209).
+  if !member && (value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType))
+    target.union_types.each do |ut|
+      if ut.is_a?(VirtualMetaclassType)
+        member = true if TypeQueries.instance_type(value_type).implements?(ut.as(VirtualMetaclassType).instance_type.base_type)
+      end
+    end
+  end
   unless member
     pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: not a member (hosted cast.cr, compatible type)")
     return

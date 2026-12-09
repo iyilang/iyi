@@ -1023,6 +1023,10 @@ pub class QuicCore
           integrity_keys = @application.read_keys || keys
           if @failed_opens >= failed_open_limit(integrity_keys)
             fail_connection(QuicError::AEAD_LIMIT_REACHED, "QUIC packet authentication limit reached", nil)
+            @close_pending = false
+            @state = QuicState::Closed
+            @state_bell.ring_all
+            @tls_bell.ring_all
           end
         end
       end

@@ -665,7 +665,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   echoed = [] of UInt8
   finished = false
   echoed_fin = false
-  large = loss || update_mode == "force" || update_mode == "auto" || update_mode == "reorder" || update_mode == "expiry"
+  large = loss || update_mode == "force" || update_mode == "auto" || update_mode == "reorder" || update_mode == "expiry" || update_mode == "illegal"
   payload = Bytes.new(large ? 262144 : 4096) { |i| (i % 251).to_u8 }
   updates_requested = 0
   first_update_seen = false
@@ -680,7 +680,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
       client.run_tls
       0
     end
-    bounded = Program.args[1]? == "streams-only" || Program.args[1]? == "updates-only" || Program.args[1]? == "contention-only"
+    bounded = Program.args[1]? == "streams-only" || Program.args[1]? == "updates-only" || Program.args[1]? == "contention-only" || Program.args[1]? == "illegal-only"
     deadline = now + (bounded ? 500000000_i64 : 8000000000_i64)
     while now < deadline
       now = now + 10000_i64
@@ -718,6 +718,10 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
           current.receive(bytes(corrupted), "127.0.0.1", 1234, now)
           info = current.close_info
           check(!!(info && info.code == QuicError::AEAD_LIMIT_REACHED), "failed-open limit did not close with 0x0f")
+          check(current.state == QuicState::Closed, "failed-open limit must close immediately")
+          after_limit = [] of Array(UInt8)
+          current.transmit(now, after_limit)
+          check(after_limit.empty?, "failed-open limit allowed further packet protection")
           injected = true
           next
         end
@@ -730,6 +734,21 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
           end
         end
         current.receive(bytes(packet), "127.0.0.1", 1234, now)
+        if update_mode == "illegal" && updates_requested == 1 && current.stats.key_updates == 1_u64 && !injected
+          problem = client.request_key_update
+          check(problem.nil?, "fixture could not initiate an unacknowledged update")
+          attack = [] of Array(UInt8)
+          client.transmit(now, attack)
+          check(!attack.empty?, "fixture could not send the illegal update")
+          attack.each do |forged|
+            current.receive(bytes(forged), "127.0.0.1", 1234, now)
+            break if current.close_info
+          end
+          info = current.close_info
+          check(!!(info && info.code == QuicError::KEY_UPDATE_ERROR), "peer update without ACK did not close with 0x0e")
+          injected = true
+          break
+        end
       end
       break if injected
       current = server
@@ -770,8 +789,17 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
             first_update_seen = true if updates_requested == 1 && initiator.stats.key_updates == 1_u64 && receiver.stats.key_updates == 1_u64
             if (updates_requested == 0 && echoed.size >= 32768) || (updates_requested == 1 && first_update_seen && echoed.size >= 131072)
               problem = initiator.request_key_update
-              updates_requested = updates_requested + 1 if problem.nil?
+              if problem.nil?
+                updates_requested = updates_requested + 1
+                if updates_requested == 1
+                  check(initiator.request_key_update.is_a?(QuicError), "second update before ACK was accepted")
+                end
+              end
             end
+          end
+          if update_mode == "illegal" && updates_requested == 0 && echoed.size >= 32768
+            problem = client.request_key_update
+            updates_requested = 1 if problem.nil?
           end
           unless opened
             id = initiator.open_stream(true)
@@ -826,8 +854,8 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
       end
       sleep(0)
     end
-    if update_mode == "integrity"
-      check(injected, "no authenticated packet was available for the integrity-limit test")
+    if update_mode == "integrity" || update_mode == "illegal"
+      check(injected, "packet injection scenario did not reach its target")
     else
       check(finished && echoed.size == payload.size, "echo incomplete")
       echoed.each_with_index { |byte, i| check(byte == payload[i], "echo bytes differ") }
@@ -875,7 +903,9 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   end
 end
 
-if Program.args[1]? == "contention-only"
+if Program.args[1]? == "illegal-only"
+  run_stream_smoke(Program.args[0], false, false, "illegal")
+elsif Program.args[1]? == "contention-only"
   run_stream_smoke(Program.args[0], false, false, "contention")
 elsif Program.args[1]? == "updates-only"
   run_stream_smoke(Program.args[0], false, false, "force")

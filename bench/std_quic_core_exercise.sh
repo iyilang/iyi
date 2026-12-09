@@ -202,3 +202,32 @@ if ! grep -qF 'writer consumed its own broadcast repeatedly' "$WORK/bell-liveloc
   exit 1
 fi
 echo 'shared-token bell rejected at the wake-count assertion'
+
+# A deliberately noncompliant initiator bypasses its local ACK guard. The
+# receiver must reject the next phase before acknowledging the previous one.
+mkdir -p "$WORK/illegal-peer/std"
+python3 - "$REPO/src/std/quic_core.iyi" "$WORK/illegal-peer/std/quic_core.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = '    return QuicError.new("current QUIC key phase is not acknowledged") unless @write_phase_acked'
+new = '    return QuicError.new("current QUIC key phase is not acknowledged") if false'
+if source.count(old) != 1:
+    raise SystemExit('key-update ACK guard is missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/illegal-peer${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/illegal-peer-core" "$REPO/bench/std_quic_core_exercise.iyi" >"$WORK/illegal-peer.build.log" 2>&1 || {
+  echo 'illegal-peer fixture build failed'
+  tail -40 "$WORK/illegal-peer.build.log"
+  exit 1
+}
+if ! "$WORK/illegal-peer-core" "$WORK/pki" illegal-only >"$WORK/illegal-peer.out" 2>&1; then
+  echo 'illegal-peer fixture failed'
+  cat "$WORK/illegal-peer.out"
+  exit 1
+fi
+grep -qF 'illegal key update passed' "$WORK/illegal-peer.out" || {
+  echo 'illegal-peer fixture missing pass sentinel'
+  exit 1
+}
+echo 'unacknowledged peer key update rejected with 0x0e'

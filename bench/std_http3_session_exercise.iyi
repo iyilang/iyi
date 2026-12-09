@@ -1,0 +1,240 @@
+module bench/std_http3_session_exercise
+
+import std/http3_frame::{Http3Error, Http3Frames}
+import std/http3_session::{Http3Settings, Http3Stats, Http3Session, Http3Message, Http3Abandon}
+import std/qpack::{Encoder, QpackError, HeaderField}
+import std/slice::{Bytes}
+
+def check(condition : Bool, message : String) : Nil
+  raise "ASSERTION FAILED: #{message}" unless condition
+end
+
+def as_array(bytes : Bytes) : Array(UInt8)
+  Array(UInt8).new(bytes.size) { |i| bytes[i] }
+end
+
+def ok(result : Http3Abandon | Http3Error | Nil, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}: #{result.message}" if result.is_a?(Http3Error)
+  raise "ASSERTION FAILED: #{label}: stream abandoned" if result.is_a?(Http3Abandon)
+end
+
+def error(result : Http3Abandon | Http3Error | Nil, code : UInt64, label : String) : Nil
+  check(result.is_a?(Http3Error), label)
+  if result.is_a?(Http3Error)
+    check(result.code == code, "#{label}: wrong code #{result.code}")
+    check(result.connection, "#{label}: not a connection error")
+  end
+end
+
+def feed_fragments(session : Http3Session, id : UInt64, bytes : Array(UInt8), label : String) : Nil
+  i = 0
+  while i < bytes.size
+    ok(session.uni_input(id, [bytes[i]], false), label)
+    i = i + 1
+  end
+end
+
+def frame(type : UInt64, payload : Array(UInt8)) : Array(UInt8)
+  Http3Frames.frame(type, payload)
+end
+
+def opening : Array(UInt8)
+  [0_u8] + Http3Frames.settings([] of Tuple(UInt64, UInt64))
+end
+
+def test_openings : Nil
+  puts "== openings and SETTINGS exchange"
+  client_settings = Http3Settings.new
+  client_settings.max_field_section_size = 40000_u64
+  client_settings.qpack_max_table_capacity = 512_u64
+  client_settings.qpack_blocked_streams = 3_u64
+  server_settings = Http3Settings.new
+  server_settings.max_field_section_size = 60000_u64
+  server_settings.qpack_max_table_capacity = 1024_u64
+  server_settings.qpack_blocked_streams = 7_u64
+  client = Http3Session.new(false, client_settings)
+  server = Http3Session.new(true, server_settings)
+  check(client.pending_control? && client.pending_encoder? && client.pending_decoder?, "client openings not pending")
+  check(server.pending_control? && server.pending_encoder? && server.pending_decoder?, "server openings not pending")
+  c_control = client.take_control
+  s_control = server.take_control
+  check(c_control.size >= 2 && c_control[0] == 0_u8 && c_control[1] == 4_u8, "client control opening")
+  check(s_control.size >= 2 && s_control[0] == 0_u8 && s_control[1] == 4_u8, "server control opening")
+  check(!client.pending_control? && client.take_control.empty?, "control opening repeated")
+  feed_fragments(server, 2_u64, c_control, "client settings input")
+  feed_fragments(client, 3_u64, s_control, "server settings input")
+  from_client = server.peer_settings
+  from_server = client.peer_settings
+  check(!from_client.nil? && !from_server.nil?, "peer SETTINGS missing")
+  if from_client && from_server
+    check(from_client.max_field_section_size == 40000_u64 && from_client.qpack_max_table_capacity == 512_u64 && from_client.qpack_blocked_streams == 3_u64, "client SETTINGS changed")
+    check(from_server.max_field_section_size == 60000_u64 && from_server.qpack_max_table_capacity == 1024_u64 && from_server.qpack_blocked_streams == 7_u64, "server SETTINGS changed")
+    check(from_client.ignored == 1 && from_server.ignored == 1, "grease setting not ignored")
+  end
+  check(client.stats.unknown_frames >= 1 && server.stats.unknown_frames >= 1, "grease frame not ignored")
+  check(client.stats.peer_settings == from_server && server.stats.peer_settings == from_client, "stats missing peer settings")
+  c_encoder = client.take_encoder
+  s_encoder = server.take_encoder
+  c_decoder = client.take_decoder
+  s_decoder = server.take_decoder
+  check(c_encoder.size > 1 && c_encoder[0] == 2_u8, "client encoder opening and capacity")
+  check(s_encoder.size > 1 && s_encoder[0] == 2_u8, "server encoder opening and capacity")
+  check(c_decoder == [3_u8] && s_decoder == [3_u8], "decoder openings")
+  feed_fragments(server, 6_u64, c_encoder, "client encoder input")
+  feed_fragments(client, 7_u64, s_encoder, "server encoder input")
+  feed_fragments(server, 10_u64, c_decoder, "client decoder input")
+  feed_fragments(client, 11_u64, s_decoder, "server decoder input")
+  check(!client.pending_encoder? && !server.pending_encoder?, "encoder remains pending")
+  check(!client.pending_decoder? && !server.pending_decoder?, "decoder remains pending")
+  check(client.take_encoder.empty? && client.take_decoder.empty?, "critical opening repeated")
+end
+
+def test_control_errors : Nil
+  puts "== control stream error table"
+  settings = opening
+  good_settings = Http3Frames.settings([] of Tuple(UInt64, UInt64))
+  go8 = Http3Frames.id_frame(Http3Frames::GOAWAY, 8_u64)
+  go12 = Http3Frames.id_frame(Http3Frames::GOAWAY, 12_u64)
+  push8 = Http3Frames.id_frame(Http3Frames::MAX_PUSH_ID, 8_u64)
+  push4 = Http3Frames.id_frame(Http3Frames::MAX_PUSH_ID, 4_u64)
+  cases = [
+    {"control stream without SETTINGS accepted", false, [0_u8, 0_u8, 0_u8], Http3Error::MISSING_SETTINGS},
+    {"HEADERS type without length before SETTINGS", false, [0_u8, 1_u8], Http3Error::MISSING_SETTINGS},
+    {"unknown multibyte type before SETTINGS", false, [0_u8, 0x40_u8, 0x21_u8], Http3Error::MISSING_SETTINGS},
+    {"unknown frame before SETTINGS", false, [0_u8] + frame(0x21_u64, [] of UInt8), Http3Error::MISSING_SETTINGS},
+    {"duplicate SETTINGS", false, settings + good_settings, Http3Error::FRAME_UNEXPECTED},
+    {"DATA after SETTINGS", false, settings + frame(Http3Frames::DATA, [] of UInt8), Http3Error::FRAME_UNEXPECTED},
+    {"HEADERS after SETTINGS", false, settings + frame(Http3Frames::HEADERS, [] of UInt8), Http3Error::FRAME_UNEXPECTED},
+    {"PUSH_PROMISE after SETTINGS", false, settings + frame(Http3Frames::PUSH_PROMISE, [] of UInt8), Http3Error::FRAME_UNEXPECTED},
+    {"SETTINGS exceeds 4096", false, [0_u8] + Http3Frames.header(Http3Frames::SETTINGS, 4097_u64), Http3Error::EXCESSIVE_LOAD},
+    {"duplicate setting identifier", false, [0_u8] + frame(Http3Frames::SETTINGS, [1_u8, 0_u8, 1_u8, 0_u8]), Http3Error::SETTINGS_ERROR},
+    {"HTTP/2 setting identifier", false, [0_u8] + frame(Http3Frames::SETTINGS, [2_u8, 0_u8]), Http3Error::SETTINGS_ERROR},
+    {"truncated SETTINGS varint", false, [0_u8] + frame(Http3Frames::SETTINGS, [1_u8, 0x40_u8]), Http3Error::FRAME_ERROR},
+    {"client GOAWAY with invalid stream id", false, settings + Http3Frames.id_frame(Http3Frames::GOAWAY, 1_u64), Http3Error::ID_ERROR},
+    {"client GOAWAY increases", false, settings + go8 + go12, Http3Error::ID_ERROR},
+    {"server GOAWAY increases", true, settings + go8 + go12, Http3Error::ID_ERROR},
+    {"GOAWAY identifier truncated", false, settings + frame(Http3Frames::GOAWAY, [0x40_u8]), Http3Error::FRAME_ERROR},
+    {"GOAWAY identifier has trailing byte", false, settings + frame(Http3Frames::GOAWAY, [0_u8, 0_u8]), Http3Error::FRAME_ERROR},
+    {"GOAWAY payload exceeds control bound", false, settings + Http3Frames.header(Http3Frames::GOAWAY, 4097_u64), Http3Error::FRAME_ERROR},
+    {"client received MAX_PUSH_ID", false, settings + push8, Http3Error::FRAME_UNEXPECTED},
+    {"server received decreasing MAX_PUSH_ID", true, settings + push8 + push4, Http3Error::ID_ERROR},
+    {"MAX_PUSH_ID identifier truncated", true, settings + frame(Http3Frames::MAX_PUSH_ID, [0x40_u8]), Http3Error::FRAME_ERROR},
+    {"client received CANCEL_PUSH", false, settings + Http3Frames.id_frame(Http3Frames::CANCEL_PUSH, 0_u64), Http3Error::ID_ERROR},
+    {"server received CANCEL_PUSH", true, settings + Http3Frames.id_frame(Http3Frames::CANCEL_PUSH, 0_u64), Http3Error::ID_ERROR},
+    {"CANCEL_PUSH identifier truncated", true, settings + frame(Http3Frames::CANCEL_PUSH, [0x40_u8]), Http3Error::FRAME_ERROR},
+    {"HTTP/2 PRIORITY frame", false, settings + frame(0x02_u64, [] of UInt8), Http3Error::FRAME_UNEXPECTED},
+    {"HTTP/2 PING frame", false, settings + frame(0x06_u64, [] of UInt8), Http3Error::FRAME_UNEXPECTED},
+    {"HTTP/2 WINDOW_UPDATE frame", false, settings + frame(0x08_u64, [] of UInt8), Http3Error::FRAME_UNEXPECTED},
+    {"HTTP/2 CONTINUATION frame", false, settings + frame(0x09_u64, [] of UInt8), Http3Error::FRAME_UNEXPECTED},
+  ]
+  cases.each do |row|
+    session = Http3Session.new(row[1])
+    result = session.uni_input(3_u64, row[2], false)
+    error(result, row[3], row[0])
+  end
+
+  valid = Http3Session.new(false)
+  unknown = frame(0x21_u64, Array(UInt8).new(65536, 7_u8))
+  bytes = settings + unknown + Http3Frames.id_frame(Http3Frames::GOAWAY, 8_u64) + Http3Frames.id_frame(Http3Frames::GOAWAY, 4_u64)
+  ok(valid.uni_input(3_u64, bytes, false), "unknown frame followed by decreasing GOAWAY")
+  check(valid.stats.unknown_frames == 1 && valid.goaway_received == 4_u64, "unknown frame or GOAWAY bookkeeping")
+  valid_server = Http3Session.new(true)
+  ok(valid_server.uni_input(2_u64, settings + push4 + push8, false), "increasing MAX_PUSH_ID")
+end
+
+def test_uni_errors : Nil
+  puts "== unidirectional stream error table"
+  # The first byte is the stream type, except control's SETTINGS follows it.
+  critical = [
+    {"control", opening},
+    {"encoder", [2_u8]},
+    {"decoder", [3_u8]},
+  ]
+  critical.each do |row|
+    on_fin = Http3Session.new(false)
+    result = on_fin.uni_input(3_u64, row[1], true)
+    error(result, Http3Error::CLOSED_CRITICAL_STREAM, "#{row[0]} FIN")
+
+    on_reset = Http3Session.new(false)
+    ok(on_reset.uni_input(3_u64, row[1], false), "#{row[0]} opening")
+    error(on_reset.uni_reset(3_u64, 55_u64), Http3Error::CLOSED_CRITICAL_STREAM, "#{row[0]} reset")
+    check(on_reset.stats.resets_received[55_u64]? == 1, "#{row[0]} reset statistics")
+
+    duplicate = Http3Session.new(false)
+    ok(duplicate.uni_input(3_u64, row[1], false), "#{row[0]} first instance")
+    second = duplicate.uni_input(7_u64, row[1], false)
+    error(second, Http3Error::STREAM_CREATION_ERROR, "#{row[0]} second instance")
+  end
+  cases = [
+    {"client opened push at server", true, [1_u8], Http3Error::STREAM_CREATION_ERROR},
+    {"server opened push at client", false, [1_u8], Http3Error::ID_ERROR},
+    {"invalid encoder instruction", false, [2_u8, 0x80_u8, 0_u8], Http3Error::QPACK_ENCODER_STREAM_ERROR},
+    {"invalid decoder instruction", false, [3_u8, 0_u8], Http3Error::QPACK_DECODER_STREAM_ERROR},
+  ]
+  cases.each do |row|
+    session = Http3Session.new(row[1])
+    error(session.uni_input(3_u64, row[2], false), row[3], row[0])
+  end
+
+  ignored = Http3Session.new(false)
+  ok(ignored.uni_input(3_u64, [0x40_u8], true), "FIN before stream type")
+  ok(ignored.uni_input(7_u64, [0x40_u8], false), "partial stream type")
+  check(ignored.uni_reset(7_u64, 10_u64).nil?, "reset before stream type")
+  check(ignored.failure.nil?, "incomplete stream type failed connection")
+
+  reserved = Http3Session.new(false)
+  ok(reserved.uni_input(3_u64, [0x40_u8], false), "fragmented reserved stream type")
+  result = reserved.uni_input(3_u64, [0x21_u8, 0xff_u8], false)
+  check(result.is_a?(Http3Abandon), "reserved stream was not abandoned")
+  if result.is_a?(Http3Abandon)
+    check(result.code == Http3Error::STREAM_CREATION_ERROR, "reserved stream wrong stop code")
+  end
+  check(reserved.failure.nil? && reserved.stats.unknown_streams == 1, "reserved stream closed connection")
+  check(reserved.uni_reset(3_u64, 0_u64).nil?, "abandoned stream reset failed connection")
+  other = reserved.uni_input(7_u64, [0x22_u8, 0_u8], false)
+  check(other.is_a?(Http3Abandon) && reserved.stats.unknown_streams == 2, "unknown stream not abandoned")
+end
+
+def test_qpack_and_sticky : Nil
+  puts "== QPACK streams and sticky failure"
+  session = Http3Session.new(false)
+  check(session.take_decoder == [3_u8] && !session.pending_decoder?, "decoder not drained")
+  source = Encoder.new(256_u64)
+  applied = source.apply_peer_settings(256_u64, 16_u64)
+  check(applied.nil?, "QPACK source settings")
+  instruction = [2_u8] + as_array(source.take_encoder_stream)
+  inserted = source.insert(HeaderField.new("x-test", "value"))
+  check(!inserted.nil?, "QPACK source did not insert")
+  instruction = instruction + as_array(source.take_encoder_stream)
+  feed_fragments(session, 3_u64, instruction, "QPACK encoder instruction")
+  check(session.stats.qpack_inserts == 1, "QPACK insert not counted")
+  check(session.pending_decoder?, "QPACK decoder increment not pending")
+  feedback = session.take_decoder
+  check(!feedback.empty? && !session.pending_decoder?, "QPACK feedback not drained")
+  accepted = source.feed_decoder_stream(Bytes.new(feedback.size) { |i| feedback[i] })
+  check(!accepted.is_a?(QpackError) && source.known_received_count == 1_u64, "QPACK feedback not accepted")
+
+  failure = session.uni_input(7_u64, [3_u8, 0_u8], false)
+  error(failure, Http3Error::QPACK_DECODER_STREAM_ERROR, "invalid decoder input")
+  if failure.is_a?(Http3Error)
+    subsequent = session.uni_input(11_u64, [0_u8, 4_u8, 0_u8], false)
+    error(subsequent, Http3Error::QPACK_DECODER_STREAM_ERROR, "sticky input")
+    if subsequent.is_a?(Http3Error)
+      check(subsequent.message == failure.message, "sticky input changed message")
+    end
+    reset = session.uni_reset(3_u64, 0_u64)
+    error(reset, Http3Error::QPACK_DECODER_STREAM_ERROR, "sticky reset")
+    other = session.fail(Http3Error::ID_ERROR, "later error")
+    check(other.code == failure.code && other.message == failure.message, "fail replaced first error")
+    bidi = session.peer_bidi(0_u64)
+    check(bidi.is_a?(Http3Error) && bidi.code == failure.code && bidi.message == failure.message, "sticky peer bidi")
+    own = session.own_request(0_u64, false)
+    check(own.is_a?(Http3Error) && own.code == failure.code && own.message == failure.message, "sticky own request")
+  end
+end
+
+test_openings
+test_control_errors
+test_uni_errors
+test_qpack_and_sticky
+puts "ALL CHECKS PASSED"

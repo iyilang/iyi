@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Exercise HTTP/3 session openings and peer unidirectional streams.
+set -u
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+IYI="${IYI:-$REPO/bin/iyi}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT)
+    REPO="$(cygpath -m "$REPO")"
+    WORK="$(cygpath -m "$WORK")"
+    PSEP=';'
+    ;;
+  *) PSEP=':' ;;
+esac
+export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
+status=0
+
+build_and_run() {
+  local label="$1" name="$2"
+  shift 2
+  if ! "$IYI" build "$@" -o "$WORK/$name" "$REPO/bench/std_http3_session_exercise.iyi" >"$WORK/$name.build.log" 2>&1; then
+    echo "  $label: build failed"
+    tail -30 "$WORK/$name.build.log"
+    status=1
+    return 1
+  fi
+  if ! "$WORK/$name" </dev/null >"$WORK/$name.out" 2>&1; then
+    echo "  $label: exercise failed"
+    tail -30 "$WORK/$name.out"
+    status=1
+    return 1
+  fi
+  if ! grep -qF 'ALL CHECKS PASSED' "$WORK/$name.out"; then
+    echo "  $label: missing pass sentinel"
+    status=1
+    return 1
+  fi
+  echo "  $label passed"
+}
+
+echo '== HTTP/3 session exercise'
+build_and_run plain session-plain || true
+for phrase in \
+  '== openings and SETTINGS exchange' \
+  '== control stream error table' \
+  '== unidirectional stream error table' \
+  '== QPACK streams and sticky failure'; do
+  if ! grep -qF "$phrase" "$WORK/session-plain.out" 2>/dev/null; then
+    echo "  missing section: $phrase"
+    status=1
+  fi
+done
+build_and_run release session-release --release || true
+
+echo '== negative control: SETTINGS must be first'
+mkdir -p "$WORK/broken/std"
+if ! python3 - "$REPO/src/std/http3_session.iyi" "$WORK/broken/std/http3_session.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = 'if @peer_settings.nil? && type != Http3Frames::SETTINGS'
+new = 'if false && @peer_settings.nil? && type != Http3Frames::SETTINGS'
+if source.count(old) != 1:
+    raise SystemExit('SETTINGS-first mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+then
+  echo '  could not create broken copy'
+  status=1
+elif ! IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/session-broken" "$REPO/bench/std_http3_session_exercise.iyi" >"$WORK/broken.build.log" 2>&1; then
+  echo '  broken copy did not compile'
+  tail -30 "$WORK/broken.build.log"
+  status=1
+elif "$WORK/session-broken" </dev/null >"$WORK/broken.out" 2>&1; then
+  echo '  exercise accepted a control stream without SETTINGS'
+  status=1
+elif ! grep -qF 'control stream without SETTINGS accepted' "$WORK/broken.out"; then
+  echo '  broken copy failed at the wrong assertion'
+  tail -30 "$WORK/broken.out"
+  status=1
+else
+  echo '  control stream without SETTINGS accepted: rejected as expected'
+fi
+
+if [ "$status" -eq 0 ]; then
+  echo 'the std/http3_session exercise holds'
+else
+  echo 'the std/http3_session exercise did not hold'
+fi
+exit "$status"

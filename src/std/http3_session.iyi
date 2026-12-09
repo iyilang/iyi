@@ -1,0 +1,466 @@
+# HTTP/3 connection state and peer unidirectional streams (RFC 9114).
+#
+# Opens the control and QPACK streams, exchanges SETTINGS and processes peer
+# control and QPACK input. The caller owns QUIC I/O, scheduling and stream
+# lifetimes. Request messages and outbound GOAWAY are added separately.
+
+module std/http3_session
+
+import std/http3_frame::{Http3Error, Http3Frames, Http3PeerSettings, Http3FrameReader, Http3FrameStart, Http3DataPiece, Http3WholeFrame, Http3Oversize}
+import std/qpack::{HeaderField, Decoder, Encoder, QpackError, DecodedSection}
+import std/slice::{Bytes}
+import std/random::{Random}
+
+pub class Http3Settings
+  property max_field_section_size : UInt64
+  property qpack_max_table_capacity : UInt64
+  property qpack_blocked_streams : UInt64
+  property encoder_table_capacity : UInt64
+  property grease : Bool
+  property max_body : Int64
+  property stream_bodies : Bool
+  property header_timeout_ms : Int32
+  property request_timeout_ms : Int32
+  property max_requests : Int32
+  property drain_ms : Int32
+  property response_timeout_ms : Int32
+
+  def initialize
+    @max_field_section_size = 65536_u64
+    @qpack_max_table_capacity = 4096_u64
+    @qpack_blocked_streams = 16_u64
+    @encoder_table_capacity = 4096_u64
+    @grease = true
+    @max_body = 67108864_i64
+    @stream_bodies = false
+    @header_timeout_ms = 60000
+    @request_timeout_ms = 300000
+    @max_requests = 1024
+    @drain_ms = 5000
+    @response_timeout_ms = 0
+  end
+end
+
+pub class Http3Stats
+  property connections : Int32
+  property requests : Int32
+  property responses : Int32
+  property rejected : Int32
+  property peak_in_flight : Int32
+  property resets_sent : Hash(UInt64, Int32)
+  property resets_received : Hash(UInt64, Int32)
+  property close_sent : UInt64?
+  property close_received : UInt64?
+  property qpack_dynamic_sections : Int32
+  property qpack_blocked_sections : Int32
+  property qpack_inserts : Int32
+  property unknown_frames : Int32
+  property unknown_streams : Int32
+  property goaway_sent : UInt64?
+  property goaway_received : UInt64?
+  property peer_settings : Http3PeerSettings?
+
+  def initialize
+    @connections = 0
+    @requests = 0
+    @responses = 0
+    @rejected = 0
+    @peak_in_flight = 0
+    @resets_sent = {} of UInt64 => Int32
+    @resets_received = {} of UInt64 => Int32
+    @close_sent = nil
+    @close_received = nil
+    @qpack_dynamic_sections = 0
+    @qpack_blocked_sections = 0
+    @qpack_inserts = 0
+    @unknown_frames = 0
+    @unknown_streams = 0
+    @goaway_sent = nil
+    @goaway_received = nil
+    @peer_settings = nil
+  end
+end
+
+pub struct Http3Head
+  getter fields : Array(HeaderField)
+  getter status : Int32
+
+  def initialize(@fields : Array(HeaderField), @status : Int32)
+  end
+end
+
+pub struct Http3Body
+  getter bytes : Array(UInt8)
+
+  def initialize(@bytes : Array(UInt8))
+  end
+end
+
+pub struct Http3Trailers
+  getter fields : Array(HeaderField)
+
+  def initialize(@fields : Array(HeaderField))
+  end
+end
+
+pub struct Http3Blocked
+end
+
+pub struct Http3End
+end
+
+pub struct Http3TooLarge
+end
+
+pub struct Http3Abandon
+  getter code : UInt64
+
+  def initialize(@code : UInt64)
+  end
+end
+
+pub class Http3Message
+  getter id : UInt64
+
+  def initialize(@id : UInt64)
+  end
+
+  def input(bytes : Array(UInt8), fin : Bool) : Array(Http3Head | Http3Body | Http3Trailers | Http3Blocked | Http3End | Http3TooLarge) | Http3Error
+    Http3Error.new(Http3Error::INTERNAL_ERROR, "HTTP/3 request streams not yet built")
+  end
+
+  def resume : Array(Http3Head | Http3Body | Http3Trailers | Http3Blocked | Http3End | Http3TooLarge) | Http3Error
+    Http3Error.new(Http3Error::INTERNAL_ERROR, "HTTP/3 request streams not yet built")
+  end
+end
+
+class PeerUniStream
+  getter prefix : Array(UInt8)
+  property type : UInt64?
+  property abandoned : Bool
+  getter reader : Http3FrameReader
+
+  def initialize(max_headers : UInt64)
+    @prefix = [] of UInt8
+    @type = nil
+    @abandoned = false
+    @reader = Http3FrameReader.new(max_headers)
+  end
+end
+
+pub class Http3Session
+  @failure : Http3Error? = nil
+  @control_id : UInt64? = nil
+  @encoder_id : UInt64? = nil
+  @decoder_id : UInt64? = nil
+  @max_push_id : UInt64? = nil
+  @goaway_received : UInt64? = nil
+
+  getter peer_settings : Http3PeerSettings?
+  getter stats : Http3Stats
+
+  def initialize(@server : Bool, @settings : Http3Settings = Http3Settings.new, @stats : Http3Stats = Http3Stats.new)
+    @peer_settings = nil
+    @streams = {} of UInt64 => PeerUniStream
+    @decoder = Decoder.new(@settings.qpack_max_table_capacity, @settings.qpack_blocked_streams, @settings.max_field_section_size)
+    @encoder = Encoder.new(@settings.encoder_table_capacity)
+    @control_first_type_seen = false
+    @control_type_prefix = [] of UInt8
+    @control_started = false
+    @encoder_started = false
+    @decoder_started = false
+    @encoder_pending = [] of UInt8
+    @decoder_pending = [] of UInt8
+    @unblocked = [] of UInt64
+    @decoded = {} of UInt64 => DecodedSection
+    @stats.connections = @stats.connections + 1
+  end
+
+  def take_control : Array(UInt8)
+    return [] of UInt8 if @control_started
+    @control_started = true
+    pairs = [
+      {Http3Frames::SETTING_QPACK_MAX_TABLE_CAPACITY, @settings.qpack_max_table_capacity},
+      {Http3Frames::SETTING_MAX_FIELD_SECTION_SIZE, @settings.max_field_section_size},
+      {Http3Frames::SETTING_QPACK_BLOCKED_STREAMS, @settings.qpack_blocked_streams},
+    ]
+    if @settings.grease
+      pairs << {Http3Frames.reserved(Random.rand(1048576).to_u64), 0_u64}
+    end
+    bytes = [0_u8]
+    bytes.concat(Http3Frames.settings(pairs))
+    if @settings.grease
+      bytes.concat(Http3Frames.frame(Http3Frames.reserved(Random.rand(1048576).to_u64), [] of UInt8))
+    end
+    bytes
+  end
+
+  def take_encoder : Array(UInt8)
+    bytes = [] of UInt8
+    unless @encoder_started
+      @encoder_started = true
+      bytes << 2_u8
+    end
+    bytes.concat(@encoder_pending)
+    @encoder_pending = [] of UInt8
+    bytes
+  end
+
+  def take_decoder : Array(UInt8)
+    bytes = [] of UInt8
+    unless @decoder_started
+      @decoder_started = true
+      bytes << 3_u8
+    end
+    bytes.concat(@decoder_pending)
+    @decoder_pending = [] of UInt8
+    bytes
+  end
+
+  def pending_control? : Bool
+    !@control_started
+  end
+
+  def pending_encoder? : Bool
+    !@encoder_started || !@encoder_pending.empty?
+  end
+
+  def pending_decoder? : Bool
+    !@decoder_started || !@decoder_pending.empty?
+  end
+
+  def failure : Http3Error?
+    @failure
+  end
+
+  def fail(code : UInt64, message : String) : Http3Error
+    previous = @failure
+    return previous if previous
+    error = Http3Error.new(code, message)
+    @failure = error
+    error
+  end
+
+  def uni_input(id : UInt64, bytes : Array(UInt8), fin : Bool) : Http3Abandon | Http3Error | Nil
+    previous = @failure
+    return previous if previous
+    stream = @streams[id]?
+    unless stream
+      stream = PeerUniStream.new(@settings.max_field_section_size)
+      @streams[id] = stream
+    end
+    if stream.abandoned
+      @streams.delete(id) if fin
+      return Http3Abandon.new(Http3Error::STREAM_CREATION_ERROR)
+    end
+
+    offset = 0
+    if stream.type.nil?
+      while offset < bytes.size && stream.type.nil?
+        stream.prefix << bytes[offset]
+        offset = offset + 1
+        parsed = Http3Frames.stream_type(stream.prefix)
+        if parsed
+          stream.type = parsed[0]
+          refused = register_uni(id, stream, parsed[0])
+          if refused
+            @streams.delete(id) if fin && refused.is_a?(Http3Abandon)
+            return refused
+          end
+        end
+      end
+      if stream.type.nil?
+        @streams.delete(id) if fin
+        return nil
+      end
+    end
+
+    type = stream.type
+    if type == Http3Frames::CONTROL_STREAM
+      while offset < bytes.size
+        count = bytes.size - offset
+        count = 4096 if count > 4096
+        part = Array(UInt8).new(count) { |i| bytes[offset + i] }
+        error = check_control_opening(part)
+        return error if error
+        offset = offset + count
+        stream.reader.feed(part)
+        error = read_control(stream.reader)
+        return error if error
+      end
+    elsif type == Http3Frames::ENCODER_STREAM
+      data = Bytes.new(bytes.size - offset) { |i| bytes[offset + i] }
+      before = @decoder.insert_count
+      ready = @decoder.feed_encoder_stream(data)
+      return fail(ready.code, ready.message) if ready.is_a?(QpackError)
+      @stats.qpack_inserts = @stats.qpack_inserts + (@decoder.insert_count - before).to_i32
+      ready.each do |section|
+        result = section.result
+        if result.is_a?(QpackError) && !result.stream_error
+          return fail(result.code, result.message)
+        end
+        @decoded[section.stream_id] = section
+        @unblocked << section.stream_id
+      end
+      collect_decoder
+    elsif type == Http3Frames::DECODER_STREAM
+      data = Bytes.new(bytes.size - offset) { |i| bytes[offset + i] }
+      result = @encoder.feed_decoder_stream(data)
+      return fail(result.code, result.message) if result.is_a?(QpackError)
+    end
+    return fail(Http3Error::CLOSED_CRITICAL_STREAM, "peer closed a critical HTTP/3 stream") if fin
+    nil
+  end
+
+  def uni_reset(id : UInt64, code : UInt64) : Http3Error?
+    previous = @failure
+    return previous if previous
+    @stats.resets_received[code] = (@stats.resets_received[code]? || 0) + 1
+    stream = @streams.delete(id)
+    return nil unless stream
+    type = stream.type
+    if type == Http3Frames::CONTROL_STREAM || type == Http3Frames::ENCODER_STREAM || type == Http3Frames::DECODER_STREAM
+      return fail(Http3Error::CLOSED_CRITICAL_STREAM, "peer reset a critical HTTP/3 stream")
+    end
+    nil
+  end
+
+  def peer_bidi(id : UInt64) : Http3Message | Http3Error
+    previous = @failure
+    return previous if previous
+    Http3Error.new(Http3Error::INTERNAL_ERROR, "HTTP/3 request streams not yet built")
+  end
+
+  def own_request(id : UInt64, head : Bool) : Http3Message | Http3Error
+    previous = @failure
+    return previous if previous
+    Http3Error.new(Http3Error::INTERNAL_ERROR, "HTTP/3 request streams not yet built")
+  end
+
+  def take_unblocked : Array(UInt64)
+    ids = @unblocked
+    @unblocked = [] of UInt64
+    ids
+  end
+
+  def goaway_received : UInt64?
+    @goaway_received
+  end
+
+  private def register_uni(id : UInt64, stream : PeerUniStream, type : UInt64) : Http3Abandon | Http3Error | Nil
+    case type
+    when Http3Frames::CONTROL_STREAM
+      return fail(Http3Error::STREAM_CREATION_ERROR, "duplicate control stream") if @control_id
+      @control_id = id
+    when Http3Frames::ENCODER_STREAM
+      return fail(Http3Error::STREAM_CREATION_ERROR, "duplicate QPACK encoder stream") if @encoder_id
+      @encoder_id = id
+    when Http3Frames::DECODER_STREAM
+      return fail(Http3Error::STREAM_CREATION_ERROR, "duplicate QPACK decoder stream") if @decoder_id
+      @decoder_id = id
+    when Http3Frames::PUSH_STREAM
+      if @server
+        return fail(Http3Error::STREAM_CREATION_ERROR, "client opened a push stream")
+      end
+      return fail(Http3Error::ID_ERROR, "unpromised push stream")
+    else
+      @stats.unknown_streams = @stats.unknown_streams + 1
+      stream.abandoned = true
+      return Http3Abandon.new(Http3Error::STREAM_CREATION_ERROR)
+    end
+    nil
+  end
+
+  private def collect_decoder : Nil
+    pending = @decoder.take_decoder_stream
+    i = 0
+    while i < pending.size
+      @decoder_pending << pending[i]
+      i = i + 1
+    end
+  end
+
+  private def collect_encoder : Nil
+    pending = @encoder.take_encoder_stream
+    i = 0
+    while i < pending.size
+      @encoder_pending << pending[i]
+      i = i + 1
+    end
+  end
+
+  private def check_control_opening(bytes : Array(UInt8)) : Http3Error?
+    return nil if @control_first_type_seen
+    i = 0
+    while i < bytes.size
+      @control_type_prefix << bytes[i]
+      i = i + 1
+      parsed = Http3Frames.stream_type(@control_type_prefix)
+      next unless parsed
+      type = parsed[0]
+      if @peer_settings.nil? && type != Http3Frames::SETTINGS
+        return fail(Http3Error::MISSING_SETTINGS, "control stream did not start with SETTINGS")
+      end
+      @control_first_type_seen = true
+      return nil
+    end
+    nil
+  end
+
+  private def read_control(reader : Http3FrameReader) : Http3Error?
+    loop do
+      event = reader.next
+      return nil unless event
+      next if event.is_a?(Http3DataPiece)
+      type = event.type
+      if event.is_a?(Http3Oversize)
+        if type == Http3Frames::SETTINGS
+          return fail(Http3Error::EXCESSIVE_LOAD, "SETTINGS payload exceeds the control limit")
+        elsif type == Http3Frames::GOAWAY || type == Http3Frames::MAX_PUSH_ID || type == Http3Frames::CANCEL_PUSH
+          return fail(Http3Error::FRAME_ERROR, "control frame identifier is too long")
+        end
+        return fail(Http3Error::FRAME_UNEXPECTED, "frame forbidden on control stream")
+      end
+      if event.is_a?(Http3FrameStart)
+        if type == Http3Frames::DATA
+          return fail(Http3Error::FRAME_UNEXPECTED, "DATA on control stream")
+        end
+        @stats.unknown_frames = @stats.unknown_frames + 1
+        next
+      end
+      if type == Http3Frames::SETTINGS
+        return fail(Http3Error::FRAME_UNEXPECTED, "duplicate SETTINGS") unless @peer_settings.nil?
+        settings = Http3Frames.read_settings(event.payload)
+        if settings.is_a?(Http3Error)
+          return fail(settings.code || Http3Error::FRAME_ERROR, settings.message)
+        end
+        applied = @encoder.apply_peer_settings(settings.qpack_max_table_capacity, settings.qpack_blocked_streams)
+        return fail(applied.code, applied.message) if applied.is_a?(QpackError)
+        collect_encoder
+        @peer_settings = settings
+        @stats.peer_settings = settings
+      elsif type == Http3Frames::GOAWAY
+        value = Http3Frames.read_id(event.payload)
+        return fail(value.code || Http3Error::FRAME_ERROR, value.message) if value.is_a?(Http3Error)
+        return fail(Http3Error::ID_ERROR, "GOAWAY is not a client request stream id") if !@server && value % 4_u64 != 0_u64
+        previous = @goaway_received
+        return fail(Http3Error::ID_ERROR, "GOAWAY increased") if previous && value > previous
+        @goaway_received = value
+        @stats.goaway_received = value
+      elsif type == Http3Frames::MAX_PUSH_ID
+        return fail(Http3Error::FRAME_UNEXPECTED, "server sent MAX_PUSH_ID") unless @server
+        value = Http3Frames.read_id(event.payload)
+        return fail(value.code || Http3Error::FRAME_ERROR, value.message) if value.is_a?(Http3Error)
+        previous = @max_push_id
+        return fail(Http3Error::ID_ERROR, "MAX_PUSH_ID decreased") if previous && value < previous
+        @max_push_id = value
+      elsif type == Http3Frames::CANCEL_PUSH
+        value = Http3Frames.read_id(event.payload)
+        return fail(value.code || Http3Error::FRAME_ERROR, value.message) if value.is_a?(Http3Error)
+        return fail(Http3Error::ID_ERROR, "CANCEL_PUSH refers to an unpromised push")
+      else
+        return fail(Http3Error::FRAME_UNEXPECTED, "frame forbidden on control stream")
+      end
+    end
+  end
+end

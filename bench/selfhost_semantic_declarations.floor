@@ -130,9 +130,9 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 33
 src/compiler/macros/confinement.iyi 27
 src/compiler/macros/engine.iyi 41
-src/compiler/macros/interpreter.iyi 87
+src/compiler/macros/interpreter.iyi 96
 src/compiler/macros/macro_parser.iyi 26
-src/compiler/macros/methods.iyi 30
+src/compiler/macros/methods.iyi 32
 src/compiler/macros/site_scan.iyi 44
 src/compiler/macros/target_flags.iyi 32
 src/compiler/macros/type_facts.iyi 24
@@ -224,7 +224,7 @@ src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 228
-src/compiler/semantic/top_level.iyi 914
+src/compiler/semantic/top_level.iyi 934
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197
@@ -268,7 +268,7 @@ src/compiler/types/rendering.iyi 8
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 20
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 274
+src/compiler/types/types.iyi 291
 src/compiler/types/unification.iyi 7
 src/iyi/array.iyi 108
 src/iyi/atomic.iyi 11

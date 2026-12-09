@@ -384,7 +384,7 @@ pub abstract class Type
   # name, a union, an instance or a virtual type by what it is made of (their overrides).
   def macro_same?(other : Type) : Bool
     return true if object_id == other.object_id
-    is_a?(ModuleType) && other.is_a?(ModuleType) && full_name == other.full_name
+    self.is_a?(ModuleType) && other.is_a?(ModuleType) && full_name == other.full_name
   end
 
   # The parents hosted's implements? walks (Type#parents: none for a type that is not a module).
@@ -412,8 +412,8 @@ pub abstract class Type
     if base = generic_base
       return true if base.macro_same?(generic)
     end
-    if is_a?(UnionType)
-      return as(UnionType).union_types.any? { |member| member.macro_reaches_generic?(generic) }
+    if self.is_a?(UnionType)
+      return self.as(UnionType).union_types.any? { |member| member.macro_reaches_generic?(generic) }
     end
     if virtual_base = macro_virtual_base
       return virtual_base.macro_reaches_generic?(generic)

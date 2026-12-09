@@ -474,7 +474,7 @@ done
 # The integer operand rule (SPEC.md, "0.1.0", item 3) in both compilers (#320): a tree of unsuffixed literals takes the
 # other operand's type, a value past Int64 fits a UInt128, and a literal left of a union takes its one integer type
 # (bodies_int_operands.iyi, typed by declared locals); a tree's value past the type, a literal as written, a literal
-# left of two integer types and a suffixed literal's hint are refused in one text.
+# left of two integer types, a unary minus and a suffixed literal's hint are refused in one text.
 int_operands="$REPO_NATIVE/bench/fixtures/bodies_int_operands.iyi"
 if ! "$IYI" build --no-codegen "$int_operands" > "$WORK/int_operands.hosted.log" 2>&1; then
   echo "  FAIL: hosted refused bodies_int_operands"
@@ -489,6 +489,7 @@ fi
 for int_case in \
   'bodies_int_tree_fit;`200 * 2` is 400, which doesn'"'"'t fit in an UInt8, the type of the other operand of `+`' \
   'bodies_int_written;0x1ff doesn'"'"'t fit in an UInt8, the type of the other operand of `+`' \
+  'bodies_int_unary;`-(1)` is -1, which doesn'"'"'t fit in an UInt32, the type of the other operand of `+`' \
   'bodies_int_union_left;`2 * (Int32 | Int64)`: an integer literal left of a union takes one type, and the union has 2 integer types (Int32, Int64); whichever it takes, another member meets it as integer operands of different types. Narrow the union to one integer type first' \
   'bodies_int_suffix_hint;`Int64 * Int32`: integer operands of different types; convert one: `9_i64 * rounds.to_i64`, or `9_i32 * rounds`, or drop the suffix: `9 * rounds`'; do
   IFS=';' read -r int_fixture int_line <<< "$int_case"

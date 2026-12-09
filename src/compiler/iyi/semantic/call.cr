@@ -177,6 +177,10 @@ class Iyi::Call
       iyi_adopt_integer_type(arg_literal, obj_type)
     elsif obj_literal
       iyi_adopt_integer_type(obj_literal, arg_type)
+    elsif (obj_tree = iyi_literal_tree?(obj)) != iyi_literal_tree?(arg)
+      # A tree typed before the other operand had a type (a recursive call,
+      # a variable a loop widens) takes it now.
+      obj_tree ? iyi_retype_literal_tree(obj, arg_type) : iyi_retype_literal_tree(arg, obj_type)
     else
       raise iyi_mixed_integer_message(obj, obj_type, arg, arg_type)
     end
@@ -272,13 +276,28 @@ class Iyi::Call
                other
              when UnionType
                members = iyi_integer_members(other)
-               members.first if tree.same?(@obj) && members.size == 1
+               members.first if members.size == 1
              end
     return unless target
     if error = iyi_literal_fit_error(tree, target)
       tree.raise "#{error}, the type of the other operand of `#{name}`"
     end
     iyi_tree_literals(tree).each &.kind=(target.kind)
+  end
+
+  # The literal tree *tree*, typed already, takes *target* where the other
+  # operand's type settled after it was typed: its literals take the kind,
+  # and each call in it is typed again from them, innermost first.
+  private def iyi_retype_literal_tree(tree : ASTNode, target : IntegerType) : Nil
+    literals = iyi_tree_literals(tree)
+    return if literals.all? { |literal| literal.kind == target.kind }
+    if error = iyi_literal_fit_error(tree, target)
+      tree.raise "#{error}, the type of the other operand of `#{name}`"
+    end
+    literals.each do |literal|
+      literal.kind = target.kind
+      literal.type = target
+    end
   end
 
   private def iyi_tree_literals(node : ASTNode, into = [] of NumberLiteral) : Array(NumberLiteral)
@@ -307,10 +326,90 @@ class Iyi::Call
     return if iyi_fold(node, type)
     if node.is_a?(NumberLiteral)
       "#{node.written || node.value} doesn't fit in an #{type}"
+    elsif node.is_a?(Call) && node.name.in?("//", "%") && (divisor = node.args.first?) && iyi_fold(divisor, program.int128) == 0
+      "`#{iyi_tree_text(node)}` divides by zero in an #{type}"
     elsif value = iyi_fold(node, program.int128)
-      "`#{node}` is #{value}, which doesn't fit in an #{type}"
+      "`#{iyi_tree_text(node)}` is #{value}, which doesn't fit in an #{type}"
     else
-      "`#{node}` doesn't fit in an #{type}"
+      "`#{iyi_tree_text(node)}` doesn't fit in an #{type}"
+    end
+  end
+
+  # A tree of integer literals as written, the way both compilers quote it:
+  # `-(1)`, `(2 * 3)`, each literal as written. With *suffix*, every literal
+  # but a power's exponent carries it: `2_i64 ** 40`.
+  def iyi_tree_text(node : ASTNode, suffix : NumberKind? = nil) : String
+    case node
+    when NumberLiteral
+      text = node.written || node.value
+      if suffix
+        "#{text}_#{suffix}"
+      elsif node.suffixed?
+        "#{text}_#{node.kind}"
+      else
+        text
+      end
+    when Expressions
+      "(#{iyi_tree_text(node.expressions.first, suffix)})"
+    when Call
+      obj = node.obj.not_nil!
+      if node.args.empty?
+        "#{node.name}#{iyi_tree_text(obj, suffix)}"
+      else
+        right = node.name == "**" ? iyi_tree_text(node.args.first) : iyi_tree_text(node.args.first, suffix)
+        "#{iyi_tree_text(obj, suffix)} #{node.name} #{right}"
+      end
+    else
+      node.to_s
+    end
+  end
+
+  # A tree of integer literals, suffixed or not, through a literal tree's
+  # operators or a power with a literal exponent (`2 ** 40`): a hint converts
+  # it by suffixing its literals, since converting its value would compute it
+  # in its own type first.
+  def iyi_hint_tree?(node : ASTNode) : Bool
+    case node
+    when NumberLiteral
+      node.kind.signed_int? || node.kind.unsigned_int?
+    when Expressions
+      node.expressions.size == 1 && iyi_hint_tree?(node.expressions.first)
+    when Call
+      obj = node.obj
+      return false unless obj && !node.named_args && !node.block && !node.block_arg
+      case node.args.size
+      when 0
+        node.name == "-" && iyi_hint_tree?(obj)
+      when 1
+        case node.name
+        when "+", "-", "*", "//", "%", "&+", "&-", "&*", "&", "|", "^"
+          iyi_hint_tree?(obj) && iyi_hint_tree?(node.args.first)
+        when "**"
+          iyi_hint_tree?(obj) && node.args.first.is_a?(NumberLiteral)
+        else
+          false
+        end
+      else
+        false
+      end
+    else
+      false
+    end
+  end
+
+  # Whether the hint tree *node* holds its values in *type*: every step that
+  # folds, and a power's base.
+  private def iyi_hint_fits?(node : ASTNode, type : IntegerType) : Bool
+    case node
+    when Expressions
+      iyi_hint_fits?(node.expressions.first, type)
+    when Call
+      return iyi_hint_fits?(node.obj.not_nil!, type) if node.name == "**"
+      iyi_hint_fits?(node.obj.not_nil!, type) &&
+        node.args.all? { |argument| iyi_hint_fits?(argument, type) } &&
+        !iyi_fold(node, type).nil?
+    else
+      iyi_literal_fit_error(node, type).nil?
     end
   end
 
@@ -338,6 +437,11 @@ class Iyi::Call
     lefts = iyi_integer_members(obj_type)
     rights = iyi_integer_members(arg_type)
     if obj_type.is_a?(UnionType) && iyi_literal_tree?(arg)
+      # A tree, not a single literal, takes a union's one integer type, as it
+      # is computed in its own type before the member's method is reached.
+      if lefts.size == 1 && !arg.is_a?(NumberLiteral)
+        return iyi_retype_literal_tree(arg, lefts.first)
+      end
       lefts.each do |left|
         if error = iyi_literal_fit_error(arg, left)
           arg.raise "#{error}, a type of the other operand of `#{name}`"
@@ -348,7 +452,11 @@ class Iyi::Call
     if arg_type.is_a?(UnionType) && iyi_literal_tree?(obj)
       return if rights.empty?
       if rights.size == 1
-        obj_literal.try { |literal| iyi_adopt_integer_type(literal, rights.first) }
+        if obj_literal
+          iyi_adopt_integer_type(obj_literal, rights.first)
+        else
+          iyi_retype_literal_tree(obj, rights.first)
+        end
         return
       end
       raise "`#{iyi_operand_text(obj)} #{name} #{arg_type}`: an integer literal left of a union takes one type, and the union has #{rights.size} integer types (#{rights.join(", ")}); " \
@@ -386,25 +494,37 @@ class Iyi::Call
   end
 
   # Each way out converts one operand to the other's type; a suffixed literal
-  # takes the other suffix instead, or none.
+  # takes the other suffix instead, or none. A way that cannot succeed (a
+  # literal the other type does not hold) is not offered.
   private def iyi_mixed_integer_message(obj, obj_type : IntegerType, arg, arg_type : IntegerType) : String
     left = iyi_operand_text(obj)
     right = iyi_operand_text(arg)
-    to_left = "#{left} #{name} #{iyi_converted(arg, right, obj_type)}"
-    to_right = "#{iyi_converted(obj, left, arg_type)} #{name} #{right}"
-    first, second = obj_type.kind.bytesize < arg_type.kind.bytesize ? {to_right, to_left} : {to_left, to_right}
-    message = "`#{obj_type} #{name} #{arg_type}`: integer operands of different types; convert one: `#{first}`, or `#{second}`"
+    to_left = iyi_converted(arg, right, obj_type).try { |converted| "#{left} #{name} #{converted}" }
+    to_right = iyi_converted(obj, left, arg_type).try { |converted| "#{converted} #{name} #{right}" }
+    ways = obj_type.kind.bytesize < arg_type.kind.bytesize ? [to_right, to_left] : [to_left, to_right]
+    ways = ways.compact.map { |way| "`#{way}`" }
+    message = "`#{obj_type} #{name} #{arg_type}`: integer operands of different types"
+    message += "; convert one: #{ways.join(", or ")}" unless ways.empty?
     if obj.is_a?(NumberLiteral) || arg.is_a?(NumberLiteral)
-      unsuffixed = "#{obj.is_a?(NumberLiteral) ? iyi_unsuffixed_text(obj) : left} #{name} #{arg.is_a?(NumberLiteral) ? iyi_unsuffixed_text(arg) : right}"
-      message += ", or drop the suffix: `#{unsuffixed}`"
+      unsuffixed = obj.is_a?(NumberLiteral) && arg.is_a?(NumberLiteral)
+      unsuffixed ||= obj.is_a?(NumberLiteral) && iyi_literal_fit_error(obj, arg_type).nil?
+      unsuffixed ||= arg.is_a?(NumberLiteral) && iyi_literal_fit_error(arg, obj_type).nil?
+      if unsuffixed
+        dropped = "#{obj.is_a?(NumberLiteral) ? iyi_unsuffixed_text(obj) : left} #{name} #{arg.is_a?(NumberLiteral) ? iyi_unsuffixed_text(arg) : right}"
+        message += ways.empty? ? "; drop the suffix: `#{dropped}`" : ", or drop the suffix: `#{dropped}`"
+      end
     end
     message + "\n\niyi does not choose a type for mixed integer arithmetic (SPEC.md, \"0.1.0\", item 3)"
   end
 
-  # A suffixed literal is converted by its suffix: `9_i32`, not `9_i64.to_i32`.
-  private def iyi_converted(node : ASTNode, text : String, type : IntegerType) : String
-    if node.is_a?(NumberLiteral) && iyi_literal_fit_error(node, type).nil?
-      "#{iyi_unsuffixed_text(node)}_#{type.kind}"
+  # A suffixed literal, or a tree of literals, is converted by its suffix:
+  # `9_i32`, not `9_i64.to_i32`, and `2_i64 ** 40`, not `(2 ** 40).to_i64`,
+  # which computes the power in its own type first. Nil when the literals do
+  # not hold their values in *type*.
+  private def iyi_converted(node : ASTNode, text : String, type : IntegerType) : String?
+    if iyi_hint_tree?(node)
+      return unless iyi_hint_fits?(node, type)
+      iyi_tree_text(node, type.kind)
     else
       "#{text}.to_#{type.kind}"
     end
@@ -414,9 +534,43 @@ class Iyi::Call
     literal.written || literal.value
   end
 
+  # An operand as written: a literal tree through `iyi_tree_text`, anything
+  # else as its text with each literal that took another operand's type
+  # printed as written (`g(n - 1)`, not `g(n - 1_i64)`). Parenthesized where
+  # a call on it would bind tighter, once.
   private def iyi_operand_text(node : ASTNode) : String
-    text = node.to_s
-    text.includes?(' ') ? "(#{text})" : text
+    text = if iyi_hint_tree?(node)
+             iyi_tree_text(node)
+           else
+             literals = IyiLiteralCollector.new
+             node.accept(literals)
+             kinds = literals.found.map(&.kind)
+             literals.found.each do |literal|
+               next if literal.suffixed?
+               NumberLiteral.unsuffixed_integer_kind(literal.value).try { |kind| literal.kind = kind }
+             end
+             begin
+               node.to_s
+             ensure
+               literals.found.each_with_index { |literal, index| literal.kind = kinds[index] }
+             end
+           end
+    bare = node.is_a?(Expressions) || (node.is_a?(Call) && (node.name[0].ascii_letter? || node.name[0] == '_'))
+    text.includes?(' ') && !bare ? "(#{text})" : text
+  end
+
+  # The integer literals a node holds, for `iyi_operand_text`.
+  class IyiLiteralCollector < Visitor
+    getter found = [] of NumberLiteral
+
+    def visit(node : NumberLiteral)
+      @found << node if node.kind.signed_int? || node.kind.unsigned_int?
+      false
+    end
+
+    def visit(node : ASTNode)
+      true
+    end
   end
 
   def lookup_matches

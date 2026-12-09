@@ -741,6 +741,58 @@ describe "Semantic: iyi" do
         inject_primitives: true, filename: "prog.iyi"
     end
 
+    it "gives a literal tree the other operand's type where that type settles later" do
+      assert_type(<<-CODE, inject_primitives: true, filename: "prog.iyi") { union_of(float64, int64) }
+        z = 1.5
+        y = 0.0
+        i = 0
+        while i < 2
+          y = 2 * 3 * z
+          z = 3_000_000_000_i64
+          i += 1
+        end
+        y
+        CODE
+      assert_type("def g(n : Int64); n <= 1 ? 1_i64 : 2 * 1 * g(n - 1); end; g(5_i64)", inject_primitives: true, filename: "prog.iyi") { int64 }
+    end
+
+    it "refuses a literal tree whose division overflows, naming the value" do
+      assert_error "x = 1_i64; x + (-9223372036854775808 // -1)",
+        "`-9223372036854775808 // -1` is 9223372036854775808, which doesn't fit in an Int64, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "x = 1_i8; x * (-128 // -1)",
+        "`-128 // -1` is 128, which doesn't fit in an Int8, the type of the other operand of `*`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "names a division by zero in a literal tree" do
+      assert_error "x = 1_i64; x + 1 // 0", "`1 // 0` divides by zero in an Int64, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "quotes a unary minus in a literal tree as written" do
+      assert_error "x = 1_u32; x + -(1)", "`-(1)` is -1, which doesn't fit in an UInt32, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "writes the operands of a hint as written, and offers no conversion that cannot succeed" do
+      assert_error "r = 1; 0x10_i64 * r",
+        "convert one: `0x10_i64 * r.to_i64`, or `0x10_i32 * r`, or drop the suffix: `0x10 * r`",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "x = 1; x + 3000000000_i64",
+        "`Int32 + Int64`: integer operands of different types; convert one: `x.to_i64 + 3000000000_i64`\n",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "def g(n : Int64) : Int64; n; end; r = 1; n = 2_i64; g(n - 1) * r",
+        "convert one: `g(n - 1) * r.to_i64`, or `g(n - 1).to_i32 * r`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "converts a tree of literals in a hint by suffixing its literals" do
+      assert_error "x = 1_i64; (2 * 3_i32) * x",
+        "convert one: `(2_i64 * 3_i64) * x`, or `(2 * 3_i32) * x.to_i32`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
     it "leaves comparisons and shifts alone" do
       assert_type("a = 1; b = 2_i64; a < b", inject_primitives: true, filename: "prog.iyi") { bool }
       assert_type(<<-CODE, inject_primitives: true, filename: "prog.iyi") { int32 }

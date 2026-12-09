@@ -64,7 +64,7 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 37,361 lines, of which 4,785 are the library held to the 4,785 ceiling (7,694 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 157,613 lines of Crystal |
+| hosted compiler | 157,768 lines of Crystal |
 | artifact format | `.iyimod` v65, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -374,7 +374,12 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   `x_u8 + 200 * 2` is refused naming the value: "`200 * 2` is 400, which
   doesn't fit in an UInt8". `/` answers a float and `**` does not fold, so
   neither is part of a tree. A tree alone keeps its own type: `60 * 60` is an
-  `Int32`.
+  `Int32`. Where the other operand's type settles only later, as a recursive
+  call's or a variable a loop widens does, the tree takes it then: `2 * 1 *
+  g(n - 1)` with `g` answering `Int64` is an `Int64`. A macro call or a `{{
+  }}` expression is not a literal, even when it expands to one, so `one * x`
+  with a macro `one` expanding to `2` is two typed operands and refused;
+  write the literal, or splice it inside a macro body.
 - A suffix is a type. `9_i64 * rounds`, with `rounds` an `Int32`, is two typed
   operands, as it is in Rust; taking the literal as untyped would have made it
   an `Int32`, the very overflow this rule removes, and two lines of the bench
@@ -389,11 +394,17 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   assignments, naming both types and both conversions: "`Int32 * Int64`:
   integer operands of different types; convert one: `a.to_i64 * b`, or `a *
   b.to_i32`". A suffixed literal is converted by its suffix: `9_i32 *
-  rounds`, or the suffix dropped.
+  rounds`, or the suffix dropped, and a tree of literals by suffixing its
+  literals: `2_i64 ** 40 * x`, since `(2 ** 40).to_i64` would compute the
+  power in `Int32` first. A conversion that cannot succeed, such as a literal
+  the other type does not hold, is not offered.
 - A union is checked member by member, since it reaches each member's method:
-  `(Int32 | Int64) + Int64` is refused. A literal (or a tree) on its right
-  only has to fit every integer member, because each member's method answers
-  its own type. On its left the literal's own method is the one reached, so
+  `(Int32 | Int64) + Int64` is refused. A literal on its right only has to
+  fit every integer member, because each member's method answers its own
+  type. A tree on its right is computed before any member's method is
+  reached, so it takes the union's integer type when there is one: with `z :
+  Int64 | Float64`, `z * (100000 * 100000)` folds and computes in `Int64`; with
+  two integer members it fits each. On its left the literal's own method is the one reached, so
   it takes the union's integer type: with `z : Float64 | Int64`, `2 * z` is
   `Float64 | Int64` as `z * 2` is. A union of two integer types leaves the
   literal none to take, since either would meet the other member as two
@@ -1151,9 +1162,9 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 157,613 lines, Crystal, forked |
+| Compiler | 24,984 lines, **written in Crystal** | 157,768 lines, Crystal, forked |
 | Library | 8,161 lines (3,551 of it core) | 37,361-line own prelude + 131,337 in std |
-| Specs | 21,146 lines | 18,539 for iyi |
+| Specs | 21,146 lines | 18,591 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
 | Own status line | *"pre-alpha: we are still designing the language"* | design largely settled, 0.2.0 released, a language written in it |

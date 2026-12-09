@@ -7148,7 +7148,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted Call#iyi_type_literal_tree: the literal tree *tree*, not yet typed, takes the type of the other operand,
-  # typed already: an integer type, or the one integer type of a union right of the tree. False after a refusal.
+  # typed already: an integer type, or the one integer type of a union. False after a refusal.
   def type_literal_tree(node : Call, tree : ASTNode, other : Type?) : Bool
     return true if other.nil?
     found = other.as(Type)
@@ -7156,7 +7156,7 @@ pub class MainVisitor < TypeNodeHost
     target : Type? = nil
     if integer_type?(found)
       target = found
-    elsif found.is_a?(UnionType) && tree.object_id == node.obj.as(ASTNode).object_id
+    elsif found.is_a?(UnionType)
       members = integer_members(found)
       target = members[0] if members.size == 1
     end
@@ -7210,11 +7210,90 @@ pub class MainVisitor < TypeNodeHost
       literal = node.as(NumberLiteral)
       return "#{literal.written || literal.value} doesn't fit in an #{type.full_name}"
     end
+    if node.is_a?(Call)
+      call = node.as(Call)
+      if (call.name == "//" || call.name == "%") && call.args.size == 1
+        divisor = MathInterpreter.new(NumberKind::I128).interpret(call.args[0])
+        if divisor.is_a?(MathValue) && divisor.as(MathValue).decimal == "0"
+          return "`#{tree_text(node, nil)}` divides by zero in an #{type.full_name}"
+        end
+      end
+    end
     wide = MathInterpreter.new(NumberKind::I128).interpret(node)
     if wide.is_a?(MathValue)
-      return "`#{node.to_s}` is #{wide.as(MathValue).decimal}, which doesn't fit in an #{type.full_name}"
+      return "`#{tree_text(node, nil)}` is #{wide.as(MathValue).decimal}, which doesn't fit in an #{type.full_name}"
     end
-    "`#{node.to_s}` doesn't fit in an #{type.full_name}"
+    "`#{tree_text(node, nil)}` doesn't fit in an #{type.full_name}"
+  end
+
+  # Hosted Call#iyi_tree_text: a tree of integer literals as written (`-(1)`, `(2 * 3)`). With *suffix*, every literal
+  # but a power's exponent carries it: `2_i64 ** 40`.
+  def tree_text(node : ASTNode, suffix : String?) : String
+    if node.is_a?(NumberLiteral)
+      literal = node.as(NumberLiteral)
+      written = literal.written
+      text = written.nil? ? literal.value : written.as(String)
+      return "#{text}_#{suffix}" unless suffix.nil?
+      return "#{text}_#{literal.kind.to_s}" if literal.suffixed
+      return text
+    end
+    if node.is_a?(Expressions)
+      return "(#{tree_text(node.as(Expressions).expressions[0], suffix)})"
+    end
+    if node.is_a?(Call)
+      call = node.as(Call)
+      obj = call.obj.as(ASTNode)
+      return "#{call.name}#{tree_text(obj, suffix)}" if call.args.size == 0
+      right = call.name == "**" ? tree_text(call.args[0], nil) : tree_text(call.args[0], suffix)
+      return "#{tree_text(obj, suffix)} #{call.name} #{right}"
+    end
+    node.to_s
+  end
+
+  # Hosted Call#iyi_hint_tree?: integer literals, suffixed or not, through a literal tree's operators or a power with
+  # a literal exponent (`2 ** 40`): a hint converts it by suffixing its literals.
+  def hint_tree?(node : ASTNode) : Bool
+    if node.is_a?(NumberLiteral)
+      kind = node.as(NumberLiteral).kind
+      return kind.signed? || kind.unsigned?
+    end
+    if node.is_a?(Expressions)
+      expressions = node.as(Expressions).expressions
+      return expressions.size == 1 && hint_tree?(expressions[0])
+    end
+    return false unless node.is_a?(Call)
+    call = node.as(Call)
+    obj = call.obj
+    return false if obj.nil? || call.named_args || call.block || call.block_arg
+    if call.args.size == 0
+      return call.name == "-" && hint_tree?(obj.as(ASTNode))
+    end
+    return false unless call.args.size == 1
+    case call.name
+    when "+", "-", "*", "//", "%", "&+", "&-", "&*", "&", "|", "^"
+      hint_tree?(obj.as(ASTNode)) && hint_tree?(call.args[0])
+    when "**"
+      hint_tree?(obj.as(ASTNode)) && call.args[0].is_a?(NumberLiteral)
+    else
+      false
+    end
+  end
+
+  # Hosted Call#iyi_hint_fits?: whether the hint tree *node* holds its values in *type*: every step that folds, and a
+  # power's base.
+  def hint_fits?(node : ASTNode, type : Type) : Bool
+    if node.is_a?(Expressions)
+      return hint_fits?(node.as(Expressions).expressions[0], type)
+    end
+    if node.is_a?(Call)
+      call = node.as(Call)
+      obj = call.obj.as(ASTNode)
+      return hint_fits?(obj, type) if call.name == "**"
+      return false unless hint_fits?(obj, type)
+      call.args.each { |argument| return false unless hint_fits?(argument, type) }
+      return !MathInterpreter.new(integer_kind(type)).interpret(node).is_a?(MathError)
+    end
+    literal_fit_error(node, type).nil?
   end
 
   # The prelude's integer types are named, as NumericAutocast reads them.
@@ -7251,31 +7330,49 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted Call#iyi_mixed_integer_message: each way out converts one operand to the other's type; a suffixed literal
-  # takes the other suffix instead, or none.
+  # takes the other suffix instead, or none. A way that cannot succeed is not offered.
   def mixed_integer_message(node : Call, obj : ASTNode, left : Type, arg : ASTNode, right : Type) : String
     left_text = integer_operand_text(obj)
     right_text = integer_operand_text(arg)
-    to_left = "#{left_text} #{node.name} #{integer_converted(arg, right_text, left)}"
-    to_right = "#{integer_converted(obj, left_text, right)} #{node.name} #{right_text}"
+    to_left : String? = nil
+    if converted = integer_converted(arg, right_text, left)
+      to_left = "#{left_text} #{node.name} #{converted}"
+    end
+    to_right : String? = nil
+    if converted = integer_converted(obj, left_text, right)
+      to_right = "#{converted} #{node.name} #{right_text}"
+    end
     first = to_left
     second = to_right
     if NumericAutocast.integer_bits(left) < NumericAutocast.integer_bits(right)
       first = to_right
       second = to_left
     end
-    message = "`#{left.full_name} #{node.name} #{right.full_name}`: integer operands of different types; convert one: `#{first}`, or `#{second}`"
+    ways = [] of String
+    ways << "`#{first.as(String)}`" unless first.nil?
+    ways << "`#{second.as(String)}`" unless second.nil?
+    message = "`#{left.full_name} #{node.name} #{right.full_name}`: integer operands of different types"
+    message += "; convert one: #{ways.join(", or ")}" unless ways.empty?
     if obj.is_a?(NumberLiteral) || arg.is_a?(NumberLiteral)
-      unsuffixed_left = obj.is_a?(NumberLiteral) ? unsuffixed_text(obj.as(NumberLiteral)) : left_text
-      unsuffixed_right = arg.is_a?(NumberLiteral) ? unsuffixed_text(arg.as(NumberLiteral)) : right_text
-      message += ", or drop the suffix: `#{unsuffixed_left} #{node.name} #{unsuffixed_right}`"
+      unsuffixed = obj.is_a?(NumberLiteral) && arg.is_a?(NumberLiteral)
+      unsuffixed ||= obj.is_a?(NumberLiteral) && literal_fit_error(obj, right).nil?
+      unsuffixed ||= arg.is_a?(NumberLiteral) && literal_fit_error(arg, left).nil?
+      if unsuffixed
+        unsuffixed_left = obj.is_a?(NumberLiteral) ? unsuffixed_text(obj.as(NumberLiteral)) : left_text
+        unsuffixed_right = arg.is_a?(NumberLiteral) ? unsuffixed_text(arg.as(NumberLiteral)) : right_text
+        dropped = "#{unsuffixed_left} #{node.name} #{unsuffixed_right}"
+        message += ways.empty? ? "; drop the suffix: `#{dropped}`" : ", or drop the suffix: `#{dropped}`"
+      end
     end
     message + "\n\niyi does not choose a type for mixed integer arithmetic (SPEC.md, \"0.1.0\", item 3)"
   end
 
-  # A suffixed literal is converted by its suffix: `9_i32`, not `9_i64.to_i32`.
-  def integer_converted(node : ASTNode, text : String, type : Type) : String
-    if node.is_a?(NumberLiteral) && literal_fit_error(node, type).nil?
-      return "#{unsuffixed_text(node.as(NumberLiteral))}_#{integer_suffix(type)}"
+  # Hosted Call#iyi_converted: a suffixed literal, or a tree of literals, is converted by its suffix (`9_i32`,
+  # `2_i64 ** 40`). Nil when the literals do not hold their values in *type*.
+  def integer_converted(node : ASTNode, text : String, type : Type) : String?
+    if hint_tree?(node)
+      return nil unless hint_fits?(node, type)
+      return tree_text(node, integer_suffix(type))
     end
     "#{text}.to_#{integer_suffix(type)}"
   end
@@ -7285,9 +7382,31 @@ pub class MainVisitor < TypeNodeHost
     written.nil? ? literal.value : written.as(String)
   end
 
+  # Hosted Call#iyi_operand_text: an operand as written, a literal tree through `tree_text`, anything else with each
+  # literal that took another operand's type printed as written. Parenthesized where a call on it binds tighter, once.
   def integer_operand_text(node : ASTNode) : String
-    text = node.to_s
-    text.includes?(" ") ? "(#{text})" : text
+    text = ""
+    if hint_tree?(node)
+      text = tree_text(node, nil)
+    else
+      collector = IntegerLiteralCollector.new
+      node.accept(collector)
+      kinds = collector.found.map(&.kind)
+      collector.found.each do |literal|
+        next if literal.suffixed
+        if kind = NumberLiteral.unsuffixed_integer_kind(literal.value)
+          literal.kind = kind
+        end
+      end
+      text = node.to_s
+      collector.found.each_with_index { |literal, index| literal.kind = kinds[index] }
+    end
+    bare = node.is_a?(Expressions)
+    if node.is_a?(Call)
+      first = node.as(Call).name[0]
+      bare = first.ascii_letter? || first == '_'
+    end
+    text.includes?(" ") && !bare ? "(#{text})" : text
   end
 
   # A union reaches each of its members' methods, so `Int32 | Int64` plus an `Int64` is an `Int32 + Int64` on one
@@ -9342,4 +9461,18 @@ pub def dump_program_expressions(program : SemanticProgram, node : ASTNode, visi
   cleaned_node = CleanupTransformer.new.transform(node)
   dump_typed_node(cleaned_node, visitor, sb, "")
   sb.to_s
+end
+
+# The integer literals a node holds, for MainVisitor#integer_operand_text.
+private class IntegerLiteralCollector < Visitor
+  getter found : Array(NumberLiteral)
+
+  def initialize
+    @found = [] of NumberLiteral
+  end
+
+  def visit(node : NumberLiteral) : Bool
+    @found << node if node.kind.signed? || node.kind.unsigned?
+    false
+  end
 end

@@ -378,5 +378,25 @@ assert_str("#{typeof(60 * 60)}", "Int32", "number: a literal tree alone keeps it
 mixed = big || 1.5
 assert_str("#{typeof(2 * mixed)}", "(Float64 | Int64)", "number: a literal left of a union takes its integer type")
 assert_true(2 * mixed == 6_000_000_000_i64, "number: 2 * a union holding big does not overflow")
+# A tree right of a union takes its one integer type, so it computes there.
+two = 2_i64 || 1.5
+assert_true(two * (100000 * 100000) == 20_000_000_000_i64, "number: a tree right of a union computes in its integer type")
+# A tree typed before the other operand's type settles takes it then: a
+# variable a loop widens, and a recursive call.
+widened = 1.5
+looped = 0.0
+round = 0
+while round < 2
+  looped = 2 * 3 * widened
+  widened = big
+  round += 1
+end
+assert_true(looped == 18_000_000_000_i64, "number: a tree takes a type a loop settles later")
+
+def number_doubled(n : Int64) : Int64
+  n <= 1 ? 1_i64 : 2 * 1 * number_doubled(n - 1)
+end
+
+assert_true(number_doubled(40_i64) == 549_755_813_888_i64, "number: a tree takes a recursive call's type")
 
 puts "all number checks passed"

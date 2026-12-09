@@ -20,4 +20,22 @@ mask : UInt128 = wide & 18446744073709551615
 z = 1.5 || 2_i64
 left : Float64 | Int64 = 2 * z
 right : Float64 | Int64 = z * 2
-puts hours, hours_right, micros, negative, paren, small, alone, mask, left, right
+# A tree right of a union takes its one integer type.
+tree_right : Float64 | Int64 = z * (100000 * 100000)
+# A tree takes a type that settles later: a variable a loop widens, a recursive call's.
+widened = 1.5
+looped = 0.0
+round = 0
+while round < 2
+  looped = 2 * 3 * widened
+  widened = 3_000_000_000_i64
+  round += 1
+end
+looped_type : Float64 | Int64 = looped
+
+def doubled(n : Int64) : Int64
+  n <= 1 ? 1_i64 : 2 * 1 * doubled(n - 1)
+end
+
+recursive : Int64 = doubled(5_i64)
+puts hours, hours_right, micros, negative, paren, small, alone, mask, left, right, tree_right, looped_type, recursive

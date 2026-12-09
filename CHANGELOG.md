@@ -946,9 +946,14 @@
   `60 * 60` alone stays an `Int32`. Two typed operands of different types, a
   suffixed literal included (`9_i64 * rounds`), are a compile error that
   names both conversions, a suffixed literal's as another suffix (`9_i32 *
-  rounds`). A union is checked member by member: a literal right of it fits
-  every integer member, and a literal left of it takes its one integer type
-  (`2 * z` with `z : Float64 | Int64`) or is refused when it has two. The
+  rounds`), a tree's by suffixing its literals (`2_i64 ** 40 * x`). A tree
+  takes the other operand's type even when that type settles later, as a
+  recursive call's does (`2 * 1 * g(n - 1)`). A union is checked member by
+  member: a literal right of it fits every integer member, a tree right of it
+  takes its one integer type (`z * (100000 * 100000)` computes in `Int64`), and
+  a literal left of it takes its one integer type (`2 * z` with `z : Float64 |
+  Int64`) or is refused when it has two. A macro call or `{{ }}` operand is not
+  a literal, even when it expands to one, and is refused as a typed operand. The
   rule asks where a body was written, so a body read from an `.iyimod`
   follows it too. Shifts, comparisons, integer-float mixing, `.cr` files and
   `--prelude empty` programs are unchanged. The printer writes a literal back

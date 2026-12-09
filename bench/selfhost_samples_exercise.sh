@@ -662,10 +662,11 @@ else
     status=1
   fi
   # The runtime's libc branch types its own pthread calls in thread.iyi; hosted counts no call written in the prelude.
+  # Counted, they make every program one that calls C, and one that calls pthread_ functions itself (so it links libc).
   if ! prove_mutation "the prelude's own C calls make a program one that calls C" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '        return if loc.filename.starts_with?(dir + "/")' \
     '        nil' \
-    -- mutation_c_threads noc_threads none "stage one's build of noc_threads starts its threads through pthread_create"; then
+    -- mutation_c_threads noc_threads none "stage one's build of noc_threads (starts its threads through pthread_create|links libc)"; then
     status=1
   fi
   if ! prove_mutation 'IyiThread.program_calls_c? answers yes for a program that calls no C' "$REPO/src/compiler/lower/lower.iyi" \
@@ -674,10 +675,11 @@ else
     -- mutation_c_threads noc_threads none "stage one's build of noc_threads starts its threads through pthread_create"; then
     status=1
   fi
+  # libc_ldflags calls zlibVersion and cos and no pthread_ function, so only this decision links it with libc.
   if ! prove_mutation 'a program that calls C beyond the C subset is linked static' "$REPO/src/compiler/native/driver.iyi" \
     '    if names.empty? && asked.empty? # elf-static-link' \
     '    if true # elf-static-link' \
-    -- mutation_c_threads libc_threads libc "stage one did not build the fixture: .*undefined symbol"; then
+    -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture: .*undefined symbol"; then
     status=1
   fi
   if ! prove_mutation 'a program that calls no C links libc' "$REPO/src/compiler/native/driver.iyi" \
@@ -720,7 +722,7 @@ else
   fi
   if ! prove_mutation "a lib's ldflags are refused at the lowering on x86_64 Linux" "$REPO/src/compiler/lower/call.iyi" \
     '    libs_only = true if elf # elf-ldflags-linked' \
-    '    libs_only = libs_only # elf-ldflags-linked' \
+    '    libs_only = false if elf # elf-ldflags-linked' \
     -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture"; then
     status=1
   fi

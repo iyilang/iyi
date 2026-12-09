@@ -120,7 +120,7 @@ src/compiler/lower/preempt.iyi 56
 src/compiler/lower/primitives.iyi 99
 # file shrank: the file holds 17 declarations and every one agrees; this row was 18 while the file held more
 src/compiler/lower/proc.iyi 17
-src/compiler/lower/program.iyi 61
+src/compiler/lower/program.iyi 60
 # file shrank: the file holds 4 declarations and every one agrees; this row was 10 while the file held more
 src/compiler/lower/symbols.iyi 4
 src/compiler/lower/type_id.iyi 31
@@ -224,7 +224,7 @@ src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 228
-src/compiler/semantic/top_level.iyi 915
+src/compiler/semantic/top_level.iyi 916
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197

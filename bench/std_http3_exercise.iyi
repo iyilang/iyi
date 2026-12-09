@@ -1,0 +1,138 @@
+# Loopback exercise for the HTTP/3 server and client (stage 1: the basics).
+# The loopback sections need a test PKI directory as the argument. Without one
+# they do not run, and the one SKIP line names them.
+module bench/std_http3_exercise
+
+import std/http3::{Http3, Http3Server, Http3Client, Http3Error, Http3Settings, QuicSettings, QuicCloseInfo}
+import std/http::{HTTPError, Request, Response}
+import std/socket::{SocketError}
+import std/tls::{TlsConfig, TlsServerConfig}
+import std/x509::{Certificate}
+import std/digest::{SHA256}
+
+def check(condition : Bool, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}" unless condition
+end
+
+def pattern(size : Int32) : String
+  bytes = Array(UInt8).new(size) { |i| ((i * 31 + 7) & 255).to_u8 }
+  String.new(bytes, 0, bytes.size)
+end
+
+def checked(result : Response | Http3Error | HTTPError | Cancelled, label : String) : Response
+  raise "ASSERTION FAILED: #{label}: #{result}" unless result.is_a?(Response)
+  result
+end
+
+def application(request : Request) : Response
+  if request.path.starts_with?("/bytes/")
+    size = request.path[7, request.path.bytesize - 7].to_i
+    Response.stream(200, {"content-length" => size.to_s}) do |output|
+      offset = 0
+      while offset < size
+        count = size - offset
+        count = 16384 if count > 16384
+        bytes = Array(UInt8).new(count) { |i| (((offset + i) * 31 + 7) & 255).to_u8 }
+        output.write(String.new(bytes, 0, bytes.size))
+        offset = offset + count
+      end
+    end
+  elsif request.path == "/facts"
+    Response.new(200, "#{request.version}|#{request.remote_address}|#{request.header("host")}|#{request.header("te")}|#{request.header("connection")}|#{request.header("authorization")}")
+  elsif request.path == "/echo"
+    Response.new(200, request.body)
+  else
+    Response.new(404, "missing")
+  end
+end
+
+def run(directory : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["http/1.1"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["h3"]
+  quic = QuicSettings.new
+  quic.handshake_timeout_ms = 5000
+  quic.idle_timeout_ms = 120000_u64
+  quic.close_linger_ms = 300
+  quic.max_data = 131072_u64
+  quic.max_stream_data = 65536_u64
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, Http3Settings.new, quic)
+  raise server.message if server.is_a?(SocketError)
+  done = false
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve(connections: 3) { |request| application(request) }
+      check(!result.is_a?(Cancelled), "server cancelled")
+      done = true
+      0
+    end
+    result = Http3Client.connect("localhost", server.local_port, client_tls, Http3Settings.new, quic) do |client|
+      puts "== GET exact bodies and flow control"
+      [0, 1, 70000, 16777216].each do |size|
+        transport = server.transport_stats
+        before = transport ? transport.blocked_frames_sent : 0_u64
+        response = checked(client.get("/bytes/#{size}"), "stream answer not byte-exact")
+        check(response.status == 200 && SHA256.hexdigest(response.body) == SHA256.hexdigest(pattern(size)), "stream answer not byte-exact")
+        if size == 16777216
+          after = server.transport_stats
+          raise "ASSERTION FAILED: the 16 MiB transfer had no server transport" unless after
+          delta = after.blocked_frames_sent - before
+          check(delta > 0_u64, "16 MiB flow control did not block and replenish")
+          puts "16 MiB flow-control blocked frames: #{delta}"
+        end
+      end
+      puts "== POST String and IyiIO"
+      payload = pattern(1048576)
+      response = checked(client.post("/echo", payload), "String POST failed")
+      check(SHA256.hexdigest(response.body) == SHA256.hexdigest(payload), "String POST not byte-exact")
+      path = directory + "/upload.bin"
+      File.write(path, payload)
+      file = File.open(path)
+      response = checked(client.post("/echo", file, {"Expect" => "100-Continue"}), "IyiIO POST failed")
+      file.close
+      check(SHA256.hexdigest(response.body) == SHA256.hexdigest(payload), "IyiIO POST not byte-exact")
+      puts "== HEAD metadata"
+      response = checked(client.head("/bytes/70000"), "HEAD failed")
+      check(response.header("content-length") == "70000" && response.body.empty?, "HEAD length or body differs")
+      puts "== client API and conversions"
+      check(client.authority == "localhost:#{server.local_port}", "client authority")
+      check(client.stats.connections == 1 && client.stats.requests > 0, "client statistics")
+      headers = {"Host" => "wrong.example", "Connection" => "close", "TE" => "trailers", "Authorization" => "secret"}
+      response = checked(client.get("/facts", headers), "request conversion failed")
+      check(response.body == "HTTP/3|127.0.0.1|#{client.authority}|trailers||secret", "request conversion differs")
+      response = checked(client.put("/echo", "put"), "PUT failed")
+      check(response.body == "put", "PUT body differs")
+      response = checked(client.delete("/echo"), "DELETE failed")
+      check(response.body.empty?, "DELETE body differs")
+      opened = client.open("GET", "/bytes/1") { |r| r.body }
+      check(opened.is_a?(String) && opened == pattern(1), "open block result differs")
+      nil
+    end
+    check(result.is_a?(QuicCloseInfo), "client did not finish its connection: #{result}")
+    check(client_tls.alpn == ["http/1.1"], "client changed the caller's TLS ALPN")
+    url = "https://localhost:#{server.local_port}/bytes/1"
+    static_get = Http3.get(url, {} of String => String, client_tls, Http3Settings.new, quic)
+    check(static_get.is_a?(Response), "Http3.get failed")
+    if static_get.is_a?(Response)
+      check(static_get.body == pattern(1), "Http3.get body differs")
+    end
+    static_request = Http3.request("GET", url, {} of String => String, "", client_tls, Http3Settings.new, quic)
+    check(static_request.is_a?(Response), "Http3.request failed")
+    if static_request.is_a?(Response)
+      check(static_request.body == pattern(1), "Http3.request body differs")
+    end
+    while !done
+      sleep(1)
+    end
+    0
+  end
+end
+
+if Program.args.empty?
+  puts "SKIP: no test PKI directory was given, so these sections did not run: GET exact bodies and flow control, POST String and IyiIO, HEAD metadata, client API and conversions"
+else
+  run(Program.args[0])
+end
+puts "ALL CHECKS PASSED"

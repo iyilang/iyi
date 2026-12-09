@@ -1,0 +1,763 @@
+# HTTP/3 (RFC 9114) over the QUIC endpoint. `Http3Server` answers std/http's
+# `Request -> Response` handlers, and `Http3Client` sends std/http requests and
+# reads their `Response`s. Frames, QPACK and message state are std/http3_session's;
+# this module owns the QUIC streams, the tasks that drive them and the bodies.
+# A connection runs on one unit, so a handler or client block that computes
+# without parking holds its connection. TLS identities and a server's lifetime
+# belong to the caller.
+module std/http3
+
+pub import std/http3_frame
+pub import std/http3_session
+pub import std/quic_core
+
+import std/http3_frame::{Http3Frames}
+import std/http3_session::{Http3Session, Http3Message, Http3Head, Http3Body, Http3Trailers, Http3Blocked, Http3End, Http3TooLarge, Http3Abandon}
+import std/http::{HTTP, HTTPError, HTTPFields, Request, Response, BodyReader, BodySink, BodyWriter}
+import std/hpack::{HeaderField}
+import std/quic::{QuicError}
+import std/quic_endpoint::{QuicConnection, QuicStream, QuicServer, QuicClient, QuicStats}
+import std/quic_core::{QuicBell}
+import std/socket::{IyiSocket, SocketError}
+import std/dns::{DnsError}
+import std/tls::{TlsConfig, TlsServerConfig, TlsFrozenServerConfig}
+import std/slice::{Bytes}
+import std/uri::{URI}
+
+pub alias Http3Settings = Std::Http3Session::Http3Settings
+pub alias Http3Stats = Std::Http3Session::Http3Stats
+pub alias Http3Error = Std::Http3Frame::Http3Error
+pub alias QuicSettings = Std::QuicCore::QuicSettings
+pub alias QuicCloseInfo = Std::QuicCore::QuicCloseInfo
+
+# One connection's HTTP/3 state and its tasks. The session and each stream's
+# state change on the connection's unit, so the tasks share them without locks.
+# A parked task wakes on `changed` (a pump has bytes to write), on its exchange's
+# bell, or on `wake_all`, which the end of the connection calls.
+class H3Connection
+  getter session : Http3Session
+  getter transport : QuicConnection
+
+  def initialize(@transport : QuicConnection, server : Bool, @settings : Http3Settings, stats : Http3Stats)
+    @session = Http3Session.new(server, @settings, stats)
+    @control_bell = QuicBell.new
+    @encoder_bell = QuicBell.new
+    @decoder_bell = QuicBell.new
+    @watchdog_bell = QuicBell.new
+    @exchanges = {} of UInt64 => H3Exchange
+  end
+
+  def changed : Nil
+    @control_bell.ring
+    @encoder_bell.ring
+    @decoder_bell.ring
+  end
+
+  def register(exchange : H3Exchange) : Nil
+    @exchanges[exchange.id] = exchange
+  end
+
+  def forget(id : UInt64) : Nil
+    @exchanges.delete(id)
+    @session.close_stream(id)
+    changed
+  end
+
+  # A connection error closes the connection with its code and reason, once;
+  # every parked task then wakes.
+  def fail(error : Http3Error) : Nil
+    return unless error.connection
+    reason = error.message
+    reason = reason[0, 256] if reason.bytesize > 256
+    @transport.close(error.code || Http3Error::GENERAL_PROTOCOL_ERROR, reason)
+    wake_all
+  end
+
+  def wake_all : Nil
+    @control_bell.ring_all
+    @encoder_bell.ring_all
+    @decoder_bell.ring_all
+    @watchdog_bell.ring_all
+    @exchanges.each { |_, exchange| exchange.wake }
+  end
+
+  # The server dispatches the peer's streams and the client's block runs in its
+  # own task. Both open the three critical streams first, before accepting.
+  def serve(handler : Proc(Request, Response)) : Nil
+    unless @transport.alpn_protocol == "h3"
+      @transport.close(Http3Error::GENERAL_PROTOCOL_ERROR, "HTTP/3 requires the h3 ALPN protocol")
+      return
+    end
+    streams = open_critical
+    return unless streams.is_a?(Array(QuicStream))
+    group do |g|
+      start_critical(g, streams)
+      spawn_watchdog(g)
+      while true
+        stream = @transport.accept_stream
+        break unless stream.is_a?(QuicStream)
+        if (stream.id & 2_u64) != 0_u64
+          spawn_uni(g, stream)
+        else
+          spawn_request(g, stream, handler)
+        end
+      end
+      wake_all
+      0
+    end
+  end
+
+  def run_client(client : Http3Client, block : Proc(Http3Client, Nil)) : Nil
+    unless @transport.alpn_protocol == "h3"
+      @transport.close(Http3Error::GENERAL_PROTOCOL_ERROR, "HTTP/3 requires the h3 ALPN protocol")
+      return
+    end
+    streams = open_critical
+    return unless streams.is_a?(Array(QuicStream))
+    group do |g|
+      start_critical(g, streams)
+      spawn_watchdog(g)
+      spawn_user(g, client, block)
+      while true
+        stream = @transport.accept_stream
+        break unless stream.is_a?(QuicStream)
+        if (stream.id & 2_u64) != 0_u64
+          spawn_uni(g, stream)
+        else
+          result = @session.peer_bidi(stream.id)
+          fail(result) if result.is_a?(Http3Error)
+        end
+      end
+      wake_all
+      0
+    end
+  end
+
+  private def open_critical : Array(QuicStream) | QuicError | Cancelled
+    streams = [] of QuicStream
+    3.times do
+      stream = @transport.open_stream(false)
+      return stream unless stream.is_a?(QuicStream)
+      streams << stream
+    end
+    streams
+  end
+
+  private def start_critical(g : IyiGroup, streams : Array(QuicStream)) : Nil
+    spawn_pump(g, streams[0], 0, @control_bell)
+    spawn_pump(g, streams[1], 1, @encoder_bell)
+    spawn_pump(g, streams[2], 2, @decoder_bell)
+  end
+
+  private def take(kind : Int32) : Array(UInt8)
+    if kind == 0
+      @session.take_control
+    elsif kind == 1
+      @session.take_encoder
+    else
+      @session.take_decoder
+    end
+  end
+
+  private def spawn_pump(g : IyiGroup, stream : QuicStream, kind : Int32, bell : QuicBell) : Nil
+    g.spawn(unit: :same) do
+      pump(stream, kind, bell)
+      0
+    end
+  end
+
+  # Writes what the session queues on one of our critical streams, in the order
+  # it was queued, and parks on the bell until `changed` rings it.
+  private def pump(stream : QuicStream, kind : Int32, bell : QuicBell) : Nil
+    while !@transport.closed?
+      bytes = take(kind)
+      unless bytes.empty?
+        break unless stream.write(bytes).nil?
+        next
+      end
+      break if bell.wait.is_a?(Cancelled)
+    end
+  end
+
+  # Parks until the connection ends. The header and request timeouts of a later
+  # stage run here.
+  private def spawn_watchdog(g : IyiGroup) : Nil
+    g.spawn(unit: :same) do
+      while !@transport.closed?
+        break if @watchdog_bell.wait.is_a?(Cancelled)
+      end
+      0
+    end
+  end
+
+  private def spawn_uni(g : IyiGroup, stream : QuicStream) : Nil
+    g.spawn(unit: :same) do
+      read_uni(stream)
+      0
+    end
+  end
+
+  # Feeds one of the peer's unidirectional streams to the session until it ends,
+  # fails or is abandoned. An abandoned stream gets STOP_SENDING and is never fed
+  # again.
+  private def read_uni(stream : QuicStream) : Nil
+    while !@transport.closed?
+      bytes = stream.read(16384)
+      unless bytes.is_a?(Array(UInt8))
+        code = stream.reset_code
+        if code
+          error = @session.uni_reset(stream.id, code)
+          fail(error) if error
+        end
+        break
+      end
+      result = @session.uni_input(stream.id, bytes, bytes.empty?)
+      changed
+      @session.take_unblocked.each do |id|
+        exchange = @exchanges[id]?
+        exchange.wake if exchange
+      end
+      if result.is_a?(Http3Error)
+        fail(result)
+        break
+      end
+      if result.is_a?(Http3Abandon)
+        stream.stop_sending(result.code)
+        break
+      end
+      break if bytes.empty?
+    end
+  end
+
+  private def spawn_request(g : IyiGroup, stream : QuicStream, handler : Proc(Request, Response)) : Nil
+    g.spawn(unit: :same) do
+      serve_request(stream, handler)
+      0
+    end
+  end
+
+  # One request: its head, its body read whole, then the handler in a task of
+  # its own. A handler that panics resets only this stream.
+  private def serve_request(stream : QuicStream, handler : Proc(Request, Response)) : Nil
+    message = @session.peer_bidi(stream.id)
+    if message.is_a?(Http3Error)
+      if message.connection
+        fail(message)
+      else
+        code = message.code || Http3Error::INTERNAL_ERROR
+        stream.reset(code)
+        stream.stop_sending(code)
+      end
+      return
+    end
+    exchange = H3Exchange.new(self, stream, message)
+    register(exchange)
+    defer forget(stream.id)
+    head = exchange.head
+    if head.is_a?(Http3TooLarge)
+      answer(exchange, Response.new(431), false)
+      exchange.stop(Http3Error::NO_ERROR)
+      return
+    end
+    return unless head.is_a?(Http3Head)
+    method = ""
+    target = ""
+    authority = nil.as(String?)
+    headers = {} of String => String
+    head.fields.each do |field|
+      case field.name
+      when ":method"    then method = field.value
+      when ":path"      then target = field.value
+      when ":authority" then authority = field.value
+      when ":scheme"    then nil
+      else
+        HTTPFields.join(headers, field.name, field.value)
+      end
+    end
+    if authority && !headers.has_key?("host")
+      headers["host"] = authority
+    end
+    if method == "CONNECT"
+      answer(exchange, Response.new(501), false)
+      return
+    end
+    if expect = headers["expect"]?
+      if HTTP.same_name?(HTTP.trim(expect), "100-continue") && !headers.has_key?("content-length")
+        exchange.write_head([HeaderField.new(":status", "100")])
+      end
+    end
+    reader = BodyReader.pieces(@settings.max_body) { |max| exchange.body_piece(max) }
+    body = reader.read_all(@settings.max_body)
+    if body.is_a?(HTTPError)
+      if body.status == 413
+        answer(exchange, Response.new(413), false)
+        exchange.stop(Http3Error::NO_ERROR)
+      end
+      return
+    end
+    return unless body.is_a?(String)
+    path = target
+    query = nil.as(String?)
+    if mark = target.index('?')
+      path = target[0, mark]
+      query = target[mark + 1, target.bytesize - mark - 1]
+    end
+    request = Request.new(method, path, query, headers, body, "HTTP/3", @transport.peer_host)
+    request.peer_certificates = @transport.peer_certificates
+    group do |own|
+      task = own.spawn(unit: :same) do
+        answer(exchange, handler.call(request), method == "HEAD")
+        0
+      end
+      outcome = task.value
+      exchange.reset(Http3Error::INTERNAL_ERROR) if outcome.is_a?(Panicked)
+      0
+    end
+  end
+
+  # The response's head, then its body unless the request was HEAD or the status
+  # has none: the body is the given string, the source's bytes, or what the
+  # handler's block writes as it goes. The stream then ends.
+  private def answer(exchange : H3Exchange, response : Response, head : Bool) : Nil
+    if response.takeover
+      exchange.reset(Http3Error::VERSION_FALLBACK)
+      return
+    end
+    source = response.source
+    writer = response.writer
+    length = nil.as(Int64?)
+    if source.nil? && writer.nil?
+      length = response.body.bytesize.to_i64
+    elsif declared = response.header("content-length")
+      length = HTTP.content_length(declared)
+    end
+    sent = exchange.write_head(HTTPFields.answer_fields(response, length, head))
+    unless sent.nil?
+      return
+    end
+    unless head || HTTP.bodiless?(response.status)
+      output = BodyWriter.new(BodySink.new { |text| exchange.write_body(text) }, false)
+      if source
+        while true
+          piece = source.read_bytes(16384)
+          break if piece.bytesize == 0
+          break unless output.write(piece).nil?
+        end
+        source.close
+      elsif writer
+        writer.call(output)
+      else
+        output.write(response.body)
+      end
+      output.finish
+    end
+    exchange.finish
+    nil
+  end
+
+  private def spawn_user(g : IyiGroup, client : Http3Client, block : Proc(Http3Client, Nil)) : Nil
+    g.spawn(unit: :same) do
+      defer leave_client
+      block.call(client)
+      @transport.close(Http3Error::NO_ERROR, "")
+      0
+    end
+  end
+
+  # A client block that panics closes its connection with INTERNAL_ERROR and the
+  # parked tasks wake. A block that returns has closed it already.
+  private def leave_client : Nil
+    @transport.close(Http3Error::INTERNAL_ERROR, "HTTP/3 client block panicked") unless @transport.closed?
+    wake_all
+  end
+end
+
+# One request stream as its connection sees it. Events are folded into plain
+# state as they arrive: the heads, the bytes of the body not yet taken, and the
+# end and too-large flags. No field holds a union of event types, since the
+# stage-one compiler will not type one.
+class H3Exchange
+  getter id : UInt64
+  getter failure : Http3Error?
+
+  def initialize(@connection : H3Connection, @stream : QuicStream, @message : Http3Message)
+    @id = @stream.id
+    @heads = [] of Http3Head
+    @pending = [] of UInt8
+    @pending_offset = 0
+    @too_large = false
+    @ended = false
+    @bell = QuicBell.new
+    @failure = nil
+  end
+
+  def wake : Nil
+    @bell.ring_all
+  end
+
+  # A stream error resets the stream and stops the peer's sending on it. The
+  # session drops this id's state with it.
+  def reset(code : UInt64) : Nil
+    @stream.reset(code)
+    @stream.stop_sending(code)
+    @connection.session.abandon(@id)
+    @connection.changed
+  end
+
+  # Stops the peer's sending on the stream, for an answer given before the body
+  # was read.
+  def stop(code : UInt64) : Nil
+    @stream.stop_sending(code)
+    nil
+  end
+
+  # Reads or resumes the message once and folds what it produced into this
+  # exchange. Returns the error or cancellation that ended the step, or nil when
+  # the step made progress.
+  private def pump : Http3Error | Cancelled | Nil
+    if @message.blocked?
+      waited = @bell.wait
+      return waited if waited.is_a?(Cancelled)
+      return closed_error("the connection closed while a request waited for QPACK") if @connection.transport.closed?
+      result = @message.resume
+    else
+      bytes = @stream.read(16384)
+      return bytes if bytes.is_a?(Cancelled)
+      return read_error(bytes) if bytes.is_a?(QuicError)
+      result = @message.input(bytes, bytes.empty?)
+    end
+    @connection.changed
+    if result.is_a?(Http3Error)
+      @failure = result
+      if result.connection
+        @connection.fail(result)
+      else
+        reset(result.code || Http3Error::MESSAGE_ERROR)
+      end
+      return result
+    end
+    result.each do |event|
+      if event.is_a?(Http3Head)
+        @heads << event
+      elsif event.is_a?(Http3Body)
+        @pending.concat(event.bytes)
+      elsif event.is_a?(Http3End)
+        @ended = true
+      elsif event.is_a?(Http3TooLarge)
+        @too_large = true
+      end
+    end
+    nil
+  end
+
+  # A peer reset is the stream's error, with its code; any other read failure
+  # means the connection has gone.
+  private def read_error(error : QuicError) : Http3Error
+    if code = @stream.reset_code
+      @connection.session.abandon(@id)
+      failure = Http3Error.new(code, error.message, false, true, code == Http3Error::REQUEST_REJECTED)
+      @failure = failure
+      return failure
+    end
+    closed_error(error.message)
+  end
+
+  private def closed_error(message : String) : Http3Error
+    info = @connection.transport.close_info
+    error = info ? Http3Error.new(info.code, message, true, info.remote) : Http3Error.new(nil, message, true, false)
+    @failure = error
+    error
+  end
+
+  # The message's final head: a server's request head, or a client's response of
+  # 200 or more; interim responses are read past. A head past the field section
+  # limit is Http3TooLarge, and the message is not read further.
+  def head : Http3Head | Http3Error | Http3TooLarge | Cancelled
+    while true
+      queued = @heads.shift?
+      if queued
+        return queued if queued.status == 0 || queued.status >= 200
+        next
+      end
+      return Http3TooLarge.new if @too_large
+      step = pump
+      return step unless step.nil?
+    end
+  end
+
+  # The next piece of the body, at most *max* bytes, and "" at its end.
+  def body_piece(max : Int32) : String | HTTPError | Cancelled | SocketError
+    while true
+      available = @pending.size - @pending_offset
+      if available > 0
+        count = available > max ? max : available
+        piece = String.new(@pending, @pending_offset, count)
+        @pending_offset = @pending_offset + count
+        if @pending_offset == @pending.size
+          @pending = [] of UInt8
+          @pending_offset = 0
+        end
+        return piece
+      end
+      return "" if @ended
+      step = pump
+      return step if step.is_a?(Cancelled)
+      return SocketError.layered("read an HTTP/3 body", step.message) if step.is_a?(Http3Error)
+    end
+  end
+
+  def write_head(fields : Array(HeaderField)) : Nil | QuicError | Cancelled
+    bytes = @connection.session.encode_head(@id, fields)
+    @connection.changed
+    @stream.write(bytes)
+  end
+
+  # The body in DATA frames of at most 16384 bytes each: a frame header, then its
+  # bytes. Returns the bytes taken, as a body sink does.
+  def write_body(text : String) : Int32 | Cancelled | SocketError
+    offset = 0
+    while offset < text.bytesize
+      count = text.bytesize - offset
+      count = 16384 if count > 16384
+      header = @stream.write(Http3Frames.header(Http3Frames::DATA, count.to_u64))
+      return header if header.is_a?(Cancelled)
+      return SocketError.layered("write an HTTP/3 answer", header.message) if header.is_a?(QuicError)
+      payload = Bytes.new(count) { |i| text.byte_at(offset + i) }
+      sent = @stream.write(payload)
+      return sent if sent.is_a?(Cancelled)
+      return SocketError.layered("write an HTTP/3 answer", sent.message) if sent.is_a?(QuicError)
+      offset = offset + count
+    end
+    text.bytesize
+  end
+
+  def finish : QuicError?
+    @stream.finish
+  end
+end
+
+pub class Http3Server
+  getter stats : Http3Stats
+  getter transport_stats : QuicStats?
+
+  def self.bind(host : String, port : Int32, tls : TlsServerConfig | TlsFrozenServerConfig, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new) : Http3Server | SocketError
+    raise "HTTP/3 requires the h3 ALPN protocol in tls.alpn" unless tls.alpn.includes?("h3")
+    raise "HTTP/3 requires at least three unidirectional streams" if quic.max_streams_uni < 3_u64
+    server = QuicServer.bind(host, port, tls, quic)
+    return server if server.is_a?(SocketError)
+    Http3Server.new(server, settings)
+  end
+
+  def initialize(@server : QuicServer, @settings : Http3Settings)
+    @stats = Http3Stats.new
+    @transport_stats = nil
+  end
+
+  def local_port : Int32
+    @server.local_port
+  end
+
+  # Serves up to *connections* connections, or until closed. `transport_stats`
+  # is the QUIC statistics of the most recent connection.
+  def serve(connections : Int32? = nil, &handler : Request -> Response) : Nil | Cancelled
+    @server.serve(connections: connections) do |transport|
+      @transport_stats = transport.stats
+      H3Connection.new(transport, true, @settings, @stats).serve(handler)
+    end
+  end
+end
+
+pub class Http3Client
+  getter authority : String
+  getter stats : Http3Stats
+
+  def initialize(@connection : H3Connection, @authority : String, @stats : Http3Stats)
+  end
+
+  # One connection to *host*, which the block uses inside. The addresses are
+  # tried in IyiSocket.attempt_order, one at a time.
+  def self.connect(host : String, port : Int32 = 443, tls : TlsConfig = HTTP.tls_config, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new, &block : Http3Client -> Nil) : QuicCloseInfo | QuicError | DnsError | Cancelled
+    raise "HTTP/3 requires at least three unidirectional streams" if quic.max_streams_uni < 3_u64
+    addresses = IyiSocket.resolve(host)
+    return addresses if addresses.is_a?(DnsError) || addresses.is_a?(Cancelled)
+    copied = tls.dup
+    copied.alpn = ["h3"]
+    named = host.includes?(":") ? "[#{host}]" : host
+    authority = port == 443 ? named : "#{named}:#{port}"
+    last = QuicError.new("HTTP/3 connect to #{host}: no address to try")
+    IyiSocket.attempt_order(addresses).each do |address|
+      started = false
+      result = QuicClient.connect(address.to_s, port, host, copied, quic) do |transport|
+        started = true
+        stats = Http3Stats.new
+        connection = H3Connection.new(transport, false, settings, stats)
+        connection.run_client(Http3Client.new(connection, authority, stats), block)
+      end
+      return result if started || result.is_a?(Cancelled) || result.is_a?(QuicCloseInfo)
+      last = result
+    end
+    last
+  end
+
+  def request(method : String, target : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "") : Response | Http3Error | HTTPError | Cancelled
+    open(method, target, headers, body) do |response|
+      loaded = response.load
+      loaded.is_a?(SocketError) ? HTTPError.new(loaded.message) : loaded
+    end
+  end
+
+  # One request on a new stream. The block gets the response with its body still
+  # on the stream; a block that leaves the body unread resets the stream.
+  def open(method : String, target : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "", &block : Response -> R) : R | Http3Error | HTTPError | Cancelled forall R
+    unless @connection.session.may_request?
+      return Http3Error.new(Http3Error::REQUEST_REJECTED, "the connection is going away", false, false, true)
+    end
+    opened = @connection.transport.open_stream
+    return opened if opened.is_a?(Cancelled)
+    return Http3Error.new(opened.code, opened.message) if opened.is_a?(QuicError)
+    message = @connection.session.own_request(opened.id, method == "HEAD")
+    return message if message.is_a?(Http3Error)
+    exchange = H3Exchange.new(@connection, opened, message)
+    @connection.register(exchange)
+    defer @connection.forget(opened.id)
+    sent = exchange.write_head(request_fields(method, target, headers, body))
+    return sent if sent.is_a?(Cancelled)
+    return Http3Error.new(sent.code, sent.message) if sent.is_a?(QuicError)
+    answer = nil.as(R | Http3Error | HTTPError | Cancelled | Nil)
+    group do |g|
+      spawn_body(g, exchange, body)
+      head = exchange.head
+      if head.is_a?(Http3Head)
+        reader = BodyReader.pieces(9223372036854775807_i64) { |max| exchange.body_piece(max) }
+        answer = block.call(response_for(head, target, reader))
+        exchange.reset(Http3Error::REQUEST_CANCELLED) unless reader.finished?
+      elsif head.is_a?(Http3TooLarge)
+        exchange.reset(Http3Error::REQUEST_CANCELLED)
+        answer = Http3Error.new(Http3Error::REQUEST_CANCELLED, "HTTP/3 response head is larger than max_field_section_size", false)
+      else
+        answer = head
+      end
+      0
+    end
+    failure = exchange.failure
+    return failure if failure
+    answer.as(R | Http3Error | HTTPError | Cancelled)
+  end
+
+  def get(target : String, headers : Hash(String, String) = {} of String => String) : Response | Http3Error | HTTPError | Cancelled
+    request("GET", target, headers)
+  end
+
+  def head(target : String, headers : Hash(String, String) = {} of String => String) : Response | Http3Error | HTTPError | Cancelled
+    request("HEAD", target, headers)
+  end
+
+  def post(target : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Http3Error | HTTPError | Cancelled
+    request("POST", target, headers, body)
+  end
+
+  def put(target : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Http3Error | HTTPError | Cancelled
+    request("PUT", target, headers, body)
+  end
+
+  def delete(target : String, headers : Hash(String, String) = {} of String => String) : Response | Http3Error | HTTPError | Cancelled
+    request("DELETE", target, headers)
+  end
+
+  # The request's fields: the pseudo-headers, then the caller's own without the
+  # connection-specific ones and `host`, with `te` only as "trailers" and a
+  # content-length for a string body (as HTTP/2 sends one).
+  private def request_fields(method : String, target : String, headers : Hash(String, String), body : String | IyiIO) : Array(HeaderField)
+    fields = [HeaderField.new(":method", method), HeaderField.new(":scheme", "https"), HeaderField.new(":authority", @authority), HeaderField.new(":path", target)]
+    given_length = false
+    headers.each do |name, value|
+      lower = name.downcase
+      next if HTTPFields.connection_specific?(lower) || lower == "host"
+      next if lower == "te" && value != "trailers"
+      raise "HTTP: not a header name: #{name.inspect}" unless HTTP.token?(name)
+      raise "HTTP: header #{name} contains a line break" if HTTP.has_break?(value)
+      raise "HTTP: header #{name} contains a control character" if HTTP.control?(value)
+      given_length = true if lower == "content-length"
+      fields << HeaderField.new(lower, value, lower == "authorization" || lower == "proxy-authorization")
+    end
+    if body.is_a?(String) && !given_length && (body.bytesize > 0 || method == "POST" || method == "PUT" || method == "PATCH")
+      fields << HeaderField.new("content-length", body.bytesize.to_s)
+    end
+    fields
+  end
+
+  private def spawn_body(g : IyiGroup, exchange : H3Exchange, body : String | IyiIO) : Nil
+    g.spawn(unit: :same) do
+      send_body(exchange, body)
+      0
+    end
+  end
+
+  # The request body on the stream, then its end. A string goes in one piece;
+  # an IyiIO is read and sent as it comes.
+  private def send_body(exchange : H3Exchange, body : String | IyiIO) : Nil
+    if body.is_a?(String)
+      exchange.write_body(body) unless body.empty?
+    else
+      while true
+        piece = body.read_bytes(16384)
+        break if piece.empty?
+        break unless exchange.write_body(piece).is_a?(Int32)
+      end
+    end
+    exchange.finish
+    nil
+  end
+
+  # The response from the head: the fields without pseudo-headers, the lines of
+  # each repeated field kept apart (as Set-Cookie needs), and the body reader.
+  private def response_for(head : Http3Head, target : String, reader : BodyReader) : Response
+    headers = {} of String => String
+    repeated = {} of String => Array(String)
+    head.fields.each do |field|
+      next if field.name.starts_with?(":")
+      if values = repeated[field.name]?
+        values << field.value
+      elsif had = headers[field.name]?
+        repeated[field.name] = [had, field.value]
+      end
+      HTTPFields.join(headers, field.name, field.value)
+    end
+    apart = repeated.empty? ? nil : repeated
+    Response.new(head.status, HTTP.reason_for(head.status), headers, apart, reader, "https://#{@authority}#{target}", false)
+  end
+end
+
+class H3Answer
+  property result : Response | Http3Error | HTTPError | Cancelled | Nil = nil
+end
+
+pub struct Http3
+  # A GET or any other request to an https:// URL over HTTP/3, on a connection
+  # made for it and closed after.
+  def self.request(method : String, url : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "", tls : TlsConfig = HTTP.tls_config, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new) : Response | Http3Error | HTTPError | QuicError | DnsError | Cancelled
+    uri = URI.parse?(url)
+    return HTTPError.new("not a URL: #{url.inspect}") unless uri
+    scheme = uri.scheme
+    return HTTPError.new("HTTP/3 needs an https:// URL") unless scheme && scheme.downcase == "https"
+    host = uri.hostname
+    return HTTPError.new("the URL names no host") unless host
+    target = uri.path.empty? ? "/" : uri.path
+    if query = uri.query
+      target = target + "?" + query
+    end
+    answer = H3Answer.new
+    connected = Http3Client.connect(host, uri.port || 443, tls, settings, quic) do |client|
+      answer.result = client.request(method, target, headers, body)
+      nil
+    end
+    result = answer.result
+    return result if result
+    return connected unless connected.is_a?(QuicCloseInfo)
+    HTTPError.new("the HTTP/3 connection closed before the request was answered")
+  end
+
+  def self.get(url : String, headers : Hash(String, String) = {} of String => String, tls : TlsConfig = HTTP.tls_config, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new) : Response | Http3Error | HTTPError | QuicError | DnsError | Cancelled
+    request("GET", url, headers, "", tls, settings, quic)
+  end
+end

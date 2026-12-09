@@ -387,8 +387,8 @@ meta_name_mutation_check() {
   return 2
 }
 prove_mutation "metaclass macro scope uses its instance type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "      return TypeQueries.instance_type(scope).devirtualize.macro_scope_name" \
-  "      return scope.macro_scope_name" -- meta_name_mutation_check || status=1
+  "      inst = TypeQueries.instance_type(scope).devirtualize" \
+  "      inst = scope" -- meta_name_mutation_check || status=1
 
 echo
 echo "== 3a. Generic constructor inference and refusal boundaries"

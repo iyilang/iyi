@@ -1866,6 +1866,12 @@ pub class AliasType < NamedType
   property aliased_type_display : String?
   @resolving_value : Bool = false
 
+  # Whether the alias's value is being resolved now: a reference to it from inside its own value (`alias J =
+  # Array(J) | Int32`) keeps the alias, as hosted's alias stops being `simple` there (types.cr remove_alias_if_simple).
+  def resolving? : Bool
+    @resolving_value
+  end
+
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @value : ASTNode)
     super(program, namespace, name)
   end
@@ -1937,21 +1943,14 @@ pub class AliasType < NamedType
         t = @program.lookup_type_node(@value, scope)
         # An alias of a generic type itself prints with its parameters, `Box(T)`.
         generic_base = t.is_a?(GenericClassType) || t.is_a?(GenericModuleType)
-        # Before the type system is installed a union's generic or proc members resolve to their bases only
-        # (`Box(Int8) | Box(UInt8)` merges to `Box(T)`), as in the branches above: that is not cached either, so the
-        # alias resolves to hosted's union once the hook is in (type_lookup.cr:217-229).
+        # Before the type system is installed a union is merged without virtualizing its members and with its generic
+        # or proc members as their bases only (`Box(Int8) | Box(UInt8)` merges to `Box(T)`, `Square | Circle` stays a
+        # union where hosted gives `Shape+`), as in the branches above: that is not cached either, so the alias
+        # resolves to hosted's type once the hook is in (type_lookup.cr:217-229).
         @aliased_type_display = generic_base ? t.to_s : t.full_name
-        @aliased_type = t unless @program.merge_hook.nil? && @value.is_a?(Union) && union_has_unresolved_member?(@value.as(Union))
+        @aliased_type = t unless @program.merge_hook.nil? && @value.is_a?(Union)
         t
       end
-    end
-  end
-
-  # Whether a written union has a member a lookup before the type system resolves only to its base: a generic
-  # instance or a proc notation, at any depth.
-  def union_has_unresolved_member?(node : Union) : Bool
-    node.types.any? do |member|
-      member.is_a?(Generic) || member.is_a?(ProcNotation) || (member.is_a?(Union) && union_has_unresolved_member?(member.as(Union)))
     end
   end
 end
@@ -2085,6 +2084,8 @@ pub class UnionMetaclassType < MetaclassType
     union_meta = program.types["Union"].as(ModuleType).metaclass
     value_meta = program.value_type.metaclass
     @superclass = value_meta
+    # Union.class is its parent, so `typeof(x).is_a?(Union.class)` is true as on hosted. Hosted's overload choice
+    # against a `Union.class` restriction differs (restrictions.cr); such a restriction is refused (match.iyi).
     parents.clear
     parents << union_meta
   end
@@ -3101,6 +3102,14 @@ pub class SemanticProgram < NonGenericModuleType
     resolved
   end
 
+  # Hosted TypeLookup's `type.remove_alias_if_simple` (type_lookup.cr:176): an alias named in a written type is its
+  # aliased type, except one being resolved right now, which a recursive alias names inside its own value.
+  def remove_alias_if_simple(type : Type) : Type
+    return type unless type.is_a?(AliasType)
+    return type if type.as(AliasType).resolving?
+    remove_alias(type)
+  end
+
   # The type an alias names, through any chain of aliases (hosted Type#remove_alias): a declared
   # instance variable takes the type the alias stands for, not the alias.
   def remove_alias(type : Type) : Type
@@ -3497,7 +3506,7 @@ pub class SemanticProgram < NonGenericModuleType
         # this file's imports, and would raise on a name the total pass has already recorded.
         if base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)
           if plain_generic?(g, base_type)
-            type_args = g.type_vars.map { |t| lookup_type_node(t, current_type) }
+            type_args = g.type_vars.map { |t| remove_alias_if_simple(lookup_type_node(t, current_type)) }
             return hook.instantiate_type(base_type, type_args)
           end
           return hook.resolve_node(node, current_type)
@@ -3506,11 +3515,12 @@ pub class SemanticProgram < NonGenericModuleType
       base_type
     elsif node.is_a?(Union)
       u = node.as(Union)
-      # Hosted type_lookup.cr:217-229 virtualizes each member before merging.
+      # Hosted type_lookup.cr:217-229 virtualizes each member before merging; a member naming an alias is its
+      # aliased type there (`alias AN = AU | Nil` is `(Int32 | String | Nil)`), not the alias.
       types = u.types.map do |t|
         member = lookup_type_node(t, current_type)
         if hook = @merge_hook
-          hook.virtual_of(member)
+          hook.virtual_of(remove_alias_if_simple(member))
         else
           member
         end
@@ -3634,7 +3644,9 @@ pub class SemanticProgram < NonGenericModuleType
         t = lookup_type_node?(subnode, current_type)
         return nil if t.nil?
         if hook = @merge_hook
-          resolved << hook.virtual_of(t)
+          plain = t.is_a?(AliasType) && t.as(AliasType).resolving? ? t : remove_alias?(t)
+          return nil if plain.nil?
+          resolved << hook.virtual_of(plain.as(Type))
         else
           resolved << t
         end

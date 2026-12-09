@@ -49,3 +49,17 @@ puts BU.crystal_type_id == typeof(1 > 0 ? Box.new(1i8) : Box.new(2u8)).crystal_t
 n = nil
 puts typeof(n)
 puts Nil
+# A union with a virtual member prints its members devirtualized, also inside a generic instance.
+u = 1 > 0 ? s : 1
+puts typeof(u)
+puts typeof([u])
+# An alias of sibling classes is their virtual parent; an alias inside a union or a type argument is its type.
+alias AW = Square | Circle
+puts AW
+puts AW == Shape
+alias AN = AU | Nil
+puts AN
+puts AN == typeof(x, nil)
+alias N2 = Box(Int32)?
+alias N3 = Array(N2)
+puts N3

@@ -11,7 +11,7 @@ import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
-import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType, UnresolvedType}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionMetaclassType, UnionType, UnresolvedType}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{LibFun, LibType}
@@ -33,6 +33,7 @@ import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_n
 import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
 import compiler/types/types::{VirtualMetaclassType}
+import compiler/types/rendering::{TypeRenderer}
 import compiler/syntax/ast::{Visibility}
 import compiler/types/filters::{TypeFilter, TypeFilterSpec}
 import compiler/types/intersect::{TypeIntersect}
@@ -1997,6 +1998,12 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Whether *type* is a union's metaclass or a union holding one.
+  def union_metaclass_in?(type : Type) : Bool
+    return true if type.is_a?(UnionMetaclassType)
+    type.is_a?(UnionType) && type.as(UnionType).union_types.any?(&.is_a?(UnionMetaclassType))
+  end
+
   # iyi: `x.is_a?(T)` and `x.nil?` are Bool and record a SimpleTypeFilter
   # when the enclosing condition requests type filters (hosted main_visitor.cr 2251-2284).
   def visit(node : IsA) : Bool
@@ -2007,6 +2014,13 @@ pub class MainVisitor < TypeNodeHost
     node.const.accept(self)
     @needs_type_filters = saved_ntf
     @in_type_args = @in_type_args - 1
+    # Hosted's union metaclass is a GenericClassInstanceMetaclassType, not a Class: `typeof(x).is_a?(Class)` and
+    # `when Class` are false there, where the port's metaclass is a Class. That test is refused by name; the others
+    # (`Int32.class`, `Union.class`, `Object`) answer as hosted's.
+    if (tested = type_of?(node.obj)) && union_metaclass_in?(tested.as(Type)) &&
+       (target = child_type(node.const)) && TypeQueries.class_itself?(target.as(Type))
+      return refuse(node, "is_a?(Class) on a union's metaclass #{tested.as(Type).full_name} is not ported (hosted GenericClassInstanceMetaclassType is not a Class)")
+    end
     set_type(node, @program.bool_type)
     @type_filters = nil
     if node.const.is_a?(Path)
@@ -2154,6 +2168,9 @@ pub class MainVisitor < TypeNodeHost
       if sc = @scope
         if sc.is_a?(MetaclassType)
           instance = sc.as(MetaclassType).instance_type
+          # Hosted visit_allocate (main_visitor.cr:2934-2942) refuses a union; Nil has no `new` there.
+          return refuse(node, "can't create instance of a union type") if instance.is_a?(UnionType)
+          return refuse(node, "undefined method 'new' for Nil.class") if instance.nil_type?
           if instance.is_a?(NonGenericClassType) || instance.is_a?(GenericClassInstanceType)
             # Hosted main_visitor.cr:2981-2996: an abstract type that is not virtual is known not to be instantiable,
             # a compile-time error (hosted reports it at the `new` that asked for the instance). A generic instance
@@ -3539,6 +3556,10 @@ pub class MainVisitor < TypeNodeHost
       # check_type_in_type_args 4131-4137): `Bytes.new(4)` calls `Slice(UInt8).new`.
       # An alias of a union (`alias AU = A | B`) names the union's metaclass the same way.
       set_type(node, meta)
+    elsif @in_type_args == 0 && t.is_a?(VirtualType) && (meta = type_node_metaclass(t.as(VirtualType).base_type))
+      # A virtual type there (`alias AW = Square | Circle` merges to `Shape+`) names its base's metaclass: hosted
+      # `check_type_in_type_args(type).devirtualize` (main_visitor.cr:249-261).
+      set_type(node, meta)
     else
       set_type(node, t)
     end
@@ -3582,7 +3603,15 @@ pub class MainVisitor < TypeNodeHost
       # name `Box(T)`, as hosted does (Type#macro_scope_name).
       # Class itself is its own `@type` (`Int32.class.to_s` prints "Class"), not its instance type Object.
       return scope.macro_scope_name if TypeQueries.class_itself?(scope)
-      return TypeQueries.instance_type(scope).devirtualize.macro_scope_name
+      inst = TypeQueries.instance_type(scope).devirtualize
+      name = inst.macro_scope_name
+      # Hosted prints `@type` with `to_s`, which devirtualizes a union's members and a generic instance's arguments
+      # (types.cr `type.devirtualize unless codegen`): `(Int32 | Shape)`, `Array(Int32 | Shape)`. The port's names
+      # keep the virtual `Shape+`, so such a name is printed the hosted way.
+      if name.includes?("+") && !inst.is_a?(GenericClassType) && !inst.is_a?(GenericModuleType)
+        return TypeRenderer.render(inst)
+      end
+      return name
     end
     @current_type.macro_scope_name
   end
@@ -5723,6 +5752,17 @@ pub class MainVisitor < TypeNodeHost
     levels.each do |level|
       declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
       next unless declaring.is_a?(ModuleType)
+      if defs = MethodLookup.own_defs(declaring.as(ModuleType), name)
+        defs.as(Array(Def)).each do |definition|
+          if refusal = CallMatch.union_metaclass_prescan(signature.arg_types, definition)
+            return Matches.new(matches, false, refusal)
+          end
+        end
+      end
+    end
+    levels.each do |level|
+      declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
+      next unless declaring.is_a?(ModuleType)
       mod = declaring.as(ModuleType)
       defs = MethodLookup.own_defs(mod, name)
       next if defs.nil?
@@ -5882,6 +5922,12 @@ pub class MainVisitor < TypeNodeHost
     end
     while candidates.size > write_at
       candidates.pop
+    end
+    given_types = args.map { |arg| child_type(arg).as(Type) }
+    candidates.each do |candidate|
+      if refusal = CallMatch.union_metaclass_prescan(given_types, candidate)
+        return refuse_call(call_node, refusal)
+      end
     end
 
     if candidates.empty?

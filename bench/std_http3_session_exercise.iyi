@@ -968,6 +968,13 @@ def test_message_rules : Nil
   refused_answer([HeaderField.new(":status", "204")], frame(Http3Frames::DATA, [1_u8, 2_u8]), false, false, "DATA on a 204 response accepted")
   refused_answer([HeaderField.new(":status", "304")], frame(Http3Frames::DATA, [1_u8, 2_u8]), false, false, "DATA on a 304 response accepted")
   check(!answer_events([HeaderField.new(":status", "204")], frame(Http3Frames::DATA, no_bytes), false, true).is_a?(Http3Error), "empty DATA on a 204 response refused")
+  refused_request([HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":path", "/"), HeaderField.new("host", "a.test"), HeaderField.new("host", "b.test")], "host twice accepted")
+  refused_request(base + [HeaderField.new("host", "example.test"), HeaderField.new("host", "example.test")], "host twice accepted")
+  refused_request([HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":path", "/"), HeaderField.new("host", "user@example.test")], "userinfo in host accepted")
+  refused_request(with_field(base, ":path", "/a b"), "space in :path accepted")
+  refused_request(with_field(base, ":authority", "example .test"), "space in :authority accepted")
+  refused_request([HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":path", "/"), HeaderField.new("host", "example .test")], "space in host accepted")
+  accepted_request(with_field(base, ":path", "/search?q=a%20b&x=1"), "query and percent-encoding in :path refused")
 end
 
 def test_message_limits : Nil

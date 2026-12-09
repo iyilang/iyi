@@ -69,6 +69,37 @@ if ! refusal_check; then
   printf '%s\n' 'MISSING REFUSAL: changing captured variable type'
   exit 1
 fi
+# A frame's facts cost its own bindings. ClosureFrame#finish once listed every name visible from the frame, kept
+# unique with Array#includes?, so each block and proc frame paid the square of the program frame's names; the
+# definition probes bind a program local per definition, and std_http's stage-one build spent over 300 s there
+# (closures af6d7f806). This program of 8,000 locals and 500 blocks is analysed in about 25 s on a 20-core Linux test
+# host, and took over 300 s that way; the bound leaves room both ways for slower and faster hosts.
+SCALE_SECONDS=150
+awk 'BEGIN {
+  print "def run_block\n  yield 1\nend"
+  for (i = 0; i < 8000; i++) print "v" i " = " i
+  for (i = 0; i < 500; i++) print "run_block { |b" i "| b" i " }"
+}' > "$WORK/scale.iyi"
+# scale_check: 1 when the driver does not analyse the program within the bound, 2 when it fails on it.
+scale_check() {
+  local rc=0
+  timeout -k 5 "$SCALE_SECONDS" "$PORT" "$WORK_NATIVE/scale.iyi" > "$WORK/scale.out" 2>&1 || rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    echo "decisive: 8,000 locals and 500 blocks not analysed within ${SCALE_SECONDS}s"
+    return 1
+  fi
+  if [ "$rc" -ne 0 ]; then
+    awk 'NR<=10' "$WORK/scale.out"
+    return 2
+  fi
+  return 0
+}
+scale_started=$(date +%s)
+if ! scale_check; then
+  printf '%s\n' 'SLOW OR FAILED: closure facts for 8,000 locals and 500 blocks'
+  exit 1
+fi
+printf '  8,000 locals and 500 blocks: analysed in %ss (bound %ss)\n' "$(( $(date +%s) - scale_started ))" "$SCALE_SECONDS"
 invalid_mutant() {
   echo "INVALID MUTANT: $*"
   [ "${_PM_ARMED:-0}" = 1 ]
@@ -113,7 +144,7 @@ prove_mutation 'captured variable is omitted' "$REPO/src/compiler/semantic/closu
 prove_mutation 'literal parameter does not shadow its outer variable' "$REPO/src/compiler/semantic/closures.iyi" \
   'proc_def.args.each do |arg|' '([] of Compiler::Syntax::Ast::Arg).each do |arg|' -- mutation_check || status=1
 prove_mutation 'assignment does not declare a local' "$REPO/src/compiler/semantic/closures.iyi" \
-  '@frame.bindings << ClosureBinding.new(ClosureVar.new(name, type))' 'nil' -- mutation_check || status=1
+  'bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))' 'bound = ClosureBinding.new(ClosureVar.new(name, type))' -- mutation_check || status=1
 prove_mutation 'blocks are independent closure contexts' "$REPO/src/compiler/semantic/closures.iyi" \
   'while current.kind == FrameKind::Block' 'while false && current.kind == FrameKind::Block' -- mutation_check || status=1
 prove_mutation 'instance variable does not capture self' "$REPO/src/compiler/semantic/closures.iyi" \
@@ -128,7 +159,7 @@ prove_mutation 'reassignment after capture is not mutable' "$REPO/src/compiler/s
 prove_mutation 'changing captured variable is not refused' "$REPO/src/compiler/semantic/closures.iyi" \
   'if binding.assigned_types.size > 1' 'if false && binding.assigned_types.size > 1' -- mutation_check || status=1
 prove_mutation 'shadowed parameters lose outer insertion order' "$REPO/src/compiler/semantic/closures.iyi" \
-  'parent.visible_names' '[] of String' -- mutation_check || status=1
+  'frame = @parent' 'frame = (false ? @parent : nil)' -- mutation_check || status=1
 prove_mutation 'loop assignment is not mutable' "$REPO/src/compiler/semantic/closures.iyi" \
   'binding.variable.mutably = true if @inside_while' 'binding.variable.mutably = false if @inside_while' -- mutation_check || status=1
 prove_mutation 'captured block argument is omitted from its def frame' "$REPO/src/compiler/semantic/closures.iyi" \
@@ -142,6 +173,38 @@ prove_mutation 'a proc that captures a variable has no closure context' "$REPO/s
             part.closure = false if part.kind == FrameKind::Proc' -- mutation_check || status=1
 prove_mutation 'program frame omits captured thread block' "$REPO/src/compiler/semantic/closures.iyi" \
   'roots << {frame, "top"} if frame.kind == FrameKind::Program' 'roots << {frame, "top"} if false && frame.kind == FrameKind::Program' -- mutation_check || status=1
+scale_mutation_check() {
+  if ! build_port; then
+    invalid_mutant "closure driver failed to build"
+    return $?
+  fi
+  scale_check
+}
+# The mutant is finish as af6d7f806 left it: every visible name listed again, kept unique with includes?.
+prove_mutation 'a frame lists every visible name again' "$REPO/src/compiler/semantic/closures.iyi" \
+  '  def visible_bindings : Array(ClosureBinding)' '  def visible_bindings : Array(ClosureBinding)
+    ordered = [] of ClosureBinding
+    visible_names.each do |name|
+      if binding = local?(name)
+        ordered << binding
+      end
+    end
+    ordered
+  end
+
+  def visible_names : Array(String)
+    names = if parent = @parent
+              parent.visible_names
+            else
+              [] of String
+            end
+    @bindings.each do |binding|
+      names << binding.variable.name unless names.includes?(binding.variable.name)
+    end
+    names
+  end
+
+  def own_visible_bindings : Array(ClosureBinding)' -- scale_mutation_check || status=1
 if [ "$status" -ne 0 ]; then
   printf '%s\n' '== SOME CLOSURE CHECKS FAILED'
   exit 1

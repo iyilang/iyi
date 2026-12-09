@@ -312,6 +312,50 @@ def wrong_certificate(directory : String, base : String, tls : TlsConfig, quic :
   end
 end
 
+def aioquic_peer(directory : String, alternative_port : Int32) : Nil
+  puts "== aioquic Alt-Svc upgrade"
+  tls = TlsConfig.new
+  tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  tls.alpn = ["http/1.1"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["http/1.1"]
+  listener = IyiSocket.listen("127.0.0.1", 0)
+  authority = "127.0.0.1:#{listener.local_port}"
+  base = "https://#{authority}"
+  advertised = AltSvc.h3(alternative_port, 60_i64)
+  counts = Counts.new
+  http = HTTPClient.new(tls: tls, timeout_ms: 5000)
+  quic = QuicSettings.new
+  quic.handshake_timeout_ms = 5000
+  quic.close_linger_ms = 100
+  settings = Http3Settings.new
+  settings.response_timeout_ms = 10000
+  client = AltSvcClient.new(http, AltSvcCache.new, settings, quic)
+  group do |g|
+    defer listener.close
+    g.spawn(unit: :same) do
+      Server.serve(listener, tls: server_tls, workers: 1) do |request|
+        counts.tcp = counts.tcp + 1
+        Response.new(200, "tcp-origin", {"Alt-Svc" => advertised})
+      end
+      0
+    end
+    first = response(client.get(base + "/discover"), "aioquic discovery")
+    check(first.status == 200 && first.body == "tcp-origin" && client.last_protocol == "tcp", "aioquic discovery did not use TCP")
+    check(client.tcp_requests == 1 && client.h3_attempts == 0 && client.h3_requests == 0 && client.fallbacks == 0, "aioquic discovery counters")
+    second = response(client.get(base + "/bytes/1000"), "aioquic alternative")
+    check(client.last_protocol == "h3", "aioquic second request did not use h3")
+    bytes = Array(UInt8).new(1000) { |index| ((index * 31 + 7) & 255).to_u8 }
+    check(second.status == 200 && second.body == String.new(bytes, 0, bytes.size), "aioquic response body differs")
+    check(client.tcp_requests == 1 && client.h3_attempts == 1 && client.h3_requests == 1 && client.fallbacks == 0 && counts.tcp == 1, "aioquic upgrade counters")
+    puts "PEER_ORIGIN #{authority}"
+    puts "PEER_ALT_USED #{AltSvc.used("127.0.0.1", alternative_port)}"
+    puts "PEER_COUNTERS tcp=#{client.tcp_requests} h3_attempts=#{client.h3_attempts} h3_requests=#{client.h3_requests} fallbacks=#{client.fallbacks} origin_requests=#{counts.tcp}"
+    http.close
+    0
+  end
+end
+
 def run(directory : String) : Nil
   roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
   client_tls = TlsConfig.new
@@ -462,10 +506,14 @@ def run(directory : String) : Nil
   end
 end
 
-tcp_only
-if Program.args.empty?
-  puts "SKIP: no test PKI directory was given; upgrade, clear, expiry, 421, IyiIO, request methods, certificate checks, backoff, post-send retries, VERSION_FALLBACK and unprocessed did not run"
+if Program.args.size == 3 && Program.args[0] == "aioquic"
+  aioquic_peer(Program.args[1], Program.args[2].to_i)
 else
-  run(Program.args[0])
+  tcp_only
+  if Program.args.empty?
+    puts "SKIP: no test PKI directory was given; upgrade, clear, expiry, 421, IyiIO, request methods, certificate checks, backoff, post-send retries, VERSION_FALLBACK and unprocessed did not run"
+  else
+    run(Program.args[0])
+  end
 end
 puts "ALL CHECKS PASSED"

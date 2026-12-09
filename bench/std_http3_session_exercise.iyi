@@ -1072,6 +1072,149 @@ def test_message_goaway : Nil
   error(server.uni_input(2_u64, Http3Frames.id_frame(Http3Frames::GOAWAY, 2_u64), false), Http3Error::ID_ERROR, "client GOAWAY increased on the server")
 end
 
+def test_max_requests : Nil
+  puts "== server-wide request admission"
+  settings = Http3Settings.new
+  settings.max_requests = 2
+  server = Http3Session.new(true, settings)
+  check(server.peer_bidi(0_u64).is_a?(Http3Message), "max_requests: first request refused")
+  check(server.peer_bidi(4_u64).is_a?(Http3Message), "max_requests: second request refused")
+  refused = server.peer_bidi(8_u64)
+  check(refused.is_a?(Http3Error), "max_requests: the third request was not refused")
+  if refused.is_a?(Http3Error)
+    check(refused.code == Http3Error::REQUEST_REJECTED && !refused.connection && !refused.remote && refused.unprocessed, "max_requests: wrong refusal")
+  end
+  check(server.stats.rejected == 1 && server.stats.in_flight == 2 && server.stats.requests == 2, "max_requests: wrong admission counters")
+  server.close_stream(0_u64)
+  check(server.peer_bidi(12_u64).is_a?(Http3Message), "max_requests: capacity was not returned")
+  check(server.stats.in_flight == 2 && server.stats.requests == 3, "max_requests: counters after reopening")
+
+  settings.max_requests = 1
+  shared = Http3Stats.new
+  first = Http3Session.new(true, settings, shared)
+  second = Http3Session.new(true, settings, shared)
+  check(first.peer_bidi(0_u64).is_a?(Http3Message), "max_requests: first connection refused")
+  other = second.peer_bidi(0_u64)
+  check(other.is_a?(Http3Error), "max_requests: second connection exceeded the shared limit")
+  if other.is_a?(Http3Error)
+    check(other.code == Http3Error::REQUEST_REJECTED && !other.connection && !other.remote && other.unprocessed, "max_requests: wrong shared refusal")
+  end
+  check(shared.rejected == 1 && shared.in_flight == 1 && shared.requests == 1, "max_requests: wrong shared counters")
+  first.close_stream(0_u64)
+  check(second.peer_bidi(4_u64).is_a?(Http3Message), "max_requests: shared capacity was not returned")
+  puts "  max_requests: PASS"
+end
+
+def trailer_length_case(server_side : Bool, kind : Int32, short : Bool) : Nil
+  settings = Http3Settings.new
+  settings.max_field_section_size = 256_u64
+  receiver = Http3Session.new(server_side, settings)
+  sender = Http3Session.new(!server_side)
+  sender_control = server_side ? 2_u64 : 3_u64
+  receiver_control = server_side ? 3_u64 : 2_u64
+  sender_encoder = server_side ? 6_u64 : 7_u64
+  receiver_decoder = server_side ? 11_u64 : 10_u64
+  ok(receiver.uni_input(sender_control, sender.take_control, false), "trailer sender control")
+  ok(sender.uni_input(receiver_control, receiver.take_control, false), "trailer receiver control")
+  ok(receiver.uni_input(sender_encoder, sender.take_encoder, false), "trailer sender encoder")
+  ok(sender.uni_input(receiver_decoder, receiver.take_decoder, false), "trailer receiver decoder")
+  incoming = server_side ? message(receiver.peer_bidi(0_u64), "trailer request") : message(receiver.own_request(0_u64, false), "trailer response")
+  fields = server_side ? get_fields : [HeaderField.new(":status", "200")]
+  fields = fields + [HeaderField.new("content-length", "10")]
+  head = events(incoming.input(static_head(fields), false), "trailer test head")
+  check(head.size == 1 && head[0].is_a?(Http3Head), "trailer test head missing")
+  bytes = Array(UInt8).new(short ? 5 : 10) { |i| i.to_u8 }
+  body = events(incoming.input(frame(Http3Frames::DATA, bytes), false), "trailer test body")
+  check(body.size == 1 && body[0].is_a?(Http3Body), "trailer test body missing")
+  value = String.new(Array(UInt8).new(230, 97_u8))
+  trailer_fields = [HeaderField.new("x-big", value)]
+  trailer = if kind == 0
+              Http3Frames.header(Http3Frames::HEADERS, 300_u64)
+            elsif kind == 1
+              static_head(trailer_fields)
+            else
+              sender.encode_head(0_u64, trailer_fields)
+            end
+  result = incoming.input(trailer, false)
+  if short
+    check(result.is_a?(Http3Error) && result.code == Http3Error::MESSAGE_ERROR && !result.connection, "trailer after short body: no MESSAGE_ERROR")
+    check(receiver.stats.qpack_blocked_sections == 0, "trailer after short body: QPACK was allowed to block")
+    return
+  end
+  if kind == 2
+    blocked = events(result, "complete body blocked trailers")
+    check(blocked.size == 1 && blocked[0].is_a?(Http3Blocked), "complete body: trailers did not block")
+    encoder_to(sender, receiver, sender_encoder)
+    check(receiver.take_unblocked == [0_u64], "complete body: trailers were not unblocked")
+    result = incoming.resume
+  end
+  oversized = events(result, "complete body oversized trailers")
+  trailer_event = oversized[0]
+  check(oversized.size == 1 && trailer_event.is_a?(Http3TooLarge) && trailer_event.trailers?, "complete body: oversized trailers not flagged")
+end
+
+def bodiless_trailer_case(status : String, head_request : Bool) : Nil
+  settings = Http3Settings.new
+  settings.max_field_section_size = 256_u64
+  client = Http3Session.new(false, settings)
+  incoming = message(client.own_request(0_u64, head_request), "bodiless response")
+  fields = [HeaderField.new(":status", status)]
+  fields << HeaderField.new("content-length", "10") unless status == "204"
+  response = events(incoming.input(static_head(fields), false), "bodiless response head")
+  check(response.size == 1 && response[0].is_a?(Http3Head), "bodiless response head missing")
+  trailer = events(incoming.input(Http3Frames.header(Http3Frames::HEADERS, 300_u64), false), "bodiless response trailers")
+  trailer_event = trailer[0]
+  check(trailer.size == 1 && trailer_event.is_a?(Http3TooLarge) && trailer_event.trailers?, "bodiless response trailers refused")
+end
+
+def test_trailer_lengths : Nil
+  puts "== content-length before refused trailers"
+  side = 0
+  while side < 2
+    kind = 0
+    while kind < 3
+      trailer_length_case(side == 1, kind, true)
+      trailer_length_case(side == 1, kind, false)
+      kind = kind + 1
+    end
+    side = side + 1
+  end
+  bodiless_trailer_case("200", true)
+  bodiless_trailer_case("204", false)
+  bodiless_trailer_case("304", false)
+  puts "  trailer lengths: PASS"
+end
+
+def test_rejected_after_final : Nil
+  puts "== request rejection and final response"
+  client = Http3Session.new(false)
+  before = message(client.own_request(0_u64, false), "reset before response")
+  client.reset_stream(0_u64, Http3Error::REQUEST_REJECTED)
+  early = before.input([] of UInt8, false)
+  check(early.is_a?(Http3Error) && early.code == Http3Error::REQUEST_REJECTED && !early.connection && early.remote && early.unprocessed, "reset before final head did not mark request unprocessed")
+
+  interim = message(client.own_request(4_u64, false), "reset after interim response")
+  events(interim.input(static_head([HeaderField.new(":status", "103")]), false), "interim response")
+  client.reset_stream(4_u64, Http3Error::REQUEST_REJECTED)
+  pending = interim.input([] of UInt8, false)
+  check(pending.is_a?(Http3Error) && pending.code == Http3Error::REQUEST_REJECTED && !pending.connection && pending.remote && pending.unprocessed, "reset after interim head did not mark request unprocessed")
+
+  after = message(client.own_request(8_u64, false), "reset after final response")
+  events(after.input(static_head([HeaderField.new(":status", "200")]), false), "final response")
+  client.reset_stream(8_u64, Http3Error::REQUEST_REJECTED)
+  late = after.input([] of UInt8, false)
+  check(late.is_a?(Http3Error) && late.code == Http3Error::REQUEST_REJECTED && !late.connection && late.remote && !late.unprocessed, "reset after final head incorrectly marked unprocessed")
+
+  other = message(client.own_request(12_u64, false), "other reset")
+  client.reset_stream(12_u64, Http3Error::REQUEST_CANCELLED)
+  cancelled = other.input([] of UInt8, false)
+  check(cancelled.is_a?(Http3Error) && cancelled.remote && !cancelled.unprocessed, "other reset marked unprocessed")
+  puts "  final response rejection: PASS"
+end
+
+test_max_requests
+test_trailer_lengths
+test_rejected_after_final
 test_basic_messages
 test_dynamic_messages
 test_receive_teardown

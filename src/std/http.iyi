@@ -1213,6 +1213,8 @@ end
 
 # A destination for body bytes supplied by another protocol.
 pub class BodySink
+  @write : Proc(String, Int32 | Cancelled | SocketError)
+
   def initialize(&write : String -> Int32 | Cancelled | SocketError)
     @write = write
   end

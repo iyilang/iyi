@@ -132,7 +132,7 @@ build_and_run() {
     '== POST failures after response and idle close' \
     'H3_REQUEST_REJECTED after final head: stream error returned, TCP 0, fallbacks 0: PASS' \
     'H3_VERSION_FALLBACK after final head: stream error returned, TCP 0, fallbacks 0: PASS' \
-    'idle POST: transport error returned, TCP 0, fallbacks 0: PASS'; do
+    'idle POST: idle timeout, code nil, transport code 0, TCP 0, fallbacks 0: PASS'; do
     if ! grep -qxF "$phrase" "$WORK/$name.out"; then
       echo "$name missing section: $phrase"
       return 1

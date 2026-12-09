@@ -366,10 +366,10 @@ def idle_post_case(base : String, tls : TlsConfig, server_tls : TlsServerConfig,
       0
     end
     result = client.post(base + "/idle", "processed")
-    check(result.is_a?(Http3Error) && result.code.nil? && !result.unprocessed && !result.fallback, "idle POST did not return a transport error")
+    check(result.is_a?(Http3Error) && result.code.nil? && result.transport_code == 0_u64 && result.connection && !result.remote && result.message == "idle timeout" && !result.unprocessed && !result.fallback, "idle POST did not return an idle transport error")
     check(counts.tcp == tcp_before && client.tcp_requests == 0 && client.fallbacks == 0, "idle POST was replayed over TCP")
     check(counts.raw_requests == raw_before + 1 && client.h3_attempts == 1 && client.h3_requests == 1 && client.last_protocol == "h3", "idle POST counters")
-    puts "idle POST: transport error returned, TCP 0, fallbacks 0: PASS"
+    puts "idle POST: idle timeout, code nil, transport code 0, TCP 0, fallbacks 0: PASS"
     http.close
     server.stop
     0

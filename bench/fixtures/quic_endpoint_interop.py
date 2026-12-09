@@ -390,8 +390,14 @@ async def iyi_client(peer, scenario):
         root, cert, key = write_certificates(tmp)
         server_config, _ = configs(root, cert, key)
         observer = Observer()
+        upload = scenario == "iyi-client-upload"
+        upload_bytes = [0]
 
         def protocol(quic, stream_handler=None):
+            if upload:
+                for prelude in (b"\x00\x04\x00", b"\x02", b"\x03"):
+                    stream_id = quic.get_next_available_stream_id(is_unidirectional=True)
+                    quic.send_stream_data(stream_id, prelude)
             return ObservedProtocol(quic, observer=observer, stream_handler=stream_handler)
 
         retry = scenario in ("iyi-client-retry", "iyi-client-retry-stream")
@@ -405,12 +411,24 @@ async def iyi_client(peer, scenario):
             writer.write(data)
             writer.write_eof()
 
+        async def upload_stream(reader, writer):
+            digest = hashlib.sha256()
+            while True:
+                data = await reader.read(65536)
+                if not data:
+                    break
+                upload_bytes[0] += len(data)
+                digest.update(data)
+            peer_digests.append(digest.hexdigest())
+            writer.write(digest.digest())
+            writer.write_eof()
+
         def stream_handler(reader, writer):
-            echo_tasks.append(asyncio.create_task(echo_stream(reader, writer)))
+            echo_tasks.append(asyncio.create_task(upload_stream(reader, writer) if upload else echo_stream(reader, writer)))
 
         server = await serve(
             "127.0.0.1", 0, configuration=server_config, create_protocol=protocol,
-            retry=retry, stream_handler=stream_handler if echo else None,
+            retry=retry, stream_handler=stream_handler if echo or upload else None,
         )
         address = server._transport.get_extra_info("sockname")
         process = None
@@ -427,10 +445,16 @@ async def iyi_client(peer, scenario):
             # the second can trigger loss recovery before a probe timeout.
             key_share = "classic" if scenario in ("iyi-client-loss", "iyi-client-no-padding") else "default"
             process = await asyncio.create_subprocess_exec(
-                peer, "client", address[0], str(address[1]), "localhost", roots, handshake_ms, key_share, "echo" if echo else "handshake",
+                peer, "client", address[0], str(address[1]), "localhost", roots, handshake_ms, key_share, "upload" if upload else "echo" if echo else "handshake",
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
-            raw_stdout, raw_stderr = await process.communicate()
+            if upload:
+                try:
+                    raw_stdout, raw_stderr = await asyncio.wait_for(process.communicate(), timeout=20)
+                except asyncio.TimeoutError:
+                    raise AssertionError(f"iyi-client-upload: 20-second deadline expired after {upload_bytes[0]} of 1048576 bytes") from None
+            else:
+                raw_stdout, raw_stderr = await process.communicate()
             stdout = raw_stdout.decode(errors="replace")
             stderr = raw_stderr.decode(errors="replace")
             if scenario in ("iyi-client-untrusted", "iyi-client-no-padding"):
@@ -463,6 +487,10 @@ async def iyi_client(peer, scenario):
             if echo:
                 expected = hashlib.sha256(echo_payload()).hexdigest()
                 assert parse_digest(stdout) == expected and peer_digests == [expected], (stdout, peer_digests)
+            if upload:
+                expected = hashlib.sha256(echo_payload() * 16).hexdigest()
+                assert upload_bytes[0] == 1048576 and peer_digests == [expected], (upload_bytes[0], peer_digests)
+                assert f"UPLOAD 1048576 {expected}" in stdout.splitlines(), stdout
             if retry:
                 assert stats["retry_received"] == 1, stats
             if relay:
@@ -474,6 +502,9 @@ async def iyi_client(peer, scenario):
             report = {"scenario": scenario, "stats": stats, "peer_error_code": observer.terminations[0].error_code}
             if echo:
                 report["sha256"] = parse_digest(stdout)
+            if upload:
+                report["sha256"] = peer_digests[0]
+                report["bytes"] = upload_bytes[0]
             if relay:
                 report.update(relay.report())
             print(json.dumps(report, sort_keys=True), flush=True)
@@ -991,7 +1022,7 @@ def main():
     parser.add_argument("mode", choices=[
         "selftest", "iyi-client", "iyi-client-retry", "iyi-client-loss",
         "iyi-client-loss-hybrid", "iyi-client-untrusted", "iyi-client-no-padding",
-        "iyi-server", "iyi-server-loss", "iyi-client-stream",
+        "iyi-server", "iyi-server-loss", "iyi-client-stream", "iyi-client-upload",
         "iyi-client-retry-stream", "iyi-server-stream", "full-s1", "full-s3",
         "full-iyi1", "full-iyi3", "negative-n1", "negative-n3", "negative-hp",
     ])

@@ -106,6 +106,17 @@ def send_all(stream : QuicStream, payload : Array(UInt8)) : Nil
   raise "echo incomplete: #{error.message}" if error
 end
 
+def client_upload(connection : QuicConnection) : Nil
+  stream = connection.open_stream
+  raise "upload stream unavailable: #{stream}" unless stream.is_a?(QuicStream)
+  payload = pattern(1048576, 7)
+  send_all(stream, payload)
+  digest = receive_all(stream, 32)
+  raise "upload digest differs" unless digest == SHA256.hash_bytes(payload)
+  puts "UPLOAD #{payload.size} #{SHA256.hexdigest(payload)}"
+  STDOUT.flush
+end
+
 def report_digest(label : String, bytes : Array(UInt8)) : Nil
   puts "TRANSFER #{label} #{bytes.size} #{SHA256.hexdigest(bytes)}"
   STDOUT.flush
@@ -226,6 +237,7 @@ def client(address : String, port : Int32, name : String, roots : String, handsh
     puts "HANDSHAKE"
     STDOUT.flush
     client_echo(connection) if mode == "echo"
+    client_upload(connection) if mode == "upload"
     client_full(connection, mode) if mode == "full1" || mode == "full3"
   end
   if result.is_a?(QuicError)

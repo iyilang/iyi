@@ -297,8 +297,8 @@ pub class CallMatch
           allowed = allowed_found.type
           if allowed
             restricted = ts.restrict(element, allowed.as(Type))
-            if restricted.nil? && splat_restriction.is_a?(Generic)
-              generic_match = ArgRestriction.restrict_generic_or_parents(ts, defining, splat_restriction.as(Generic), element, owner, match_free, bound, self_type)
+            if restricted.nil? && splat_restriction.is_a?(Generic) && element.is_a?(GenericInstanceType)
+              generic_match = ArgRestriction.restrict_argument(ts, defining, splat_restriction.as(Generic), element, owner, match_free, bound, self_type)
               return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
               restricted = generic_match.type
             end

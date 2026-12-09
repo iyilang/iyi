@@ -295,7 +295,7 @@ src/iyi/prelude.iyi 55
 src/iyi/primitives.iyi 36
 src/iyi/range.iyi 18
 src/iyi/set.iyi 15
-src/iyi/string.iyi 83
+src/iyi/string.iyi 84
 src/iyi/testing.iyi 16
 src/iyi/thread.iyi 0
 src/std/acme.iyi 146

@@ -47,7 +47,7 @@ for phrase in \
   "testing iyi-specific lexical features (end!, pub, trait, impl, forall, module)... ok (iyi syntax verified)" \
   "testing location tracking (line, column)... ok (locations verified)" \
   "testing boundary conditions (empty, comments only, whitespace only)... ok (boundaries verified)" \
-  "testing real syntax fixtures tokenization... ok (1321 tokens across fixtures)" \
+  "testing real syntax fixtures tokenization... ok (1335 tokens across fixtures)" \
   "testing macro tokens and modes... ok (macro tokens verified)" \
   "ALL SELFHOST LEXER CHECKS PASSED SUCCESSFULLY!"; do
   if ! grep -qF "$phrase" "$WORK/plain.out"; then

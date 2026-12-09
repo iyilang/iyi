@@ -155,6 +155,8 @@ pub class Http3Session
   @decoder_id : UInt64? = nil
   @max_push_id : UInt64? = nil
   @goaway_received : UInt64? = nil
+  @goaway_sent : UInt64? = nil
+  @highest_request : UInt64? = nil
 
   getter peer_settings : Http3PeerSettings?
   getter stats : Http3Stats
@@ -169,6 +171,7 @@ pub class Http3Session
     @decoder = Decoder.new(@qpack_max_table_capacity, @qpack_blocked_streams, @max_field_section_size)
     @encoder = Encoder.new(@settings.encoder_table_capacity)
     @control_first_type_seen = false
+    @control_pending = [] of UInt8
     @control_type_prefix = [] of UInt8
     @control_started = false
     @encoder_started = false
@@ -181,21 +184,25 @@ pub class Http3Session
   end
 
   def take_control : Array(UInt8)
-    return [] of UInt8 if @control_started
-    @control_started = true
-    pairs = [
-      {Http3Frames::SETTING_QPACK_MAX_TABLE_CAPACITY, @qpack_max_table_capacity},
-      {Http3Frames::SETTING_MAX_FIELD_SECTION_SIZE, @max_field_section_size},
-      {Http3Frames::SETTING_QPACK_BLOCKED_STREAMS, @qpack_blocked_streams},
-    ]
-    if @grease
-      pairs << {Http3Frames.reserved(Random.rand(1048576).to_u64), 0_u64}
+    bytes = [] of UInt8
+    unless @control_started
+      @control_started = true
+      pairs = [
+        {Http3Frames::SETTING_QPACK_MAX_TABLE_CAPACITY, @qpack_max_table_capacity},
+        {Http3Frames::SETTING_MAX_FIELD_SECTION_SIZE, @max_field_section_size},
+        {Http3Frames::SETTING_QPACK_BLOCKED_STREAMS, @qpack_blocked_streams},
+      ]
+      if @grease
+        pairs << {Http3Frames.reserved(Random.rand(1048576).to_u64), 0_u64}
+      end
+      bytes << 0_u8
+      bytes.concat(Http3Frames.settings(pairs))
+      if @grease
+        bytes.concat(Http3Frames.frame(Http3Frames.reserved(Random.rand(1048576).to_u64), [] of UInt8))
+      end
     end
-    bytes = [0_u8]
-    bytes.concat(Http3Frames.settings(pairs))
-    if @grease
-      bytes.concat(Http3Frames.frame(Http3Frames.reserved(Random.rand(1048576).to_u64), [] of UInt8))
-    end
+    bytes.concat(@control_pending)
+    @control_pending = [] of UInt8
     bytes
   end
 
@@ -222,7 +229,7 @@ pub class Http3Session
   end
 
   def pending_control? : Bool
-    !@control_started
+    !@control_started || !@control_pending.empty?
   end
 
   def pending_encoder? : Bool
@@ -332,13 +339,67 @@ pub class Http3Session
   def peer_bidi(id : UInt64) : Http3Message | Http3Error
     previous = @failure
     return previous if previous
-    Http3Error.new(Http3Error::INTERNAL_ERROR, "HTTP/3 request streams not yet built")
+    return fail(Http3Error::STREAM_CREATION_ERROR, "server opened a bidirectional stream") unless @server
+    unless accepts?(id)
+      @stats.rejected = @stats.rejected + 1
+      return Http3Error.new(Http3Error::REQUEST_REJECTED, "request is past GOAWAY", false, false, true)
+    end
+    highest = @highest_request
+    @highest_request = id if highest.nil? || id > highest
+    @stats.requests = @stats.requests + 1
+    Http3Message.new(id)
   end
 
   def own_request(id : UInt64, head : Bool) : Http3Message | Http3Error
     previous = @failure
     return previous if previous
-    Http3Error.new(Http3Error::INTERNAL_ERROR, "HTTP/3 request streams not yet built")
+    raise "HTTP/3 requests are client initiated" if @server
+    unless may_request?
+      return Http3Error.new(Http3Error::REQUEST_REJECTED, "connection is going away", false, false, true)
+    end
+    @stats.requests = @stats.requests + 1
+    Http3Message.new(id)
+  end
+
+  def encode_head(id : UInt64, fields : Array(HeaderField)) : Array(UInt8)
+    before = @encoder.insert_count
+    section = @encoder.encode(id, fields)
+    @stats.qpack_inserts = @stats.qpack_inserts + (@encoder.insert_count - before).to_i32
+    collect_encoder
+    payload = Array(UInt8).new(section.size) { |i| section[i] }
+    Http3Frames.frame(Http3Frames::HEADERS, payload)
+  end
+
+  def fits_peer?(fields : Array(HeaderField)) : Bool
+    peer = @peer_settings
+    return true unless peer
+    limit = peer.max_field_section_size
+    return true unless limit
+    total = 0_u64
+    fields.each do |field|
+      size = field.name.bytesize.to_u64 + field.value.bytesize.to_u64 + 32_u64
+      return false if size > limit || total > limit - size
+      total = total + size
+    end
+    true
+  end
+
+  def abandon(id : UInt64) : Nil
+    @decoder.cancel_stream(id)
+    collect_decoder
+    close_stream(id)
+  end
+
+  def close_stream(id : UInt64) : Nil
+    @decoded.delete(id)
+    i = 0
+    while i < @unblocked.size
+      if @unblocked[i] == id
+        @unblocked.delete_at(i)
+      else
+        i = i + 1
+      end
+    end
   end
 
   def take_unblocked : Array(UInt64)
@@ -347,8 +408,34 @@ pub class Http3Session
     ids
   end
 
+  def goaway : UInt64
+    raise "only an HTTP/3 server sends GOAWAY" unless @server
+    sent = @goaway_sent
+    return sent if sent
+    highest = @highest_request
+    id = highest ? highest + 4_u64 : 0_u64
+    @goaway_sent = id
+    @stats.goaway_sent = id
+    @control_pending.concat(Http3Frames.id_frame(Http3Frames::GOAWAY, id))
+    id
+  end
+
+  def accepts?(id : UInt64) : Bool
+    sent = @goaway_sent
+    sent.nil? || id < sent
+  end
+
   def goaway_received : UInt64?
     @goaway_received
+  end
+
+  def unprocessed?(id : UInt64) : Bool
+    received = @goaway_received
+    !@server && !received.nil? && id >= received
+  end
+
+  def may_request? : Bool
+    !@server && @goaway_received.nil? && @failure.nil?
   end
 
   private def register_uni(id : UInt64, stream : PeerUniStream, type : UInt64) : Http3Abandon | Http3Error | Nil

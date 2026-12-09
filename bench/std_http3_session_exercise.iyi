@@ -273,6 +273,46 @@ def test_qpack_and_sticky : Nil
   end
 end
 
+def test_session_lifecycle : Nil
+  puts "== session lifecycle and GOAWAY"
+  client = Http3Session.new(false)
+  server = Http3Session.new(true)
+  ok(server.uni_input(2_u64, client.take_control, false), "client control")
+  ok(client.uni_input(3_u64, server.take_control, false), "server control")
+  check(server.peer_bidi(0_u64).is_a?(Http3Message), "request stream 0")
+  check(server.peer_bidi(4_u64).is_a?(Http3Message), "request stream 4")
+  check(client.own_request(0_u64, false).is_a?(Http3Message), "client request stream")
+  check(server.goaway == 8_u64 && server.pending_control?, "GOAWAY not queued")
+  check(server.goaway == 8_u64, "GOAWAY changed on repeat")
+  rejected = server.peer_bidi(8_u64)
+  check(rejected.is_a?(Http3Error), "request past GOAWAY accepted")
+  if rejected.is_a?(Http3Error)
+    check(rejected.code == Http3Error::REQUEST_REJECTED && !rejected.connection && rejected.unprocessed, "wrong GOAWAY rejection")
+  end
+  ok(client.uni_input(3_u64, server.take_control, false), "GOAWAY input")
+  check(!server.pending_control? && client.goaway_received == 8_u64, "GOAWAY not drained")
+  check(!client.may_request? && client.unprocessed?(8_u64) && !client.unprocessed?(4_u64), "GOAWAY client scope")
+  check(client.own_request(8_u64, false).is_a?(Http3Error), "request after GOAWAY accepted")
+
+  fields = [HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":path", "/")]
+  check(client.fits_peer?(fields), "ordinary head exceeds peer limit")
+  head = client.encode_head(0_u64, fields)
+  check(head.size > 2 && head[0] == 1_u8, "encoded head is not HEADERS")
+  client.take_decoder
+  client.abandon(0_u64)
+  check(client.pending_decoder? && !client.take_decoder.empty?, "cancellation not queued")
+
+  static_settings = Http3Settings.new
+  static_settings.qpack_max_table_capacity = 0_u64
+  static_peer = Http3Session.new(true, static_settings)
+  static_client = Http3Session.new(false)
+  ok(static_client.uni_input(3_u64, static_peer.take_control, false), "static settings")
+  check(static_client.take_encoder == [2_u8], "static encoder opening")
+  static_client.encode_head(0_u64, fields)
+  check(!static_client.pending_encoder? && static_client.take_encoder.empty?, "static encoder wrote instructions")
+end
+
+test_session_lifecycle
 test_openings
 test_control_errors
 test_uni_errors

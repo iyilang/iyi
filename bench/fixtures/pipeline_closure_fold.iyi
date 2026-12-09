@@ -1,0 +1,68 @@
+# Hosted builds this and prints `Box(Ty | Nil)` and `2073`: a variable a proc assigns again is read everywhere as the
+# merge of its assignments, `(GMeta | Ty+ | Nil)` and `nil` folded into `(Ty+ | Nil)` (main_visitor.cr
+# check_mutably_closured). The `if` before the proc keeps the union a negated `&&` made, `(GMeta | Ty+ | Nil)`, so
+# the port's reads would be that union: it refuses the program by name rather than read the closure's slot otherwise.
+abstract class Ty
+  def tag : Int32
+    0
+  end
+end
+
+class Meta < Ty
+  def tag : Int32
+    1
+  end
+end
+
+class GMeta < Meta
+  def tag : Int32
+    2
+  end
+end
+
+class Plain < Ty
+  def tag : Int32
+    3
+  end
+end
+
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+# Typed `(Ty+ | Nil)`: its body returns every class of the hierarchy.
+def pick(k : Int32) : Ty?
+  if k == 1
+    Meta.new
+  elsif k == 2
+    GMeta.new
+  elsif k == 3
+    Plain.new
+  else
+    nil
+  end
+end
+
+def snk(x) : Int32
+  x.nil? ? 7 : x.tag
+end
+
+def keep(x, k : Int32) : Int32
+  n = 0
+  if x.nil?
+    n += 1
+  end
+  f = -> { x = nil
+    1 }
+  n += f.call
+  puts Box.new(x).class
+  n * 1000 + snk(x) * 10 + k
+end
+
+v = pick(0)
+if v.is_a?(Meta) && !v.is_a?(GMeta)
+  puts "skip"
+else
+  puts keep(v, 3)
+end

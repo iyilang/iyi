@@ -1,0 +1,4 @@
+# Broken: `x ||= x` assigns x to itself when x is falsey (`x || (x = x)`), which has no effect.
+x = 1 > 0 ? 1 : nil
+x ||= x
+puts x

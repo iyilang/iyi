@@ -86,7 +86,9 @@ passed=0
 # instance does not have. Its functions are checked in section 2c5.
 # lower_macro_type_generic: the port types a class's family with a generic instance below it as a union, not as the
 # hosted virtual type (NEEDS.md, lowering core).
-KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic"
+# lower_generic_merge_struct_pair runs equal (pipeline exit 149) but its __crystal_main tests the `PS+` members in
+# another order and declares two type-id constants in another order (NEEDS.md, lowering core).
+KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_generic_merge_struct_pair"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -228,10 +230,10 @@ cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 $e2e || status=1
 # lowcross_utf8_name has a non-ASCII def name, whose UTF-8 bytes LLVM writes as `\C3\A9`, each one byte.
 # lowprim_float_to_int_checked and _sat convert to 128 bits, which for an MSVC target calls the module's own copy of
 # compiler-rt's conversion (lower/primitives.iyi msvc_fixint_fun, msvc_fixint_sat).
-cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_rethrow_end lowens_invoke lowcross_utf8_name lowprim_float_to_int_checked lowprim_float_to_int_sat || status=1
+cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_cycle lowcross_defer_cycleorder lowcross_defer_yieldorder lowcross_defer_recursive lowcross_defer_rethrow_end lowens_invoke lowcross_utf8_name lowprim_float_to_int_checked lowprim_float_to_int_sat || status=1
 CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
 CROSS_TARGET=aarch64-apple-darwin cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_utf8_name || status=1
-for unsettled in wait_lowcross_defer_recursive:def:count wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead wait_lowcross_defer_constfunfolded:fun:late; do
+for unsettled in wait_lowcross_defer_cycleplain:def:plain_of wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead wait_lowcross_defer_constfunfolded:fun:late wait_lowcross_defer_yieldheld:def:go wait_lowcross_defer_yieldnever:block; do
   what="${unsettled#*:}"
   what="${what/:/ }"
   if unsettled_raises_check "$WORK/port$EXE" "${unsettled%%:*}" "$what"; then
@@ -412,21 +414,40 @@ fi
 
 # Hosted match.cr create_match_fun_body over VirtualMetaclassType#each_concrete_type: `~match<Base+.class>` compares
 # the runtime id with the metaclass id of Base, then of each subclass depth first. The dispatch on `pick(i).klass` calls
-# it for its last (Base's) arm, so the program's status cannot tell; the module can.
+# it for its last (Base's) arm, so the program's status cannot tell; the module can. lower_virtual_metaclass_generic puts
+# a generic family below Base (`Mid(T) < Base`, `Leaf(T) < Mid(T)`): the match takes the generic instances' metaclasses
+# and leaves out the generic types and the unbound Mid(T) (types.cr collect_subtypes).
+# virtual_metaclass_match_check FIXTURE: 0 when the port's module for FIXTURE is the hosted one, 1 when it differs.
 virtual_metaclass_match_check() {
+  local fixture="${1:-lower_virtual_metaclass_macro}"
   "$IYI" build -o "$WORK_NATIVE/port-vmeta$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/vmeta.build.log" 2>&1 || { cat "$WORK/vmeta.build.log"; return 2; }
-  "$WORK/port-vmeta$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_virtual_metaclass_macro.iyi" "$WORK_NATIVE/lower_virtual_metaclass_macro.oracle.ll" > "$WORK/vmeta.out" 2> "$WORK/vmeta.err" || { cat "$WORK/vmeta.err"; return 2; }
-  grep -Eq '^define .*@"~match<Base\+\.class>"' "$WORK/lower_virtual_metaclass_macro.oracle.ll" || { echo "INVALID: the hosted module has no ~match<Base+.class>"; return 2; }
+  "$WORK/port-vmeta$EXE" lower "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/$fixture.oracle.ll" > "$WORK/vmeta.out" 2> "$WORK/vmeta.err" || { cat "$WORK/vmeta.err"; return 2; }
+  grep -Eq '^define .*@"~match<Base\+\.class>"' "$WORK/$fixture.oracle.ll" || { echo "INVALID: the hosted module of $fixture has no ~match<Base+.class>"; return 2; }
   awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/vmeta.out"
 }
 echo "== 2c1. A virtual metaclass match is each subtype's metaclass id, identical to hosted"
-if virtual_metaclass_match_check; then
+if virtual_metaclass_match_check lower_virtual_metaclass_macro; then
   echo "  lower_virtual_metaclass_macro: IR identical to hosted"
   prove_mutation "a virtual metaclass match compares the metaclass ids for inequality" "$REPO/src/compiler/lower/cast.iyi" \
-    '        is_meta = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
-    '        is_meta = low.builder.icmp(IntPredicate::NE, type_id_value(low, meta.as(Type)), param_tid)' -- virtual_metaclass_match_check || status=1
+    '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
+    '        cond = low.builder.icmp(IntPredicate::NE, type_id_value(low, meta.as(Type)), param_tid)' -- virtual_metaclass_match_check lower_virtual_metaclass_macro || status=1
 else
   echo "FAIL: the virtual metaclass fixture differs from hosted"
+  awk 'NR<=12' "$WORK/vmeta.err" "$WORK/vmeta.out" "$WORK/vmeta.build.log"
+  status=1
+fi
+if virtual_metaclass_match_check lower_virtual_metaclass_generic; then
+  echo "  lower_virtual_metaclass_generic: IR identical to hosted"
+  prove_mutation "a virtual metaclass match keeps the unbound instances" "$REPO/src/compiler/types/indirection.iyi" \
+    '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type) || (type.abstract? && !with_abstract)' \
+    '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || (type.abstract? && !with_abstract)' \
+    -- virtual_metaclass_match_check lower_virtual_metaclass_generic || status=1
+  prove_mutation "a virtual metaclass match keeps the generic types" "$REPO/src/compiler/types/indirection.iyi" \
+    '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type) || (type.abstract? && !with_abstract)' \
+    '    unless type.is_a?(GenericModuleType) || TypeQueries.unbound?(type) || (type.abstract? && !with_abstract)' \
+    -- virtual_metaclass_match_check lower_virtual_metaclass_generic || status=1
+else
+  echo "FAIL: the generic virtual metaclass fixture differs from hosted"
   awk 'NR<=12' "$WORK/vmeta.err" "$WORK/vmeta.out" "$WORK/vmeta.build.log"
   status=1
 fi
@@ -452,6 +473,91 @@ if and_effect_check; then
 else
   echo "FAIL: and effect fixture differs from hosted"
   awk 'NR<=12' "$WORK/and-effect.err" "$WORK/and-effect.out" "$WORK/and-effect.build.log"
+  status=1
+fi
+
+# The shapes below came from comparing the compile_native module with hosted's, function name by function name.
+# Each fixture's module must be hosted's, function by function: a wrong return type or spelling is a missing function.
+# With a third word `functions`, only the functions are held: section 2 holds that fixture's module by KNOWN_DIVERGED.
+hosted_names_check() { # hosted_names_check TAG FIXTURE [functions]
+  "$IYI" build -o "$WORK_NATIVE/port-$1$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/$1.build.log" 2>&1 || { cat "$WORK/$1.build.log"; return 2; }
+  "$WORK/port-$1$EXE" lower "$REPO_NATIVE/bench/fixtures/$2.iyi" "$WORK_NATIVE/$2.oracle.ll" > "$WORK/$1.out" 2> "$WORK/$1.err" || { cat "$WORK/$1.err"; return 2; }
+  awk -v only="${3:-}" '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] - c[2] == b[2] - 1 && a[2] - c[2] > 0 && (only == "functions" || c[2] == 1)) }' "$WORK/$1.out"
+}
+recursive_declared_check() { hosted_names_check recursive-declared lower_recursive_declared_return; }
+recursive_flow_check() { hosted_names_check recursive-flow lower_recursive_declared_flow functions; }
+recursive_untyped_check() { hosted_names_check recursive-untyped lower_recursive_untyped_return; }
+proc_union_name_check() { hosted_names_check proc-union-name lower_proc_union_name; }
+match_generic_arg_check() { hosted_names_check match-generic-arg lower_match_generic_virtual_arg; }
+inline_decided_check() { hosted_names_check inline-decided lower_inline_decided_is_a; }
+echo "== 2c2b. Hosted's return types and names: recursive declared defs, a proc literal, a ~match, a decided type test"
+if recursive_declared_check; then
+  echo "  lower_recursive_declared_return: parse_if and parse_after are :If, depth stays at the declared Node+"
+  prove_mutation "a recursive call keeps the declared type after the body is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '            if recursive_frame.answers.any? { |read| read.full_name != answered.full_name }' \
+    '            if false' -- recursive_declared_check || status=1
+  prove_mutation "a declared def reached again reads its cached declared type and is not retyped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '              answer = recursive_answer(frame, k, instance)' \
+    '              answer = nil' -- recursive_declared_check || status=1
+else
+  echo "FAIL: recursive declared return fixture differs from hosted"
+  awk 'NR<=12' "$WORK/recursive-declared.err" "$WORK/recursive-declared.out" "$WORK/recursive-declared.build.log"
+  status=1
+fi
+if recursive_flow_check; then
+  echo "  lower_recursive_declared_flow: every function as hosted (first:Mod, maybe:(Mod | Nil), ping/pong/via_proc:Mod+, late:Mod, pass and walk per instance, Leaf#depth:Mod2, Node+#depth:Mod+)"
+  prove_mutation "a recursive call reads the declared type although the body has returned" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if rts = frame.returns' \
+    '      if (rts = frame.returns) && false' -- recursive_flow_check || status=1
+else
+  echo "FAIL: recursive declared flow fixture's functions differ from hosted"
+  awk 'NR<=12' "$WORK/recursive-flow.err" "$WORK/recursive-flow.out" "$WORK/recursive-flow.build.log"
+  status=1
+fi
+if recursive_untyped_check; then
+  echo "  lower_recursive_untyped_return: bound:(Err | Ty+), union:(A | Err), from the declared type of an untypeable body"
+  # No mutation proves main_visitor's `elsif recursive_frame.answers.any? { |read| read.full_name != contract.full_name }`
+  # (a declared recursive def whose body is untyped settles at its declared type): gap-e-isa-filter made this
+  # fixture's only reaching shape, `return inner if inner.is_a?(Err)` after a recursive call that read the values
+  # returned so far, flow-dead (a narrowed-out branch binds nothing), so `elsif false` leaves every function as
+  # hosted. Probes that kept the fixture identical to hosted and did not reach it either (base == `elsif false`):
+  # `while inner.is_a?(Err); return inner; end`, `return inner if self_type.nil?` (a live runtime flag),
+  # `case inner when Err then return inner end`, `return inner if self_type.nil? && inner.is_a?(Err)`, and the
+  # recursive call made before any return. `unless inner.is_a?(Err); return SplatT.new; end; return inner` reaches
+  # it but differs from hosted with or without it (NEEDS.md). The fixture stays as a hosted-identical check.
+else
+  echo "FAIL: recursive untyped return fixture differs from hosted"
+  awk 'NR<=12' "$WORK/recursive-untyped.err" "$WORK/recursive-untyped.out" "$WORK/recursive-untyped.build.log"
+  status=1
+fi
+if proc_union_name_check; then
+  echo "  lower_proc_union_name: ~procProc(Path, (Node | Nil)), as hosted Type#to_s spells it"
+  prove_mutation "a proc literal is named by its IR spelling" "$REPO/src/compiler/lower/proc.iyi" \
+    '  rest = symbol_text(TypeRenderer.render(proc_type)) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.expanded_line.to_s' \
+    '  rest = symbol_text(proc_type.full_name) + "^" + symbol_text(relative_filename(loc.filename)) + ":" + loc.expanded_line.to_s' -- proc_union_name_check || status=1
+else
+  echo "FAIL: proc union name fixture differs from hosted"
+  awk 'NR<=12' "$WORK/proc-union-name.err" "$WORK/proc-union-name.out" "$WORK/proc-union-name.build.log"
+  status=1
+fi
+if match_generic_arg_check; then
+  echo "  lower_match_generic_virtual_arg: ~match<(Box(Node+) | Nil)>, as hosted llvm_name spells it"
+  prove_mutation "a ~match name drops a generic argument's +" "$REPO/src/compiler/lower/cast.iyi" \
+    '  name = "~match<#{TypeRenderer.render(type, codegen: true)}>"' \
+    '  name = "~match<#{type.full_name}>"' -- match_generic_arg_check || status=1
+else
+  echo "FAIL: ~match generic argument fixture differs from hosted"
+  awk 'NR<=12' "$WORK/match-generic-arg.err" "$WORK/match-generic-arg.out" "$WORK/match-generic-arg.build.log"
+  status=1
+fi
+if inline_decided_check; then
+  echo "  lower_inline_decided_is_a: same?<Path> and same?<Nop> are inlined, same?<Node+> is a function"
+  prove_mutation "a decided type test body is not inlined" "$REPO/src/compiler/lower/call.iyi" \
+    '    elsif body.is_a?(IsA) && low.analysed.expansions[body]?.nil? && cleanup_var?(body.as(IsA).obj)' \
+    '    elsif false' -- inline_decided_check || status=1
+else
+  echo "FAIL: decided type test fixture differs from hosted"
+  awk 'NR<=12' "$WORK/inline-decided.err" "$WORK/inline-decided.out" "$WORK/inline-decided.build.log"
   status=1
 fi
 
@@ -1145,10 +1251,36 @@ prove_mutation "a def inherited through a generic superclass is named without it
   '  return parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType) && !parent.is_a?(GenericClassInstanceType)' -- fixture_mutant_check lower_new_inherited_generic || status=1
 # A written yielding `new` beside the one an initialize made (lower_new_block_overload): neither replaces the other.
 # Under the mutant the made `new(x)` is gone, so the written one's `new(x)` finds only itself (the lookup stops at the
-# class whose initialize made a `new`) and the call without a block is refused.
+# class whose initialize made a `new`) and the call without a block is refused: as no overload, or, where every `new`
+# left yields, as hosted's block mismatch (call_error.cr check_block_mismatch).
 prove_mutation "a yielding def replaces a non-yielding one of the same parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return false unless DeclarationOrder.yields?(a) == DeclarationOrder.yields?(b)' '    nil' -- fixture_mutant_check lower_new_block_overload \
-  src/compiler/semantic/main_visitor.iyi "^no overload matches '(Blk\\(Int32\\)|Box)\\.new' with type Int32\$" || status=1
+  src/compiler/semantic/main_visitor.iyi "^(no overload matches '(Blk\\(Int32\\)|Box)\\.new' with type Int32|'Blk\\(Int32\\)\\.new' is expected to be invoked with a block, but no block was given)\$" || status=1
+# Base and Box(Int32) (`Box(T) < Base`, lower_generic_merge_box) merge into Base+ because a generic class instance is as
+# deep as its generic class (hosted delegates depth to it); at depth 0 they stay a union and the call on them is
+# lowered as a union dispatch.
+prove_mutation "a generic class instance is at depth 0 in the merge" "$REPO/src/compiler/types/merge.iyi" \
+  '      return class_depth(t.as(GenericClassInstanceType).generic_type)' '      return 0' \
+  -- fixture_mutant_check lower_generic_merge_box || status=1
+# A virtual struct (`PS+` of `abstract struct PS`, lower_generic_merge_struct) is laid out as the union of its
+# concrete types, as hosted VirtualType#remove_indirection gives it; held as a virtual reference, a struct value has
+# no assign into it.
+prove_mutation "a virtual struct is not the union of its concrete types" "$REPO/src/compiler/types/indirection.iyi" \
+  '    if type.is_a?(VirtualType) && type.struct?' '    if false && type.is_a?(VirtualType)' \
+  -- fixture_mutant_check lower_generic_merge_struct src/compiler/lower/pending.iyi \
+  '^lower: visit\(assign PG\(Int32\) to PS\+ \(virtual target, hosted assign_distinct\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+# Gen(Int32).class and GKid(Int32).class (lower_generic_merge_metaclass) merge into Gen(Int32)+.class: the merge takes
+# the instance's own metaclass. Without it they stay a union, whose dispatch on a metaclass member is not ported.
+prove_mutation "two generic instance metaclasses stay a union" "$REPO/src/compiler/types/merge.iyi" \
+  '      return common.as(GenericClassInstanceType).metaclass if common.is_a?(GenericClassInstanceType)' '      nil' \
+  -- fixture_mutant_check lower_generic_merge_metaclass src/compiler/lower/pending.iyi \
+  '^lower: visit\(a dispatched call on unsupported receiver GKid\(Int32\)\.class\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+# Base.class and Box(Int32).class (lower_generic_merge_metaclass_base) merge into Base+.class; Box(Int32)'s arm is
+# matched against the virtual metaclass Box(Int32)+.class, each member compared by its metaclass id, as hosted.
+prove_mutation "a virtual metaclass's member is matched by its instance's type id" "$REPO/src/compiler/lower/cast.iyi" \
+  '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)' \
+  '        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, sub_type), param_tid)' \
+  -- fixture_mutant_check lower_generic_merge_metaclass_base || status=1
 
 nested_case_block_check() {
   "$IYI" build -o "$WORK_NATIVE/nested-case-port$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/nested-case.build.log" 2>&1 || { cat "$WORK/nested-case.build.log"; return 2; }

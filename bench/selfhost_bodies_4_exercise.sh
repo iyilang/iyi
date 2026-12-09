@@ -135,7 +135,7 @@ forward_components_at_expected() {
     return $?
   fi
   local rc=0
-  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(45|46|47|48|49|53|55|68|70)' \
+  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(45|46|47|48|49|53|55|69|71)' \
     'argument type was omitted from a key|return type was omitted from a key|virtual argument type was erased|virtual return type was erased|same forwarded proc type did not share both keys|written blocks were merged|yielding blocks were merged|same-entry proc-only cache missed|proc-only cache accepted changed entry flow' \
     "$WORK/forward_components$EXE" || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
@@ -175,8 +175,8 @@ body_prove prove_mutation "lib call result type" "$MAIN_VISITOR" \
   "set_type(node, target.result_type.as(Type))" \
   "set_type(node, @program.nil_type)" -- bodies_at_floor || status=1
 body_prove prove_mutation "next value joins the block type" "$MAIN_VISITOR" \
-  "blk_type = merge_jump_values(child_type(blk.body), @next_types)" \
-  "blk_type = child_type(blk.body)" -- bodies_at_floor || status=1
+  "blk_type = merge_jump_values(body_type, @next_types)" \
+  "blk_type = body_type" -- bodies_at_floor || status=1
 body_prove prove_mutation "return value joins the def type" "$MAIN_VISITOR" \
   "body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)" \
   "body_type = child_type(body.as(ASTNode))" -- bodies_at_floor || status=1

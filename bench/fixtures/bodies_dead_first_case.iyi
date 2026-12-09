@@ -1,0 +1,38 @@
+abstract class FirstTy
+end
+
+class FirstMod < FirstTy
+end
+
+class FirstMod2 < FirstMod
+end
+
+class FirstUnres < FirstTy
+end
+
+enum FirstKind
+  One
+  Two
+end
+
+def first_pick(n : Int32) : FirstMod
+  n > 5 ? FirstMod2.new : FirstMod.new
+end
+
+# first_number is first typed from a branch the filter narrowed out; its exhaustive case still gets the arm hosted's
+# cleanup adds, `raise "Unhandled case: ..."`, which a value outside the members reaches.
+def first_number(kind)
+  case kind
+  in FirstKind::One then 1
+  in FirstKind::Two then 2
+  end
+end
+
+def first_caller(t : FirstTy, kind)
+  if t.is_a?(FirstUnres)
+    return first_number(FirstKind::One)
+  end
+  first_number(kind)
+end
+
+puts first_caller(first_pick(3), FirstKind::Two)

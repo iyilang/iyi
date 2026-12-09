@@ -1,0 +1,21 @@
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun free(ptr : Void*) : Nil
+  fun exit(status : Int32) : NoReturn
+end
+
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): the call to
+# plain_of inside work_plain's handler is lowered while plain_of is still being emitted, and plain_of's body ends
+# meeting nothing that raises. Hosted's mark for it then depends on the order its cleanup visited the cycle in, so
+# the call already invoked is refused when plain_of's body ends rather than guessed.
+def plain_of(n : Int32) : Int32
+  n == 0 ? 0 : work_plain(n &- 1)
+end
+
+def work_plain(x : Int32) : Int32
+  ptr = LibC.malloc(8_u64)
+  defer LibC.free(ptr)
+  plain_of(x)
+end
+
+LibC.exit(plain_of(3))

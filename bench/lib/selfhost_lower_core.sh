@@ -64,7 +64,7 @@ quoted_callee_check() {
 # to match the hosted module exactly, and the context checks to hold. It returns 0 only
 # on the unmutated behaviour.
 CORE_CHECK_FIXTURES="lower_nil lower_int lower_bool lower_assign lower_if lower_char lower_while lower_while_true lower_break lower_unless lower_fold lower_cond_int lower_return lower_return_bare lower_return_last lower_typedecl lower_typedecl_nil lower_fun_nil lower_fun_unused lower_implicit_self lower_fun_iyi lower_uint64_big lower_proc_literal lower_uninitialized lower_uninitialized_value lower_class_new lower_cast lower_assign_param lower_isa_union lower_trait lower_nilable_reference_union_assign lower_union_consumers lower_union_block_jumps"
-CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a lower_folded_nil_branch lower_proc_return_upcast lower_dispatch_block lower_yield_captured_block lower_sizeof_generic lower_symbol_order lowconst_path_scope lowconst_path_scope_fold lowconst_runtime_init"
+CORE_CHECK_FIXTURES="$CORE_CHECK_FIXTURES lower_trait_assoc lower_negated_is_a lower_folded_nil_branch lower_proc_return_upcast lower_dispatch_block lower_yield_captured_block lower_sizeof_generic lower_symbol_order lowconst_path_scope lowconst_path_scope_fold lowconst_runtime_init lower_declared_local_autocast"
 # The mutation check: the driver rebuilt from the patched source must still lower each identical fixture to the hosted
 # module (known divergences are left out, so the unmutated check passes and a mutation is caught by a real difference).
 lower_core_check() {
@@ -119,15 +119,18 @@ lower_core_check() {
   return 0
 }
 # A def or fun whose raise mark the lowering cannot settle has a call to it inside an MSVC handler's body refused by
-# name (lower/helpers.iyi invoke_target?): the hosted answer depends on the order its cleanup ran. A def that calls
-# itself (recursive); a def that reads a constant a fun body written before reads where the hosted cleanup may not
-# clean it: in a branch it drops (constdead), after a call that never returns (constexit), in a def the fun calls
+# name (lower/helpers.iyi invoke_target?): the hosted answer depends on the order its cleanup ran. A call into a def
+# still being emitted whose body then meets nothing that raises (cycleplain); a def that reads a constant a fun body
+# written before reads where the hosted cleanup may not clean it: in a branch it drops (constdead), after a call that
+# never returns (constexit), in a def the fun calls
 # (consthelper); every reader of a constant a fun body reaches through a def (constfunreach, also after the
 # constant's assignment: constfunassign) or a fun written after (constfunafter) or before (constfunfun); a fun whose
 # body the hosted cleanup cleans at a call met before the fun is written, lowered where it is written
 # (constfunearly) or not lowered yet at a call inside the handler (constfunlater, and through a second fun:
-# constfunnested); a well-known fun lowered on entry (constwellknown). *what* is `def NAME` or `fun NAME`.
-# Returns 0 refused by name, 1 lowered (the mark guessed), 2 anything else.
+# constfunnested); a well-known fun lowered on entry (constwellknown); a call in a handler lowered inside a call with
+# a block to a def first lowered there, whose mark the replay of the cleanup's order settles after (yieldheld).
+# *what* is `def NAME` or `fun NAME`, or `block`: a block its def never yields to (yieldnever), whose steps the
+# lowering never meets. Returns 0 refused by name, 1 lowered (the mark guessed), 2 anything else.
 unsettled_raises_check() {
   local driver="$1" name="$2" what="$3" fixture stem result=0
   fixture="$(native_path "$REPO/bench/fixtures/$name.iyi")"
@@ -142,13 +145,12 @@ unsettled_raises_check() {
   fi
   "$driver" lower "$fixture" "$WORK_NATIVE/$stem.oracle.ll" > "$WORK/$stem.out" 2> "$WORK/$stem.err" || result=$?
   [ "$result" -ne 0 ] || return 1
-  if expected_refusal "$result" "$WORK/$stem.err" src/compiler/lower/pending.iyi "^lower: a call to the $what inside an MSVC handler's body, whose @\[Raises\] mark"; then return 0; fi
+  local pattern="^lower: a call to the $what inside an MSVC handler's body, whose @\[Raises\] mark"
+  [ "$what" != block ] || pattern="^lower: a block its def never yields to, on an MSVC target"
+  if expected_refusal "$result" "$WORK/$stem.err" src/compiler/lower/pending.iyi "$pattern"; then return 0; fi
   echo "  INVALID: $name failed outside its named refusal"
   awk 'NR <= 8' "$WORK/$stem.err"
   return 2
-}
-recursive_raises_check() {
-  unsettled_raises_check "$1" wait_lowcross_defer_recursive "def count"
 }
 # The hosted module the core comparison reads, from the module the hosted compiler wrote at $1.
 cross_core_text() {

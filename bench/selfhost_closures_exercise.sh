@@ -69,6 +69,69 @@ if ! refusal_check; then
   printf '%s\n' 'MISSING REFUSAL: changing captured variable type'
   exit 1
 fi
+# A frame's facts cost its own bindings. ClosureFrame#finish once listed every name visible from the frame, kept
+# unique with Array#includes?, so each block and proc frame paid the square of the program frame's names; the
+# definition probes bind a program local per definition, and std_http's stage-one build spent over 300 s there
+# (closures af6d7f806). The check is a ratio, so it holds on fast and slow hosts alike: with the same 300 blocks,
+# four times the program's locals must take under SCALE_RATIO times as long. The driver's own work grows with the
+# locals, so the fixed analysis gives about 4; the quadratic finish gave about 13 to 15 at these sizes, and its
+# larger run is stopped at the bound rather than waited for.
+SCALE_SMALL=2000
+SCALE_LARGE=8000
+SCALE_RATIO=8
+for locals in "$SCALE_SMALL" "$SCALE_LARGE"; do
+  awk -v locals="$locals" 'BEGIN {
+    print "def run_block\n  yield 1\nend"
+    for (i = 0; i < locals; i++) print "v" i " = " i
+    for (i = 0; i < 300; i++) print "run_block { |b" i "| b" i " }"
+  }' > "$WORK/scale$locals.iyi"
+done
+# scale_time LOCALS DEADLINE: the driver's seconds on the program of LOCALS locals; `timeout` past DEADLINE seconds,
+# `fail` when the driver fails.
+scale_time() {
+  "$PY" - "$(native_path "$PORT")" "$WORK_NATIVE/scale$1.iyi" "$2" "$WORK_NATIVE/scale.out" <<'PY'
+import subprocess
+import sys
+import time
+
+executable, program, deadline, log = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4]
+with open(log, 'wb') as out:
+    started = time.monotonic()
+    child = subprocess.Popen([executable, program], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+    try:
+        rc = child.wait(timeout=deadline)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+        print('timeout')
+        sys.exit(0)
+    print('%.2f' % (time.monotonic() - started) if rc == 0 else 'fail')
+PY
+}
+# scale_check: 1 when the larger program takes SCALE_RATIO times the smaller one's time or more, 2 when the driver
+# fails on either.
+scale_check() {
+  local small large limit
+  small="$(scale_time "$SCALE_SMALL" 900)"
+  case "$small" in
+    timeout|fail|'') echo "  $SCALE_SMALL locals: $small"; awk 'NR<=10' "$WORK/scale.out"; return 2 ;;
+  esac
+  limit="$(awk -v s="$small" -v r="$SCALE_RATIO" 'BEGIN { printf "%.2f", s * r }')"
+  large="$(scale_time "$SCALE_LARGE" "$limit")"
+  case "$large" in
+    timeout)
+      echo "decisive: $SCALE_LARGE locals not analysed within ${SCALE_RATIO}x the ${small}s of $SCALE_SMALL"
+      return 1 ;;
+    fail|'') echo "  $SCALE_LARGE locals: $large"; awk 'NR<=10' "$WORK/scale.out"; return 2 ;;
+  esac
+  SCALE_REPORT="$SCALE_SMALL locals ${small}s, $SCALE_LARGE locals ${large}s (bound ${limit}s)"
+  return 0
+}
+if ! scale_check; then
+  printf '%s\n' "SLOW OR FAILED: closure facts for $SCALE_SMALL and $SCALE_LARGE locals"
+  exit 1
+fi
+printf '  closure facts scale with the locals: %s\n' "$SCALE_REPORT"
 invalid_mutant() {
   echo "INVALID MUTANT: $*"
   [ "${_PM_ARMED:-0}" = 1 ]
@@ -113,7 +176,7 @@ prove_mutation 'captured variable is omitted' "$REPO/src/compiler/semantic/closu
 prove_mutation 'literal parameter does not shadow its outer variable' "$REPO/src/compiler/semantic/closures.iyi" \
   'proc_def.args.each do |arg|' '([] of Compiler::Syntax::Ast::Arg).each do |arg|' -- mutation_check || status=1
 prove_mutation 'assignment does not declare a local' "$REPO/src/compiler/semantic/closures.iyi" \
-  '@frame.bindings << ClosureBinding.new(ClosureVar.new(name, type))' 'nil' -- mutation_check || status=1
+  'bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))' 'bound = ClosureBinding.new(ClosureVar.new(name, type))' -- mutation_check || status=1
 prove_mutation 'blocks are independent closure contexts' "$REPO/src/compiler/semantic/closures.iyi" \
   'while current.kind == FrameKind::Block' 'while false && current.kind == FrameKind::Block' -- mutation_check || status=1
 prove_mutation 'instance variable does not capture self' "$REPO/src/compiler/semantic/closures.iyi" \
@@ -128,7 +191,7 @@ prove_mutation 'reassignment after capture is not mutable' "$REPO/src/compiler/s
 prove_mutation 'changing captured variable is not refused' "$REPO/src/compiler/semantic/closures.iyi" \
   'if binding.assigned_types.size > 1' 'if false && binding.assigned_types.size > 1' -- mutation_check || status=1
 prove_mutation 'shadowed parameters lose outer insertion order' "$REPO/src/compiler/semantic/closures.iyi" \
-  'parent.visible_names' '[] of String' -- mutation_check || status=1
+  'frame = @parent' 'frame = (false ? @parent : nil)' -- mutation_check || status=1
 prove_mutation 'loop assignment is not mutable' "$REPO/src/compiler/semantic/closures.iyi" \
   'binding.variable.mutably = true if @inside_while' 'binding.variable.mutably = false if @inside_while' -- mutation_check || status=1
 prove_mutation 'captured block argument is omitted from its def frame' "$REPO/src/compiler/semantic/closures.iyi" \
@@ -142,6 +205,38 @@ prove_mutation 'a proc that captures a variable has no closure context' "$REPO/s
             part.closure = false if part.kind == FrameKind::Proc' -- mutation_check || status=1
 prove_mutation 'program frame omits captured thread block' "$REPO/src/compiler/semantic/closures.iyi" \
   'roots << {frame, "top"} if frame.kind == FrameKind::Program' 'roots << {frame, "top"} if false && frame.kind == FrameKind::Program' -- mutation_check || status=1
+scale_mutation_check() {
+  if ! build_port; then
+    invalid_mutant "closure driver failed to build"
+    return $?
+  fi
+  scale_check
+}
+# The mutant is finish as af6d7f806 left it: every visible name listed again, kept unique with includes?.
+prove_mutation 'a frame lists every visible name again' "$REPO/src/compiler/semantic/closures.iyi" \
+  '  def visible_bindings : Array(ClosureBinding)' '  def visible_bindings : Array(ClosureBinding)
+    ordered = [] of ClosureBinding
+    visible_names.each do |name|
+      if binding = local?(name)
+        ordered << binding
+      end
+    end
+    ordered
+  end
+
+  def visible_names : Array(String)
+    names = if parent = @parent
+              parent.visible_names
+            else
+              [] of String
+            end
+    @bindings.each do |binding|
+      names << binding.variable.name unless names.includes?(binding.variable.name)
+    end
+    names
+  end
+
+  def own_visible_bindings : Array(ClosureBinding)' -- scale_mutation_check || status=1
 if [ "$status" -ne 0 ]; then
   printf '%s\n' '== SOME CLOSURE CHECKS FAILED'
   exit 1

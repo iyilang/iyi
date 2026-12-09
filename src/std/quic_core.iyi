@@ -314,6 +314,7 @@ pub class QuicCore
   @retry_cid : Array(UInt8)?
   @close_at : Int64?
   @stream_bells : Hash(UInt64, QuicBell)
+  @retired_stream_bell : QuicBell
   @stream_watchers : Hash(UInt64, Array(QuicBell))
   @peer_cids : Hash(UInt64, Array(UInt8))
   @peer_reset_tokens : Hash(UInt64, Array(UInt8))
@@ -372,6 +373,7 @@ pub class QuicCore
     @stream_previous = Hash(UInt64, UInt64).new
     @released_streams = [] of UInt64
     @stream_bells = Hash(UInt64, QuicBell).new
+    @retired_stream_bell = QuicBell.new
     @stream_watchers = Hash(UInt64, Array(QuicBell)).new
     @accept_bell = QuicBell.new
     @open_bell = QuicBell.new
@@ -588,6 +590,7 @@ pub class QuicCore
   end
 
   def stream_bell(id : UInt64) : QuicBell
+    return @retired_stream_bell if stream_retired?(id)
     bell = @stream_bells[id]?
     unless bell
       bell = QuicBell.new
@@ -623,6 +626,7 @@ pub class QuicCore
 
   def end_stream_notifications : Nil
     @stream_watchers.each { |id, watchers| watchers.each { |bell| bell.ring_all } }
+    @retired_stream_bell.ring_all
     @stream_watchers.clear
   end
 
@@ -641,6 +645,12 @@ pub class QuicCore
     table = @stream_table
     record = table ? table.stream(id) : nil
     record ? record.stop_code : nil
+  end
+
+  def stream_retired?(id : UInt64) : Bool
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    !!(record && record.retired)
   end
 
   # A reset or an acknowledged FIN leaves no application bytes outstanding.
@@ -701,7 +711,7 @@ pub class QuicCore
     end
 
     def test_tracked_stream_ids : Int32
-      @stream_ids.size
+      @stream_ids.size + @stream_bells.size
     end
   {% end %}
 
@@ -757,7 +767,7 @@ pub class QuicCore
     table = @stream_table
     return QuicError.new("missing stream limits", QuicError::INTERNAL_ERROR) unless table
     id = table.accept_next
-    remember_stream(id) if id
+    remember_stream(id) if id && !stream_retired?(id)
     id
   end
 

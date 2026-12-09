@@ -214,7 +214,7 @@ pub class QuicConnection
       opened = @core.open_stream(bidi)
       return opened if opened.is_a?(QuicError)
       if opened.is_a?(UInt64)
-        @stream_ids[opened] = true
+        @stream_ids[opened] = true unless @core.stream_retired?(opened)
         bell.ring
         return QuicStream.new(self, opened)
       end
@@ -234,7 +234,7 @@ pub class QuicConnection
       accepted = @core.accept_stream
       return accepted if accepted.is_a?(QuicError)
       if accepted.is_a?(UInt64)
-        @stream_ids[accepted] = true
+        @stream_ids[accepted] = true unless @core.stream_retired?(accepted)
         bell.ring
         return QuicStream.new(self, accepted)
       end

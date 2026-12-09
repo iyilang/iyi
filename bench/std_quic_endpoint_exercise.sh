@@ -215,6 +215,42 @@ else
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" full-iyi1 --peer "$WORK/quic-endpoint-peer"
   "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" full-iyi3 --peer "$WORK/quic-endpoint-peer"
 
+  # N1 loses retransmission. The handshake must finish, a stream must make
+  # partial progress, and the full echo must remain incomplete after a loss.
+  # N3 sends past peer credit; aioquic must report FLOW_CONTROL_ERROR.
+  mkdir -p "$WORK/n1/std" "$WORK/n3/std"
+  python3 - "$REPO/src/std/quic_core.iyi" "$WORK/n1/std/quic_core.iyi" "$WORK/n3/std/quic_core.iyi" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+start = '  private def requeue_lost(packet : SentPacket) : Nil\n'
+end = '  def service(now : Int64) : Nil\n'
+if source.count(start) != 1 or source.count(end) != 1:
+    raise SystemExit('N1 requeue mutation site missing or ambiguous')
+first = source.index(start)
+last = source.index(end, first)
+Path(sys.argv[2]).write_text(source[:first] + start + '    nil\n  end\n\n' + source[last:])
+
+broken = source
+for old, new in (
+    ('credit = table.write_credit(id)', 'credit = VarInt::MAX - record.send_highest'),
+    ('error = table.reserve_write(id, last)', 'error = nil.as(QuicError?)'),
+):
+    if broken.count(old) != 1:
+        raise SystemExit('N3 credit mutation site missing or ambiguous: ' + old)
+    broken = broken.replace(old, new)
+Path(sys.argv[3]).write_text(broken)
+PY
+  for name in n1 n3; do
+    IYI_PATH="$WORK/$name${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/$name-peer" "$REPO/bench/fixtures/quic_endpoint_peer.iyi" >"$WORK/$name.build.log" 2>&1 || {
+      echo "$name peer build failed"
+      tail -40 "$WORK/$name.build.log"
+      exit 1
+    }
+    "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" "negative-$name" --peer "$WORK/$name-peer"
+  done
+
   mkdir -p "$WORK/no-padding/std"
   python3 - "$REPO/src/std/quic_core.iyi" "$WORK/no-padding/std/quic_core.iyi" <<'PY'
 from pathlib import Path

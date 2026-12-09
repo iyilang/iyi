@@ -265,7 +265,7 @@ async def relay_selftest():
 
         server = await serve("127.0.0.1", 0, configuration=server_config, create_protocol=protocol, stream_handler=stream_handler)
         server_addr = server._transport.get_extra_info("sockname")
-        transport, relay, relay_addr = await open_relay(server_addr, {"H1", "H2", "D1"})
+        transport, relay, relay_addr = await open_relay(server_addr, {"H1", "H2", "D1", "R1"})
         try:
             async with connect(relay_addr[0], relay_addr[1], configuration=client_config) as client:
                 reader, writer = await client.create_stream()
@@ -285,6 +285,7 @@ async def relay_selftest():
                 actual = relay.drops["d1_" + direction]
                 assert expected == 12 and actual == expected, relay.report()
                 assert relay.d1_indices[direction] == [20 + 13 * n for n in range(1, 13)], relay.d1_indices
+                assert 0 < relay.reordered[direction] <= 12, relay.report()
             print(json.dumps({"scenario": "selftest", "aioquic": aioquic.__version__, **relay.report()}, sort_keys=True), flush=True)
         finally:
             transport.close()
@@ -535,7 +536,7 @@ def check_loss_stats(stats, client):
         assert stats["pto_count"] >= 1 or stats["crypto_retransmit_bytes"] > 0, stats
 
 
-async def full_s1(peer, loss=True):
+async def full_s1(peer, loss=True, negative=None):
     with tempfile.TemporaryDirectory(prefix="iyi-quic-full-s1-") as tmp:
         root, cert, key = write_certificates(tmp)
         server_config, _ = configs(root, cert, key)
@@ -543,6 +544,7 @@ async def full_s1(peer, loss=True):
         server_config.max_data = 65536
         observer = Observer()
         echoed = {}
+        received_sizes = {}
         tasks = []
 
         async def echo_stream(reader, writer):
@@ -550,6 +552,7 @@ async def full_s1(peer, loss=True):
             data = bytearray()
             while chunk := await reader.read(8192):
                 data.extend(chunk)
+                received_sizes[stream_id] = len(data)
                 writer.write(chunk)
                 await writer.drain()
             writer.write_eof()
@@ -587,8 +590,29 @@ async def full_s1(peer, loss=True):
                 peer, "client", address[0], str(address[1]), "localhost", str(root), "12000", "classic", "full1",
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
-            raw_stdout, raw_stderr = await process.communicate()
+            first = await process.stdout.readline()
+            assert first.strip() == b"HANDSHAKE", f"handshake did not complete: {first!r}"
+            communication = asyncio.create_task(process.communicate())
+            if negative == "n1":
+                try:
+                    raw_stdout, raw_stderr = await asyncio.wait_for(asyncio.shield(communication), timeout=15)
+                except asyncio.TimeoutError:
+                    assert observer.handshakes and relay.drops["d1_client"] > 0, relay.report()
+                    count = received_sizes.get(0, 0)
+                    assert 0 < count < 524288, f"N1 did not reach a partially received stream: {received_sizes}"
+                    process.kill()
+                    await communication
+                    print(json.dumps({"scenario": "N1", "failure": "echo incomplete", "server_received": count, **relay.report()}, sort_keys=True), flush=True)
+                    return
+                raise AssertionError(f"N1 did not stall the echo: {raw_stdout!r} {raw_stderr!r}")
+            raw_stdout, raw_stderr = await communication
             stdout, stderr = raw_stdout.decode(errors="replace"), raw_stderr.decode(errors="replace")
+            if negative == "n3":
+                await asyncio.wait_for(observer.terminated.wait(), timeout=5)
+                code = observer.terminations[0].error_code
+                assert process.returncode != 0 and code == 0x3, f"N3 did not provoke FLOW_CONTROL_ERROR: {code} {stdout} {stderr}"
+                print(json.dumps({"scenario": "N3", "failure": "peer closed 0x3", "peer_error_code": code, **relay.report()}, sort_keys=True), flush=True)
+                return
             assert process.returncode == 0, f"iyi full S1 failed: {stdout}\n{stderr}"
             result = transfers(stdout)
             check_full_transfers(result, "bidi", "full1")
@@ -760,7 +784,7 @@ def main():
         "iyi-client-loss-hybrid", "iyi-client-untrusted", "iyi-client-no-padding",
         "iyi-server", "iyi-server-loss", "iyi-client-stream",
         "iyi-client-retry-stream", "iyi-server-stream", "full-s1", "full-s3",
-        "full-iyi1", "full-iyi3",
+        "full-iyi1", "full-iyi3", "negative-n1", "negative-n3",
     ])
     parser.add_argument("--peer")
     parser.add_argument("--no-loss", action="store_true")
@@ -772,6 +796,8 @@ def main():
             parser.error("--peer is required for interoperability")
         if args.mode == "full-s1":
             run = full_s1(args.peer, not args.no_loss)
+        elif args.mode in ("negative-n1", "negative-n3"):
+            run = full_s1(args.peer, True, args.mode[-2:])
         elif args.mode == "full-s3":
             run = full_s3(args.peer, not args.no_loss)
         elif args.mode in ("full-iyi1", "full-iyi3"):

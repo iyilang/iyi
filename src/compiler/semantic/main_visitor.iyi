@@ -2031,8 +2031,9 @@ pub class MainVisitor < TypeNodeHost
       end
       return message
     end
-    # `!` hands the error to the caller, so the enclosing def's declared type needs room for it.
-    if construct == "!" && (enclosing = @current_def)
+    # `!` hands the error to the caller, so the enclosing def's declared type needs room for it. In a
+    # captured block or a proc literal, hosted's typed def is the proc's own (@jump_proc here).
+    if construct == "!" && (enclosing = @jump_proc || @current_def)
       if restriction = enclosing.return_type
         declared = return_contract(restriction, @scope, enclosing)
         declared_members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
@@ -3227,6 +3228,14 @@ pub class MainVisitor < TypeNodeHost
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
     type_node_system(@program)
+    # Hosted main_visitor.cr 474-484: an instance or class variable's type is declared in the type's body,
+    # never in a def's.
+    if @current_def && node.var.is_a?(InstanceVar)
+      return refuse(node, "declaring the type of an instance variable must be done at the class level")
+    end
+    if @current_def && node.var.is_a?(ClassVar)
+      return refuse(node, "declaring the type of a class variable must be done at the class level")
+    end
     if (target = node.var).is_a?(Var) && local_already_declared?(target.as(Var).name, node)
       return refuse(node, "variable '#{target.as(Var).name}' already declared")
     end

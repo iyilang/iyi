@@ -390,6 +390,9 @@ end
 
 pub abstract class ModuleType < NamedType
   property iyi_unit : Bool = false
+  # The names this unit marked `pub` in any of their declarations (hosted ModuleType#exported_names,
+  # types.cr 1121-1128): add-only, so an unmarked reopening of a `pub` type does not take it back.
+  getter exported_names : Set(String) = Set(String).new
   getter defs : Hash(String, Array(Def))
   getter parents : Array(Type)
   getter including_types : Array(Type)
@@ -2894,6 +2897,18 @@ pub class SemanticProgram < NonGenericModuleType
           return message
         end
       end
+    elsif node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      if inputs = notation.inputs
+        inputs.each do |input|
+          if message = not_generic_error?(input, scope)
+            return message
+          end
+        end
+      end
+      if output = notation.output
+        return not_generic_error?(output, scope)
+      end
     end
     nil
   end
@@ -3697,21 +3712,25 @@ pub class SemanticProgram < NonGenericModuleType
 
   # Hosted CleanupTransformer#transform(ClassDef) (cleanup_transformer.cr 291) looks every class's
   # name up from its node's type, Nil, whose namespace is the program: past the program's own types,
-  # that lookup reaches the imports of an entry file with no module header, which are the program's
+  # that lookup reaches the imports of every file with no module header, which are the program's
   # (path_lookup.cr 163-166). So a name two of those imports export is ambiguous there once any class
   # anywhere is written with it, even when nothing uses the name (path_lookup.cr 195-222).
   def check_class_def_names : Nil
-    return if @entry_file.empty?
-    entry = normalize_path(@entry_file)
-    return if @loaded_units.has_key?(entry)
-    imports = @file_imports[@entry_file]? || @file_imports[entry]?
-    return if imports.nil?
-    saved = @current_imports
-    @current_imports = imports.as(Hash(String, Type))
     @class_def_heads.each do |name|
-      imported_type?(name) unless @types.has_key?(name)
+      next if @types.has_key?(name)
+      exporters = [] of Type
+      @file_imports.each do |file, imports|
+        next if @loaded_units.has_key?(normalize_path(file))
+        [imports[name]?, imports["#{name}:ambiguous"]?].each do |found|
+          if found && !exporters.any? { |seen| seen.object_id == found.object_id }
+            exporters << found
+          end
+        end
+      end
+      if exporters.size > 1
+        raise "'#{name}' is ambiguous here: it is exported by both #{import_unit_name(exporters[0])} and #{import_unit_name(exporters[1])}. Qualify it, or narrow one of the imports' name lists."
+      end
     end
-    @current_imports = saved
     nil
   end
 
@@ -4420,7 +4439,9 @@ pub class TopLevelVisitor < Visitor
       names.each do |name|
         found = unit.as(ModuleType).types[name]?
         if found
-          add_imported_type(name, found.as(Type))
+          # Hosted lookup_using_path_item (path_lookup.cr 195-222) skips a private match: a `pub` type its unit
+          # reopened without `pub` is imported without refusal and found by no lookup.
+          add_imported_type(name, found.as(Type)) unless found.private?
         else
           # A lowercase name is a def the file declares (`import a/b::{refuse_port}`):
           # the calls slice resolves calls to it, so the pass records it here.
@@ -4434,14 +4455,14 @@ pub class TopLevelVisitor < Visitor
       end
     end
     # `import a/b::*` brings every name the unit exports (hosted UsingDecl with no name
-    # list: UsingModule#exports? answers each `pub` name). An unexported declaration is
-    # private here (iyi_unexported?), so it stays the unit's own.
+    # list: UsingModule#exports? answers each `pub` name, exported_type?) that a lookup finds
+    # (not private, path_lookup.cr 195-222).
     if node.glob
       if unit.nil?
         refuse_port("import '#{written}::*' names types of a file that is still being read")
       end
       unit.as(ModuleType).types.each do |name, found|
-        add_imported_type(name, found) unless found.private?
+        add_imported_type(name, found) if exported_type?(unit.as(ModuleType), name, found) && !found.private?
       end
       unit.as(ModuleType).defs.each do |name, defs|
         public_defs = defs.reject { |d| d.visibility == Visibility::Private }
@@ -4450,6 +4471,22 @@ pub class TopLevelVisitor < Visitor
       unit.as(ModuleType).macros.each_key { |name| import_macro(unit.as(ModuleType), name) }
     end
     false
+  end
+
+  # Hosted Type#exported_name? (types.cr 1121-1136) for a type: a unit exports the names any of
+  # their declarations marked `pub` (record_export, an add-only set), so a later unmarked reopening
+  # of a `pub` type keeps it exported, and a `module` (never recorded) is not. Outside a unit, a
+  # type is reachable unless it is private.
+  def exported_type?(unit : ModuleType, name : String, found : Type) : Bool
+    return unit.exported_names.includes?(name) if unit.iyi_unit
+    !found.private?
+  end
+
+  # Hosted record_export (top_level_visitor.cr 681-688): `pub` on a declaration in a unit adds its
+  # name to the unit's exports.
+  def record_export(scope : ModuleType, name : String, visibility : Visibility?) : Nil
+    scope.exported_names.add(name) if scope.iyi_unit && visibility == Visibility::Public
+    nil
   end
 
   # Hosted visit(UsingDecl) (top_level_visitor.cr 447-465, R-2b): a selective import of names the module
@@ -4463,7 +4500,7 @@ pub class TopLevelVisitor < Visitor
       exported = false
       if found = unit.types[name]?
         declared = true
-        exported = true unless found.private?
+        exported = true if exported_type?(unit, name, found)
       end
       if defs = unit.defs[name]?
         declared = true
@@ -4756,6 +4793,7 @@ pub class TopLevelVisitor < Visitor
     if vis = node.visibility
       type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       type.visibility = Visibility::Private
     end
@@ -5026,6 +5064,7 @@ pub class TopLevelVisitor < Visitor
     if vis = node.visibility
       type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       type.visibility = Visibility::Private
     end
@@ -6516,6 +6555,7 @@ pub class TopLevelVisitor < Visitor
     if vis = node.visibility
       enum_type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       enum_type.visibility = Visibility::Private
     end
@@ -6961,6 +7001,7 @@ pub class TopLevelVisitor < Visitor
     if vis = node.visibility
       alias_type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       alias_type.visibility = Visibility::Private
     end
@@ -7213,6 +7254,7 @@ pub class TopLevelVisitor < Visitor
       if vis = node.visibility
         const.visibility = vis
       end
+      record_export(scope, name, node.visibility)
       if iyi_unexported?(scope, node.visibility)
         const.visibility = Visibility::Private
       end

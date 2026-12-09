@@ -949,6 +949,7 @@ bench/fixtures/pipeline_captured_yield.iyi
 bench/fixtures/pipeline_check_alias_not_generic.iyi
 bench/fixtures/pipeline_check_bang_no_error.iyi
 bench/fixtures/pipeline_check_exports/lib.iyi
+bench/fixtures/pipeline_check_exports/reopen.iyi
 bench/fixtures/pipeline_check_import_clash.iyi
 bench/fixtures/pipeline_check_import_unexported.iyi
 bench/fixtures/pipeline_check_or_no_error.iyi
@@ -970,6 +971,7 @@ bench/fixtures/pipeline_import_leaf_b.iyi
 bench/fixtures/pipeline_import_middle.iyi
 bench/fixtures/pipeline_import_missing.iyi
 bench/fixtures/pipeline_import_nested.iyi
+bench/fixtures/pipeline_import_reopened_pub.iyi
 bench/fixtures/pipeline_link_fun_annotation.iyi
 bench/fixtures/pipeline_link_fun_raises.iyi
 bench/fixtures/pipeline_link_library.iyi

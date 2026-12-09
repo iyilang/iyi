@@ -1,7 +1,8 @@
 module pipeline_check_import_unexported
 
 # Broken: a selective import names a class its module declares without `pub` (hosted top_level_visitor.cr
-# visit(UsingDecl), R-2b), even though nothing below uses it.
-import pipeline_check_exports/lib::{Inner, open_one}
+# visit(UsingDecl), R-2b), and a `module` its module declares, which is never exported, even though nothing
+# below uses either.
+import pipeline_check_exports/lib::{Inner, Util, open_one}
 
 puts open_one

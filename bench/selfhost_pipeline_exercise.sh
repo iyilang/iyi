@@ -1347,7 +1347,7 @@ while IFS='|' read -r bad text; do
 done <<'UNUSED_CHECKS'
 pipeline_check_alias_not_generic|Int32 is not a generic type, it's a struct
 pipeline_check_private_trait|can't apply visibility modifier
-pipeline_check_import_unexported|PipelineCheckExports::Lib does not export `Inner`. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)
+pipeline_check_import_unexported|PipelineCheckExports::Lib does not export `Inner`, `Util`. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)
 pipeline_check_import_clash|'Shape' is ambiguous here: it is exported by both ImportClash::Left and ImportClash::Right. Qualify it, or narrow one of the imports' name lists.
 pipeline_check_or_no_error|`.or` has no error to recover: no member of Int32 implements `Error`. `.or` is for a union with an error member — see SPEC.md III.1.3
 pipeline_check_bang_no_error|`!` has no error to propagate: no member of Int32 implements `Error`. `!` is for a union with an error member — see SPEC.md III.1
@@ -1360,13 +1360,29 @@ prove_mutation "a visibility modifier applies to anything" "$REPO/src/compiler/s
   after_typing_mutation_check pipeline_check_private_trait "can't apply visibility modifier" || status=1
 prove_mutation "a selective import reaches a name its module does not export" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if unexported.empty?' '    return' -- \
-  after_typing_mutation_check pipeline_check_import_unexported 'PipelineCheckExports::Lib does not export `Inner`.' || status=1
+  after_typing_mutation_check pipeline_check_import_unexported 'PipelineCheckExports::Lib does not export `Inner`, `Util`.' || status=1
 prove_mutation "a class's name is not looked up from the program" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      imported_type?(name) unless @types.has_key?(name)' '      nil' -- \
+  '      if exporters.size > 1' '      if false' -- \
   after_typing_mutation_check pipeline_check_import_clash "'Shape' is ambiguous here" || status=1
 prove_mutation "\`!\` and \`.or\` on a value with no error member are typed as any other" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      verb = construct == "!" ? "propagate" : "recover"' '      return nil' -- \
   after_typing_mutation_check pipeline_check_bang_no_error '`!` has no error to propagate' || status=1
+# A type its unit writes `pub` once and reopens without `pub` stays exported (hosted's add-only exported names,
+# types.cr 1121-1136): the selective import of pipeline_import_reopened_pub builds on both.
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_import_reopened_pub.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_import_reopened_pub.iyi" > "$WORK/pipeline_import_reopened_pub.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_import_reopened_pub"
+  cat "$WORK/pipeline_import_reopened_pub.hosted"
+  status=1
+elif port_builds_fixture "$WORK/tool$EXE" pipeline_import_reopened_pub "does not export"; then
+  echo "  pipeline_import_reopened_pub built by hosted and native"
+else
+  echo "  FAIL: the port did not build pipeline_import_reopened_pub"
+  status=1
+fi
+prove_mutation "a unit's exports are its types that are not private" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return unit.exported_names.includes?(name) if unit.iyi_unit' '    return !found.private? if unit.iyi_unit' -- \
+  builds_mutation_check pipeline_import_reopened_pub "does not export \`Shown\`, \`Mode\`" || status=1
 # Instance and class variables declared with a Pointer type and never read or written hold no value the unsafe check
 # refuses (hosted types the declaration Nil and leaves its `@p` or `@@p` untyped, main_visitor.cr 474-492): both
 # build pipeline_unsafe_ivar_decl. Each mutation reads one of the two declarations as a value again.

@@ -9,3 +9,9 @@ end
 pub def open_one : Int32
   Inner.new.v + 1
 end
+
+module Util
+  def self.one : Int32
+    1
+  end
+end

@@ -390,6 +390,9 @@ end
 
 pub abstract class ModuleType < NamedType
   property iyi_unit : Bool = false
+  # The names this unit marked `pub` in any of their declarations (hosted ModuleType#exported_names,
+  # types.cr 1121-1128): add-only, so an unmarked reopening of a `pub` type does not take it back.
+  getter exported_names : Set(String) = Set(String).new
   getter defs : Hash(String, Array(Def))
   getter parents : Array(Type)
   getter including_types : Array(Type)
@@ -2874,6 +2877,48 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
+  # Hosted TypeLookup#lookup_generic (type_lookup.cr 310): a written generic whose base is not a
+  # generic type, `Int32(String)`, raises "Int32 is not a generic type, it's a struct" where it is
+  # looked up, and TypeDeclarationVisitor#visit(Alias) looks every alias's value up. The declaration
+  # pass's lookup answers such a node with its base, so an alias nothing uses read as Int32. The
+  # message of the first such node, base before arguments and union members in order, as hosted
+  # meets them; nil when there is none.
+  def not_generic_error?(node : ASTNode, scope : ModuleType) : String?
+    if node.is_a?(Generic)
+      g = node.as(Generic)
+      if base = lookup_type_node?(g.name, scope)
+        base_type = remove_alias(base)
+        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)
+          return "#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}"
+        end
+      end
+      g.type_vars.each do |arg|
+        if message = not_generic_error?(arg, scope)
+          return message
+        end
+      end
+    elsif node.is_a?(Union)
+      node.as(Union).types.each do |member|
+        if message = not_generic_error?(member, scope)
+          return message
+        end
+      end
+    elsif node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      if inputs = notation.inputs
+        inputs.each do |input|
+          if message = not_generic_error?(input, scope)
+            return message
+          end
+        end
+      end
+      if output = notation.output
+        return not_generic_error?(output, scope)
+      end
+    end
+    nil
+  end
+
   # iyi: the declaration pass resolves a generic type node to its base only, since no type system is
   # installed while the program is declared. Installing one (TypeSystem.new) calls this to resolve the
   # lib funs again through it, in the scope and imports of the file that declared each one, so
@@ -4312,10 +4357,29 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted top_level_visitor.cr 2622-2657: a visibility modifier applies to a def, a type, a
+  # constant, a macro or a macro call; on anything else (a `trait`, an `impl`, a `fun`) it is
+  # refused, after what it modifies is visited.
   def visit(node : VisibilityModifier) : Bool
     node.exp.visibility = node.modifier
     node.exp.accept(self)
-    false
+    exp = node.exp
+    is_private = node.modifier == Visibility::Private
+    if exp.is_a?(ClassDef) || exp.is_a?(ModuleDef) || exp.is_a?(EnumDef) || exp.is_a?(Alias) || exp.is_a?(LibDef)
+      return false if is_private
+      raise("can only use 'private' for types")
+    elsif exp.is_a?(Assign)
+      if exp.as(Assign).target.is_a?(Path)
+        return false if is_private
+        raise("can only use 'private' for constants")
+      end
+    elsif exp.is_a?(Def) || exp.is_a?(Call)
+      return false
+    elsif exp.is_a?(Macro)
+      return false if is_private
+      raise("can only use 'private' for macros")
+    end
+    raise("can't apply visibility modifier")
   end
 
   # A `require "./x"` reads that file, relative to this one, as the hosted pass
@@ -4353,10 +4417,13 @@ pub class TopLevelVisitor < Visitor
       if unit.nil?
         refuse_port("import '#{written}' names types of a file that is still being read")
       end
+      check_import_exports(unit.as(ModuleType), names)
       names.each do |name|
         found = unit.as(ModuleType).types[name]?
         if found
-          add_imported_type(name, found.as(Type))
+          # Hosted lookup_using_path_item (path_lookup.cr 195-222) skips a private match: a `pub` type its unit
+          # reopened without `pub` is imported without refusal and found by no lookup.
+          add_imported_type(name, found.as(Type)) unless found.private?
         else
           # A lowercase name is a def the file declares (`import a/b::{refuse_port}`):
           # the calls slice resolves calls to it, so the pass records it here.
@@ -4370,14 +4437,14 @@ pub class TopLevelVisitor < Visitor
       end
     end
     # `import a/b::*` brings every name the unit exports (hosted UsingDecl with no name
-    # list: UsingModule#exports? answers each `pub` name). An unexported declaration is
-    # private here (iyi_unexported?), so it stays the unit's own.
+    # list: UsingModule#exports? answers each `pub` name, exported_type?) that a lookup finds
+    # (not private, path_lookup.cr 195-222).
     if node.glob
       if unit.nil?
         refuse_port("import '#{written}::*' names types of a file that is still being read")
       end
       unit.as(ModuleType).types.each do |name, found|
-        add_imported_type(name, found) unless found.private?
+        add_imported_type(name, found) if exported_type?(unit.as(ModuleType), name, found) && !found.private?
       end
       unit.as(ModuleType).defs.each do |name, defs|
         public_defs = defs.reject { |d| d.visibility == Visibility::Private }
@@ -4386,6 +4453,50 @@ pub class TopLevelVisitor < Visitor
       unit.as(ModuleType).macros.each_key { |name| import_macro(unit.as(ModuleType), name) }
     end
     false
+  end
+
+  # Hosted Type#exported_name? (types.cr 1121-1136) for a type: a unit exports the names any of
+  # their declarations marked `pub` (record_export, an add-only set), so a later unmarked reopening
+  # of a `pub` type keeps it exported, and a `module` (never recorded) is not. Outside a unit, a
+  # type is reachable unless it is private.
+  def exported_type?(unit : ModuleType, name : String, found : Type) : Bool
+    return unit.exported_names.includes?(name) if unit.iyi_unit
+    !found.private?
+  end
+
+  # Hosted record_export (top_level_visitor.cr 681-688): `pub` on a declaration in a unit adds its
+  # name to the unit's exports.
+  def record_export(scope : ModuleType, name : String, visibility : Visibility?) : Nil
+    scope.exported_names.add(name) if scope.iyi_unit && visibility == Visibility::Public
+    nil
+  end
+
+  # Hosted visit(UsingDecl) (top_level_visitor.cr 447-465, R-2b): a selective import of names the module
+  # declares and does not mark `pub` is refused where the import is written, every such name in one
+  # sentence. A name the module does not declare at all keeps its own refusal below.
+  def check_import_exports(unit : ModuleType, names : Array(String)) : Nil
+    return unless unit.iyi_unit
+    unexported = [] of String
+    names.each do |name|
+      declared = false
+      exported = false
+      if found = unit.types[name]?
+        declared = true
+        exported = true if exported_type?(unit, name, found)
+      end
+      if defs = unit.defs[name]?
+        declared = true
+        defs.each { |d| exported = true unless d.visibility == Visibility::Private }
+      end
+      if list = unit.macros[name]?
+        declared = true
+        list.each { |item| exported = true unless iyi_unexported?(unit, item.visibility) }
+      end
+      return unless declared
+      unexported << name unless exported
+    end
+    return if unexported.empty?
+    raise("#{unit.to_s} does not export #{unexported.map { |name| "`#{name}`" }.join(", ")}. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)")
   end
 
   # The modules whose exported macro of each name this file imported (hosted
@@ -4660,9 +4771,12 @@ pub class TopLevelVisitor < Visitor
     if loc = node.location
       type.add_location(loc)
     end
-    if vis = node.visibility
+    # Hosted sets a type private and never back (top_level_visitor.cr 231, 653, 2351): a `pub` reopening of a
+    # type its unit first declared unmarked leaves it private.
+    if (vis = node.visibility) && !type.private?
       type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       type.visibility = Visibility::Private
     end
@@ -4930,9 +5044,12 @@ pub class TopLevelVisitor < Visitor
     if loc = node.location
       type.add_location(loc)
     end
-    if vis = node.visibility
+    # Hosted sets a type private and never back (top_level_visitor.cr 231, 653, 2351): a `pub` reopening of a
+    # type its unit first declared unmarked leaves it private.
+    if (vis = node.visibility) && !type.private?
       type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       type.visibility = Visibility::Private
     end
@@ -6420,9 +6537,12 @@ pub class TopLevelVisitor < Visitor
     if loc = node.location
       enum_type.add_location(loc)
     end
-    if vis = node.visibility
+    # Hosted sets a type private and never back (top_level_visitor.cr 231, 653, 2351): a `pub` reopening of a
+    # type its unit first declared unmarked leaves it private.
+    if (vis = node.visibility) && !enum_type.private?
       enum_type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       enum_type.visibility = Visibility::Private
     end
@@ -6868,6 +6988,7 @@ pub class TopLevelVisitor < Visitor
     if vis = node.visibility
       alias_type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       alias_type.visibility = Visibility::Private
     end
@@ -7120,6 +7241,7 @@ pub class TopLevelVisitor < Visitor
       if vis = node.visibility
         const.visibility = vis
       end
+      record_export(scope, name, node.visibility)
       if iyi_unexported?(scope, node.visibility)
         const.visibility = Visibility::Private
       end

@@ -142,6 +142,9 @@ def validate_aliases(program : SemanticProgram, root : NamedType, seen : Set(UIn
           program.current_imports = program.file_imports[filename]? || program.file_imports[normalize_path(filename)]? || saved
         end
       end
+      if message = program.not_generic_error?(written.value, written.namespace || program)
+        raise message
+      end
       program.remove_alias(written)
       program.current_imports = saved
     elsif type.is_a?(NamedType)

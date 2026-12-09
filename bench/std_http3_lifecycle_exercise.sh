@@ -68,7 +68,7 @@ full() {
   if ! guard 900 "$WORK/$name.bin" "$WORK/pki" </dev/null >"$WORK/$name.out" 2>&1; then
     cat "$WORK/$name.out"; return 1
   fi
-  for section in 'F5 client' 'F5 server reset' 'F5 server timeout' 'F6 read' 'F29 QPACK' 'F13 server control' 'F13 server encoder' 'F13 client' 'F8' 'F1 rejected after head' 'F1 rejected before head' 'F1 fallback before head' 'F1 fallback after head' 'F2 close mapping' 'F2 idle close' 'F19 client uni limit' 'F19 server uni limit' 'F30 peer field limit'; do
+  for section in 'F5 client' 'F5 server reset' 'F5 server timeout' 'F6 read' 'F29 QPACK' 'F13 server control' 'F13 server encoder' 'F13 client' 'F8' 'F1 rejected after head' 'F1 rejected before head' 'F1 fallback before head' 'F1 fallback after head' 'F2 close mapping' 'F2 idle close' 'F19 client uni limit' 'F19 server uni limit' 'F30 peer field limit' 'F4 buffered' 'F4 stream_bodies' 'F4 disabled' 'F18 response timeout' 'F18 disabled' 'F32 header timeout' 'F32 handler panic' 'F33 response reset'; do
     if ! grep -qE "^${section}: .*: PASS$" "$WORK/$name.out"; then
       echo "$name: missing $section PASS"
       cat "$WORK/$name.out"
@@ -141,6 +141,26 @@ IYI_PATH="$WORK/broken-final${PSEP}$IYI_PATH" build broken-final || abort 'broke
 IYI_PATH="$WORK/broken-mapping${PSEP}$IYI_PATH" build broken-mapping || abort 'broken mapping build failed'
 start_job final negative broken-final reset-rejected-after 'F1 after head: REQUEST_REJECTED incorrectly marked unprocessed'
 start_job mapping negative broken-mapping close-mapping 'F2 mapping: transport close leaked into the application code'
+
+for name in request-deadline settle; do
+  mkdir -p "$WORK/broken-$name/std"
+  python3 - "$REPO/src/std/http3.iyi" "$WORK/broken-$name/std/http3.iyi" "$name" <<'PY' || abort "could not create broken $name copy"
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+name = sys.argv[3]
+if name == 'request-deadline':
+    old = '    nearest = request if request && (nearest.nil? || request < nearest)\n'
+else:
+    old = '    defer exchange.settle(Http3Error::REQUEST_CANCELLED)\n'
+if source.count(old) != 1:
+    raise SystemExit(name + ' mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, ''))
+PY
+  IYI_PATH="$WORK/broken-$name${PSEP}$IYI_PATH" build "broken-$name" || abort "broken $name build failed"
+done
+start_job request-deadline negative broken-request-deadline request-buffered 'F4 buffered: no request timeout reset 0x10c'
+start_job settle negative broken-settle settle-reset 'F33: response did not reset with 0x10c after the upload reset'
 
 status=0
 for name in "${JOBS[@]}"; do wait "${PIDS[$name]}" || status=1; done

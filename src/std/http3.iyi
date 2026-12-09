@@ -88,6 +88,7 @@ pub alias QuicCloseInfo = Std::QuicCore::QuicCloseInfo
 class H3Connection
   getter session : Http3Session
   getter transport : QuicConnection
+  getter settings : Http3Settings
   @probe_tasks : Int32
 
   def initialize(@transport : QuicConnection, @server : Bool, @settings : Http3Settings, @stats : Http3Stats)
@@ -118,6 +119,18 @@ class H3Connection
   def register(exchange : H3Exchange) : Nil
     @exchanges[exchange.id] = exchange
     @watchdog_bell.ring
+  end
+
+  def deadline_changed : Nil
+    @watchdog_bell.ring
+  end
+
+  def reject(stream : QuicStream, code : UInt64) : Nil
+    if stream.stop_code.nil? && stream.reset(code).nil?
+      bucket = Http3Stats.error_bucket(code)
+      @stats.resets_sent[bucket] = (@stats.resets_sent[bucket]? || 0_i64) + 1_i64
+    end
+    stream.stop_sending(code)
   end
 
   def forget(id : UInt64) : Nil
@@ -308,18 +321,15 @@ class H3Connection
     end
   end
 
-  # Rejects each request whose head is overdue, as REQUEST_REJECTED before any
-  # processing, and returns the milliseconds until the next head is due, or nil
-  # when none is pending.
+  # Expires the earliest due deadline and returns the wait until the next one.
   private def expire_heads : Int32?
     now = Time.monotonic.total_milliseconds.to_i64
     overdue = [] of H3Exchange
     pending = false
     nearest = 0_i64
     @exchanges.each do |_, exchange|
-      deadline = exchange.header_deadline
+      deadline = exchange.next_deadline
       next unless deadline
-      next unless exchange.head_pending?
       if deadline <= now
         overdue << exchange
       elsif !pending || deadline < nearest
@@ -327,7 +337,7 @@ class H3Connection
         nearest = deadline
       end
     end
-    overdue.each { |exchange| exchange.expire_head }
+    overdue.each { |exchange| exchange.expire_due(now) }
     return nil unless pending
     left = nearest - now
     left < 1_i64 ? 1 : left.to_i32
@@ -407,14 +417,16 @@ class H3Connection
         fail(message)
       else
         code = message.code || Http3Error::INTERNAL_ERROR
-        stream.reset(code)
-        stream.stop_sending(code)
+        reject(stream, code)
       end
       return
     end
-    exchange = H3Exchange.new(self, stream, message, Time.monotonic.total_milliseconds.to_i64 + @settings.header_timeout_ms.to_i64)
+    now = Time.monotonic.total_milliseconds.to_i64
+    request_deadline = @settings.request_timeout_ms > 0 ? now + @settings.request_timeout_ms.to_i64 : nil
+    exchange = H3Exchange.new(self, stream, message, now + @settings.header_timeout_ms.to_i64, request_deadline)
     register(exchange)
     defer forget(stream.id)
+    defer exchange.settle(Http3Error::REQUEST_CANCELLED)
     head = exchange.head
     if head.is_a?(Http3TooLarge)
       # A head too large gets 431. A trailer section refused after the head gets
@@ -586,24 +598,25 @@ class H3Exchange
   # When a server's request head must be complete, in monotonic milliseconds;
   # nil for a client's response.
   getter header_deadline : Int64?
+  getter request_deadline : Int64?
+  getter response_deadline : Int64?
+  getter body_sent : Int64
 
-  def initialize(@connection : H3Connection, @stream : QuicStream, @message : Http3Message, @header_deadline : Int64?)
+  def initialize(@connection : H3Connection, @stream : QuicStream, @message : Http3Message, @header_deadline : Int64?, @request_deadline : Int64? = nil)
     @id = @stream.id
     @heads = [] of Http3Head
     @pending = [] of UInt8
     @pending_offset = 0
     @too_large = false
     @too_large_trailers = false
-    @head_seen = false
     @ended = false
     @bell = QuicBell.new
     @failure = nil
+    @response_deadline = nil.as(Int64?)
+    @send_closed = false
+    @reset_sent = false
+    @body_sent = 0_i64
     @stream.notify(@bell)
-  end
-
-  # Whether the head is still to be read and no error has ended the exchange.
-  def head_pending? : Bool
-    !@head_seen && @failure.nil?
   end
 
   def wake : Nil
@@ -617,18 +630,62 @@ class H3Exchange
     reset(Http3Error::REQUEST_CANCELLED)
   end
 
-  def expire_head : Nil
+  def expire(code : UInt64, failure : Http3Error) : Nil
     return unless @failure.nil?
-    @failure = Http3Error.new(Http3Error::REQUEST_REJECTED, "the request head did not arrive within header_timeout_ms", false)
-    reset(Http3Error::REQUEST_REJECTED)
+    @failure = failure
+    reset(code)
   end
 
-  # A stream error resets the stream and stops the peer's sending on it. The
-  # session drops this id's state with it.
+  def next_deadline : Int64?
+    nearest = @header_deadline
+    request = @request_deadline
+    response = @response_deadline
+    nearest = request if request && (nearest.nil? || request < nearest)
+    nearest = response if response && (nearest.nil? || response < nearest)
+    nearest
+  end
+
+  def expire_due(now : Int64) : Nil
+    nearest = next_deadline
+    return unless nearest && nearest <= now
+    if @header_deadline == nearest
+      expire(Http3Error::REQUEST_REJECTED, Http3Error.new(Http3Error::REQUEST_REJECTED, "the request head did not arrive within header_timeout_ms", false))
+    elsif @request_deadline == nearest
+      expire(Http3Error::REQUEST_CANCELLED, Http3Error.new(Http3Error::REQUEST_CANCELLED, "the request did not arrive within request_timeout_ms", false))
+    else
+      expire(Http3Error::REQUEST_CANCELLED, Http3Error.new(Http3Error::REQUEST_CANCELLED, "no final response within response_timeout_ms", false))
+    end
+  end
+
+  def arm_response(ms : Int32) : Nil
+    return if ms <= 0 || @message.final_seen? || @failure
+    @response_deadline = Time.monotonic.total_milliseconds.to_i64 + ms.to_i64
+    @connection.deadline_changed
+  end
+
+  def settle(code : UInt64) : Nil
+    reset(code) unless @send_closed
+  end
+
+  # Reset the send side once and abandon the receive side.
   def reset(code : UInt64) : Nil
-    @stream.reset(code)
+    unless @reset_sent
+      if @stream.stop_code
+        @send_closed = true
+      elsif @stream.reset(code).nil?
+        @reset_sent = true
+        @send_closed = true
+        bucket = Http3Stats.error_bucket(code)
+        stats = @connection.session.stats
+        stats.resets_sent[bucket] = (stats.resets_sent[bucket]? || 0_i64) + 1_i64
+      end
+    end
     @stream.stop_sending(code)
     @connection.session.abandon(@id)
+    @header_deadline = nil
+    @request_deadline = nil
+    @response_deadline = nil
+    @connection.deadline_changed
     wake
     @connection.changed
   end
@@ -636,6 +693,10 @@ class H3Exchange
   # Stops the peer's sending on the stream, for an answer given before the body
   # was read or a body refused early, and stops this side receiving.
   def stop(code : UInt64) : Nil
+    @header_deadline = nil
+    @request_deadline = nil
+    @response_deadline = nil
+    @connection.deadline_changed
     @stream.stop_sending(code)
     @connection.session.abandon(@id)
     wake
@@ -678,20 +739,30 @@ class H3Exchange
       return result
     end
     result.each do |event|
-      @head_seen = true if event.is_a?(Http3Head) || event.is_a?(Http3TooLarge)
+      if event.is_a?(Http3Head) || event.is_a?(Http3TooLarge)
+        unless @header_deadline.nil?
+          @header_deadline = nil
+          @connection.deadline_changed
+        end
+      end
       if event.is_a?(Http3Head)
         @heads << event
       elsif event.is_a?(Http3Body)
         @pending.concat(event.bytes)
       elsif event.is_a?(Http3End)
         @ended = true
+        unless @request_deadline.nil?
+          @request_deadline = nil
+          @connection.deadline_changed
+        end
       elsif event.is_a?(Http3TooLarge)
         @too_large = true
         @too_large_trailers = event.trailers?
-        # A trailer section refused after the head: nothing more is read from it.
         if event.trailers?
           @connection.session.abandon(@id)
           @stream.stop_sending(Http3Error::NO_ERROR)
+          @request_deadline = nil
+          @connection.deadline_changed
         end
       end
     end
@@ -736,7 +807,13 @@ class H3Exchange
     while true
       queued = @heads.shift?
       if queued
-        return queued if queued.status == 0 || queued.status >= 200
+        if queued.status == 0 || queued.status >= 200
+          unless @response_deadline.nil?
+            @response_deadline = nil
+            @connection.deadline_changed
+          end
+          return queued
+        end
         next
       end
       return Http3TooLarge.new(@too_large_trailers) if @too_large
@@ -789,13 +866,16 @@ class H3Exchange
       sent = @stream.write(payload)
       return sent if sent.is_a?(Cancelled)
       return SocketError.layered("write an HTTP/3 answer", sent.message) if sent.is_a?(QuicError)
+      @body_sent = @body_sent + count.to_i64
       offset = offset + count
     end
     text.bytesize
   end
 
   def finish : QuicError?
-    @stream.finish
+    result = @stream.finish
+    @send_closed = true if result.nil?
+    result
   end
 end
 
@@ -1080,6 +1160,7 @@ pub class Http3Client
   # body: the response read reports the stream's error.
   private def send_body(exchange : H3Exchange, fields : Array(HeaderField), body : String | IyiIO) : Nil
     return unless exchange.write_head(fields).nil?
+    exchange.arm_response(@connection.settings.response_timeout_ms)
     if body.is_a?(String)
       exchange.write_body(body) unless body.empty?
     else

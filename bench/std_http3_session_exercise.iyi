@@ -311,6 +311,97 @@ def get_fields : Array(HeaderField)
   [HeaderField.new(":method", "GET"), HeaderField.new(":scheme", "https"), HeaderField.new(":path", "/")]
 end
 
+def static_head(fields : Array(HeaderField)) : Array(UInt8)
+  encoder = Encoder.new(0_u64)
+  frame(Http3Frames::HEADERS, as_array(encoder.encode(0_u64, fields)))
+end
+
+def test_request_errors : Nil
+  puts "== request stream error table"
+  request = static_head(get_fields)
+  response = static_head([HeaderField.new(":status", "200")])
+  interim = static_head([HeaderField.new(":status", "103")])
+  trailer = static_head([HeaderField.new("x-trailer", "done")])
+  data = frame(Http3Frames::DATA, [1_u8])
+  request_length = static_head(get_fields + [HeaderField.new("content-length", "10")])
+  nine = frame(Http3Frames::DATA, Array(UInt8).new(9, 97_u8))
+  bad_case = static_head(get_fields + [HeaderField.new("X-Bad", "value")])
+  bad_order = static_head(get_fields + [HeaderField.new("x-ok", "value"), HeaderField.new(":authority", "example")])
+  no_method = static_head([HeaderField.new(":scheme", "https"), HeaderField.new(":path", "/")])
+  duplicate_method = static_head(get_fields + [HeaderField.new(":method", "GET")])
+  bad_length = static_head(get_fields + [HeaderField.new("content-length", "10"), HeaderField.new("content-length", "11")])
+  invalid_length = static_head(get_fields + [HeaderField.new("content-length", "+1")])
+  pseudo_trailer = static_head([HeaderField.new(":path", "/again")])
+  uppercase_trailer = static_head([HeaderField.new("X-Bad", "value")])
+  cases = [
+    {"DATA before request head", true, data, Http3Error::FRAME_UNEXPECTED, true},
+    {"DATA before response head", false, data, Http3Error::FRAME_UNEXPECTED, true},
+    {"DATA after interim response", false, interim + data, Http3Error::FRAME_UNEXPECTED, true},
+    {"DATA after request trailers", true, request + trailer + data, Http3Error::FRAME_UNEXPECTED, true},
+    {"HEADERS after request trailers", true, request + trailer + trailer, Http3Error::FRAME_UNEXPECTED, true},
+    {"SETTINGS on request", true, frame(Http3Frames::SETTINGS, [] of UInt8), Http3Error::FRAME_UNEXPECTED, true},
+    {"GOAWAY on request", true, Http3Frames.id_frame(Http3Frames::GOAWAY, 0_u64), Http3Error::FRAME_UNEXPECTED, true},
+    {"MAX_PUSH_ID on request", true, Http3Frames.id_frame(Http3Frames::MAX_PUSH_ID, 0_u64), Http3Error::FRAME_UNEXPECTED, true},
+    {"CANCEL_PUSH on request", true, Http3Frames.id_frame(Http3Frames::CANCEL_PUSH, 0_u64), Http3Error::FRAME_UNEXPECTED, true},
+    {"HTTP/2 PRIORITY on request", true, frame(0x02_u64, [] of UInt8), Http3Error::FRAME_UNEXPECTED, true},
+    {"HTTP/2 PING on request", true, frame(0x06_u64, [] of UInt8), Http3Error::FRAME_UNEXPECTED, true},
+    {"HTTP/2 WINDOW_UPDATE on request", true, frame(0x08_u64, [] of UInt8), Http3Error::FRAME_UNEXPECTED, true},
+    {"HTTP/2 CONTINUATION on request", true, frame(0x09_u64, [] of UInt8), Http3Error::FRAME_UNEXPECTED, true},
+    {"PUSH_PROMISE at server", true, frame(Http3Frames::PUSH_PROMISE, [] of UInt8), Http3Error::FRAME_UNEXPECTED, true},
+    {"PUSH_PROMISE at client", false, frame(Http3Frames::PUSH_PROMISE, [] of UInt8), Http3Error::ID_ERROR, true},
+    {"truncated frame type at FIN", true, [0x40_u8], Http3Error::FRAME_ERROR, true},
+    {"truncated DATA at FIN", true, request + [0_u8, 3_u8, 1_u8], Http3Error::FRAME_ERROR, true},
+    {"FIN before request head", true, ([] of UInt8), Http3Error::REQUEST_INCOMPLETE, false},
+    {"FIN before final response", false, interim, Http3Error::REQUEST_INCOMPLETE, false},
+    {"uppercase request field", true, bad_case, Http3Error::MESSAGE_ERROR, false},
+    {"pseudo-header after regular field", true, bad_order, Http3Error::MESSAGE_ERROR, false},
+    {"request lacks method", true, no_method, Http3Error::MESSAGE_ERROR, false},
+    {"duplicate request method", true, duplicate_method, Http3Error::MESSAGE_ERROR, false},
+    {"conflicting content-length", true, bad_length, Http3Error::MESSAGE_ERROR, false},
+    {"invalid content-length", true, invalid_length, Http3Error::MESSAGE_ERROR, false},
+    {"content-length 10 with 9 bytes accepted", true, request_length + nine, Http3Error::MESSAGE_ERROR, false},
+    {"response lacks status", false, static_head([HeaderField.new("x", "y")]), Http3Error::MESSAGE_ERROR, false},
+    {"101 response", false, static_head([HeaderField.new(":status", "101")]), Http3Error::MESSAGE_ERROR, false},
+    {"pseudo-header in request trailers", true, request + pseudo_trailer, Http3Error::MESSAGE_ERROR, false},
+    {"uppercase in response trailers", false, response + uppercase_trailer, Http3Error::MESSAGE_ERROR, false},
+  ]
+  cases.each do |row|
+    session = Http3Session.new(row[1])
+    incoming = row[1] ? message(session.peer_bidi(0_u64), row[0]) : message(session.own_request(0_u64, false), row[0])
+    result = incoming.input(row[2], true)
+    check(result.is_a?(Http3Error), row[0])
+    if result.is_a?(Http3Error)
+      check(result.code == row[3] && result.connection == row[4], "#{row[0]}: wrong error or scope")
+      if row[4]
+        check(!session.failure.nil?, "#{row[0]}: connection error not sticky")
+      else
+        check(session.failure.nil?, "#{row[0]}: stream error closed connection")
+      end
+    end
+  end
+
+  limited = Http3Settings.new
+  limited.max_field_section_size = 16_u64
+  session = Http3Session.new(true, limited)
+  incoming = message(session.peer_bidi(0_u64), "oversize header frame")
+  too_big = events(incoming.input(Http3Frames.header(Http3Frames::HEADERS, 17_u64), false), "oversize header frame")
+  check(too_big.size == 1 && too_big[0].is_a?(Http3TooLarge), "oversize header frame accepted")
+  session = Http3Session.new(true, limited)
+  incoming = message(session.peer_bidi(0_u64), "oversize decoded section")
+  too_big = events(incoming.input(request, false), "oversize decoded section")
+  check(too_big.size == 1 && too_big[0].is_a?(Http3TooLarge), "oversize decoded fields accepted")
+
+  session = Http3Session.new(true)
+  incoming = message(session.peer_bidi(0_u64), "unknown frame")
+  unknown = frame(0x21_u64, Array(UInt8).new(1024 * 1024, 7_u8))
+  result = events(incoming.input(request + unknown + data, true), "1 MiB unknown frame")
+  body = [] of UInt8
+  result.each do |event|
+    body.concat(event.bytes) if event.is_a?(Http3Body)
+  end
+  check(body == [1_u8] && session.stats.unknown_frames == 1 && incoming.ended?, "1 MiB unknown frame was not skipped")
+end
+
 def test_basic_messages : Nil
   puts "== request and response messages"
   client, server = pair
@@ -408,6 +499,7 @@ def test_session_lifecycle : Nil
 end
 
 test_basic_messages
+test_request_errors
 test_session_lifecycle
 test_openings
 test_control_errors

@@ -43,6 +43,9 @@ build_and_run() {
 echo '== HTTP/3 session exercise'
 build_and_run plain session-plain || true
 for phrase in \
+  '== request and response messages' \
+  '== request stream error table' \
+  '== session lifecycle and GOAWAY' \
   '== openings and SETTINGS exchange' \
   '== control stream error table' \
   '== unidirectional stream error table' \
@@ -82,6 +85,35 @@ elif ! grep -qF 'control stream without SETTINGS accepted' "$WORK/broken.out"; t
   status=1
 else
   echo '  control stream without SETTINGS accepted: rejected as expected'
+fi
+
+echo '== negative control: content-length must match DATA'
+if ! python3 - "$REPO/src/std/http3_session.iyi" "$WORK/broken/std/http3_session.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = 'if expected && !@suppress_body_check && @received != expected'
+new = 'if false && expected && !@suppress_body_check && @received != expected'
+if source.count(old) != 1:
+    raise SystemExit('content-length mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+then
+  echo '  could not create broken copy'
+  status=1
+elif ! IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/length-broken" "$REPO/bench/std_http3_session_exercise.iyi" >"$WORK/length-broken.build.log" 2>&1; then
+  echo '  broken copy did not compile'
+  tail -30 "$WORK/length-broken.build.log"
+  status=1
+elif "$WORK/length-broken" </dev/null >"$WORK/length-broken.out" 2>&1; then
+  echo '  exercise accepted mismatched content-length'
+  status=1
+elif ! grep -qF 'content-length 10 with 9 bytes accepted' "$WORK/length-broken.out"; then
+  echo '  broken copy failed at the wrong assertion'
+  tail -30 "$WORK/length-broken.out"
+  status=1
+else
+  echo '  content-length 10 with 9 bytes accepted: rejected as expected'
 fi
 
 if [ "$status" -eq 0 ]; then

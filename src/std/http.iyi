@@ -838,7 +838,8 @@ pub class BodyReader
     @frames_id = id
   end
 
-  # A body supplied piece by piece, refused past *limit*.
+  # A body supplied piece by piece, refused past *limit*. The source
+  # answers at most the requested number of bytes.
   def self.pieces(limit : Int64, &source : Int32 -> String | HTTPError | Cancelled | SocketError) : BodyReader
     reader = BodyReader.new(nil, PIECES, 0_i64, limit)
     reader.on_pieces(source)
@@ -1125,6 +1126,9 @@ pub class BodyReader
       if @limit < @total
         return remember(HTTPError.new("body past #{@limit} bytes", 413))
       end
+      if got.bytesize > max
+        return remember(HTTPError.new("body source exceeds #{max} bytes"))
+      end
       got
     else
       @finished = true
@@ -1214,13 +1218,28 @@ end
 # A destination for body bytes supplied by another protocol.
 pub class BodySink
   @write : Proc(String, Int32 | Cancelled | SocketError)
+  @accepted : Int64 = 0_i64
 
   def initialize(&write : String -> Int32 | Cancelled | SocketError)
     @write = write
   end
 
   def write(text : String) : Int32 | Cancelled | SocketError
-    @write.call(text)
+    got = @write.call(text)
+    if got.is_a?(Int32)
+      if got >= 0 && got <= text.bytesize
+        @accepted += got.to_i64
+      end
+      if got != text.bytesize
+        return SocketError.layered("write a body", "sink accepted #{got} of #{text.bytesize} bytes")
+      end
+    end
+    got
+  end
+
+  # Bytes accepted by the sink, including framing.
+  protected def accepted : Int64
+    @accepted
   end
 end
 
@@ -1257,6 +1276,20 @@ pub class BodyWriter
     end
     raise "BodyWriter: a write after the body's end" if @done
     return nil if text.bytesize == 0
+    if sink = @socket.as?(BodySink)
+      if @deflater.nil?
+        before = sink.accepted
+        result = put(text)
+        accepted = sink.accepted - before
+        if @chunked
+          accepted -= HTTP.hex_text(text.bytesize.to_i64).bytesize.to_i64 + 2_i64
+          accepted = 0_i64 if accepted < 0_i64
+          accepted = text.bytesize.to_i64 if accepted > text.bytesize.to_i64
+        end
+        @written += accepted
+        return result
+      end
+    end
     @written = @written + text.bytesize.to_i64
     if deflater = @deflater
       return put(deflater.compress(text))

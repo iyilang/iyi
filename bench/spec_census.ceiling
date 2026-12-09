@@ -57,7 +57,7 @@ spec/compiler/parser/parser_spec.cr	178
 spec/compiler/parser/to_s_spec.cr	21
 spec/compiler/semantic/cast_spec.cr	1
 spec/compiler/semantic/doc_spec.cr	1
-spec/compiler/semantic/iyi_spec.cr	339
+spec/compiler/semantic/iyi_spec.cr	341
 spec/compiler/semantic/layout_fold_spec.cr	10
 spec/compiler/semantic/layout_fold_use_spec.cr	30
 spec/compiler/semantic/lib_spec.cr	1

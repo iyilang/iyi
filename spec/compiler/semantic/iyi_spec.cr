@@ -756,6 +756,29 @@ describe "Semantic: iyi" do
       assert_type("def g(n : Int64); n <= 1 ? 1_i64 : 2 * 1 * g(n - 1); end; g(5_i64)", inject_primitives: true, filename: "prog.iyi") { int64 }
     end
 
+    it "retypes both halves of a literal tree whose other operand's type settles later" do
+      assert_type(<<-CODE, inject_primitives: true, filename: "prog.iyi") { tuple_of([union_of(float64, int64), union_of(float64, int64)]) }
+        z = 1.5
+        y = 0.0
+        v = 0.0
+        i = 0
+        while i < 2
+          y = (1 + 2) * (3 + 4) * z
+          v = z + (1 + 2 - (3 * 4))
+          z = 3_000_000_000_i64
+          i += 1
+        end
+        {y, v}
+        CODE
+      assert_type("def g(n : Int64); n <= 1 ? 1_i64 : (1 + 1) * (1 + 0) * g(n - 1); end; g(5_i64)", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("def r(n : Int64); n <= 1 ? 1_i64 : (1) * (2) * r(n - 1); end; r(4_i64)", inject_primitives: true, filename: "prog.iyi") { int64 }
+    end
+
+    it "still refuses two literal trees whose widening does not fit" do
+      assert_error "x = 1_i64; (4000000000 * 4000000000) * (2 + 1) * x", "doesn't fit in an Int64",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
     it "refuses a literal tree whose division overflows, naming the value" do
       assert_error "x = 1_i64; x + (-9223372036854775808 // -1)",
         "`-9223372036854775808 // -1` is 9223372036854775808, which doesn't fit in an Int64, the type of the other operand of `+`",

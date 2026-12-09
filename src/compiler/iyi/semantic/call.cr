@@ -114,7 +114,7 @@ class Iyi::Call
     return if named_args.try &.any? &.value.type?.try &.no_return?
 
     return unless obj_and_args_types_set?
-    iyi_check_integer_operands
+    return unless iyi_check_integer_operands
 
     block = @block
 
@@ -155,21 +155,23 @@ class Iyi::Call
   # do, and so does a tree of them (`60 * 60 * secs`); a suffix is a type, so
   # `9_i64 * n` is two typed operands like any other pair, and two typed
   # operands are a compile error that names the conversion. A `.cr` file
-  # keeps the left operand's type.
-  private def iyi_check_integer_operands : Nil
-    return unless iyi_integer_rule?
+  # keeps the left operand's type. False while the call waits for a tree
+  # being retyped, which types it again once the tree is done.
+  private def iyi_check_integer_operands : Bool
+    return true unless iyi_integer_rule?
     obj = @obj.not_nil!
     arg = args.first
     obj_type = obj.type.remove_alias
     arg_type = arg.type.remove_alias
-    return if obj_type == arg_type
+    return true if obj_type == arg_type
     plain = obj_type.is_a?(IntegerType) && arg_type.is_a?(IntegerType)
-    return unless plain || obj_type.is_a?(UnionType) || arg_type.is_a?(UnionType)
+    return true unless plain || obj_type.is_a?(UnionType) || arg_type.is_a?(UnionType)
 
     obj_literal = iyi_unsuffixed_literal(obj)
     arg_literal = iyi_unsuffixed_literal(arg)
     unless obj_type.is_a?(IntegerType) && arg_type.is_a?(IntegerType)
-      return iyi_check_integer_union_operands(obj, obj_type, obj_literal, arg, arg_type)
+      iyi_check_integer_union_operands(obj, obj_type, obj_literal, arg, arg_type)
+      return true
     end
     # Two literals: the right one takes the left's type where it fits, so
     # `3000000000 * 2` and `2 * 3000000000` are both `Int64`.
@@ -177,13 +179,23 @@ class Iyi::Call
       iyi_adopt_integer_type(arg_literal, obj_type)
     elsif obj_literal
       iyi_adopt_integer_type(obj_literal, arg_type)
-    elsif (obj_tree = iyi_literal_tree?(obj)) != iyi_literal_tree?(arg)
+    elsif (obj_tree = iyi_literal_tree?(obj)) && iyi_literal_tree?(arg) && iyi_tree_literals(self).map(&.kind).uniq.size == 1
+      # Both halves of a tree being retyped (`iyi_retype_literal_tree`), one
+      # still in its old type: the retype sets every kind before any type, so
+      # the stale half is typed again next, and this call with it. Outside a
+      # retype a typed literal's type is its kind's, so two trees of one kind
+      # cannot differ in type here, and two trees of different kinds (whose
+      # widening did not fit, `(4000000000 * 4000000000) * (2 + 1)`) are
+      # still refused below.
+      return false
+    elsif obj_tree != iyi_literal_tree?(arg)
       # A tree typed before the other operand had a type (a recursive call,
       # a variable a loop widens) takes it now.
       obj_tree ? iyi_retype_literal_tree(obj, arg_type) : iyi_retype_literal_tree(arg, obj_type)
     else
       raise iyi_mixed_integer_message(obj, obj_type, arg, arg_type)
     end
+    true
   end
 
   # The operators whose result an integer operand's type decides, in an iyi
@@ -294,10 +306,10 @@ class Iyi::Call
     if error = iyi_literal_fit_error(tree, target)
       tree.raise "#{error}, the type of the other operand of `#{name}`"
     end
-    literals.each do |literal|
-      literal.kind = target.kind
-      literal.type = target
-    end
+    # Every kind before any type: a call between two halves of the tree is
+    # typed again as each type goes out, and waits while a half is stale.
+    literals.each &.kind=(target.kind)
+    literals.each &.type=(target)
   end
 
   private def iyi_tree_literals(node : ASTNode, into = [] of NumberLiteral) : Array(NumberLiteral)
@@ -407,9 +419,22 @@ class Iyi::Call
       return iyi_hint_fits?(node.obj.not_nil!, type) if node.name == "**"
       iyi_hint_fits?(node.obj.not_nil!, type) &&
         node.args.all? { |argument| iyi_hint_fits?(argument, type) } &&
-        !iyi_fold(node, type).nil?
+        (iyi_has_power?(node) || !iyi_fold(node, type).nil?)
     else
       iyi_literal_fit_error(node, type).nil?
+    end
+  end
+
+  # A step over a power does not fold, so only its parts are checked:
+  # `(2_i64 ** 3 + 1) * x`.
+  private def iyi_has_power?(node : ASTNode) : Bool
+    case node
+    when Expressions
+      node.expressions.any? { |expression| iyi_has_power?(expression) }
+    when Call
+      node.name == "**" || node.obj.try { |obj| iyi_has_power?(obj) } || node.args.any? { |argument| iyi_has_power?(argument) }
+    else
+      false
     end
   end
 

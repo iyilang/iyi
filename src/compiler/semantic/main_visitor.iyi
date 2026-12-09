@@ -7291,9 +7291,25 @@ pub class MainVisitor < TypeNodeHost
       return hint_fits?(obj, type) if call.name == "**"
       return false unless hint_fits?(obj, type)
       call.args.each { |argument| return false unless hint_fits?(argument, type) }
-      return !MathInterpreter.new(integer_kind(type)).interpret(node).is_a?(MathError)
+      return has_power?(node) || !MathInterpreter.new(integer_kind(type)).interpret(node).is_a?(MathError)
     end
     literal_fit_error(node, type).nil?
+  end
+
+  # Hosted Call#iyi_has_power?: a step over a power does not fold, so only its parts are checked.
+  def has_power?(node : ASTNode) : Bool
+    if node.is_a?(Expressions)
+      node.as(Expressions).expressions.each { |expression| return true if has_power?(expression) }
+      return false
+    end
+    return false unless node.is_a?(Call)
+    call = node.as(Call)
+    return true if call.name == "**"
+    if obj = call.obj
+      return true if has_power?(obj)
+    end
+    call.args.each { |argument| return true if has_power?(argument) }
+    false
   end
 
   # The prelude's integer types are named, as NumericAutocast reads them.

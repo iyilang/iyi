@@ -32,10 +32,34 @@ while round < 2
   round += 1
 end
 looped_type : Float64 | Int64 = looped
+# A tree with a tree on its right, retyped late: both halves take the type.
+widened_both = 1.5
+both = 0.0
+nested = 0.0
+round = 0
+while round < 2
+  both = (1 + 2) * (3 + 4) * widened_both
+  nested = widened_both + (1 + 2 - (3 * 4))
+  widened_both = 3_000_000_000_i64
+  round += 1
+end
+both_type : Float64 | Int64 = both
+nested_type : Float64 | Int64 = nested
 
 def doubled(n : Int64) : Int64
   n <= 1 ? 1_i64 : 2 * 1 * doubled(n - 1)
 end
 
 recursive : Int64 = doubled(5_i64)
-puts hours, hours_right, micros, negative, paren, small, alone, mask, left, right, tree_right, looped_type, recursive
+
+def doubled_halves(n : Int64) : Int64
+  n <= 1 ? 1_i64 : (1 + 1) * (1 + 0) * doubled_halves(n - 1)
+end
+
+def doubled_parens(n : Int64) : Int64
+  n <= 1 ? 1_i64 : (1) * (2) * doubled_parens(n - 1)
+end
+
+recursive_halves : Int64 = doubled_halves(5_i64)
+recursive_parens : Int64 = doubled_parens(4_i64)
+puts hours, hours_right, micros, negative, paren, small, alone, mask, left, right, tree_right, looped_type, both_type, nested_type, recursive, recursive_halves, recursive_parens

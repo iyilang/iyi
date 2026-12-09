@@ -187,8 +187,9 @@ for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
           f"{reason}: {sorted(jobs)}")
 
 reason, jobs = planned("test/language/x_test.iyi")
-check("an iyi test change selects the fast tier without self-host jobs",
-      reason.startswith("the fast tier") and "iyi" in jobs
+check("an iyi test change selects the hosted test job without self-host jobs",
+      reason.startswith("only the compiler written in iyi") and {"iyi-tests", "format"} <= jobs
+      and "iyi" not in jobs
       and not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
       f"{reason}: {sorted(jobs)}")
 
@@ -204,8 +205,8 @@ std_exercise_before = {
     "std", "std-platforms", "std-siblings", "windows-gates", "windows-native",
     "windows-native-gates", "windows-std", "windows-std-platforms", "windows-std-siblings",
 }
-check("a std exercise change selects what it selected before",
-      jobs == std_exercise_before, f"{reason}: {sorted(jobs)}")
+check("a std exercise change selects what it selected before, and the formatter",
+      jobs == std_exercise_before | {"format"}, f"{reason}: {sorted(jobs)}")
 
 stale_jobs = {
     "iyi", "compiler-specs", "stale-rg3", "stale-callpath", "stale-equivalence", "stale-fresh",
@@ -245,17 +246,39 @@ fast_jobs = set(planner.FAST)
 selfhost_jobs = set(planner.SELFHOST)
 selfhost_plan = selfhost_jobs | {"build", "darwin-build", "docs"}
 for label, files, expected in [
-    ("A1: an iyi compiler source", ["src/compiler/semantic/main_visitor.iyi"], selfhost_plan | {"format"}),
-    ("A2: the native IR runtime", ["src/compiler/native/rt/builtins.ir"], selfhost_plan),
+    ("A1: an iyi compiler source", ["src/compiler/semantic/main_visitor.iyi"],
+     selfhost_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+    ("A2: the native IR runtime", ["src/compiler/native/rt/builtins.ir"],
+     selfhost_plan | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A3: a self-host gate", ["bench/selfhost_parser_exercise.sh"], selfhost_plan),
     ("A4: the self-host weights", ["bench/selfhost_gates.weights"], selfhost_plan),
     ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan),
     ("A6: the host helper", ["bench/lib/host.sh"], selfhost_plan),
-    ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format"}),
+    ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests"}),
+    ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests"}),
+    ("A15: test documentation", ["test/README.md"], {"docs"}),
 ]:
     reason, selected = planned(*files)
     check(f"{label} selects exactly its readers and their needs", selected == expected,
           f"{reason}: got {sorted(selected)}, expected {sorted(expected)}")
+
+# The hosted test job reads port sources only when a test imports them.
+with tempfile.TemporaryDirectory() as scratch:
+    original_root = planner.ROOT
+    try:
+        planner.ROOT = Path(scratch)
+        test_dir = planner.ROOT / "test" / "language"
+        test_dir.mkdir(parents=True)
+        test_file = test_dir / "probe.iyi"
+        test_file.write_text("import std/box\n", encoding="utf-8")
+        selected, _ = planner.plan(actual_jobs, "pull_request", "", ["src/compiler/probe.iyi"], {})
+        check("a port source does not select hosted tests without a compiler import", "iyi-tests" not in selected)
+        test_file.write_text("import compiler/semantic/types\n", encoding="utf-8")
+        selected, _ = planner.plan(actual_jobs, "pull_request", "", ["src/compiler/probe.iyi"], {})
+        check("a port source selects hosted tests when a test imports compiler", "iyi-tests" in selected)
+    finally:
+        planner.ROOT = original_root
+        planner.tests_import_compiler.cache_clear()
 
 # A path built from parts writes no `bench/<directory>`: bench/build_speed.py puts its
 # own place and "build_speed" together to import generate_pair.py. A change to a file
@@ -308,6 +331,33 @@ check("format is planned, required by the result, and runs the pinned stoop acti
       and "permissions: {contents: read, id-token: write}" in format_steps
       and "jwaldrip/stoop@f2ab95ad580f942b5666125c54469ccce980796d" in format_steps
       and "stoop run -- make format check=1" in format_steps)
+tests_steps = planner.code(actual_jobs["iyi-tests"]["text"])
+check("iyi-tests is required by the result and runs the ledger and the tests under the pinned stoop action",
+      "iyi-tests" in actual_jobs["result"]["needs"]
+      and actual_jobs["iyi-tests"]["needs"] == ["plan", "build"]
+      and "permissions: {contents: read, id-token: write}" in tests_steps
+      and "jwaldrip/stoop@f2ab95ad580f942b5666125c54469ccce980796d" in tests_steps
+      and all(f"stoop run -- {command}" in tests_steps
+              for command in ("make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"))
+      and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
+check("a release waits for the formatter and iyi's own tests, which ran in the iyi job before they moved",
+      {"iyi", "format", "iyi-tests"} <= set(actual_jobs["release"]["needs"]), str(actual_jobs["release"]["needs"]))
+for label, path in [("a hosted compiler source", "src/compiler/iyi/parser.cr"),
+                    ("a spec, which the test ledger reads", "spec/compiler/semantic/iyi_spec.cr"),
+                    ("a library module a test imports", "src/std/process.iyi")]:
+    reason, selected = planned(path)
+    check(f"{label} selects the hosted test job", "iyi-tests" in selected, f"{reason}: {sorted(selected)}")
+ledger = (ROOT / "test" / "MOVED.tsv").read_text(encoding="utf-8").splitlines()
+named = {fields[3] for fields in (line.split("\t") for line in ledger[1:]) if len(fields) > 3}
+outside = sorted(path for path in named if not path.startswith("test/"))
+check("every test the ledger names is under test/, so a change to it selects the hosted test job",
+      bool(named) and not outside, ", ".join(outside) or "the ledger names no test")
+library_imports = sorted(path.relative_to(ROOT).as_posix()
+                         for directory in ("iyi", "std") for path in (ROOT / "src" / directory).rglob("*.iyi")
+                         if any(line.startswith("import compiler/")
+                                for line in path.read_text(encoding="utf-8").splitlines()))
+check("no prelude or library source imports the compiler written in iyi, so a test's own imports are the "
+      "only way the hosted tests read it", not library_imports, ", ".join(library_imports))
 
 
 def script_paths(reach, job):
@@ -352,29 +402,36 @@ def fast_reach_violations(jobs, bench, fixtures):
 
 PORT_INPUT = re.compile(
     r"(?:src[/\\]compiler[/\\][A-Za-z0-9_*${}./\\-]+\.(?:iyi|ir)\b"
-    r"|\b(?:stage1|compile_native)\.iyi\b|\$\{?(?:REPO|ROOT|PWD)\}?[/\\]test[/\\])"
+    r"|\b(?:stage1|compile_native)\.iyi\b)"
 )
-STEP_TEST_INPUT = re.compile(r"(?:^|\s)[\"']?(?:\./)?test[/\\]")
+TEST_ENV_INPUT = re.compile(r"""\$\{?(?:REPO|ROOT|PWD)\}?[/\\](test[/\\][^\s"'`;|)]*)""")
+STEP_TEST_INPUT = re.compile(r"""(?:^|\s)["']?(?:\./)?(test[/\\][^\s"'`;|)]*)""")
 
 
 def fast_port_violations(jobs, bench, sources, make_text=None):
-    """V2: the fast tier must not read the port or iyi's own tests."""
+    """V2: fast jobs do not read the port or undeclared test paths."""
     reach = planner.Reach(jobs, bench)
     fast = (set(planner.FAST) - {"docs", "format"}) & set(jobs)
     violations = []
 
-    def scan(label, text, step=False):
+    def scan(label, text, step=False, owner=None):
         for line in planner.code(text).splitlines():
-            if PORT_INPUT.search(line) or (step and STEP_TEST_INPUT.search(line)):
+            if PORT_INPUT.search(line):
+                violations.append(f"{label}: {line.strip()}")
+            paths = [match.group(1).replace("\\", "/") for match in TEST_ENV_INPUT.finditer(line)]
+            if step:
+                paths.extend(match.group(1).replace("\\", "/") for match in STEP_TEST_INPUT.finditer(line))
+            if any(not any(owner in readers and matches(path) for _, matches, readers in planner.READ_BY)
+                   for path in paths):
                 violations.append(f"{label}: {line.strip()}")
 
     for name, text in sources:
         scan(name, text)
     for job in sorted(fast):
-        scan(f"job {job}", reach.jobs[job], step=True)
+        scan(f"job {job}", reach.jobs[job], step=True, owner=job)
         for name in sorted(script_paths(reach, job)):
             if name in reach.scripts:
-                scan(f"job {job}, bench/{name}", reach.scripts[name])
+                scan(f"job {job}, bench/{name}", reach.scripts[name], owner=job)
 
     if make_text is not None:
         # The hosted compiler's prerequisites determine which source tree it reads.
@@ -414,7 +471,7 @@ hosted_sources = ((path.relative_to(ROOT).as_posix(), path.read_text(encoding="u
                    for directory in ("src", "spec") for path in (ROOT / directory).rglob("*.cr") if path.is_file())
 make_text = (ROOT / "Makefile").read_text(encoding="utf-8")
 v2 = fast_port_violations(actual_jobs, real_bench, hosted_sources, make_text)
-check("V2: the fast tier does not read the port or iyi tests", not v2, "\n".join(v2))
+check("V2: fast jobs do not read the port or undeclared iyi test paths", not v2, "\n".join(v2))
 
 
 def probe_jobs(command):
@@ -437,6 +494,12 @@ check("V3: V1 detects a fixture reached through a fast job's script",
       bool(v1_fixture) and fixture_path in "\n".join(v1_fixture))
 check("V3: V2 detects an iyi test passed to a fast job",
       bool(fast_port_violations(probe_jobs("./bin/iyi test test/example.iyi"), {}, ())))
+planner.READ_BY.append(("a synthetic test reader", lambda p: p.startswith("test/"), ["iyi"]))
+try:
+    check("V3: V2 permits a test path declared for that fast job",
+          not fast_port_violations(probe_jobs("./bin/iyi test test/example.iyi"), {}, ()))
+finally:
+    planner.READ_BY.pop()
 test_bench = {"runner.sh": 'cat "$REPO/test/example.iyi"\n'}
 check("V3: V2 detects an iyi test read by a fast job's script",
       bool(fast_port_violations(probe_jobs("bash bench/runner.sh"), test_bench, ())))

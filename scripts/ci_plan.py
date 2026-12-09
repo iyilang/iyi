@@ -62,11 +62,22 @@ import re
 import sys
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "iyi.yml"
 BENCH = ROOT / "bench"
+
+
+@lru_cache(maxsize=1)
+def tests_import_compiler():
+    """Whether a language test imports the compiler written in iyi."""
+    for path in (ROOT / "test").rglob("*.iyi"):
+        with path.open(encoding="utf-8") as source:
+            if any(line.startswith("import compiler/") for line in source):
+                return True
+    return False
 
 # A file a step or a script names: a basename, after `bench/` or `bench\`
 # where it has one. `*`, `${VAR}` and `$VAR` in it stand for any name, which
@@ -81,7 +92,7 @@ VARIABLE = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*")
 # The jobs a pull request runs whatever it touches. `docs` and `vscode` take
 # seconds; the rest are the Linux build and what it feeds that finishes within
 # the compiler specs' twenty-odd minutes.
-FAST = ["build", "format", "iyi", "stale-rg3", "compiler-specs", "stdlib-specs", "targets",
+FAST = ["build", "format", "iyi", "iyi-tests", "stale-rg3", "compiler-specs", "stdlib-specs", "targets",
         "cross-objects", "cross-run", "windows-probe", "windows-collector",
         "windows-runtime", "docs", "vscode"]
 
@@ -95,8 +106,8 @@ SELFHOST = ["selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windo
 # the oracle whenever the Linux shards are selected.
 SELECT_WITH = {"selfhost-windows": ["selfhost"], "selfhost": ["selfhost-ir-oracle"]}
 
-# These paths do not reach the fast-tier jobs beyond the formatter and docs.
-# The planner exercise checks that declaration against the jobs and scripts.
+# These paths select their declared readers rather than the whole fast tier.
+# The planner exercise checks those declarations against the jobs and scripts.
 PORT_ONLY = {
     "the compiler written in iyi": lambda p: p.startswith("src/compiler/") and p.endswith((".iyi", ".ir")),
     "iyi's own tests": lambda p: p.startswith("test/"),
@@ -108,6 +119,9 @@ READ_BY = [
     ("the compiler written in iyi", PORT_ONLY["the compiler written in iyi"], SELFHOST),
     ("a self-host path, read by the self-host gates", lambda p: is_selfhost(p), SELFHOST),
     ("this script, which bench/selfhost_formatter_exercise.sh imports", lambda p: p == "scripts/ci_plan.py", SELFHOST),
+    ("iyi's own tests, read by the hosted test job", PORT_ONLY["iyi's own tests"], ["iyi-tests"]),
+    ("compiler sources imported by an iyi test",
+     lambda p: PORT_ONLY["the compiler written in iyi"](p) and tests_import_compiler(), ["iyi-tests"]),
 ]
 
 # Changes to a stale input must exercise the same acceptance, gates and
@@ -401,6 +415,7 @@ def changed_ci_jobs(jobs, base_text):
 
 def plan(jobs, event, ref, files, bench, ci_jobs=None):
     """The selected job ids and the reason, in one sentence."""
+    tests_import_compiler.cache_clear()
     every = {name for name in jobs if name not in NOT_PLANNED}
     if event == "push" and ref.startswith("refs/tags/editor-v"):
         return {"vscode"}, "an editor client tag publishes the client and nothing else"

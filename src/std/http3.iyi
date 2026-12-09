@@ -440,7 +440,11 @@ class H3Connection
     target = ""
     authority = nil.as(String?)
     headers = {} of String => String
+    declared = nil.as(Int64?)
     head.fields.each do |field|
+      if field.name == "content-length" && declared.nil?
+        declared = HTTP.content_length(field.value)
+      end
       case field.name
       when ":method"    then method = field.value
       when ":path"      then target = field.value
@@ -457,12 +461,19 @@ class H3Connection
       answer(exchange, Response.new(501), false)
       return
     end
+    limit = @settings.max_body
+    limit = 2147483647_i64 if !@settings.stream_bodies && limit > 2147483647_i64
+    if declared && declared > limit
+      exchange.stop(Http3Error::NO_ERROR)
+      answer(exchange, Response.new(413), false)
+      return
+    end
     if expect = headers["expect"]?
-      if HTTP.same_name?(HTTP.trim(expect), "100-continue") && !headers.has_key?("content-length")
+      if HTTP.same_name?(HTTP.trim(expect), "100-continue") && (declared.nil? || declared > 0_i64)
         exchange.write_head([HeaderField.new(":status", "100")])
       end
     end
-    reader = BodyReader.pieces(@settings.max_body) { |max| exchange.body_piece(max) }
+    reader = BodyReader.pieces(limit) { |max| exchange.body_piece(max) }
     path = target
     query = nil.as(String?)
     if mark = target.index('?')
@@ -472,7 +483,7 @@ class H3Connection
     if @settings.stream_bodies
       request = Request.new(method, path, query, headers, "HTTP/3", reader, @transport.peer_host)
     else
-      body = reader.read_all(@settings.max_body)
+      body = reader.read_all(limit)
       if body.is_a?(HTTPError)
         if body.status == 413
           answer(exchange, Response.new(413), false)
@@ -492,12 +503,18 @@ class H3Connection
         {% if flag?(:h3_probe) %}
           defer probe_end
         {% end %}
-        answer(exchange, handler.call(request), method == "HEAD")
+        response = handler.call(request)
+        if @settings.stream_bodies && !reader.finished? && response.writer.nil?
+          exchange.stop(Http3Error::NO_ERROR)
+        end
+        answer(exchange, response, method == "HEAD")
+        if @settings.stream_bodies && !reader.finished? && !response.writer.nil?
+          exchange.stop(Http3Error::NO_ERROR)
+        end
         0
       end
       outcome = task.value
       exchange.reset(Http3Error::INTERNAL_ERROR) if outcome.is_a?(Panicked)
-      exchange.stop(Http3Error::NO_ERROR) if @settings.stream_bodies && !reader.finished? && !outcome.is_a?(Panicked)
       0
     end
   end

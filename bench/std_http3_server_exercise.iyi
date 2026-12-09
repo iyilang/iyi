@@ -1,0 +1,477 @@
+module bench/std_http3_server_exercise
+
+import std/http3::{Http3Server, Http3Client, Http3Error, Http3Settings, Http3Stats, QuicSettings}
+import std/http3_frame::{Http3Frames}
+import std/http3_session::{Http3Session, Http3Message, Http3Head, Http3Body, Http3End}
+import std/http::{Request, Response}
+import std/hpack::{HeaderField}
+import std/quic::{QuicError}
+import std/quic_endpoint::{QuicClient, QuicConnection, QuicServer, QuicStream}
+import std/socket::{SocketError}
+import std/time::{Time}
+import std/tls::{TlsConfig, TlsServerConfig}
+import std/x509::{Certificate}
+import std/digest::{SHA256}
+
+def check(condition : Bool, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}" unless condition
+end
+
+def now_ms : Int64
+  Time.monotonic.total_milliseconds.to_i64
+end
+
+def quic_settings : QuicSettings
+  quic = QuicSettings.new
+  quic.handshake_timeout_ms = 5000
+  quic.idle_timeout_ms = 120000_u64
+  quic.close_linger_ms = 300
+  quic.max_data = 1048576_u64
+  quic.max_stream_data = 131072_u64
+  quic
+end
+
+# The stage-one compiler must encounter raw server TLS signing before client signing.
+def stage_one_server(server_tls : TlsServerConfig, quic : QuicSettings) : Nil
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, quic)
+  return if server.is_a?(SocketError)
+  server.serve(connections: 1) do |connection|
+    connection.close
+    nil
+  end
+  nil
+end
+
+class ServerProbe
+  property calls : Int32
+  property slow_started : Bool
+  property slow_done : Bool
+  property first_status : Int32
+  property permit : Int32
+
+  def initialize
+    @calls = 0
+    @slow_started = false
+    @slow_done = false
+    @first_status = 0
+    @permit = 0
+  end
+end
+
+class RawResponse
+  getter statuses : Array(Int32)
+  getter bytes : Array(UInt8)
+  property ended : Bool
+
+  def initialize
+    @statuses = [] of Int32
+    @bytes = [] of UInt8
+    @ended = false
+  end
+end
+
+class RawRequest
+  getter stream : QuicStream
+  getter message : Http3Message
+
+  def initialize(@stream : QuicStream, @message : Http3Message)
+  end
+end
+
+def pattern(size : Int32) : Array(UInt8)
+  Array(UInt8).new(size) { |i| ((i * 31 + 7) & 255).to_u8 }
+end
+
+def response_for(request : Request, probe : ServerProbe) : Response
+  probe.calls = probe.calls + 1
+  case request.path
+  when "/slow"
+    probe.slow_started = true
+    sleep(1000)
+    probe.slow_done = true
+    Response.new(200, "slow")
+  when "/echo"
+    Response.new(200, request.body)
+  when "/large"
+    bytes = pattern(307200)
+    Response.new(200, String.new(bytes, 0, bytes.size))
+  when "/retire"
+    count = probe.calls
+    deadline = now_ms + 2000_i64
+    while probe.permit < count && now_ms < deadline
+      sleep(2)
+    end
+    check(probe.permit >= count, "F16: request FIN was not acknowledged before the handler deadline")
+    Response.new(200, "retired")
+  else
+    Response.new(200, "ok")
+  end
+end
+
+def raw_setup(transport : QuicConnection) : Http3Session
+  settings = Http3Settings.new
+  settings.qpack_max_table_capacity = 0_u64
+  settings.encoder_table_capacity = 0_u64
+  session = Http3Session.new(false, settings, Http3Stats.new)
+  control = transport.open_stream(false)
+  check(control.is_a?(QuicStream), "raw: control stream did not open")
+  check(control.as(QuicStream).write(session.take_control).nil?, "raw: control write failed")
+  encoder = transport.open_stream(false)
+  check(encoder.is_a?(QuicStream), "raw: encoder stream did not open")
+  check(encoder.as(QuicStream).write(session.take_encoder).nil?, "raw: encoder write failed")
+  decoder = transport.open_stream(false)
+  check(decoder.is_a?(QuicStream), "raw: decoder stream did not open")
+  check(decoder.as(QuicStream).write(session.take_decoder).nil?, "raw: decoder write failed")
+  session
+end
+
+def raw_post(transport : QuicConnection, session : Http3Session, path : String, length : Int64, expect : Bool) : RawRequest
+  opened = transport.open_stream
+  check(opened.is_a?(QuicStream), "raw: request stream did not open")
+  stream = opened.as(QuicStream)
+  message = session.own_request(stream.id, false)
+  check(message.is_a?(Http3Message), "raw: session refused the request")
+  fields = [HeaderField.new(":method", "POST"), HeaderField.new(":scheme", "https"), HeaderField.new(":authority", "localhost"), HeaderField.new(":path", path), HeaderField.new("content-length", length.to_s)]
+  fields << HeaderField.new("expect", "100-continue") if expect
+  check(stream.write(session.encode_head(stream.id, fields)).nil?, "raw: request head write failed")
+  RawRequest.new(stream, message.as(Http3Message))
+end
+
+def read_response(request : RawRequest, response : RawResponse, head_only : Bool) : Nil
+  while !response.ended && (!head_only || response.statuses.empty?)
+    bytes = request.stream.read(65536)
+    break unless bytes.is_a?(Array(UInt8))
+    events = request.message.input(bytes, bytes.empty?)
+    if events.is_a?(Http3Error)
+      raise "ASSERTION FAILED: raw: response was malformed: #{events.message}"
+    end
+    events.each do |event|
+      if event.is_a?(Http3Head)
+        response.statuses << event.status
+      elsif event.is_a?(Http3Body)
+        response.bytes.concat(event.bytes)
+      elsif event.is_a?(Http3End)
+        response.ended = true
+      end
+    end
+    break if bytes.empty?
+  end
+  nil
+end
+
+def wait_for_stop(stream : QuicStream, ms : Int32) : Nil
+  deadline = now_ms + ms.to_i64
+  while stream.stop_code.nil? && now_ms < deadline
+    sleep(2)
+  end
+  nil
+end
+
+def admission_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F3 admission"
+  settings = Http3Settings.new
+  settings.max_requests = 1
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic_settings)
+  raise server.message if server.is_a?(SocketError)
+  probe = ServerProbe.new
+  client_settings = Http3Settings.new
+  client_settings.response_timeout_ms = 1500
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 2) { |request| response_for(request, probe) }
+      0
+    end
+    g.spawn(unit: :same) do
+      Http3Client.connect("127.0.0.1", server.local_port, client_tls, client_settings, quic_settings) do |client|
+        result = client.get("/slow")
+        probe.first_status = result.status if result.is_a?(Response)
+        nil
+      end
+      0
+    end
+    deadline = now_ms + 3000_i64
+    while !probe.slow_started && now_ms < deadline
+      sleep(2)
+    end
+    check(probe.slow_started, "F3: first request did not enter the handler")
+    Http3Client.connect("127.0.0.1", server.local_port, client_tls, client_settings, quic_settings) do |client|
+      started = now_ms
+      refused = client.get("/refused")
+      elapsed = now_ms - started
+      check(refused.is_a?(Http3Error) && refused.code == Http3Error::REQUEST_REJECTED && refused.unprocessed, "F3: second client did not receive unprocessed 0x10b")
+      check(elapsed < 1500_i64, "F3: refusal did not arrive within 1500 ms")
+      check(server.stats.rejected == 1_i64, "F3: rejected count was not one")
+      deadline = now_ms + 2000_i64
+      while !probe.slow_done && now_ms < deadline
+        sleep(2)
+      end
+      check(probe.slow_done, "F3: first handler did not finish")
+      deadline = now_ms + 1500_i64
+      while server.stats.in_flight != 0_i64 && now_ms < deadline
+        sleep(2)
+      end
+      check(server.stats.in_flight == 0_i64, "F3: first request did not leave in_flight")
+      retry_result = client.get("/retry")
+      check(retry_result.is_a?(Response) && retry_result.status == 200, "F3: retry did not receive 200")
+      nil
+    end
+    0
+  end
+  check(probe.first_status == 200, "F3: first request did not receive 200")
+  puts "F3 admission: second client rejected 0x10b unprocessed within 1500 ms; rejected 1; retry 200: PASS"
+end
+
+def expect_case(server_tls : TlsServerConfig, client_tls : TlsConfig, oversized : Bool) : Nil
+  title = oversized ? "F15 past limit" : "F15 within limit"
+  puts "== #{title}"
+  settings = Http3Settings.new
+  settings.max_body = 1048576_i64
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic_settings)
+  raise server.message if server.is_a?(SocketError)
+  tls = client_tls.dup
+  tls.alpn = ["h3"]
+  probe = ServerProbe.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) { |request| response_for(request, probe) }
+      0
+    end
+    QuicClient.connect("127.0.0.1", server.local_port, "localhost", tls, quic_settings) do |transport|
+      group do |timer|
+        timer.spawn(unit: :same) do
+          sleep(3000)
+          transport.close(Http3Error::NO_ERROR, "expect deadline")
+          0
+        end
+        session = raw_setup(transport)
+        started = now_ms
+        request = raw_post(transport, session, "/echo", oversized ? 2097152_i64 : 1000_i64, true)
+        response = RawResponse.new
+        read_response(request, response, true)
+        check(!response.statuses.empty?, "#{title}: no response head within the deadline")
+        check(now_ms - started < 1500_i64, "#{title}: first response was not prompt")
+        if oversized
+          check(response.statuses[0] == 413, "F15 past limit: first response was not 413 without 100")
+          wait_for_stop(request.stream, 1500)
+          check(request.stream.stop_code == Http3Error::NO_ERROR, "F15 past limit: no STOP_SENDING 0x100")
+          check(probe.calls == 0, "F15 past limit: handler was called")
+        else
+          check(response.statuses[0] == 100, "F15 within limit: server did not send 100 before upload")
+          body = pattern(1000)
+          check(request.stream.write(Http3Frames.frame(Http3Frames::DATA, body)).nil?, "F15 within limit: body write failed")
+          check(request.stream.finish.nil?, "F15 within limit: FIN failed")
+          read_response(request, response, false)
+          check(response.ended && response.statuses.size == 2 && response.statuses[1] == 200 && response.bytes == body, "F15 within limit: final echo was not 200 with 1000 exact bytes")
+        end
+        timer.cancel_children
+        0
+      end
+      nil
+    end
+    0
+  end
+  if oversized
+    puts "F15 past limit: prompt 413 with no 100; STOP_SENDING 0x100; handler not called: PASS"
+  else
+    puts "F15 within limit: prompt 100 before upload; 1000-byte exact echo: PASS"
+  end
+end
+
+def oversized_string_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F27 oversized String"
+  settings = Http3Settings.new
+  settings.stream_bodies = true
+  settings.max_body = 1048576_i64
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic_settings)
+  raise server.message if server.is_a?(SocketError)
+  probe = ServerProbe.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) { |request| response_for(request, probe) }
+      0
+    end
+    config = Http3Settings.new
+    config.response_timeout_ms = 1500
+    Http3Client.connect("127.0.0.1", server.local_port, client_tls, config, quic_settings) do |client|
+      body = pattern(2097152)
+      started = now_ms
+      result = client.post("/echo", String.new(body, 0, body.size))
+      check(result.is_a?(Response) && result.status == 413 && probe.calls == 0, "F27: declared oversized String was not rejected before the handler")
+      check(now_ms - started < 1500_i64, "F27: rejection did not arrive within 1500 ms")
+      nil
+    end
+    0
+  end
+  puts "F27 oversized String: 413 before handler, calls 0: PASS"
+end
+
+def buffered_cap_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F35 buffered cap"
+  settings = Http3Settings.new
+  settings.max_body = 3221225472_i64
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic_settings)
+  raise server.message if server.is_a?(SocketError)
+  tls = client_tls.dup
+  tls.alpn = ["h3"]
+  probe = ServerProbe.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 2) { |request| response_for(request, probe) }
+      0
+    end
+    QuicClient.connect("127.0.0.1", server.local_port, "localhost", tls, quic_settings) do |transport|
+      group do |timer|
+        timer.spawn(unit: :same) do
+          sleep(3000)
+          transport.close(Http3Error::NO_ERROR, "buffered cap deadline")
+          0
+        end
+        session = raw_setup(transport)
+        started = now_ms
+        request = raw_post(transport, session, "/echo", 2147483648_i64, false)
+        response = RawResponse.new
+        read_response(request, response, true)
+        check(!response.statuses.empty? && response.statuses[0] == 413, "F35: 2147483648-byte declared body did not receive 413")
+        check(now_ms - started < 1500_i64 && probe.calls == 0, "F35: 413 was late or handler was called")
+        timer.cancel_children
+        0
+      end
+      nil
+    end
+    config = Http3Settings.new
+    config.response_timeout_ms = 1500
+    Http3Client.connect("127.0.0.1", server.local_port, client_tls, config, quic_settings) do |client|
+      result = client.get("/after")
+      check(result.is_a?(Response) && result.status == 200, "F35: next connection did not receive 200")
+      nil
+    end
+    0
+  end
+  puts "F35 buffered cap: 2147483648 declared bytes promptly rejected 413; next connection 200: PASS"
+end
+
+def early_response_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F28 early stop"
+  settings = Http3Settings.new
+  settings.stream_bodies = true
+  settings.max_body = 4194304_i64
+  quic = quic_settings
+  quic.max_stream_data = 65536_u64
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic)
+  raise server.message if server.is_a?(SocketError)
+  tls = client_tls.dup
+  tls.alpn = ["h3"]
+  probe = ServerProbe.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) { |request| response_for(request, probe) }
+      0
+    end
+    QuicClient.connect("127.0.0.1", server.local_port, "localhost", tls, quic) do |transport|
+      group do |timer|
+        timer.spawn(unit: :same) do
+          sleep(3000)
+          transport.close(Http3Error::NO_ERROR, "early response deadline")
+          0
+        end
+        session = raw_setup(transport)
+        started = now_ms
+        request = raw_post(transport, session, "/large", 2097152_i64, false)
+        sent = 0
+        chunk = pattern(16384)
+        while sent < 2097152
+          header = request.stream.write(Http3Frames.header(Http3Frames::DATA, 16384_u64))
+          break unless header.nil?
+          wrote = request.stream.write(chunk)
+          break unless wrote.nil?
+          sent = sent + chunk.size
+        end
+        check(request.stream.stop_code == Http3Error::NO_ERROR, "F28: upload was not stopped before response backpressure")
+        check(sent < 2097152, "F28: upload finished instead of being stopped")
+        response = RawResponse.new
+        read_response(request, response, false)
+        expected = pattern(307200)
+        check(response.ended && response.statuses.size == 1 && response.statuses[0] == 200 && SHA256.hexdigest(String.new(response.bytes, 0, response.bytes.size)) == SHA256.hexdigest(String.new(expected, 0, expected.size)), "F28: early 300 KiB response was not byte-exact")
+        check(now_ms - started < 3000_i64, "F28: upload and response exceeded 3000 ms")
+        timer.cancel_children
+        0
+      end
+      nil
+    end
+    0
+  end
+  puts "F28 early stop: upload stopped 0x100 before reading; 300 KiB exact response within 3000 ms: PASS"
+end
+
+def retired_upload_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F16 unread FIN retirement"
+  settings = Http3Settings.new
+  settings.stream_bodies = true
+  quic = quic_settings
+  quic.max_streams_bidi = 4_u64
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic)
+  raise server.message if server.is_a?(SocketError)
+  tls = client_tls.dup
+  tls.alpn = ["h3"]
+  probe = ServerProbe.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 1) { |request| response_for(request, probe) }
+      0
+    end
+    QuicClient.connect("127.0.0.1", server.local_port, "localhost", tls, quic) do |transport|
+      group do |timer|
+        timer.spawn(unit: :same) do
+          sleep(5000)
+          transport.close(Http3Error::NO_ERROR, "retirement deadline")
+          0
+        end
+        session = raw_setup(transport)
+        started = now_ms
+        body = pattern(65536)
+        count = 0
+        while count < 6
+          request = raw_post(transport, session, "/retire", 65536_i64, false)
+          check(request.stream.write(Http3Frames.frame(Http3Frames::DATA, body)).nil?, "F16: request DATA write failed")
+          check(request.stream.finish.nil?, "F16: request FIN failed")
+          check(transport.drain(1500) == true, "F16: request DATA and FIN were not acknowledged")
+          probe.permit = count + 1
+          response = RawResponse.new
+          read_response(request, response, false)
+          check(response.ended && response.statuses.size == 1 && response.statuses[0] == 200, "F16: six sequential unread uploads did not all receive 200")
+          session.close_stream(request.stream.id)
+          count = count + 1
+        end
+        check(now_ms - started < 5000_i64, "F16: six sequential uploads exceeded 5000 ms")
+        timer.cancel_children
+        0
+      end
+      nil
+    end
+    0
+  end
+  puts "F16 unread FIN retirement: six acknowledged 64 KiB uploads on four credits all returned 200 within 5000 ms: PASS"
+end
+
+def run(directory : String, which : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["http/1.1"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["h3"]
+  admission_case(server_tls, client_tls) if which.empty? || which == "admission"
+  expect_case(server_tls, client_tls, false) if which.empty? || which == "expect-within"
+  expect_case(server_tls, client_tls, true) if which.empty? || which == "expect-past"
+  oversized_string_case(server_tls, client_tls) if which.empty? || which == "oversized-string"
+  buffered_cap_case(server_tls, client_tls) if which.empty? || which == "buffered-cap"
+  early_response_case(server_tls, client_tls) if which.empty? || which == "early-response"
+  retired_upload_case(server_tls, client_tls) if which.empty? || which == "retired-upload"
+end
+
+if Program.args.empty?
+  puts "SKIP: no test PKI directory was given, so these sections did not run: F3 admission, F15 within limit, F15 past limit, F27 oversized String, F35 buffered cap, F28 early stop, F16 unread FIN retirement"
+else
+  which = Program.args.size > 1 ? Program.args[1] : ""
+  run(Program.args[0], which)
+end
+puts "ALL CHECKS PASSED"

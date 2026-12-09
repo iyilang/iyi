@@ -1662,8 +1662,27 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '          answer = type_implements?(other, tn)' '          answer = type_implements?(tn, other)' -- \
     closure_run_mutation_check pipeline_macro_typenode || status=1
   prove_mutation "TypeNode#nilable? asks whether the type implements Nil" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    facts.nilable = DeriveType.plain(nil_type, false).implements?(mine)' \
-    '    facts.nilable = mine.implements?(DeriveType.plain(nil_type, false))' -- \
+    '    facts.nilable = DeriveType.plain(nil_type, false).macro_implements?(mine)' \
+    '    facts.nilable = mine.macro_implements?(DeriveType.plain(nil_type, false))' -- \
+    closure_run_mutation_check pipeline_macro_typenode || status=1
+  prove_mutation "TypeNode#< and #> hold between a type and itself" "$REPO/src/compiler/macros/methods.iyi" \
+    '        if (method == "<" || method == ">") && same_type?(tn, other)' \
+    '        if (method == "<" || method == ">") && false' -- \
+    closure_run_mutation_check pipeline_macro_typenode || status=1
+  prove_mutation "a generic instance does not implement what its generic implements" "$REPO/src/compiler/types/types.iyi" \
+    '    generic = @generic_type.macro_implements?(other)' '    generic = false' -- \
+    closure_run_mutation_check pipeline_macro_typenode || status=1
+  prove_mutation "a proc whose result is Nil takes only a Nil result" "$REPO/src/compiler/types/types.iyi" \
+    '    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType) || their.return_type.is_a?(NilType)' \
+    '    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType)' -- \
+    closure_run_mutation_check pipeline_macro_typenode || status=1
+  prove_mutation "a virtual type is the same type as its base" "$REPO/src/compiler/types/types.iyi" \
+    '    other.is_a?(VirtualType) && @base_type.macro_same?(other.as(VirtualType).base_type)' \
+    '    @base_type.macro_same?(other.is_a?(VirtualType) ? other.as(VirtualType).base_type : other)' -- \
+    closure_run_mutation_check pipeline_macro_typenode || status=1
+  prove_mutation "a generic instance's parent is Struct, not its generic's parents" "$REPO/src/compiler/types/types.iyi" \
+    $'  def macro_parents : Array(Type)\n    parents\n  end' \
+    $'  def macro_parents : Array(Type)\n    [@program.struct_type] of Type\n  end' -- \
     closure_run_mutation_check pipeline_macro_typenode || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_typenode's run check needs a host that runs the programs it builds"

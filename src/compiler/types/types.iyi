@@ -16,6 +16,20 @@ pub class VirtualType < Type
     @metaclass = nil
   end
 
+  # Hosted VirtualType delegates implements? to its base type (types.cr:3845-3848).
+  def macro_implements?(other : Type) : Bool?
+    @base_type.macro_implements?(other)
+  end
+
+  def macro_same?(other : Type) : Bool
+    return true if object_id == other.object_id
+    other.is_a?(VirtualType) && @base_type.macro_same?(other.as(VirtualType).base_type)
+  end
+
+  def macro_virtual_base : Type?
+    @base_type
+  end
+
   def virtual? : Bool
     true
   end
@@ -99,6 +113,10 @@ pub class VirtualMetaclassType < Type
     super(program, nil, "#{@instance_type.name}.class")
   end
 
+  def macro_answerable? : Bool
+    false
+  end
+
   def full_name : String
     "#{@instance_type.full_name}.class"
   end
@@ -159,6 +177,50 @@ pub abstract class GenericInstanceType < Type
   end
 
   def generic_instance? : Bool
+    true
+  end
+
+  def macro_parents : Array(Type)
+    parents
+  end
+
+  # Hosted GenericInstanceType#implements? (types.cr:2440-2460): an instance of the same generic with the
+  # same type arguments (each devirtualized), else what Type#implements? answers, else what its generic
+  # implements.
+  def macro_implements?(other : Type) : Bool?
+    return true if macro_same?(other)
+    if other.is_a?(GenericInstanceType) && @generic_type.macro_same?(other.as(GenericInstanceType).generic_type)
+      return true if macro_same_args?(other.as(GenericInstanceType), true)
+    end
+    mine = macro_type_implements?(other)
+    return true if mine == true
+    generic = @generic_type.macro_implements?(other)
+    return true if generic == true
+    return nil if mine.nil? || generic.nil?
+    false
+  end
+
+  def macro_same?(other : Type) : Bool
+    return true if object_id == other.object_id
+    return false unless other.is_a?(GenericInstanceType)
+    their = other.as(GenericInstanceType)
+    @generic_type.macro_same?(their.generic_type) && macro_same_args?(their, false)
+  end
+
+  # Whether the type arguments are the same types, each devirtualized first when *devirtualized*.
+  def macro_same_args?(other : GenericInstanceType, devirtualized : Bool) : Bool
+    return false unless @type_args.size == other.type_args.size
+    i = 0
+    while i < @type_args.size
+      mine = @type_args[i]
+      theirs = other.type_args[i]
+      if devirtualized
+        mine = mine.devirtualize
+        theirs = theirs.devirtualize
+      end
+      return false unless mine.macro_same?(theirs)
+      i = i + 1
+    end
     true
   end
 
@@ -539,6 +601,24 @@ pub class TupleInstanceType < GenericClassInstanceType
     @struct = true
   end
 
+  # Hosted TupleInstanceType#implements?(TupleInstanceType) (types.cr:2885-2894): a tuple of the same size
+  # whose every element implements the other's.
+  def macro_implements?(other : Type) : Bool?
+    return super unless other.is_a?(TupleInstanceType)
+    return true if macro_same?(other)
+    theirs = other.as(TupleInstanceType).tuple_types
+    return false unless theirs.size == @tuple_types.size
+    unknown = false
+    i = 0
+    while i < @tuple_types.size
+      answer = @tuple_types[i].macro_implements?(theirs[i])
+      return false if answer == false
+      unknown = true if answer.nil?
+      i = i + 1
+    end
+    unknown ? nil : true
+  end
+
   def full_name : String
     types_s = @tuple_types.map { |t| t.devirtualize.arg_full_name }
     "Tuple(#{types_s.join(", ")})"
@@ -600,6 +680,37 @@ pub class NamedTupleInstanceType < GenericClassInstanceType
     args = @entries.map(&.type)
     super(program, program.types["NamedTuple"], Hash(String, Type).new, args, program.struct_type)
     @struct = true
+  end
+
+  # Hosted NamedTupleInstanceType#implements?(NamedTupleInstanceType) (types.cr:3009-3022): the same names,
+  # and each entry's type implements the other's entry of that name.
+  def macro_implements?(other : Type) : Bool?
+    return super unless other.is_a?(NamedTupleInstanceType)
+    return true if macro_same?(other)
+    their = other.as(NamedTupleInstanceType)
+    return false unless their.entries.size == @entries.size
+    unknown = false
+    @entries.each do |entry|
+      their_type = their.name_type(entry.name)
+      return false if their_type.nil?
+      answer = entry.type.macro_implements?(their_type.as(Type))
+      return false if answer == false
+      unknown = true if answer.nil?
+    end
+    unknown ? nil : true
+  end
+
+  def macro_same?(other : Type) : Bool
+    return true if object_id == other.object_id
+    return false unless other.is_a?(NamedTupleInstanceType)
+    their = other.as(NamedTupleInstanceType)
+    return false unless their.entries.size == @entries.size
+    i = 0
+    while i < @entries.size
+      return false unless @entries[i].name == their.entries[i].name && @entries[i].type.macro_same?(their.entries[i].type)
+      i = i + 1
+    end
+    true
   end
 
   def full_name : String
@@ -672,6 +783,21 @@ pub class ProcInstanceType < GenericClassInstanceType
     vars["R"] = @return_type
     super(program, program.types["Proc"], vars, all_args, program.struct_type)
     @struct = true
+  end
+
+  # Hosted ProcInstanceType#implements?(ProcInstanceType) (types.cr:2793-2801): the same argument types, and
+  # a NoReturn result, or the other's result is Void or Nil.
+  def macro_implements?(other : Type) : Bool?
+    return super unless other.is_a?(ProcInstanceType)
+    return true if macro_same?(other)
+    their = other.as(ProcInstanceType)
+    return false unless their.arg_types.size == @arg_types.size
+    i = 0
+    while i < @arg_types.size
+      return false unless @arg_types[i].macro_same?(their.arg_types[i])
+      i = i + 1
+    end
+    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType) || their.return_type.is_a?(NilType)
   end
 
   def full_name : String
@@ -747,6 +873,11 @@ pub class StaticArrayInstanceType < GenericClassInstanceType
   def initialize(program : SemanticProgram, @element_type : Type, @size_int : Int64)
     super(program, program.types["StaticArray"], Hash(String, Type).new, [@element_type] of Type, program.struct_type)
     @struct = true
+  end
+
+  # The size is a type argument too (hosted StaticArray(T, N)).
+  def macro_same_args?(other : GenericInstanceType, devirtualized : Bool) : Bool
+    other.is_a?(StaticArrayInstanceType) && other.as(StaticArrayInstanceType).size_int == @size_int && super
   end
 
   def full_name : String
@@ -877,6 +1008,10 @@ pub class TypeParameter < Type
     super(program, nil, @param_name)
   end
 
+  def macro_answerable? : Bool
+    false
+  end
+
   def type_parameter? : Bool
     true
   end
@@ -887,6 +1022,10 @@ pub class TypeSplat < Type
 
   def initialize(program : SemanticProgram, @splatted_type : Type)
     super(program, nil, "*#{@splatted_type.name}")
+  end
+
+  def macro_answerable? : Bool
+    false
   end
 
   def full_name : String

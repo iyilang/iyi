@@ -182,7 +182,8 @@ pub class MacroInterpreter
     end
     tuple = receiver.is_a?(TupleLiteral)
     elements = tuple ? receiver.as(TupleLiteral).elements : receiver.as(ArrayLiteral).elements
-    keys = collection_block(elements, block.as(Block), "map", false).as(ArrayLiteral).elements
+    # Hosted binds the block parameter with define_var and leaves the last element bound after the call.
+    keys = collection_block(elements, block.as(Block), "map", false, true).as(ArrayLiteral).elements
     return Nop.new if halted?
     order = [] of Int32
     i = 0
@@ -190,12 +191,13 @@ pub class MacroInterpreter
       order << i
       j = order.size - 1
       while j > 0
-        cmp = MacroMethods.compare_nodes(keys[order[j - 1]], keys[order[j]])
+        # Crystal's insertion sort compares the element it moves with the one before it.
+        cmp = MacroMethods.compare_nodes(keys[order[j]], keys[order[j - 1]])
         if cmp.nil?
-          fail_at(call, "can't compare #{MacroMethods.node_text(keys[order[j - 1]])} to #{MacroMethods.node_text(keys[order[j]])}")
+          fail_at(call, "can't compare #{MacroMethods.node_text(keys[order[j]])} to #{MacroMethods.node_text(keys[order[j - 1]])}")
           return Nop.new
         end
-        break if cmp <= 0
+        break if cmp >= 0
         earlier = order[j - 1]
         order[j - 1] = order[j]
         order[j] = earlier
@@ -237,7 +239,8 @@ pub class MacroInterpreter
   end
 
   # Higher-order methods must evaluate the block in this interpreter's scope.
-  def collection_block(elements : Array(ASTNode), block : Block, method : String, tuple : Bool) : ASTNode
+  # *keep* leaves the block parameter bound to the last element, as hosted's define_var does.
+  def collection_block(elements : Array(ASTNode), block : Block, method : String, tuple : Bool, keep : Bool = false) : ASTNode
     name = block.args.empty? ? "" : block.args[0].name
     previous = name == "" ? nil : @vars[name]?
     results = [] of ASTNode
@@ -256,7 +259,7 @@ pub class MacroInterpreter
       end
       i = i + 1
     end
-    unless name == ""
+    unless name == "" || keep
       if old = previous
         @vars[name] = old
       else

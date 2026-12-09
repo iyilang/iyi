@@ -367,9 +367,7 @@ pub class MacroMethods
         fy = y.value.to_f? || 0.0
         return fx < fy ? -1 : (fx > fy ? 1 : 0)
       end
-      ix = eval_int(x)
-      iy = eval_int(y)
-      return ix < iy ? -1 : (ix > iy ? 1 : 0)
+      return compare_integers(x.value, y.value)
     end
     if (a.is_a?(StringLiteral) || a.is_a?(MacroId)) && (b.is_a?(StringLiteral) || b.is_a?(MacroId))
       sa = to_macro_id(a)
@@ -377,6 +375,50 @@ pub class MacroMethods
       return sa < sb ? -1 : (sb < sa ? 1 : 0)
     end
     nil
+  end
+
+  # Two integer literals' values in order, at any width (hosted to_number covers Int128 and UInt128): the
+  # sign, then the number of digits, then the digits.
+  def self.compare_integers(a : String, b : String) : Int32
+    a_negative = a.starts_with?("-")
+    b_negative = b.starts_with?("-")
+    a_digits = (a_negative ? a[1, a.bytesize - 1] : a).lstrip('0')
+    b_digits = (b_negative ? b[1, b.bytesize - 1] : b).lstrip('0')
+    a_negative = false if a_digits.empty?
+    b_negative = false if b_digits.empty?
+    return (a_negative ? -1 : 1) unless a_negative == b_negative
+    order = if a_digits.bytesize != b_digits.bytesize
+              a_digits.bytesize < b_digits.bytesize ? -1 : 1
+            elsif a_digits == b_digits
+              0
+            else
+              a_digits < b_digits ? -1 : 1
+            end
+    a_negative ? -order : order
+  end
+
+  # Crystal's String#split with no separator (string.cr:3988-4032), which hosted's StringLiteral#split
+  # calls: the pieces between runs of whitespace, an ASCII character's as ASCII whitespace and any
+  # other's as Unicode's (Char#whitespace?: the space and line and paragraph separators).
+  def self.whitespace_split(text : String) : Array(String)
+    pieces = [] of String
+    piece = ::String::Builder.new(16)
+    open = false
+    text.each_char do |char|
+      space = char.ord < 128 ? char.ascii_whitespace? : Unicode.whitespace?(char)
+      if space
+        if open
+          pieces << piece.to_s
+          piece = ::String::Builder.new(16)
+          open = false
+        end
+      else
+        piece << char
+        open = true
+      end
+    end
+    pieces << piece.to_s if open
+    pieces
   end
 
   def self.float_kind?(kind : NumberKind) : Bool
@@ -410,6 +452,7 @@ pub class MacroMethods
   def self.type_implements?(a : TypeNode, b : TypeNode) : Bool?
     if (mine = a.facts) && (theirs = b.facts)
       if (query = mine.implements) && theirs.type_key != 0_u64
+        # Asked of the type: its nil (a shape the port cannot answer as hosted) refuses the comparison.
         return query.call(theirs.type_key)
       end
     end
@@ -425,12 +468,12 @@ pub class MacroMethods
     nil
   end
 
-  # Whether two type nodes are one type (hosted `self_type != other_type` after devirtualizing): by the
-  # keyed types' printed names when the caller keyed both, else by the nodes' names.
+  # Whether two type nodes are one type (hosted `self_type != other_type` after devirtualizing): asked of
+  # the type when the caller keyed both, else by the nodes' names.
   def self.same_type?(a : TypeNode, b : TypeNode) : Bool
     if (mine = a.facts) && (theirs = b.facts)
-      if (x = mine.identity) && (y = theirs.identity)
-        return x == y
+      if (query = mine.same) && theirs.type_key != 0_u64
+        return query.call(theirs.type_key)
       end
     end
     a.name == b.name
@@ -739,7 +782,7 @@ pub class MacroMethods
                  elsif separator.is_a?(StringLiteral)
                    str.value.split(separator.as(StringLiteral).value)
                  else
-                   str.value.split
+                   whitespace_split(str.value)
                  end
         parts = [] of ASTNode
         pieces.each { |piece| parts << StringLiteral.new(piece) }

@@ -6,6 +6,10 @@ macro array_sort_by
   puts({{ %w(zeta alpha mid).map { |x| x.id }.sort_by { |x| x }.stringify }})
   puts({{ [2.5, 1, 1.5, 0].sort_by { |x| x }.stringify }})
   puts({{ ([] of Int32).sort_by { |x| x }.stringify }})
+  puts({{ [9223372036854775808_u64, 1, 9223372036854775807, 10, 18446744073709551615_u64, -3].sort_by { |x| x }.stringify }})
+  {% item = 5 %}
+  {% sorted = [3, 1, 2].sort_by { |item| item } %}
+  puts({{ item }})
 end
 
 array_sort_by

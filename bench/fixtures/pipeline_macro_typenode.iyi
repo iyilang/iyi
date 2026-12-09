@@ -99,3 +99,84 @@ end
 puts Base.kind
 puts Sub.kind
 puts Base::NILABLE
+
+# A generic instance implements what its generic does and what its generic superclass includes (hosted
+# GenericInstanceType#implements?, types.cr:2440-2460); a tuple, named tuple or proc is no Struct (their
+# generics' superclass is Value); a proc whose result is Nil takes any result (types.cr:2793-2801); `Tuple(A+)`
+# is not `Tuple(A)`, so `<` holds between them.
+module GMod(T)
+end
+
+class GBase(T)
+  include GMod(T)
+
+  def initialize(@v : T)
+  end
+end
+
+class G(T) < GBase(T)
+end
+
+class GK < G(Int32)
+end
+
+def to_generic(a : T) : String forall T
+  {{ (T <= GBase).stringify + (T <= GMod).stringify + (T < GBase).stringify + (GMod > T).stringify }}
+end
+
+puts to_generic(G.new(1))
+puts to_generic(GK.new(1))
+puts to_generic(1)
+
+def generic_paths : String
+  {{ (G <= GMod).stringify + (GBase <= GMod).stringify + (GMod > G).stringify + (G <= GBase).stringify }}
+end
+
+puts generic_paths
+
+def to_struct(a : T) : String forall T
+  {{ (T <= Struct).stringify + (T <= Value).stringify + (T < Struct).stringify }}
+end
+
+puts to_struct({1, "a"})
+puts to_struct({a: 1})
+puts to_struct(-> { 1 })
+puts to_struct(S.new)
+
+puts cmp(-> { 1 }, -> { nil })
+puts cmp(-> { nil }, -> { 1 })
+
+def virt(flag : Bool) : A
+  flag ? B.new : A.new
+end
+
+puts cmp({virt(true)}, {A.new})
+
+# A derive's field type that is an instance of a generic is not the generic itself: `DBox(T) < DBox`.
+struct DBox(T)
+  def initialize(@v : T)
+  end
+end
+
+macro typenode_answers(declaration)
+  {% for field, index in declaration[:fields] %}
+    def self.f_{{index}} : String
+      {{ (field[:type] < DBox).stringify + (field[:type] <= DBox).stringify + (field[:type] <= Value).stringify + field[:type].nilable?.stringify }}
+    end
+  {% end %}
+end
+
+struct Gen(T)
+  @b : DBox(T)
+  @c : DBox(Int32)
+  @d : DBox(Int32)?
+
+  def initialize(@b : DBox(T), @c : DBox(Int32), @d : DBox(Int32)?)
+  end
+
+  derive typenode_answers
+end
+
+puts Gen(Int32).f_0
+puts Gen(Int32).f_1
+puts Gen(Int32).f_2

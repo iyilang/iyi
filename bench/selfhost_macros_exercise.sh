@@ -1825,8 +1825,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # are equal keep their order. Swapping equal values too prints ["d", "a", "ee", "cc", "bb"] for hosted's
 # ["a", "d", "bb", "cc", "ee"].
 prove_mutation "ArrayLiteral#sort_by is not stable" "$INTERP" \
-  "        break if cmp <= 0" \
-  "        break if cmp < 0" \
+  "        break if cmp >= 0" \
+  "        break if cmp > 0" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1834,6 +1834,30 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "StringLiteral#split drops the array's element type" "$METHODS" \
   '        return ArrayLiteral.new(parts, Path.global("String"))' \
   '        return ArrayLiteral.new(parts)' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# StringLiteral#split with no separator splits at Unicode whitespace too, as Crystal's Char#whitespace? does
+# (macro_string_split.iyi: U+00A0, U+2003, U+3000, U+2028).
+prove_mutation "StringLiteral#split splits at ASCII whitespace only" "$METHODS" \
+  '      space = char.ord < 128 ? char.ascii_whitespace? : Unicode.whitespace?(char)' \
+  '      space = char.ord < 128 ? char.ascii_whitespace? : false' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Integer sort_by keys compare by value at any width (macro_array_sort_by.iyi: 10 before 2^63 - 1, and the
+# UInt64 keys past Int64 last). Comparing the digits alone puts 10 first among them.
+prove_mutation "ArrayLiteral#sort_by compares integer keys by their digits" "$METHODS" \
+  '    order = if a_digits.bytesize != b_digits.bytesize' \
+  '    order = if false' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The sort_by block parameter stays bound to the last element after the call (hosted define_var;
+# macro_array_sort_by.iyi prints 2, not the 5 bound before).
+prove_mutation "ArrayLiteral#sort_by restores its block parameter" "$INTERP" \
+  '    unless name == "" || keep' \
+  '    unless name == ""' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

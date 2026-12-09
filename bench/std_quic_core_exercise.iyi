@@ -55,6 +55,88 @@ def receive_counted(core : QuicCore, packet : Array(UInt8), host : String, port 
   {% end %}
 end
 
+{% if flag?(:iyi_quic_open_count) %}
+  def run_congested_ack(client : QuicCore, server : QuicCore, now : Int64) : Nil
+    now = now + 30000000_i64
+    packets = [] of Array(UInt8)
+    client.transmit(now, packets)
+    packets.each { |packet| receive_counted(server, packet, "127.0.0.1", 1234, now) }
+    server_stream = server.open_stream(false)
+    raise "server stream unavailable" unless server_stream.is_a?(UInt64)
+    check(server.write(server_stream, Bytes.new(1) { 7_u8 }) == 1, "server queued ACK trigger")
+    packets.clear
+    server.transmit(now, packets)
+    check(packets.size == 1, "server sent one ACK trigger")
+    receive_counted(client, packets[0], "127.0.0.1", 443, now)
+    due = client.test_ack_deadline
+    raise "ACK trigger has no deadline" unless due
+    client.service(now)
+    stream = client.open_stream(true)
+    raise "client stream unavailable" unless stream.is_a?(UInt64)
+    check(client.write(stream, Bytes.new(65536) { |i| (i % 251).to_u8 }) == 65536, "client queued congestion payload")
+    sent = [] of Array(UInt8)
+    while now < due && client.test_bytes_in_flight + 1000_i64 < client.stats.cwnd
+      packets.clear
+      client.transmit(now, packets)
+      packets.each { |packet| sent << packet }
+      now = now + 1000000_i64 if packets.empty?
+    end
+    check(!sent.empty? && client.test_bytes_in_flight + 1000_i64 >= client.stats.cwnd, "client filled congestion window")
+    before = client.test_bytes_in_flight
+    now = due + 1_i64
+    packets.clear
+    client.transmit(now, packets)
+    check(packets.size == 1 && contains_type(packets[0], PacketType::OneRtt), "congested ACK-only packet emitted")
+    check(client.test_ack_only?(packets[0]), "congested packet contained data beyond ACK")
+    check(client.test_bytes_in_flight == before, "ACK-only packet counted in flight")
+    check(client.test_ack_deadline.nil?, "sent ACK deadline did not clear")
+    dropped = server.stats.inbound_dropped
+    receive_counted(server, packets[0], "127.0.0.1", 1234, now)
+    check(server.stats.inbound_dropped == dropped, "peer rejected congested ACK-only packet")
+    receive_counted(server, sent[0], "127.0.0.1", 1234, now)
+    now = now + 21000000_i64
+    packets.clear
+    server.transmit(now, packets)
+    packets.each { |packet| receive_counted(client, packet, "127.0.0.1", 443, now) }
+    before = client.test_bytes_in_flight
+    packets.clear
+    client.transmit(now, packets)
+    check(!packets.empty? && client.test_bytes_in_flight > before, "queued stream data resumed after ACK")
+    check(server.write(server_stream, Bytes.new(1) { 9_u8 }) == 1, "server queued second ACK trigger")
+    packets.clear
+    server.transmit(now, packets)
+    check(packets.size == 1, "server sent second ACK trigger")
+    receive_counted(client, packets[0], "127.0.0.1", 443, now)
+    due = client.test_ack_deadline
+    raise "second ACK trigger has no deadline" unless due
+    now = due + 1_i64
+    keys = client.test_swap_application_write_keys(nil)
+    raise "application write keys unavailable" unless keys
+    deadline = client.deadline
+    check(deadline.nil? || deadline > now, "keyless ACK left an expired deadline")
+    packets.clear
+    client.transmit(now, packets)
+    check(packets.empty? && client.test_ack_deadline == due, "keyless ACK deadline was cleared")
+    client.test_swap_application_write_keys(keys)
+    client.test_set_validation(false)
+    packets.clear
+    client.transmit(now, packets)
+    deadline = client.deadline
+    check(packets.empty? && client.test_ack_deadline == due && (deadline.nil? || deadline > now), "amplification-blocked ACK left an expired deadline")
+    check(server.write(server_stream, Bytes.new(1) { 11_u8 }) == 1, "server queued amplification credit")
+    packets.clear
+    server.transmit(now, packets)
+    check(packets.size == 1, "server sent amplification credit")
+    receive_counted(client, packets[0], "127.0.0.1", 443, now)
+    check(client.test_ack_pending?, "new datagram lost the pending ACK")
+    packets.clear
+    client.transmit(now, packets)
+    check(!packets.empty? && client.test_ack_deadline.nil? && !client.test_ack_pending?, "unblocked ACK did not send")
+    client.test_set_validation(true)
+    puts "congested ACK-only packet passed"
+  end
+{% end %}
+
 def run_handshake(directory : String, scenario : String) : Nil
   client_config = TlsConfig.new
   client_config.roots = scenario == "untrusted" ? [] of Certificate : Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -199,6 +281,9 @@ def run_handshake(directory : String, scenario : String) : Nil
           end
           check(client.stats.pto_count == 0_u64 && current.stats.pto_count == 0_u64, "handshake needed a PTO without loss: client=#{client.stats.pto_count} server=#{current.stats.pto_count}")
           check(client.stats.keyless_buffered > 0_u64, "handshake packets were not held for their keys")
+          {% if flag?(:iyi_quic_open_count) %}
+            run_congested_ack(client, current, now) if scenario == "congested-ack"
+          {% end %}
           if scenario == "idle" || scenario == "snapshot"
             if scenario == "idle"
               arm_connection_waiters(g, client, woken)
@@ -741,7 +826,12 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
       outgoing = [] of Array(UInt8)
       client.transmit(now, outgoing)
       outgoing.each_with_index do |packet, packet_index|
-        if loss && (packet[0] & 0x80_u8) == 0_u8
+        # Keep deterministic loss on ack-eliciting traffic, not ACK-only packets.
+        eligible = true
+        {% if flag?(:iyi_quic_open_count) %}
+          eligible = !client.test_ack_only?(packet)
+        {% end %}
+        if loss && eligible && (packet[0] & 0x80_u8) == 0_u8
           client_short = client_short + 1
           if client_short > 20 && (client_short - 20) % 13 == 0
             dropped = dropped + 1
@@ -862,7 +952,11 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
         outgoing = [] of Array(UInt8)
         current.transmit(now, outgoing)
         outgoing.each do |packet|
-          if loss && (packet[0] & 0x80_u8) == 0_u8
+          eligible = true
+          {% if flag?(:iyi_quic_open_count) %}
+            eligible = !current.test_ack_only?(packet)
+          {% end %}
+          if loss && eligible && (packet[0] & 0x80_u8) == 0_u8
             server_short = server_short + 1
             if server_short > 20 && (server_short - 20) % 13 == 0
               dropped = dropped + 1
@@ -1010,6 +1104,7 @@ else
     end
     {% if flag?(:iyi_quic_open_count) %}
       run_handshake(Program.args[0], "pre-flip")
+      run_handshake(Program.args[0], "congested-ack")
     {% end %}
     run_stream_smoke(Program.args[0], false, false, "force")
     run_stream_smoke(Program.args[0], false, false, "auto")

@@ -322,6 +322,7 @@ pub class QuicCore
   {% if flag?(:iyi_quic_open_count) %}
     @test_open_counter : QuicOpenCounter = QuicOpenCounter.new
     @test_open_key : Int32 = 0
+    @test_ack_only_packets = [] of Array(UInt8)
   {% end %}
 
   def initialize(settings : QuicSettings, @server : Bool, @original_cid : Array(UInt8), @local_cid : Array(UInt8), @peer_cid : Array(UInt8), @peer_host : String, @peer_port : Int32, @wake : QuicBell, now : Int64)
@@ -330,6 +331,7 @@ pub class QuicCore
     @handshake = CryptoSpace.new(Space::Handshake)
     @application = CryptoSpace.new(Space::Application)
     @recovery = Recovery.new(now)
+    @ack_amplification_blocked = false
     # A server has no client-style anti-deadlock PTO before it sends.
     @recovery.peer_completed_address_validation = @server
     @state = QuicState::Handshaking
@@ -522,6 +524,34 @@ pub class QuicCore
 
     def test_confirmed? : Bool
       @confirmed
+    end
+
+    def test_bytes_in_flight : Int64
+      @recovery.bytes_in_flight
+    end
+
+    def test_ack_deadline : Int64?
+      @application.ack_deadline
+    end
+
+    def test_ack_pending? : Bool
+      @application.ack_pending
+    end
+
+    def test_ack_only?(packet : Array(UInt8)) : Bool
+      @test_ack_only_packets.each { |ack| return true if ack.object_id == packet.object_id }
+      false
+    end
+
+    def test_set_validation(validated : Bool) : Nil
+      @address_validated = validated
+      nil
+    end
+
+    def test_swap_application_write_keys(keys : PacketKeys?) : PacketKeys?
+      previous = @application.write_keys
+      @application.write_keys = keys
+      previous
     end
 
     def test_forget_next_read_key : Nil
@@ -901,6 +931,7 @@ pub class QuicCore
     @stats.datagrams_received = @stats.datagrams_received + 1_u64
     unless @address_validated
       @stats.unvalidated_received = @stats.unvalidated_received + datagram.size.to_u64
+      @ack_amplification_blocked = false
       @recovery.amplification_blocked = false
     end
     if @state == QuicState::Closing
@@ -1102,6 +1133,7 @@ pub class QuicCore
     end
     if type == PacketType::Handshake && @server && !@address_validated
       @address_validated = true
+      @ack_amplification_blocked = false
       @recovery.amplification_blocked = false
       discard_space(@initial)
     end
@@ -1453,7 +1485,7 @@ pub class QuicCore
     candidate = @recovery.deadline
     best = candidate if candidate && (best.nil? || candidate < best)
     candidate = @application.ack_deadline
-    best = candidate if candidate && (best.nil? || candidate < best)
+    best = candidate if candidate && @application.write_keys && !@ack_amplification_blocked && (best.nil? || candidate < best)
     candidate = @pacing_at
     best = candidate if candidate && (best.nil? || candidate < best)
     candidate = @previous_read_until
@@ -1462,6 +1494,9 @@ pub class QuicCore
   end
 
   def transmit(now : Int64, datagrams : Array(Array(UInt8))) : Nil
+    {% if flag?(:iyi_quic_open_count) %}
+      @test_ack_only_packets.clear
+    {% end %}
     @now = now
     return if @state == QuicState::Closed || @state == QuicState::Draining
     closing = @state == QuicState::Closing
@@ -1606,6 +1641,7 @@ pub class QuicCore
     payload = [] of UInt8
     descriptors = [] of SentFrame
     ack_included = false
+    ack_size = 0
     ack_largest = nil.as(UInt64?)
     eliciting = false
     sent_done = false
@@ -1632,6 +1668,7 @@ pub class QuicCore
         if !encoded.is_a?(QuicError) && encoded.size <= capacity
           encoded.each { |byte| payload << byte }
           descriptors << SentFrame.new(2_u64, ack.values[0])
+          ack_size = payload.size
           ack_included = true
           ack_largest = ack.values[0]
         end
@@ -1710,25 +1747,51 @@ pub class QuicCore
     end
     size = first_header.size + payload.size + 16
     unvalidated_budget = @stats.unvalidated_received > 6148914691236517205_u64 ? 18446744073709551615_u64 : @stats.unvalidated_received * 3_u64
-    if !@address_validated && (unvalidated_budget < @stats.unvalidated_sent || size.to_u64 > unvalidated_budget - @stats.unvalidated_sent)
-      buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
-      rollback_stream(descriptors)
-      @recovery.amplification_blocked = true
-      return nil
-    end
+    amplification_blocked = !@address_validated && (unvalidated_budget < @stats.unvalidated_sent || size.to_u64 > unvalidated_budget - @stats.unvalidated_sent)
     in_flight = eliciting || (kind == PacketType::Initial && !@server)
-    if !closing && in_flight && buffer.probes == 0
+    blocked = amplification_blocked
+    if !blocked && !closing && in_flight && buffer.probes == 0
       allowed = @recovery.can_send?(size)
       budget = @recovery.pacing_budget(now)
       unless allowed && budget >= size
+        blocked = true
         if allowed && budget < size
           max = 9223372036854775807_i64
           @pacing_at = now > max - Recovery::GRANULARITY ? max : now + Recovery::GRANULARITY
         end
-        buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
-        rollback_stream(descriptors)
+      end
+    end
+    if blocked
+      buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
+      rollback_stream(descriptors)
+      unless ack_included && kind != PacketType::Initial && !closing && (buffer.space != Space::Application || @sealed_in_phase + 1_u64 < seal_limit(keys))
+        @recovery.amplification_blocked = true if amplification_blocked
         return nil
       end
+      # A due ACK must not be held behind congestion-controlled frames.
+      while payload.size > ack_size
+        payload.pop
+      end
+      while descriptors.size > 1
+        descriptors.pop
+      end
+      if payload.size + number_bytes.size < 4
+        @recovery.amplification_blocked = true if amplification_blocked
+        return nil
+      end
+      ack_packet_size = first_header.size + payload.size + 16
+      if !@address_validated && (unvalidated_budget < @stats.unvalidated_sent || ack_packet_size.to_u64 > unvalidated_budget - @stats.unvalidated_sent)
+        @recovery.amplification_blocked = true
+        @ack_amplification_blocked = true if buffer.space == Space::Application
+        return nil
+      end
+      chunk_size = 0_u64
+      sent_done = false
+      sent_response = false
+      sent_retire = false
+      sent_control = nil
+      eliciting = false
+      in_flight = false
     end
     header = if kind == PacketType::OneRtt
                PacketHeader.short_header(@peer_cid, @write_phase, number_bytes)
@@ -1751,7 +1814,7 @@ pub class QuicCore
     if buffer.space == Space::Application
       @write_phase_first = number if @write_phase_first.nil?
       @sealed_in_phase = @sealed_in_phase + 1_u64
-      @key_update_probe = false
+      @key_update_probe = false if eliciting
     end
     unless closing
       error = @recovery.on_sent(buffer.space, SentPacket.new(number, now, packet.size, eliciting, in_flight, descriptors), now)
@@ -1794,6 +1857,9 @@ pub class QuicCore
     if !@server && buffer.space == Space::Handshake
       discard_space(@initial)
     end
+    {% if flag?(:iyi_quic_open_count) %}
+      @test_ack_only_packets << packet if ack_included && !in_flight
+    {% end %}
     packet
   end
 end

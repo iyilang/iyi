@@ -221,6 +221,27 @@ else
     done
   done
 
+  # An update must retain the original header-protection key. The mutated
+  # copy must handshake, reach the 128 KiB update, then stall the echo.
+  mkdir -p "$WORK/new-hp/std"
+  python3 - "$REPO/src/std/quic.iyi" "$WORK/new-hp/std/quic.iyi" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old = 'derive_with_hp(previous.secret, previous.suite, previous.hp, true)'
+new = 'derive_with_hp(previous.secret, previous.suite, nil, true)'
+if source.count(old) != 1:
+    raise SystemExit('header-protection mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+  IYI_PATH="$WORK/new-hp${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/new-hp-peer" "$REPO/bench/fixtures/quic_endpoint_peer.iyi" >"$WORK/new-hp.build.log" 2>&1 || {
+    echo 'new header-protection key mutation build failed'
+    tail -40 "$WORK/new-hp.build.log"
+    exit 1
+  }
+  "$QUIC_PYTHON" "$REPO/bench/fixtures/quic_endpoint_interop.py" negative-hp --peer "$WORK/new-hp-peer"
+
   # N1 loses retransmission. The handshake must finish, a stream must make
   # partial progress, and the full echo must remain incomplete after a loss.
   # N3 sends past peer credit; aioquic must report FLOW_CONTROL_ERROR.

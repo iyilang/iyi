@@ -682,18 +682,24 @@ async def full_s1(peer, loss=True, negative=None, update=None):
             first = await process.stdout.readline()
             assert first.strip() == b"HANDSHAKE", f"handshake did not complete: {first!r}"
             communication = asyncio.create_task(process.communicate())
-            if negative == "n1":
+            if negative in ("n1", "hp"):
                 try:
                     raw_stdout, raw_stderr = await asyncio.wait_for(asyncio.shield(communication), timeout=15)
                 except asyncio.TimeoutError:
-                    assert observer.handshakes and relay.drops["d1_client"] > 0, relay.report()
+                    assert observer.handshakes, "mutation never reached the handshake"
                     count = received_sizes.get(0, 0)
-                    assert 0 < count < 524288, f"N1 did not reach a partially received stream: {received_sizes}"
+                    assert 0 < count < 524288, f"mutation did not reach a partial stream: {received_sizes}"
+                    if negative == "n1":
+                        assert relay.drops["d1_client"] > 0, relay.report()
+                    else:
+                        assert observer.update_at == 131072, f"mutation stalled before update: {observer.update_at}"
+                        assert qlog_key_updates(logger, False)["local"] >= 1, "mutation did not initiate an aioquic key update"
                     process.kill()
                     await communication
-                    print(json.dumps({"scenario": "N1", "failure": "echo incomplete", "server_received": count, **relay.report()}, sort_keys=True), flush=True)
+                    message = "echo incomplete" if negative == "n1" else "header protection update stalled echo"
+                    print(json.dumps({"scenario": negative.upper(), "failure": message, "server_received": count, "update_at_bytes": observer.update_at, **relay.report()}, sort_keys=True), flush=True)
                     return
-                raise AssertionError(f"N1 did not stall the echo: {raw_stdout!r} {raw_stderr!r}")
+                raise AssertionError(f"{negative} did not stall the echo: {raw_stdout!r} {raw_stderr!r}")
             raw_stdout, raw_stderr = await communication
             stdout, stderr = raw_stdout.decode(errors="replace"), raw_stderr.decode(errors="replace")
             if negative == "n3":
@@ -909,7 +915,7 @@ def main():
         "iyi-client-loss-hybrid", "iyi-client-untrusted", "iyi-client-no-padding",
         "iyi-server", "iyi-server-loss", "iyi-client-stream",
         "iyi-client-retry-stream", "iyi-server-stream", "full-s1", "full-s3",
-        "full-iyi1", "full-iyi3", "negative-n1", "negative-n3",
+        "full-iyi1", "full-iyi3", "negative-n1", "negative-n3", "negative-hp",
     ])
     parser.add_argument("--peer")
     parser.add_argument("--no-loss", action="store_true")
@@ -924,6 +930,8 @@ def main():
             run = full_s1(args.peer, not args.no_loss, update=args.update)
         elif args.mode in ("negative-n1", "negative-n3"):
             run = full_s1(args.peer, True, args.mode[-2:])
+        elif args.mode == "negative-hp":
+            run = full_s1(args.peer, False, "hp", "aioquic")
         elif args.mode == "full-s3":
             run = full_s3(args.peer, not args.no_loss, update=args.update)
         elif args.mode in ("full-iyi1", "full-iyi3"):

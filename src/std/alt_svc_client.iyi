@@ -5,9 +5,9 @@
 # handles proxied requests, non-HTTPS URLs and streaming request bodies.
 # A connect error before the client block is entered marks the alternative
 # broken, even if the handshake finished before HTTP/3 became usable.
-# After an HTTP/3 attempt begins, a transport close never replays a
-# non-idempotent request. A POST is replayed over TCP on VERSION_FALLBACK
-# even when the server has already run its handler.
+# Once a request was sent, a transport close never replays a non-idempotent
+# request. A POST is replayed over TCP on VERSION_FALLBACK before a final
+# response head, even when the server has already run its handler.
 # The caller owns the HTTP client, cache, TLS roots and network-change policy.
 # Redirects, cookies and decompression are left to the caller.
 module std/alt_svc_client

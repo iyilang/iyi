@@ -1,0 +1,227 @@
+module bench/std_http3_shutdown_exercise
+
+import std/http3::{Http3Server, Http3Client, Http3Error, Http3Settings, QuicSettings, QuicCloseInfo}
+import std/http::{Request, Response}
+import std/socket::{SocketError}
+import std/time::{Time}
+import std/tls::{TlsConfig, TlsServerConfig}
+import std/x509::{Certificate}
+import std/digest::{SHA256}
+
+def check(condition : Bool, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}" unless condition
+end
+
+def now_ms : Int64
+  Time.monotonic.total_milliseconds.to_i64
+end
+
+def quic_settings : QuicSettings
+  quic = QuicSettings.new
+  quic.handshake_timeout_ms = 5000
+  quic.idle_timeout_ms = 6000_u64
+  quic.close_linger_ms = 300
+  quic.max_data = 131072_u64
+  quic.max_stream_data = 65536_u64
+  quic
+end
+
+def client_settings : Http3Settings
+  settings = Http3Settings.new
+  settings.response_timeout_ms = 5000
+  settings
+end
+
+def payload : String
+  bytes = Array(UInt8).new(204800) { |i| ((i * 31 + 7) & 255).to_u8 }
+  String.new(bytes, 0, bytes.size)
+end
+
+class ShutdownProbe
+  property started : Bool
+  property stop_started : Int64
+  property stop_elapsed : Int64
+
+  def initialize
+    @started = false
+    @stop_started = 0_i64
+    @stop_elapsed = -1_i64
+  end
+end
+
+def wait_for_close(client : Http3Client, label : String) : Nil
+  limit = now_ms + 5000_i64
+  while client.stats.goaway_received.nil? && client.stats.close_received.nil? && now_ms < limit
+    sleep(1)
+  end
+  check(!client.stats.goaway_received.nil?, "#{label}: the client saw the close before a GOAWAY")
+  limit = now_ms + 5000_i64
+  while client.stats.close_received.nil? && now_ms < limit
+    sleep(1)
+  end
+  check(client.stats.close_received == Http3Error::NO_ERROR, "#{label}: the client did not see close 0x100")
+end
+
+def idle_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, Http3Settings.new, quic_settings)
+  raise server.message if server.is_a?(SocketError)
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve(connections: 1) { |request| Response.new(200, "ok") }
+      check(!result.is_a?(Cancelled), "F10 idle: server cancelled")
+      0
+    end
+    closing = Http3Client.connect("127.0.0.1", server.local_port, client_tls, client_settings, quic_settings) do |client|
+      response = client.get("/")
+      check(response.is_a?(Response) && response.status == 200 && response.body == "ok", "F10 idle: GET did not complete")
+      limit = now_ms + 5000_i64
+      while server.stats.in_flight != 0_i64 && now_ms < limit
+        sleep(1)
+      end
+      check(server.stats.in_flight == 0_i64, "F10 idle: request remained in flight")
+      g.spawn(unit: :same) do
+        server.stop
+        0
+      end
+      wait_for_close(client, "F10 idle")
+      nil
+    end
+    check(closing.is_a?(QuicCloseInfo) && closing.remote && closing.code == Http3Error::NO_ERROR, "F10 idle: connection did not close remotely with 0x100")
+    0
+  end
+end
+
+def idle_section(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F10 idle: GOAWAY before close on ten fresh servers"
+  count = 0
+  while count < 10
+    idle_case(server_tls, client_tls)
+    count = count + 1
+  end
+  puts "F10 idle: ten fresh servers sent GOAWAY before close 0x100: PASS"
+end
+
+def response_section(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F10 response: 200 KiB drained before close"
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, Http3Settings.new, quic_settings)
+  raise server.message if server.is_a?(SocketError)
+  probe = ShutdownProbe.new
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve(connections: 1) do |request|
+        probe.started = true
+        Response.new(200, payload)
+      end
+      check(!result.is_a?(Cancelled), "F10 response: server cancelled")
+      0
+    end
+    g.spawn(unit: :same) do
+      limit = now_ms + 5000_i64
+      while (!probe.started || server.stats.in_flight != 0_i64) && now_ms < limit
+        sleep(1)
+      end
+      check(probe.started && server.stats.in_flight == 0_i64, "F10 response: request did not finish before the deadline")
+      server.stop
+      0
+    end
+    closing = Http3Client.connect("127.0.0.1", server.local_port, client_tls, client_settings, quic_settings) do |client|
+      response = client.get("/large")
+      check(response.is_a?(Response), "F10 response: response did not complete")
+      if response.is_a?(Response)
+        check(response.status == 200 && response.body.bytesize == 204800 && SHA256.hexdigest(response.body) == SHA256.hexdigest(payload), "F10 response: 200 KiB body differed by SHA-256")
+      end
+      wait_for_close(client, "F10 response")
+      nil
+    end
+    check(closing.is_a?(QuicCloseInfo) && closing.remote && closing.code == Http3Error::NO_ERROR, "F10 response: connection did not close remotely with 0x100")
+    0
+  end
+  puts "F10 response: 200 KiB body matched SHA-256 and close was 0x100: PASS"
+end
+
+def admission_section(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F17: new connection during shutdown"
+  settings = Http3Settings.new
+  settings.drain_ms = 3000
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic_settings)
+  raise server.message if server.is_a?(SocketError)
+  probe = ShutdownProbe.new
+  group do |g|
+    g.spawn(unit: :same) do
+      result = server.serve do |request|
+        if request.path == "/slow"
+          probe.started = true
+          sleep(1500)
+          Response.new(200, "slow")
+        else
+          Response.new(200, "should not run")
+        end
+      end
+      check(!result.is_a?(Cancelled), "F17: server cancelled")
+      0
+    end
+    g.spawn(unit: :same) do
+      closing = Http3Client.connect("127.0.0.1", server.local_port, client_tls, client_settings, quic_settings) do |client|
+        response = client.get("/slow")
+        check(response.is_a?(Response) && response.status == 200 && response.body == "slow", "F17: client A did not receive its response")
+        wait_for_close(client, "F17 client A")
+        nil
+      end
+      check(closing.is_a?(QuicCloseInfo) && closing.remote && closing.code == Http3Error::NO_ERROR, "F17: client A did not receive close 0x100")
+      0
+    end
+    g.spawn(unit: :same) do
+      limit = now_ms + 5000_i64
+      while !probe.started && now_ms < limit
+        sleep(1)
+      end
+      check(probe.started && server.stats.in_flight == 1_i64, "F17: client A was not in flight")
+      probe.stop_started = now_ms
+      server.stop
+      probe.stop_elapsed = now_ms - probe.stop_started
+      0
+    end
+    g.spawn(unit: :same) do
+      limit = now_ms + 5000_i64
+      while probe.stop_started == 0_i64 && now_ms < limit
+        sleep(1)
+      end
+      check(probe.stop_started != 0_i64, "F17: shutdown did not start")
+      target = probe.stop_started + 300_i64
+      while now_ms < target
+        sleep(1)
+      end
+      closing = Http3Client.connect("127.0.0.1", server.local_port, client_tls, client_settings, quic_settings) do |client|
+        result = client.get("/new")
+        check(result.is_a?(Http3Error) && result.code == Http3Error::REQUEST_REJECTED && result.unprocessed, "F17: client B was not rejected as unprocessed")
+        wait_for_close(client, "F17 client B")
+        nil
+      end
+      check(closing.is_a?(QuicCloseInfo) && closing.remote && closing.code == Http3Error::NO_ERROR, "F17: client B did not receive close 0x100")
+      0
+    end
+    0
+  end
+  check(server.stats.requests == 1_i64, "F17: the server admitted a request besides client A")
+  check(probe.stop_elapsed >= 0_i64 && probe.stop_elapsed <= 4500_i64, "F17: stop exceeded drain_ms plus 1500 ms")
+  puts "F17: client B rejected unprocessed, only client A counted, both saw close 0x100, stop #{probe.stop_elapsed} ms: PASS"
+end
+
+def run(directory : String, mode : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["http/1.1"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["h3"]
+  idle_section(server_tls, client_tls) if mode.empty? || mode == "idle"
+  response_section(server_tls, client_tls) if mode.empty? || mode == "response"
+  admission_section(server_tls, client_tls) if mode.empty? || mode == "admission"
+end
+
+if Program.args.empty?
+  puts "SKIP: no test PKI directory was given, so these sections did not run: F10 idle, F10 response, F17 admission"
+else
+  mode = Program.args.size > 1 ? Program.args[1] : ""
+  run(Program.args[0], mode)
+end
+puts "ALL CHECKS PASSED"

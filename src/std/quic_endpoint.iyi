@@ -140,10 +140,10 @@ class QuicNetwork
 end
 
 pub class QuicConnection
-  getter core : QuicCore
+  protected getter core : QuicCore
   getter send_errors : UInt64
   getter local_port : Int32
-  property handler_started : Bool
+  protected property handler_started : Bool
 
   def initialize(@core : QuicCore, @server : Bool, @local_port : Int32, @wake : QuicBell, @close_linger_ms : Int32)
     @handler_started = false
@@ -195,15 +195,15 @@ pub class QuicConnection
     @wake.ring
   end
 
-  def close_pending? : Bool
+  protected def close_pending? : Bool
     !@close_request.nil?
   end
 
-  def close_deadline : Int64?
+  protected def close_deadline : Int64?
     @close_deadline
   end
 
-  def apply_close : Nil
+  protected def apply_close : Nil
     request = @close_request
     return unless request
     @close_request = nil
@@ -211,7 +211,7 @@ pub class QuicConnection
     @core.close(request[0], request[1], true)
   end
 
-  def send_failed : Nil
+  protected def send_failed : Nil
     @send_errors = @send_errors + 1_u64
   end
 end

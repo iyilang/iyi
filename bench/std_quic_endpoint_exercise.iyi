@@ -2,7 +2,6 @@
 module bench/std_quic_endpoint_exercise
 
 import std/quic::{QuicError}
-import std/quic_core::{QuicState}
 import std/quic_endpoint::{QuicClient, QuicCloseInfo, QuicConnection, QuicServer, QuicSettings}
 import std/quic_packet::{PacketHeader, PacketType}
 import std/slice::{Bytes}
@@ -81,7 +80,7 @@ def run_case(directory : String, scenario : String) : Nil
     end
     address = scenario == "localhost" ? "LOCALHOST." : "127.0.0.1"
     answer = QuicClient.connect(address, port, "localhost", client_tls, settings) do |connection|
-      check(connection.core.state == QuicState::Established, "client block ran before establishment")
+      check(!connection.closed?, "client block ran after close")
       check(!connection.server?, "client role")
       check(connection.alpn_protocol == "iyi-quic-test", "client ALPN")
       check(!connection.peer_certificates.empty?, "client peer certificate")

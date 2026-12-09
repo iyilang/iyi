@@ -56,6 +56,37 @@ build_and_run() {
 build_and_run plain
 build_and_run release --release
 
+# Other classes in std/quic_endpoint may use these helpers; consumers may not.
+refuses_internal() {
+  local label="$1" method="$2" expression="$3"
+  cat >"$WORK/internal-$label.iyi" <<EOF
+module bench/internal_$label
+import std/quic_endpoint::{QuicClient}
+import std/tls::{TlsConfig}
+QuicClient.connect("127.0.0.1", 1, "localhost", TlsConfig.new) do |connection|
+  $expression
+  nil
+end
+EOF
+  if "$IYI" build -o "$WORK/internal-$label" "$WORK/internal-$label.iyi" >"$WORK/internal-$label.log" 2>&1; then
+    echo "internal $method was callable by a consumer"
+    exit 1
+  fi
+  if ! grep -qF "protected method '$method' called" "$WORK/internal-$label.log"; then
+    echo "internal $method failed for an unrelated reason"
+    tail -30 "$WORK/internal-$label.log"
+    exit 1
+  fi
+}
+refuses_internal core core 'connection.core'
+refuses_internal started handler_started 'connection.handler_started'
+refuses_internal set_started 'handler_started=' 'connection.handler_started = true'
+refuses_internal pending 'close_pending?' 'connection.close_pending?'
+refuses_internal deadline close_deadline 'connection.close_deadline'
+refuses_internal apply apply_close 'connection.apply_close'
+refuses_internal send send_failed 'connection.send_failed'
+echo 'driver internals are inaccessible to consumers'
+
 # Hold the client handshake space open to exercise the bounded close path
 # when confirmation never arrives. The core copy exists only for this run.
 mkdir -p "$WORK/no-confirmation/std"

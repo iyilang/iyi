@@ -533,13 +533,16 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
   echoed = [] of UInt8
   finished = false
   echoed_fin = false
-  payload = Bytes.new(loss || update_mode == "force" || update_mode == "auto" ? 262144 : 4096) { |i| (i % 251).to_u8 }
+  large = loss || update_mode == "force" || update_mode == "auto" || update_mode == "reorder" || update_mode == "expiry"
+  payload = Bytes.new(large ? 262144 : 4096) { |i| (i % 251).to_u8 }
   updates_requested = 0
   first_update_seen = false
   client_short = 0
   server_short = 0
   dropped = 0
   injected = false
+  held_packet = nil.as(Array(UInt8)?)
+  held_delivered = false
   group do |g|
     g.spawn(unit: :same) do
       client.run_tls
@@ -551,7 +554,7 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
       client.service(now)
       outgoing = [] of Array(UInt8)
       client.transmit(now, outgoing)
-      outgoing.each do |packet|
+      outgoing.each_with_index do |packet, packet_index|
         if loss && (packet[0] & 0x80_u8) == 0_u8
           client_short = client_short + 1
           if client_short > 20 && (client_short - 20) % 13 == 0
@@ -585,11 +588,35 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
           injected = true
           next
         end
+        if (update_mode == "reorder" || update_mode == "expiry") && held_packet.nil? && packet_index == outgoing.size - 1 &&
+           echoed.size >= 32768 && client.state == QuicState::Established &&
+           current.state == QuicState::Established && (packet[0] & 0x80_u8) == 0_u8
+          if client.request_key_update.nil?
+            held_packet = packet
+            next
+          end
+        end
         current.receive(bytes(packet), "127.0.0.1", 1234, now)
       end
       break if injected
       current = server
       if current
+        held = held_packet
+        if held && !held_delivered && current.stats.key_updates > 0_u64
+          if update_mode == "expiry"
+            now = now + 1000000000_i64
+            current.service(now)
+          end
+          before = current.stats.inbound_dropped
+          current.receive(bytes(held), "127.0.0.1", 1234, now)
+          if update_mode == "expiry"
+            check(current.stats.inbound_dropped == before + 1_u64, "old phase packet accepted after retention expired")
+          else
+            check(current.stats.inbound_dropped == before && current.state == QuicState::Established,
+              "old phase packet rejected inside retention window: dropped=#{before}/#{current.stats.inbound_dropped} state=#{current.state} close=#{current.close_info.inspect}")
+          end
+          held_delivered = true
+        end
         current.service(now)
         outgoing = [] of Array(UInt8)
         current.transmit(now, outgoing)
@@ -677,6 +704,10 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, upda
       check(first_update_seen && updates_requested == 2 && client.stats.key_updates == 2_u64 && current.stats.key_updates == 2_u64,
         "two acknowledged key updates did not complete on both peers")
     end
+    if update_mode == "reorder" || update_mode == "expiry"
+      check(held_delivered && !!(current && client.stats.key_updates == 1_u64 && current.stats.key_updates == 1_u64),
+        "old phase packet test did not complete an update")
+    end
     if update_mode == "auto" && current
       check(client.stats.key_updates > 0_u64 && current.stats.key_updates > 0_u64, "lowered seal limit did not update both peers")
       check(client.effective_aead_seal_limit == 64_u64 && current.effective_aead_seal_limit == 64_u64, "lowered seal limit was not applied")
@@ -716,6 +747,8 @@ if Program.args[1]? != "streams-only"
   run_stream_smoke(Program.args[0], false, false, "auto")
   run_stream_smoke(Program.args[0], false, false, "clamp")
   run_stream_smoke(Program.args[0], false, false, "integrity")
+  run_stream_smoke(Program.args[0], false, false, "reorder")
+  run_stream_smoke(Program.args[0], false, false, "expiry")
 end
 run_stream_smoke(Program.args[0], false, false)
 run_stream_smoke(Program.args[0], true, false)

@@ -584,8 +584,8 @@ def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool) : Ni
     now = run_reset_stop(client, current, now) if !loss && current
     if loss && current
       check(dropped > 0, "drop schedule did not drop a datagram")
-      check(client.stats.packets_lost + current.stats.packets_lost > 0_u64, "loss was not detected")
-      check(client.stats.stream_retransmit_bytes + current.stats.stream_retransmit_bytes > 0_u64, "lost stream bytes were not requeued")
+      check(client.stats.packets_lost > 0_u64 && current.stats.packets_lost > 0_u64, "both peers must detect packet loss")
+      check(client.stats.stream_retransmit_bytes > 0_u64 && current.stats.stream_retransmit_bytes > 0_u64, "both peers must requeue lost stream bytes")
       check(client.stats.blocked_frames_sent > 0_u64 && current.stats.blocked_frames_sent > 0_u64,
         "both peers must send a blocked frame: client=#{client.stats.blocked_frames_sent} server=#{current.stats.blocked_frames_sent}")
     end

@@ -488,6 +488,9 @@ bench/fixtures/lowcall_yield_closure.iyi@windows-x86_64 declarations
 bench/fixtures/lower_abstract_def_implemented.iyi run-equal
 bench/fixtures/lower_abstract_def_implemented.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_abstract_def_implemented.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_alias_generic_overload.iyi run-equal
+bench/fixtures/lower_alias_generic_overload.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_alias_generic_overload.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_and.iyi run-equal
 bench/fixtures/lower_and.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_and.iyi@windows-x86_64 run-equal
@@ -725,9 +728,6 @@ bench/fixtures/lower_generic_merge_three.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_generic_module_is_a.iyi run-equal
 bench/fixtures/lower_generic_module_is_a.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_module_is_a.iyi@windows-x86_64 run-equal
-bench/fixtures/lower_alias_generic_overload.iyi run-equal
-bench/fixtures/lower_alias_generic_overload.iyi@linux-x86_64 run-equal
-bench/fixtures/lower_alias_generic_overload.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_generic_parent_dispatch.iyi run-equal
 bench/fixtures/lower_generic_parent_dispatch.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_parent_dispatch.iyi@windows-x86_64 run-equal

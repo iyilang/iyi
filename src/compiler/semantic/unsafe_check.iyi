@@ -22,7 +22,7 @@ module compiler/semantic/unsafe_check
 # raises the first: the entry's, else the first file's, as hosted lists them).
 
 import compiler/foundation/location::{Location}
-import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Call, Cast, ClassVar, Def, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeOf, UninitializedVar, Union, Var}
+import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Call, Cast, ClassVar, Def, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{AliasType, ModuleType, SemanticProgram, Type, TypeDefType, UnionType, normalize_path}
 import compiler/types/types::{GenericInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType}
@@ -226,6 +226,19 @@ pub class UnsafeCheck < Visitor
   def visit(node : Arg) : Bool
     pointer_typed(node)
     true
+  end
+
+  # An instance or class variable's declaration, `@p : Pointer(Int32)?`: hosted main_visitor.cr
+  # 474-492 types the declaration Nil and leaves its `@p` or `@@p` untyped, so hosted's walk
+  # (unsafe_check.cr 448, `node.type?`) meets no value there. A read or a write of the variable is
+  # where its pointer is.
+  def visit(node : TypeDeclaration) : Bool
+    return true unless node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)
+    node.declared_type.accept(self)
+    if value = node.value
+      value.accept(self)
+    end
+    false
   end
 
   def visit(node : InstanceVar) : Bool

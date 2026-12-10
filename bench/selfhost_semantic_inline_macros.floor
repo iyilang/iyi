@@ -160,7 +160,7 @@ src/compiler/native/amd64/win64_eh.iyi 54
 src/compiler/native/asm/constraints.iyi 29
 src/compiler/native/asm/inventory.iyi 76
 src/compiler/native/const_expr.iyi 11
-src/compiler/native/driver.iyi 27
+src/compiler/native/driver.iyi 31
 src/compiler/native/emit.iyi 29
 src/compiler/native/frame.iyi 8
 src/compiler/native/jump_table.iyi 12
@@ -168,6 +168,7 @@ src/compiler/native/link/codesign.iyi 22
 src/compiler/native/link/elf_exe.iyi 159
 src/compiler/native/link/host_exports.iyi 8
 src/compiler/native/link/imports.iyi 12
+src/compiler/native/link/libc_link.iyi 5
 src/compiler/native/link/link.iyi 164
 src/compiler/native/link/macho_exe.iyi 192
 src/compiler/native/link/pe_exe.iyi 209
@@ -216,7 +217,7 @@ src/compiler/semantic/instance_vars.iyi 82
 src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 src/compiler/semantic/macro_bindings.iyi 11
-src/compiler/semantic/main_visitor.iyi 757
+src/compiler/semantic/main_visitor.iyi 773
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 32
@@ -228,13 +229,13 @@ src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 184
-src/compiler/semantic/top_level.iyi 916
+src/compiler/semantic/top_level.iyi 927
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197
-src/compiler/semantic/unsafe_check.iyi 60
+src/compiler/semantic/unsafe_check.iyi 61
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1589
+src/compiler/syntax/ast.iyi 1593
 src/compiler/syntax/lexer.iyi 166
 src/compiler/syntax/parser.iyi 382
 src/compiler/syntax/token.iyi 285
@@ -244,7 +245,7 @@ src/compiler/tools/bind.iyi 133
 src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 3
-src/compiler/tools/formatter.iyi 263
+src/compiler/tools/formatter.iyi 264
 src/compiler/tools/ir.iyi 0
 src/compiler/tools/ir_core.iyi 22
 src/compiler/tools/ir_opt.iyi 13
@@ -272,7 +273,7 @@ src/compiler/types/rendering.iyi 8
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 253
+src/compiler/types/types.iyi 255
 src/compiler/types/unification.iyi 7
 src/iyi/array.iyi 104
 src/iyi/atomic.iyi 9

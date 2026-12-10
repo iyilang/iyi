@@ -1,0 +1,31 @@
+# A program that calls the C subset and reads a @[ThreadLocal] class variable on a thread it starts
+# (bench/selfhost_samples_exercise.sh, 3c). Its threads are libc's (IyiThread.program_calls_c?), and the iyi-written
+# compiler starts them with the C subset's pthread_create, which copies the executable's TLS image into the thread's
+# block: the started thread reads the initial 7, not the main thread's 70 and not 0.
+@[Unsafe("declares getpid, which the compiler does not check")]
+lib LibSubset
+  fun getpid : Int32
+end
+
+class Counter
+  @[ThreadLocal]
+  @@start : Int32 = 7
+
+  def self.start : Int32
+    @@start
+  end
+
+  def self.start=(value : Int32)
+    @@start = value
+  end
+end
+
+pid = LibSubset.getpid
+Counter.start = 70
+seen = Atomic(Int64).new(0_i64)
+thread = IyiThread.start do
+  seen.add(Counter.start.to_i64 + (LibSubset.getpid == pid ? 0_i64 : 1000_i64))
+  nil
+end
+thread.join
+puts "main: #{Counter.start}, thread: #{seen.get}"

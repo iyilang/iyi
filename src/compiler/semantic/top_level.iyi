@@ -1867,9 +1867,21 @@ pub class AliasType < NamedType
   @resolving_value : Bool = false
 
   # Whether the alias's value is being resolved now: a reference to it from inside its own value (`alias J =
-  # Array(J) | Int32`) keeps the alias, as hosted's alias stops being `simple` there (types.cr remove_alias_if_simple).
+  # Array(J) | Int32`) keeps the alias, and from then on the alias is not `simple` (hosted types.cr: AliasType
+  # @simple, remove_alias_if_simple), so `[] of J` stays `Array(J)` wherever it is named.
   def resolving? : Bool
     @resolving_value
+  end
+
+  @simple : Bool = true
+
+  def simple? : Bool
+    @simple
+  end
+
+  def mark_recursive : Nil
+    @simple = false
+    nil
   end
 
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String, @value : ASTNode)
@@ -3102,11 +3114,18 @@ pub class SemanticProgram < NonGenericModuleType
     resolved
   end
 
-  # Hosted TypeLookup's `type.remove_alias_if_simple` (type_lookup.cr:176): an alias named in a written type is its
-  # aliased type, except one being resolved right now, which a recursive alias names inside its own value.
+  # Hosted TypeLookup's `type.remove_alias_if_simple` (type_lookup.cr:176, types.cr:3185): an alias named in a written
+  # type is its aliased type, unless it is recursive. One named inside its own value is marked so, and stays itself
+  # wherever it is named after that (`alias Rec = Int32 | Array(Rec)`: `[] of Rec` is `Array(Rec)`).
   def remove_alias_if_simple(type : Type) : Type
     return type unless type.is_a?(AliasType)
-    return type if type.as(AliasType).resolving?
+    alias_type = type.as(AliasType)
+    if alias_type.resolving?
+      alias_type.mark_recursive
+      return type
+    end
+    alias_type.process_value
+    return type unless alias_type.simple?
     remove_alias(type)
   end
 

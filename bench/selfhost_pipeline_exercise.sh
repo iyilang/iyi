@@ -1791,6 +1791,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     'type_args = g.type_vars.map { |t| remove_alias_if_simple(lookup_type_node(t, current_type)) }' \
     'type_args = g.type_vars.map { |t| lookup_type_node(t, current_type) }' -- \
     closure_run_mutation_check pipeline_typeof_value || status=1
+  prove_mutation "a recursive alias stays itself as a type argument" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return type unless alias_type.simple?' '    nil' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "a union's or generic instance's name prints its virtual members devirtualized" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if name.includes?("+") && !inst.is_a?(GenericClassType) && !inst.is_a?(GenericModuleType)' '      if false' -- \

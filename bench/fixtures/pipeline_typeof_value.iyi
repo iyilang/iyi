@@ -68,3 +68,9 @@ alias BN = BA | Nil
 alias BA = Int8 | UInt8
 puts BN
 puts BA
+# A recursive alias stays itself as a type argument (hosted AliasType#remove_alias_if_simple).
+alias Rec = Int32 | Array(Rec)
+recs = [] of Rec
+recs << 1
+puts recs.class
+puts recs.size

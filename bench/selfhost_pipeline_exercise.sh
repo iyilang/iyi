@@ -1791,15 +1791,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     'type_args = g.type_vars.map { |t| remove_alias_if_simple(lookup_type_node(t, current_type)) }' \
     'type_args = g.type_vars.map { |t| lookup_type_node(t, current_type) }' -- \
     closure_run_mutation_check pipeline_typeof_value || status=1
-  prove_mutation "a recursive alias stays itself as a type argument" \
-    "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    return type unless alias_type.simple?' '    nil' -- \
-    closure_run_mutation_check pipeline_typeof_value || status=1
-  prove_mutation "a recursive alias named as a union member is its aliased type" \
-    "$REPO/src/compiler/semantic/top_level.iyi" \
-    '          hook.virtual_of(recursive_alias_now?(member) ? member : remove_alias(member))' \
-    '          hook.virtual_of(remove_alias_if_simple(member))' -- \
-    closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "a union's or generic instance's name prints its virtual members devirtualized" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if name.includes?("+") && !inst.is_a?(GenericClassType) && !inst.is_a?(GenericModuleType)' '      if false' -- \
@@ -1837,7 +1828,8 @@ for refused in "pipeline_typeof_union_isa:is_a?(Class) on a union's metaclass" \
                "pipeline_typeof_union_restriction:against the restriction Union.class is not ported" \
                "pipeline_typeof_union_widen:store of the union metaclass (Int32 | String).class in" \
                "pipeline_typeof_union_new_broken:can't create instance of a union type" \
-               "pipeline_nil_new_broken:undefined method 'new' for Nil.class"; do
+               "pipeline_nil_new_broken:undefined method 'new' for Nil.class" \
+               "pipeline_recursive_alias_refused:the recursive alias Rec named as a type is not ported"; do
   stem=${refused%%:*} text=${refused#*:}
   if port_refuses_fixture "$WORK/tool$EXE" "$stem" "$text"; then
     echo "  $stem refused by name: $text"
@@ -1876,6 +1868,11 @@ prove_mutation "new on Nil is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          return refuse(node, "undefined method '"'"'new'"'"' for Nil.class") if instance.nil_type?' '          nil' -- \
   after_typing_mutation_check pipeline_nil_new_broken "undefined method 'new' for Nil.class" || status=1
+prove_mutation "a recursive alias named as a type after it is resolved is refused" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '  def refuse_recursive_alias(alias_type : AliasType) : Nil' \
+  $'  def refuse_recursive_alias(alias_type : AliasType) : Nil\n    return' -- \
+  after_typing_mutation_check pipeline_recursive_alias_refused "the recursive alias Rec named as a type is not ported" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

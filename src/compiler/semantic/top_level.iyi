@@ -1892,12 +1892,6 @@ pub class AliasType < NamedType
     true
   end
 
-  # The hosted `simple` flag is cleared only for an alias that names no type. Every
-  # alias the port models names one (`process_value`), so the flag stays set.
-  def simple? : Bool
-    true
-  end
-
   def type_desc : String
     "alias"
   end
@@ -3115,14 +3109,12 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   # Hosted TypeLookup's `type.remove_alias_if_simple` (type_lookup.cr:176, types.cr:3185): an alias named in a written
-  # type is its aliased type, unless it is recursive. One named inside its own value is marked so, and stays itself
-  # wherever it is named after that (`alias Rec = Int32 | Array(Rec)`: `[] of Rec` is `Array(Rec)`).
+  # type is its aliased type. A recursive alias (`alias Rec = Int32 | Array(Rec)`) names itself inside its own value,
+  # which keeps it there; hosted keeps such an alias as the type wherever it is named after that (`[] of Rec` is
+  # `Array(Rec)`), which the port's types cannot hold, so that use is refused by name (remove_alias below).
   def remove_alias_if_simple(type : Type) : Type
     return type unless type.is_a?(AliasType)
     return type if recursive_alias_now?(type)
-    alias_type = type.as(AliasType)
-    alias_type.process_value
-    return type unless alias_type.simple?
     remove_alias(type)
   end
 
@@ -3132,6 +3124,7 @@ pub class SemanticProgram < NonGenericModuleType
     return type unless type.is_a?(AliasType)
     first = type.as(AliasType)
     current = first.process_value
+    refuse_recursive_alias(first) unless first.simple?
     return current unless current.is_a?(AliasType)
     seen = Set(UInt64).new
     seen.add(first.object_id)
@@ -3141,13 +3134,14 @@ pub class SemanticProgram < NonGenericModuleType
         refuse_port("infinite recursive definition of alias #{current.name}")
       end
       seen.add(id)
-      current = current.as(AliasType).process_value
+      chained = current.as(AliasType)
+      current = chained.process_value
+      refuse_recursive_alias(chained) unless chained.simple?
     end
     current
   end
 
-  # remove_alias_if_simple for the non-raising lookups. An alias named while it is being resolved (by either lookup) is
-  # recursive: it is marked and stays itself.
+  # An alias named while it is being resolved (by either lookup) is recursive: it is marked and stays itself there.
   def recursive_alias_now?(type : Type) : Bool
     return false unless type.is_a?(AliasType)
     alias_type = type.as(AliasType)
@@ -3156,10 +3150,8 @@ pub class SemanticProgram < NonGenericModuleType
     true
   end
 
-  # *resolved*, the alias's type as a lookup resolved it, unless the alias turned out recursive: then the alias.
-  def unless_recursive(type : Type, resolved : Type?) : Type?
-    return type if type.is_a?(AliasType) && !type.as(AliasType).simple?
-    resolved
+  def refuse_recursive_alias(alias_type : AliasType) : Nil
+    refuse_port("the recursive alias #{alias_type.name} named as a type is not ported (hosted keeps the alias itself as the type, types.cr AliasType#remove_alias_if_simple)")
   end
 
   # Bare-file declaration re-resolution must not force an unresolved alias:
@@ -3173,11 +3165,13 @@ pub class SemanticProgram < NonGenericModuleType
     @optional_aliases[id] = true
     defer @optional_aliases.delete(id)
     if cached = alias_type.aliased_type
+      refuse_recursive_alias(alias_type) unless alias_type.simple?
       return remove_alias?(cached)
     end
     scope = alias_type.namespace || self
     target = lookup_type_node?(alias_type.value, scope)
     return nil if target.nil?
+    refuse_recursive_alias(alias_type) unless alias_type.simple?
     remove_alias?(target.as(Type))
   end
 
@@ -3658,7 +3652,7 @@ pub class SemanticProgram < NonGenericModuleType
             g.type_vars.each do |t|
               arg = lookup_type_node?(t, current_type)
               return nil unless arg
-              type_args << (recursive_alias_now?(arg) ? arg : unless_recursive(arg, remove_alias(arg)).as(Type))
+              type_args << (recursive_alias_now?(arg) ? arg : remove_alias(arg))
             end
             return hook.instantiate_type(base_type, type_args)
           end

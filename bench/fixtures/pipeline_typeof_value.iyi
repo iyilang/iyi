@@ -68,36 +68,3 @@ alias BN = BA | Nil
 alias BA = Int8 | UInt8
 puts BN
 puts BA
-# A recursive alias stays itself as a type argument (hosted AliasType#remove_alias_if_simple).
-alias Rec = Int32 | Array(Rec)
-recs = [] of Rec
-recs << 1
-puts recs.class
-puts recs.size
-def rec_size(a : Array(Rec)) : Int32
-  a.size
-end
-
-def rec_or_nil(a : Rec | Nil) : String
-  a ? "v" : "n"
-end
-
-class RecHolder
-  @a : Array(Rec) = [] of Rec
-  @b : Rec | Nil = nil
-
-  def a : Array(Rec)
-    @a
-  end
-
-  def b : Rec | Nil
-    @b
-  end
-end
-
-puts rec_size(recs)
-puts rec_or_nil(nil)
-puts rec_or_nil(1)
-puts RecHolder.new.a.class
-puts [RecHolder.new.b].class
-puts typeof(RecHolder.new.b)

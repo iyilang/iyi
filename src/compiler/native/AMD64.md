@@ -791,6 +791,24 @@ DLL of the dependency floor: hello imports 51 names from kernel32.dll and
 C runtime DLL. The prelude's Windows runtime needed no name the table did
 not already list.
 
+A program may call the C functions of the x86_64 Linux C subset that
+ucrtbase.dll exports under the same name (`exit`, `malloc`, `calloc`,
+`realloc`, `free`, `putchar`, `puts`, `strchr`, `memset`, `memcmp`, `abs`,
+`labs`): the table lists them under ucrtbase.dll, which implements each, so
+a program with no prelude that allocates, prints or exits through C links and
+runs as on Linux, and one that calls none of them imports nothing more. The
+one exception is `labs`: C `long` is 32 bits on Windows, so ucrtbase's `labs`
+is its `abs`, and a program that declares it over `Int64` (as the Linux
+subset defines it) gets another answer than on Linux for a value of 2³¹ or
+more; the hosted build links the same function there and answers the same.
+They are ucrtbase's own: `putchar` and `puts` buffer stdout when it is not a
+console, and the buffer is written when the program calls `exit`, or, when
+main returns to `ExitProcess`, when ucrtbase is detached from the ending
+process (it flushes its streams then). `getpid` and `time` are not exported
+under those names and stay refused by name. The table also lists `_write`,
+with which a `--stub-refused` build's stub of a refused def writes its
+message, since ucrtbase has no POSIX `write`.
+
 What is refused, by name and with nothing written:
 
 | Construct | Refusal |

@@ -1,0 +1,32 @@
+module compiler/foundation/working_dir
+
+import std/file
+
+# The working directory as the hosted compiler reads it, Crystal's Dir.current (crystal/system/unix/dir.cr): PWD when
+# it is absolute and is the same file as `.`, spelled as PWD spells it (a directory reached through a symbolic link
+# keeps the shell's spelling, a trailing `/` or a `..` stays); getcwd otherwise, and always on Windows, which has no
+# such rule. Hosted joins a relative file name to it (File.expand_path) and takes it off a name's front as written
+# (Iyi.relative_filename). Nil when the directory cannot be read.
+pub def hosted_working_dir : String?
+  {% unless flag?(:win32) %}
+    if pwd = Program.env("PWD")
+      return pwd if pwd.starts_with?('/') && File.same?(pwd, ".")
+    end
+  {% end %}
+  Program.cwd
+end
+
+# hosted_working_dir, refused as Dir.current refuses a directory it cannot read.
+pub def hosted_current_dir : String
+  hosted_working_dir || raise "Error getting current working directory"
+end
+
+# `filename` with the directory `base` and one separator taken off its front, or `filename` itself (hosted
+# Iyi.relative_filename, util.cr:4): `base` as written, so a base ending in a separator, or one a separator does not
+# follow in `filename`, takes nothing off. The separator is `/`, and on a Windows host `\` as well.
+pub def relative_to(filename : String, base : String, windows : Bool) : String
+  return filename unless filename.starts_with?(base)
+  rest = filename[base.size, filename.size - base.size]
+  return rest[1, rest.size - 1] if rest.starts_with?("/") || (windows && rest.starts_with?("\\"))
+  filename
+end

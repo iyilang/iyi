@@ -1,0 +1,9 @@
+class SemGpCell(T)
+  def initialize(@value : T)
+  end
+end
+
+class SemGpRen(U) < SemGpCell(U)
+end
+
+SemGpRen(Int32).new("x")

@@ -307,6 +307,7 @@ sources.append("bench/fixtures/formatter_heredoc_lines.fixture")
 sources.append("bench/fixtures/formatter_string_continuation.fixture")
 sources.append("bench/fixtures/formatter_when_values.fixture")
 sources.append("bench/fixtures/formatter_lib_macro.fixture")
+sources.append("bench/fixtures/formatter_trailing_comments.fixture")
 sources = sorted(rel for rel in sources if planner.is_selfhost(rel))
 
 
@@ -642,6 +643,13 @@ run_fixture_proof "else header comment indentation bypassed" \
   '      skip_space
       format_nested(a_else)' \
   "bench/fixtures/formatter_branch_comment.iyi"
+
+run_fixture_proof "the file's last comments lose the blank line before them" \
+  '    skip_space_or_newline(last: true)
+    result = rstrip(@output.to_s)' \
+  '    skip_space_or_newline
+    result = rstrip(@output.to_s)' \
+  "bench/fixtures/formatter_trailing_comments.fixture"
 
 run_fixture_proof "macro-if visitor bypassed" \
   "def visit(node : MacroIf) : Bool" \

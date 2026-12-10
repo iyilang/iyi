@@ -114,6 +114,11 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
     else
       rec_type = @scope || @current_type
     end
+    if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
+      @needs_type_filters = saved_call_ntf
+      @type_filters = nil
+      return lib_struct_named_new(node)
+    end
     return false unless expand_call_splats(node)
     node.args.each do |arg|
       arg.accept(self)
@@ -145,6 +150,11 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       end
     else
       rec_type = @scope || @current_type
+    end
+    if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
+      @needs_type_filters = saved_call_ntf
+      @type_filters = nil
+      return lib_struct_named_new(node)
     end
     return false unless expand_call_splats(node)" -- bodies_at_floor || status=1
 body_prove prove_mutation "a proc literal inherits its enclosing scope" "$MAIN_VISITOR" \
@@ -420,9 +430,9 @@ captured_wildcard_at_expected() {
 }
 captured_wildcard_at_expected || status=1
 body_prove prove_mutation "captured wildcard block has its hosted NoReturn type" "$MAIN_VISITOR" \
-  "                    # Block NoReturn, while the Proc keeps its body's type.
+  "                    # wildcard; with no output written it returns nil (force_nil, call.cr:1420).
                     set_type(blk, @program.no_return_type)" \
-  "                    # Block NoReturn, while the Proc keeps its body's type.
+  "                    # wildcard; with no output written it returns nil (force_nil, call.cr:1420).
                     nil" -- captured_wildcard_at_expected || status=1
 generic_rebuild_at_floor() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
@@ -456,10 +466,10 @@ writer_type_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "block body uses the writer's current type" "$MAIN_VISITOR" \
-  "        if writer_type = owner.writer_type
-          @current_type = writer_type" \
-  "        if writer_type = owner.writer_type
-          nil" -- writer_type_at_floor || status=1
+  "      if writer_type = owner.writer_type
+        @current_type = writer_type" \
+  "      if writer_type = owner.writer_type
+        nil" -- writer_type_at_floor || status=1
 captured_input_at_floor() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   fixture="$REPO/bench/fixtures/sem_bodies_capture_none.iyi"

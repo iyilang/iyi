@@ -135,7 +135,7 @@ forward_components_at_expected() {
     return $?
   fi
   local rc=0
-  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(45|46|47|48|49|53|55|68|70)' \
+  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(45|46|47|48|49|53|55|69|71)' \
     'argument type was omitted from a key|return type was omitted from a key|virtual argument type was erased|virtual return type was erased|same forwarded proc type did not share both keys|written blocks were merged|yielding blocks were merged|same-entry proc-only cache missed|proc-only cache accepted changed entry flow' \
     "$WORK/forward_components$EXE" || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
@@ -175,8 +175,8 @@ body_prove prove_mutation "lib call result type" "$MAIN_VISITOR" \
   "set_type(node, target.result_type.as(Type))" \
   "set_type(node, @program.nil_type)" -- bodies_at_floor || status=1
 body_prove prove_mutation "next value joins the block type" "$MAIN_VISITOR" \
-  "blk_type = merge_jump_values(child_type(blk.body), @next_types)" \
-  "blk_type = child_type(blk.body)" -- bodies_at_floor || status=1
+  "blk_type = merge_jump_values(body_type, @next_types)" \
+  "blk_type = body_type" -- bodies_at_floor || status=1
 body_prove prove_mutation "return value joins the def type" "$MAIN_VISITOR" \
   "body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)" \
   "body_type = child_type(body.as(ASTNode))" -- bodies_at_floor || status=1
@@ -225,6 +225,13 @@ body_prove prove_mutation "a block whose declared output is _ is checked against
   "unless out_node.is_a?(Underscore)" \
   $'if out_node.is_a?(Underscore)\n                    set_type(node, @program.nil_type)\n                  else' -- typed_fixture_at_floor \
   "$REPO/bench/fixtures/sem_bodies_block_output.iyi" || status=1
+# `T` of Mapper(T) in a def that Other(V) runs through `include Mapper(V)`: the scope finds the includer's V, and
+# only the module instance's own T (Int32) answers it; the mutant leaves the block parameter `Int32 | V`.
+body_prove prove_mutation "a type parameter is not read as the binding instance's own parameter" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  "        if bound = vars[node.as(Path).names[0]]?" \
+  '        if bound = vars[""]?' -- typed_fixture_at_floor \
+  "$REPO/bench/fixtures/sem_bodies_module_free_var.iyi" || status=1
 body_prove prove_mutation "a call-site __LINE__ expands as a string" "$MAIN_VISITOR" \
   'literal = magic.expand_node(node.location, node.end_location).at(node)' \
   'literal = StringLiteral.new("?").at(node)' -- bodies_at_floor || status=1

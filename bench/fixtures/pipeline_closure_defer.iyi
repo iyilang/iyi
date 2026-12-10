@@ -1,0 +1,70 @@
+# A `defer` whose cleanup writes a local the scope reads. Hosted (main_visitor.cr check_mutably_closured and
+# MetaVar#iyi_defer_only?) keeps the scope's narrowing of a variable only cleanups close over, since a cleanup runs as
+# the scope is left, and types a cleanup's own reads with every type the variable is assigned. The port refused each
+# of these by name ("variable 'd' is captured ... and assigned again").
+def narrowed
+  d : Int32 | String = 1
+  defer d = "z"
+  if d.is_a?(Int32)
+    puts d + 1
+  end
+  puts d
+end
+
+def reassigned
+  d : Int32 | String = 1
+  defer d = "z"
+  d = 5
+  puts d
+end
+
+def nilable
+  r : String? = nil
+  defer r = nil
+  r = "abc"
+  puts r.size
+end
+
+def undeclared
+  d = 1 > 0 ? 1 : "a"
+  defer d = "z"
+  if d.is_a?(Int32)
+    puts d + 1
+  end
+  puts d
+end
+
+# A cleanup reads every type the variable is assigned, and narrows it as the scope does.
+def cleanup_reads
+  d : Int32 | String = 1
+  defer puts(d.is_a?(Int32) ? d + 1 : d.size)
+  defer puts d
+  defer d = "zz"
+  puts d
+end
+
+# The variable's type is the union of the values it is assigned, which its declared type only bounds: no read takes
+# the Nil the declaration allows, nor a member no value has.
+def wide_declared
+  w : Int32 | String | Nil = 1
+  defer puts [w].class
+  defer w = "zz"
+  puts [w].class
+  w = 2
+end
+
+def wide_three
+  t : Int32 | String | Float64 | Bool | Nil = 1
+  defer puts [t].class
+  defer t = 2.5
+  t = "s"
+  puts [t].class
+end
+
+narrowed
+reassigned
+nilable
+undeclared
+cleanup_reads
+wide_declared
+wide_three

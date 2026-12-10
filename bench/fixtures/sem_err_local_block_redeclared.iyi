@@ -1,0 +1,8 @@
+def run(&)
+  yield
+end
+
+c : Int32
+run do
+  c : Int64 = 1
+end

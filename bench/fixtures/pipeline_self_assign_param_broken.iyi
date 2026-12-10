@@ -1,0 +1,7 @@
+# Broken: a parameter assigned to itself has no effect.
+def same(x)
+  x = x
+  x
+end
+
+puts same(1)

@@ -1,0 +1,38 @@
+# A restriction with a splatted type argument (`==(other : Tuple(*U)) forall U`)
+# takes a tuple, and binds U to the tuple of the arguments it takes (hosted
+# restrictions.cr 1206-1261): `{1, 2} == {1, 2}` calls Tuple#==, not Object#==,
+# whose answer is false. U.size and U[i] in the body read that tuple, and
+# `T[i] <= U[i]` asks the member types, so tuples of different member types
+# (`{1, 2} == {1_i64, 2_i64}`, `{1, "a"} == {1, 2}`) expand too and are unequal.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Object
+  def ==(other) : Bool
+    false
+  end
+
+  def !=(other) : Bool
+    !(self == other)
+  end
+end
+
+struct Tuple
+  def size : Int32
+    {{ T.size }}
+  end
+
+  def ==(other : Tuple(*U)) : Bool forall U
+    {% for i in 0...(T.size == U.size ? T.size : 0) %}
+      return false unless {{ T[i] <= U[i] || U[i] <= T[i] }} && self[{{i}}] == other[{{i}}]
+    {% end %}
+    {{ T.size == U.size }}
+  end
+end
+
+def same(a : Tuple(Int32, Int32), b : Tuple(Int32, Int32)) : Bool
+  a == b
+end
+
+LibC.exit(same({1, 2}, {1, 2}) && !({1, 2} == {1_i64, 2_i64}) && !({1, "a"} == {1, 2}) && {1, 2} != {1, 2_u8} ? 1 : 0)

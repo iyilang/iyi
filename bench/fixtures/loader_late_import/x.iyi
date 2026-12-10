@@ -1,0 +1,2 @@
+# Imported only by bench/fixtures/loader_late_import/l.iyi: an initialiser, after the entry's header block.
+puts "X"

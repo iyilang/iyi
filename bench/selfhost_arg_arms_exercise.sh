@@ -63,6 +63,13 @@ check_arms_impl() {
   arm_probe sem_arms_generic_new_mismatch new > "$WORK/mismatch" || return $?
   printf '%s\n' 'arms=0 cover=false' > "$WORK/expected"
   cmp -s "$WORK/mismatch" "$WORK/expected" || return 1
+  # Since f76aebe1b the restrictions bind T of a class method written in Box(T) through the metaclass by themselves;
+  # one from an extended generic module is bound only through the instance the metaclass rule passes. Named outside
+  # the sem_arms_ family, which the typed-bodies and semantic gates pin file by file.
+  arm_probe arg_arms_generic_extend make > "$WORK/generic-extend" || return $?
+  printf '%s\n' 'arms=1 cover=true' 'Maker#make:UInt64' > "$WORK/expected"
+  cmp -s "$WORK/generic-extend" "$WORK/expected" || return 1
+  oracle_result arg_arms_generic_extend "$WORK/generic-extend-oracle" accept 1 || return $?
   arm_probe sem_arms_named_new new > "$WORK/named" || return $?
   printf '%s\n' 'arms=1 cover=true' 'Stream.class#new:Int64' 'owner=Stream.class' > "$WORK/expected"
   cmp -s "$WORK/named" "$WORK/expected" || return 1

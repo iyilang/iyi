@@ -1,0 +1,18 @@
+# S: shared refusals. The hosted compiler refuses each of these fixtures, and the port refuses it by name with the line
+# given here (checkout written as <repo>): an iyi-compile-native: line, or the hosted compiler's own refusal line, which
+# the port prints for a refusal made before its phases. A shared refusal not named here, or refused with another line,
+# fails bench/native_source_exercise.sh; a name the run no longer finds is printed as a ratchet. The same on every host.
+# Measured on linux-x86_64 at 017ea86a5.
+compile_cwd_spelling Error: can't find module 'compile_cwd_mod'. A module's path is its file's path, so this one is `compile_cwd_mod.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
+compile_implicit_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
+compile_ivar_untyped_refused iyi-compile-native: bodies: can't infer the type of instance variable '@v' of Svc
+compile_missing_import Error: can't find module 'nonexistent/missing_mod'. A module's path is its file's path, so this one is `nonexistent/missing_mod.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
+compile_raise_norescue iyi-compile-native: bodies: undefined method 'raise' for top-level
+compile_require_again_class_refused iyi-compile-native: declarations: can't run <repo>/bench/fixtures/compile_require_again/r.iyi's top-level code where hosted runs it: <repo>/bench/fixtures/compile_require_again_class_refused.iyi requires "./compile_require_again/r" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch, and only at the one that loads it first (hosted runs nothing at a later require of the same file)
+compile_require_again_module_refused iyi-compile-native: declarations: can't run <repo>/bench/fixtures/compile_require_again/r.iyi's top-level code where hosted runs it: <repo>/bench/fixtures/compile_require_again_module_refused.iyi requires "./compile_require_again/r" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch, and only at the one that loads it first (hosted runs nothing at a later require of the same file)
+compile_rescue_refused Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
+compile_search Error: can't find module 'compile_shadow'. A module's path is its file's path, so this one is `compile_shadow.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`
+compile_undefined_type Error: undefined constant UndefinedTypeInGeneric
+cg_exceptions Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
+cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic
+cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level

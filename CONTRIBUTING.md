@@ -65,6 +65,9 @@ without a measurement does not go in it.
 prelude grows only when one of them needs something, which is why `basics.iyi`
 exists: it is the first half hour, written down.
 
+Tests of iyi behavior belong under `test/` as named cases in `*_test.iyi`
+files. Run them with `make iyi_test` or `./bin/iyi test test/`.
+
 **Crystal's licence and copyright stay.** Everything here is a change to
 Crystal's source: Apache 2.0, Copyright 2012-2026 Manas Technology Solutions.
 See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).

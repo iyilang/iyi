@@ -39,6 +39,8 @@
 # one after another while its other lane was done in 8 (run 46396609552 of
 # jwaldrip/iyi), and another shard held none.
 # The weights are in bench/selfhost_gates.weights, with where each number came from.
+# A weight is the gate's largest share of any host's shard limit, in Linux seconds:
+# one deal serves three hosts, and a gate's cost differs by host.
 # A gate with no weight is dealt at DEFAULT_WEIGHT and printed as unweighted, so a
 # run measures it. A weight for a gate that does not exist is ignored.
 #
@@ -220,7 +222,7 @@ if [ "$mode" != all ]; then
 fi
 
 if [ "$mode" = list ]; then
-  echo "# the self-host gates dealt into $shards shards by $(basename "$WEIGHTS") (SHARD WEIGHT NAME; scheduling weights in seconds)"
+  echo "# the self-host gates dealt into $shards shards by $(basename "$WEIGHTS") (SHARD WEIGHT NAME; a weight is the gate's largest share of a host's limit, in Linux seconds)"
   printf '%s\n' "$dealt" | LC_ALL=C sort -s -k1,1n
   large_rows=""
   [ -f "$MEMORY" ] && large_rows="$(awk '$1 ~ /^(selfhost|native)_/ && $2 ~ /^[0-9]+$/ { printf "%s %s ", $1, $2 }' "$MEMORY")"

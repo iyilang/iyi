@@ -216,8 +216,9 @@ src/compiler/semantic/instance_vars.iyi 82
 src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 src/compiler/semantic/macro_bindings.iyi 11
-src/compiler/semantic/main_visitor.iyi 757
-src/compiler/semantic/match.iyi 58
+src/compiler/semantic/main_visitor.iyi 785
+# file shrank: the file holds 55 declarations and every one agrees; this row was 58 while the file held more
+src/compiler/semantic/match.iyi 55
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 32
 src/compiler/semantic/new.iyi 17

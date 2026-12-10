@@ -1,0 +1,28 @@
+# Instance and class variables declared with a Pointer type, in a module not marked @[Unsafe]: hosted's unsafe
+# check reads values, and a declaration types none (main_visitor.cr 474-492). Nothing here reads or writes the
+# pointer variables, so hosted builds the program, and so does the port.
+class Holder
+  @p : Pointer(Int32)?
+  @@registry : Pointer(Int64)?
+end
+
+struct Pair
+  @left : Pointer(UInt8)?
+  @right : Int32 = 7
+
+  def right : Int32
+    @right
+  end
+end
+
+class Cell(T)
+  @data : Pointer(T)?
+  @size : Int32 = 3
+
+  def size : Int32
+    @size
+  end
+end
+
+puts Pair.new.right
+puts Cell(Int64).new.size

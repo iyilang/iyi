@@ -1,3 +1,7 @@
+# An `annotation` declaration emits nothing (std/json declares one).
+annotation BareSplatTag
+end
+
 class BareSplatNew
   def self.new(size : Int32, *, flag : Bool = false) : Int32
     if flag

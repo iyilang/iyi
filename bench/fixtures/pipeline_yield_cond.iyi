@@ -1,0 +1,51 @@
+module m
+
+import std/indexable::{Indexable, IndexableMutable}
+
+# A yield used as an if/unless condition narrows none of the values it yields (hosted main_visitor.cr visit(Yield)
+# ends with `@type_filters = nil`). The port carried the truthy filter of a yielded local into the condition, so
+# `unless yield value` read `value` as Nil and `if yield value` read a nil `value` as Int32.
+
+# Unless: the branch runs with `value` = 1, so `a[1]` becomes 1 (the port stored nil).
+def keep(a : Array(Int32?), & : Int32? -> Bool) : Nil
+  value = a[0]
+  unless yield value
+    puts value.inspect
+    puts value.nil?
+    a[1] = value
+  end
+end
+
+# If: the branch runs with `value` = nil, which must print as nil (the port printed 0).
+def truthy(a : Array(Int32?), &) : Nil
+  value = a[1]
+  if yield value
+    puts value.inspect
+    puts value.nil?
+  end
+end
+
+# While: the condition's yield narrows nothing in the body either.
+def drain(a : Array(String?), &) : Nil
+  i = 0
+  value = a[i]
+  while yield value
+    puts value.inspect
+    i += 1
+    value = i < a.size ? a[i] : "end"
+  end
+end
+
+nils = [1, nil] of Int32?
+keep(nils) { |x| false }
+puts nils.inspect
+truthy([1, nil] of Int32?) { |x| true }
+drain([nil, "b", nil] of String?) { |x| x != "end" }
+
+# std's Array#compact_in_place goes through delete_if (src/std/indexable.iyi: `unless yield value`).
+compact = [1, nil, 2, nil] of Int32?
+compact.compact_in_place
+puts compact.inspect
+kept = [3, 4, 5, 6]
+kept.delete_if { |x| x.even? }
+puts kept.inspect

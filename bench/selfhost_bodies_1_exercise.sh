@@ -654,8 +654,8 @@ body_prove prove_mutation "a narrowed-out branch's untyped break does not widen 
 # Hosted merge_if_var: an `if` whose branches only narrowed a variable gives it back its type from before the
 # condition. Merging the narrowed types again collapses (RestoreGMeta | RestoreMod+ | Nil) to (RestoreMod+ | Nil).
 body_prove prove_mutation "an if that only narrowed a variable restores its type" "$MAIN_VISITOR" \
-  "              if tf.unchanged?(name, then_var, prior) && ef.unchanged?(name, else_var, prior)" \
-  "              if false" -- emitted_names_at_expected bodies_if_restore '^\*restore_' \
+  "        elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
+  "        elsif false" -- emitted_names_at_expected bodies_if_restore '^\*restore_' \
   '*restore_take_a<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' '*restore_take_d<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' || status=1
 # Hosted visit(Call): a call with a block rebinds every variable, so an enclosing `if` merges them again.
 body_prove prove_mutation "a call with a block rebinds every variable" "$MAIN_VISITOR" \

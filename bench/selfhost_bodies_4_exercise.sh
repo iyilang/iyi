@@ -236,12 +236,12 @@ body_prove prove_mutation "a call-site __LINE__ expands as a string" "$MAIN_VISI
   'literal = magic.expand_node(node.location, node.end_location).at(node)' \
   'literal = StringLiteral.new("?").at(node)' -- bodies_at_floor || status=1
 body_prove prove_mutation "if x narrows a truthy variable in its then branch" "$MAIN_VISITOR" \
-  "    filter_vars(cond_type_filters, then_flow)
+  "    filter_vars(cond_type_filters)
     then_dead = @narrowed_out" \
   "    nil
     then_dead = @narrowed_out" -- bodies_at_floor || status=1
 body_prove prove_mutation "if x.nil?, unless x and !x narrow the else branch" "$MAIN_VISITOR" \
-  "    filter_vars(TypeFilters.invert(cond_type_filters), else_flow)
+  "    filter_vars(TypeFilters.invert(cond_type_filters))
     else_dead = @narrowed_out" \
   "    nil
     else_dead = @narrowed_out" -- bodies_at_floor || status=1

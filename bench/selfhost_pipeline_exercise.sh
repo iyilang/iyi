@@ -3041,7 +3041,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # SB+ stands for the union of its concrete types (hosted VirtualType#remove_indirection), which stores SG(Int32) and
   # SA and matches their ids; left virtual, a struct value has no virtual slot to go to.
   prove_mutation "a virtual struct stands for itself" "$REPO/src/compiler/types/indirection.iyi" \
-    '      return TypeIntersect.union_or_nil(type.program, concrete) || virtual.base_type' '      return type' \
+    '      concrete = concrete_types(type.as(VirtualType).base_type)' '      return type' \
     -- prelude_mutation pipeline_virtual_generic_struct || status=1
   # A union or virtual struct `@s`, `obj.@s` and inlined getter `b.s` are the receiver's storage: a dispatched `bump`
   # changes the field (hosted 205); read as a copy, the field keeps 5.

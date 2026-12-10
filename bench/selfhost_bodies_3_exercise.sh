@@ -533,6 +533,7 @@ bodies_previous_def_block.iyi	3
 bodies_previous_def_proc.iyi	1
 bodies_previous_def_forwards.iyi	101
 bodies_previous_def_literals.iyi	62\n4x!\n12\n307\n27\n14\n15\n40\n1/z.\n21\n101
+bodies_previous_def_dispatch_expansion.iyi	50\n1
 ROWS
 
 echo
@@ -722,10 +723,12 @@ body_prove prove_mutation "a def previous_def reaches is not a recursive call of
   '    key = key + "|redefines=#{redefined}" if redefined > 0' \
   '    nil' -- typecheck_at_expected bodies_previous_def_private_new.iyi || status=1
 # The two places a def instance is made record the written def it came from; previous_def asks that def. Both sit in
-# the `else` of a reusable clone (local-decl), one level deeper than on train6.
+# the `else` of a reusable clone (local-decl), one level deeper than on train6. An instance cloned from the written
+# def keeps its previous too, so only an expansion's instance needs the written def: a dispatched call reaches one in
+# bodies_previous_def_dispatch_expansion.
 body_prove prove_mutation "a dispatched call's def instance keeps its written def" "$MAIN_VISITOR" \
   "$(printf '%s\n' '        # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).' '        instantiated_def.origin = original_def')" \
-  '        nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+  '        nil' -- typecheck_at_expected bodies_previous_def_dispatch_expansion.iyi || status=1
 body_prove prove_mutation "a call's def instance keeps its written def" "$MAIN_VISITOR" \
   "$(printf '%s\n' '        instantiated_def.origin = original_def' '        defaults_bind_splat(original_def, instantiated_def, node.args)')" \
   '        defaults_bind_splat(original_def, instantiated_def, node.args)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1

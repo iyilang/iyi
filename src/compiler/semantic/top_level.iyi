@@ -3547,12 +3547,13 @@ pub class SemanticProgram < NonGenericModuleType
       base_type
     elsif node.is_a?(Union)
       u = node.as(Union)
-      # Hosted type_lookup.cr:217-229 virtualizes each member before merging; a member naming an alias is its
-      # aliased type there (`alias AN = AU | Nil` is `(Int32 | String | Nil)`), not the alias.
+      # Hosted type_lookup.cr:217-229 virtualizes each member before merging, and the merge removes a member's alias
+      # (type_merge.cr:141 `type.remove_alias`), recursive or not: `alias AN = AU | Nil` is `(Int32 | String | Nil)`,
+      # `Rec | Nil` is `(Array(Rec) | Int32 | Nil)`. Only an alias being resolved now stays itself.
       types = u.types.map do |t|
         member = lookup_type_node(t, current_type)
         if hook = @merge_hook
-          hook.virtual_of(remove_alias_if_simple(member))
+          hook.virtual_of(recursive_alias_now?(member) ? member : remove_alias(member))
         else
           member
         end
@@ -3676,7 +3677,7 @@ pub class SemanticProgram < NonGenericModuleType
         t = lookup_type_node?(subnode, current_type)
         return nil if t.nil?
         if hook = @merge_hook
-          plain = recursive_alias_now?(t) ? t : unless_recursive(t, remove_alias?(t))
+          plain = recursive_alias_now?(t) ? t : remove_alias?(t)
           return nil if plain.nil?
           resolved << hook.virtual_of(plain.as(Type))
         else

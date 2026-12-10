@@ -1795,6 +1795,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/top_level.iyi" \
     '    return type unless alias_type.simple?' '    nil' -- \
     closure_run_mutation_check pipeline_typeof_value || status=1
+  prove_mutation "a recursive alias named as a union member is its aliased type" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '          hook.virtual_of(recursive_alias_now?(member) ? member : remove_alias(member))' \
+    '          hook.virtual_of(remove_alias_if_simple(member))' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "a union's or generic instance's name prints its virtual members devirtualized" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if name.includes?("+") && !inst.is_a?(GenericClassType) && !inst.is_a?(GenericModuleType)' '      if false' -- \

@@ -1829,7 +1829,8 @@ for refused in "pipeline_typeof_union_isa:is_a?(Class) on a union's metaclass" \
                "pipeline_typeof_union_widen:store of the union metaclass (Int32 | String).class in" \
                "pipeline_typeof_union_new_broken:can't create instance of a union type" \
                "pipeline_nil_new_broken:undefined method 'new' for Nil.class" \
-               "pipeline_recursive_alias_refused:the recursive alias Rec named as a type is not ported"; do
+               "pipeline_recursive_alias_refused:the recursive alias Rec named as a type is not ported" \
+               "pipeline_alias_overload_refused:two overloads of 'g' take the same restrictions once an alias resolves"; do
   stem=${refused%%:*} text=${refused#*:}
   if port_refuses_fixture "$WORK/tool$EXE" "$stem" "$text"; then
     echo "  $stem refused by name: $text"
@@ -1873,6 +1874,10 @@ prove_mutation "a recursive alias named as a type after it is resolved is refuse
   '  def refuse_recursive_alias(alias_type : AliasType) : Nil' \
   $'  def refuse_recursive_alias(alias_type : AliasType) : Nil\n    return' -- \
   after_typing_mutation_check pipeline_recursive_alias_refused "the recursive alias Rec named as a type is not ported" || status=1
+prove_mutation "overloads made equal by an alias are refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil if aliased.empty?' '    return nil' -- \
+  after_typing_mutation_check pipeline_alias_overload_refused "two overloads of 'g' take the same restrictions once an alias resolves" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

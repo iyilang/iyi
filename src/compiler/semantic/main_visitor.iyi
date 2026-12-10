@@ -6405,8 +6405,14 @@ pub class MainVisitor < TypeNodeHost
       key = key + "^#{owner.full_name}"
     end
     # A private top-level def's file instance and the program's one an expansion forwards to are two typed defs
-    # (SemanticProgram#forget_private_def_scope): a recursive call in the program's reaches the file's.
-    key = key + "|file" unless @program.private_def_scope(target_def).nil?
+    # (SemanticProgram#forget_private_def_scope): a recursive call in the program's reaches the file's. The file is
+    # named, as hosted keys each file's def by the def itself: two files' private defs of one signature are two defs,
+    # and so are their program instances.
+    if file_scope = @program.private_def_scope(target_def)
+      key = key + "|file=#{file_scope.name}"
+    elsif (written = target_def.origin) && (program_scope = @program.private_def_scope(written))
+      key = key + "|program=#{program_scope.name}"
+    end
     # Hosted keys a typed def by the def itself (call.cr DefInstanceKey's def_object_id). A def `previous_def` reaches
     # has the signature of the def that redefined it, so the number of defs it redefined tells the two apart. An
     # instance counts its written def's (Def#origin).

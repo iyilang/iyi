@@ -2,14 +2,15 @@
 # scope (`*<file>::say<String>`, `*<file>::say<String, Bool>`), and the call each forwards to resolves in that file but
 # is instantiated for the program (call.cr lookup_matches_checking_expansion), so the full form it reaches is
 # `*say<String, Bool, Int32>`, without the file. The recursive call in the body is an ordinary one and reaches the
-# file's full form. Both compilers print 8 and define the same four functions (bench/selfhost_pipeline_exercise.sh).
+# file's full form, which nothing else calls. Both compilers print 2 and define the same four functions
+# (bench/selfhost_pipeline_exercise.sh).
 private def say(text : String, last = false, from = 0) : Int32
   return text.size + from if last
   from < 2 ? say(text, last, from + 1) : 0
 end
 
 def entry(t : String) : Int32
-  say(t) + say(t, true) + say(t, true, 4)
+  say(t) + say(t, true)
 end
 
 puts entry("ab")

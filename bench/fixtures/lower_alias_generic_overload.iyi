@@ -5,7 +5,7 @@
 # Kid | Str union and through a virtual Base+; a Box(Int32), a Box(String) and a Sub < Box(Int32) for a generic class;
 # and an alias of an alias. Each answer is folded as h * 7 + code. Hosted exits with the status in
 # bench/selfhost_pipeline_exercise.sh (4k); taking the alias as the bare generic lets the later def replace the earlier,
-# so every value answers the same.
+# so a Kid takes the bare overload (f) or a Str falls to the unrestricted one (g).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
   fun exit(status : Int32) : NoReturn
@@ -55,6 +55,10 @@ end
 
 def g(a : NI2) : Int32
   4
+end
+
+def g(a) : Int32
+  0
 end
 
 def b(a : BI) : Int32

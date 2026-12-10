@@ -1,0 +1,9 @@
+# The program's last expression is a tuple of twenty Int64. A seven-Int64 result called as void does not crash on
+# every target (darwin arm64 base ran it to the hosted result); twenty Int64 overrun the caller's frame on each.
+def twenty(b : Int64)
+  {b, b &+ 1, b &+ 2, b &+ 3, b &+ 4, b &+ 5, b &+ 6, b &+ 7, b &+ 8, b &+ 9,
+   b &+ 10, b &+ 11, b &+ 12, b &+ 13, b &+ 14, b &+ 15, b &+ 16, b &+ 17, b &+ 18, b &+ 19}
+end
+
+t = twenty(100_i64)
+t

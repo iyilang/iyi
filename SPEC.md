@@ -9330,11 +9330,22 @@ its name undefined, as an archive member is taken; `malloc`, `calloc`,
 `realloc` and `free` share one block header and are one member, so a program
 that defines one of them and calls another is refused. Nothing is loaded and no
 library is named, so the floor above does not move: an own-prelude program
-names none of these on Linux and is byte-identical to before. A C name outside
-the subset is still refused by name. What a program can observe against glibc
-is listed in the IR file and checked against cc and glibc by
-`bench/native_amd64_codegen_exercise.sh`; `src/compiler/native/AMD64.md` has
-the design.
+names none of these on Linux and is byte-identical to before. What a program
+can observe against glibc is listed in the IR file and checked against cc and
+glibc by `bench/native_amd64_codegen_exercise.sh`; `src/compiler/native/AMD64.md`
+has the design.
+
+**A program that needs C links libc, as Go's cgo programs do (decided by the
+owner, 2026-12-08).** The floor is a property of programs that call no C beyond
+the subset, and they keep it: a static executable, raw `clone` threads, the
+runtime's own TLS. A program whose code leaves a C name outside the subset
+undefined, or whose libs name a library beyond libc's own, is linked with glibc
+by the host's C compiler driver, as the hosted compiler links every Linux
+program, and its threads are glibc's (`IyiThread.start_by_libc`). The decision
+is made at the link, by what the output links. A program that calls only subset
+C gets the libc branch of the thread start too, as hosted answers
+`program_calls_c?`, and the subset's `pthread_create` (a raw clone on the
+runtime's stack, covering only what the runtime calls) keeps it static.
 
 #### The four that needed a real decision
 

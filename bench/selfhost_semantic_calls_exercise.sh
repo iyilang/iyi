@@ -216,6 +216,12 @@ prove_mutation "arguments beyond the def's parameters are accepted" "$MATCH_FILE
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "a restricted splat matches zero splatted arguments" "$MATCH_FILE" \
+  "    if splat && splat_restriction && !splat_restriction.is_a?(Splat) && given - prefix == 0" \
+  "    if false" \
+  -- check_calls_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "restrictions are not applied to arguments" "$MATCH_FILE" \
   "        restricted = ts.restrict(arg_type, allowed.as(Type))" \
   "        restricted = arg_type" \

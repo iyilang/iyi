@@ -1,0 +1,8 @@
+module pipeline_import_reopened_pub
+
+# A type written `pub` once stays exported when its module reopens it without `pub` (hosted keeps an add-only
+# set of exported names, types.cr exported_name?), so the selective import below is not refused. The reopening
+# still makes the type the module's own, and hosted's lookup skips it, so only Open is used here.
+import pipeline_check_exports/reopen::{Shown, Mode, Open}
+
+puts Open.new.c

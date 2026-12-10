@@ -1479,25 +1479,50 @@ prove_mutation "a block given to a def that takes none never names the def's _by
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          unless paired_defs.empty?' '          if false' -- \
   refuses_with_mutation_check pipeline_unyielded_block_by_broken "\`rank_by\` is the block form" || status=1
-# A late subclass's new lookup over Base+ (pipeline_virtual_late_generic_twice) meets K (`K < GB(Int32)`) twice with
-# one def, next to GD(Int32) (`GD(T) < GB(T)`). Hosted's dispatch drops the call for GD(Int32) (it prints only `no`;
-# NEEDS.md), so the port refuses by name rather than print `gd`. BoxKid, met twice without such a sibling, still runs
-# (pipeline_virtual_late_twice).
-GENERIC_TWICE_REFUSAL="not ported: the call name dispatched on an argument on Base+, whose subclass GD(Int32) is made after the call was typed (hosted semantic/call.cr Call#on_new_subclass)"
-"$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_twice.iyi" > "$WORK/generic_twice.hosted" 2> "$WORK/generic_twice.hosted.err" || true
-if [ "$(cat "$WORK/generic_twice.hosted")" != "no" ]; then
-  echo "  FAIL: hosted no longer drops the call of pipeline_virtual_late_generic_twice; revisit the refusal (NEEDS.md)"
-  cat "$WORK/generic_twice.hosted" "$WORK/generic_twice.hosted.err"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_virtual_late_generic_twice "$GENERIC_TWICE_REFUSAL"; then
-  echo "  pipeline_virtual_late_generic_twice refused by name, where hosted drops the call"
-  prove_mutation "a class met twice next to a generic sibling instance runs its late dispatch" \
-    "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        next if known.object_id == arm.definition.object_id && !generic_sibling_arm?(arms.as(Array(Match)), arm.owner)' \
-    '        next if known.object_id == arm.definition.object_id' -- \
-    refuses_with_mutation_check pipeline_virtual_late_generic_twice "$GENERIC_TWICE_REFUSAL" || status=1
+# A late lookup on a value narrowed to the generic GB (`o.name` under `case o when GB`) meets GD(Int32)
+# (`GD(T) < GB(T)`) next to K (`K < GB(Int32)`): pipeline_virtual_late_generic_twice (late) and
+# pipeline_virtual_generic_pick (pick). Hosted's dispatch drops the call for GD(Int32) (it prints `no`, and `no k`;
+# NEEDS.md), so the port refuses both by name rather than print `gd`. The mutation drops the refusal.
+GENERIC_TWICE_REFUSAL="narrowed to a generic class next to GD(Int32)'s superclass (hosted's dispatch drops the call for GD(Int32); NEEDS.md)"
+for pair in 'pipeline_virtual_late_generic_twice|no' 'pipeline_virtual_generic_pick|no\nk'; do
+  fixture=${pair%%|*} dropped=${pair#*|}
+  "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err" || true
+  if [ "$(cat "$WORK/$fixture.hosted")" != "$(printf "$dropped")" ]; then
+    echo "  FAIL: hosted no longer drops the call of $fixture; revisit the refusal (NEEDS.md)"
+    cat "$WORK/$fixture.hosted" "$WORK/$fixture.hosted.err"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$fixture" "$GENERIC_TWICE_REFUSAL"; then
+    echo "  $fixture refused by name, where hosted drops the call"
+    prove_mutation "a late dispatch on a value narrowed to a generic class runs next to a generic sibling instance" \
+      "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      '    if narrowed && (dropped = generic_sibling_drop(arms.as(Array(Match))))' \
+      '    if false && (dropped = generic_sibling_drop(arms.as(Array(Match))))' -- \
+      refuses_with_mutation_check "$fixture" "$GENERIC_TWICE_REFUSAL" || status=1
+  else
+    echo "  FAIL: $fixture is not refused by name: $GENERIC_TWICE_REFUSAL"
+    status=1
+  fi
+done
+# The same classes met by a plain late dispatch over Base+, with no narrowing to the generic GB
+# (pipeline_virtual_late_generic_plain), and by Base#name's definition probe in the fixtures above: hosted
+# dispatches it right (`gd`, `sub`) and the port runs it equal. The mutation applies the refusal to every receiver.
+generic_plain_check() { target_fixture_check "$1" pipeline_virtual_late_generic_plain generic_plain "${2:-}" "${3:-}"; }
+generic_plain_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/generic_plain_tool" || return 2
+  generic_plain_check "$WORK/generic_plain_tool$EXE" "${1:-}" "${2:-}"
+}
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_plain.iyi" > "$WORK/generic_plain.hosted" 2> "$WORK/generic_plain.hosted.err" &&
+   [ "$(cat "$WORK/generic_plain.hosted")" = "$(printf 'gd\nsub')" ] && generic_plain_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_plain.hosted" "$WORK/generic_plain.run.out"; }; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a plain late dispatch next to a generic sibling runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  prove_mutation "a plain late dispatch next to a generic sibling instance is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if narrowed && (dropped = generic_sibling_drop(arms.as(Array(Match))))' \
+    '    if (dropped = generic_sibling_drop(arms.as(Array(Match))))' -- generic_plain_mutation_check \
+    src/compiler/semantic/main_visitor.iyi "^not ported: the call tag on Base\\+, whose subclass .* is made after the call was typed, narrowed to a generic class next to GD\\(Int32\\)'s superclass" || status=1
 else
-  echo "  FAIL: pipeline_virtual_late_generic_twice is not refused by name: $GENERIC_TWICE_REFUSAL"
+  echo "  FAIL: a plain late dispatch next to a generic sibling instance"
+  echo "  hosted:"; cat "$WORK/generic_plain.hosted" "$WORK/generic_plain.hosted.err"
+  [ -f "$WORK/generic_plain.run.out" ] && { echo "  native:"; cat "$WORK/generic_plain.run.out"; }
   status=1
 fi
 prove_mutation "a typed block parameter the body never reads leaves its block untyped" \

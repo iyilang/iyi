@@ -292,8 +292,10 @@ show(arr[2])
 ```
 
 - Hosted prints `no` and then nothing: for `show(arr[2])` (a GD(Int32)) it prints neither `gd` nor `no`, so its dispatch drops the call.
-- The port refuses it: `not ported: the call name dispatched on an argument on Base+, whose subclass GD(Int32) is made after the call was typed (hosted semantic/call.cr Call#on_new_subclass)`. The new lookup over Base+ meets K twice with one def (under the generic GB and under GB(Int32)), next to GD(Int32), whose superclass GB(Int32) is K's too. Running it would print `no` then `gd`, which no hosted output matches, so the late-subclass recalculation (`recalculate_subclass_call`, `generic_sibling_arm?`) keeps refusing that shape; a class met twice without such a generic sibling (BoxKid of `pipeline_virtual_late_twice`) still runs equal to hosted.
-- Without lateness the same hosted drop happens (`3.times { show(pick(i)) }` over Base, K and GD(Int32): hosted `no k`, the port `no k gd`); that shape is not refused yet.
+- The port refuses it: `not ported: the call name on (GB(Int32) | GB(T) | GD(Int32) | K), whose subclass GD(Int32) is made after the call was typed, narrowed to a generic class next to GD(Int32)'s superclass (hosted's dispatch drops the call for GD(Int32); NEEDS.md)`. The late lookup of `o.name`, narrowed to the generic GB, meets GD(Int32) next to K, a direct subclass of GD(Int32)'s superclass GB(Int32). Running it would print `no` then `gd`, which no hosted output matches, so the late-subclass recalculation (`recalculate_subclass_call`, `generic_sibling_drop`) refuses that shape.
+- The refusal needs the receiver narrowed to the generic GB. A plain late dispatch over Base+ meeting the same classes (`pipeline_virtual_late_generic_plain`, and Base#name's definition probe in the fixture above) is dispatched right by hosted (`gd`, `sub`) and runs equal on the port. Without K (GB(Int32) only, made or not), hosted dispatches GD(Int32) right when nothing allocates GB(Int32) and the port runs it equal.
+- The same drop without a late subclass, `3.times { show(pick(i)) }` over Base, K and GD(Int32) (`pipeline_virtual_generic_pick`, silent hunt x7_l): hosted prints `no k`, so it is refused by name too, since the port types `o.name` before pick's types are made.
+- Not refused yet, still silent: GB(Int32) itself allocated next to GD(Int32) and no K (`pick` making Base, GB(Int32), GD(Int32)): hosted `no gb`, the port `no gb gd`. Hosted is the side to fix.
 
 ### A private def's program instance has one name across files (a hosted bug; the port copies it)
 

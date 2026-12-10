@@ -9430,7 +9430,7 @@ pub class MainVisitor < TypeNodeHost
           next if receiver.full_name == site.receiver.full_name
           seen.add(site.call.object_id)
           site.receiver = receiver
-          if recalculate_subclass_call(site.call, receiver, nil, site.caller)
+          if recalculate_subclass_call(site.call, receiver, nil, site.caller, true)
             changed = true
             counts.clear
           end
@@ -9499,26 +9499,32 @@ pub class MainVisitor < TypeNodeHost
     a.object_id == b.object_id || a.full_name == b.full_name
   end
 
-  # Whether *arms* hold an instance of a generic subclass (GD(Int32) of `class GD(T) < GB(T)`) whose superclass
-  # GB(Int32) also has *twice*, a class the lookup met twice (`class K < GB(Int32)`), as a direct subclass, for a call
-  # whose receiver was narrowed to a generic class (`case o when GB`, a site with a generic_receiver). A plain call
-  # over Base+ meeting the same classes (`xs.each { |e| e.tag }`) dispatches right in hosted and runs.
-  def generic_sibling_arm?(node : Call, arms : Array(Match), twice : Type) : Bool
-    return false unless @subclass_call_sites.any? { |site| site.call.object_id == node.object_id && !site.generic_receiver.nil? }
-    kid = twice.is_a?(VirtualType) ? twice.as(VirtualType).base_type : twice
-    arms.any? do |arm|
+  # The arm hosted's dispatch drops on a value narrowed to a generic class (`o.name` under `case o when GB`, a site with
+  # a generic_receiver): an instance of a generic subclass (GD(Int32) of `class GD(T) < GB(T)`) whose superclass
+  # GB(Int32) has another direct subclass the dispatch also meets (`class K < GB(Int32)`). Hosted prints nothing for
+  # GD(Int32) there (NEEDS.md); nil when no arm is such. GB(Int32) itself is met whenever GD(Int32) exists, allocated
+  # or not, and hosted dispatches GD(Int32) right when nothing allocates it, so it alone does not count.
+  def generic_sibling_drop(arms : Array(Match)) : Type?
+    arms.each do |arm|
       owner = arm.owner.is_a?(VirtualType) ? arm.owner.as(VirtualType).base_type : arm.owner
-      next false unless owner.is_a?(GenericClassInstanceType)
+      next unless owner.is_a?(GenericClassInstanceType)
       parent = owner.as(GenericClassInstanceType).superclass
-      next false if parent.nil?
-      TypeQueries.subclasses(parent.as(Type)).any? { |sub| sub.object_id == kid.object_id }
+      next if parent.nil? || !parent.is_a?(GenericClassInstanceType)
+      kids = TypeQueries.subclasses(parent.as(Type))
+      sibling = arms.any? do |other|
+        met = other.owner.is_a?(VirtualType) ? other.owner.as(VirtualType).base_type : other.owner
+        next false if met.object_id == owner.object_id
+        kids.any? { |sub| sub.object_id == met.object_id }
+      end
+      return owner if sibling
     end
+    nil
   end
 
   # Whether the call gained an arm for an owner its lookup over *receiver* now gives (an
   # implementer of *trait_type* when set, a subclass of a virtual receiver otherwise) and it
-  # lacked.
-  def recalculate_subclass_call(node : Call, receiver : Type, trait_type : TraitType?, caller : CallerScope) : Bool
+  # lacked. *narrowed* says the call's receiver was narrowed to a generic class (a site with a generic_receiver).
+  def recalculate_subclass_call(node : Call, receiver : Type, trait_type : TraitType?, caller : CallerScope, narrowed : Bool = false) : Bool
     current = type_of?(node)
     return false if current.nil?
     existing = @call_dispatch_targets[node]? || [] of DispatchTarget
@@ -9536,15 +9542,20 @@ pub class MainVisitor < TypeNodeHost
       refuse_call(node, "not ported: the call #{node.name} with a block #{late} (hosted semantic/call.cr Call#on_new_subclass)")
       return false
     end
+    # A late arm on a value narrowed to a generic class next to GD(Int32)'s generic superclass instance stays refused:
+    # hosted's dispatch drops the call for GD(Int32) there (NEEDS.md), so no output is hosted's to match. Without that
+    # narrowing (a plain call over Base+) hosted dispatches it right, and the port runs it.
+    if narrowed && (dropped = generic_sibling_drop(arms.as(Array(Match))))
+      refuse_call(node, "not ported: the call #{node.name} #{late}, narrowed to a generic class next to #{dropped.as(Type).full_name}'s superclass (hosted's dispatch drops the call for #{dropped.as(Type).full_name}; NEEDS.md)")
+      return false
+    end
     # Targets are kept per owner below; arms that share an owner with different defs dispatch on an argument. The
     # same owner and def twice is one class met twice (`class BoxKid < Box(Int32)` is a subclass of the instance
-    # and of the generic Box), which hosted's dispatch also tests twice. Such a class K (`K < GB(Int32)`) next to an
-    # instance of a generic subclass (GD(Int32) of `class GD(T) < GB(T)`) stays refused: hosted's dispatch drops the
-    # call for GD(Int32) there (NEEDS.md), so no output is hosted's to match.
+    # and of the generic Box), which hosted's dispatch also tests twice.
     owner_defs = Hash(String, Def).new
     arms.as(Array(Match)).each do |arm|
       if known = owner_defs[arm.owner.full_name]?
-        next if known.object_id == arm.definition.object_id && !generic_sibling_arm?(node, arms.as(Array(Match)), arm.owner)
+        next if known.object_id == arm.definition.object_id
         refuse_call(node, "not ported: the call #{node.name} dispatched on an argument #{late} (hosted semantic/call.cr Call#on_new_subclass)")
         return false
       end

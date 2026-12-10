@@ -1,7 +1,7 @@
-# `show` is typed over Base+ while only Base exists; K (`K < GB(Int32)`) and GD(Int32) (`GD(T) < GB(T)`) are made
-# later. The new lookup over Base+ meets K twice (under GB and under GB(Int32)) next to GD(Int32), whose superclass
-# GB(Int32) is K's too. Hosted's dispatch drops the call for GD(Int32) (it prints `no` and nothing for
-# `show(arr[2])`; NEEDS.md), so the port refuses it by name instead of printing `gd`
+# `show` narrows `o` to the generic GB (`case o when GB`) and its `o.name` is typed while only Base exists; K
+# (`K < GB(Int32)`) and GD(Int32) (`GD(T) < GB(T)`) are made later. The late lookup meets GD(Int32) next to K, a
+# direct subclass of its superclass GB(Int32). Hosted's dispatch drops the call for GD(Int32) (it prints `no` and
+# nothing for `show(arr[2])`; NEEDS.md), so the port refuses it by name instead of printing `gd`
 # (bench/selfhost_pipeline_exercise.sh).
 class Base
   def name : String

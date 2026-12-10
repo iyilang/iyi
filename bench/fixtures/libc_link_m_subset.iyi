@@ -1,0 +1,9 @@
+# A lib that links libm and calls only the C subset (bench/selfhost_samples_exercise.sh, 3e). libm is one of libc's
+# own libraries, so the iyi-written compiler keeps the program the static executable that loads nothing.
+@[Unsafe("declares abs, which the compiler does not check")]
+@[Link("m")]
+lib LibM
+  fun abs(value : Int32) : Int32
+end
+
+puts LibM.abs(-6)

@@ -1,7 +1,8 @@
 # selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal> <defs the lowering probes>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh.
 hello 994 994 811 811
-parse 5271 5271 4558 4558
+parse 5272 5272 4559 4559
 # compile_native 43559/39091 at the frozen train8 (tmac RAISE at 28a5170f7): train8's 43163/38749 plus train7 and libc-path. The
 # fmt-array-lines revert's -8/-7 (13c907ed9's literal_kind_of defs) is inside it, approved by Main.
 # 43560/39092 at t8-fix 01a60dc98 (tmac RAISE): the link's iyi-fun names add one def.
-compile_native 43560 43560 39092 39092
+# 43605/39133 and parse 5272/4559 at train9 b310214a0 (tmac RAISE): with-yield.
+compile_native 43605 43605 39133 39133

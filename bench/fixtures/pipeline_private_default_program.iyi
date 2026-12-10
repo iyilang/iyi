@@ -1,8 +1,8 @@
 # Two files' private defs of one name and one parameter list, whose program instances (the full forms their default
 # forms forward to) are typed while the other's is still being typed: hosted keys each by the def itself, so each is
-# typed from its own body and both are `Int32`. Both programs share one name, `*say<Int32, Int32>:Int32` (a hosted bug,
-# src/compiler/lower/NEEDS.md), so the forwarded calls run one body and recurse without end: the calls run only with an
-# argument. Both compilers define the same `say` functions (bench/selfhost_pipeline_exercise.sh).
+# typed from its own body and both are `Int32`. Both program instances share one name, `*say<Int32, Int32>:Int32` (a
+# hosted bug, src/compiler/lower/NEEDS.md), so the forwarded calls run one body and recurse without end: the calls run
+# only with an argument. Both compilers define the same `say` functions (bench/selfhost_pipeline_exercise.sh).
 require "./pipeline_private_default_program/other"
 
 private def say(n : Int32, k = 1)

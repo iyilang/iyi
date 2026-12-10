@@ -2422,8 +2422,13 @@ fi
 # first two print what hosted's print. The program instances of both files share one name, a hosted bug the port
 # copies (src/compiler/lower/NEEDS.md), so pipeline_private_default_program's calls recurse without end and are not run.
 PRIVATE_EXPANDS="pipeline_private_default_expand pipeline_private_default_file pipeline_private_default_program"
+# private_expand_names IR: the `say` functions IR defines, one per line, sorted, each file written by its base name. An
+# MSVC target escapes a symbol's punctuation as `.XX.` (`*` is `.2A.`, `<` is `.3C.`) and leaves it unquoted, and a
+# Windows path is spelled with `\`, so names are read back unescaped and cut at the last `/` or `\`.
 private_expand_names() {
-  grep '^define' "$1" | grep -oE '@"\*([^"]*\.iyi::)?say<[^"]*"' | sed -E 's#^@"\*[^"]*/([^/"]*\.iyi::say<)#@"*\1#' | sort -u
+  perl -ne 'next unless /^define [^@]*@(?:"([^"]*)"|([^\s(]+))\(/; my $n = defined $1 ? $1 : $2;
+    $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; next unless $n =~ /^\*(?:.*\.iyi::)?say</;
+    $n =~ s#^\*.*[/\\]([^/\\]*\.iyi::say<)#*$1#; print "$n\n"' "$1" | LC_ALL=C sort -u
 }
 # private_expand_run TOOL FIXTURE: 0 when TOOL's module of FIXTURE defines hosted's `say` functions, 1 when it defines
 # others, 2 when it does not build the module.
@@ -2443,9 +2448,9 @@ private_expand_mutation() {
 # The names each fixture's hosted module must define for its check to mean anything, one per line.
 private_expand_expected() {
   case "$1" in
-    pipeline_private_default_expand) printf '%s\n' '@"*say<String, Bool, Int32>:Int32"' '@"*pipeline_private_default_expand.iyi::say<String, Bool, Int32>:Int32"' ;;
-    pipeline_private_default_file) printf '%s\n' '@"*say<Int32, Int32>:Int32"' '@"*say<Int32, String>:Int32"' '@"*other.iyi::say<Int32>:Int32"' ;;
-    pipeline_private_default_program) printf '%s\n' '@"*say<Int32, Int32>:Int32"' '@"*other.iyi::say<Int32, Int32>:Int32"' '@"*pipeline_private_default_program.iyi::say<Int32>:Int32"' ;;
+    pipeline_private_default_expand) printf '%s\n' '*say<String, Bool, Int32>:Int32' '*pipeline_private_default_expand.iyi::say<String, Bool, Int32>:Int32' ;;
+    pipeline_private_default_file) printf '%s\n' '*say<Int32, Int32>:Int32' '*say<Int32, String>:Int32' '*other.iyi::say<Int32>:Int32' ;;
+    pipeline_private_default_program) printf '%s\n' '*say<Int32, Int32>:Int32' '*other.iyi::say<Int32, Int32>:Int32' '*pipeline_private_default_program.iyi::say<Int32>:Int32' ;;
   esac
 }
 private_expand_ok=""

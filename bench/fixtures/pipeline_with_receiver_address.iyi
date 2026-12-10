@@ -5,53 +5,67 @@ abstract struct SB
   abstract def val : Int32
   abstract def bump : Nil
 end
+
 struct SA < SB
   def initialize(@n : Int32)
   end
+
   def val : Int32
     @n
   end
+
   def bump : Nil
     @n += 1
     nil
   end
+
   def only_a : Nil
     @n += 10
     nil
   end
 end
+
 struct SC < SB
   def initialize(@n : Int32)
   end
+
   def val : Int32
     @n
   end
+
   def bump : Nil
     @n += 100
     nil
   end
 end
+
 class Box
   @s : SB
+
   def initialize(@s : SB)
   end
+
   def s
     @s
   end
 end
+
 class UBox
   @s : SA | SC
+
   def initialize(@s : SA | SC)
   end
+
   def s
     @s
   end
 end
-def wy(b : Box)
+
+def wy(b : Box, &)
   with b yield
 end
 
-def wu(u : UBox)
+def wu(u : UBox, &)
   with u yield
 end
 

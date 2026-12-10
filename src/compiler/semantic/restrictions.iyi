@@ -6,6 +6,7 @@ import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/types::{GenericInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/unification::{TypeUnification}
 
 # The answer to "what does this argument's restriction name": a type, nil when
 # the argument has no restriction, or an error message when the written type does
@@ -512,6 +513,36 @@ pub class ArgRestriction
       matched << found.as(Type)
     end
     RestrictResult.matched(TypeMerge.merge_all(ts.program, matched))
+  end
+
+  # A union restriction with no free names (`Mod | Unres`, `Ty?`), as hosted Type#restrict(other : Union) and
+  # UnionType#restrict(other : Union) take it (restrictions.cr 905-921, 1080-1124): each written alternative
+  # restricts the argument by itself, and what they took is joined without merging members into a common parent.
+  # `Ty+` against `Mod | Unres` takes `(Mod+ | Unres)`, where the union looked up as a type is `Ty+` again. A
+  # union argument offers each member to the alternatives in written order; a member one took is not offered on.
+  def self.restrict_alternatives(ts : TypeSystem, scope : ModuleType, node : Union, arg_type : Type, owner : Type?, bound : Hash(String, Type)) : RestrictResult
+    concrete = ArgRestriction.unwrap_alias(ts, arg_type)
+    return RestrictResult.failed(concrete.as(LookupError).message) if concrete.is_a?(LookupError)
+    argument = concrete.as(Type)
+    members = argument.is_a?(UnionType) ? argument.as(UnionType).union_types : [argument]
+    taken = [] of Bool
+    members.each { |_| taken << false }
+    pieces = [] of Type
+    node.types.each do |alternative|
+      found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound)
+      return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
+      allowed = ArgRestriction.unwrap_alias(ts, found.as(Type))
+      return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
+      members.each_with_index do |member, index|
+        next if taken[index]
+        if restricted = ts.restrict(member, allowed.as(Type))
+          pieces << restricted
+          taken[index] = true if argument.is_a?(UnionType)
+        end
+      end
+    end
+    return RestrictResult.no_match if pieces.empty?
+    RestrictResult.matched(TypeUnification.union_of(ts.program, TypeMerge.compact_types(ts.program, pieces)))
   end
 
   # Binds *name* to *arg_type*, or refuses a second binding to a different type.

@@ -1,0 +1,39 @@
+# `run` is typed once per argument type. For an `Answers`, `o.is_a?(Base) && o.responds_to?(:available)` always
+# holds: hosted cleanup marks the responds_to? truthy (transform_is_a_or_responds_to), so the `&&` is decided and
+# the `else`, where the type filters leave `o` no type, is never lowered.
+@[Unsafe("declares the external process exit")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract class Base
+end
+
+class Answers < Base
+  def available : Int32
+    1
+  end
+end
+
+class Silent < Base
+end
+
+class Plain
+  def other : Int32
+    0
+  end
+end
+
+def run(o : Base | Plain) : Int32
+  if o.is_a?(Base) && o.responds_to?(:available)
+    o.available
+  else
+    o.responds_to?(:other) ? 7 : 8
+  end
+end
+
+code = 0
+code &+= 1 unless run(Answers.new) == 1
+code &+= 2 unless run(Silent.new) == 8
+code &+= 4 unless run(Plain.new) == 7
+LibC.exit(code)

@@ -1,0 +1,19 @@
+# The compile-time type of a union receiver is printed with `to_s`: its virtual member loses its `+`.
+abstract class ReceiverTy
+  def only_ty : Int32
+    1
+  end
+end
+
+class ReceiverA < ReceiverTy
+end
+
+class ReceiverB < ReceiverTy
+end
+
+def receiver_pick(n : Int32) : Int32 | ReceiverTy
+  n > 5 ? ReceiverA.new : (n > 2 ? ReceiverB.new : 5)
+end
+
+value = receiver_pick(7)
+puts value.only_ty

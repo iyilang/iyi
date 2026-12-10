@@ -2459,9 +2459,16 @@ fi
 # uninstantiated generic, Class and virtual metaclasses as Object and Value, method calls on Class itself, Class's id),
 # the ids of generic instances made in hosted's declaration order (pipeline_generic_ids: aliases, `uninitialized`,
 # prelude instances the program alone names), matches against an uninstantiated generic class (pipeline_generic_match:
-# `as?`, `when`, a restricted def; the ids they number), and calls on a value narrowed to a generic class
-# (pipeline_generic_narrow: they dispatch over its including types). Each prints what hosted's prints; its header says why.
-PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow"
+# `as?`, `when`, a restricted def; the ids they number), calls on a value narrowed to a generic class
+# (pipeline_generic_narrow: they dispatch over its including types), the same narrowing of a Base+ a merge makes
+# (pipeline_generic_merge_narrow), a generic struct merged into a virtual struct (pipeline_virtual_generic_struct),
+# responds_to? answered by generic classes (pipeline_responds_unbound), mutating calls dispatched over a union or
+# virtual struct field (pipeline_union_storage_dispatch) and mutating calls on a struct field read through parentheses,
+# `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro expansion, a yielding block call or a getter
+# dispatched over a union of owners (pipeline_receiver_address). Each prints what hosted's prints; its header says why.
+PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
+pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
+pipeline_receiver_address"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -3021,6 +3028,85 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a generic class's metaclass is numbered under its instance's name" "$REPO/src/compiler/lower/type_id.iyi" \
     '      return "#{type.full_name} (generic)"' '      return type.full_name' \
     -- prelude_mutation pipeline_generic_narrow || status=1
+  # A Base+ made by merging A with GB(Int32) and GD(String) narrowed by `when GB` keeps the subject in a temporary
+  # typed GB: laid out as an i1 it is no pointer.
+  prove_mutation "a merged Base+ narrowed by a generic class is laid out as an i1" "$REPO/src/compiler/lower/typer.iyi" \
+    '      return llvm_type(including, wants_size) unless including.object_id == type.object_id' '      nil' \
+    -- prelude_mutation pipeline_generic_merge_narrow || status=1
+  # SB+'s layout asks each subtype whether it holds a pointer; refused, the virtual struct cannot be laid out.
+  prove_mutation "has_inner_pointers? of a virtual struct is refused" "$REPO/src/compiler/lower/layouts.iyi" \
+    '    return !type.struct? || type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' \
+    $'    raise "BUG: has_inner_pointers? of a virtual struct is not ported" if type.struct?\n    return true' \
+    -- prelude_mutation pipeline_virtual_generic_struct || status=1
+  # SB+ stands for the union of its concrete types (hosted VirtualType#remove_indirection), which stores SG(Int32) and
+  # SA and matches their ids; left virtual, a struct value has no virtual slot to go to.
+  prove_mutation "a virtual struct stands for itself" "$REPO/src/compiler/types/indirection.iyi" \
+    '      return TypeIntersect.union_or_nil(type.program, concrete) || virtual.base_type' '      return type' \
+    -- prelude_mutation pipeline_virtual_generic_struct || status=1
+  # A union or virtual struct `@s`, `obj.@s` and inlined getter `b.s` are the receiver's storage: a dispatched `bump`
+  # changes the field (hosted 205); read as a copy, the field keeps 5.
+  prove_mutation "a dispatched union instance variable is a copy" "$REPO/src/compiler/lower/call.iyi" \
+    '    return instance_var_receiver_pointer(low, owner.as(Type), obj.as(InstanceVar).name, self_var.as(LowerVar).pointer, runtime_type)' \
+    '    return nil' \
+    -- prelude_mutation pipeline_union_storage_dispatch || status=1
+  prove_mutation "a virtual struct field's storage is compared as SB+" "$REPO/src/compiler/lower/instance_var.iyi" \
+    '  return nil unless TypeIndirection.remove_indirection(instance_var_type(owner, name)).full_name == TypeIndirection.remove_indirection(st).full_name' \
+    '  return nil unless instance_var_type(owner, name).full_name == st.full_name' \
+    -- prelude_mutation pipeline_union_storage_dispatch || status=1
+  prove_mutation "a dispatched union obj.@x is a copy" "$REPO/src/compiler/lower/call.iyi" \
+    '  return read_instance_var_receiver(low, obj.as(ReadInstanceVar), runtime_type) if obj.is_a?(ReadInstanceVar)' \
+    '  return nil if obj.is_a?(ReadInstanceVar)' \
+    -- prelude_mutation pipeline_union_storage_dispatch || status=1
+  prove_mutation "a dispatched union getter result is a copy" "$REPO/src/compiler/lower/call.iyi" \
+    '      receiver = lower_receiver(low, node, passed_by_value?(runtime_type))' \
+    '      receiver = lower_receiver(low, node)' \
+    -- prelude_mutation pipeline_union_storage_dispatch || status=1
+  # A struct field read through parentheses, `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro
+  # expansion, a yielding block call (its `return` and `next` too) or a getter dispatched over a union of owners is the
+  # receiver's storage, as hosted passes the address through: each `bump` changes the field. Lowered as a value, the
+  # receiver is a copy and the field keeps its value.
+  prove_mutation "a parenthesized receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
+    '      codegen_part(low, last_address && low.needs_value, exprs[i])' '      codegen_part(low, false, exprs[i])' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "an if or ternary receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
+    '  join_address = low.address_node == node.object_id' '  join_address = false' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a case receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
+    '      codegen_part(low, low.address_node == node.object_id, expanded)' '      codegen_node(low, expanded)' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "an && receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
+    $'  if expanded = recorded\n    codegen_part(low, low.address_node == node.object_id, expanded)' \
+    $'  if expanded = recorded\n    codegen_node(low, expanded)' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "an assignment receiver is the assigned copy" "$REPO/src/compiler/lower/lower.iyi" \
+    '  codegen_part(low, value_address, node.value)' '  codegen_node(low, node.value)' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a getter dispatched over a union of owners is a copy" "$REPO/src/compiler/lower/call.iyi" \
+    'params, arm_values, address)' 'params, arm_values, false)' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a cast receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
+    '  cast_address = low.address_node == node.object_id' '  cast_address = false' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a macro expansion receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
+    '    macro_address = low.address_node == node.object_id' '    macro_address = false' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a yielding block call receiver is a copy" "$REPO/src/compiler/lower/call.iyi" \
+    '    visit_address(low, def_node.body)' '    visit_node(low, def_node.body)' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a yield receiver is the block's copy" "$REPO/src/compiler/lower/block.iyi" \
+    '  yield_address = low.address_node == node.object_id' '  yield_address = false' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a return or next value joins a block call as a copy" "$REPO/src/compiler/lower/block.iyi" \
+    '    if phi.merges_address' '    if false' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a typed declaration receiver is the declared copy" "$REPO/src/compiler/lower/lower.iyi" \
+    '  declared_address = low.address_node == node.object_id' '  declared_address = false' \
+    -- prelude_mutation pipeline_receiver_address || status=1
+  # GB(T) < GA(T) makes the unbound GA(T), which answers `m`: kept, the filter is GA(T)+, which has no type ids.
+  prove_mutation "responds_to? keeps an unbound generic instance that answers" "$REPO/src/compiler/types/filtering.iyi" \
+    '      if !sub.is_a?(GenericClassType) && !TypeQueries.unbound?(sub) && has_def?(sub, name)' \
+    '      if !sub.is_a?(GenericClassType) && has_def?(sub, name)' \
+    -- prelude_mutation pipeline_responds_unbound || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the prelude fixture mutations have no passing baseline" >&2
   status=1

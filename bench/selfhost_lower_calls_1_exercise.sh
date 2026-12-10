@@ -759,6 +759,72 @@ prove_mutation "a generated new evaluates defaults before allocating" "$REPO/src
   '    if false' -- lower_calls_check || status=1
 prove_mutation "a forwarded initialize loses its definition location" "$REPO/src/compiler/semantic/new.iyi" \
   '    init.at(anchor)' '    anchor' -- lower_calls_check || status=1
+# Hosted Type#restrict(Union): each alternative of a union restriction restricts the argument by itself. Looked up
+# as one type, `UnionSelMod | UnionSelUnres` is UnionSelTy+ again and takes UnionSelOther away from its own overload
+# (lowcall_union_restriction_overload exits 111 where hosted exits 112).
+prove_mutation "a union restriction restricts the argument per alternative" "$REPO/src/compiler/semantic/match.iyi" \
+  '        if written.is_a?(Union)' \
+  '        if false' -- lower_calls_check || status=1
+# Hosted resolves an alias of a union merged: `AliasRedefAB` is AliasRedefTy+, as strict as AliasRedefC both ways
+# (VirtualType#restriction_of?), so the later def replaces the earlier. Placed only by the declaration pass, before
+# the alias resolves merged, both stay and AliasRedefC keeps its own overload (lowcall_alias_union_redefine exits
+# 112 where hosted exits 111). The calls driver lowers this fixture to hosted's module either way, so the proof reads
+# the typed pipeline of compile_native: each call site of each function in its IR (callee and arguments) must be
+# hosted's. Hosted folds the three calls to `exit(i32 111)`; the mutant calls a `~match` and exits with a value.
+# Both IRs are for the Darwin target on every host, so the proof holds on Linux too. The two order their functions
+# differently (the port writes `main` last), so the sites are compared sorted.
+call_sites() {
+  awk '
+    /^define / {
+      fn = substr($0, index($0, "@"))
+      if (substr(fn, 2, 1) == "\"") fn = substr(fn, 1, index(substr(fn, 3), "\"") + 2)
+      else sub(/\(.*$/, "", fn)
+      next
+    }
+    /^}/ { fn = ""; next }
+    fn != "" && (/ call / || / invoke /) { site = substr($0, index($0, " @") + 1); sub(/ #[0-9]+$/, "", site); print fn " " site }
+  ' "$1" | LC_ALL=C sort
+}
+alias_union_sites() {
+  "$1" "$REPO_NATIVE/bench/fixtures/lowcall_alias_union_redefine.iyi" -o "$WORK_NATIVE/alias_union.ir" --pipeline typed --emit ir > "$WORK/alias_union.log" 2>&1 &&
+    call_sites "$WORK/alias_union.ir" > "$WORK/alias_union.sites"
+}
+alias_union_differs() {
+  if cmp -s "$WORK/lowcall_alias_union_redefine.hosted.sites" "$WORK/alias_union.sites"; then return 1; fi
+  echo "decisive: lowcall_alias_union_redefine: a call site differs from hosted's: $(diff "$WORK/lowcall_alias_union_redefine.hosted.sites" "$WORK/alias_union.sites" | awk '/^[<>]/ { print; exit }')"
+}
+alias_union_check() {
+  [ -f "$WORK/alias_union.validated" ] || { echo 'INVALID: the alias-union fixture has no passing baseline'; return 2; }
+  if ! "$IYI" build -o "$WORK_NATIVE/alias_union.tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/alias_union.build.log" 2>&1; then
+    invalid_mutation "$WORK/alias_union.build.log"
+    return $?
+  fi
+  if ! alias_union_sites "$WORK/alias_union.tool$EXE"; then
+    echo 'INVALID MUTANT: the alias-union fixture emitted no typed IR'
+    cat "$WORK/alias_union.log"
+    return 2
+  fi
+  alias_union_differs && return 1
+  return 0
+}
+call_sites "$WORK/lowcall_alias_union_redefine.oracle.ll" > "$WORK/lowcall_alias_union_redefine.hosted.sites"
+if ! grep -Fq '@exit(i32 111)' "$WORK/lowcall_alias_union_redefine.hosted.sites"; then
+  echo "  FAIL: alias of a union: hosted's module does not exit 111 from its call sites"
+  status=1
+elif ! alias_union_sites "$WORK/compile_native$EXE"; then
+  echo "  FAIL: alias of a union: typed IR emission failed"
+  cat "$WORK/alias_union.log"
+  status=1
+elif alias_union_differs; then
+  echo "  FAIL: alias of a union: the port's typed IR differs from hosted's call sites"
+  status=1
+else
+  echo "  alias of a union: each call site in the port's typed IR is hosted's ($(wc -l < "$WORK/alias_union.sites" | tr -d ' ') sites)"
+  : > "$WORK/alias_union.validated"
+fi
+prove_mutation "a def restricted by an alias of a union keeps its declaration-pass place" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }' \
+  '    nil' -- alias_union_check || status=1
 # The old naming in the bodies pass: a constant's macro value in a generic body named its type without the type
 # variables (lowcall_macro_type_class_body, _module_body, _splat_body), and a site among the top level's code named
 # no type at all where hosted names `<Program>` (lowcall_macro_type_top_level).

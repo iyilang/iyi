@@ -3,4 +3,5 @@ hello 994 994 811 811
 parse 5271 5271 4558 4558
 # compile_native 43559/39091 at the frozen train8 (tmac RAISE at 28a5170f7): train8's 43163/38749 plus train7 and libc-path. The
 # fmt-array-lines revert's -8/-7 (13c907ed9's literal_kind_of defs) is inside it, approved by Main.
-compile_native 43559 43559 39091 39091
+# 43560/39092 at t8-fix 01a60dc98 (tmac RAISE): the link's iyi-fun names add one def.
+compile_native 43560 43560 39092 39092

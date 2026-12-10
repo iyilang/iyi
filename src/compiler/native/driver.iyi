@@ -609,8 +609,10 @@ end
 # function (`thread_call`, SemanticProgram#iyi_libc_thread_call: the subset's thread functions serve only the
 # runtime's threads). Otherwise, as Go links a program that uses cgo, it links libc (link/libc_link.iyi): the
 # program's and the runtime's objects, by the host's C compiler driver, with each library as `-l` and then
-# `link_args` (link_program's: each used lib's ldflags and `-l` library, in hosted's order).
-pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifier : String, libraries : Array(String), link_args : Array(String) = [] of String, thread_call : String? = nil) : LinkedImage | String
+# `link_args` (link_program's: each used lib's ldflags and `-l` library, in hosted's order). An undefined name the
+# program defines as a top-level `fun` with a body (`iyi_funs`) is iyi code that was not built, no C: the static link
+# refuses it by its name, as it did before the libc link (a dropped import, bench/selfhost_compile_exercise.sh).
+pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifier : String, libraries : Array(String), link_args : Array(String) = [] of String, thread_call : String? = nil, iyi_funs : Array(String) = [] of String) : LinkedImage | String
   if elf_program?(mod)
     args = [] of String
     libraries.each { |library| args << "-l#{library}" }
@@ -618,7 +620,14 @@ pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifie
     names = elf_undefined_names(objects)
     asked = ""
     args.each { |arg| asked = arg if asked.empty? && !libc_own_link_arg?(arg) }
-    if called = thread_call # user-pthread-libc
+    called = thread_call
+    if names.any? { |name| iyi_funs.includes?(name) } # undefined-iyi-fun
+      # iyi code that was not built is no C: the static link below refuses it by its name.
+      names = [] of String
+      asked = ""
+      called = nil
+    end
+    if called # user-pthread-libc
       return link_with_libc([objects[1], objects[2]], args, "the program calls #{called} itself, and the C subset's thread functions serve only the runtime's threads")
     end
     if names.empty? && asked.empty? # elf-static-link

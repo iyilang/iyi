@@ -16,9 +16,19 @@ case "$(uname -s)" in
 esac
 export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
 guard() { perl -e 'alarm shift; exec @ARGV or die "exec failed: $!"' "$@"; }
-START="$EPOCHREALTIME"
+# Seconds since the epoch, with a fraction. Bash 5 has EPOCHREALTIME. Bash 3.2, which
+# the macOS runners start, has not, and perl reads the clock there.
+now() {
+  if [ -n "${EPOCHREALTIME:-}" ]; then
+    printf '%s\n' "$EPOCHREALTIME"
+  else
+    perl -MTime::HiRes=time -e 'printf "%.6f\n", time'
+  fi
+}
+START="$(now)"
+# PIDS[i] is the process id of the job JOBS[i]: bash 3.2 has no associative arrays.
 JOBS=()
-declare -A PIDS
+PIDS=()
 
 mkdir -p "$WORK/pki"
 (
@@ -33,7 +43,7 @@ mkdir -p "$WORK/pki"
 
 abort() {
   echo "$1"
-  for name in "${JOBS[@]}"; do kill "${PIDS[$name]}" 2>/dev/null || :; done
+  for pid in ${PIDS[@]+"${PIDS[@]}"}; do kill "$pid" 2>/dev/null || :; done
   wait 2>/dev/null || :
   exit 1
 }
@@ -53,7 +63,7 @@ start_job() {
   shift
   JOBS+=("$name")
   ("$@") >"$WORK/$name.log" 2>&1 &
-  PIDS[$name]=$!
+  PIDS+=("$!")
 }
 
 full() {
@@ -119,11 +129,12 @@ start_job drain negative broken-drain idle 'F10 idle: the client saw the close b
 start_job admission negative broken-admission admission 'F17: client B was not rejected as unprocessed'
 
 status=0
-for name in "${JOBS[@]}"; do
-  wait "${PIDS[$name]}" || status=1
+for i in "${!JOBS[@]}"; do
+  wait "${PIDS[$i]}" || status=1
+  name="${JOBS[$i]}"
   cat "$WORK/$name.log"
 done
-awk -v start="$START" -v end="$EPOCHREALTIME" 'BEGIN { printf "total wall seconds: %.1f\n", end - start }'
+awk -v start="$START" -v end="$(now)" 'BEGIN { printf "total wall seconds: %.1f\n", end - start }'
 if [ "$status" -ne 0 ]; then
   echo 'FAILED: a job above did not pass'
   exit 1

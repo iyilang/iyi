@@ -16,9 +16,19 @@ case "$(uname -s)" in
 esac
 export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
 guard() { perl -e 'alarm shift; exec @ARGV' "$@"; }
-START="$EPOCHREALTIME"
+# Seconds since the epoch, with a fraction. Bash 5 has EPOCHREALTIME. Bash 3.2, which
+# the macOS runners start, has not, and perl reads the clock there.
+now() {
+  if [ -n "${EPOCHREALTIME:-}" ]; then
+    printf '%s\n' "$EPOCHREALTIME"
+  else
+    perl -MTime::HiRes=time -e 'printf "%.6f\n", time'
+  fi
+}
+START="$(now)"
+# PIDS[i] is the process id of the job JOBS[i]: bash 3.2 has no associative arrays.
 JOBS=()
-declare -A PIDS
+PIDS=()
 
 mkdir -p "$WORK/pki"
 (
@@ -33,7 +43,7 @@ mkdir -p "$WORK/pki"
 
 abort() {
   echo "$1"
-  for name in "${JOBS[@]}"; do kill "${PIDS[$name]}" 2>/dev/null || true; done
+  for pid in ${PIDS[@]+"${PIDS[@]}"}; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
   exit 1
 }
@@ -51,7 +61,7 @@ start_job() {
   local name="$1"; shift
   JOBS+=("$name")
   ( "$@" ) >"$WORK/$name.log" 2>&1 &
-  PIDS[$name]=$!
+  PIDS+=("$!")
 }
 
 full_run() {
@@ -151,8 +161,8 @@ IYI_PATH="$WORK/broken-fallback${PSEP}$IYI_PATH" build broken-fallback || abort 
 start_job broken-fallback negative_run broken-fallback 'ASSERTION FAILED: F20 fallback returned the wrong error'
 
 status=0
-for name in "${JOBS[@]}"; do wait "${PIDS[$name]}" || status=1; done
+for pid in "${PIDS[@]}"; do wait "$pid" || status=1; done
 for name in "${JOBS[@]}"; do cat "$WORK/$name.log"; done
-awk -v a="$START" -v b="$EPOCHREALTIME" 'BEGIN { printf "total wall seconds: %.1f\n", b-a }'
+awk -v a="$START" -v b="$(now)" 'BEGIN { printf "total wall seconds: %.1f\n", b-a }'
 if [ "$status" -ne 0 ]; then echo 'FAILED: a client exercise job failed'; exit 1; fi
 echo 'ALL CHECKS PASSED'

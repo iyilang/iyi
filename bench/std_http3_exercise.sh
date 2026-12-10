@@ -26,10 +26,20 @@ esac
 export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
 SKIP_LINE='SKIP: no test PKI directory was given'
 guard() { perl -e 'alarm shift; exec @ARGV' "$@"; }
-DRIVER_START="$EPOCHREALTIME"
+# Seconds since the epoch, with a fraction. Bash 5 has EPOCHREALTIME. Bash 3.2, which
+# the macOS runners start, has not, and perl reads the clock there.
+now() {
+  if [ -n "${EPOCHREALTIME:-}" ]; then
+    printf '%s\n' "$EPOCHREALTIME"
+  else
+    perl -MTime::HiRes=time -e 'printf "%.6f\n", time'
+  fi
+}
+DRIVER_START="$(now)"
 JOB=driver
+# PIDS[i] is the process id of the job JOBS[i]: bash 3.2 has no associative arrays.
 JOBS=()
-declare -A PIDS
+PIDS=()
 
 mkdir -p "$WORK/pki"
 (
@@ -48,7 +58,7 @@ mkdir -p "$WORK/pki"
   exit 1
 }
 
-# Wall seconds from one EPOCHREALTIME reading to a later one.
+# Wall seconds from one reading of now to a later one.
 seconds_between() {
   awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'
 }
@@ -57,19 +67,19 @@ seconds_between() {
 timed() {
   local label="$1" t0 rc
   shift
-  t0="$EPOCHREALTIME"
+  t0="$(now)"
   "$@"
   rc=$?
-  printf '%s %s\n' "$label" "$(seconds_between "$t0" "$EPOCHREALTIME")" >>"$WORK/$JOB.sec"
+  printf '%s %s\n' "$label" "$(seconds_between "$t0" "$(now)")" >>"$WORK/$JOB.sec"
   return "$rc"
 }
 
 # Stops the driver: the jobs started so far are killed and waited for.
 abort() {
-  local name
+  local pid
   echo "$1"
-  for name in "${JOBS[@]}"; do
-    kill "${PIDS[$name]}" 2>/dev/null
+  for pid in ${PIDS[@]+"${PIDS[@]}"}; do
+    kill "$pid" 2>/dev/null
   done
   wait 2>/dev/null
   exit 1
@@ -94,7 +104,7 @@ start_job() {
   shift
   JOBS+=("$name")
   ("$@") >"$WORK/$name.log" 2>&1 &
-  PIDS[$name]=$!
+  PIDS+=("$!")
 }
 
 # The selfhost gate's run: no arguments, an empty working directory.
@@ -363,8 +373,8 @@ IYI_PATH="$WORK/broken-open${PSEP}$IYI_PATH" build_exercise open "$WORK/broken-o
 start_job open job_negative open "$WORK/broken-open-exercise" 'ASSERTION FAILED: unprocessed across close: the parked request did not end REQUEST_REJECTED unprocessed' 'open without the GOAWAY branch rejected at unprocessed across close: the parked request did not end REQUEST_REJECTED unprocessed' '== negative control: open without the GOAWAY branch'
 
 status=0
-for name in "${JOBS[@]}"; do
-  wait "${PIDS[$name]}" || status=1
+for pid in "${PIDS[@]}"; do
+  wait "$pid" || status=1
 done
 for name in "${JOBS[@]}"; do
   cat "$WORK/$name.log"
@@ -373,7 +383,7 @@ echo '== phase seconds'
 for name in "${JOBS[@]}"; do
   cat "$WORK/$name.sec"
 done
-echo "total wall seconds: $(seconds_between "$DRIVER_START" "$EPOCHREALTIME")"
+echo "total wall seconds: $(seconds_between "$DRIVER_START" "$(now)")"
 if [ "$status" -ne 0 ]; then
   echo 'FAILED: a job above did not pass'
   exit 1

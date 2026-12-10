@@ -27,7 +27,11 @@
 # their seconds. Divided so, the two runs' Linux seconds for a gate differ by
 # 3% at the median. Undivided they misled: bodies_3 was 2318 here and read
 # 3975 s and 4446 s, both on slow runners, and divided it is 2367 and 2310.
-# What train7 moved is pipeline, 2747 here and 4334 and 4429 now.
+# Against run 48230572985 (32c5265794, before train7), divided the same way,
+# train7 moved four of the larger Linux gates by half or more: pipeline 2925
+# to 4382, native_selfcompile 1380 to 2099, semantic 1101 to 1864 and
+# bodies_1 1154 to 1952. The other gates of ten minutes or more moved by 16%
+# or less.
 #
 # Comments give each host's figure and its sample count. A figure is the
 # median of that host's samples that passed; n is how many. On Linux and

@@ -3119,11 +3119,8 @@ pub class SemanticProgram < NonGenericModuleType
   # wherever it is named after that (`alias Rec = Int32 | Array(Rec)`: `[] of Rec` is `Array(Rec)`).
   def remove_alias_if_simple(type : Type) : Type
     return type unless type.is_a?(AliasType)
+    return type if recursive_alias_now?(type)
     alias_type = type.as(AliasType)
-    if alias_type.resolving?
-      alias_type.mark_recursive
-      return type
-    end
     alias_type.process_value
     return type unless alias_type.simple?
     remove_alias(type)
@@ -3147,6 +3144,22 @@ pub class SemanticProgram < NonGenericModuleType
       current = current.as(AliasType).process_value
     end
     current
+  end
+
+  # remove_alias_if_simple for the non-raising lookups. An alias named while it is being resolved (by either lookup) is
+  # recursive: it is marked and stays itself.
+  def recursive_alias_now?(type : Type) : Bool
+    return false unless type.is_a?(AliasType)
+    alias_type = type.as(AliasType)
+    return false unless alias_type.resolving? || @optional_aliases[alias_type.object_id]?
+    alias_type.mark_recursive
+    true
+  end
+
+  # *resolved*, the alias's type as a lookup resolved it, unless the alias turned out recursive: then the alias.
+  def unless_recursive(type : Type, resolved : Type?) : Type?
+    return type if type.is_a?(AliasType) && !type.as(AliasType).simple?
+    resolved
   end
 
   # Bare-file declaration re-resolution must not force an unresolved alias:
@@ -3644,7 +3657,7 @@ pub class SemanticProgram < NonGenericModuleType
             g.type_vars.each do |t|
               arg = lookup_type_node?(t, current_type)
               return nil unless arg
-              type_args << remove_alias(arg)
+              type_args << (recursive_alias_now?(arg) ? arg : unless_recursive(arg, remove_alias(arg)).as(Type))
             end
             return hook.instantiate_type(base_type, type_args)
           end
@@ -3663,7 +3676,7 @@ pub class SemanticProgram < NonGenericModuleType
         t = lookup_type_node?(subnode, current_type)
         return nil if t.nil?
         if hook = @merge_hook
-          plain = t.is_a?(AliasType) && t.as(AliasType).resolving? ? t : remove_alias?(t)
+          plain = recursive_alias_now?(t) ? t : unless_recursive(t, remove_alias?(t))
           return nil if plain.nil?
           resolved << hook.virtual_of(plain.as(Type))
         else

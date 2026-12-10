@@ -292,3 +292,9 @@ show(arr[2])
 - Hosted prints `no` and then nothing: for `show(arr[2])` (a GD(Int32)) it prints neither `gd` nor `no`, so its dispatch drops the call.
 - The port refuses it: `not ported: the call name dispatched on an argument on Base+, whose subclass GD(Int32) is made after the call was typed (hosted semantic/call.cr Call#on_new_subclass)`. The new lookup over Base+ meets K twice with one def (under the generic GB and under GB(Int32)), next to GD(Int32), whose superclass GB(Int32) is K's too. Running it would print `no` then `gd`, which no hosted output matches, so the late-subclass recalculation (`recalculate_subclass_call`, `generic_sibling_arm?`) keeps refusing that shape; a class met twice without such a generic sibling (BoxKid of `pipeline_virtual_late_twice`) still runs equal to hosted.
 - Without lateness the same hosted drop happens (`3.times { show(pick(i)) }` over Base, K and GD(Int32): hosted `no k`, the port `no k gd`); that shape is not refused yet.
+
+### A union's metaclass (`typeof(x)` of a union value): what stays open
+
+- IR names, census only: the IR names of methods called on a union metaclass lack hosted's owner part (`^Object` / `^Union(*T)`), e.g. hosted `*(A | B)^Object::==` vs port `*(A | B)::==`. The program's output is the same.
+- Accepts invalid: an instance variable whose default is a `typeof` (`@t = typeof(1, "a")`, also `@t = typeof(1)`) builds on the port; hosted refuses it with "can't infer the type of instance variable '@t' of Holder3" (hosted type_guess_visitor.cr guesses nothing from a TypeOf).
+- Accepts invalid, already on train7: `@t : Class` holding a metaclass (`Int32`) builds on the port; hosted refuses "can't use Class as the type of instance variable '@t' of Holder". A union metaclass stored there is refused by name (`store of the union metaclass ... (hosted GenericClassInstanceMetaclassType, not ported)`).

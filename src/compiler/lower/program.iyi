@@ -213,8 +213,9 @@ end
 # in hosted's order; a library beyond libc's own, or ldflags, make the program one that links libc (native/driver.iyi
 # `link_native_objects`), and so does `thread_call`, the first `pthread_` function the program's own code calls
 # (SemanticProgram#iyi_libc_thread_call), since the C subset's thread functions serve only the runtime's threads.
+# `iyi_funs` names the program's top-level `fun`s with a body: iyi code, which the link never takes for C.
 # Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
-pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil) : String?
+pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil, iyi_funs : Array(String) = [] of String) : String?
   msvc = mod.target.msvc?
   elf = elf_program?(mod)
   frameworks = [] of String
@@ -251,7 +252,7 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   if elf && !frameworks.empty?
     return "the program links the framework #{frameworks[0]}, and an x86_64 Linux program links none"
   end
-  result = link_native_objects(mod, objects, identifier, frameworks, link_args, thread_call)
+  result = link_native_objects(mod, objects, identifier, frameworks, link_args, thread_call, iyi_funs)
   return result.as(String) if result.is_a?(String)
   image = result.as(LinkedImage)
   # Create a fresh inode in the output directory. A previously executed inode

@@ -499,6 +499,15 @@ pub class Normalizer < Transformer
                             else
                               "!"
                             end
+    # Hosted normalizer.cr 581-583: a call the parser read a `!` after (every call a Propagate
+    # holds), with a receiver and no arguments or block, is named in the refusal of a `!` with no error.
+    if exp.is_a?(Call)
+      banged = exp.as(Call)
+      if (receiver = banged.obj) && banged.args.empty? && banged.block.nil?
+        check.bang_call_name = banged.name
+        check.bang_call_receiver = receiver.to_s
+      end
+    end
     returned = Return.new(temp_var.clone).at(node)
     returned.from_propagate = true
     propagate = If.new(check, returned).at(node)

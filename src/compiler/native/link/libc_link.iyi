@@ -1,0 +1,156 @@
+module compiler/native/link/libc_link
+
+# The link of an x86_64 Linux program that needs C beyond the C subset: Go's external link of a cgo program, and the
+# link line the hosted compiler writes for every Linux program (compiler.cr, the posix `cc` line). The program's and
+# the native runtime's objects are written as ELF relocatable objects (obj/elf.iyi), and the host's C compiler driver
+# (`$CC`, else `cc`) links them with libc: `cc OBJECTS -o OUTPUT -rdynamic LINK_ARGS`. crt1's `_start` calls the
+# program's `main(argc, argv)` through `__libc_start_main`; the dynamic loader relocates the image, glibc lays out
+# the main thread's TLS from the executable's PT_TLS, and `environ`, `__ehdr_start`, `__data_start`, `__bss_start`
+# and `_end` come from libc, crt1 and the linker. The start code and the C subset take no part: an executable that
+# links libc gets libc's threads too (IyiThread.start_by_libc). The objects are PIC and their thread-locals
+# local-exec, which a PIE executable may use, so the driver's default PIE link takes them.
+#
+# The program that does not need it is the static, libc-free executable the native linker writes (elf_exe.iyi);
+# nothing here runs for it.
+
+import compiler/native/obj/object::{ObjectFile}
+import compiler/native/obj/elf::{write_object}
+import compiler/native/link/link::{LinkedImage}
+import std/slice::{Slice, Bytes}
+import std/file
+import std/process::{Process, ProcessResult, ProcessError}
+
+# The C compiler driver that links, as words: `$CC`, as hosted's Compiler.default_linker reads it, else `cc`. Hosted
+# writes it at the front of a shell command line, so `CC="gcc -O0"` is the driver and an argument; it is split here as
+# the shell splits it (shell_words). A refusal is returned as its reason.
+pub def libc_linker : Array(String) | String
+  named = Program.env("CC")
+  return ["cc"] if named.nil? || named.empty?
+  words = shell_words(named)
+  return "CC=#{named.inspect}: #{words.as(String)}" if words.is_a?(String)
+  return ["cc"] if words.as(Array(String)).empty?
+  words.as(Array(String))
+end
+
+# The words a POSIX shell reads in `text`, which hosted puts on its link command line as written (an `ldflags:`, the
+# `$CC`): split at spaces, tabs and newlines; `'...'` is literal; `"..."` keeps its spaces and takes `\` before `$`,
+# a backquote, `"`, `\` and a newline; `\` outside quotes takes the next character as it is, and a `\` before a
+# newline joins the lines; a `#` that starts a word starts a comment to the end of its line. What would ask the shell
+# for more than words - an expansion (`$`, a backquote, a `~` that starts a word, a glob), a redirection, a pipe, a
+# list, a subshell - or an unclosed quote is refused, as the reason. A glob is refused although the shell leaves one
+# that matches nothing as it is: whether it matches is the host's file system's to say.
+pub def shell_words(text : String) : Array(String) | String
+  words = [] of String
+  word = [] of UInt8
+  in_word = false
+  i = 0
+  n = text.bytesize
+  while i < n
+    c = text.byte_at(i)
+    if c == 32_u8 || c == 9_u8 || c == 10_u8 # shell-word-separators
+      words << String.new(word) if in_word
+      word = [] of UInt8
+      in_word = false
+    elsif c == 35_u8 && !in_word
+      while i + 1 < n && text.byte_at(i + 1) != 10_u8
+        i += 1
+      end
+    elsif c == 39_u8
+      in_word = true
+      i += 1
+      while i < n && text.byte_at(i) != 39_u8
+        word << text.byte_at(i)
+        i += 1
+      end
+      return "an unclosed ' in #{text.inspect}" if i >= n
+    elsif c == 34_u8
+      in_word = true
+      i += 1
+      while i < n && text.byte_at(i) != 34_u8
+        d = text.byte_at(i)
+        e = i + 1 < n ? text.byte_at(i + 1) : 0_u8
+        if d == 92_u8 && (e == 36_u8 || e == 96_u8 || e == 34_u8 || e == 92_u8 || e == 10_u8)
+          i += 1
+          word << e unless e == 10_u8
+        elsif d == 36_u8 || d == 96_u8
+          return "#{text.inspect} asks the shell to expand #{d.unsafe_chr}"
+        else
+          word << d
+        end
+        i += 1
+      end
+      return "an unclosed \" in #{text.inspect}" if i >= n
+    elsif c == 92_u8
+      return "a \\ at the end of #{text.inspect}" if i + 1 >= n
+      i += 1
+      unless text.byte_at(i) == 10_u8
+        in_word = true
+        word << text.byte_at(i)
+      end
+    elsif c == 126_u8 && !in_word
+      return "#{text.inspect} asks the shell for ~, which a link line here does not run through"
+    elsif !"$`*?[;|&<>()".index(c.unsafe_chr).nil?
+      return "#{text.inspect} asks the shell for #{c.unsafe_chr}, which a link line here does not run through"
+    else
+      in_word = true
+      word << c
+    end
+    i += 1
+  end
+  words << String.new(word) if in_word
+  words
+end
+
+# Links `objects` with libc by the host's C compiler driver and answers the executable's bytes, or the reason the
+# link failed. `link_args` follow `-rdynamic` in hosted's order: each used lib's ldflags, then `-l` its library.
+# `why` names what made the program need libc, for a refusal to say.
+pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), why : String) : LinkedImage | String
+  linker = libc_linker
+  return "#{why}, so it links libc with $CC, which is refused: #{linker.as(String)}" if linker.is_a?(String)
+  words = linker.as(Array(String))
+  cc = words[0]
+  paths = [] of String
+  objects.each do |obj|
+    path = File.tempfile("iyi-link-", ".o")
+    paths << path
+    File.write(path, String.new(write_object(obj)))
+  end
+  output = File.tempfile("iyi-link-", "")
+  args = [] of String
+  words.each_with_index { |word, k| args << word if k > 0 }
+  paths.each { |path| args << path }
+  args << "-o"
+  args << output
+  args << "-rdynamic"
+  link_args.each { |arg| args << arg }
+  ran = Process.run(cc, args)
+  answer = libc_link_answer(cc, ran, output, why)
+  paths.each { |path| File.delete(path) if File.exists?(path) }
+  File.delete(output) if File.exists?(output)
+  answer
+end
+
+def libc_link_answer(cc : String, ran : ProcessResult | ProcessError | Cancelled, output : String, why : String) : LinkedImage | String
+  if ran.is_a?(ProcessError)
+    return "#{why}, so it links libc with the C compiler #{cc}, which could not be started (set CC to one)"
+  end
+  if ran.is_a?(Cancelled)
+    return "#{why}, so it links libc with #{cc}, and the link was cancelled"
+  end
+  result = ran.as(ProcessResult)
+  unless result.success?
+    detail = result.stderr.strip
+    detail = result.stdout.strip if detail.empty?
+    lines = detail.split('\n')
+    first = lines.empty? ? "" : lines[0]
+    return "#{why}, so it links libc with #{cc}, which failed (exit #{result.exit_code}): #{first}"
+  end
+  text = File.read(output)
+  bytes = Slice(UInt8).new(text.bytesize)
+  i = 0
+  while i < text.bytesize
+    bytes[i] = text.byte_at(i)
+    i = i + 1
+  end
+  LinkedImage.new(bytes, Hash(String, Bytes).new)
+end

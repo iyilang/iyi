@@ -6154,11 +6154,11 @@ jobs:
   # The body-typing gate is split into four and the calls gate into two. A
   # weight is a gate's largest share of any host's limit, so one deal holds
   # on three hosts. By the median-runner seconds in bench/selfhost_gates.weights,
-  # each host's lanes, before setup, the largest shard takes 74 minutes on
-  # Linux, 113 of 150 on Windows and 64 of 120 on darwin. On Linux and Windows
+  # each host's lanes, before setup, the largest shard takes 76 minutes on
+  # Linux, 102 of 150 on Windows and 59 of 120 on darwin. On Linux and Windows
   # that shard is the pipeline gate alone. Linux's limit is 180 because its
   # runners differ: a build step the median runner does in 53 s took the
-  # slowest 102 s, and at 1.92 times the median that shard needs 145 minutes
+  # slowest 102 s, and at 1.92 times the median that shard needs 149 minutes
   # with its setup. At 90, a slow runner ended any shard of 45 minutes or more.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:

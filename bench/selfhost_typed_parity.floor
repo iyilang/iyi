@@ -4,7 +4,11 @@ samples/iyi/basics.iyi 327
 samples/iyi/calc.iyi 30
 samples/iyi/collections.iyi 548
 samples/iyi/config.iyi 48
-samples/iyi/cores.iyi 319
+# lowered 319 -> 316 by #320: the oracle builds with iyi's prelude, so the integer operand rule gives the literals of
+# `part.to_i64 * 25_000 + 1` and `start + 24_999` (lines 54-55) Int64; typed_dump reads the prelude with iyi_prelude
+# off (only --iyi-defer sets it), so the rule does not run there and it prints them Int32. The port's pipeline with
+# --prelude runs the rule as hosted does (selfhost_bodies_1's bodies_int_* cases).
+samples/iyi/cores.iyi 316
 samples/iyi/derive.iyi 47
 samples/iyi/enums.iyi 157
 samples/iyi/errors.iyi 98

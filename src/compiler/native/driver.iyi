@@ -620,12 +620,14 @@ pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifie
     names = elf_undefined_names(objects)
     asked = ""
     args.each { |arg| asked = arg if asked.empty? && !libc_own_link_arg?(arg) }
+    called = thread_call
     if names.any? { |name| iyi_funs.includes?(name) } # undefined-iyi-fun
-      unbuilt = link(objects, LinkOptions.new(identifier, "_start", [] of String))
-      return unbuilt.as(LinkError).message if unbuilt.is_a?(LinkError)
-      return unbuilt.as(LinkedImage)
+      # iyi code that was not built is no C: the static link below refuses it by its name.
+      names = [] of String
+      asked = ""
+      called = nil
     end
-    if called = thread_call # user-pthread-libc
+    if called # user-pthread-libc
       return link_with_libc([objects[1], objects[2]], args, "the program calls #{called} itself, and the C subset's thread functions serve only the runtime's threads")
     end
     if names.empty? && asked.empty? # elf-static-link

@@ -418,7 +418,7 @@ abstract class Iyi::SemanticVisitor < Iyi::Visitor
   # use the library it was written against. Answered nil here, it
   # resolves the way a program's does, on `IYI_PATH` alone
   # (`resolve_import`). Importing a package's bare prefix means its root
-  # module, the file named after the last segment.
+  # module, the file `iyi init` writes for it (`ModFile.package_name`).
   private def resolve_package(path : String) : {String, String, String, String}?
     if (current = @iyi_package_stack.last?) && !path.includes?('.')
       prefix, checkout = current
@@ -432,9 +432,14 @@ abstract class Iyi::SemanticVisitor < Iyi::Visitor
     @program.iyi_mod_table.each do |(prefix, checkout)|
       inner =
         if path == prefix
-          # The package's own name, which a `/vN` suffix is not: the root
-          # module of `example.com/lib/v2` is `lib.iyi`, as Go names it.
-          Mod::ModFile.split_major(prefix)[0].rpartition('/')[2]
+          # The package's own name, as `iyi init` writes its root module and
+          # as its modules' namespace is named: the last segment, a `/vN`
+          # suffix left off and `-` written `_`. The root module of
+          # `example.com/lib/v2` is `lib.iyi`, as Go names it, and of
+          # `github.com/x/iyi-web` `iyi_web.iyi`; it looked for
+          # `iyi-web.iyi`, which no module can be named (#328). A last
+          # segment that names no module is kept as it is, and refused below.
+          Mod::ModFile.package_name(prefix) || Mod::ModFile.split_major(prefix)[0].rpartition('/')[2]
         elsif path.starts_with?("#{prefix}/")
           path[(prefix.size + 1)..]
         else

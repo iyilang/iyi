@@ -251,3 +251,122 @@ right:
 zero:
   ret i128 0
 }
+
+; 128-bit integer to double and float, rounded once, to nearest with ties to even, as LLVM's own conversion
+; (compiler-rt __floatuntidf, __floattidf, __floatuntisf, __floattisf) rounds it. A value that fits in 64 bits is the
+; 64-bit conversion. Otherwise the value is shifted left until its top bit is set; the high word, with a sticky bit
+; for any bit still in the low word, holds every bit the rounding reads, so its 64-bit conversion is rounded once, and
+; the power of two the value was shifted by scales it back exactly. A signed value converts its magnitude and takes
+; the sign back (the magnitude of the most negative value is 2^127 as an unsigned value).
+define internal i64 @iyi_native_u128_top(i64 %lo, i64 %hi, ptr %shift) {
+entry:
+  br label %norm
+norm:
+  %h = phi i64 [ %hi, label %entry ], [ %h2, label %step ]
+  %l = phi i64 [ %lo, label %entry ], [ %l2, label %step ]
+  %k = phi i64 [ 0, label %entry ], [ %k2, label %step ]
+  %topset = icmp slt i64 %h, 0
+  br i1 %topset, label %done, label %step
+step:
+  %hs = shl i64 %h, 1
+  %carry = lshr i64 %l, 63
+  %h2 = or i64 %hs, %carry
+  %l2 = shl i64 %l, 1
+  %k2 = add i64 %k, 1
+  br label %norm
+done:
+  store i64 %k, ptr %shift, align 8
+  %rest = icmp ne i64 %l, 0
+  %sticky = zext i1 %rest to i64
+  %v = or i64 %h, %sticky
+  ret i64 %v
+}
+
+define internal double @iyi_native_u128_to_f64(i64 %lo, i64 %hi) {
+entry:
+  %small = icmp eq i64 %hi, 0
+  br i1 %small, label %low, label %wide
+low:
+  %fl = uitofp i64 %lo to double
+  ret double %fl
+wide:
+  %shift = alloca i64, align 8
+  %v = call i64 (i64, i64, ptr) @iyi_native_u128_top(i64 %lo, i64 %hi, ptr %shift)
+  %k = load i64, ptr %shift, align 8
+  %f = uitofp i64 %v to double
+  %e = sub i64 1087, %k
+  %ebits = shl i64 %e, 52
+  %scale = bitcast i64 %ebits to double
+  %r = fmul double %f, %scale
+  ret double %r
+}
+
+define internal float @iyi_native_u128_to_f32(i64 %lo, i64 %hi) {
+entry:
+  %small = icmp eq i64 %hi, 0
+  br i1 %small, label %low, label %wide
+low:
+  %fl = uitofp i64 %lo to float
+  ret float %fl
+wide:
+  %shift = alloca i64, align 8
+  %v = call i64 (i64, i64, ptr) @iyi_native_u128_top(i64 %lo, i64 %hi, ptr %shift)
+  %k = load i64, ptr %shift, align 8
+  %f = uitofp i64 %v to float
+  %e = sub i64 191, %k
+  %ebits = shl i64 %e, 23
+  %ew = trunc i64 %ebits to i32
+  %scale = bitcast i32 %ew to float
+  %r = fmul float %f, %scale
+  ret float %r
+}
+
+define double @__iyi_native_floatuntidf(i128 %x) {
+entry:
+  %lo = trunc i128 %x to i64
+  %sh = lshr i128 %x, 64
+  %hi = trunc i128 %sh to i64
+  %r = call double (i64, i64) @iyi_native_u128_to_f64(i64 %lo, i64 %hi)
+  ret double %r
+}
+
+define double @__iyi_native_floattidf(i128 %x) {
+entry:
+  %sh = lshr i128 %x, 64
+  %hi = trunc i128 %sh to i64
+  %neg = icmp slt i64 %hi, 0
+  %nx = sub i128 0, %x
+  %ax = select i1 %neg, i128 %nx, i128 %x
+  %alo = trunc i128 %ax to i64
+  %ash = lshr i128 %ax, 64
+  %ahi = trunc i128 %ash to i64
+  %m = call double (i64, i64) @iyi_native_u128_to_f64(i64 %alo, i64 %ahi)
+  %nm = fneg double %m
+  %r = select i1 %neg, double %nm, double %m
+  ret double %r
+}
+
+define float @__iyi_native_floatuntisf(i128 %x) {
+entry:
+  %lo = trunc i128 %x to i64
+  %sh = lshr i128 %x, 64
+  %hi = trunc i128 %sh to i64
+  %r = call float (i64, i64) @iyi_native_u128_to_f32(i64 %lo, i64 %hi)
+  ret float %r
+}
+
+define float @__iyi_native_floattisf(i128 %x) {
+entry:
+  %sh = lshr i128 %x, 64
+  %hi = trunc i128 %sh to i64
+  %neg = icmp slt i64 %hi, 0
+  %nx = sub i128 0, %x
+  %ax = select i1 %neg, i128 %nx, i128 %x
+  %alo = trunc i128 %ax to i64
+  %ash = lshr i128 %ax, 64
+  %ahi = trunc i128 %ash to i64
+  %m = call float (i64, i64) @iyi_native_u128_to_f32(i64 %alo, i64 %ahi)
+  %nm = fneg float %m
+  %r = select i1 %neg, float %nm, float %m
+  ret float %r
+}

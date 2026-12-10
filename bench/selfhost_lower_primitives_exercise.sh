@@ -256,8 +256,7 @@ binary_union_check() {
 }
 convert_refusal_check() {
   local driver="$1"
-  for spec in "UInt128 Float32 checked checked UInt128 to Float32" \
-              "Float64 Float32 checked checked float narrowing"; do
+  for spec in "Float64 Float32 checked checked float narrowing"; do
     set -- $spec
     from=$1; to=$2; check=$3; shift 3
     if "$driver" convert_refusal "$from" "$to" "$check" > "$WORK/refuse.out" 2> "$WORK/refuse.err"; then
@@ -528,8 +527,6 @@ prove_mutation "virtual class returns the runtime type id" "$REPO/src/compiler/l
   '      low.last = primitive_metaclass_id(low, tid)' '      low.last = tid' -- lower_primitives_check || status=1
 prove_mutation "metaclass switch returns the type id" "$REPO/src/compiler/lower/primitives.iyi" \
   '        low.builder.ret(low.builder.const_int(low.module.types.int32, meta.as(Int32).to_i64))' '        low.builder.ret(low.builder.const_int(low.module.types.int32, id.to_i64))' -- lower_primitives_check || status=1
-prove_mutation "checked UInt128 to Float32 must refuse" "$REPO/src/compiler/lower/primitives.iyi" \
-  '      pending_visit_node("checked UInt128 to Float32 (hosted codegen_out_of_range)")' '      return value' -- lower_primitives_check || status=1
 prove_mutation "checked float narrowing must refuse" "$REPO/src/compiler/lower/primitives.iyi" \
   '        pending_visit_node("checked float narrowing #{from.full_name} to #{to.full_name} (hosted codegen_out_of_range)")' '        return value' -- lower_primitives_check || status=1
 prove_mutation "a saturating conversion to an unsigned integer is signed" "$REPO/src/compiler/lower/primitives.iyi" \

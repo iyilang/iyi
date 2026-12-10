@@ -171,8 +171,10 @@ end
 # llvm_name (hosted class_var.cr:433-435). A class that inherits the variable from a superclass has its own copy,
 # with the superclass's initializer (hosted lookup_class_var?, types.cr:1263-1296: the copy's owner is the class
 # looked up from), so a superclass's method typed for a subclass reads and writes the subclass's global. A
-# module's own variable read from the module is the module's (types.cr:1255-1256). A type that includes the module
-# reads its own copy instead (types.cr:1258-1280), which is not ported, so a module some type includes still
+# module's own variable read from the module is the module's (types.cr:1255-1256): from the module's class methods
+# (the scope is its metaclass, or the module itself: a module instance method is typed for each includer, whose own
+# scope it then has) and from its body. A type that includes the module reads its own copy instead
+# (types.cr:1258-1280), which is not ported, so any other read of a variable of a module some type includes still
 # refuses by name, as generic owners do.
 pub def cvar_owner(low : Lowerer, name : String) : ModuleType
   scope = class_var_scope(low)
@@ -180,8 +182,9 @@ pub def cvar_owner(low : Lowerer, name : String) : ModuleType
     raise "BUG: no class declares class variable #{name} from this scope (hosted class_var.cr: class_var_global_name)"
   end
   o = class_var_start(scope)
-  if !o.is_a?(ClassType) && !module_implementors(o).empty?
-    refuse_port("lower: class variable #{name} is declared in #{o.full_name}, which is not a class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
+  own_module_read = !o.class_vars[name]?.nil? && (scope.is_a?(MetaclassType) || scope.object_id == o.object_id || in_class_body?(low))
+  if !o.is_a?(ClassType) && !own_module_read && !module_implementors(o).empty?
+    refuse_port("lower: class variable #{name} is declared in #{o.full_name}, which is not a class (looked up from #{scope.full_name}): its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
   end
   if o.full_name.includes?("(")
     refuse_port("lower: class variable #{name} is declared in #{o.full_name}, which is generic: its hosted llvm_name is not ported yet (hosted class_var.cr: class_var_global_name)")

@@ -3,4 +3,4 @@ class Box
   end
 end
 
-instance_sizeof(Box)
+instance_sizeof(typeof(Box.new))

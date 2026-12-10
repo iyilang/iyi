@@ -1,0 +1,27 @@
+# A class variable of a module some class includes, read and written by the module's own class methods: the module's
+# own variable (hosted lookup_class_var? finds it in the module's table, types.cr ClassVarContainer).
+class LtHolder
+  private module Counter
+    def self.base : Int32
+      3
+    end
+  end
+  include Counter
+
+  def self.go : Int32
+    Counter.bump
+    Counter.bump
+  end
+end
+
+module LtHolder::Counter
+  @@n : Int32 = 300
+  K = 4000
+
+  def self.bump : Int32
+    @@n += 1
+    @@n + K + base
+  end
+end
+
+puts LtHolder.go

@@ -1536,6 +1536,110 @@ for invalid in "$WORK/m.invalid" "$WORK/union-read.invalid"; do
   fi
 done
 
+# The lowering long tail: constructs hosted codegen lowers and the port once refused by name. Each lowtail_* fixture is
+# built by hosted and by the port (typed pipeline, iyi prelude, the host's own target) and both programs run; their
+# output and status must agree. lowtail_fence is also compared on its module: hosted's fence instructions
+# against the port's, sorted, since the two order their functions apart (a fence leaves no trace in a single-threaded
+# run). A mutation that makes the port refuse a fixture
+# by name is caught as well as one that changes its output.
+LOWTAIL_FIXTURES="lowtail_layouts lowtail_symbol lowtail_fence lowtail_next_value lowtail_module_cvar"
+lowtail_fences() { # lowtail_fences FILE: the fence instructions of a module, one per line, sorted
+  awk '$1 == "fence" { $1 = ""; sub(/^ /, ""); print }' "$1" | sort
+}
+# lowtail_one TOOL NAME: 0 runs as hosted's, 1 differs or is refused by name (decisive), 2 no verdict.
+lowtail_one() {
+  local tool="$1" n="$2" fixture="$REPO_NATIVE/bench/fixtures/$2.iyi" w="$WORK/lowtail.$2" hs ps=0
+  if [ ! -f "$w.hosted.status" ]; then
+    "$IYI" build -o "$WORK_NATIVE/lowtail.$n.hosted$EXE" "$fixture" > "$w.hosted.log" 2>&1 || { cat "$w.hosted.log"; return 2; }
+    hs=0
+    "$WORK/lowtail.$n.hosted$EXE" > "$w.hosted.out" 2>&1 || hs=$?
+    echo "$hs" > "$w.hosted.status"
+  fi
+  rm -f "$WORK/lowtail.$n.port$EXE"
+  if ! "$tool" "$fixture" -o "$WORK_NATIVE/lowtail.$n.port$EXE" --pipeline typed --prelude --target "$LOWTAIL_TARGET" > "$w.port.log" 2>&1; then
+    if grep -q 'is not ported yet' "$w.port.log"; then
+      echo "decisive: $n is refused: $(grep -m1 'is not ported yet' "$w.port.log")"
+      return 1
+    fi
+    cat "$w.port.log"
+    return 2
+  fi
+  "$WORK/lowtail.$n.port$EXE" > "$w.port.out" 2>&1 || ps=$?
+  if [ "$(cat "$w.hosted.status")" != "$ps" ] || ! cmp -s "$w.hosted.out" "$w.port.out"; then
+    echo "decisive: $n: hosted status $(cat "$w.hosted.status") prints $(tr '\n' ' ' < "$w.hosted.out")but the port's status $ps prints $(tr '\n' ' ' < "$w.port.out")"
+    return 1
+  fi
+  if [ "$n" = lowtail_fence ]; then
+    if [ ! -s "$w.hosted.fences" ]; then
+      "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/lowtail.$n.hosted.o" "$fixture" > "$w.hosted-ir.log" 2>&1 || { cat "$w.hosted-ir.log"; return 2; }
+      lowtail_fences "$WORK/lowtail.$n.hosted.ll" > "$w.hosted.fences"
+      [ "$(wc -l < "$w.hosted.fences")" -ge 4 ] || { echo "INVALID: hosted's module of $n has fewer than four fences"; return 2; }
+    fi
+    "$tool" "$fixture" -o "$WORK_NATIVE/lowtail.$n.port.ir" --pipeline typed --prelude --emit ir --target "$LOWTAIL_TARGET" > "$w.port-ir.log" 2>&1 || { cat "$w.port-ir.log"; return 2; }
+    lowtail_fences "$WORK/lowtail.$n.port.ir" > "$w.port.fences"
+    if ! cmp -s "$w.hosted.fences" "$w.port.fences"; then
+      echo "decisive: $n: hosted's fences $(tr '\n' ';' < "$w.hosted.fences") but the port's $(tr '\n' ';' < "$w.port.fences")"
+      return 1
+    fi
+  fi
+  return 0
+}
+lowtail_check() {
+  local n rc verdict=0
+  "$IYI" build -o "$WORK_NATIVE/lowtail-cn$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/lowtail.build.log" 2>&1 || { cat "$WORK/lowtail.build.log"; return 2; }
+  for n in $LOWTAIL_FIXTURES; do
+    rc=0
+    lowtail_one "$WORK/lowtail-cn$EXE" "$n" || rc=$?
+    case "$rc" in 0) ;; 1) verdict=1 ;; *) return 2 ;; esac
+  done
+  return "$verdict"
+}
+echo "== The lowering long tail runs as hosted's"
+case "$HOST_ID" in
+  linux-x86_64|darwin-arm64)
+    LOWTAIL_TARGET=aarch64-apple-darwin
+    # lowtail_wide_float needs the x86_64 native helpers; the aarch64 selector still refuses a 128-bit to float
+    # conversion by name.
+    [ "$HOST_ID" = linux-x86_64 ] && LOWTAIL_TARGET=x86_64-unknown-linux-gnu && LOWTAIL_FIXTURES="$LOWTAIL_FIXTURES lowtail_wide_float"
+    lowtail_rc=0
+    lowtail_check || lowtail_rc=$?
+    if [ "$lowtail_rc" -eq 0 ]; then
+      echo "  $LOWTAIL_FIXTURES: built by the port and run to hosted's output and status"
+      prove_mutation "alignof measures the size" "$REPO/src/compiler/lower/lower.iyi" \
+        '  align = subject.is_a?(VoidType) ? 1 : low.typer.align_of(low.typer.llvm_type(subject))' \
+        '  align = subject.is_a?(VoidType) ? 1 : low.typer.size_of(low.typer.llvm_type(subject)).to_i32' -- lowtail_check || status=1
+      prove_mutation "instance_sizeof and instance_alignof are swapped" "$REPO/src/compiler/lower/lower.iyi" \
+        '  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type)' \
+        '  value = align ? low.typer.size_of(struct_type) : low.typer.align_of(struct_type).to_i64' -- lowtail_check || status=1
+      prove_mutation "Symbol#to_s reads the first symbol" "$REPO/src/compiler/lower/symbols.iyi" \
+        '  string_ptr = low.builder.gep(table_type, table.as(Value), [zero, index] of Value)' \
+        '  string_ptr = low.builder.gep(table_type, table.as(Value), [zero, zero] of Value)' -- lowtail_check || status=1
+      prove_mutation "a fence is dropped" "$REPO/src/compiler/lower/primitives.iyi" \
+        '  low.builder.fence(ordering, flag.as(BoolLiteral).value)' '  ordering' -- lowtail_check || status=1
+      prove_mutation "a while's next drops its value unevaluated" "$REPO/src/compiler/lower/lower.iyi" \
+        '    codegen_node(low, exp.as(ASTNode))
+    low.needs_value = wants
+    return if block_ended?(low)' \
+        '    low.needs_value = wants
+    return if block_ended?(low)' -- lowtail_check || status=1
+      if [ "$HOST_ID" = linux-x86_64 ]; then
+        prove_mutation "checked UInt128 to Float32 raises at Float32::MAX itself" "$REPO/src/compiler/lower/primitives.iyi" \
+          'low.builder.icmp(IntPredicate::UGT, value, max_value_as_int)' 'low.builder.icmp(IntPredicate::UGE, value, max_value_as_int)' -- lowtail_check || status=1
+        prove_mutation "checked UInt128 to Float32 does not check" "$REPO/src/compiler/lower/primitives.iyi" \
+          '      raise_overflow_cond(low, low.builder.icmp(IntPredicate::UGT, value, max_value_as_int))' '      max_value_as_int' -- lowtail_check || status=1
+        prove_mutation "a native 128-bit to float conversion drops the sticky bit" "$REPO/src/compiler/native/rt/builtins_text.iyi" \
+          'lines << "  %v = or i64 %h, %sticky"' 'lines << "  %v = or i64 %h, 0"' -- lowtail_check || status=1
+      fi
+      prove_mutation "a module's own class variable read from its class methods is refused" "$REPO/src/compiler/lower/class_var.iyi" \
+        '  own_module_read = !o.class_vars[name]?.nil? && ' '  own_module_read = false && ' -- lowtail_check || status=1
+    else
+      echo "FAIL: a lowtail_* fixture is refused by the port, or does not run as hosted's"
+      status=1
+    fi
+    ;;
+  *) host_limited "selfhost_lower_core_2: the lowtail_* run check needs a host that runs the programs it builds" ;;
+esac
+
 echo "== Concurrent GC write barriers"
 bash "$REPO/bench/selfhost_lower_gc_barrier_exercise.sh" || status=1
 

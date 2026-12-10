@@ -53,6 +53,7 @@ import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
 import compiler/lower/helpers::{store_aligned, load_aligned}
+import compiler/lower/symbols::{codegen_symbol_to_s}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/lower/headed::{headed?, headed_candidate?}
 import compiler/lower/layouts::{has_inner_pointers?}
@@ -107,6 +108,10 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
   end
   if name == "cmpxchg"
     lower_atomic_cmpxchg(low, node)
+    return
+  end
+  if name == "fence"
+    lower_atomic_fence(low, node)
     return
   end
   if name == "tuple_indexer_known_index"
@@ -256,6 +261,10 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
       raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?
       low.last = type_id_value(low, meta.as(Type))
     end
+    return
+  end
+  if name == "symbol_to_s"
+    codegen_symbol_to_s(low, values[0])
     return
   end
   pending_visit_node("primitive #{name} (hosted codegen_primitive, primitives.cr)")
@@ -459,6 +468,20 @@ pub def lower_tuple_indexer(low : Lowerer, node : Call, target : Def) : Nil
   field = low.builder.const_int(low.module.types.int32, first.to_i64)
   ptr = low.builder.inbounds_gep(tuple_ir, tuple_pointer, [zero, field] of Value)
   low.last = to_lhs(low, ptr, elements[first])
+end
+
+# Hosted codegen_primitive_fence (primitives.cr 1516-1530): the ordering and the singlethread flag are literals, the
+# class receiver is not an operand; the value is nil.
+pub def lower_atomic_fence(low : Lowerer, node : Call) : Nil
+  raise "BUG: fence needs two arguments" unless node.args.size == 2
+  ordering = atomic_ordering(node.args[0])
+  flag = node.args[1]
+  raise "BUG: fence singlethread must be a Bool literal" unless flag.is_a?(BoolLiteral)
+  if ordering == Ordering::Unordered || ordering == Ordering::Monotonic
+    raise "BUG: fence must have acquire, release, acquire_release or sequentially_consistent ordering"
+  end
+  low.builder.fence(ordering, flag.as(BoolLiteral).value)
+  low.last = llvm_nil(low)
 end
 
 # Hosted codegen_primitive_load_atomic: the class receiver is not an operand.
@@ -1568,7 +1591,11 @@ pub def codegen_primitive_convert(low : Lowerer, from : Type, to : Type, value :
   end
   if from_kind == "int" && to_kind == "float"
     if checked && from.full_name == "UInt128" && to.full_name == "Float32"
-      pending_visit_node("checked UInt128 to Float32 (hosted codegen_out_of_range)")
+      # Hosted codegen_out_of_range(FloatType, IntegerType) (primitives.cr 463-476): Float32::MAX < UInt128::MAX, so
+      # the value is out of range when it is above Float32::MAX as a UInt128, (2**24 - 1) << 104: the high word
+      # 0xFFFFFF0000000000 and a zero low word.
+      max_value_as_int = low.builder.const_wide(value.type, -1099511627776_i64, 0_i64)
+      raise_overflow_cond(low, low.builder.icmp(IntPredicate::UGT, value, max_value_as_int))
     end
     if is_signed?(from)
       return low.builder.si_to_fp(value, low.typer.llvm_type(to))

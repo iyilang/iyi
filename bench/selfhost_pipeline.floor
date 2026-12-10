@@ -724,6 +724,7 @@ bench/fixtures/lower_generic_merge_three.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_merge_three.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_generic_module_is_a.iyi run-equal
 bench/fixtures/lower_generic_module_is_a.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_generic_module_is_a.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_generic_parent_dispatch.iyi run-equal
 bench/fixtures/lower_generic_parent_dispatch.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_parent_dispatch.iyi@windows-x86_64 run-equal

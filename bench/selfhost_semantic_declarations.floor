@@ -43,7 +43,7 @@ src/compiler/command/daemon.iyi 79
 src/compiler/command/driver.iyi 218
 src/compiler/command/execute.iyi 15
 src/compiler/command/test_runner.iyi 19
-src/compiler/compiler.iyi 52
+src/compiler/compiler.iyi 53
 src/compiler/exception_handlers.iyi 13
 src/compiler/foundation/enums.iyi 12
 src/compiler/foundation/errors.iyi 13

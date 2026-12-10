@@ -1,0 +1,103 @@
+# A def restricted by an alias of a generic instance (`alias NI = Named(Int32)`) next to one restricted by the bare
+# generic (`Named`, `Box`). Hosted compares a restriction by the alias's target (restrictions.cr, Path against Path
+# through lookup_path), so `NI` is `Named(Int32)`, more specific than `Named`: the two are distinct overloads, the
+# alias one first, whichever is written first. Values: a Kid (Named(Int32)) and a Str (Named(String)) directly, through a
+# Kid | Str union and through a virtual Base+; a Box(Int32), a Box(String) and a Sub < Box(Int32) for a generic class;
+# and an alias of an alias. Each answer is folded as h * 7 + code. Hosted exits with the status in
+# bench/selfhost_pipeline_exercise.sh (4k); taking the alias as the bare generic lets the later def replace the earlier,
+# so every value answers the same.
+@[Unsafe("calls C exit to report the tests")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+module Named(T)
+end
+
+alias NI = Named(Int32)
+alias NI2 = NI
+
+class Base
+end
+
+class Kid < Base
+  include Named(Int32)
+end
+
+class Str < Base
+  include Named(String)
+end
+
+class Box(T)
+end
+
+class Sub < Box(Int32)
+end
+
+alias BI = Box(Int32)
+
+def f(a : NI) : Int32
+  1
+end
+
+def f(a : Named) : Int32
+  2
+end
+
+def f(a : Base) : Int32
+  3
+end
+
+# The bare generic first, the alias after it.
+def g(a : Named) : Int32
+  2
+end
+
+def g(a : NI2) : Int32
+  4
+end
+
+def b(a : BI) : Int32
+  5
+end
+
+def b(a : Box) : Int32
+  6
+end
+
+def pick(i : Int32) : Base
+  if i == 0
+    Kid.new
+  elsif i == 1
+    Str.new
+  else
+    Base.new
+  end
+end
+
+def two(i : Int32) : Kid | Str
+  i == 0 ? Kid.new : Str.new
+end
+
+h = 0
+h = h &* 7 &+ f(Kid.new)
+h = h &* 7 &+ f(Str.new)
+h = h &* 7 &+ g(Kid.new)
+h = h &* 7 &+ g(Str.new)
+i = 0
+while i < 2
+  h = h &* 7 &+ f(two(i))
+  h = h &* 7 &+ (two(i).is_a?(NI) ? 1 : 0)
+  i = i &+ 1
+end
+i = 0
+while i < 3
+  o = pick(i)
+  h = h &* 7 &+ f(o)
+  h = h &* 7 &+ (o.is_a?(NI) ? 1 : 0)
+  i = i &+ 1
+end
+h = h &* 7 &+ b(Box(Int32).new)
+h = h &* 7 &+ b(Box(String).new)
+h = h &* 7 &+ b(Sub.new)
+LibC.exit(h & 255)

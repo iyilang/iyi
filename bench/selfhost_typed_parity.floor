@@ -121,7 +121,7 @@ src/compiler/lower/preempt.iyi 75
 src/compiler/lower/primitives.iyi 157
 # file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
 src/compiler/lower/proc.iyi 50
-src/compiler/lower/program.iyi 115
+src/compiler/lower/program.iyi 117
 # file shrank: the file holds 18 nodes and every one matches; this row was 25 while the file held more
 src/compiler/lower/symbols.iyi 18
 src/compiler/lower/type_id.iyi 32
@@ -160,7 +160,7 @@ src/compiler/native/asm/constraints.iyi 24
 src/compiler/native/asm/inventory.iyi 75
 src/compiler/native/const_expr.iyi 22
 # file shrank: the file holds 55 nodes and every one matches; this row was 61 while the file held more
-src/compiler/native/driver.iyi 91
+src/compiler/native/driver.iyi 97
 src/compiler/native/emit.iyi 48
 # file shrank: the file holds 13 nodes and every one matches; this row was 15 while the file held more
 src/compiler/native/frame.iyi 14
@@ -169,6 +169,7 @@ src/compiler/native/link/codesign.iyi 26
 src/compiler/native/link/elf_exe.iyi 135
 src/compiler/native/link/host_exports.iyi 6
 src/compiler/native/link/imports.iyi 12
+src/compiler/native/link/libc_link.iyi 18
 src/compiler/native/link/link.iyi 146
 src/compiler/native/link/macho_exe.iyi 155
 src/compiler/native/link/pe_exe.iyi 177
@@ -204,7 +205,7 @@ src/compiler/semantic/call.iyi 50
 src/compiler/semantic/call_error.iyi 29
 src/compiler/semantic/call_nodes.iyi 7
 src/compiler/semantic/cleanup.iyi 12
-src/compiler/semantic/closures.iyi 93
+src/compiler/semantic/closures.iyi 95
 src/compiler/semantic/cover.iyi 15
 src/compiler/semantic/default_arguments.iyi 24
 src/compiler/semantic/definition_typing.iyi 50
@@ -214,7 +215,7 @@ src/compiler/semantic/instance_vars.iyi 111
 src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 24
-src/compiler/semantic/main_visitor.iyi 793
+src/compiler/semantic/main_visitor.iyi 808
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45
@@ -225,14 +226,14 @@ src/compiler/semantic/restrictions.iyi 62
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
-src/compiler/semantic/top_level.iyi 936
+src/compiler/semantic/top_level.iyi 945
 src/compiler/semantic/type_node_host.iyi 24
 src/compiler/semantic/type_nodes.iyi 43
 src/compiler/semantic/typed.iyi 198
 # file shrank: the file holds 79 nodes and every one matches; this row was 81 while the file held more
-src/compiler/semantic/unsafe_check.iyi 79
+src/compiler/semantic/unsafe_check.iyi 80
 src/compiler/stage1.iyi 8
-src/compiler/syntax/ast.iyi 1294
+src/compiler/syntax/ast.iyi 1296
 src/compiler/syntax/lexer.iyi 204
 src/compiler/syntax/parser.iyi 347
 src/compiler/syntax/token.iyi 79
@@ -243,7 +244,7 @@ src/compiler/tools/compile.iyi 15
 src/compiler/tools/compile_native.iyi 51
 src/compiler/tools/format.iyi 8
 # file shrank: the duplicate visit(Metaclass) the train5 merge kept went (oracle 354 -> 353, one matched node); the 41 unmatched nodes are unchanged; this row was 313 while the file held more
-src/compiler/tools/formatter.iyi 312
+src/compiler/tools/formatter.iyi 314
 src/compiler/tools/ir.iyi 66
 src/compiler/tools/ir_core.iyi 48
 src/compiler/tools/ir_opt.iyi 29
@@ -271,7 +272,7 @@ src/compiler/types/rendering.iyi 22
 src/compiler/types/restrictions.iyi 22
 src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 58
-src/compiler/types/types.iyi 265
+src/compiler/types/types.iyi 267
 src/compiler/types/unification.iyi 19
 src/iyi/array.iyi 118
 src/iyi/atomic.iyi 10

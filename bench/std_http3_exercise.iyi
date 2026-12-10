@@ -1024,6 +1024,23 @@ def probe_sample(probe : WakeProbe) : Array(Int64)
   [probe.big_written, probe.echo_read, probe.echo_written]
 end
 
+# The bytes the handler of response A has written, once the count has held for 300 ms.
+# A handler parked in its write stops counting, however long it took to get there.
+def settled_big(probe : WakeProbe, label : String) : Int64
+  limit = now_ms + 10000
+  value = probe.big_written
+  since = now_ms
+  while now_ms - since < 300_i64 && now_ms < limit
+    sleep(5)
+    if probe.big_written != value
+      value = probe.big_written
+      since = now_ms
+    end
+  end
+  check(now_ms - since >= 300_i64, "#{label}: response A was still being written after 10000 ms, at #{value} bytes")
+  value
+end
+
 def wake_quic(idle_ms : UInt64, max_data : UInt64, max_streams : UInt64) : QuicSettings
   settings = QuicSettings.new
   settings.handshake_timeout_ms = 5000
@@ -1057,7 +1074,8 @@ def raw_client_settings : Http3Settings
 end
 
 # /big/N writes N bytes and counts them, /echo echoes what it reads and counts both
-# ways, and any other path answers "ok". A stream that stops moving stays parked.
+# ways, /hold does not answer before the connection ends, and any other path answers
+# "ok". A stream that stops moving stays parked.
 def wake_application(request : Request, probe : WakeProbe) : Response
   if request.path.starts_with?("/big/")
     size = request.path[5, request.path.bytesize - 5].to_i
@@ -1087,6 +1105,10 @@ def wake_application(request : Request, probe : WakeProbe) : Response
       probe.handler_returns = probe.handler_returns + 1
       nil
     end
+  elsif request.path == "/hold"
+    # The end of the connection cancels this sleep, and the answer goes nowhere.
+    sleep(60000)
+    Response.new(200, "held")
   else
     Response.new(200, "ok")
   end
@@ -1185,13 +1207,17 @@ def close_wake_raw(server_tls : TlsServerConfig, client_tls : TlsConfig, trigger
       sleep(1)
     end
     check(flags[0] && failure[0].empty?, "close-wake (#{trigger}, raw): the raw setup failed: #{failure[0]}")
-    sleep(800)
+    # The server has the four requests, and the handler of C has read what was sent.
+    limit = now_ms + 10000
+    while (server.stats.in_flight != 4_i64 || probe.echo_read < 16384_i64) && now_ms < limit
+      sleep(1)
+    end
     a = probe_sample(probe)
-    sleep(300)
+    stalled = settled_big(probe, "close-wake (#{trigger}, raw)")
     b = probe_sample(probe)
     in_flight = server.stats.in_flight
     check(in_flight == 4_i64, "close-wake (#{trigger}, raw): #{in_flight} requests in flight, expected 4")
-    check(b[0] == a[0] && b[0] >= 16384_i64 && b[0] < 1000000_i64, "close-wake (#{trigger}, raw): response A was not parked: #{a[0]} then #{b[0]} bytes")
+    check(b[0] == stalled && b[0] >= 16384_i64 && b[0] < 1000000_i64, "close-wake (#{trigger}, raw): response A was not parked: #{stalled} then #{b[0]} bytes")
     check(b[1] == a[1] && b[1] == 16384_i64, "close-wake (#{trigger}, raw): the handler of C was not parked reading: #{a[1]} then #{b[1]} bytes")
     released = parked[0].read(65536)
     read_count = 0
@@ -1199,13 +1225,15 @@ def close_wake_raw(server_tls : TlsServerConfig, client_tls : TlsConfig, trigger
       read_count = released.size
     end
     check(read_count > 0, "close-wake (#{trigger}, raw): the client could not read response A: #{released}")
-    sleep(300)
-    resumed = probe_sample(probe)
-    sleep(300)
-    parked_again = probe_sample(probe)
-    check(resumed[0] > b[0], "close-wake (#{trigger}, raw): response A did not resume after the client read #{read_count} bytes: #{b[0]} then #{resumed[0]} bytes")
-    check(parked_again[0] == resumed[0], "close-wake (#{trigger}, raw): response A did not park again after the read: #{resumed[0]} then #{parked_again[0]} bytes")
-    puts "close-wake (#{trigger}, raw): response A parks on credit: stalled at #{b[0]} bytes, released when the client read #{read_count} bytes (written #{resumed[0]}), parked again at #{parked_again[0]}"
+    # The read hands credit back: the handler writes on, and parks again.
+    limit = now_ms + 10000
+    while probe.big_written <= b[0] && now_ms < limit
+      sleep(1)
+    end
+    resumed = probe.big_written
+    check(resumed > b[0], "close-wake (#{trigger}, raw): response A did not resume after the client read #{read_count} bytes: still at #{b[0]} bytes 10000 ms later")
+    parked_again = settled_big(probe, "close-wake (#{trigger}, raw), after the read")
+    puts "close-wake (#{trigger}, raw): response A parks on credit: stalled at #{b[0]} bytes, released when the client read #{read_count} bytes (written #{parked_again}), parked again at #{parked_again}"
     stamps[0] = now_ms
     if trigger == "client closes"
       flags[1] = true
@@ -1247,6 +1275,7 @@ end
 def start_open(outer : IyiGroup, client : Http3Client, method : String, target : String, body : String, slot : Int32, gate : Array(Bool), kinds : Array(String), errored : Array(Bool), done_at : Array(Int64)) : Nil
   outer.spawn(unit: :same) do
     result = client.open(method, target, {} of String => String, body) do |response|
+      kinds[slot] = "response #{response.status} held unread"
       limit = now_ms + 20000
       while !gate[2] && now_ms < limit
         sleep(1)
@@ -1272,9 +1301,10 @@ def all_done(done_at : Array(Int64), first : Int32, last : Int32) : Bool
 end
 
 # One trigger on the adapter connection. Two bodies and fifteen GETs are parked by the
-# client's own calls: sixteen streams open, and the seventeenth GET waits for a stream
-# credit the server never grants before the trigger. The trigger is applied as on the
-# raw connection.
+# client's own calls. Fourteen GETs wait for response heads that their handlers hold
+# back, so sixteen streams stay open and the seventeenth GET waits for a stream credit
+# the server never grants before the trigger. Each step waits for the state it needs,
+# not for a time. The trigger is applied as on the raw connection.
 def close_wake_adapter(server_tls : TlsServerConfig, client_tls : TlsConfig, trigger : String) : Nil
   idle = trigger == "idle timeout"
   bound = close_bound(idle)
@@ -1322,17 +1352,25 @@ def close_wake_adapter(server_tls : TlsServerConfig, client_tls : TlsConfig, tri
     client = clients[0]
     start_open(outer, client, "GET", "/big/1000000", "", 0, flags, kinds, errored, done_at)
     start_open(outer, client, "POST", "/echo", pattern(262144), 1, flags, kinds, errored, done_at)
-    sleep(300)
+    # Both response heads are in, and both blocks hold their bodies unread.
+    limit = now_ms + 10000
+    while (kinds[0].empty? || kinds[1].empty?) && now_ms < limit
+      sleep(1)
+    end
+    check(!kinds[0].empty? && !kinds[1].empty?, "close-wake (#{trigger}, adapter): the two body calls did not reach their blocks within 10000 ms: #{kinds[0]} | #{kinds[1]}")
     slot = 2
     while slot < 16
-      start_get(outer, client, "/facts", slot, kinds, errored, done_at)
+      start_get(outer, client, "/hold", slot, kinds, errored, done_at)
       slot = slot + 1
     end
-    sleep(300)
-    start_get(outer, client, "/facts", 16, kinds, errored, done_at)
-    sleep(800)
-    a = probe_sample(probe)
-    sleep(300)
+    # The server holds all sixteen requests and has read the whole upload: its sixteen
+    # streams are taken, so the seventeenth GET can open none.
+    limit = now_ms + 10000
+    while (server.stats.requests < 16_i64 || probe.echo_read < 262144_i64) && now_ms < limit
+      sleep(1)
+    end
+    start_get(outer, client, "/hold", 16, kinds, errored, done_at)
+    stalled = settled_big(probe, "close-wake (#{trigger}, adapter)")
     b = probe_sample(probe)
     in_flight = server.stats.in_flight
     waiting = 0
@@ -1341,9 +1379,10 @@ def close_wake_adapter(server_tls : TlsServerConfig, client_tls : TlsConfig, tri
       waiting = waiting + 1 if done_at[index] == 0_i64
       index = index + 1
     end
-    check(server.stats.requests == 16_i64 && in_flight >= 1_i64, "close-wake (#{trigger}, adapter): the server saw #{server.stats.requests} requests (expected 16) and #{in_flight} in flight (expected at least 1, response A); outcomes #{kinds.join(" | ")}")
+    check(server.stats.requests == 16_i64 && in_flight >= 15_i64, "close-wake (#{trigger}, adapter): the server saw #{server.stats.requests} requests (expected 16) and #{in_flight} in flight (expected at least 15: response A and the 14 held GETs); outcomes #{kinds.join(" | ")}")
     check(waiting == 17, "close-wake (#{trigger}, adapter): #{waiting} of 17 parked calls had returned before the trigger")
-    check(b[0] == a[0] && b[0] >= 16384_i64 && b[0] < 1000000_i64, "close-wake (#{trigger}, adapter): response A was not parked: #{a[0]} then #{b[0]} bytes")
+    check(b[0] == stalled && b[0] >= 16384_i64 && b[0] < 1000000_i64, "close-wake (#{trigger}, adapter): response A was not parked: #{stalled} then #{b[0]} bytes")
+    check(b[1] == 262144_i64, "close-wake (#{trigger}, adapter): the echo had read #{b[1]} of 262144 bytes of the upload")
     stamps[0] = now_ms
     if trigger == "client closes"
       flags[1] = true
@@ -1375,13 +1414,14 @@ def close_wake_adapter(server_tls : TlsServerConfig, client_tls : TlsConfig, tri
     ended = server.stats.in_flight
     check(ended == 0_i64, "close-wake (#{trigger}, adapter): #{ended} request tasks did not end")
     check(probe.handler_returns == 2, "close-wake (#{trigger}, adapter): #{probe.handler_returns} of 2 streaming handlers returned")
+    check(server.stats.requests == 16_i64, "close-wake (#{trigger}, adapter): the seventeenth GET reached the server, which saw #{server.stats.requests} requests")
     latest = 0_i64
     slot = 2
     while slot < 17
       latest = done_at[slot] - stamps[0] if done_at[slot] - stamps[0] > latest
       slot = slot + 1
     end
-    puts "close-wake (#{trigger}, adapter): occupied at the trigger: C-H 14 GETs waiting for response heads (their responses are buffered at the server behind the exhausted connection window), C-OPEN the 17th GET waiting for a stream credit with 16 streams open, C-R the bodies of the first two calls held unread, S-X response A parked in its write with the send buffer full at #{b[0]} bytes, S-K the handler of A, S-D the dispatcher, S-R the uni readers, S-P1 to S-P3 the pumps, S-W the watchdog, C-D the client dispatcher, C-P1 to C-P3 the client pumps, C-WD the client watchdog, C-U the client uni readers"
+    puts "close-wake (#{trigger}, adapter): occupied at the trigger: C-H 14 GETs waiting for response heads (their handlers hold the requests unanswered), C-OPEN the 17th GET waiting for a stream credit with 16 streams open, C-R the bodies of the first two calls held unread, S-X response A parked in its write with the send buffer full at #{b[0]} bytes, S-K the handler of A and the 14 holding handlers, S-D the dispatcher, S-R the uni readers, S-P1 to S-P3 the pumps, S-W the watchdog, C-D the client dispatcher, C-P1 to C-P3 the client pumps, C-WD the client watchdog, C-U the client uni readers"
     puts "close-wake (#{trigger}, adapter): not covered: C-W (the echo read #{b[1]} of 262144 bytes of the upload and echoed them, so the client writer was not parked; a writer parked on credit needs a handler that stops reading, which the raw connection covers as S-B), S-H (the adapter sends complete heads, so no server request waits on a head), S-Q (the adapter references only entries it inserted, so no server request waits on QPACK)"
     puts "close-wake (#{trigger}, adapter): Http3Client.connect returned #{stamps[2] - stamps[0]} ms after the trigger, the server connection task ended #{stamps[1] - stamps[0]} ms after (bound #{bound}); 17 of 17 parked calls returned an error value, the latest #{latest} ms after the trigger; the two body calls returned #{done_at[0] - release_at} and #{done_at[1] - release_at} ms after the release"
     puts "close-wake (#{trigger}, adapter): PASS"

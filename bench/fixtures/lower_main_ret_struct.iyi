@@ -1,0 +1,11 @@
+# The program's last expression is a struct of eight Int64 fields, the root type of the program's entry.
+struct MainRetWide
+  def initialize(@a : Int64, @b : Int64, @c : Int64, @d : Int64, @e : Int64, @f : Int64, @g : Int64, @h : Int64)
+  end
+end
+
+def wide(n : Int64) : MainRetWide
+  MainRetWide.new(n, n &+ 1, n &+ 2, n &+ 3, n &+ 4, n &+ 5, n &+ 6, n &+ 7)
+end
+
+wide(5_i64)

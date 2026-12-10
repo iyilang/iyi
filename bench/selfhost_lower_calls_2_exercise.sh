@@ -98,8 +98,11 @@ prove_mutation "a lib call passes no arguments" "$REPO/src/compiler/lower/call.i
   'func.as(Function).call_convention), func.as(Function), values, invoke_target?' 'func.as(Function).call_convention), func.as(Function), [] of Value, invoke_target?' -- lower_calls_check || status=1
 prove_mutation "a lib fun is declared with the iyi calling convention" "$REPO/src/compiler/lower/call.iyi" \
   'made = low.module.add_function(real, fn_type, CallConv::C)' 'made = low.module.add_function(real, fn_type, CallConv::Iyi)' -- lower_calls_check || status=1
+# The mutant's first failing fixture is lowcall_clib_calloc: a nil result type leaves `a` undefined, which the IR printer
+# refuses. lowcall_block_lexical_locals no longer fails under it since a fun the module already defines is called with its
+# own type (main-return-type 512505616, as hosted codegen_call_or_invoke).
 prove_mutation "a lib call's function type returns nil" "$REPO/src/compiler/lower/call.iyi" \
-  'fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' 'fn_type = low.module.types.func(params, low.typer.llvm_return_type(low.analysed.program.nil_type), lib_fun.varargs?)' -- lower_calls_check '^lower: visit\(binary &\+ with operand IR types i32 and void inconsistent with Int32 and Int32 \(hosted codegen_binary_op\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_lexical_locals || status=1
+  'fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' 'fn_type = low.module.types.func(params, low.typer.llvm_return_type(low.analysed.program.nil_type), lib_fun.varargs?)' -- lower_calls_check '^a value is used but not defined in this function$' lowcall_clib_calloc src/compiler/ir/printer.iyi || status=1
 prove_mutation "a lib call's result is declared as an integer (a pointer result is caught)" "$REPO/src/compiler/lower/call.iyi" \
   'fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' 'fn_type = low.module.types.func(params, low.module.types.int32, lib_fun.varargs?)' -- lower_calls_check || status=1
 

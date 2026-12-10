@@ -129,6 +129,7 @@ src/compiler/native/link/codesign.iyi 5
 src/compiler/native/link/elf_exe.iyi 4
 src/compiler/native/link/host_exports.iyi 5
 src/compiler/native/link/imports.iyi 5
+src/compiler/native/link/libc_link.iyi 1
 src/compiler/native/link/link.iyi 6
 src/compiler/native/link/macho_exe.iyi 9
 src/compiler/native/link/pe_exe.iyi 4

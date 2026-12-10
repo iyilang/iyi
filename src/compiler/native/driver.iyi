@@ -34,6 +34,7 @@ import compiler/native/rt/start_linux_amd64_text::{start_linux_x86_64_ir}
 import compiler/native/rt/libc_linux_amd64_text::{libc_linux_x86_64_ir}
 import compiler/native/rt/start_windows_amd64_text::{start_windows_x86_64_ir}
 import compiler/native/link/pe_imports::{pe_floor_dlls}
+import compiler/native/link/libc_link::{link_with_libc}
 
 # The runtime helpers the lowering calls by name.
 def runtime_helper?(name : String) : Bool
@@ -382,6 +383,12 @@ def place_unwind_data(mf : MFunction, enc : EncodedFunction, index : Int32, hand
   nil
 end
 
+# True for a link argument that names libc's own libraries on Linux (`-lc`, `-lm`, `-lpthread`, `-ldl`): a program
+# that asks only for these and calls nothing beyond the C subset still needs no libc.
+def libc_own_link_arg?(arg : String) : Bool
+  arg.starts_with?("-l") && libsystem_library?(arg[2, arg.bytesize - 2]) && arg != "-lSystem"
+end
+
 # True for a library name that is libSystem on darwin: libSystem is every program's first library and carries what
 # other systems split into libc, libm, libpthread and libdl, so naming one of them loads nothing more.
 pub def libsystem_library?(name : String) : Bool
@@ -412,8 +419,9 @@ end
 # A whole program is built for three targets. aarch64 darwin: an arm64 Mach-O executable, signed, that loads
 # libSystem and the frameworks the program names. x86_64 Linux: a static ELF executable that loads nothing. Its
 # prelude issues raw system calls (SPEC III.9), so there is no libc to link, and its entry is the start code this
-# backend compiles from rt/start_linux_x86_64.ir. x86_64 Windows, with the MSVC environment: a PE32+ console
-# executable that imports from the DLLs of the dependency floor by the linker's own table (link/pe_imports.iyi),
+# backend compiles from rt/start_linux_x86_64.ir; a program that calls C beyond the C subset is linked with libc by
+# the host's C compiler driver instead (link_native_objects). x86_64 Windows, with the MSVC environment: a PE32+
+# console executable that imports from the DLLs of the dependency floor by the linker's own table (link/pe_imports.iyi),
 # with no C runtime in front of it: its entry is the start code this backend compiles from
 # rt/start_windows_x86_64.ir.
 pub def elf_program?(mod : Module) : Bool
@@ -475,12 +483,38 @@ def start_object(mod : Module) : ObjectFile | String
   compiled.as(ObjectFile)
 end
 
+# The names the static ELF linker defines itself (link/elf_exe.iyi): the start code and the runtime leave them
+# undefined, and they are no C.
+def elf_linker_name?(name : String) : Bool
+  exe_link_names.includes?(name) || name == "__iyi_tls_memsz" || name == "__iyi_tls_align"
+end
+
+# The names a program's objects leave undefined, that no object defines and the static ELF linker does not define
+# either, in first-seen order: the C the program calls and no object of it provides.
+pub def elf_undefined_names(objects : Array(ObjectFile)) : Array(String)
+  defined = Hash(String, Bool).new
+  objects.each do |obj|
+    obj.symbols.each do |sym|
+      defined[sym.name] = true if sym.kind != SymbolKind::Undefined && sym.binding != SymbolBinding::Local
+    end
+  end
+  names = [] of String
+  objects.each do |obj|
+    obj.symbols.each do |sym|
+      next unless sym.kind == SymbolKind::Undefined
+      next if defined.has_key?(sym.name) || elf_linker_name?(sym.name) || names.includes?(sym.name)
+      names << sym.name
+    end
+  end
+  names
+end
+
 # The C subset of an x86_64 Linux program (rt/libc_linux_x86_64.ir; AMD64.md "The C subset"), as an
 # archive gives members. A function of it is compiled and linked only when an object of the program leaves its name
 # undefined and no object defines that name; the subset's other functions are dropped before compiling, so a program
 # that defines one of these names itself keeps its own. `text` is the subset's IR under the program's target lines.
-# nil when the program needs none of them; any C name outside the subset stays undefined and the link refuses it by
-# its name.
+# nil when the program needs none of them, and nil too when it leaves a name outside the subset undefined: that
+# program links libc (link_native_objects), which provides every C name it calls, so none of the subset is taken.
 pub def libc_subset_object(objects : Array(ObjectFile), text : String) : ObjectFile | String | Nil
   defined = Hash(String, Bool).new
   objects.each do |obj|
@@ -489,12 +523,18 @@ pub def libc_subset_object(objects : Array(ObjectFile), text : String) : ObjectF
     end
   end
   wanted = Hash(String, Bool).new
-  objects.each do |obj|
-    obj.symbols.each do |sym|
-      wanted[sym.name] = true if sym.kind == SymbolKind::Undefined && !defined.has_key?(sym.name)
-    end
-  end
+  elf_undefined_names(objects).each { |name| wanted[name] = true }
   return nil if wanted.empty?
+  parsed = parse(text)
+  return "rt/libc_linux_x86_64.ir: #{parsed.to_s}" if parsed.is_a?(IrParseError)
+  subset = parsed.as(Module)
+  members = Hash(String, Bool).new
+  subset.functions.each do |fn|
+    members[fn.name] = true unless fn.declaration? || fn.linkage == Linkage::Internal
+  end
+  beyond = false
+  wanted.each_key { |name| beyond = true unless members.has_key?(name) }
+  return nil if beyond # libc-subset-beyond
   # malloc, calloc, realloc and free share one block header, so they come as one member: a program that defines one
   # of them and leaves another undefined would hand its own blocks to the subset's realloc or free.
   own = ""
@@ -506,9 +546,16 @@ pub def libc_subset_object(objects : Array(ObjectFile), text : String) : ObjectF
   unless own.empty? || needed.empty? # libc-subset-allocator
     return "the program defines #{own} and calls #{needed} from the C subset, whose allocator functions share one block header: define all of malloc, calloc, realloc and free, or none"
   end
-  parsed = parse(text)
-  return "rt/libc_linux_x86_64.ir: #{parsed.to_s}" if parsed.is_a?(IrParseError)
-  subset = parsed.as(Module)
+  # The thread functions share the attribute layout and the handle pthread_create gives and pthread_join reads.
+  own = ""
+  needed = ""
+  ["pthread_attr_init", "pthread_attr_setstack", "pthread_attr_destroy", "pthread_create", "pthread_join"].each do |name|
+    own = name if own.empty? && defined.has_key?(name)
+    needed = name if needed.empty? && wanted.has_key?(name)
+  end
+  unless own.empty? || needed.empty? # libc-subset-threads
+    return "the program defines #{own} and calls #{needed} from the C subset, whose thread functions share one attribute and handle layout: define all of pthread_attr_init, pthread_attr_setstack, pthread_attr_destroy, pthread_create and pthread_join, or none"
+  end
   dead = Hash(Function, Bool).new
   taken = 0
   subset.functions.each do |fn|
@@ -554,15 +601,41 @@ def pe_floor_library?(name : String) : Bool
   pe_floor_dlls.includes?(name.downcase + ".dll")
 end
 
-# Links a native program's objects into its executable: Mach-O with the entry `main` and the libraries named; ELF
-# with the entry `_start` and no library at all, which is refused by the library's name; or PE with the entry
-# `__iyi_start`, where a library that is not a DLL of the dependency floor is refused by its name.
-pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifier : String, libraries : Array(String)) : LinkedImage | String
+# Links a native program's objects into its executable: Mach-O with the entry `main` and the libraries named; ELF;
+# or PE with the entry `__iyi_start`, where a library that is not a DLL of the dependency floor is refused by its
+# name. An ELF program (objects in native_program_objects' order: the start code, the program, the runtime, then any
+# C subset members) is the static, libc-free executable with the entry `_start` when every name its objects leave
+# undefined is one the C subset gave, it asks for no library beyond libc's own, and its own code calls no `pthread_`
+# function (`thread_call`, SemanticProgram#iyi_libc_thread_call: the subset's thread functions serve only the
+# runtime's threads). Otherwise, as Go links a program that uses cgo, it links libc (link/libc_link.iyi): the
+# program's and the runtime's objects, by the host's C compiler driver, with each library as `-l` and then
+# `link_args` (link_program's: each used lib's ldflags and `-l` library, in hosted's order). An undefined name the
+# program defines as a top-level `fun` with a body (`iyi_funs`) is iyi code that was not built, no C: the static link
+# refuses it by its name, as it did before the libc link (a dropped import, bench/selfhost_compile_exercise.sh).
+pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifier : String, libraries : Array(String), link_args : Array(String) = [] of String, thread_call : String? = nil, iyi_funs : Array(String) = [] of String) : LinkedImage | String
   if elf_program?(mod)
-    unless libraries.empty?
-      return "the program links the library #{libraries[0]}, and an x86_64 Linux program links none: it is a static executable with no libc"
+    args = [] of String
+    libraries.each { |library| args << "-l#{library}" }
+    link_args.each { |arg| args << arg }
+    names = elf_undefined_names(objects)
+    asked = ""
+    args.each { |arg| asked = arg if asked.empty? && !libc_own_link_arg?(arg) }
+    called = thread_call
+    if names.any? { |name| iyi_funs.includes?(name) } # undefined-iyi-fun
+      # iyi code that was not built is no C: the static link below refuses it by its name.
+      names = [] of String
+      asked = ""
+      called = nil
     end
-    result = link(objects, LinkOptions.new(identifier, "_start", [] of String))
+    if called # user-pthread-libc
+      return link_with_libc([objects[1], objects[2]], args, "the program calls #{called} itself, and the C subset's thread functions serve only the runtime's threads")
+    end
+    if names.empty? && asked.empty? # elf-static-link
+      result = link(objects, LinkOptions.new(identifier, "_start", [] of String))
+    else
+      why = names.empty? ? "the program links with #{asked}" : "the program calls #{names[0]}, which is not in the C subset"
+      return link_with_libc([objects[1], objects[2]], args, why)
+    end
   elsif pe_program?(mod)
     libraries.each do |library|
       unless pe_floor_library?(library) # pe-library-floor
@@ -578,12 +651,34 @@ pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifie
 end
 
 # A native program: the program's module and the runtime module each compile to an object by this backend, and
-# the linker writes the executable from them. Nothing else takes part. A refusal or link error comes back as its
-# reason, which names the function, object, symbol or library.
+# the linker writes the executable from them; on x86_64 Linux a program that calls C beyond the C subset, names a
+# library, or calls a `pthread_` function from its own code (ir_thread_call) is linked with libc by the host's C
+# compiler driver (link_native_objects). A refusal or link error comes back as its reason, which names the function,
+# object, symbol or library.
 pub def link_native_program(mod : Module, runtime : Module, identifier : String, libraries : Array(String) = [] of String) : LinkedImage | String
   objects = native_program_objects(mod, runtime)
   return objects.as(String) if objects.is_a?(String)
-  link_native_objects(mod, objects.as(Array(ObjectFile)), identifier, libraries_of(mod, libraries))
+  link_native_objects(mod, objects.as(Array(ObjectFile)), identifier, libraries_of(mod, libraries), [] of String, ir_thread_call(mod))
+end
+
+# The first `pthread_` function a function of `mod` calls, other than the runtime's own thread start and join
+# (IyiThread.start_by_libc, IyiThread#join), whose calls the C subset's thread functions serve; nil when there is none.
+# IR given to the tool carries no typing, so this reads the calls the program makes, where a source build reads
+# SemanticProgram#iyi_libc_thread_call.
+pub def ir_thread_call(mod : Module) : String?
+  found : String? = nil
+  mod.functions.each do |fn|
+    next if fn.declaration? || !found.nil?
+    next if fn.name.starts_with?("*IyiThread::start_by_libc<") || fn.name.starts_with?("*IyiThread#join") # ir-runtime-thread-callers
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        next unless found.nil? && (inst.op == Op::Call || inst.op == Op::Invoke) && !inst.args.empty?
+        callee = inst.args[0]
+        found = callee.as(Function).name if callee.is_a?(Function) && callee.as(Function).name.starts_with?("pthread_")
+      end
+    end
+  end
+  found
 end
 
 # Object bytes for the Mach-O writer.

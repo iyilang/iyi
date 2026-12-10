@@ -285,7 +285,8 @@ pub class TypeIntersect
       return TypeQueries.virtual_type(t2)
     end
     return t1 if base.implements?(t2)
-    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleInstanceType)
+    # Hosted type_intersect.cr 200 `type2.module?`, an uninstantiated generic module (`Named`) included.
+    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleInstanceType) || t2.is_a?(GenericModuleType)
       types = [] of Type
       TypeQueries.subclasses(base).each do |sub|
         cd = common_descendent(program, TypeQueries.virtual_type(sub), t2)

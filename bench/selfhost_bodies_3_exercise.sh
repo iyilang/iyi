@@ -507,6 +507,8 @@ bodies_undefined_bare.iyi	undefined local variable or method 'undefined_thing' f
 bodies_previous_def_private_new.iyi	private method 'initialize' called for TcPrevNew
 bodies_previous_def_none.iyi	there is no previous definition of 'p'
 bodies_previous_def_outside.iyi	can't use 'previous_def' outside method
+bodies_previous_def_top_proc.iyi	there is no previous definition of '->'
+bodies_previous_def_expansion_proc.iyi	there is no previous definition of 'p'
 bodies_with_yield_undefined.iyi	undefined local variable or method 'w' for TcWyInner (with ... yield) and top-level (current scope)
 bodies_with_yield_union.iyi	undefined local variable or method 'v' for (TcWyUa | TcWyUb) (with ... yield) and top-level (current scope)
 bodies_with_yield_protected.iyi	protected method 'prot' called for TcWyProt
@@ -519,10 +521,18 @@ bodies_with_yield_module.iyi	!	not ported: a receiverless call in a with ... yie
 bodies_with_yield_macro.iyi	7	not ported: a macro call in a with ... yield block that the scope TcWyMac answers (hosted call.cr:1216 in_macro_target)
 bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope, and casts each later yield's scope to it)
 bodies_with_yield_autocast_virtual.iyi	scope-i64	not ported: a receiverless call in a with ... yield block that the scope answers only with autocast, written where self is TcWyAcBase+ (hosted call.cr:155-165 asks the block's own scope first, without autocast)
-bodies_previous_def_block.iyi	3	not ported: previous_def inside a block (hosted call.cr enclosing_def types it through the enclosing def)
-bodies_previous_def_proc.iyi	1	not ported: previous_def inside a proc literal (hosted call.cr enclosing_def types it through the enclosing def)
-bodies_previous_def_forwards.iyi	-	not ported: previous_def through a default-argument expansion that forwards its arguments (hosted default_arguments.cr: the expansion calls the def by name, and that reaches the newest def, not the previous one)
 bodies_previous_def_named_mismatch.iyi	!	not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)
+bodies_previous_def_literal_reached.iyi	-	not ported: previous_def inside a proc literal or captured block of a def that previous_def reached (hosted gives its target the symbol of that def, codegen/ast.cr:36-40)
+ROWS
+# Fixtures hosted runs to the output given (`\n` between lines) and the port builds to the same output: previous_def
+# and super in blocks, captured blocks and proc literals (call.cr:1143-1155 enclosing_def), super with a block
+# (types.cr:617-620), and previous_def through a forwarding default-argument expansion (default_arguments.cr:258-294).
+TYPECHECK_BUILT="$WORK/typecheck_built.tsv"
+cat > "$TYPECHECK_BUILT" <<'ROWS'
+bodies_previous_def_block.iyi	3
+bodies_previous_def_proc.iyi	1
+bodies_previous_def_forwards.iyi	101
+bodies_previous_def_literals.iyi	62\n4x!\n12\n307\n27\n14\n15\n40\n1/z.\n21\n101
 ROWS
 
 echo
@@ -553,6 +563,14 @@ while IFS=$'\t' read -r rel expected message; do
     status=1
   }
 done < "$TYPECHECK_NAMED"
+while IFS=$'\t' read -r rel expected; do
+  if ! hosted_output="$("$IYI" run "$(native_path "$VISIBILITY_FIXTURES/$rel")" 2> "$WORK/typecheck.hosted.err")" ||
+     [ "$hosted_output" != "$(printf '%b' "$expected")" ]; then
+    echo "  FAIL: hosted did not run $rel to its output"
+    cat "$WORK/typecheck.hosted.err"
+    status=1
+  fi
+done < "$TYPECHECK_BUILT"
 # The functions of the defs previous_def reaches: one ' after the name per later def (codegen/ast.cr:36-40), as
 # hosted's IR defines them for the allowed fixture. An MSVC target escapes a symbol's punctuation as `.XX.` (`*` is
 # `.2A.`, `'` is `.27.`) and leaves it unquoted, so names are read back unescaped and quoted before matching.
@@ -589,6 +607,10 @@ typecheck_at_expected() {
     visibility_refused "$rel" "$message" || rc=$?
     [ "$rc" -eq 0 ] || return "$rc"
   done < "$TYPECHECK_NAMED"
+  while IFS=$'\t' read -r rel expected; do
+    [[ "$rel" == $only ]] || continue
+    visibility_allowed "$rel" "$(printf '%b' "$expected")" || return $?
+  done < "$TYPECHECK_BUILT"
   if [[ "$TYPECHECK_ALLOWED" == $only ]]; then
     visibility_allowed "$TYPECHECK_ALLOWED" "$TYPECHECK_ALLOWED_OUTPUT" || return $?
   fi
@@ -624,7 +646,7 @@ typecheck_previous_def_names() {
   fi
 }
 if typecheck_at_expected && typecheck_previous_def_names; then
-  echo "  the port refuses $(wc -l < "$TYPECHECK_ROWS" | tr -d ' ') fixtures with hosted's text, refuses $(wc -l < "$TYPECHECK_NAMED" | tr -d ' ') by name, runs $TYPECHECK_ALLOWED as hosted does and names its previous_def functions as hosted"
+  echo "  the port refuses $(wc -l < "$TYPECHECK_ROWS" | tr -d ' ') fixtures with hosted's text, refuses $(wc -l < "$TYPECHECK_NAMED" | tr -d ' ') by name, runs $TYPECHECK_ALLOWED and $(wc -l < "$TYPECHECK_BUILT" | tr -d ' ') more as hosted does and names its previous_def functions as hosted"
 else
   echo "  FAIL: the port's type checks differ from hosted's"
   status=1
@@ -708,8 +730,8 @@ body_prove prove_mutation "a call's def instance keeps its written def" "$MAIN_V
   "$(printf '%s\n' '        instantiated_def.origin = original_def' '        defaults_bind_splat(original_def, instantiated_def, node.args)')" \
   '        defaults_bind_splat(original_def, instantiated_def, node.args)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def in a default-argument expansion asks the written def" "$MAIN_VISITOR" \
-  '    enclosing = current.origin || current' \
-  '    enclosing = current' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+  '      enclosing = current.origin || current' \
+  '      enclosing = current' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def matches the previous def with its named arguments and free variables" "$MAIN_VISITOR" \
   '    match = previous_def_match(node, scope, previous)' \
   '    match = nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
@@ -719,17 +741,29 @@ body_prove prove_mutation "previous_def in a def that redefined nothing is refus
 body_prove prove_mutation "previous_def outside a def is refused" "$MAIN_VISITOR" \
   "      refuse_call(node, \"can't use 'previous_def' outside method\")" \
   '      refuse_call(node, "previous_def outside a def")' -- typecheck_at_expected bodies_previous_def_outside.iyi || status=1
-body_prove prove_mutation "previous_def inside a block or a proc literal is refused by name" "$MAIN_VISITOR" \
-  "$(printf '%s\n' '    if barrier = @super_barrier' '      refuse_call(node, "not ported: previous_def inside')" \
-  "$(printf '%s\n' '    if (barrier = @super_barrier) && false' '      refuse_call(node, "not ported: previous_def inside')" -- typecheck_at_expected 'bodies_previous_def_[bp]*' || status=1
-body_prove prove_mutation "previous_def through a forwarding expansion is refused by name" "$MAIN_VISITOR" \
-  '    if previous_def_forwards?(node, previous)' \
-  '    if false' -- typecheck_at_expected bodies_previous_def_forwards.iyi || status=1
+body_prove prove_mutation "previous_def in a proc literal is typed through the def the literal is written in" "$MAIN_VISITOR" \
+  '      enclosing = @literal_enclosing || literal' \
+  '      enclosing = literal' -- typecheck_at_expected bodies_previous_def_proc.iyi || status=1
+body_prove prove_mutation "a block keeps the literal it is written in" "$MAIN_VISITOR" \
+  '      @literal_def = owner.literal_def' \
+  '      @literal_def = nil' -- typecheck_at_expected bodies_previous_def_literals.iyi || status=1
+body_prove prove_mutation "a captured block is typed through the def it is written in" "$MAIN_VISITOR" \
+  '                @literal_enclosing = @literal_enclosing || @current_def' \
+  '                @literal_enclosing = nil' -- typecheck_at_expected bodies_previous_def_literals.iyi || status=1
+body_prove prove_mutation_all "a def instance keeps the previous of the def it was cloned from, which an expansion lacks" "$MAIN_VISITOR" \
+  '        instantiated_def.previous = target_def.previous' \
+  '        instantiated_def.previous = original_def.previous' -- typecheck_at_expected bodies_previous_def_expansion_proc.iyi || status=1
+body_prove prove_mutation "previous_def in a literal of a def previous_def reached is refused by name" "$MAIN_VISITOR" \
+  '    if !literal.nil? && previous_def_target?(enclosing)' \
+  '    if false' -- typecheck_at_expected bodies_previous_def_literal_reached.iyi || status=1
+body_prove prove_mutation "super with a block looks for an ancestor def that yields" "$MAIN_VISITOR" \
+  '        return true if CallMatch.yields?(definition) == block' \
+  '        return true unless CallMatch.yields?(definition)' -- typecheck_at_expected bodies_previous_def_literals.iyi || status=1
 body_prove prove_mutation "previous_def with named arguments the previous def does not match is refused by name" "$MAIN_VISITOR" \
   '    elsif node.named_args' \
   '    elsif false' -- typecheck_at_expected bodies_previous_def_named_mismatch.iyi || status=1
 body_prove prove_mutation "a def previous_def reached is its own function" "$MAIN_VISITOR" \
-  '      instance.next = current' \
+  '      instance.next = next_def' \
   '      nil' -- typecheck_previous_def_names || status=1
 body_prove prove_mutation "a def previous_def reached is named with one ' per later def" "$REPO/src/compiler/lower/fun.iyi" \
   "    next_depth.times { text << \"'\" }" \

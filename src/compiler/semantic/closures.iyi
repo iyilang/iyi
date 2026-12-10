@@ -470,7 +470,6 @@ pub class ClosureWalk < Visitor
   def visit(node : ProcLiteral) : Bool
     proc_def = node.def
     frame = @facts.add_frame(FrameKind::Proc, proc_def, @frame)
-    refuse_inside_proc("nested proc literal", false)
     proc_def.args.each do |arg|
       if type = @visitor.type_of?(arg)
         frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))

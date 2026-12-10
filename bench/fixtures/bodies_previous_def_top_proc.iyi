@@ -1,0 +1,8 @@
+# previous_def in a proc literal written outside any def: hosted's enclosing def is the literal's own
+# def (call.cr:1143-1155), which redefines nothing.
+def tc_top_q(a : Int32) : Int32
+  a
+end
+
+f = -> { previous_def(1) }
+puts f.call

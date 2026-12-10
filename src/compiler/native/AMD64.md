@@ -437,6 +437,27 @@ to the implementation or undefined, is listed at the top of the IR file, and
 and glibc. A function joins only when a program a gate builds calls it, with
 its comparison against glibc in 7e.
 
+**The libc link (Go's model), decided by the owner on 2026-12-08.** A
+program that leaves a C name outside the subset undefined, whose used libs
+name a library beyond libc's own (`c`, `m`, `pthread`, `dl`) or other ldflags,
+or whose own code calls a `pthread_` function, is linked with glibc instead,
+as Go links a program that uses cgo and as the hosted compiler links every
+Linux program: the program's and the runtime's objects are written as ELF
+relocatable objects and the host's C compiler driver (`$CC` or `cc`) links
+them, `-rdynamic` and the libs' ldflags and `-l` libraries after them, the
+ldflags and `$CC` split into words as the shell splits hosted's line
+(`link/libc_link.iyi` `shell_words`; the decision is `driver.iyi`
+`link_native_objects`). The start code and the subset take no part: crt1
+calls `main`, ld.so relocates, glibc makes the main thread's TLS from the
+executable's PT_TLS, and the code's local-exec thread-locals and PIC
+addressing are what a PIE executable takes. The subset's five thread
+functions (`pthread_attr_init`, `pthread_attr_setstack`,
+`pthread_attr_destroy`, `pthread_create`, `pthread_join`) cover only what the
+runtime's libc branch calls (`IyiThread.start_by_libc`, `join`): a raw clone
+on the runtime's stack with the TLS block carved from its top, as the start
+code lays out the main thread's. A program's own call of one of them is
+glibc's.
+
 What the hosted IR of a real program needed from the back end:
 
 - the asm statement `movq $sym@TPOFF, %reg` (constraint `s`), which is how
@@ -456,11 +477,12 @@ What the hosted IR of a real program needed from the back end:
 And from the typed front end (`lower/`): under the iyi prelude a thread-local
 class variable is read as the hosted front end reads it, the thread pointer
 plus the `@TPOFF` statement above at each access (`class_var.iyi`
-`thread_pointer_address`). `IyiThread.program_calls_c?` folds to no, also for
-a program that calls C, where hosted answers yes and starts its threads
-through libc: the executable has no libc, the C subset keeps no per-thread
-state and has no `pthread_create`, so a raw clone runs that C as libc's thread
-runs glibc's (`bench/fixtures/calls_c_threads.iyi`, lower/NEEDS.md).
+`thread_pointer_address`). `IyiThread.program_calls_c?` folds to hosted's
+answer (`SemanticProgram#iyi_runs_c?`, set where a C call outside the
+prelude is typed): yes, and a thread is `pthread_create` through
+`start_by_libc`, glibc's when the program links libc and the subset's when
+it does not; no, and it is the runtime's own clone (lower/NEEDS.md;
+`bench/selfhost_samples_exercise.sh` 3c).
 
 ## Win64
 
@@ -1178,14 +1200,18 @@ file, read and written by that host alone:
   `native_whole` fixture and the parser, from the hosted compiler's IR through
   the import and `iyi-compile-native --target`, each a static ELF that runs
   equal to the hosted executable; the parser and the parser exercise agree
-  with their hosted twins over the source corpus; a named library and a
-  program that calls `getppid` (outside the C subset) are each refused by name; an aarch64 Linux
-  module is refused for this target by its target, on every host; no host
-  tool runs. The floor's own check is tried on copies each run (a lowered
-  row, a program below its row, a missing row). Five mutations: the runtime
-  compiled under its own target lines, the entry `main` in place of `_start`,
-  a named library not refused, the linker's symbols not declared for asm
-  templates, and any Linux module taken for an x86_64 Linux program.
+  with their hosted twins over the source corpus; a program that calls
+  `getppid` (outside the C subset), and one that calls `pthread_create`
+  itself, each link libc from their imported IR and print as the hosted
+  build does; an aarch64 Linux module is refused for this target by its
+  target, on every host; no host tool runs for a program that calls nothing
+  beyond the C subset. The floor's own check is tried on copies each run (a
+  lowered row, a program below its row, a missing row). Six mutations: the
+  runtime compiled under its own target lines, the entry `main` in place of
+  `_start`, a named library left off the libc link, a program's own
+  `pthread_create` in its IR taken for the runtime's, the linker's symbols not
+  declared for asm templates, and any Linux module taken for an x86_64 Linux
+  program.
 - `bench/selfhost_pipeline_exercise.sh`, step 3b: the typed pipeline's 370
   fixtures, hello and parse built for the target. With the C subset, 314
   fixtures and hello run equal; one fixture stops at the link, which names
@@ -1197,13 +1223,18 @@ file, read and written by that host alone:
   writing them.
 - `bench/selfhost_stage_one_exercise.sh`: stage one is held to its `run`
   phase, with the option, path, source-protection and library checks darwin
-  runs, and a program that calls C outside the C subset (`getppid`) refused by the symbol's name.
+  runs; a program that calls C outside the C subset (`getppid`) and one whose
+  lib names `z` are linked with libc and run.
 - `bench/selfhost_samples_exercise.sh`: the 28 samples built by stage one, 16
-  the same as the hosted build and 12 refused with darwin's diagnostics, and
-  two mutations of the lowering's target-specific places
-  (`IyiThread.program_calls_c?` answering yes; the thread-local class
-  variable accessor path not taken).
+  the same as the hosted build and 12 refused with darwin's diagnostics;
+  three threaded programs (glibc beyond the subset, the subset only, no C)
+  equal to the hosted build, each linked as the decision says; and mutations
+  of the lowering's target-specific places (`IyiThread.program_calls_c?`
+  answering no for a glibc caller and yes for a program with no C; the link
+  decision forced static and forced to libc; the subset's `pthread_create`
+  with the wrong argument or stack; the thread-local class variable accessor
+  path not taken).
 
-The tool does not build itself for this target: `compile_native.iyi` calls C
-through a lib block of its own, so its IR is refused at the link like any
-program that does.
+The whole-program gate does not build the tool for this target from the
+hosted IR (the import alone takes ten minutes); `bench/native_selfcompile_exercise.sh`
+builds it from source, a static executable on the C subset's threads.

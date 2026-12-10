@@ -159,7 +159,7 @@ src/compiler/native/amd64/win64_eh.iyi 74
 src/compiler/native/asm/constraints.iyi 31
 src/compiler/native/asm/inventory.iyi 88
 src/compiler/native/const_expr.iyi 12
-src/compiler/native/driver.iyi 27
+src/compiler/native/driver.iyi 30
 src/compiler/native/emit.iyi 31
 src/compiler/native/frame.iyi 8
 src/compiler/native/jump_table.iyi 13
@@ -167,6 +167,7 @@ src/compiler/native/link/codesign.iyi 22
 src/compiler/native/link/elf_exe.iyi 130
 src/compiler/native/link/host_exports.iyi 8
 src/compiler/native/link/imports.iyi 12
+src/compiler/native/link/libc_link.iyi 4
 src/compiler/native/link/link.iyi 133
 src/compiler/native/link/macho_exe.iyi 153
 src/compiler/native/link/pe_exe.iyi 168

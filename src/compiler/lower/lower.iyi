@@ -1294,13 +1294,12 @@ end
 # The branch shared by `if`, `unless`, `&&` and `||`. `node` gives the merged type.
 pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_node : ASTNode, else_node : ASTNode) : Nil
   if calls_c_question?(low, cond_node)
-    # No, on every target, where hosted answers yes for a program whose own code calls C (Program#iyi_calls_c?). A
-    # deliberate difference: the question is whether the program's C needs libc's thread state, which only a thread
-    # libc made has (issue #158). An x86_64 Linux executable built here links no libc: the C it calls is the C subset
-    # (native/rt/libc_linux_x86_64.ir), which keeps no per-thread state and has no pthread_create, and any other C name
-    # is refused at the link by its name. So a raw clone runs that C as libc's thread runs glibc's, and the libc branch
-    # could not link (bench/fixtures/calls_c_threads.iyi, lower/NEEDS.md). Darwin and Windows never ask.
-    codegen_folded_branch(low, node, else_node)
+    # Hosted's answer, Program#iyi_runs_c?: yes for a program whose own code calls C (MainVisitor#note_c_call). Only
+    # the Linux runtime asks. Yes, a thread is `pthread_create` on the runtime's stack (IyiThread.start_by_libc): from
+    # glibc when the link takes libc, or from the C subset's raw-clone pthread functions when every C name the program
+    # leaves undefined is the subset's (native/driver.iyi `link_native_objects`, rt/libc_linux_x86_64.ir). No, a raw
+    # clone with the TLS block IyiTlsImage makes. Darwin and Windows never ask.
+    codegen_folded_branch(low, node, low.analysed.program.iyi_runs_c? ? then_node : else_node)
     return
   end
   if cond_node.is_a?(BoolLiteral) || cond_node.is_a?(NilLiteral)

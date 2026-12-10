@@ -20,12 +20,11 @@
 # prelude programs and the compiler's own tools, measured with --prelude and the iyi prelude on
 # IYI_PATH; they are recorded and must not fall.
 # On Linux x86_64 and on Windows x86_64 the fixtures, hello and parse are also built for the host's own
-# target (--target x86_64-unknown-linux-gnu: a static ELF with no libc; --target x86_64-pc-windows-msvc: a
-# PE image that imports by the linker's table) and run against the hosted executable. Those rows are
-# "<repo file>@linux-x86_64 <phase>" and "<repo file>@windows-x86_64 <phase>" in the same floor, under
-# the same rule. A fixture that calls a C function stops at native there, on Linux one outside the C subset
-# (native/rt/libc_linux_x86_64.ir): the link refuses it by the symbol's name, because an x86_64 Linux
-# program links no libc and the PE linker's import table lists no C library function a fixture calls.
+# target (--target x86_64-unknown-linux-gnu: a static ELF with no libc, or one linked with glibc by the host's
+# cc when it calls C beyond the C subset; --target x86_64-pc-windows-msvc: a PE image that imports by the linker's
+# table) and run against the hosted executable. Those rows are "<repo file>@linux-x86_64 <phase>" and
+# "<repo file>@windows-x86_64 <phase>" in the same floor, under the same rule. A Windows fixture that calls a C
+# function stops at native there: the PE linker's import table lists no C library function a fixture calls.
 #
 # Mutation proofs patch the tool's own code (the typed branch, the program assembly, the tool's
 # refusal path), rebuild the tool, and require the check to fail. prove_mutation refuses a patch
@@ -2219,7 +2218,7 @@ if msvc_link_cases_check "$WORK/tool$EXE"; then
   prove_mutation "an MSVC target links a DLL the floor does not have" "$PROGRAM_SRC" \
     '        unless pe_floor_dlls.includes?("#{library.downcase}.dll")' '        if false' -- msvc_link_mutation_check || status=1
   prove_mutation "an MSVC target's import-library ldflags is refused" "$PROGRAM_SRC" \
-    '    return "ldflags: #{flags.inspect}" unless msvc && import_libraries_only?(flags)' \
+    '    return "ldflags: #{flags.inspect}" unless elf || (msvc && import_libraries_only?(flags))' \
     '    return "ldflags: #{flags.inspect}"' -- msvc_link_mutation_check || status=1
 else
   echo "  FAIL: an MSVC target's link of the called libs' @[Link] annotations"

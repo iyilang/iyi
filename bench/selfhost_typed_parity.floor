@@ -160,7 +160,7 @@ src/compiler/native/asm/constraints.iyi 24
 src/compiler/native/asm/inventory.iyi 75
 src/compiler/native/const_expr.iyi 22
 # file shrank: the file holds 55 nodes and every one matches; this row was 61 while the file held more
-src/compiler/native/driver.iyi 91
+src/compiler/native/driver.iyi 96
 src/compiler/native/emit.iyi 48
 # file shrank: the file holds 13 nodes and every one matches; this row was 15 while the file held more
 src/compiler/native/frame.iyi 14
@@ -169,6 +169,7 @@ src/compiler/native/link/codesign.iyi 26
 src/compiler/native/link/elf_exe.iyi 135
 src/compiler/native/link/host_exports.iyi 6
 src/compiler/native/link/imports.iyi 12
+src/compiler/native/link/libc_link.iyi 17
 src/compiler/native/link/link.iyi 146
 src/compiler/native/link/macho_exe.iyi 155
 src/compiler/native/link/pe_exe.iyi 177

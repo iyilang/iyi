@@ -1022,7 +1022,7 @@ block_lexical_locals_check() {
   summary_check "$WORK/block-lexical-mut.out"
 }
 prove_mutation "a block inherits later caller locals" "$REPO/src/compiler/lower/call.iyi" \
-  '      block_vars[name] = var if name == "self" || writer_vars.has_key?(name)' \
+  '      block_vars[name] = var if name == "self" || name == "%scope" || writer_vars.has_key?(name)' \
   '      block_vars[name] = var' -- block_lexical_locals_check '^lower: visit\(assign Int32 to Bool \(hosted assign_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 cat > "$WORK/writer-owner-probe.iyi" <<'IYI'
 import bench/lib/lower_gate::{analyse}

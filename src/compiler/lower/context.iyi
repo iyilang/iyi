@@ -46,6 +46,8 @@ end
 # calls and functions files need not import the dispatch: iyi refuses import cycles.
 pub trait BodyVisit
   abstract def visit_body(low : Lowerer, node : ASTNode) : Nil
+  # The address of the struct *node* lives at, as a call passes a struct receiver (call.iyi struct_address).
+  abstract def struct_receiver(low : Lowerer, node : ASTNode, st : Type) : Value
 end
 
 # A variable of the function being lowered: its address and the analysed type it

@@ -259,8 +259,8 @@ prove_mutation 'module-only walk does not search the superclass' "$REPO/src/comp
   '      return Matches.new(matches, CallCover.all?(signature, matches)) if walk == ArmWalk::Modules && matches.size > level_start' \
   '      return Matches.new(matches, CallCover.all?(signature, matches)) if false' -- check_arms || status=1
 prove_mutation 'unmatched numeric calls receive an autocast pass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    unless NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types)' \
-  '    unless false' -- check_arms || status=1
+  '    unless autocast && (NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))' \
+  '    unless autocast && false' -- check_arms || status=1
 prove_mutation 'unresolved restrictions are reported only when no arm matches' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return Matches.new(matches, false, first_error) if matches.empty? && first_error' \
   '    return Matches.new(matches, false, first_error) if first_error' -- check_arms || status=1

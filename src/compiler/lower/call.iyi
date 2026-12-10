@@ -1294,8 +1294,10 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
                 end
   block_vars = Hash(String, LowerVar).new
   if writer_vars
+    # A with ... yield's `%scope` is the writer's too (hosted with_cloned_context keeps context.vars["%scope"]), so a
+    # block written in a with block reaches the scope the receiverless calls it shares with that block are passed.
     caller.vars.each do |name, var|
-      block_vars[name] = var if name == "self" || writer_vars.has_key?(name)
+      block_vars[name] = var if name == "self" || name == "%scope" || writer_vars.has_key?(name)
     end
   else
     place = if location = block.location
@@ -2133,7 +2135,7 @@ end
 # body leaves (emit_single_call, through `address_node`), or the spill of a call's result; any other value is put in a
 # temporary (self_argument). A receiver that is not passed by pointer is its value. When evaluating *obj* ends the
 # block, its value is returned and nothing more is emitted.
-def struct_address(low : Lowerer, obj : ASTNode, st : Type) : Value
+pub def struct_address(low : Lowerer, obj : ASTNode, st : Type) : Value
   storage = struct_storage(low, obj, st)
   return storage.as(Value) unless storage.nil?
   prev_address = low.address_node

@@ -491,6 +491,12 @@ bench/fixtures/lower_abstract_def_implemented.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_alias_generic_overload.iyi run-equal
 bench/fixtures/lower_alias_generic_overload.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_alias_generic_overload.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_alias_resolved_calls.iyi run-equal
+bench/fixtures/lower_alias_resolved_calls.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_alias_resolved_calls.iyi@windows-x86_64 run-equal
+bench/fixtures/lower_alias_resolved_overload.iyi run-equal
+bench/fixtures/lower_alias_resolved_overload.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_alias_resolved_overload.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_and.iyi run-equal
 bench/fixtures/lower_and.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_and.iyi@windows-x86_64 run-equal

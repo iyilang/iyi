@@ -259,6 +259,8 @@ pub class CallMatch
           return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
           restricted = generic_match.type
         end
+        # A restriction naming an instance as a type (an alias) restricts it by its arguments as well.
+        restricted = ArgRestriction.restrict_instance(ts, arg_type, allowed.as(Type)) if restricted.nil? && !written.is_a?(Generic)
         if restricted.nil?
           nodes = signature.autocast_nodes
           if nodes && i < nodes.size && NumericAutocast.accepts?(nodes[i], arg_type, allowed.as(Type))
@@ -306,6 +308,7 @@ pub class CallMatch
               return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
               restricted = generic_match.type
             end
+            restricted = ArgRestriction.restrict_instance(ts, element, allowed.as(Type)) if restricted.nil? && !splat_restriction.is_a?(Generic)
             return MatchAttempt.none if restricted.nil?
             element = restricted.as(Type)
           end
@@ -346,6 +349,7 @@ pub class CallMatch
             return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
             restricted = generic_match.type
           end
+          restricted = ArgRestriction.restrict_instance(ts, value, allowed.as(Type)) if restricted.nil? && !written_named.is_a?(Generic)
           if restricted.nil?
             nodes = signature.named_autocast_nodes
             if nodes && named_i < nodes.size && NumericAutocast.accepts?(nodes[named_i], value, allowed.as(Type))

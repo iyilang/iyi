@@ -738,9 +738,11 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
         end
       end
     end
+    # The expansion of a call that is a receiver (with-yield's `%scope.name` rewrite, a macro call) is its storage.
+    call_address = low.address_node == node.object_id
     expanded = low.analysed.expansions[call]? || call.expanded
     if expanded
-      codegen_node(low, expanded)
+      codegen_part(low, call_address, expanded)
     else
       codegen_call_node(low, call)
     end

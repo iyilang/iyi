@@ -655,7 +655,7 @@ body_prove prove_mutation "a narrowed-out branch's untyped break does not widen 
 # condition. Merging the narrowed types again collapses (RestoreGMeta | RestoreMod+ | Nil) to (RestoreMod+ | Nil).
 body_prove prove_mutation "an if that only narrowed a variable restores its type" "$MAIN_VISITOR" \
   "        elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
-  "        elsif false" -- emitted_names_at_expected bodies_if_restore '^\*restore_' \
+  "        elsif cond_var && false" -- emitted_names_at_expected bodies_if_restore '^\*restore_' \
   '*restore_take_a<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' '*restore_take_d<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' || status=1
 # Hosted visit(Call): a call with a block rebinds every variable, so an enclosing `if` merges them again.
 body_prove prove_mutation "a call with a block rebinds every variable" "$MAIN_VISITOR" \

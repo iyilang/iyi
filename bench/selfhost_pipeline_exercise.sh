@@ -2465,10 +2465,11 @@ fi
 # responds_to? answered by generic classes (pipeline_responds_unbound), mutating calls dispatched over a union or
 # virtual struct field (pipeline_union_storage_dispatch) and mutating calls on a struct field read through parentheses,
 # `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro expansion, a yielding block call or a getter
-# dispatched over a union of owners (pipeline_receiver_address). Each prints what hosted's prints; its header says why.
+# dispatched over a union of owners (pipeline_receiver_address), and the same through a with-yield scope or a macro
+# call (pipeline_with_receiver_address). Each prints what hosted's prints; its header says why.
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address"
+pipeline_receiver_address pipeline_with_receiver_address"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -3093,6 +3094,9 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a yielding block call receiver is a copy" "$REPO/src/compiler/lower/call.iyi" \
     '    visit_address(low, def_node.body)' '    visit_node(low, def_node.body)' \
     -- prelude_mutation pipeline_receiver_address || status=1
+  prove_mutation "a with-yield scope or macro call receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
+    '    call_address = low.address_node == node.object_id' '    call_address = false' \
+    -- prelude_mutation pipeline_with_receiver_address || status=1
   prove_mutation "a yield receiver is the block's copy" "$REPO/src/compiler/lower/block.iyi" \
     '  yield_address = low.address_node == node.object_id' '  yield_address = false' \
     -- prelude_mutation pipeline_receiver_address || status=1

@@ -54,7 +54,7 @@ def keep(x, k : Int32) : Int32
     n += 1
   end
   f = -> { x = nil
-    1 }
+  1 }
   n += f.call
   puts Box.new(x).class
   n * 1000 + snk(x) * 10 + k

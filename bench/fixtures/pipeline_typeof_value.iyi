@@ -63,3 +63,8 @@ puts AN == typeof(x, nil)
 alias N2 = Box(Int32)?
 alias N3 = Array(N2)
 puts N3
+# An alias read before the alias it names inside its union is resolved still flattens it.
+alias BN = BA | Nil
+alias BA = Int8 | UInt8
+puts BN
+puts BA

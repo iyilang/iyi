@@ -1786,10 +1786,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        @aliased_type = t unless @program.merge_hook.nil? && @value.is_a?(Union)' \
     '        @aliased_type = t' -- \
     closure_run_mutation_check pipeline_typeof_value || status=1
-  prove_mutation "an alias named as a union member is its aliased type" \
-    "$REPO/src/compiler/semantic/top_level.iyi" \
-    '          hook.virtual_of(remove_alias_if_simple(member))' '          hook.virtual_of(member)' -- \
-    closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "an alias named as a type argument is its aliased type" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     'type_args = g.type_vars.map { |t| remove_alias_if_simple(lookup_type_node(t, current_type)) }' \

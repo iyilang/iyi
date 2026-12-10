@@ -1161,7 +1161,40 @@ pub class DeclarationOrder
     owner.program.remove_alias?(found.as(Type))
   end
 
+  # Hosted compares a restriction by the alias's resolved target (restrictions.cr Path vs Path
+  # through lookup_path), so `alias NI = Named(Int32)` restricts as `Named(Int32)`, more specific
+  # than a bare `Named`. Before the type system is installed the alias resolves only to the bare
+  # generic (AliasType#process_value), which made `def f(a : NI)` replace `def f(a : Named)`:
+  # an alias whose target is written as a generic instance compares as that Generic node.
+  # Nil when *node* is no such alias.
+  def self.alias_generic(node : ASTNode, owner : ModuleType, vars : Array(String)?) : Generic?
+    return nil unless node.is_a?(Path)
+    path = node.as(Path)
+    return nil if free_flag(path, vars)
+    if path.names.size == 1 && !path.global
+      if gvars = owner.generic_type_vars
+        return nil if gvars.includes?(path.names[0])
+      end
+    end
+    found = owner.program.lookup_type_path?(path, owner)
+    depth = 0
+    while found.is_a?(AliasType) && depth < 16
+      alias_type = found.as(AliasType)
+      value = alias_type.value
+      return value.as(Generic) if value.is_a?(Generic)
+      return nil unless value.is_a?(Path)
+      found = owner.program.lookup_type_path?(value.as(Path), alias_type.namespace || owner.program)
+      depth += 1
+    end
+    nil
+  end
+
   def self.restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?) : Bool
+    first_generic = alias_generic(first, owner, first_vars)
+    second_generic = alias_generic(second, owner, second_vars)
+    if first_generic || second_generic
+      return restriction_of?(first_generic || first, second_generic || second, owner, first_vars, second_vars)
+    end
     return true if second.is_a?(Underscore)
     if first.is_a?(Union)
       first.as(Union).types.each do |member|

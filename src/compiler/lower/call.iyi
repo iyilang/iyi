@@ -68,7 +68,7 @@ import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
 import compiler/lower/typer::{passed_by_value?, primitive_kind}
 import compiler/lower/helpers::{int1}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, UnionMetaclassType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar}
 import compiler/semantic/top_level::{MetaTypeVar}
@@ -375,7 +375,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
         class_owner = recv_type.as(MetaclassType).instance_type
         name_owner = bare
       end
-    elsif recv_type.is_a?(GenericClassInstanceMetaclassType)
+    elsif recv_type.is_a?(GenericClassInstanceMetaclassType) || recv_type.is_a?(UnionMetaclassType)
       self_type = recv_type
       inferred_receiver = low.analysed.call_receiver?(node)
       if inferred_receiver || node.obj.as(ASTNode).is_a?(Generic)
@@ -756,13 +756,13 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   receiver : Value? = nil
   class_owner : Type? = nil
   if receiver_node = obj
-    if runtime_type.is_a?(MetaclassType) && !runtime_type.is_a?(GenericClassInstanceMetaclassType)
+    if runtime_type.is_a?(MetaclassType) && !runtime_type.is_a?(GenericClassInstanceMetaclassType) && !runtime_type.is_a?(UnionMetaclassType)
       class_owner = metaclass_class_owner(runtime_type.as(MetaclassType))
       unless receiver_node.is_a?(Path)
         lower_receiver(low, node)
         return if block_ended?(low)
       end
-    elsif runtime_type.is_a?(GenericClassInstanceMetaclassType)
+    elsif runtime_type.is_a?(GenericClassInstanceMetaclassType) || runtime_type.is_a?(UnionMetaclassType)
       receiver = type_id_value(low, runtime_type)
     elsif receiver_dynamic
       # Hosted reads a union or virtual struct receiver as the address it lives at: a local, `@x` or `obj.@x` is its
@@ -1052,7 +1052,7 @@ end
 # self still calls through that owner (codegen.cr:2496). A non-generic class
 # method keeps the instance context the existing fixtures lower.
 def receiverless_class_metaclass(ct : Type) : Type?
-  if ct.is_a?(GenericClassInstanceMetaclassType)
+  if ct.is_a?(GenericClassInstanceMetaclassType) || ct.is_a?(UnionMetaclassType)
     return ct
   end
   nil
@@ -1160,7 +1160,9 @@ end
 # `x : Int32.class | String.class`, hosted codegen_dispatch's `%self` arm): the owner hosted's `target_def.owner` is.
 # *target* is the analysed target of a direct call, or the arm's def.
 def checked_metaclass_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call, owner : MetaclassType, target : Def?) : Type
-  if owner.is_a?(GenericClassInstanceMetaclassType)
+  # A union's metaclass is passed as self like a generic instance's (hosted passed_as_self?: it is a
+  # GenericClassInstanceMetaclassType, not a MetaclassType).
+  if owner.is_a?(GenericClassInstanceMetaclassType) || owner.is_a?(UnionMetaclassType)
     return owner
   end
   # A class method of a non-generic class, module or enum passes no self, and so does one called through the bare
@@ -1178,8 +1180,8 @@ def checked_metaclass_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call
   # A trait's class method (`Iterator.of`, `Maker.make`) passes no self either: hosted
   # passed_as_self? (codegen/types.cr 6-18) is false for every metaclass. Its forall
   # variables are the call's, so a generic trait's (one with associated types) is not
-  # instantiated for it.
-  unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)
+  # instantiated for it. Nil's metaclass is a plain one too (`puts typeof(nil)`, `Nil.to_s`).
+  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)
     pending_visit_node("a class method call on #{owner.full_name} (hosted call.cr: prepare_call_args, a generic or builtin metaclass)")
   end
   if owner.defs[node.name]?.nil?

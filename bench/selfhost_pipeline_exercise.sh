@@ -2100,6 +2100,124 @@ else
   host_limited "selfhost_pipeline: pipeline_with_yield's run checks need a host that runs the programs it builds"
 fi
 
+# `typeof(x)` as a value: hosted visit(TypeOf) (codegen.cr:1317) is the devirtualized metaclass's type id, and a union's
+# metaclass is a GenericClassInstanceMetaclassType (types.cr UnionType#metaclass), passed as self to its class methods
+# (codegen/types.cr passed_as_self?). An alias of a union names that metaclass in an expression, and Nil's metaclass
+# takes class methods like any plain one. pipeline_typeof_value builds and runs as hosted's; each mutation undoes one
+# part.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_typeof_value; then
+    echo "  pipeline_typeof_value runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_typeof_value.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_typeof_value does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "typeof as a value is lowered" \
+    "$REPO/src/compiler/lower/lower.iyi" '  if node.is_a?(TypeOf)' '  if false' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
+  prove_mutation "a union's metaclass is passed as self" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    '  if owner.is_a?(GenericClassInstanceMetaclassType) || owner.is_a?(UnionMetaclassType)' \
+    '  if owner.is_a?(GenericClassInstanceMetaclassType)' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
+  prove_mutation "an alias of a union is not cached before the type system resolves it" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        @aliased_type = t unless @program.merge_hook.nil? && @value.is_a?(Union)' \
+    '        @aliased_type = t' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
+  prove_mutation "an alias named as a type argument is its aliased type" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    'type_args = g.type_vars.map { |t| remove_alias_if_simple(lookup_type_node(t, current_type)) }' \
+    'type_args = g.type_vars.map { |t| lookup_type_node(t, current_type) }' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
+  prove_mutation "a union's or generic instance's name prints its virtual members devirtualized" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if name.includes?("+") && !inst.is_a?(GenericClassType) && !inst.is_a?(GenericModuleType)' '      if false' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
+  prove_mutation "Nil's metaclass takes class methods" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    '  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)' \
+    '  unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)' -- \
+    closure_run_mutation_check pipeline_typeof_value || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_typeof_value's run checks need a host that runs the program it builds"
+fi
+TYPEOF_UNION_REFUSED="doesn't have a metaclass"
+prove_mutation "a union has a metaclass" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" '  if type.is_a?(UnionType)' '  if false' -- \
+  builds_mutation_check pipeline_typeof_value "$TYPEOF_UNION_REFUSED" || status=1
+# Typed as the union itself, the alias's value is passed where its metaclass's id is expected; the IR verifier refuses it.
+prove_mutation "an alias of a union names the union's metaclass in an expression" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif @in_type_args == 0 && (t.is_a?(GenericInstanceType) || t.is_a?(UnionType)) && (meta = type_node_metaclass(t))' \
+  '    elsif @in_type_args == 0 && t.is_a?(GenericInstanceType) && (meta = type_node_metaclass(t))' -- \
+  builds_mutation_check pipeline_typeof_value "the IR verifier refused the module" || status=1
+# Typed as the virtual type itself, `AW` (Square | Circle, merged to Shape+) has no type id of its own.
+prove_mutation "an alias of a virtual type names its base's metaclass in an expression" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif @in_type_args == 0 && t.is_a?(VirtualType) && (meta = type_node_metaclass(t.as(VirtualType).base_type))' \
+  '    elsif false && t.is_a?(VirtualType) && (meta = type_node_metaclass(t.as(VirtualType).base_type))' -- \
+  builds_mutation_check pipeline_typeof_value "called type_id for Shape+" || status=1
+
+# The shapes where hosted's union metaclass (a GenericClassInstanceMetaclassType) behaves unlike a port metaclass are
+# refused by name: `is_a?(Class)` (false on hosted), a metaclass restriction (hosted picks another overload), a store
+# into a slot of another type (`@t : Class`). `.new` on it and on Nil are refused with hosted's sentences. Each
+# mutation below accepts one again: the port then builds a program whose output or acceptance differs from hosted's.
+for refused in "pipeline_typeof_union_isa:is_a?(Class) on a union's metaclass" \
+               "pipeline_typeof_union_restriction:against the restriction Union.class is not ported" \
+               "pipeline_typeof_union_widen:store of the union metaclass (Int32 | String).class in" \
+               "pipeline_typeof_union_new_broken:can't create instance of a union type" \
+               "pipeline_nil_new_broken:undefined method 'new' for Nil.class" \
+               "pipeline_recursive_alias_refused:the recursive alias Rec named as a type is not ported" \
+               "pipeline_alias_overload_refused:two overloads of 'g' take the same restrictions once an alias resolves"; do
+  stem=${refused%%:*} text=${refused#*:}
+  if port_refuses_fixture "$WORK/tool$EXE" "$stem" "$text"; then
+    echo "  $stem refused by name: $text"
+  else
+    echo "  FAIL: the port did not refuse $stem with '$text'"
+    status=1
+  fi
+done
+for broken in pipeline_typeof_union_new_broken:"can't create instance of a union type" \
+              pipeline_nil_new_broken:"undefined method 'new' for Nil.class"; do
+  stem=${broken%%:*} text=${broken#*:}
+  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
+     ! grep -Fq -- "$text" "$WORK/$stem.hosted"; then
+    echo "  FAIL: hosted did not refuse $stem with '$text'"
+    status=1
+  fi
+done
+prove_mutation "is_a?(Class) on a union's metaclass is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '       (target = child_type(node.const)) && TypeQueries.class_itself?(target.as(Type))' \
+  '       (target = child_type(node.const)) && false' -- \
+  after_typing_mutation_check pipeline_typeof_union_isa "is_a?(Class) on a union's metaclass" || status=1
+prove_mutation "a metaclass restriction against a union's metaclass is refused" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    return true if node.is_a?(Metaclass)' '    return false if node.is_a?(Metaclass)' -- \
+  after_typing_mutation_check pipeline_typeof_union_restriction "against the restriction Union.class is not ported" || status=1
+prove_mutation "a union's metaclass stored in a slot of another type is refused" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  return unless from.is_a?(UnionMetaclassType)' '  return' -- \
+  after_typing_mutation_check pipeline_typeof_union_widen "store of the union metaclass" || status=1
+prove_mutation "new on a union's metaclass is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          return refuse(node, "can'"'"'t create instance of a union type") if instance.is_a?(UnionType)' '          nil' -- \
+  after_typing_mutation_check pipeline_typeof_union_new_broken "can't create instance of a union type" || status=1
+prove_mutation "new on Nil is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          return refuse(node, "undefined method '"'"'new'"'"' for Nil.class") if instance.nil_type?' '          nil' -- \
+  after_typing_mutation_check pipeline_nil_new_broken "undefined method 'new' for Nil.class" || status=1
+prove_mutation "a recursive alias named as a type after it is resolved is refused" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '  def refuse_recursive_alias(alias_type : AliasType) : Nil' \
+  $'  def refuse_recursive_alias(alias_type : AliasType) : Nil\n    return' -- \
+  after_typing_mutation_check pipeline_recursive_alias_refused "the recursive alias Rec named as a type is not ported" || status=1
+prove_mutation "overloads made equal by an alias are refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil if aliased.empty?' '    return nil' -- \
+  after_typing_mutation_check pipeline_alias_overload_refused "two overloads of 'g' take the same restrictions once an alias resolves" || status=1
+
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
 # one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence

@@ -215,7 +215,7 @@ src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 11
 src/compiler/semantic/main_visitor.iyi 727
-src/compiler/semantic/match.iyi 59
+src/compiler/semantic/match.iyi 62
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 33
 src/compiler/semantic/new.iyi 17
@@ -363,7 +363,7 @@ src/std/io.iyi 178
 # CI's Windows host (x86-64) measures 180 of 188.
 src/std/io.iyi@windows 180
 src/std/iterator.iyi 229
-src/std/json.iyi 308
+src/std/json.iyi 310
 src/std/kernel.iyi 10
 src/std/lazy.iyi 12
 src/std/levenshtein.iyi 24
@@ -424,7 +424,7 @@ src/std/term.iyi 31
 src/std/text.iyi 106
 src/std/time.iyi 409
 src/std/tls.iyi 764
-src/std/toml.iyi 221
+src/std/toml.iyi 223
 src/std/traits.iyi 18
 src/std/tuple.iyi 32
 src/std/udp.iyi 60
@@ -439,6 +439,6 @@ src/std/webtransport.iyi 0
 src/std/x509.iyi 255
 src/std/xml.iyi 444
 src/std/xz.iyi 193
-src/std/yaml.iyi 203
+src/std/yaml.iyi 205
 src/std/zip.iyi 140
 src/std/zstd.iyi 238

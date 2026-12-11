@@ -1163,8 +1163,8 @@ bench/fixtures/lower_typedecl.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_typedecl_nil.iyi run-equal
 bench/fixtures/lower_typedecl_nil.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_typedecl_nil.iyi@windows-x86_64 run-equal
-bench/fixtures/lower_typeof.iyi bodies
-bench/fixtures/lower_typeof.iyi@linux-x86_64 bodies
+bench/fixtures/lower_typeof.iyi run-equal
+bench/fixtures/lower_typeof.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_typeof.iyi@windows-x86_64 bodies
 bench/fixtures/lower_uint64_big.iyi run-equal
 bench/fixtures/lower_uint64_big.iyi@linux-x86_64 run-equal

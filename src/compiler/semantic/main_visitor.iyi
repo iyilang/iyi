@@ -11,7 +11,7 @@ import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
-import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType, UnresolvedType}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionMetaclassType, UnionType, UnresolvedType}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{LibFun, LibType}
@@ -2142,6 +2142,71 @@ pub class MainVisitor < TypeNodeHost
     owner.parents.any? { |parent| type_has_def?(parent, name) }
   end
 
+  # Whether *type* is a union's metaclass or a union holding one.
+  def union_metaclass_in?(type : Type) : Bool
+    return true if type.is_a?(UnionMetaclassType)
+    type.is_a?(UnionType) && type.as(UnionType).union_types.any?(&.is_a?(UnionMetaclassType))
+  end
+
+  # Two overloads that take the same restrictions once an alias in one of them resolves (`alias AB = A | B` over two
+  # subclasses of Ty is `Ty+`, beside `def g(x : Ty)`). Hosted resolves the alias when it adds the def, finds the two
+  # equal and keeps only the later one (types.cr add_def, restrictions.cr); the port compared them before the alias
+  # resolved and keeps both, so a call would run the other def. Refused by name; nil when no such pair is among
+  # *defs*.
+  def alias_merged_overload_refusal(name : String, defs : Array(Def)) : String?
+    aliased = defs.select do |d|
+      scope = @program.def_owner(d)
+      !scope.nil? && d.args.any? { |arg| restriction_names_alias?(arg.restriction, scope.as(ModuleType)) }
+    end
+    return nil if aliased.empty?
+    aliased.each do |first|
+      defs.each do |second|
+        next if second.object_id == first.object_id
+        if same_resolved_restrictions?(first, second)
+          return "two overloads of '#{name}' take the same restrictions once an alias resolves (hosted keeps only the later def, types.cr add_def); not ported"
+        end
+      end
+    end
+    nil
+  end
+
+  # Whether *first* and *second* (defs of one owner, the same shape) restrict each parameter to the same type, an
+  # alias read as what it resolves to and a virtual type as its base (hosted reads a class restriction as its virtual
+  # type).
+  def same_resolved_restrictions?(first : Def, second : Def) : Bool
+    owner = @program.def_owner(first)
+    other_owner = @program.def_owner(second)
+    return false if owner.nil? || other_owner.nil? || other_owner.object_id != owner.object_id
+    return false unless first.args.size == second.args.size && first.splat_index == second.splat_index
+    return false unless first.double_splat.nil? == second.double_splat.nil?
+    return false unless DeclarationOrder.yields?(first) == DeclarationOrder.yields?(second)
+    first.args.each_with_index do |arg, i|
+      other = second.args[i]
+      return false unless arg.external_name == other.external_name
+      r1 = arg.restriction
+      r2 = other.restriction
+      next if r1.nil? && r2.nil?
+      return false if r1.nil? || r2.nil?
+      next if r1.to_s == r2.to_s
+      return false unless r1.is_a?(Path) && r2.is_a?(Path)
+      t1 = DeclarationOrder.path_type(r1.as(Path), owner.as(ModuleType))
+      t2 = DeclarationOrder.path_type(r2.as(Path), owner.as(ModuleType))
+      return false if t1.nil? || t2.nil?
+      return false unless t1.as(Type).devirtualize.full_name == t2.as(Type).devirtualize.full_name
+    end
+    true
+  end
+
+  def restriction_names_alias?(restriction : ASTNode?, scope : ModuleType) : Bool
+    return false if restriction.nil?
+    if restriction.is_a?(Path)
+      found = @program.lookup_type_path?(restriction.as(Path), scope)
+      return !found.nil? && found.as(Type).is_a?(AliasType)
+    end
+    return restriction.as(Union).types.any? { |member| restriction_names_alias?(member, scope) } if restriction.is_a?(Union)
+    false
+  end
+
   # iyi: `x.is_a?(T)` and `x.nil?` are Bool and record a SimpleTypeFilter
   # when the enclosing condition requests type filters (hosted main_visitor.cr 2251-2284).
   def visit(node : IsA) : Bool
@@ -2157,6 +2222,13 @@ pub class MainVisitor < TypeNodeHost
     node.const.accept(self)
     @needs_type_filters = saved_ntf
     @in_type_args = @in_type_args - 1
+    # Hosted's union metaclass is a GenericClassInstanceMetaclassType, not a Class: `typeof(x).is_a?(Class)` and
+    # `when Class` are false there, where the port's metaclass is a Class. That test is refused by name; the others
+    # (`Int32.class`, `Union.class`, `Object`) answer as hosted's.
+    if (tested = type_of?(node.obj)) && union_metaclass_in?(tested.as(Type)) &&
+       (target = child_type(node.const)) && TypeQueries.class_itself?(target.as(Type))
+      return refuse(node, "is_a?(Class) on a union's metaclass #{tested.as(Type).full_name} is not ported (hosted GenericClassInstanceMetaclassType is not a Class)")
+    end
     set_type(node, @program.bool_type)
     @type_filters = nil
     if node.const.is_a?(Path)
@@ -2304,6 +2376,9 @@ pub class MainVisitor < TypeNodeHost
       if sc = @scope
         if sc.is_a?(MetaclassType)
           instance = sc.as(MetaclassType).instance_type
+          # Hosted visit_allocate (main_visitor.cr:2934-2942) refuses a union; Nil has no `new` there.
+          return refuse(node, "can't create instance of a union type") if instance.is_a?(UnionType)
+          return refuse(node, "undefined method 'new' for Nil.class") if instance.nil_type?
           if instance.is_a?(NonGenericClassType) || instance.is_a?(GenericClassInstanceType)
             # Hosted main_visitor.cr:2981-2996: an abstract type that is not virtual is known not to be instantiable,
             # a compile-time error (hosted reports it at the `new` that asked for the instance). A generic instance
@@ -3725,10 +3800,15 @@ pub class MainVisitor < TypeNodeHost
       end
     elsif t.is_a?(ModuleType) && @in_type_args == 0 && !t.is_a?(LibType)
       set_type(node, t.as(ModuleType).metaclass)
-    elsif @in_type_args == 0 && t.is_a?(GenericInstanceType) && (meta = type_node_metaclass(t))
+    elsif @in_type_args == 0 && (t.is_a?(GenericInstanceType) || t.is_a?(UnionType)) && (meta = type_node_metaclass(t))
       # An alias of a generic instance (`Bytes` is `Slice(UInt8)`) in an expression names
       # the instance's metaclass, as any type does there (hosted main_visitor.cr:249-261,
       # check_type_in_type_args 4131-4137): `Bytes.new(4)` calls `Slice(UInt8).new`.
+      # An alias of a union (`alias AU = A | B`) names the union's metaclass the same way.
+      set_type(node, meta)
+    elsif @in_type_args == 0 && t.is_a?(VirtualType) && (meta = type_node_metaclass(t.as(VirtualType).base_type))
+      # A virtual type there (`alias AW = Square | Circle` merges to `Shape+`) names its base's metaclass: hosted
+      # `check_type_in_type_args(type).devirtualize` (main_visitor.cr:249-261).
       set_type(node, meta)
     else
       set_type(node, t)
@@ -5999,6 +6079,20 @@ pub class MainVisitor < TypeNodeHost
     levels.each do |level|
       declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
       next unless declaring.is_a?(ModuleType)
+      if defs = MethodLookup.own_defs(declaring.as(ModuleType), name)
+        defs.as(Array(Def)).each do |definition|
+          if refusal = CallMatch.union_metaclass_prescan(signature.arg_types, definition)
+            return Matches.new(matches, false, refusal)
+          end
+        end
+        if refusal = alias_merged_overload_refusal(name, defs.as(Array(Def)))
+          return Matches.new(matches, false, refusal)
+        end
+      end
+    end
+    levels.each do |level|
+      declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
+      next unless declaring.is_a?(ModuleType)
       mod = declaring.as(ModuleType)
       defs = MethodLookup.own_defs(mod, name)
       next if defs.nil?
@@ -6158,6 +6252,15 @@ pub class MainVisitor < TypeNodeHost
     end
     while candidates.size > write_at
       candidates.pop
+    end
+    given_types = args.map { |arg| child_type(arg).as(Type) }
+    candidates.each do |candidate|
+      if refusal = CallMatch.union_metaclass_prescan(given_types, candidate)
+        return refuse_call(call_node, refusal)
+      end
+    end
+    if refusal = alias_merged_overload_refusal(name, candidates)
+      return refuse_call(call_node, refusal)
     end
 
     if candidates.empty?

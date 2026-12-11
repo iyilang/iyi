@@ -218,7 +218,7 @@ src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 src/compiler/semantic/macro_bindings.iyi 11
 src/compiler/semantic/main_visitor.iyi 785
-src/compiler/semantic/match.iyi 58
+src/compiler/semantic/match.iyi 61
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 32
 src/compiler/semantic/new.iyi 17
@@ -368,7 +368,7 @@ src/std/ini.iyi 14
 src/std/int.iyi 2156
 src/std/io.iyi 147
 src/std/iterator.iyi 143
-src/std/json.iyi 295
+src/std/json.iyi 297
 src/std/kernel.iyi 10
 src/std/lazy.iyi 15
 src/std/levenshtein.iyi 21
@@ -441,7 +441,7 @@ src/std/time.iyi 360
 src/std/time.iyi@darwin 362
 src/std/time.iyi@windows 367
 src/std/tls.iyi 664
-src/std/toml.iyi 211
+src/std/toml.iyi 213
 src/std/traits.iyi 115
 src/std/tuple.iyi 32
 src/std/udp.iyi 95
@@ -460,6 +460,6 @@ src/std/webtransport.iyi 83
 src/std/x509.iyi 280
 src/std/xml.iyi 421
 src/std/xz.iyi 117
-src/std/yaml.iyi 177
+src/std/yaml.iyi 179
 src/std/zip.iyi 108
 src/std/zstd.iyi 141

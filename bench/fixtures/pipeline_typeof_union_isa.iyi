@@ -1,0 +1,4 @@
+# `is_a?` on a union's metaclass: hosted's is a GenericClassInstanceMetaclassType, and `typeof(x).is_a?(Class)` and
+# `when Class` are false there, where the port's metaclass would answer true. The port refuses it by name.
+x = 1 > 0 ? 1 : "a"
+puts typeof(x).is_a?(Class)

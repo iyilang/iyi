@@ -179,6 +179,11 @@ pub class MethodLookup
     defs = own_defs(type, signature.name)
     return Matches.new(matches_array, false) if defs.nil?
 
+    defs.as(Array(Def)).each do |item|
+      if refusal = CallMatch.union_metaclass_prescan(signature.arg_types, item)
+        return Matches.new(matches_array, false, refusal)
+      end
+    end
     found = [] of Match
     first_error : String? = nil
     defs.as(Array(Def)).each do |item|

@@ -1905,7 +1905,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A settled pass that took an instance typed for an earlier entry, after its clone was typed for another, is typed
 # again with fresh clones (sem_expr_declared_variant: `h`'s yield and the block's `r` are (Int32 | String | Nil)).
 prove_mutation "a settled pass keeps an instance whose clone holds another typing's types" "$SEM_MAIN" \
-  "        retype_stale = !widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark" \
+  "        retype_stale = !widened && !closured_widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark" \
   "        retype_stale = false" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

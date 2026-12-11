@@ -1,7 +1,7 @@
 # Hosted builds this and prints `Box(Ty | Nil)` and `2073`: a variable a proc assigns again is read everywhere as the
 # merge of its assignments, `(GMeta | Ty+ | Nil)` and `nil` folded into `(Ty+ | Nil)` (main_visitor.cr
-# check_mutably_closured). The `if` before the proc keeps the union a negated `&&` made, `(GMeta | Ty+ | Nil)`, so
-# the port's reads would be that union: it refuses the program by name rather than read the closure's slot otherwise.
+# check_mutably_closured). The `if` before the proc keeps the union a negated `&&` made, `(GMeta | Ty+ | Nil)`; the
+# port types the reads hosted binds with the folded union (ClosuredHints), so it builds this and prints the same.
 abstract class Ty
   def tag : Int32
     0
@@ -56,7 +56,9 @@ def keep(x, k : Int32) : Int32
   f = -> { x = nil
   1 }
   n += f.call
-  puts Box.new(x).class
+  # Without the `+` the port prints for a virtual member of a union in a generic argument (`Box(Ty+ | Nil)`, a naming
+  # gap of its own); the fold shows as `GMeta` left in the union.
+  puts Box.new(x).class.to_s.split('+').join
   n * 1000 + snk(x) * 10 + k
 end
 

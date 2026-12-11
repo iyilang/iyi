@@ -1,0 +1,138 @@
+# Variables a proc literal or captured block closes over and that are assigned again: hosted binds every read of them
+# to the variable's MetaVar (main_visitor.cr check_mutably_closured), so each read, before the capture and after it,
+# inside the closure and outside, has the type of every value the variable is ever assigned. `[x].class` prints the
+# type a read was given. Built by both compilers; the run check compares the output with hosted's.
+def cap(&block)
+  block.call
+end
+
+abstract class Animal
+  abstract def speak : String
+end
+
+class Dog < Animal
+  def speak : String
+    "woof"
+  end
+end
+
+class Cat < Animal
+  def speak : String
+    "meow"
+  end
+end
+
+def show(v : Int32) : String
+  "int #{v}"
+end
+
+def show(v : String) : String
+  "str #{v}"
+end
+
+def cond : Bool
+  1 > 0
+end
+
+# A proc assigns a new type: the reads before the call already have it.
+x = 1
+px = -> { x = "s" }
+puts [x].class
+puts show(x)
+px.call
+puts [x].class
+puts show(x)
+
+# A captured block assigns it.
+c = 1
+cap { c = "c" }
+puts [c].class
+puts c
+
+# Assigned after a proc read it: the proc's read and the scope's take the union.
+r = 1
+pr = -> { r }
+r = "r"
+puts pr.call
+puts [r].class
+
+# Assigned in a loop a proc reads in.
+def loop_read(n : Int32) : Int32
+  x = 1
+  t = 0
+  i = 0
+  while i < n
+    v = x
+    f = ->(a : Int32) { a + v.to_s.size }
+    t += f.call(i)
+    x = "abcd" if i == 0
+    i += 1
+  end
+  t
+end
+
+puts loop_read(3)
+
+# A declared local the scope assigns after a proc wrote it.
+d : Int32 | String = 1
+pd = -> { d = "s" }
+d = 5
+pd.call
+puts d
+puts [d].class
+
+# Unassigned on a path: the union has Nil.
+if cond
+  u = 1
+end
+pu = -> { u = "u" }
+puts [u].class
+pu.call
+puts u.inspect
+
+# A parameter a proc assigns.
+def param(x, k : Int32) : Int32
+  n = 0
+  if x.nil?
+    n += 1
+  end
+  f = -> { x = nil
+  1 }
+  n += f.call
+  puts [x].class
+  n * 10 + k
+end
+
+puts param(5, 3)
+
+# A virtual union.
+a = Dog.new
+pa = -> { a = Cat.new }
+puts a.speak
+pa.call
+puts a.speak
+puts [a].class
+
+# A nested block assigns it, and a proc reads it later.
+b = 1
+[1].each { [2].each { b = "b" } }
+pb = -> { b }
+puts [b].class
+puts pb.call
+
+# `||=` in a proc.
+h = nil
+ph = -> { h ||= 3 }
+ph.call
+puts h
+puts [h].class
+
+# Narrowed outside: the branch is reached.
+w = 1
+pw = -> { w = "w" }
+pw.call
+if w.is_a?(String)
+  puts "S"
+else
+  puts "I"
+end

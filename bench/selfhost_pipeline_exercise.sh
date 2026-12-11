@@ -1575,9 +1575,14 @@ prove_mutation "a yielded block's output is named as written, not by the free va
 
 echo "== 4i-d. Variables a proc literal or captured block captures and assigns again"
 # Hosted types every read of such a variable as the union of all its assignments (main_visitor.cr
-# check_mutably_closured); the port types reads by the flow. pipeline_closure_widen holds shapes where the two agree,
-# built by both; pipeline_closure_widen_refused writes a new type in a captured block, which hosted builds and the
-# port refuses by name instead of reading the closure's slot as the old type (it printed garbage before).
+# check_mutably_closured): the reads it binds to the variable's MetaVar, by the order it meets them. The port types
+# reads by the flow; the closure analysis records the reads hosted binds (ClosuredHints) and the program is compiled
+# again with them given the union. pipeline_closure_widen holds shapes where the flow already agrees, built by both;
+# pipeline_closure_reassigned and pipeline_closure_fold hold shapes where it does not (a proc or captured block writes
+# a new type, a write after the capture, a loop, a declared local, a path that leaves the variable unassigned, a
+# parameter, a virtual union, a fold of `(GMeta | Ty+ | Nil)` into `(Ty+ | Nil)`), built by both and run below.
+# pipeline_closure_widen_refused holds a read hosted leaves unbound (a block's write makes the variable mutably
+# closured and marks nothing), typed narrower than the closure's slot, which the port refuses by name.
 # pipeline_closure_widen also holds a union assigned one of its own members in a closure (refused while the port
 # compared an unmerged `((Int32 | Nil) | Int32)` with its reads), declared locals a proc writes (the proc wrote a
 # local of its own, and the program printed the first value), and `+=` in a proc literal (its body was never
@@ -1608,46 +1613,48 @@ else
   echo "  FAIL: the port did not refuse pipeline_closure_widen_refused"
   status=1
 fi
-# The closured variable's type folds its assignments as hosted's meta var does: `(GMeta | Ty+ | Nil)` assigned `nil`
-# is `(Ty+ | Nil)`. A variable an `if` kept at the unfolded union before the proc then has reads that differ from it,
-# and the port refuses by name; with the unfolded merge it matched them and printed `Box(GMeta | Ty+ | Nil)` where
-# hosted prints `Box(Ty | Nil)`.
-CLOSURE_FOLD_REFUSED="not ported: variable 'x' is captured by a proc literal or captured block and assigned again; hosted types every read of it as (Ty+ | Nil)"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_fold.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_fold.iyi" > "$WORK/closure_fold.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_fold"
-  cat "$WORK/closure_fold.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_fold "$CLOSURE_FOLD_REFUSED"; then
-  echo "  pipeline_closure_fold built by hosted, refused by native: $CLOSURE_FOLD_REFUSED"
-else
-  echo "  FAIL: the port did not refuse pipeline_closure_fold"
-  status=1
-fi
-prove_mutation "a closured variable's type is the unfolded merge of its assignments" \
+prove_mutation "a block's write marks a closured variable as a closure's write does" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.assigned_types))' \
-  '          binding.variable.type = program.type_merge(binding.assigned_types)' -- \
-  refuses_with_mutation_check pipeline_closure_fold "$CLOSURE_FOLD_REFUSED" || status=1
-prove_mutation "a closured variable assigned a new type is lowered with its reads' flow types" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '        if binding.variable.mutably && @refusal.nil?' '        if false' -- \
+  '      if mine.node.node_id != theirs.node.node_id' '      if true' -- \
   refuses_with_mutation_check pipeline_closure_widen_refused "$CLOSURE_REFUSED" || status=1
 prove_mutation "a closured variable's reads are not recorded" "$REPO/src/compiler/semantic/closures.iyi" \
-  '      capture(node.name, false, @visitor.type_of?(node))' '      capture(node.name, false)' -- \
+  '      if binding = capture(node.name, false, read_type)' '      if binding = capture(node.name, false)' -- \
   refuses_with_mutation_check pipeline_closure_widen_refused "$CLOSURE_REFUSED" || status=1
 prove_mutation "a closured variable assigned before its capture is refused as if assigned after" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '        if binding.variable.mutably && @refusal.nil?' '        if @refusal.nil?' -- \
+  '        if binding.variable.mutably' '        if true' -- \
   builds_mutation_check pipeline_closure_widen "not ported: variable 's' is captured" || status=1
 prove_mutation "a closured variable's type is its last assignment, not the merge of all of them" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.assigned_types))' '          binding.variable.type = binding.assigned_types.last' -- \
+  '          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.held_types(program)))' '          binding.variable.type = binding.assigned_types.last' -- \
   builds_mutation_check pipeline_closure_widen "not ported: variable 'z' is captured" || status=1
+prove_mutation "a closured variable's type is the unfolded merge of its assignments" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.held_types(program)))' \
+  '          binding.variable.type = program.type_merge(binding.held_types(program))' -- \
+  builds_mutation_check pipeline_closure_fold "not ported: variable 'x' is captured" || status=1
 prove_mutation "a declared local's closured type is its declared type, not the union of its values" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '      bind_local(variable.name, value_type, value_type || declared)' '      bind_local(variable.name, value_type, declared)' -- \
+  '      bind_local(variable, value_type, value_type || declared, true)' '      bind_local(variable, value_type, declared, true)' -- \
   builds_mutation_check pipeline_closure_declared "not ported: variable 'wide' is captured" || status=1
+# The reads hosted binds: the port types them with the union only when the closure analysis recorded them, the
+# program is compiled again for them, the walk follows hosted's yielded-block rule (assign_to_meta_var: a block's write
+# to a variable from outside it makes it mutably closured), and the union settles over every write, later ones too.
+prove_mutation "a recorded closured read keeps its flow type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return hints.read_type(key, flow, @program)' '      return nil' -- \
+  builds_mutation_check pipeline_closure_reassigned "not ported: variable 'x' is captured" || status=1
+prove_mutation "a program with recorded closured reads is not compiled again" "$REPO/src/compiler/compiler.iyi" \
+  '  CLOSURED_RUNS = 8' '  CLOSURED_RUNS = 1' -- \
+  builds_mutation_check pipeline_closure_reassigned "not ported: variable 'x' is captured" || status=1
+prove_mutation "a yielded block's write to a variable from outside it leaves it not mutably closured" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '          binding.h_mutably = true if home.node.node_id != @frame.node.node_id' '          binding.h_mutably = false' -- \
+  builds_mutation_check pipeline_closure_reassigned "not ported: variable 'b' is captured" || status=1
+prove_mutation "a closured read typed before a later write widens the union is not typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)' \
+  '        closured_widened = false' -- \
+  builds_mutation_check pipeline_closure_reassigned "not ported: variable 'r' is captured" || status=1
 # The port read a declared local a proc or a `defer` cleanup writes at its declared type; hosted's meta var holds the
 # values it is assigned, so `wide` and `three` of pipeline_closure_declared (and pipeline_closure_defer's
 # wide_declared and wide_three) read without the Nil (and Bool) their declarations allow.
@@ -1746,8 +1753,21 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \
     $'    return true unless var_node.is_a?(Var) && false\n    variable = var_node.as(Var)' -- \
     closure_run_mutation_check pipeline_closure_widen || status=1
+  for fixture in pipeline_closure_reassigned pipeline_closure_fold; do
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
+      echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  # A read that finds the variable unassigned on a path adds Nil to hosted's MetaVar (nil_if_read): without it,
+  # pipeline_closure_reassigned's `u` prints `Array(Int32 | String)` where hosted prints `Array(Int32 | String | Nil)`.
+  prove_mutation "a closured read's flow type does not join the union" \
+    "$REPO/src/compiler/semantic/closured_hints.iyi" '    if seen = flow' '    if seen = nil.as(Type?)' -- \
+    closure_run_mutation_check pipeline_closure_reassigned || status=1
 else
-  host_limited "selfhost_pipeline: pipeline_closure_widen's and pipeline_closure_declared's run checks need a host that runs the programs they build"
+  host_limited "selfhost_pipeline: the run checks of pipeline_closure_widen, pipeline_closure_declared, pipeline_closure_reassigned and pipeline_closure_fold need a host that runs the programs they build"
 fi
 
 # A `defer` whose cleanup writes a local the scope reads (hosted MetaVar#iyi_defer_only?, main_visitor.cr 4183): a

@@ -27,6 +27,7 @@ import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
 import compiler/syntax/ast::{Unreachable, Visibility}
 import compiler/semantic/default_arguments::{DefaultArguments}
+import compiler/semantic/closured_hints::{ClosuredHints}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/type_nodes::{visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_pointer_of, visit_enum_def, visit_uninitialized_var}
 import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass}
@@ -448,6 +449,9 @@ pub class DeclaredSettle
   # SpeculationLedger#stale_hits when this pass started, and #fresh before the list started settling.
   property stale_mark : Int32 = 0
   property fresh_before : Bool = false
+  # ClosuredHints#read_log's size when this pass started, and whether the list's passes settle closured reads too.
+  property closured_mark : Int32 = 0
+  property closured : Bool = false
 
   def initialize(@vars : Hash(String, Type), @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
     @passes = 1
@@ -910,6 +914,8 @@ pub class MainVisitor < TypeNodeHost
   # statement list from which a later write can widen one of its declarations (declared_settle_index, -1 for none).
   getter declared_log : Array(DeclaredLocal)
   getter declared_settle_from : NodeMap(Int32)
+  # The same for the first statement holding a read or assignment the closured hints name (closured_settle_index).
+  getter closured_settle_from : NodeMap(Int32) = NodeMap(Int32).new
   property def_nil_resets : NodeMap(Set(String))
   property var_owners : Hash(String, LocalStorage)
   # The free variables of each instantiated def as its call's arguments bound them (hosted
@@ -2608,6 +2614,12 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     if t = @vars[node.name]?
+      # Hosted binds a read of a mutably closured variable to its MetaVar (check_mutably_closured): it, and the entry
+      # it reads, hold every value the variable is assigned (ClosuredHints).
+      if closured = closured_read(node, t)
+        t = closured
+        @vars[node.name] = t
+      end
       set_type(node, t)
       observe_nil_if_read(node.name, t)
       if needs_type_filters?
@@ -2989,6 +3001,10 @@ pub class MainVisitor < TypeNodeHost
         @type_filters = TypeFilters.assign_var(value_type_filters, v.name)
       end
       merge_var_union(v.name, val_type)
+      # The entry of an assignment hosted binds to the closured MetaVar holds every value assigned (ClosuredHints).
+      if closured = closured_assign(v, val_type)
+        @vars[v.name] = closured
+      end
     elsif node.target.is_a?(InstanceVar)
       ivar_node = node.target.as(InstanceVar)
       if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
@@ -3108,6 +3124,26 @@ pub class MainVisitor < TypeNodeHost
       unions[name] = @program.type_merge(previous, type)
     else
       unions[name] = type
+    end
+    nil
+  end
+
+  # The union a hinted read of a mutably closured variable takes, its flow type joined to it; nil when not hinted.
+  def closured_read(node : Var, flow : Type) : Type?
+    hints = ClosuredHints.active
+    return nil if hints.empty?
+    if key = ClosuredHints.key(node, node.name)
+      return hints.read_type(key, flow, @program)
+    end
+    nil
+  end
+
+  # A hinted assignment's value joins the variable's union; the union its entry takes when hosted binds that entry.
+  def closured_assign(target : Var, value : Type) : Type?
+    hints = ClosuredHints.active
+    return nil if hints.empty? || value.is_a?(NoReturnType)
+    if key = ClosuredHints.key(target, target.name)
+      return hints.assign_type(key, value, @program)
     end
     nil
   end
@@ -3443,6 +3479,10 @@ pub class MainVisitor < TypeNodeHost
           @declared_log << declared if declared.flow.nil?
           declared.flow = flow
           declared.widened_at = -1
+        end
+        # A declaration's entry hosted binds to the closured MetaVar holds every value assigned (ClosuredHints).
+        if closured = closured_assign(v, stored)
+          @vars[v.name] = closured
         end
       elsif node.var.is_a?(InstanceVar)
         ivar_node = node.var.as(InstanceVar)
@@ -3928,6 +3968,10 @@ pub class MainVisitor < TypeNodeHost
       # declaration a later write can widen, the rest of the list is typed in passes, as a loop body is, each pass's
       # declarations starting from what the last one wrote, until none widens.
       settle_from = declared_settle_index(node)
+      # Hosted binds the reads of a mutably closured variable to its MetaVar too (ClosuredHints): from the first
+      # statement that reads or assigns a hinted one, the list is typed in passes until no union widens after a read.
+      closured_from = closured_settle_index(node, i)
+      settle_from = closured_from if closured_from >= 0 && (settle_from < 0 || closured_from < settle_from)
       log_mark = @declared_log.size
       settle : DeclaredSettle? = nil
       settle_dead_mark = 0
@@ -3937,6 +3981,8 @@ pub class MainVisitor < TypeNodeHost
             started = DeclaredSettle.new(@vars.dup, @untyped_locals.dup, @unreachable, @flow_dead, dead_here, cut_here, @dead_depth, @inert_depth, @refusals.size, @speculation.entries.size, @declared_log.size, @settle_undo.size)
             started.stale_mark = @speculation.stale_hits
             started.fresh_before = @speculation.fresh
+            started.closured = closured_from >= 0
+            started.closured_mark = ClosuredHints.active.read_log.size
             settle = started
             @speculation.depth = @speculation.depth + 1
             @settle_depth = @settle_depth + 1
@@ -3984,16 +4030,20 @@ pub class MainVisitor < TypeNodeHost
         break unless pass = settle
         @speculation.depth = @speculation.depth - 1
         widened = declared_widened(pass.log_mark, @declared_log.size)
+        # A mutably closured variable's union widened after a read of it was typed (ClosuredHints): the pass is typed
+        # again with nothing it refused kept, since every read it typed may have been narrower than hosted's.
+        closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)
         # Hosted types a statement once, with what its locals hold when it is reached, and reports what fails there;
         # a later write widens the binding, and what hosted types after that write sees the wider type. A refusal
         # met before the pass's first widening write is hosted's, and the pass keeps it; a later one is typed again.
         kept_to = @refusals.size
         kept_to = declared_widened_at(pass.log_mark, @declared_log.size, kept_to) if widened
+        kept_to = pass.refusal_mark if closured_widened
         settled_refusal = kept_to > pass.refusal_mark
         # A pass that settled but took an instance its clone was last typed for with another entry of its block's flow
         # (held_variant) left the clone that typing's node types: it is typed again, each call typing a clone of its own.
-        retype_stale = !widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark
-        if (widened && !settled_refusal && pass.passes < 32) || retype_stale
+        retype_stale = !widened && !closured_widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark
+        if ((widened || closured_widened) && !settled_refusal && pass.passes < 32) || retype_stale
           # The pass is thrown away with what it added to storage, returns, breaks and nexts. The instances it typed
           # are kept, so a callee is typed once: the next pass's call reuses one typed with a block when the block's
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
@@ -4017,6 +4067,7 @@ pub class MainVisitor < TypeNodeHost
           @speculation.fresh = true if retype_stale
           pass.stale_mark = @speculation.stale_hits
           @speculation.depth = @speculation.depth + 1
+          ClosuredHints.active.truncate_log(pass.closured_mark) if pass.closured
           i = settle_from
           next
         end
@@ -4037,6 +4088,8 @@ pub class MainVisitor < TypeNodeHost
         end
         if widened && !settled_refusal
           refuse(widened.node, "the types of the locals declared from here did not settle after 32 passes")
+        elsif closured_widened
+          refuse(node, "the types of the mutably closured locals read from here did not settle after 32 passes")
         elsif @speculation.depth == 0
           if !@total && @refusals.size > pass.refusal_mark
             reason = @refusals[pass.refusal_mark].reason
@@ -4071,6 +4124,27 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     false
+  end
+
+  # The first statement of `node` holding a read or an assignment of a mutably closured variable the hints of this run
+  # name (ClosuredHints), or -1. Computed once per list.
+  def closured_settle_index(node : Expressions, from : Int32) : Int32
+    hints = ClosuredHints.active
+    return -1 if hints.empty?
+    if cached = @closured_settle_from[node]?
+      return cached
+    end
+    found = -1
+    j = from
+    while j < node.expressions.size
+      if ClosuredHintScan.within?(node.expressions[j], hints)
+        found = j
+        break
+      end
+      j = j + 1
+    end
+    @closured_settle_from[node] = found
+    found
   end
 
   # The first statement of `node` that declares a local with a value which the statement itself or a later one
@@ -7164,6 +7238,7 @@ pub class MainVisitor < TypeNodeHost
                 end
                 literal_def = Def.new("->", literal_args, blk.body).at(blk)
                 literal_def.captured_block = true
+                ClosuredHints.note_closure(@current_def)
                 saved_proc = @jump_proc
                 saved_proc_block = @jump_block
                 saved_proc_var_unions = @var_unions
@@ -10054,6 +10129,7 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : ProcLiteral) : Bool
     return false if type_of?(node)
     def_node = node.def
+    ClosuredHints.note_closure(@current_def)
     fun_vars = @vars.dup
     arg_types = [] of Type
     i = 0
@@ -10870,5 +10946,36 @@ class ProcWrites < Visitor
 
   def visit(node : ModuleDef) : Bool
     false
+  end
+end
+
+# Whether a statement holds a read or an assignment target the closured hints name (MainVisitor#closured_settle_index),
+# in its blocks and proc literals too, not in a nested def or type.
+class ClosuredHintScan < Visitor
+  getter found : Bool = false
+
+  def initialize(@hints : ClosuredHints)
+  end
+
+  def self.within?(node : ASTNode, hints : ClosuredHints) : Bool
+    scan = ClosuredHintScan.new(hints)
+    node.accept(scan)
+    scan.found
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if @found
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    if node.is_a?(ProcLiteral)
+      node.as(ProcLiteral).def.body.accept(self)
+      return false
+    end
+    if node.is_a?(Var)
+      name = node.as(Var).name
+      if key = ClosuredHints.key(node, name)
+        @found = true if @hints.reads.has_key?(key) || @hints.assigns.has_key?(key)
+      end
+    end
+    true
   end
 end

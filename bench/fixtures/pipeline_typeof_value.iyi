@@ -39,10 +39,12 @@ alias AU = Int32 | String
 puts AU
 puts AU == typeof(x)
 puts AU.crystal_type_id == typeof(y).crystal_type_id
+
 class Box(T)
   def initialize(@v : T)
   end
 end
+
 alias BU = Box(Int8) | Box(UInt8)
 puts BU
 puts BU.crystal_type_id == typeof(1 > 0 ? Box.new(1i8) : Box.new(2u8)).crystal_type_id

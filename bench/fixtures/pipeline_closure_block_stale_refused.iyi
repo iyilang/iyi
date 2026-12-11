@@ -1,0 +1,19 @@
+# Hosted builds this and prints `Array(Float64 | Int32 | String)`: the block assigns `v1` to `v0` and then widens `v1`,
+# and hosted's binding widens what `v0` was assigned too. The port types a yielded block's body once per yield, so that
+# read keeps Int32; `v0`, which a proc assigns again, would be typed without Float64, so the port refuses it by name.
+def m(&)
+  yield 1
+end
+
+def run
+  v0 = 1
+  p0 = -> { v0 = "s" }
+  v1 = 1
+  m { |_i|
+    v0 = v1
+    v1 = 2.5
+  }
+  puts [v0].class
+end
+
+run

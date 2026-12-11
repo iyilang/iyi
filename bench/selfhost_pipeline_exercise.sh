@@ -1547,7 +1547,8 @@ if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_two_instance
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_two.hosted" "$WORK/generic_two.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a narrowed call that hosted looks up again runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
   prove_mutation "a generic class's later instance does not count as hosted's new lookup" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      seen_at = announced if announced > seen_at' '      seen_at = announced if false' -- generic_two_mutation_check \
+    $'        announced = instance.as(GenericClassInstanceType).announced_at\n        seen_at = announced if announced > seen_at' \
+    $'        announced = instance.as(GenericClassInstanceType).announced_at\n        seen_at = announced if false' -- generic_two_mutation_check \
     src/compiler/semantic/main_visitor.iyi "^not ported: the call name on .*, whose including type .* $GENERIC_MISSED_REFUSAL" || status=1
 else
   echo "  FAIL: a narrowed call that hosted looks up again after GB's new instance"

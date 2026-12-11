@@ -2,6 +2,13 @@ all: ##
 
 -include Makefile.local # for optional local options e.g. threads
 
+# Populate pinned upstream files before parse-time source and version reads.
+ifneq ($(strip $(if $(MAKECMDGOALS),$(filter-out clean clean_crystal clean_man clean_cache help,$(MAKECMDGOALS)),all)),)
+ifneq ($(shell sh scripts/crystal-upstream.sh),ok)
+$(error the files iyi takes unchanged from Crystal are not in place: the lines above say why and what to do)
+endif
+endif
+
 # Recipes for this Makefile
 
 ## Build the compiler and `iyi`, then run a program with ./bin/iyi
@@ -691,7 +698,7 @@ clean_man:
 
 .PHONY: clean_cache
 clean_cache: ## Clean up IYI_CACHE_DIR files
-	rm -rf $(shell ./bin/crystal env IYI_CACHE_DIR)
+	rm -rf $(shell IYI_CRYSTAL_UPSTREAM=off ./bin/crystal env IYI_CACHE_DIR)
 
 .PHONY: help
 help: ## Show this help

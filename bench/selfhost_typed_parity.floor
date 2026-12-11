@@ -3,7 +3,7 @@
 samples/iyi/basics.iyi 327
 samples/iyi/calc.iyi 30
 samples/iyi/collections.iyi 548
-samples/iyi/config.iyi 48
+samples/iyi/config.iyi 52
 samples/iyi/cores.iyi 319
 samples/iyi/derive.iyi 47
 samples/iyi/enums.iyi 157
@@ -12,7 +12,7 @@ samples/iyi/files.iyi 46
 samples/iyi/format.iyi 115
 samples/iyi/formatting.iyi 85
 samples/iyi/generics.iyi 114
-samples/iyi/grid.iyi 129
+samples/iyi/grid.iyi 143
 samples/iyi/hello.iyi 54
 samples/iyi/immutable.iyi 375
 samples/iyi/init_order.iyi 10
@@ -298,7 +298,7 @@ src/iyi/prelude.iyi 143
 src/iyi/primitives.iyi 45
 src/iyi/range.iyi 16
 src/iyi/set.iyi 13
-src/iyi/string.iyi 91
+src/iyi/string.iyi 92
 src/iyi/testing.iyi 23
 src/iyi/thread.iyi 0
 src/std/acme.iyi 177

@@ -214,8 +214,8 @@ src/compiler/semantic/instance_vars.iyi 95
 src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 11
-src/compiler/semantic/main_visitor.iyi 727
-src/compiler/semantic/match.iyi 59
+src/compiler/semantic/main_visitor.iyi 728
+src/compiler/semantic/match.iyi 64
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 33
 src/compiler/semantic/new.iyi 17

@@ -542,7 +542,17 @@ no_return_check() {
 struct_union_check() {
   cast_build -o "$WORK_NATIVE/mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_cast_exercise.iyi" > "$WORK/mut.build.log" 2>&1 || return 2
   : > "$WORK/struct_mutant_built"
-  "$WORK/mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowcast_struct_union.iyi" "$WORK_NATIVE/lowcast_struct_union.oracle.ll" > "$WORK/mut.out" 2> "$WORK/mut.err" || { cat "$WORK/mut.err"; return 2; }
+  local result=0
+  "$WORK/mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowcast_struct_union.iyi" "$WORK_NATIVE/lowcast_struct_union.oracle.ll" > "$WORK/mut.out" 2> "$WORK/mut.err" || result=$?
+  if [ "$result" -ne 0 ]; then
+    # The mutant that refuses the struct store does so by name, where the passing tree lowers it.
+    if expected_refusal "$result" "$WORK/mut.err" src/compiler/lower/pending.iyi 'store of User in \(Robot \| User\) \(hosted store_value, not ported\)'; then
+      echo "      decisive: lowcast_struct_union: $(awk 'NR == 1' "$WORK/mut.err")"
+      return 1
+    fi
+    cat "$WORK/mut.err"
+    return 2
+  fi
   awk '/^SUMMARY/ { split($2, a, "="); split($3, b, "="); exit !(a[2] == b[2] && a[2] > 0) }' "$WORK/mut.out"
 }
 if [ -n "$(waiting_on lowcast_struct_union)" ]; then

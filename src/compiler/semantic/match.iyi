@@ -161,7 +161,7 @@ pub class CallMatch
       arg_type = arg_types[i]
       if (written = definition.args[i].restriction) && writes_metaclass?(written.as(ASTNode))
         holds = arg_type.is_a?(UnionMetaclassType) ||
-                (arg_type.is_a?(UnionType) && arg_type.as(UnionType).union_types.any?(&.is_a?(UnionMetaclassType)))
+                (arg_type.is_a?(UnionType) && arg_type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) })
         if holds
           return "a union's metaclass #{arg_type.full_name} against the restriction #{written} is not ported (hosted GenericClassInstanceMetaclassType#restrict)"
         end

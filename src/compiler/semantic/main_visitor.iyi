@@ -2164,7 +2164,7 @@ pub class MainVisitor < TypeNodeHost
   # Whether *type* is a union's metaclass or a union holding one.
   def union_metaclass_in?(type : Type) : Bool
     return true if type.is_a?(UnionMetaclassType)
-    type.is_a?(UnionType) && type.as(UnionType).union_types.any?(&.is_a?(UnionMetaclassType))
+    type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) }
   end
 
   # Two overloads that take the same restrictions once an alias in one of them resolves (`alias AB = A | B` over two

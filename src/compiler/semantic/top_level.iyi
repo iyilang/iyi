@@ -1541,12 +1541,18 @@ end
 # resolved arguments.
 pub class ResolvedRestriction
   pub enum Kind
-    Plain    # a type that is no generic instance; an alias is resolved
-    Instance # a generic instance: `target` is the generic, `args` its arguments
-    Members  # a looked-up union, each member virtual where hosted type_lookup.cr:217-229 makes it
-    Cycle    # a recursive alias as a generic argument, kept as hosted keeps it (type_lookup.cr:169-176)
-    Param    # a type parameter of the generic the lookup ran in
-    Literal  # a number argument
+    # a type that is no generic instance; an alias is resolved
+    Plain
+    # a generic instance: `target` is the generic, `args` its arguments
+    Instance
+    # a looked-up union, each member virtual where hosted type_lookup.cr:217-229 makes it
+    Members
+    # a recursive alias as a generic argument, kept as hosted keeps it (type_lookup.cr:169-176)
+    Cycle
+    # a type parameter of the generic the lookup ran in
+    Param
+    # a number argument
+    Literal
   end
 
   getter kind : Kind

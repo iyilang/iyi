@@ -11,6 +11,7 @@ struct Probe
     info.directory?
   end
 end
+
 puts Probe.dir?(File.info(".")) # true
 
 # `super` in a default-argument expansion (`initialize:encoding`, made by `Doc.new(encoding: ...)`) looks up the
@@ -32,6 +33,7 @@ class Doc < Node
     super(9, name: "#document")
   end
 end
+
 doc = Doc.new(encoding: "x")
 puts "#{doc.version} #{doc.encoding} #{doc.kind} #{doc.label}" # 1.0 x 9 #document
 
@@ -48,6 +50,7 @@ struct Bits
     DOUBLED.includes?(x)
   end
 end
+
 puts Bits.has?(4) # true
 puts Bits.has?(3) # false
 
@@ -70,6 +73,7 @@ end
 def span(*, from first : Int32, to last : Int32 = 10) : Int32
   last - first
 end
+
 puts span(from: 3)        # 7
 puts span(to: 5, from: 1) # 4
 
@@ -92,11 +96,12 @@ struct ::StaticArray(T, N)
     N == 0 ? fallback : self[0]
   end
 end
+
 cells = StaticArray(Int32, 4).new { |i| i * 3 }
-puts cells.tail_index                                    # 3
-puts cells.same_shape?(StaticArray(Int32, 4).new(0))     # true
-puts cells.first_or(7)                                   # 0
-puts cells.same[3]                                       # 9
+puts cells.tail_index                                # 3
+puts cells.same_shape?(StaticArray(Int32, 4).new(0)) # true
+puts cells.first_or(7)                               # 0
+puts cells.same[3]                                   # 9
 
 # An annotation named through an import is the annotation (hosted lookup_annotation: a bare `Flags` is the program's,
 # any other path is looked up with its alias removed).

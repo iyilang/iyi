@@ -12,5 +12,6 @@ struct ::StaticArray(T, N)
     false
   end
 end
+
 puts StaticArray(Int32, 2).new(0).same_size?(StaticArray(Int32?, 2).new(nil))
 puts StaticArray(Int32, 2).new(0).same_size?(StaticArray(Int32, 3).new(0))

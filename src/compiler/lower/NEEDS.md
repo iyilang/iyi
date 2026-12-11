@@ -325,3 +325,11 @@ end
 - IR names, census only: the IR names of methods called on a union metaclass lack hosted's owner part (`^Object` / `^Union(*T)`), e.g. hosted `*(A | B)^Object::==` vs port `*(A | B)::==`. The program's output is the same.
 - Accepts invalid: an instance variable whose default is a `typeof` (`@t = typeof(1, "a")`, also `@t = typeof(1)`) builds on the port; hosted refuses it with "can't infer the type of instance variable '@t' of Holder3" (hosted type_guess_visitor.cr guesses nothing from a TypeOf).
 - Accepts invalid, already on train7: `@t : Class` holding a metaclass (`Int32`) builds on the port; hosted refuses "can't use Class as the type of instance variable '@t' of Holder". A union metaclass stored there is refused by name (`store of the union metaclass ... (hosted GenericClassInstanceMetaclassType, not ported)`).
+
+### Alias overloads: what stays open (AliasOverloadReview round 2, P3)
+
+- A recursive union alias beside an unrelated overload is refused by name, though hosted builds it (probe b8).
+- A class that includes one generic module twice is refused when its def follows an alias def (probe d12).
+- Def order with generic subclasses: with `V11 < V1(Int32) < VB(T)` and `def f(a : VB)` / `def f(a : V11)`, hosted keeps
+  def order and prints `vb`, the port prints `v11`: `restriction_of?`'s parent walk in DeclarationOrder ranks them
+  (probe s04). Already on the base before alias-overload.

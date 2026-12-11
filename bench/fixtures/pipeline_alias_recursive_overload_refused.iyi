@@ -1,0 +1,22 @@
+# Two recursive aliases as the restrictions of two overloads. Hosted keeps a recursive alias in its own target's type
+# arguments (type_lookup.cr: a non-simple alias is not removed), so R is Array(R) and S is Array(S), two different
+# types, and prints `r`, `s`, `any`. This port's calls don't match such a restriction as hosted does, so comparing the
+# overloads refuses the program by name instead of building it with the wrong def (or recursing without end).
+alias R = Array(R)
+alias S = Array(S)
+
+def f(a : R) : String
+  "r"
+end
+
+def f(a : S) : String
+  "s"
+end
+
+def f(a) : String
+  "any"
+end
+
+puts f([] of R)
+puts f([] of S)
+puts f(1)

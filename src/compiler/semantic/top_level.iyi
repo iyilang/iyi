@@ -1293,17 +1293,151 @@ pub class DeclarationOrder
   # generic owner's own type variable (path_lookup.cr:247-254, GenericType#lookup_path_item):
   # `T` in `class Box(T)`, or an associated type in a trait, is no path there.
   def self.path_type(path : Path, owner : ModuleType) : Type?
+    found = path_lookup(path, owner)
+    return nil if found.nil?
+    owner.program.remove_alias?(found.as(Type))
+  end
+
+  # The type *path* names from *owner*, aliases kept; nil for the generic owner's own parameter.
+  def self.path_lookup(path : Path, owner : ModuleType) : Type?
     if path.names.size == 1 && !path.global
       if vars = owner.generic_type_vars
         return nil if vars.includes?(path.names[0])
       end
     end
-    found = owner.program.lookup_type_path?(path, owner)
-    return nil if found.nil?
-    owner.program.remove_alias?(found.as(Type))
+    owner.program.lookup_type_path?(path, owner)
+  end
+
+  # Hosted compares a Path restriction by the type it names (restrictions.cr:559-606, 686-776, then
+  # the Type#restriction_of? family). Before the type system is installed this pass resolves an
+  # alias whose target is a generic instance only to the bare generic (AliasType#process_value),
+  # so `def f(a : NI)` with `alias NI = Named(Int32)` replaced `def f(a : Named)`. A comparison
+  # that reaches such an alias, at any depth, takes hosted's dispatch on resolved restrictions
+  # (RestrictionResolver) instead; every other comparison keeps the rules below.
+  def self.generic_alias_restriction?(node : ASTNode, owner : ModuleType, vars : Array(String)?) : Bool
+    if node.is_a?(Path)
+      path = node.as(Path)
+      return false if free_flag(path, vars)
+      found = path_lookup(path, owner)
+      return false unless found.is_a?(AliasType)
+      return RestrictionResolver.new(owner.program).alias_reaches_generic?(found.as(AliasType))
+    end
+    if node.is_a?(Union)
+      return node.as(Union).types.any? { |member| generic_alias_restriction?(member, owner, vars) }
+    end
+    if node.is_a?(Generic)
+      generic = node.as(Generic)
+      return true if generic_alias_restriction?(generic.name, owner, vars)
+      return generic.type_vars.any? { |arg| generic_alias_restriction?(arg, owner, vars) }
+    end
+    if node.is_a?(Metaclass)
+      return generic_alias_restriction?(node.as(Metaclass).name, owner, vars)
+    end
+    false
+  end
+
+  # Hosted's AST dispatch (restrictions.cr:30-56, 559-776, 820-833) with every lookup answered by
+  # RestrictionResolver.
+  def self.hosted_restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?, resolver : RestrictionResolver) : Bool
+    return true if second.is_a?(Underscore)
+    if first.is_a?(Union)
+      first.as(Union).types.each do |member|
+        return false unless hosted_restriction_of?(member, second, owner, first_vars, second_vars, resolver)
+      end
+      return true
+    end
+    if first.is_a?(Path)
+      path = first.as(Path)
+      first_free = free_flag(path, first_vars)
+      if second.is_a?(Path)
+        other = second.as(Path)
+        second_free = free_flag(other, second_vars)
+        return true if first_free == second_free && path == other
+        return false if first_free
+        first_type = resolver.path(path, owner)
+        return false if first_type.nil?
+        return true if second_free
+        second_type = resolver.path(other, owner)
+        return true if second_type.nil?
+        return resolver.compare(first_type, second_type)
+      end
+      return false if first_free
+      if second.is_a?(Union)
+        second.as(Union).types.each do |member|
+          return true if hosted_restriction_of?(first, member, owner, first_vars, second_vars, resolver)
+        end
+        return false
+      end
+      if second.is_a?(Generic)
+        first_type = resolver.path(path, owner)
+        return false if first_type.nil?
+        second_type = resolver.node(second, owner, nil, true, false)
+        return false if second_type.nil?
+        return resolver.compare(first_type, second_type)
+      end
+      if second.is_a?(NumberLiteral)
+        found = path_lookup(path, owner)
+        return false unless found.is_a?(Const) && (value = found.as(Const).value).is_a?(NumberLiteral)
+        return value.as(NumberLiteral) == second.as(NumberLiteral)
+      end
+      return false
+    end
+    if first.is_a?(Generic)
+      generic = first.as(Generic)
+      if second.is_a?(Generic)
+        other = second.as(Generic)
+        return true if generic == other && first_vars == second_vars
+        return false unless generic.name == other.name && generic.type_vars.size == other.type_vars.size
+        if generic.named_args || other.named_args
+          raise "the NamedTuple restriction #{generic.to_s} compared through an alias (hosted restrictions.cr Generic#restriction_of? NamedTuple case) is not ported yet"
+        end
+        i = 0
+        while i < generic.type_vars.size
+          return false unless hosted_restriction_of?(generic.type_vars[i], other.type_vars[i], owner, first_vars, second_vars, resolver)
+          i += 1
+        end
+        return true
+      end
+      if second.is_a?(Path)
+        other = second.as(Path)
+        first_type = resolver.node(generic, owner, nil, true, false)
+        if first_type
+          if second_type = resolver.path(other, owner)
+            return resolver.compare(first_type, second_type)
+          end
+        end
+        unless free_flag(other, second_vars)
+          base_node = generic.name
+          base = base_node.is_a?(Path) ? path_lookup(base_node.as(Path), owner) : nil
+          if base && RestrictionResolver.generic_type?(base)
+            if second_type = resolver.path(other, owner)
+              return resolver.compare(ResolvedRestriction.plain(base), second_type)
+            end
+          end
+        end
+        return true
+      end
+      return generic == second
+    end
+    if first.is_a?(Metaclass)
+      if second.is_a?(Metaclass)
+        return hosted_restriction_of?(first.as(Metaclass).name, second.as(Metaclass).name, owner, first_vars, second_vars, resolver)
+      end
+      if second.is_a?(Path)
+        other_type = resolver.path(second.as(Path), owner)
+        if other_type && other_type.kind == ResolvedRestriction::Kind::Plain
+          return true if owner.program.types["Class"].subtype_of?(other_type.base)
+        end
+      end
+      return false
+    end
+    first == second
   end
 
   def self.restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?) : Bool
+    if generic_alias_restriction?(first, owner, first_vars) || generic_alias_restriction?(second, owner, second_vars)
+      return hosted_restriction_of?(first, second, owner, first_vars, second_vars, RestrictionResolver.new(owner.program))
+    end
     return true if second.is_a?(Underscore)
     if first.is_a?(Union)
       first.as(Union).types.each do |member|
@@ -1399,6 +1533,649 @@ pub class DeclarationOrder
       return false
     end
     first == second
+  end
+end
+
+# A restriction as the type hosted's lookup gives it (lookup_path, lookup_type?), for the
+# declaration pass, which has no generic instances: a generic instance is its generic and its
+# resolved arguments.
+pub class ResolvedRestriction
+  pub enum Kind
+    Plain    # a type that is no generic instance; an alias is resolved
+    Instance # a generic instance: `target` is the generic, `args` its arguments
+    Members  # a looked-up union, each member virtual where hosted type_lookup.cr:217-229 makes it
+    Cycle    # a recursive alias as a generic argument, kept as hosted keeps it (type_lookup.cr:169-176)
+    Param    # a type parameter of the generic the lookup ran in
+    Literal  # a number argument
+  end
+
+  getter kind : Kind
+  getter target : Type?
+  getter args : Array(ResolvedRestriction)
+  getter node : ASTNode?
+  getter name : String
+  getter virtual : Bool
+
+  def initialize(@kind : Kind, @target : Type?, @args : Array(ResolvedRestriction), @node : ASTNode? = nil, @name : String = "", @virtual : Bool = false)
+  end
+
+  def self.plain(target : Type) : ResolvedRestriction
+    ResolvedRestriction.new(Kind::Plain, target, [] of ResolvedRestriction)
+  end
+
+  def self.instance(generic : Type, args : Array(ResolvedRestriction)) : ResolvedRestriction
+    ResolvedRestriction.new(Kind::Instance, generic, args)
+  end
+
+  def self.literal(node : NumberLiteral) : ResolvedRestriction
+    ResolvedRestriction.new(Kind::Literal, nil, [] of ResolvedRestriction, node)
+  end
+
+  def with_virtual(flag : Bool) : ResolvedRestriction
+    return self if flag == @virtual
+    ResolvedRestriction.new(@kind, @target, @args, @node, @name, flag)
+  end
+
+  def instance? : Bool
+    @kind == Kind::Instance
+  end
+
+  def plain? : Bool
+    @kind == Kind::Plain
+  end
+
+  def members? : Bool
+    @kind == Kind::Members
+  end
+
+  def literal? : Bool
+    @kind == Kind::Literal
+  end
+
+  # The type or generic, for Plain and Instance; the alias, for Cycle.
+  def base : Type
+    @target.as(Type)
+  end
+
+  def to_s : String
+    if @kind == Kind::Instance
+      return "#{base.full_name}(#{@args.map(&.to_s).join(", ")})"
+    end
+    return @args.map(&.to_s).join(" | ") if @kind == Kind::Members
+    return base.full_name if @kind == Kind::Plain || @kind == Kind::Cycle
+    return @node.to_s if @kind == Kind::Literal
+    @name
+  end
+end
+
+# Hosted's Type#restriction_of? and #implements? (restrictions.cr:1044-1066, 1152-1172, 1341-1346,
+# 1446-1450, 1523-1532; types.cr:430-446, 2440-2460, 2793-2801, 2885-2894) over
+# ResolvedRestriction, and the lookups that make one. A shape this pass can't answer exactly is
+# refused by name.
+pub class RestrictionResolver
+  @program : SemanticProgram
+  @stack : Array(AliasType)
+
+  def initialize(@program : SemanticProgram)
+    @stack = [] of AliasType
+  end
+
+  def self.generic_type?(type : Type) : Bool
+    type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)
+  end
+
+  def self.generic_vars(type : Type) : Array(String)
+    if type.is_a?(GenericClassType)
+      return type.as(GenericClassType).type_vars
+    end
+    if type.is_a?(GenericModuleType)
+      return type.as(GenericModuleType).type_vars
+    end
+    if type.is_a?(GenericTraitType)
+      return type.as(GenericTraitType).type_vars
+    end
+    [] of String
+  end
+
+  def self.generic_splat(type : Type) : Int32?
+    if type.is_a?(GenericClassType)
+      return type.as(GenericClassType).splat_index
+    end
+    if type.is_a?(GenericModuleType)
+      return type.as(GenericModuleType).splat_index
+    end
+    nil
+  end
+
+  # Whether *alias_type*'s target, through other aliases, writes a generic instance anywhere.
+  def alias_reaches_generic?(alias_type : AliasType) : Bool
+    return false if @stack.any? { |seen| seen.object_id == alias_type.object_id }
+    @stack << alias_type
+    found = node_reaches_generic?(alias_type.value, alias_type.namespace || @program, alias_type.value)
+    @stack.pop
+    found
+  end
+
+  def node_reaches_generic?(node : ASTNode, scope : ModuleType, written : ASTNode) : Bool
+    return true if node.is_a?(Generic)
+    if node.is_a?(Path)
+      found = written_path(node.as(Path), scope, written)
+      return found.is_a?(AliasType) && alias_reaches_generic?(found.as(AliasType))
+    end
+    if node.is_a?(Union)
+      return node.as(Union).types.any? { |member| node_reaches_generic?(member, scope, written) }
+    end
+    if node.is_a?(Metaclass)
+      return node_reaches_generic?(node.as(Metaclass).name, scope, written)
+    end
+    if node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      if inputs = notation.inputs
+        return true if inputs.any? { |input| node_reaches_generic?(input, scope, written) }
+      end
+      if output = notation.output
+        return node_reaches_generic?(output, scope, written)
+      end
+    end
+    false
+  end
+
+  # *path* looked up from *scope* with the imports of the file that wrote *written*.
+  def written_path(path : Path, scope : ModuleType, written : ASTNode) : Type?
+    saved = @program.current_imports
+    if location = written.location
+      imports = @program.file_imports[location.filename]? || @program.file_imports[normalize_path(location.filename)]?
+      @program.current_imports = imports || Hash(String, Type).new
+    end
+    found = @program.lookup_type_path?(path, scope)
+    @program.current_imports = saved
+    found
+  end
+
+  # Hosted owner.lookup_path for a restriction path: an alias is resolved, the owner's own type
+  # parameter and a name that is no type are nil.
+  def path(path : Path, owner : ModuleType) : ResolvedRestriction?
+    found = DeclarationOrder.path_lookup(path, owner)
+    return nil if found.nil?
+    return nil if found.is_a?(TypeParameterType)
+    return alias_target(found.as(AliasType)) if found.is_a?(AliasType)
+    ResolvedRestriction.plain(found.as(Type))
+  end
+
+  # Hosted owner.lookup_type? (type_lookup.cr): *subst* answers a generic's parameters while its
+  # parents are read; *roots* answers the scope's own parameters as parameters
+  # (find_root_generic_type_parameters); *in_args* is a generic argument, where a constant is its
+  # number. Nil where hosted's lookup finds no type.
+  def node(node : ASTNode, scope : ModuleType, subst : Hash(String, ResolvedRestriction)?, roots : Bool, in_args : Bool, written : ASTNode = node) : ResolvedRestriction?
+    if node.is_a?(Path)
+      path = node.as(Path)
+      single = path.names.size == 1 && !path.global
+      if single && subst
+        if answer = subst[path.names[0]]?
+          return answer
+        end
+      end
+      if single
+        if vars = scope.generic_type_vars
+          if vars.includes?(path.names[0])
+            return nil unless roots && RestrictionResolver.generic_type?(scope)
+            return ResolvedRestriction.new(ResolvedRestriction::Kind::Param, nil, [] of ResolvedRestriction, nil, path.names[0])
+          end
+        end
+      end
+      found = written_path(path, scope, written)
+      return nil if found.nil?
+      return nil if found.is_a?(TypeParameterType)
+      if found.is_a?(Const)
+        return nil unless in_args
+        value = found.as(Const).value
+        unless value.is_a?(NumberLiteral)
+          raise "the constant #{path.to_s} as a generic argument of a restriction compared through an alias (hosted MathInterpreter) is not ported yet"
+        end
+        return ResolvedRestriction.literal(value.as(NumberLiteral))
+      end
+      if found.is_a?(AliasType)
+        return ResolvedRestriction.new(ResolvedRestriction::Kind::Cycle, found, [] of ResolvedRestriction) if in_args && recursive_alias?(found.as(AliasType))
+        return alias_target(found.as(AliasType))
+      end
+      return ResolvedRestriction.plain(found.as(Type))
+    end
+    if node.is_a?(Generic)
+      generic = node.as(Generic)
+      if named = generic.named_args
+        unless named.empty?
+          raise "the NamedTuple restriction #{generic.to_s} compared through an alias (hosted type_lookup.cr NamedTuple lookup) is not ported yet"
+        end
+      end
+      base = node(generic.name, scope, subst, roots, false, written)
+      return nil if base.nil?
+      return nil unless base.plain? && RestrictionResolver.generic_type?(base.base)
+      args = generic_args(base.base, generic, scope, subst, roots, written)
+      return nil if args.nil?
+      if base.base.is_a?(GenericClassType) && base.base.full_name == "Union"
+        # Union(Int32, String) is Int32 | String (type_lookup.cr GenericUnionType#instantiate).
+        members = [] of ResolvedRestriction
+        args.each { |arg| add_member(members, arg) }
+        return members.first if members.size == 1
+        return ResolvedRestriction.new(ResolvedRestriction::Kind::Members, nil, members)
+      end
+      return ResolvedRestriction.instance(base.base, args)
+    end
+    if node.is_a?(Union)
+      members = [] of ResolvedRestriction
+      node.as(Union).types.each do |member|
+        resolved = node(member, scope, subst, roots, in_args, written)
+        return nil if resolved.nil?
+        add_member(members, virtualize(resolved))
+      end
+      return members.first if members.size == 1
+      return ResolvedRestriction.new(ResolvedRestriction::Kind::Members, nil, members)
+    end
+    if node.is_a?(Metaclass)
+      inner = node(node.as(Metaclass).name, scope, subst, roots, false, written)
+      return nil if inner.nil?
+      if inner.plain? && inner.base.is_a?(ModuleType)
+        return ResolvedRestriction.plain(inner.base.as(ModuleType).metaclass)
+      end
+      raise "the metaclass restriction #{node.to_s} compared through an alias (hosted type_lookup.cr Metaclass lookup) is not ported yet"
+    end
+    if node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      members = [] of ResolvedRestriction
+      if inputs = notation.inputs
+        inputs.each do |input|
+          if input.is_a?(Splat)
+            raise "a splat input in the restriction #{node.to_s} compared through an alias (hosted type_lookup.cr ProcNotation lookup) is not ported yet"
+          end
+          resolved = node(input, scope, subst, roots, true, written)
+          return nil if resolved.nil?
+          members << virtualize(resolved)
+        end
+      end
+      if output = notation.output
+        resolved = node(output, scope, subst, roots, true, written)
+        return nil if resolved.nil?
+        members << virtualize(resolved)
+      else
+        members << ResolvedRestriction.plain(@program.nil_type)
+      end
+      return ResolvedRestriction.instance(@program.proc_type, members)
+    end
+    return ResolvedRestriction.literal(node.as(NumberLiteral)) if node.is_a?(NumberLiteral) && in_args
+    if node.is_a?(Self)
+      raise "Self in a restriction compared through an alias (hosted type_lookup.cr Self lookup) is not ported yet"
+    end
+    nil
+  end
+
+  # The arguments of *generic* for *generic_type*, each virtual as hosted type_lookup.cr:356-377
+  # makes it; nil where one names no type or the count is not the generic's.
+  def generic_args(generic_type : Type, generic : Generic, scope : ModuleType, subst : Hash(String, ResolvedRestriction)?, roots : Bool, written : ASTNode) : Array(ResolvedRestriction)?
+    if RestrictionResolver.generic_splat(generic_type).nil? && RestrictionResolver.generic_vars(generic_type).size != generic.type_vars.size
+      return nil
+    end
+    args = [] of ResolvedRestriction
+    generic.type_vars.each do |arg|
+      if arg.is_a?(NumberLiteral)
+        args << ResolvedRestriction.literal(arg.as(NumberLiteral))
+        next
+      end
+      if arg.is_a?(Splat)
+        return nil if node(arg.as(Splat).exp, scope, subst, roots, true, written).nil?
+        raise "a splat argument in the restriction #{generic.to_s} compared through an alias (hosted type_lookup.cr splat lookup) is not ported yet"
+      end
+      resolved = node(arg, scope, subst, roots, true, written)
+      return nil if resolved.nil?
+      args << virtualize(resolved)
+    end
+    args
+  end
+
+  # Union members flattened and each type once, as hosted type_merge makes the union.
+  def add_member(members : Array(ResolvedRestriction), member : ResolvedRestriction) : Nil
+    if member.members?
+      member.args.each { |inner| add_member(members, inner) }
+      return nil
+    end
+    return nil if members.any? { |seen| same?(seen, member) }
+    members << member
+    nil
+  end
+
+  # The alias's target, looked up in the alias's namespace with its file's imports (hosted
+  # AliasType#process_value, types.cr:3209-3214). An alias met again while its own target is read
+  # outside a generic argument has no target (hosted: infinite recursive definition).
+  def alias_target(alias_type : AliasType) : ResolvedRestriction?
+    if @stack.any? { |seen| seen.object_id == alias_type.object_id }
+      raise "the alias #{alias_type.full_name} names itself outside a generic argument (hosted: infinite recursive definition of alias #{alias_type.full_name}); a restriction compared through it is refused"
+    end
+    @stack << alias_type
+    resolved = node(alias_type.value, alias_type.namespace || @program, nil, false, false)
+    @stack.pop
+    resolved
+  end
+
+  # Whether *alias_type*'s target reaches the alias itself: hosted keeps such an alias, not its
+  # target, as a generic argument (type_lookup.cr:169-176).
+  def recursive_alias?(alias_type : AliasType) : Bool
+    reaches_alias?(alias_type.value, alias_type.namespace || @program, alias_type, alias_type.value, Set(UInt64).new)
+  end
+
+  def reaches_alias?(node : ASTNode, scope : ModuleType, target : AliasType, written : ASTNode, seen : Set(UInt64)) : Bool
+    if node.is_a?(Path)
+      found = written_path(node.as(Path), scope, written)
+      return false unless found.is_a?(AliasType)
+      found_alias = found.as(AliasType)
+      return true if found_alias.object_id == target.object_id
+      return false if seen.includes?(found_alias.object_id)
+      seen.add(found_alias.object_id)
+      return reaches_alias?(found_alias.value, found_alias.namespace || @program, target, found_alias.value, seen)
+    end
+    if node.is_a?(Generic)
+      generic = node.as(Generic)
+      return true if reaches_alias?(generic.name, scope, target, written, seen)
+      return generic.type_vars.any? { |arg| reaches_alias?(arg, scope, target, written, seen) }
+    end
+    if node.is_a?(Union)
+      return node.as(Union).types.any? { |member| reaches_alias?(member, scope, target, written, seen) }
+    end
+    if node.is_a?(Metaclass)
+      return reaches_alias?(node.as(Metaclass).name, scope, target, written, seen)
+    end
+    if node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      if inputs = notation.inputs
+        return true if inputs.any? { |input| reaches_alias?(input, scope, target, written, seen) }
+      end
+      if output = notation.output
+        return reaches_alias?(output, scope, target, written, seen)
+      end
+    end
+    false
+  end
+
+  # Hosted Type#virtual_type (types.cr:1599-1609, 2551-2560) as a generic argument or union
+  # member makes it.
+  def virtualize(resolved : ResolvedRestriction) : ResolvedRestriction
+    return resolved unless resolved.plain? || resolved.instance?
+    cls = resolved.base
+    return resolved unless cls.is_a?(ClassType)
+    return resolved if cls.is_a?(MetaclassType)
+    return resolved if resolved.plain? && cls.is_a?(GenericClassType)
+    leaf = cls.as(ClassType).subclasses.empty?
+    return resolved if leaf && !cls.abstract?
+    return resolved if cls.struct? && !(cls.abstract? && !leaf)
+    resolved.with_virtual(true)
+  end
+
+  def same?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
+    return false unless a.kind == b.kind
+    if a.plain?
+      return a.base == b.base
+    end
+    if a.kind == ResolvedRestriction::Kind::Cycle
+      return a.base.object_id == b.base.object_id
+    end
+    if a.instance?
+      return false unless a.base == b.base && a.args.size == b.args.size
+      i = 0
+      while i < a.args.size
+        return false unless same?(a.args[i], b.args[i])
+        i += 1
+      end
+      return true
+    end
+    if a.members?
+      return false unless a.args.size == b.args.size
+      return a.args.all? { |member| b.args.any? { |other| same?(member, other) } }
+    end
+    if a.literal?
+      return a.node.as(NumberLiteral) == b.node.as(NumberLiteral)
+    end
+    a.name == b.name
+  end
+
+  # The comparison hosted_restriction_of? asks for. Hosted keeps a recursive alias in its own
+  # target's type arguments, so `R` and `Array(R)` with `alias R = Array(R)` are one type; any other
+  # answer that rests on a recursive alias is refused by name, since this port's calls don't match
+  # such a restriction as hosted does.
+  def compare(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
+    return true if same?(a, b)
+    if recursive = cycle_in(a) || cycle_in(b)
+      raise "the recursive alias #{recursive.full_name} as a restriction next to another overload (hosted type_lookup.cr keeps it in its own type arguments) is not ported yet"
+    end
+    restriction_of?(a, b)
+  end
+
+  def cycle_in(resolved : ResolvedRestriction) : Type?
+    return resolved.base if resolved.kind == ResolvedRestriction::Kind::Cycle
+    resolved.args.each do |arg|
+      if found = cycle_in(arg)
+        return found
+      end
+    end
+    nil
+  end
+
+  # Hosted Type#restriction_of?, *a* a restriction of *b*.
+  def restriction_of?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
+    return true if same?(a, b)
+    if a.members?
+      return a.args.all? { |member| restriction_of?(member, b) }
+    end
+    if a.virtual
+      # VirtualType#restriction_of? (restrictions.cr:1446-1450).
+      own = a.with_virtual(false)
+      if b.members?
+        return b.args.any? { |member| implements?(own, member) }
+      end
+      other = b.with_virtual(false)
+      return implements?(own, other) || implements?(other, own)
+    end
+    if b.members?
+      return b.args.any? { |member| restriction_of?(a, member) }
+    end
+    if b.virtual
+      return implements?(a, b.with_virtual(false))
+    end
+    if a.plain?
+      return a.base.subtype_of?(b.base) if b.plain?
+      if b.instance?
+        # GenericClassType#restriction_of?(GenericClassInstanceType) is false; any other type
+        # reaches an instance through its parents (Type#restriction_of?).
+        return false if RestrictionResolver.generic_type?(a.base)
+        return parents(a).any? { |parent| restriction_of?(parent, b) }
+      end
+      return false
+    end
+    if a.instance?
+      if b.plain?
+        target = b.base
+        # GenericClassInstanceType#restriction_of?(GenericClassType) (restrictions.cr:802-817).
+        return a.base == target if target.is_a?(GenericClassType)
+        return a.base.subtype_of?(target)
+      end
+      return false unless b.instance?
+      return parents(a).any? { |parent| restriction_of?(parent, b) } unless a.base == b.base
+      # TupleInstanceType#restriction_of? (restrictions.cr:1341-1346).
+      return implements?(a, b) if a.base == @program.tuple_type
+      # A ProcInstanceType holds T, a tuple of its inputs, and R, its output (types.cr:2775-2790): with as
+      # many inputs, the loop below holds each input and the output to implements?, as hosted holds T and R.
+      return false if a.base == @program.proc_type && a.args.size != b.args.size
+      unless RestrictionResolver.generic_splat(a.base).nil? || a.base == @program.proc_type
+        raise "the restrictions #{a.to_s} and #{b.to_s} compared through an alias (hosted restrictions.cr GenericInstanceType#restriction_of?) are not ported yet"
+      end
+      # GenericInstanceType#restriction_of?(GenericInstanceType) (restrictions.cr:1157-1172).
+      i = 0
+      while i < a.args.size
+        left = a.args[i]
+        right = b.args[i]
+        if left.literal? || right.literal?
+          return false unless same?(left, right)
+        else
+          return false unless implements?(left, right)
+        end
+        i += 1
+      end
+      return true
+    end
+    false
+  end
+
+  # Hosted Type#implements?, *a* implements *b*.
+  def implements?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
+    return true if same?(a, b)
+    if b.members?
+      return b.args.any? { |member| implements?(a, member) }
+    end
+    return implements?(a, b.with_virtual(false)) if b.virtual
+    return implements?(a.with_virtual(false), b) if a.virtual
+    if a.plain?
+      return a.base.subtype_of?(b.base) if b.plain?
+      if b.instance?
+        return false if RestrictionResolver.generic_type?(a.base)
+        return parents(a).any? { |parent| implements?(parent, b) }
+      end
+      return false
+    end
+    return false unless a.instance?
+    # GenericInstanceType#implements? (types.cr:2457-2460): its parents, or its generic.
+    return a.base.subtype_of?(b.base) if b.plain?
+    return false unless b.instance?
+    if a.base == b.base
+      if a.base == @program.tuple_type
+        # TupleInstanceType#implements? (types.cr:2885-2894).
+        return false unless a.args.size == b.args.size
+        i = 0
+        while i < a.args.size
+          return false unless implements?(a.args[i], b.args[i])
+          i += 1
+        end
+        return true
+      end
+      if a.base == @program.proc_type
+        # ProcInstanceType#implements? (types.cr:2793-2801).
+        return false unless a.args.size == b.args.size
+        last = a.args.size - 1
+        i = 0
+        while i < last
+          return false unless same?(a.args[i].with_virtual(false), b.args[i].with_virtual(false))
+          i += 1
+        end
+        other_return = b.args[last]
+        return true if other_return.plain? && (other_return.base.full_name == "Nil" || other_return.base.full_name == "Void")
+        own_return = a.args[last]
+        return own_return.plain? && own_return.base.full_name == "NoReturn"
+      end
+      unless RestrictionResolver.generic_splat(a.base).nil?
+        raise "the restrictions #{a.to_s} and #{b.to_s} compared through an alias (hosted types.cr GenericInstanceType#implements?) are not ported yet"
+      end
+      # Invariant arguments (types.cr:2440-2452), else the parents.
+      equal = true
+      i = 0
+      while i < a.args.size
+        equal = false unless same?(a.args[i].with_virtual(false), b.args[i].with_virtual(false))
+        i += 1
+      end
+      return true if equal
+    end
+    parents(a).any? { |parent| implements?(parent, b) }
+  end
+
+  # The parents of a type or generic instance as hosted holds them: the superclass and included
+  # generics with their arguments, a generic instance's with its own arguments for its parameters.
+  def parents(resolved : ResolvedRestriction) : Array(ResolvedRestriction)
+    result = [] of ResolvedRestriction
+    owner = resolved.base
+    return result unless owner.is_a?(ModuleType)
+    mod = owner.as(ModuleType)
+    subst : Hash(String, ResolvedRestriction)? = nil
+    if resolved.instance? && RestrictionResolver.generic_splat(mod).nil?
+      map = Hash(String, ResolvedRestriction).new
+      RestrictionResolver.generic_vars(mod).each_with_index { |var, i| map[var] = resolved.args[i] }
+      subst = map
+    end
+    mod.parents.each do |parent|
+      result << parent_of(mod, parent, subst, resolved)
+    end
+    result
+  end
+
+  def parent_of(mod : ModuleType, parent : Type, subst : Hash(String, ResolvedRestriction)?, resolved : ResolvedRestriction) : ResolvedRestriction
+    if mod.is_a?(ClassType)
+      cls = mod.as(ClassType)
+      if written = cls.superclass_node
+        if superclass = cls.superclass
+          if superclass.object_id == parent.object_id
+            return written_parent(written, cls.superclass_scope || cls, mod, subst, resolved)
+          end
+        end
+      end
+    end
+    pending = @program.pending_generic_includes.select { |entry| entry.owner.object_id == mod.object_id && entry.base.object_id == parent.object_id }
+    if pending.size > 1
+      raise "#{mod.full_name} includes #{parent.full_name} more than once, and a restriction compared through an alias reads its parents (hosted restrictions.cr Type#restriction_of?): this pass refuses it"
+    end
+    return written_parent(pending.first.node, mod, mod, subst, resolved) if pending.size == 1
+    return from_type(parent, subst) if parent.generic_base
+    if RestrictionResolver.generic_type?(parent)
+      raise "the generic parent #{parent.full_name} of #{mod.full_name}, read for a restriction compared through an alias, is not ported yet"
+    end
+    ResolvedRestriction.plain(parent)
+  end
+
+  # A superclass or include written as a generic instance (PendingGenericSuperclass,
+  # PendingGenericInclude): for a generic, the generic from *base_scope* and the arguments in
+  # *mod* with its parameters answered; otherwise the whole node in *base_scope*.
+  def written_parent(written : Generic, base_scope : ModuleType, mod : ModuleType, subst : Hash(String, ResolvedRestriction)?, resolved : ResolvedRestriction) : ResolvedRestriction
+    if RestrictionResolver.generic_type?(mod)
+      if map = subst
+        base = node(written.name, base_scope, nil, false, false, written)
+        if base && base.plain? && RestrictionResolver.generic_type?(base.base)
+          if args = generic_args(base.base, written, mod, map, false, written)
+            return ResolvedRestriction.instance(base.base, args)
+          end
+        end
+      end
+    else
+      found = node(written, base_scope, nil, false, false, written)
+      return found if found && found.instance?
+    end
+    raise "the parent #{written.to_s} of #{resolved.to_s}, read for a restriction compared through an alias, is not ported yet"
+  end
+
+  def from_type(type : Type, subst : Hash(String, ResolvedRestriction)?) : ResolvedRestriction
+    if type.is_a?(TypeParameterType)
+      if map = subst
+        if answer = map[type.name]?
+          return answer
+        end
+      end
+      raise "the type parameter #{type.name}, read for a restriction compared through an alias, is not ported yet"
+    end
+    if type.is_a?(AliasType)
+      if target = alias_target(type.as(AliasType))
+        return target
+      end
+    end
+    if type.is_a?(UnionType)
+      members = [] of ResolvedRestriction
+      type.as(UnionType).union_types.each { |member| add_member(members, virtualize(from_type(member, subst))) }
+      return ResolvedRestriction.new(ResolvedRestriction::Kind::Members, nil, members)
+    end
+    if base = type.generic_base
+      unless RestrictionResolver.generic_splat(base).nil?
+        raise "the type #{type.full_name}, read for a restriction compared through an alias, is not ported yet"
+      end
+      args = [] of ResolvedRestriction
+      RestrictionResolver.generic_vars(base).each do |var|
+        arg = type.type_var?(var)
+        raise "the type #{type.full_name}, read for a restriction compared through an alias, is not ported yet" if arg.nil?
+        args << virtualize(from_type(arg.as(Type), subst))
+      end
+      return ResolvedRestriction.instance(base, args)
+    end
+    ResolvedRestriction.plain(type.devirtualize)
   end
 end
 
@@ -3950,6 +4727,9 @@ pub class SemanticProgram < NonGenericModuleType
     elsif node.is_a?(Generic)
       g = node.as(Generic)
       base_type = lookup_type_node(g.name, current_type)
+      # Hosted type_lookup.cr:169-176 removes a simple alias from the generic's name: with
+      # `alias B2 = Box`, `B2(Int32)` is Box(Int32), not the alias.
+      base_type = remove_alias(base_type) if base_type.is_a?(AliasType)
       if hook = @merge_hook
         # iyi: only a real generic base is instantiated or handed to the hook. A base that does not
         # resolve (a total-mode placeholder) keeps the base-only answer: the hook's lookup cannot see
@@ -4068,6 +4848,8 @@ pub class SemanticProgram < NonGenericModuleType
     elsif node.is_a?(Generic)
       g = node.as(Generic)
       base_type = lookup_type_node?(g.name, current_type)
+      return nil unless base_type
+      base_type = remove_alias?(base_type) if base_type.is_a?(AliasType)
       return nil unless base_type
       if hook = @merge_hook
         if base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)

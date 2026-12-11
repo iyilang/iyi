@@ -47,6 +47,8 @@ pub class ClosureBinding
   property h_mutably : Bool = false
   property h_defer_only : Bool = false
   property unsure : Bool = false
+  # A `defer` cleanup reads the variable from outside it (record_hints).
+  property cleanup_read : Bool = false
   getter pending : Array(String)
   getter pending_defer : Array(String)
   getter bound : Hash(String, Bool)
@@ -219,9 +221,13 @@ pub class ClosureFrame
 
   # Records the reads and assignment entries hosted binds to a mutably closured variable's MetaVar, for the next
   # typing (ClosuredHints.found), when the walk followed hosted all the way and every read that differs from the
-  # union `whole` is one of them.
+  # union `whole` is one of them. Not for a variable a `defer` cleanup reads: hosted types the cleanup's read from the
+  # variable as it stands at the `defer` and the writes after it, leaving out a type overwritten before the `defer`
+  # (`v = 2.5; v = 1; defer puts [v].class; v = "s"` prints Array(Int32 | String)), which the union would add; such a
+  # variable stays refused by name.
   def record_hints(binding : ClosureBinding, whole : String) : Nil
     return unless binding.h_closured && binding.h_mutably && !binding.unsure
+    return if binding.cleanup_read
     group = ClosureFrame.hint_group(binding)
     return if group.nil?
     binding.reads_seen.each do |seen|
@@ -533,6 +539,7 @@ pub class ClosureWalk < Visitor
     reader = closure_context(@frame)
     if cleanup?(reader) && !home_context?(binding)
       cleanup_read = true
+      binding.cleanup_read = true
       binding.unsure = true if reader.narrowed.includes?(binding.variable.name) || reader.cleanup_written.includes?(binding.variable.name)
     end
     hosted_entry(binding, entry, cleanup_read)

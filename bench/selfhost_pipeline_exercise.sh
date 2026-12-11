@@ -1614,6 +1614,23 @@ else
   echo "  FAIL: the port did not refuse pipeline_closure_widen_refused"
   status=1
 fi
+# A `defer` cleanup's read is typed from the variable at the `defer` and the writes after it, not from every
+# assignment; pipeline_closure_defer_flow_refused overwrites a type before the `defer`, which the union would add, so
+# the port refuses it by name.
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_flow_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_flow_refused.iyi" > "$WORK/closure_defer_flow.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_defer_flow_refused"
+  cat "$WORK/closure_defer_flow.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_flow_refused "$CLOSURE_ANY"; then
+  echo "  pipeline_closure_defer_flow_refused built by hosted, refused by native: $CLOSURE_ANY"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_defer_flow_refused"
+  status=1
+fi
+prove_mutation "a defer cleanup's read of a mutably closured variable is typed with every assignment" \
+  "$REPO/src/compiler/semantic/closures.iyi" '    return if binding.cleanup_read' '    return if false' -- \
+  refuses_with_mutation_check pipeline_closure_defer_flow_refused "$CLOSURE_ANY" || status=1
 prove_mutation "a block's write marks a closured variable as a closure's write does" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      if mine.node.node_id != theirs.node.node_id' '      if true' -- \

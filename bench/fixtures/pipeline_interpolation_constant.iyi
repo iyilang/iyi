@@ -1,0 +1,18 @@
+# An interpolation whose pieces are all string literals or string constants is one literal (hosted cleanup
+# transform(StringInterpolation)), read from the pieces the literal expander combined in the node's own array: a
+# piece split at an escape (`\"`, `\\`, `\n`) is merged into the next, and only the merged piece is kept.
+K      = "0vx7agoe"
+J      = "AQAB"
+NESTED = "n=#{K}"
+
+def jwk : String
+  "{\"e\":\"#{J}\",\"kty\":\"RSA\",\"n\":\"#{K}\"}"
+end
+
+puts jwk
+puts jwk == "{\"e\":\"AQAB\",\"kty\":\"RSA\",\"n\":\"0vx7agoe\"}"
+puts jwk.size
+puts "a\"b#{K}"
+puts "a\\b#{K}c\td"
+puts "line\n#{J}".size
+puts "#{NESTED}\"#{J}\""

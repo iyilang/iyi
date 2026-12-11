@@ -15,6 +15,13 @@
 
 ### Added
 
+- **`Int64` counts and answers parity, and `String#split` takes a string.**
+  `3_i64.times { |i| ... }` yields `Int64`s and `odd?` and `even?` answer as
+  `Int32`'s do, on `UInt8` and `UInt64` too. `"a,b".split(",")` splits
+  at a separator of any length without `import std/text`, empty pieces
+  kept, and `"abc".split("")` is `["a", "b", "c"]`, as Crystal answers;
+  `std/text` keeps the form with a limit (#319, reported by @Lillevang).
+
 - **An x86_64 Linux program the self-hosted compiler builds may call any C,
   and then links libc, as Go links a cgo program** (decided by the owner,
   2026-12-08). A program whose C stays inside the C subset, or that calls
@@ -1042,6 +1049,17 @@
   sections 4i, 4i-c).
 
 ### Changed
+
+- **`"42".to_i64` without `import std/text` names the import.** The error
+  said "Did you mean 'to_i'?", a different method answering a different
+  type that `iyi fix` would have written in, and the `import std/text`
+  hint `"abc".chars` gets went unsaid. When a std module adds the very
+  method to a prelude receiver, the import is now the answer and no near
+  spelling is offered; a name no std module has still gets the suggestion.
+  A name the prelude has, called with what only a std overload takes, names
+  the module too (`"a,b".split(",", 2)`: "`std/text` adds `split` to String
+  taking 2 arguments"), and `String.to_i64` is no longer told an instance
+  method is on it (#319, reported by @Lillevang).
 
 - **Unchanged upstream source files are materialized from a pin.** `make`
   puts missing files listed in `crystal-upstream.lock` in place before building.
@@ -32314,7 +32332,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,361-line library and nothing else. Every other
+  written against iyi's own 37,405-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

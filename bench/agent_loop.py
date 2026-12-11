@@ -209,12 +209,13 @@ def main():
 
     # 4a. the edit that spans a literal rather than a name: a
     # one-character string where a Char is wanted is the guess every
-    # arrival makes about `split`, and the round the context pack's
-    # gate kept losing. The span is the literal, quotes included, and
-    # fix writes the Char with its escape.
+    # arrival makes about a separator, and the round the context pack's
+    # gate kept losing (on `split`, which takes a string too since
+    # #319). The span is the literal, quotes included, and fix writes the
+    # Char with its escape.
     write("chars.iyi", (
         "module app\n\n"
-        "puts \"/a/b\".split(\"/\").size\n"
+        "puts \"/a/b/\".chomp(\"/\")\n"
         "puts \"a\\tb\".index(\"\\t\")\n"
     ))
     proc = run("check", "-f", "json", "chars.iyi", cwd=work)

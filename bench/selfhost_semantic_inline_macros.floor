@@ -295,7 +295,7 @@ src/iyi/heap_verify.iyi@linux 87
 src/iyi/io.iyi 46
 src/iyi/io.iyi@windows 49
 src/iyi/macros.iyi 1
-src/iyi/number.iyi 41
+src/iyi/number.iyi 50
 src/iyi/object.iyi 26
 src/iyi/prelude.iyi 757
 src/iyi/prelude.iyi@darwin 770
@@ -303,7 +303,7 @@ src/iyi/prelude.iyi@windows 862
 src/iyi/primitives.iyi 575
 src/iyi/range.iyi 16
 src/iyi/set.iyi 13
-src/iyi/string.iyi 75
+src/iyi/string.iyi 76
 src/iyi/testing.iyi 18
 src/iyi/thread.iyi 93
 src/iyi/thread.iyi@linux 111

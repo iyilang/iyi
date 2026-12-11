@@ -1235,7 +1235,8 @@ pub class DeclarationOrder
       end
       if second.is_a?(NumberLiteral)
         found = path_lookup(path, owner)
-        return found.is_a?(Const) && found.as(Const).value == second
+        return false unless found.is_a?(Const) && (value = found.as(Const).value).is_a?(NumberLiteral)
+        return value.as(NumberLiteral) == second.as(NumberLiteral)
       end
       return false
     end
@@ -1274,7 +1275,7 @@ pub class DeclarationOrder
         end
         return true
       end
-      return first == second
+      return generic == second
     end
     if first.is_a?(Metaclass)
       if second.is_a?(Metaclass)
@@ -1410,7 +1411,7 @@ pub class ResolvedRestriction
     ResolvedRestriction.new(Kind::Instance, generic, args)
   end
 
-  def self.literal(node : ASTNode) : ResolvedRestriction
+  def self.literal(node : NumberLiteral) : ResolvedRestriction
     ResolvedRestriction.new(Kind::Literal, nil, [] of ResolvedRestriction, node)
   end
 
@@ -1575,7 +1576,7 @@ pub class RestrictionResolver
         unless value.is_a?(NumberLiteral)
           raise "the constant #{path.to_s} as a generic argument of a restriction compared through an alias (hosted MathInterpreter) is not ported yet"
         end
-        return ResolvedRestriction.literal(value)
+        return ResolvedRestriction.literal(value.as(NumberLiteral))
       end
       if found.is_a?(AliasType)
         return ResolvedRestriction.new(ResolvedRestriction::Kind::Cycle, found, [] of ResolvedRestriction) if in_args && recursive_alias?(found.as(AliasType))
@@ -1644,7 +1645,7 @@ pub class RestrictionResolver
       end
       return ResolvedRestriction.instance(@program.proc_type, members)
     end
-    return ResolvedRestriction.literal(node) if node.is_a?(NumberLiteral) && in_args
+    return ResolvedRestriction.literal(node.as(NumberLiteral)) if node.is_a?(NumberLiteral) && in_args
     if node.is_a?(Self)
       raise "Self in a restriction compared through an alias (hosted type_lookup.cr Self lookup) is not ported yet"
     end
@@ -1660,7 +1661,7 @@ pub class RestrictionResolver
     args = [] of ResolvedRestriction
     generic.type_vars.each do |arg|
       if arg.is_a?(NumberLiteral)
-        args << ResolvedRestriction.literal(arg)
+        args << ResolvedRestriction.literal(arg.as(NumberLiteral))
         next
       end
       if arg.is_a?(Splat)
@@ -1773,7 +1774,7 @@ pub class RestrictionResolver
       return a.args.all? { |member| b.args.any? { |other| same?(member, other) } }
     end
     if a.literal?
-      return a.node.as(ASTNode) == b.node.as(ASTNode)
+      return a.node.as(NumberLiteral) == b.node.as(NumberLiteral)
     end
     a.name == b.name
   end

@@ -2256,6 +2256,17 @@
 
 ### Fixed
 
+- **A package whose last path segment has a `-` can have its root module
+  imported.** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`, the
+  CHANGELOG has said since 0.15.1 that a consumer's `import` reads that
+  file, and the package's namespace is named the same way; the import
+  resolver alone kept the `-` and looked for `iyi-web.iyi`, which no module
+  can be named, so neither `import web::*` (a short name) nor
+  `import github.com/me/iyi-web::*` built (#328). It now names the root
+  module through `ModFile.package_name`, as `init` does; a last segment that
+  names no module keeps today's refusal. `bench/init_project.sh` imports the
+  package `init` writes by both spellings.
+
 - **A type declared with its module's own name is no longer taken for the
   module.** In a package, `pub struct Fraction` in `module fraction` drew
   the moved-package-path warning (SPEC.md III.7) on its own declaration -

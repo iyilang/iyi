@@ -95,6 +95,16 @@ say "init kemal writes iyi.mod and kemal.iyi into the current directory" \
 "$IYI" init github.com/me/iyi-web dash > dash.txt 2>&1
 say "a repository name with - is a module name with _" \
   "$([ -f dash/iyi_web.iyi ] && grep -q '^module iyi_web$' dash/iyi_web.iyi; echo $?)"
+# And a consumer's import of it reads that file, by the package's short name
+# and by its whole path: the import looked for `iyi-web.iyi`, which no
+# module can be named (#328).
+mkdir -p dashuser && printf 'module example.com/me/dashuser\nrequire github.com/me/iyi-web v0.0.1 as web\nreplace github.com/me/iyi-web => ../dash\n' > dashuser/iyi.mod
+printf 'import web\n' > dashuser/short.iyi
+printf 'import github.com/me/iyi-web\n' > dashuser/full.iyi
+(cd dashuser && "$IYI" run short.iyi) > dash_short.txt 2>&1
+(cd dashuser && "$IYI" run full.iyi) > dash_full.txt 2>&1
+say "a consumer imports it by its short name and by its path" \
+  "$([ "$(tail -1 dash_short.txt)" = "hello from iyi_web" ] && [ "$(tail -1 dash_full.txt)" = "hello from iyi_web" ]; echo $?)"
 "$IYI" init example.com/me/lib/v2 major > major.txt 2>&1
 say "a /v2 suffix is a version, and the file is the name before it" "$([ -f major/lib.iyi ]; echo $?)"
 "$IYI" init "example.com/me/../app" bad > bad.txt 2>&1

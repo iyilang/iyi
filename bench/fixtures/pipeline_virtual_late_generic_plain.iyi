@@ -1,7 +1,7 @@
 # The plain-dispatch neighbour of pipeline_virtual_late_generic_twice: `e.tag` is typed over Base+ while only
 # GD(Int32) (`GD(T) < GB(T)`) exists, and SubGB (`SubGB < GB(Int32)`) is made later. The new lookup meets SubGB twice
-# (under GB and under GB(Int32)) next to GD(Int32), as in the refused shape, but the receiver is not narrowed to the
-# generic GB, and hosted dispatches it right (`gd`, `sub`); the port runs it equal (bench/selfhost_pipeline_exercise.sh).
+# (under GB and under GB(Int32)) next to GD(Int32), but the call observes Base, which every new instance under it
+# notifies, so hosted dispatches it right (`gd`, `sub`); the port runs it equal (bench/selfhost_pipeline_exercise.sh).
 abstract class Base
   def tag : String
     "?"

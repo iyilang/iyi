@@ -213,6 +213,10 @@ pub class GenericClassInstanceType < GenericInstanceType
   property tracks_includes : Bool = false
   @metaclass : GenericClassInstanceMetaclassType?
   property virtual_type_cache : Type? = nil
+  # The program's type clock when the instance was made, and when its making was done (its superclass made too):
+  # hosted GenericClassType#instantiate notifies the generic's observers then. Zero for an instance made elsewhere.
+  property made_at : Int32 = 0
+  property announced_at : Int32 = 0
 
   # Hosted GenericClassInstanceType delegates abstract? to its generic type (types.cr), so a virtual call over
   # `Sh(Int32)+` of `abstract class Sh(T)` dispatches to the subclasses' implementations of an abstract def.

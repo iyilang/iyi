@@ -117,7 +117,8 @@ end
 # whose concrete subclasses can grow. *subclasses* counts the virtual receiver's subclasses when its arms
 # were last looked up (virtual_subclass_count); a trait call is recalculated every time. A call on a generic
 # class or a union holding one keeps the receiver as written in *generic_receiver*, *receiver* being its
-# including types when last looked up; the call is recalculated when they grew.
+# including types when last looked up; the call is recalculated when they grew. *typed_at* is the program's type
+# clock when the call was typed (generic_notice_missed).
 pub class SubclassCallSite
   getter call : Call
   getter trait_type : TraitType?
@@ -125,8 +126,9 @@ pub class SubclassCallSite
   property subclasses : Int32
   getter caller : CallerScope
   getter generic_receiver : Type?
+  getter typed_at : Int32
 
-  def initialize(@call : Call, @trait_type : TraitType?, @receiver : Type, @subclasses : Int32, @caller : CallerScope, @generic_receiver : Type? = nil)
+  def initialize(@call : Call, @trait_type : TraitType?, @receiver : Type, @subclasses : Int32, @caller : CallerScope, @generic_receiver : Type? = nil, @typed_at : Int32 = 0)
   end
 end
 
@@ -8758,7 +8760,7 @@ pub class MainVisitor < TypeNodeHost
       if generic_class_member?(rec_type)
         written_receiver = rec_type
         rec_type = generic_class_receiver(rec_type)
-        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver)
+        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock)
       end
     end
 
@@ -9412,6 +9414,12 @@ pub class MainVisitor < TypeNodeHost
       changed = false
       seen = Set(UInt64).new
       counts = Hash(UInt64, Int32).new
+      # The first site of each call on a generic class: a module narrowing gives the call a virtual site too
+      # (`(GB | GB(Int32)+ | ...)`), whose late arms hosted misses the same way (generic_notice_missed).
+      notices = Hash(UInt64, SubclassCallSite).new
+      @subclass_call_sites.each do |noted|
+        notices[noted.call.object_id] = noted if noted.generic_receiver && !notices.has_key?(noted.call.object_id)
+      end
       i = 0
       while i < @subclass_call_sites.size
         site = @subclass_call_sites[i]
@@ -9430,7 +9438,7 @@ pub class MainVisitor < TypeNodeHost
           next if receiver.full_name == site.receiver.full_name
           seen.add(site.call.object_id)
           site.receiver = receiver
-          if recalculate_subclass_call(site.call, receiver, nil, site.caller, true)
+          if recalculate_subclass_call(site.call, receiver, nil, site.caller, notices[site.call.object_id]?)
             changed = true
             counts.clear
           end
@@ -9439,7 +9447,7 @@ pub class MainVisitor < TypeNodeHost
           next if count == site.subclasses
           seen.add(site.call.object_id)
           site.subclasses = count
-          if recalculate_subclass_call(site.call, site.receiver, nil, site.caller)
+          if recalculate_subclass_call(site.call, site.receiver, nil, site.caller, notices[site.call.object_id]?)
             changed = true
             counts.clear
           end
@@ -9464,6 +9472,61 @@ pub class MainVisitor < TypeNodeHost
       members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)
     end
     @program.type_merge(members)
+  end
+
+  # The type hosted's call observes for new subclasses (call.cr attach_subclass_observer): over the receiver's members
+  # in order, a generic class itself (lookup_matches_in(GenericType)) or a virtual member's base
+  # (lookup_matches_in_type), the one observed kept while each next one implements it.
+  def hosted_subclass_notifier(receiver : Type) : Type?
+    notifier : Type? = nil
+    members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
+    members.each do |member|
+      observed : Type? = nil
+      if member.is_a?(GenericClassType)
+        observed = member
+      elsif member.is_a?(VirtualType)
+        observed = member.as(VirtualType).base_type
+      elsif member.is_a?(VirtualMetaclassType)
+        observed = member.as(VirtualMetaclassType).instance_type.base_type
+      end
+      next if observed.nil?
+      current = notifier
+      next if current && observed.as(Type).implements?(current.as(Type))
+      notifier = observed
+    end
+    notifier
+  end
+
+  # A type the call on a generic class can meet that hosted's lookup never saw, nil when it saw all. Hosted looks such
+  # a call up again only when the type it observes is notified (call.cr on_new_subclass). A generic class GB is
+  # notified when GB itself gets a new instance (types.cr GenericClassType#instantiate), not when an instance of a
+  # subclass is made under an existing one: GD(Int32) of `class GD(T) < GB(T)` made after the call was typed, once
+  # GB(Int32) exists (`class K < GB(Int32)`) and with no GB instance made after it, gets no arm. Hosted's dispatch
+  # then falls into `unreachable` for it, or an arm on a virtual owner (`GB(Int32)+` of a value narrowed by a module
+  # GB includes) covers it with that owner's def. A non-generic class is notified by every instance made under it,
+  # so a call observing one sees them all.
+  def generic_notice_missed(written : Type, receiver : Type, typed_at : Int32) : Type?
+    notifier = hosted_subclass_notifier(written)
+    return nil unless notifier.is_a?(GenericClassType)
+    seen_at = typed_at
+    notifier.as(GenericClassType).instantiated_types.each do |instance|
+      next unless instance.is_a?(GenericClassInstanceType)
+      announced = instance.as(GenericClassInstanceType).announced_at
+      seen_at = announced if announced > seen_at
+    end
+    members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
+    members.each do |member|
+      met = [member]
+      if member.is_a?(VirtualType)
+        base = member.as(VirtualType).base_type
+        met = [base]
+        TypeQueries.all_subclasses(base).each { |sub| met << sub }
+      end
+      met.each do |type|
+        return type if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).made_at > seen_at
+      end
+    end
+    nil
   end
 
   # A receiver whose concrete types can grow by subclassing: a virtual type or a virtual
@@ -9499,32 +9562,10 @@ pub class MainVisitor < TypeNodeHost
     a.object_id == b.object_id || a.full_name == b.full_name
   end
 
-  # The arm hosted's dispatch drops on a value narrowed to a generic class (`o.name` under `case o when GB`, a site with
-  # a generic_receiver): an instance of a generic subclass (GD(Int32) of `class GD(T) < GB(T)`) whose superclass
-  # GB(Int32) has another direct subclass the dispatch also meets (`class K < GB(Int32)`). Hosted prints nothing for
-  # GD(Int32) there (NEEDS.md); nil when no arm is such. GB(Int32) itself is met whenever GD(Int32) exists, allocated
-  # or not, and hosted dispatches GD(Int32) right when nothing allocates it, so it alone does not count.
-  def generic_sibling_drop(arms : Array(Match)) : Type?
-    arms.each do |arm|
-      owner = arm.owner.is_a?(VirtualType) ? arm.owner.as(VirtualType).base_type : arm.owner
-      next unless owner.is_a?(GenericClassInstanceType)
-      parent = owner.as(GenericClassInstanceType).superclass
-      next if parent.nil? || !parent.is_a?(GenericClassInstanceType)
-      kids = TypeQueries.subclasses(parent.as(Type))
-      sibling = arms.any? do |other|
-        met = other.owner.is_a?(VirtualType) ? other.owner.as(VirtualType).base_type : other.owner
-        next false if met.object_id == owner.object_id
-        kids.any? { |sub| sub.object_id == met.object_id }
-      end
-      return owner if sibling
-    end
-    nil
-  end
-
   # Whether the call gained an arm for an owner its lookup over *receiver* now gives (an
   # implementer of *trait_type* when set, a subclass of a virtual receiver otherwise) and it
-  # lacked. *narrowed* says the call's receiver was narrowed to a generic class (a site with a generic_receiver).
-  def recalculate_subclass_call(node : Call, receiver : Type, trait_type : TraitType?, caller : CallerScope, narrowed : Bool = false) : Bool
+  # lacked. *notice* is the call's first site on a generic class, if it has one.
+  def recalculate_subclass_call(node : Call, receiver : Type, trait_type : TraitType?, caller : CallerScope, notice : SubclassCallSite? = nil) : Bool
     current = type_of?(node)
     return false if current.nil?
     existing = @call_dispatch_targets[node]? || [] of DispatchTarget
@@ -9542,11 +9583,11 @@ pub class MainVisitor < TypeNodeHost
       refuse_call(node, "not ported: the call #{node.name} with a block #{late} (hosted semantic/call.cr Call#on_new_subclass)")
       return false
     end
-    # A late arm on a value narrowed to a generic class next to GD(Int32)'s generic superclass instance stays refused:
-    # hosted's dispatch drops the call for GD(Int32) there (NEEDS.md), so no output is hosted's to match. Without that
-    # narrowing (a plain call over Base+) hosted dispatches it right, and the port runs it.
-    if narrowed && (dropped = generic_sibling_drop(arms.as(Array(Match))))
-      refuse_call(node, "not ported: the call #{node.name} #{late}, narrowed to a generic class next to #{dropped.as(Type).full_name}'s superclass (hosted's dispatch drops the call for #{dropped.as(Type).full_name}; NEEDS.md)")
+    # Hosted looks a call on a generic class up again only when the generic class it observes gets a new instance; a
+    # type made after that has no arm of its own there (generic_notice_missed), so no output is hosted's to match.
+    if notice && (missed = generic_notice_missed(notice.as(SubclassCallSite).generic_receiver.as(Type), receiver, notice.as(SubclassCallSite).typed_at))
+      shown = missed.as(Type).full_name
+      refuse_call(node, "not ported: the call #{node.name} on #{notice.as(SubclassCallSite).generic_receiver.as(Type).full_name}, whose including type #{shown} is made after the call was typed and after the generic class hosted's lookup observes got its last instance (hosted semantic/call.cr Call#on_new_subclass never looks it up again, so its dispatch has no arm for #{shown}; NEEDS.md)")
       return false
     end
     # Targets are kept per owner below; arms that share an owner with different defs dispatch on an argument. The

@@ -443,8 +443,8 @@ body_prove prove_mutation "a dispatched call checks each arm's visibility" "$MAI
   '    return nil unless check_visibility(node, arm.definition, caller)' \
   '    nil' -- visibility_at_expected bodies_visibility_private_dispatch.iyi || status=1
 body_prove prove_mutation "a recalculated call keeps the scope it was written in" "$MAIN_VISITOR" \
-  '          if recalculate_subclass_call(site.call, site.receiver, nil, site.caller)' \
-  '          if recalculate_subclass_call(site.call, site.receiver, nil, caller_scope)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+  '          if recalculate_subclass_call(site.call, site.receiver, nil, site.caller, notices[site.call.object_id]?)' \
+  '          if recalculate_subclass_call(site.call, site.receiver, nil, caller_scope, notices[site.call.object_id]?)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
 body_prove prove_mutation "a block written outside a def is typed in its writer's scope" "$MAIN_VISITOR" \
   '      @scope = owner.scope' \
   '      @scope = owner.scope || @scope' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1

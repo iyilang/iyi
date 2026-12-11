@@ -1,7 +1,7 @@
-# `show` narrows `o` to the generic GB (`case o when GB`) and calls `o.name`, typed before pick makes
-# K (`K < GB(Int32)`) and GD(Int32) (`GD(T) < GB(T)`). Hosted prints `no k` and nothing for GD(Int32): its dispatch
-# drops the call there (NEEDS.md), so no output is hosted's to match and the port refuses it by name
-# (bench/selfhost_pipeline_exercise.sh).
+# `show` narrows `o` to the generic GB (`case o when GB`) and calls `o.name`, typed before pick makes GD(Int32)
+# (`GD(T) < GB(T)`) under the GB(Int32) that K (`K < GB(Int32)`) made before. GB gets no new instance after that, so
+# hosted's dispatch has no arm for GD(Int32): it prints `no k` and nothing for it (NEEDS.md). No output is hosted's
+# to match and the port refuses it by name (bench/selfhost_pipeline_exercise.sh).
 class Base
   def name : String
     "base"

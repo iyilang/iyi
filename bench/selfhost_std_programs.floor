@@ -48,7 +48,7 @@ bench/std_ini_exercise.iyi	passes
 bench/std_int_exercise.iyi	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered in this slice
 bench/std_io_exercise.iyi	passes
 bench/std_iterator_exercise.iyi	refused	Error: undefined constant U
-bench/std_json_exercise.iyi	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+bench/std_json_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union?' is not ported
 bench/std_kernel_exercise.iyi	passes
 bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
@@ -87,7 +87,7 @@ bench/std_signal_exercise.iyi	refused	iyi: panic: lower: visit(spawn classificat
 bench/std_slice_exercise.iyi	refused	iyi: panic: no overload matches 'Std::Slice::Slice.new' with types Int32, Int32
 bench/std_smtp_exercise.iyi	passes
 bench/std_sse_exercise.iyi	passes
-bench/std_static_array_exercise.iyi	refused	iyi: panic: expected argument #1 to 'Int32#<' to be Int32 or Int64 or UInt8 or UInt64 or Float64 or UInt16 or Int8 or Int16 or Int128 or UInt32 or UInt128 or Float32, not N
+bench/std_static_array_exercise.iyi	refused	iyi: panic: expected argument #1 to 'Int32#<' to be Float32, Float64, Int128, Int16, Int32, Int64, Int8, UInt128, UInt16, UInt32, UInt64 or UInt8, not N
 bench/std_steppable_exercise.iyi	refused	iyi: panic: no overload matches 'Bench::StdSteppableExercise::StepInt#step' with type
 bench/std_string_scanner_exercise.iyi	refused	iyi: panic: unsupported node: RegexLiteral
 bench/std_symbol_exercise.iyi	passes
@@ -99,7 +99,7 @@ bench/std_text_exercise.iyi	passes
 bench/std_text_scale_exercise.iyi	passes
 bench/std_time_exercise.iyi	passes
 bench/std_tls_exercise.iyi	refused	iyi: panic: expected argument #1 to 'Array(UInt8)#+' to be Array(UInt8), not Tuple(Array(UInt8), String, String, String)
-bench/std_toml_exercise.iyi	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+bench/std_toml_exercise.iyi	refused	Error: undefined constant T
 bench/std_tuple_exercise.iyi	refused	iyi: panic: no overload matches 'Tuple.new' with types Symbol, Symbol
 bench/std_udp_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_udp_exercise.iyi:147:5 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
 bench/std_unicode_exercise.iyi	passes
@@ -112,7 +112,7 @@ bench/std_websocket_exercise.iyi	refused	iyi: panic: not ported: variable 'chose
 bench/std_x509_exercise.iyi	passes
 bench/std_xml_exercise.iyi	refused	iyi: panic: undefined method 'initialize:encoding' for Object
 bench/std_xz_exercise.iyi	passes	without generated compression fixtures
-bench/std_yaml_exercise.iyi	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+bench/std_yaml_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#<<' is not ported
 bench/std_zip_exercise.iyi	refused	iyi: panic: undefined constant File::Info
 bench/std_zstd_exercise.iyi	passes	without generated compression fixtures
 bench/std_acme_exercise.iyi@linux-x86_64	passes
@@ -274,7 +274,7 @@ bench/std_ini_exercise.iyi@windows-x86_64	passes
 bench/std_int_exercise.iyi@windows-x86_64	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered for x86_64
 bench/std_io_exercise.iyi@windows-x86_64	passes
 bench/std_iterator_exercise.iyi@windows-x86_64	refused	Error: undefined constant U
-bench/std_json_exercise.iyi@windows-x86_64	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+bench/std_json_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union?' is not ported
 bench/std_kernel_exercise.iyi@windows-x86_64	passes
 bench/std_lazy_exercise.iyi@windows-x86_64	passes
 bench/std_levenshtein_exercise.iyi@windows-x86_64	passes
@@ -313,7 +313,7 @@ bench/std_signal_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(sp
 bench/std_slice_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Slice::Slice.new' with types Int32, Int32
 bench/std_smtp_exercise.iyi@windows-x86_64	passes
 bench/std_sse_exercise.iyi@windows-x86_64	passes
-bench/std_static_array_exercise.iyi@windows-x86_64	refused	iyi: panic: expected argument #1 to 'Int32#<' to be Int32 or Int64 or UInt8 or UInt64 or Float64 or UInt16 or Int8 or Int16 or Int128 or UInt32 or UInt128 or Float32, not N
+bench/std_static_array_exercise.iyi@windows-x86_64	refused	iyi: panic: expected argument #1 to 'Int32#<' to be Float32, Float64, Int128, Int16, Int32, Int64, Int8, UInt128, UInt16, UInt32, UInt64 or UInt8, not N
 bench/std_steppable_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Bench::StdSteppableExercise::StepInt#step' with type
 bench/std_string_scanner_exercise.iyi@windows-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
 bench/std_symbol_exercise.iyi@windows-x86_64	passes
@@ -325,7 +325,7 @@ bench/std_text_exercise.iyi@windows-x86_64	passes
 bench/std_text_scale_exercise.iyi@windows-x86_64	passes
 bench/std_time_exercise.iyi@windows-x86_64	passes
 bench/std_tls_exercise.iyi@windows-x86_64	refused	iyi: panic: expected argument #1 to 'Array(UInt8)#+' to be Array(UInt8), not Tuple(Array(UInt8), String, String, String)
-bench/std_toml_exercise.iyi@windows-x86_64	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+bench/std_toml_exercise.iyi@windows-x86_64	refused	Error: undefined constant T
 bench/std_tuple_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Tuple.new' with types Symbol, Symbol
 bench/std_udp_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_udp_exercise.iyi:147:5 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
 bench/std_unicode_exercise.iyi@windows-x86_64	passes
@@ -338,6 +338,6 @@ bench/std_websocket_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: 
 bench/std_x509_exercise.iyi@windows-x86_64	passes
 bench/std_xml_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined method 'initialize:encoding' for Object
 bench/std_xz_exercise.iyi@windows-x86_64	passes	without generated compression fixtures
-bench/std_yaml_exercise.iyi@windows-x86_64	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+bench/std_yaml_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#<<' is not ported
 bench/std_zip_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined constant File::Info
 bench/std_zstd_exercise.iyi@windows-x86_64	passes	without generated compression fixtures

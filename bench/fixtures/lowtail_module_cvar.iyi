@@ -6,6 +6,7 @@ class LtHolder
       3
     end
   end
+
   include Counter
 
   def self.go : Int32

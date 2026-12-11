@@ -95,7 +95,7 @@ src/compiler/loader.iyi 71
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 11
-src/compiler/lower/call.iyi 80
+src/compiler/lower/call.iyi 82
 src/compiler/lower/cast.iyi 49
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 35
@@ -113,17 +113,17 @@ src/compiler/lower/instance_var.iyi 18
 src/compiler/lower/layouts.iyi 21
 src/compiler/lower/locals.iyi 17
 # file shrank: the file holds 61 declarations and every one agrees; this row was 62 while the file held more
-src/compiler/lower/lower.iyi 62
+src/compiler/lower/lower.iyi 64
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 17
 src/compiler/lower/preempt.iyi 56
 # file shrank: the file holds 96 declarations and every one agrees; this row was 97 while the file held more
-src/compiler/lower/primitives.iyi 99
+src/compiler/lower/primitives.iyi 100
 # file shrank: the file holds 17 declarations and every one agrees; this row was 18 while the file held more
 src/compiler/lower/proc.iyi 17
 src/compiler/lower/program.iyi 60
 # file shrank: the file holds 4 declarations and every one agrees; this row was 10 while the file held more
-src/compiler/lower/symbols.iyi 4
+src/compiler/lower/symbols.iyi 5
 src/compiler/lower/type_id.iyi 31
 src/compiler/lower/typer.iyi 53
 src/compiler/lower/unions.iyi 4
@@ -150,7 +150,7 @@ src/compiler/native/amd64/asm.iyi 68
 src/compiler/native/amd64/encode.iyi 133
 src/compiler/native/amd64/encode_fn.iyi 35
 # file shrank: the file holds 187 declarations and every one agrees; this row was 188 while the file held more
-src/compiler/native/amd64/isel.iyi 187
+src/compiler/native/amd64/isel.iyi 188
 src/compiler/native/amd64/opcodes.iyi 101
 src/compiler/native/amd64/regs.iyi 40
 # file shrank: the file holds 18 declarations and every one agrees; this row was 19 while the file held more

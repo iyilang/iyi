@@ -94,7 +94,7 @@ src/compiler/loader.iyi 79
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 48
-src/compiler/lower/call.iyi 160
+src/compiler/lower/call.iyi 162
 src/compiler/lower/cast.iyi 88
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
 src/compiler/lower/class_var.iyi 71
@@ -113,17 +113,17 @@ src/compiler/lower/instance_var.iyi 42
 src/compiler/lower/layouts.iyi 30
 src/compiler/lower/locals.iyi 31
 # file shrank: the file holds 193 nodes and every one matches; this row was 194 while the file held more
-src/compiler/lower/lower.iyi 195
+src/compiler/lower/lower.iyi 197
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 31
 src/compiler/lower/preempt.iyi 75
 # file shrank: the file holds 154 nodes and every one matches; this row was 155 while the file held more
-src/compiler/lower/primitives.iyi 157
+src/compiler/lower/primitives.iyi 160
 # file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
 src/compiler/lower/proc.iyi 50
 src/compiler/lower/program.iyi 117
 # file shrank: the file holds 18 nodes and every one matches; this row was 25 while the file held more
-src/compiler/lower/symbols.iyi 18
+src/compiler/lower/symbols.iyi 19
 src/compiler/lower/type_id.iyi 32
 src/compiler/lower/typer.iyi 64
 src/compiler/lower/unions.iyi 7
@@ -150,7 +150,7 @@ src/compiler/native/amd64/asm.iyi 70
 src/compiler/native/amd64/encode.iyi 135
 src/compiler/native/amd64/encode_fn.iyi 49
 # file shrank: the file holds 218 nodes and every one matches; this row was 219 while the file held more
-src/compiler/native/amd64/isel.iyi 218
+src/compiler/native/amd64/isel.iyi 219
 src/compiler/native/amd64/opcodes.iyi 18
 src/compiler/native/amd64/regs.iyi 39
 # file shrank: the file holds 36 nodes and every one matches; this row was 37 while the file held more

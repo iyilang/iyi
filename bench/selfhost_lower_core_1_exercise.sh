@@ -76,8 +76,6 @@ echo "== 2. Each fixture: the hosted module against the port's lowering"
 passed=0
 # Fixtures whose modules differ from the hosted one for reasons named in NEEDS.md
 # wait by name; the gate fails if one starts to match.
-# The pointer-union fixture's allocator also differs in its metaclass type-id load;
-# its hosted symbol and the naming mutation are checked independently below.
 # lower_abstract_def_implemented differs in two symbol names only (NEEDS.md, lowering
 # core: the default new of a subclass of a generic instance, and splat parameter names).
 # lower_string_nonascii left the list when the IR parser read a quoted name's `\HH` as one byte.
@@ -88,7 +86,7 @@ passed=0
 # hosted virtual type (NEEDS.md, lowering core).
 # lower_generic_merge_struct_pair runs equal (pipeline exit 149) but its __crystal_main tests the `PS+` members in
 # another order and declares two type-id constants in another order (NEEDS.md, lowering core).
-KNOWN_DIVERGED="lower_name_pointer_union lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_generic_merge_struct_pair"
+KNOWN_DIVERGED="lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_generic_merge_struct_pair"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.

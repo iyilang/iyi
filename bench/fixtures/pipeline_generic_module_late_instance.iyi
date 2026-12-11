@@ -1,0 +1,46 @@
+# A Base+ narrowed by a module that a generic class includes stays a union of its members (hosted
+# lookup_matches_in(UnionType)), Gb(Int32) and Gb(Int64) among them. Gb(Int16), made after `o.nm` is typed, adds its
+# arm to the call (hosted Call#on_new_subclass); merged into Base+ instead, the call would be looked up again on Base,
+# which lacks `nm`. Marks: `nm` per narrowed value, then the late instance's; hosted exits with the status in
+# bench/selfhost_pipeline_exercise.sh (4k).
+@[Unsafe("calls C exit to report the tests")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+module Named(T)
+  def nm : Int32
+    2
+  end
+end
+
+class Base
+end
+
+class Gb(T) < Base
+  include Named(T)
+end
+
+class Pl < Base
+end
+
+def pick(i : Int32) : Base
+  if i == 0
+    Gb(Int32).new
+  elsif i == 1
+    Gb(Int64).new
+  else
+    Pl.new
+  end
+end
+
+h = 0
+i = 0
+while i < 3
+  o = pick(i)
+  h = h &* 3 &+ (o.is_a?(Named) ? o.nm : 0)
+  i = i &+ 1
+end
+late = Gb(Int16).new
+h = h &* 3 &+ late.nm
+LibC.exit(h & 255)

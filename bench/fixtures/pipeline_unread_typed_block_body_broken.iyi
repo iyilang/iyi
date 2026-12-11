@@ -1,0 +1,6 @@
+# Broken: the block's parameter is an Int32, which has no `zork`, though the def never reads its block.
+def typed(&block : Int32 -> Int32) : Int32
+  1
+end
+
+puts typed { |a| a.zork }

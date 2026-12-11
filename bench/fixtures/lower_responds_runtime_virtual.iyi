@@ -1,0 +1,27 @@
+# Only the subclass `Leaf` defines `available`: the hosted compiler matches the receiver's type id at
+# run time against the subclasses that answer (codegen.cr: visit(RespondsTo), codegen_type_filter;
+# VirtualTypeLookup#filter_by_responds_to), and the test narrows `value` to Leaf in its branch.
+@[Unsafe("declares the external process exit")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Plain
+end
+
+class Leaf < Plain
+  def available : Bool
+    true
+  end
+end
+
+def pick(flag : Bool) : Plain
+  flag ? Leaf.new : Plain.new
+end
+
+value = pick(true)
+answered = value.responds_to?(:available)
+if value.responds_to?(:available)
+  LibC.exit(value.available && answered ? 0 : 2)
+end
+LibC.exit(1)

@@ -1,10 +1,11 @@
 module compiler/semantic/closures
 
-import compiler/syntax/ast::{ASTNode, Assign, Block, Break, Call, Def, InstanceVar, Next, NodeMap, ProcLiteral, Return, Self, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, Assign, Block, Break, Call, Def, FunDef, InstanceVar, Next, NodeMap, ProcLiteral, Return, Self, TypeDeclaration, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
+import compiler/types/types::{ProcInstanceType}
+import compiler/types/merge::{TypeMerge}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/types/unification::{TypeUnification}
 
 pub enum FrameKind
   Program
@@ -27,16 +28,32 @@ pub class ClosureBinding
   getter variable : ClosureVar
   property captured : Bool = false
   getter assigned_types : Array(Type)
+  # The types the variable's reads were given, each once: the scope's and ordinary closures' (read_types), and those
+  # inside a `defer` cleanup proc of a variable from outside it (defer_read_types, hosted iyi_defer_read?).
+  getter read_types : Array(Type)
+  getter defer_read_types : Array(Type)
+  # An ordinary proc or captured block closes over the variable, not only `defer` cleanups (hosted
+  # MetaVar#iyi_defer_only? is false).
+  property ordinary : Bool = false
 
   def initialize(@variable : ClosureVar)
     @assigned_types = [@variable.type] of Type
+    @read_types = [] of Type
+    @defer_read_types = [] of Type
   end
 
+  # The variable's type is the merge of its assignments the typing pass uses (program.type_merge), so a union
+  # assigned one of its own members stays that union, `(Int32 | Nil)`, not `((Int32 | Nil) | Int32)`.
   def record_type(type : Type, program : SemanticProgram) : Nil
     unless @assigned_types.any? { |item| item.full_name == type.full_name }
       @assigned_types << type
-      @variable.type = TypeUnification.union_of(program, @assigned_types)
+      @variable.type = program.type_merge(@assigned_types)
     end
+  end
+
+  def record_read(type : Type, cleanup : Bool) : Nil
+    reads = cleanup ? @defer_read_types : @read_types
+    reads << type unless reads.any? { |item| item.full_name == type.full_name }
   end
 end
 
@@ -47,15 +64,37 @@ pub class ClosureFrame
   getter closured : Array(ClosureVar)
   property closure : Bool = false
   property self_closured : Bool = false
-  getter bindings : Array(ClosureBinding)
+  getter depth : Int32
+  @bindings : Array(ClosureBinding)
+  @first_index : Hash(String, Int32)
   getter errors : Array(String)
   property generated : Bool = false
   property self_type : Type? = nil
+  # Why the port refuses this frame's closures (see finish), or nil.
+  getter refusal : String? = nil
 
   def initialize(@kind : FrameKind, @node : ASTNode, @parent : ClosureFrame?)
     @closured = [] of ClosureVar
     @bindings = [] of ClosureBinding
+    @first_index = Hash(String, Int32).new
     @errors = [] of String
+    @depth = 0
+    if parent = @parent
+      @depth = parent.depth + 1
+    end
+  end
+
+  # Binds a local in this frame. The first binding of a name is the one local? finds.
+  def bind(binding : ClosureBinding) : ClosureBinding
+    name = binding.variable.name
+    @first_index[name] = @bindings.size unless @first_index.has_key?(name)
+    @bindings << binding
+    binding
+  end
+
+  # The index in this frame's bindings of the first binding of `name`, or nil.
+  def first_index?(name : String) : Int32?
+    @first_index[name]?
   end
 
   def closured?(name : String) : Bool
@@ -63,7 +102,10 @@ pub class ClosureFrame
   end
 
   def local?(name : String) : ClosureBinding?
-    @bindings.find { |v| v.variable.name == name }
+    if index = @first_index[name]?
+      return @bindings[index]
+    end
+    nil
   end
 
   def resolve?(name : String) : ClosureBinding?
@@ -76,32 +118,76 @@ pub class ClosureFrame
     nil
   end
 
-  # Hosted duplicates the visible hash, so a shadowing parameter retains its
-  # outer name's position rather than its position in the parameter list.
-  def visible_names : Array(String)
-    names = if parent = @parent
-              parent.visible_names
-            else
-              [] of String
-            end
-    @bindings.each do |binding|
-      names << binding.variable.name unless names.includes?(binding.variable.name)
-    end
-    names
-  end
-
-  def finish : Nil
+  # Hosted check_mutably_closured (main_visitor.cr 4180-4190): once a captured variable is assigned inside a
+  # closure, after it was captured, or in a loop, every read of it, before and after, takes the union of all
+  # its assignments. The port types each read by the flow instead; where one read's type differs from that
+  # union, it refuses rather than read the closure's slot as the wrong type. A variable only `defer` cleanups close
+  # over (MetaVar#iyi_defer_only?) keeps the scope's narrowing, since a cleanup runs as the scope is left: only the
+  # cleanups' own reads take the union, and the scope's reads, flow-typed as hosted's, read the slot as a narrowed
+  # local reads its union. That union is hosted's meta var type: the members of every assignment combined
+  # (Program#combined_union_of), so `(GMeta | Ty+ | Nil)`, assigned once or with `nil`, is `(Ty+ | Nil)`, the
+  # subclass folded into the virtual type above it. A read an `if` left at the unfolded union is then refused.
+  def finish(program : SemanticProgram) : Nil
     @closured.clear
-    visible_names.each do |name|
-      binding = local?(name)
-      next unless binding
+    visible_bindings.each do |binding|
+      name = binding.variable.name
       if binding.captured
         @closured << binding.variable
         if binding.assigned_types.size > 1
           @errors << "closured variable #{binding.variable.name} assigned values of more than one type"
         end
+        if binding.variable.mutably && @refusal.nil?
+          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.assigned_types))
+          whole = binding.variable.type.full_name
+          odd = binding.defer_read_types.find { |type| type.full_name != whole }
+          if odd.nil? && binding.ordinary
+            odd = binding.read_types.find { |type| type.full_name != whole }
+          end
+          if odd
+            @refusal = "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again; hosted types every read of it as #{whole}, the port typed one as #{odd.full_name} (hosted check_mutably_closured)"
+          end
+        end
       end
     end
+  end
+
+  # This frame's bindings, the first of each name, in the order of hosted's visible hash. Hosted duplicates the
+  # parent's hash, so a name keeps the position its outermost binding gave it (a shadowing parameter retains its
+  # outer name's position rather than its position in the parameter list), and the names new to this frame follow
+  # in the order they were bound: the order is the outermost binding frame's depth, then the name's first index
+  # there. Only the shadowing names need placing, so the parents' names are never listed.
+  def visible_bindings : Array(ClosureBinding)
+    ordered = [] of ClosureBinding
+    outer_depths = [] of Int32
+    outer_indexes = [] of Int32
+    own = [] of ClosureBinding
+    @bindings.each_with_index do |binding, index|
+      name = binding.variable.name
+      next unless @first_index[name]? == index
+      depth = -1
+      at = -1
+      frame = @parent
+      while current = frame
+        if found = current.first_index?(name)
+          depth = current.depth
+          at = found
+        end
+        frame = current.parent
+      end
+      if depth < 0
+        own << binding
+      else
+        slot = outer_depths.size
+        while slot > 0 && (outer_depths[slot - 1] > depth || (outer_depths[slot - 1] == depth && outer_indexes[slot - 1] > at))
+          slot = slot - 1
+        end
+        outer_depths.insert(slot, depth)
+        outer_indexes.insert(slot, at)
+        ordered.insert(slot, binding)
+      end
+    end
+    own.each { |binding| ordered << binding }
+    ordered
   end
 end
 
@@ -161,26 +247,66 @@ pub class ClosureWalk < Visitor
     false
   end
 
+  # A fun's body has locals of its own (hosted visit(FunDef), main_visitor.cr 2368-2389: a new MainVisitor with fresh
+  # vars), and emit_fun_def walks it in a ClosureFacts of its own. Walked here, a fun body's locals (the prelude's
+  # runtime funs assign `result`) became the program's, and a proc literal's own `result` captured them.
+  def visit(node : FunDef) : Bool
+    false
+  end
+
   def visit(node : Assign) : Bool
     node.value.accept(self)
     target = node.target
     if target.is_a?(Var)
       variable = target.as(Var)
-      binding = @frame.resolve?(variable.name)
-      if binding
-        if type = @visitor.type_of?(node.value)
-          binding.record_type(type, @visitor.program)
-        end
-        binding.variable.mutably = true if @inside_while
-        capture(variable.name, true)
-      elsif type = @visitor.type_of?(variable) || @visitor.type_of?(node.value)
-        @frame.bindings << ClosureBinding.new(ClosureVar.new(variable.name, type))
-        @frame.bindings.last.variable.mutably = true if @inside_while
-      end
+      bind_local(variable.name, @visitor.type_of?(node.value), @visitor.type_of?(variable) || @visitor.type_of?(node.value))
     else
       target.accept(self)
     end
     false
+  end
+
+  # A local declared with a type binds in its frame as an assignment does (hosted visit(TypeDeclaration) and
+  # visit(UninitializedVar) declare the meta var in the scope). Unbound, a proc's write to the name made a local of
+  # the proc's own, and the declared variable never saw it. Its type is the value's: hosted's meta var holds every
+  # value the scope assigns, which the declared type only bounds; a proc value of the declared proc type takes that
+  # type (restrict_type_to_freeze_type), as one with no value does.
+  def visit(node : TypeDeclaration) : Bool
+    var_node = node.var
+    return true unless var_node.is_a?(Var)
+    variable = var_node.as(Var)
+    declared = @visitor.type_of?(variable)
+    if value = node.value
+      value.accept(self)
+      value_type = @visitor.type_of?(value)
+      value_type = declared if value_type.is_a?(ProcInstanceType) && declared.is_a?(ProcInstanceType)
+      bind_local(variable.name, value_type, value_type || declared)
+    else
+      bind_local(variable.name, nil, declared)
+    end
+    false
+  end
+
+  def visit(node : UninitializedVar) : Bool
+    var_node = node.var
+    return true unless var_node.is_a?(Var)
+    bind_local(var_node.as(Var).name, nil, @visitor.type_of?(var_node))
+    false
+  end
+
+  # An assignment to a name the frame chain binds records the value's type and captures it where an outer frame owns
+  # it; a new name binds in this frame with type `fresh`.
+  def bind_local(name : String, value : Type?, fresh : Type?) : Nil
+    if binding = @frame.resolve?(name)
+      if type = value
+        binding.record_type(type, @visitor.program)
+      end
+      binding.variable.mutably = true if @inside_while
+      capture(name, true)
+    elsif type = fresh
+      bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))
+      bound.variable.mutably = true if @inside_while
+    end
   end
 
   def visit(node : While) : Bool
@@ -224,7 +350,7 @@ pub class ClosureWalk < Visitor
     if node.name == "self"
       capture_self
     else
-      capture(node.name, false)
+      capture(node.name, false, @visitor.type_of?(node))
     end
     false
   end
@@ -263,21 +389,30 @@ pub class ClosureWalk < Visitor
     end
   end
 
-  def capture(name : String, assignment : Bool) : Nil
+  # `read` is the type a read of the variable was given (nil for an assignment or an untyped read).
+  def capture(name : String, assignment : Bool, read : Type? = nil) : Nil
     return if name == "self"
     owner : ClosureFrame? = @frame
     while current = owner
       if binding = current.local?(name)
         reader_context = closure_context(@frame)
         owner_context = closure_context(current)
+        crossing = reader_context.node.node_id != owner_context.node.node_id
+        # A cleanup's read of a declared local the typing pass gave its meta var's type (MainVisitor#defer_reads) is
+        # hosted's, and a narrower one there is the cleanup's own narrowing or assignment (hosted iyi_defer_entries).
+        if (read_type = read) && !bound_cleanup_read?(reader_context, name)
+          binding.record_read(read_type, crossing && cleanup?(reader_context))
+        end
         binding.variable.mutably = true if assignment && @frame.kind == FrameKind::Block && @frame.node.node_id != current.node.node_id
-        if reader_context.node.node_id != owner_context.node.node_id
+        if crossing
           binding.captured = true
           binding.variable.mutably = true if assignment
           context : ClosureFrame? = @frame
           while part = context
             break if part.node.node_id == owner_context.node.node_id
             part.closure = true if part.kind == FrameKind::Proc
+            # Hosted mark_as_closured's `by_defer`: every proc on the way is a `defer`'s cleanup.
+            binding.ordinary = true if part.kind == FrameKind::Proc && !cleanup?(part)
             context = part.parent
           end
         elsif assignment && binding.captured
@@ -287,6 +422,19 @@ pub class ClosureWalk < Visitor
       end
       owner = current.parent
     end
+  end
+
+  # A `defer`'s cleanup proc (Def#iyi_defer?, made by Normalizer#apply_defers).
+  def cleanup?(frame : ClosureFrame) : Bool
+    frame.kind == FrameKind::Proc && frame.node.as(Def).iyi_defer?
+  end
+
+  def bound_cleanup_read?(reader : ClosureFrame, name : String) : Bool
+    return false unless cleanup?(reader)
+    if reads = @visitor.defer_reads[reader.node]?
+      return reads.includes?(name)
+    end
+    false
   end
 
   def closure_context(frame : ClosureFrame) : ClosureFrame
@@ -302,7 +450,7 @@ pub class ClosureWalk < Visitor
   def visit(node : Block) : Bool
     if literal = node.fun_literal
       if @visitor.type_of?(node) || @visitor.type_of?(node.body)
-        @facts.add_frame(FrameKind::Block, node, @frame).finish
+        @facts.add_frame(FrameKind::Block, node, @frame).finish(@visitor.program)
       end
       literal.accept(self)
       return false
@@ -311,11 +459,11 @@ pub class ClosureWalk < Visitor
     frame = @facts.add_frame(FrameKind::Block, node, @frame)
     node.args.each do |arg|
       if type = @visitor.type_of?(arg)
-        frame.bindings << ClosureBinding.new(ClosureVar.new(arg.name, type))
+        frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
     node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @inside_while))
-    frame.finish
+    frame.finish(@visitor.program)
     false
   end
 
@@ -325,11 +473,11 @@ pub class ClosureWalk < Visitor
     refuse_inside_proc("nested proc literal", false)
     proc_def.args.each do |arg|
       if type = @visitor.type_of?(arg)
-        frame.bindings << ClosureBinding.new(ClosureVar.new(arg.name, type))
+        frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
     proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @inside_while))
-    frame.finish
+    frame.finish(@visitor.program)
     false
   end
 end
@@ -371,16 +519,16 @@ pub class ClosureFacts
     end
     def_node.args.each do |arg|
       if type = @visitor.type_of?(arg)
-        frame.bindings << ClosureBinding.new(ClosureVar.new(arg.name, type))
+        frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
     if block_arg = def_node.block_arg
       if type = @visitor.type_of?(block_arg)
-        frame.bindings << ClosureBinding.new(ClosureVar.new(block_arg.name, type))
+        frame.bind(ClosureBinding.new(ClosureVar.new(block_arg.name, type)))
       end
     end
     def_node.body.accept(ClosureWalk.new(self, @visitor, frame))
-    frame.finish
+    frame.finish(@visitor.program)
     frame
   end
 
@@ -390,12 +538,22 @@ pub class ClosureFacts
     end
     frame = add_frame(FrameKind::Program, root, nil)
     root.accept(ClosureWalk.new(self, @visitor, frame))
-    frame.finish
+    frame.finish(@visitor.program)
     frame
   end
 
   def frame?(node : ASTNode) : ClosureFrame?
     @frames[node]?
+  end
+
+  # The first refusal a walked frame recorded (ClosureFrame#finish), or nil.
+  def refusal : String?
+    @ordered.each do |frame|
+      if reason = frame.refusal
+        return reason
+      end
+    end
+    nil
   end
 
   def visible_closured?(proc_def : Def, name : String) : Bool

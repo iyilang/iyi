@@ -1,0 +1,34 @@
+# A def whose body is a type test of its argument is inlined where this instance's types decide the test (hosted
+# cleanup folds `other.is_a?(Nop)` to `false` for a Path and to `true` for a Nop, and try_inline_call inlines the
+# literal), so `same?<Path>` and `same?<Nop>` define no function. With a Node+ argument the value decides, and
+# `same?<Node+>` is a function.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract class Node
+end
+
+class Nop < Node
+  def same?(other : Node) : Bool
+    other.is_a?(Nop)
+  end
+end
+
+class Path < Node
+end
+
+class Holder
+  def initialize(@node : Node)
+  end
+
+  def node : Node
+    @node
+  end
+end
+
+probe = Nop.new
+a = probe.same?(Path.new)
+b = probe.same?(Nop.new)
+c = probe.same?(Holder.new(Path.new).node)
+LibC.exit(a || !b || c ? 1 : 0)

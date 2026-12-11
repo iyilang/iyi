@@ -43,12 +43,13 @@ import compiler/lower/context::{Lowerer}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/lower/lower::{codegen_program, emit_probe_well_known, lower_def_probe}
 import compiler/lower/primitives::{primitive_name}
-import compiler/lower/fun::{mangled_name, next_depth, private_scope_name, safe_mangling, discard_probe_functions}
+import compiler/lower/fun::{mangled_name, metaclass_class_owner, next_depth, private_scope_name, safe_mangling, discard_probe_functions}
 import compiler/lower/call::{import_libraries_only?}
 import compiler/native/link/pe_imports::{pe_floor_dlls}
 import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects, libsystem_library?, elf_program?}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}
+import compiler/native/link/libc_link::{shell_words}
 import compiler/backend/native::{NativeBackend}
 import std/file
 import std/dir::{Dir}
@@ -142,6 +143,9 @@ def validate_aliases(program : SemanticProgram, root : NamedType, seen : Set(UIn
           program.current_imports = program.file_imports[filename]? || program.file_imports[normalize_path(filename)]? || saved
         end
       end
+      if message = program.not_generic_error?(written.value, written.namespace || program)
+        raise message
+      end
       program.remove_alias(written)
       program.current_imports = saved
     elsif type.is_a?(NamedType)
@@ -200,26 +204,42 @@ end
 # for every used lib whether or not a call of it is lowered: the native linker takes none of them. A library
 # libSystem already is (`c`, `m`, `pthread`, `dl`, `System`) loads nothing more; any other is refused by name, the
 # first on hosted's link line, because the native linker links no library but libSystem. A framework is loaded on
-# darwin, where the linker refuses one the native floor does not provide, and is refused by name on x86_64 Linux,
-# whose executable is static. The linker orders what it loads by the first import bound to each, so the order shows
-# only in which name a refusal names. On an MSVC target a library is a DLL: one of the floor's
-# (native/link/pe_imports.iyi `pe_floor_dlls`, kernel32 and the like) loads nothing more, as the PE linker binds each
-# import by its own table; any other is refused by name.
+# darwin, where the linker refuses one the native floor does not provide, and is refused by name on x86_64 Linux.
+# The linker orders what it loads by the first import bound to each, so the order shows only in which name a refusal
+# names. On an MSVC target a library is a DLL: one of the floor's (native/link/pe_imports.iyi `pe_floor_dlls`,
+# kernel32 and the like) loads nothing more, as the PE linker binds each import by its own table; any other is
+# refused by name. On x86_64 Linux a lib's ldflags (split into words as the shell splits hosted's line,
+# native/link/libc_link.iyi `shell_words`, or refused by its reason) and then its library as `-l` go on the link line
+# in hosted's order; a library beyond libc's own, or ldflags, make the program one that links libc (native/driver.iyi
+# `link_native_objects`), and so does `thread_call`, the first `pthread_` function the program's own code calls
+# (SemanticProgram#iyi_libc_thread_call), since the C subset's thread functions serve only the runtime's threads.
+# `iyi_funs` names the program's top-level `fun`s with a body: iyi code, which the link never takes for C.
 # Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
-pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord)) : String?
+pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil, iyi_funs : Array(String) = [] of String) : String?
   msvc = mod.target.msvc?
+  elf = elf_program?(mod)
   frameworks = [] of String
+  link_args = [] of String
   i = annotations.size - 1
   while i >= 0
     ann = annotations[i]
-    if argument = unported_link_argument(ann, msvc)
+    if argument = unported_link_argument(ann, msvc, elf)
       return "the program links with #{argument}, and the native linker takes no ldflags, pkg_config, dll or static"
+    end
+    if elf
+      if flags = ann.ldflags
+        words = shell_words(flags)
+        return "the program links with ldflags: #{flags.inspect}, which is refused: #{words.as(String)}" if words.is_a?(String)
+        words.as(Array(String)).each { |flag| link_args << flag }
+      end
     end
     if library = ann.library
       if msvc
         unless pe_floor_dlls.includes?("#{library.downcase}.dll")
           return "the program links the library #{library}, and the native linker links no DLL but the floor's (#{pe_floor_dlls.join(", ")})"
         end
+      elsif elf
+        link_args << "-l#{library}"
       elsif !libsystem_library?(library)
         return "the program links the library #{library}, and the native linker links no library but libSystem"
       end
@@ -229,10 +249,10 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
     end
     i -= 1
   end
-  if elf_program?(mod) && !frameworks.empty?
-    return "the program links the framework #{frameworks[0]}, and an x86_64 Linux program links none: it is a static executable with no libc"
+  if elf && !frameworks.empty?
+    return "the program links the framework #{frameworks[0]}, and an x86_64 Linux program links none"
   end
-  result = link_native_objects(mod, objects, identifier, frameworks)
+  result = link_native_objects(mod, objects, identifier, frameworks, link_args, thread_call, iyi_funs)
   return result.as(String) if result.is_a?(String)
   image = result.as(LinkedImage)
   # Create a fresh inode in the output directory. A previously executed inode
@@ -250,10 +270,11 @@ end
 
 # The first of a `@[Link]` annotation's `ldflags:`, `pkg_config:`, `dll:` and `static:` it carries, as written, or nil.
 # An MSVC target's `ldflags:` that only names import libraries (call.iyi `import_libraries_only?`, the prelude LibC's
-# C runtime) is not one: the native PE linker binds each import by its own table and reads no library.
-def unported_link_argument(ann : LinkAnnotationRecord, msvc : Bool) : String?
+# C runtime) is not one: the native PE linker binds each import by its own table and reads no library. An x86_64
+# Linux program's ldflags are not one either: they go on its libc link line (link_program).
+def unported_link_argument(ann : LinkAnnotationRecord, msvc : Bool, elf : Bool) : String?
   if flags = ann.ldflags
-    return "ldflags: #{flags.inspect}" unless msvc && import_libraries_only?(flags)
+    return "ldflags: #{flags.inspect}" unless elf || (msvc && import_libraries_only?(flags))
   end
   if name = ann.pkg_config
     return "pkg_config: #{name.inspect}"
@@ -700,7 +721,7 @@ pub def lowering_table(typed : TypedProgram, triple : String, root : String, nam
         class_owner : Type? = nil
         if st = self_for
           if st.is_a?(MetaclassType) && !st.is_a?(GenericClassInstanceMetaclassType)
-            class_owner = st.as(MetaclassType).instance_type
+            class_owner = metaclass_class_owner(st.as(MetaclassType))
             self_for = nil
           end
         end

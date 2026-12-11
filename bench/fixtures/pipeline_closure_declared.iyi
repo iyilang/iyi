@@ -1,0 +1,13 @@
+# Declared locals a proc literal writes. Hosted binds a declaration to its meta var, whose type is the union of the
+# values the scope and its closures assign, which the declared type only bounds: every read of `wide` lacks the Nil
+# and of `three` the Bool and Nil their declarations allow, and `[x].class` names that union.
+wide : Int32 | String | Nil = 1
+pwide = -> { wide = "s" }
+puts [wide].class
+pwide.call
+puts wide
+three : Int32 | String | Float64 | Bool | Nil = 1
+pthree = -> { three = "s"; three = 2.5 }
+puts [three].class
+pthree.call
+puts three

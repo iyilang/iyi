@@ -1,0 +1,8 @@
+# Broken: the generated `new` yields to the initialize's unread typed block parameter, whose output is Int32.
+class Counter
+  def initialize(&block : Int32 -> Int32)
+  end
+end
+
+Counter.new { |a| "s" }
+puts 1

@@ -246,6 +246,17 @@ $ScriptRoot = Split-Path -Path $ScriptPath -Parent
 $CrystalRoot = Split-Path -Path $ScriptRoot -Parent
 $CrystalDir = "$CrystalRoot\.build"
 
+if (Test-Path -LiteralPath "$CrystalRoot/crystal-upstream.lock" -PathType Leaf) {
+    Push-Location -LiteralPath $CrystalRoot
+    try {
+        $UpstreamScript = "$($CrystalRoot.Replace('\', '/'))/scripts/crystal-upstream.sh"
+        & git -c 'alias.crystal-upstream=!sh' crystal-upstream $UpstreamScript ensure | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+    } finally {
+        Pop-Location
+    }
+}
+
 Invoke-WithEnvironment @{
     CRYSTAL_PATH = if ($env:CRYSTAL_PATH) { $env:CRYSTAL_PATH } else { "lib;$CrystalRoot\src" }
     CRYSTAL_HAS_WRAPPER = "true"

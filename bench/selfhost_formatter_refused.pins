@@ -35,6 +35,7 @@ bench/fixtures/lower_name_splat_owner.iyi
 bench/fixtures/lower_out.iyi
 bench/fixtures/lownaked_return.iyi
 bench/fixtures/lowprim_tuple_narrowed.iyi
+bench/fixtures/macro_array_sort_by.iyi
 bench/fixtures/macro_fresh_scope.iyi
 bench/fixtures/macro_fresh_vars.iyi
 bench/fixtures/macro_typenode_size.iyi
@@ -63,8 +64,12 @@ bench/fixtures/native_cg/asm_tied.iyi
 bench/fixtures/native_cg/asm_yield.iyi
 bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
+bench/fixtures/pipeline_generic_merge_narrow.iyi
 bench/fixtures/pipeline_import_shorthand.iyi
 bench/fixtures/pipeline_macro_local_declared.iyi
+bench/fixtures/pipeline_unread_typed_block.iyi
+bench/fixtures/pipeline_unread_typed_block_splat_arity_broken.iyi
+bench/fixtures/pipeline_unread_typed_block_splat_broken.iyi
 bench/fixtures/pipeline_unsafe_asm.iyi
 bench/fixtures/sem_bodies_derive_types.iyi
 bench/fixtures/sem_bodies_ensure.iyi

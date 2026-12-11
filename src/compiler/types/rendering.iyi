@@ -45,6 +45,8 @@ pub class TypeRenderer
 
     if type.is_a?(MetaclassType)
       mt = type.as(MetaclassType)
+      # Class is Object's metaclass under its own name (hosted program.cr 1551 names it "Class").
+      return "Class" if mt.full_name == "Class"
       return "#{render(mt.instance_type, skip_union_parens: false, generic_args: generic_args, codegen: codegen)}.class"
     end
 

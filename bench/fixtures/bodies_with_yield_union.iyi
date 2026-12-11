@@ -1,0 +1,20 @@
+# A with ... yield whose scope is a union: hosted's lookup finds no def on a union (call.cr:285
+# lookup_matches_with_scope_in), so `v` falls back to the block's own scope, which has none, and both refuse it.
+class TcWyUa
+  def v : Int32
+    1
+  end
+end
+
+class TcWyUb
+  def v : Int32
+    2
+  end
+end
+
+def tc_wy_union(c : Bool, &) : Int32
+  x = c ? TcWyUa.new : TcWyUb.new
+  with x yield
+end
+
+puts tc_wy_union(true) { v }

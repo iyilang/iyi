@@ -1,0 +1,40 @@
+# A forwarding callee's inner call binds nothing for a narrowed-out block, but its code after the call is still typed: hosted refuses `n.nope`.
+abstract class DrefTy
+end
+
+class DrefMod < DrefTy
+  def v : Int32
+    1
+  end
+end
+
+class DrefMod2 < DrefMod
+end
+
+class DrefUnres < DrefTy
+  def v : Int32
+    9
+  end
+end
+
+def dref_pick(n : Int32) : DrefMod
+  n > 5 ? DrefMod2.new : DrefMod.new
+end
+
+def dref_y(n : Int32, &)
+  yield n
+end
+
+def dref_fwd(n : Int32, &)
+  dref_y(n) { |i| yield i + 1 }
+  n.nope
+end
+
+def dref_f(t : DrefTy)
+  if t.is_a?(DrefUnres)
+    dref_fwd(1) { |i| t.v + i }
+  end
+  5
+end
+
+puts dref_f(dref_pick(3))

@@ -1,0 +1,31 @@
+# `self` in a splatted generic restriction (`Tuple(self, *U)`) of a macro def, called on a Base+ receiver. Hosted
+# copies the def onto Kid and reads `self` there as Base (method_lookup.cr 534-541, 566), so `{Base.new, 1}` matches
+# for both receivers and the copies answer their names' sizes: Base 4, Kid 3, 43. Read as the copy's owner, `self` is
+# Kid, the tuple does not match on Kid, and the other overload answers 9: 49 (bench/selfhost_pipeline_exercise.sh, 4k).
+@[Unsafe("calls C exit to report the overloads")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Base
+  def tag(x : Tuple(self, *U)) : Int32 forall U
+    {{ @type.name.size }}
+  end
+
+  def tag(x) : Int32
+    9
+  end
+end
+
+class Kid < Base
+end
+
+def pick(i : Int32) : Base
+  if i == 0
+    Base.new
+  else
+    Kid.new
+  end
+end
+
+LibC.exit(pick(0).tag({Base.new, 1}) &* 10 &+ pick(1).tag({Base.new, 1}))

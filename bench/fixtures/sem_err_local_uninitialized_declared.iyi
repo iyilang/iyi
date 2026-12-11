@@ -1,0 +1,6 @@
+@[Unsafe("declares an uninitialized local")]
+lib LibC
+end
+
+x : Int64
+x = uninitialized Int32

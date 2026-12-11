@@ -1,0 +1,31 @@
+# `Gen(Int32)`, `GKid(Int32)` (`class GKid(T) < Gen(T)`) and `Plain` (`class Plain < Gen(Int32)`) merge into
+# `Gen(Int32)+`, as hosted (type_merge.cr). The port merged the first two into a union and Plain into the generic
+# class Gen, and the call on the merge built an executable that died with an illegal instruction. Only Gen defines
+# `tag`: every arm reaches it. Exit 7 + 7 + 7 = 21 (bench/selfhost_pipeline_exercise.sh).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Gen(T)
+  def tag : Int32
+    7
+  end
+end
+
+class GKid(T) < Gen(T)
+end
+
+class Plain < Gen(Int32)
+end
+
+def gp(a : Bool, b : Bool)
+  if a
+    Gen(Int32).new
+  elsif b
+    GKid(Int32).new
+  else
+    Plain.new
+  end
+end
+
+LibC.exit(gp(true, false).tag &+ gp(false, true).tag &+ gp(false, false).tag)

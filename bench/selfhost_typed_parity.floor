@@ -3,7 +3,7 @@
 samples/iyi/basics.iyi 327
 samples/iyi/calc.iyi 30
 samples/iyi/collections.iyi 548
-samples/iyi/config.iyi 48
+samples/iyi/config.iyi 52
 samples/iyi/cores.iyi 319
 samples/iyi/derive.iyi 47
 samples/iyi/enums.iyi 157
@@ -12,7 +12,7 @@ samples/iyi/files.iyi 46
 samples/iyi/format.iyi 115
 samples/iyi/formatting.iyi 85
 samples/iyi/generics.iyi 114
-samples/iyi/grid.iyi 129
+samples/iyi/grid.iyi 143
 samples/iyi/hello.iyi 54
 samples/iyi/immutable.iyi 375
 samples/iyi/init_order.iyi 10
@@ -33,9 +33,11 @@ src/compiler/artifact/iyimod.iyi 424
 src/compiler/backend/backend.iyi 8
 src/compiler/backend/llvm/emit.iyi 18
 src/compiler/backend/llvm/import.iyi 168
+src/compiler/backend/llvm/llvm_backend.iyi 24
 src/compiler/backend/llvm/translate.iyi 66
 # file shrank: the file holds 13 nodes and every one matches; this row was 22 while the file held more
 src/compiler/backend/native.iyi 13
+src/compiler/codegen/codegen.iyi 291
 src/compiler/command/daemon.iyi 87
 src/compiler/command/driver.iyi 292
 src/compiler/command/execute.iyi 35
@@ -91,49 +93,50 @@ src/compiler/llvm/values.iyi 109
 src/compiler/loader.iyi 79
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
-src/compiler/lower/block.iyi 46
-src/compiler/lower/call.iyi 135
-src/compiler/lower/cast.iyi 88
+src/compiler/lower/block.iyi 49
+src/compiler/lower/call.iyi 162
+src/compiler/lower/cast.iyi 89
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
 src/compiler/lower/class_var.iyi 71
 src/compiler/lower/closure.iyi 31
 src/compiler/lower/cond.iyi 25
-src/compiler/lower/const.iyi 101
+src/compiler/lower/const.iyi 102
 # file shrank: the file holds 150 nodes and every one matches; this row was 151 while the file held more
-src/compiler/lower/context.iyi 155
+src/compiler/lower/context.iyi 200
 src/compiler/lower/ensure.iyi 43
-src/compiler/lower/fun.iyi 90
+src/compiler/lower/fun.iyi 94
 src/compiler/lower/gc_table.iyi 24
 src/compiler/lower/globals.iyi 49
 src/compiler/lower/headed.iyi 16
-src/compiler/lower/helpers.iyi 64
-src/compiler/lower/instance_var.iyi 42
-src/compiler/lower/layouts.iyi 30
+src/compiler/lower/helpers.iyi 79
+src/compiler/lower/instance_var.iyi 44
+src/compiler/lower/layouts.iyi 31
 src/compiler/lower/locals.iyi 31
-src/compiler/lower/lower.iyi 194
+# file shrank: the file holds 193 nodes and every one matches; this row was 194 while the file held more
+src/compiler/lower/lower.iyi 200
 src/compiler/lower/pending.iyi 5
-src/compiler/lower/phi.iyi 31
+src/compiler/lower/phi.iyi 33
 src/compiler/lower/preempt.iyi 75
 # file shrank: the file holds 154 nodes and every one matches; this row was 155 while the file held more
 src/compiler/lower/primitives.iyi 157
-# file shrank: the file holds 48 nodes and every one matches; this row was 49 while the file held more
-src/compiler/lower/proc.iyi 48
-src/compiler/lower/program.iyi 115
+# file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
+src/compiler/lower/proc.iyi 50
+src/compiler/lower/program.iyi 117
 # file shrank: the file holds 18 nodes and every one matches; this row was 25 while the file held more
 src/compiler/lower/symbols.iyi 18
-src/compiler/lower/type_id.iyi 31
-src/compiler/lower/typer.iyi 62
+src/compiler/lower/type_id.iyi 32
+src/compiler/lower/typer.iyi 64
 src/compiler/lower/unions.iyi 7
 src/compiler/macros/answers.iyi 18
 src/compiler/macros/ast.iyi 38
 src/compiler/macros/confinement.iyi 31
 src/compiler/macros/engine.iyi 59
-src/compiler/macros/interpreter.iyi 108
+src/compiler/macros/interpreter.iyi 120
 src/compiler/macros/macro_parser.iyi 38
-src/compiler/macros/methods.iyi 45
+src/compiler/macros/methods.iyi 53
 src/compiler/macros/site_scan.iyi 46
 src/compiler/macros/target_flags.iyi 37
-src/compiler/macros/type_facts.iyi 34
+src/compiler/macros/type_facts.iyi 35
 src/compiler/native/aarch64/abi.iyi 10
 src/compiler/native/aarch64/asm.iyi 73
 # file shrank: the file holds 56 nodes and every one matches; this row was 65 while the file held more
@@ -157,7 +160,7 @@ src/compiler/native/asm/constraints.iyi 24
 src/compiler/native/asm/inventory.iyi 75
 src/compiler/native/const_expr.iyi 22
 # file shrank: the file holds 55 nodes and every one matches; this row was 61 while the file held more
-src/compiler/native/driver.iyi 91
+src/compiler/native/driver.iyi 97
 src/compiler/native/emit.iyi 48
 # file shrank: the file holds 13 nodes and every one matches; this row was 15 while the file held more
 src/compiler/native/frame.iyi 14
@@ -166,6 +169,7 @@ src/compiler/native/link/codesign.iyi 26
 src/compiler/native/link/elf_exe.iyi 135
 src/compiler/native/link/host_exports.iyi 6
 src/compiler/native/link/imports.iyi 12
+src/compiler/native/link/libc_link.iyi 18
 src/compiler/native/link/link.iyi 146
 src/compiler/native/link/macho_exe.iyi 155
 src/compiler/native/link/pe_exe.iyi 177
@@ -201,45 +205,47 @@ src/compiler/semantic/call.iyi 50
 src/compiler/semantic/call_error.iyi 29
 src/compiler/semantic/call_nodes.iyi 7
 src/compiler/semantic/cleanup.iyi 12
-src/compiler/semantic/closures.iyi 79
+src/compiler/semantic/closures.iyi 95
 src/compiler/semantic/cover.iyi 15
 src/compiler/semantic/default_arguments.iyi 24
-src/compiler/semantic/definition_typing.iyi 50
+src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 70
 src/compiler/semantic/instance_vars.iyi 111
-src/compiler/semantic/lib_call.iyi 54
+src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
-src/compiler/semantic/macro_bindings.iyi 24
-src/compiler/semantic/main_visitor.iyi 649
+# file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
+src/compiler/semantic/macro_bindings.iyi 23
+src/compiler/semantic/main_visitor.iyi 820
 src/compiler/semantic/match.iyi 73
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45
 src/compiler/semantic/new.iyi 31
-src/compiler/semantic/normalizer.iyi 80
+src/compiler/semantic/normalizer.iyi 81
 src/compiler/semantic/recursive_struct_checker.iyi 14
-src/compiler/semantic/restrictions.iyi 62
+src/compiler/semantic/restrictions.iyi 72
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 205
-src/compiler/semantic/top_level.iyi 915
-src/compiler/semantic/type_node_host.iyi 23
-src/compiler/semantic/type_nodes.iyi 42
+src/compiler/semantic/top_level.iyi 988
+src/compiler/semantic/type_node_host.iyi 24
+src/compiler/semantic/type_nodes.iyi 43
 src/compiler/semantic/typed.iyi 198
 # file shrank: the file holds 79 nodes and every one matches; this row was 81 while the file held more
-src/compiler/semantic/unsafe_check.iyi 79
+src/compiler/semantic/unsafe_check.iyi 80
 src/compiler/stage1.iyi 8
-src/compiler/syntax/ast.iyi 1294
+src/compiler/syntax/ast.iyi 1297
 src/compiler/syntax/lexer.iyi 204
 src/compiler/syntax/parser.iyi 347
 src/compiler/syntax/token.iyi 79
 src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342
 src/compiler/tools/bind.iyi 76
+src/compiler/tools/compile.iyi 15
 src/compiler/tools/compile_native.iyi 51
 src/compiler/tools/format.iyi 8
 # file shrank: the duplicate visit(Metaclass) the train5 merge kept went (oracle 354 -> 353, one matched node); the 41 unmatched nodes are unchanged; this row was 313 while the file held more
-src/compiler/tools/formatter.iyi 312
+src/compiler/tools/formatter.iyi 314
 src/compiler/tools/ir.iyi 66
 src/compiler/tools/ir_core.iyi 48
 src/compiler/tools/ir_opt.iyi 29
@@ -256,9 +262,9 @@ src/compiler/tools/obj_macho.iyi 23
 src/compiler/tools/parse.iyi 10
 src/compiler/tools/typed_dump.iyi 47
 src/compiler/types.iyi 8
-src/compiler/types/filtering.iyi 18
+src/compiler/types/filtering.iyi 22
 src/compiler/types/filters.iyi 30
-src/compiler/types/indirection.iyi 13
+src/compiler/types/indirection.iyi 17
 src/compiler/types/instances.iyi 21
 src/compiler/types/intersect.iyi 30
 src/compiler/types/lookup.iyi 50
@@ -267,8 +273,8 @@ src/compiler/types/rendering.iyi 22
 src/compiler/types/restrictions.iyi 22
 src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 58
-src/compiler/types/types.iyi 258
-src/compiler/types/unification.iyi 19
+src/compiler/types/types.iyi 286
+src/compiler/types/unification.iyi 20
 src/iyi/array.iyi 118
 src/iyi/atomic.iyi 10
 src/iyi/chaos.iyi 0
@@ -292,7 +298,7 @@ src/iyi/prelude.iyi 143
 src/iyi/primitives.iyi 45
 src/iyi/range.iyi 16
 src/iyi/set.iyi 13
-src/iyi/string.iyi 91
+src/iyi/string.iyi 92
 src/iyi/testing.iyi 23
 src/iyi/thread.iyi 0
 src/std/acme.iyi 177

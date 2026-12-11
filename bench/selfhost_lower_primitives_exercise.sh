@@ -343,7 +343,7 @@ program_allocator_check() {
     return 2
   fi
   : > "$WORK/alloc_mut_built"
-  for name in lowprim_malloc_program_atomic lowprim_malloc_program_full lowprim_alloc_program_atomic lowprim_malloc_program_fallback; do
+  for name in lowprim_malloc_program_atomic lowprim_malloc_program_full lowprim_alloc_program_atomic lowprim_malloc_program_fallback lowprim_malloc_virtual_struct_atomic lowprim_malloc_virtual_struct_full; do
     if ! "$WORK/alloc_mut$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/alloc_mut.out" 2> "$WORK/alloc_mut.err"; then
       echo "INVALID: allocator mutant could not compare $name"
       cat "$WORK/alloc_mut.err"
@@ -366,6 +366,20 @@ rm -f "$WORK/alloc_mut_built"
 prove_mutation "Pointer#malloc falls back to the other program allocator kind when its own is absent" "$REPO/src/compiler/lower/primitives.iyi" \
   '  callee = prog_alloc.nil? ? c_malloc_function(low) : prog_alloc.as(Function)' '  callee = prog_alloc.nil? ? (program_allocator(low, "malloc64") || c_malloc_function(low)) : prog_alloc.as(Function)' -- program_allocator_check || status=1
 if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: fallback-to-other-kind mutant failed to build"; status=1; fi
+# A virtual struct asks its subtypes (hosted VirtualType#subtypes): the port's lookup walk keeps the generic SG(T),
+# which answers pointerful, and a generic struct instance answers by its instance variables, not pointerful as a class.
+rm -f "$WORK/alloc_mut_built"
+prove_mutation "has_inner_pointers? of a virtual struct asks the generic class too" "$REPO/src/compiler/lower/layouts.iyi" \
+  'type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' 'type.as(VirtualType).subtypes.any? { |t| has_inner_pointers?(t) }' -- program_allocator_check || status=1
+if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: virtual struct subtypes mutant failed to build"; status=1; fi
+rm -f "$WORK/alloc_mut_built"
+prove_mutation "a generic struct instance is pointerful whatever its instance variables" "$REPO/src/compiler/lower/layouts.iyi" \
+  'instance_vars_have_inner_pointers?(type.as(GenericClassInstanceType).all_instance_vars)' 'true' -- program_allocator_check || status=1
+if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: generic struct instance mutant failed to build"; status=1; fi
+rm -f "$WORK/alloc_mut_built"
+prove_mutation "a virtual struct holds a pointer only when every subtype does" "$REPO/src/compiler/lower/layouts.iyi" \
+  'type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' 'type.as(VirtualType).hosted_subtypes.all? { |t| has_inner_pointers?(t) }' -- program_allocator_check || status=1
+if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: virtual struct all-subtypes mutant failed to build"; status=1; fi
 # The baseline: the unmutated port must pass the check, or every mutation below is caught for the wrong reason.
 lower_primitives_check || { echo "  baseline: the unmutated primitives do not pass the check"; status=1; }
 # #300's three mixed-multiply mutations (a negative signed factor ignored, the extra
@@ -373,8 +387,8 @@ lower_primitives_check || { echo "  baseline: the unmutated primitives do not pa
 # on this lowering, each is caught by the lowprim_checked_mul_* fixtures alone, and the
 # mixed-sign `*` mutations below cover the same lines.
 prove_mutation "a concrete metaclass type id is replaced by zero" "$REPO/src/compiler/lower/primitives.iyi" \
-  '    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
-      low.last = recv' '    if t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
+  '    elsif t1.is_a?(MetaclassType)
+      low.last = obj.is_a?(Path) ? recv : type_id_value(low, t1)' '    elsif t1.is_a?(MetaclassType)
       low.last = low.builder.const_zero(recv.type)' -- lower_primitives_check || status=1
 prove_mutation "binary union operand is not refused" "$REPO/src/compiler/lower/primitives.iyi" \
   '    if p1.type.key != low.typer.llvm_type(t1).key || p2.type.key != low.typer.llvm_type(t2).key' '    if false' -- lower_primitives_check || status=1
@@ -522,7 +536,8 @@ prove_mutation "pointer difference divides without exact" "$REPO/src/compiler/lo
 prove_mutation "pointer difference omits inbounds" "$REPO/src/compiler/lower/primitives.iyi" \
   '    offset = low.builder.const_gep(low.typer.llvm_embedded_type(elem), zero, [one] of Value, true)' '    offset = low.builder.const_gep(low.typer.llvm_embedded_type(elem), zero, [one] of Value, false)' -- lower_primitives_check || status=1
 prove_mutation "static class returns the receiver type id" "$REPO/src/compiler/lower/primitives.iyi" \
-  '      low.last = type_id_value(low, meta.as(Type))' '      low.last = type_id_value(low, t1)' -- lower_primitives_check || status=1
+  $'      raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?\n      low.last = type_id_value(low, meta.as(Type))' \
+  $'      raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?\n      low.last = type_id_value(low, t1)' -- lower_primitives_check || status=1
 prove_mutation "virtual class returns the runtime type id" "$REPO/src/compiler/lower/primitives.iyi" \
   '      low.last = primitive_metaclass_id(low, tid)' '      low.last = tid' -- lower_primitives_check || status=1
 prove_mutation "metaclass switch returns the type id" "$REPO/src/compiler/lower/primitives.iyi" \

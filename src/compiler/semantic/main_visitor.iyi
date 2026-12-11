@@ -373,6 +373,9 @@ pub class BlockOwner
   getter untyped_locals : Hash(String, String)?
   # The with_scope of the visitor the block is written in (hosted `block_visitor.with_scope = node.scope || with_scope`).
   property with_scope : Type? = nil
+  # The literal the block is written in, and that literal's enclosing def (MainVisitor#literal_def, #literal_enclosing).
+  property literal_def : Def? = nil
+  property literal_enclosing : Def? = nil
   getter jump_proc : Def?
   # The owner a `return` in the block names in a return-type refusal: the def the block is written in, not
   # the yielding method's receiver (hosted: `method ::f` for a block passed to `[1].each` in `f`).
@@ -698,7 +701,12 @@ pub class MainVisitor < TypeNodeHost
   # iyi: while a definition-site probe's own statements are typed (hosted @iyi_probing): they never run, so the calls
   # they make at the top level are not noted.
   property reach_probing : Bool = false
-  property super_barrier : String? = nil
+  # While typing a proc literal's or captured block's body: the literal's def (hosted: the visitor's untyped_def and
+  # typed_def, main_visitor.cr:1451-1456) and the def the literal is written in, as typed (hosted
+  # @fun_literal_context, main_visitor.cr:1457), or nil outside any def. `previous_def` and `super` read them
+  # (hosted call.cr:1143-1155 enclosing_def).
+  property literal_def : Def? = nil
+  property literal_enclosing : Def? = nil
   # While typing a proc literal's or captured block's body (hosted @fun_literal_context, and
   # @typed_def.iyi_defer? for a defer's cleanup proc): the refusal a yield there gets.
   property fun_literal_context : String? = nil
@@ -759,6 +767,12 @@ pub class MainVisitor < TypeNodeHost
   # Every instantiation whose body typing started with all its parameters typed,
   # in order (see TypedInstance). Shared with a fun body's visitor.
   property typed_instances : Array(TypedInstance)
+  # The previous_def calls whose target's body is being typed, outermost first. Shared with a fun body's visitor.
+  property previous_def_sites : Array(Call) = [] of Call
+  # The ancestor each `super` call looked its target up in, and the owner hosted gives each def instance a `super`
+  # reached (that ancestor, call.cr:1697). Shared with a fun body's visitor.
+  property super_lookups : NodeMap(Type) = NodeMap(Type).new
+  property super_owners : NodeMap(Type) = NodeMap(Type).new
   # Every finished instantiation by its key (see def_instance_key). Shared with a fun body's visitor.
   property def_instances : Hash(String, DefInstance)
   # Per-concrete-type initializers, shared by every visitor typing this program.
@@ -5216,8 +5230,14 @@ pub class MainVisitor < TypeNodeHost
     @jump_whiles = [] of While
     old_handler_direct_exit = @handler_direct_exit
     @handler_direct_exit = false
-    saved_super_barrier = @super_barrier
-    @super_barrier = "a block"
+    # Hosted types the block with a visitor of the code it is written in (main_visitor.cr:1316-1322): inside a proc
+    # literal, that literal's def and enclosing def.
+    saved_literal_def = @literal_def
+    saved_literal_enclosing = @literal_enclosing
+    if owner = @block_owners[blk]?
+      @literal_def = owner.literal_def
+      @literal_enclosing = owner.literal_enclosing
+    end
     entry_untyped_locals = @untyped_locals.dup
     # The caller's block is typed apart from the callee's flow: its rebinds are not the callee's branches'.
     saved_rebind_frames = @rebind_frames
@@ -5246,7 +5266,8 @@ pub class MainVisitor < TypeNodeHost
     end
     @block_may_repeat = saved_block_may_repeat
     @rebind_frames = saved_rebind_frames
-    @super_barrier = saved_super_barrier
+    @literal_def = saved_literal_def
+    @literal_enclosing = saved_literal_enclosing
     @current_type = callee_type
     @var_owners = callee_var_owners
     @var_unions = callee_var_unions
@@ -5440,10 +5461,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Block) : Bool
-    saved_super_barrier = @super_barrier
-    @super_barrier = "a block"
     node.body.accept(self)
-    @super_barrier = saved_super_barrier
     if bt = child_type(node.body)
       set_type(node, bt)
     end
@@ -7346,9 +7364,9 @@ pub class MainVisitor < TypeNodeHost
                 end
                 @current_type = writer_type
                 enter_file_scope(blk)
-                saved_super_barrier = @super_barrier
                 saved_fun_literal_context = @fun_literal_context
-                @super_barrier = "a captured block"
+                saved_literal_def = @literal_def
+                saved_literal_enclosing = @literal_enclosing
                 @fun_literal_context = PROC_YIELD_REFUSAL
                 literal_args = [] of Arg
                 input_types.each_with_index do |input_type, index|
@@ -7359,6 +7377,9 @@ pub class MainVisitor < TypeNodeHost
                 end
                 literal_def = Def.new("->", literal_args, blk.body).at(blk)
                 literal_def.captured_block = true
+                # Hosted types a captured block as a proc literal (main_visitor.cr:1451-1457).
+                @literal_enclosing = @literal_enclosing || @current_def
+                @literal_def = literal_def
                 saved_proc = @jump_proc
                 saved_proc_block = @jump_block
                 saved_proc_var_unions = @var_unions
@@ -7404,7 +7425,8 @@ pub class MainVisitor < TypeNodeHost
                 @with_scope = nil
                 blk.body.accept(self)
                 @with_scope = saved_captured_with_scope
-                @super_barrier = saved_super_barrier
+                @literal_def = saved_literal_def
+                @literal_enclosing = saved_literal_enclosing
                 @fun_literal_context = saved_fun_literal_context
                 block_type = merge_jump_values(child_type(blk.body), proc_nexts)
                 @jump_proc = saved_proc
@@ -7642,6 +7664,8 @@ pub class MainVisitor < TypeNodeHost
         # A local declared without a value is not in @vars until its first write, which may be the block's.
         old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         writer_owner = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, old_dead_depth, @reach_owner)
+        writer_owner.literal_def = @literal_def
+        writer_owner.literal_enclosing = @literal_enclosing
         writer_owner.with_scope = old_with_scope
         @block_owners[blk] = writer_owner
       end
@@ -7787,12 +7811,15 @@ pub class MainVisitor < TypeNodeHost
                               else
                                 nil
                               end
-    saved_super_barrier = @super_barrier
+    saved_literal_def = @literal_def
+    saved_literal_enclosing = @literal_enclosing
     saved_fun_literal_context = @fun_literal_context
-    @super_barrier = nil
+    @literal_def = nil
+    @literal_enclosing = nil
     @fun_literal_context = nil
     body.as(ASTNode).accept(self)
-    @super_barrier = saved_super_barrier
+    @literal_def = saved_literal_def
+    @literal_enclosing = saved_literal_enclosing
     @fun_literal_context = saved_fun_literal_context
     body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
     recursive_error : String? = nil
@@ -7884,10 +7911,12 @@ pub class MainVisitor < TypeNodeHost
         assumed = estimate || @program.no_return_type
         remember_def_instance(cache_key, target_def, commit_pass ? assumed : estimate)
         recursive_frame.estimate = commit_pass ? assumed : estimate
-        @super_barrier = nil
+        @literal_def = nil
+        @literal_enclosing = nil
         @fun_literal_context = nil
         body.as(ASTNode).accept(self)
-        @super_barrier = saved_super_barrier
+        @literal_def = saved_literal_def
+        @literal_enclosing = saved_literal_enclosing
         @fun_literal_context = saved_fun_literal_context
         next_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
         if (contract = declared_contract) && (typed = next_type) && return_fits?(typed, contract)
@@ -8235,10 +8264,7 @@ pub class MainVisitor < TypeNodeHost
     @untyped_locals = @dead_depth > 0 ? saved_untyped_locals.dup : Hash(String, String).new
     @while_break_vars = [] of Array(Hash(String, Type))
     @while_next_vars = [] of Array(Hash(String, Type))
-    saved_super_barrier = @super_barrier
-    @super_barrier = "a block"
     blk.body.accept(self)
-    @super_barrier = saved_super_barrier
     answered = merge_jump_values(child_type(blk.body), @next_types)
     @vars = saved_vars
     @current_type = saved_current_type
@@ -9513,6 +9539,9 @@ pub class MainVisitor < TypeNodeHost
         instantiated_def = target_def.clone
         # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).
         instantiated_def.origin = original_def
+        # Hosted semantic Def#clone_without_location keeps previous (semantic/ast.cr:246-247), which a default-argument
+        # expansion does not have: enclosing_def in a proc literal reads it from the instance.
+        instantiated_def.previous = target_def.previous
         defaults_bind_splat(original_def, instantiated_def, supplied_args)
         @program.copy_def_owner(target_def, instantiated_def)
       end
@@ -9799,28 +9828,36 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted Call#lookup_previous_def_matches (call.cr:1113-1141): the def the enclosing def redefined is the only
-  # candidate, typed with the call's self. Its instance records the enclosing def as its next (call.cr:1137-1139),
-  # which its symbol counts (lower/fun.iyi next_depth).
+  # candidate, typed with the call's self. Its instance records the typing visitor's typed def as its next
+  # (call.cr:1137-1139), which its symbol counts (lower/fun.iyi next_depth).
   def visit_previous_def(node : Call) : Bool
-    if barrier = @super_barrier
-      refuse_call(node, "not ported: previous_def inside #{barrier} (hosted call.cr enclosing_def types it through the enclosing def)")
-      return false
+    # Hosted enclosing_def (call.cr:1143-1155). Inside a proc literal or a captured block it is the def the literal is
+    # written in, as typed (fun_literal_context): its instance, whose previous is the written def's, and nil for a
+    # default-argument expansion. A literal outside any def has the literal's own def, which redefines nothing. The
+    # typed def there is the literal's def. Elsewhere it is the typing visitor's untyped_def (call.cr:702): the written
+    # def, not the default-argument expansion typed for the call.
+    if literal = @literal_def
+      enclosing = @literal_enclosing || literal
+      next_def = literal
+    else
+      current = @current_def
+      if current.nil?
+        refuse_call(node, "can't use 'previous_def' outside method")
+        return false
+      end
+      enclosing = current.origin || current
+      next_def = current
     end
-    current = @current_def
-    if current.nil?
-      refuse_call(node, "can't use 'previous_def' outside method")
-      return false
-    end
-    # Hosted enclosing_def is the typing visitor's untyped_def (call.cr:702, 1143-1155): the written def, not the
-    # default-argument expansion typed for the call, which redefines nothing.
-    enclosing = current.origin || current
     previous = enclosing.previous
     if previous.nil?
       refuse_call(node, "there is no previous definition of '#{enclosing.name}'")
       return false
     end
-    if previous_def_forwards?(node, previous)
-      refuse_call(node, "not ported: previous_def through a default-argument expansion that forwards its arguments (hosted default_arguments.cr: the expansion calls the def by name, and that reaches the newest def, not the previous one)")
+    # A literal's previous_def target is named with one `'` (its next is the literal's def), and so is a def previous_def
+    # reached from a later def: when the literal is written in such a def, hosted gives both instances one symbol
+    # (codegen/ast.cr:36-40) and the call runs the enclosing def's function again, until the stack runs out.
+    if !literal.nil? && previous_def_target?(enclosing)
+      refuse_call(node, "not ported: previous_def inside a proc literal or captured block of a def that previous_def reached (hosted gives its target the symbol of that def, codegen/ast.cr:36-40)")
       return false
     end
     scope = @scope || @program
@@ -9837,12 +9874,22 @@ pub class MainVisitor < TypeNodeHost
       return false if found.nil?
       target_def = found
     end
+    @previous_def_sites << node
     typed = instantiate_call_target(node, scope, scope, target_def, false)
+    @previous_def_sites.pop
     @matched_call_args.delete(node) if match
     if instance = @call_target_defs[node]?
-      instance.next = current
+      instance.next = next_def
     end
     typed
+  end
+
+  # Whether *instance* is the def a previous_def call in flight reached (MainVisitor#previous_def_sites).
+  def previous_def_target?(instance : Def) : Bool
+    @previous_def_sites.any? do |site|
+      found = @call_target_defs[site]?
+      !found.nil? && found.object_id == instance.object_id
+    end
   end
 
   # Hosted lookup_previous_def_matches (call.cr:1123-1130): the call's signature, named arguments included, matched
@@ -9886,22 +9933,6 @@ pub class MainVisitor < TypeNodeHost
     Match.new(match.definition, match.arg_types, scope, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
   end
 
-  # Whether the call's default-argument expansion of *previous* forwards to it by name rather than keeping its body
-  # (DefaultArguments.wrapper_def; hosted default_arguments.cr keeps the body only for a restricted default, a
-  # block, a splat or a macro def).
-  def previous_def_forwards?(node : Call, previous : Def) : Bool
-    return false if previous.splat_index || previous.double_splat || @program.generated_new?(previous)
-    named = node.named_args
-    given = node.args.size
-    return false if named.nil? && given >= previous.args.size
-    return false unless DefaultArguments.supported_count?(previous, given, named)
-    wrapper = DefaultArguments.wrapper_def(previous, given, named)
-    return false if wrapper.nil?
-    body = wrapper.as(Def).body
-    last = body.is_a?(Expressions) ? body.as(Expressions).expressions.last? : body
-    last.is_a?(Call) && last.as(Call).expansion
-  end
-
   # The ancestors `super` searches, nearest first. A generic class instance among them (`class K < P(Int32)`) is
   # followed by its own parents, read at its arguments.
   def super_ancestors(owner : Type, result : Array(Type)) : Nil
@@ -9929,10 +9960,12 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  def super_declares?(owner : ModuleType, name : String) : Bool
+  # Hosted ModuleType#lookup_first_def(name, block) (types.cr:617-620): a def of the name that yields exactly when the
+  # call passes a block.
+  def super_declares?(owner : ModuleType, name : String, block : Bool) : Bool
     if definitions = owner.defs[name]?
       definitions.each do |definition|
-        return true unless CallMatch.yields?(definition)
+        return true if CallMatch.yields?(definition) == block
       end
     end
     false
@@ -9941,15 +9974,23 @@ pub class MainVisitor < TypeNodeHost
   def super_target_def(node : Call) : Def?
     scope = @scope
     return refuse_call(node, "there's no superclass in this scope") if scope.nil? || scope.is_a?(SemanticProgram)
-    if barrier = @super_barrier
-      return refuse_call(node, "not ported: super inside #{barrier} (hosted call.cr enclosing_def types it through the enclosing def)")
+    if node.block_arg
+      return refuse_call(node, "not ported: super with a block argument (hosted call.cr lookup_super_matches, lookup_first_def with the block)")
     end
-    if node.block || node.block_arg
-      return refuse_call(node, "not ported: super with a block (hosted call.cr lookup_super_matches, lookup_first_def with the block)")
+    # Hosted enclosing_def (call.cr:1143-1155), as visit_previous_def reads it. Outside a literal it is the written
+    # def, whose owner is the type that defines it. Inside a proc literal or a captured block it is the def as typed,
+    # whose owner (call.cr:621, 1697) is the receiver it was looked up on, or the ancestor a `super` found it in: for
+    # a self that inherits the def, the walk then meets the def itself again, as hosted's does.
+    current = @literal_def ? @literal_enclosing : @current_def
+    if @literal_def && current.nil?
+      return refuse_call(node, "not ported: super inside a proc literal written outside a def (hosted lookup_super_matches reads the owner of the literal's def)")
     end
-    current = @current_def
     return refuse_call(node, "can't use 'super' outside method") if current.nil?
-    owner = @program.def_owner(current)
+    owner : Type? = @program.def_owner(current)
+    if @literal_def
+      owner = @super_owners[current]? || scope
+      owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
+    end
     return refuse_call(node, "not ported: super in #{current.name}, whose defining type is not recorded") if owner.nil?
     unless owner.is_a?(NonGenericClassType)
       return refuse_call(node, "not ported: super in a method of #{owner.full_name} (hosted call.cr lookup_super_matches: only a non-generic class owner is ported)")
@@ -9968,7 +10009,7 @@ pub class MainVisitor < TypeNodeHost
       if declaring.nil?
         return refuse_call(node, "not ported: super through the generic ancestor #{parent.full_name} (hosted call.cr lookup_super_matches, lookup_first_def)")
       end
-      if super_declares?(declaring.as(ModuleType), current.name)
+      if super_declares?(declaring.as(ModuleType), current.name, !node.block.nil?)
         lookup_in = parent
         break
       end
@@ -9996,6 +10037,7 @@ pub class MainVisitor < TypeNodeHost
         return refuse_call(node, "not ported: super with an argument dispatch (hosted codegen/call.cr:473-475)")
       end
     end
+    @super_lookups[node] = lookup_in
     lookup_method_matching(lookup_in, current.name, node.args, node, candidates)
   end
 
@@ -10007,6 +10049,12 @@ pub class MainVisitor < TypeNodeHost
     program_instance = node.expansion && node.obj.nil? && !@program.private_def_scope(original_def).nil?
     if program_instance && (key = dkey)
       dkey = "#{key}|program"
+    end
+    # Hosted keys the def a `super` reached with its self among the argument types (call.cr:613-626): a typed def apart
+    # from the one a plain call makes for the same self, with the ancestor `super` found it in as its owner. Both have
+    # one symbol, so the function is the one lowered first (codegen/ast.cr:36-40), as hosted's is.
+    if @super_lookups.has_key?(node) && (key = dkey)
+      dkey = "#{key}|super"
     end
     expanded = call_expansion(node, original_def)
     return false if expanded.nil?
@@ -10028,8 +10076,15 @@ pub class MainVisitor < TypeNodeHost
         instantiated_def = target_def.clone
         instantiated_def.origin = original_def
         defaults_bind_splat(original_def, instantiated_def, node.args)
+        instantiated_def.previous = target_def.previous
         @program.copy_def_owner(target_def, instantiated_def)
         @program.forget_private_def_scope(instantiated_def) if program_instance
+        # The owner hosted gives the typed def (call.cr:621, 1697) when a `super` reached it: the ancestor that `super`
+        # looked it up in. Otherwise it is the receiver. A `super` in a proc literal or captured block of the body
+        # starts its walk there (super_target_def).
+        if lookup = @super_lookups[node]?
+          @super_owners[instantiated_def] = lookup
+        end
       end
       @call_target_defs[node] = instantiated_def
       if blk = node.block
@@ -10294,7 +10349,8 @@ pub class MainVisitor < TypeNodeHost
     # Unlike a fun body, the literal's body inherits its enclosing scope
     # (hosted main_visitor.cr 1416-1423).
     inner.scope = @scope
-    inner.super_barrier = "a proc literal"
+    inner.literal_def = def_node
+    inner.literal_enclosing = @literal_enclosing || @current_def
     inner.fun_literal_context = def_node.iyi_defer? ? DEFER_YIELD_REFUSAL : PROC_YIELD_REFUSAL
     # Returns from the literal or its yielded blocks belong to this proc.
     inner.return_types = [] of Type?
@@ -10563,6 +10619,9 @@ pub class MainVisitor < TypeNodeHost
     inner.refusals = @refusals
     inner.refusal_stream = @refusal_stream
     inner.typed_instances = @typed_instances
+    inner.previous_def_sites = @previous_def_sites
+    inner.super_lookups = @super_lookups
+    inner.super_owners = @super_owners
     inner.def_instances = @def_instances
     inner.instance_var_initializer_lists = @instance_var_initializer_lists
     inner.def_var_unions = @def_var_unions

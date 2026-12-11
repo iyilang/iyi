@@ -1,0 +1,15 @@
+# previous_def in a proc literal of a def the call reached through a default-argument expansion:
+# hosted's enclosing def there is the expansion's typed clone (main_visitor.cr:1457), and an expansion
+# has no previous definition (default_arguments.cr:146), so hosted refuses it.
+class TcExpProc
+  def p(a : Int32, b : Int32 = 3) : Int32
+    a + b
+  end
+
+  def p(a : Int32, b : Int32 = 4) : Int32
+    f = -> { previous_def(a, b) }
+    f.call * 10
+  end
+end
+
+puts TcExpProc.new.p(1)

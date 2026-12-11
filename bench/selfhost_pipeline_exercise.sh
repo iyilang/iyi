@@ -2217,6 +2217,31 @@ prove_mutation "overloads made equal by an alias are refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return nil if aliased.empty?' '    return nil' -- \
   after_typing_mutation_check pipeline_alias_overload_refused "two overloads of 'g' take the same restrictions once an alias resolves" || status=1
+# Proc literals inside proc literals (hosted codegen_fun's closure_parent_context, fun.cr:508-517; malloc_closure's
+# parent slot, codegen.cr:2715-2730) and a closure over a primitive self (malloc_closure stores the value, setup_closure_vars
+# loads it): pipeline_nested_proc reads and writes an outer literal's and the def's locals and arguments through each
+# context's parent, and self through the chain; the closure fixtures once refused run as hosted's too.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for np in pipeline_nested_proc closure_self_refuse_nested closure_self_refuse_primitive closure_refuse_nested_in_defer; do
+    if closure_run_check "$WORK/tool$EXE" "$np"; then
+      echo "  $np runs as hosted's: $(tr '\n' ' ' < "$WORK/$np.runcheck.typed.out" | cut -c1-120)"
+    else
+      echo "  FAIL: $np does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a closure over a primitive self stores its value" \
+    "$REPO/src/compiler/lower/closure.iyi" \
+    '  return st if primitive_kind(st) != "" && !low.typer.passed_indirectly?(st)' '  nil' -- \
+    builds_mutation_check pipeline_nested_proc "closure over self of Int32" || status=1
+  # Without the parent the inner literal reaches no context holding the program's `x`.
+  prove_mutation "a literal with locals of its own keeps its outer literal's context as parent" \
+    "$REPO/src/compiler/lower/fun.iyi" \
+    '      allocate_closure(low, own, parent)' '      allocate_closure(low, own)' -- \
+    builds_mutation_check pipeline_nested_proc "variable x is read before it is assigned" || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_nested_proc's run checks need a host that runs the programs it builds"
+fi
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

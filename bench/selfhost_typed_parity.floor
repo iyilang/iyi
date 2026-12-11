@@ -98,7 +98,7 @@ src/compiler/lower/call.iyi 161
 src/compiler/lower/cast.iyi 89
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
 src/compiler/lower/class_var.iyi 71
-src/compiler/lower/closure.iyi 31
+src/compiler/lower/closure.iyi 33
 src/compiler/lower/cond.iyi 25
 src/compiler/lower/const.iyi 102
 # file shrank: the file holds 150 nodes and every one matches; this row was 151 while the file held more
@@ -215,7 +215,7 @@ src/compiler/semantic/instance_vars.iyi 111
 src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 24
-src/compiler/semantic/main_visitor.iyi 818
+src/compiler/semantic/main_visitor.iyi 822
 src/compiler/semantic/match.iyi 76
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45

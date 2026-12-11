@@ -1,8 +1,9 @@
 module compiler/lower/proc
 
 # A proc literal carries a context for captured locals or self; capture-free
-# literals use null. Yielded blocks share that context. A defer's generated
-# cleanup has its own closure; written nested proc literals remain refused.
+# literals use null. Yielded blocks share that context. A proc literal inside a
+# proc literal reaches the outer literal's context as its parent (hosted
+# codegen_fun's closure_parent_context, fun.cr:508-517).
 
 import compiler/foundation/location::{Location}
 import compiler/ir/types::{IrType}
@@ -103,13 +104,12 @@ pub class ProcScan < Visitor
         return false
       end
     end
-    if node.is_a?(ProcLiteral) && node.as(ProcLiteral).def.iyi_defer?
-      # The normalizer also leaves the deferred expression inline in the
-      # handler's ensure, so this scan still sees any unsupported written form.
-      return false
-    end
-    if node.is_a?(ProcLiteral) || node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef)
-      @refused = "a nested proc, def or class inside a proc literal (hosted closure)" if @refused.nil?
+    # A nested literal is lowered, and scanned, on its own (lower_proc_literal); a defer's cleanup proc too, and the
+    # normalizer also leaves the deferred expression inline in the handler's ensure, so this scan still sees any
+    # unsupported written form.
+    return false if node.is_a?(ProcLiteral)
+    if node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef)
+      @refused = "a nested def or class inside a proc literal (hosted closure)" if @refused.nil?
       return false
     end
     if node.is_a?(Self)
@@ -120,13 +120,7 @@ pub class ProcScan < Visitor
       @self_use = "an instance variable read by a proc literal (hosted closure over self)" if @self_use.nil?
       return false
     end
-    if node.is_a?(Call) && node.obj.nil?
-      if node.as(Call).super? || node.as(Call).name == "previous_def"
-        @refused = "super or previous_def inside a proc literal (hosted closure over self)" if @refused.nil?
-        return false
-      end
-      @receiverless_calls << node
-    end
+    @receiverless_calls << node if node.is_a?(Call) && node.obj.nil?
     if node.is_a?(Var)
       if node.as(Var).name == "self"
         @self_use = "self read by a proc literal (hosted closure over self)" if @self_use.nil?

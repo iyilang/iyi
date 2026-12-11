@@ -16,8 +16,8 @@ module compiler/lower/block
 # `LowerPhi`, which makes no exit block for one value); a `break`, `next` or `return` with a value, into
 # a phi that merges (`branch_to_phi`); and a block or yield whose type is NoReturn, whose phi is a
 # `NoReturnPhi` (hosted `Phi#add` with a NoReturn node type: every value is `unreachable`).
-# Refused by name, at the yield that reaches them: a splat, a tuple unpacked into several block
-# arguments, a block with a splat argument, and a yield with no block in scope.
+# Refused by name, at the yield that reaches them: a splat, a block with a splat argument, and a yield with no
+# block in scope.
 #
 # A yield with a scope (`with <scope> yield`, hosted codegen.cr visit(Yield) node_scope) evaluates the scope before
 # its expressions into the block context's `%scope`, the receiver of the block's calls the scope answers (typing
@@ -28,7 +28,7 @@ module compiler/lower/block
 import compiler/syntax/ast::{ASTNode, Splat, Yield}
 import compiler/ir/values::{Value}
 import compiler/ir/types::{IrType}
-import compiler/lower/cast::{assign, union_temp, upcast}
+import compiler/lower/cast::{aggregate_field, aggregate_pointer, assign, to_lhs, union_temp, upcast}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerContext, LowerVar}
 import compiler/lower/fun::{block_ended?, visit_node}
 import compiler/lower/helpers::{enter_block_marks, llvm_nil}
@@ -165,8 +165,20 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   end
   low.needs_value = wants
 
-  if exp_types.size == 1 && exp_types[0].is_a?(TupleInstanceType) && block.args.size > 1
-    pending_visit_node("a tuple yielded to several block arguments (hosted codegen.cr: visit(Yield), tuple unpacking)")
+  # Hosted codegen.cr visit(Yield): one tuple yielded to several block parameters is unpacked, each parameter taking
+  # its element (codegen_tuple_indexer); parameters past the tuple's size are left as they are.
+  if exp_types.size == 1 && (unpacked = exp_types[0]).is_a?(TupleInstanceType) && block.args.size > 1
+    tuple = unpacked.as(TupleInstanceType)
+    from = aggregate_pointer(low, tuple, exp_values[0])
+    exp_values = [] of Value
+    exp_types = [] of Type
+    k = 0
+    while k < tuple.tuple_types.size
+      element = tuple.tuple_types[k]
+      exp_values << to_lhs(low, aggregate_field(low, tuple, from, k), element)
+      exp_types << element
+      k += 1
+    end
   end
 
   i = 0

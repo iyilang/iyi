@@ -32,7 +32,7 @@ import compiler/semantic/type_nodes::{visit_generic, visit_union, visit_proc_not
 import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass}
 import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
-import compiler/types/types::{VirtualMetaclassType}
+import compiler/types/types::{VirtualMetaclassType, StaticArrayInstanceType}
 import compiler/syntax/ast::{Visibility}
 import compiler/types/filters::{TypeFilter, TypeFilterSpec}
 import compiler/types/intersect::{TypeIntersect}
@@ -3644,6 +3644,18 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     inst = inherited_instance.nil? ? receiver_instance(@scope) : nil
+    # Hosted type_lookup.cr lookup_type_var: inside StaticArray(T, N)'s methods `N` is the instance's size, a number
+    # literal the path is replaced by (main_visitor.cr visit(Path), syntax_replacement), typed Int32.
+    if (sa = inst).is_a?(StaticArrayInstanceType) && !node.global && node.names.size == 1 && @in_type_args == 0
+      generic_vars = sa.as(StaticArrayInstanceType).generic_type.as(GenericClassType).type_vars
+      if generic_vars.size == 2 && node.names[0] == generic_vars[1]
+        size_literal = NumberLiteral.new(sa.as(StaticArrayInstanceType).size_int.to_s).at(node)
+        set_type(size_literal, @program.int32_type)
+        @expansions[node] = size_literal
+        set_type(node, @program.int32_type)
+        return false
+      end
+    end
     if inst
       path = node
       if !path.global && path.names.size == 1
@@ -4963,6 +4975,16 @@ pub class MainVisitor < TypeNodeHost
     if blk = @current_call_block
       yielded = [] of Type?
       node.exps.each { |exp| yielded << child_type(exp) }
+      # Hosted bindings.cr TypeOf block args (964-975): one tuple yielded to a block of several parameters, none a
+      # splat, is unpacked; a block with more parameters than the tuple has elements is refused.
+      if yielded.size == 1 && !node.exps[0].is_a?(Splat) && (lone = yielded[0]) && lone.is_a?(TupleInstanceType) && blk.args.size > 1 && blk.splat_index.nil?
+        elements = lone.as(TupleInstanceType).tuple_types
+        if blk.args.size > elements.size
+          return refuse(blk, "too many block parameters (given #{blk.args.size}, expected maximum #{elements.size})")
+        end
+        yielded = [] of Type?
+        elements.each { |element| yielded << element }
+      end
       type_yielded_block(node, blk, yielded)
     else
       set_type(node, @program.nil_type)
@@ -6007,6 +6029,7 @@ pub class MainVisitor < TypeNodeHost
         @program.current_imports = old_imports
         @program.current_import_defs = old_defs
         if error = attempt.error
+          return Matches.new([] of Match, false, error) if attempt.hard
           first_error = error if first_error.nil?
         elsif match = attempt.match
           arm = match
@@ -8639,7 +8662,9 @@ pub class MainVisitor < TypeNodeHost
         return false
       end
     else
-      rec_type = @scope || @current_type
+      # Hosted prepare_call (main_visitor.cr:1680): `@scope || current_type.metaclass`, so a constant's
+      # initializer (typed with no scope in its owner) calls the owner's class methods (`A = blocks([...])`).
+      rec_type = @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
     end
     if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
       @needs_type_filters = saved_call_ntf
@@ -9754,25 +9779,28 @@ pub class MainVisitor < TypeNodeHost
     super_ancestors(owner_module, parents)
     return refuse_call(node, "there's no superclass in this scope") if parents.empty?
     lookup_in = parents.last
+    # Hosted enclosing_def is the typing visitor's untyped_def (call.cr:702, 1143-1155): the written def, so a
+    # default-argument expansion (`initialize:encoding`, from `Doc.new(encoding: x)`) looks up `initialize`.
+    name = (current.origin || current).name
     parents.each do |parent|
       declaring = super_declaring(parent)
       if declaring.nil?
         return refuse_call(node, "not ported: super through the generic ancestor #{parent.full_name} (hosted call.cr lookup_super_matches, lookup_first_def)")
       end
-      if super_declares?(declaring.as(ModuleType), current.name)
+      if super_declares?(declaring.as(ModuleType), name)
         lookup_in = parent
         break
       end
     end
     candidates = [] of Def
-    if current.name == "initialize"
+    if name == "initialize"
       if declaring = super_declaring(lookup_in)
-        if definitions = declaring.defs[current.name]?
+        if definitions = declaring.defs[name]?
           definitions.each { |definition| candidates << definition }
         end
       end
     else
-      collect_candidate_defs(lookup_in, current.name, candidates, Set(String).new)
+      collect_candidate_defs(lookup_in, name, candidates, Set(String).new)
     end
     dispatch_arg = false
     node.args.each do |arg|
@@ -9782,12 +9810,12 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     if dispatch_arg
-      arms = lookup_call_arms(lookup_in, scope.as(Type), current.name, node.args, node, ArmWalk::Parents)
+      arms = lookup_call_arms(lookup_in, scope.as(Type), name, node.args, node, ArmWalk::Parents)
       if arms.matches.size > 1
         return refuse_call(node, "not ported: super with an argument dispatch (hosted codegen/call.cr:473-475)")
       end
     end
-    lookup_method_matching(lookup_in, current.name, node.args, node, candidates)
+    lookup_method_matching(lookup_in, name, node.args, node, candidates)
   end
 
   def instantiate_call_target(node : Call, rec_type : Type, instance_owner : Type, original_def : Def, trait_receiver : Bool) : Bool

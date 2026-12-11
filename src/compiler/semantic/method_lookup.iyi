@@ -185,6 +185,7 @@ pub class MethodLookup
       next if item.abstract
       attempt = CallMatch.attempt(ts, signature, item, owner, path_lookup)
       if err = attempt.error
+        return Matches.new([] of Match, false, err) if attempt.hard
         first_error = err if first_error.nil?
         next
       end

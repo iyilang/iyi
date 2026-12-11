@@ -1,6 +1,6 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NilLiteral, NumberLiteral, ProcNotation, Splat, Yield}
+import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{GenericClassType, MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
@@ -58,8 +58,11 @@ end
 pub class MatchAttempt
   getter match : Match?
   getter error : String?
+  # A refusal no other overload may answer instead: the def would match as hosted matches it, but the port cannot
+  # bind it, so taking a later overload would run a different def silently.
+  getter hard : Bool = false
 
-  def initialize(@match : Match?, @error : String?)
+  def initialize(@match : Match?, @error : String?, @hard : Bool = false)
   end
 
   def self.none : MatchAttempt
@@ -68,6 +71,10 @@ pub class MatchAttempt
 
   def self.failed(message : String) : MatchAttempt
     MatchAttempt.new(nil, message)
+  end
+
+  def self.refused(message : String) : MatchAttempt
+    MatchAttempt.new(nil, message, true)
   end
 
   def self.matched(match : Match) : MatchAttempt
@@ -131,6 +138,18 @@ pub class CallMatch
     free_names = [] of String
     if definition.free_vars
       free_names = definition.free_vars.as(Array(String))
+    end
+    # Hosted binds a free variable at a StaticArray's size to the number (`def ==(other : StaticArray(U, M)) forall U,
+    # M`); the port's bindings hold types only, so such a def is refused (hard) rather than left unmatched for another.
+    free_names.each do |free_name|
+      definition.args.each do |param|
+        if (r = param.restriction).is_a?(Generic) && r.as(Generic).type_vars.size == 2 && r.as(Generic).name.to_s == "StaticArray"
+          size_node = r.as(Generic).type_vars[1]
+          if size_node.is_a?(Path) && size_node.as(Path).names == [free_name]
+            return MatchAttempt.refused("not ported: a free variable for the size of StaticArray (hosted binds #{free_name} to a number)")
+          end
+        end
+      end
     end
     bound = Hash(String, Type).new
     count = definition.args.size
@@ -440,11 +459,12 @@ pub class CallMatch
     definition.args[splat.as(Int32)].restriction
   end
 
-  # The position of the def parameter a named argument refers to, or -1.
+  # The position of the def parameter a named argument refers to, or -1: the parameter whose external name it is
+  # (hosted method_lookup.cr: `arg.external_name == named_arg.name`), so `def step(*, to limit)` takes `to:`.
   def self.named_index(definition : Def, name : String) : Int32
     i = 0
     while i < definition.args.size
-      return i if definition.args[i].name == name
+      return i if definition.args[i].external_name == name
       i += 1
     end
     -1

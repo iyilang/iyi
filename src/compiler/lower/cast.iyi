@@ -457,13 +457,13 @@ def assign_unbarriered(low : Lowerer, pointer : Value, target : Type, value_type
   pending_visit_node("assign #{value_type.full_name} to #{target.full_name} (hosted assign_distinct, not ported)")
 end
 
-def aggregate_field(low : Lowerer, type : Type, pointer : Value, index : Int32) : Value
+pub def aggregate_field(low : Lowerer, type : Type, pointer : Value, index : Int32) : Value
   zero = low.builder.const_int(low.module.types.int32, 0_i64)
   field = low.builder.const_int(low.module.types.int32, index.to_i64)
   low.builder.inbounds_gep(low.typer.llvm_type(type), pointer, [zero, field] of Value)
 end
 
-def aggregate_pointer(low : Lowerer, type : Type, value : Value) : Value
+pub def aggregate_pointer(low : Lowerer, type : Type, value : Value) : Value
   return value if value.type.pointer?
   pointer = low.alloca(low.typer.llvm_type(type), "")
   store_aligned(low, value, pointer)

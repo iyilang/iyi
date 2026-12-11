@@ -760,8 +760,15 @@ pub class StaticArrayInstanceType < GenericClassInstanceType
   getter element_type : Type
   getter size_int : Int64
 
+  # Its element type is the generic's first type variable (`T` inside `struct ::StaticArray(T, N)`'s methods, as hosted
+  # binds it); the size `N` is a number, which a path reads as a literal (MainVisitor visit(Path)).
   def initialize(program : SemanticProgram, @element_type : Type, @size_int : Int64)
-    super(program, program.types["StaticArray"], Hash(String, Type).new, [@element_type] of Type, program.struct_type)
+    bound = Hash(String, Type).new
+    generic = program.types["StaticArray"]
+    if generic.is_a?(GenericClassType) && !generic.as(GenericClassType).type_vars.empty?
+      bound[generic.as(GenericClassType).type_vars[0]] = @element_type
+    end
+    super(program, generic, bound, [@element_type] of Type, program.struct_type)
     @struct = true
   end
 

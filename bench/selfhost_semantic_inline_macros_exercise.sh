@@ -727,7 +727,7 @@ prove_mutation "an empty expansion is kept and a non-empty one dropped" "$MUT_IN
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "the expansion is parsed with no file, so its declarations are not the file's" "$MUT_INL" \
-  "parser = Parser.new(text, filename, nil, scopes)" \
+  "parser = Parser.new(text, parse_file, nil, scopes)" \
   "parser = Parser.new(text, \"\", nil, scopes)" \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1327,8 +1327,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A site's expansion is parsed knowing the names the body declared before it (inline_macros.iyi, the parser's var scope).
 prove_mutation "a site's expansion is parsed with no names declared before it, so a later local reads as a call" "$MUT_INL" \
-  "parser = Parser.new(text, filename, nil, scopes)" \
-  "parser = Parser.new(text, filename)" -- check_splice_probe --spliced-local splice_existing_local.iyi var:s3_local call:s3_local || status=1
+  "parser = Parser.new(text, parse_file, nil, scopes)" \
+  "parser = Parser.new(text, parse_file)" -- check_splice_probe --spliced-local splice_existing_local.iyi var:s3_local call:s3_local || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # The recursive splice must return names an expansion declared to later sites.

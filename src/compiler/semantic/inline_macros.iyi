@@ -134,7 +134,16 @@ pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : Stri
 
   scopes = [Set(String).new] of Set(String)
   locals.each { |name| scopes[0].add(name) }
-  parser = Parser.new(text, filename, nil, scopes)
+  # Hosted's VirtualFile is expanded at the site, so the expansion's names resolve with the site file's imports: a
+  # top-level site (no def, so *filename* is "") parses its expansion under the site's own file, or a block it writes
+  # (`g.spawn do Signal.wait(...) end` inside `{% unless flag?(:win32) %}`) is typed with no imports at all.
+  parse_file = filename
+  if parse_file.empty?
+    if at = site.location
+      parse_file = at.filename
+    end
+  end
+  parser = Parser.new(text, parse_file, nil, scopes)
   parser.macro_expansion = true
   parser.def_nest = 1 if in_def
   # Hosted parses the expansion as a VirtualFile whose expanded_location is the site: a proc literal it writes is

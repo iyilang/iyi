@@ -5,7 +5,7 @@ import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleT
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 
 # The answer to "what does this argument's restriction name": a type, nil when
 # the argument has no restriction, or an error message when the written type does
@@ -41,6 +41,26 @@ pub class ArgRestriction
       return ArgRestriction.failed(found.as(LookupError).message)
     end
     ArgRestriction.found(found.as(Type))
+  end
+
+  # `StaticArray(T, N)` written inside StaticArray's own methods, read for a StaticArray instance: N is the instance's
+  # size (hosted type_lookup.cr lookup_type_var answers the NumberLiteral), any other size is a literal or a constant.
+  # Nil when the generic is not StaticArray or the instance is not one of its instances.
+  def self.static_array_in(ts : TypeSystem, scope : ModuleType, node : Generic, base : GenericClassType, instance : GenericInstanceType, owner : Type?, self_type : Type?) : Type | LookupError | Nil
+    return nil unless instance.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2
+    return nil unless base.object_id == instance.generic_type.object_id && base.type_vars.size == 2
+    element = ArgRestriction.lookup_bound(ts, scope, node.type_vars[0], owner, self_type)
+    return element if element.is_a?(LookupError)
+    size_node = node.type_vars[1]
+    size : Int64 = 0_i64
+    if size_node.is_a?(Path) && !size_node.as(Path).global && size_node.as(Path).names.size == 1 && size_node.as(Path).names[0] == base.type_vars[1]
+      size = instance.as(StaticArrayInstanceType).size_int
+    else
+      written = TypeLookup.new(ts.instances).static_array_size(scope, size_node)
+      return written if written.is_a?(LookupError)
+      size = written.as(Int64)
+    end
+    ts.instances.static_array_of(TypeQueries.virtual_type(element.as(Type)), size)
   end
 
   # The type a written type names in *scope*. For a receiver *owner* that is a
@@ -101,6 +121,9 @@ pub class ArgRestriction
         return base if base.is_a?(LookupError)
         base_type = base.as(Type)
         if base_type.is_a?(GenericClassType)
+          if sized = ArgRestriction.static_array_in(ts, scope, generic_node, base_type.as(GenericClassType), instance, owner, self_type)
+            return sized
+          end
           args = [] of Type
           generic_node.type_vars.each do |arg_node|
             arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner, self_type)
@@ -539,6 +562,35 @@ pub class ArgRestriction
     # `Tuple(Int32, Int32)`). The port keeps a splat generic's arguments spread, which is hosted's `types`.
     if node.type_vars.any? { |tv| tv.is_a?(Splat) }
       return restrict_generic_splat(ts, scope, node, inst, owner, free, bound, self_type)
+    end
+    # `StaticArray(T, N)`: the port keeps only the element among the instance's arguments, and the size beside it.
+    # Hosted restricts the size as the number the written N names: a literal, a constant, or inside StaticArray's
+    # own methods the receiver's N (type_lookup.cr lookup_type_var). A free N is not ported.
+    if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2
+      static = inst.as(StaticArrayInstanceType)
+      inner = ArgRestriction.restrict_argument(ts, scope, node.type_vars[0], static.element_type, owner, free, bound, self_type)
+      return inner if inner.error
+      return RestrictResult.no_match if inner.type.nil? || inner.type.as(Type).full_name != static.element_type.full_name
+      size_node = node.type_vars[1]
+      receiver : Type? = owner
+      receiver = receiver.as(MetaclassType).instance_type if receiver.is_a?(MetaclassType)
+      written : Int64? = nil
+      if size_node.is_a?(Path) && receiver.is_a?(StaticArrayInstanceType) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global
+        vars = static.generic_type.as(GenericClassType).type_vars
+        if vars.size == 2 && size_node.as(Path).names[0] == vars[1]
+          written = receiver.as(StaticArrayInstanceType).size_int
+        end
+      end
+      if written.nil?
+        if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && free.includes?(size_node.as(Path).names[0])
+          return RestrictResult.failed("not ported: a free variable for the size of StaticArray (hosted binds it to a number)")
+        end
+        found = TypeLookup.new(ts.instances).static_array_written_size(scope, size_node)
+        return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
+        written = found.as(Int64)
+      end
+      return RestrictResult.no_match unless written == static.size_int
+      return RestrictResult.matched(inst)
     end
     return RestrictResult.no_match if node.type_vars.size != inst.type_args.size
     i = 0

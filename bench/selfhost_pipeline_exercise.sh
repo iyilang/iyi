@@ -1978,6 +1978,91 @@ else
   host_limited "selfhost_pipeline: pipeline_with_yield's run checks need a host that runs the programs it builds"
 fi
 
+# The std exercises' typing long tail (std_file_utils, std_tar, std_zip, std_xml, std_netip, std_steppable,
+# std_random): a path through an imported alias, `super` in a named-argument expansion, a constant calling its
+# owner's class method, a tuple unpacked across a block's parameters, a named argument by its external name, `T`
+# and `N` inside StaticArray(T, N)'s methods, an annotation named through an import, and a top-level macro expansion
+# read in its own file. pipeline_std_tail runs as hosted's; each mutation undoes one rule.
+# pipeline_static_array_size_refused: a free variable at a StaticArray's size is refused by name, never matched by
+# a later overload.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_std_tail; then
+    echo "  pipeline_std_tail runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_std_tail.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_std_tail does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a later path item is looked up in an alias's target" \
+    "$REPO/src/compiler/types/lookup.iyi" \
+    '      if owner.is_a?(AliasType)' '      if false' -- \
+    builds_mutation_check pipeline_std_tail "undefined constant File::Info" || status=1
+  prove_mutation "super in a default-argument expansion looks up the written def's name" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    name = (current.origin || current).name' '    name = current.name' -- \
+    builds_mutation_check pipeline_std_tail "undefined method 'initialize:encoding'" || status=1
+  prove_mutation "a receiverless call with no scope is on the current type's metaclass" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      rec_type = @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)' \
+    '      rec_type = @scope || @current_type' -- \
+    builds_mutation_check pipeline_std_tail "undefined method 'twice'" || status=1
+  prove_mutation "one tuple yielded to several block parameters is typed unpacked" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if yielded.size == 1 && !node.exps[0].is_a?(Splat)' '      if false' -- \
+    builds_mutation_check pipeline_std_tail "expected argument #1 to 'Array(UInt8)#+'" || status=1
+  prove_mutation "one tuple yielded to several block parameters is lowered unpacked" \
+    "$REPO/src/compiler/lower/block.iyi" \
+    '  if exp_types.size == 1 && (unpacked = exp_types[0]).is_a?(TupleInstanceType) && block.args.size > 1' \
+    '  if false && (unpacked = exp_types[0]).is_a?(TupleInstanceType)' -- \
+    closure_run_mutation_check pipeline_std_tail || status=1
+  prove_mutation "a named argument names its parameter by the external name" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '      return i if definition.args[i].external_name == name' '      return i if definition.args[i].name == name' -- \
+    builds_mutation_check pipeline_std_tail "no overload matches 'span'" || status=1
+  prove_mutation "N inside StaticArray's methods is its size" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if generic_vars.size == 2 && node.names[0] == generic_vars[1]' '      if false' -- \
+    builds_mutation_check pipeline_std_tail "undefined method '-' for N" || status=1
+  prove_mutation "T inside StaticArray's methods is its element type" \
+    "$REPO/src/compiler/types/types.iyi" \
+    '      bound[generic.as(GenericClassType).type_vars[0]] = @element_type' '      nil' -- \
+    builds_mutation_check pipeline_std_tail "T, not Int32" || status=1
+  prove_mutation "a StaticArray restriction matches its size" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    if false' -- \
+    builds_mutation_check pipeline_std_tail "StaticArray(Int32, N)" || status=1
+  prove_mutation "a written StaticArray(T, N) is the receiver's instance" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    return nil unless instance.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    return nil' -- \
+    builds_mutation_check pipeline_std_tail "StaticArray(Int32, N)" || status=1
+  prove_mutation "a bare Flags in an annotation is the program's annotation" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if !path.global && path.names.size == 1 && (path.names[0] == "Primitive" || path.names[0] == "Flags")' \
+    '    if false' -- \
+    builds_mutation_check pipeline_std_tail "Flags is not an annotation" || status=1
+  prove_mutation "a top-level macro expansion is read in its site's file" \
+    "$REPO/src/compiler/semantic/inline_macros.iyi" \
+    '      parse_file = at.filename' '      parse_file = ""' -- \
+    builds_mutation_check pipeline_std_tail "undefined constant File" || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_std_tail's run checks need a host that runs the programs it builds"
+fi
+STATIC_SIZE_REFUSED="not ported: a free variable for the size of StaticArray (hosted binds M to a number)"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_static_array_size_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_static_array_size_refused.iyi" > "$WORK/static_array_size_refused.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_static_array_size_refused"
+  cat "$WORK/static_array_size_refused.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_static_array_size_refused "$STATIC_SIZE_REFUSED"; then
+  echo "  pipeline_static_array_size_refused built by hosted, refused by native: $STATIC_SIZE_REFUSED"
+else
+  echo "  FAIL: the port did not refuse pipeline_static_array_size_refused"
+  status=1
+fi
+prove_mutation "a free StaticArray size refuses the call, not just its def" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    MatchAttempt.new(nil, message, true)' '    MatchAttempt.new(nil, message, false)' -- \
+  refuses_with_mutation_check pipeline_static_array_size_refused "$STATIC_SIZE_REFUSED" || status=1
+
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
 # one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence

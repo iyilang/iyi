@@ -4904,9 +4904,22 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted semantic_visitor.cr lookup_annotation (2297-2311): a bare `Primitive` or `Flags` in an annotation is the
+  # program's own annotation, whatever the name means where it is written; any other path is lookup_type, which
+  # removes an alias (type_lookup.cr:176), so `import std/annotations::{Deprecated}` (`alias Deprecated =
+  # ::Deprecated`) names the annotation.
+  def lookup_annotation_type(path : Path) : Type
+    if !path.global && path.names.size == 1 && (path.names[0] == "Primitive" || path.names[0] == "Flags")
+      return @program.types[path.names[0]]
+    end
+    found = @program.lookup_type_path(path, @current_type)
+    found = @program.remove_alias(found) if found.is_a?(AliasType)
+    found
+  end
+
   def process_class_annotations(type : Type, annotations : Array(Annotation)) : Nil
     annotations.each do |ann|
-      annotation_type = @program.lookup_type_path(ann.path, @current_type)
+      annotation_type = lookup_annotation_type(ann.path)
       unless annotation_type.is_a?(AnnotationType)
         raise("#{ann.path} is not an annotation")
       end
@@ -6562,7 +6575,7 @@ pub class TopLevelVisitor < Visitor
       enum_type.visibility = Visibility::Private
     end
     annotations.each do |ann|
-      annotation_type = @program.lookup_type_path(ann.path, @current_type)
+      annotation_type = lookup_annotation_type(ann.path)
       unless annotation_type.is_a?(AnnotationType)
         raise("#{ann.path} is not an annotation")
       end

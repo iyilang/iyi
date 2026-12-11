@@ -592,6 +592,11 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(Path)
+    # A path typing replaced by syntax (`N` of a StaticArray is its size, hosted syntax_replacement).
+    if replaced = low.analysed.expansions[node]?
+      codegen_node(low, replaced)
+      return
+    end
     codegen_path(low, node.as(Path))
     return
   end

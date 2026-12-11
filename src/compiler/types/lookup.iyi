@@ -136,6 +136,13 @@ pub class TypeLookup
     i = 1
     while i < path.names.size
       owner = curr
+      # Hosted path_lookup.cr AliasType#lookup_path_item: a later item is looked up in the aliased type
+      # (`File::Info` where `File` is the imported `pub alias File = ::File`).
+      if owner.is_a?(AliasType)
+        target = expand(owner.as(AliasType))
+        return nil if target.is_a?(LookupError)
+        owner = target
+      end
       return nil unless owner.is_a?(ModuleType)
       curr = find_item(owner.as(ModuleType), path.names[i], false, false)
       if item = curr

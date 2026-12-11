@@ -1,0 +1,16 @@
+# Hosted builds this and prints `true` and `false`: `forall M` binds the size of the other StaticArray, a number
+# (restrictions.cr), so `==` takes the StaticArray overload. The port's bindings hold types only, so it refuses the
+# def by name rather than leave it unmatched and answer `false` through `==(other : Object)`.
+import std/static_array
+
+struct ::StaticArray(T, N)
+  def same_size?(other : StaticArray(U, M)) : Bool forall U, M
+    N == M
+  end
+
+  def same_size?(other : Object) : Bool
+    false
+  end
+end
+puts StaticArray(Int32, 2).new(0).same_size?(StaticArray(Int32?, 2).new(nil))
+puts StaticArray(Int32, 2).new(0).same_size?(StaticArray(Int32, 3).new(0))

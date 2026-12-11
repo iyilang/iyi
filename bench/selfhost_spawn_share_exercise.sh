@@ -17,6 +17,7 @@ process="$REPO/bench/fixtures/spawnshare_process.iyi"
 names="$REPO/bench/fixtures/spawnshare_names.iyi"
 reach="$REPO/bench/fixtures/spawnshare_reach.iyi"
 argv="$REPO/bench/fixtures/spawnshare_argv.iyi"
+cleanup="$REPO/bench/fixtures/spawnshare_cleanup.iyi"
 
 run_monitored() {
   if [ -n "${IYI_MEMORY_MONITOR:-}" ]; then
@@ -46,7 +47,7 @@ for number, line in enumerate(lines, 1):
     # Outside std, any group method whose name starts with `spawn` is a site
     # to compare: one that is not `spawn` must be `none` on both sides.
     if re.search(r'\bg\.spawn\b' if kind == 'process' else r'\bg\.spawn', line):
-        if kind in ('corpus', 'branch', 'names', 'reach'):
+        if kind in ('corpus', 'branch', 'names', 'reach', 'cleanup'):
             # `gap: why` is a site the port leaves unproven (refused) where hosted gave a verdict: the NEEDS list.
             # *why* is words of the native reason, so the site is unproven for the cause the list names.
             match = re.search(r'# hosted: (stays|parallel|own|unit|none)(?:; gap: ([^;#]+))?', line)
@@ -170,6 +171,7 @@ check_fixture "$corpus" "$corpus" corpus || exit 1
 check_fixture "$branch" "$branch" branch || exit 1
 reach_is "$WORK/branch.refusals" live_else || exit 1
 check_fixture "$reach" "$reach" reach || exit 1
+check_fixture "$cleanup" "$cleanup" cleanup || exit 1
 
 # Hosted refuses the argv fixture at compile (a claim on a constant spelled
 # ARGV_UNSAFE), so only the native sidecar is read: each `# native: P` row is P.
@@ -324,10 +326,8 @@ prove_mutation 'a proc handed to a C function reaches nothing' "$REPO/src/compil
           end' '          else
             nil
           end' -- check_site_mutation lib_pass pooled m-lib-pass || exit 1
-prove_mutation 'a class variable an is_a? may fold away is kept when it is not Share' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      if why = proof.reason
-        return uncertain("the class variable `#{node.name}` may be dropped by hosted cleanup") if tentative' \
-  '      if why = proof.reason' -- check_site_mutation tentative_class_var as-written m-tentative || exit 1
+prove_mutation 'a class variable an is_a? folds away is a kept name' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        return if var_like?(is_a.obj) && !spawn_static_is_a(@visitor, is_a).nil?' '        nil' -- check_site_mutation tentative_class_var as-written m-tentative || exit 1
 prove_mutation 'a claim on state the port cannot read is read as unclaimed' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      if named.claim && (proof.reason || proof.uncertain)' '      if named.claim && proof.reason' -- check_site_mutation claim_uncertain 'unproven:holds macro code' m-claim-unsure || exit 1
 prove_mutation 'a for-variable over a constant reads as bound to names' "$REPO/src/compiler/semantic/share.iyi" \
@@ -445,8 +445,8 @@ prove_mutation 'a virtual type is its base alone' "$REPO/src/compiler/semantic/s
 prove_mutation 'a class variable written in a proc literal reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    @in_proc += 1
     node.def.body.accept(self)' '    @in_proc += 1' -- check_site_mutation class_var_proc_write pooled m-cvar-proc || exit 1
-prove_mutation 'a class variable an is_a? may fold away is a kept name' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      tentative = walk.tentative_class_var?(node.name)' '      tentative = false' -- check_site_mutation isa_fold_class_var as-written m-isa-cvar || exit 1
+prove_mutation 'an is_a? its operand always passes is left to the value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '  return true if filtered.as(Type).full_name == ot.full_name' '  return nil if filtered.as(Type).full_name == ot.full_name' -- check_site_mutation isa_fold_class_var as-written m-isa-cvar || exit 1
 prove_mutation 'macro text calling a macro reads as write-free' "$REPO/src/compiler/semantic/share.iyi" \
   '      return true if @macro_names.includes?(word)' '      nil' -- check_site_mutation macro_if_macro_call pooled m-text-macro || exit 1
 prove_mutation 'a shift assignment in macro text reads as write-free' "$REPO/src/compiler/semantic/share.iyi" \
@@ -461,8 +461,44 @@ prove_mutation 'a def calling its own proc parameter reaches every literal of it
   '    if name = own_param(node.obj)' '    if name = own_param(nil)' -- check_site_mutation own_param_call as-written m-param || exit 1
 prove_mutation 'macro code is never read as write-free' "$REPO/src/compiler/semantic/share.iyi" \
   '    @unexpanded = true unless write_free_text?(macro_text(node))' '    @unexpanded = true' -- check_site_mutation struct_capture unproven m-macro || exit 1
-prove_mutation 'a variable an is_a? may fold away is a kept capture' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      var_like = var_like?(is_a.obj)' '      var_like = false' -- check_site_mutation isa_fold as-written m-isa || exit 1
+prove_mutation 'an is_a? its operand never passes is left to the value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '  return false if filtered.nil?' '  return nil if filtered.nil?' -- check_site_mutation isa_fold as-written m-isa || exit 1
+# The cleaned block's shapes (spawnshare_cleanup): a captured local assigned again (check_thread_capture_assigned_once),
+# an if the cleanup folds or keeps whole, and what a literal's expansion names.
+SP="$REPO/src/compiler/semantic/spawn_placement.iyi"
+prove_mutation 'a captured local the block assigns reads as assigned once' "$SP" \
+  '    unless inside.assigns.empty?' '    unless true' -- check_site_mutation assign_inside pooled m-assign-inside "$cleanup" || exit 1
+prove_mutation 'an assignment after the spawn reads as one before it' "$SP" \
+  '      elsif assign.after' '      elsif false' -- check_site_mutation assign_after pooled m-assign-after "$cleanup" || exit 1
+prove_mutation 'a loop around the spawn holds no assignment' "$SP" \
+  '      if assign.regions.any? { |region| outside.start_regions.any? { |held| held.node_id == region.node_id } }' \
+  '      if false' -- check_site_mutation assign_loop pooled m-assign-loop "$cleanup" || exit 1
+prove_mutation 'a proc assigning the capture runs before the spawn' "$SP" \
+  '      elsif assign.regions.any? { |region| region.is_a?(ProcLiteral) || (region.is_a?(Block) && !region.as(Block).fun_literal.nil?) }' \
+  '      elsif false' -- check_site_mutation assign_proc pooled m-assign-proc "$cleanup" || exit 1
+prove_mutation 'a block parameter of the same name is the capture' "$SP" \
+  '    return unless found.as(ClosureBinding).object_id == @binding.object_id' '    nil' -- check_site_mutation assign_shadowed as-written m-assign-shadow "$cleanup" || exit 1
+prove_mutation "a def's scope is not walked for the capture's assignments" "$SP" \
+  '    if node.is_a?(Def)
+      body = node.as(Def).body' '    if false
+      body = node.as(Def).body' -- check_site_mutation assign_def 'as-written:which is assigned again after the capture' m-assign-def "$cleanup" || exit 1
+prove_mutation 'an if hosted keeps whole reads as one it may fold' "$SP" \
+  '          if status == 0' '          if false' -- check_site_mutation fold_none 'unproven:may fold' m-fold-none "$cleanup" || exit 1
+prove_mutation "a folded if's dead branch is not walked" "$SP" \
+  '            walk(branch.then)
+            walk_untransformed(branch.else)' '            walk(branch.then)' -- check_site_mutation fold_dead_capture pooled m-fold-dead "$cleanup" || exit 1
+prove_mutation "an is_a? in a folded if's dead branch folds too" "$SP" \
+  '      unless @untransformed
+        unless @visitor.type_of?(is_a.obj) && @visitor.type_of?(is_a.const)' '      if true
+        unless @visitor.type_of?(is_a.obj) && @visitor.type_of?(is_a.const)' -- check_site_mutation fold_dead_class_var pooled m-fold-cvar "$cleanup" || exit 1
+prove_mutation 'a nil condition folds to its then branch' "$SP" \
+  '  type.is_a?(NilType) ? -1 : 0' '  type.is_a?(NilType) ? 1 : 0' -- check_site_mutation fold_nil 'unproven:conditionally retained' m-fold-nil "$cleanup" || exit 1
+prove_mutation 'a local named only in a typeof is a capture' "$SP" \
+  '      next if capture.typeof_only' '      nil' -- check_site_mutation typeof_only as-written m-typeof "$cleanup" || exit 1
+prove_mutation "a tuple literal's elements are not walked" "$SP" \
+  '      elements = node.as(TupleLiteral).elements' '      elements = [] of ASTNode' -- check_site_mutation tuple_capture pooled m-tuple "$cleanup" || exit 1
+prove_mutation 'a generic type written in the block is not known' "$SP" \
+  '    elsif node.is_a?(Generic)' '    elsif false && node.is_a?(Generic)' -- check_site_mutation generic_path 'unproven:Generic' m-generic "$cleanup" || exit 1
 
 # A control is caught only if its compiler builds, its sidecar completes, and
 # the reported reach moves to the exact site predicted by that mutation.

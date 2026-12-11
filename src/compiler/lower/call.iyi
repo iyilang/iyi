@@ -722,7 +722,15 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   end
   targets.each do |arm|
     global_arm = node.obj.nil? && arm.receiver.is_a?(SemanticProgram)
-    checked_dispatch_receiver(low, node, arm.receiver, arm.definition) if receiver_dynamic && !arm.receiver.is_a?(VirtualType) && !global_arm
+    if receiver_dynamic && !arm.receiver.is_a?(VirtualType) && !global_arm
+      # An arm of a union of metaclasses (`x.to_s` with `x : Int32.class | String.class`) is a class method call
+      # on that metaclass (hosted codegen_dispatch reissues the call on `%self` downcast to the arm's owner).
+      if node.obj && arm.receiver.is_a?(MetaclassType)
+        checked_metaclass_receiver(low, node, arm.receiver.as(MetaclassType), arm.definition)
+      else
+        checked_dispatch_receiver(low, node, arm.receiver, arm.definition)
+      end
+    end
     if arm.definition.abstract
       pending_visit_node("a dispatched abstract def #{arm.definition.name} on #{arm.receiver.full_name}")
     end
@@ -872,6 +880,15 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         end
       end
     end
+    # Hosted prepare_call_args: a plain metaclass owner is not passed as self (passed_as_self? is false for every
+    # MetaclassType, codegen/types.cr:6-19); `%self` was still read (the downcast above), and the def is named after
+    # the class, as a direct call on the metaclass is. A generic instance's metaclass is passed (its type id). A
+    # primitive arm still reads the metaclass's id as its operand (lower_primitive_with_values).
+    passed_self = self_value
+    if obj && receiver_dynamic && arm.receiver.is_a?(MetaclassType) && !arm.receiver.is_a?(GenericClassInstanceMetaclassType)
+      passed_self = nil
+      arm_class_owner = metaclass_class_owner(arm.receiver.as(MetaclassType))
+    end
     arm_values = [] of Value
     i = 0
     while i < values.size
@@ -917,11 +934,11 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     elsif block = node.block
       # Hosted codegen_dispatch (call.cr:452-517) re-issues the call with its block for each arm: the arm's def
       # inlines with the block (codegen_call_with_block), and the arm's value joins the phi as the arm call's type.
-      self_type = self_value.nil? ? nil : arm.receiver
-      codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, self_value, params, arm_values, arm_class_owner, address)
+      self_type = passed_self.nil? ? nil : arm.receiver
+      codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, passed_self, params, arm_values, arm_class_owner, address)
     else
-      self_type = self_value.nil? ? nil : arm.receiver
-      emit_single_call(low, node, arm.definition, arm_ret, self_type, self_value, arm_class_owner, params, arm_values, address)
+      self_type = passed_self.nil? ? nil : arm.receiver
+      emit_single_call(low, node, arm.definition, arm_ret, self_type, passed_self, arm_class_owner, params, arm_values, address)
     end
     unless block_ended?(low)
       if phi_wants
@@ -1134,39 +1151,46 @@ pub def receiver_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type
   raise "BUG: the analysed program has no type for the receiver of #{node.name} (hosted call.cr: prepare_call_args)" if t.nil?
   owner = t.as(Type)
   if owner.is_a?(MetaclassType)
-    if owner.is_a?(GenericClassInstanceMetaclassType)
-      return owner
-    end
-    # A class method of a non-generic class, module or enum passes no self, and so does one called through the bare
-    # generic name (`Channel.wake` inside `Channel(T)`): the path is the generic class itself, whose metaclass is a
-    # plain MetaclassType, and hosted `passed_as_self?` is false for every MetaclassType (codegen/types.cr:6-19).
-    # The analysed target can also name a def inherited by the metaclass.
-    inst = owner.as(MetaclassType).instance_type
-    # Except the generated `new`: a constructor through the bare generic name infers the instance from its arguments
-    # (hosted new.cr fill_body_from_initialize allocates `Cell(T)` with `T` bound by the call), and typing records that
-    # instance as the call's receiver (call_receiver? above). Reaching here, it did not, and the owner cannot be guessed.
-    # A `self.new` the class writes (`Mutex.new { ... }`, forall U) is an ordinary class method of the plain metaclass.
-    if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, owner.as(MetaclassType), node)
-      pending_visit_node("the receiver of new is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
-    end
-    # A trait's class method (`Iterator.of`, `Maker.make`) passes no self either: hosted
-    # passed_as_self? (codegen/types.cr 6-18) is false for every metaclass. Its forall
-    # variables are the call's, so a generic trait's (one with associated types) is not
-    # instantiated for it.
-    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)
-      pending_visit_node("a class method call on #{owner.full_name} (hosted call.cr: prepare_call_args, a generic or builtin metaclass)")
-    end
-    if owner.as(MetaclassType).defs[node.name]?.nil?
-      if target = low.analysed.target_def?(node)
-        if class_defining = low.analysed.program.def_owner(target)
-          return owner if class_defining
-        end
-      end
-      pending_visit_node("a class method #{node.name} inherited from a superclass of #{owner.full_name} (hosted call.cr: target_def.owner is the defining type)")
-    end
-    return owner
+    return checked_metaclass_receiver(low, node, owner.as(MetaclassType), low.analysed.target_def?(node))
   end
   return checked_receiver(low, node, owner, low.analysed.target_def?(node))
+end
+
+# A metaclass receiver, called directly or as one arm of a dispatch over a union of metaclasses (`x.to_s` with
+# `x : Int32.class | String.class`, hosted codegen_dispatch's `%self` arm): the owner hosted's `target_def.owner` is.
+# *target* is the analysed target of a direct call, or the arm's def.
+def checked_metaclass_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call, owner : MetaclassType, target : Def?) : Type
+  if owner.is_a?(GenericClassInstanceMetaclassType)
+    return owner
+  end
+  # A class method of a non-generic class, module or enum passes no self, and so does one called through the bare
+  # generic name (`Channel.wake` inside `Channel(T)`): the path is the generic class itself, whose metaclass is a
+  # plain MetaclassType, and hosted `passed_as_self?` is false for every MetaclassType (codegen/types.cr:6-19).
+  # The analysed target can also name a def inherited by the metaclass.
+  inst = owner.instance_type
+  # Except the generated `new`: a constructor through the bare generic name infers the instance from its arguments
+  # (hosted new.cr fill_body_from_initialize allocates `Cell(T)` with `T` bound by the call), and typing records that
+  # instance as the call's receiver (call_receiver? above). Reaching here, it did not, and the owner cannot be guessed.
+  # A `self.new` the class writes (`Mutex.new { ... }`, forall U) is an ordinary class method of the plain metaclass.
+  if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, owner, node)
+    pending_visit_node("the receiver of new is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
+  end
+  # A trait's class method (`Iterator.of`, `Maker.make`) passes no self either: hosted
+  # passed_as_self? (codegen/types.cr 6-18) is false for every metaclass. Its forall
+  # variables are the call's, so a generic trait's (one with associated types) is not
+  # instantiated for it.
+  unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)
+    pending_visit_node("a class method call on #{owner.full_name} (hosted call.cr: prepare_call_args, a generic or builtin metaclass)")
+  end
+  if owner.defs[node.name]?.nil?
+    if target
+      if class_defining = low.analysed.program.def_owner(target)
+        return owner if class_defining
+      end
+    end
+    pending_visit_node("a class method #{node.name} inherited from a superclass of #{owner.full_name} (hosted call.cr: target_def.owner is the defining type)")
+  end
+  owner
 end
 
 def checked_dispatch_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call, owner : Type, target : Def?) : Type

@@ -95,7 +95,7 @@ src/compiler/loader.iyi 71
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 12
-src/compiler/lower/call.iyi 80
+src/compiler/lower/call.iyi 81
 src/compiler/lower/cast.iyi 50
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 35

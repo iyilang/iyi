@@ -387,8 +387,8 @@ meta_name_mutation_check() {
   return 2
 }
 prove_mutation "metaclass macro scope uses its instance type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "      return TypeQueries.instance_type(scope).devirtualize.macro_scope_name" \
-  "      return scope.macro_scope_name" -- meta_name_mutation_check || status=1
+  "      inst = TypeQueries.instance_type(scope).devirtualize" \
+  "      inst = scope" -- meta_name_mutation_check || status=1
 
 echo
 echo "== 3a. Generic constructor inference and refusal boundaries"
@@ -1395,7 +1395,7 @@ if ! generic_gap_check; then
 fi
 : > "$WORK/generic.baseline"
 prove_mutation "an uninstantiated generic constructor loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
-  '    if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, owner.as(MetaclassType), node)' '    if false' -- generic_gap_check || status=1
+  '  if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, owner, node)' '  if false' -- generic_gap_check || status=1
 prove_mutation "a constructor through the bare generic name is taken for one the class writes" "$REPO/src/compiler/lower/call.iyi" \
   '  own = meta.defs["new"]?' '  return true
   own = meta.defs["new"]?' -- generic_gap_check || status=1

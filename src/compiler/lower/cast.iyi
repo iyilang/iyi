@@ -637,6 +637,13 @@ pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, 
     clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(low.typer.llvm_type(value_type)))
     return
   end
+  # A proc is its {function, context} pair, stored as one aggregate (hosted store_value: `store to_rhs(value, type)`,
+  # a proc is not passed indirectly); its two pointers leave no hole.
+  if value_type.is_a?(ProcInstanceType)
+    store_aligned(low, value, field)
+    clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(low.typer.llvm_type(value_type)))
+    return
+  end
   if value_type.is_a?(PointerInstanceType) || TypeQueries.reference_like?(value_type) || value_type.is_a?(NilableType) || value_type.is_a?(ReferenceUnionType) || value_type.is_a?(NilableReferenceUnionType)
     store_aligned(low, value, field)
     clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(low.typer.llvm_type(value_type)))
@@ -710,6 +717,10 @@ pub def upcast(low : Lowerer, value : Value, from : Type, to : Type) : Value
     return temp if low.typer.passed_indirectly?(t)
     return load_aligned(low, low.typer.llvm_type(t), temp)
   end
+  # Hosted upcast_distinct(GenericClassInstanceType, Type) for a proc (ProcInstanceType < GenericClassInstanceType):
+  # `cast_to`, a pointer cast that is the value itself under opaque pointers; both procs are the same {fn, ctx} pair
+  # (`Proc(Int32, Int32)` returned where `Proc(Int32, Nil)` is declared).
+  return value if t.is_a?(ProcInstanceType) && f.is_a?(ProcInstanceType)
   pending_visit_node("upcast #{f.full_name} to #{t.full_name} (hosted cast.cr: upcast_distinct)")
   value
 end

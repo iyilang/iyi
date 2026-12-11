@@ -33,6 +33,7 @@ import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_n
 import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
 import compiler/types/types::{VirtualMetaclassType}
+import compiler/types/rendering::{TypeRenderer}
 import compiler/syntax/ast::{Visibility}
 import compiler/types/filters::{TypeFilter, TypeFilterSpec}
 import compiler/types/intersect::{TypeIntersect}
@@ -3772,7 +3773,15 @@ pub class MainVisitor < TypeNodeHost
       # name `Box(T)`, as hosted does (Type#macro_scope_name).
       # Class itself is its own `@type` (`Int32.class.to_s` prints "Class"), not its instance type Object.
       return scope.macro_scope_name if TypeQueries.class_itself?(scope)
-      return TypeQueries.instance_type(scope).devirtualize.macro_scope_name
+      inst = TypeQueries.instance_type(scope).devirtualize
+      name = inst.macro_scope_name
+      # Hosted prints `@type` with `to_s`, which devirtualizes a union's members and a generic instance's arguments
+      # (types.cr `type.devirtualize unless codegen`): `(Int32 | Shape)`, `Array(Int32 | Shape)`. The port's names
+      # keep the virtual `Shape+`, so such a name is printed the hosted way.
+      if name.includes?("+") && !inst.is_a?(GenericClassType) && !inst.is_a?(GenericModuleType)
+        return TypeRenderer.render(inst)
+      end
+      return name
     end
     @current_type.macro_scope_name
   end

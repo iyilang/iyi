@@ -1902,6 +1902,88 @@ else
   host_limited "selfhost_pipeline: pipeline_yield_cond's run check needs a host that runs the programs it builds"
 fi
 
+# Metaclasses and procs stored in a mixed union (SilentHunt group D): hosted store_in_union writes a metaclass as its
+# type id and a proc as its {fn, ctx} pair (codegen/unions.cr, store_value); a call on a union of metaclasses
+# dispatches one arm per metaclass, and a plain metaclass's arm passes no self while a generic instance's passes its
+# id (codegen/types.cr passed_as_self?); a proc declared `Proc(Int32, Nil)` returns its value as it is
+# (upcast_distinct(GenericClassInstanceType)); `@type`'s name prints a union's virtual member devirtualized.
+# pipeline_metaclass_proc_union runs as hosted's; each mutation undoes one part.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_metaclass_proc_union; then
+    echo "  pipeline_metaclass_proc_union runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_metaclass_proc_union.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_metaclass_proc_union does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a metaclass is stored in a mixed union as its type id" \
+    "$REPO/src/compiler/lower/cast.iyi" \
+    ' || value_type.is_a?(EnumType) || value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType)' \
+    ' || value_type.is_a?(EnumType)' -- \
+    closure_run_mutation_check pipeline_metaclass_proc_union || status=1
+  prove_mutation "a proc is stored in a mixed union as its pair" \
+    "$REPO/src/compiler/lower/cast.iyi" \
+    '  if value_type.is_a?(ProcInstanceType)
+    store_aligned(low, value, field)' \
+    '  if false
+    store_aligned(low, value, field)' -- \
+    closure_run_mutation_check pipeline_metaclass_proc_union || status=1
+  prove_mutation "a proc is upcast to another proc type as it is" \
+    "$REPO/src/compiler/lower/cast.iyi" \
+    '  return value if t.is_a?(ProcInstanceType) && f.is_a?(ProcInstanceType)' '  nil' -- \
+    closure_run_mutation_check pipeline_metaclass_proc_union || status=1
+  prove_mutation "a dispatch arm on a plain metaclass is a class method call" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    '      if node.obj && arm.receiver.is_a?(MetaclassType)' '      if false' -- \
+    closure_run_mutation_check pipeline_metaclass_proc_union || status=1
+  prove_mutation "a union's or generic instance's name prints its virtual members devirtualized" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if name.includes?("+") && !inst.is_a?(GenericClassType) && !inst.is_a?(GenericModuleType)' '      if false' -- \
+    closure_run_mutation_check pipeline_metaclass_proc_union || status=1
+  # Passing a plain metaclass's id as self prints the same, so the arms are checked in the module: `g == Int32` on
+  # `Int32.class | Box(Int32).class` defines `==` for Int32.class with no self and for Box(Int32).class with its id as
+  # self, under hosted's names (--single-module --emit llvm-ir).
+  metaclass_arm_defs() { grep -o '^define [^@]*@"[^"]*==<Int32\.class>:Bool"([^)]*)' "$1" | sed 's/^define [^@]*@/@/' | sort; }
+  metaclass_arm_run() {
+    local target=()
+    [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
+    rm -f "$WORK/metaclass_arm.ll"
+    "$1" "$REPO_NATIVE/bench/fixtures/pipeline_metaclass_proc_union.iyi" -o "$WORK_NATIVE/metaclass_arm.ll" \
+      ${target[@]+"${target[@]}"} --pipeline typed --prelude --emit ir > "$WORK/metaclass_arm.log" 2>&1 || return 2
+    metaclass_arm_defs "$WORK/metaclass_arm.ll" > "$WORK/metaclass_arm.port.defs"
+    cmp -s "$WORK/metaclass_arm.port.defs" "$WORK/metaclass_arm.hosted.defs" && return 0
+    echo "decisive: pipeline_metaclass_proc_union defines$(tr -s ' \n' ' ' < "$WORK/metaclass_arm.port.defs" | cut -c1-200)"
+    return 1
+  }
+  metaclass_arm_mutation() {
+    build_tool "$TOOL_SRC" "$WORK/metaclass_arm_tool" || return 2
+    metaclass_arm_run "$WORK/metaclass_arm_tool$EXE"
+  }
+  mkdir -p "$WORK/metaclass_arm_h"
+  if "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/metaclass_arm_h/hosted$EXE" \
+       "$REPO_NATIVE/bench/fixtures/pipeline_metaclass_proc_union.iyi" > "$WORK/metaclass_arm.hosted.log" 2>&1 &&
+     metaclass_arm_defs "$WORK/metaclass_arm_h/hosted.ll" > "$WORK/metaclass_arm.hosted.defs" &&
+     [ "$(wc -l < "$WORK/metaclass_arm.hosted.defs")" -eq 2 ]; then
+    rc=0; metaclass_arm_run "$WORK/tool$EXE" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  pipeline_metaclass_proc_union defines the metaclass arms as hosted's: $(tr '\n' ' ' < "$WORK/metaclass_arm.port.defs")"
+      prove_mutation "a dispatch arm on a plain metaclass passes no self" \
+        "$REPO/src/compiler/lower/call.iyi" \
+        $'      passed_self = nil\n      arm_class_owner' '      arm_class_owner' -- \
+        metaclass_arm_mutation || status=1
+    else
+      echo "  FAIL: pipeline_metaclass_proc_union does not define the metaclass arms as hosted's (rc $rc)"
+      cat "$WORK/metaclass_arm.hosted.defs" "$WORK/metaclass_arm.port.defs" "$WORK/metaclass_arm.log" 2>/dev/null | awk 'NR<=20'
+      status=1
+    fi
+  else
+    echo "  FAIL: hosted's module of pipeline_metaclass_proc_union does not define two metaclass arms of =="
+    awk 'NR<=12' "$WORK/metaclass_arm.hosted.log"
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: pipeline_metaclass_proc_union's run check needs a host that runs the program it builds"
+fi
+
 # A lib call in a branch the type filters narrowed out, whose argument reads the narrowed-out local (std/process.iyi's
 # darwin ProcessChild#start: `if directory = chdir` in the instance whose chdir is Nil). Hosted gives the call its
 # fun's declared type and refuses nothing (lib.cr, `unless obj_and_args_types_set?`), and the lib is not used, so its
@@ -2435,11 +2517,11 @@ prelude_ids_mutation() {
   build_tool "$TOOL_SRC" "$WORK/prelude_ids_tool" || return 2
   prelude_ids_run "$WORK/prelude_ids_tool$EXE"
 }
-# A non-virtual `.class` lowers to a load of its metaclass's type-id global, and no program the port builds reads
-# that value apart from its static type: `crystal_type_id` and `==` on such a metaclass fold, and storing it in a
-# union or a wider metaclass is not ported. So its lowering is checked in the module: the tuple and named tuple
-# metaclass ids pipeline_prelude_type_ids loads (each global, with its count) are hosted's (--single-module
-# --emit llvm-ir).
+# A non-virtual `.class` lowers to a load of its metaclass's type-id global, and pipeline_prelude_type_ids reads that
+# value only through its static type: `crystal_type_id` and `==` on such a metaclass fold. (A metaclass stored in a
+# union keeps that id at run time; pipeline_metaclass_proc_union runs such reads.) So the tuple and named tuple loads
+# are checked in the module: the metaclass ids pipeline_prelude_type_ids loads (each global, with its count) are
+# hosted's (--single-module --emit llvm-ir).
 prelude_class_loads() { grep -o 'load i32, ptr @"[^"]*Tuple[^"]*\.class:type_id"' "$1" | sort | uniq -c; }
 prelude_class_run() {
   local tool="$1"

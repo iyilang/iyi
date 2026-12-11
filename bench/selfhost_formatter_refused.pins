@@ -63,6 +63,7 @@ bench/fixtures/native_cg/asm_tied.iyi
 bench/fixtures/native_cg/asm_yield.iyi
 bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
+bench/fixtures/pipeline_generic_merge_narrow.iyi
 bench/fixtures/pipeline_import_shorthand.iyi
 bench/fixtures/pipeline_macro_local_declared.iyi
 bench/fixtures/pipeline_unread_typed_block.iyi

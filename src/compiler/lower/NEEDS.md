@@ -320,3 +320,21 @@ end
 - Hosted prints `4` and then `9`, not `603`: the public `tag(n)` in other.iyi forwards to `*tag<Int32, Int32>:Int32`, which is the main file's private `tag`, so the PUBLIC def is the one miscompiled. Two files' private defs of one signature called with their defaults (a recursive `say(text, last = false, from = 0)` in each file) collide the same way.
 - The port names and instantiates these as hosted does, under the identical-output rule, so it prints the same. It types each file's def and each file's program instance apart, as hosted does (`MainVisitor#instance_key` names the file of each), so only the shared name is copied (`bench/fixtures/pipeline_private_default_program.iyi`, which is not run for that reason).
 - To fix in hosted first: name the program instance with its def's file as the file's instance is named (or keep the forwarded call's match owner the file's scope), then drop this copy from the port (`MainVisitor#instantiate_call_target`, `SemanticProgram#forget_private_def_scope`).
+
+### Mutably closured variables: what stays refused, and the cost of typing them again
+
+The port types the reads hosted binds to a mutably closured variable's MetaVar with the union of its assignments by
+compiling the program again (`ClosuredHints`, `Compiler#compile`). Still open:
+
+- A `defer` cleanup's read is refused by name (`pipeline_closure_defer_flow_refused`): hosted types it from the
+  variable at the `defer` and the writes after it, leaving out a type overwritten before the `defer`. Port that flow
+  rule, proven against the defer-heavy random generator in `~/.cache/crev`, before typing such reads.
+- A def compiled for two argument lists shares one union across its instances, so one whose instances assign
+  different types is refused (`f(1)`, `f(1.5)`); key the union by instance.
+- A read in a user `yield` block typed before a write later in the same block widens the variable gets the narrow
+  type (`def m; yield 1; end; v0 = 1; v1 = 1; m { v0 = v1; v1 = 2.5 }; puts [v0].class`: hosted
+  `Array(Float64 | Int32)`, port `Array(Int32)`). No closure is involved; it predates this work.
+- `Compiler#closured_retry?` runs the closure analysis over every def that typed a proc literal or captured block,
+  about 5-10% of the compile time of a program that needs no second run; skip defs with no captured variable assigned
+  again.
+- A `{% puts %}` in the program prints once per run.

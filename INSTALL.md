@@ -104,9 +104,19 @@ POSIX-only (`poll(2)` and `fork`).
 
 ## From source
 
-Building it needs LLVM and a Crystal compiler to bootstrap from. CI bootstraps
-with Crystal 1.21, and the Linux and macOS releases link LLVM 20.1;
+Building it needs Git, LLVM and a Crystal compiler to bootstrap from. CI
+bootstraps with Crystal 1.21, and the Linux and macOS releases link LLVM 20.1;
 `src/llvm/ext/llvm-versions.txt` lists every LLVM the build accepts.
+
+The build writes the files in `crystal-upstream.lock` into `src/` and `spec/`.
+A full clone has their pinned commit locally. GitHub's generated source archives
+do not include those files or git history, so the build needs a fetch or a
+local source.
+For an offline build, set `IYI_CRYSTAL_UPSTREAM_SOURCE` to a repository holding
+the pinned commit, or `IYI_CRYSTAL_UPSTREAM_CACHE` to a populated cache.
+In a Git checkout the default cache is `crystal-upstream/objects.git` under
+the Git common directory, shared by its worktrees and retained by `make clean`.
+In a source archive it is `.build/crystal-upstream/objects.git`.
 
 ```console
 $ make                                  # the compiler, `iyi` and `iyi-fetch`

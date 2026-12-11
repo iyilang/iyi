@@ -1,7 +1,11 @@
 # selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal> <defs the lowering probes>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh.
-hello 994 994 811 811
-parse 5271 5271 4558 4558
+# hello lowered by 4 once, by #320 (mixed-width integer operands, SPEC.md "0.1.0" item 3): the prelude no longer reaches
+# an operator at two integer types (Int32#+(Int64), Int64#+(Int32), Int64#&+(Int32), Int64#&(Int32) and UInt64#+(Int32)
+# went, Int64#&(Int64) came; bench/selfhost_inline_reach.floor says the same). Its lowered and probed counts stay 811.
+hello 990 990 811 811
+parse 5277 5277 4570 4570
 # compile_native 43559/39091 at the frozen train8 (tmac RAISE at 28a5170f7): train8's 43163/38749 plus train7 and libc-path. The
 # fmt-array-lines revert's -8/-7 (13c907ed9's literal_kind_of defs) is inside it, approved by Main.
 # 43560/39092 at t8-fix 01a60dc98 (tmac RAISE): the link's iyi-fun names add one def.
-compile_native 43560 43560 39092 39092
+# 43963/39488 with #320 on train8 (Linux gate at c2b7f4085; the roots are built for darwin): the integer rule's port code and SemanticProgram#integer_rule.
+compile_native 43963 43963 39488 39488

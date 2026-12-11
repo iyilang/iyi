@@ -789,6 +789,55 @@ else
   done
 fi
 
+# The integer operand rule (SPEC.md, "0.1.0", item 3) asks where a body was
+# written, so a `forall` body read from an artifact and instantiated at the
+# consumer's `Int64` follows it as its source does. The rule asked which file
+# the body was read from, the `.iyimod`: `dbl(3_000_000_000_i64)` panicked
+# with "arithmetic overflow" and `mixed(1_i64, 2)` compiled (#320).
+mkdir -p "$TRAVEL/int_rule/kit"
+cat > "$TRAVEL/int_rule/kit/lib.iyi" <<'IYI'
+module kit/lib
+
+pub def dbl(x : T) : T forall T
+  2 * x
+end
+
+pub def hours(x : T) : T forall T
+  60 * 60 * x
+end
+
+pub def mixed(x : T, n : Int32) : T forall T
+  x + n
+end
+IYI
+printf 'module producer\n\nimport kit/lib::*\n\nputs dbl(1)\nputs hours(1)\nputs mixed(1, 2)\n' > "$TRAVEL/int_rule/producer.iyi"
+printf 'module main\n\nimport kit/lib::*\n\nputs dbl(3_000_000_000_i64)\nputs hours(3_000_000_000_i64)\n' > "$TRAVEL/int_rule/main.iyi"
+printf 'module main\n\nimport kit/lib::*\n\nputs mixed(1_i64, 2)\n' > "$TRAVEL/int_rule/mixed.iyi"
+printf '6000000000\n10800000000000\n' > "$TRAVEL/int_rule/expected.txt"
+int_rule_mixed="\`Int64 + Int32\`: integer operands of different types"
+(cd "$TRAVEL/int_rule" && "$IYI" build -o src main.iyi && ./src > src.txt) > "$TRAVEL/int_rule/src.log" 2>&1
+(cd "$TRAVEL/int_rule" && "$IYI" build -o mixed_src mixed.iyi) > "$TRAVEL/int_rule/mixed_src.log" 2>&1
+if ! (cd "$TRAVEL/int_rule" && "$IYI" build --emit-iyimod mods -o producer producer.iyi) > "$TRAVEL/int_rule/emit.log" 2>&1; then
+  echo "travel: int_rule failed to write its artifact"
+  grep -m3 -E "error|Error" "$TRAVEL/int_rule/emit.log"
+  status=1
+else
+  rm -rf "$TRAVEL/int_rule/kit"
+  (cd "$TRAVEL/int_rule" && "$IYI" build --use-iyimod mods -o use main.iyi && ./use > use.txt) > "$TRAVEL/int_rule/use.log" 2>&1
+  (cd "$TRAVEL/int_rule" && "$IYI" build --use-iyimod mods -o mixed_use mixed.iyi) > "$TRAVEL/int_rule/mixed_use.log" 2>&1
+  if ! cmp -s "$TRAVEL/int_rule/expected.txt" "$TRAVEL/int_rule/src.txt" || ! cmp -s "$TRAVEL/int_rule/expected.txt" "$TRAVEL/int_rule/use.txt"; then
+    echo "travel: int_rule literal operands answered differently from source and from the artifact"
+    tail -3 "$TRAVEL/int_rule/src.log" "$TRAVEL/int_rule/use.log"
+    status=1
+  elif ! grep -qF "$int_rule_mixed" "$TRAVEL/int_rule/mixed_src.log" || ! grep -qF "$int_rule_mixed" "$TRAVEL/int_rule/mixed_use.log"; then
+    echo "travel: int_rule mixed operands were not refused both from source and from the artifact"
+    tail -3 "$TRAVEL/int_rule/mixed_src.log" "$TRAVEL/int_rule/mixed_use.log"
+    status=1
+  else
+    echo "travel: int_rule an artifact's body follows the integer operand rule as its source does"
+  fi
+fi
+
 # And a def with an untyped parameter, which is a `forall` nobody named:
 # its instantiations are the caller's (SPEC.md IV.1g, issue #134). The
 # layout is the issue's: `lib/thing` derives `serializable` and imports a

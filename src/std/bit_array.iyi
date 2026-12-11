@@ -103,7 +103,7 @@ struct ::BitArray
   # in `[]?` too, where the other library answers nil.
   private def index_within(index : Int) : Int32?
     idx = index.to_i64
-    idx += @size if idx < 0
+    idx += @size.to_i64 if idx < 0
     idx < 0 || idx >= @size ? nil : idx.to_i
   end
 
@@ -159,7 +159,7 @@ struct ::BitArray
 
   def fill(value : Bool, start : Int, count : Int) : self
     s = start.to_i64
-    s += @size if s < 0
+    s += @size.to_i64 if s < 0
     c = count.to_i64
     return self if c <= 0
     raise "Start out of bounds" if s < 0 || s > @size

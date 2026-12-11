@@ -114,7 +114,7 @@ struct DwarfResolver
     cu_end = debug_line_ptr + debug_line_size
 
     while cu_cursor.address < cu_end.address
-      unit_len = (cu_cursor.as(Pointer(Int32)).value) & 0xffffffff_i64
+      unit_len = cu_cursor.as(Pointer(Int32)).value.to_i64 & 0xffffffff_i64
       # 0xffffffff opens a 64-bit unit, whose fields are all wider.
       break if unit_len == 0_i64 || unit_len == 0xffffffff_i64
       unit_finish = cu_cursor + 4_i64 + unit_len
@@ -125,7 +125,7 @@ struct DwarfResolver
         cu_cursor = unit_finish
         next
       end
-      header_len = (cu_cursor + 6).as(Pointer(Int32)).value & 0xffffffff_i64
+      header_len = (cu_cursor + 6).as(Pointer(Int32)).value.to_i64 & 0xffffffff_i64
       program_start = cu_cursor + 10_i64 + header_len
 
       min_inst_len = (cu_cursor + 10).value.to_u64

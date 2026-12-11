@@ -4834,7 +4834,7 @@ pub class TlsServer < TlsConnection
         # here an EndOfEarlyData's, as after the handshake (`cut_message`).
         cut = cut_message(type)
         return cut if cut
-        @early_read = @early_read + content.size
+        @early_read = @early_read + content.size.to_i64
         # Section 4.6.1: more than max_early_data_size is unexpected_message.
         if @early_read > @early_limit
           return TlsError.new("#{@early_read} bytes of early data, past the #{@early_limit} allowed", TlsAlert::UNEXPECTED_MESSAGE)

@@ -867,7 +867,7 @@ pub class TarReader
       p = block.to_unsafe
       if block.empty? || (block.bytesize == TarBytes::BLOCK && TarBytes.zero?(p))
         if what = extended
-          return TarError.new("tar: the archive ends after the #{what} at offset #{@offset - TarBytes::BLOCK}, with no entry for it")
+          return TarError.new("tar: the archive ends after the #{what} at offset #{@offset - TarBytes::BLOCK.to_i64}, with no entry for it")
         end
         drain!
         @ended = true

@@ -12383,7 +12383,7 @@ private def __iyi_say(room : UInt8*, fill : Int32, text : String, last = false, 
   while written < fill + take
     n = __iyi_write(2, (room + written).as(Void*), (fill + take - written).to_u64)
     break if n <= 0_i64
-    written = written + n
+    written = written + n.to_i32
   end
   from + take < text.bytesize ? __iyi_say(room, 0, text, last, from + take) : 0
 end

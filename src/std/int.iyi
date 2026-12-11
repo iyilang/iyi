@@ -464,7 +464,7 @@ module std/int
           end
 
           def hash : Int32
-            mix = (self ^ unsafe_shr(64)) & 18446744073709551615_u64
+            mix = (self ^ unsafe_shr(64)) & 18446744073709551615_{{ suffix.id }}
             mix = mix ^ mix.unsafe_shr(32)
             (mix & 2147483647).to_i32
           end

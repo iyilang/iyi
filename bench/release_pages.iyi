@@ -100,7 +100,7 @@ def work(task : Int64, deadline : Int64, rounds : Int64) : Array(Int64)
   while (rounds > 0_i64 && done < rounds) || (rounds == 0_i64 && __iyi_monotonic_ns < deadline)
     i = 0
     while i < 64
-      ios = (done + i) % 2 == 0
+      ios = (done + i.to_i64) % 2 == 0
       query = "platform=#{ios ? "ios" : "android"}&version=2.#{(done + task) % 6}.#{i % 10}"
       got = check_version(Request.new("GET", "/check_version", query, {} of String => String, ""))
       update = 2000000_i64 + ((done + task) % 6) * 1000_i64 + (i % 10).to_i64 < (ios ? 2004001_i64 : 2004000_i64)

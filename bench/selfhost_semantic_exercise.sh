@@ -1795,9 +1795,9 @@ prove_mutation "an uninitialized local over a local declared without a value is 
   -- check_err_text_diverge sem_err_local_uninitialized_declared.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "an integer literal one past Int64's maximum overflows while it is checked" "$REPO/src/compiler/semantic/match.iyi" \
-  "      return nil if n < -922337203685477580_i64 || (n == -922337203685477580_i64 && digit > last_digit)" \
-  "      return nil if n < -922337203685477580_i64" \
+prove_mutation "an integer literal one past Int64's maximum fits an Int64 while it is checked" "$REPO/src/compiler/semantic/math_interpreter.iyi" \
+  "    when NumberKind::I64  then 9223372036854775807_u128" \
+  "    when NumberKind::I64  then 9223372036854775808_u128" \
   -- check_err_text_diverge sem_err_local_overflow.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

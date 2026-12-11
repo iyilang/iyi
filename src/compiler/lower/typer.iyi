@@ -503,7 +503,7 @@ pub class LowerTyper
         max_align_type_size = size
       end
     end
-    fields = [@table.array_of(@table.int(max_align * 8), max_align_type_size // max_align)] of IrType
+    fields = [@table.array_of(@table.int(max_align * 8), max_align_type_size // max_align.to_i64)] of IrType
     fields << @table.array_of(@table.int(8), max_size - max_align_type_size) if max_align_type_size < max_size
     fields
   end
@@ -697,7 +697,7 @@ pub class LowerTyper
       return 0_i64 if fields.empty?
       last = fields.size - 1
       end_offset = @layout.offset_of(t, last) + @layout.alloc_size(fields[last])
-      align = t.packed_struct? ? 1 : @layout.abi_align(t)
+      align = (t.packed_struct? ? 1 : @layout.abi_align(t)).to_i64
       return ((end_offset + align - 1) // align) * align
     end
     @layout.store_size(t)

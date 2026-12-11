@@ -120,17 +120,17 @@
     i = 0_i64
     while i < ROUNDS
       id = task &* 1000000000_i64 &+ i
-      ring[(i % RING).to_i] = cell_for(id)
+      ring[(i % RING.to_i64).to_i] = cell_for(id)
       # Garbage beside the cells, in two more classes.
       junk = "g#{i}-#{task}"
       spare = [i, i &+ 1_i64]
-      sink = sink &+ junk.bytesize &+ spare.size
-      if i % CHECK == CHECK - 1
+      sink = sink &+ junk.bytesize.to_i64 &+ spare.size.to_i64
+      if i % CHECK.to_i64 == CHECK - 1
         k = 0
         while k < RING
           slot = ring[k]
           if slot.is_a?(Cell)
-            back = i - ((i - k) % RING)
+            back = i - ((i - k.to_i64) % RING.to_i64)
             wrong = wrong &+ 1_i64 unless slot.intact?(task &* 1000000000_i64 &+ back)
           end
           k = k + 1
@@ -275,7 +275,7 @@
     base = task &* 1000000000_i64
     cell = 0
     while cell < SLOTS
-      firsts[cell] = Slot.new(base &+ cell)
+      firsts[cell] = Slot.new(base &+ cell.to_i64)
       cell = cell + 1
     end
     cell = 1
@@ -291,7 +291,7 @@
     again = base &+ 500000000_i64
     cell = 0
     while cell < DROPPED
-      slot = Slot.new(again &+ cell)
+      slot = Slot.new(again &+ cell.to_i64)
       seconds[cell] = slot
       Pointer(UInt64).new(born + (task.to_u64 * DROPPED.to_u64 + cell.to_u64) * 8_u64).value = slot.object_id.to_u64
       cell = cell + 1
@@ -300,9 +300,9 @@
     cell = 0
     while cell < DROPPED
       slot = seconds[cell]
-      wrong = wrong &+ 1_i64 unless slot.is_a?(Slot) && slot.intact?(again &+ cell)
+      wrong = wrong &+ 1_i64 unless slot.is_a?(Slot) && slot.intact?(again &+ cell.to_i64)
       kept = firsts[cell * 2]
-      wrong = wrong &+ 1_i64 unless kept.is_a?(Slot) && kept.intact?(base &+ cell * 2)
+      wrong = wrong &+ 1_i64 unless kept.is_a?(Slot) && kept.intact?(base &+ (cell * 2).to_i64)
       cell = cell + 1
     end
     wrong
@@ -351,7 +351,7 @@
       ran = IyiMark.collections
       sink = 0_i64
       while IyiMark.collections == ran
-        sink = sink &+ "t#{sink}".bytesize
+        sink = sink &+ "t#{sink}".bytesize.to_i64
       end
       IyiMark.auto = false
       fail("reused: the collection swept the class inside its pause, so no worker had any of it to sweep") if IyiHeap.sweep_left_of(index) == 0_u64

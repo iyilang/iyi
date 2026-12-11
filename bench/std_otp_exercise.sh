@@ -494,7 +494,7 @@ prove_broken "the counter's bytes little-endian" "RFC 4226 count 1" \
 prove_broken "a window one step short ahead" "a code one step ahead verifies" \
   'while k <= window' 'while k < window'
 prove_broken "a window one step long behind" "a code two steps behind does not verify" \
-  'k = -window' 'k = -window - 1'
+  'k = -window.to_i64' 'k = -window.to_i64 - 1'
 prove_broken "the last accepted step taken again" "a code is not taken again in its own step" \
   'matched = at + k if same && at + k > floor' 'matched = at + k if same && at + k >= floor'
 prove_broken "a step at or before the last accepted taken" "a code is not taken again in its own step" \

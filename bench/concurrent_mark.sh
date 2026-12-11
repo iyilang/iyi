@@ -393,7 +393,7 @@ sum = 0_i64
       flag.collection_returned.set(1_i64)
     end
   {% end %}
-  sum = sum + a[0]
+  sum = sum + a[0].to_i64
 end
 took = IyiMark.now_ns - started
 flag.stop.set(1_i64)
@@ -464,7 +464,7 @@ lost = 0
       cap = cap * 2
       buf = buf.realloc(cap.to_u64)
     end
-    buf[i] = Leaf.new(base + i)
+    buf[i] = Leaf.new(base + i.to_i64)
     i += 1
   end
   keep << Held.new(buf, n, base)
@@ -472,7 +472,7 @@ lost = 0
   keep.each do |h|
     h.n.times do |j|
       leaf = h.buf[j]
-      lost += 1 if leaf.v != h.base + j || leaf.s != "L#{h.base + j}"
+      lost += 1 if leaf.v != h.base + j.to_i64 || leaf.s != "L#{h.base + j.to_i64}"
     end
   end
 end

@@ -8,7 +8,7 @@ def run(n : Int32) : Int64
   sum = 0_i64
   index = 0
   while index < items.size
-    sum = sum + items[index]
+    sum = sum + items[index].to_i64
     index = index + 1
   end
   sum

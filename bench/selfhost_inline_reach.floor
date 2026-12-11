@@ -20,12 +20,17 @@
 #     actual argument types.
 # No instance the hosted program has was lost. The label lists are kept with the PR that lands this file.
 # The existing reach mutations remain.
-samples/iyi/hello.iyi 994
-bench/fixtures/seminl_reach/root.iyi 955
-bench/fixtures/seminl_reach/def_body_if.iyi 959
-bench/fixtures/seminl_reach/def_body_seq.iyi 959
-bench/fixtures/seminl_reach/def_if_branch.iyi 959
-bench/fixtures/seminl_reach/def_while_body.iyi 959
-bench/fixtures/seminl_reach/top_if_class.iyi 954
-bench/fixtures/seminl_reach/const_value_if.iyi 954
-bench/fixtures/seminl_reach/fun_body_local_across.iyi 953
+#
+# Lowered by 4 once, by #320 (mixed-width integer operands, SPEC.md "0.1.0" item 3): the prelude no longer reaches
+# an operator at two integer types. On hello the labels `Int32#+(Int64)`, `Int64#+(Int32)`, `Int64#&+(Int32)`,
+# `Int64#&(Int32)` and `UInt64#+(Int32)` went and `Int64#&(Int64)` came; defs-lowered-clean stayed 811, and every
+# other instance is unchanged. The same four on every fixture root, which reaches the same prelude.
+samples/iyi/hello.iyi 990
+bench/fixtures/seminl_reach/root.iyi 951
+bench/fixtures/seminl_reach/def_body_if.iyi 955
+bench/fixtures/seminl_reach/def_body_seq.iyi 955
+bench/fixtures/seminl_reach/def_if_branch.iyi 955
+bench/fixtures/seminl_reach/def_while_body.iyi 955
+bench/fixtures/seminl_reach/top_if_class.iyi 950
+bench/fixtures/seminl_reach/const_value_if.iyi 950
+bench/fixtures/seminl_reach/fun_body_local_across.iyi 949

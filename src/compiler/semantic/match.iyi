@@ -2,6 +2,8 @@ module compiler/semantic/match
 
 import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NilLiteral, NumberLiteral, ProcNotation, Splat, Yield}
 import compiler/syntax/visitor::{Visitor}
+import compiler/syntax/token::{NumberKind}
+import compiler/semantic/math_interpreter::{MathError, MathInterpreter}
 import compiler/semantic/top_level::{GenericClassType, MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
 import compiler/types/type_system::{TypeSystem}
@@ -536,7 +538,8 @@ pub class NumericAutocast
   # NumberLiteral#representable_in? for an integer or float parameter. A float
   # literal does not match an integer parameter. An integer literal matches a
   # float parameter. An integer literal matches an integer parameter when the
-  # written value is inside that parameter's range.
+  # written value is inside that parameter's range, read in 128 bits so a value
+  # past Int64 fits a UInt64, a UInt128 or an Int128.
   def self.value_fits?(literal : NumberLiteral, target : Type) : Bool
     kind = literal.kind.to_s
     float_literal = kind == "f32" || kind == "f64"
@@ -545,89 +548,26 @@ pub class NumericAutocast
       return true
     end
     return false if float_literal
-    return false if NumericAutocast.integer_bits(target) == 0
-    value = NumericAutocast.parse_i64(literal.value)
-    return false if value.nil?
-    return false if value < NumericAutocast.range_min(tname)
-    if tname == "UInt64" || tname == "UInt128"
-      return value >= 0_i64
-    end
-    if tname == "Int128"
-      return true
-    end
-    value <= NumericAutocast.range_max(tname)
+    target_kind = NumericAutocast.integer_kind(tname)
+    return false if target_kind.nil?
+    !MathInterpreter.parse_literal(literal.value, target_kind.as(NumberKind)).is_a?(MathError)
   end
 
-  def self.range_min(name : String) : Int64
+  # The literal kind of an integer type's name, nil for any other type.
+  def self.integer_kind(name : String) : NumberKind?
     case name
-    when "Int8"
-      -128_i64
-    when "Int16"
-      -32768_i64
-    when "Int32"
-      -2147483648_i64
-    when "Int64"
-      -9223372036854775808_i64
-    else
-      0_i64
+    when "Int8"    then NumberKind::I8
+    when "Int16"   then NumberKind::I16
+    when "Int32"   then NumberKind::I32
+    when "Int64"   then NumberKind::I64
+    when "Int128"  then NumberKind::I128
+    when "UInt8"   then NumberKind::U8
+    when "UInt16"  then NumberKind::U16
+    when "UInt32"  then NumberKind::U32
+    when "UInt64"  then NumberKind::U64
+    when "UInt128" then NumberKind::U128
+    else                nil
     end
-  end
-
-  def self.range_max(name : String) : Int64
-    case name
-    when "Int8"
-      127_i64
-    when "UInt8"
-      255_i64
-    when "Int16"
-      32767_i64
-    when "UInt16"
-      65535_i64
-    when "Int32"
-      2147483647_i64
-    when "UInt32"
-      4294967295_i64
-    else
-      9223372036854775807_i64
-    end
-  end
-
-  # The written integer, or nil when it does not fit in Int64. Underscores are
-  # skipped. Enough for the literals the call fixtures write. The digits are
-  # summed below zero, so Int64's minimum is read and one past either end is nil.
-  def self.parse_i64(text : String) : Int64?
-    negative = false
-    i = 0
-    if text.bytesize > 0 && text.byte_at(0) == 45_u8
-      negative = true
-      i = 1
-    end
-    last_digit = negative ? 8_i64 : 7_i64
-    n = 0_i64
-    saw = false
-    while i < text.bytesize
-      b = text.byte_at(i)
-      i += 1
-      next if b == 95_u8
-      digit = NumericAutocast.digit(b)
-      return nil if digit < 0_i64
-      saw = true
-      return nil if n < -922337203685477580_i64 || (n == -922337203685477580_i64 && digit > last_digit)
-      n = n * 10_i64 - digit
-    end
-    return nil if !saw
-    negative ? n : -n
-  end
-
-  def self.digit(b : UInt8) : Int64
-    return -1_i64 if b < 48_u8 || b > 57_u8
-    n = 0_i64
-    v = b
-    while v > 48_u8
-      n += 1_i64
-      v -= 1_u8
-    end
-    n
   end
 
   def self.ambiguity(value : String, names : Array(String)) : String

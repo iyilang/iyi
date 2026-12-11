@@ -542,8 +542,8 @@ MUT_SEM="$REPO/src/compiler/semantic/top_level.iyi"
 MUTATIONS_RUN=0
 
 prove_mutation "number literals lose non-default kind suffixes" "$REPO/src/compiler/syntax/ast.iyi" \
-  "    if @kind != NumberKind::I32" \
-  "    if false" \
+  "    elsif @suffixed || NumberLiteral.unsuffixed_integer_kind(@value) != @kind" \
+  "    elsif false" \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The declaration dump installs the type system before the `new` stage (the instance-variable stage would

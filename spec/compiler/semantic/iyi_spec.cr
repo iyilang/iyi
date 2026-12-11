@@ -642,6 +642,201 @@ describe "Semantic: iyi" do
     end
   end
 
+  # iyi: integer arithmetic took the left operand's type, so `2 * big` was an
+  # `Int32` that overflowed at run time where `big * 2` was the `Int64` (#320).
+  # A literal written without a suffix takes the other operand's type; two
+  # typed operands of different types are refused, the conversion named.
+  describe "integer operands of different types (SPEC.md 0.1.0 item 3)" do
+    it "gives an unsuffixed literal the other operand's type, on either side" do
+      assert_type("big = 3_000_000_000_i64; big * 2", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("big = 3_000_000_000_i64; 2 * big", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("small = 1_u8; 1 + small", inject_primitives: true, filename: "prog.iyi") { uint8 }
+    end
+
+    it "gives an unsuffixed literal past Int32 the other operand's type" do
+      assert_type("x = 1_u64; x &+ 3000000000", inject_primitives: true, filename: "prog.iyi") { uint64 }
+    end
+
+    it "takes the wider of two unsuffixed literals" do
+      assert_type("2 * 3000000000", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("3000000000 * 2", inject_primitives: true, filename: "prog.iyi") { int64 }
+    end
+
+    it "refuses an unsuffixed literal the other operand's type does not hold" do
+      assert_error "small = 1_u8; small + 300", "300 doesn't fit in an UInt8, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "small = 1_u8; -1 * small", "-1 doesn't fit in an UInt8, the type of the other operand of `*`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "refuses typed operands of different types, naming the conversion" do
+      assert_error "a = 1; b = 2_i64; a * b",
+        "`Int32 * Int64`: integer operands of different types; convert one: `a.to_i64 * b`, or `a * b.to_i32`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "counts a suffix as a type, and names the other suffix as the conversion" do
+      assert_error "rounds = 3; 9_i64 * rounds",
+        "`Int64 * Int32`: integer operands of different types; convert one: `9_i64 * rounds.to_i64`, or `9_i32 * rounds`, or drop the suffix: `9 * rounds`",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "2_i32 * 3_i64", "`Int32 * Int64`: integer operands of different types",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "gives a tree of unsuffixed literals the other operand's type, on either side" do
+      assert_type("x = 1_i64; 60 * 60 * x", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("x = 1_i64; x * (60 * 60)", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("x = 1_i64; (2) * x", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("x = 1_i64; x * (1 - 24 * 60)", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("x = 1_u8; x + 2 * 3", inject_primitives: true, filename: "prog.iyi") { uint8 }
+    end
+
+    it "folds a literal tree in the other operand's type, past Int32" do
+      assert_type("x = 1_i64; 24 * 60 * 60 * 1000 * 1000 * x", inject_primitives: true, filename: "prog.iyi") { int64 }
+    end
+
+    it "keeps a tree of literals alone at its own type" do
+      assert_type("60 * 60", inject_primitives: true, filename: "prog.iyi") { int32 }
+    end
+
+    it "refuses a literal tree whose value the other operand's type does not hold, naming the value" do
+      assert_error "x = 1_u8; x + 200 * 2",
+        "`200 * 2` is 400, which doesn't fit in an UInt8, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "x = 1_i8; x + 200 * 2", "200 doesn't fit in an Int8, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "quotes a literal that does not fit as written" do
+      assert_error "x = 1_u8; x + 0x1ff", "0x1ff doesn't fit in an UInt8, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "refuses a compound assignment of another type" do
+      assert_error "total = 0; n = 1_i64; total += n",
+        "`Int32 + Int64`: integer operands of different types; convert one: `total.to_i64 + n`, or `total + n.to_i32`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "refuses signed and unsigned operands of one width" do
+      assert_error "a = 1_u32; b = 1; a &+ b",
+        "`UInt32 &+ Int32`: integer operands of different types; convert one: `a &+ b.to_u32`, or `a.to_i32 &+ b`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "refuses a union with an integer member of another type, and lets a literal through" do
+      assert_error "x = 1 || 1_i64; y = 2_i64; x + y", "integer operands of different types; narrow the union",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_type("x = 1 || 1_i64; x + 1", inject_primitives: true, filename: "prog.iyi") { union_of(int32, int64) }
+    end
+
+    it "gives a literal left of a union the union's one integer type" do
+      assert_type("z = 1.5 || 2_i64; 2 * z", inject_primitives: true, filename: "prog.iyi") { union_of(float64, int64) }
+      assert_type("z = 1.5 || 2_i64; 2 * 3 * z", inject_primitives: true, filename: "prog.iyi") { union_of(float64, int64) }
+    end
+
+    it "refuses a literal left of a union of two integer types, saying why" do
+      assert_error "z = 1 || 2_i64; 2 * z",
+        "`2 * (Int32 | Int64)`: an integer literal left of a union takes one type, and the union has 2 integer types (Int32, Int64)",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "gives a literal tree the other operand's type where that type settles later" do
+      assert_type(<<-CODE, inject_primitives: true, filename: "prog.iyi") { union_of(float64, int64) }
+        z = 1.5
+        y = 0.0
+        i = 0
+        while i < 2
+          y = 2 * 3 * z
+          z = 3_000_000_000_i64
+          i += 1
+        end
+        y
+        CODE
+      assert_type("def g(n : Int64); n <= 1 ? 1_i64 : 2 * 1 * g(n - 1); end; g(5_i64)", inject_primitives: true, filename: "prog.iyi") { int64 }
+    end
+
+    it "retypes both halves of a literal tree whose other operand's type settles later" do
+      assert_type(<<-CODE, inject_primitives: true, filename: "prog.iyi") { tuple_of([union_of(float64, int64), union_of(float64, int64)]) }
+        z = 1.5
+        y = 0.0
+        v = 0.0
+        i = 0
+        while i < 2
+          y = (1 + 2) * (3 + 4) * z
+          v = z + (1 + 2 - (3 * 4))
+          z = 3_000_000_000_i64
+          i += 1
+        end
+        {y, v}
+        CODE
+      assert_type("def g(n : Int64); n <= 1 ? 1_i64 : (1 + 1) * (1 + 0) * g(n - 1); end; g(5_i64)", inject_primitives: true, filename: "prog.iyi") { int64 }
+      assert_type("def r(n : Int64); n <= 1 ? 1_i64 : (1) * (2) * r(n - 1); end; r(4_i64)", inject_primitives: true, filename: "prog.iyi") { int64 }
+    end
+
+    it "still refuses two literal trees whose widening does not fit" do
+      assert_error "x = 1_i64; (4000000000 * 4000000000) * (2 + 1) * x", "doesn't fit in an Int64",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "refuses a literal tree whose division overflows, naming the value" do
+      assert_error "x = 1_i64; x + (-9223372036854775808 // -1)",
+        "`-9223372036854775808 // -1` is 9223372036854775808, which doesn't fit in an Int64, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "x = 1_i8; x * (-128 // -1)",
+        "`-128 // -1` is 128, which doesn't fit in an Int8, the type of the other operand of `*`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "names a division by zero in a literal tree" do
+      assert_error "x = 1_i64; x + 1 // 0", "`1 // 0` divides by zero in an Int64, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "quotes a unary minus in a literal tree as written" do
+      assert_error "x = 1_u32; x + -(1)", "`-(1)` is -1, which doesn't fit in an UInt32, the type of the other operand of `+`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "writes the operands of a hint as written, and offers no conversion that cannot succeed" do
+      assert_error "r = 1; 0x10_i64 * r",
+        "convert one: `0x10_i64 * r.to_i64`, or `0x10_i32 * r`, or drop the suffix: `0x10 * r`",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "x = 1; x + 3000000000_i64",
+        "`Int32 + Int64`: integer operands of different types; convert one: `x.to_i64 + 3000000000_i64`\n",
+        inject_primitives: true, filename: "prog.iyi"
+      assert_error "def g(n : Int64) : Int64; n; end; r = 1; n = 2_i64; g(n - 1) * r",
+        "convert one: `g(n - 1) * r.to_i64`, or `g(n - 1).to_i32 * r`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "converts a tree of literals in a hint by suffixing its literals" do
+      assert_error "x = 1_i64; (2 * 3_i32) * x",
+        "convert one: `(2_i64 * 3_i64) * x`, or `(2 * 3_i32) * x.to_i32`",
+        inject_primitives: true, filename: "prog.iyi"
+    end
+
+    it "leaves comparisons and shifts alone" do
+      assert_type("a = 1; b = 2_i64; a < b", inject_primitives: true, filename: "prog.iyi") { bool }
+      assert_type(<<-CODE, inject_primitives: true, filename: "prog.iyi") { int32 }
+        struct Int32
+          def <<(count : Int64) : Int32
+            unsafe_shl(count)
+          end
+        end
+
+        a = 1
+        n = 2_i64
+        a << n
+        CODE
+    end
+
+    it "keeps a Crystal file's left operand" do
+      assert_type("big = 3_000_000_000_i64; 2 * big", inject_primitives: true, filename: "prog.cr") { int32 }
+      assert_type("a = 1; b = 2_i64; a * b", inject_primitives: true, filename: "prog.cr") { int32 }
+    end
+  end
+
   describe "import name conflicts (SPEC.md II.3)" do
     it "reports an ambiguous function at the point of use" do
       assert_error <<-CODE, "'title' is ambiguous here"

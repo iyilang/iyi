@@ -1542,13 +1542,28 @@ done
 # against the port's, sorted, since the two order their functions apart (a fence leaves no trace in a single-threaded
 # run). A mutation that makes the port refuse a fixture
 # by name is caught as well as one that changes its output.
-LOWTAIL_FIXTURES="lowtail_layouts lowtail_symbol lowtail_fence lowtail_next_value lowtail_module_cvar"
+LOWTAIL_FIXTURES="lowtail_layouts lowtail_symbol lowtail_fence lowtail_next_value lowtail_module_cvar lowtail_module_cvar_includer_refused"
 lowtail_fences() { # lowtail_fences FILE: the fence instructions of a module, one per line, sorted
   awk '$1 == "fence" { $1 = ""; sub(/^ /, ""); print }' "$1" | sort
 }
+# A *_refused fixture is one the port must refuse with LOWTAIL_REFUSED (the includer's copy of a module's class
+# variable is not ported); building it, or stopping with anything else, is decisive.
+LOWTAIL_REFUSED="which is not a class: its owner is not ported yet"
 # lowtail_one TOOL NAME: 0 runs as hosted's, 1 differs or is refused by name (decisive), 2 no verdict.
 lowtail_one() {
   local tool="$1" n="$2" fixture="$REPO_NATIVE/bench/fixtures/$2.iyi" w="$WORK/lowtail.$2" hs ps=0
+  case "$n" in
+    *_refused)
+      rm -f "$WORK/lowtail.$n.port$EXE"
+      if "$tool" "$fixture" -o "$WORK_NATIVE/lowtail.$n.port$EXE" --pipeline typed --prelude --target "$LOWTAIL_TARGET" > "$w.port.log" 2>&1; then
+        echo "decisive: $n was built; it must be refused: $LOWTAIL_REFUSED"
+        return 1
+      fi
+      grep -Fq -- "$LOWTAIL_REFUSED" "$w.port.log" && return 0
+      echo "decisive: $n is not refused by name: $(awk 'NR == 1' "$w.port.log")"
+      return 1
+      ;;
+  esac
   if [ ! -f "$w.hosted.status" ]; then
     "$IYI" build -o "$WORK_NATIVE/lowtail.$n.hosted$EXE" "$fixture" > "$w.hosted.log" 2>&1 || { cat "$w.hosted.log"; return 2; }
     hs=0
@@ -1604,7 +1619,7 @@ case "$HOST_ID" in
     lowtail_rc=0
     lowtail_check || lowtail_rc=$?
     if [ "$lowtail_rc" -eq 0 ]; then
-      echo "  $LOWTAIL_FIXTURES: built by the port and run to hosted's output and status"
+      echo "  $LOWTAIL_FIXTURES: built by the port and run to hosted's output and status (a *_refused one refused by name)"
       prove_mutation "alignof measures the size" "$REPO/src/compiler/lower/lower.iyi" \
         '  align = subject.is_a?(VoidType) ? 1 : low.typer.align_of(low.typer.llvm_type(subject))' \
         '  align = subject.is_a?(VoidType) ? 1 : low.typer.size_of(low.typer.llvm_type(subject)).to_i32' -- lowtail_check || status=1
@@ -1630,6 +1645,9 @@ case "$HOST_ID" in
         prove_mutation "a native 128-bit to float conversion drops the sticky bit" "$REPO/src/compiler/native/rt/builtins_text.iyi" \
           'lines << "  %v = or i64 %h, %sticky"' 'lines << "  %v = or i64 %h, 0"' -- lowtail_check || status=1
       fi
+      prove_mutation "an includer's read of a module's class variable is a BUG, not a refusal" "$REPO/src/compiler/lower/class_var.iyi" \
+        '      refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is not a class' \
+        '      mod.full_name || refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is not a class' -- lowtail_check || status=1
       prove_mutation "a module's own class variable read from its class methods is refused" "$REPO/src/compiler/lower/class_var.iyi" \
         '  own_module_read = !o.class_vars[name]?.nil? && ' '  own_module_read = false && ' -- lowtail_check || status=1
     else

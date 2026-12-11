@@ -6,7 +6,7 @@ bench/std_acme_exercise.iyi	refused	iyi: panic: wrong number of arguments for 'S
 bench/std_aead_exercise.iyi	passes
 bench/std_annotations_exercise.iyi	refused	iyi: panic: Flags is not an annotation
 bench/std_asn1_exercise.iyi	passes
-bench/std_atomic_exercise.iyi	refused	iyi: panic: lower: visit(primitive fence (hosted codegen_primitive, primitives.cr)) (hosted codegen.cr) is not ported yet
+bench/std_atomic_exercise.iyi	passes
 bench/std_autocert_exercise.iyi	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
 bench/std_base32_exercise.iyi	passes
 bench/std_base64_exercise.iyi	passes
@@ -15,7 +15,7 @@ bench/std_big_exercise.iyi	passes
 bench/std_bit_array_exercise.iyi	passes
 bench/std_bzip2_exercise.iyi	passes	without generated compression fixtures
 bench/std_capsule_exercise.iyi	passes
-bench/std_colorize_exercise.iyi	refused	iyi: panic: lower: visit(primitive symbol_to_s (hosted codegen_primitive, primitives.cr)) (hosted codegen.cr) is not ported yet
+bench/std_colorize_exercise.iyi	passes
 bench/std_complex_exercise.iyi	refused	Error: native: *Std::Math::Math::fma<Float64, Float64, Float64>:Float64: intrinsic fma is not lowered in this slice
 bench/std_compress_exercise.iyi	passes	without generated compression fixtures
 bench/std_cookie_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
@@ -45,7 +45,7 @@ bench/std_http_proxy_exercise.iyi	passes
 bench/std_idna_exercise.iyi	passes
 bench/std_indexable_exercise.iyi	passes
 bench/std_ini_exercise.iyi	passes
-bench/std_int_exercise.iyi	refused	iyi: panic: lower: visit(checked UInt128 to Float32 (hosted codegen_out_of_range)) (hosted codegen.cr) is not ported yet
+bench/std_int_exercise.iyi	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered in this slice
 bench/std_io_exercise.iyi	passes
 bench/std_iterator_exercise.iyi	refused	Error: undefined constant U
 bench/std_json_exercise.iyi	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
@@ -90,7 +90,7 @@ bench/std_sse_exercise.iyi	passes
 bench/std_static_array_exercise.iyi	refused	iyi: panic: expected argument #1 to 'Int32#<' to be Int32 or Int64 or UInt8 or UInt64 or Float64 or UInt16 or Int8 or Int16 or Int128 or UInt32 or UInt128 or Float32, not N
 bench/std_steppable_exercise.iyi	refused	iyi: panic: no overload matches 'Bench::StdSteppableExercise::StepInt#step' with type
 bench/std_string_scanner_exercise.iyi	refused	iyi: panic: unsupported node: RegexLiteral
-bench/std_symbol_exercise.iyi	refused	iyi: panic: lower: visit(primitive symbol_to_s (hosted codegen_primitive, primitives.cr)) (hosted codegen.cr) is not ported yet
+bench/std_symbol_exercise.iyi	passes
 bench/std_system_exercise.iyi	passes
 bench/std_system_roots_exercise.iyi	passes
 bench/std_tar_exercise.iyi	refused	iyi: panic: undefined constant File::Info
@@ -232,7 +232,7 @@ bench/std_acme_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spaw
 bench/std_aead_exercise.iyi@windows-x86_64	passes
 bench/std_annotations_exercise.iyi@windows-x86_64	refused	iyi: panic: Flags is not an annotation
 bench/std_asn1_exercise.iyi@windows-x86_64	passes
-bench/std_atomic_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(primitive fence (hosted codegen_primitive, primitives.cr)) (hosted codegen.cr) is not ported yet
+bench/std_atomic_exercise.iyi@windows-x86_64	passes
 bench/std_autocert_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path Generic) (hosted codegen.cr) is not ported yet
 bench/std_base32_exercise.iyi@windows-x86_64	passes
 bench/std_base64_exercise.iyi@windows-x86_64	passes
@@ -241,7 +241,7 @@ bench/std_big_exercise.iyi@windows-x86_64	passes
 bench/std_bit_array_exercise.iyi@windows-x86_64	passes
 bench/std_bzip2_exercise.iyi@windows-x86_64	passes	without generated compression fixtures
 bench/std_capsule_exercise.iyi@windows-x86_64	passes
-bench/std_colorize_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(primitive symbol_to_s (hosted codegen_primitive, primitives.cr)) (hosted codegen.cr) is not ported yet
+bench/std_colorize_exercise.iyi@windows-x86_64	passes
 bench/std_complex_exercise.iyi@windows-x86_64	passes
 bench/std_compress_exercise.iyi@windows-x86_64	passes	without generated compression fixtures
 bench/std_cookie_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
@@ -271,7 +271,7 @@ bench/std_http_proxy_exercise.iyi@windows-x86_64	passes
 bench/std_idna_exercise.iyi@windows-x86_64	passes
 bench/std_indexable_exercise.iyi@windows-x86_64	passes
 bench/std_ini_exercise.iyi@windows-x86_64	passes
-bench/std_int_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked UInt128 to Float32 (hosted codegen_out_of_range)) (hosted codegen.cr) is not ported yet
+bench/std_int_exercise.iyi@windows-x86_64	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered for x86_64
 bench/std_io_exercise.iyi@windows-x86_64	passes
 bench/std_iterator_exercise.iyi@windows-x86_64	refused	Error: undefined constant U
 bench/std_json_exercise.iyi@windows-x86_64	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
@@ -316,7 +316,7 @@ bench/std_sse_exercise.iyi@windows-x86_64	passes
 bench/std_static_array_exercise.iyi@windows-x86_64	refused	iyi: panic: expected argument #1 to 'Int32#<' to be Int32 or Int64 or UInt8 or UInt64 or Float64 or UInt16 or Int8 or Int16 or Int128 or UInt32 or UInt128 or Float32, not N
 bench/std_steppable_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Bench::StdSteppableExercise::StepInt#step' with type
 bench/std_string_scanner_exercise.iyi@windows-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
-bench/std_symbol_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(primitive symbol_to_s (hosted codegen_primitive, primitives.cr)) (hosted codegen.cr) is not ported yet
+bench/std_symbol_exercise.iyi@windows-x86_64	passes
 bench/std_system_exercise.iyi@windows-x86_64	passes
 bench/std_system_roots_exercise.iyi@windows-x86_64	passes
 bench/std_tar_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined constant File::Info

@@ -1,6 +1,8 @@
 ## Sources
 
 *.cr text eol=lf
+crystal-upstream.lock text eol=lf
+/.gitignore text eol=lf
 
 # iyi: `.iyi` is Crystal's grammar with a different compilation model, so GitHub
 # should read it the way the compiler does. Without this the samples, which are

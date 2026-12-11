@@ -34,6 +34,7 @@ pub class TypeInstances
     # Cache the child before resolving its generic parent: substitution can
     # instantiate another type and must see this same child on re-entry.
     inst = GenericClassInstanceType.new(@program, generic_type, tv_map, type_args)
+    inst.made_at = @program.tick_type_clock
     @generic_cache[key] = inst
     if superclass = generic_type.superclass
       resolved = TypeQueries.replace_type_parameters(superclass, tv_map)
@@ -49,6 +50,7 @@ pub class TypeInstances
     inst.tracks_includes = true
     inst.included_modules
     generic_type.instantiated_types << inst
+    inst.announced_at = @program.tick_type_clock
     # Hosted GenericClassType#instantiate copies the generic's declared instance variables onto the new instance,
     # each with its type parameters replaced, so `Array(String)` makes `Pointer(String)` right after it, used or
     # not. Before the declarations are resolved the generic holds none yet (hosted declares them on each existing

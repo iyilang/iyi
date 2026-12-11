@@ -3320,6 +3320,14 @@ pub class SemanticProgram < NonGenericModuleType
   # call-lookup levels) records the count it ran at and is redone only once it moves.
   getter shape_epoch : Int64 = 0_i64
   property new_methods_epoch : Int64 = -1_i64
+  # Ticks as generic class instances are made (TypeInstances#instantiate_generic), so a call typed on a generic class
+  # can tell which of its including types hosted's lookup saw (MainVisitor#generic_notice_missed).
+  getter type_clock : Int32 = 0
+
+  def tick_type_clock : Int32
+    @type_clock += 1
+  end
+
   @arm_levels : Hash(UInt64, ArmLevels) = Hash(UInt64, ArmLevels).new
   @arm_levels_epoch : Int64 = -1_i64
 

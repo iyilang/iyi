@@ -203,7 +203,7 @@ src/compiler/native/wasm/module.iyi 61
 src/compiler/platform/flags.iyi 5
 src/compiler/platform/linker.iyi 28
 src/compiler/platform/target.iyi 48
-src/compiler/semantic/abstract_def_checker.iyi 28
+src/compiler/semantic/abstract_def_checker.iyi 36
 src/compiler/semantic/call.iyi 25
 src/compiler/semantic/call_error.iyi 18
 src/compiler/semantic/call_nodes.iyi 4
@@ -219,7 +219,7 @@ src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 src/compiler/semantic/macro_bindings.iyi 11
 src/compiler/semantic/main_visitor.iyi 797
-src/compiler/semantic/match.iyi 61
+src/compiler/semantic/match.iyi 63
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 32
 src/compiler/semantic/new.iyi 17

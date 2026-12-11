@@ -1572,6 +1572,63 @@ prove_mutation "an abstract def's unresolved return type is let through" "$SEM_A
   -- check_abstract_def_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# lower_abstract_def_implemented answers `map(x : U) : U forall U` with `map(x : V) : V forall V` (hosted
+# iyi_free_var_stand_ins gives V the requirement's stand-in) and `items : Crate(Elem)` with `Crate(T)` in a generic
+# impl target (hosted ReplacePathWithTypeVar types Elem as Rack's T inside the generic); sem_err_abstract_def_return_forall
+# answers it with Int32, which hosted refuses.
+prove_mutation "an implementation's free variable stands in for itself, not for the requirement's at the same place" "$SEM_ABS" \
+  "          vars[name.as(String)] = base_var.as(Type) unless vars.has_key?(name.as(String))" \
+  "          nil" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a generic return type that names a bound parameter is written back instead of instantiated" "$SEM_ABS" \
+  "    if node.is_a?(Generic) && names_written?(node, replaced_names)" \
+  "    if false" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The port compares a free variable's stand-in by name where hosted compares it by identity, so a stand-in whose
+# name another type shares is refused by name: an implementation's own U beside the requirement's U
+# (abstract_free_var_impl_shared), and a requirement's U beside a class U (abstract_free_var_base_shared).
+FREE_VAR_SHARED="whose name another type shares (hosted AbstractDefChecker#check_return_type)"
+check_free_var_shared() {
+  local fixture actual
+  for fixture in abstract_free_var_impl_shared abstract_free_var_base_shared; do
+    "$1" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" --expr > "$WORK/free-var-shared.out" 2>&1
+    actual=$(grep "iyi: panic:" "$WORK/free-var-shared.out" | head -1)
+    case "$actual" in
+      *"$FREE_VAR_SHARED"*) ;;
+      *) echo "decisive: $fixture: expected a refusal naming the shared stand-in, got '${actual:-no refusal}'"; return 1 ;;
+    esac
+  done
+  return 0
+}
+check_free_var_shared_diverge() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-freevar$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  check_free_var_shared "$WORK/mut-freevar$EXE"
+}
+if check_free_var_shared "$WORK/exercise$EXE"; then
+  echo "  abstract_free_var_impl_shared and abstract_free_var_base_shared refused by name"
+else
+  echo "  FAIL: a free variable stand-in whose name another type shares is not refused by name"
+  status=1
+fi
+prove_mutation "an implementation's unmapped free variable may share the requirement's name" "$SEM_ABS" \
+  "      if base_names.includes?(name) || written_type?(name, holder)" \
+  "      if false" \
+  -- check_free_var_shared_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a requirement's free variable may share a type's name" "$SEM_ABS" \
+  "      if written_type?(name, base) || written_type?(name, holder)" \
+  "      if false" \
+  -- check_free_var_shared_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "default values are compared as text" "$SEM" \
   "      return 0 if value1.nil? || value1 != value2" \
   "      return 0 if value1.nil? || value1.to_s != value2.to_s" \

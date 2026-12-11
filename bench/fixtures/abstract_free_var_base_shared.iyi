@@ -1,0 +1,17 @@
+# A requirement free variable U that a real class U shares a name with: the port compares stand-ins by name, so it
+# refuses this by name (hosted shadows the class with the free variable and accepts).
+class U
+end
+
+trait Mapper
+  abstract def map(x : U) : U forall U
+end
+
+struct Ints
+end
+
+impl Mapper for Ints
+  def map(x : V) : V forall V
+    x
+  end
+end

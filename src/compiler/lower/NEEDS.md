@@ -354,3 +354,39 @@ end
 
 - `TopLevelVisitor#derive_named_tuple_name` still prints unquoted NamedTuple keys (hosted quotes a key that needs it).
   Unreachable today: the parser rejects the type syntax that names such a key.
+
+### Two calls that reach a private type's path and still build (the port accepts what hosted refuses; open)
+
+Hosted raises `private constant A::Inn referenced` as soon as a call's restriction evaluates a path to a private type
+(restrictions.cr 923-975), and it does not try the next overload. The port does the same (`CallMatch.restriction_failure`,
+semantic/match.iyi) in two places where hosted evaluates the path and the port does not. Both shapes build on the port and
+print `U`; the base before small-groups refused them while declaring the defs (SmallGroupsReview g21, g12).
+
+```iyi
+class A
+  private class Inn
+  end
+end
+class MyArr < Array(Int32)
+end
+def f(*xs : A::Inn) : String # g21: f(1, 2)
+  "P"
+end
+def f(*xs) : String
+  "U"
+end
+def g(x : Array(A::Inn)) : String # g12: g(MyArr.new)
+  "P"
+end
+def g(x) : String
+  "U"
+end
+```
+
+- g21, a restricted splat's elements: the element restriction's lookup error (`CallMatch.attempt`, the loop over the
+  splat's arguments) is a soft `MatchAttempt.failed`. Fix: return `CallMatch.restriction_failure(...)` with the splat
+  parameter's restriction and the element's type, as the positional and named arguments do.
+- g12, a generic restriction against a subclass of one of its instances: `CallMatch.evaluates_restriction?` answers
+  true for a `Generic` only when the argument is itself an instance of that generic, where hosted's restrict walks the
+  argument's parents to the instance (`MyArr < Array(Int32)`) and evaluates the type arguments there. Fix: answer true
+  when the argument or one of its ancestors is an instance of the written generic.

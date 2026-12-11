@@ -48,7 +48,7 @@ import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, ll
 import compiler/lower/helpers::{build_string_constant, host_location_text, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
-import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type}
+import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, UnionType}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
@@ -258,6 +258,11 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     else
       # Hosted type_id(type.metaclass): a generic instance (a tuple, a named tuple) has its own metaclass.
       meta = t1.is_a?(GenericClassInstanceType) ? t1.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(t1)
+      if meta.nil? && t1.is_a?(UnionType) && t1.as(UnionType).union_types.any? { |member| member.is_a?(GenericClassType) }
+        # The union a narrowing by a generic class left holding the class itself (`o.is_a?(GB) || o.is_a?(Kid)` on
+        # Base+), where hosted narrows to the class's virtual type and dispatches over its instances.
+        raise "not ported: `class` on #{t1.full_name}, which holds the generic class #{t1.as(UnionType).union_types.find { |member| member.is_a?(GenericClassType) }.as(Type).full_name} itself, not its instances (hosted narrows a virtual type by a generic class to the class's virtual type, type_intersect.cr)"
+      end
       raise "BUG: no metaclass for #{t1.full_name}" if meta.nil?
       low.last = type_id_value(low, meta.as(Type))
     end

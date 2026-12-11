@@ -6125,6 +6125,7 @@ pub class MainVisitor < TypeNodeHost
         @program.current_imports = old_imports
         @program.current_import_defs = old_defs
         if error = attempt.error
+          return Matches.new([] of Match, false, error) if attempt.hard
           first_error = error if first_error.nil?
         elsif match = attempt.match
           arm = match
@@ -7474,8 +7475,16 @@ pub class MainVisitor < TypeNodeHost
                     end
                   end
                 end
+                # Hosted call.cr 1345-1356: an output that names a free variable no argument bound yet (`R?` forall R)
+                # does not resolve (lookup_node_type? is nil), so the block's type binds it, as a bare free output does.
+                unbound_output = false
+                if (output = notation.output) && !output.is_a?(Underscore)
+                  if free_names = target_def.free_vars
+                    unbound_output = FreeBindings.unbound?(output, free_names, @def_free_types[target_def]? || Hash(String, Type).new)
+                  end
+                end
                 # Hosted call.cr 1423-1434: a typed body its declared, non-free output does not fit is an error.
-                if (bt = block_type) && (output = notation.output) && !output.is_a?(Underscore) && !bt.is_a?(NoReturnType)
+                if (bt = block_type) && (output = notation.output) && !output.is_a?(Underscore) && !bt.is_a?(NoReturnType) && !unbound_output
                   free_names = target_def.free_vars
                   unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
                     expected = lookup_def_return(output, rec_type, target_def)
@@ -7490,11 +7499,11 @@ pub class MainVisitor < TypeNodeHost
                 if bt = block_type
                   resolved_output : Type? = nil
                   if (output = notation.output) && !output.is_a?(Underscore)
-                    free_output = false
+                    free_output = unbound_output
                     if output.is_a?(Path)
                       if free_names = target_def.free_vars
                         names = output.as(Path).names
-                        free_output = names.size == 1 && free_names.includes?(names[0])
+                        free_output = true if names.size == 1 && free_names.includes?(names[0])
                       end
                     end
                     if free_output
@@ -7510,6 +7519,17 @@ pub class MainVisitor < TypeNodeHost
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
                       if FreeBindings.bind(output, bt, free_names, bound)
                         @def_free_types[target_def] = bound unless bound.empty?
+                      elsif unbound_output
+                        refuse(blk, "expected block to return #{output}, not #{bt.full_name}")
+                      end
+                      # Hosted restricts the block's type by the output (call.cr 1424-1434) and refuses only when that
+                      # leaves nothing: a block type no alternative of the output takes while a name of it stays unbound
+                      # (`Int32` for `Array(R)?`) is refused with hosted's message. Anything the restriction matched
+                      # stands (`Array(Int32) | String` for `Array(R)?`, `Nil` for `R?`).
+                      if unbound_output && !output.is_a?(Path) && !bt.is_a?(NoReturnType) && FreeBindings.unbound?(output, free_names, bound)
+                        unless unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)
+                          refuse(blk, "expected block to return #{output}, not #{bt.full_name}")
+                        end
                       end
                     end
                   else
@@ -8206,6 +8226,20 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     true
+  end
+
+  # Whether an alternative of a captured block's *output* that names no unbound free variable takes *block_type* or
+  # one of its members: hosted's restrict of the block's type by the output then matches something (call.cr
+  # 1424-1434), so the block is not refused although a name of the output stays unbound.
+  def unbound_output_takes?(output : ASTNode, block_type : Type, free : Array(String), bound : Hash(String, Type), rec_type : Type, target_def : Def) : Bool
+    alternatives = output.is_a?(Union) ? output.as(Union).types : [output]
+    members = block_type.is_a?(UnionType) ? block_type.as(UnionType).union_types : [block_type]
+    alternatives.each do |alternative|
+      next if FreeBindings.unbound?(alternative, free, bound)
+      allowed = lookup_def_return(alternative, rec_type, target_def)
+      return true if members.any? { |member| member.subtype_of?(allowed) }
+    end
+    false
   end
 
   # Type the block in its writer's environment with isolated body scratch state.

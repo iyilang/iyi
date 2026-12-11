@@ -1,0 +1,17 @@
+# A call whose first overload restricts by a private type, an argument it evaluates against that path, and a later
+# overload that would match: hosted raises at the path (restrictions.cr 923-975) rather than trying the next def,
+# and the port refuses with hosted's sentence.
+class Shelf
+  private class Inn
+  end
+end
+
+def pick(x : Shelf::Inn) : Int32
+  1
+end
+
+def pick(x) : Int32
+  2
+end
+
+puts pick(5)

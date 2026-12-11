@@ -25,7 +25,8 @@ module compiler/semantic/abstract_def_checker
 # a warning: the port reports no warnings, and it changes no verdict.
 
 import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, Path, Self, Union}
-import compiler/semantic/top_level::{ClassType, GenericClassType, MetaclassType, ModuleType, NamedType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeParameterType, UnionType}
+import compiler/syntax/visitor::{Visitor}
+import compiler/semantic/top_level::{ClassType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeHook, TypeParameterType, UnionType}
 import compiler/semantic/top_level::{hosted_module?}
 import compiler/semantic/type_nodes::{type_node_system}
 import compiler/types/types::{GenericInstanceType}
@@ -368,20 +369,25 @@ pub class AbstractDefChecker
   # Hosted check_return_type: the return type of the def of *holder* that implements
   # *base_method* of *base*, read for *target*. The abstract def's return type is looked
   # up in *base*, a generic base's parameters as the target's instance of it binds them
-  # (ReplacePathWithTypeVar); the implementation's in *holder*.
+  # (ReplacePathWithTypeVar); the implementation's in *holder*. Each def's free
+  # variables stand in as type parameters (iyi_free_var_stand_ins).
   def check_return_type(target : ModuleType, holder : ModuleType, method : Def, base : ModuleType, base_method : Def) : Nil
     base_node = base_method.return_type
     return nil if base_node.nil?
-    if base_method.free_vars || method.free_vars
-      raise "not ported: the return type of #{def_full_name(holder, method)} against #{def_full_name(base, base_method)}, a def with free variables (hosted AbstractDefChecker#check_return_type)"
+    base_free : Hash(String, Type)? = nil
+    free : Hash(String, Type)? = nil
+    if stand_ins = free_var_stand_ins(holder, method, base, base_method)
+      base_free = stand_ins[0]
+      free = stand_ins[1]
     end
-    original = @program.lookup_written_type?(base_node.as(ASTNode), base)
+    original = bound_type(base_node.as(ASTNode), base, nil, base_free)
     if original.nil?
-      raise "can't resolve return type #{base_node}"
+      raise "can't resolve return type #{base_node}" if base_free.nil?
+      raise "not ported: the return type #{base_node} of #{def_full_name(base, base_method)}, a def with free variables (hosted AbstractDefChecker#check_return_type)"
     end
     base_type = original.as(Type)
     if instance = base_instance(target, base)
-      looked = bound_type(base_node.as(ASTNode), base, instance)
+      looked = bound_type(base_node.as(ASTNode), base, instance, base_free)
       if looked.nil?
         raise "not ported: the return type #{base_node} of #{def_full_name(base, base_method)} in #{AbstractDefChecker.label(target)} (hosted AbstractDefChecker#check_return_type)"
       end
@@ -391,9 +397,10 @@ pub class AbstractDefChecker
     if return_node.nil?
       raise "this method overrides #{def_full_name(base, base_method)} which has an explicit return type of #{original}.\nPlease add an explicit return type (#{base_type} or a subtype of it) to this method as well.\n"
     end
-    return_type = @program.lookup_written_type?(return_node.as(ASTNode), holder)
+    return_type = bound_type(return_node.as(ASTNode), holder, nil, free)
     if return_type.nil?
-      raise "can't resolve return type #{return_node}"
+      raise "can't resolve return type #{return_node}" if free.nil?
+      raise "not ported: the return type #{return_node} of #{def_full_name(holder, method)}, a def with free variables (hosted AbstractDefChecker#check_return_type)"
     end
     unless return_type.as(Type).implements?(base_type)
       raise "this method must return #{base_type}, which is the return type of the overridden method #{def_full_name(base, base_method)}, or a subtype of it, not #{return_type}"
@@ -401,34 +408,156 @@ pub class AbstractDefChecker
     nil
   end
 
-  # *node*, written in the generic *base*, looked up there with its parameters bound by
-  # *instance*: a parameter is the type bound to it (a parameter of a generic subtype
-  # stays that parameter), a union is the union of its members, and any other node that
-  # names a parameter is written back with the bound types and looked up. Nil when a
-  # member does not resolve.
-  def bound_type(node : ASTNode, base : ModuleType, instance : Hash(String, Type)) : Type?
+  # Hosted iyi_free_var_stand_ins (abstract_def_checker.cr:445-469): each free variable of the
+  # abstract def stands in as a type parameter of its own, and the implementation's takes
+  # the abstract def's where the two are written at the same place in a parameter's
+  # restriction (`map(x : V) : V forall V` answers `map(x : U) : U forall U`); any other
+  # stays its own. Nil when neither def has free variables. The port compares types by
+  # name, where hosted compares these stand-ins by identity, so a stand-in whose name
+  # could meet another type of that name (a real type, a type parameter, or the other
+  # def's stand-in of that name) is refused by name.
+  def free_var_stand_ins(holder : ModuleType, method : Def, base : ModuleType, base_method : Def) : Array(Hash(String, Type))?
+    base_names = base_method.free_vars || [] of String
+    names = method.free_vars || [] of String
+    return nil if base_names.empty? && names.empty?
+    base_vars = Hash(String, Type).new
+    base_names.each { |name| base_vars[name] = TypeParameterType.new(@program, name) }
+    vars = Hash(String, Type).new
+    pairs = [] of Array(ASTNode?)
+    base_method.args.each_with_index do |arg, index|
+      other = method.args[index]?
+      pairs << [arg.restriction, other ? other.as(Arg).restriction : nil]
+    end
+    base_block = base_method.block_arg
+    block = method.block_arg
+    pairs << [base_block ? base_block.as(Arg).restriction : nil, block ? block.as(Arg).restriction : nil]
+    pairs.each do |pair|
+      base_paths = single_names(pair[0])
+      paths = single_names(pair[1])
+      next unless base_paths.size == paths.size
+      base_paths.each_with_index do |base_name, index|
+        name = paths[index]
+        next unless base_name && name && names.includes?(name.as(String))
+        if base_var = base_vars[base_name.as(String)]?
+          vars[name.as(String)] = base_var.as(Type) unless vars.has_key?(name.as(String))
+        end
+      end
+    end
+    names.each do |name|
+      next if vars.has_key?(name)
+      if base_names.includes?(name) || written_type?(name, holder)
+        raise "not ported: the free variable #{name} of #{def_full_name(holder, method)} against #{def_full_name(base, base_method)}, whose name another type shares (hosted AbstractDefChecker#check_return_type)"
+      end
+      vars[name] = TypeParameterType.new(@program, name)
+    end
+    base_names.each do |name|
+      if written_type?(name, base) || written_type?(name, holder)
+        raise "not ported: the free variable #{name} of #{def_full_name(base, base_method)}, whose name another type shares (hosted AbstractDefChecker#check_return_type)"
+      end
+    end
+    [base_vars, vars]
+  end
+
+  # True when *name* written alone in *scope* already names a type there.
+  def written_type?(name : String, scope : ModuleType) : Bool
+    !@program.lookup_written_type?(Path.new(name), scope).nil?
+  end
+
+  # Hosted iyi_single_names: the paths of a restriction in the order they are written,
+  # each as its single name or nil.
+  def single_names(node : ASTNode?) : Array(String?)
+    names = [] of String?
+    if written = node
+      written.accept(CollectSingleNames.new(names))
+    end
+    names
+  end
+
+  # True when *node* writes one of *names* alone, inside a generic or a union too.
+  def names_written?(node : ASTNode, names : Array(String)) : Bool
+    single_names(node).any? { |name| !name.nil? && names.includes?(name.as(String)) }
+  end
+
+  # *node*, written in *scope*, looked up there. A name in *free* is that def's free
+  # variable's stand-in. With an *instance*, a parameter of the generic *scope* is the type
+  # its instance binds (a parameter of a generic subtype stays that parameter), as hosted
+  # ReplacePathWithTypeVar types the path before the lookup. A union is the union of its
+  # members, and a generic that names either is instantiated with its arguments looked up
+  # the same way; any other node that names a parameter is written back with the bound
+  # types and looked up. Nil when a member does not resolve.
+  def bound_type(node : ASTNode, scope : ModuleType, instance : Hash(String, Type)?, free : Hash(String, Type)?) : Type?
+    if instance.nil?
+      stand_ins = free
+      return @program.lookup_written_type?(node, scope) if stand_ins.nil? || !names_written?(node, stand_ins.keys)
+    end
     if node.is_a?(Path)
       path = node.as(Path)
       if !path.global && path.names.size == 1
-        if vars = base.generic_type_vars
-          if vars.includes?(path.names.first)
-            return instance[path.names.first]?
+        name = path.names.first
+        if inst = instance
+          if vars = scope.generic_type_vars
+            return inst[name]? if vars.includes?(name)
+          end
+        end
+        if stand_ins = free
+          if stand_in = stand_ins[name]?
+            return stand_in
           end
         end
       end
-      return @program.lookup_written_type?(node, base)
+      return @program.lookup_written_type?(node, scope)
     end
     if node.is_a?(Union)
       members = [] of Type
       node.as(Union).types.each do |member|
-        found = bound_type(member, base, instance)
+        found = bound_type(member, scope, instance, free)
         return nil if found.nil?
         members << found.as(Type)
       end
       return @program.type_merge(members)
     end
-    replaced = replace_restriction(node, base, instance)
+    replaced_names = [] of String
+    if stand_ins = free
+      stand_ins.each_key { |name| replaced_names << name }
+    end
+    if instance
+      if vars = scope.generic_type_vars
+        vars.each { |name| replaced_names << name }
+      end
+    end
+    if node.is_a?(Generic) && names_written?(node, replaced_names)
+      generic = node.as(Generic)
+      generic_type = @program.lookup_written_type?(generic.name, scope, node)
+      return nil if generic_type.nil?
+      return nil unless generic_type.is_a?(GenericClassType) || generic_type.is_a?(GenericModuleType)
+      return nil unless @program.plain_generic?(generic, generic_type.as(Type))
+      hook = @program.merge_hook
+      return nil if hook.nil?
+      args = [] of Type
+      generic.type_vars.each do |arg|
+        found = bound_type(arg, scope, instance, free)
+        return nil if found.nil?
+        args << @program.remove_alias(found.as(Type))
+      end
+      return hook.as(TypeHook).instantiate_type(generic_type.as(Type), args)
+    end
+    if stand_ins = free
+      return nil if names_written?(node, stand_ins.keys)
+    end
+    replaced = replace_restriction(node, scope, instance)
     return nil if replaced.nil?
-    @program.lookup_written_type?(replaced.as(ASTNode), base, node)
+    @program.lookup_written_type?(replaced.as(ASTNode), scope, node)
+  end
+end
+
+# Hosted CollectSingleNames: every path a restriction writes, in order, as its single name or nil.
+class CollectSingleNames < Visitor
+  def initialize(@names : Array(String?))
+  end
+
+  def visit(node : Path) : Bool
+    path = node.as(Path)
+    @names << (path.names.size == 1 && !path.global ? path.names.first : nil)
+    false
   end
 end

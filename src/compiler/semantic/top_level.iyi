@@ -1305,7 +1305,13 @@ pub class DeclarationOrder
         return nil if vars.includes?(path.names[0])
       end
     end
-    owner.program.lookup_type_path?(path, owner)
+    # Hosted lookup_path leaves a private item out (path_lookup.cr include_private: false): no type, no refusal.
+    program = owner.program
+    saved_private = program.private_paths_unresolved
+    program.private_paths_unresolved = true
+    found = program.lookup_type_path?(path, owner)
+    program.private_paths_unresolved = saved_private
+    found
   end
 
   # Hosted compares a Path restriction by the type it names (restrictions.cr:559-606, 686-776, then
@@ -3404,6 +3410,9 @@ pub class SemanticProgram < NonGenericModuleType
   # iyi: the typed dump's mode. Strict (the default) refuses a name the program
   # cannot resolve, as it always has; total mode records it and goes on.
   property total_mode : Bool = false
+  # Hosted `Type#lookup_type?` answers nil for a path that reaches a private or unexported item
+  # (TypeLookup raises only when asked to): set while a lookup asks that question.
+  property private_paths_unresolved : Bool = false
   # The symbol names the program's typing met, each once, in the order it first typed them (hosted
   # Program#symbols, which MainVisitor#visit(SymbolLiteral) adds to): a symbol's value is its index here.
   getter symbols : Array(String) = [] of String
@@ -5012,7 +5021,7 @@ pub class SemanticProgram < NonGenericModuleType
     return nil if found.nil?
     if path.names.size > 1 && !path.iyi_synthetic && path.location
       if message = private_path_error?(path, current_type)
-        return nil if @total_mode
+        return nil if @total_mode || @private_paths_unresolved
         raise message
       end
     end

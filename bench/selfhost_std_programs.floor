@@ -2,12 +2,12 @@
 # A passes row may say "without ..." when the driver supplies inputs the gate did not use.
 # A plain path is darwin; @linux-x86_64 and @windows-x86_64 name those hosts. Each host writes only its rows.
 # Raise with SELFHOST_STD_PROGRAMS_RAISE=1 bash bench/selfhost_std_programs_exercise.sh; a passes row never falls.
-bench/std_acme_exercise.iyi	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+bench/std_acme_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `retries`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
 bench/std_aead_exercise.iyi	passes
 bench/std_annotations_exercise.iyi	refused	iyi: panic: Flags is not an annotation
 bench/std_asn1_exercise.iyi	passes
 bench/std_atomic_exercise.iyi	refused	iyi: panic: lower: visit(primitive fence (hosted codegen_primitive, primitives.cr)) (hosted codegen.cr) is not ported yet
-bench/std_autocert_exercise.iyi	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+bench/std_autocert_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path Generic) (hosted codegen.cr) is not ported yet
 bench/std_base32_exercise.iyi	passes
 bench/std_base64_exercise.iyi	passes
 bench/std_benchmark_exercise.iyi	passes
@@ -38,7 +38,7 @@ bench/std_float_exercise.iyi	refused	Error: native: *Int32#/<Int128>:Float64: SI
 bench/std_fuzz_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_fuzz_exercise.iyi:1268:14 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
 bench/std_gc_exercise.iyi	passes
 bench/std_hpack_exercise.iyi	passes
-bench/std_hpke_exercise.iyi	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+bench/std_hpke_exercise.iyi	passes
 bench/std_html_exercise.iyi	passes
 bench/std_http_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
 bench/std_http_proxy_exercise.iyi	passes
@@ -56,7 +56,7 @@ bench/std_log_exercise.iyi	refused	Error: undefined constant R
 bench/std_mail_exercise.iyi	refused	iyi: panic: not ported: variable 'found' is captured by a proc literal or captured block and assigned again; hosted types every read of it as (Std::Mail::Mail::Part | Nil), the port typed one as Std::Mail::Mail::Part (hosted check_mutably_closured)
 bench/std_math_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'TypeNode#<' is not ported
 bench/std_mime_exercise.iyi	passes
-bench/std_mlkem_exercise.iyi	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
+bench/std_mlkem_exercise.iyi	passes
 bench/std_mutex_exercise.iyi	refused	Error: undefined constant R
 bench/std_named_tuple_exercise.iyi	refused	iyi: panic: a restricted double splat parameter is not ported
 bench/std_netip_exercise.iyi	refused	iyi: panic: undefined method 'blocks' for Std::Netip::NetipBits

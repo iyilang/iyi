@@ -136,10 +136,10 @@ for mode in tuple_size_mismatch named_tuple_size_mismatch named_tuple_missing_ke
 done
 
 # lowcast_proc_result types after s1d-bodies 5c5075083 and must pass.
-# lowcast_struct_union waits on the union-in-generic type-id spelling.
+# No fixture waits now: lowcast_struct_union's `Pointer(Robot | User).class:type_id` is spelled as hosted's.
 waiting_on() {
   case "$1" in
-    lowcast_struct_union) echo "Pointer((Robot | User)).class:type_id vs hosted Pointer(Robot | User).class:type_id (S1b29Declarations renderer 063610ce)" ;;
+    *) ;;
   esac
 }
 

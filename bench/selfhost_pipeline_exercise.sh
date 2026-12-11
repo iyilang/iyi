@@ -3438,7 +3438,8 @@ if [ "$r3_baseline" -eq 1 ]; then
     '      writer = TopLevelVisitor.relative_source(file)' \
     -- r3_mutation pipeline_r3_module || status=1
   prove_mutation "a module's class method is named by the port's metaclass name, not hosted's" "$TOP_LEVEL_SRC" \
-    '        return "#{instance.to_s}:Module"' '        return type.to_s' \
+    '    composed_name("", @instance_type.to_s, module_metaclass? ? ":Module" : ".class")' \
+    '    composed_name("", @instance_type.to_s, ".class")' \
     -- r3_mutation pipeline_r3_module_method || status=1
   prove_mutation "a file may not replace its own definition" "$TOP_LEVEL_SRC" \
     '      return nil if file == here' '      nil' \

@@ -1123,11 +1123,11 @@ prove_mutation "a virtual metaclass's uncovered call names the virtual instance 
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# An "undefined …" refusal names a module's metaclass as hosted does, "M:Module" (scopemacro_module_metaclass_in_def);
-# the mutant names it by the port's MetaclassType#full_name, "M.class".
-prove_mutation "an undefined call in a module's class method names the metaclass M.class" "$SEM_MAIN" \
-  "    module_metaclass_label(owner) || owner.full_name" \
-  "    owner.full_name" \
+# An "undefined …" refusal names a module's metaclass as hosted does, "M:Module" (scopemacro_module_metaclass_in_def,
+# MetaclassType#full_name); the mutant names it "M.class", as a class's metaclass is named.
+prove_mutation "an undefined call in a module's class method names the metaclass M.class" "$SEM" \
+  '    composed_name("", @instance_type.to_s, module_metaclass? ? ":Module" : ".class")' \
+  '    composed_name("", @instance_type.to_s, ".class")' \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

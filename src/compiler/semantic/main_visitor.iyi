@@ -17,7 +17,7 @@ import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{FileModule, VoidType}
 import compiler/semantic/top_level::{TypeParameterType}
-import compiler/semantic/top_level::{normalize_path, module_metaclass_label, private_path_macro_error?}
+import compiler/semantic/top_level::{normalize_path, private_path_macro_error?}
 import compiler/semantic/top_level::{DeclarationOrder}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
@@ -3543,20 +3543,36 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # A type variable read where a type is named: inside a type argument the bound type itself; in an expression
+  # (`T.new`, `T.to_s`, `T == x.class`) its metaclass, devirtualized, as hosted visit(Path) types every type there
+  # (`check_type_in_type_args(type).devirtualize`, main_visitor.cr:249-261, 4131-4137): `T` bound to `Array(Int32)`
+  # is `Array(Int32).class`, and to `A+` it is `A.class`. A union's metaclass (hosted a
+  # GenericClassInstanceMetaclassType over the union) is not ported, so reading such a variable as a value is refused
+  # by name (lower/NEEDS.md). A bound type with no metaclass is refused when *strict*, else typed as itself.
+  def type_var_read(node : Path, bound : Type, strict : Bool) : Bool
+    if @in_type_args > 0
+      set_type(node, bound)
+      return false
+    end
+    if bound.is_a?(UnionType)
+      return refuse(node, "not ported: the type variable #{node} bound to the union #{bound.full_name} read as a value (hosted types it as the union's metaclass, a GenericClassInstanceMetaclassType over the union; see lower/NEEDS.md)")
+    end
+    meta = bound.is_a?(VirtualMetaclassType) ? bound.as(VirtualMetaclassType).metaclass.as(Type) : type_node_metaclass(bound)
+    if meta
+      set_type(node, meta.devirtualize)
+    elsif strict
+      return refuse(node, "expected a type with a metaclass, not #{bound.full_name}")
+    else
+      set_type(node, bound)
+    end
+    false
+  end
+
   def visit(node : Path) : Bool
     if @current_def.nil? && !node.global && node.names.size == 1
       if bindings = @initializer_type_vars
         if bound = bindings[node.names.first]?
-          if @in_type_args == 0
-            if meta = type_node_metaclass(bound)
-              set_type(node, meta)
-            else
-              return refuse(node, "expected a type with a metaclass, not #{bound.full_name}")
-            end
-          else
-            set_type(node, bound)
-          end
-          return false
+          return type_var_read(node, bound, true)
         end
       end
     end
@@ -3571,12 +3587,7 @@ pub class MainVisitor < TypeNodeHost
               return refuse(node, member.as(LookupError).message) if member.is_a?(LookupError)
               bound = member.as(Type)
             end
-            if @in_type_args == 0 && bound.is_a?(ModuleType)
-              set_type(node, bound.as(ModuleType).metaclass)
-            else
-              set_type(node, bound)
-            end
-            return false
+            return type_var_read(node, bound, false)
           end
         end
       end
@@ -3584,48 +3595,21 @@ pub class MainVisitor < TypeNodeHost
     if !node.global && node.names.size == 1
       if instance = current_module_instance(@scope)
         if bound = instance.type_vars[node.names.first]?
-          if @in_type_args == 0
-            if meta = type_node_metaclass(bound)
-              set_type(node, meta)
-            else
-              return refuse(node, "expected a type with a metaclass, not #{bound.full_name}")
-            end
-          else
-            set_type(node, bound)
-          end
-          return false
+          return type_var_read(node, bound, true)
         end
       end
     end
     if !node.global && node.names.size == 1
       if trait_parent = current_trait_instance(@scope)
         if bound = trait_parent.type_vars[node.names.first]?
-          if @in_type_args == 0
-            if meta = type_node_metaclass(bound)
-              set_type(node, meta)
-            else
-              return refuse(node, "expected a type with a metaclass, not #{bound.full_name}")
-            end
-          else
-            set_type(node, bound)
-          end
-          return false
+          return type_var_read(node, bound, true)
         end
       end
     end
     if !node.global && node.names.size == 1 && @program.lookup_type_path?(node, @current_type).nil?
       if answers = supertrait_answers(@scope)
         if bound = answers[node.names.first]?
-          if @in_type_args == 0
-            if meta = type_node_metaclass(bound)
-              set_type(node, meta)
-            else
-              return refuse(node, "expected a type with a metaclass, not #{bound.full_name}")
-            end
-          else
-            set_type(node, bound)
-          end
-          return false
+          return type_var_read(node, bound, true)
         end
       end
     end
@@ -3636,12 +3620,7 @@ pub class MainVisitor < TypeNodeHost
     inherited_instance = inherited_body_instance(@scope)
     if (inherited = inherited_instance) && !node.global && node.names.size == 1
       if bound = inherited.type_vars[node.names.first]?
-        if @in_type_args == 0 && bound.is_a?(ModuleType)
-          set_type(node, bound.as(ModuleType).metaclass)
-        else
-          set_type(node, bound)
-        end
-        return false
+        return type_var_read(node, bound, false)
       end
     end
     inst = inherited_instance.nil? ? receiver_instance(@scope) : nil
@@ -3651,12 +3630,7 @@ pub class MainVisitor < TypeNodeHost
         if bound = inst.type_vars[path.names.first]?
           # A type parameter in an expression names the bound type's metaclass, as a
           # type name does (`T.new`), except inside a type argument.
-          if @in_type_args == 0 && bound.is_a?(ModuleType)
-            set_type(node, bound.as(ModuleType).metaclass)
-          else
-            set_type(node, bound)
-          end
-          return false
+          return type_var_read(node, bound, false)
         end
       end
     end
@@ -5469,12 +5443,6 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # The owner an "undefined …" refusal names: hosted writes a module's metaclass `M:Module` (shared with the
-  # abstract-def checker's words), any other type by its full name.
-  def undefined_owner_name(owner : Type) : String
-    module_metaclass_label(owner) || owner.full_name
-  end
-
   # Hosted raise_undefined_method (call_error.cr:1611-1626) for a call with a receiver: the owner is the type the lookup
   # ran in (`matches.owner`, a virtual receiver's base type, or for an abstract base its first concrete subtype,
   # method_lookup.cr:497-585), and the receiver's compile-time type follows when it is another type: a union, a
@@ -5491,7 +5459,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     owner = rec_type.as(VirtualMetaclassType).devirtualize if rec_type.is_a?(VirtualMetaclassType)
-    text = "undefined method '#{name}' for #{undefined_owner_name(owner)}"
+    text = "undefined method '#{name}' for #{owner.full_name}"
     if obj_t.is_a?(UnionType) || obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)
       text = "#{text} (compile-time type is #{obj_t.as(Type).full_name})"
     end
@@ -5535,7 +5503,7 @@ pub class MainVisitor < TypeNodeHost
   # or a local assigned in macro text, which code parsed outside the macro reads as a call), the local is the near
   # name hosted finds, so the sentence is "undefined method" - unless a def's name was found near first.
   def undefined_receiverless(call_node : Call, name : String, rec_type : Type, args_size : Int32) : String
-    scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : undefined_owner_name(rec_type)
+    scope_name = rec_type.is_a?(SemanticProgram) ? "top-level" : rec_type.full_name
     bare = args_size == 0 && !call_node.has_parentheses && name != "and" && name != "or" && name != "not"
     bare = similar_def_name?(rec_type, name, !call_node.block.nil?) if bare && @vars.has_key?(name)
     verb = bare ? "undefined local variable or method" : "undefined method"

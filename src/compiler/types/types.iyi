@@ -596,6 +596,25 @@ pub class TupleInstanceType < GenericClassInstanceType
   end
 end
 
+# Hosted Symbol.needs_quotes_for_named_argument? (symbol.cr 81-100): a key or external name is written bare only when
+# it is not empty, not `_`, does not start with a digit and holds only ASCII letters, digits and `_`.
+pub def needs_quotes_for_named_argument?(name : String) : Bool
+  return true if name.empty? || name == "_"
+  first = true
+  name.each_char do |char|
+    return true if first && char.ascii_number?
+    return true unless char.ascii_alphanumeric? || char == '_'
+    first = false
+  end
+  false
+end
+
+# Hosted Symbol.quote_for_named_argument (symbol.cr 114-120): the key as a string literal (`String#inspect`) when it
+# needs quotes, else the key itself.
+pub def quote_for_named_argument(name : String) : String
+  needs_quotes_for_named_argument?(name) ? name.inspect : name
+end
+
 pub class NamedArgumentType
   property name : String
   property type : Type
@@ -618,8 +637,9 @@ pub class NamedTupleInstanceType < GenericClassInstanceType
     @struct = true
   end
 
+  # Hosted NamedTupleInstanceType#to_s_with_options: `NamedTuple("+": Int32, b: String)`.
   def full_name : String
-    entries_s = @entries.map { |e| "#{e.name}: #{e.type.devirtualize.arg_full_name}" }
+    entries_s = @entries.map { |e| "#{quote_for_named_argument(e.name)}: #{e.type.devirtualize.arg_full_name}" }
     "NamedTuple(#{entries_s.join(", ")})"
   end
 
@@ -739,8 +759,10 @@ pub class PointerInstanceType < GenericClassInstanceType
     @struct = true
   end
 
+  # Hosted prints Pointer(T) as any generic instance: a union argument without its parentheses (GenericClassInstanceType
+  # #to_s_with_options, `skip_union_parens: true`), `Pointer(Int32 | String)`.
   def full_name : String
-    "Pointer(#{@element_type.full_name})"
+    "Pointer(#{@element_type.arg_full_name})"
   end
 
   def to_s : String

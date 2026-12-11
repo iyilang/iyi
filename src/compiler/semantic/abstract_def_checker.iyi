@@ -26,7 +26,7 @@ module compiler/semantic/abstract_def_checker
 
 import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, Path, Self, Union}
 import compiler/semantic/top_level::{ClassType, GenericClassType, MetaclassType, ModuleType, NamedType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeParameterType, UnionType}
-import compiler/semantic/top_level::{hosted_module?, module_metaclass_label}
+import compiler/semantic/top_level::{hosted_module?}
 import compiler/semantic/type_nodes::{type_node_system}
 import compiler/types/types::{GenericInstanceType}
 
@@ -81,10 +81,11 @@ pub class AbstractDefChecker
   end
 
   # A type as the hosted messages name it: a module's metaclass is `M:Module` (types.cr
-  # MetaclassType#initialize), a class's `C.class`, the program `<Program>` (program.cr Program#to_s).
+  # MetaclassType#initialize, MetaclassType#full_name), a class's `C.class`, the program `<Program>` (program.cr
+  # Program#to_s).
   def self.label(type : ModuleType) : String
     return "<Program>" if type.is_a?(SemanticProgram)
-    module_metaclass_label(type) || type.to_s
+    type.to_s
   end
 
   def holder_of(type : Type) : ModuleType?

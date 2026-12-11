@@ -2293,7 +2293,18 @@ pub class MetaclassType < ClassType
 
   def full_name : String
     return "Class" if @name == "Class"
-    composed_name("", @instance_type.to_s, ".class")
+    composed_name("", @instance_type.to_s, module_metaclass? ? ":Module" : ".class")
+  end
+
+  # Hosted MetaclassType#initialize (types.cr 3316-3320) names the metaclass of a type whose `module?` holds
+  # `M:Module`: a module, generic or not, or a trait (SPEC II.6). A lib is not one (hosted LibType < ModuleType), and
+  # the program's metaclass is the port's own (`main.class`; hosted's is the program itself). The test is
+  # hosted_module?'s, written out: a bare call of a unit def from this virtual self is a dispatched call the port's
+  # lowering refuses (lower/call.iyi checked_dispatch_receiver), which would leave this def unlowered.
+  def module_metaclass? : Bool
+    inst = @instance_type
+    return false if inst.is_a?(LibType) || inst.is_a?(SemanticProgram)
+    inst.is_a?(NonGenericModuleType) || inst.is_a?(GenericModuleType) || inst.is_a?(TraitType)
   end
 
   def to_s : String
@@ -8649,16 +8660,11 @@ pub class TopLevelVisitor < Visitor
   end
 
   # A type as hosted Type#to_s spells it in a message: the program is `<Program>`, and so is its metaclass (hosted
-  # Program#metaclass is the program; the port's is `main.class`); a module's metaclass is `Name:Module` (hosted
-  # MetaclassType names it so for a type whose `module?` holds: a module, generic or not, or a trait).
+  # Program#metaclass is the program; the port's is `main.class`).
   def self.hosted_type_name(type : Type) : String
     return "<Program>" if type.is_a?(SemanticProgram)
     if type.is_a?(MetaclassType)
-      instance = type.as(MetaclassType).instance_type
-      return "<Program>" if instance.is_a?(SemanticProgram)
-      if (instance.is_a?(NonGenericModuleType) && !instance.is_a?(LibType)) || instance.is_a?(GenericModuleType) || instance.is_a?(TraitType)
-        return "#{instance.to_s}:Module"
-      end
+      return "<Program>" if type.as(MetaclassType).instance_type.is_a?(SemanticProgram)
     end
     type.to_s
   end
@@ -9447,18 +9453,6 @@ end
 # module rule, SPEC II.6).
 pub def hosted_module?(type : ModuleType) : Bool
   type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(TraitType)
-end
-
-# The hosted name of a module's metaclass, `M:Module` (types.cr MetaclassType#initialize), where the port's
-# MetaclassType#full_name writes `M.class`; nil for any other type.
-pub def module_metaclass_label(type : Type) : String?
-  if type.is_a?(MetaclassType)
-    inst = type.as(MetaclassType).instance_type
-    if inst.is_a?(ModuleType) && hosted_module?(inst.as(ModuleType))
-      return "#{inst}:Module"
-    end
-  end
-  nil
 end
 
 # The hosted `underscore`: a capital takes an `_` before it when the letter before is a

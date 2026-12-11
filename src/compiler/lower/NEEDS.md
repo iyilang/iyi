@@ -250,6 +250,20 @@ Stage one and `iyi-compile-native` build an x86_64 Windows program with no LLVM 
 | 1 | CLOSED (local-decl): a declared local's reads after its declaration take the type of every value the scope writes to it, later writes too. Hosted binds the declaration's variable to its MetaVar (`visit(TypeDeclaration)`, `var.bind_to(meta_var)`), so `c : Int32 \| String = 1; r = g(c); c = "s"` binds `T` of `def g(x : T) forall T` to `(Int32 \| String)`, and `sizeof(T)` is 16, not 4; a value yielded or returned from such a read before the write, and a proc literal reading it, are widened with it. Hosted checks each statement when it first types it, with what the local holds there, so a refusal there stands after the widening write, and what it types after that write sees the wider type. | `src/compiler/iyi/semantic/main_visitor.cr` `visit(TypeDeclaration)`, `bindings.cr` `bind`/`propagate` | `visit(Expressions)` types the statements from the first declaration that it or a later statement writes (`declared_settle_index`, `DeclaredWrites`) in passes, as a loop body is. A declaration typed again starts its reads from every value written to the local so far (`DeclaredLocal#flow`), and the passes stop when none widens. A pass thrown away is thrown away with each instance it typed with a block and what it added to block parameters, proc literal types, storage, return, break and next values (`SettleUndo`, `sem_expr_declared_{escape,proc}`); an instance typed without a block is kept with its own writes, so a callee is typed once. A refusal the pass met before its first widening write is kept (`sem_err_local_declared_{return,first_visit,ivar}`), a later one is typed again (`sem_expr_declared_later_write`). Refused by name: locals that still widen after 32 passes (`sem_local_declared_unsettled`); a write the statements do not show before typing (a macro expanded in a def while it is typed) that widens a declaration after a read (`sem_local_declared_macro_write`). | `sem_expr_declared_{widened,escape,proc,later_write}` (typed tree), `lower_declared_local_widened` (run, exit 15) |
 | 2 | A declared recursive def whose only untyped return follows a flow-dead `unless`: in `lower_recursive_untyped_return`'s `R.bound`, `unless inner.is_a?(Err); return SplatT.new; end; return inner` (the recursive call read `Ty+`, so the flow after the `unless` is narrowed out). Hosted's bindings skip the untyped `return inner` and leave the def its body's type. | `src/compiler/iyi/semantic/bindings.cr` `type_from_dependencies` | The live untyped return makes the body untyped, so the def settles at its declared type: `R::bound<Node+, (Ty+ \| Nil)>:(Err \| Ty+)` where hosted names `:Ty+`, and `Err:type_id` is emitted. The `elsif` in `type_method_body_in_file` that settles an untyped recursive body is not the cause (`elsif false` gives the same names). | lower_core_1's hosted-names check run on that variant of the fixture (the probe is named in the comment above its `lower_recursive_untyped_return` check) |
 
+### A type variable bound to a union, read as a value (refused by name)
+
+`def show(x : T) forall T; T.to_s; end` called with `A.class | B.class`, `Proc(Int32) | Int32` or `Int32 | String`
+(`bench/fixtures/pipeline_union_type_var_refused.iyi`):
+
+- Hosted types the path `T` as the union's metaclass, a GenericClassInstanceMetaclassType over the union
+  (`main_visitor.cr` visit(Path), `check_type_in_type_args(type).devirtualize`), so `T.to_s` is the constant string
+  `(A.class | B.class)`, and `T == x.class`, `T.name` and the like are calls on that metaclass.
+- The port has no union metaclass on this branch, so `MainVisitor#type_var_read` refuses the read by name (`not ported:
+  the type variable T bound to the union ... read as a value`). Before that refusal it typed `T` as the union itself and
+  the program died on an unreachable dispatch arm (SIGILL) or failed the IR verifier.
+- To close: once typeof-value's union metaclass (UnionType#metaclass, UnionMetaclassType) is merged, type the read as
+  `type_node_metaclass(bound)` like any other bound type and run the refused fixture as hosted's.
+
 ### Hosted never looks a call on a generic class up again for an instance made under an existing one (a hosted bug; the port refuses)
 
 `bench/fixtures/pipeline_virtual_late_generic_twice.iyi`: `show(o : Base)` narrows `o` to the generic GB and types `o.name` while only Base is made; `K < GB(Int32)` made GB(Int32) when it was declared, and `GD(Int32)` (`class GD(T) < GB(T)`) is made after the call.
@@ -335,3 +349,8 @@ end
 - Def order with generic subclasses: with `V11 < V1(Int32) < VB(T)` and `def f(a : VB)` / `def f(a : V11)`, hosted keeps
   def order and prints `vb`, the port prints `v11`: `restriction_of?`'s parent walk in DeclarationOrder ranks them
   (probe s04). Already on the base before alias-overload.
+
+### Type names: open P3 (type-names review)
+
+- `TopLevelVisitor#derive_named_tuple_name` still prints unquoted NamedTuple keys (hosted quotes a key that needs it).
+  Unreachable today: the parser rejects the type syntax that names such a key.

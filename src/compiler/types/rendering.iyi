@@ -4,7 +4,25 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode}
 import compiler/syntax/token
 import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, UnionType, VoidType}
-import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeParameter, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeParameter, TypeSplat, VirtualMetaclassType, VirtualType, quote_for_named_argument}
+
+# The hosted `Iyi.symbol_text` (util.cr:59): a text someone else chose, written into a symbol with `%`, `@` and
+# `^` escaped, so that the join `^` is never the text's.
+pub def symbol_text(text : String) : String
+  String.build do |str|
+    text.each_char do |char|
+      if char == '%'
+        str << "%25"
+      elsif char == '@'
+        str << "%40"
+      elsif char == '^'
+        str << "%5E"
+      else
+        str << char.to_s
+      end
+    end
+  end
+end
 
 pub class TypeRenderer
   # An unbound generic's parameters; the splat one is `*T` (hosted GenericClassType#to_s_with_options).
@@ -47,7 +65,8 @@ pub class TypeRenderer
       mt = type.as(MetaclassType)
       # Class is Object's metaclass under its own name (hosted program.cr 1551 names it "Class").
       return "Class" if mt.full_name == "Class"
-      return "#{render(mt.instance_type, skip_union_parens: false, generic_args: generic_args, codegen: codegen)}.class"
+      # Hosted MetaclassType#to_s writes its name, `M:Module` for a module's metaclass (MetaclassType#module_metaclass?).
+      return "#{render(mt.instance_type, skip_union_parens: false, generic_args: generic_args, codegen: codegen)}#{mt.module_metaclass? ? ":Module" : ".class"}"
     end
 
     if type.is_a?(TupleInstanceType)
@@ -56,10 +75,14 @@ pub class TypeRenderer
       return "Tuple(#{elements.join(", ")})"
     end
 
+    # Hosted NamedTupleInstanceType#to_s_with_options: a key that is not a plain name is quoted
+    # (`Symbol.quote_for_named_argument`), and in an IR name it is a text someone chose (`Iyi.symbol_text`).
     if type.is_a?(NamedTupleInstanceType)
       nt = type.as(NamedTupleInstanceType)
       entries = nt.entries.map do |e|
-        "#{e.name}: #{render(shown(e.type, codegen), skip_union_parens: true, generic_args: generic_args, codegen: codegen)}"
+        key = quote_for_named_argument(e.name)
+        key = symbol_text(key) if codegen
+        "#{key}: #{render(shown(e.type, codegen), skip_union_parens: true, generic_args: generic_args, codegen: codegen)}"
       end
       return "NamedTuple(#{entries.join(", ")})"
     end
@@ -71,9 +94,11 @@ pub class TypeRenderer
       return "Proc(#{parts.join(", ")})"
     end
 
+    # Hosted prints Pointer(T) as any generic instance (GenericClassInstanceType#to_s_with_options): its argument
+    # devirtualized outside codegen and a union without its parentheses, `Pointer(Int32 | String)`.
     if type.is_a?(PointerInstanceType)
       ptr = type.as(PointerInstanceType)
-      return "Pointer(#{render(ptr.element_type, skip_union_parens: false, generic_args: generic_args, codegen: codegen)})"
+      return "Pointer(#{render(shown(ptr.element_type, codegen), skip_union_parens: true, generic_args: generic_args, codegen: codegen)})"
     end
 
     if type.is_a?(StaticArrayInstanceType)

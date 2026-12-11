@@ -12,7 +12,7 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/closure::{closure_self_type}
 import compiler/lower/fun::{codegen_fun, safe_mangling}
-import compiler/lower/helpers::{host_filename, load_aligned, note_read, store_aligned, symbol_text, windows_host?}
+import compiler/lower/helpers::{host_filename, load_aligned, note_read, store_aligned, windows_host?}
 import compiler/lower/pending::{refuse_port}
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, ProcLiteral, Self, Var}
 import compiler/syntax/visitor::{Visitor}
@@ -20,7 +20,7 @@ import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/types/types::{ProcInstanceType}
 import compiler/foundation/working_dir::{hosted_working_dir, relative_to}
-import compiler/types/rendering::{TypeRenderer}
+import compiler/types/rendering::{TypeRenderer, symbol_text}
 
 # The hosted `Iyi.relative_filename` (util.cr:4): the file with the working directory (hosted_working_dir) and its
 # separator taken off the front. A file outside the directory, or one that only starts with its text, keeps its full

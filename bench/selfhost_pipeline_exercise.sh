@@ -2084,6 +2084,102 @@ else
   host_limited "selfhost_pipeline: pipeline_metaclass_proc_union's run check needs a host that runs the program it builds"
 fi
 
+# Type names as hosted's to_s spells them (pipeline_type_names): a type variable read as a value is its bound type's
+# metaclass, devirtualized (main_visitor.cr visit(Path), check_type_in_type_args), so `T.to_s` and `T.new` work on a
+# generic instance, a tuple and a virtual type; a module's metaclass is `M:Module`; a named tuple key that is not a
+# plain name is quoted; Pointer(T) drops a union argument's parentheses; a def on a virtual metaclass is
+# `*TnA+^Object::==`. The program runs as hosted's, and the names of its module that spell those types (every symbol
+# naming a Tn type or a NamedTuple) are hosted's. A type variable bound to a union is refused by name
+# (pipeline_union_type_var_refused, lower/NEEDS.md); without the refusal the program died on SIGILL.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_type_names; then
+    echo "  pipeline_type_names runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_type_names.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_type_names does not run as hosted's"
+    status=1
+  fi
+  # The symbols of a module that name a Tn type or a NamedTuple, sorted; the port's text writes a quote in a name as
+  # `\"`, LLVM's as `\22`.
+  type_names_symbols() {
+    "$PY" - "$1" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+names = {n.replace('\\"', '\\22') for n in re.findall(r'@"(?:[^"\\]|\\.)*"', text) if "Tn" in n or "NamedTuple" in n}
+print("\n".join(sorted(names)))
+PY
+  }
+  type_names_ir_run() {
+    local target=()
+    [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
+    rm -f "$WORK/type_names.ll"
+    "$1" "$REPO_NATIVE/bench/fixtures/pipeline_type_names.iyi" -o "$WORK_NATIVE/type_names.ll" \
+      ${target[@]+"${target[@]}"} --pipeline typed --prelude --emit ir > "$WORK/type_names.log" 2>&1 || return 2
+    type_names_symbols "$WORK/type_names.ll" > "$WORK/type_names.port.names"
+    cmp -s "$WORK/type_names.port.names" "$WORK/type_names.hosted.names" && return 0
+    echo "decisive: pipeline_type_names names$(diff "$WORK/type_names.hosted.names" "$WORK/type_names.port.names" | grep '^>' | head -2 | tr '\n' ' ' | cut -c1-200)"
+    return 1
+  }
+  type_names_ir_mutation() {
+    build_tool "$TOOL_SRC" "$WORK/type_names_tool" || return 2
+    type_names_ir_run "$WORK/type_names_tool$EXE"
+  }
+  mkdir -p "$WORK/type_names_h"
+  if "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/type_names_h/hosted$EXE" \
+       "$REPO_NATIVE/bench/fixtures/pipeline_type_names.iyi" > "$WORK/type_names.hosted.log" 2>&1 &&
+     type_names_symbols "$WORK/type_names_h/hosted.ll" > "$WORK/type_names.hosted.names" &&
+     grep -Fq 'TnA+^Object::==' "$WORK/type_names.hosted.names" && grep -Fq 'TnMod:Module' "$WORK/type_names.hosted.names"; then
+    rc=0; type_names_ir_run "$WORK/tool$EXE" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  pipeline_type_names spells its $(wc -l < "$WORK/type_names.port.names" | tr -d ' ') type-naming symbols as hosted's"
+      prove_mutation "a module's metaclass is spelled M.class in a symbol" \
+        "$REPO/src/compiler/types/rendering.iyi" '#{mt.module_metaclass? ? ":Module" : ".class"}' '.class' -- \
+        type_names_ir_mutation || status=1
+      prove_mutation "a named tuple key is spelled unquoted in a symbol" \
+        "$REPO/src/compiler/types/rendering.iyi" '        key = quote_for_named_argument(e.name)' '        key = e.name' -- \
+        type_names_ir_mutation || status=1
+      prove_mutation "a def on a virtual metaclass is named as an instance method of Base+.class" \
+        "$REPO/src/compiler/lower/fun.iyi" '      elsif st.is_a?(VirtualMetaclassType)' '      elsif false' -- \
+        type_names_ir_mutation || status=1
+      prove_mutation "Pointer(T) keeps a union argument's parentheses in a symbol" \
+        "$REPO/src/compiler/types/rendering.iyi" \
+        'render(shown(ptr.element_type, codegen), skip_union_parens: true,' 'render(ptr.element_type, skip_union_parens: false,' -- \
+        type_names_ir_mutation || status=1
+    else
+      echo "  FAIL: pipeline_type_names does not spell its type-naming symbols as hosted's (rc $rc)"
+      diff "$WORK/type_names.hosted.names" "$WORK/type_names.port.names" 2>/dev/null | awk 'NR<=12'
+      awk 'NR<=8' "$WORK/type_names.log"
+      status=1
+    fi
+  else
+    echo "  FAIL: hosted's module of pipeline_type_names does not name TnA+^Object::== and TnMod:Module"
+    awk 'NR<=12' "$WORK/type_names.hosted.log"
+    status=1
+  fi
+  prove_mutation "a type variable bound to a generic instance is read as the instance, not its metaclass" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    meta = bound.is_a?(VirtualMetaclassType) ? bound.as(VirtualMetaclassType).metaclass.as(Type) : type_node_metaclass(bound)' \
+    '    meta = bound.is_a?(ModuleType) ? bound.as(ModuleType).metaclass.as(Type) : nil' -- \
+    builds_mutation_check pipeline_type_names "undefined method 'new' for Array(Int32)" || status=1
+  prove_mutation "a type variable bound to a virtual type is read as the virtual metaclass" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" '      set_type(node, meta.devirtualize)' '      set_type(node, meta)' -- \
+    builds_mutation_check pipeline_type_names "called type_id for TnA+.class" || status=1
+  prove_mutation "a named tuple key is printed unquoted" \
+    "$REPO/src/compiler/types/types.iyi" '  needs_quotes_for_named_argument?(name) ? name.inspect : name' '  name' -- \
+    closure_run_mutation_check pipeline_type_names || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_type_names's run check needs a host that runs the program it builds"
+fi
+union_type_var="the type variable T bound to the union (Int32 | String) read as a value"
+if port_refuses_fixture "$WORK/tool$EXE" pipeline_union_type_var_refused "$union_type_var"; then
+  echo "  pipeline_union_type_var_refused refused by name: $union_type_var"
+  prove_mutation "a type variable bound to a union is read as the union itself" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" '    if bound.is_a?(UnionType)' '    if false' -- \
+    after_typing_mutation_check pipeline_union_type_var_refused "$union_type_var" || status=1
+else
+  echo "  FAIL: the port did not refuse pipeline_union_type_var_refused with '$union_type_var'"
+  status=1
+fi
+
 # A lib call in a branch the type filters narrowed out, whose argument reads the narrowed-out local (std/process.iyi's
 # darwin ProcessChild#start: `if directory = chdir` in the instance whose chdir is Nil). Hosted gives the call its
 # fun's declared type and refuses nothing (lib.cr, `unless obj_and_args_types_set?`), and the lib is not used, so its
@@ -3981,7 +4077,8 @@ if [ "$r3_baseline" -eq 1 ]; then
     '      writer = TopLevelVisitor.relative_source(file)' \
     -- r3_mutation pipeline_r3_module || status=1
   prove_mutation "a module's class method is named by the port's metaclass name, not hosted's" "$TOP_LEVEL_SRC" \
-    '        return "#{instance.to_s}:Module"' '        return type.to_s' \
+    '    composed_name("", @instance_type.to_s, module_metaclass? ? ":Module" : ".class")' \
+    '    composed_name("", @instance_type.to_s, ".class")' \
     -- r3_mutation pipeline_r3_module_method || status=1
   prove_mutation "a file may not replace its own definition" "$TOP_LEVEL_SRC" \
     '      return nil if file == here' '      nil' \

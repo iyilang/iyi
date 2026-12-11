@@ -108,7 +108,8 @@ src/compiler/lower/fun.iyi 46
 src/compiler/lower/gc_table.iyi 8
 src/compiler/lower/globals.iyi 41
 src/compiler/lower/headed.iyi 6
-src/compiler/lower/helpers.iyi 60
+# file shrank: the file holds 59 declarations and every one agrees; this row was 60 while the file held more
+src/compiler/lower/helpers.iyi 59
 src/compiler/lower/instance_var.iyi 18
 src/compiler/lower/layouts.iyi 22
 src/compiler/lower/locals.iyi 17
@@ -266,7 +267,7 @@ src/compiler/types/instances.iyi 15
 src/compiler/types/intersect.iyi 19
 src/compiler/types/lookup.iyi 38
 src/compiler/types/merge.iyi 24
-src/compiler/types/rendering.iyi 8
+src/compiler/types/rendering.iyi 9
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 20
 src/compiler/types/type_system.iyi 31

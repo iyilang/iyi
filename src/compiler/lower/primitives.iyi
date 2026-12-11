@@ -1361,10 +1361,11 @@ pub def raise_overflow(low : Lowerer) : Nil
   low.builder.unreachable
 end
 
-# Hosted type.to_s includes an unbound generic's parameters and its splat.
+# Hosted type.to_s includes an unbound generic's parameters and its splat, and names a module's metaclass `M:Module`.
 def cast_type_name(type : Type) : String
   if type.is_a?(MetaclassType)
-    return cast_type_name(type.as(MetaclassType).instance_type) + ".class"
+    meta = type.as(MetaclassType)
+    return cast_type_name(meta.instance_type) + (meta.module_metaclass? ? ":Module" : ".class")
   end
   if type.is_a?(GenericClassType)
     generic = type.as(GenericClassType)

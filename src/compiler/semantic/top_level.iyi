@@ -1246,7 +1246,7 @@ pub class DeclarationOrder
         return true if generic == other && first_vars == second_vars
         return false unless generic.name == other.name && generic.type_vars.size == other.type_vars.size
         if generic.named_args || other.named_args
-          raise "a NamedTuple restriction compared through alias #{generic.to_s} (hosted restrictions.cr Generic#restriction_of? NamedTuple case) is not ported yet"
+          raise "the NamedTuple restriction #{generic.to_s} compared through an alias (hosted restrictions.cr Generic#restriction_of? NamedTuple case) is not ported yet"
         end
         i = 0
         while i < generic.type_vars.size

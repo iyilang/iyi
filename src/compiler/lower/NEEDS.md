@@ -320,3 +320,39 @@ end
 - Hosted prints `4` and then `9`, not `603`: the public `tag(n)` in other.iyi forwards to `*tag<Int32, Int32>:Int32`, which is the main file's private `tag`, so the PUBLIC def is the one miscompiled. Two files' private defs of one signature called with their defaults (a recursive `say(text, last = false, from = 0)` in each file) collide the same way.
 - The port names and instantiates these as hosted does, under the identical-output rule, so it prints the same. It types each file's def and each file's program instance apart, as hosted does (`MainVisitor#instance_key` names the file of each), so only the shared name is copied (`bench/fixtures/pipeline_private_default_program.iyi`, which is not run for that reason).
 - To fix in hosted first: name the program instance with its def's file as the file's instance is named (or keep the forwarded call's match owner the file's scope), then drop this copy from the port (`MainVisitor#instantiate_call_target`, `SemanticProgram#forget_private_def_scope`).
+
+### Two calls that reach a private type's path and still build (the port accepts what hosted refuses; open)
+
+Hosted raises `private constant A::Inn referenced` as soon as a call's restriction evaluates a path to a private type
+(restrictions.cr 923-975), and it does not try the next overload. The port does the same (`CallMatch.restriction_failure`,
+semantic/match.iyi) in two places where hosted evaluates the path and the port does not. Both shapes build on the port and
+print `U`; the base before small-groups refused them while declaring the defs (SmallGroupsReview g21, g12).
+
+```iyi
+class A
+  private class Inn
+  end
+end
+class MyArr < Array(Int32)
+end
+def f(*xs : A::Inn) : String # g21: f(1, 2)
+  "P"
+end
+def f(*xs) : String
+  "U"
+end
+def g(x : Array(A::Inn)) : String # g12: g(MyArr.new)
+  "P"
+end
+def g(x) : String
+  "U"
+end
+```
+
+- g21, a restricted splat's elements: the element restriction's lookup error (`CallMatch.attempt`, the loop over the
+  splat's arguments) is a soft `MatchAttempt.failed`. Fix: return `CallMatch.restriction_failure(...)` with the splat
+  parameter's restriction and the element's type, as the positional and named arguments do.
+- g12, a generic restriction against a subclass of one of its instances: `CallMatch.evaluates_restriction?` answers
+  true for a `Generic` only when the argument is itself an instance of that generic, where hosted's restrict walks the
+  argument's parents to the instance (`MyArr < Array(Int32)`) and evaluates the type arguments there. Fix: answer true
+  when the argument or one of its ancestors is an instance of the written generic.

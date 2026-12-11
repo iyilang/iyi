@@ -7,21 +7,25 @@ class Base
     "base"
   end
 end
+
 class GB(T) < Base
   def name : String
     "gb"
   end
 end
+
 class GD(T) < GB(T)
   def name : String
     "gd"
   end
 end
+
 class K < GB(Int32)
   def name : String
     "k"
   end
 end
+
 def show(o : Base) : Nil
   case o
   when GB
@@ -30,7 +34,9 @@ def show(o : Base) : Nil
     puts "no"
   end
 end
+
 def pick(i : Int32) : Base
   i == 0 ? Base.new : (i == 1 ? K.new : GD(Int32).new)
 end
+
 3.times { |i| show(pick(i)) }

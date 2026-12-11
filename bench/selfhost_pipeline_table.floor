@@ -7,4 +7,5 @@ parse 5103 5103 4390 4390
 # 43605/39133 and parse 5272/4559 at train9 b310214a0 (tmac RAISE): with-yield.
 # 42678/38191, parse 5103/4390, hello 984/801 at t9-gapd 214521fab (tmac RAISE): gap-d-union's responds_to? narrowing drops
 # instances hosted never emits (IR census at 1c99b876a 22,455/22,455, 0/0); approved by Main.
-compile_native 42678 42678 38191 38191
+# 42874/38380 at t9-batch2 2a902dc3a (tmac RAISE): genmod-virtual-call, macro-methods and group-d on t9-gapd.
+compile_native 42874 42874 38380 38380

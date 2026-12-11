@@ -2434,7 +2434,7 @@ echo "== 4k. Declarations in the order hosted reads the program, and R-3"
 # other file, and replacing none. Each fixture below exits with a status only that order gives (its header says why);
 # sections 2 and 3b hold them as rows. Here each is held to that status on this host's own target, so the mutations
 # below are caught on Linux as on darwin.
-DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179 lower_virtual_metaclass_generic:148 lower_metaclass_is_a:117 lower_restrict_splat_self:43 lower_generic_subclass_order:71 lower_builtin_instance_ids:109 lower_generic_module_is_a:33 lower_generic_module_virtual_call:66 pipeline_generic_module_late_instance:74 pipeline_generic_restriction_bind:5 pipeline_metaclass_virtual_union:147"
+DECL_RUNS="lower_decl_subclass:7 lower_decl_has_constant:93 lower_decl_required_module:123 lower_macro_redefined:2 lower_decl_private:143 lower_decl_private_macro:12 lower_macro_nested:125 lower_macro_type_subclass:118 lower_macro_type_generic:236 lower_subclass_order:8 lower_virtual_metaclass_macro:70 lower_virtual_metaclass_name:179 lower_virtual_metaclass_generic:148 lower_metaclass_is_a:117 lower_restrict_splat_self:43 lower_generic_subclass_order:71 lower_builtin_instance_ids:109 lower_generic_module_is_a:33 lower_generic_module_virtual_call:66 pipeline_generic_module_late_instance:74 pipeline_generic_restriction_bind:5 pipeline_metaclass_virtual_union:147 lower_alias_generic_overload:188 lower_alias_resolved_overload:26 lower_alias_resolved_calls:42"
 DECL_TARGET=()
 [ "$CAN_RUN_ELF" -eq 1 ] && DECL_TARGET=(--target "$LINUX_TARGET")
 # decl_run TOOL FIXTURE STATUS: 0 when TOOL builds FIXTURE for this host and it exits STATUS; 1 when the tool refuses
@@ -3097,10 +3097,96 @@ if [ "$decl_baseline" -eq 1 ]; then
     '  TypeQueries.instance_type(value_type).implements?(member.as(VirtualMetaclassType).instance_type.base_type)' \
     '  false' \
     -- decl_mutation pipeline_metaclass_virtual_union 147 || status=1
+  # A restriction naming an alias of a generic instance (`alias NI = Named(Int32)`) compares as that instance, more
+  # specific than the bare generic (restrictions.cr, Path against Path through lookup_path); taking it as the bare
+  # generic, as the alias reads before the type system is installed, lets the later def replace the earlier.
+  prove_mutation "an alias of a generic instance restricts as the bare generic" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return RestrictionResolver.new(owner.program).alias_reaches_generic?(found.as(AliasType))' '      return false' \
+    -- decl_mutation lower_alias_generic_overload 188 || status=1
+  # Path#restriction_of?(Union) is true when the path is a restriction of any member (restrictions.cr:580-585): `BI`
+  # comes before `BI?`, in both def orders.
+  prove_mutation "an alias is a restriction of no union that contains it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '          return true if hosted_restriction_of?(first, member, owner, first_vars, second_vars, resolver)' \
+    '          return false if hosted_restriction_of?(first, member, owner, first_vars, second_vars, resolver)' \
+    -- decl_mutation lower_alias_resolved_overload 26 || status=1
+  # An instance of a generic subclass is a restriction of its parent's instance through its parents
+  # (Type#restriction_of?): V1(Int32) < VB(Int32).
+  prove_mutation "a generic instance reaches no other generic's instance through its parents" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return parents(a).any? { |parent| restriction_of?(parent, b) } unless a.base == b.base' \
+    '      return false unless a.base == b.base' \
+    -- decl_mutation lower_alias_resolved_overload 26 || status=1
+  # An alias against the same instance spelled another way (`::Box(Int32)`, `M::Box(Int32)`) names the same type, so
+  # the later def replaces the earlier (Path#restriction_of?(Generic) through owner.lookup_type?).
+  prove_mutation "a path is compared with a written generic without looking the generic up" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        second_type = resolver.node(second, owner, nil, true, false)' \
+    '        second_type = resolver.node(second, owner, nil, true, false) if false' \
+    -- decl_mutation lower_alias_resolved_overload 26 || status=1
+  # An alias's target is looked up in the alias's own namespace (AliasType#process_value): `M::BF = ::Box(Foo)` names
+  # Box(M::Foo).
+  prove_mutation "an alias's target is looked up from the top level" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    resolved = node(alias_type.value, alias_type.namespace || @program, nil, false, false)' \
+    '    resolved = node(alias_type.value, @program, nil, false, false)' \
+    -- decl_mutation lower_alias_resolved_overload 26 || status=1
+  # `B2(Int32)` with `alias B2 = Box` is Box(Int32): type_lookup.cr removes a simple alias from a generic's name.
+  prove_mutation "an alias as a generic's name stays the alias" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      base_type = remove_alias(base_type) if base_type.is_a?(AliasType)' \
+    '      base_type = remove_alias(base_type) if base_type.is_a?(AliasType) && false' \
+    -- decl_mutation lower_alias_resolved_calls 42 || status=1
+  # `Union(Foo, Bar)` is Foo | Bar (GenericUnionType#instantiate).
+  prove_mutation "an alias of Union(...) compares as a generic instance" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      if base.base.is_a?(GenericClassType) && base.base.full_name == "Union"' '      if false' \
+    -- decl_mutation lower_alias_resolved_calls 42 || status=1
+  # Two proc instances compare by their inputs and output (GenericInstanceType#restriction_of?, T and R).
+  prove_mutation "two aliases of procs are not compared" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      unless RestrictionResolver.generic_splat(a.base).nil? || a.base == @program.proc_type' \
+    '      unless RestrictionResolver.generic_splat(a.base).nil?' \
+    -- decl_mutation lower_alias_resolved_calls 42 || status=1
+  # A call's instance matches an alias of the same generic's instance when each type argument restricts to itself
+  # (GenericInstanceType#restrict(GenericInstanceType)): a Box(Bar) takes `alias BU = Box(Foo | Bar)`.
+  prove_mutation "an instance named through an alias matches only itself" "$REPO/src/compiler/semantic/match.iyi" \
+    '        restricted = ArgRestriction.restrict_instance(ts, arg_type, allowed.as(Type)) if restricted.nil? && !written.is_a?(Generic)' \
+    '        restricted = nil if restricted.nil? && !written.is_a?(Generic)' \
+    -- decl_mutation lower_alias_resolved_calls 42 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the declaration-order mutations have no passing baseline" >&2
   status=1
 fi
+# Two recursive aliases as overload restrictions: hosted builds the program; the port's calls don't match such a
+# restriction as hosted does, so the overload comparison refuses it by name instead of building it with the wrong def.
+ALIAS_CYCLE_REFUSED="the recursive alias S as a restriction next to another overload"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_alias_recursive_overload_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_alias_recursive_overload_refused.iyi" > "$WORK/alias_cycle_refused.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_alias_recursive_overload_refused"
+  cat "$WORK/alias_cycle_refused.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_alias_recursive_overload_refused "$ALIAS_CYCLE_REFUSED"; then
+  echo "  pipeline_alias_recursive_overload_refused built by hosted, refused by native: $ALIAS_CYCLE_REFUSED"
+else
+  echo "  FAIL: the port did not refuse pipeline_alias_recursive_overload_refused"
+  status=1
+fi
+prove_mutation "an overload comparison that rests on a recursive alias is answered" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if recursive = cycle_in(a) || cycle_in(b)' '    if (recursive = cycle_in(a) || cycle_in(b)) && false' -- \
+  refuses_with_mutation_check pipeline_alias_recursive_overload_refused "$ALIAS_CYCLE_REFUSED" || status=1
+# `&blk : Box -> String`: hosted refuses an uninstantiated generic as a block parameter's input (call.cr
+# match_block_arg), and the port refuses it with the same sentence.
+BLOCK_GENERIC_REFUSED="can't use Box as a Proc argument type yet, use a more specific type"
+if "$IYI" build -o "$WORK_NATIVE/pipeline_block_generic_input_broken.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_block_generic_input_broken.iyi" > "$WORK/block_generic_broken.hosted" 2>&1 ||
+   ! grep -Fq -- "$BLOCK_GENERIC_REFUSED" "$WORK/block_generic_broken.hosted"; then
+  echo "  FAIL: hosted did not refuse pipeline_block_generic_input_broken with: $BLOCK_GENERIC_REFUSED"
+  cat "$WORK/block_generic_broken.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_block_generic_input_broken "$BLOCK_GENERIC_REFUSED"; then
+  echo "  pipeline_block_generic_input_broken refused by hosted and native: $BLOCK_GENERIC_REFUSED"
+else
+  echo "  FAIL: the port did not refuse pipeline_block_generic_input_broken"
+  status=1
+fi
+prove_mutation "an uninstantiated generic is taken as a block parameter's input" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            if input_type.is_a?(GenericClassType) || input_type.is_a?(GenericModuleType)' \
+  '            if (input_type.is_a?(GenericClassType) || input_type.is_a?(GenericModuleType)) && false' -- \
+  refuses_with_mutation_check pipeline_block_generic_input_broken "$BLOCK_GENERIC_REFUSED" || status=1
 if [ "$prelude_ids_baseline" -eq 1 ]; then
   prove_mutation "a built-in instance is not recorded among its generic's instances" "$REPO/src/compiler/types/types.iyi" \
     '    generic.instantiated_types << inst' \

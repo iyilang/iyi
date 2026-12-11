@@ -319,3 +319,17 @@ end
 - Hosted prints `4` and then `9`, not `603`: the public `tag(n)` in other.iyi forwards to `*tag<Int32, Int32>:Int32`, which is the main file's private `tag`, so the PUBLIC def is the one miscompiled. Two files' private defs of one signature called with their defaults (a recursive `say(text, last = false, from = 0)` in each file) collide the same way.
 - The port names and instantiates these as hosted does, under the identical-output rule, so it prints the same. It types each file's def and each file's program instance apart, as hosted does (`MainVisitor#instance_key` names the file of each), so only the shared name is copied (`bench/fixtures/pipeline_private_default_program.iyi`, which is not run for that reason).
 - To fix in hosted first: name the program instance with its def's file as the file's instance is named (or keep the forwarded call's match owner the file's scope), then drop this copy from the port (`MainVisitor#instantiate_call_target`, `SemanticProgram#forget_private_def_scope`).
+
+### A union's metaclass (`typeof(x)` of a union value): what stays open
+
+- IR names, census only: the IR names of methods called on a union metaclass lack hosted's owner part (`^Object` / `^Union(*T)`), e.g. hosted `*(A | B)^Object::==` vs port `*(A | B)::==`. The program's output is the same.
+- Accepts invalid: an instance variable whose default is a `typeof` (`@t = typeof(1, "a")`, also `@t = typeof(1)`) builds on the port; hosted refuses it with "can't infer the type of instance variable '@t' of Holder3" (hosted type_guess_visitor.cr guesses nothing from a TypeOf).
+- Accepts invalid, already on train7: `@t : Class` holding a metaclass (`Int32`) builds on the port; hosted refuses "can't use Class as the type of instance variable '@t' of Holder". A union metaclass stored there is refused by name (`store of the union metaclass ... (hosted GenericClassInstanceMetaclassType, not ported)`).
+
+### Alias overloads: what stays open (AliasOverloadReview round 2, P3)
+
+- A recursive union alias beside an unrelated overload is refused by name, though hosted builds it (probe b8).
+- A class that includes one generic module twice is refused when its def follows an alias def (probe d12).
+- Def order with generic subclasses: with `V11 < V1(Int32) < VB(T)` and `def f(a : VB)` / `def f(a : V11)`, hosted keeps
+  def order and prints `vb`, the port prints `v11`: `restriction_of?`'s parent walk in DeclarationOrder ranks them
+  (probe s04). Already on the base before alias-overload.

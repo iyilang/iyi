@@ -1,0 +1,89 @@
+# Aliases of generic instances written the ways hosted resolves through type_lookup.cr, held to the def each call takes:
+# - f: `alias BB = B2(Int32)` with `alias B2 = Box`: the alias is removed from the generic's name, so BB is
+#   Box(Int32), stricter than Box, and a Box(Foo) takes the Box def;
+# - g: `alias U = Union(Foo, Bar)` is Foo | Bar, so the Foo def is stricter and a Foo takes it;
+# - h: `alias PI = Proc(Int32, Int32)` and `alias PF = Proc(Foo, Foo)` are two procs, neither stricter (a proc's
+#   inputs and output are compared with implements?), so each proc takes its own def;
+# - k: `alias BU = Box(Foo | Bar)` takes a Box(Bar): each type argument of the instance restricts to itself
+#   (GenericInstanceType#restrict(GenericInstanceType)), so it does not fall to the bare Box def.
+# Each answer is folded as h * 5 + code. Hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k).
+@[Unsafe("calls C exit to report the tests")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Box(T)
+end
+
+class Foo
+end
+
+class Bar
+end
+
+alias B2 = Box
+alias BB = B2(Int32)
+alias U = Union(Foo, Bar)
+alias PI = Proc(Int32, Int32)
+alias PF = Proc(Foo, Foo)
+alias BU = Box(Foo | Bar)
+
+def f(x : BB) : Int32
+  1
+end
+
+def f(x : Box) : Int32
+  2
+end
+
+def f(x) : Int32
+  3
+end
+
+def g(x : U) : Int32
+  1
+end
+
+def g(x : Foo) : Int32
+  2
+end
+
+def g(x) : Int32
+  3
+end
+
+def h(x : PI) : Int32
+  1
+end
+
+def h(x : PF) : Int32
+  2
+end
+
+def h(x) : Int32
+  3
+end
+
+def k(x : Box) : Int32
+  1
+end
+
+def k(x : BU) : Int32
+  2
+end
+
+def k(x) : Int32
+  3
+end
+
+r = 0
+r = r &* 5 &+ f(Box(Int32).new)
+r = r &* 5 &+ f(Box(Foo).new)
+r = r &* 5 &+ g(Foo.new)
+r = r &* 5 &+ g(Bar.new)
+r = r &* 5 &+ h(->(x : Int32) { x })
+r = r &* 5 &+ h(->(x : Foo) { x })
+r = r &* 5 &+ k(Box(Foo | Bar).new)
+r = r &* 5 &+ k(Box(Bar).new)
+r = r &* 5 &+ k(Box(Int32).new)
+LibC.exit(r & 255)

@@ -5284,6 +5284,19 @@ pub class MainVisitor < TypeNodeHost
     output.to_s
   end
 
+  # The type a block input's *path* names from *scope*, with the imports of the file that wrote it. A path to a
+  # private item is answered too: the private-path check refuses it on its own, with its own sentence.
+  def block_input_type(path : Path, scope : ModuleType) : Type?
+    saved = @program.current_imports
+    if location = path.location
+      imports = @program.file_imports[location.filename]? || @program.file_imports[normalize_path(location.filename)]?
+      @program.current_imports = imports || Hash(String, Type).new
+    end
+    found = @program.lookup_type_path_any?(path, scope)
+    @program.current_imports = saved
+    found
+  end
+
   # Hosted match_block_arg (call.cr 1242-1324, 1466-1509) for a block parameter the body never reads: the block is
   # typed once, its parameters taking the restriction's inputs, and its result must fit the output. A restriction
   # naming a proc type (an alias) gives both from that type (call.cr 1287-1304).
@@ -7156,6 +7169,33 @@ pub class MainVisitor < TypeNodeHost
         if message = private_path_in_type?(restriction, writer_type)
           refuse(site || call_node || target_def, message)
           return nil
+        end
+      end
+    end
+    # Hosted match_block_arg (call.cr 1255-1271) checks each written input of a block parameter's proc restriction
+    # before the body is typed, whether the body yields or reads the block: an uninstantiated generic can't be stored
+    # (MainVisitor.check_type_allowed_as_proc_argument, main_visitor.cr 1468-1472), so `&blk : Box -> String` is
+    # refused. A free variable or the owner's type parameter names no declared generic, and an alias of a generic
+    # instance names an instance, so only a path to a generic itself, directly or through aliases of paths, is one.
+    if blk = block
+      if (ba = target_def.block_arg) && (notation = ba.restriction.as?(ProcNotation))
+        if (inputs = notation.inputs) && (defining = @program.def_owner(target_def))
+          free_names = target_def.free_vars
+          inputs.each do |input|
+            next unless input.is_a?(Path)
+            next if free_names && input.as(Path).names.size == 1 && free_names.includes?(input.as(Path).names[0])
+            input_type = block_input_type(input.as(Path), defining)
+            seen = Set(UInt64).new
+            while input_type.is_a?(AliasType) && input_type.as(AliasType).value.is_a?(Path) && !seen.includes?(input_type.as(AliasType).object_id)
+              seen.add(input_type.as(AliasType).object_id)
+              alias_type = input_type.as(AliasType)
+              input_type = block_input_type(alias_type.value.as(Path), alias_type.namespace || @program)
+            end
+            if input_type.is_a?(GenericClassType) || input_type.is_a?(GenericModuleType)
+              refuse(blk, "can't use #{input_type.full_name} as a Proc argument type yet, use a more specific type")
+              return nil
+            end
+          end
         end
       end
     end

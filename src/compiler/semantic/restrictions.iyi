@@ -6,7 +6,7 @@ import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericInstanceType, NamedTupleInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 
 # The answer to "what does this argument's restriction name": a type, nil when
@@ -465,6 +465,7 @@ pub class ArgRestriction
     concrete_arg = ArgRestriction.unwrap_alias(ts, arg_type)
     return RestrictResult.failed(concrete_arg.as(LookupError).message) if concrete_arg.is_a?(LookupError)
     restricted = ts.restrict(concrete_arg.as(Type), allowed.as(Type))
+    restricted = ArgRestriction.restrict_instance(ts, concrete_arg.as(Type), allowed.as(Type)) if restricted.nil?
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
   end
@@ -547,6 +548,28 @@ pub class ArgRestriction
     end
     return RestrictResult.no_match if pieces.empty?
     RestrictResult.matched(TypeUnification.union_of(ts.program, TypeMerge.compact_types(ts.program, pieces)))
+  end
+
+  # Hosted GenericInstanceType#restrict(other : GenericInstanceType) (restrictions.cr:1285-1295, 1297-1335): an
+  # instance of the generic a restriction names as a type (`alias BU = Box(Int32 | String)`) matches when each of
+  # its type arguments restricts to itself, so a Box(String) takes BU. Tuples, named tuples and procs keep their
+  # own rules.
+  def self.restrict_instance(ts : TypeSystem, arg : Type, allowed : Type) : Type?
+    return nil unless arg.is_a?(GenericInstanceType) && allowed.is_a?(GenericInstanceType)
+    return nil if arg.is_a?(TupleInstanceType) || arg.is_a?(NamedTupleInstanceType) || arg.is_a?(ProcInstanceType)
+    mine = arg.as(GenericInstanceType)
+    other = allowed.as(GenericInstanceType)
+    return nil unless mine.generic_type.full_name == other.generic_type.full_name && mine.type_args.size == other.type_args.size
+    i = 0
+    while i < mine.type_args.size
+      own = mine.type_args[i]
+      unless own.full_name == other.type_args[i].full_name
+        restricted = ts.restrict(own, other.type_args[i])
+        return nil if restricted.nil? || restricted.full_name != own.full_name
+      end
+      i += 1
+    end
+    arg
   end
 
   # Binds *name* to *arg_type*, or refuses a second binding to a different type.

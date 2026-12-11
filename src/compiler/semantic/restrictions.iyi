@@ -1,11 +1,11 @@
 module compiler/semantic/restrictions
 
 import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, Path, ProcNotation, Self, Splat, Union, Visibility}
-import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, SemanticProgram, Type, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, NoReturnType, SemanticProgram, Type, TypeParameterType, UnionType}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 
 # The answer to "what does this argument's restriction name": a type, nil when
 # the argument has no restriction, or an error message when the written type does
@@ -448,6 +448,9 @@ pub class ArgRestriction
     if node.is_a?(Metaclass) && FreeBindings.mentions?(node, free)
       return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)
     end
+    if node.is_a?(ProcNotation) && FreeBindings.mentions?(node, free)
+      return ArgRestriction.restrict_proc(ts, scope, node.as(ProcNotation), arg_type, owner, free, bound, self_type)
+    end
     if FreeBindings.mentions?(node, free)
       return RestrictResult.no_match
     end
@@ -462,6 +465,37 @@ pub class ArgRestriction
     restricted = ts.restrict(concrete_arg.as(Type), allowed.as(Type))
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
+  end
+
+  # Hosted ProcInstanceType#restrict(ProcNotation) (restrictions.cr 1649-1701): a proc argument matches a written proc
+  # type that names free variables when it takes as many arguments, each input restricts its argument type to itself,
+  # and the output restricts the return type to itself (a NoReturn return matches any output). The restrictions bind
+  # the free variables (`block : T -> R?` forall R given a Proc(Int32, String | Nil) binds R to String). A splat input,
+  # and a written proc with no output (hosted answers the proc made to return Void), are refused by name.
+  def self.restrict_proc(ts : TypeSystem, scope : ModuleType, node : ProcNotation, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
+    return RestrictResult.no_match unless arg_type.is_a?(ProcInstanceType)
+    proc_type = arg_type.as(ProcInstanceType)
+    inputs = node.inputs || [] of ASTNode
+    output = node.output
+    if output.nil? || inputs.any? { |input| input.is_a?(Splat) }
+      return RestrictResult.failed("not ported: a proc restriction #{node} that names a free variable, with a splat input or no output (hosted ProcInstanceType#restrict)")
+    end
+    return RestrictResult.no_match if inputs.size != proc_type.arg_types.size
+    i = 0
+    while i < inputs.size
+      input = ArgRestriction.restrict_argument(ts, scope, inputs[i], proc_type.arg_types[i], owner, free, bound, self_type)
+      return input if input.error
+      restricted = input.type
+      return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != proc_type.arg_types[i]
+      i += 1
+    end
+    unless proc_type.return_type.is_a?(NoReturnType)
+      result = ArgRestriction.restrict_argument(ts, scope, output.as(ASTNode), proc_type.return_type, owner, free, bound, self_type)
+      return result if result.error
+      restricted = result.type
+      return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != proc_type.return_type
+    end
+    RestrictResult.matched(arg_type)
   end
 
   # `H.class` against a metaclass argument (`SHA384`): the instance is restricted by `H`, which binds
@@ -641,6 +675,20 @@ pub class FreeBindings
     if node.is_a?(Metaclass)
       return FreeBindings.mentions?(node.as(Metaclass).name, free)
     end
+    if node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      if inputs = notation.inputs
+        i = 0
+        while i < inputs.size
+          return true if FreeBindings.mentions?(inputs[i], free)
+          i += 1
+        end
+      end
+      if output = notation.output
+        return FreeBindings.mentions?(output, free)
+      end
+      return false
+    end
     false
   end
 
@@ -678,6 +726,23 @@ pub class FreeBindings
       # `H.class` binds H to the metaclass argument's instance (`algorithm : H.class` given SHA384).
       return true unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
       return FreeBindings.bind(node.as(Metaclass).name, TypeQueries.instance_type(arg_type), free, bound, ts)
+    end
+    if node.is_a?(ProcNotation) && arg_type.is_a?(ProcInstanceType)
+      # Hosted ProcInstanceType#restrict(ProcNotation): each input against its argument type, and the output
+      # against the return type unless that is NoReturn.
+      notation = node.as(ProcNotation)
+      proc_type = arg_type.as(ProcInstanceType)
+      inputs = notation.inputs || [] of ASTNode
+      return true if inputs.size != proc_type.arg_types.size || inputs.any? { |input| input.is_a?(Splat) }
+      i = 0
+      while i < inputs.size
+        return false if !FreeBindings.bind(inputs[i], proc_type.arg_types[i], free, bound, ts)
+        i += 1
+      end
+      if output = notation.output
+        return FreeBindings.bind(output, proc_type.return_type, free, bound, ts) unless proc_type.return_type.is_a?(NoReturnType)
+      end
+      return true
     end
     if node.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
       generic_node = node.as(Generic)

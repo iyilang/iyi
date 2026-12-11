@@ -1,0 +1,33 @@
+# A def whose restriction names a private type is not probed (hosted definition_typing.cr resolves it with
+# lookup_type?, which answers nil for a private path), so an uncalled def, or an overload a call does not select,
+# leaves the program building as hosted builds it.
+class Shelf
+  private class Inn
+    def inner : Int32
+      1
+    end
+  end
+
+  def self.make : Int32
+    Inn.new.inner
+  end
+end
+
+def unused(x : Shelf::Inn) : Int32
+  1
+end
+
+def pick(x : Shelf::Inn) : Int32
+  1
+end
+
+def pick(x : Int32) : Int32
+  x + 1
+end
+
+def nested(x : Array(Shelf::Inn)) : Int32
+  3
+end
+
+puts pick(5)
+puts Shelf.make

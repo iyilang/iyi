@@ -122,7 +122,7 @@ check_arms_impl() {
     cmp -s "$WORK/bare-$kind" "$WORK/expected" || return 1
   done
   arm_probe sem_arms_named_splat_tail pick > "$WORK/named-tail" || return $?
-  printf '%s\n' 'arms=0 cover=false' 'error=parameters after a named splat are not ported' > "$WORK/expected"
+  printf '%s\n' 'arms=1 cover=true' 'Bare.class#pick:Int32' > "$WORK/expected"
   cmp -s "$WORK/named-tail" "$WORK/expected" || return 1
   arm_probe sem_arms_named_order pick parents signature > "$WORK/named-order" || return $?
   printf '%s\n' 'arms=2 cover=true' 'main#pick:' 'signature=pick(, value : String)' 'main#pick:' 'signature=pick(, value : Object)' > "$WORK/expected"
@@ -286,8 +286,11 @@ prove_mutation 'a supplied block can bind free names in its output' "$REPO/src/c
   '                    deferred = true if FreeBindings.mentions?(output, [free_names[j]])' \
   '                    nil' -- check_arms || status=1
 prove_mutation 'bare splats allow named-only trailing parameters' "$REPO/src/compiler/semantic/match.iyi" \
-  '      if count > k + 1 && !definition.args[k].name.empty?' \
-  '      if count > k + 1' -- check_arms || status=1
+  '    splat_restriction = CallMatch.splat_restriction_of(definition, splat)' \
+  $'    return MatchAttempt.failed("parameters after a splat are not ported") if splat && count > splat.as(Int32) + 1\n    splat_restriction = CallMatch.splat_restriction_of(definition, splat)' -- check_arms || status=1
+prove_mutation 'named splats allow named-only trailing parameters' "$REPO/src/compiler/semantic/match.iyi" \
+  '    splat_restriction = CallMatch.splat_restriction_of(definition, splat)' \
+  $'    return MatchAttempt.failed("parameters after a named splat are not ported") if splat && count > splat.as(Int32) + 1 && !definition.args[splat.as(Int32)].name.empty?\n    splat_restriction = CallMatch.splat_restriction_of(definition, splat)' -- check_arms || status=1
 prove_mutation 'bare splats reject excess positional arguments' "$REPO/src/compiler/semantic/match.iyi" \
   '    if splat && definition.args[splat.as(Int32)].name.empty? && given > prefix' \
   '    if false' -- check_arms || status=1

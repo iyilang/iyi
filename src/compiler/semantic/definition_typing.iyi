@@ -248,12 +248,17 @@ class DefinitionProbeRunner
     written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)
   end
 
+  # Hosted `owner.lookup_type?(written)` (definition_typing.cr:478-480): nil for a name it does not resolve,
+  # and for a path to a private or unexported item, so such a def is not probed.
   def resolve(scope : ModuleType, written : ASTNode) : Type?
     saved = @program.current_imports
     if location = written.location
       @program.current_imports = @program.file_imports[location.filename]? || Hash(String, Type).new
     end
+    saved_private = @program.private_paths_unresolved
+    @program.private_paths_unresolved = true
     found = @program.lookup_type_node?(written, scope)
+    @program.private_paths_unresolved = saved_private
     @program.current_imports = saved
     found ? @program.remove_alias(found) : nil
   end

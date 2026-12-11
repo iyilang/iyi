@@ -1,0 +1,66 @@
+# A captured block whose declared output names a free variable no argument binds, inside a nilable or generic
+# output (`&block : Int32 -> R?` forall R): hosted's lookup of the output finds nothing, so the block's type binds R,
+# as a bare `-> R` output does (semantic/call.cr 1345-1356, 1423-1434). A proc argument against a written proc type
+# binds the free variables its output names the same way (hosted ProcInstanceType#restrict(ProcNotation)), as std
+# Mutex#wait_for hands its block to `held(block : T -> R?)`.
+class FnBox(T)
+  def initialize(@fn : Proc(Int32, T?))
+  end
+
+  def call(x : Int32) : T?
+    @fn.call(x)
+  end
+end
+
+def first_word(&block : Int32 -> R?) : R? forall R
+  block.call(1)
+end
+
+def boxed(&block : Int32 -> R?) : FnBox(R) forall R
+  FnBox(R).new(block)
+end
+
+def listed(&block : Int32 -> Array(R)) : R forall R
+  block.call(2)[0]
+end
+
+def wait_value(&block : Int32 -> R?) : R | Bool forall R
+  if value = block.call(3)
+    return value
+  end
+  false
+end
+
+class Guard(T)
+  def initialize(@value : T)
+  end
+
+  def held(block : T -> R?) : R? forall R
+    block.call(@value)
+  end
+
+  def wait_for(&block : T -> R?) : R | Bool forall R
+    answer = held(block)
+    return answer unless answer.nil?
+    false
+  end
+end
+
+def apply(block : Int32 -> R) : R forall R
+  block.call(4)
+end
+
+puts first_word { |x| x > 0 ? "s" : nil }
+puts first_word { |x| x > 5 ? 7 : nil }.inspect
+box = boxed { |x| x > 1 ? x * 10 : nil }
+puts box.call(2).inspect
+puts box.call(0).inspect
+puts listed { |x| [x, x + 1] }
+puts wait_value { |x| x == 3 ? "three" : nil }
+puts wait_value { |x| x == 4 ? 4.5 : nil }
+puts first_word { |x| x > 0 ? 'c' : nil }
+guard = Guard.new([1, 2])
+puts guard.wait_for { |items| items.empty? ? nil : items.first }
+puts guard.wait_for { |items| items.size > 5 ? "big" : nil }
+puts apply(->(x : Int32) { x * 2.5 })
+puts apply(->(x : Int32) { x > 3 ? "yes" : nil }).inspect

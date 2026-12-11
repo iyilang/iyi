@@ -98,10 +98,8 @@ end
 # Matches one def against a call's signature: the port of CallSignature#match.
 # Positional arguments, a splat parameter (`*args`, which takes the arguments after
 # its prefix), named arguments, a double splat (`**opts`, which takes the names no
-# parameter has), free variables, and the block rule are ported. Refused by name: a
-# restricted splat parameter (the hosted pass leaves a free variable that only a
-# splat names undefined: `undefined constant T`), a parameter after the splat, and a
-# double splat with a restriction.
+# parameter has), parameters after a splat (named arguments only), free variables, and
+# the block rule are ported. Refused by name: a double splat with a restriction.
 pub class CallMatch
   # The generic class a generated `new` called on its uninstantiated metaclass infers its type variables for. The
   # arguments given bind them and a parameter left out takes its default (hosted binds the free variables of the
@@ -135,12 +133,6 @@ pub class CallMatch
     bound = Hash(String, Type).new
     count = definition.args.size
     splat = definition.splat_index
-    if splat
-      k = splat.as(Int32)
-      if count > k + 1 && !definition.args[k].name.empty?
-        return MatchAttempt.failed("parameters after a named splat are not ported")
-      end
-    end
     splat_restriction = CallMatch.splat_restriction_of(definition, splat)
     dsplat = definition.double_splat
     if dsplat

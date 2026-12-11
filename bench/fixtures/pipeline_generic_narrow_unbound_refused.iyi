@@ -1,0 +1,27 @@
+# A virtual Base+ narrowed by a generic class (`o.is_a?(GB)`) whose instance's getter then returns the class's
+# parameter: hosted types each instance (`x` is Int32 | String), the port's typing leaves T unbound, so the call on it
+# is refused by name rather than as an undefined method (co/x9; refusal group Q).
+class Base
+end
+
+class GB(T) < Base
+  def initialize(@v : T)
+  end
+
+  def v : T
+    @v
+  end
+end
+
+def show(o : Base) : Nil
+  if o.is_a?(GB)
+    x = o.v
+    puts x
+  end
+end
+
+arr = [] of Base
+arr << GB(Int32).new(1)
+arr.each { |x| show(x) }
+arr << GB(String).new("s")
+arr.each { |x| show(x) }

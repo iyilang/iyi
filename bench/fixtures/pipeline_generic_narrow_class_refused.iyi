@@ -1,0 +1,40 @@
+# A virtual Base+ narrowed by a generic class or a sibling (`o.is_a?(GB) || o.is_a?(Kid)`), then `.class`: the port's
+# union holds the generic class itself where hosted narrows to its virtual type, so the lowering refuses `class` on it
+# by name rather than as a BUG (co/w2b; refusal group Q).
+class Base
+  def name : String
+    "base"
+  end
+end
+
+class Kid < Base
+  def name : String
+    "kid"
+  end
+end
+
+class GB(T) < Base
+  def name : String
+    "gb"
+  end
+end
+
+class GD(T) < GB(T)
+  def name : String
+    "gd"
+  end
+end
+
+def pb(i : Int32) : Base
+  i == 0 ? Base.new : (i == 1 ? Kid.new : (i == 2 ? GB(Int32).new : GD(String).new))
+end
+
+4.times do |i|
+  o = pb(i)
+  if o.is_a?(GB) || o.is_a?(Kid)
+    puts o.name
+    puts o.class
+  end
+  x = o.is_a?(GB) ? o : nil
+  puts x.name if x
+end

@@ -1978,6 +1978,83 @@ else
   host_limited "selfhost_pipeline: pipeline_with_yield's run checks need a host that runs the programs it builds"
 fi
 
+# A captured block whose output names a free variable no argument binds inside a nilable or generic output
+# (pipeline_block_free_nilable: `&block : Int32 -> R?` forall R, as std Mutex#wait_for and Iterator#compact_map
+# write it) binds it from the block's type, as hosted does (call.cr 1345-1356). Parameters after a named splat take
+# named arguments (pipeline_named_splat_tail). A def whose restriction names a private type is not probed, so an
+# uncalled def or an unselected overload naming one builds (pipeline_private_restriction_unprobed; hosted
+# definition_typing.cr resolves the probe's types with lookup_type?). All run as hosted's; each mutation undoes one.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for sg in pipeline_block_free_nilable pipeline_named_splat_tail pipeline_private_restriction_unprobed; do
+    if closure_run_check "$WORK/tool$EXE" "$sg"; then
+      echo "  $sg runs as hosted's: $(tr '\n' ' ' < "$WORK/$sg.runcheck.typed.out")"
+    else
+      echo "  FAIL: $sg does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a captured block's output that names an unbound free variable is looked up before the block binds it" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '                    unbound_output = FreeBindings.unbound?(output, free_names, @def_free_types[target_def]? || Hash(String, Type).new)' \
+    '                    unbound_output = false' -- \
+    builds_mutation_check pipeline_block_free_nilable "undefined constant R" || status=1
+  prove_mutation "a captured block's unbound nilable output types the block as the output" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '                    free_output = unbound_output' '                    free_output = false' -- \
+    builds_mutation_check pipeline_block_free_nilable "undefined constant R" || status=1
+  prove_mutation "parameters after a named splat are refused" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '    splat_restriction = CallMatch.splat_restriction_of(definition, splat)' \
+    $'    return MatchAttempt.failed("parameters after a named splat are not ported") if splat && count > splat.as(Int32) + 1 && !definition.args[splat.as(Int32)].name.empty?\n    splat_restriction = CallMatch.splat_restriction_of(definition, splat)' -- \
+    builds_mutation_check pipeline_named_splat_tail "parameters after a named splat are not ported" || status=1
+  prove_mutation "a definition probe refuses a restriction that names a private type" \
+    "$REPO/src/compiler/semantic/definition_typing.iyi" \
+    '    @program.private_paths_unresolved = true' '    @program.private_paths_unresolved = false' -- \
+    builds_mutation_check pipeline_private_restriction_unprobed "private constant Shelf::Inn referenced" || status=1
+  prove_mutation "an overload's restriction that names a private type is refused while ordering the overloads" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    program.private_paths_unresolved = true' '    program.private_paths_unresolved = false' -- \
+    builds_mutation_check pipeline_private_restriction_unprobed "private constant Shelf::Inn referenced" || status=1
+  prove_mutation "a proc argument is not restricted by a written proc type that names a free variable" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    if node.is_a?(ProcNotation) && FreeBindings.mentions?(node, free)' '    if false' -- \
+    builds_mutation_check pipeline_block_free_nilable "undefined constant R" || status=1
+  prove_mutation "a proc argument binds no free variable of a written proc type" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    if node.is_a?(ProcNotation) && arg_type.is_a?(ProcInstanceType)' '    if false' -- \
+    builds_mutation_check pipeline_block_free_nilable "undefined constant R" || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_block_free_nilable's run checks need a host that runs the programs it builds"
+fi
+
+# Refusal group Q, kept refused by name: a narrowing of Base+ by a generic class leaves the port's typing with the
+# class's unbound parameter (pipeline_generic_narrow_unbound_refused, co/x9) or with the class itself in a union
+# (pipeline_generic_narrow_class_refused, co/w2b), where hosted types each instance. Hosted builds both.
+NARROW_UNBOUND_REFUSAL="not ported: the call 'to_s' on T, which holds a type parameter left unbound"
+NARROW_CLASS_REFUSAL="not ported: \`class\` on (GB | Kid), which holds the generic class GB itself"
+for pair in "pipeline_generic_narrow_unbound_refused|$NARROW_UNBOUND_REFUSAL" "pipeline_generic_narrow_class_refused|$NARROW_CLASS_REFUSAL"; do
+  stem=${pair%%|*}
+  refusal=${pair#*|}
+  if ! "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1; then
+    echo "  FAIL: hosted does not build $stem"
+    cat "$WORK/$stem.hosted.log"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$stem" "$refusal"; then
+    echo "  $stem refused by name, where hosted builds it"
+  else
+    echo "  FAIL: $stem is not refused by name: $refusal"
+    status=1
+  fi
+done
+prove_mutation "a call on an unbound type parameter is refused as an undefined method" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if TypeQueries.unbound?(rec_type)' '    if false' -- \
+  refuses_with_mutation_check pipeline_generic_narrow_unbound_refused "$NARROW_UNBOUND_REFUSAL" || status=1
+prove_mutation "class on a union holding a generic class is a BUG, not a refusal by name" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '      if meta.nil? && t1.is_a?(UnionType) && t1.as(UnionType).union_types.any? { |member| member.is_a?(GenericClassType) }' '      if false' -- \
+  refuses_with_mutation_check pipeline_generic_narrow_class_refused "$NARROW_CLASS_REFUSAL" || status=1
+
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
 # one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence

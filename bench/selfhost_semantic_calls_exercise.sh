@@ -337,8 +337,8 @@ prove_mutation "a def with a block argument does not yield" "$MATCH_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 if prove_mutation "the less specific of two overloads is chosen" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '          break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '      break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '      break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
   -- check_specificity_diverge; then
   printf '      hosted: '; cat "$WORK/specificity-expected"
   printf '      mutated: '; cat "$WORK/specificity-actual"
@@ -524,8 +524,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # matching lane (match.iyi, restrictions.iyi)
 prove_mutation "a generic restriction does not bind free vars from the instance type arguments" "$RESTRICT_FILE" \
-  '    return RestrictResult.no_match if base_type.full_name != inst.generic_type.full_name' \
-  '    return RestrictResult.no_match if true' \
+  '    if base_type.full_name != inst.generic_type.full_name' \
+  '    if true' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

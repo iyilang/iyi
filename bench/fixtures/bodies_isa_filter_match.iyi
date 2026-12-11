@@ -1,0 +1,26 @@
+abstract class IsaFilterTy
+end
+
+class IsaFilterMod < IsaFilterTy
+end
+
+class IsaFilterMeta < IsaFilterMod
+end
+
+class IsaFilterGMeta < IsaFilterMeta
+end
+
+class IsaFilterOther < IsaFilterTy
+end
+
+def isa_filter_pick(n : Int32) : IsaFilterTy
+  n > 5 ? IsaFilterGMeta.new : (n > 2 ? IsaFilterMeta.new : IsaFilterOther.new)
+end
+
+# The union restriction takes (IsaFilterGMeta | IsaFilterTy+). The is_a? test matches the object's type filtered by
+# the tested type, (IsaFilterGMeta | IsaFilterMeta+), not IsaFilterMeta+.
+def isa_filter_meta(t : IsaFilterTy | IsaFilterGMeta) : Int32
+  t.is_a?(IsaFilterMeta) ? 1 : 0
+end
+
+puts isa_filter_meta(isa_filter_pick(7)) + isa_filter_meta(isa_filter_pick(4)) + isa_filter_meta(isa_filter_pick(1))

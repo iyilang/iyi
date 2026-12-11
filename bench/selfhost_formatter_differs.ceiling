@@ -33,9 +33,12 @@
 # it refused are formatted and match (on the floor).
 # Since the port keeps a literal's elements on their lines as hosted does, twenty files that differed match (on
 # the floor).
+# with-yield's bench/fixtures/pipeline_with_yield_scopes.iyi, formatted by hosted, differs: the port does not align
+# consecutive trailing comments across lines of different length.
 # New with #321: bench/fixtures/syntax_type_list_line_breaks.iyi, whose union broken after `|` the port
 # writes with a space before the line break.
 bench/fixtures/expr_combined.iyi
+bench/fixtures/pipeline_with_yield_scopes.iyi
 bench/fixtures/spawnshare_corpus.iyi
 bench/fixtures/syntax_type_list_line_breaks.iyi
 src/compiler/command/driver.iyi

@@ -1341,7 +1341,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
     '      evidence += sentence + "\n"' '      evidence += ""' \
     -- check_test_mutant "${death_fixture[@]}"
   prove_test_mutation "nilable type answered false" "$REPO/src/compiler/macros/methods.iyi" \
-    '          return BoolLiteral.new(answer) unless answer.nil?' '          return BoolLiteral.new(false) unless answer.nil?' \
+    '          return BoolLiteral.new(nilable.as(Bool)) unless nilable.nil?' '          return BoolLiteral.new(false) unless nilable.nil?' \
     -- check_test_mutant bench "$WORK/tests" "$REPO/bench/std_bool_test.iyi" "$REPO/bench/std_box_test.iyi" \
       "$REPO/bench/std_heap_test.iyi" "$REPO/bench/std_string_pool_test.iyi"
   case "$HOST_OS" in

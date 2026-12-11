@@ -1,0 +1,21 @@
+# Two yields with scopes of different types to one block: hosted types the block once, with the first yield's
+# scope, and casts the second scope to it (codegen/call.cr:94); the port refuses it by name.
+class TcWyTa
+  def v : Int32
+    1
+  end
+end
+
+class TcWyTb
+  def v : Int32
+    2
+  end
+end
+
+def tc_wy_two(&) : Int32
+  a = with TcWyTa.new yield
+  b = with TcWyTb.new yield
+  a + b
+end
+
+puts tc_wy_two { v }

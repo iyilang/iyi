@@ -94,28 +94,29 @@ src/compiler/llvm/values.iyi 0
 src/compiler/loader.iyi 71
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
-src/compiler/lower/block.iyi 11
+src/compiler/lower/block.iyi 12
+# file shrank: the file holds 80 declarations and every one agrees; this row was 81 while the file held more
 src/compiler/lower/call.iyi 80
-src/compiler/lower/cast.iyi 49
+src/compiler/lower/cast.iyi 50
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 35
 src/compiler/lower/closure.iyi 5
 src/compiler/lower/cond.iyi 3
 src/compiler/lower/const.iyi 64
-src/compiler/lower/context.iyi 177
+src/compiler/lower/context.iyi 180
 src/compiler/lower/ensure.iyi 13
-src/compiler/lower/fun.iyi 45
+src/compiler/lower/fun.iyi 46
 src/compiler/lower/gc_table.iyi 8
 src/compiler/lower/globals.iyi 41
 src/compiler/lower/headed.iyi 6
 src/compiler/lower/helpers.iyi 60
 src/compiler/lower/instance_var.iyi 18
-src/compiler/lower/layouts.iyi 21
+src/compiler/lower/layouts.iyi 22
 src/compiler/lower/locals.iyi 17
 # file shrank: the file holds 61 declarations and every one agrees; this row was 62 while the file held more
-src/compiler/lower/lower.iyi 61
+src/compiler/lower/lower.iyi 65
 src/compiler/lower/pending.iyi 5
-src/compiler/lower/phi.iyi 17
+src/compiler/lower/phi.iyi 19
 src/compiler/lower/preempt.iyi 56
 # file shrank: the file holds 96 declarations and every one agrees; this row was 97 while the file held more
 src/compiler/lower/primitives.iyi 99
@@ -131,9 +132,9 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 33
 src/compiler/macros/confinement.iyi 27
 src/compiler/macros/engine.iyi 41
-src/compiler/macros/interpreter.iyi 86
+src/compiler/macros/interpreter.iyi 96
 src/compiler/macros/macro_parser.iyi 26
-src/compiler/macros/methods.iyi 24
+src/compiler/macros/methods.iyi 32
 src/compiler/macros/site_scan.iyi 44
 src/compiler/macros/target_flags.iyi 32
 src/compiler/macros/type_facts.iyi 24
@@ -206,27 +207,28 @@ src/compiler/semantic/cleanup.iyi 7
 src/compiler/semantic/closures.iyi 99
 src/compiler/semantic/cover.iyi 6
 src/compiler/semantic/default_arguments.iyi 17
-src/compiler/semantic/definition_typing.iyi 35
+src/compiler/semantic/definition_typing.iyi 36
 src/compiler/semantic/exhaustiveness.iyi 92
 # file shrank: the file holds 40 declarations and every one agrees; this row was 41 while the file held more
 src/compiler/semantic/inline_macros.iyi 40
 src/compiler/semantic/instance_vars.iyi 95
 src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
-src/compiler/semantic/macro_bindings.iyi 11
-src/compiler/semantic/main_visitor.iyi 719
+# file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
+src/compiler/semantic/macro_bindings.iyi 10
+src/compiler/semantic/main_visitor.iyi 729
 src/compiler/semantic/match.iyi 59
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 33
 src/compiler/semantic/new.iyi 17
 src/compiler/semantic/normalizer.iyi 69
 src/compiler/semantic/recursive_struct_checker.iyi 11
-src/compiler/semantic/restrictions.iyi 49
+src/compiler/semantic/restrictions.iyi 55
 src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 228
-src/compiler/semantic/top_level.iyi 920
+src/compiler/semantic/top_level.iyi 952
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197
@@ -259,7 +261,7 @@ src/compiler/tools/obj_macho.iyi 12
 src/compiler/tools/parse.iyi 5
 src/compiler/tools/typed_dump.iyi 27
 src/compiler/types.iyi 1
-src/compiler/types/filtering.iyi 3
+src/compiler/types/filtering.iyi 6
 src/compiler/types/filters.iyi 15
 src/compiler/types/indirection.iyi 7
 src/compiler/types/instances.iyi 15
@@ -270,8 +272,8 @@ src/compiler/types/rendering.iyi 8
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 20
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 276
-src/compiler/types/unification.iyi 7
+src/compiler/types/types.iyi 294
+src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 108
 src/iyi/atomic.iyi 11
 src/iyi/chaos.iyi 79

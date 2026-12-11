@@ -118,7 +118,8 @@ enum Perm
   Read
   Write
 end
-puts (Perm::Read | Perm::Write).to_s # All
+both = Perm::Read | Perm::Write
+puts both.to_s # All
 
 # A top-level macro expansion is read in the file it is written in (hosted VirtualFile expanded at the site): a block
 # it writes that is typed on its own, a spawned one, still sees the file's imports.
@@ -145,7 +146,8 @@ module Wrap
   end
 end
 
-puts (Wrap::Mode::X | Wrap::Mode::Y).value # 3
+mode = Wrap::Mode::X | Wrap::Mode::Y
+puts mode.value # 3
 
 @[Experimental]
 class Trial

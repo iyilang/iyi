@@ -985,8 +985,11 @@ bench/fixtures/pipeline_link_msvc_library.iyi
 bench/fixtures/pipeline_link_pointerof_var.iyi
 bench/fixtures/pipeline_link_private.iyi
 bench/fixtures/pipeline_link_unused.iyi
+bench/fixtures/pipeline_macro_site_file.iyi
 bench/fixtures/pipeline_overload_equivalent.iyi
 bench/fixtures/pipeline_refusal_origin.iyi
+bench/fixtures/pipeline_static_array_size_refused.iyi
+bench/fixtures/pipeline_std_tail.iyi
 bench/fixtures/pipeline_streamed_refusal.iyi
 bench/fixtures/pipeline_top_level_constant.iyi
 bench/fixtures/pipeline_trait_late_implementer.iyi

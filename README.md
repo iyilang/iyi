@@ -832,6 +832,7 @@ not the library.
 | [`src/iyi`](src/iyi) | iyi's own library, 37,361 lines. `--crystal` swaps it for Crystal's |
 | [`src/std`](src/std) | the standard library, in iyi. Opt-in with `import std/...`, and not counted against the prelude's size limit (SPEC.md I.4) |
 | [`src/compiler/iyi/iyimod.cr`](src/compiler/iyi/iyimod.cr) | the artifact format |
+| [`crystal-upstream.lock`](crystal-upstream.lock) | the pin and file list for unchanged upstream sources written into `src/` and `spec/` |
 | [`bench/`](bench/) | every script a number in these documents names |
 | [GC_DESIGN.md](GC_DESIGN.md) | the collector |
 | [AI_FIRST.md](AI_FIRST.md) | the agent loop, and every recorded run |

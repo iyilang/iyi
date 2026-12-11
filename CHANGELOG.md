@@ -1077,6 +1077,10 @@
   the repository needed 70 such lines, and the rule fixed
   `samples/iyi/cores.iyi`'s `collatz_steps` and `std/debug`'s 64-bit DWARF
   unit check (SPEC.md, "0.1.0", item 3). Reported by @Lillevang.
+- **Unchanged upstream source files are materialized from a pin.** `make`
+  puts missing files listed in `crystal-upstream.lock` in place before building.
+  Git ignores those files; run `scripts/crystal-upstream.sh adopt path/to/file`
+  to bring an edited file into the repository.
 
 - **The body-typing checks run as three independently runnable gates.**
   The second gate's checks and mutation proofs are split between parts 2

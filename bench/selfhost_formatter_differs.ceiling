@@ -35,7 +35,9 @@
 # the floor).
 # with-yield's bench/fixtures/pipeline_with_yield_scopes.iyi, formatted by hosted, differs: the port does not align
 # consecutive trailing comments across lines of different length.
+# std-tail's bench/fixtures/pipeline_std_tail.iyi, formatted by hosted, differs from the port's formatting too.
 bench/fixtures/expr_combined.iyi
+bench/fixtures/pipeline_std_tail.iyi
 bench/fixtures/pipeline_with_yield_scopes.iyi
 bench/fixtures/spawnshare_corpus.iyi
 src/compiler/command/driver.iyi

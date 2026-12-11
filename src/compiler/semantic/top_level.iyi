@@ -1365,11 +1365,13 @@ pub class MetaclassType < ClassType
 
   # Hosted MetaclassType#initialize (types.cr 3316-3320) names the metaclass of a type whose `module?` holds
   # `M:Module`: a module, generic or not, or a trait (SPEC II.6). A lib is not one (hosted LibType < ModuleType), and
-  # the program's metaclass is the port's own (`main.class`; hosted's is the program itself).
+  # the program's metaclass is the port's own (`main.class`; hosted's is the program itself). The test is
+  # hosted_module?'s, written out: a bare call of a unit def from this virtual self is a dispatched call the port's
+  # lowering refuses (lower/call.iyi checked_dispatch_receiver), which would leave this def unlowered.
   def module_metaclass? : Bool
     inst = @instance_type
     return false if inst.is_a?(LibType) || inst.is_a?(SemanticProgram)
-    inst.is_a?(ModuleType) && hosted_module?(inst.as(ModuleType))
+    inst.is_a?(NonGenericModuleType) || inst.is_a?(GenericModuleType) || inst.is_a?(TraitType)
   end
 
   def to_s : String

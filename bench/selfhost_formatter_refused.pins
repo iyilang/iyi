@@ -35,6 +35,7 @@ bench/fixtures/lower_name_splat_owner.iyi
 bench/fixtures/lower_out.iyi
 bench/fixtures/lownaked_return.iyi
 bench/fixtures/lowprim_tuple_narrowed.iyi
+bench/fixtures/macro_array_sort_by.iyi
 bench/fixtures/macro_fresh_scope.iyi
 bench/fixtures/macro_fresh_vars.iyi
 bench/fixtures/macro_typenode_size.iyi

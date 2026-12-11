@@ -8545,12 +8545,12 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted Call#iyi_integer_rule?: an arithmetic or bitwise operator with one argument, in an iyi file built with
-  # iyi's prelude.
+  # iyi's prelude (SemanticProgram#integer_rule).
   def integer_rule?(node : Call) : Bool
     return false if node.obj.nil? || node.args.size != 1 || node.named_args || node.block || node.block_arg
     case node.name
     when "+", "-", "*", "/", "//", "%", "**", "&+", "&-", "&*", "&", "|", "^"
-      return false unless @program.iyi_prelude?
+      return false unless @program.integer_rule
       loc = node.location
       !loc.nil? && loc.filename.ends_with?(".iyi")
     else

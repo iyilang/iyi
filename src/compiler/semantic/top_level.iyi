@@ -2263,11 +2263,17 @@ pub class SemanticProgram < NonGenericModuleType
     @normalizer.iyi_prelude
   end
 
+  # Whether the integer operand rule (SPEC.md, "0.1.0", item 3) holds: hosted Call#iyi_integer_rule? asks
+  # `program.iyi_prelude?`, so choosing iyi's prelude turns it on. typed_dump reads iyi's prelude with the rest of
+  # the flag off and sets this alone, so it types operands as the oracle, which builds with iyi's prelude, does.
+  property integer_rule : Bool = false
+
   # The hosted `iyi_prelude=` (program.cr): iyi's prelude has the UInt64x2 primitive, a struct under
   # Value made when the prelude is chosen, after every built-in type, so the type-id walk numbers it
   # after them; any other prelude has none.
   def iyi_prelude=(value : Bool) : Nil
     @normalizer.iyi_prelude = value
+    @integer_rule = value
     bump_shape
     if value
       unless @types.has_key?("UInt64x2")

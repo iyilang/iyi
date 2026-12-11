@@ -8825,6 +8825,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     trait_receiver = false
+    generic_written_receiver : Type? = nil
     unless node.obj.nil?
       if rec_type.is_a?(TraitType) && !rec_type.is_a?(GenericTraitType)
         @subclass_call_sites << SubclassCallSite.new(node, rec_type.as(TraitType), rec_type, -1, caller_scope)
@@ -8840,6 +8841,7 @@ pub class MainVisitor < TypeNodeHost
       # dispatches over them; it observes GB, so an instance made later adds its arm (recalculate_subclass_calls).
       if generic_class_member?(rec_type)
         written_receiver = rec_type
+        generic_written_receiver = rec_type
         rec_type = generic_class_receiver(rec_type)
         @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver)
       end
@@ -8909,7 +8911,13 @@ pub class MainVisitor < TypeNodeHost
       end
       arms = found.matches
     else
-      arms = receiver_dispatch_arms(node, rec_type, infer_class_vars)
+      # Hosted looks a union up member by member in the union's order, a generic class over its including types in its
+      # place (call.cr lookup_matches_in(UnionType), lookup_matches_in(GenericType)), so the arms follow the written union.
+      arms_receiver = rec_type
+      if written = generic_written_receiver
+        arms_receiver = written
+      end
+      arms = receiver_dispatch_arms(node, arms_receiver, infer_class_vars)
     end
     return false if arms.nil?
     matches = arms.as(Array(Match))
@@ -9211,6 +9219,10 @@ pub class MainVisitor < TypeNodeHost
         arms.as(Array(Match)).each { |arm| result << arm }
       end
       return result
+    end
+    if receiver.is_a?(GenericClassType)
+      expanded = TypeIndirection.remove_indirection(receiver)
+      return receiver_dispatch_arms(node, expanded, infer_class_vars) unless expanded.object_id == receiver.object_id
     end
     found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
     trace_arg_dispatch(receiver, node.name, node.args, node, found, nil)
@@ -9546,7 +9558,9 @@ pub class MainVisitor < TypeNodeHost
     receiver.as(UnionType).union_types.each do |member|
       members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)
     end
-    @program.type_merge(members)
+    # Hosted keeps a union receiver a union (lookup_matches_in(UnionType)); merged into Base+, a subclass made after the
+    # call is typed would look the call up again on Base, which lacks the module's methods.
+    TypeIntersect.union_or_nil(@program, members).as(Type)
   end
 
   # A receiver whose concrete types can grow by subclassing: a virtual type or a virtual

@@ -1180,6 +1180,27 @@ pub class DeclarationOrder
     true
   end
 
+  # Whether a written type says one of *names*, a def's free variables, anywhere in it.
+  def self.writes_free?(node : ASTNode, names : Array(String)?) : Bool
+    return false if names.nil?
+    if node.is_a?(Path)
+      return free_flag(node.as(Path), names) == true
+    end
+    if node.is_a?(Generic)
+      return node.as(Generic).type_vars.any? { |tv| writes_free?(tv, names) }
+    end
+    if node.is_a?(Union)
+      return node.as(Union).types.any? { |tv| writes_free?(tv, names) }
+    end
+    if node.is_a?(Splat)
+      return writes_free?(node.as(Splat).exp, names)
+    end
+    if node.is_a?(Metaclass)
+      return writes_free?(node.as(Metaclass).name, names)
+    end
+    false
+  end
+
   def self.free_flag(path : Path, names : Array(String)?) : Bool?
     return nil if names.nil?
     return nil unless path.names.size == 1 && !path.global
@@ -1242,6 +1263,10 @@ pub class DeclarationOrder
       end
       if second.is_a?(Generic)
         return false if first_free
+        # Hosted Path#restriction_of?(Generic) (restrictions.cr 587-604) compares against `owner.lookup_type?(other)`,
+        # which a generic written with the other def's free variables (`Named(T) forall T`) does not resolve: `Kid` is
+        # then no restriction of it, and the defs keep their written order.
+        return false if writes_free?(second, second_vars)
         first_type = path_type(path, owner)
         generic_name = second.as(Generic).name
         return false if first_type.nil? || !generic_name.is_a?(Path)

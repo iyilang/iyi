@@ -1050,8 +1050,10 @@ array_restriction_matches() {
   diff -q "$WORK/array_restriction.hosted" "$WORK/array_restriction.port" >/dev/null
 }
 body_prove prove_mutation "generic argument restrictions accept covariant element types" "$REPO/src/compiler/semantic/match.iyi" \
-  'if restricted.nil? && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' \
-  'if false && restricted.nil? && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' -- array_restriction_matches || status=1
+  'if restricted.nil? && written.is_a?(Generic)
+          generic_match' \
+  'if false && restricted.nil? && written.is_a?(Generic)
+          generic_match' -- array_restriction_matches || status=1
 body_prove prove_mutation "an abstract requirement is typed as an empty implementation" "$MAIN_VISITOR" \
   '    if target_def.abstract' '    if false && target_def.abstract' -- abstract_probe_at_expected || status=1
 owner_mutant_at_expected() {

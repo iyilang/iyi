@@ -96,7 +96,7 @@ src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 12
 src/compiler/lower/call.iyi 84
-src/compiler/lower/cast.iyi 49
+src/compiler/lower/cast.iyi 50
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 35
 src/compiler/lower/closure.iyi 5
@@ -224,7 +224,7 @@ src/compiler/semantic/method_lookup.iyi 32
 src/compiler/semantic/new.iyi 17
 src/compiler/semantic/normalizer.iyi 64
 src/compiler/semantic/recursive_struct_checker.iyi 11
-src/compiler/semantic/restrictions.iyi 48
+src/compiler/semantic/restrictions.iyi 52
 src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
@@ -274,7 +274,7 @@ src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 31
 src/compiler/types/types.iyi 255
-src/compiler/types/unification.iyi 7
+src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 104
 src/iyi/atomic.iyi 9
 src/iyi/chaos.iyi 65

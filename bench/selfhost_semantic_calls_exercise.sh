@@ -524,8 +524,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # matching lane (match.iyi, restrictions.iyi)
 prove_mutation "a generic restriction does not bind free vars from the instance type arguments" "$RESTRICT_FILE" \
-  '    return RestrictResult.no_match if base_type.full_name != inst.generic_type.full_name' \
-  '    return RestrictResult.no_match if true' \
+  '    if base_type.full_name != inst.generic_type.full_name' \
+  '    if true' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

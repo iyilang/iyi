@@ -113,11 +113,11 @@ pa.call
 puts a.speak
 puts [a].class
 
-# A nested block assigns it, and a proc reads it later.
+# A nested block assigns it after a read, and a proc reads it later: the proc marks it closured and binds that read.
 b = 1
+puts [b].class
 [1].each { [2].each { b = "b" } }
 pb = -> { b }
-puts [b].class
 puts pb.call
 
 # `||=` in a proc.

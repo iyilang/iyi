@@ -1602,6 +1602,7 @@ else
   status=1
 fi
 CLOSURE_REFUSED="not ported: variable 'x' is captured by a proc literal or captured block and assigned again"
+CLOSURE_ANY="is captured by a proc literal or captured block and assigned again"
 if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_widen_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen_refused.iyi" > "$WORK/closure_widen_refused.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_closure_widen_refused"
@@ -1628,11 +1629,11 @@ prove_mutation "a closured variable's type is its last assignment, not the merge
   "$REPO/src/compiler/semantic/closures.iyi" \
   '          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.held_types(program)))' '          binding.variable.type = binding.assigned_types.last' -- \
   builds_mutation_check pipeline_closure_widen "not ported: variable 'z' is captured" || status=1
-prove_mutation "a closured variable's type is the unfolded merge of its assignments" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.held_types(program)))' \
-  '          binding.variable.type = program.type_merge(binding.held_types(program))' -- \
-  builds_mutation_check pipeline_closure_fold "not ported: variable 'x' is captured" || status=1
+prove_mutation "a closured variable's union is the unfolded merge of its assignments" \
+  "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '    merged = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, @types))' \
+  '    merged = program.type_merge(@types)' -- \
+  builds_mutation_check pipeline_closure_fold "$CLOSURE_ANY" || status=1
 prove_mutation "a declared local's closured type is its declared type, not the union of its values" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      bind_local(variable, value_type, value_type || declared, true)' '      bind_local(variable, value_type, declared, true)' -- \
@@ -1642,19 +1643,19 @@ prove_mutation "a declared local's closured type is its declared type, not the u
 # to a variable from outside it makes it mutably closured), and the union settles over every write, later ones too.
 prove_mutation "a recorded closured read keeps its flow type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return hints.read_type(key, flow, @program)' '      return nil' -- \
-  builds_mutation_check pipeline_closure_reassigned "not ported: variable 'x' is captured" || status=1
+  builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 prove_mutation "a program with recorded closured reads is not compiled again" "$REPO/src/compiler/compiler.iyi" \
   '  CLOSURED_RUNS = 8' '  CLOSURED_RUNS = 1' -- \
-  builds_mutation_check pipeline_closure_reassigned "not ported: variable 'x' is captured" || status=1
+  builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 prove_mutation "a yielded block's write to a variable from outside it leaves it not mutably closured" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '          binding.h_mutably = true if home.node.node_id != @frame.node.node_id' '          binding.h_mutably = false' -- \
-  builds_mutation_check pipeline_closure_reassigned "not ported: variable 'b' is captured" || status=1
+  builds_mutation_check pipeline_closure_reassigned "not ported: variable 'b' $CLOSURE_ANY" || status=1
 prove_mutation "a closured read typed before a later write widens the union is not typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)' \
   '        closured_widened = false' -- \
-  builds_mutation_check pipeline_closure_reassigned "not ported: variable 'r' is captured" || status=1
+  builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 # The port read a declared local a proc or a `defer` cleanup writes at its declared type; hosted's meta var holds the
 # values it is assigned, so `wide` and `three` of pipeline_closure_declared (and pipeline_closure_defer's
 # wide_declared and wide_three) read without the Nil (and Bool) their declarations allow.
@@ -1662,7 +1663,7 @@ READ_AT_DECLARED=$'        stored = decl_type if uses && uses.mutably\n        f
 prove_mutation "a declared local a later proc literal writes is read at its declared type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        flow = stored' "$READ_AT_DECLARED" -- \
-  builds_mutation_check pipeline_closure_declared "not ported: variable 'wide' is captured" || status=1
+  builds_mutation_check pipeline_closure_declared "$CLOSURE_ANY" || status=1
 prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
   '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
   builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
@@ -1761,11 +1762,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
-  # A read that finds the variable unassigned on a path adds Nil to hosted's MetaVar (nil_if_read): without it,
-  # pipeline_closure_reassigned's `u` prints `Array(Int32 | String)` where hosted prints `Array(Int32 | String | Nil)`.
+  # The union starts from the flow type of its reads: a parameter's type (it has no assignment) and a Nil where a read
+  # found the variable unassigned on a path (hosted nil_if_read). Without them, pipeline_closure_reassigned's
+  # parameter `x` is read as Nil alone.
   prove_mutation "a closured read's flow type does not join the union" \
     "$REPO/src/compiler/semantic/closured_hints.iyi" '    if seen = flow' '    if seen = nil.as(Type?)' -- \
-    closure_run_mutation_check pipeline_closure_reassigned || status=1
+    builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 else
   host_limited "selfhost_pipeline: the run checks of pipeline_closure_widen, pipeline_closure_declared, pipeline_closure_reassigned and pipeline_closure_fold need a host that runs the programs they build"
 fi

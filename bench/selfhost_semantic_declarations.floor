@@ -198,7 +198,7 @@ src/compiler/native/wasm/module.iyi 79
 src/compiler/platform/flags.iyi 5
 src/compiler/platform/linker.iyi 30
 src/compiler/platform/target.iyi 47
-src/compiler/semantic/abstract_def_checker.iyi 33
+src/compiler/semantic/abstract_def_checker.iyi 43
 src/compiler/semantic/call.iyi 25
 src/compiler/semantic/call_error.iyi 18
 src/compiler/semantic/call_nodes.iyi 4
@@ -221,12 +221,12 @@ src/compiler/semantic/method_lookup.iyi 33
 src/compiler/semantic/new.iyi 17
 src/compiler/semantic/normalizer.iyi 69
 src/compiler/semantic/recursive_struct_checker.iyi 11
-src/compiler/semantic/restrictions.iyi 49
+src/compiler/semantic/restrictions.iyi 50
 src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 228
-src/compiler/semantic/top_level.iyi 920
+src/compiler/semantic/top_level.iyi 921
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197

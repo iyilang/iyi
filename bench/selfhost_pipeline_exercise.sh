@@ -1555,6 +1555,28 @@ else
   [ -f "$WORK/generic_two.run.out" ] && { echo "  native:"; cat "$WORK/generic_two.run.out"; }
   status=1
 fi
+# The narrowed call typed only in the definition probe's `show<Base+>`, while every call passes a concrete value
+# (pipeline_virtual_generic_concrete_calls): hosted never generates that instance and prints `no k gd`, and the port
+# runs it equal. The mutation counts a site no live code reaches, and the port refuses it.
+generic_concrete_check() { target_fixture_check "$1" pipeline_virtual_generic_concrete_calls generic_concrete "${2:-}" "${3:-}"; }
+generic_concrete_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/generic_concrete_tool" || return 2
+  generic_concrete_check "$WORK/generic_concrete_tool$EXE" "${1:-}" "${2:-}"
+}
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_concrete_calls.iyi" > "$WORK/generic_concrete.hosted" 2> "$WORK/generic_concrete.hosted.err" &&
+   [ "$(cat "$WORK/generic_concrete.hosted")" = "$(printf 'no\nk\ngd')" ] && generic_concrete_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_concrete.hosted" "$WORK/generic_concrete.run.out"; }; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a narrowed call typed only in a definition probe runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  prove_mutation "a narrowed call typed only in a definition probe is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '          next if @inert_ledger.inert.includes?(typed_in.as(Def).object_id)' \
+    '          next if false && @inert_ledger.inert.includes?(typed_in.as(Def).object_id)' -- generic_concrete_mutation_check \
+    src/compiler/semantic/main_visitor.iyi "^not ported: the call name on .*, whose including type GD\\(Int32\\) $GENERIC_MISSED_REFUSAL" || status=1
+else
+  echo "  FAIL: a narrowed call typed only in a definition probe"
+  echo "  hosted:"; cat "$WORK/generic_concrete.hosted" "$WORK/generic_concrete.hosted.err"
+  [ -f "$WORK/generic_concrete.run.out" ] && { echo "  native:"; cat "$WORK/generic_concrete.run.out"; }
+  status=1
+fi
 # The same classes met by a plain late dispatch over Base+, with no narrowing to the generic GB
 # (pipeline_virtual_late_generic_plain), and by Base#name's definition probe in the fixtures above: the call observes
 # Base, hosted dispatches it right (`gd`, `sub`) and the port runs it equal. The mutation counts SubGB, met twice
@@ -3085,7 +3107,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # A value narrowed to GB, alone or in a union, is looked up over GB's including types, and the call observes GB:
   # an instance made after `show` is typed adds its arm, so GM(String) prints its own `name`, not GN(T)'s.
   prove_mutation "a call on a generic class value is not recalculated for a later instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock)' '        nil' \
+    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, @current_def, @inert_depth > 0)' '        nil' \
     -- prelude_mutation pipeline_generic_narrow || status=1
   prove_mutation "a generic class in a union receiver takes the generic's own defs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)' '      members << member' \

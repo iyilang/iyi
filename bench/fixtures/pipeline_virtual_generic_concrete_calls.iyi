@@ -1,0 +1,37 @@
+# `show(o : Base)` narrows `o` to the generic GB, as in pipeline_virtual_late_generic_twice, but every call passes a
+# concrete value, so each call makes its own instance of `show` (Base, K, GD(Int32)). Only the definition probe types
+# `show` over Base+, and it never runs: hosted never generates that instance and prints `no k gd`. The port runs it
+# equal rather than refuse the probe's late GD(Int32) (bench/selfhost_pipeline_exercise.sh).
+class Base
+end
+
+class GB(T) < Base
+  def name : String
+    "gb"
+  end
+end
+
+class GD(T) < GB(T)
+  def name : String
+    "gd"
+  end
+end
+
+class K < GB(Int32)
+  def name : String
+    "k"
+  end
+end
+
+def show(o : Base) : Nil
+  case o
+  when GB
+    puts o.name
+  else
+    puts "no"
+  end
+end
+
+show(Base.new)
+show(K.new)
+show(GD(Int32).new)

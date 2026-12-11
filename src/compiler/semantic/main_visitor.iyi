@@ -6007,6 +6007,7 @@ pub class MainVisitor < TypeNodeHost
         @program.current_imports = old_imports
         @program.current_import_defs = old_defs
         if error = attempt.error
+          return Matches.new([] of Match, false, error) if attempt.hard
           first_error = error if first_error.nil?
         elsif match = attempt.match
           arm = match
@@ -6260,12 +6261,6 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def refuse_uncovered(call_node : Call, rec_type : Type, name : String, args : Array(ASTNode)) : Nil
-    # A receiver that holds a type parameter left unbound (`T` of GB(T), which a narrowing of Base+ by a generic class
-    # can leave in the port's typing: co/x9) is no type hosted calls a method on, since hosted types each instance.
-    if TypeQueries.unbound?(rec_type)
-      refuse(call_node, "not ported: the call '#{name}' on #{rec_type.full_name}, which holds a type parameter left unbound (hosted types a generic class's instances, never its parameter)")
-      return nil
-    end
     candidates = [] of Def
     visited = Set(String).new
     diagnostic_type = rec_type
@@ -7297,17 +7292,13 @@ pub class MainVisitor < TypeNodeHost
                       elsif unbound_output
                         refuse(blk, "expected block to return #{output}, not #{bt.full_name}")
                       end
-                      # Hosted restricts the block's type by the output it binds (call.cr 1424-1434): a block that
-                      # leaves a name of a nilable or union output unbound, or that the bound output does not fit,
-                      # is refused (the second with hosted's message).
-                      if unbound_output && !output.is_a?(Path)
-                        if FreeBindings.unbound?(output, free_names, bound)
-                          refuse(blk, "not ported: a block of type #{bt.full_name} leaves a free variable of its output #{output} unbound (hosted Call#match_block_arg)")
-                        elsif !bt.is_a?(NoReturnType)
-                          expected = lookup_def_return(output, rec_type, target_def)
-                          unless expected.is_a?(VoidType) || return_fits?(bt, expected)
-                            refuse(blk, "expected block to return #{output}, not #{bt.full_name}")
-                          end
+                      # Hosted restricts the block's type by the output (call.cr 1424-1434) and refuses only when that
+                      # leaves nothing: a block type no alternative of the output takes while a name of it stays unbound
+                      # (`Int32` for `Array(R)?`) is refused with hosted's message. Anything the restriction matched
+                      # stands (`Array(Int32) | String` for `Array(R)?`, `Nil` for `R?`).
+                      if unbound_output && !output.is_a?(Path) && !bt.is_a?(NoReturnType) && FreeBindings.unbound?(output, free_names, bound)
+                        unless unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)
+                          refuse(blk, "expected block to return #{output}, not #{bt.full_name}")
                         end
                       end
                     end
@@ -7998,6 +7989,20 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     true
+  end
+
+  # Whether an alternative of a captured block's *output* that names no unbound free variable takes *block_type* or
+  # one of its members: hosted's restrict of the block's type by the output then matches something (call.cr
+  # 1424-1434), so the block is not refused although a name of the output stays unbound.
+  def unbound_output_takes?(output : ASTNode, block_type : Type, free : Array(String), bound : Hash(String, Type), rec_type : Type, target_def : Def) : Bool
+    alternatives = output.is_a?(Union) ? output.as(Union).types : [output]
+    members = block_type.is_a?(UnionType) ? block_type.as(UnionType).union_types : [block_type]
+    alternatives.each do |alternative|
+      next if FreeBindings.unbound?(alternative, free, bound)
+      allowed = lookup_def_return(alternative, rec_type, target_def)
+      return true if members.any? { |member| member.subtype_of?(allowed) }
+    end
+    false
   end
 
   # Type the block in its writer's environment with isolated body scratch state.

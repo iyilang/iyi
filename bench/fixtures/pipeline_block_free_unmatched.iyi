@@ -1,0 +1,8 @@
+# A captured block whose type no alternative of its output takes, with the output's free variable left unbound:
+# hosted refuses it (call.cr 1424-1434), and so does the port, with hosted's sentence.
+def w(&block : Int32 -> Array(R)?) : Int32 forall R
+  block.call(1)
+  1
+end
+
+puts w { |x| x }

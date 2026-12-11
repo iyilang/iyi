@@ -73,7 +73,7 @@ bench/std_password_exercise.iyi	passes
 bench/std_path_exercise.iyi	passes
 bench/std_png_exercise.iyi	passes	without generated image fixtures
 bench/std_process_exercise.iyi	refused	Error: undefined constant Signal
-bench/std_random_exercise.iyi	refused	iyi: panic: not ported: the call '-' on N, which holds a type parameter left unbound (hosted types a generic class's instances, never its parameter)
+bench/std_random_exercise.iyi	refused	iyi: panic: undefined method '-' for N
 bench/std_reference_storage_exercise.iyi	refused	iyi: panic: not ported: double splat arguments
 bench/std_regex_exercise.iyi	refused	iyi: panic: unsupported node: RegexLiteral
 bench/std_router_exercise.iyi	passes
@@ -186,7 +186,7 @@ bench/std_password_exercise.iyi@linux-x86_64	passes
 bench/std_path_exercise.iyi@linux-x86_64	passes
 bench/std_png_exercise.iyi@linux-x86_64	passes	without generated image fixtures
 bench/std_process_exercise.iyi@linux-x86_64	refused	Error: undefined constant Signal
-bench/std_random_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: the call '-' on N, which holds a type parameter left unbound (hosted types a generic class's instances, never its parameter)
+bench/std_random_exercise.iyi@linux-x86_64	refused	iyi: panic: undefined method '-' for N
 bench/std_reference_storage_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: double splat arguments
 bench/std_regex_exercise.iyi@linux-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
 bench/std_router_exercise.iyi@linux-x86_64	passes
@@ -299,7 +299,7 @@ bench/std_password_exercise.iyi@windows-x86_64	passes
 bench/std_path_exercise.iyi@windows-x86_64	passes
 bench/std_png_exercise.iyi@windows-x86_64	passes	without generated image fixtures
 bench/std_process_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `done`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
-bench/std_random_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: the call '-' on N, which holds a type parameter left unbound (hosted types a generic class's instances, never its parameter)
+bench/std_random_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined method '-' for N
 bench/std_reference_storage_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: double splat arguments
 bench/std_regex_exercise.iyi@windows-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
 bench/std_router_exercise.iyi@windows-x86_64	passes

@@ -46,6 +46,16 @@ class Guard(T)
   end
 end
 
+def ignore_list(&block : Int32 -> Array(R)?) : Int32 forall R
+  block.call(1)
+  1
+end
+
+def ignore_nil(&block : Int32 -> R?) : Int32 forall R
+  block.call(1)
+  2
+end
+
 def apply(block : Int32 -> R) : R forall R
   block.call(4)
 end
@@ -64,3 +74,5 @@ puts guard.wait_for { |items| items.empty? ? nil : items.first }
 puts guard.wait_for { |items| items.size > 5 ? "big" : nil }
 puts apply(->(x : Int32) { x * 2.5 })
 puts apply(->(x : Int32) { x > 3 ? "yes" : nil }).inspect
+puts ignore_list { |x| x > 0 ? [x] : "s" }
+puts ignore_nil { |x| nil }

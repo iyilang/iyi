@@ -1985,7 +1985,7 @@ fi
 # uncalled def or an unselected overload naming one builds (pipeline_private_restriction_unprobed; hosted
 # definition_typing.cr resolves the probe's types with lookup_type?). All run as hosted's; each mutation undoes one.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for sg in pipeline_block_free_nilable pipeline_named_splat_tail pipeline_private_restriction_unprobed; do
+  for sg in pipeline_block_free_nilable pipeline_named_splat_tail pipeline_private_restriction_unprobed pipeline_proc_free_arms; do
     if closure_run_check "$WORK/tool$EXE" "$sg"; then
       echo "  $sg runs as hosted's: $(tr '\n' ' ' < "$WORK/$sg.runcheck.typed.out")"
     else
@@ -2023,33 +2023,98 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if node.is_a?(ProcNotation) && arg_type.is_a?(ProcInstanceType)' '    if false' -- \
     builds_mutation_check pipeline_block_free_nilable "undefined constant R" || status=1
+  prove_mutation "a proc argument of another arity matches a written proc type that names a free variable" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    return RestrictResult.no_match if inputs.size != proc_type.arg_types.size' '    nil' -- \
+    closure_run_mutation_check pipeline_proc_free_arms || status=1
+  prove_mutation "a proc argument's input type need only restrict to the written input, not equal it" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '      return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != proc_type.arg_types[i]' \
+    '      return RestrictResult.no_match if restricted.nil?' -- \
+    closure_run_mutation_check pipeline_proc_free_arms || status=1
+  prove_mutation "a captured block's type that an alternative of its unbound output takes is refused" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      return true if members.any? { |member| member.subtype_of?(allowed) }' '      nil' -- \
+    builds_mutation_check pipeline_block_free_nilable "expected block to return" || status=1
 else
   host_limited "selfhost_pipeline: pipeline_block_free_nilable's run checks need a host that runs the programs it builds"
 fi
-
-# Refusal group Q, kept refused by name: a narrowing of Base+ by a generic class leaves the port's typing with the
-# class's unbound parameter (pipeline_generic_narrow_unbound_refused, co/x9) or with the class itself in a union
-# (pipeline_generic_narrow_class_refused, co/w2b), where hosted types each instance. Hosted builds both.
-NARROW_UNBOUND_REFUSAL="not ported: the call 'to_s' on T, which holds a type parameter left unbound"
-NARROW_CLASS_REFUSAL="not ported: \`class\` on (GB | Kid), which holds the generic class GB itself"
-for pair in "pipeline_generic_narrow_unbound_refused|$NARROW_UNBOUND_REFUSAL" "pipeline_generic_narrow_class_refused|$NARROW_CLASS_REFUSAL"; do
-  stem=${pair%%|*}
-  refusal=${pair#*|}
-  if ! "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1; then
-    echo "  FAIL: hosted does not build $stem"
+# A call that evaluates a private type's path in an overload's restriction (pipeline_private_restriction_refused) or in
+# a defaulted parameter's (pipeline_private_default_refused) is refused with hosted's sentence, although another
+# overload would match: hosted raises at the path (restrictions.cr 923-975), it does not try the next def.
+PRIVATE_RESTRICTION_REFUSAL="private constant Shelf::Inn referenced"
+for stem in pipeline_private_restriction_refused pipeline_private_default_refused; do
+  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
+     ! grep -Fq -- "$PRIVATE_RESTRICTION_REFUSAL" "$WORK/$stem.hosted.log"; then
+    echo "  FAIL: hosted does not refuse $stem with: $PRIVATE_RESTRICTION_REFUSAL"
     cat "$WORK/$stem.hosted.log"
     status=1
-  elif port_refuses_with "$WORK/tool$EXE" "$stem" "$refusal"; then
-    echo "  $stem refused by name, where hosted builds it"
+  elif port_refuses_with "$WORK/tool$EXE" "$stem" "$PRIVATE_RESTRICTION_REFUSAL"; then
+    echo "  $stem refused by both: $PRIVATE_RESTRICTION_REFUSAL"
   else
-    echo "  FAIL: $stem is not refused by name: $refusal"
+    echo "  FAIL: $stem is not refused with hosted's sentence: $PRIVATE_RESTRICTION_REFUSAL"
     status=1
   fi
 done
-prove_mutation "a call on an unbound type parameter is refused as an undefined method" \
+prove_mutation "a private path in an overload's restriction passes the call to the next overload" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if TypeQueries.unbound?(rec_type)' '    if false' -- \
-  refuses_with_mutation_check pipeline_generic_narrow_unbound_refused "$NARROW_UNBOUND_REFUSAL" || status=1
+  '          return Matches.new([] of Match, false, error) if attempt.hard' '          nil' -- \
+  refuses_with_mutation_check pipeline_private_restriction_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a defaulted parameter's restriction is not evaluated" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        if (message = defaulted.error) && CallMatch.private_path_message?(message.to_s)' '        if (message = defaulted.error) && false' -- \
+  refuses_with_mutation_check pipeline_private_default_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a generic restriction's private argument is evaluated for an argument that is no instance of it" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '      return false unless arg_type.is_a?(GenericInstanceType)' '      return true unless arg_type.is_a?(GenericInstanceType)' -- \
+  builds_mutation_check pipeline_private_restriction_unprobed "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a metaclass restriction's private instance is evaluated for an argument that is no metaclass" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '      return arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)' '      return true' -- \
+  builds_mutation_check pipeline_private_restriction_unprobed "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+# A captured block that its unbound output cannot take (pipeline_block_free_unmatched) or that binds the output's free
+# variable to two types (pipeline_block_free_conflict) is refused by both, with hosted's sentence.
+BLOCK_UNMATCHED_REFUSAL="expected block to return Array(R) | ::Nil, not Int32"
+BLOCK_CONFLICT_REFUSAL="expected block to return Tuple(R, R) | ::Nil, not Tuple(Int32, String)"
+for pair in "pipeline_block_free_unmatched|$BLOCK_UNMATCHED_REFUSAL" "pipeline_block_free_conflict|$BLOCK_CONFLICT_REFUSAL"; do
+  stem=${pair%%|*}
+  refusal=${pair#*|}
+  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
+     ! grep -Fq -- "$refusal" "$WORK/$stem.hosted.log"; then
+    echo "  FAIL: hosted does not refuse $stem with: $refusal"
+    cat "$WORK/$stem.hosted.log"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$stem" "$refusal"; then
+    echo "  $stem refused by both: $refusal"
+  else
+    echo "  FAIL: $stem is not refused with hosted's sentence: $refusal"
+    status=1
+  fi
+done
+prove_mutation "a captured block that no alternative of its unbound output takes is accepted" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                        unless unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)' \
+  '                        unless true' -- \
+  refuses_with_mutation_check pipeline_block_free_unmatched "$BLOCK_UNMATCHED_REFUSAL" || status=1
+prove_mutation "a captured block that binds its output's free variable to two types is accepted" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                      elsif unbound_output' '                      elsif false' -- \
+  refuses_with_mutation_check pipeline_block_free_conflict "$BLOCK_CONFLICT_REFUSAL" || status=1
+
+# Refusal group Q, kept refused by name: a narrowing of Base+ by a generic class or a sibling leaves the port's union
+# holding the generic class itself (pipeline_generic_narrow_class_refused, co/w2b), where hosted narrows to the
+# class's virtual type. Hosted builds it.
+NARROW_CLASS_REFUSAL="not ported: \`class\` on (GB | Kid), which holds the generic class GB itself"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_generic_narrow_class_refused.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_narrow_class_refused.iyi" > "$WORK/pipeline_generic_narrow_class_refused.hosted.log" 2>&1; then
+  echo "  FAIL: hosted does not build pipeline_generic_narrow_class_refused"
+  cat "$WORK/pipeline_generic_narrow_class_refused.hosted.log"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_generic_narrow_class_refused "$NARROW_CLASS_REFUSAL"; then
+  echo "  pipeline_generic_narrow_class_refused refused by name, where hosted builds it"
+else
+  echo "  FAIL: pipeline_generic_narrow_class_refused is not refused by name: $NARROW_CLASS_REFUSAL"
+  status=1
+fi
 prove_mutation "class on a union holding a generic class is a BUG, not a refusal by name" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   '      if meta.nil? && t1.is_a?(UnionType) && t1.as(UnionType).union_types.any? { |member| member.is_a?(GenericClassType) }' '      if false' -- \

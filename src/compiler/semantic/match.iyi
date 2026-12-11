@@ -1,12 +1,12 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NilLiteral, NumberLiteral, ProcNotation, Splat, Yield}
+import compiler/syntax/ast::{ASTNode, Call, Def, Generic, Metaclass, NilLiteral, NumberLiteral, ProcNotation, Splat, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{GenericClassType, MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/lookup::{LookupError}
-import compiler/types/types::{GenericInstanceType, NamedArgumentType}
+import compiler/types/types::{GenericInstanceType, NamedArgumentType, VirtualMetaclassType}
 
 # The name, argument types, named arguments and block of a call: the hosted
 # CallSignature (record in method_lookup.cr). It lives here, not in
@@ -58,8 +58,15 @@ end
 pub class MatchAttempt
   getter match : Match?
   getter error : String?
+  # The error ends the lookup instead of passing to the next def: hosted raises it as soon as the restriction is
+  # evaluated (a path to a private or unexported item, restrictions.cr 923-975 raise_undefined_constant).
+  getter hard : Bool
 
-  def initialize(@match : Match?, @error : String?)
+  def initialize(@match : Match?, @error : String?, @hard : Bool = false)
+  end
+
+  def self.hard(message : String) : MatchAttempt
+    MatchAttempt.new(nil, message, true)
   end
 
   def self.none : MatchAttempt
@@ -223,7 +230,7 @@ pub class CallMatch
       if written && FreeBindings.mentions?(written.as(ASTNode), match_free)
         answer = ArgRestriction.restrict_argument(ts, defining, written.as(ASTNode), arg_type, owner, match_free, bound, self_type)
         if answer.error
-          return MatchAttempt.failed(answer.error.to_s)
+          return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, written.as(ASTNode), arg_type)
         end
         return MatchAttempt.none if answer.type.nil?
         matched << answer.type.as(Type)
@@ -235,7 +242,7 @@ pub class CallMatch
       end
       restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound, self_type)
       if restriction.error
-        return MatchAttempt.failed(restriction.error.to_s)
+        return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, written, arg_type)
       end
       allowed = restriction.type
       if allowed.nil?
@@ -325,7 +332,7 @@ pub class CallMatch
         mandatory[index] = true
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
         if restriction.error
-          return MatchAttempt.failed(restriction.error.to_s)
+          return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, definition.args[index].restriction, named_arg.type)
         end
         allowed = restriction.type
         value = named_arg.type
@@ -358,6 +365,20 @@ pub class CallMatch
       is_splat = splat && k == splat.as(Int32)
       if !is_splat && !mandatory[k] && definition.args[k].default_value.nil?
         return MatchAttempt.none
+      end
+      k += 1
+    end
+
+    # A parameter left to its default is assigned through its restriction (hosted default_arguments.cr 186-192,
+    # AssignWithRestriction), which evaluates the restriction: a path to a private or unexported item there is
+    # hosted's error for the call.
+    k = 0
+    while k < count
+      if !mandatory[k] && !(splat && k == splat.as(Int32)) && definition.args[k].default_value && definition.args[k].restriction
+        defaulted = ArgRestriction.of_bound(ts, defining, definition.args[k], owner, bound, self_type)
+        if (message = defaulted.error) && CallMatch.private_path_message?(message.to_s)
+          return MatchAttempt.hard(message.to_s)
+        end
       end
       k += 1
     end
@@ -424,6 +445,40 @@ pub class CallMatch
     # treats a partial number match as compatible, which sets cover_all.
     exact = true if signature.autocast_nodes
     MatchAttempt.matched(Match.new(definition, matched, owner, defining, exact, named_matched, declared, bound))
+  end
+
+  # The failure of a restriction that does not resolve for an argument of type *arg_type*. A path to a private or
+  # unexported item is hosted's error for the call, not a def that does not match, wherever hosted evaluates it:
+  # a path, a union's members, a generic's arguments when the argument is an instance of that generic, a
+  # metaclass's instance when the argument is a metaclass (restrictions.cr 923-975, 1135-1150, 1601-1638). Any
+  # other failure is the def's own, and the lookup goes on to the next def.
+  def self.restriction_failure(ts : TypeSystem, defining : ModuleType, owner : Type, message : String, written : ASTNode?, arg_type : Type) : MatchAttempt
+    if CallMatch.private_path_message?(message) && CallMatch.evaluates_restriction?(ts, defining, owner, written, arg_type)
+      return MatchAttempt.hard(message)
+    end
+    MatchAttempt.failed(message)
+  end
+
+  # The refusal of a path to a private item (`private constant A::Inn referenced`) or to an item a module unit does
+  # not export (Iyi.iyi_not_exported).
+  def self.private_path_message?(message : String) : Bool
+    message.starts_with?("private constant ") || message.includes?(" does not export ")
+  end
+
+  # Whether hosted's restrict of an argument of type *arg_type* evaluates the restriction *written* down to its paths.
+  def self.evaluates_restriction?(ts : TypeSystem, defining : ModuleType, owner : Type, written : ASTNode?, arg_type : Type) : Bool
+    node = written
+    return true if node.nil?
+    if node.is_a?(Generic)
+      return false unless arg_type.is_a?(GenericInstanceType)
+      base = ArgRestriction.lookup_bound(ts, defining, node.as(Generic).name, owner, nil)
+      return false if base.is_a?(LookupError)
+      return arg_type.as(GenericInstanceType).generic_type.object_id == base.as(Type).object_id
+    end
+    if node.is_a?(Metaclass)
+      return arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
+    end
+    true
   end
 
   # The restriction of a splat parameter, nil when it has none.

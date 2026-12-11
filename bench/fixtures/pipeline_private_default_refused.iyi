@@ -1,0 +1,12 @@
+# A parameter left to its default is assigned through its restriction, which hosted evaluates, so a private type
+# there refuses the call (hosted default_arguments.cr AssignWithRestriction); the port refuses with hosted's sentence.
+class Shelf
+  private class Inn
+  end
+end
+
+def opt(x : Int32, k : Shelf::Inn? = nil) : Int32
+  x
+end
+
+puts opt(1)

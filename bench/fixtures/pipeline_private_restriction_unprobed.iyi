@@ -1,6 +1,8 @@
 # A def whose restriction names a private type is not probed (hosted definition_typing.cr resolves it with
 # lookup_type?, which answers nil for a private path), so an uncalled def, or an overload a call does not select,
-# leaves the program building as hosted builds it.
+# leaves the program building as hosted builds it. A call evaluates such a restriction only where hosted's restrict
+# reaches the path: not a generic's arguments for an argument that is no instance of it, not a metaclass's instance
+# for an argument that is no metaclass, and not the default of a def the call does not select.
 class Shelf
   private class Inn
     def inner : Int32
@@ -29,5 +31,32 @@ def nested(x : Array(Shelf::Inn)) : Int32
   3
 end
 
+def wrap(x : Array(Shelf::Inn)) : Int32
+  1
+end
+
+def wrap(x : String) : Int32
+  2
+end
+
+def opt(x : Int32, k : Shelf::Inn? = nil) : Int32
+  x
+end
+
+def opt(x : String) : Int32
+  4
+end
+
+def meta(x : Shelf::Inn.class) : Int32
+  1
+end
+
+def meta(x) : Int32
+  5
+end
+
 puts pick(5)
+puts wrap("s")
+puts opt("s")
+puts meta(5)
 puts Shelf.make

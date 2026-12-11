@@ -1,0 +1,14 @@
+# An implementation free variable U the requirement does not map, beside the requirement's own U: hosted compares the
+# two stand-ins by identity, the port by name, so the port refuses it by name (hosted refuses: "not U").
+trait Mapper
+  abstract def map(x : U) : U forall U
+end
+
+struct Ints
+end
+
+impl Mapper for Ints
+  def map(x : V) : U forall V, U
+    x
+  end
+end

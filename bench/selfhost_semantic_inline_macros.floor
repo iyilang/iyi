@@ -44,7 +44,7 @@ src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/driver.iyi 263
 src/compiler/command/execute.iyi 15
 src/compiler/command/test_runner.iyi 24
-src/compiler/compiler.iyi 62
+src/compiler/compiler.iyi 66
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
@@ -207,7 +207,8 @@ src/compiler/semantic/call.iyi 25
 src/compiler/semantic/call_error.iyi 18
 src/compiler/semantic/call_nodes.iyi 4
 src/compiler/semantic/cleanup.iyi 7
-src/compiler/semantic/closures.iyi 93
+src/compiler/semantic/closured_hints.iyi 33
+src/compiler/semantic/closures.iyi 132
 src/compiler/semantic/cover.iyi 6
 src/compiler/semantic/default_arguments.iyi 17
 src/compiler/semantic/definition_typing.iyi 26
@@ -217,7 +218,7 @@ src/compiler/semantic/instance_vars.iyi 82
 src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 src/compiler/semantic/macro_bindings.iyi 11
-src/compiler/semantic/main_visitor.iyi 785
+src/compiler/semantic/main_visitor.iyi 799
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 32

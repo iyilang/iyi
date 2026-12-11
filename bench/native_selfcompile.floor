@@ -159,6 +159,7 @@ src/compiler/semantic/call.iyi verify
 src/compiler/semantic/call_error.iyi verify
 src/compiler/semantic/call_nodes.iyi verify
 src/compiler/semantic/cleanup.iyi verify
+src/compiler/semantic/closured_hints.iyi declarations
 src/compiler/semantic/closures.iyi verify
 src/compiler/semantic/cover.iyi verify
 src/compiler/semantic/default_arguments.iyi verify

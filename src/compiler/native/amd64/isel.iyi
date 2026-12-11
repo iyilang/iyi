@@ -662,12 +662,12 @@ class X64Isel
     nil
   end
 
-  # Operations on i128 not lowered here, as on aarch64: integer-to-float conversions, casts other than extensions
-  # and truncation, switches, and atomic accesses.
+  # Operations on i128 not lowered here, as on aarch64: integer-to-float conversions under Win64 (elsewhere they call
+  # the runtime helpers), casts other than extensions and truncation, switches, and atomic accesses.
   def wide_unsupported?(i : Inst) : Bool
     op = i.op
     if op == Op::SIToFP || op == Op::UIToFP
-      return i128?(i.args[0].type)
+      return i128?(i.args[0].type) && win64?
     end
     if op == Op::Trunc || op == Op::ZExt || op == Op::SExt || op == Op::PtrToInt || op == Op::IntToPtr || op == Op::BitCast || op == Op::AddrSpaceCast
       return true if i128?(i.type) && op != Op::ZExt && op != Op::SExt
@@ -1953,6 +1953,28 @@ class X64Isel
     call_wide_helper(signed ? "__iyi_native_fptosi_sat_i128" : "__iyi_native_fptoui_sat_i128", [] of Int32, value)
   end
 
+  # An i128 to a float or a double, as LLVM lowers it, through a runtime helper (compiler-rt's __floattidf and its
+  # siblings): the value travels in rdi:rsi and the result comes back in xmm0. Not under Win64 (wide_unsupported?).
+  def wide_to_fp(a : Array(Int32), bits : Int32, signed : Bool) : Int32
+    name = signed ? "__iyi_native_floattidf" : "__iyi_native_floatuntidf"
+    if bits == 32
+      name = signed ? "__iyi_native_floattisf" : "__iyi_native_floatuntisf"
+    end
+    index = symbol_index(name)
+    return fpr if failed?
+    move(phys(@desc.integer_args[0]), vop(a[0]), false)
+    move(phys(@desc.integer_args[1]), vop(a[1]), false)
+    @mf.frame.has_calls = true
+    m = xop(XOp::Call)
+    m.sym = index
+    m.call = true
+    m.clobbers = @desc.caller_saved
+    emit(m)
+    result = fpr
+    move(vop(result), phys(@desc.fp_results[0]), true)
+    result
+  end
+
   def lower_fp_binop(i : Inst) : Nil
     a = first_leaf(i.args[0])
     b = first_leaf(i.args[1])
@@ -2119,6 +2141,10 @@ class X64Isel
   def lower_int_to_fp(i : Inst, signed : Bool) : Nil
     st = i.args[0].type
     bits = i.type.bits
+    if i128?(st)
+      bind_result(i, [wide_to_fp(materialize(i.args[0]), bits, signed)])
+      return
+    end
     src = first_leaf(i.args[0])
     if signed
       bind_result(i, [convert(XOp::CvtI2F, signed_value(src, st), bits, true)])

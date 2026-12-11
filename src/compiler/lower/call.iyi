@@ -44,7 +44,7 @@ module compiler/lower/call
 # The AST node is named `Compiler::Syntax::Ast::Call` because this module is itself
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
-import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar, Def, Expressions, FunDef, Generic, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf}
+import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar, Def, Expressions, FunDef, Generic, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/foundation/location::{Location}
 import compiler/ir/function::{Function, Global, TlsModel}
@@ -95,19 +95,38 @@ pub def literal_body?(low : Lowerer, body : ASTNode) : Bool
     body = expanded.as(ASTNode)
   end
   body.is_a?(Nop) || body.is_a?(NilLiteral) || body.is_a?(BoolLiteral) || body.is_a?(NumberLiteral) || body.is_a?(CharLiteral) ||
-    body.is_a?(StringLiteral) || body.is_a?(SymbolLiteral) || (body.is_a?(SizeOf) && folded_size_of?(low, body.as(SizeOf)))
+    body.is_a?(StringLiteral) || body.is_a?(SymbolLiteral) || (body.is_a?(SizeOf) && folded_size_of?(low, body.as(SizeOf))) ||
+    (body.is_a?(AlignOf) && folded_layout_of?(low, body.as(AlignOf).exp)) ||
+    (body.is_a?(InstanceSizeOf) && folded_instance_layout_of?(low, body.as(InstanceSizeOf).exp)) ||
+    (body.is_a?(InstanceAlignOf) && folded_instance_layout_of?(low, body.as(InstanceAlignOf).exp))
 end
 
 # Whether hosted typing folds this `sizeof` to an Int32 literal (main_visitor.cr:3231-3259): its operand has a type
 # and is not a `typeof`, a module, or an abstract struct.
 pub def folded_size_of?(low : Lowerer, node : SizeOf) : Bool
-  measured = low.analysed.type_of?(node.exp)
+  folded_layout_of?(low, node.exp)
+end
+
+# The fold condition `sizeof` and `alignof` share (hosted visit_size_or_align_of).
+pub def folded_layout_of?(low : Lowerer, exp : ASTNode) : Bool
+  measured = low.analysed.type_of?(exp)
   return false if measured.nil?
   type = measured.as(Type)
   # Hosted `module?` is true for module types only (types.cr: NonGenericModuleType, GenericModuleType,
   # GenericModuleInstanceType); the port's ModuleType answers true for classes too.
   hosted_module = type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleType) || type.is_a?(GenericModuleInstanceType)
-  !(node.exp.is_a?(TypeOf) || hosted_module || (type.abstract? && type.struct?))
+  !(exp.is_a?(TypeOf) || hosted_module || (type.abstract? && type.struct?))
+end
+
+# Whether hosted typing folds an `instance_sizeof` or `instance_alignof` (main_visitor.cr:3261-3287,
+# visit_instance_size_or_align_of): its operand is typed as a class (devirtualized; hosted `class?` is true for any
+# ClassType, the port's only for a class that is not a struct, and structs are excluded either way), not a metaclass,
+# not a struct, and is not a `typeof`.
+pub def folded_instance_layout_of?(low : Lowerer, exp : ASTNode) : Bool
+  measured = low.analysed.type_of?(exp)
+  return false if measured.nil?
+  type = measured.as(Type)
+  type.devirtualize.class? && !TypeQueries.metaclass?(type) && !type.struct? && !exp.is_a?(TypeOf)
 end
 
 # Whether the analysed types decide a type test: true when the object's type is what the test narrows it to,

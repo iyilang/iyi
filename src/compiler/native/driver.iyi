@@ -41,7 +41,9 @@ def runtime_helper?(name : String) : Bool
   name == "__iyi_native_memcpy" || name == "__iyi_native_memmove" || name == "__iyi_native_memset" ||
     name == "__iyi_native_udivti3" || name == "__iyi_native_umodti3" ||
     name == "__iyi_native_divti3" || name == "__iyi_native_modti3" ||
-    name == "__iyi_native_fptosi_sat_i128" || name == "__iyi_native_fptoui_sat_i128"
+    name == "__iyi_native_fptosi_sat_i128" || name == "__iyi_native_fptoui_sat_i128" ||
+    name == "__iyi_native_floattidf" || name == "__iyi_native_floatuntidf" ||
+    name == "__iyi_native_floattisf" || name == "__iyi_native_floatuntisf"
 end
 
 # The helpers are entered in the symbol table before any function is selected, because selection asks for their
@@ -120,6 +122,12 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
   ["__iyi_native_memcpy", "__iyi_native_memmove", "__iyi_native_memset",
    "__iyi_native_fptosi_sat_i128", "__iyi_native_fptoui_sat_i128",
    "__iyi_native_udivti3", "__iyi_native_umodti3", "__iyi_native_divti3", "__iyi_native_modti3"].each do |helper|
+    next if table[helper]?
+    table[helper] = obj.symbols.size
+    obj.symbols << Symbol.new(helper, SymbolKind::Undefined, SymbolBinding::Global)
+  end
+  # The 128-bit integer-to-float helpers (x86_64 isel wide_to_fp) come after the others, whose indices stay.
+  ["__iyi_native_floattidf", "__iyi_native_floatuntidf", "__iyi_native_floattisf", "__iyi_native_floatuntisf"].each do |helper|
     next if table[helper]?
     table[helper] = obj.symbols.size
     obj.symbols << Symbol.new(helper, SymbolKind::Undefined, SymbolBinding::Global)

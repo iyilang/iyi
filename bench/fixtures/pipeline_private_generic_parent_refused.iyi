@@ -1,0 +1,20 @@
+# A generic restriction whose argument is a private type's path, called with a subclass of an instance of that
+# generic: hosted walks the argument's parents to `Array(Int32)` and evaluates the path there, so it raises rather
+# than trying the next overload; the port refuses with hosted's sentence (SmallGroupsReview g12).
+class Shelf
+  private class Inn
+  end
+end
+
+class Ints < Array(Int32)
+end
+
+def pick(x : Array(Shelf::Inn)) : String
+  "P"
+end
+
+def pick(x) : String
+  "U"
+end
+
+puts pick(Ints.new)

@@ -2040,10 +2040,13 @@ else
   host_limited "selfhost_pipeline: pipeline_block_free_nilable's run checks need a host that runs the programs it builds"
 fi
 # A call that evaluates a private type's path in an overload's restriction (pipeline_private_restriction_refused) or in
-# a defaulted parameter's (pipeline_private_default_refused) is refused with hosted's sentence, although another
+# a defaulted parameter's (pipeline_private_default_refused), in a restricted splat's elements
+# (pipeline_private_splat_refused), or in a generic's arguments for a subclass of one of its instances
+# (pipeline_private_generic_parent_refused) is refused with hosted's sentence, although another
 # overload would match: hosted raises at the path (restrictions.cr 923-975), it does not try the next def.
 PRIVATE_RESTRICTION_REFUSAL="private constant Shelf::Inn referenced"
-for stem in pipeline_private_restriction_refused pipeline_private_default_refused; do
+for stem in pipeline_private_restriction_refused pipeline_private_default_refused pipeline_private_splat_refused \
+  pipeline_private_generic_parent_refused; do
   if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
      ! grep -Fq -- "$PRIVATE_RESTRICTION_REFUSAL" "$WORK/$stem.hosted.log"; then
     echo "  FAIL: hosted does not refuse $stem with: $PRIVATE_RESTRICTION_REFUSAL"
@@ -2060,13 +2063,22 @@ prove_mutation "a private path in an overload's restriction passes the call to t
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          return Matches.new([] of Match, false, error) if attempt.hard' '          nil' -- \
   refuses_with_mutation_check pipeline_private_restriction_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a private path in a restricted splat's element restriction passes the call to the next overload" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '            return CallMatch.restriction_failure(ts, defining, owner, allowed_found.error.to_s, splat_restriction, element)' \
+  '            return MatchAttempt.failed(allowed_found.error.to_s)' -- \
+  refuses_with_mutation_check pipeline_private_splat_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a generic restriction's arguments are evaluated only for an instance of it, not for its subclass" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    parents.any? { |parent| CallMatch.instance_of_generic?(parent, base, seen) }' '    false' -- \
+  refuses_with_mutation_check pipeline_private_generic_parent_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a defaulted parameter's restriction is not evaluated" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '        if (message = defaulted.error) && CallMatch.private_path_message?(message.to_s)' '        if (message = defaulted.error) && false' -- \
   refuses_with_mutation_check pipeline_private_default_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a generic restriction's private argument is evaluated for an argument that is no instance of it" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '      return false unless arg_type.is_a?(GenericInstanceType)' '      return true unless arg_type.is_a?(GenericInstanceType)' -- \
+  '      return CallMatch.instance_of_generic?(arg_type.devirtualize, base.as(Type), Set(UInt64).new)' '      return true' -- \
   builds_mutation_check pipeline_private_restriction_unprobed "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a metaclass restriction's private instance is evaluated for an argument that is no metaclass" \
   "$REPO/src/compiler/semantic/match.iyi" \

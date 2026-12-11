@@ -321,7 +321,7 @@ end
 - The port names and instantiates these as hosted does, under the identical-output rule, so it prints the same. It types each file's def and each file's program instance apart, as hosted does (`MainVisitor#instance_key` names the file of each), so only the shared name is copied (`bench/fixtures/pipeline_private_default_program.iyi`, which is not run for that reason).
 - To fix in hosted first: name the program instance with its def's file as the file's instance is named (or keep the forwarded call's match owner the file's scope), then drop this copy from the port (`MainVisitor#instantiate_call_target`, `SemanticProgram#forget_private_def_scope`).
 
-### Two calls that reach a private type's path and still build (the port accepts what hosted refuses; open)
+### Two calls that reach a private type's path and still build (closed by small-groups-2: both refuse as hosted does)
 
 Hosted raises `private constant A::Inn referenced` as soon as a call's restriction evaluates a path to a private type
 (restrictions.cr 923-975), and it does not try the next overload. The port does the same (`CallMatch.restriction_failure`,

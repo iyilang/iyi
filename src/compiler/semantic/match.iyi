@@ -295,7 +295,7 @@ pub class CallMatch
         if element_restriction
           allowed_found = ArgRestriction.of_bound(ts, defining, definition.args[splat.as(Int32)], owner, bound, self_type)
           if allowed_found.error
-            return MatchAttempt.failed(allowed_found.error.to_s)
+            return CallMatch.restriction_failure(ts, defining, owner, allowed_found.error.to_s, splat_restriction, element)
           end
           allowed = allowed_found.type
           if allowed
@@ -470,15 +470,29 @@ pub class CallMatch
     node = written
     return true if node.nil?
     if node.is_a?(Generic)
-      return false unless arg_type.is_a?(GenericInstanceType)
       base = ArgRestriction.lookup_bound(ts, defining, node.as(Generic).name, owner, nil)
       return false if base.is_a?(LookupError)
-      return arg_type.as(GenericInstanceType).generic_type.object_id == base.as(Type).object_id
+      return CallMatch.instance_of_generic?(arg_type.devirtualize, base.as(Type), Set(UInt64).new)
     end
     if node.is_a?(Metaclass)
       return arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
     end
     true
+  end
+
+  # Whether *type* or one of its ancestors is an instance of the generic *base*: hosted's restrict of an argument by a
+  # generic walks the argument's parents to the instance (`MyArr < Array(Int32)` against `Array(...)`).
+  def self.instance_of_generic?(type : Type, base : Type, seen : Set(UInt64)) : Bool
+    return false if seen.includes?(type.object_id)
+    seen.add(type.object_id)
+    return true if type.is_a?(GenericInstanceType) && type.as(GenericInstanceType).generic_type.object_id == base.object_id
+    parents = [] of Type
+    if type.is_a?(ModuleType)
+      parents = type.as(ModuleType).parents
+    elsif type.is_a?(GenericInstanceType)
+      parents = type.as(GenericInstanceType).parents
+    end
+    parents.any? { |parent| CallMatch.instance_of_generic?(parent, base, seen) }
   end
 
   # The restriction of a splat parameter, nil when it has none.

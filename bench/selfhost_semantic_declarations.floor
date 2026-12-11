@@ -102,7 +102,7 @@ src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
 src/compiler/lower/cond.iyi 3
 src/compiler/lower/const.iyi 64
-src/compiler/lower/context.iyi 178
+src/compiler/lower/context.iyi 180
 src/compiler/lower/ensure.iyi 13
 src/compiler/lower/fun.iyi 46
 src/compiler/lower/gc_table.iyi 8
@@ -221,7 +221,7 @@ src/compiler/semantic/method_lookup.iyi 33
 src/compiler/semantic/new.iyi 17
 src/compiler/semantic/normalizer.iyi 69
 src/compiler/semantic/recursive_struct_checker.iyi 11
-src/compiler/semantic/restrictions.iyi 54
+src/compiler/semantic/restrictions.iyi 55
 src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
@@ -270,7 +270,7 @@ src/compiler/types/rendering.iyi 8
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 20
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 291
+src/compiler/types/types.iyi 294
 src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 108
 src/iyi/atomic.iyi 11

@@ -1,0 +1,30 @@
+# Hosted resolves an alias of a union merged (type_lookup.cr:222-234): RedefAB is RedefTy+, which
+# VirtualType#restriction_of? finds as strict as RedefC both ways, so `redef_take(t : RedefC)` replaces
+# `redef_take(t : RedefAB)` and a RedefTy+ argument is refused against RedefC alone.
+abstract class RedefTy
+end
+
+class RedefA < RedefTy
+end
+
+class RedefB < RedefTy
+end
+
+class RedefC < RedefTy
+end
+
+alias RedefAB = RedefA | RedefB
+
+def redef_pick(n : Int32) : RedefTy
+  n > 5 ? RedefA.new : (n > 2 ? RedefB.new : RedefC.new)
+end
+
+def redef_take(t : RedefAB) : Int32
+  1
+end
+
+def redef_take(t : RedefC) : Int32
+  2
+end
+
+puts redef_take(redef_pick(7))

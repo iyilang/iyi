@@ -15,6 +15,22 @@
 
 ### Added
 
+- **An x86_64 Linux program the self-hosted compiler builds may call any C,
+  and then links libc, as Go links a cgo program** (decided by the owner,
+  2026-12-08). A program whose C stays inside the C subset, or that calls
+  none, is still the static executable that loads nothing. One that calls a
+  C function outside the subset, or whose libs name a library such as
+  `@[Link("sqlite3")]`, is linked with glibc by the host's C compiler
+  (`$CC` or `cc`), as the hosted compiler links every Linux program, and
+  its threads are glibc's. `IyiThread.program_calls_c?` now answers as
+  the hosted compiler does, so a program that calls only subset C starts
+  its threads through `pthread_create` too; the subset gained the five
+  thread functions the runtime calls, a raw clone, so that program stays
+  static. A program that calls a `pthread_` function itself links glibc.
+  A lib's `ldflags:` go on the link line, split into words as the shell
+  splits them; one that asks the shell for more (an expansion, a pipe) is
+  refused by name. `pkg_config:` is still refused.
+
 - **The self-hosted compiler lowers checked multiplication of signed and
   unsigned integers.** It follows the hosted compiler's overflow checks and
   allows a negative result at the signed minimum; constant operands fold as
@@ -1026,6 +1042,11 @@
   sections 4i, 4i-c).
 
 ### Changed
+
+- **Unchanged upstream source files are materialized from a pin.** `make`
+  puts missing files listed in `crystal-upstream.lock` in place before building.
+  Git ignores those files; run `scripts/crystal-upstream.sh adopt path/to/file`
+  to bring an edited file into the repository.
 
 - **The body-typing checks run as three independently runnable gates.**
   The second gate's checks and mutation proofs are split between parts 2
@@ -2805,20 +2826,25 @@
   literal the test becomes; lowering now does the same
   (`bench/fixtures/lower_responds_receiver.iyi`). Found while reviewing
   #281.
-- **Stage one refuses `responds_to?` of a union or virtual receiver whose
-  types answer differently.** Lowering answered such a test from the
-  static type alone: `false` for every union, and the base class's answer
-  for a virtual receiver whose subclass alone has the method, so the
-  program linked and gave the wrong answer. The hosted compiler folds the
-  test only when every run-time type answers alike and otherwise matches
-  the type id at run time (`codegen.cr`, `codegen_type_filter`). Lowering
-  now folds the alike cases the same way
+- **Stage one tests `responds_to?` of a union or virtual receiver whose
+  types answer differently as the hosted compiler does.** Lowering
+  answered such a test from the static type alone: `false` for every
+  union, and the base class's answer for a virtual receiver whose subclass
+  alone has the method, so the program linked and gave the wrong answer.
+  The hosted compiler folds the test only when every run-time type answers
+  alike and otherwise matches the type id at run time (`codegen.cr`,
+  `codegen_type_filter`), and narrows the variable it tests to the types
+  that answer. Lowering now folds the alike cases the same way
   (`bench/fixtures/lower_responds_union.iyi`, the hosted module function
-  for function) and refuses the others by name
-  (`bench/fixtures/responds_union_refuse.iyi`,
-  `responds_virtual_refuse.iyi`); the lowering-core gate holds three
-  broken copies, the old fold among them. The run-time test itself is not
-  ported (`src/compiler/lower/NEEDS.md`).
+  for function) and matches the others at run time, and the typer narrows
+  the variable, so `x.only_a` under `if x.responds_to?(:only_a)` builds
+  (`bench/fixtures/lower_responds_runtime_union.iyi`,
+  `lower_responds_runtime_virtual.iyi`); the lowering-core gate holds
+  broken copies of the fold, the run-time match and the narrowing. A method
+  an included module gives, or a generic instance's generic defines, now
+  answers as it does for a call (`lower_responds_runtime_module.iyi`), and
+  an `&&` that a `responds_to?` decides no longer lowers the branch it never
+  takes (`lower_responds_and_else.iyi`).
 - **A yield in a def that also captures or forwards its block calls the
   captured proc** (#282, @jwaldrip). The port refused such a yield ("yield
   with no block in scope"). As in the hosted `visit(Yield)`, the yield is

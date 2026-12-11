@@ -1,6 +1,6 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NilLiteral, NumberLiteral, ProcNotation, Splat, Yield}
+import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NilLiteral, NumberLiteral, ProcNotation, Splat, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{GenericClassType, MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
@@ -156,6 +156,12 @@ pub class CallMatch
     if splat && definition.args[splat.as(Int32)].name.empty? && given > prefix
       return MatchAttempt.none
     end
+    # Hosted method_lookup.cr:293-299: a restricted splat (other than a
+    # `*Splat` restriction) takes at least one argument, so zero splatted
+    # arguments do not match.
+    if splat && splat_restriction && !splat_restriction.is_a?(Splat) && given - prefix == 0
+      return MatchAttempt.none
+    end
     splat_types = [] of Type
     if splat
       si = prefix
@@ -243,13 +249,21 @@ pub class CallMatch
       if allowed.nil?
         matched << arg_type
       else
-        restricted = ts.restrict(arg_type, allowed.as(Type))
+        if written.is_a?(Union)
+          alternatives = ArgRestriction.restrict_alternatives(ts, defining, written.as(Union), arg_type, owner, bound)
+          return MatchAttempt.failed(alternatives.error.to_s) if alternatives.error
+          restricted = alternatives.type
+        else
+          restricted = ts.restrict(arg_type, allowed.as(Type))
+        end
         restricted = allowed.as(Type) if arg_type.is_a?(NoReturnType)
         # Hosted GenericInstanceType#restrict compares each type argument against
         # its written restriction (iyi/semantic/restrictions.cr:1185-1277).
         # The literal itself retains its inferred element type.
-        if restricted.nil? && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
-          generic_match = ArgRestriction.restrict_argument(ts, defining, written.as(Generic), arg_type, owner, match_free, bound, self_type)
+        # A type that is no instance of the written generic meets it through its parents (restrictions.cr 1006-1013):
+        # `x : Named(V)` in Hold(V) takes a Kid that includes Named(Int32) for Hold(Int32).
+        if restricted.nil? && written.is_a?(Generic)
+          generic_match = ArgRestriction.restrict_generic_or_parents(ts, defining, written.as(Generic), arg_type, owner, match_free, bound, self_type)
           return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
           restricted = generic_match.type
         end

@@ -167,6 +167,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Put crystal-upstream files in place
+        run: sh scripts/crystal-upstream.sh
+
+      - name: Check crystal-upstream lock
+        run: if [ -f crystal-upstream.lock ]; then sh scripts/crystal-upstream.sh check; fi
+
+      - name: Exercise crystal-upstream
+        run: bash bench/crystal_upstream_exercise.sh
+
       # iyi is a permanent fork, so Crystal's name standing in for iyi's is a
       # defect and not a detail. Both layers: a tree that should have been
       # renamed, and a name left inside a file that was otherwise cut over.
@@ -3229,6 +3238,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Put crystal-upstream files in place
+        run: sh scripts/crystal-upstream.sh
+
       # Crystal's compiler to bootstrap, coreutils for the gates' `timeout`,
       # pkgconf so `-Dgc_boehm` finds brew's bdw-gc (which already arrives
       # beside Crystal's compiler). brew's llvm is not asked for: the
@@ -5711,6 +5723,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # The workflow's `GIT_CONFIG_COUNT` does not reach this job's git:
+      # 20.04 ships git 2.25.1, and that variable arrived in 2.31. So git
+      # refused the checkout here ("detected dubious ownership"), the
+      # Makefile's reads of the commit and SOURCE_DATE_EPOCH came back
+      # empty, and the tarball named no commit (`IYI_CONFIG_BUILD_COMMIT=""`
+      # in this job's build lines on master). Nothing stopped, because
+      # nothing here needed git's answer. `scripts/crystal-upstream.sh`
+      # does: it asks git which files the checkout tracks before it puts
+      # Crystal's unchanged files in place, and `make` stops when git
+      # refuses. The global config is where a git this old reads
+      # `safe.directory`.
+      - name: Let the floor's git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       # The tarball's LLVM is the static minimal one, built by
       # `scripts/build-static-llvm.sh` — Crystal's own recipe (0.6.0's
       # Learned entry, collected), but built `Release` rather than
@@ -6104,6 +6130,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Put crystal-upstream files in place
+        run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
@@ -6154,14 +6182,18 @@ jobs:
   # The body-typing gate is split into four and the calls gate into two. A
   # weight is a gate's largest share of any host's limit, so one deal holds
   # on three hosts. By the median-runner seconds in bench/selfhost_gates.weights,
-  # each host's lanes, before setup, the largest shard takes 53 of 90 minutes
-  # on Linux, 84 of 150 on Windows and 56 of 120 on darwin.
+  # each host's lanes, before setup, the largest shard takes 76 minutes on
+  # Linux, 102 of 150 on Windows and 59 of 120 on darwin. On Linux and Windows
+  # that shard is the pipeline gate alone. Linux's limit is 180 because its
+  # runners differ: a build step the median runner does in 53 s took the
+  # slowest 102 s, and at 1.92 times the median that shard needs 149 minutes
+  # with its setup. At 90, a slow runner ended any shard of 45 minutes or more.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -6175,6 +6207,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Put crystal-upstream files in place
+        run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal

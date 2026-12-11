@@ -118,6 +118,11 @@ pub abstract class Type
     self
   end
 
+  # A virtual type (VirtualType, types.iyi) says yes; every other type no.
+  def virtual? : Bool
+    false
+  end
+
   # The generic a generic instance was made from (GenericInstanceType, types.iyi); nil for
   # every other type.
   def generic_base : Type?
@@ -202,10 +207,11 @@ pub abstract class Type
   end
 
   # The facts a site expanded while the declarations are read (a type body, a constant's value) has of this
-  # type. Its constants, methods and instance variables are not all declared yet, so none; a generic type
-  # gives its name without generic arguments.
-  def macro_name_facts : MacroTypeFacts?
-    nil
+  # type. Its constants, methods and instance variables are not all declared yet, so none; the type itself
+  # answers `<`, `<=` and `nilable?` (MacroTypeKeys), and a generic type gives its name without generic
+  # arguments.
+  def macro_name_facts : MacroTypeFacts
+    MacroTypeKeys.keyed(self, MacroTypeFacts.new)
   end
 
   # The name this type takes inside a union. The hosted printer devirtualizes
@@ -342,6 +348,83 @@ pub abstract class Type
   def implements?(other : Type) : Bool
     subtype_of?(other)
   end
+
+  # The macro engine's TypeNode comparisons (hosted macros/methods.cr:2536-2556) ask hosted's
+  # Type#implements? (types.cr:430-446), whose rules are not subtype_of?'s: a generic instance also
+  # implements what its generic does, a proc's result may widen to Nil, and a type's parents are the
+  # ones the hosted program gives it. Nil when this port cannot answer the shape as hosted does; the
+  # comparison is then refused by name. Subclasses override it as hosted's subclasses do.
+  def macro_implements?(other : Type) : Bool?
+    return true if macro_same?(other)
+    return nil unless macro_answerable?
+    macro_type_implements?(other)
+  end
+
+  # Hosted Type#implements? itself (types.cr:430-446), the `super` of every override: a union one of
+  # whose members this implements, a virtual type's base, or a parent that implements the other.
+  def macro_type_implements?(other : Type) : Bool?
+    return true if macro_same?(other)
+    return nil unless other.macro_answerable?
+    unknown = false
+    if other.is_a?(UnionType)
+      other.as(UnionType).union_types.each do |member|
+        answer = macro_implements?(member)
+        return true if answer == true
+        unknown = true if answer.nil?
+      end
+      return unknown ? nil : false
+    end
+    if base = other.macro_virtual_base
+      return macro_implements?(base)
+    end
+    macro_parents.each do |parent|
+      answer = parent.macro_implements?(other)
+      return true if answer == true
+      unknown = true if answer.nil?
+    end
+    unknown ? nil : false
+  end
+
+  # Whether two types are one type, as hosted's `==` on types is object identity: a named type by its
+  # name, a union, an instance or a virtual type by what it is made of (their overrides).
+  def macro_same?(other : Type) : Bool
+    return true if object_id == other.object_id
+    self.is_a?(ModuleType) && other.is_a?(ModuleType) && full_name == other.full_name
+  end
+
+  # The parents hosted's implements? walks (Type#parents: none for a type that is not a module).
+  def macro_parents : Array(Type)
+    [] of Type
+  end
+
+  # A virtual type's base type; nil for any other type.
+  def macro_virtual_base : Type?
+    nil
+  end
+
+  # Whether macro_implements? follows hosted's rules for this kind of type. An alias, a typedef, a type
+  # splat, an unresolved type and a generic instance's metaclass are not: their comparisons are refused.
+  # A type parameter is (hosted's has no parents, so it implements only itself), and so is a metaclass,
+  # whose parents are hosted's (its instance's superclass's metaclass, or Class).
+  def macro_answerable? : Bool
+    true
+  end
+
+  # Whether this type, a union member, a virtual type's base or one of the parents macro_implements?
+  # walks is *generic* or an instance of it: only then can it implement one of *generic*'s instances.
+  def macro_reaches_generic?(generic : Type) : Bool
+    return true if macro_same?(generic)
+    if base = generic_base
+      return true if base.macro_same?(generic)
+    end
+    if self.is_a?(UnionType)
+      return self.as(UnionType).union_types.any? { |member| member.macro_reaches_generic?(generic) }
+    end
+    if virtual_base = macro_virtual_base
+      return virtual_base.macro_reaches_generic?(generic)
+    end
+    macro_parents.any? { |parent| parent.macro_reaches_generic?(generic) }
+  end
 end
 
 pub abstract class NamedType < Type
@@ -390,6 +473,9 @@ end
 
 pub abstract class ModuleType < NamedType
   property iyi_unit : Bool = false
+  # The names this unit marked `pub` in any of their declarations (hosted ModuleType#exported_names,
+  # types.cr 1121-1128): add-only, so an unmarked reopening of a `pub` type does not take it back.
+  getter exported_names : Set(String) = Set(String).new
   getter defs : Hash(String, Array(Def))
   getter parents : Array(Type)
   getter including_types : Array(Type)
@@ -406,6 +492,10 @@ pub abstract class ModuleType < NamedType
     @instance_vars = Hash(String, MetaTypeVar).new
     @class_vars = Hash(String, MetaTypeVar).new
     @macros = Hash(String, Array(Macro)).new
+  end
+
+  def macro_parents : Array(Type)
+    @parents
   end
 
   # A class holds its superclass twice: as `superclass` and in `parents` (appended when it
@@ -580,27 +670,61 @@ pub abstract class ModuleType < NamedType
         i = i + 1
       end
       unless replaced
-        # Hosted types.cr:1138-1155, one walk: a def that is as strict as the new one both
-        # ways has the same signature and is replaced (restrictions.cr:340-347,
-        # stricter_pair_to_num {true, true} is 0); the first one the new def is strictly
-        # stricter than takes it in front.
-        yields = DeclarationOrder.yields?(a_def)
-        at = 0
-        while at < l.size
-          if DeclarationOrder.equivalent?(a_def, l[at], self, yields)
-            old = l[at]
-            a_def.previous = old
-            old.next = a_def
-            l[at] = a_def
-            replaced = true
-            break
-          end
-          break if DeclarationOrder.before?(a_def, l[at], self, yields)
-          at += 1
-        end
-        l.insert(at, a_def) unless replaced
+        place_by_strictness(l, a_def)
+        @program.note_alias_restricted(self, a_def.name) if @program.merge_hook.nil? && names_union_alias?(a_def)
       end
     end
+  end
+
+  # Hosted types.cr:1138-1155, one walk: a def that is as strict as the new one both
+  # ways has the same signature and is replaced (restrictions.cr:340-347,
+  # stricter_pair_to_num {true, true} is 0); the first one the new def is strictly
+  # stricter than takes it in front.
+  def place_by_strictness(l : Array(Def), a_def : Def) : Nil
+    yields = DeclarationOrder.yields?(a_def)
+    at = 0
+    while at < l.size
+      if DeclarationOrder.equivalent?(a_def, l[at], self, yields)
+        old = l[at]
+        a_def.previous = old
+        old.next = a_def
+        l[at] = a_def
+        return
+      end
+      break if DeclarationOrder.before?(a_def, l[at], self, yields)
+      at += 1
+    end
+    l.insert(at, a_def)
+  end
+
+  # A parameter restricted by an alias of a union (`alias AB = A | B`), directly or through aliases of it
+  # (`alias AB2 = AB`). Hosted resolves the alias merged, `A | B` under one parent being that parent's virtual type
+  # (type_lookup.cr:222-234); before the type system is installed the declaration pass can only join the members,
+  # so the def is placed again once it is (place_again).
+  def names_union_alias?(a_def : Def) : Bool
+    a_def.args.any? do |arg|
+      written = arg.restriction
+      found = written.is_a?(Path) ? @program.lookup_type_path?(written.as(Path), self) : nil
+      seen = 0
+      while found.is_a?(AliasType) && seen < 64
+        alias_type = found.as(AliasType)
+        value = alias_type.value
+        break if value.is_a?(Union)
+        scope = alias_type.namespace || @program
+        found = value.is_a?(Path) ? @program.lookup_type_path?(value.as(Path), scope.as(ModuleType)) : nil
+        seen += 1
+      end
+      found.is_a?(AliasType) && found.as(AliasType).value.is_a?(Union)
+    end
+  end
+
+  # Places the defs of a name again, in the order they were added, now that restrictions resolve as hosted's do.
+  def place_again(name : String) : Nil
+    list = @defs[name]?
+    return if list.nil?
+    survivors = list.dup
+    list.clear
+    @program.in_added_order(survivors).each { |d| place_by_strictness(list, d) }
   end
 
   def same_def_signature?(a : Def, b : Def) : Bool
@@ -1138,6 +1262,27 @@ pub class DeclarationOrder
     true
   end
 
+  # Whether a written type says one of *names*, a def's free variables, anywhere in it.
+  def self.writes_free?(node : ASTNode, names : Array(String)?) : Bool
+    return false if names.nil?
+    if node.is_a?(Path)
+      return free_flag(node.as(Path), names) == true
+    end
+    if node.is_a?(Generic)
+      return node.as(Generic).type_vars.any? { |tv| writes_free?(tv, names) }
+    end
+    if node.is_a?(Union)
+      return node.as(Union).types.any? { |tv| writes_free?(tv, names) }
+    end
+    if node.is_a?(Splat)
+      return writes_free?(node.as(Splat).exp, names)
+    end
+    if node.is_a?(Metaclass)
+      return writes_free?(node.as(Metaclass).name, names)
+    end
+    false
+  end
+
   def self.free_flag(path : Path, names : Array(String)?) : Bool?
     return nil if names.nil?
     return nil unless path.names.size == 1 && !path.global
@@ -1179,7 +1324,17 @@ pub class DeclarationOrder
         return true if second_free
         second_type = path_type(other, owner)
         return true if second_type.nil?
-        return first_type.as(Type).subtype_of?(second_type.as(Type))
+        first_found = first_type.as(Type)
+        second_found = second_type.as(Type)
+        # Hosted VirtualType#restriction_of? (restrictions.cr:1446-1449): an alias of a hierarchy union is the
+        # virtual type, a restriction of every type its base implements or that implements its base. So
+        # `def va(t : AB)` with `alias AB = A | B` and `def va(t : C)` under the same parent redefine each other.
+        if first_found.virtual?
+          base = first_found.devirtualize
+          target = second_found.virtual? ? second_found.devirtualize : second_found
+          return base.implements?(target) || target.implements?(base)
+        end
+        return first_found.subtype_of?(second_found)
       end
       if second.is_a?(Union)
         return false if first_free
@@ -1190,6 +1345,10 @@ pub class DeclarationOrder
       end
       if second.is_a?(Generic)
         return false if first_free
+        # Hosted Path#restriction_of?(Generic) (restrictions.cr 587-604) compares against `owner.lookup_type?(other)`,
+        # which a generic written with the other def's free variables (`Named(T) forall T`) does not resolve: `Kid` is
+        # then no restriction of it, and the defs keep their written order.
+        return false if writes_free?(second, second_vars)
         first_type = path_type(path, owner)
         generic_name = second.as(Generic).name
         return false if first_type.nil? || !generic_name.is_a?(Path)
@@ -1415,17 +1574,31 @@ pub class NoReturnType < NamedType
   def subtype_of?(other : Type) : Bool
     true
   end
+
+  # Hosted NoReturnType#implements? (types.cr:1771-1773): it can be assigned to any type.
+  def macro_implements?(other : Type) : Bool?
+    true
+  end
 end
 
 pub class AnnotationType < NamedType
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String)
     super(program, namespace, name)
   end
+
+  def macro_answerable? : Bool
+    false
+  end
 end
 
 pub class TypeParameterType < Type
   def initialize(program : SemanticProgram, name : String)
     super(program, nil, name)
+  end
+
+  # One generic's parameter is one type in hosted; a lookup here may make another object for it.
+  def macro_same?(other : Type) : Bool
+    object_id == other.object_id || (other.is_a?(TypeParameterType) && name == other.name)
   end
 end
 
@@ -1468,8 +1641,8 @@ pub class GenericClassType < ClassType
     "#{full_name}(#{printed.join(", ")})"
   end
 
-  def macro_name_facts : MacroTypeFacts?
-    facts = MacroTypeFacts.new
+  def macro_name_facts : MacroTypeFacts
+    facts = MacroTypeKeys.keyed(self, MacroTypeFacts.new)
     facts.bare_name = full_name
     facts
   end
@@ -1702,8 +1875,8 @@ pub class GenericModuleType < ModuleType
     "#{full_name}(#{printed.join(", ")})"
   end
 
-  def macro_name_facts : MacroTypeFacts?
-    facts = MacroTypeFacts.new
+  def macro_name_facts : MacroTypeFacts
+    facts = MacroTypeKeys.keyed(self, MacroTypeFacts.new)
     facts.bare_name = full_name
     facts
   end
@@ -1776,6 +1949,10 @@ pub class Const < NamedType
 
   def used? : Bool
     @used
+  end
+
+  def macro_answerable? : Bool
+    false
   end
 
   def pointer_read? : Bool
@@ -1870,6 +2047,10 @@ pub class AliasType < NamedType
     super(program, namespace, name)
   end
 
+  def macro_answerable? : Bool
+    false
+  end
+
   def alias? : Bool
     true
   end
@@ -1954,6 +2135,10 @@ pub class TypeDefType < NamedType
     super(program, namespace, name)
   end
 
+  def macro_answerable? : Bool
+    false
+  end
+
   def remove_typedef : Type
     @typedef.remove_typedef
   end
@@ -1968,6 +2153,26 @@ pub class UnionType < Type
   @cached_union_members : Array(String)? = nil
   @cached_union_arg : String? = nil
   @cached_union_full : String? = nil
+
+  # Hosted UnionType#implements? (types.cr:3618-3621): the same union, or every member implements it.
+  def macro_implements?(other : Type) : Bool?
+    return true if macro_same?(other)
+    unknown = false
+    @union_types.each do |member|
+      answer = member.macro_implements?(other)
+      return false if answer == false
+      unknown = true if answer.nil?
+    end
+    unknown ? nil : true
+  end
+
+  def macro_same?(other : Type) : Bool
+    return true if object_id == other.object_id
+    return false unless other.is_a?(UnionType)
+    theirs = other.as(UnionType).union_types
+    return false unless theirs.size == @union_types.size
+    @union_types.all? { |member| theirs.any? { |their| member.macro_same?(their) } }
+  end
 
   def initialize(program : SemanticProgram, @union_types : Array(Type))
     super(program, nil, "Union")
@@ -2130,6 +2335,128 @@ pub class DeriveType
       return members.map(&.printed).join(" | ")
     end
     @printed
+  end
+
+  # Hosted TypeNode#<= (macros/methods.cr:2536-2556): `self.devirtualize.implements?(other.devirtualize)`.
+  # The same type implements itself; a union implements what each of its members does
+  # (UnionType#implements?); a type implements a union one of whose members it implements;
+  # an instance implements what its generic does (GenericInstanceType#implements?, types.cr:2457).
+  def implements?(other : DeriveType) : Bool
+    return true if @printed == other.printed
+    if members = @members
+      return members.all? { |member| member.implements?(other) }
+    end
+    if alternatives = other.members
+      return alternatives.any? { |alternative| implements?(alternative) }
+    end
+    target = other.type
+    return false if target.nil? || other.generic
+    if generic = @generic
+      return generic.implements?(target.as(Type))
+    end
+    type = @type
+    return false if type.nil?
+    type.as(Type).implements?(target.as(Type))
+  end
+
+  # The made type this stands for: a named type (its virtual flag aside, as the macro comparisons
+  # devirtualize both sides); nil for a described instance, union or number.
+  def made_type : Type?
+    return nil if @generic || @members
+    @type
+  end
+
+  # The macro comparisons' question (hosted Type#implements?, types.cr:430-446). Two made types answer
+  # by hosted's rules (Type#macro_implements?). A described instance or union, which the declarations
+  # pass does not make, answers by its members and its generic; an instance it cannot compare with
+  # what is on the other side is refused (nil).
+  def macro_implements?(other : DeriveType) : Bool?
+    mine = made_type
+    theirs = other.made_type
+    return mine.macro_implements?(theirs) if mine && theirs
+    return true if macro_same?(other)
+    unknown = false
+    if members = @members
+      members.each do |member|
+        answer = member.macro_implements?(other)
+        return false if answer == false
+        unknown = true if answer.nil?
+      end
+      return unknown ? nil : true
+    end
+    if alternatives = other.members
+      alternatives.each do |alternative|
+        answer = macro_implements?(alternative)
+        return true if answer == true
+        unknown = true if answer.nil?
+      end
+      return unknown ? nil : false
+    end
+    # Only a type with an ancestor of that generic can implement one of its instances.
+    if their_generic = other.generic
+      holder = mine || @generic
+      return nil if holder.nil?
+      return false unless holder.as(Type).macro_reaches_generic?(their_generic)
+      return nil
+    end
+    return nil if theirs.nil? || theirs.generic_base
+    if generic = @generic
+      # The instance's parents are its generic's with the arguments put in; a named type it
+      # implements does not depend on them.
+      return generic.macro_implements?(theirs.as(Type))
+    end
+    nil
+  end
+
+  # Whether two are one type: two made types by Type#macro_same?, a generic that is not instantiated is
+  # never a described instance or union, and otherwise by the printed name, which a described type
+  # prints as hosted prints the type it would make.
+  def macro_same?(other : DeriveType) : Bool
+    mine = made_type
+    theirs = other.made_type
+    return mine.macro_same?(theirs) if mine && theirs
+    made = mine || theirs
+    return false if made && (made.is_a?(GenericClassType) || made.is_a?(GenericModuleType) || made.is_a?(GenericTraitType))
+    @printed == other.printed
+  end
+end
+
+# The types the macro engine's type nodes stand for, in one key space for the whole program: a node's
+# facts carry its key, and `<`, `<=`, `>`, `>=` (hosted TypeNode#interpret, macros/methods.cr:2536-2556)
+# ask the node's type about the type of the other node's key, whichever caller made that node (a
+# def's type parameter, a path, `@type`, a derive's field). A made type is keyed once; a derive's
+# described type, which is not made, gets a key of its own.
+pub class MacroTypeKeys
+  @@described = [] of DeriveType
+  @@made = Hash(UInt64, UInt64).new
+
+  # *facts* keyed for a made type, devirtualized as hosted devirtualizes both sides of the comparison.
+  def self.keyed(type : Type, facts : MacroTypeFacts) : MacroTypeFacts
+    plain = type.devirtualize
+    nil_type = type.program.nil_type
+    if known = @@made[plain.object_id]?
+      return attach(known, nil_type, facts)
+    end
+    @@described << DeriveType.plain(plain, false)
+    key = @@described.size.to_u64
+    @@made[plain.object_id] = key
+    attach(key, nil_type, facts)
+  end
+
+  # *facts* keyed for a derive's described type.
+  def self.described(described : DeriveType, nil_type : Type, facts : MacroTypeFacts) : MacroTypeFacts
+    @@described << described
+    attach(@@described.size.to_u64, nil_type, facts)
+  end
+
+  def self.attach(key : UInt64, nil_type : Type, facts : MacroTypeFacts) : MacroTypeFacts
+    mine = @@described[key.to_i32 - 1]
+    facts.type_key = key
+    facts.same = ->(other : UInt64) : Bool { mine.macro_same?(@@described[other.to_i32 - 1]) }
+    # Hosted Type#nilable? (types.cr:339-341): Nil itself, or a type Nil implements.
+    facts.nilable = DeriveType.plain(nil_type, false).macro_implements?(mine)
+    facts.implements = ->(other : UInt64) : Bool? { mine.macro_implements?(@@described[other.to_i32 - 1]) }
+    facts
   end
 end
 
@@ -2305,6 +2632,21 @@ pub class SemanticProgram < NonGenericModuleType
   # read from, which tells the runtime's defs from a program's (lower/preempt.iyi `runtime_def?`). Nil with no prelude.
   property iyi_prelude_dir : String? = nil
 
+  # Hosted Program#iyi_calls_c? (program.cr): whether code outside the prelude calls a C function, set where such a
+  # call is typed (MainVisitor#note_c_call).
+  property iyi_calls_c : Bool = false
+
+  # The first `pthread_` function code outside the prelude calls, or nil. The C subset's thread functions cover only
+  # what the runtime's own threads call, so a program that calls one itself links libc (native/driver.iyi
+  # `link_native_objects`), where they are glibc's.
+  property iyi_libc_thread_call : String? = nil
+
+  # Hosted Program#iyi_runs_c?, which answers `IyiThread.program_calls_c?` (lower.iyi `codegen_branch`): the program's
+  # own C calls. Hosted adds an imported artifact's libs; the port imports no artifact object code.
+  def iyi_runs_c? : Bool
+    @iyi_calls_c
+  end
+
   # Hosted Program#iyi_module_paths (program.cr): the module path each imported file was first named by, keyed by the
   # file's expanded name (`expanded_source`). R-3 names a module's definition by it (TopLevelVisitor#override_refusal).
   getter module_paths : Hash(String, String) = Hash(String, String).new
@@ -2355,6 +2697,15 @@ pub class SemanticProgram < NonGenericModuleType
   # The file scope of a private top-level def, nil for any other def.
   def private_def_scope(definition : Def) : FileModule?
     @private_def_scopes[definition.node_id]?
+  end
+
+  # The instance of a private top-level def that a default-argument expansion forwards to: hosted resolves that call in
+  # the def's file (lookup_matches_checking_expansion, call.cr) but instantiates it for the call's owner, which for a
+  # file's scope is the program (lookup_matches_in(FileModule) asks the program), so the instance is the program's and
+  # its name carries no file (Def#mangled_name). *instance* is that instance's clone.
+  def forget_private_def_scope(instance : Def) : Nil
+    @private_def_scopes.delete(instance.node_id)
+    nil
   end
 
   # `@[Unsafe("why")]`, first in its file: one reason, a string with something in it
@@ -2426,6 +2777,10 @@ pub class SemanticProgram < NonGenericModuleType
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
   @generated_news : Set(UInt64)
+  # The owners and names of def lists placed before an alias of a union in their restrictions could resolve as
+  # hosted's does (ModuleType#names_union_alias?); resolve_declared_types places them again.
+  @alias_placed_owners : Array(ModuleType) = [] of ModuleType
+  @alias_placed_names : Array(String) = [] of String
   # The classes define_default_new_single has completed once (by object id; a type lives as long as its
   # program): a later run finds their `new`s in place and copies only what is missing.
   @new_defaults_done : Set(UInt64)
@@ -2756,6 +3111,30 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
+  def note_alias_restricted(owner : ModuleType, name : String) : Nil
+    i = 0
+    while i < @alias_placed_owners.size
+      return if @alias_placed_owners[i].object_id == owner.object_id && @alias_placed_names[i] == name
+      i += 1
+    end
+    @alias_placed_owners << owner
+    @alias_placed_names << name
+    nil
+  end
+
+  # The defs in the order the declaration pass added them (record_def_owner keeps that order).
+  def in_added_order(defs : Array(Def)) : Array(Def)
+    wanted = Hash(UInt64, Def).new
+    defs.each { |d| wanted[d.node_id] = d }
+    ordered = [] of Def
+    @def_owners.each do |id, _|
+      if found = wanted[id]?
+        ordered << found
+      end
+    end
+    ordered
+  end
+
   def record_generated_new(definition : Def) : Nil
     keep_recorded(definition)
     @generated_news.add(definition.node_id)
@@ -2865,12 +3244,57 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
+  # Hosted TypeLookup#lookup_generic (type_lookup.cr 310): a written generic whose base is not a
+  # generic type, `Int32(String)`, raises "Int32 is not a generic type, it's a struct" where it is
+  # looked up, and TypeDeclarationVisitor#visit(Alias) looks every alias's value up. The declaration
+  # pass's lookup answers such a node with its base, so an alias nothing uses read as Int32. The
+  # message of the first such node, base before arguments and union members in order, as hosted
+  # meets them; nil when there is none.
+  def not_generic_error?(node : ASTNode, scope : ModuleType) : String?
+    if node.is_a?(Generic)
+      g = node.as(Generic)
+      if base = lookup_type_node?(g.name, scope)
+        base_type = remove_alias(base)
+        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)
+          return "#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}"
+        end
+      end
+      g.type_vars.each do |arg|
+        if message = not_generic_error?(arg, scope)
+          return message
+        end
+      end
+    elsif node.is_a?(Union)
+      node.as(Union).types.each do |member|
+        if message = not_generic_error?(member, scope)
+          return message
+        end
+      end
+    elsif node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      if inputs = notation.inputs
+        inputs.each do |input|
+          if message = not_generic_error?(input, scope)
+            return message
+          end
+        end
+      end
+      if output = notation.output
+        return not_generic_error?(output, scope)
+      end
+    end
+    nil
+  end
+
   # iyi: the declaration pass resolves a generic type node to its base only, since no type system is
   # installed while the program is declared. Installing one (TypeSystem.new) calls this to resolve the
   # lib funs again through it, in the scope and imports of the file that declared each one, so
   # `fun get(p : Pointer(Int32))` takes `Pointer(Int32)`, as the hosted pass has it.
   def resolve_declared_types : Nil
     resolve_impl_traits
+    @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }
+    @alias_placed_owners.clear
+    @alias_placed_names.clear
     saved = @current_imports
     @early_alias_sites.each do |site|
       @current_imports = site.imports
@@ -3679,7 +4103,14 @@ pub class SemanticProgram < NonGenericModuleType
       if found.is_a?(Const)
         found.as(Const).value
       elsif found.is_a?(ModuleType)
-        TypeNode.new(found.as(ModuleType).macro_scope_name)
+        # Hosted interpreter.cr:555-568: a type reads as TypeNode.new(type), which `<`, `<=` and `nilable?` ask.
+        node = TypeNode.new(found.as(ModuleType).macro_scope_name)
+        node.facts = found.as(ModuleType).macro_name_facts
+        node
+      elsif found.is_a?(NoReturnType) || found.is_a?(VoidType)
+        node = TypeNode.new(found.to_s)
+        node.facts = found.macro_name_facts
+        node
       end
     end
   end
@@ -3842,6 +4273,10 @@ end
 pub class UnresolvedType < Type
   def initialize(program : SemanticProgram, name : String)
     super(program, nil, name)
+  end
+
+  def macro_answerable? : Bool
+    false
   end
 
   def full_name : String
@@ -4303,10 +4738,29 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted top_level_visitor.cr 2622-2657: a visibility modifier applies to a def, a type, a
+  # constant, a macro or a macro call; on anything else (a `trait`, an `impl`, a `fun`) it is
+  # refused, after what it modifies is visited.
   def visit(node : VisibilityModifier) : Bool
     node.exp.visibility = node.modifier
     node.exp.accept(self)
-    false
+    exp = node.exp
+    is_private = node.modifier == Visibility::Private
+    if exp.is_a?(ClassDef) || exp.is_a?(ModuleDef) || exp.is_a?(EnumDef) || exp.is_a?(Alias) || exp.is_a?(LibDef)
+      return false if is_private
+      raise("can only use 'private' for types")
+    elsif exp.is_a?(Assign)
+      if exp.as(Assign).target.is_a?(Path)
+        return false if is_private
+        raise("can only use 'private' for constants")
+      end
+    elsif exp.is_a?(Def) || exp.is_a?(Call)
+      return false
+    elsif exp.is_a?(Macro)
+      return false if is_private
+      raise("can only use 'private' for macros")
+    end
+    raise("can't apply visibility modifier")
   end
 
   # A `require "./x"` reads that file, relative to this one, as the hosted pass
@@ -4344,10 +4798,13 @@ pub class TopLevelVisitor < Visitor
       if unit.nil?
         refuse_port("import '#{written}' names types of a file that is still being read")
       end
+      check_import_exports(unit.as(ModuleType), names)
       names.each do |name|
         found = unit.as(ModuleType).types[name]?
         if found
-          add_imported_type(name, found.as(Type))
+          # Hosted lookup_using_path_item (path_lookup.cr 195-222) skips a private match: a `pub` type its unit
+          # reopened without `pub` is imported without refusal and found by no lookup.
+          add_imported_type(name, found.as(Type)) unless found.private?
         else
           # A lowercase name is a def the file declares (`import a/b::{refuse_port}`):
           # the calls slice resolves calls to it, so the pass records it here.
@@ -4361,14 +4818,14 @@ pub class TopLevelVisitor < Visitor
       end
     end
     # `import a/b::*` brings every name the unit exports (hosted UsingDecl with no name
-    # list: UsingModule#exports? answers each `pub` name). An unexported declaration is
-    # private here (iyi_unexported?), so it stays the unit's own.
+    # list: UsingModule#exports? answers each `pub` name, exported_type?) that a lookup finds
+    # (not private, path_lookup.cr 195-222).
     if node.glob
       if unit.nil?
         refuse_port("import '#{written}::*' names types of a file that is still being read")
       end
       unit.as(ModuleType).types.each do |name, found|
-        add_imported_type(name, found) unless found.private?
+        add_imported_type(name, found) if exported_type?(unit.as(ModuleType), name, found) && !found.private?
       end
       unit.as(ModuleType).defs.each do |name, defs|
         public_defs = defs.reject { |d| d.visibility == Visibility::Private }
@@ -4377,6 +4834,50 @@ pub class TopLevelVisitor < Visitor
       unit.as(ModuleType).macros.each_key { |name| import_macro(unit.as(ModuleType), name) }
     end
     false
+  end
+
+  # Hosted Type#exported_name? (types.cr 1121-1136) for a type: a unit exports the names any of
+  # their declarations marked `pub` (record_export, an add-only set), so a later unmarked reopening
+  # of a `pub` type keeps it exported, and a `module` (never recorded) is not. Outside a unit, a
+  # type is reachable unless it is private.
+  def exported_type?(unit : ModuleType, name : String, found : Type) : Bool
+    return unit.exported_names.includes?(name) if unit.iyi_unit
+    !found.private?
+  end
+
+  # Hosted record_export (top_level_visitor.cr 681-688): `pub` on a declaration in a unit adds its
+  # name to the unit's exports.
+  def record_export(scope : ModuleType, name : String, visibility : Visibility?) : Nil
+    scope.exported_names.add(name) if scope.iyi_unit && visibility == Visibility::Public
+    nil
+  end
+
+  # Hosted visit(UsingDecl) (top_level_visitor.cr 447-465, R-2b): a selective import of names the module
+  # declares and does not mark `pub` is refused where the import is written, every such name in one
+  # sentence. A name the module does not declare at all keeps its own refusal below.
+  def check_import_exports(unit : ModuleType, names : Array(String)) : Nil
+    return unless unit.iyi_unit
+    unexported = [] of String
+    names.each do |name|
+      declared = false
+      exported = false
+      if found = unit.types[name]?
+        declared = true
+        exported = true if exported_type?(unit, name, found)
+      end
+      if defs = unit.defs[name]?
+        declared = true
+        defs.each { |d| exported = true unless d.visibility == Visibility::Private }
+      end
+      if list = unit.macros[name]?
+        declared = true
+        list.each { |item| exported = true unless iyi_unexported?(unit, item.visibility) }
+      end
+      return unless declared
+      unexported << name unless exported
+    end
+    return if unexported.empty?
+    raise("#{unit.to_s} does not export #{unexported.map { |name| "`#{name}`" }.join(", ")}. an import brings in only what a module marks `pub` — add `pub` to the declaration if it is meant to be part of the module's surface (SPEC.md R-2b)")
   end
 
   # The modules whose exported macro of each name this file imported (hosted
@@ -4651,9 +5152,12 @@ pub class TopLevelVisitor < Visitor
     if loc = node.location
       type.add_location(loc)
     end
-    if vis = node.visibility
+    # Hosted sets a type private and never back (top_level_visitor.cr 231, 653, 2351): a `pub` reopening of a
+    # type its unit first declared unmarked leaves it private.
+    if (vis = node.visibility) && !type.private?
       type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       type.visibility = Visibility::Private
     end
@@ -4921,9 +5425,12 @@ pub class TopLevelVisitor < Visitor
     if loc = node.location
       type.add_location(loc)
     end
-    if vis = node.visibility
+    # Hosted sets a type private and never back (top_level_visitor.cr 231, 653, 2351): a `pub` reopening of a
+    # type its unit first declared unmarked leaves it private.
+    if (vis = node.visibility) && !type.private?
       type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       type.visibility = Visibility::Private
     end
@@ -6411,9 +6918,12 @@ pub class TopLevelVisitor < Visitor
     if loc = node.location
       enum_type.add_location(loc)
     end
-    if vis = node.visibility
+    # Hosted sets a type private and never back (top_level_visitor.cr 231, 653, 2351): a `pub` reopening of a
+    # type its unit first declared unmarked leaves it private.
+    if (vis = node.visibility) && !enum_type.private?
       enum_type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       enum_type.visibility = Visibility::Private
     end
@@ -6859,6 +7369,7 @@ pub class TopLevelVisitor < Visitor
     if vis = node.visibility
       alias_type.visibility = vis
     end
+    record_export(scope, name, node.visibility)
     if iyi_unexported?(scope, node.visibility)
       alias_type.visibility = Visibility::Private
     end
@@ -7111,6 +7622,7 @@ pub class TopLevelVisitor < Visitor
       if vis = node.visibility
         const.visibility = vis
       end
+      record_export(scope, name, node.visibility)
       if iyi_unexported?(scope, node.visibility)
         const.visibility = Visibility::Private
       end
@@ -7399,20 +7911,15 @@ pub class TopLevelVisitor < Visitor
     nil
   end
 
-  # The types the type nodes of this file's derives stand for; a node's key is its place here.
-  @derive_types : Array(DeriveType) = [] of DeriveType
   # A generic class's parameters bound to an instance's arguments while its written superclass is
   # described (derive_superclass?); nil otherwise.
   @derive_bindings : Hash(String, DeriveType)? = nil
 
   # A type as a derive macro reads it (hosted TypeNode.new(type)): its printed name, the
-  # ancestors `.ancestors` lists, and `<=` asked of the type (derive_implements?).
+  # ancestors `.ancestors` lists, and `<`, `<=`, `nilable?` asked of the type (MacroTypeKeys).
   def derive_type_node(described : DeriveType) : ASTNode
     node = derive_named_node(described.printed, described.generic || described.type)
-    facts = node.facts.as(MacroTypeFacts)
-    @derive_types << described
-    facts.type_key = @derive_types.size.to_u64
-    facts.implements = ->(other : UInt64) : Bool { derive_implements?(described, @derive_types[other.to_i32 - 1]) }
+    MacroTypeKeys.described(described, @program.nil_type, node.facts.as(MacroTypeFacts))
     node
   end
 
@@ -7744,7 +8251,7 @@ pub class TopLevelVisitor < Visitor
       return false if holder.nil? || !holder.as(Type).implements?(generic)
       refuse_port("derive: a union of `#{described.printed}` and the generic module instance `#{target.printed}` it includes (hosted type_merge through least_common_ancestor, type_merge.cr:355-369) is not described by this front end yet")
     end
-    derive_implements?(described, target)
+    described.implements?(target)
   end
 
   # Hosted least_common_ancestor's ClassType | GenericClassInstanceType overload: a class or an
@@ -7838,28 +8345,6 @@ pub class TopLevelVisitor < Visitor
       end
     end
     true
-  end
-
-  # Hosted TypeNode#<= (macros/methods.cr:2542-2549): `self.devirtualize.implements?(other.devirtualize)`.
-  # The same type implements itself; a union implements what each of its members does
-  # (UnionType#implements?); a type implements a union one of whose members it implements;
-  # an instance implements what its generic does (GenericInstanceType#implements?, types.cr:2457).
-  def derive_implements?(described : DeriveType, other : DeriveType) : Bool
-    return true if described.printed == other.printed
-    if members = described.members
-      return members.all? { |member| derive_implements?(member, other) }
-    end
-    if alternatives = other.members
-      return alternatives.any? { |alternative| derive_implements?(described, alternative) }
-    end
-    target = other.type
-    return false if target.nil? || other.generic
-    if generic = described.generic
-      return generic.implements?(target.as(Type))
-    end
-    type = described.type
-    return false if type.nil?
-    type.as(Type).implements?(target.as(Type))
   end
 
   # Hosted derive_macro_name (2940-2952).

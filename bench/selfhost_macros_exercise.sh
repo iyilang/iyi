@@ -1821,6 +1821,46 @@ prove_mutation "TypeNode#[] ignores the index" "$METHODS" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# ArrayLiteral#sort_by is stable, as Crystal's merge sort is (macro_array_sort_by.iyi): elements whose block
+# values are equal keep their order. Moving an element past equal ones reorders "a" and "d", and "bb", "cc"
+# and "ee".
+prove_mutation "ArrayLiteral#sort_by is not stable" "$INTERP" \
+  "    return nil unless to - from >= 2 && sort_cmp(v[from + 1], v[from]) < 0" \
+  "    return nil unless to - from >= 2 && sort_cmp(v[from + 1], v[from]) <= 0" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# StringLiteral#split answers an array literal `of ::String` (macro_string_split.iyi), which its stringify prints.
+prove_mutation "StringLiteral#split drops the array's element type" "$METHODS" \
+  '        return ArrayLiteral.new(parts, Path.global("String"))' \
+  '        return ArrayLiteral.new(parts)' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# StringLiteral#split with no separator splits at Unicode whitespace too, as Crystal's Char#whitespace? does
+# (macro_string_split.iyi: U+00A0, U+2003, U+3000, U+2028).
+prove_mutation "StringLiteral#split splits at ASCII whitespace only" "$METHODS" \
+  '      space = char.ord < 128 ? char.ascii_whitespace? : Unicode.whitespace?(char)' \
+  '      space = char.ord < 128 ? char.ascii_whitespace? : false' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Integer sort_by keys compare by value at any width (macro_array_sort_by.iyi: 10 before 2^63 - 1, and the
+# UInt64 keys past Int64 last). Comparing the digits alone puts 10 first among them.
+prove_mutation "ArrayLiteral#sort_by compares integer keys by their digits" "$METHODS" \
+  '    order = if a_digits.bytesize != b_digits.bytesize' \
+  '    order = if false' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The sort_by block parameter stays bound to the last element after the call (hosted define_var;
+# macro_array_sort_by.iyi prints 2, not the 5 bound before).
+prove_mutation "ArrayLiteral#sort_by restores its block parameter" "$INTERP" \
+  '    unless name == "" || keep' \
+  '    unless name == ""' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 
 
 

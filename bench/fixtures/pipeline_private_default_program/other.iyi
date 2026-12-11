@@ -1,0 +1,8 @@
+# The required file's own private `say`, of the same parameter list as the requiring file's, with no return type.
+private def say(n : Int32, k = 1)
+  "o#{n * 10 + k}".size
+end
+
+def other_say(n : Int32)
+  say(n) + say(n, 5)
+end

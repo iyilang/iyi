@@ -412,6 +412,84 @@ else
   status=1
 fi
 
+# Hosted codegen.cr:315-316 gives `__iyi_main` the root expression's type, and the prelude's main calls it through
+# codegen_call_or_invoke with that function's own type (`call func`), not the void LibIyiMain declares. Under the iyi
+# prelude the port called it as void, so a wide root crashed at exit (--prelude empty takes another path, already
+# right; those builds run in the pipeline gate). The check builds compile_native once and, for each fixture under the
+# iyi prelude, requires the result types of __iyi_main's define and of its call in `main` to be hosted's; on a host
+# that runs its own target, each program must also run to hosted's status and output. MAIN_RET_WIDE roots have an
+# aggregate result (a seven- and a twenty-Int64 tuple, a struct, a union): the mutation must be caught on each of them.
+# MAIN_RET_VOID roots (Nil, NoReturn) have the void result the lib declares, so no mutation of the call type can show
+# there; they are held equal to hosted only.
+MAIN_RET_WIDE="lower_main_ret_tuple lower_main_ret_tuple20 lower_main_ret_struct lower_main_ret_union"
+MAIN_RET_VOID="lower_main_ret_nil lower_main_ret_noreturn"
+main_ret_type() { # main_ret_type FILE: the result type of __iyi_main's define and of its call, one per line
+  awk '/^define .*@__iyi_main\(/ { s = $0; sub(/ @__iyi_main\(.*/, "", s); sub(/^define (internal )?(iyicc )?/, "", s); print "define " s }
+       / call .*@__iyi_main\(/ { s = $0; sub(/.* call (iyicc )?/, "", s); sub(/ (\(i32, ptr\) )?@__iyi_main\(.*/, "", s); print "call " s }' "$1"
+}
+# main_ret_one NAME KIND (wide|void): 0 equal to hosted, 1 differs (NAME is added to $WORK/main-ret.caught), 2 no verdict.
+main_ret_one() {
+  local n="$1" kind="$2" fixture="$REPO_NATIVE/bench/fixtures/$1.iyi" w="$WORK/main-ret.$1"
+  if [ ! -s "$w.hosted.ll" ]; then
+    IYI_PATH="$REPO_NATIVE/src" "$IYI" build --cross-compile --target "$MAIN_RET_TARGET" --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/main-ret.$n.hosted.o" "$fixture" > "$w.hosted.log" 2>&1 || { cat "$w.hosted.log"; return 2; }
+  fi
+  IYI_PATH="$REPO_NATIVE/src" "$WORK/main-ret-cn$EXE" "$fixture" -o "$WORK_NATIVE/main-ret.$n.port.ir" --pipeline typed --prelude --emit ir --target "$MAIN_RET_TARGET" > "$w.port.log" 2>&1 || { cat "$w.port.log"; return 2; }
+  main_ret_type "$w.hosted.ll" > "$w.hosted.types"
+  main_ret_type "$w.port.ir" > "$w.port.types"
+  # Hosted: one define and one call of the same type, an aggregate for a wide root and void otherwise; a hosted module
+  # of another shape is no verdict.
+  awk -v kind="$kind" 'NR == 1 { d = $0; sub(/^define /, "", d) } NR == 2 { c = $0; sub(/^call /, "", c) }
+    END { exit !(NR == 2 && c == d && ((kind == "wide" && d ~ /^%/) || (kind == "void" && d == "void"))) }' "$w.hosted.types" ||
+    { echo "  $n: hosted __iyi_main shape: $(tr '\n' ';' < "$w.hosted.types")"; return 2; }
+  if ! cmp -s "$w.hosted.types" "$w.port.types"; then
+    echo "decisive: $n: the port's __iyi_main define/call types: $(tr '\n' ';' < "$w.port.types")"
+    echo "$n" >> "$WORK/main-ret.caught"; return 1
+  fi
+  case "$HOST_ID" in linux-x86_64|darwin-arm64) ;; *) return 0 ;; esac
+  if [ ! -f "$w.hosted.status" ]; then
+    IYI_PATH="$REPO_NATIVE/src" "$IYI" build -o "$WORK_NATIVE/main-ret.$n.hosted$EXE" "$fixture" > "$w.hosted-exe.log" 2>&1 || { cat "$w.hosted-exe.log"; return 2; }
+    local hs=0
+    "$WORK/main-ret.$n.hosted$EXE" > "$w.hosted.out" 2>&1 || hs=$?
+    echo "$hs" > "$w.hosted.status"
+  fi
+  IYI_PATH="$REPO_NATIVE/src" "$WORK/main-ret-cn$EXE" "$fixture" -o "$WORK_NATIVE/main-ret.$n.port$EXE" --pipeline typed --prelude --target "$MAIN_RET_TARGET" > "$w.port-exe.log" 2>&1 || { cat "$w.port-exe.log"; return 2; }
+  local ps=0
+  "$WORK/main-ret.$n.port$EXE" > "$w.port.out" 2>&1 || ps=$?
+  if [ "$(cat "$w.hosted.status")" != "$ps" ] || ! cmp -s "$w.hosted.out" "$w.port.out"; then
+    echo "decisive: $n: hosted status $(cat "$w.hosted.status"), port status $ps"
+    echo "$n" >> "$WORK/main-ret.caught"; return 1
+  fi
+}
+main_ret_check() {
+  local n rc verdict=0
+  : > "$WORK/main-ret.caught"
+  "$IYI" build -o "$WORK_NATIVE/main-ret-cn$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/main-ret.build.log" 2>&1 || { cat "$WORK/main-ret.build.log"; return 2; }
+  for n in $MAIN_RET_WIDE $MAIN_RET_VOID; do
+    rc=0
+    case " $MAIN_RET_WIDE " in *" $n "*) main_ret_one "$n" wide || rc=$? ;; *) main_ret_one "$n" void || rc=$? ;; esac
+    case "$rc" in 0) ;; 1) verdict=1 ;; *) return 2 ;; esac
+  done
+  return "$verdict"
+}
+MAIN_RET_TARGET=aarch64-apple-darwin
+[ "$HOST_ID" = linux-x86_64 ] && MAIN_RET_TARGET=x86_64-unknown-linux-gnu
+echo "== 2c0. Under the iyi prelude, __iyi_main is called with its own result type, as hosted"
+if main_ret_check; then
+  echo "  $MAIN_RET_WIDE $MAIN_RET_VOID: the call in main has hosted's result type; each runs to hosted's result where the host runs it"
+  if prove_mutation "a lib call to a fun the module defines takes the lib's declared type" "$REPO/src/compiler/lower/call.iyi" \
+    '      fn_type = func.as(Function).fn_type' \
+    '      fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' -- main_ret_check; then
+    for n in $MAIN_RET_WIDE; do
+      grep -qx "$n" "$WORK/main-ret.caught" || { echo "  FAIL: the declared-type mutation was not caught on $n"; status=1; }
+    done
+  else
+    status=1
+  fi
+else
+  echo "FAIL: a lower_main_ret_* __iyi_main call differs from hosted, or its program does not run to hosted's result"
+  status=1
+fi
+
 # Hosted match.cr create_match_fun_body over VirtualMetaclassType#each_concrete_type: `~match<Base+.class>` compares
 # the runtime id with the metaclass id of Base, then of each subclass depth first. The dispatch on `pick(i).klass` calls
 # it for its last (Base's) arm, so the program's status cannot tell; the module can. lower_virtual_metaclass_generic puts
@@ -490,6 +568,7 @@ recursive_untyped_check() { hosted_names_check recursive-untyped lower_recursive
 proc_union_name_check() { hosted_names_check proc-union-name lower_proc_union_name; }
 match_generic_arg_check() { hosted_names_check match-generic-arg lower_match_generic_virtual_arg; }
 inline_decided_check() { hosted_names_check inline-decided lower_inline_decided_is_a; }
+genmod_virtual_check() { hosted_names_check genmod-virtual lower_generic_module_virtual_call functions; }
 echo "== 2c2b. Hosted's return types and names: recursive declared defs, a proc literal, a ~match, a decided type test"
 if recursive_declared_check; then
   echo "  lower_recursive_declared_return: parse_if and parse_after are :If, depth stays at the declared Node+"
@@ -558,6 +637,22 @@ if inline_decided_check; then
 else
   echo "FAIL: decided type test fixture differs from hosted"
   awk 'NR<=12' "$WORK/inline-decided.err" "$WORK/inline-decided.out" "$WORK/inline-decided.build.log"
+  status=1
+fi
+# A union holding the unbound generic class sorts it by its `to_s`, `Gb(T)` (hosted union_of), so its ~match tests the
+# members in hosted's order; a generic instance's virtual metaclass devirtualizes to its own metaclass, so the classes
+# of the narrowed Base+ merge into Base+.class (an i32 local), not a union of metaclasses.
+if genmod_virtual_check; then
+  echo "  lower_generic_module_virtual_call: every function as hosted (~match member order, c:Base+.class)"
+  prove_mutation "a union sorts an unbound generic class by its bare name" "$REPO/src/compiler/types/unification.iyi" \
+    '    type.is_a?(GenericClassType) ? type.to_s : type.full_name' \
+    '    type.full_name' -- genmod_virtual_check || status=1
+  prove_mutation "a generic instance's virtual metaclass does not devirtualize to its metaclass" "$REPO/src/compiler/types/merge.iyi" \
+    '      return base.as(GenericClassInstanceType).metaclass if base.is_a?(GenericClassInstanceType)' \
+    '      nil' -- genmod_virtual_check || status=1
+else
+  echo "FAIL: generic module virtual call fixture's functions differ from hosted"
+  awk 'NR<=12' "$WORK/genmod-virtual.err" "$WORK/genmod-virtual.out" "$WORK/genmod-virtual.build.log"
   status=1
 fi
 
@@ -1490,8 +1585,8 @@ if name_owner_check lower_name_splat_owner lower_name_impl_trait lower_tuple_spl
     '    if node.type_vars.any? { |tv| tv.is_a?(Splat) }' '    if false && node.type_vars.any? { |tv| tv.is_a?(Splat) }' -- name_owner_check lower_tuple_splat_restriction || status=1
   prove_mutation "a splatted free name binds one argument, not the ones it takes" "$REPO/src/compiler/semantic/restrictions.iyi" \
     'ts.tuple_of(types[i, count]), free, bound, ts)' 'ts.tuple_of(types[i, 1]), free, bound, ts)' -- name_owner_check lower_tuple_splat_restriction || status=1
-  prove_mutation "a tuple member type implements every other" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '{ member.implements?(keyed[other.to_i32 - 1]) }' '{ true }' -- name_owner_check lower_tuple_splat_restriction || status=1
+  prove_mutation "a tuple member type implements every other" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '{ mine.macro_implements?(@@described[other.to_i32 - 1]) }' '{ true }' -- name_owner_check lower_tuple_splat_restriction || status=1
 else
   echo "FAIL: an owner-name fixture does not match the hosted module"
   status=1

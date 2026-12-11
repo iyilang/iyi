@@ -462,6 +462,11 @@ elif [ "$ran" -gt 0 ]; then
         exit 1
       }
     fi
+    (cd "$LANE_ROOT/$k/repo" && sh scripts/crystal-upstream.sh >/dev/null) || {
+      echo "FAIL: lane $k: crystal-upstream files could not be put in place"
+      lanes_gone
+      exit 1
+    }
     k=$((k + 1))
   done
   k=1

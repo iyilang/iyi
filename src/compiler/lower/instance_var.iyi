@@ -26,6 +26,7 @@ import compiler/ir/function::{Global}
 import compiler/ir/types::{IrType}
 import compiler/semantic/top_level::{ClassType, NilType, Type, MetaTypeVar}
 import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, TypeQueries, VirtualType}
+import compiler/types/indirection::{TypeIndirection}
 import compiler/syntax/ast::{ASTNode, Var}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/typer::{passed_by_value?}
@@ -188,7 +189,8 @@ end
 pub def instance_var_receiver_pointer(low : Lowerer, owner : Type, name : String, pointer : Value, st : Type) : Value?
   vars = owner_instance_vars(owner)
   return nil if vars.nil? || !vars.as(Hash(String, MetaTypeVar)).has_key?(name)
-  return nil unless instance_var_type(owner, name).full_name == st.full_name
+  # A virtual struct field is stored as the union of its concrete types (hosted remove_indirection).
+  return nil unless TypeIndirection.remove_indirection(instance_var_type(owner, name)).full_name == TypeIndirection.remove_indirection(st).full_name
   instance_var_pointer(low, owner, name, pointer)
 end
 

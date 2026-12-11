@@ -2,7 +2,8 @@
 """Compute the build-input digest (IYI_CONFIG_BUILD_INPUTS) for iyi compiler builds.
 
 Covers:
-  - sorted `path NUL sha256(content)` lines of `src/**/*.cr` and `Makefile*`
+  - sorted `path NUL sha256(content)` lines of `src/**/*.cr` (including
+    paths in crystal-upstream.lock) and `Makefile*`
   - llvm-config --version
   - bootstrap crystal --version
   - build FLAGS
@@ -33,6 +34,15 @@ def find_files(root_dir: str):
         out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL).decode("utf-8")
         lines = [line.strip() for line in out.splitlines() if line.strip()]
         if lines:
+            lock_path = os.path.join(root_dir, "crystal-upstream.lock")
+            if os.path.isfile(lock_path):
+                with open(lock_path, encoding="utf-8") as lock:
+                    for entry in lock:
+                        if entry.startswith("#"):
+                            continue
+                        _, _, path = entry.rstrip("\r\n").partition("\t")
+                        if path.startswith("src/") and path.endswith(".cr"):
+                            lines.append(path)
             return sorted(set(lines))
     except Exception:
         pass

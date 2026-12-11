@@ -115,12 +115,12 @@ bench/std_xz_exercise.iyi	passes	without generated compression fixtures
 bench/std_yaml_exercise.iyi	refused	iyi: panic: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
 bench/std_zip_exercise.iyi	refused	iyi: panic: undefined constant File::Info
 bench/std_zstd_exercise.iyi	passes	without generated compression fixtures
-bench/std_acme_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `retries`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
+bench/std_acme_exercise.iyi@linux-x86_64	passes
 bench/std_aead_exercise.iyi@linux-x86_64	passes
 bench/std_annotations_exercise.iyi@linux-x86_64	refused	iyi: panic: Flags is not an annotation
 bench/std_asn1_exercise.iyi@linux-x86_64	passes
 bench/std_atomic_exercise.iyi@linux-x86_64	passes
-bench/std_autocert_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path Generic) (hosted codegen.cr) is not ported yet
+bench/std_autocert_exercise.iyi@linux-x86_64	passes
 bench/std_base32_exercise.iyi@linux-x86_64	passes
 bench/std_base64_exercise.iyi@linux-x86_64	passes
 bench/std_benchmark_exercise.iyi@linux-x86_64	passes
@@ -131,7 +131,7 @@ bench/std_capsule_exercise.iyi@linux-x86_64	passes
 bench/std_colorize_exercise.iyi@linux-x86_64	passes
 bench/std_complex_exercise.iyi@linux-x86_64	passes
 bench/std_compress_exercise.iyi@linux-x86_64	passes	without generated compression fixtures
-bench/std_cookie_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
+bench/std_cookie_exercise.iyi@linux-x86_64	passes
 bench/std_crypto_exercise.iyi@linux-x86_64	passes
 bench/std_csv_exercise.iyi@linux-x86_64	passes
 bench/std_curve25519_exercise.iyi@linux-x86_64	passes
@@ -146,14 +146,14 @@ bench/std_env_exercise.iyi@linux-x86_64	passes
 bench/std_errno_exercise.iyi@linux-x86_64	passes
 bench/std_file_exercise.iyi@linux-x86_64	passes
 bench/std_file_utils_exercise.iyi@linux-x86_64	refused	iyi: panic: undefined constant File::Info
-bench/std_fileserver_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path Generic) (hosted codegen.cr) is not ported yet
+bench/std_fileserver_exercise.iyi@linux-x86_64	passes
 bench/std_float_exercise.iyi@linux-x86_64	passes
-bench/std_fuzz_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_fuzz_exercise.iyi:1268:14 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+bench/std_fuzz_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: constant HANDLER requires an unsupported aggregate initializer (hosted const.cr: create_initialize_const_function)
 bench/std_gc_exercise.iyi@linux-x86_64	passes
 bench/std_hpack_exercise.iyi@linux-x86_64	passes
 bench/std_hpke_exercise.iyi@linux-x86_64	passes
 bench/std_html_exercise.iyi@linux-x86_64	passes
-bench/std_http_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
+bench/std_http_exercise.iyi@linux-x86_64	refused	iyi: panic: proc literal: a nested proc, def or class inside a proc literal (hosted closure)
 bench/std_http_proxy_exercise.iyi@linux-x86_64	passes
 bench/std_idna_exercise.iyi@linux-x86_64	passes
 bench/std_indexable_exercise.iyi@linux-x86_64	passes
@@ -196,7 +196,7 @@ bench/std_semantic_version_exercise.iyi@linux-x86_64	passes
 bench/std_set_exercise.iyi@linux-x86_64	passes
 bench/std_shared_proc_exercise.iyi@linux-x86_64	passes
 bench/std_shlex_exercise.iyi@linux-x86_64	passes	without the generated shell splitting corpus
-bench/std_signal_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `got`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
+bench/std_signal_exercise.iyi@linux-x86_64	refused	iyi: panic: proc literal: a nested proc, def or class inside a proc literal (hosted closure)
 bench/std_slice_exercise.iyi@linux-x86_64	refused	iyi: panic: no overload matches 'Std::Slice::Slice.new' with types Int32, Int32
 bench/std_smtp_exercise.iyi@linux-x86_64	passes
 bench/std_sse_exercise.iyi@linux-x86_64	passes
@@ -212,9 +212,9 @@ bench/std_text_exercise.iyi@linux-x86_64	passes
 bench/std_text_scale_exercise.iyi@linux-x86_64	passes
 bench/std_time_exercise.iyi@linux-x86_64	passes
 bench/std_tls_exercise.iyi@linux-x86_64	refused	iyi: panic: expected argument #1 to 'Array(UInt8)#+' to be Array(UInt8), not Tuple(Array(UInt8), String, String, String)
-bench/std_toml_exercise.iyi@linux-x86_64	refused	Error: undefined constant T
-bench/std_tuple_exercise.iyi@linux-x86_64	refused	iyi: panic: no overload matches 'Tuple.new' with types Symbol, Symbol
-bench/std_udp_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_udp_exercise.iyi:147:5 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+bench/std_toml_exercise.iyi@linux-x86_64	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
+bench/std_tuple_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#sort_by' is not ported
+bench/std_udp_exercise.iyi@linux-x86_64	passes
 bench/std_unicode_exercise.iyi@linux-x86_64	passes
 bench/std_unit_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: super in a method of Std::Unit::Unit (hosted call.cr lookup_super_matches: only a non-generic class owner is ported)
 bench/std_uri_exercise.iyi@linux-x86_64	passes

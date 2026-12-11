@@ -2218,6 +2218,29 @@ else
   host_limited "selfhost_pipeline: pipeline_dead_lib_call's run check needs a host that runs the program it builds"
 fi
 
+# An interpolation of string literals and string constants is one literal (hosted cleanup transform(StringInterpolation)),
+# read from the pieces hosted's literal expander combined in the node's own array. The port combined them into a list
+# of its own and left the node holding the run of merged prefixes, so `"{\"e\":\"#{K}\"}"` printed every prefix of
+# itself and std_acme's JWK checks failed. pipeline_interpolation_constant runs as hosted's; the mutation undoes it.
+# spawnshare_cleanup runs as hosted's too: its spawns are placed in the pool or kept in their units as hosted places
+# them (bench/selfhost_spawn_share_exercise.sh proves the placements).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for fixture in pipeline_interpolation_constant spawnshare_cleanup; do
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
+      echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "an interpolation keeps the pieces its expansion merged" \
+    "$REPO/src/compiler/semantic/literal_expander.iyi" \
+    '    node.expressions = pieces' '    nil' -- \
+    closure_run_mutation_check pipeline_interpolation_constant || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_interpolation_constant's run check needs a host that runs the programs it builds"
+fi
+
 # `with <scope> yield` (hosted call.cr:285-301 lookup_matches_with_scope_in, main_visitor.cr:1324/1682, codegen/call.cr:94,
 # 428): a receiverless call in the block is looked up in the scope first and passed the yield's scope value as self;
 # one the scope does not answer falls back to the writer's scope. pipeline_with_yield covers a scope method that wins

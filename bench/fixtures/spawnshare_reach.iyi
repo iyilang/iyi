@@ -906,7 +906,7 @@ class Counter
   def self.spawn_reading
     group do |g|
       g.spawn { @@count }              # hosted: stays; site: class_var_written
-      g.spawn { @@count.is_a?(Int32) } # hosted: parallel; gap: may be dropped by hosted cleanup; site: isa_fold_class_var
+      g.spawn { @@count.is_a?(Int32) } # hosted: parallel; site: isa_fold_class_var
       nil
     end
   end
@@ -978,7 +978,7 @@ class Folded
 
   def self.spawn_reading
     group do |g|
-      g.spawn { @@items.is_a?(Array(Int32)) } # hosted: parallel; gap: may be dropped by hosted cleanup; site: tentative_class_var
+      g.spawn { @@items.is_a?(Array(Int32)) } # hosted: parallel; site: tentative_class_var
       nil
     end
   end
@@ -1101,7 +1101,7 @@ group do |g|
   g.spawn { cleanup.arm }         # hosted: stays; site: defer_literal
   g.spawn { helper }              # hosted: parallel; site: own_param_call
   g.spawn { point.x }             # hosted: parallel; site: struct_capture
-  g.spawn { holder.is_a?(Int32) } # hosted: parallel; gap: may be dropped by hosted cleanup; site: isa_fold
+  g.spawn { holder.is_a?(Int32) } # hosted: parallel; site: isa_fold
   g.spawn { flagged.n }           # hosted: stays; gap: holds macro code; site: macro_if_macro_call
   g.spawn { bits.bits }           # hosted: stays; gap: holds macro code; site: shift_assign
   g.spawn { spliced.n }           # hosted: stays; gap: holds macro code; site: spliced_text

@@ -47,17 +47,17 @@ bench/std_indexable_exercise.iyi	passes
 bench/std_ini_exercise.iyi	passes
 bench/std_int_exercise.iyi	refused	iyi: panic: lower: visit(checked UInt128 to Float32 (hosted codegen_out_of_range)) (hosted codegen.cr) is not ported yet
 bench/std_io_exercise.iyi	passes
-bench/std_iterator_exercise.iyi	refused	Error: undefined constant U
+bench/std_iterator_exercise.iyi	passes
 bench/std_json_exercise.iyi	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
 bench/std_kernel_exercise.iyi	passes
 bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
-bench/std_log_exercise.iyi	refused	Error: undefined constant R
+bench/std_log_exercise.iyi	refused	iyi: panic: read before assignment to local variable 'data'
 bench/std_mail_exercise.iyi	refused	iyi: panic: not ported: variable 'found' is captured by a proc literal or captured block and assigned again; hosted types every read of it as (Std::Mail::Mail::Part | Nil), the port typed one as Std::Mail::Mail::Part (hosted check_mutably_closured)
 bench/std_math_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'TypeNode#<' is not ported
 bench/std_mime_exercise.iyi	passes
 bench/std_mlkem_exercise.iyi	passes
-bench/std_mutex_exercise.iyi	refused	Error: undefined constant R
+bench/std_mutex_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `waiter_saw`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
 bench/std_named_tuple_exercise.iyi	refused	iyi: panic: a restricted double splat parameter is not ported
 bench/std_netip_exercise.iyi	refused	iyi: panic: undefined method 'blocks' for Std::Netip::NetipBits
 bench/std_number_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'StringLiteral#split' is not ported
@@ -73,7 +73,7 @@ bench/std_password_exercise.iyi	passes
 bench/std_path_exercise.iyi	passes
 bench/std_png_exercise.iyi	passes	without generated image fixtures
 bench/std_process_exercise.iyi	refused	Error: undefined constant Signal
-bench/std_random_exercise.iyi	refused	iyi: panic: undefined method '-' for N
+bench/std_random_exercise.iyi	refused	iyi: panic: not ported: the call '-' on N, which holds a type parameter left unbound (hosted types a generic class's instances, never its parameter)
 bench/std_reference_storage_exercise.iyi	refused	iyi: panic: not ported: double splat arguments
 bench/std_regex_exercise.iyi	refused	iyi: panic: unsupported node: RegexLiteral
 bench/std_router_exercise.iyi	passes
@@ -160,17 +160,17 @@ bench/std_indexable_exercise.iyi@linux-x86_64	passes
 bench/std_ini_exercise.iyi@linux-x86_64	passes
 bench/std_int_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(checked UInt128 to Float32 (hosted codegen_out_of_range)) (hosted codegen.cr) is not ported yet
 bench/std_io_exercise.iyi@linux-x86_64	passes
-bench/std_iterator_exercise.iyi@linux-x86_64	refused	Error: undefined constant U
+bench/std_iterator_exercise.iyi@linux-x86_64	passes
 bench/std_json_exercise.iyi@linux-x86_64	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
 bench/std_kernel_exercise.iyi@linux-x86_64	passes
 bench/std_lazy_exercise.iyi@linux-x86_64	passes
 bench/std_levenshtein_exercise.iyi@linux-x86_64	passes
-bench/std_log_exercise.iyi@linux-x86_64	refused	Error: undefined constant R
+bench/std_log_exercise.iyi@linux-x86_64	refused	iyi: panic: read before assignment to local variable 'data'
 bench/std_mail_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: variable 'found' is captured by a proc literal or captured block and assigned again; hosted types every read of it as (Std::Mail::Mail::Part | Nil), the port typed one as Std::Mail::Mail::Part (hosted check_mutably_closured)
 bench/std_math_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#<' is not ported
 bench/std_mime_exercise.iyi@linux-x86_64	passes
 bench/std_mlkem_exercise.iyi@linux-x86_64	passes
-bench/std_mutex_exercise.iyi@linux-x86_64	refused	Error: undefined constant R
+bench/std_mutex_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `waiter_saw`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
 bench/std_named_tuple_exercise.iyi@linux-x86_64	refused	iyi: panic: a restricted double splat parameter is not ported
 bench/std_netip_exercise.iyi@linux-x86_64	refused	iyi: panic: undefined method 'blocks' for Std::Netip::NetipBits
 bench/std_number_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'StringLiteral#split' is not ported
@@ -186,7 +186,7 @@ bench/std_password_exercise.iyi@linux-x86_64	passes
 bench/std_path_exercise.iyi@linux-x86_64	passes
 bench/std_png_exercise.iyi@linux-x86_64	passes	without generated image fixtures
 bench/std_process_exercise.iyi@linux-x86_64	refused	Error: undefined constant Signal
-bench/std_random_exercise.iyi@linux-x86_64	refused	iyi: panic: undefined method '-' for N
+bench/std_random_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: the call '-' on N, which holds a type parameter left unbound (hosted types a generic class's instances, never its parameter)
 bench/std_reference_storage_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: double splat arguments
 bench/std_regex_exercise.iyi@linux-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
 bench/std_router_exercise.iyi@linux-x86_64	passes
@@ -273,17 +273,17 @@ bench/std_indexable_exercise.iyi@windows-x86_64	passes
 bench/std_ini_exercise.iyi@windows-x86_64	passes
 bench/std_int_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(checked UInt128 to Float32 (hosted codegen_out_of_range)) (hosted codegen.cr) is not ported yet
 bench/std_io_exercise.iyi@windows-x86_64	passes
-bench/std_iterator_exercise.iyi@windows-x86_64	refused	Error: undefined constant U
+bench/std_iterator_exercise.iyi@windows-x86_64	passes
 bench/std_json_exercise.iyi@windows-x86_64	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
 bench/std_kernel_exercise.iyi@windows-x86_64	passes
 bench/std_lazy_exercise.iyi@windows-x86_64	passes
 bench/std_levenshtein_exercise.iyi@windows-x86_64	passes
-bench/std_log_exercise.iyi@windows-x86_64	refused	Error: undefined constant R
+bench/std_log_exercise.iyi@windows-x86_64	refused	iyi: panic: read before assignment to local variable 'data'
 bench/std_mail_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: variable 'found' is captured by a proc literal or captured block and assigned again; hosted types every read of it as (Std::Mail::Mail::Part | Nil), the port typed one as Std::Mail::Mail::Part (hosted check_mutably_closured)
 bench/std_math_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#<' is not ported
 bench/std_mime_exercise.iyi@windows-x86_64	passes
 bench/std_mlkem_exercise.iyi@windows-x86_64	passes
-bench/std_mutex_exercise.iyi@windows-x86_64	refused	Error: undefined constant R
+bench/std_mutex_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `waiter_saw`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
 bench/std_named_tuple_exercise.iyi@windows-x86_64	refused	iyi: panic: a restricted double splat parameter is not ported
 bench/std_netip_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined method 'blocks' for Std::Netip::NetipBits
 bench/std_number_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'StringLiteral#split' is not ported
@@ -299,7 +299,7 @@ bench/std_password_exercise.iyi@windows-x86_64	passes
 bench/std_path_exercise.iyi@windows-x86_64	passes
 bench/std_png_exercise.iyi@windows-x86_64	passes	without generated image fixtures
 bench/std_process_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `done`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
-bench/std_random_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined method '-' for N
+bench/std_random_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: the call '-' on N, which holds a type parameter left unbound (hosted types a generic class's instances, never its parameter)
 bench/std_reference_storage_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: double splat arguments
 bench/std_regex_exercise.iyi@windows-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
 bench/std_router_exercise.iyi@windows-x86_64	passes

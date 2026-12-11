@@ -949,6 +949,7 @@ bench/fixtures/norm_unless.iyi
 bench/fixtures/norm_until.iyi
 bench/fixtures/ownty_generic_arg.iyi
 bench/fixtures/ownty_trait_union.iyi
+bench/fixtures/pipeline_block_free_nilable.iyi
 bench/fixtures/pipeline_captured_yield.iyi
 bench/fixtures/pipeline_check_alias_not_generic.iyi
 bench/fixtures/pipeline_check_bang_no_error.iyi
@@ -966,6 +967,8 @@ bench/fixtures/pipeline_folded_branch_value.iyi
 bench/fixtures/pipeline_forall_new.iyi
 bench/fixtures/pipeline_forall_new_broken.iyi
 bench/fixtures/pipeline_framework_link.iyi
+bench/fixtures/pipeline_generic_narrow_class_refused.iyi
+bench/fixtures/pipeline_generic_narrow_unbound_refused.iyi
 bench/fixtures/pipeline_import_cycle.iyi
 bench/fixtures/pipeline_import_cycle_a.iyi
 bench/fixtures/pipeline_import_cycle_b.iyi
@@ -985,7 +988,9 @@ bench/fixtures/pipeline_link_msvc_library.iyi
 bench/fixtures/pipeline_link_pointerof_var.iyi
 bench/fixtures/pipeline_link_private.iyi
 bench/fixtures/pipeline_link_unused.iyi
+bench/fixtures/pipeline_named_splat_tail.iyi
 bench/fixtures/pipeline_overload_equivalent.iyi
+bench/fixtures/pipeline_private_restriction_unprobed.iyi
 bench/fixtures/pipeline_refusal_origin.iyi
 bench/fixtures/pipeline_streamed_refusal.iyi
 bench/fixtures/pipeline_top_level_constant.iyi
@@ -1174,6 +1179,7 @@ bench/fixtures/sem_declaration_parity.iyi
 bench/fixtures/sem_enums.iyi
 bench/fixtures/sem_err_abstract_def_extend_generic.iyi
 bench/fixtures/sem_err_abstract_def_non_abstract.iyi
+bench/fixtures/sem_err_abstract_def_return_forall.iyi
 bench/fixtures/sem_err_alias_redef.iyi
 bench/fixtures/sem_err_ambiguous_call.iyi
 bench/fixtures/sem_err_case_in_enum_predicate.iyi

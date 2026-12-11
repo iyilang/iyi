@@ -9503,28 +9503,38 @@ pub class MainVisitor < TypeNodeHost
   # subclass is made under an existing one: GD(Int32) of `class GD(T) < GB(T)` made after the call was typed, once
   # GB(Int32) exists (`class K < GB(Int32)`) and with no GB instance made after it, gets no arm. Hosted's dispatch
   # then falls into `unreachable` for it, or an arm on a virtual owner (`GB(Int32)+` of a value narrowed by a module
-  # GB includes) covers it with that owner's def. A non-generic class is notified by every instance made under it,
-  # so a call observing one sees them all.
+  # GB includes) covers it with that owner's def. A non-generic class (Oth of `(GB | Oth+)`, the last observed) is
+  # notified by every instance made under it (types.cr add_subclass walks the superclass chain), and only by those:
+  # GD(Int32), not under Oth, is missed unless such an instance comes after it.
   def generic_notice_missed(written : Type, receiver : Type, typed_at : Int32) : Type?
     notifier = hosted_subclass_notifier(written)
-    return nil unless notifier.is_a?(GenericClassType)
-    seen_at = typed_at
-    notifier.as(GenericClassType).instantiated_types.each do |instance|
-      next unless instance.is_a?(GenericClassInstanceType)
-      announced = instance.as(GenericClassInstanceType).announced_at
-      seen_at = announced if announced > seen_at
-    end
+    met = [] of Type
     members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
     members.each do |member|
-      met = [member]
       if member.is_a?(VirtualType)
         base = member.as(VirtualType).base_type
-        met = [base]
+        met << base
         TypeQueries.all_subclasses(base).each { |sub| met << sub }
+      else
+        met << member
       end
+    end
+    seen_at = typed_at
+    if notifier.is_a?(GenericClassType)
+      notifier.as(GenericClassType).instantiated_types.each do |instance|
+        next unless instance.is_a?(GenericClassInstanceType)
+        announced = instance.as(GenericClassInstanceType).announced_at
+        seen_at = announced if announced > seen_at
+      end
+    elsif observed = notifier
       met.each do |type|
-        return type if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).made_at > seen_at
+        next unless type.is_a?(GenericClassInstanceType) && type.implements?(observed.as(Type))
+        announced = type.as(GenericClassInstanceType).announced_at
+        seen_at = announced if announced > seen_at
       end
+    end
+    met.each do |type|
+      return type if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).made_at > seen_at
     end
     nil
   end

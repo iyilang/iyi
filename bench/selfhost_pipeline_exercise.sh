@@ -1483,10 +1483,13 @@ prove_mutation "a block given to a def that takes none never names the def's _by
 # including types, and hosted looks it up again only when GB gets a new instance. GD(Int32) (`GD(T) < GB(T)`) made
 # after the call was typed, under the GB(Int32) that K (`K < GB(Int32)`) made before, gets no arm there:
 # pipeline_virtual_late_generic_twice (late) and pipeline_virtual_generic_pick (pick) print nothing for it (`no`,
-# `no k`), and pipeline_virtual_generic_module_narrow sends it to the arm on GB(Int32)+ (`no k gb`; NEEDS.md). The port
-# refuses all three by name rather than print `gd`. The mutation drops the refusal, and all three build.
+# `no k`), and pipeline_virtual_generic_module_narrow sends it to the arm on GB(Int32)+ (`no k gb`; NEEDS.md). With
+# (GB | Oth+) the call observes Oth, which GD(Int32) does not notify (pipeline_virtual_generic_union_virtual,
+# `no k oth oth2`). The port refuses all four by name rather than print `gd`. The first mutation drops the refusal,
+# and all four build; the second lets a call observing a non-generic class see every later instance, and the
+# union one builds.
 GENERIC_MISSED_REFUSAL="is made after the call was typed and after the generic class hosted's lookup observes got its last instance"
-GENERIC_MISSED_FIXTURES="pipeline_virtual_late_generic_twice pipeline_virtual_generic_pick pipeline_virtual_generic_module_narrow"
+GENERIC_MISSED_FIXTURES="pipeline_virtual_late_generic_twice pipeline_virtual_generic_pick pipeline_virtual_generic_module_narrow pipeline_virtual_generic_union_virtual"
 generic_missed_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/generic_missed_tool" || return 2
   local fixture rc built=0
@@ -1496,15 +1499,15 @@ generic_missed_mutation_check() {
     [ "$rc" -eq 2 ] && return 2
     [ "$rc" -eq 1 ] && built=$((built + 1))
   done
-  if [ "$built" -eq 3 ]; then
+  if [ "$built" -eq 4 ]; then
     echo "decisive: no generic-notice fixture is refused"
     return 1
   fi
-  echo "  the mutant still refuses $((3 - built)) of the generic-notice fixtures"
+  echo "  the mutant still refuses $((4 - built)) of the generic-notice fixtures"
   return 0
 }
 generic_missed_ok=1
-for pair in 'pipeline_virtual_late_generic_twice|no' 'pipeline_virtual_generic_pick|no\nk' 'pipeline_virtual_generic_module_narrow|no\nk\ngb'; do
+for pair in 'pipeline_virtual_late_generic_twice|no' 'pipeline_virtual_generic_pick|no\nk' 'pipeline_virtual_generic_module_narrow|no\nk\ngb' 'pipeline_virtual_generic_union_virtual|no\nk\noth\noth2'; do
   fixture=${pair%%|*} hosted_out=${pair#*|}
   "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err" || true
   if [ "$(cat "$WORK/$fixture.hosted")" != "$(printf "$hosted_out")" ]; then
@@ -1524,6 +1527,11 @@ if [ "$generic_missed_ok" -eq 1 ]; then
     '    if notice && (missed = generic_notice_missed(notice.as(SubclassCallSite).generic_receiver.as(Type), receiver, notice.as(SubclassCallSite).typed_at))' \
     '    if false && notice && (missed = generic_notice_missed(notice.as(SubclassCallSite).generic_receiver.as(Type), receiver, notice.as(SubclassCallSite).typed_at))' -- \
     generic_missed_mutation_check || status=1
+  prove_mutation "a call observing a non-generic class sees a generic instance made outside it" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    seen_at = typed_at' \
+    '    seen_at = typed_at; return nil unless notifier.is_a?(GenericClassType)' -- \
+    refuses_with_mutation_check pipeline_virtual_generic_union_virtual "$GENERIC_MISSED_REFUSAL" || status=1
 fi
 # The same narrowed call when GD(String) makes GB(String) after GD(Int32) exists
 # (pipeline_virtual_generic_two_instances): GB's new instance makes hosted look the call up again, it dispatches every
@@ -1540,7 +1548,7 @@ if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_two_instance
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a narrowed call that hosted looks up again runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
   prove_mutation "a generic class's later instance does not count as hosted's new lookup" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      seen_at = announced if announced > seen_at' '      seen_at = announced if false' -- generic_two_mutation_check \
-    src/compiler/semantic/main_visitor.iyi "^not ported: the call name on .*, whose including type GD\\(Int32\\) $GENERIC_MISSED_REFUSAL" || status=1
+    src/compiler/semantic/main_visitor.iyi "^not ported: the call name on .*, whose including type .* $GENERIC_MISSED_REFUSAL" || status=1
 else
   echo "  FAIL: a narrowed call that hosted looks up again after GB's new instance"
   echo "  hosted:"; cat "$WORK/generic_two.hosted" "$WORK/generic_two.hosted.err"

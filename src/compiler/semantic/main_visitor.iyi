@@ -768,6 +768,10 @@ pub class MainVisitor < TypeNodeHost
   property typed_instances : Array(TypedInstance)
   # The previous_def calls whose target's body is being typed, outermost first. Shared with a fun body's visitor.
   property previous_def_sites : Array(Call) = [] of Call
+  # The ancestor each `super` call looked its target up in, and the owner hosted gives each def instance a `super`
+  # reached (that ancestor, call.cr:1697). Shared with a fun body's visitor.
+  property super_lookups : NodeMap(Type) = NodeMap(Type).new
+  property super_owners : NodeMap(Type) = NodeMap(Type).new
   # Every finished instantiation by its key (see def_instance_key). Shared with a fun body's visitor.
   property def_instances : Hash(String, DefInstance)
   # Per-concrete-type initializers, shared by every visitor typing this program.
@@ -9764,13 +9768,20 @@ pub class MainVisitor < TypeNodeHost
     if node.block_arg
       return refuse_call(node, "not ported: super with a block argument (hosted call.cr lookup_super_matches, lookup_first_def with the block)")
     end
-    # Hosted enclosing_def (call.cr:1143-1155), as visit_previous_def reads it.
+    # Hosted enclosing_def (call.cr:1143-1155), as visit_previous_def reads it. Outside a literal it is the written
+    # def, whose owner is the type that defines it. Inside a proc literal or a captured block it is the def as typed,
+    # whose owner (call.cr:621, 1697) is the receiver it was looked up on, or the ancestor a `super` found it in: for
+    # a self that inherits the def, the walk then meets the def itself again, as hosted's does.
     current = @literal_def ? @literal_enclosing : @current_def
     if @literal_def && current.nil?
       return refuse_call(node, "not ported: super inside a proc literal written outside a def (hosted lookup_super_matches reads the owner of the literal's def)")
     end
     return refuse_call(node, "can't use 'super' outside method") if current.nil?
-    owner = @program.def_owner(current)
+    owner : Type? = @program.def_owner(current)
+    if @literal_def
+      owner = @super_owners[current]? || scope
+      owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
+    end
     return refuse_call(node, "not ported: super in #{current.name}, whose defining type is not recorded") if owner.nil?
     unless owner.is_a?(NonGenericClassType)
       return refuse_call(node, "not ported: super in a method of #{owner.full_name} (hosted call.cr lookup_super_matches: only a non-generic class owner is ported)")
@@ -9817,6 +9828,7 @@ pub class MainVisitor < TypeNodeHost
         return refuse_call(node, "not ported: super with an argument dispatch (hosted codegen/call.cr:473-475)")
       end
     end
+    @super_lookups[node] = lookup_in
     lookup_method_matching(lookup_in, current.name, node.args, node, candidates)
   end
 
@@ -9828,6 +9840,12 @@ pub class MainVisitor < TypeNodeHost
     program_instance = node.expansion && node.obj.nil? && !@program.private_def_scope(original_def).nil?
     if program_instance && (key = dkey)
       dkey = "#{key}|program"
+    end
+    # Hosted keys the def a `super` reached with its self among the argument types (call.cr:613-626): a typed def apart
+    # from the one a plain call makes for the same self, with the ancestor `super` found it in as its owner. Both have
+    # one symbol, so the function is the one lowered first (codegen/ast.cr:36-40), as hosted's is.
+    if @super_lookups.has_key?(node) && (key = dkey)
+      dkey = "#{key}|super"
     end
     expanded = call_expansion(node, original_def)
     return false if expanded.nil?
@@ -9852,6 +9870,12 @@ pub class MainVisitor < TypeNodeHost
         instantiated_def.previous = target_def.previous
         @program.copy_def_owner(target_def, instantiated_def)
         @program.forget_private_def_scope(instantiated_def) if program_instance
+        # The owner hosted gives the typed def (call.cr:621, 1697) when a `super` reached it: the ancestor that `super`
+        # looked it up in. Otherwise it is the receiver. A `super` in a proc literal or captured block of the body
+        # starts its walk there (super_target_def).
+        if lookup = @super_lookups[node]?
+          @super_owners[instantiated_def] = lookup
+        end
       end
       @call_target_defs[node] = instantiated_def
       if blk = node.block
@@ -10387,6 +10411,8 @@ pub class MainVisitor < TypeNodeHost
     inner.refusal_stream = @refusal_stream
     inner.typed_instances = @typed_instances
     inner.previous_def_sites = @previous_def_sites
+    inner.super_lookups = @super_lookups
+    inner.super_owners = @super_owners
     inner.def_instances = @def_instances
     inner.instance_var_initializer_lists = @instance_var_initializer_lists
     inner.def_var_unions = @def_var_unions

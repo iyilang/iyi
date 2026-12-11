@@ -1572,6 +1572,22 @@ prove_mutation "an abstract def's unresolved return type is let through" "$SEM_A
   -- check_abstract_def_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# lower_abstract_def_implemented answers `map(x : U) : U forall U` with `map(x : V) : V forall V` (hosted
+# iyi_free_var_stand_ins gives V the requirement's stand-in) and `items : Crate(Elem)` with `Crate(T)` in a generic
+# impl target (hosted ReplacePathWithTypeVar types Elem as Rack's T inside the generic); sem_err_abstract_def_return_forall
+# answers it with Int32, which hosted refuses.
+prove_mutation "an implementation's free variable stands in for itself, not for the requirement's at the same place" "$SEM_ABS" \
+  "          vars[name.as(String)] = base_var.as(Type) unless vars.has_key?(name.as(String))" \
+  "          nil" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a generic return type that names a bound parameter is written back instead of instantiated" "$SEM_ABS" \
+  "    if node.is_a?(Generic) && names_written?(node, replaced_names)" \
+  "    if false" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "default values are compared as text" "$SEM" \
   "      return 0 if value1.nil? || value1 != value2" \
   "      return 0 if value1.nil? || value1.to_s != value2.to_s" \

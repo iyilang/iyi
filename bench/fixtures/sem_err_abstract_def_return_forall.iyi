@@ -1,0 +1,12 @@
+trait Mapper
+  abstract def map(x : U) : U forall U
+end
+
+struct Ints
+end
+
+impl Mapper for Ints
+  def map(x : V) : Int32 forall V
+    1
+  end
+end

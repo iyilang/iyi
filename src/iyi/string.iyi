@@ -414,6 +414,26 @@ class String
     pieces
   end
 
+  # And at a string (#319), found by `byte_index`; the empty one splits
+  # between characters: `"abc".split("")` is `["a", "b", "c"]`.
+  def split(separator : String) : Array(String)
+    return [self] if bytesize == 0
+    pieces = [] of String
+    if separator.bytesize == 0
+      each_point do |point|
+        pieces << (point < 0 ? '\uFFFD' : point.unsafe_chr).to_s
+      end
+      return pieces
+    end
+    start = 0
+    while (at = byte_index(separator, start))
+      pieces << byte_slice(start, at - start)
+      start = at + separator.bytesize
+    end
+    pieces << byte_slice(start, bytesize - start)
+    pieces
+  end
+
   # The lines of a text, blank ones included, a final newline ending the last
   # line; `\r\n` ends one too, and a last `\r` with no `\n` after it is kept:
   # `"1\r\n".lines[0].to_i` panicked where `File.read_lines` read 1.

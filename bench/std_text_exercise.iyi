@@ -150,7 +150,7 @@ sp3 = "a::b::c::d".split("::")
 raise "string: split str" unless sp3.size == 4 && sp3[1] == "b"
 
 sp4 = "a::b::c::d".split("::", 3)
-raise "string: split str limit" unless sp4.size == 3 && sp4[2] == "c::d"
+raise "string: split str limit" unless sp4.size == 3 && sp4[0] == "a" && sp4[2] == "c::d"
 
 sp5 = "x,y,z,w".split(',', 2)
 raise "string: split char limit" unless sp5.size == 2 && sp5[1] == "y,z,w"

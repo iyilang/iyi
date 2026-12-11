@@ -1986,12 +1986,14 @@ fi
 # pipeline_static_array_size_refused: a free variable at a StaticArray's size is refused by name, never matched by
 # a later overload.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  if closure_run_check "$WORK/tool$EXE" pipeline_std_tail; then
-    echo "  pipeline_std_tail runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_std_tail.runcheck.typed.out")"
-  else
-    echo "  FAIL: pipeline_std_tail does not run as hosted's"
-    status=1
-  fi
+  for st in pipeline_std_tail pipeline_macro_site_file; do
+    if closure_run_check "$WORK/tool$EXE" "$st"; then
+      echo "  $st runs as hosted's: $(tr '\n' ' ' < "$WORK/$st.runcheck.typed.out")"
+    else
+      echo "  FAIL: $st does not run as hosted's"
+      status=1
+    fi
+  done
   prove_mutation "a later path item is looked up in an alias's target" \
     "$REPO/src/compiler/types/lookup.iyi" \
     '      if owner.is_a?(AliasType)' '      if false' -- \
@@ -2021,7 +2023,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "N inside StaticArray's methods is its size" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if generic_vars.size == 2 && node.names[0] == generic_vars[1]' '      if false' -- \
-    builds_mutation_check pipeline_std_tail "undefined method '-' for N" || status=1
+    builds_mutation_check pipeline_std_tail "not N" || status=1
   prove_mutation "T inside StaticArray's methods is its element type" \
     "$REPO/src/compiler/types/types.iyi" \
     '      bound[generic.as(GenericClassType).type_vars[0]] = @element_type' '      nil' -- \
@@ -2029,7 +2031,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a StaticArray restriction matches its size" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    if false' -- \
-    builds_mutation_check pipeline_std_tail "StaticArray(Int32, N)" || status=1
+    builds_mutation_check pipeline_std_tail "undefined constant U" || status=1
   prove_mutation "a written StaticArray(T, N) is the receiver's instance" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    return nil unless instance.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    return nil' -- \
@@ -2039,10 +2041,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    if !path.global && path.names.size == 1 && (path.names[0] == "Primitive" || path.names[0] == "Flags")' \
     '    if false' -- \
     builds_mutation_check pipeline_std_tail "Flags is not an annotation" || status=1
+  prove_mutation "an annotation named through an import's alias is the annotation" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    found = @program.remove_alias(found) if found.is_a?(AliasType)' '    nil' -- \
+    builds_mutation_check pipeline_std_tail "Experimental is not an annotation" || status=1
   prove_mutation "a top-level macro expansion is read in its site's file" \
     "$REPO/src/compiler/semantic/inline_macros.iyi" \
     '      parse_file = at.filename' '      parse_file = ""' -- \
-    builds_mutation_check pipeline_std_tail "undefined constant File" || status=1
+    builds_mutation_check pipeline_macro_site_file "undefined constant Signal::TERM" || status=1
 else
   host_limited "selfhost_pipeline: pipeline_std_tail's run checks need a host that runs the programs it builds"
 fi

@@ -2,7 +2,10 @@
 # prints.
 import std/file::{File}
 import std/static_array
-import std/annotations::{Flags}
+import std/annotations::{Flags, Experimental}
+{% unless flag?(:win32) %}
+  import std/signal::{Signal}
+{% end %}
 
 # A later item of a path through an imported alias is looked up in the aliased type (hosted path_lookup.cr
 # AliasType#lookup_path_item): `File` is std/file's `pub alias File = ::File`.
@@ -88,6 +91,10 @@ struct ::StaticArray(T, N)
     other.size == N
   end
 
+  def tag(other : StaticArray(T, N), extra : U) : String forall U
+    "#{other[0]} #{extra}"
+  end
+
   def same : StaticArray(T, N)
     self
   end
@@ -102,6 +109,7 @@ puts cells.tail_index                                # 3
 puts cells.same_shape?(StaticArray(Int32, 4).new(0)) # true
 puts cells.first_or(7)                               # 0
 puts cells.same[3]                                   # 9
+puts cells.tag(cells, 2.5)                           # 0 2.5
 
 # An annotation named through an import is the annotation (hosted lookup_annotation: a bare `Flags` is the program's,
 # any other path is looked up with its alias removed).
@@ -117,8 +125,30 @@ puts (Perm::Read | Perm::Write).to_s # All
 {% unless flag?(:win32) %}
   group do |g|
     g.spawn do
-      puts File.basename("/tmp/spawned.txt") # spawned.txt
+      puts Signal::TERM.value # 15
       0
     end
   end
 {% end %}
+
+# A bare `Flags` is the program's annotation even where another `Flags` is in scope, and an annotation named through
+# an import's alias is that annotation.
+module Wrap
+  enum Flags
+    A
+  end
+
+  @[Flags]
+  enum Mode
+    X
+    Y
+  end
+end
+
+puts (Wrap::Mode::X | Wrap::Mode::Y).value # 3
+
+@[Experimental]
+class Trial
+end
+
+puts Trial.new.is_a?(Trial) # true

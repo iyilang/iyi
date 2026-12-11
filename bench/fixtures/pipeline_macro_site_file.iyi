@@ -1,0 +1,19 @@
+# A top-level macro expansion is read in the file it is written in (hosted reads it as a VirtualFile expanded at the
+# site), so a block it writes that is typed on its own, a spawned one, still sees the module's imports. Hosted
+# prints 15.
+module bench/fixtures/pipeline_macro_site_file
+
+{% unless flag?(:win32) %}
+  import std/signal::{Signal}
+{% end %}
+
+if Program.args.empty?
+  {% unless flag?(:win32) %}
+    group do |g|
+      g.spawn do
+        puts Signal::TERM.value
+        0
+      end
+    end
+  {% end %}
+end

@@ -341,12 +341,16 @@ dead_return_tail_at_expected() {
     return 2
   fi
 }
-# defined_names IR PREFIX: the functions an IR file defines whose names start with PREFIX, one per line, sorted. An
-# MSVC target escapes a symbol's punctuation as `.XX.` (`*` is `.2A.`, `<` is `.3C.`) and leaves it unquoted, so
-# names are read back unescaped before matching.
+# ir_defined_names IR: the names of the functions an IR file defines, one per line. An MSVC target escapes a symbol's
+# punctuation as `.XX.` (`*` is `.2A.`, `<` is `.3C.`, `+` is `.2B.`, a space is `.20.`) and leaves it unquoted, so
+# names are read back unescaped before any matching.
+ir_defined_names() {
+  perl -ne 'next unless /^define [^@]*@(?:"([^"]*)"|([^\s(]+))\(/; my $n = defined $1 ? $1 : $2;
+    $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; print "$n\n"' "$1"
+}
+# defined_names IR PREFIX: the functions an IR file defines whose names start with PREFIX, one per line, sorted.
 defined_names() {
-  PREFIX="$2" perl -ne 'next unless /^define [^@]*@(?:"([^"]*)"|([^\s(]+))\(/; my $n = defined $1 ? $1 : $2;
-    $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; print "$n\n" if index($n, $ENV{PREFIX}) == 0' "$1" | LC_ALL=C sort -u
+  ir_defined_names "$1" | PREFIX="$2" perl -ne 'print if index($_, $ENV{PREFIX}) == 0' | LC_ALL=C sort -u
 }
 # A `return`/`next`/`break` in an `is_a?` branch that the argument's type rules out carries an untyped value.
 # Hosted binds nothing from it, so the def, the block and the call keep the types of the other exits
@@ -357,7 +361,7 @@ dead_isa_names() {
 }
 # The functions a compiler emitted into the module *1* whose names match the extended regex *2*, sorted.
 fixture_emitted_names() {
-  grep '^define' "$1" | sed -E 's/^define [^@]*@("([^"]*)"|([^( ]*))\(.*/\2\3/' | grep -E "$2" | sort -u
+  ir_defined_names "$1" | grep -E "$2" | sort -u
 }
 # emitted_names_at_expected FIXTURE PATTERN NAME...: builds the (mutated) port compiler, and has hosted and the port
 # emit bench/fixtures/FIXTURE.iyi. Each NAME must be among the port's functions whose names match PATTERN, and those

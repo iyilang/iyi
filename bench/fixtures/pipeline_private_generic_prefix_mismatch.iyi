@@ -1,0 +1,21 @@
+# A generic restriction whose first written type argument does not match the argument's instance is no match, not
+# hosted's private-path error: hosted restricts the type arguments left to right and stops at the first mismatch, so
+# the private path in the second argument is never evaluated (restrictions.cr 1195-1285). Both compilers build it and
+# print `U` (bench/selfhost_pipeline_exercise.sh).
+class Shelf
+  private class Inn
+  end
+end
+
+class Named < Hash(String, Int32)
+end
+
+def pick(x : Hash(Int32, Shelf::Inn)) : String
+  "P"
+end
+
+def pick(x) : String
+  "U"
+end
+
+puts pick(Named.new)

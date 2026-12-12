@@ -2059,6 +2059,22 @@ for stem in pipeline_private_restriction_refused pipeline_private_default_refuse
     status=1
   fi
 done
+# The converse: a private path hosted never evaluates does not refuse. Written type arguments are restricted left to
+# right and stop at the first mismatch (pipeline_private_generic_prefix_mismatch: `Hash(Int32, Shelf::Inn)` against
+# `Hash(String, Int32)`), and an instance reached only through a plain module is skipped (pipeline_private_generic_
+# nongeneric_module: `Gm(Shelf::Inn)` against a `Gm(Int32)` a plain module includes). Both build and print `U`.
+for stem in pipeline_private_generic_prefix_mismatch pipeline_private_generic_nongeneric_module; do
+  if ! "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1; then
+    echo "  FAIL: hosted did not build $stem"
+    cat "$WORK/$stem.hosted.log"
+    status=1
+  elif port_builds_fixture "$WORK/tool$EXE" "$stem" "$PRIVATE_RESTRICTION_REFUSAL"; then
+    echo "  $stem built by hosted and native, as hosted builds it"
+  else
+    echo "  FAIL: the port did not build $stem as hosted builds it"
+    status=1
+  fi
+done
 prove_mutation "a private path in an overload's restriction passes the call to the next overload" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          return Matches.new([] of Match, false, error) if attempt.hard' '          nil' -- \
@@ -2070,15 +2086,23 @@ prove_mutation "a private path in a restricted splat's element restriction passe
   refuses_with_mutation_check pipeline_private_splat_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a generic restriction's arguments are evaluated only for an instance of it, not for its subclass" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '    parents.any? { |parent| CallMatch.instance_of_generic?(parent, base, seen) }' '    false' -- \
+  '    CallMatch.generic_candidates(parent, base, seen, found)' '    nil' -- \
   refuses_with_mutation_check pipeline_private_generic_parent_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a generic restriction's later private argument is evaluated after an earlier written argument mismatches" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    return ts.restrict(instance_type, resolved).nil? ? 0 : 1' '    1' -- \
+  builds_mutation_check pipeline_private_generic_prefix_mismatch "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a generic instance reached through a plain module is restricted against" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '      next if parent.is_a?(NonGenericModuleType)' '      nil' -- \
+  builds_mutation_check pipeline_private_generic_nongeneric_module "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a defaulted parameter's restriction is not evaluated" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '        if (message = defaulted.error) && CallMatch.private_path_message?(message.to_s)' '        if (message = defaulted.error) && false' -- \
   refuses_with_mutation_check pipeline_private_default_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a generic restriction's private argument is evaluated for an argument that is no instance of it" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '      return CallMatch.instance_of_generic?(arg_type.devirtualize, base.as(Type), Set(UInt64).new)' '      return true' -- \
+  '      return CallMatch.restrict_sim(ts, defining, owner, arg_type.devirtualize, node.as(ASTNode)) != 0' '      return true' -- \
   builds_mutation_check pipeline_private_restriction_unprobed "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a metaclass restriction's private instance is evaluated for an argument that is no metaclass" \
   "$REPO/src/compiler/semantic/match.iyi" \

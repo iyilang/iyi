@@ -120,11 +120,6 @@ pub class ClosureFrame
   # Why the port refuses this frame's closures (see finish), or nil.
   getter refusal : String? = nil
 
-  # Records a refusal of this frame's code found by the walk itself (ClosureWalk#mark_stale_writes).
-  def refuse(reason : String) : Nil
-    @refusal ||= reason
-  end
-
   def initialize(@kind : FrameKind, @node : ASTNode, @parent : ClosureFrame?)
     @closured = [] of ClosureVar
     @bindings = [] of ClosureBinding
@@ -337,7 +332,7 @@ pub class ClosureWalk < Visitor
     return if stale.nil?
     @block_writes.each { |write| write[0].unsure = true }
     unless ClosuredHints.active.empty?
-      @frame.refuse("not ported: a yielded block reads variable '#{stale}' and then assigns it a wider type; the port types the block's body once per yield, so that read keeps the narrower type hosted's binding widens (hosted bind_to)")
+      @facts.stale ||= "not ported: a yielded block reads variable '#{stale}' and then assigns it a wider type; the port types the block's body once per yield, so that read keeps the narrower type hosted's binding widens (hosted bind_to)"
     end
   end
 
@@ -491,7 +486,10 @@ pub class ClosureWalk < Visitor
     end
     binding.assign_keys << key.as(String)
     entry = "A|#{key}"
-    binding.hinted << entry if ClosuredHints.active.bound_assigns.has_key?(key.as(String))
+    if ClosuredHints.active.bound_assigns.has_key?(key.as(String))
+      binding.hinted << entry
+      @facts.hinted = true
+    end
     # A cleanup's own write makes its later reads of the variable its own entries (iyi_defer_entries), which the walk
     # does not tell apart (hosted_read).
     writer = closure_context(@frame)
@@ -581,7 +579,10 @@ pub class ClosureWalk < Visitor
       return
     end
     entry = "R|#{key}"
-    binding.hinted << entry if ClosuredHints.active.reads.has_key?(key.as(String))
+    if ClosuredHints.active.reads.has_key?(key.as(String))
+      binding.hinted << entry
+      @facts.hinted = true
+    end
     hosted_check_closured(binding, false)
     cleanup_read = false
     reader = closure_context(@frame)
@@ -862,6 +863,10 @@ pub class ClosureFacts
   @frames : NodeMap(ClosureFrame)
   @ordered : Array(ClosureFrame)
   @expansion_depth : Int32
+  # The walk typed a read or an assignment with closured hints, and the first yielded block it met that reads a
+  # variable and then widens it (ClosureWalk#mark_stale_writes): together they refuse (refusal).
+  property hinted : Bool = false
+  property stale : String? = nil
 
   def initialize(@visitor : MainVisitor)
     @frames = NodeMap(ClosureFrame).new
@@ -928,6 +933,9 @@ pub class ClosureFacts
       if reason = frame.refusal
         return reason
       end
+    end
+    if @hinted
+      return @stale
     end
     nil
   end

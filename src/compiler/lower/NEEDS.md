@@ -320,7 +320,7 @@ end
 - The port names and instantiates these as hosted does, under the identical-output rule, so it prints the same. It types each file's def and each file's program instance apart, as hosted does (`MainVisitor#instance_key` names the file of each), so only the shared name is copied (`bench/fixtures/pipeline_private_default_program.iyi`, which is not run for that reason).
 - To fix in hosted first: name the program instance with its def's file as the file's instance is named (or keep the forwarded call's match owner the file's scope), then drop this copy from the port (`MainVisitor#instantiate_call_target`, `SemanticProgram#forget_private_def_scope`).
 
-### A generic class method's `super` is typed once, at the free variable (a hosted bug; the port instantiates it)
+### A generic class method's `super` is typed once, at the free variable (a hosted bug; the port matches it)
 
 `class B(T) < A(T)` with a class method that calls `super`, where A's class method mentions `T` in its body (here interpolating it): hosted types the super target once, during B(T)'s definition probe, with T free, and reuses that one instance for every B(Int32), B(String), ...
 
@@ -341,5 +341,5 @@ puts B(String).make
 ```
 
 - Hosted prints `A.make T` twice: the shared free-T instance's interpolation reads the type variable's own name. The instance-method analogue (the same bodies as instance methods) prints `A Int32` / `A String` in both compilers, so the reuse is specific to a metaclass owner's super target keying.
-- The port instantiates the target per instance (B(Int32)'s super is A(Int32).make, B(String)'s is A(String).make) and prints `A.make Int32` / `A.make String`. No output of the port's is wrong for the program as written; the divergence is hosted's keying, copied nowhere.
-- To fix in hosted first: key a super target reached from a metaclass owner by the call's instance (as an instance owner's super already is), then the port needs no change. Until then this shape stays out of the built fixtures (no fixture asserts the hosted output).
+- The port currently matches hosted on this shape: at head `2fed51857` it prints `A.make T` twice as well, verified on this program and its variants in the super-generic review. The per-instance target instantiation (hosted types the target once at the free variable, not per instance) is a hosted keying detail, copied nowhere; no output is wrong and no divergence remains.
+- To fix in hosted first: key a super target reached from a metaclass owner by the call's instance (as an instance owner's super already is); the port would then need to follow. Until then this shape stays out of the built fixtures (no fixture asserts the hosted output).

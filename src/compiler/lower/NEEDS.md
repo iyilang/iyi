@@ -319,3 +319,13 @@ end
 - Hosted prints `4` and then `9`, not `603`: the public `tag(n)` in other.iyi forwards to `*tag<Int32, Int32>:Int32`, which is the main file's private `tag`, so the PUBLIC def is the one miscompiled. Two files' private defs of one signature called with their defaults (a recursive `say(text, last = false, from = 0)` in each file) collide the same way.
 - The port names and instantiates these as hosted does, under the identical-output rule, so it prints the same. It types each file's def and each file's program instance apart, as hosted does (`MainVisitor#instance_key` names the file of each), so only the shared name is copied (`bench/fixtures/pipeline_private_default_program.iyi`, which is not run for that reason).
 - To fix in hosted first: name the program instance with its def's file as the file's instance is named (or keep the forwarded call's match owner the file's scope), then drop this copy from the port (`MainVisitor#instantiate_call_target`, `SemanticProgram#forget_private_def_scope`).
+
+### Double splat and named arguments (group R): what stays refused or differs
+
+`**opts`, `**nt` at a call, `**opts : T` and `**opts : **T`, parameters after a named splat, and `super` with named arguments are typed as hosted types them (bench/fixtures/pipeline_double_splat*.iyi, pipeline_named_super.iyi). What is left, by name:
+
+- `bench/std_reference_storage_exercise.iyi` forwards `*args, **opts` as hosted does, then stops at the `pre_initialize` primitive: "not ported: the pre_initialize primitive" (hosted main_visitor.cr `visit_pre_initialize`, codegen/primitives.cr `codegen_primitive_pre_initialize`).
+- `bench/std_named_tuple_exercise.iyi` types, then stops at `Symbol#to_s` (`symbol_to_s`, group P): its lowering is not on this line.
+- A named tuple type read as a value (`T.to_s` with `T` bound to `NamedTuple(a: Int32)`) is typed as the named tuple, not its metaclass, so it printed the bytes of a type id as its fields: now "a named tuple type path is typed as the named tuple, not its metaclass" (pipeline_named_tuple_type_path_refused, a refusal by name where hosted prints `NamedTuple(a: Int32)`).
+- A refusal's second line is not ported: hosted adds "Did you mean 'x'?" to "no parameter named 'c'" (call_error.cr:537-560). Every first line is.
+- Hosted refuses `@n = x` (and `@n = xs`, `@n = opts`) in an `initialize` whose parameter has no restriction or default, "can't infer the type of instance variable" (type_guess_visitor.cr:915-945); the port builds it (also on the train9 master). Found with the double splat probes, not caused by them.

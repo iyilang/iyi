@@ -1,5 +1,5 @@
-# previous_def inside a block is typed through the enclosing def in hosted (call.cr enclosing_def);
-# the port refuses it by name.
+# previous_def inside a block is typed through the def the block is written in (hosted call.cr
+# enclosing_def), in the port too.
 class TcPrevBlock
   def p(a : Int32) : Int32
     a

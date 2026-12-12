@@ -985,18 +985,25 @@ pub class FreeBindings
           # The first member that meets the generic binds it, by the same walk as a single argument (`Named(T)?` takes
           # T from a Kid that includes Named(Int32)).
           generic_node = alternative.as(Generic)
+          conflict = false
+          met = false
           l = 0
           while l < left.size
             member = left[l]
             if FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new)
+              met = true
               l = left.size
             elsif member.is_a?(GenericInstanceType) && FreeBindings.names_generic?(generic_node, member.as(GenericInstanceType).generic_type)
-              # An instance of the generic this alternative names whose arguments bind a free variable to two
-              # types does not match, as a bare generic restriction does not (bind's Generic branch).
-              return false
+              # A direct instance of the generic this alternative names failed to bind: hosted's
+              # restrict_union tries its members in order and omits a member that does not restrict
+              # (restrictions.cr Type#restrict(Union)), so a later member may still meet the generic.
+              # Only when no member meets it does a direct instance's failed bind refuse the union, as
+              # it refused before the parents walk (the direct-instance bind-or-false this replaced).
+              conflict = true
             end
             l += 1
           end
+          return false if conflict && !met
         elsif left.size == 1
           return false if !FreeBindings.bind(alternative, left[0], free, bound)
         end

@@ -13,6 +13,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 . bench/lib/host.sh || exit 1
 require_test_host || exit 1
+unset IYI_NATIVE_LIVENESS
 if [ -z "$PY" ]; then
   echo "a functional Python interpreter is required" >&2
   exit 1
@@ -162,6 +163,43 @@ for dir in "$FIX_CG" "$FIX_RA"; do
   [ "$dir_count" -gt 0 ] || fail "no fixtures found in $dir"
 done
 echo "emission totals: $emitted/$((fixture_count * 2)) objects from $fixture_count fixtures"
+
+echo "== 3a. carried and freshly solved liveness emit identical objects"
+liveness_equal=0
+for dir in "$FIX_CG" "$FIX_RA"; do
+  for ir in "$dir"/*.ir; do
+    [ -f "$ir" ] || continue
+    key=$(fixture_key "$ir")
+    prefix="$WORK/$key.solve"
+    if IYI_NATIVE_LIVENESS=solve emit_obj "$DRV" linear "$ir" "$prefix.o" "$prefix.obj.log" &&
+       [ -s "$WORK/$key.linear.o" ] && cmp -s "$WORK/$key.linear.o" "$prefix.o"; then
+      liveness_equal=$((liveness_equal + 1))
+    else
+      cat "$prefix.obj.log" 2>/dev/null || true
+      fail "$key: carried and freshly solved liveness produced different objects"
+    fi
+  done
+done
+echo "liveness identity: $liveness_equal/$fixture_count fixtures"
+
+echo "== 3a. invalid liveness mode is refused"
+first_ir=
+for ir in "$FIX_RA"/*.ir; do
+  [ -f "$ir" ] && { first_ir=$ir; break; }
+done
+if [ -z "$first_ir" ]; then
+  fail "no fixture for liveness mode refusal"
+else
+  IYI_NATIVE_LIVENESS=other emit_obj "$DRV" linear "$first_ir" "$WORK/invalid-liveness.o" "$WORK/invalid-liveness.log"
+  refusal=$?
+  if [ "$refusal" -eq 1 ] && grep -Fq 'IYI_NATIVE_LIVENESS is other' "$WORK/invalid-liveness.log" &&
+     grep -Fq 'carry and solve' "$WORK/invalid-liveness.log"; then
+    echo "refused: IYI_NATIVE_LIVENESS=other, choices carry and solve"
+  else
+    cat "$WORK/invalid-liveness.log"
+    fail "invalid liveness mode was not refused by name with its choices"
+  fi
+fi
 
 echo "== 3b. compare macOS arm64 execution with hosted twins"
 executed=0
@@ -453,6 +491,84 @@ check_slot_mutant() {
     1) echo "decisive: the exact table rejects this mutant"; return 1 ;;
     *) return 2 ;;
   esac
+}
+
+# Compare both liveness modes with the same driver, on every host. An emit
+# failure invalidates the proof rather than counting as a caught mutation.
+check_liveness_mutant() {
+  local drv=$1 dir ir key result
+  for dir in "$FIX_CG" "$FIX_RA"; do
+    for ir in "$dir"/*.ir; do
+      [ -f "$ir" ] || continue
+      key=$(fixture_key "$ir")
+      if ! IYI_NATIVE_LIVENESS=carry emit_obj "$drv" linear "$ir" "$WORK/liveness-carry.o" "$WORK/liveness-carry.log"; then
+        cat "$WORK/liveness-carry.log"
+        return 2
+      fi
+      if ! IYI_NATIVE_LIVENESS=solve emit_obj "$drv" linear "$ir" "$WORK/liveness-solve.o" "$WORK/liveness-solve.log"; then
+        cat "$WORK/liveness-solve.log"
+        return 2
+      fi
+      cmp -s "$WORK/liveness-carry.o" "$WORK/liveness-solve.o"
+      result=$?
+      if [ "$result" -eq 1 ]; then
+        echo "liveness differs: $key"
+        return 1
+      elif [ "$result" -ne 0 ]; then
+        echo "could not compare liveness objects: $key"
+        return 2
+      fi
+    done
+  done
+  return 0
+}
+
+# A hand-built MIR block can end with an identity copy after a branch. Its
+# removal changes fall-through, so compare the carried and fresh allocations.
+check_liveness_graph_change() {
+  local ignored=$1 exe="$WORK/liveness-graph-$RANDOM$EXE" result
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/liveness_changed_fallthrough.iyi")" >"$WORK/liveness-graph-build.log" 2>&1; then
+    cat "$WORK/liveness-graph-build.log"
+    return 2
+  fi
+  "$exe" >"$WORK/liveness-graph.log" 2>&1
+  result=$?
+  if [ "$result" -eq 0 ] && grep -Fq 'graph-change carry and solve match' "$WORK/liveness-graph.log"; then
+    return 0
+  fi
+  if [ "$result" -eq 1 ] && grep -Fq 'carry and solve differ' "$WORK/liveness-graph.log"; then
+    cat "$WORK/liveness-graph.log"
+    return 1
+  fi
+  cat "$WORK/liveness-graph.log"
+  return 2
+}
+
+# Each failure must name the edge it exercises; a build or startup error is
+# invalid proof, not a detected liveness defect.
+check_liveness_revisit_kind() {
+  local ignored=$1 expected=$2 exe="$WORK/liveness-revisit-$RANDOM$EXE" result
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/liveness_revisit.iyi")" >"$WORK/liveness-revisit-build.log" 2>&1; then
+    cat "$WORK/liveness-revisit-build.log"
+    return 2
+  fi
+  "$exe" >"$WORK/liveness-revisit.log" 2>&1
+  result=$?
+  if [ "$result" -eq 0 ] && grep -Fq 'successor and self-edge revisits keep registers distinct' "$WORK/liveness-revisit.log"; then
+    return 0
+  fi
+  if [ "$result" -eq 1 ] && grep -Fq "$expected" "$WORK/liveness-revisit.log"; then
+    cat "$WORK/liveness-revisit.log"
+    return 1
+  fi
+  cat "$WORK/liveness-revisit.log"
+  return 2
+}
+check_liveness_successor() {
+  check_liveness_revisit_kind "$1" 'successor revisit lost a live register'
+}
+check_liveness_self_edge() {
+  check_liveness_revisit_kind "$1" 'self-edge revisit lost a live register'
 }
 
 # A check returns 0 for a passing driver, 1 for a detected mutation, and 2 for
@@ -1482,6 +1598,26 @@ fi
 
 
 echo "== 6. mutation proofs"
+prove_mutation "liveness: retain merged source columns" \
+  src/compiler/native/regalloc_linear.iyi check_liveness_mutant \
+  '      bit_set(stale, v) # liveness-clear-merged-source' \
+  '      bit_set(stale, v) if false # liveness-clear-merged-source'
+prove_mutation "liveness: propagate through a definition" \
+  src/compiler/native/regalloc_linear.iyi check_liveness_mutant \
+  '          if !bit?(kills[p], s) && !bit?(@live_in[p], v) # liveness-kill-edge' \
+  '          if !bit?(@live_in[p], v) # liveness-kill-edge'
+prove_mutation "liveness: carry rows after a fall-through edge changes" \
+  src/compiler/native/regalloc_linear.iyi check_liveness_graph_change \
+  '  return {merged, nil} if graph_changed' \
+  '  return {merged, nil} if false && graph_changed'
+prove_mutation "liveness solver: do not revisit a changed successor" \
+  src/compiler/native/regalloc_linear.iyi check_liveness_successor \
+  '          revisit = true if s >= 0 && s < nb && modified[s] > evaluated[b]' \
+  '          revisit = true if false && s >= 0 && s < nb && modified[s] > evaluated[b]'
+prove_mutation "liveness solver: do not revisit a changed self-edge" \
+  src/compiler/native/regalloc_linear.iyi check_liveness_self_edge \
+  '          revisit = true if s >= 0 && s < nb && modified[s] > evaluated[b]' \
+  '          revisit = true if s >= 0 && s < nb && s != b && modified[s] > evaluated[b]'
 prove_mutation "floating ABI: flag typed parameters and call results" \
   src/compiler/native/regalloc_linear.iyi check_typed_abi_fprs \
   '                if @fn.vreg_classes[v] == RegClass::Fpr && is_role?(@fn.isa, inst, Role::Copy) && src.reg >= 32 && src.reg < 64 && (typed_fixed & (1_u64 << src.reg)) != 0_u64 # typed-fixed-fpr' \
@@ -1639,6 +1775,14 @@ prove_mutation "coalescing: retain identity copies" \
     acc << inst unless identity' \
   '    identity = true if dropped
     acc << inst'
+prove_mutation "copy merge: keep the identity copies it rewrote" \
+  src/compiler/native/regalloc_linear.iyi check_copy_rename \
+  '      acc << inst unless identity
+    end
+    graph_changed' \
+  '      acc << inst
+    end
+    graph_changed'
 prove_mutation "exclusive store: the status register may be the value's or the address's register" \
   src/compiler/native/regalloc_linear.iyi check_exclusive_status \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \

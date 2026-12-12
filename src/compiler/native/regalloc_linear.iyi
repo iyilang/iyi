@@ -2,6 +2,7 @@ module compiler/native/regalloc_linear
 
 # Linear-scan register allocation (SPEC 2.2 step 4, SPEC 3.5). The second allocator behind
 # compiler/native/regalloc: linear is the default; IYI_NATIVE_REGALLOC=pin selects the reference.
+# IYI_NATIVE_LIVENESS=solve recomputes the liveness rows instead of carrying those copy coalescing solved (carry).
 #
 # Positions. Each instruction has a use position 2i and a definition position
 # 2i+1. A dying input can share a register with an output unless the target
@@ -726,6 +727,7 @@ class LinearScan
   property succs : Array(Array(Int32))
   property live_in : Array(Array(UInt64))
   property live_out : Array(Array(UInt64))
+  property liveness_ready : Bool
   property starts : Array(Int32)
   property ends : Array(Int32)
   property has_interval : Array(Bool)
@@ -754,6 +756,7 @@ class LinearScan
     @succs = [] of Array(Int32)
     @live_in = [] of Array(UInt64)
     @live_out = [] of Array(UInt64)
+    @liveness_ready = false
     @starts = [] of Int32
     @ends = [] of Int32
     @has_interval = [] of Bool
@@ -791,15 +794,23 @@ class LinearScan
   def run : Nil
     assert_pools(@fn.isa, regs_of(@fn), @gpr_pool, @fpr_pool, @spill_gprs)
     number_positions
-    build_successors
+    build_successors unless @liveness_ready
     measure_weights
-    solve_liveness
+    solve_liveness unless @liveness_ready
     build_intervals
     collect_hints
     record_reservations
     assign
     assert_assignment
     finish_frame
+  end
+
+  # The coalescing scan already solved these rows on the rewritten function.
+  def adopt_liveness(other : LinearScan) : Nil
+    @succs = other.succs
+    @live_in = other.live_in
+    @live_out = other.live_out
+    @liveness_ready = true
   end
 
   # The cost of spilling is the sum of 8^loop-depth for every use. Saturation
@@ -881,13 +892,25 @@ class LinearScan
       @live_out << bit_row(n)
       b = b + 1
     end
-    # The sets only grow, so each pass adds to the rows in place: live-out gathers the successors' live-in, and
-    # live-in is the uses and whatever is live-out and not defined here.
+    # Rows only grow. Revisit a block after a successor's live-in changes; a self-edge is revisited too.
+    evaluated = Array(Int64).new(nb, -1_i64)
+    modified = Array(Int64).new(nb, 0_i64)
+    clock = 0_i64
     changed = true
     while changed
       changed = false
       b = nb - 1
       while b >= 0
+        revisit = evaluated[b] < 0_i64
+        @succs[b].each do |s|
+          revisit = true if s >= 0 && s < nb && modified[s] > evaluated[b]
+        end
+        unless revisit
+          b = b - 1
+          next
+        end
+        clock = clock + 1_i64
+        evaluated[b] = clock
         out = @live_out[b]
         inn = @live_in[b]
         @succs[b].each do |s|
@@ -903,16 +926,112 @@ class LinearScan
         u = uses_b[b]
         d = defs_b[b]
         w = 0
+        grew = false
         while w < words
           now = u[w] | (out[w] & (d[w] ^ 18446744073709551615_u64))
           if now != inn[w]
             inn[w] = now
-            changed = true
+            grew = true
           end
           w = w + 1
         end
+        if grew
+          clock = clock + 1_i64
+          modified[b] = clock
+          changed = true
+        end
         b = b - 1
       end
+    end
+  end
+
+  # Brings the rows solve_liveness made into line with the function that copy coalescing rewrote. Only the
+  # columns of the sources and of slot_regs can change. A source no longer occurs. A slotted register is a merged
+  # destination or a register a dropped identity copy named, so its occurrences changed. Every other register keeps
+  # its occurrences, and the caller has checked that the control-flow graph is unchanged, so its column stays. Each
+  # slotted column is recomputed as its least fixed point: a block with an upward-exposed use has the register live
+  # in, and it is live out of each predecessor of a live-in block, and live in there unless the predecessor
+  # defines it. solve_liveness reaches the same fixed point from empty rows.
+  def repair_liveness(slot_of : Array(Int32), slot_regs : Array(Int32), sources : Array(Int32)) : Nil
+    nb = @fn.blocks.size
+    words = (@vcount + 63) >> 6
+    stale = bit_row(@vcount)
+    slot_regs.each do |v|
+      bit_set(stale, v)
+    end
+    sources.each do |v|
+      bit_set(stale, v) # liveness-clear-merged-source
+    end
+    b = 0
+    while b < nb
+      inn = @live_in[b]
+      out = @live_out[b]
+      w = 0
+      while w < words
+        inn[w] = inn[w] & (stale[w] ^ 18446744073709551615_u64)
+        out[w] = out[w] & (stale[w] ^ 18446744073709551615_u64)
+        w = w + 1
+      end
+      b = b + 1
+    end
+    slots = slot_regs.size
+    preds = [] of Array(Int32)
+    kills = [] of Array(UInt64)
+    upward = [] of Array(Int32)
+    s = 0
+    while s < slots
+      upward << ([] of Int32)
+      s = s + 1
+    end
+    b = 0
+    while b < nb
+      preds << ([] of Int32)
+      kills << bit_row(slots)
+      b = b + 1
+    end
+    b = 0
+    while b < nb
+      @succs[b].each do |t|
+        preds[t] << b if t >= 0 && t < nb
+      end
+      killed = kills[b]
+      @fn.blocks[b].insts.each do |inst|
+        inst.uses.each do |op|
+          next unless op.kind == OperandKind::Virtual
+          slot = slot_of[op.reg]
+          next if slot < 0 || bit?(killed, slot)
+          blocks_using = upward[slot]
+          blocks_using << b unless blocks_using.size > 0 && blocks_using[blocks_using.size - 1] == b
+        end
+        inst.defs.each do |op|
+          next unless op.kind == OperandKind::Virtual
+          slot = slot_of[op.reg]
+          bit_set(killed, slot) if slot >= 0
+        end
+      end
+      b = b + 1
+    end
+    s = 0
+    while s < slots
+      v = slot_regs[s]
+      pending = upward[s]
+      g = 0
+      while g < pending.size
+        bit_set(@live_in[pending[g]], v)
+        g = g + 1
+      end
+      i = 0
+      while i < pending.size
+        preds[pending[i]].each do |p|
+          bit_set(@live_out[p], v)
+          if !bit?(kills[p], s) && !bit?(@live_in[p], v) # liveness-kill-edge
+            bit_set(@live_in[p], v)
+            pending << p
+          end
+        end
+        i = i + 1
+      end
+      s = s + 1
     end
   end
 
@@ -1466,8 +1585,22 @@ class LinearScan
   end
 end
 
-# Merge non-interfering GPR copies before the scan. Each register participates in at most one merge.
+# The count alone: the fixtures that test copy merging call this. Allocation calls coalesce_copies_solved.
 pub def coalesce_copies(fn : MFunction) : Int32
+  coalesce_copies_solved(fn, false)[0]
+end
+
+# Whether control falls from a block's end into the next block, decided as block_successors decides it: from the
+# block's last instruction. A copy removed from the end of a block can change the answer.
+def falls_through?(isa : Int32, insts : Array(MInst)) : Bool
+  return true if insts.empty?
+  !leaves_block?(isa, insts[insts.size - 1])
+end
+
+# Merge non-interfering GPR copies before the scan. Each register participates in at most one merge. With carry,
+# the scan that solved the rows comes back with them repaired to the rewritten function, for allocate_linear to adopt
+# instead of solving again. It is nil when nothing was solved or when the rewrite changed a block's fall-through.
+def coalesce_copies_solved(fn : MFunction, carry : Bool) : Tuple(Int32, LinearScan?)
   n = fn.vreg_count
   cand_dst = [] of Int32
   cand_src = [] of Int32
@@ -1492,7 +1625,7 @@ pub def coalesce_copies(fn : MFunction) : Int32
     end
   end
   kn = cand_dst.size
-  return 0 if kn == 0
+  return {0, nil} if kn == 0
   scan = LinearScan.new(fn)
   scan.build_successors
   scan.solve_liveness
@@ -1562,8 +1695,26 @@ pub def coalesce_copies(fn : MFunction) : Int32
     end
     k = k + 1
   end
-  return 0 if merged == 0
+  return {0, scan} if merged == 0
+  slot_of = [] of Int32
+  slot_regs = [] of Int32
+  sources = [] of Int32
+  if carry
+    slot_of = int_row(n, -1)
+    v = 0
+    while v < n
+      if rename[v] >= 0
+        sources << v
+      elsif taken[v]
+        slot_of[v] = slot_regs.size
+        slot_regs << v
+      end
+      v = v + 1
+    end
+  end
+  graph_changed = false
   fn.blocks.each do |block|
+    falls_before = falls_through?(fn.isa, block.insts)
     acc = Array(MInst).new(block.insts.size)
     block.insts.each do |inst|
       inst.uses.each_with_index do |op, j|
@@ -1577,17 +1728,30 @@ pub def coalesce_copies(fn : MFunction) : Int32
       copy = is_role?(fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1
       virtual_pair = copy && inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual
       identity = virtual_pair && inst.defs[0].reg == inst.uses[0].reg
+      if carry && identity
+        v = inst.defs[0].reg
+        if slot_of[v] < 0
+          slot_of[v] = slot_regs.size
+          slot_regs << v
+        end
+      end
       acc << inst unless identity
     end
+    graph_changed = true if falls_through?(fn.isa, acc) != falls_before
     block.insts = acc
   end
-  merged
+  # The scan adopts the successors it built before the rewrite. They stay right unless a dropped copy changed where a
+  # block falls through; then the scan solves again on the rewritten function.
+  return {merged, nil} if graph_changed
+  scan.repair_liveness(slot_of, slot_regs, sources) if carry
+  {merged, scan}
 end
 
 # Allocates one function by linear scan, then writes the spill code.
-pub def allocate_linear(fn : MFunction) : Nil
-  coalesce_copies(fn)
+pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
+  solved = coalesce_copies_solved(fn, carry_liveness)[1]
   scan = LinearScan.new(fn)
+  scan.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?
   scan.run
   rewrite_spills(fn)
 end

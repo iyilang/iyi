@@ -22,6 +22,56 @@
   kept, and `"abc".split("")` is `["a", "b", "c"]`, as Crystal answers;
   `std/text` keeps the form with a limit (#319, reported by @Lillevang).
 
+- **std/mtc: Merkle Tree Certificate proof verification.** Reads the
+  draft-ietf-plants-merkle-tree-certs-09 MTCProof, SHA-256 CA parameters,
+  and certificate log entry; checks subtree inclusion, configured
+  landmarks, serial revocation, and CA and cosigner signatures with
+  ML-DSA, Ed25519, ECDSA or RSA. `bench/std_mtc_exercise.sh` checks
+  published large-tree vectors, certificates from the IETF demo, and
+  signatures from Python cryptography, and catches a removed CA signature
+  check. `std/x509` verifies a policy-bound MTC leaf with the existing
+  path checks, and `std/tls` negotiates standalone CA IDs and can present
+  a configured standalone MTC. Landmark updates and server-side
+  landmark-relative selection remain outside this module.
+
+- **std/mlkem: ML-KEM-1024 (FIPS 203).** `MlKem1024` and
+  `MlKem1024PrivateKey` beside ML-KEM-768's, the parameter set CNSA 2.0
+  asks for, over the same K-PKE, which now takes k, du and dv (ML-KEM-768's
+  code and its machine-code checks are unchanged).
+  `bench/std_mlkem1024_exercise.sh` holds it to a subset of NIST's ACVP
+  vectors (key generation, encapsulation, decapsulation with implicit
+  rejection, both key checks), plain and `--release`, and to Python's
+  `cryptography`.
+
+- **ML-DSA certificates and TLS 1.3 authentication.** `std/x509` reads
+  and signs RFC 9881 ML-DSA-44, -65 and -87 certificates and PKCS #8
+  private keys. `std/tls` offers and verifies their CertificateVerify
+  schemes and presents ML-DSA identities in TLS 1.3, including mutual TLS.
+  ML-DSA is not used in TLS 1.2.
+
+- **std/tls: RFC 10024 P-curve and ML-KEM hybrid groups.**
+  TLS 1.3 clients and servers support SecP256r1MLKEM768 and
+  SecP384r1MLKEM1024, including HelloRetryRequest and peer key checks.
+  `TlsConfig#groups` chooses the exact client offer; by default the
+  ClientHello sends the same X25519MLKEM768 and X25519 shares as before.
+  The server prefers the three hybrids in `TlsServerConfig#groups` order.
+
+- **std/mldsa: ML-DSA (FIPS 204), the post-quantum signature, in iyi.**
+  ML-DSA-44, ML-DSA-65 and ML-DSA-87: key generation from a 32-byte seed
+  (Algorithm 6), the key read back from its 2,560, 4,032 or 4,896 bytes
+  and checked (a coefficient of s1 or s2 out of range, a tr or t0 the rest of
+  the key does not compute), signing with a context, hedged or
+  deterministic (Algorithms 2 and 7), and verification (Algorithms 3 and 8).
+  It imports std/digest's SHAKE128 and SHAKE256 and nothing else.
+  `bench/std_mldsa_exercise.sh` holds it to a subset of NIST's ACVP vectors
+  (`bench/std_mldsa_fixture`: key generation, signing on the external and
+  internal interfaces, deterministic and hedged, and verification with its
+  modified-signature cases), plain and `--release`, and to Python's
+  `cryptography`, each side's keys signed by and verified under the other's,
+  and a copy of the module with one rounding constant changed is caught at
+  the first ACVP signature. Not yet: SLH-DSA (FIPS 205), a timing
+  measurement of the signing path, and the pre-hash interface (HashML-DSA).
+
 - **An x86_64 Linux program the self-hosted compiler builds may call any C,
   and then links libc, as Go links a cgo program** (decided by the owner,
   2026-12-08). A program whose C stays inside the C subset, or that calls

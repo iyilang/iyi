@@ -156,9 +156,9 @@ module Iyi
     REACH = "reach-"
 
     # The std modules that hold a `@[SafeReach]` claim, each of which a build
-    # reads or writes one verdict for: twelve today (`bench/rebuild_reuse.py`
-    # step 8 counts them).
-    REACH_MODULES = 12
+    # reads or writes one verdict for: thirteen today (`bench/rebuild_reuse.py`
+    # step 8 counts them), with room for sixteen.
+    REACH_MODULES = 16
 
     # How many verdicts the rotation keeps: every verdict the builds and the
     # helpers it keeps may each have used last.

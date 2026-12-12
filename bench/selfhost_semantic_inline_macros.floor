@@ -380,7 +380,9 @@ src/std/mail.iyi 208
 src/std/math.iyi 648
 src/std/math.iyi@darwin 650
 src/std/mime.iyi 22
-src/std/mlkem.iyi 63
+src/std/mldsa.iyi 102
+src/std/mlkem.iyi 80
+src/std/mtc.iyi 128
 src/std/mutex.iyi 34
 src/std/named_tuple.iyi 22
 src/std/netip.iyi 122
@@ -442,7 +444,7 @@ src/std/text.iyi 102
 src/std/time.iyi 360
 src/std/time.iyi@darwin 362
 src/std/time.iyi@windows 367
-src/std/tls.iyi 664
+src/std/tls.iyi 684
 src/std/toml.iyi 211
 src/std/traits.iyi 115
 src/std/tuple.iyi 32
@@ -459,7 +461,7 @@ src/std/uuid.iyi 19
 src/std/weak_ref.iyi 8
 src/std/websocket.iyi 87
 src/std/webtransport.iyi 83
-src/std/x509.iyi 280
+src/std/x509.iyi 296
 src/std/xml.iyi 421
 src/std/xz.iyi 117
 src/std/yaml.iyi 177

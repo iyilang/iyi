@@ -1,0 +1,202 @@
+# A call through a value typed by a plain module (`Speak`) dispatches over the types that include it, as hosted
+# does (call.cr lookup_matches_in(NonGenericModuleType) walks `including_types`): a class that overrides the
+# module's def answers with its own, one that does not answers with the module's default, a subclass of an
+# includer answers as its own class, a module that includes the module stands for its includers, a struct and a
+# class mix in one layout, the module's own def calls back into the includer, `responds_to?` keeps the includers
+# that answer, and `is_a?` narrows one. A generic class includes the module too: an instance made after the calls
+# were typed adds its arm. A block through a module-typed value dispatches over its includers as well (`Chant`,
+# whose includers are all declared before the calls). Taking the module's own def for every call prints `?` where
+# hosted prints each includer's word.
+module Speak
+  def say : String
+    "?"
+  end
+
+  def hello : String
+    "hello " + say
+  end
+end
+
+module Loud
+  include Speak
+
+  def say : String
+    "LOUD"
+  end
+end
+
+module Named
+  abstract def name : String
+
+  def greet : String
+    "hi " + name
+  end
+end
+
+class Dog
+  include Speak
+  include Named
+
+  def say : String
+    "woof"
+  end
+
+  def name : String
+    "dog"
+  end
+
+  def fetch : String
+    "fetch"
+  end
+end
+
+class Puppy < Dog
+  def say : String
+    "yip"
+  end
+end
+
+class Cat
+  include Speak
+  include Named
+
+  def say : String
+    "meow"
+  end
+
+  def name : String
+    "cat"
+  end
+end
+
+class Fish
+  include Speak
+end
+
+class Wolf
+  include Loud
+end
+
+struct Mouse
+  include Speak
+
+  def say : String
+    "squeak"
+  end
+end
+
+class Box(T)
+  include Speak
+
+  def say : String
+    "box"
+  end
+end
+
+class Holder
+  def initialize(@pet : Speak)
+  end
+
+  def talk : String
+    @pet.say
+  end
+
+  def pet : Speak
+    @pet
+  end
+end
+
+# A block through a module-typed value: every includer is declared and instantiated before the calls, so the
+# lookup has all of its arms when the block is typed.
+module Chant
+  def tone : String
+    "?"
+  end
+
+  def letters(&)
+    tone.each_char { |c| yield c }
+  end
+end
+
+class Bell
+  include Chant
+
+  def tone : String
+    "bing"
+  end
+end
+
+class Gong
+  include Chant
+end
+
+def pick(i : Int32) : Speak
+  case i
+  when 0 then Dog.new
+  when 1 then Cat.new
+  when 2 then Fish.new
+  when 3 then Wolf.new
+  when 4 then Mouse.new
+  else        Puppy.new
+  end
+end
+
+def show_all(xs : Array(Speak)) : Nil
+  xs.each { |s| puts s.say }
+end
+
+xs = [] of Speak
+6.times { |i| xs << pick(i) }
+xs.each { |s| puts s.say }
+xs.each { |s| puts s.hello }
+
+h = Holder.new(Cat.new)
+raise "wrong module dispatch: #{h.talk}" unless h.talk == "meow"
+puts h.talk
+raise "wrong module dispatch: #{h.pet.say}" unless h.pet.say == "meow"
+puts h.pet.say
+w = Holder.new(Wolf.new)
+raise "wrong module dispatch: #{w.talk}" unless w.talk == "LOUD"
+puts w.talk
+
+ns = [] of Named
+ns << Dog.new
+ns << Cat.new
+ns.each { |n| puts n.greet }
+
+xs.each do |s|
+  if s.responds_to?(:fetch)
+    puts s.fetch
+  else
+    puts s.say.size
+  end
+end
+
+xs.each do |s|
+  if s.is_a?(Dog)
+    puts "dog " + s.say
+  elsif s.is_a?(Loud)
+    puts "loud " + s.say
+  end
+end
+
+raise "wrong module dispatch: #{pick(0).say}" unless pick(0).say == "woof"
+raise "wrong module dispatch: #{pick(2).say}" unless pick(2).say == "?"
+raise "wrong module dispatch: #{pick(3).say}" unless pick(3).say == "LOUD"
+
+cs = [] of Chant
+cs << Bell.new
+cs << Gong.new
+cs.each do |c|
+  c.letters { |ch| print ch }
+  puts
+end
+
+# `show_all` was typed with no Box instance; these arrive after.
+show_all(xs)
+xs << Box(Int32).new
+xs << Box(String).new
+show_all(xs)
+raise "wrong module dispatch: #{pick(1).hello}" unless pick(1).hello == "hello meow"
+puts pick(1).hello
+

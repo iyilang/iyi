@@ -35,7 +35,7 @@ bench/std_file_exercise.iyi	passes
 bench/std_file_utils_exercise.iyi	refused	iyi: panic: undefined constant File::Info
 bench/std_fileserver_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path Generic) (hosted codegen.cr) is not ported yet
 bench/std_float_exercise.iyi	refused	Error: native: *Int32#/<Int128>:Float64: SIToFP on an i128 is not lowered in this slice
-bench/std_fuzz_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_fuzz_exercise.iyi:1268:14 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+bench/std_fuzz_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_fuzz_exercise.iyi:1270:14 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
 bench/std_gc_exercise.iyi	passes
 bench/std_hpack_exercise.iyi	passes
 bench/std_hpke_exercise.iyi	passes
@@ -56,6 +56,8 @@ bench/std_log_exercise.iyi	refused	Error: undefined constant R
 bench/std_mail_exercise.iyi	refused	iyi: panic: not ported: variable 'found' is captured by a proc literal or captured block and assigned again; hosted types every read of it as (Std::Mail::Mail::Part | Nil), the port typed one as Std::Mail::Mail::Part (hosted check_mutably_closured)
 bench/std_math_exercise.iyi	refused	Error: undefined constant T
 bench/std_mime_exercise.iyi	passes
+bench/std_mldsa_exercise.iyi	passes
+bench/std_mlkem1024_exercise.iyi	passes
 bench/std_mlkem_exercise.iyi	passes
 bench/std_mutex_exercise.iyi	refused	Error: undefined constant R
 bench/std_named_tuple_exercise.iyi	refused	iyi: panic: a restricted double splat parameter is not ported
@@ -98,7 +100,7 @@ bench/std_term_exercise.iyi	passes
 bench/std_text_exercise.iyi	passes
 bench/std_text_scale_exercise.iyi	passes
 bench/std_time_exercise.iyi	passes
-bench/std_tls_exercise.iyi	refused	iyi: panic: expected argument #1 to 'Array(UInt8)#+' to be Array(UInt8), not Tuple(Array(UInt8), String, String, String)
+bench/std_tls_exercise.iyi	refused	iyi: panic: read before assignment to local variable 'point'
 bench/std_toml_exercise.iyi	refused	Error: undefined constant T
 bench/std_tuple_exercise.iyi	refused	iyi: panic: no overload matches 'Tuple.new' with types Symbol, Symbol
 bench/std_udp_exercise.iyi	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_udp_exercise.iyi:147:5 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
@@ -148,7 +150,7 @@ bench/std_file_exercise.iyi@linux-x86_64	passes
 bench/std_file_utils_exercise.iyi@linux-x86_64	refused	iyi: panic: undefined constant File::Info
 bench/std_fileserver_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path Generic) (hosted codegen.cr) is not ported yet
 bench/std_float_exercise.iyi@linux-x86_64	refused	Error: native: *Int32#/<Int128>:Float64: SIToFP on an i128 is not lowered for x86_64
-bench/std_fuzz_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_fuzz_exercise.iyi:1268:14 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+bench/std_fuzz_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_fuzz_exercise.iyi:1270:14 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
 bench/std_gc_exercise.iyi@linux-x86_64	passes
 bench/std_hpack_exercise.iyi@linux-x86_64	passes
 bench/std_hpke_exercise.iyi@linux-x86_64	passes
@@ -211,7 +213,7 @@ bench/std_term_exercise.iyi@linux-x86_64	passes
 bench/std_text_exercise.iyi@linux-x86_64	passes
 bench/std_text_scale_exercise.iyi@linux-x86_64	passes
 bench/std_time_exercise.iyi@linux-x86_64	passes
-bench/std_tls_exercise.iyi@linux-x86_64	refused	iyi: panic: expected argument #1 to 'Array(UInt8)#+' to be Array(UInt8), not Tuple(Array(UInt8), String, String, String)
+bench/std_tls_exercise.iyi@linux-x86_64	refused	iyi: panic: read before assignment to local variable 'point'
 bench/std_toml_exercise.iyi@linux-x86_64	refused	Error: undefined constant T
 bench/std_tuple_exercise.iyi@linux-x86_64	refused	iyi: panic: no overload matches 'Tuple.new' with types Symbol, Symbol
 bench/std_udp_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_udp_exercise.iyi:147:5 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
@@ -261,7 +263,7 @@ bench/std_file_exercise.iyi@windows-x86_64	refused	Error: link: undefined symbol
 bench/std_file_utils_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined constant File::Info
 bench/std_fileserver_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path Generic) (hosted codegen.cr) is not ported yet
 bench/std_float_exercise.iyi@windows-x86_64	refused	Error: native: .2A.Int32.23..2F..3C.Int128.3E..3A.Float64: SIToFP on an i128 is not lowered for x86_64
-bench/std_fuzz_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_fuzz_exercise.iyi:1268:14 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+bench/std_fuzz_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_fuzz_exercise.iyi:1270:14 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
 bench/std_gc_exercise.iyi@windows-x86_64	passes
 bench/std_hpack_exercise.iyi@windows-x86_64	passes
 bench/std_hpke_exercise.iyi@windows-x86_64	passes
@@ -324,7 +326,7 @@ bench/std_term_exercise.iyi@windows-x86_64	passes
 bench/std_text_exercise.iyi@windows-x86_64	passes
 bench/std_text_scale_exercise.iyi@windows-x86_64	passes
 bench/std_time_exercise.iyi@windows-x86_64	passes
-bench/std_tls_exercise.iyi@windows-x86_64	refused	iyi: panic: expected argument #1 to 'Array(UInt8)#+' to be Array(UInt8), not Tuple(Array(UInt8), String, String, String)
+bench/std_tls_exercise.iyi@windows-x86_64	refused	iyi: panic: read before assignment to local variable 'point'
 bench/std_toml_exercise.iyi@windows-x86_64	refused	Error: undefined constant T
 bench/std_tuple_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Tuple.new' with types Symbol, Symbol
 bench/std_udp_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_udp_exercise.iyi:147:5 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet

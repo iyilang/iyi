@@ -650,12 +650,20 @@ check_tls_abi() { check_twin "$1" tls_abi "$WORK/tls_abi_twin" "$XFIX/tls_abi_c.
 check_wide_ops() { check_twin "$1" wide_ops "$WORK/wide_ops_twin" "$XFIX/wide_ops_c.c" "$FIX/rt_stub.c" -lpthread; }
 # check_atomic_contended DRV: check_atomic, for a mutation only a lost exchange shows. atomic.ir's min and max races
 # lose one when another thread writes the cell between the read and the exchange, which takes a second processor.
+# Whether a given run loses one depends on the scheduler (a 16-bit mutant ran clean once on a loaded CI runner), so the
+# program runs up to 12 times and the first mismatch is the verdict; a pristine driver matches in every run.
 check_atomic_contended() {
   if [ "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -lt 2 ]; then
     echo "one processor: no exchange of the min and max races is lost, so this detector cannot measure"
     return 124
   fi
-  check_atomic "$1"
+  local attempt status=0
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    check_atomic "$1"
+    status=$?
+    [ "$status" -eq 0 ] || return "$status"
+  done
+  return 0
 }
 # check_atomic_shape DRV: the disassembly of atomic.ir, compiled by DRV, has the instructions its text asks for:
 # a lock cmpxchg for each cmpxchg and each atomicrmw with no instruction of its own, a lock xadd for each add and

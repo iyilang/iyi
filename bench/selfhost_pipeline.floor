@@ -4,8 +4,10 @@
 # Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase).
 bench/fixtures/lowcall_alias_union_redefine.iyi run-equal
 bench/fixtures/lowcall_alias_union_redefine.iyi@linux-x86_64 run-equal
+bench/fixtures/lowcall_alias_union_redefine.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_alias_union_via_alias.iyi run-equal
 bench/fixtures/lowcall_alias_union_via_alias.iyi@linux-x86_64 run-equal
+bench/fixtures/lowcall_alias_union_via_alias.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_bare_splat_new.iyi@windows-x86_64 run-equal
@@ -479,10 +481,10 @@ bench/fixtures/lowcall_symbol_macro_yield.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_symbol_macro_yield.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_types.iyi run-equal
 bench/fixtures/lowcall_types.iyi@linux-x86_64 run-equal
-bench/fixtures/lowcall_types.iyi@windows-x86_64 native
 bench/fixtures/lowcall_types.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_union_restriction_overload.iyi run-equal
 bench/fixtures/lowcall_union_restriction_overload.iyi@linux-x86_64 run-equal
+bench/fixtures/lowcall_union_restriction_overload.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi@windows-x86_64 run-equal
@@ -734,6 +736,7 @@ bench/fixtures/lower_generic_module_is_a.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_module_is_a.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_generic_module_virtual_call.iyi run-equal
 bench/fixtures/lower_generic_module_virtual_call.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_generic_module_virtual_call.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_generic_parent_dispatch.iyi run-equal
 bench/fixtures/lower_generic_parent_dispatch.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_generic_parent_dispatch.iyi@windows-x86_64 run-equal
@@ -1048,16 +1051,19 @@ bench/fixtures/lower_recursive_untyped_return.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_recursive_untyped_return.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_responds_and_else.iyi run-equal
 bench/fixtures/lower_responds_and_else.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_responds_and_else.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_responds_receiver.iyi run-equal
 bench/fixtures/lower_responds_receiver.iyi@linux-x86_64 run-equal
-bench/fixtures/lower_responds_receiver.iyi@windows-x86_64 native
 bench/fixtures/lower_responds_receiver.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_responds_runtime_module.iyi run-equal
 bench/fixtures/lower_responds_runtime_module.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_responds_runtime_module.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_responds_runtime_union.iyi run-equal
 bench/fixtures/lower_responds_runtime_union.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_responds_runtime_union.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_responds_runtime_virtual.iyi run-equal
 bench/fixtures/lower_responds_runtime_virtual.iyi@linux-x86_64 run-equal
+bench/fixtures/lower_responds_runtime_virtual.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_responds_union.iyi run-equal
 bench/fixtures/lower_responds_union.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_responds_union.iyi@windows-x86_64 run-equal
@@ -1555,8 +1561,10 @@ bench/fixtures/lowprim_malloc_program_full.iyi@linux-x86_64 declarations
 bench/fixtures/lowprim_malloc_program_full.iyi@windows-x86_64 declarations
 bench/fixtures/lowprim_malloc_virtual_struct_atomic.iyi declarations
 bench/fixtures/lowprim_malloc_virtual_struct_atomic.iyi@linux-x86_64 declarations
+bench/fixtures/lowprim_malloc_virtual_struct_atomic.iyi@windows-x86_64 declarations
 bench/fixtures/lowprim_malloc_virtual_struct_full.iyi declarations
 bench/fixtures/lowprim_malloc_virtual_struct_full.iyi@linux-x86_64 declarations
+bench/fixtures/lowprim_malloc_virtual_struct_full.iyi@windows-x86_64 declarations
 bench/fixtures/lowprim_mix_narrow_left.iyi declarations
 bench/fixtures/lowprim_mix_narrow_left.iyi@linux-x86_64 declarations
 bench/fixtures/lowprim_mix_narrow_left.iyi@windows-x86_64 declarations

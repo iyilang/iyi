@@ -1,0 +1,9 @@
+# A type inside an expression goes on past a comma only into a list `->` ends (#321), and the
+# list may break its line after a comma or a `|`, as the type's own parse allows.
+def breaks(a)
+  u = [] of Arg, Foo |
+                 Bar -> Nil
+  v = {} of String => Arg, Foo -> Nil
+  w = f(x = uninitialized Arg, Foo |
+                               Bar -> Nil, LIMIT)
+end

@@ -1,0 +1,146 @@
+# `super` in a method of a generic class (hosted call.cr lookup_super_matches, `when GenericType`): the walk is the
+# scope's ancestors after the instance of the generic that wrote the def, the parents read at the scope's arguments.
+# Generic parents and children with other parameters, initialize chains, structs, a subclass that inherits the def,
+# blocks and procs, splats, defaults and named arguments, and a def reached by `super` and by a direct call.
+class SgBase(T)
+  getter a : T
+
+  def initialize(@a : T)
+    puts "base init"
+  end
+
+  def foo(x : T) : T
+    puts "base foo #{x} #{T}"
+    x
+  end
+
+  def each_twice(x : T)
+    yield x
+    yield x
+  end
+
+  def splat(*xs : T)
+    xs.size
+  end
+
+  def dflt(x : T, y : Int32 = 5) : String
+    "#{x} #{y}"
+  end
+
+  def named(a : T, b : Int32 = 5, *, c : String = "c") : String
+    "#{a} #{b} #{c}"
+  end
+end
+
+class SgMid(T) < SgBase(T)
+  getter b : Int32
+
+  def initialize(a : T, @b : Int32)
+    super(a)
+    puts "mid init"
+  end
+
+  def foo(x : T) : T
+    puts "mid foo"
+    super
+  end
+
+  def each_twice(x : T)
+    super(x) { |v| yield v }
+  end
+
+  def splat(*xs : T)
+    super + 10
+  end
+
+  def dflt(x : T, y : Int32 = 9) : String
+    super + "|" + super(x)
+  end
+
+  def named(a : T, b : Int32 = 6, *, c : String = "cc") : String
+    super(a, b, c: c) + super
+  end
+end
+
+class SgLeaf(T) < SgMid(T)
+  def foo(x : T) : T
+    puts "leaf foo"
+    r = super
+    f = -> { super(x) }
+    [1].each { f.call }
+    r
+  end
+end
+
+class SgFixed < SgMid(Int32)
+end
+
+class SgSwap(X, Y) < SgBase(Y)
+  def foo(y : Y) : Y
+    puts "swap #{X} #{Y}"
+    super
+  end
+end
+
+struct SgPlain(T)
+  def initialize(@n : T)
+  end
+
+  def get : T
+    @n
+  end
+end
+
+struct SgStruct(T)
+  def initialize(@n : T)
+  end
+
+  def get : T
+    @n
+  end
+end
+
+abstract class SgAbs(T)
+  def show(x : T) : String
+    "abs #{x}"
+  end
+
+  abstract def run : String
+end
+
+class SgImpl(T) < SgAbs(T)
+  def show(x : T) : String
+    "impl " + super
+  end
+
+  def run : String
+    show(T.zero)
+  end
+end
+
+class SgNon
+  def who : String
+    "non"
+  end
+end
+
+class SgGen(T) < SgNon
+  def who : String
+    "gen" + super
+  end
+end
+
+puts SgLeaf(Int32).new(1, 2).foo(3)
+puts SgLeaf(String).new("s", 2).foo("t")
+puts SgFixed.new(4, 5).foo(6)
+puts SgFixed.new(4, 5).b
+SgLeaf(Int32).new(7, 1).each_twice(8) { |v| puts v }
+puts SgLeaf(Int32).new(1, 1).splat(1, 2, 3)
+puts SgLeaf(Int32).new(1, 1).dflt(2)
+puts SgLeaf(Int32).new(1, 1).dflt(2, 3)
+puts SgLeaf(Int32).new(1, 1).named(2)
+puts SgSwap(String, Int32).new(3).foo(4)
+puts SgBase(Int32).new(9).foo(10)
+puts SgImpl(Int32).new.run
+puts SgGen(String).new.who
+puts SgGen(Int32).new.who

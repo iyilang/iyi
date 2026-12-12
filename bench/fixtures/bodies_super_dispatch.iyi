@@ -1,0 +1,151 @@
+# `super` with an argument several of the parent's overloads answer dispatches over them on the call's own self
+# (hosted codegen/call.cr:473-475): a union, a nilable, structs, classes behind a module, and a generic owner; the
+# receiver may be a subclass, and a def reached by the dispatch is also called directly.
+module SgTag
+end
+
+class SgK1
+  include SgTag
+end
+
+class SgK2
+  include SgTag
+end
+
+struct SgP
+  getter v : Int32
+
+  def initialize(@v : Int32)
+  end
+end
+
+struct SgQ
+  getter v : Int32
+
+  def initialize(@v : Int32)
+  end
+end
+
+class SgBase
+  def m(x : Int32) : String
+    "int #{x} #{self.class}"
+  end
+
+  def m(x : String) : String
+    "str #{x} #{self.class}"
+  end
+
+  def n(x : Int32?) : String
+    x ? "some #{x}" : "none"
+  end
+
+  def k(x : SgK1) : String
+    "k1"
+  end
+
+  def k(x : SgK2) : String
+    "k2"
+  end
+
+  def s(x : SgP) : Int32
+    x.v
+  end
+
+  def s(x : SgQ) : Int32
+    x.v * 10
+  end
+
+  def two(a : Int32, b : String) : String
+    "is #{a} #{b}"
+  end
+
+  def two(a : String, b : Int32) : String
+    "si #{a} #{b}"
+  end
+
+  def two(a : Int32, b : Int32) : String
+    "ii #{a} #{b}"
+  end
+
+  def two(a : String, b : String) : String
+    "ss #{a} #{b}"
+  end
+
+  def blk(x : Int32)
+    yield x
+  end
+
+  def blk(x : String)
+    yield x.size
+  end
+end
+
+class SgChild < SgBase
+  def m(x : Int32 | String) : String
+    "child " + super(x)
+  end
+
+  def n(x : Int32?) : String
+    super
+  end
+
+  def k(x : SgK1 | SgK2) : String
+    super(x)
+  end
+
+  def s(x : SgP | SgQ) : Int32
+    super(x) + 1
+  end
+
+  def two(a : Int32 | String, b : Int32 | String) : String
+    super
+  end
+
+  def blk(x : Int32 | String)
+    super(x) { |v| yield v * 2 }
+  end
+end
+
+class SgGrand < SgChild
+end
+
+class SgGBase(T)
+  def m(x : Int32) : String
+    "int #{T}"
+  end
+
+  def m(x : String) : String
+    "str #{T}"
+  end
+end
+
+class SgGChild(T) < SgGBase(T)
+  def m(x : Int32 | String) : String
+    "gchild " + super(x)
+  end
+end
+
+class SgGLeaf < SgGChild(Bool)
+end
+
+v = [1, "a"]
+puts SgBase.new.m(1)
+puts SgChild.new.m(v[0])
+puts SgGrand.new.m(v[1])
+puts SgChild.new.n(nil)
+puts SgChild.new.n(3)
+ks = [SgK1.new, SgK2.new]
+puts SgChild.new.k(ks[0])
+puts SgChild.new.k(ks[1])
+puts SgChild.new.s(SgP.new(1))
+puts SgChild.new.s(SgQ.new(2))
+puts SgChild.new.two(1, "x")
+puts SgChild.new.two("y", 2)
+puts SgChild.new.two(3, 4)
+puts SgChild.new.two("a", "b")
+SgChild.new.blk(4) { |q| puts q }
+SgChild.new.blk("abc") { |q| puts q }
+puts SgGChild(Char).new.m(v[0])
+puts SgGLeaf.new.m(v[1])
+objs = [SgChild.new, SgGrand.new] of SgBase
+objs.each { |o| puts o.m(v[1]) }

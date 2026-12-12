@@ -1,0 +1,31 @@
+# A `super` whose argument is a union several of the parent's overloads answer dispatches over them on the call's
+# own self, whatever its owner (hosted codegen_dispatch, codegen/call.cr:473-475). Here the owner is a generic class
+# and the parent a generic instance, reached through a subclass too. Exit 42 + 7 + 1 = 50.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Base(T)
+  def m(x : Int32) : Int32
+    x
+  end
+
+  def m(x : String) : Int32
+    7
+  end
+end
+
+class Child(T) < Base(T)
+  def m(x : Int32 | String) : Int32
+    super(x)
+  end
+end
+
+class Leaf < Child(Bool)
+end
+
+def choose(flag : Bool) : Int32 | String
+  flag ? 42 : "value"
+end
+
+LibC.exit(Child(Char).new.m(choose(true)) &+ Leaf.new.m(choose(false)) &+ 1)

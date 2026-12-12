@@ -843,7 +843,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         unit_call = defining.is_a?(ModuleType) && defining.as(ModuleType).iyi_unit
       end
     end
-    unless unit_call || arm.receiver.is_a?(SemanticProgram)
+    # A super call always matches its object's type (hosted codegen_dispatch, call.cr:473-475): no comparison is made.
+    unless unit_call || arm.receiver.is_a?(SemanticProgram) || node.super?
       matches = match_type_id(low, runtime_type, arm.receiver, tid)
     end
     params = arm.arg_types || arg_types

@@ -1,0 +1,15 @@
+# A `super` whose union argument the parent's overloads do not all answer is refused as a call with that argument is
+# (hosted call_error.cr raise_matches_not_found).
+class SgBase
+  def m(x : Int32) : Int32
+    x
+  end
+end
+
+class SgChild < SgBase
+  def m(x : Int32 | String) : Int32
+    super(x)
+  end
+end
+
+puts SgChild.new.m(1)

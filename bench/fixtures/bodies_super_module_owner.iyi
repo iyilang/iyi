@@ -1,0 +1,87 @@
+# `super` in a method of a module, generic or not (hosted call.cr lookup_super_matches, `when NonGenericModuleType`
+# and `GenericModuleType`): the scope's ancestors after the module, a generic module instance followed by the modules
+# it includes at its arguments; a class includes it twice, through a parent, or beside a generic parent.
+module SgGreeter(T)
+  def greet(x : T) : String
+    "greeter #{x}"
+  end
+end
+
+module SgOuter(T)
+  include SgGreeter(T)
+
+  def greet(x : T) : String
+    "outer " + super
+  end
+end
+
+module SgLoud
+  def hello : String
+    "loud " + super
+  end
+end
+
+module SgPlain
+  def hello : String
+    "plain"
+  end
+end
+
+class SgBase(T)
+  def say(x : T) : String
+    "base #{x}"
+  end
+end
+
+module SgShout(U)
+  def say(x : U) : String
+    "shout #{U} " + super
+  end
+end
+
+class SgPerson
+  include SgOuter(String)
+
+  def greet(x : String) : String
+    "person " + super
+  end
+end
+
+class SgKid
+  include SgPlain
+  include SgLoud
+end
+
+class SgKid2 < SgKid
+  def hello : String
+    "kid2 " + super
+  end
+end
+
+class SgK1 < SgBase(Int32)
+  include SgShout(Int32)
+end
+
+class SgK2 < SgBase(String)
+  include SgShout(String)
+end
+
+class SgBox(T)
+  include SgGreeter(T)
+
+  def greet(x : T) : String
+    "box " + super
+  end
+end
+
+class SgBox2(T) < SgBox(T)
+  include SgOuter(T)
+end
+
+puts SgPerson.new.greet("bob")
+puts SgKid.new.hello
+puts SgKid2.new.hello
+puts SgK1.new.say(1)
+puts SgK2.new.say("s")
+puts SgBox(Int32).new.greet(3)
+puts SgBox2(Int32).new.greet(4)

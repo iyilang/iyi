@@ -512,6 +512,7 @@ bodies_previous_def_expansion_proc.iyi	there is no previous definition of 'p'
 bodies_with_yield_undefined.iyi	undefined local variable or method 'w' for TcWyInner (with ... yield) and top-level (current scope)
 bodies_with_yield_union.iyi	undefined local variable or method 'v' for (TcWyUa | TcWyUb) (with ... yield) and top-level (current scope)
 bodies_with_yield_protected.iyi	protected method 'prot' called for TcWyProt
+bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
 ROWS
 TYPECHECK_ALLOWED=bodies_type_checks_allowed.iyi
 TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 203 307 393 6 s 1005 11 267)"
@@ -523,6 +524,7 @@ bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yi
 bodies_with_yield_autocast_virtual.iyi	scope-i64	not ported: a receiverless call in a with ... yield block that the scope answers only with autocast, written where self is TcWyAcBase+ (hosted call.cr:155-165 asks the block's own scope first, without autocast)
 bodies_previous_def_named_mismatch.iyi	!	not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)
 bodies_previous_def_literal_reached.iyi	-	not ported: previous_def inside a proc literal or captured block of a def that previous_def reached (hosted gives its target the symbol of that def, codegen/ast.cr:36-40)
+bodies_super_class_method.iyi	2	not ported: super in a method of SgChild.class (hosted call.cr lookup_super_matches: only a class or module owner is ported)
 ROWS
 # Fixtures hosted runs to the output given (`\n` between lines) and the port builds to the same output: previous_def
 # and super in blocks, captured blocks and proc literals (call.cr:1143-1155 enclosing_def), super with a block
@@ -536,6 +538,10 @@ bodies_previous_def_forwards.iyi	101
 bodies_previous_def_literals.iyi	62\n4x!\n12\n307\n27\n14\n15\n40\n1/z.\n21\n101
 bodies_previous_def_dispatch_expansion.iyi	50\n1
 bodies_super_literal_inherited.iyi	1011\n2021\n30\n60\n1111\n2121\n1011\n2021\n1011\n2021\n1111\n2121\n30\n35\n1016\n1011
+bodies_super_generic_owner.iyi	base init\nmid init\nleaf foo\nmid foo\nbase foo 3 Int32\nmid foo\nbase foo 3 Int32\n3\nbase init\nmid init\nleaf foo\nmid foo\nbase foo t String\nmid foo\nbase foo t String\nt\nbase init\nmid init\nmid foo\nbase foo 6 Int32\n6\nbase init\nmid init\n5\nbase init\nmid init\n8\n8\nbase init\nmid init\n13\nbase init\nmid init\n2 9|2 5\nbase init\nmid init\n2 3|2 5\nbase init\nmid init\n2 6 cc2 6 cc\nbase init\nswap String Int32\nbase foo 4 Int32\n4\nbase init\nbase foo 10 Int32\n10\nimpl abs 0\ngennon\ngennon
+bodies_super_dispatch.iyi	int 1 SgBase\nchild int 1 SgChild\nchild str a SgGrand\nnone\nsome 3\nk1\nk2\n2\n21\nis 1 x\nsi y 2\nii 3 4\nss a b\n8\n6\ngchild int Char\ngchild str Bool\nchild str a SgChild\nchild str a SgGrand
+bodies_super_module_owner.iyi	person outer greeter bob\nloud plain\nkid2 loud plain\nshout Int32 base 1\nshout String base s\nbox greeter 3\nouter greeter 4
+bodies_super_block_arg.iyi	42\n13\n3\n33\n4\na!
 ROWS
 
 echo
@@ -770,6 +776,12 @@ body_prove prove_mutation "previous_def in a literal of a def previous_def reach
 body_prove prove_mutation "super with a block looks for an ancestor def that yields" "$MAIN_VISITOR" \
   '        return true if CallMatch.yields?(definition) == block' \
   '        return true unless CallMatch.yields?(definition)' -- typecheck_at_expected bodies_previous_def_literals.iyi || status=1
+body_prove prove_mutation "a super whose union argument the parent's overloads do not all answer is refused" "$MAIN_VISITOR" \
+  '      unless arms.cover_all?' \
+  '      unless true' -- typecheck_at_expected bodies_super_dispatch_uncovered.iyi || status=1
+body_prove prove_mutation "super in a class method is refused by name" "$MAIN_VISITOR" \
+  '    if owner.is_a?(NonGenericClassType) || owner.is_a?(GenericClassInstanceType)' \
+  '    if owner.is_a?(NonGenericClassType) || owner.is_a?(GenericClassInstanceType) || owner.is_a?(MetaclassType)' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
 body_prove prove_mutation "previous_def with named arguments the previous def does not match is refused by name" "$MAIN_VISITOR" \
   '    elsif node.named_args' \
   '    elsif false' -- typecheck_at_expected bodies_previous_def_named_mismatch.iyi || status=1

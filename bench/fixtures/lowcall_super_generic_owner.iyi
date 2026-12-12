@@ -1,0 +1,44 @@
+# `super` in a method of a generic class: hosted lookup_super_matches reads the def's owner, the generic class, and
+# walks the scope's ancestors after its instance (call.cr:1095-1103), the parents read at the scope's arguments.
+# Exit 5 + 4 + 3 + 1 + 3 = 16.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Base(T)
+  @v : T
+
+  def initialize(v : T)
+    @v = v
+  end
+
+  def get(x : T) : T
+    x
+  end
+
+  def value : T
+    @v
+  end
+end
+
+class Mid(T) < Base(T)
+  def get(x : T) : T
+    super
+  end
+end
+
+class Leaf(T) < Mid(T)
+  def initialize(v : T)
+    super(v)
+  end
+
+  def get(x : T) : T
+    super(x) &+ 1
+  end
+end
+
+# A def of Mid(T) reached from an instance of a subclass: the walk starts after Mid(Int32) among Fixed's ancestors.
+class Fixed < Mid(Int32)
+end
+
+LibC.exit(Leaf(Int32).new(3).get(5) &+ Fixed.new(1).get(4) &+ Leaf(Int32).new(2).value &- 2 &+ Fixed.new(3).value)

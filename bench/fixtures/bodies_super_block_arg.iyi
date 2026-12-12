@@ -1,0 +1,61 @@
+# `super(&block)`: the block argument is a block of the call, so the parent's def is the first ancestor one that
+# yields or takes a block (hosted call.cr:125-126 replace_block_arg_with_block, lookup_first_def with the block).
+class SgBase
+  def run(x : Int32, &block : Int32 -> Int32) : Int32
+    block.call(x) + 1
+  end
+
+  def each_pair(x : Int32)
+    yield x, x + 1
+  end
+
+  def twice(&block : Int32 -> Int32) : Int32
+    block.call(1) + block.call(2)
+  end
+
+  getter v : Int32
+
+  def initialize(&block : -> Int32)
+    @v = block.call
+  end
+end
+
+class SgChild < SgBase
+  def initialize(&block : -> Int32)
+    super(&block)
+  end
+
+  def run(x : Int32, &block : Int32 -> Int32) : Int32
+    f = ->(v : Int32) { block.call(v) * 2 }
+    super(x, &f)
+  end
+
+  def each_pair(x : Int32, &block : Int32, Int32 -> _)
+    super(x, &block)
+  end
+
+  def twice(&block : Int32 -> Int32) : Int32
+    a = super(&block)
+    b = super { |x| block.call(x) * 10 }
+    a + b
+  end
+end
+
+class SgGBase(T)
+  def m(x : T, &block : T -> T) : T
+    block.call(x)
+  end
+end
+
+class SgGChild(T) < SgGBase(T)
+  def m(x : T, &block : T -> T) : T
+    super(x, &block)
+  end
+end
+
+puts SgChild.new { 42 }.v
+puts SgChild.new { 1 }.run(5) { |v| v + 1 }
+SgChild.new { 1 }.each_pair(1) { |a, b| puts a + b }
+puts SgChild.new { 1 }.twice { |x| x }
+puts SgGChild(Int32).new.m(3) { |x| x + 1 }
+puts SgGChild(String).new.m("a") { |x| x + "!" }

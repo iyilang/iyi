@@ -1,0 +1,15 @@
+# `super` in a class method: hosted walks the metaclass's ancestors (lookup_super_matches' else arm); the port refuses
+# it by name.
+class SgBase
+  def self.make : Int32
+    1
+  end
+end
+
+class SgChild < SgBase
+  def self.make : Int32
+    super + 1
+  end
+end
+
+puts SgChild.make

@@ -352,6 +352,7 @@ bench/fixtures/lowcall_struct_new.iyi
 bench/fixtures/lowcall_struct_self.iyi
 bench/fixtures/lowcall_struct_value.iyi
 bench/fixtures/lowcall_super.iyi
+bench/fixtures/lowcall_super_argument_dispatch.iyi
 bench/fixtures/lowcall_types.iyi
 bench/fixtures/lowcall_union_restriction_overload.iyi
 bench/fixtures/lowcall_untyped_dead_locals.iyi
@@ -374,7 +375,6 @@ bench/fixtures/lowcallwait_intrinsic_unknown.iyi
 bench/fixtures/lowcallwait_intrinsic_varargs.iyi
 bench/fixtures/lowcallwait_macro_type_hooks.iyi
 bench/fixtures/lowcallwait_previous_def_refused.iyi
-bench/fixtures/lowcallwait_super_argument_dispatch.iyi
 bench/fixtures/lowcallwait_super_forwarded_default.iyi
 bench/fixtures/lowcallwait_super_missing.iyi
 bench/fixtures/lowcallwait_uninferred_generic_new.iyi

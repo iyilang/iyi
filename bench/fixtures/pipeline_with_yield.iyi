@@ -1,0 +1,119 @@
+# `with <scope> yield`: a receiverless call in the block is looked up in the scope first (hosted call.cr:285-301
+# lookup_matches_with_scope_in) and codegen passes the yield's scope value as its self (codegen/call.cr:94, 428). A
+# call the scope does not answer falls back to the block's own scope: its self's methods, then the program's defs.
+# The block's self, its instance variables and `self.` calls stay the writer's.
+def u : Int32
+  1
+end
+
+class WyScope
+  @n : Int32
+
+  def initialize(@n : Int32)
+  end
+
+  def v : Int32
+    @n
+  end
+
+  private def hidden : Int32
+    40
+  end
+
+  def add(a : Int32, b : Int32) : Int32
+    a + b + 1000
+  end
+
+  def go(&) : Int32
+    with self yield
+  end
+
+  def go_arg(&) : Int32
+    with self yield 2, 3
+  end
+
+  def go_other(&) : Int32
+    with WyScope.new(@n * 10) yield
+  end
+
+  def self.v : Int32
+    7
+  end
+
+  def self.run(&) : Int32
+    with self yield
+  end
+end
+
+class WyWriter
+  @w : Int32 = 500
+
+  def v : Int32
+    3
+  end
+
+  def u : Int32
+    9
+  end
+
+  def run : Int32
+    # v is the scope's; u is the writer's own (the scope has none); self.v and @w are the writer's.
+    WyScope.new(20).go { v + u + self.v + @w }
+  end
+
+  def nested : Int32
+    # A block written inside a with block looks in the same scope, whoever yields it.
+    WyScope.new(30).go { r = 0; 2.times { r += v }; r }
+  end
+end
+
+def add(a : Int32, b : Int32) : Int32
+  a + b
+end
+
+struct WyCount
+  @k : Int32
+
+  def initialize(@k : Int32)
+  end
+
+  def k : Int32
+    @k
+  end
+
+  def go(&) : Int32
+    with self yield
+  end
+end
+
+class WyBase
+  def name : String
+    "base"
+  end
+
+  def go(&) : String
+    with self yield
+  end
+end
+
+class WyKid < WyBase
+  def name : String
+    "kid"
+  end
+end
+
+s = WyScope.new(4)
+puts s.go { v + 1 }
+puts s.go { hidden }
+puts s.go { add(1, 2) }
+puts add(1, 2)
+puts s.go_arg { |a, b| a * b + v }
+puts s.go { u }
+puts s.go_other { v }
+puts s.go { WyScope.new(6).go_other { v } + v }
+puts WyScope.run { v * 2 }
+puts WyWriter.new.run
+puts WyWriter.new.nested
+puts WyCount.new(8).go { k * 2 }
+ws = [WyBase.new, WyKid.new] of WyBase
+ws.each { |x| puts x.go { name } }

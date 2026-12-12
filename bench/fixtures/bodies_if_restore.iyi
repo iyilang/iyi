@@ -1,0 +1,91 @@
+abstract class RestoreTy
+end
+
+class RestoreMod < RestoreTy
+end
+
+class RestoreMeta < RestoreMod
+end
+
+class RestoreGMeta < RestoreMeta
+end
+
+def restore_mk(n : Int32) : RestoreTy?
+  return nil if n > 8
+  n > 3 ? RestoreMod.new : RestoreGMeta.new
+end
+
+def restore_take_a(x : RestoreTy?) : Int32
+  x.nil? ? 0 : 1
+end
+
+def restore_take_b(x : RestoreTy?) : Int32
+  x.nil? ? 0 : 2
+end
+
+def restore_take_c(x : RestoreTy?) : Int32
+  x.nil? ? 0 : 3
+end
+
+def restore_take_d(x : RestoreTy?) : Int32
+  x.nil? ? 0 : 4
+end
+
+def restore_take_e(x : RestoreTy?) : Int32
+  x.nil? ? 0 : 5
+end
+
+# A nil? test in a suffix `unless` leaves the argument with the type it had before the test.
+def restore_pass_a(st : RestoreTy?) : Int32
+  n = 0
+  n += 1 unless st.nil?
+  n + restore_take_a(st)
+end
+
+# A truthy test that assigns another variable.
+def restore_pass_b(st : RestoreTy?) : Int32
+  n = 0
+  if s = st
+    n += 1
+  end
+  n + restore_take_b(st)
+end
+
+# A branch that returns: no restore, the merge drops Nil from the other branch.
+def restore_pass_c(st : RestoreTy?, k : Int32) : Int32
+  if k > 3
+    return 5 if st.nil?
+  end
+  restore_take_c(st)
+end
+
+# An is_a? test whose branches both assign another variable.
+def restore_pass_d(st : RestoreTy?) : Int32
+  n = 0
+  if st.is_a?(RestoreGMeta)
+    n = 1
+  else
+    n = 2
+  end
+  n + restore_take_d(st)
+end
+
+# A branch that assigns the narrowed variable rebinds it: the branches merge.
+def restore_pass_e(st : RestoreTy?) : Int32
+  if st.nil?
+    st = nil
+  end
+  restore_take_e(st)
+end
+
+# The argument arrives as (RestoreGMeta | RestoreMod+ | Nil): the else branch of the first test holds it so, and a
+# test that only narrows it must give that type back rather than merge it into (RestoreMod+ | Nil).
+def restore_f(st : RestoreTy?) : Int32
+  if st.is_a?(RestoreMeta) && !st.is_a?(RestoreGMeta)
+    0
+  else
+    restore_pass_a(st) + restore_pass_b(st) + restore_pass_c(st, 2) + restore_pass_d(st) + restore_pass_e(st)
+  end
+end
+
+puts restore_f(restore_mk(2))

@@ -1,0 +1,34 @@
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract class AliasRedefTy
+end
+
+class AliasRedefA < AliasRedefTy
+end
+
+class AliasRedefB < AliasRedefTy
+end
+
+class AliasRedefC < AliasRedefTy
+end
+
+# Hosted resolves an alias of a union merged (type_lookup.cr:222-234): AliasRedefAB is AliasRedefTy+, which
+# VirtualType#restriction_of? finds as strict as AliasRedefC both ways, so the second def replaces the first and
+# every value, AliasRedefC's too, goes to it.
+alias AliasRedefAB = AliasRedefA | AliasRedefB
+
+def alias_redef_pick(n : Int32) : AliasRedefTy
+  n > 5 ? AliasRedefA.new : (n > 2 ? AliasRedefB.new : AliasRedefC.new)
+end
+
+def alias_redef(t : AliasRedefC) : Int32
+  2
+end
+
+def alias_redef(t : AliasRedefAB) : Int32
+  1
+end
+
+LibC.exit(alias_redef(alias_redef_pick(7)) &* 100 &+ alias_redef(alias_redef_pick(4)) &* 10 &+ alias_redef(alias_redef_pick(1)))

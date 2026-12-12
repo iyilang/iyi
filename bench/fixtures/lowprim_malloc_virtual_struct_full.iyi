@@ -1,0 +1,36 @@
+# Program-defined allocator selection for a virtual struct whose generic subtype holds a pointer: SG(Int32)'s
+# `@p : Pointer(Int32)` makes SB+ pointerful (hosted has_inner_pointers? asks every subtype), so Pointer(SB+).malloc
+# calls __crystal_malloc64 (exit 5). SG(Int32) is only built in the branch not taken, so its pointer's own malloc
+# never runs.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_malloc64(size : UInt64) : Void*
+  LibC.exit(5)
+end
+
+fun __crystal_malloc_atomic64(size : UInt64) : Void*
+  LibC.exit(3)
+end
+
+abstract struct SB
+end
+
+struct SG(T) < SB
+  @p : Pointer(T)
+
+  def initialize(@p : Pointer(T))
+  end
+end
+
+struct SA < SB
+end
+
+def pick(flag : Bool)
+  flag ? SA.new : SG(Int32).new(Pointer(Int32).malloc(1_u64))
+end
+
+x = pick(true)
+Pointer(typeof(x)).malloc(2_u64)
+LibC.exit(7)

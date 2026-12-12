@@ -1,0 +1,150 @@
+# A mutating method dispatched over a union or virtual struct that lives in storage changes that storage, as hosted
+# does: hosted reads a union `@x`, `obj.@x` and `@@x` as their address (to_rhs leaves a union unloaded), and an
+# inlined getter leaves its field's address (try_inline_call), so `@s.bump` twice leaves 205, not 5
+# (bench/selfhost_pipeline_exercise.sh). A getter whose body is not the bare field (`t`) returns a copy.
+abstract struct SB
+  abstract def val : Int32
+  abstract def bump : Nil
+end
+
+struct SA < SB
+  def initialize(@n : Int32)
+  end
+
+  def val : Int32
+    @n
+  end
+
+  def bump : Nil
+    @n += 1
+    nil
+  end
+end
+
+struct SC < SB
+  def initialize(@n : Int32)
+  end
+
+  def val : Int32
+    @n
+  end
+
+  def bump : Nil
+    @n += 100
+    nil
+  end
+end
+
+struct P
+  def initialize(@n : Int32)
+  end
+
+  def val : Int32
+    @n
+  end
+
+  def bump : Nil
+    @n += 1000
+    nil
+  end
+end
+
+struct Q
+  def initialize(@n : Int32)
+  end
+
+  def val : Int32
+    @n
+  end
+
+  def bump : Nil
+    @n += 10000
+    nil
+  end
+end
+
+class Box
+  @s : SB
+
+  def initialize(@s : SB)
+  end
+
+  def s
+    @s
+  end
+
+  def t
+    x = @s
+    x
+  end
+
+  def bump_twice
+    @s.bump
+    @s.bump
+    @s.val
+  end
+end
+
+class PlainBox
+  @u : P | Q
+
+  def initialize(@u : P | Q)
+  end
+
+  def bump_twice
+    @u.bump
+    @u.bump
+    @u.val
+  end
+end
+
+struct Wrap
+  @s : SA | SC
+
+  def initialize(@s : SA | SC)
+  end
+
+  def bump_twice
+    @s.bump
+    @s.bump
+    @s.val
+  end
+end
+
+class Outer
+  @w : Wrap
+
+  def initialize(@w : Wrap)
+  end
+
+  def go
+    @w.bump_twice
+  end
+end
+
+class Holder
+  @@s : SA | SC = SC.new(5)
+
+  def self.go
+    @@s.bump
+    @@s.val
+  end
+end
+
+puts Box.new(SC.new(5)).bump_twice
+puts Box.new(SA.new(1)).bump_twice
+puts PlainBox.new(Q.new(5)).bump_twice
+puts PlainBox.new(P.new(1)).bump_twice
+w = Wrap.new(SC.new(9))
+puts w.bump_twice
+puts w.bump_twice
+puts Outer.new(Wrap.new(SA.new(3))).go
+b = Box.new(SC.new(7))
+b.@s.bump
+puts b.@s.val
+b.s.bump
+puts b.s.val
+b.t.bump
+puts b.s.val
+puts Holder.go
+puts Holder.go

@@ -9852,8 +9852,8 @@ pub class MainVisitor < TypeNodeHost
   # The ancestors `super` searches, nearest first. A generic class instance among them (`class K < P(Int32)`) is
   # followed by its own parents, read at its arguments.
   def super_ancestors(owner : Type, result : Array(Type)) : Nil
-    parents = if owner.is_a?(GenericClassInstanceType)
-                owner.as(GenericClassInstanceType).parents
+    parents = if owner.is_a?(GenericInstanceType)
+                owner.as(GenericInstanceType).parents
               elsif owner.is_a?(ModuleType)
                 owner.as(ModuleType).parents
               else
@@ -9869,8 +9869,8 @@ pub class MainVisitor < TypeNodeHost
   # GenericClassInstanceType delegates its defs). Nil for any other ancestor that is not a module type.
   def super_declaring(ancestor : Type) : ModuleType?
     return ancestor.as(ModuleType) if ancestor.is_a?(ModuleType)
-    if ancestor.is_a?(GenericClassInstanceType)
-      generic = ancestor.as(GenericClassInstanceType).generic_type
+    if ancestor.is_a?(GenericInstanceType)
+      generic = ancestor.as(GenericInstanceType).generic_type
       return generic.as(ModuleType) if generic.is_a?(ModuleType)
     end
     nil
@@ -9890,9 +9890,6 @@ pub class MainVisitor < TypeNodeHost
   def super_target_def(node : Call) : Def?
     scope = @scope
     return refuse_call(node, "there's no superclass in this scope") if scope.nil? || scope.is_a?(SemanticProgram)
-    if node.block_arg
-      return refuse_call(node, "not ported: super with a block argument (hosted call.cr lookup_super_matches, lookup_first_def with the block)")
-    end
     # Hosted enclosing_def (call.cr:1143-1155), as visit_previous_def reads it. Outside a literal it is the written
     # def, whose owner is the type that defines it. Inside a proc literal or a captured block it is the def as typed,
     # whose owner (call.cr:621, 1697) is the receiver it was looked up on, or the ancestor a `super` found it in: for
@@ -9909,30 +9906,42 @@ pub class MainVisitor < TypeNodeHost
     end
     return refuse_call(node, "not ported: super in #{current.name}, whose defining type is not recorded") if owner.nil?
     # Hosted lookup_super_matches (call.cr:1073-1118) reads `enclosing_def.owner`: the type that wrote the def, or in a
-    # literal the receiver or ancestor its typed def has. A class that wrote it (`class K`, or a generic `class K(T)`
-    # whose instance is the scope) walks the ancestors below it; a module owner is a walk of its own, not ported.
-    unless owner.is_a?(NonGenericClassType) || owner.is_a?(GenericClassType) || owner.is_a?(GenericClassInstanceType)
-      return refuse_call(node, "not ported: super in a method of #{owner.full_name} (hosted call.cr lookup_super_matches: only a class owner is ported)")
-    end
+    # literal the receiver or ancestor its typed def has. A class that wrote it walks its own ancestors, `class K(T)`
+    # included (the instance is the scope); a module, or a generic class, walks the scope's ancestors that come after it.
     self_base = scope.is_a?(VirtualType) ? scope.as(VirtualType).base_type : scope
+    walk_scope = false
+    if owner.is_a?(NonGenericClassType) || owner.is_a?(GenericClassInstanceType)
+      walk_scope = false
+    elsif owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType) || (owner.is_a?(NonGenericModuleType) && !owner.is_a?(SemanticProgram) && !owner.is_a?(FileModule) && !owner.is_a?(LibType))
+      walk_scope = true
+    else
+      return refuse_call(node, "not ported: super in a method of #{owner.full_name} (hosted call.cr lookup_super_matches: only a class or module owner is ported)")
+    end
     unless self_base.is_a?(NonGenericClassType) || self_base.is_a?(GenericClassInstanceType)
       return refuse_call(node, "not ported: super with the self #{scope.full_name} (hosted call.cr lookup_super_matches: only a class self is ported)")
     end
     parents = [] of Type
-    if owner.is_a?(GenericClassType)
-      # `when GenericType` (call.cr:1095-1103): the ancestors of the scope, after the instance of the generic class
-      # that wrote the def; a scope that is not such an instance (the generic class's own instance has none among
-      # its ancestors) walks them all.
+    if walk_scope
+      # `when NonGenericModuleType`, `GenericModuleType` and `GenericType` (call.cr:1085-1103): the scope's ancestors
+      # after the owner, or after the instance of the generic that wrote the def. A generic class that is not among
+      # the ancestors (the scope is its own instance) walks them all; a module that is not is hosted's `index!`.
       ancestors = [] of Type
       super_ancestors(self_base, ancestors)
       at = -1
       ancestors.each_with_index do |ancestor, i|
-        if at < 0 && ancestor.is_a?(GenericClassInstanceType) && ancestor.as(GenericClassInstanceType).generic_type.object_id == owner.object_id
+        next if at >= 0
+        if ancestor.is_a?(GenericInstanceType)
+          at = i if ancestor.as(GenericInstanceType).generic_type.object_id == owner.object_id
+        elsif ancestor.object_id == owner.object_id
           at = i
         end
       end
       if at < 0
-        parents = ancestors
+        if owner.is_a?(GenericClassType)
+          parents = ancestors
+        else
+          return refuse_call(node, "not ported: super in a method of #{owner.full_name}, which is not an ancestor of #{scope.full_name} (hosted call.cr lookup_super_matches: index!)")
+        end
       else
         ancestors.each_with_index { |ancestor, i| parents << ancestor if i > at }
       end

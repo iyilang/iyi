@@ -15,3 +15,10 @@ array_access = simple_arr[0]
 hash_access = simple_hash["apple"]
 array_update = (simple_arr[1] = 99)
 hash_update = (simple_hash["banana"] = 100)
+
+# A constant after an `of` literal is the next element (#321); a list `->`
+# ends is a proc type's inputs
+LIMIT = 3
+of_then_const = [[] of Int32, LIMIT, {} of String => Int32, Bounds::MAX, {[1] of Int32, LIMIT}]
+of_proc_value = {} of String => Int32, String -> Nil
+of_proc_args = [[] of Int32, Array(Int32)? -> Nil, LIMIT]

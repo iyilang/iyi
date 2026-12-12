@@ -3360,6 +3360,46 @@ pub class MainVisitor < TypeNodeHost
     # Hosted type_lookup.cr 170-176: a looked-up alias is the type it names (remove_alias_if_simple),
     # so `x : Handler = ->(c : Ctx) { c.p }` declares Proc(Ctx, String), not the alias.
     decl_type = @program.remove_alias(decl_found.as(Type))
+    # Hosted visit(node : DeclaredVar): a bare generic (a Path, written without type arguments) can't be
+    # a variable's type — a generic class refuses outright, a generic module "yet". `Box(T)` written out
+    # is a Generic node, not a Path, and stays allowed inside the generic's own defs.
+    if node.declared_type.is_a?(Path) && (node.var.is_a?(Var) || node.var.is_a?(ClassVar))
+      bare : Type? = nil
+      if decl_type.is_a?(GenericClassType) || decl_type.is_a?(GenericModuleType)
+        bare = decl_type
+      elsif decl_type.is_a?(GenericModuleInstanceType) && TypeQueries.unbound?(decl_type)
+        bare = decl_type.as(GenericModuleInstanceType).generic_type
+      elsif decl_type.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(decl_type)
+        bare = decl_type.as(GenericClassInstanceType).generic_type
+      end
+      if bare
+        if bare.is_a?(GenericClassType)
+          return refuse(node, "can't declare variable of generic non-instantiated type #{bare.to_s}")
+        end
+        return refuse(node, "can't use #{bare.to_s} as the type of a variable yet, use a more specific type")
+      end
+    end
+    # A bare generic as a union member of a declared type (`u : Greet | Nil`) refuses the same way in
+    # every variable kind; a bare generic in a parameter's union stays allowed, as hosted's does.
+    if node.declared_type.is_a?(Union)
+      node.declared_type.as(Union).types.each do |member_node|
+        next unless member_node.is_a?(Path)
+        member_type = lookup_declared?(member_node, @scope)
+        next if member_type.nil?
+        mt = member_type.as(Type)
+        bare_member : Type? = nil
+        if mt.is_a?(GenericClassType) || mt.is_a?(GenericModuleType)
+          bare_member = mt
+        elsif mt.is_a?(GenericModuleInstanceType) && TypeQueries.unbound?(mt)
+          bare_member = mt.as(GenericModuleInstanceType).generic_type
+        elsif mt.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(mt)
+          bare_member = mt.as(GenericClassInstanceType).generic_type
+        end
+        if bare_member
+          return refuse(node, "can't use #{bare_member.to_s} in unions yet, use a more specific type")
+        end
+      end
+    end
     val = node.value
     if node.var.is_a?(InstanceVar) && @current_def.nil? && @scope.nil? &&
        (@current_type.is_a?(GenericClassType) || @current_type.is_a?(GenericModuleType))

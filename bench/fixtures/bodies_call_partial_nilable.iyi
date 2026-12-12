@@ -1,0 +1,28 @@
+# Two overloads, neither taking all of `(NilableTy+ | Nil)`: hosted lists the expected types sorted and prints a
+# union's members without `+` (UnionType#to_s_with_options devirtualizes them).
+abstract class NilableTy
+end
+
+class NilableA < NilableTy
+end
+
+class NilableB < NilableTy
+end
+
+class NilableC < NilableTy
+end
+
+def nilable_pick(n : Int32) : NilableTy?
+  return nil if n < 2
+  n > 5 ? NilableA.new : (n > 2 ? NilableB.new : NilableC.new)
+end
+
+def nilable_take(t : NilableA | NilableB | Nil) : Int32
+  1
+end
+
+def nilable_take(t : NilableC) : Int32
+  2
+end
+
+puts nilable_take(nilable_pick(7))

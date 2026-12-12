@@ -1,0 +1,159 @@
+# `with <scope> yield`, the shapes where the scope does not simply win (hosted call.cr:155-165, 285-301, 1249,
+# 1471; main_visitor.cr:1217-1225; codegen.cr visit(Yield)). Each line's comment names what hosted prints.
+def v : Int32
+  100
+end
+
+def get(p : String) : String
+  "top #{p}"
+end
+
+def f(x : Int32) : String
+  "top-i32"
+end
+
+def u(x : Int32 | String) : String
+  "top-union"
+end
+
+def keep(&b : -> Int32) : Proc(Int32)
+  b
+end
+
+# An unrestricted parameter: no definition probe types the body ahead, so the call in the with block instantiates it.
+def helper(x) : Int32
+  r = 0
+  [x].each { r = v }
+  r
+end
+
+class WyRouter
+  def get(p : String) : String
+    "route #{p}"
+  end
+
+  # A restricted block parameter: match_block_arg types the block before the body, so the yield gives no scope.
+  def namespace(path : String, & : -> String) : String
+    with self yield
+  end
+
+  def scope(path : String, &) : String
+    with self yield
+  end
+end
+
+class WyScoped
+  def v : Int32
+    3
+  end
+
+  def f(x : Int64) : String
+    "scope-i64"
+  end
+
+  def h(x : Int64) : String
+    "scope-h64"
+  end
+
+  def u(x : Int32) : String
+    "scope-int"
+  end
+
+  def go(&) : String
+    with self yield
+  end
+
+  def go_i(&) : Int32
+    with self yield
+  end
+end
+
+abstract class WyShape
+  abstract def area : Int32
+end
+
+class WySq < WyShape
+  def area : Int32
+    4
+  end
+end
+
+class WyCi < WyShape
+  def area : Int32
+    3
+  end
+end
+
+def area : Int32
+  -1
+end
+
+class WyHolder
+  def initialize(@s : WyShape)
+  end
+
+  def go(&) : Int32
+    with @s yield
+  end
+end
+
+struct WyCounter
+  @n : Int32 = 0
+
+  def inc : Int32
+    @n += 1
+    @n
+  end
+
+  def n : Int32
+    @n
+  end
+
+  def go(&) : Int32
+    with self yield
+    @n
+  end
+end
+
+class WyBox
+  @c : WyCounter = WyCounter.new
+
+  def go(&) : Int32
+    with @c yield
+    @c.n
+  end
+end
+
+class WyA
+  def v : Int32
+    1
+  end
+end
+
+# A union scope answers nothing (hosted finds no def on a union), so the block's `v` is the top-level one.
+def union_scope(c : Bool, &) : Int32
+  x = c ? WyA.new : WyScoped.new
+  with x yield
+end
+
+def pick(n : Int32) : Int32 | String
+  n > 0 ? 1 : "s"
+end
+
+r = WyRouter.new
+puts r.namespace("/a") { get "/x" }          # top /x
+puts r.scope("/b") { get "/y" }              # route /y
+puts WyHolder.new(WySq.new).go { area }      # 4
+puts WyHolder.new(WyCi.new).go { area * 10 } # 30
+c = WyCounter.new
+puts c.go { inc; inc } # 2
+puts c.n               # 2
+b = WyBox.new
+puts b.go { inc; inc; inc }                # 3
+puts b.go { inc }                          # 4
+puts WyScoped.new.go { f(1) }              # top-i32: an exact match outside the scope beats the scope's autocast one
+puts WyScoped.new.go { h(1) }              # scope-h64: no exact match anywhere, so the autocast retry asks the scope first
+puts WyScoped.new.go { u(pick(1)) }        # top-union: a partial match in the scope does not answer
+puts WyScoped.new.go_i { keep { v }.call } # a captured block has no scope: 100
+puts WyScoped.new.go_i { helper(1) }       # a def's own blocks have no scope: 100
+puts union_scope(true) { v }               # 100

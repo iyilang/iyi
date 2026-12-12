@@ -15,6 +15,13 @@
 
 ### Added
 
+- **`Int64` counts and answers parity, and `String#split` takes a string.**
+  `3_i64.times { |i| ... }` yields `Int64`s and `odd?` and `even?` answer as
+  `Int32`'s do, on `UInt8` and `UInt64` too. `"a,b".split(",")` splits
+  at a separator of any length without `import std/text`, empty pieces
+  kept, and `"abc".split("")` is `["a", "b", "c"]`, as Crystal answers;
+  `std/text` keeps the form with a limit (#319, reported by @Lillevang).
+
 - **HTTP/3 (RFC 9114).** `std/http3` serves and makes requests over QUIC.
   `Http3Server.bind` takes a TLS server configuration whose ALPN includes
   `h3` and runs the same `Request -> Response` handler as `Server.serve`.
@@ -1113,6 +1120,17 @@
   sections 4i, 4i-c).
 
 ### Changed
+
+- **`"42".to_i64` without `import std/text` names the import.** The error
+  said "Did you mean 'to_i'?", a different method answering a different
+  type that `iyi fix` would have written in, and the `import std/text`
+  hint `"abc".chars` gets went unsaid. When a std module adds the very
+  method to a prelude receiver, the import is now the answer and no near
+  spelling is offered; a name no std module has still gets the suggestion.
+  A name the prelude has, called with what only a std overload takes, names
+  the module too (`"a,b".split(",", 2)`: "`std/text` adds `split` to String
+  taking 2 arguments"), and `String.to_i64` is no longer told an instance
+  method is on it (#319, reported by @Lillevang).
 
 - **Unchanged upstream source files are materialized from a pin.** `make`
   puts missing files listed in `crystal-upstream.lock` in place before building.
@@ -2876,20 +2894,25 @@
   literal the test becomes; lowering now does the same
   (`bench/fixtures/lower_responds_receiver.iyi`). Found while reviewing
   #281.
-- **Stage one refuses `responds_to?` of a union or virtual receiver whose
-  types answer differently.** Lowering answered such a test from the
-  static type alone: `false` for every union, and the base class's answer
-  for a virtual receiver whose subclass alone has the method, so the
-  program linked and gave the wrong answer. The hosted compiler folds the
-  test only when every run-time type answers alike and otherwise matches
-  the type id at run time (`codegen.cr`, `codegen_type_filter`). Lowering
-  now folds the alike cases the same way
+- **Stage one tests `responds_to?` of a union or virtual receiver whose
+  types answer differently as the hosted compiler does.** Lowering
+  answered such a test from the static type alone: `false` for every
+  union, and the base class's answer for a virtual receiver whose subclass
+  alone has the method, so the program linked and gave the wrong answer.
+  The hosted compiler folds the test only when every run-time type answers
+  alike and otherwise matches the type id at run time (`codegen.cr`,
+  `codegen_type_filter`), and narrows the variable it tests to the types
+  that answer. Lowering now folds the alike cases the same way
   (`bench/fixtures/lower_responds_union.iyi`, the hosted module function
-  for function) and refuses the others by name
-  (`bench/fixtures/responds_union_refuse.iyi`,
-  `responds_virtual_refuse.iyi`); the lowering-core gate holds three
-  broken copies, the old fold among them. The run-time test itself is not
-  ported (`src/compiler/lower/NEEDS.md`).
+  for function) and matches the others at run time, and the typer narrows
+  the variable, so `x.only_a` under `if x.responds_to?(:only_a)` builds
+  (`bench/fixtures/lower_responds_runtime_union.iyi`,
+  `lower_responds_runtime_virtual.iyi`); the lowering-core gate holds
+  broken copies of the fold, the run-time match and the narrowing. A method
+  an included module gives, or a generic instance's generic defines, now
+  answers as it does for a call (`lower_responds_runtime_module.iyi`), and
+  an `&&` that a `responds_to?` decides no longer lowers the branch it never
+  takes (`lower_responds_and_else.iyi`).
 - **A yield in a def that also captures or forwards its block calls the
   captured proc** (#282, @jwaldrip). The port refused such a yield ("yield
   with no block in scope"). As in the hosted `visit(Yield)`, the yield is
@@ -32390,7 +32413,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,361-line library and nothing else. Every other
+  written against iyi's own 37,405-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

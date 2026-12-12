@@ -120,6 +120,11 @@ pub class ClosureFrame
   # Why the port refuses this frame's closures (see finish), or nil.
   getter refusal : String? = nil
 
+  # Records a refusal of this frame's code found by the walk itself (ClosureWalk#mark_stale_writes).
+  def refuse(reason : String) : Nil
+    @refusal ||= reason
+  end
+
   def initialize(@kind : FrameKind, @node : ASTNode, @parent : ClosureFrame?)
     @closured = [] of ClosureVar
     @bindings = [] of ClosureBinding
@@ -318,37 +323,46 @@ pub class ClosureWalk < Visitor
 
   # Inside a `typeof` (hosted check_closured returns at once there).
   @in_typeof : Bool = false
-  # In a yielded block's walk: the names it read, the variables it assigned, and whether it assigned one it had read.
-  # The port types a yielded block's body once per yield, so a read before a later write in the same body keeps the
-  # narrower type hosted's binding widens (`m { v0 = v1; v1 = 2.5 }`); what the block assigns from such a read may be
-  # typed narrower than hosted's, so those variables get no hints (mark_stale_writes) and stay refused.
-  @block_reads : Array(String) = [] of String
-  @block_writes : Array(ClosureBinding) = [] of ClosureBinding
-  @block_stale : Bool = false
+  # In a yielded block's walk: the type each name was first read with, the variables it assigned with their values'
+  # types, and the first variable it read and then assigned a type its read did not hold. The port types a yielded
+  # block's body once per yield, so such a read keeps the narrower type hosted's binding widens
+  # (`m { puts [v1].class; v1 = 2.5 }`, `m { v0 = v1; v1 = 2.5 }`): what the block assigns gets no hints
+  # (mark_stale_writes), and a program typed again with hints is refused by name, as it was before them.
+  @block_reads : Hash(String, Type) = Hash(String, Type).new
+  @block_writes : Array(Tuple(ClosureBinding, Type?)) = [] of Tuple(ClosureBinding, Type?)
+  @block_stale : String? = nil
 
   def mark_stale_writes : Nil
-    @block_writes.each { |binding| binding.unsure = true } if @block_stale
+    stale = @block_stale
+    return if stale.nil?
+    @block_writes.each { |write| write[0].unsure = true }
+    unless ClosuredHints.active.empty?
+      @frame.refuse("not ported: a yielded block reads variable '#{stale}' and then assigns it a wider type; the port types the block's body once per yield, so that read keeps the narrower type hosted's binding widens (hosted bind_to)")
+    end
   end
 
   # A yielded block nested in this one: its reads and writes are this block's too.
   def take_block(inner : ClosureWalk) : Nil
     return unless @frame.kind == FrameKind::Block
-    inner.block_writes.each { |binding| note_block_write(binding) }
-    inner.block_reads.each { |name| @block_reads << name }
+    inner.block_writes.each { |write| note_block_write(write[0], write[1]) }
+    inner.block_reads.each { |name, type| @block_reads[name] = type unless @block_reads.has_key?(name) }
   end
 
-  def block_reads : Array(String)
+  def block_reads : Hash(String, Type)
     @block_reads
   end
 
-  def block_writes : Array(ClosureBinding)
+  def block_writes : Array(Tuple(ClosureBinding, Type?))
     @block_writes
   end
 
-  def note_block_write(binding : ClosureBinding) : Nil
+  def note_block_write(binding : ClosureBinding, value : Type?) : Nil
     return unless @frame.kind == FrameKind::Block
-    @block_stale = true if @block_reads.includes?(binding.variable.name)
-    @block_writes << binding
+    name = binding.variable.name
+    if (read = @block_reads[name]?) && (written = value)
+      @block_stale ||= name unless written.subtype_of?(read)
+    end
+    @block_writes << {binding, value}
   end
 
   # Walk the same typed expansion lowering visits, instead of the unexpanded
@@ -457,12 +471,12 @@ pub class ClosureWalk < Visitor
       binding.variable.mutably = true if @inside_while
       capture(name, true)
       hosted_assign(binding, target, true)
-      note_block_write(binding)
+      note_block_write(binding, value)
     elsif type = fresh
       bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))
       bound.variable.mutably = true if @inside_while
       hosted_assign(bound, target, false) if assigns
-      note_block_write(bound)
+      note_block_write(bound, value)
     end
   end
 
@@ -644,7 +658,11 @@ pub class ClosureWalk < Visitor
       capture_self
     else
       read_type = @visitor.type_of?(node)
-      @block_reads << node.name if @frame.kind == FrameKind::Block
+      if @frame.kind == FrameKind::Block && !@block_reads.has_key?(node.name)
+        if first = read_type
+          @block_reads[node.name] = first
+        end
+      end
       if binding = capture(node.name, false, read_type)
         hosted_read(binding, node)
         if type = read_type

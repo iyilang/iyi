@@ -1645,10 +1645,25 @@ else
   status=1
 fi
 prove_mutation "a yielded block's write from a read it later widens takes the union" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '    @block_writes.each { |binding| binding.unsure = true } if @block_stale' \
-  '    @block_writes.each { |binding| binding.unsure = true } if false' -- \
+  "$REPO/src/compiler/semantic/closures.iyi" '    return if stale.nil?' '    return' -- \
   refuses_with_mutation_check pipeline_closure_block_stale_refused "$CLOSURE_ANY" || status=1
+# A yielded block that reads a variable and then widens it, in a program typed again for a closured variable: the
+# port's read keeps the narrower type (also without a closure, NEEDS.md), so such a program stays refused by name.
+YIELD_WIDEN="not ported: a yielded block reads variable 'v2' and then assigns it a wider type"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_yield_widen_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_yield_widen_refused.iyi" > "$WORK/closure_yield_widen.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_yield_widen_refused"
+  cat "$WORK/closure_yield_widen.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_yield_widen_refused "$YIELD_WIDEN"; then
+  echo "  pipeline_closure_yield_widen_refused built by hosted, refused by native: $YIELD_WIDEN"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_yield_widen_refused"
+  status=1
+fi
+prove_mutation "a program typed again for closured reads builds a yielded block that widens what it read" \
+  "$REPO/src/compiler/semantic/closures.iyi" '    unless ClosuredHints.active.empty?' '    if false' -- \
+  refuses_with_mutation_check pipeline_closure_yield_widen_refused "$YIELD_WIDEN" || status=1
 prove_mutation "a block's write marks a closured variable as a closure's write does" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      if mine.node.node_id != theirs.node.node_id' '      if true' -- \

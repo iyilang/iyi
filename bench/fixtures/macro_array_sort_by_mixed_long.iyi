@@ -1,0 +1,5 @@
+macro array_sort_by_mixed_long
+  puts({{ [5, 4, 3, 2, 1, 0, 9, 8, 7, 6, 5, 4, 12, "a", 3].sort_by { |x| x }.stringify }})
+end
+
+array_sort_by_mixed_long

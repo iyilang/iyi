@@ -278,8 +278,8 @@ prove_mutation "enum dispatch receivers are refused" "$REPO/src/compiler/lower/c
 prove_mutation "global dispatch arms are repeated for virtual subtypes" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return base_matches.matches if global_only' '      return base_matches.matches if false' -- lower_calls_check || status=1
 prove_mutation "global dispatch arms are treated as runtime receivers" "$REPO/src/compiler/lower/call.iyi" \
-  '    checked_dispatch_receiver(low, node, arm.receiver, arm.definition) if receiver_dynamic && !arm.receiver.is_a?(VirtualType) && !global_arm' \
-  '    checked_dispatch_receiver(low, node, arm.receiver, arm.definition) if receiver_dynamic && !arm.receiver.is_a?(VirtualType)' -- lower_calls_check '^lower: visit\(a dispatched call on unsupported receiver main\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_virtual_global || status=1
+  '    if receiver_dynamic && !arm.receiver.is_a?(VirtualType) && !global_arm' \
+  '    if receiver_dynamic && !arm.receiver.is_a?(VirtualType)' -- lower_calls_check '^lower: visit\(a dispatched call on unsupported receiver main\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_virtual_global || status=1
 prove_mutation "dispatch drops the argument type test" "$REPO/src/compiler/lower/call.iyi" \
   '        matches = low.builder.bitwise_and(matches, match_type_id(low, arg_types[i], params[i], arg_tids[i]))' \
   '        matches = int1(low, 1_i64)' -- lower_calls_check || status=1
@@ -301,11 +301,11 @@ prove_mutation "numeric arguments ignore their matched type" "$REPO/src/compiler
 prove_mutation "dispatched numeric arguments ignore their matched type" "$REPO/src/compiler/lower/call.iyi" \
   '          passed = lib_number_value(low, arguments[i].as(NumberLiteral), params[i])' \
   '          passed = lib_number_value(low, arguments[i].as(NumberLiteral), arg_types[i])' -- lower_calls_check || status=1
-# With call-site splats expanded during typing, a typing pass that writes its argument list back over the written one
-# is first seen at the splat fixture: lowering gets the expansion where the splat was written.
+# A typing pass that writes its argument list back over the written one is first seen at the first fixture in order
+# (lowcall_alias_union_redefine): its `&*` and `&+` primitives reach lowering with typing's list, not the written one.
 prove_mutation "typing mutates the written argument list" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    CallExpansion.new(target, arguments)' '    node.args = arguments
-    CallExpansion.new(target, arguments)' -- lower_calls_check '^lower: visit\(a primitive called with named arguments or an omitted magic default \(hosted cleanup_transformer\.cr:776-783\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
+    CallExpansion.new(target, arguments)' -- lower_calls_check '^lower: visit\(a primitive called with named arguments or an omitted magic default \(hosted cleanup_transformer\.cr:776-783\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_alias_union_redefine || status=1
 prove_mutation "named argument match types are dropped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      result << arg.type' '      result << arg.type if false' -- lower_calls_check || status=1
 prove_mutation "magic arguments precede named arguments" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -338,7 +338,7 @@ prove_mutation "an unqualified class-method call loses its class owner" "$REPO/s
 prove_mutation "a generic metaclass call passes no self type id" "$REPO/src/compiler/lower/call.iyi" \
   '      self_value = type_id_value(low, recv_type)' '      self_value = nil' -- lower_calls_check || status=1
 prove_mutation "a builtin metaclass receiver is refused" "$REPO/src/compiler/lower/call.iyi" \
-  '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)' '    unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType) && primitive_kind(inst) == ""' -- lower_calls_check '^lower: visit\(a class method call on Int32\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  '  unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType)' '  unless (inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType)) && !inst.is_a?(NilType) && primitive_kind(inst) == ""' -- lower_calls_check '^lower: visit\(a class method call on Int32\.class \(hosted call\.cr: prepare_call_args, a generic or builtin metaclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "an implicit builtin class call is refused" "$REPO/src/compiler/lower/call.iyi" \
   '      if ((ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)) || TypeQueries.class_itself?(ct)' '      if ((ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType) && primitive_kind(ct) == "") || TypeQueries.class_itself?(ct)' -- lower_calls_check '^lower: visit\(a call to identity with no receiver inside a generic or builtin class method \(hosted call\.cr: prepare_call_args, the metaclass owner\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_meta_builtin_implicit || status=1
 prove_mutation "a computed metaclass receiver is not evaluated" "$REPO/src/compiler/lower/call.iyi" \

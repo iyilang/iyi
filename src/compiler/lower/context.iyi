@@ -39,6 +39,9 @@ import compiler/semantic/spawn_placement::{SpawnAnalysis}
 pub trait BranchPhi
   abstract def add_branch(low : Lowerer, value : Value?, last : Bool) : Nil
   abstract def semantic_join_type : Type?
+  # Whether the phi merges the addresses its values live at (an inlined block call or yield whose address is wanted:
+  # visit_address), so a `break`, `next` or `return` value is lowered for its address (branch_to_phi).
+  abstract def merges_address : Bool
 end
 
 # The visitor of a node, which the calls and the functions call back into when they
@@ -46,6 +49,11 @@ end
 # calls and functions files need not import the dispatch: iyi refuses import cycles.
 pub trait BodyVisit
   abstract def visit_body(low : Lowerer, node : ASTNode) : Nil
+  # The address of the struct *node* lives at, as a call passes a struct receiver (call.iyi struct_address).
+  abstract def struct_receiver(low : Lowerer, node : ASTNode, st : Type) : Value
+  # The node lowered as the address its by-value value lives at (call.iyi visit_address), for a file that cannot
+  # import the calls file (block.iyi's yield).
+  abstract def visit_address_body(low : Lowerer, node : ASTNode) : Nil
 end
 
 # A variable of the function being lowered: its address and the analysed type it

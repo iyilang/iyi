@@ -1,0 +1,72 @@
+# Metaclasses and procs stored in a mixed union, then read back (SilentHunt group D). Hosted store_in_union writes a
+# metaclass as its type id, an Int32 (llvm_typer.cr create_llvm_type(MetaclassType)), and a proc as its {fn, ctx} pair
+# (store_value); a call on a union of metaclasses dispatches with one arm per metaclass, and a plain metaclass's arm
+# passes no self (codegen/types.cr passed_as_self?) while a generic instance's passes its id. A proc declared
+# `Proc(Int32, Nil)` returns its `Proc(Int32, Int32)` value as it is (upcast_distinct(GenericClassInstanceType), a
+# pointer cast), and `@type`'s name prints a union's virtual member devirtualized (`Mod`, not `Mod+`).
+# bench/selfhost_pipeline_exercise.sh (4i-d) requires the output hosted's build prints.
+class A
+  def self.make : Int32
+    1
+  end
+
+  def self.each_n(&)
+    yield 1
+    yield 2
+  end
+end
+
+class B
+  def self.make : String
+    "b"
+  end
+
+  def self.each_n(&)
+    yield 10
+  end
+end
+
+class Box(T)
+end
+
+class Mod
+end
+
+class Mod2 < Mod
+end
+
+def pick(n : Int32) : Mod
+  n > 5 ? Mod2.new : Mod.new
+end
+
+def meta(i : Int32)
+  i > 0 ? A : B
+end
+
+def contract : Proc(Int32, Nil)
+  ->(x : Int32) { x * 2 }
+end
+
+def proc_or_mod(n : Int32)
+  return ->(a : Int32) { a } if n > 7
+  pick(n)
+end
+
+2.times do |i|
+  k = meta(i)
+  puts k
+  puts k.make
+  k.each_n { |n| puts n }
+  puts k.crystal_type_id == A.crystal_type_id
+  g = i > 0 ? Int32 : Box(Int32)
+  puts g
+  puts g == Int32
+  f = i > 0 ? ->(a : Int32) { a * 10 } : ->(a : Int32) { "s#{a}" }
+  puts f.call(4)
+end
+puts contract.call(3).nil?
+r = proc_or_mod(3)
+puts [r].class
+y = 41
+x = 1 > 0 ? -> { y + 1 } : 5
+puts x.is_a?(Proc) ? x.call : x

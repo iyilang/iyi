@@ -1,0 +1,23 @@
+# A receiverless call neither a with ... yield's scope nor the block's own scope answers: hosted names both
+# (call_error.cr:1615-1616). The inner block's scope is TcWyInner, not the outer block's TcWyOuter.
+class TcWyInner
+  def v : Int32
+    1
+  end
+
+  def inner(&) : Int32
+    with self yield
+  end
+end
+
+class TcWyOuter
+  def w : Int32
+    300
+  end
+
+  def outer(&) : Int32
+    with self yield
+  end
+end
+
+puts TcWyOuter.new.outer { TcWyInner.new.inner { v + w } }

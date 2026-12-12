@@ -656,8 +656,8 @@ if [ "$HOST_ID" != linux-x86_64 ]; then
 else
   # Issue #158: glibc called from a raw clone in a glibc process. libc_threads faults or answers wrong.
   if ! prove_mutation 'IyiThread.program_calls_c? answers no for a program that calls glibc' "$REPO/src/compiler/lower/lower.iyi" \
-    '    codegen_folded_branch(low, node, low.analysed.program.iyi_runs_c? ? then_node : else_node)' \
-    '    codegen_folded_branch(low, node, else_node)' \
+    '    codegen_folded_branch(low, node, low.analysed.program.iyi_runs_c? ? then_node : else_node, join_address)' \
+    '    codegen_folded_branch(low, node, else_node, join_address)' \
     -- mutation_c_threads libc_threads libc "stage one's build prints"; then
     status=1
   fi
@@ -670,8 +670,8 @@ else
     status=1
   fi
   if ! prove_mutation 'IyiThread.program_calls_c? answers yes for a program that calls no C' "$REPO/src/compiler/lower/lower.iyi" \
-    '    codegen_folded_branch(low, node, low.analysed.program.iyi_runs_c? ? then_node : else_node)' \
-    '    codegen_folded_branch(low, node, then_node)' \
+    '    codegen_folded_branch(low, node, low.analysed.program.iyi_runs_c? ? then_node : else_node, join_address)' \
+    '    codegen_folded_branch(low, node, then_node, join_address)' \
     -- mutation_c_threads noc_threads none "stage one's build of noc_threads starts its threads through pthread_create"; then
     status=1
   fi

@@ -34,6 +34,12 @@ pub class TypeUnification
     nil
   end
 
+  # The name a union sorts its members by: hosted union_of sorts by `to_s`, which writes an unbound generic class with
+  # its type parameters (`Gb(T)`, after `Gb(Int32)+`); every other member's is its full name.
+  def self.sort_name(type : Type) : String
+    type.is_a?(GenericClassType) ? type.to_s : type.full_name
+  end
+
   def self.sort_types_by_name(types : Array(Type)) : Array(Type)
     # Simple selection sort by full_name
     sorted = [] of Type
@@ -43,7 +49,7 @@ pub class TypeUnification
       min_idx = i
       j = i + 1
       while j < sorted.size
-        if sorted[j].full_name < sorted[min_idx].full_name
+        if sort_name(sorted[j]) < sort_name(sorted[min_idx])
           min_idx = j
         end
         j = j + 1

@@ -1,0 +1,24 @@
+# Only the overload that takes part of the argument's type is named: `PartialOvC` keeps the `PartialOvC` of a
+# `PartialOvTy+`, `String` keeps none of it (call_error.cr check_extra_types_arguments_mismatch).
+abstract class PartialOvTy
+end
+
+class PartialOvA < PartialOvTy
+end
+
+class PartialOvC < PartialOvTy
+end
+
+def partial_ov_pick(n : Int32) : PartialOvTy
+  n > 5 ? PartialOvA.new : PartialOvC.new
+end
+
+def partial_ov(x : String) : Int32
+  1
+end
+
+def partial_ov(x : PartialOvC) : Int32
+  3
+end
+
+puts partial_ov(partial_ov_pick(7))

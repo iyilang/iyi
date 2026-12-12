@@ -1031,6 +1031,36 @@ module Iyi
     it_parses "[] of {String, ->}", ArrayLiteral.new([] of ASTNode, Generic.new(Path.global("Tuple"), ["String".path, ProcNotation.new] of ASTNode))
     it_parses "x([] of Foo, Bar.new)", Call.new("x", ArrayLiteral.new([] of ASTNode, "Foo".path), Call.new("Bar".path, "new"))
 
+    context "a constant after an `of` literal is the next argument (#321)" do
+      it_parses "x({} of Foo => Bar, BAZ)", Call.new("x", HashLiteral.new(of: HashLiteral::Entry.new("Foo".path, "Bar".path)), "BAZ".path)
+      it_parses "x([] of Foo, BAZ)", Call.new("x", ArrayLiteral.new([] of ASTNode, "Foo".path), "BAZ".path)
+      it_parses "x([1] of Foo, BAZ)", Call.new("x", ArrayLiteral.new([1.int32] of ASTNode, "Foo".path), "BAZ".path)
+      it_parses "x({1 => 2} of Foo => Bar, BAZ)", Call.new("x", HashLiteral.new([HashLiteral::Entry.new(1.int32, 2.int32)], of: HashLiteral::Entry.new("Foo".path, "Bar".path)), "BAZ".path)
+      it_parses "x({} of Foo => Bar, Baz::QUX)", Call.new("x", HashLiteral.new(of: HashLiteral::Entry.new("Foo".path, "Bar".path)), Path.new(%w[Baz QUX]))
+      it_parses "x({} of Foo => Bar, ::BAZ)", Call.new("x", HashLiteral.new(of: HashLiteral::Entry.new("Foo".path, "Bar".path)), Path.global("BAZ"))
+      it_parses "x({} of Foo => Bar, Baz(Int32, Qux))", Call.new("x", HashLiteral.new(of: HashLiteral::Entry.new("Foo".path, "Bar".path)), Generic.new("Baz".path, ["Int32".path, "Qux".path] of ASTNode))
+      it_parses "x({} of Foo => Bar, BAZ, QUX)", Call.new("x", [HashLiteral.new(of: HashLiteral::Entry.new("Foo".path, "Bar".path)), "BAZ".path, "QUX".path] of ASTNode)
+      it_parses "x({} of Foo => Bar, extra: BAZ)", Call.new("x", HashLiteral.new(of: HashLiteral::Entry.new("Foo".path, "Bar".path)), named_args: [NamedArgument.new("extra", "BAZ".path)])
+      it_parses "[{} of Foo => Bar, BAZ]", ArrayLiteral.new([HashLiteral.new(of: HashLiteral::Entry.new("Foo".path, "Bar".path)), "BAZ".path] of ASTNode)
+      it_parses "{[] of Foo, BAZ}", TupleLiteral.new([ArrayLiteral.new([] of ASTNode, "Foo".path), "BAZ".path] of ASTNode)
+      it_parses "x([] of Foo, BAZ) do\nend", Call.new("x", [ArrayLiteral.new([] of ASTNode, "Foo".path), "BAZ".path] of ASTNode, block: Block.new)
+
+      # A list `->` ends is a proc type's inputs, as before.
+      it_parses "{} of Foo => Bar, Baz -> Qux", HashLiteral.new(of: HashLiteral::Entry.new("Foo".path, ProcNotation.new(["Bar".path, "Baz".path] of ASTNode, "Qux".path)))
+      it_parses "{} of Foo => Bar,\n  Baz -> Qux", HashLiteral.new(of: HashLiteral::Entry.new("Foo".path, ProcNotation.new(["Bar".path, "Baz".path] of ASTNode, "Qux".path)))
+      it_parses "[] of Foo, Bar ->", ArrayLiteral.new([] of ASTNode, ProcNotation.new(["Foo".path, "Bar".path] of ASTNode))
+      it_parses "x([] of Foo, Bar(Baz, Qux)? -> Nil, BAZ)", Call.new("x", ArrayLiteral.new([] of ASTNode, ProcNotation.new(["Foo".path, Iyi::Union.new([Generic.new("Bar".path, ["Baz".path, "Qux".path] of ASTNode), Path.global("Nil")] of ASTNode)] of ASTNode, "Nil".path)), "BAZ".path)
+      it_parses "x = [] of Foo, Bar |\n  Baz -> Nil", Assign.new("x".var, ArrayLiteral.new([] of ASTNode, ProcNotation.new(["Foo".path, Iyi::Union.new(["Bar".path, "Baz".path] of ASTNode)] of ASTNode, "Nil".path)))
+      it_parses %(x([] of Foo, typeof("a") -> Nil)), Call.new("x", ArrayLiteral.new([] of ASTNode, ProcNotation.new(["Foo".path, TypeOf.new([StringLiteral.new("a")] of ASTNode)] of ASTNode, "Nil".path)))
+      it_parses %(x([] of Foo, Bar(typeof("s\#{1}")), Baz -> Nil)), Call.new("x", ArrayLiteral.new([] of ASTNode, ProcNotation.new(["Foo".path, Generic.new("Bar".path, [TypeOf.new([StringInterpolation.new([StringLiteral.new("s"), 1.int32] of ASTNode)] of ASTNode)] of ASTNode), "Baz".path] of ASTNode, "Nil".path)))
+
+      # The same after `uninitialized` and in a type declaration.
+      it_parses "x(y = uninitialized Foo, BAZ)", Call.new("x", UninitializedVar.new("y".var, "Foo".path), "BAZ".path)
+      it_parses "x(y : Foo, BAZ)", Call.new("x", TypeDeclaration.new("y".var, "Foo".path), "BAZ".path)
+      it_parses "y = uninitialized Foo, Bar -> Nil", UninitializedVar.new("y".var, ProcNotation.new(["Foo".path, "Bar".path] of ASTNode, "Nil".path))
+      it_parses "y : Foo, Bar -> Nil", TypeDeclaration.new("y".var, ProcNotation.new(["Foo".path, "Bar".path] of ASTNode, "Nil".path))
+    end
+
     context "calls with blocks within index operator (#12818)" do
       it_parses "foo[bar { 1 }]", Call.new("foo".call, "[]", Call.new("bar", block: Block.new(body: 1.int32)))
       it_parses "foo.[bar { 1 }]", Call.new("foo".call, "[]", Call.new("bar", block: Block.new(body: 1.int32)))
@@ -4817,6 +4847,18 @@ end").as(ClassDef)
         ex.suggestion.should be_nil
         expect_raises(SyntaxException, "`where` can't bound a requirement: every impl answers an `abstract def`") do
           parse("trait Bag\n  type Elem\n  abstract def first : Elem where Elem : Show\nend\n", filename: "x.iyi")
+        end
+      end
+
+      # A constant after `{} of K => V` was read as a second value type and
+      # refused as a list of types (#321); a key's list is one still.
+      it "reads a constant after an `of` literal as the next argument" do
+        parse("ZERO = 0\ntotal({} of String => Int32, ZERO)\n", filename: "x.iyi").should eq(Expressions.new([
+          Assign.new("ZERO".path, 0.int32),
+          Call.new("total", HashLiteral.new(of: HashLiteral::Entry.new("String".path, "Int32".path)), "ZERO".path),
+        ] of ASTNode))
+        expect_raises(SyntaxException, "a tuple, `Tuple(String, Int32)`") do
+          parse("x = {} of String, Int32 => Int32\n", filename: "x.iyi")
         end
       end
 

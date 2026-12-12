@@ -125,6 +125,7 @@ class DefinitionProbeRunner
         text = witness_for(resolved.as(TraitType))
       else
         return nil unless instantiable?(resolved) && nameable?(resolved)
+        return nil if virtual_name?(resolved)
         text = TypeRenderer.render(resolved.devirtualize)
       end
       return nil unless text
@@ -159,6 +160,7 @@ class DefinitionProbeRunner
     end
     checks_return = false
     if returned && instantiable?(returned) && nameable?(returned) && !returned.nil_type?
+      return nil if virtual_name?(returned)
       checks_return = true
       lines << "#{VAR_PREFIX}#{serial}_v : #{TypeRenderer.render(returned.devirtualize)}"
     end
@@ -237,6 +239,7 @@ class DefinitionProbeRunner
     return witness if written.is_a?(Self)
     resolved = resolve(trait_type, written)
     return nil unless resolved && instantiable?(resolved) && nameable?(resolved)
+    return nil if virtual_name?(resolved)
     TypeRenderer.render(resolved.devirtualize)
   end
 
@@ -246,6 +249,15 @@ class DefinitionProbeRunner
   # the hosted parser rescue leaves that definition caller-typed.
   def virtual_self_probe?(scope : ModuleType, written : ASTNode) : Bool
     written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)
+  end
+
+  # Hosted interpolates a resolved type's printed name (definition_typing.cr:337, 370, 475), and a virtual type
+  # prints with a trailing + the probe's parser refuses: the hosted rescue (or, for a witness's stub, the rescue of
+  # the probe that asked for the witness) leaves the definition caller-typed. A union restriction of one hierarchy's
+  # classes resolves to one: `Return | Next` is `ControlExpression+`, which no longer restricts to the union per
+  # alternative, so a probe holding it would refuse a call hosted never makes.
+  def virtual_name?(type : Type) : Bool
+    type.is_a?(VirtualType)
   end
 
   def resolve(scope : ModuleType, written : ASTNode) : Type?

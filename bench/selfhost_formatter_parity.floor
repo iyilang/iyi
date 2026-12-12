@@ -3,6 +3,7 @@
 bench/fixtures/aggregate_cvar_atomic.iyi
 bench/fixtures/arg_arms_generic_extend.iyi
 bench/fixtures/backend_select_exit.iyi
+bench/fixtures/bodies_block_call_rebind.iyi
 bench/fixtures/bodies_capture_wildcard.iyi
 bench/fixtures/bodies_const_owner_lib.iyi
 bench/fixtures/bodies_cycle_helper.iyi
@@ -31,6 +32,8 @@ bench/fixtures/bodies_digest_reach_helper.iyi
 bench/fixtures/bodies_enum_primitive.iyi
 bench/fixtures/bodies_external_var_address.iyi
 bench/fixtures/bodies_forward_block_key_probe.iyi
+bench/fixtures/bodies_if_restore.iyi
+bench/fixtures/bodies_isa_filter_match.iyi
 bench/fixtures/bodies_magic_splat.iyi
 bench/fixtures/bodies_pointer_function_call.iyi
 bench/fixtures/bodies_previous_def_block.iyi
@@ -61,6 +64,7 @@ bench/fixtures/bodies_scope_user.iyi
 bench/fixtures/bodies_undefined_virtual_abstract.iyi
 bench/fixtures/bodies_union_gate.iyi
 bench/fixtures/bodies_union_mark.iyi
+bench/fixtures/bodies_union_restriction_probe.iyi
 bench/fixtures/bodies_unit_scope_helper.iyi
 bench/fixtures/bodies_visibility_unit/outside_alias.iyi
 bench/fixtures/cg_blocks.iyi
@@ -349,6 +353,7 @@ bench/fixtures/lowcall_struct_self.iyi
 bench/fixtures/lowcall_struct_value.iyi
 bench/fixtures/lowcall_super.iyi
 bench/fixtures/lowcall_types.iyi
+bench/fixtures/lowcall_union_restriction_overload.iyi
 bench/fixtures/lowcall_untyped_dead_locals.iyi
 bench/fixtures/lowcall_while_next_flow.iyi
 bench/fixtures/lowcallinfer_explicit_struct.iyi

@@ -1,0 +1,14 @@
+macro string_split
+  puts({{ "a,b,,c".split(",").stringify }})
+  puts({{ "a b  c ".split.stringify }})
+  puts({{ "Int32".split("t").last }})
+  puts({{ "".split(",").stringify }})
+  puts({{ "".split.stringify }})
+  puts({{ "abc".split("").stringify }})
+  puts({{ "a-b-c".split('-').stringify }})
+  puts({{ "x::y".id.split("::").stringify }})
+  puts({{ :sym_a.split("_").stringify }})
+  puts({{ "a\u00a0b\u2003c\u3000d\u2028e f".split.stringify }})
+end
+
+string_split

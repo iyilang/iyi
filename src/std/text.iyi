@@ -309,8 +309,9 @@ class ::String
   # other library answers both. A negative limit split everything, and 0
   # stood for none: `"a,b".split(",", -1)` was `["a", "b"]` here and
   # `["a,b"]` there. An empty string is one empty piece whatever the
-  # limit, as it is without one: `"".split(",", -1)` was `[]`.
-  def split(separator : String, limit : Int32? = nil) : Array(String)
+  # limit, as it is without one: `"".split(",", -1)` was `[]`. Without a
+  # limit it is the prelude's `split(separator : String)`.
+  def split(separator : String, limit : Int32?) : Array(String)
     return [self] if empty? || (limit && limit <= 1)
     limit = limit || 0
 

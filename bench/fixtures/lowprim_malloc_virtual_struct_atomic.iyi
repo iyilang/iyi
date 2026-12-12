@@ -1,0 +1,32 @@
+# Program-defined allocator selection for a virtual struct: `SG(Int32) | SA` under `abstract struct SB` is SB+ (a
+# generic instance is as deep as its generic class). Hosted has_inner_pointers? of a virtual struct asks each subtype
+# (codegen/types.cr), leaving the generic SG(T) out (types.cr collect_subtypes), and a generic struct instance answers
+# by its instance variables. No subtype holds a pointer, so Pointer(SB+).malloc calls __crystal_malloc_atomic64 (exit 3).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_malloc64(size : UInt64) : Void*
+  LibC.exit(5)
+end
+
+fun __crystal_malloc_atomic64(size : UInt64) : Void*
+  LibC.exit(3)
+end
+
+abstract struct SB
+end
+
+struct SG(T) < SB
+end
+
+struct SA < SB
+end
+
+def pick(flag : Bool)
+  flag ? SG(Int32).new : SA.new
+end
+
+x = pick(true)
+Pointer(typeof(x)).malloc(2_u64)
+LibC.exit(7)

@@ -1,0 +1,90 @@
+# A mutating call on a union or virtual-struct field reached through a with ... yield block's `%scope` rewrite or
+# through a macro call is the receiver's storage, as hosted passes the expansion's address through: each bump changes
+# the field. Lowered as a value, the expansion is a copy and the field keeps its value (GapDReview5 P1).
+abstract struct SB
+  abstract def val : Int32
+  abstract def bump : Nil
+end
+
+struct SA < SB
+  def initialize(@n : Int32)
+  end
+
+  def val : Int32
+    @n
+  end
+
+  def bump : Nil
+    @n += 1
+    nil
+  end
+
+  def only_a : Nil
+    @n += 10
+    nil
+  end
+end
+
+struct SC < SB
+  def initialize(@n : Int32)
+  end
+
+  def val : Int32
+    @n
+  end
+
+  def bump : Nil
+    @n += 100
+    nil
+  end
+end
+
+class Box
+  @s : SB
+
+  def initialize(@s : SB)
+  end
+
+  def s
+    @s
+  end
+end
+
+class UBox
+  @s : SA | SC
+
+  def initialize(@s : SA | SC)
+  end
+
+  def s
+    @s
+  end
+end
+
+def wy(b : Box, &)
+  with b yield
+end
+
+def wu(u : UBox, &)
+  with u yield
+end
+
+macro fld(o)
+  {{o}}.s
+end
+
+b = Box.new(SC.new(0))
+u = UBox.new(SA.new(0))
+wy(b) { s }.bump
+wy(b) { s.bump }
+wu(u) { s }.bump
+wu(u) { s.bump }
+puts b.s.val
+puts u.s.val
+fld(b).bump
+fld(u).bump
+puts b.s.val
+puts u.s.val
+x = fld(b)
+x.bump
+puts b.s.val

@@ -1,0 +1,23 @@
+# A partial match is named before a whole mismatch of an earlier argument: argument #2, which
+# `PartialSecA | PartialSecB` takes in part (call_error.cr: check_extra_types_arguments_mismatch runs first).
+abstract class PartialSecTy
+end
+
+class PartialSecA < PartialSecTy
+end
+
+class PartialSecB < PartialSecTy
+end
+
+class PartialSecC < PartialSecTy
+end
+
+def partial_sec_pick(n : Int32) : PartialSecTy
+  n > 5 ? PartialSecA.new : (n > 2 ? PartialSecB.new : PartialSecC.new)
+end
+
+def partial_sec(a : Int32, t : PartialSecA | PartialSecB) : Int32
+  1
+end
+
+puts partial_sec("s", partial_sec_pick(0))

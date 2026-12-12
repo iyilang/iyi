@@ -1,0 +1,212 @@
+# Free variables of a generic restriction (`Named(T) forall T`) bound as hosted binds them while it restricts
+# (restrictions.cr Type#restrict(Generic) 1006-1013, UnionType#restrict 1135-1148, VirtualType#restrict 1491-1502):
+# parameters left to right, so a union argument's first member that meets `Named(T)` fixes T and a later parameter
+# cannot (kv, w2, ka); a union whose members agree binds T for the body (k); of two includes, the walk takes the
+# first parent that restricts with T as bound so far (g2); `A::Named` and `B::Named` are told apart (ga, gb); a
+# non-generic module's includes are not walked (f on Y); a virtual argument meets it through its subclasses (fv);
+# `Named(V)` with the owner's V takes a type through its parents and its superclass's (Hold#take on Kid and KidK); a
+# `Kid` overload declared after `Named(T)` does not come first (d); and an instance that fails part way keeps what it
+# bound (hp: E2's last include, Pair(Int64, UInt8), binds T to Int64 before UInt8 fails, so Pair(Int32, Int32) fails
+# too); `Named(T)?` binds T from a `Ks | Nil` argument (fn). Each answer is a small number; they fold as h * 7 +
+# answer and hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k).
+@[Unsafe("calls C exit to report the tests")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+module Named(T)
+end
+
+module A
+  module Named(T)
+  end
+end
+
+module B
+  module Named(T)
+  end
+end
+
+module Mid2
+  include Named(UInt8)
+end
+
+class Kid
+  include Named(Int32)
+end
+
+class Ks
+  include Named(Int64)
+end
+
+class Box(T)
+  include Named(T)
+end
+
+class Two
+  include Named(Int32)
+  include Named(Int64)
+end
+
+class AB
+  include A::Named(Int32)
+  include B::Named(Int64)
+end
+
+class Y
+  include Mid2
+end
+
+module Pair(P, Q)
+end
+
+class E2
+  include Pair(Int32, Int32)
+  include Pair(Int64, UInt8)
+end
+
+class KidK < Kid
+end
+
+class Base
+end
+
+class Sk < Base
+  include Named(Int32)
+end
+
+class Sp < Base
+end
+
+def w(t : Int32.class) : Int32
+  1
+end
+
+def w(t : Int64.class) : Int32
+  2
+end
+
+def w(t : UInt8.class) : Int32
+  3
+end
+
+def kv(x : Named(T), y : T) : Int32 forall T
+  1
+end
+
+def kv(x, y) : Int32
+  2
+end
+
+def w2(x : Named(T), y : Named(T)) : Int32 forall T
+  1
+end
+
+def w2(x, y) : Int32
+  2
+end
+
+def ka(x : Named(T), y : Box(T)) : Int32 forall T
+  1
+end
+
+def ka(x, y) : Int32
+  2
+end
+
+def k(x : Named(T)) : Int32 forall T
+  w(T)
+end
+
+def g2(y : T, x : Named(T)) : Int32 forall T
+  w(T)
+end
+
+def g2(y, x) : Int32
+  5
+end
+
+def ga(x : A::Named(T)) : Int32 forall T
+  w(T)
+end
+
+def gb(x : B::Named(T)) : Int32 forall T
+  w(T)
+end
+
+def f(x : Named(T)) : Int32 forall T
+  w(T)
+end
+
+def f(x) : Int32
+  6
+end
+
+def fv(x : Named(T)) : Int32 forall T
+  w(T)
+end
+
+def fv(x) : Int32
+  6
+end
+
+class Hold(V)
+  def take(x : Named(V)) : Int32
+    1
+  end
+
+  def take(x) : Int32
+    2
+  end
+end
+
+def fn(x : Named(T)?) : Int32 forall T
+  w(T)
+end
+
+def hp(x : Pair(T, T)) : Int32 forall T
+  w(T)
+end
+
+def hp(x) : Int32
+  6
+end
+
+def d(x : Named(T)) : Int32 forall T
+  1
+end
+
+def d(x : Kid) : Int32
+  2
+end
+
+def pick(i : Int32) : Base
+  i == 0 ? Sk.new : Sp.new
+end
+
+h = 0
+i = 0
+while i < 2
+  u = i == 0 ? Kid.new : Ks.new
+  h = h &* 7 &+ kv(u, 1_i64)
+  h = h &* 7 &+ kv(u, 1)
+  h = h &* 7 &+ w2(u, Ks.new)
+  h = h &* 7 &+ ka(u, Box(Int64).new)
+  v = i == 0 ? Box(Int32).new : Kid.new
+  h = h &* 7 &+ k(v)
+  h = h &* 7 &+ fv(pick(i))
+  i = i &+ 1
+end
+h = h &* 7 &+ g2(1, Two.new)
+h = h &* 7 &+ g2(1_i64, Two.new)
+h = h &* 7 &+ ga(AB.new)
+h = h &* 7 &+ gb(AB.new)
+h = h &* 7 &+ f(Y.new)
+h = h &* 7 &+ Hold(Int32).new.take(Kid.new)
+h = h &* 7 &+ Hold(Int32).new.take(Ks.new)
+h = h &* 7 &+ d(Kid.new)
+h = h &* 7 &+ hp(E2.new)
+nk = 1 == 1 ? Ks.new : nil
+h = h &* 7 &+ fn(nk)
+h = h &* 7 &+ Hold(Int32).new.take(KidK.new)
+LibC.exit(h & 255)

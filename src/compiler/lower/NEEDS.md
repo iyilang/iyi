@@ -344,6 +344,10 @@ end
 
 ### Alias overloads: what stays open (AliasOverloadReview round 2, P3)
 
+- `lower_alias_resolved_overload` (lower_core_1's KNOWN_DIVERGED): every function is identical to hosted's, the module's
+  type-id constants for `Box(Int32)` and `Box(Foo)` are one higher. The port resolves the alias targets (`alias MB =
+  Box(Int32)` in module M names `M::Box(Int32)`) while it orders the overloads, so that instance takes its id before
+  `Box(Int32)`; hosted creates it at its first use. The program runs as hosted's (the fixture's exit status). Open.
 - A recursive union alias beside an unrelated overload is refused by name, though hosted builds it (probe b8).
 - A class that includes one generic module twice is refused when its def follows an alias def (probe d12).
 - Def order with generic subclasses: with `V11 < V1(Int32) < VB(T)` and `def f(a : VB)` / `def f(a : V11)`, hosted keeps

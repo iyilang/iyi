@@ -2361,6 +2361,18 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
 else
   host_limited "selfhost_pipeline: pipeline_typeof_value's run checks need a host that runs the program it builds"
 fi
+# Two overloads an alias makes equal (`alias AB = A | B` over two subclasses of Ty is `Ty+`, beside `def g(x : Ty)`): hosted
+# keeps only the later def; the port compares the restrictions once the alias resolves, as hosted does, and prints the same.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_alias_overload_merged; then
+    echo "  pipeline_alias_overload_merged runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_alias_overload_merged.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_alias_overload_merged does not run as hosted's"
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: pipeline_alias_overload_merged's run check needs a host that runs the program it builds"
+fi
 TYPEOF_UNION_REFUSED="doesn't have a metaclass"
 prove_mutation "a union has a metaclass" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" '  if type.is_a?(UnionType)' '  if false' -- \
@@ -2387,8 +2399,7 @@ for refused in "pipeline_typeof_union_isa:is_a?(Class) on a union's metaclass" \
                "pipeline_typeof_union_widen:store of the union metaclass (Int32 | String).class in" \
                "pipeline_typeof_union_new_broken:can't create instance of a union type" \
                "pipeline_nil_new_broken:undefined method 'new' for Nil.class" \
-               "pipeline_recursive_alias_refused:the recursive alias Rec named as a type is not ported" \
-               "pipeline_alias_overload_refused:two overloads of 'g' take the same restrictions once an alias resolves"; do
+               "pipeline_recursive_alias_refused:the recursive alias Rec named as a type is not ported"; do
   stem=${refused%%:*} text=${refused#*:}
   if port_refuses_fixture "$WORK/tool$EXE" "$stem" "$text"; then
     echo "  $stem refused by name: $text"
@@ -2432,10 +2443,6 @@ prove_mutation "a recursive alias named as a type after it is resolved is refuse
   '  def refuse_recursive_alias(alias_type : AliasType) : Nil' \
   $'  def refuse_recursive_alias(alias_type : AliasType) : Nil\n    return' -- \
   after_typing_mutation_check pipeline_recursive_alias_refused "the recursive alias Rec named as a type is not ported" || status=1
-prove_mutation "overloads made equal by an alias are refused" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return nil if aliased.empty?' '    return nil' -- \
-  after_typing_mutation_check pipeline_alias_overload_refused "two overloads of 'g' take the same restrictions once an alias resolves" || status=1
 # Proc literals inside proc literals (hosted codegen_fun's closure_parent_context, fun.cr:508-517; malloc_closure's
 # parent slot, codegen.cr:2715-2730) and a closure over a primitive self (malloc_closure stores the value, setup_closure_vars
 # loads it): pipeline_nested_proc reads and writes an outer literal's and the def's locals and arguments through each

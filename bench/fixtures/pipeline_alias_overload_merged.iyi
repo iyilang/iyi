@@ -1,6 +1,6 @@
 # An alias of sibling classes is their virtual parent (`alias AB = A | B` is `Ty+`), so `def g(x : AB)` and
-# `def g(x : Ty)` take the same restriction: hosted keeps only the later def and prints `gty a`. The port compared the
-# two before the alias resolved and keeps both, so it refuses the call by name.
+# `def g(x : Ty)` take the same restriction: hosted keeps only the later def and prints `gty a`. The port compares the
+# restrictions as hosted does once the alias resolves (alias-overload), keeps the later def, and runs as hosted's.
 abstract class Ty
   def m : String
     "ty"

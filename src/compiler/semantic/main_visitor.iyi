@@ -2167,65 +2167,6 @@ pub class MainVisitor < TypeNodeHost
     type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) }
   end
 
-  # Two overloads that take the same restrictions once an alias in one of them resolves (`alias AB = A | B` over two
-  # subclasses of Ty is `Ty+`, beside `def g(x : Ty)`). Hosted resolves the alias when it adds the def, finds the two
-  # equal and keeps only the later one (types.cr add_def, restrictions.cr); the port compared them before the alias
-  # resolved and keeps both, so a call would run the other def. Refused by name; nil when no such pair is among
-  # *defs*.
-  def alias_merged_overload_refusal(name : String, defs : Array(Def)) : String?
-    aliased = defs.select do |d|
-      scope = @program.def_owner(d)
-      !scope.nil? && d.args.any? { |arg| restriction_names_alias?(arg.restriction, scope.as(ModuleType)) }
-    end
-    return nil if aliased.empty?
-    aliased.each do |first|
-      defs.each do |second|
-        next if second.object_id == first.object_id
-        if same_resolved_restrictions?(first, second)
-          return "two overloads of '#{name}' take the same restrictions once an alias resolves (hosted keeps only the later def, types.cr add_def); not ported"
-        end
-      end
-    end
-    nil
-  end
-
-  # Whether *first* and *second* (defs of one owner, the same shape) restrict each parameter to the same type, an
-  # alias read as what it resolves to and a virtual type as its base (hosted reads a class restriction as its virtual
-  # type).
-  def same_resolved_restrictions?(first : Def, second : Def) : Bool
-    owner = @program.def_owner(first)
-    other_owner = @program.def_owner(second)
-    return false if owner.nil? || other_owner.nil? || other_owner.object_id != owner.object_id
-    return false unless first.args.size == second.args.size && first.splat_index == second.splat_index
-    return false unless first.double_splat.nil? == second.double_splat.nil?
-    return false unless DeclarationOrder.yields?(first) == DeclarationOrder.yields?(second)
-    first.args.each_with_index do |arg, i|
-      other = second.args[i]
-      return false unless arg.external_name == other.external_name
-      r1 = arg.restriction
-      r2 = other.restriction
-      next if r1.nil? && r2.nil?
-      return false if r1.nil? || r2.nil?
-      next if r1.to_s == r2.to_s
-      return false unless r1.is_a?(Path) && r2.is_a?(Path)
-      t1 = DeclarationOrder.path_type(r1.as(Path), owner.as(ModuleType))
-      t2 = DeclarationOrder.path_type(r2.as(Path), owner.as(ModuleType))
-      return false if t1.nil? || t2.nil?
-      return false unless t1.as(Type).devirtualize.full_name == t2.as(Type).devirtualize.full_name
-    end
-    true
-  end
-
-  def restriction_names_alias?(restriction : ASTNode?, scope : ModuleType) : Bool
-    return false if restriction.nil?
-    if restriction.is_a?(Path)
-      found = @program.lookup_type_path?(restriction.as(Path), scope)
-      return !found.nil? && found.as(Type).is_a?(AliasType)
-    end
-    return restriction.as(Union).types.any? { |member| restriction_names_alias?(member, scope) } if restriction.is_a?(Union)
-    false
-  end
-
   # iyi: `x.is_a?(T)` and `x.nil?` are Bool and record a SimpleTypeFilter
   # when the enclosing condition requests type filters (hosted main_visitor.cr 2251-2284).
   def visit(node : IsA) : Bool
@@ -6089,9 +6030,6 @@ pub class MainVisitor < TypeNodeHost
             return Matches.new(matches, false, refusal)
           end
         end
-        if refusal = alias_merged_overload_refusal(name, defs.as(Array(Def)))
-          return Matches.new(matches, false, refusal)
-        end
       end
     end
     levels.each do |level|
@@ -6263,9 +6201,6 @@ pub class MainVisitor < TypeNodeHost
       if refusal = CallMatch.union_metaclass_prescan(given_types, candidate)
         return refuse_call(call_node, refusal)
       end
-    end
-    if refusal = alias_merged_overload_refusal(name, candidates)
-      return refuse_call(call_node, refusal)
     end
 
     if candidates.empty?

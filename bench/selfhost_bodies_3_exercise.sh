@@ -524,7 +524,6 @@ bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yi
 bodies_with_yield_autocast_virtual.iyi	scope-i64	not ported: a receiverless call in a with ... yield block that the scope answers only with autocast, written where self is TcWyAcBase+ (hosted call.cr:155-165 asks the block's own scope first, without autocast)
 bodies_previous_def_named_mismatch.iyi	!	not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)
 bodies_previous_def_literal_reached.iyi	-	not ported: previous_def inside a proc literal or captured block of a def that previous_def reached (hosted gives its target the symbol of that def, codegen/ast.cr:36-40)
-bodies_super_class_method.iyi	2	not ported: super in a method of SgChild.class (hosted call.cr lookup_super_matches: only a class or module owner is ported)
 ROWS
 # Fixtures hosted runs to the output given (`\n` between lines) and the port builds to the same output: previous_def
 # and super in blocks, captured blocks and proc literals (call.cr:1143-1155 enclosing_def), super with a block
@@ -542,6 +541,9 @@ bodies_super_generic_owner.iyi	base init\nmid init\nleaf foo\nmid foo\nbase foo 
 bodies_super_dispatch.iyi	int 1 SgBase\nchild int 1 SgChild\nchild str a SgGrand\nnone\nsome 3\nk1\nk2\n2\n21\nis 1 x\nsi y 2\nii 3 4\nss a b\n8\n6\ngchild int Char\ngchild str Bool\nchild str a SgChild\nchild str a SgGrand
 bodies_super_module_owner.iyi	person outer greeter bob\nloud plain\nkid2 loud plain\nshout Int32 base 1\nshout String base s\nbox greeter 3\nouter greeter 4
 bodies_super_block_arg.iyi	42\n13\n3\n33\n4\na!
+bodies_super_class_method.iyi	2
+bodies_super_class_method_generic.iyi	42
+bodies_super_class_method_dispatch.iyi	2\n4
 ROWS
 
 echo
@@ -779,9 +781,12 @@ body_prove prove_mutation "super with a block looks for an ancestor def that yie
 body_prove prove_mutation "a super whose union argument the parent's overloads do not all answer is refused" "$MAIN_VISITOR" \
   '      unless arms.cover_all?' \
   '      unless true' -- typecheck_at_expected bodies_super_dispatch_uncovered.iyi || status=1
-body_prove prove_mutation "super in a class method is refused by name" "$MAIN_VISITOR" \
-  '    if owner.is_a?(NonGenericClassType) || owner.is_a?(GenericClassInstanceType)' \
-  '    if owner.is_a?(NonGenericClassType) || owner.is_a?(GenericClassInstanceType) || owner.is_a?(MetaclassType)' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
+body_prove prove_mutation "super in a class method walks the metaclass parents" "$MAIN_VISITOR" \
+  '    elsif owner.is_a?(MetaclassType) && super_meta_instance?(owner.as(MetaclassType).instance_type)' \
+  '    elsif false' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
+body_prove prove_mutation "a class method's super needs no instance self" "$REPO/src/compiler/lower/call.iyi" \
+  '    class_method_super = !ct.nil? && target_owner.is_a?(MetaclassType) &&' \
+  '    class_method_super = false && target_owner.is_a?(MetaclassType) &&' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
 body_prove prove_mutation "previous_def with named arguments the previous def does not match is refused by name" "$MAIN_VISITOR" \
   '    elsif node.named_args' \
   '    elsif false' -- typecheck_at_expected bodies_previous_def_named_mismatch.iyi || status=1

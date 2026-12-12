@@ -1,5 +1,5 @@
-# `super` in a class method: hosted walks the metaclass's ancestors (lookup_super_matches' else arm); the port refuses
-# it by name.
+# `super` in a class method: the owner is the metaclass, and hosted walks the metaclass's ancestors
+# (lookup_super_matches' else arm: B.class -> A.class), whose defs are the class methods.
 class SgBase
   def self.make : Int32
     1

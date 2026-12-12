@@ -1,0 +1,21 @@
+# `super` in a class method whose argument several parent class methods answer: a dispatch on the call's own
+# self (hosted codegen/call.cr:473-475), here the metaclass.
+class SgDispBase
+  def self.m(x : Int32) : Int32
+    x + 1
+  end
+
+  def self.m(x : String) : Int32
+    x.size
+  end
+end
+
+class SgDispChild < SgDispBase
+  def self.m(x : Int32 | String) : Int32
+    super(x)
+  end
+end
+
+v = [1, "abcd"]
+puts SgDispChild.m(v[0])
+puts SgDispChild.m(v[1])

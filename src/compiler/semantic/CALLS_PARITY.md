@@ -81,10 +81,12 @@ bodies slice, which uses this lookup; the lookup is measured by the calls gate i
    the declarations slice expands (`S1bInlineMacros`); until it lands these are not
    reachable.
 3. **`super`** is ported for class owners, generic ones included (the walk is the scope's ancestors
-   after the owner's instance), for module owners, generic ones included, and for blocks, block
-   arguments and an argument several parent overloads answer (a dispatch on the call's own self).
-   Named refusals cover class methods (a metaclass owner), enum, trait, program and file-module
-   owners, selves that are not classes, missing recorded owners, and omitted defaults that forward.
+   after the owner's instance), for class methods (the owner is the metaclass, and the walk is the
+   metaclass's own parents, `B.class -> A.class`), for module owners, generic ones included, and for
+   blocks, block arguments and an argument several parent overloads answer (a dispatch on the call's
+   own self). Named refusals cover struct, enum and module metaclass owners, enum, trait, program
+   and file-module owners, selves that are not classes, missing recorded owners, and omitted
+   defaults that forward.
 4. **`call_error.cr`**: protected calls, named-argument errors, and the suggestions in
    `suggestions.cr`. `restrictions_augmenter.cr` and the rest of `call.cr` follow.
 5. **A restricted splat parameter** (`Array#push(*values : T)` with a restriction): the

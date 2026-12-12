@@ -9887,6 +9887,18 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Whether *inst* is a class instance type a metaclass owner's `super` may walk from (a struct's, an enum's or
+  # a module's metaclass keeps the refusal by name in super_target_def).
+  def super_meta_instance?(inst : Type) : Bool
+    return !inst.as(NonGenericClassType).struct? if inst.is_a?(NonGenericClassType)
+    if inst.is_a?(GenericClassInstanceType)
+      generic = inst.as(GenericClassInstanceType).generic_type
+      return generic.is_a?(GenericClassType) && !generic.as(GenericClassType).struct?
+    end
+    return !inst.as(GenericClassType).struct? if inst.is_a?(GenericClassType)
+    false
+  end
+
   def super_target_def(node : Call) : Def?
     scope = @scope
     return refuse_call(node, "there's no superclass in this scope") if scope.nil? || scope.is_a?(SemanticProgram)
@@ -9905,6 +9917,18 @@ pub class MainVisitor < TypeNodeHost
       owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
     end
     return refuse_call(node, "not ported: super in #{current.name}, whose defining type is not recorded") if owner.nil?
+    # A class method's owner is its metaclass, and a virtual metaclass reads through its base type's metaclass:
+    # the walk below is then the metaclass's own parents (B.class -> A.class -> ...), whose defs are the class
+    # methods (hosted lookup_super_matches' else arm). A module included in the class is not walked, as hosted's
+    # metaclass ancestors do not hold it.
+    if owner.is_a?(VirtualMetaclassType)
+      vbase = owner.as(VirtualMetaclassType).instance_type.base_type
+      if vbase.is_a?(ModuleType)
+        owner = vbase.as(ModuleType).metaclass
+      elsif vbase.is_a?(GenericClassInstanceType)
+        owner = vbase.as(GenericClassInstanceType).metaclass
+      end
+    end
     # Hosted lookup_super_matches (call.cr:1073-1118) reads `enclosing_def.owner`: the type that wrote the def, or in a
     # literal the receiver or ancestor its typed def has. A class that wrote it walks its own ancestors, `class K(T)`
     # included (the instance is the scope); a module, or a generic class, walks the scope's ancestors that come after it.
@@ -9914,10 +9938,20 @@ pub class MainVisitor < TypeNodeHost
       walk_scope = false
     elsif owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType) || (owner.is_a?(NonGenericModuleType) && !owner.is_a?(SemanticProgram) && !owner.is_a?(FileModule) && !owner.is_a?(LibType))
       walk_scope = true
+    elsif owner.is_a?(MetaclassType) && super_meta_instance?(owner.as(MetaclassType).instance_type)
+      walk_scope = false
     else
       return refuse_call(node, "not ported: super in a method of #{owner.full_name} (hosted call.cr lookup_super_matches: only a class or module owner is ported)")
     end
-    unless self_base.is_a?(NonGenericClassType) || self_base.is_a?(GenericClassInstanceType)
+    self_ok = false
+    if self_base.is_a?(VirtualMetaclassType)
+      self_ok = super_meta_instance?(self_base.as(VirtualMetaclassType).instance_type.base_type)
+    elsif self_base.is_a?(MetaclassType)
+      self_ok = super_meta_instance?(self_base.as(MetaclassType).instance_type)
+    else
+      self_ok = self_base.is_a?(NonGenericClassType) || self_base.is_a?(GenericClassInstanceType)
+    end
+    unless self_ok
       return refuse_call(node, "not ported: super with the self #{scope.full_name} (hosted call.cr lookup_super_matches: only a class self is ported)")
     end
     parents = [] of Type

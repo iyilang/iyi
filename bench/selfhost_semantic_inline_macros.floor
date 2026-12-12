@@ -238,7 +238,7 @@ src/compiler/semantic/unsafe_check.iyi 61
 src/compiler/stage1.iyi 4
 src/compiler/syntax/ast.iyi 1595
 src/compiler/syntax/lexer.iyi 166
-src/compiler/syntax/parser.iyi 378
+src/compiler/syntax/parser.iyi 382
 src/compiler/syntax/token.iyi 285
 src/compiler/syntax/transformer.iyi 112
 src/compiler/syntax/visitor.iyi 335

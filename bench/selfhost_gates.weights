@@ -1,7 +1,9 @@
 # Scheduling weights compare a gate's share of each host's shard limit.
 # One deal serves all three hosts, so the weight is the largest host share
 # expressed in Linux seconds: max(linux, darwin * 5400 / 7200,
-# windows * 5400 / 9000). The limits are from .github/workflows/iyi.yml.
+# windows * 5400 / 9000). darwin's 7200 and Windows's 9000 are their job
+# limits in .github/workflows/iyi.yml. Linux's 5400 is half of its limit,
+# because its slowest runners take 1.92 times the median runner's seconds.
 # One row is a gate filename without .sh and its scheduling weight. A missing
 # row uses DEFAULT_WEIGHT and is printed as unweighted; absent gates are ignored.
 #

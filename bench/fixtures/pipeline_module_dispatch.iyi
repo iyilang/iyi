@@ -199,4 +199,3 @@ xs << Box(String).new
 show_all(xs)
 raise "wrong module dispatch: #{pick(1).hello}" unless pick(1).hello == "hello meow"
 puts pick(1).hello
-

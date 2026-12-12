@@ -1,6 +1,6 @@
 module compiler/semantic/default_arguments
 
-import compiler/syntax/ast::{ASTNode, Arg, Assign, Call, Def, Expressions, MagicConstant, NamedArgument, Primitive, TupleLiteral, Var}
+import compiler/syntax/ast::{ASTNode, Arg, Assign, Call, Def, Expressions, MagicConstant, NamedArgument, NamedTupleLiteral, Primitive, TupleLiteral, Var}
 import compiler/semantic/match::{CallMatch}
 
 # The port of the argument side of the hosted Def#expand_default_arguments
@@ -17,8 +17,8 @@ import compiler/semantic/match::{CallMatch}
 # call site, so the call site's expansion of the constant is what runs.
 #
 # `supported?` and `expand` still refuse a splat or a double splat.
-# `expand_for_call` expands a splat and its named arguments into ordinary
-# parameters; a double splat stays refused. Also refused:
+# `expand_for_call` expands a splat, a double splat and the named arguments into ordinary
+# parameters. Also refused:
 # a named argument that names a parameter the positional arguments already fill,
 # or names no parameter, and a parameter with no default that no argument fills
 # (the call does not match, so there is no list to build).
@@ -32,31 +32,38 @@ pub class DefaultArguments
   # Hosted default_arguments.cr:4-35, 146-197, 258-297. Instantiate the
   # expansion in the original def's scope, rather than visiting defaults at
   # the call site. The caller must copy the original def's owner and file scope.
-  def self.expand_for_call(rec_def : Def, given : Int32, named_args : Array(NamedArgument)?, splat_names : Array(String) = [] of String) : Def | String
-    if rec_def.splat_index
-      return expand_splat(rec_def, given, splat_names, named_args)
+  def self.expand_for_call(rec_def : Def, given : Int32, named_args : Array(NamedArgument)?, splat_names : Array(String) = [] of String, named_temps : Array(String) = [] of String) : Def | String
+    if rec_def.splat_index || rec_def.double_splat
+      return expand_retained(rec_def, given, splat_names, named_args, named_temps)
     end
     return "not ported: splat or unmatched default arguments" unless supported_count?(rec_def, given, named_args)
     expansion = wrapper_def(rec_def, given, named_args)
     expansion.nil? ? rec_def : expansion.as(Def)
   end
 
-  # A positional splat becomes ordinary parameters. The retained body rebuilds
-  # the splat local as a tuple. A primitive body stays bare for the lowerer.
-  def self.expand_splat(rec_def : Def, given : Int32, names : Array(String), named_args : Array(NamedArgument)? = nil) : Def | String
+  # A positional splat becomes ordinary parameters, and a double splat takes the named arguments no parameter names
+  # (hosted default_arguments.cr:111-141, 212-224: one temporary parameter per named argument, whose external name is
+  # the argument's; the double splat local is a named tuple of the ones no parameter claims). The retained body
+  # rebuilds the splat local as a tuple. A primitive body stays bare for the lowerer. *named_temps* holds one fresh
+  # name per named argument, drawn after the splat temporaries as the hosted counter is.
+  def self.expand_retained(rec_def : Def, given : Int32, names : Array(String), named_args : Array(NamedArgument)? = nil, named_temps : Array(String) = [] of String) : Def | String
     index = rec_def.splat_index
-    return "not ported: no splat parameter" if index.nil?
-    return "not ported: double splat arguments" if rec_def.double_splat
-    index = index.as(Int32)
-    before = given < index ? given : index
-    if rec_def.args[index].name.empty? && given > index
+    dsplat = rec_def.double_splat
+    return "not ported: no splat parameter" if index.nil? && dsplat.nil?
+    splat_at = index.nil? ? rec_def.args.size : index.as(Int32)
+    before = given < splat_at ? given : splat_at
+    if index && rec_def.args[index.as(Int32)].name.empty? && given > splat_at
       return "not ported: unmatched splat arguments"
     end
     if named_args
       seen = [] of String
       named_args.each do |named|
         named_index = param_index(rec_def, named.name)
-        if named_index < before || named_index == index || seen.includes?(named.name)
+        if named_index < 0
+          return "not ported: unmatched splat arguments" if dsplat.nil?
+          next
+        end
+        if named_index < before || named_index == splat_at || seen.includes?(named.name)
           return "not ported: unmatched splat arguments"
         end
         seen << named.name
@@ -64,7 +71,7 @@ pub class DefaultArguments
     end
     k = before
     while k < rec_def.args.size
-      if k != index && rec_def.args[k].default_value.nil? && !named_given?(named_args, rec_def.args[k].external_name)
+      if k != splat_at && rec_def.args[k].default_value.nil? && !named_given?(named_args, rec_def.args[k].external_name)
         return "not ported: unmatched splat arguments"
       end
       k += 1
@@ -80,16 +87,23 @@ pub class DefaultArguments
     names.each { |name| new_args << Arg.new(name) }
     new_name = rec_def.name
     if named_args
+      named_i = 0
       named_args.each do |named|
         new_name = "#{new_name}:#{named.name}"
-        matching = rec_def.args[param_index(rec_def, named.name)]
-        new_args << Arg.new(matching.name, nil, copy_node(matching.restriction), named.name)
+        named_index = param_index(rec_def, named.name)
+        if named_index >= 0
+          matching = rec_def.args[named_index]
+          new_args << Arg.new(matching.name, nil, copy_node(matching.restriction), named.name)
+        else
+          new_args << Arg.new(named_temps[named_i], nil, nil, named.name)
+        end
+        named_i += 1
       end
     end
     body = [] of ASTNode
     k = before
     while k < rec_def.args.size
-      if k != index && !named_given?(named_args, rec_def.args[k].external_name)
+      if k != splat_at && !named_given?(named_args, rec_def.args[k].external_name)
         arg = rec_def.args[k]
         default = arg.default_value
         if default.is_a?(MagicConstant)
@@ -102,11 +116,24 @@ pub class DefaultArguments
     end
     # Hosted default_arguments.cr:203-210: the temporaries are at the def, the tuple and
     # its assignment at the splat parameter.
-    splat = rec_def.args[index]
-    unless splat.external_name.empty?
-      elements = [] of ASTNode
-      names.each { |name| elements << Var.new(name).at(rec_def) }
-      body << Assign.new(Var.new(splat.name).at(splat), TupleLiteral.new(elements).at(splat)).at(splat)
+    if index
+      splat = rec_def.args[index.as(Int32)]
+      unless splat.external_name.empty?
+        elements = [] of ASTNode
+        names.each { |name| elements << Var.new(name).at(rec_def) }
+        body << Assign.new(Var.new(splat.name).at(splat), TupleLiteral.new(elements).at(splat)).at(splat)
+      end
+    end
+    if dsplat
+      entries = [] of NamedTupleLiteral::Entry
+      if named_args
+        named_i = 0
+        named_args.each do |named|
+          entries << NamedTupleLiteral::Entry.new(named.name, Var.new(named_temps[named_i])) if param_index(rec_def, named.name) < 0
+          named_i += 1
+        end
+      end
+      body << Assign.new(Var.new(dsplat.name).at(dsplat), NamedTupleLiteral.new(entries).at(dsplat)).at(dsplat)
     end
     original = rec_def.body
     expanded_body : ASTNode = if original.is_a?(Primitive)

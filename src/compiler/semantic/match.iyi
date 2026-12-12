@@ -1,6 +1,6 @@
 module compiler/semantic/match
 
-import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NilLiteral, NumberLiteral, ProcNotation, Splat, Union, Yield}
+import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, NilLiteral, NumberLiteral, ProcNotation, Splat, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{GenericClassType, MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
@@ -113,8 +113,10 @@ pub class CallMatch
     instance = owner.as(MetaclassType).instance_type
     return nil unless instance.is_a?(GenericClassType)
     generic = instance.as(GenericClassType)
-    return nil unless generic.splat_index.nil?
-    return nil unless definition.splat_index.nil? && definition.double_splat.nil?
+    # The variadic Tuple is inferred by its `new(*args : *T)`, T standing for the whole tuple (as NamedTuple's `**options : **T`).
+    tuple = generic.full_name == "Tuple"
+    return nil unless generic.splat_index.nil? || tuple
+    return nil unless definition.splat_index.nil? || tuple
     generic
   end
 
@@ -135,17 +137,10 @@ pub class CallMatch
     bound = Hash(String, Type).new
     count = definition.args.size
     splat = definition.splat_index
-    if splat
-      k = splat.as(Int32)
-      if count > k + 1 && !definition.args[k].name.empty?
-        return MatchAttempt.failed("parameters after a named splat are not ported")
-      end
-    end
     splat_restriction = CallMatch.splat_restriction_of(definition, splat)
     dsplat = definition.double_splat
-    if dsplat
-      return MatchAttempt.failed("a restricted double splat parameter is not ported") if dsplat.restriction
-    end
+    dsplat_restriction = dsplat.nil? ? nil : dsplat.as(Arg).restriction
+    dsplat_collects = dsplat_restriction.is_a?(DoubleSplat)
     if !block_checked && CallMatch.yields?(definition) != signature.block
       return MatchAttempt.none
     end
@@ -193,8 +188,9 @@ pub class CallMatch
       maybe_bound = FreeBindings.of_def(definition, signature.arg_types, ts, class_vars)
       return MatchAttempt.none if maybe_bound.nil?
       bound = maybe_bound.as(Hash(String, Type))
+      unbound = [] of String
+      collected = [] of NamedArgumentType
       if named = signature.named_args
-        unbound = [] of String
         named_i = 0
         while named_i < named.size
           named_arg = named[named_i]
@@ -205,9 +201,22 @@ pub class CallMatch
               match_free.each { |name| unbound << name unless bound.has_key?(name) }
               return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)
             end
+          elsif dsplat
+            if dsplat_collects
+              collected << NamedArgumentType.new(named_arg.name, named_arg.type)
+            elsif restriction = dsplat_restriction
+              unbound.clear
+              match_free.each { |name| unbound << name unless bound.has_key?(name) }
+              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)
+            end
           end
           named_i += 1
         end
+      end
+      if dsplat_collects
+        unbound.clear
+        match_free.each { |name| unbound << name unless bound.has_key?(name) }
+        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts)
       end
     end
 
@@ -325,6 +334,8 @@ pub class CallMatch
 
     named_matched = [] of NamedArgumentType
     named_list = signature.named_args
+    dsplat_entries = [] of NamedArgumentType
+    found_unmatched = false
     if named_list
       named_i = 0
       while named_i < named_list.size
@@ -332,7 +343,38 @@ pub class CallMatch
         index = named_index(definition, named_arg.name)
         if index < 0
           return MatchAttempt.none if !dsplat
-          named_matched << NamedArgumentType.new(named_arg.name, named_arg.type)
+          value = named_arg.type
+          # Hosted method_lookup.cr:394-415: a restriction on the double splat is checked on each named argument it
+          # takes, unless it is a `**T` restriction, which takes the whole named tuple below.
+          if dsplat_restriction
+            if dsplat_collects
+              dsplat_entries << NamedArgumentType.new(named_arg.name, named_arg.type)
+            else
+              restriction = ArgRestriction.of_bound(ts, defining, dsplat.as(Arg), owner, bound, self_type)
+              if restriction.error
+                return MatchAttempt.failed(restriction.error.to_s)
+              end
+              allowed = restriction.type.as(Type)
+              restricted = ts.restrict(value, allowed)
+              restricted = allowed if named_arg.type.is_a?(NoReturnType)
+              if restricted.nil? && dsplat_restriction.is_a?(Generic) && value.is_a?(GenericInstanceType)
+                generic_match = ArgRestriction.restrict_argument(ts, defining, dsplat_restriction.as(Generic), value, owner, match_free, bound, self_type)
+                return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
+                restricted = generic_match.type
+              end
+              if restricted.nil?
+                nodes = signature.named_autocast_nodes
+                if nodes && named_i < nodes.size && NumericAutocast.accepts?(nodes[named_i], value, allowed)
+                  restricted = allowed
+                end
+              end
+              return MatchAttempt.none if restricted.nil?
+              value = restricted.as(Type)
+              exact = false if value != named_arg.type
+            end
+          end
+          found_unmatched = true
+          named_matched << NamedArgumentType.new(named_arg.name, value)
           named_i += 1
           next
         end
@@ -369,6 +411,19 @@ pub class CallMatch
       end
     end
 
+    # Hosted method_lookup.cr:422-429: the named arguments a `**T` double splat takes are restricted together, as a
+    # named tuple, also when there are none.
+    if dsplat_collects
+      dsplat_tuple = ts.named_tuple_of(dsplat_entries)
+      found = ArgRestriction.lookup_free(ts, defining, dsplat_restriction.as(DoubleSplat).exp, owner, bound, self_type)
+      if found.is_a?(LookupError)
+        return MatchAttempt.failed(found.as(LookupError).message)
+      end
+      collected_restricted = ts.restrict(dsplat_tuple, found.as(Type))
+      return MatchAttempt.none if collected_restricted.nil?
+      exact = false if collected_restricted.as(Type) != dsplat_tuple
+    end
+
     k = 0
     while k < count
       is_splat = splat && k == splat.as(Int32)
@@ -377,6 +432,10 @@ pub class CallMatch
       end
       k += 1
     end
+
+    # Hosted method_lookup.cr:441-445: a restriction on the double splat (other than `**T`) needs at least one
+    # named argument to take.
+    return MatchAttempt.none if dsplat_restriction && !dsplat_collects && !found_unmatched
 
     # A parameter the call leaves to its default binds its restriction's free variables from the
     # default's type: hosted default_arguments.cr 186-192 assigns the default through an
@@ -452,7 +511,7 @@ pub class CallMatch
   def self.named_index(definition : Def, name : String) : Int32
     i = 0
     while i < definition.args.size
-      return i if definition.args[i].name == name
+      return i if definition.args[i].external_name == name
       i += 1
     end
     -1

@@ -1,12 +1,12 @@
 module compiler/semantic/restrictions
 
-import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, Path, ProcNotation, Self, Splat, Union, Visibility}
+import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, Path, ProcNotation, Self, Splat, Union, Visibility}
 import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 
 # The answer to "what does this argument's restriction name": a type, nil when
@@ -918,7 +918,7 @@ pub class FreeBindings
   # *arg_types*, or nil when two restrictions bind the same free variable to
   # different types. When *ts* is given and *definition* has a splat restriction
   # (`*values : *T`), the splat elements are packed as a tuple and bound too.
-  def self.of_def(definition : Def, arg_types : Array(Type), ts : TypeSystem? = nil, class_vars : Array(String)? = nil) : Hash(String, Type)?
+  def self.of_def(definition : Def, arg_types : Array(Type), ts : TypeSystem? = nil, class_vars : Array(String)? = nil, named : Array(NamedArgumentType)? = nil) : Hash(String, Type)?
     bound = Hash(String, Type).new
     own = definition.free_vars
     return bound if own.nil? && class_vars.nil?
@@ -946,6 +946,36 @@ pub class FreeBindings
         end
         splat_tuple = ts.as(TypeSystem).tuple_of(splat_types)
         return nil if !FreeBindings.bind(splat_restriction.as(Splat).exp, splat_tuple, free, bound)
+      end
+    end
+    # A parameter a named argument fills binds from it as a positional one does (hosted method_lookup.cr:386).
+    if !named.nil?
+      named.as(Array(NamedArgumentType)).each do |entry|
+        definition.args.each do |param|
+          next unless param.external_name == entry.name
+          if restriction = param.restriction
+            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)
+          end
+        end
+      end
+    end
+    # A double splat's restriction binds from the named arguments no parameter names (hosted method_lookup.cr:394-429):
+    # `**opts : T` from each of them, `**opts : **T` from the named tuple they make.
+    dsplat = definition.double_splat
+    if !ts.nil? && !named.nil? && dsplat && dsplat.restriction
+      taken = [] of NamedArgumentType
+      named.as(Array(NamedArgumentType)).each do |entry|
+        claimed = false
+        definition.args.each { |param| claimed = true if param.external_name == entry.name }
+        taken << entry unless claimed
+      end
+      dsplat_node = dsplat.restriction.as(ASTNode)
+      if dsplat_node.is_a?(DoubleSplat)
+        return nil if !FreeBindings.bind(dsplat_node.as(DoubleSplat).exp, ts.as(TypeSystem).named_tuple_of(taken), free, bound, ts)
+      else
+        taken.each do |entry|
+          return nil if !FreeBindings.bind(dsplat_node, entry.type, free, bound, ts)
+        end
       end
     end
     bound

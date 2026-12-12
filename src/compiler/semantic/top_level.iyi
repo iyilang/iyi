@@ -738,6 +738,11 @@ pub abstract class ModuleType < NamedType
     a_double = a.double_splat
     b_double = b.double_splat
     return false if a_double.nil? != b_double.nil?
+    # Hosted compare_strictness pairs the two double splats like any named parameters (restrictions.cr:306-340): `**o : Int32`
+    # and `**o : String`, or either and a bare `**o`, are overloads.
+    if a_double && b_double
+      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)
+    end
     return false unless a.args.size == b.args.size
     i = 0
     while i < a.args.size

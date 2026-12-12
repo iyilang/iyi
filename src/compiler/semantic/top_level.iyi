@@ -1398,8 +1398,16 @@ pub class DeclarationOrder
       generic = first.as(Generic)
       if second.is_a?(Generic)
         other = second.as(Generic)
-        return true if generic == other && first_vars == second_vars
-        return false unless generic.name == other.name && generic.type_vars.size == other.type_vars.size
+        # Not `generic == other`: a Generic equality typed at this depth fans out over every AST
+        # subclass's `==` (its type_vars are ASTNode+) and reaches the instantiation depth guard.
+        # The structural comparison below answers the same question.
+        return false unless generic.type_vars.size == other.type_vars.size
+        first_name = generic.name
+        second_name = other.name
+        unless first_name.is_a?(Path) && second_name.is_a?(Path)
+          raise "the generic restriction #{generic.to_s} compared through an alias names its generic with a non-path, which is not ported yet"
+        end
+        return false unless first_name.as(Path) == second_name.as(Path)
         if generic.named_args || other.named_args
           raise "the NamedTuple restriction #{generic.to_s} compared through an alias (hosted restrictions.cr Generic#restriction_of? NamedTuple case) is not ported yet"
         end
@@ -1429,7 +1437,8 @@ pub class DeclarationOrder
         end
         return true
       end
-      return generic == second
+      # `generic == second` could only hold when second is a Generic, handled above.
+      return false
     end
     if first.is_a?(Metaclass)
       if second.is_a?(Metaclass)
@@ -1443,7 +1452,20 @@ pub class DeclarationOrder
       end
       return false
     end
-    first == second
+    # Hosted ASTNode#restriction_of?(ASTNode) is `self == other` (restrictions.cr:34-36), but a virtual
+    # ASTNode `==` typed here fans out over every AST subclass's equality and reaches the instantiation
+    # depth guard (the exception_handlers.iyi probe). The kinds that reach this point compare without
+    # that dispatch: Self (hosted Self#restriction_of?), Underscore, NumberLiteral (its own ==).
+    if first.is_a?(Self)
+      return second.is_a?(Self)
+    end
+    return false if second.is_a?(Self)
+    return false if first.is_a?(Underscore)
+    if first.is_a?(NumberLiteral) && second.is_a?(NumberLiteral)
+      return first.as(NumberLiteral) == second.as(NumberLiteral)
+    end
+    return false if first.is_a?(NumberLiteral) || second.is_a?(NumberLiteral)
+    raise "a restriction compared through an alias in a shape this dispatch does not port yet is refused"
   end
 
   def self.restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?) : Bool

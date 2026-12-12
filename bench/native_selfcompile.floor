@@ -167,6 +167,7 @@ src/compiler/semantic/exhaustiveness.iyi declarations
 src/compiler/semantic/inline_macros.iyi verify
 src/compiler/semantic/instance_vars.iyi verify
 src/compiler/semantic/lib_call.iyi verify
+src/compiler/semantic/late_instances.iyi declarations
 src/compiler/semantic/literal_expander.iyi verify
 src/compiler/semantic/macro_bindings.iyi declarations
 src/compiler/semantic/main_visitor.iyi verify

@@ -1,40 +1,72 @@
-# Base64, RFC 4648, written in iyi.
+# Base64 encoding and decoding, RFC 4648: the standard alphabet, the
+# URL-safe one, and a constant-time pair for private keys.
 #
-#     import std/base64::{Base64, Base64Error}
+# ```iyi
+# import std/base64::{Base64, Base64Error}
 #
-#     Base64.encode("hi")                # "aGk="
-#     Base64.decode("aGk=")              # "hi", or a panic
-#     Base64.decode?(challenge)          # the bytes, or a Base64Error
-#     Base64.encode_secret(key_der)      # a private key's PEM body
-#     Base64.decode_secret(pem_body)     # its bytes, or a Base64Error
+# Base64.encode("hi?>")         # => "aGk/Pg=="
+# Base64.urlsafe_encode("hi?>") # => "aGk_Pg=="
+# Base64.decode("aGk/Pg==")     # => "hi?>"
+# Base64.decode("aGk_\nPg")     # => "hi?>"
+# Base64.decode?("QU=JD").as(Base64Error).message
+# # => "base64: discontinuous padding"
+# Base64.encode_secret([1_u8, 2_u8, 3_u8]) # => "AQID"
+# Base64.decode_secret("AQID").or_panic    # => [1, 2, 3]
+# ```
 #
-# `encode` is the alphabet with `+` `/` and `=` padding, no line
-# breaks (RFC 4648 §4). `urlsafe_encode` uses `-` `_` and the same
-# padding. `decode` accepts both alphabets, ignores ASCII whitespace,
-# and panics on a byte that is neither. Missing padding is allowed
-# (`"QQ"` is `"A"`), but nothing is dropped without a word: data after
-# the padding, data inside it (`"QU=JD"`), more `=` than the group
-# needs, and a final group of one character (`"Q"`, which cannot encode a
-# byte) are each refused.
+# * `Base64.encode`, `Base64.urlsafe_encode`: a string's bytes as text in
+#   the `+` `/` alphabet (section 4) or the `-` `_` one (section 5), both
+#   padded with `=`, no line breaks.
+# * `Base64.decode?`: the bytes of a text, as a `String`, or a
+#   `Base64Error`; `Base64.decode` panics instead.
+# * `Base64.encode_secret`, `Base64.decode_secret`: the same encoding for
+#   key material, with no table lookups or branches that depend on the data.
+# * `Base64Error`: what the decoders answer for a text that is not base64.
 #
-# `decode?` is `decode` with the refusal answered and not raised: a
-# `Base64Error` whose `message` is the sentence `decode` panics with. A
-# text someone else wrote - a server's challenge, a header, a file - is
-# read with `decode?`: a panic ends the process, and whoever wrote the
-# text would be the one choosing it. `decode` is for a text the program
-# made itself.
+# `decode` accepts both alphabets, ignores ASCII whitespace (so a MIME or
+# PEM body with line breaks reads as it is), and refuses any other byte.
+# Missing padding is allowed (`"QQ"` is `"A"`), but nothing is dropped
+# without a word: data after the padding, data inside it (`"QU=JD"`), more
+# `=` than the group needs, and a final group of one character (`"Q"`,
+# which cannot encode a byte) are each refused. The answer is a `String`
+# holding the decoded bytes, which need not be valid UTF-8.
+#
+# How it fails: `decode?` answers a `Base64Error` whose `message` is the
+# sentence `decode` panics with. A text someone else wrote - a server's
+# challenge, a header, a file - is read with `decode?`: a panic ends the
+# task, and whoever wrote the text would be the one choosing it. `decode`
+# is for a text the program made itself.
 #
 # Both read loosely, and stay so for the texts other encoders write. The
 # two alphabets may be mixed in one text (`"Q-_/"` is `"Q+_/"`), and the
 # bits a last character sets past the data are dropped: `"QR=="` and
-# `"QX=="` are `"A"` as `"QQ=="` is (RFC 4648 §3.5 lets a decoder refuse
-# them, and std/base32 does). One byte string has many texts that way.
-# That is nothing to a caller that uses the bytes - a signature is over
-# them - and wrong for one that compares, stores or counts the texts,
+# `"QX=="` are `"A"` as `"QQ=="` is (RFC 4648 section 3.5 lets a decoder
+# refuse them, and std/base32 does). One byte string has many texts that
+# way. That is nothing to a caller that uses the bytes - a signature is
+# over them - and wrong for one that compares, stores or counts the texts,
 # which wants `decode_secret`'s reading: one text for each byte string.
 #
 # `encode_secret` and `decode_secret` are for key material: the body of a
-# private key's PEM block. `encode` reads a 16 KiB table of character
+# private key's PEM block. The table-driven `encode` and `decode` touch
+# memory at addresses the data chooses, which another process on the
+# machine can measure; these two do neither, and branch only on the text's
+# length and padding. `decode_secret` reads the `+` `/` alphabet, padded,
+# and nothing else: no whitespace (join a PEM block's lines first), no
+# missing padding, no `-` or `_`, and a last character that sets bits past
+# the data is refused. Its error says that the text is not base64, not
+# where. They are slower (about half the speed of the table versions), which
+# is nothing for a key of a few kilobytes.
+#
+# Not here: unpadded URL-safe output (strip the trailing `=` from
+# `urlsafe_encode`), line wrapping at 76 characters for MIME, and
+# streaming. For base32 see std/base32.
+
+@[Unsafe("encoding and decoding read the input's bytes through a raw pointer, for speed")]
+module std/base64
+
+# Header notes from before the reference was written for callers:
+#
+# `encode` reads a 16 KiB table of character
 # pairs at an index made of twelve bits of the data, and `decode` a table
 # of values at each character; which cache lines of a table were touched
 # is something another process on the machine can measure, and private
@@ -50,20 +82,12 @@
 # and conditional moves between registers in the second.
 # `decode_secret` gathers everything wrong with the characters into one
 # word across the whole text and looks at it once, at the end, so its
-# `Base64Error` says that the text is not base64 and not where. It reads
-# the `+` `/` alphabet, padded, and nothing else: no whitespace (a PEM
-# reader joins the lines, whose breaks are not secret), no missing
-# padding, no `-` or `_`, and a last character that sets bits past the
-# data is refused. What is decoded is an `Array(UInt8)`, as a key is
-# bytes; what is encoded is one, or a `String` whose bytes are taken.
+# `Base64Error` says that the text is not base64 and not where.
 #
 # Measured here in a --release build over megabytes, on a machine other
 # jobs shared: `encode_secret` 1.0 GB a second where `encode` made 1.7,
 # and `decode_secret` 0.36 where `decode` made 1.5. A key is a few
 # kilobytes; megabytes that are no secret go through the tables.
-
-@[Unsafe("encoding and decoding read the input's bytes through a raw pointer, for speed")]
-module std/base64
 
 # A data character's value, by byte; -1 for everything else, which the
 # byte-at-a-time path sorts into whitespace, padding and refusals.
@@ -79,39 +103,89 @@ PAIRS_URL = Base64.pairs_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxy
 
 # What `decode?` and `decode_secret` answer for a text that is not base64.
 pub struct Base64Error
+  # The sentence saying what is wrong, as `"base64: discontinuous
+  # padding"`.
   getter message : String
 
+  # An error carrying *message*.
   def initialize(@message : String)
   end
 
+  # The message, so the error interpolates as its sentence.
   def to_s : String
     @message
   end
 end
 
 impl Error for Base64Error
+  # The sentence saying what is wrong.
   def message : String
     @message
   end
 end
 
+# The base64 codec: every function is on the type, nothing to construct.
 pub struct Base64
+  # Encodes the bytes of *data* in the `+` `/` alphabet, padded with `=`
+  # to a multiple of four characters, with no line breaks.
+  #
+  # ```iyi
+  # import std/base64::{Base64}
+  #
+  # Base64.encode("hi")   # => "aGk="
+  # Base64.encode("\xFF") # => "/w=="
+  # Base64.encode("")     # => ""
+  # ```
+  #
+  # See also `urlsafe_encode`, and `encode_secret` for key material.
   def self.encode(data : String) : String
     encode_with(data, plus_slash, PAIRS_STD, true)
   end
 
+  # Encodes the bytes of *data* in the URL- and filename-safe alphabet,
+  # `-` and `_` in place of `+` and `/`, padded with `=` like `encode`.
+  # For the unpadded form JWTs use, strip the trailing `=`.
+  #
+  # ```iyi
+  # import std/base64::{Base64}
+  # import std/text
+  #
+  # Base64.urlsafe_encode("\xFB\xFF")             # => "-_8="
+  # Base64.urlsafe_encode("\xFB\xFF").rstrip('=') # => "-_8"
+  # ```
   def self.urlsafe_encode(data : String) : String
     encode_with(data, minus_underscore, PAIRS_URL, true)
   end
 
+  # Decodes *text*, in either alphabet, with or without padding, skipping
+  # ASCII whitespace. Panics with the sentence `decode?` would answer for a
+  # text that is not base64: use it only for a text the program made
+  # itself, and `decode?` for one it was handed.
+  #
+  # ```iyi
+  # import std/base64::{Base64}
+  #
+  # Base64.decode("aGk=") # => "hi"
+  # Base64.decode("aG k") # => "hi"
+  # Base64.decode("QR==") # => "A"
+  # ```
   def self.decode(text : String) : String
     decoded = decode?(text)
     raise decoded.message if decoded.is_a?(Base64Error)
     decoded
   end
 
-  # `decode`, with a text that is not base64 answered rather than raised:
-  # the error's `message` is the sentence `decode` raises.
+  # Decodes *text* as `decode` does, answering a `Base64Error` where
+  # `decode` would panic; the error's `message` is the sentence `decode`
+  # panics with.
+  #
+  # ```iyi
+  # import std/base64::{Base64, Base64Error}
+  #
+  # Base64.decode?("aGk=") # => "hi"
+  # Base64.decode?("Q").as(Base64Error).message
+  # # => "base64: 1 data characters, 1 more than a multiple of 4: a single character cannot encode a byte"
+  # ```
   def self.decode?(text : String) : String | Base64Error
     src = text.to_unsafe
     n = text.bytesize
@@ -144,9 +218,17 @@ pub struct Base64
     String.new(again) { |dst| dst.copy_from(buf, again) }
   end
 
-  # *data* in the `+` `/` alphabet with its padding, as `encode` writes
-  # it, by arithmetic alone: no table is read at an index the data chose,
-  # and the only branches are on the data's length.
+  # Encodes *data* in the `+` `/` alphabet with its padding, as `encode`
+  # writes it, by arithmetic alone: no table is read at an index the data
+  # chose, and the only branches are on the data's length. For private
+  # keys and other secrets.
+  #
+  # ```iyi
+  # import std/base64::{Base64}
+  #
+  # Base64.encode_secret([1_u8, 2_u8, 3_u8, 4_u8]) # => "AQIDBA=="
+  # Base64.encode_secret("hi")                     # => "aGk="
+  # ```
   def self.encode_secret(data : String | Array(UInt8)) : String
     src, n = bytes_of(data)
     out_n = ((n + 2) // 3) * 4
@@ -175,10 +257,21 @@ pub struct Base64
     end
   end
 
-  # The bytes of *text*, which is `encode`'s alphabet in whole padded
-  # groups and canonical, or a `Base64Error`. Every character is read the
+  # Every character is read the
   # same way whatever it is, and what is wrong with any of them is kept
   # in the sign of *bad* until the last has been read.
+
+  # The bytes of *text*, which is `encode`'s alphabet in whole padded
+  # groups and canonical, or a `Base64Error` that does not say where the
+  # text went wrong. No whitespace, no `-` `_`, no missing padding.
+  #
+  # ```iyi
+  # import std/base64::{Base64, Base64Error}
+  #
+  # Base64.decode_secret("AQIDBA==").or_panic # => [1, 2, 3, 4]
+  # Base64.decode_secret("AQIDBA").as(Base64Error).message
+  # # => "base64: 6 characters, not a multiple of 4: a secret's text is whole groups, padded"
+  # ```
   def self.decode_secret(text : String) : Array(UInt8) | Base64Error
     src = text.to_unsafe
     n = text.bytesize
@@ -425,11 +518,14 @@ pub struct Base64
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
   end
 
+  # The encoder's table for *alphabet*: two characters for each twelve-bit
+  # value, the first in the low byte. Internal.
   protected def self.pairs_of(alphabet : String) : Array(Int32)
     chars = alphabet.to_unsafe
     Array.new(4096) { |k| chars[k.unsafe_shr(6)].to_i32 | chars[k & 63].to_i32.unsafe_shl(8) }
   end
 
+  # The decoder's table: each byte's six-bit value, or -1. Internal.
   protected def self.decode_values : Array(Int32)
     Array.new(256) { |b| value_of(b.to_u8) }
   end

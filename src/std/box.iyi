@@ -1,38 +1,82 @@
-# Box allows turning any object to a Void* and back.
+# Turns any value into a `Void*` for C to carry, and back again.
 #
-# A Box's purpose is passing data to C as a Void* and then converting that
-# back to the original data type.
+# ```iyi
+# @[Unsafe("the pointer goes straight back to unbox")]
+# import std/box::{Box}
 #
-# For example, sending Procs or context to C callbacks.
+# Box(Array(Int32)).unbox(Box.box([1, 2, 3])) # => [1, 2, 3]
+# ```
+#
+# * `Box.box`: wraps a value in a heap object and answers its address.
+# * `Box(T).unbox`: the value back from that address.
+#
+# The usual use is the `data` pointer of a C callback: box a proc or a
+# context, pass the pointer to C, unbox it in the callback. Keep the value
+# alive yourself (in a variable or a field) while C holds the pointer: the
+# collector does not see a pointer that only C has.
+#
+# `unbox` trusts its argument: a pointer that did not come from `box` with
+# the same `T` is undefined behaviour, not an error. A null pointer is nil
+# when `T` admits nil and panics with `Unboxing null pointer` otherwise.
 
 @[Unsafe("box casts an object to a Void* for C to carry, and unbox casts the pointer C hands back to the object again")]
 module std/box
 
+# A heap cell holding one value of type `T`, whose address is what `box`
+# answers.
+#
+# ```iyi
+# import std/box::{Box}
+#
+# Box.new(5).object # => 5
+# ```
 pub class Box(T)
+  # The value this box holds.
   getter object : T
 
+  # A box holding *object*.
   def initialize(@object : T)
   end
 
-  # Turns object into a Void*.
-  #
-  # Copies object to the heap inside a Box container if needed. C carries
-  # the pointer where no collection looks, so with `-Dheap_partitions`
+  # C carries the pointer where no collection looks, so with `-Dheap_partitions`
   # the running unit is pinned first (heap22 row 9): the box and what it
   # holds are the shared heap's from then on.
+
+  # Turns *object* into a `Void*`.
+  #
+  # Copies *object* to the heap inside a new `Box` and answers the box's
+  # address. Each call makes a new box. Get the value back with
+  # `Box(T).unbox`, using the same `T`.
+  #
+  # ```iyi
+  # @[Unsafe("the pointer goes straight back to unbox")]
+  # import std/box::{Box}
+  #
+  # Box(String).unbox(Box.box("hello")) # => "hello"
+  # ```
   def self.box(object : T) : Void*
     IyiCross.pin
     new(object).as(Void*)
   end
 
+  # It was refused for every T, so `Box(String?).unbox` of the null a C
+  # callback is handed when there is no data panicked "Unboxing null
+  # pointer" where nil is the answer the type has room for.
+
   # Unboxes a Void* into an object of type T.
   #
   # Specifying T is required: `Box(T).unbox(data)`. A null pointer is nil
-  # when T admits nil, as the other library answers it for `String?` and
-  # every other union of references and nil, and is refused otherwise. It
-  # was refused for every T, so `Box(String?).unbox` of the null a C
-  # callback is handed when there is no data panicked "Unboxing null
-  # pointer" where nil is the answer the type has room for.
+  # when T admits nil, as Crystal answers it for `String?` and
+  # every other union of references and nil, and panics with
+  # `Unboxing null pointer` otherwise. A pointer that did not come from
+  # `Box(T).box` is undefined behaviour.
+  #
+  # ```iyi
+  # @[Unsafe("the pointer goes straight back to unbox")]
+  # import std/box::{Box}
+  #
+  # Box(Int32).unbox(Box.box(7)) # => 7
+  # ```
   def self.unbox(pointer : Void*) : T
     if pointer.address == 0
       {% if T.nilable? %}

@@ -1,7 +1,36 @@
-# PNG images (ISO/IEC 15948:2004, and the W3C's Portable Network Graphics
-# Specification, Third Edition, 2025, which is the same format with APNG
-# and cICP written down), read and written in iyi over the zlib of
-# `std/compress` and the CRC-32 of `std/digest`.
+# Reading and writing PNG images held in memory: every color type and bit
+# depth the format has, interlaced or not, with its text and color chunks.
+#
+# ```iyi
+# import std/png::{Png, PngFile, PngError, Image, Layout}
+#
+# # Two pixels, red then blue, 8 bits a sample.
+# image = Image.new(2, 1, Layout::RGB, 8, "\xFF\x00\x00\x00\x00\xFF")
+# bytes = Png.encode(image, texts: [{"Title", "Två"}])
+# bytes[0, 4] # => "\x89PNG"
+#
+# file = Png.decode(bytes).as(PngFile)
+# file.image.width           # => 2
+# file.image.sample(1, 0, 2) # => 255
+# file.texts[0].text         # => "Två"
+# file.image.to_rgba8        # => "\xFF\u0000\u0000\xFF\u0000\u0000\xFF\xFF"
+#
+# Png.decode("GIF89a").as(PngError).message
+# # => "png: not a PNG file: the 8-byte signature is not there"
+# ```
+#
+# * `Png.decode`: a file's bytes to a `PngFile`, or a `PngError`.
+# * `Png.encode`, `Png.encode_indexed`: an `Image`, or palette indices and
+#   a palette, to a file's bytes.
+# * `Image`: width, height, `Layout`, depth and the samples, with
+#   `sample` and `to_rgba8` to read them.
+# * `PngFile`: the image and the file's other chunks (palette, gamma,
+#   sRGB, ICC profile, `PngText`s).
+#
+# The format is ISO/IEC 15948:2004 and the W3C's Portable Network Graphics
+# Specification, Third Edition (2025), which is the same format with APNG
+# and cICP written down. Files are bytes in a `String`: read one with
+# std/file and hand its contents to `Png.decode`.
 #
 # `Png.decode(bytes)` reads a whole file held in a `String` and answers a
 # `PngFile`: its `image`, and what else the file said. Every color type is
@@ -75,23 +104,30 @@ import std/digest::{CRC32}
 # What is wrong with a PNG file: `message` names the chunk, and its offset
 # in the file where that helps.
 pub struct PngError
+  # The sentence saying what is wrong, as `"png: not a PNG file: the
+  # 8-byte signature is not there"`.
   getter message : String
 
+  # An error carrying *message*.
   def initialize(@message : String)
   end
 
+  # The message, so the error interpolates as its sentence.
   def to_s : String
     @message
   end
 end
 
 impl Error for PngError
+  # The sentence saying what is wrong.
   def message : String
     @message
   end
 end
 
-# Which samples a pixel has, in the order they are stored.
+# Which samples a pixel has, in the order they are stored: `Gray`,
+# `GrayAlpha`, `RGB` or `RGBA`. A palette file decodes to `RGB`, or `RGBA`
+# when its palette has alpha.
 pub enum Layout
   Gray
   GrayAlpha
@@ -104,14 +140,45 @@ end
 # them) at depth 16. `transparent`, for a Gray or RGB image, is the one
 # color that is to be read as transparent (a gray value, or red, green and
 # blue), in the image's own depth.
+#
+# ```iyi
+# import std/png::{Image, Layout}
+#
+# gray = Image.new(2, 2, Layout::Gray, 8, "\x00\x40\x80\xFF")
+# gray.sample(1, 1, 0) # => 255
+# gray.channels        # => 1
+#
+# keyed = Image.new(1, 1, Layout::Gray, 16, "\x12\x34", [0x1234])
+# keyed.to_rgba8 # => "\u0012\u0012\u0012\u0000"
+# ```
 pub class Image
+  # Pixels a row, at least 1.
   getter width : Int32
+  # Rows, at least 1.
   getter height : Int32
+  # Which samples each pixel has.
   getter layout : Layout
+  # Bits a sample: 8 or 16.
   getter depth : Int32
+  # The samples as bytes, row after row; 16-bit samples big-endian.
   getter samples : String
+  # The one color read as transparent, a sample per channel at the image's
+  # depth, or nil. Only a `Gray` or `RGB` image has one.
   getter transparent : Array(Int32)?
 
+  # An image of *width* by *height* pixels whose *samples* are laid out as
+  # *layout* at *depth* bits, with *transparent* as its transparent color.
+  # The arguments must agree, or this panics naming the mismatch: width
+  # and height at least 1, depth 8 or 16, exactly width times height times
+  # channels times depth/8 bytes of samples, and a transparent color only
+  # on `Gray` or `RGB`, one sample per channel, each in range.
+  #
+  # ```iyi
+  # import std/png::{Image, Layout}
+  #
+  # image = Image.new(1, 1, Layout::RGBA, 8, "\x10\x20\x30\x40")
+  # image.sample(0, 0, 3) # => 64
+  # ```
   def initialize(@width : Int32, @height : Int32, @layout : Layout, @depth : Int32, @samples : String, @transparent : Array(Int32)? = nil)
     raise "Image: a width and height are at least 1, not #{width}x#{height}" if width < 1 || height < 1
     raise "Image: a sample is 8 or 16 bits, not #{depth}" unless depth == 8 || depth == 16
@@ -133,6 +200,13 @@ pub class Image
     end
   end
 
+  # The samples a pixel of *layout* has: 1, 2, 3 or 4.
+  #
+  # ```iyi
+  # import std/png::{Image, Layout}
+  #
+  # Image.channels_of(Layout::GrayAlpha) # => 2
+  # ```
   def self.channels_of(layout : Layout) : Int32
     case layout
     when Layout::Gray      then 1
@@ -142,6 +216,7 @@ pub class Image
     end
   end
 
+  # The name of *layout*, as `"RGBA"`.
   def self.layout_name(layout : Layout) : String
     case layout
     when Layout::Gray      then "Gray"
@@ -151,6 +226,7 @@ pub class Image
     end
   end
 
+  # The samples a pixel of this image has: 1, 2, 3 or 4.
   def channels : Int32
     Image.channels_of(@layout)
   end
@@ -233,22 +309,43 @@ end
 # A tEXt, zTXt or iTXt chunk: `chunk` says which. `language` and
 # `translated_keyword` are iTXt's, "" for the other two.
 pub class PngText
+  # `"tEXt"`, `"zTXt"` or `"iTXt"`.
   getter chunk : String
+  # What the text is, as `"Title"` or `"Author"`.
   getter keyword : String
+  # The text, as UTF-8 whatever the chunk held.
   getter text : String
+  # iTXt's language tag, as `"de"`; "" otherwise.
   getter language : String
+  # iTXt's keyword in that language; "" otherwise.
   getter translated_keyword : String
 
+  # A text chunk record; the decoder makes these.
   def initialize(@chunk : String, @keyword : String, @text : String, @language : String = "", @translated_keyword : String = "")
   end
 end
 
 # A decoded file: the image and what the file said about it.
+#
+# ```iyi
+# import std/png::{Png, PngFile}
+#
+# bytes = Png.encode_indexed(2, 1, "\x00\x01", [{0, 0, 0, 255}, {255, 255, 255, 0}])
+# file = Png.decode(bytes).as(PngFile)
+# file.color_type   # => 3
+# file.bit_depth    # => 1
+# file.palette      # => "\u0000\u0000\u0000\xFF\xFF\xFF"
+# file.transparency # => "\xFF\u0000"
+# file.image.layout # => RGBA
+# ```
 pub class PngFile
+  # The pixels, expanded to 8 or 16 bits a sample.
   getter image : Image
   # IHDR's color type (0, 2, 3, 4 or 6) and bit depth, as written.
   getter color_type : Int32
+  # IHDR's bit depth: 1, 2, 4, 8 or 16.
   getter bit_depth : Int32
+  # Whether the file is Adam7 interlaced.
   getter interlaced : Bool
   # PLTE's entries, red, green and blue a byte each; "" without one.
   getter palette : String
@@ -261,11 +358,14 @@ pub class PngFile
   getter srgb_intent : Int32?
   # iCCP's profile name and the profile inflated; nil without one.
   getter icc_name : String?
+  # iCCP's profile, inflated; nil without one.
   getter icc_profile : String?
+  # The tEXt, zTXt and iTXt chunks, in file order.
   getter texts : Array(PngText)
   # The ancillary chunks skipped, by name, in file order.
   getter skipped : Array(String)
 
+  # A decoded file's record; `Png.decode` makes these.
   def initialize(@image : Image, @color_type : Int32, @bit_depth : Int32, @interlaced : Bool, @palette : String,
                  @transparency : String, @gamma : Int32?, @srgb_intent : Int32?, @icc_name : String?,
                  @icc_profile : String?, @texts : Array(PngText), @skipped : Array(String))
@@ -783,6 +883,7 @@ class PngEncode
   end
 end
 
+# The PNG codec: every function is on the type, nothing to construct.
 pub struct Png
   # Pillow's `Image.MAX_IMAGE_PIXELS`, past which it warns of a
   # decompression bomb: the default bound on the pixels a file may claim.
@@ -797,6 +898,18 @@ pub struct Png
   # The file in *data*, decoded; or what is wrong with it. A file whose
   # IHDR claims more than *max_pixels* pixels is refused before anything
   # is allocated for them.
+  #
+  # ```iyi
+  # import std/png::{Png, PngFile, PngError, Image, Layout}
+  #
+  # bytes = Png.encode(Image.new(3, 2, Layout::Gray, 8, "abcdef"), interlace: true)
+  # file = Png.decode(bytes).as(PngFile)
+  # file.interlaced    # => true
+  # file.image.samples # => "abcdef"
+  # Png.decode(bytes, max_pixels: 4_i64).as(PngError).message
+  # # => "png: the image is 3x2, 6 pixels, past the limit of 4"
+  # Png.decode(bytes[0, 40]).is_a?(PngError) # => true
+  # ```
   def self.decode(data : String, max_pixels : Int64 = MAX_PIXELS) : PngFile | PngError
     p = data.to_unsafe
     n = data.bytesize
@@ -1070,7 +1183,20 @@ pub struct Png
   end
 
   # *image* as a PNG file. *texts* are written as tEXt chunks, keyword
-  # and text, or as iTXt where the text is not Latin-1.
+  # and text, or as iTXt where the text is not Latin-1; a keyword that
+  # is not 1 to 79 printable Latin-1 characters, or a text holding a NUL,
+  # panics. With *interlace* the file is Adam7 interlaced. A transparent
+  # color is written as tRNS.
+  #
+  # ```iyi
+  # import std/png::{Png, PngFile, Image, Layout}
+  #
+  # image = Image.new(1, 1, Layout::RGB, 16, "\x01\x02\x03\x04\x05\x06")
+  # file = Png.decode(Png.encode(image, texts: [{"Comment", "π"}])).as(PngFile)
+  # file.bit_depth                      # => 16
+  # file.texts[0].chunk                 # => "iTXt"
+  # file.image.samples == image.samples # => true
+  # ```
   def self.encode(image : Image, interlace : Bool = false, texts : Array({String, String}) = [] of {String, String}) : String
     ctype = case image.layout
             when Layout::Gray      then 0
@@ -1095,7 +1221,21 @@ pub struct Png
   # A palette image: *indices* one byte a pixel, row after row, each an
   # entry of *palette*, whose entries are red, green, blue and alpha. The
   # bit depth is the smallest of 1, 2, 4 and 8 the palette fits; tRNS is
-  # written up to the last entry that is not opaque.
+  # written up to the last entry that is not opaque. Panics when the
+  # size is less than 1x1, the palette has not 1 to 256 entries, *indices*
+  # is not one byte a pixel, or an index is past the palette. *interlace*
+  # and *texts* are as for `encode`.
+  #
+  # ```iyi
+  # import std/png::{Png, PngFile}
+  #
+  # palette = [{255, 0, 0, 255}, {0, 0, 255, 255}, {0, 255, 0, 255}]
+  # file = Png.decode(Png.encode_indexed(3, 1, "\x02\x01\x00", palette)).as(PngFile)
+  # file.bit_depth     # => 2
+  # file.transparency  # => ""
+  # file.image.layout  # => RGB
+  # file.image.samples # => "\u0000\xFF\u0000\u0000\u0000\xFF\xFF\u0000\u0000"
+  # ```
   def self.encode_indexed(width : Int32, height : Int32, indices : String, palette : Array({Int32, Int32, Int32, Int32}),
                           interlace : Bool = false, texts : Array({String, String}) = [] of {String, String}) : String
     raise "Png: a width and height are at least 1, not #{width}x#{height}" if width < 1 || height < 1
@@ -1131,6 +1271,9 @@ pub struct Png
     Png.assemble(width, height, depth, 3, interlace, plte.to_s, alpha.to_s, texts, enc.filtered)
   end
 
+  # The bytes of a file whose image data, already filtered, is *filtered*:
+  # the signature, IHDR, PLTE and tRNS when not empty, the *texts*, IDAT
+  # and IEND. Internal: `encode` and `encode_indexed` call it.
   def self.assemble(width : Int32, height : Int32, depth : Int32, ctype : Int32, interlace : Bool, plte : String,
                     trns : String, texts : Array({String, String}), filtered : String) : String
     chunks = texts.map { |t| Png.text_chunk(t[0], t[1]) }
@@ -1184,6 +1327,8 @@ pub struct Png
     end
   end
 
+  # Writes one chunk, *name* and *data* with their length and CRC-32, to
+  # *io*. Internal.
   def self.chunk(io : String::Builder, name : String, data : String) : Nil
     PngBytes.put32(io, data.bytesize.to_u32)
     io << name

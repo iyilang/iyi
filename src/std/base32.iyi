@@ -1,16 +1,28 @@
-# Base32, RFC 4648 section 6, and Base32hex, section 7, written in iyi.
+# Base32 encoding and decoding, RFC 4648: the standard alphabet
+# (`Base32`) and the extended-hex one (`Base32Hex`).
 #
-#     import std/base32::{Base32, Base32Hex, Base32Error}
+# ```iyi
+# import std/base32::{Base32, Base32Hex, Base32Error}
 #
-#     Base32.encode("foobar")                  # "MZXW6YTBOI======"
-#     Base32.encode("foobar", padding: false)  # "MZXW6YTBOI"
-#     Base32.decode("mzxw6ytboi")              # the six bytes, or a Base32Error
-#     Base32Hex.encode("foobar")               # "CPNMUOJ1E8======"
+# Base32.encode("foobar")                          # => "MZXW6YTBOI======"
+# Base32.encode("foobar", padding: false)          # => "MZXW6YTBOI"
+# Base32Hex.encode("foobar")                       # => "CPNMUOJ1E8======"
+# String.new(Base32.decode("mzxw6ytboi").or_panic) # => "foobar"
+# Base32.decode("MZXW6YTBOI======").or_panic       # => [102, 111, 111, 98, 97, 114]
+# Base32.decode("MZ 6").as(Base32Error).message
+# # => "base32: byte 2 is 0x20, which is not in the alphabet"
+# ```
+#
+# * `Base32`: RFC 4648 section 6, `A`-`Z` then `2`-`7`; the alphabet of
+#   TOTP secrets and `otpauth://` URIs.
+# * `Base32Hex`: section 7, `0`-`9` then `A`-`V`; encoded texts sort in
+#   the order of the bytes they encode (DNSSEC NSEC3 hashes, RFC 5155).
+# * `Base32Error`: what `decode` answers for a text that is not base32.
 #
 # What is encoded is a `String`, whose bytes are taken, or an
 # `Array(UInt8)`; what is decoded is an `Array(UInt8)`, because a base32
-# text is most often a key (an `otpauth://` secret, a DNSSEC NSEC3 hash in
-# Base32hex), and a key is bytes and seldom UTF-8.
+# text is most often a key, and a key is bytes and seldom UTF-8. Use
+# `String.new(bytes)` when the bytes are text.
 #
 # `encode` writes the upper-case alphabet, padded with `=` to a multiple of
 # eight characters unless `padding: false` is asked for (section 3.2 lets
@@ -18,43 +30,54 @@
 # handed around in does). `decode` reads either case, and padding is
 # optional, but where there is any it must be the whole of it: the text
 # then a multiple of eight characters long and the last group closed by
-# exactly the `=` its data characters leave over. What is not base32 is a
-# `Base32Error` naming what and where, never bytes made up or dropped:
-#   * a byte outside the alphabet (section 3.3: "MUST reject"), and that
-#     includes whitespace and line breaks, which this does not skip;
-#   * data after the padding;
-#   * padding that is too short, too long, or closes no group;
-#   * a last group of 1, 3 or 6 characters, which ends on no whole byte;
-#   * a last character that sets bits past the data (section 3.5): "MB"
-#     and "MA" would both be "`f`" if those bits were ignored, and a
-#     decoder that ignores them lets one byte string have many encodings.
-#     The sentence names the canonical character.
-# Python's `base64.b32decode` agrees with the first four (with
-# `casefold=True` for lower case, and the text padded) and ignores the
-# fifth; the gate holds that line exactly.
+# exactly the `=` its data characters leave over.
 #
-# A character at a time each way: the texts this is for are tens of bytes,
-# and the word-at-a-time loops std/base64 needed for megabytes would be
-# code nothing here measures.
+# Decoding never panics. What is not base32 is a `Base32Error` naming what
+# and where, never bytes made up or dropped:
 #
-# Pure computation: no platform, no clock, no randomness.
+# * a byte outside the alphabet (section 3.3: "MUST reject"), and that
+#   includes whitespace and line breaks, which this does not skip: strip
+#   them first;
+# * data after the padding;
+# * padding that is too short, too long, or closes no group;
+# * a last group of 1, 3 or 6 characters, which ends on no whole byte;
+# * a last character that sets bits past the data (section 3.5): "MB"
+#   and "MA" would both be "`f`" if those bits were ignored, and a
+#   decoder that ignores them lets one byte string have many encodings.
+#   The message names the canonical character.
+#
+# Pure computation: no platform, no clock, no randomness. For base64 see
+# std/base64.
 
 @[Unsafe("encoding and decoding read the input's bytes through a raw pointer, for speed")]
 module std/base32
 
+# Python's `base64.b32decode` agrees with the first four rejections in the
+# header (with `casefold=True` for lower case, and the text padded) and
+# ignores the fifth; the gate holds that line exactly.
+#
+# A character at a time each way: the texts this is for are tens of bytes,
+# and the word-at-a-time loops std/base64 needed for megabytes would be
+# code nothing here measures.
+
 # What `decode` answers for a text that is not base32.
 pub struct Base32Error
+  # The sentence saying what is wrong and at which byte of the text, as
+  # `"base32: byte 2 is 0x20, which is not in the alphabet"`.
   getter message : String
 
+  # An error carrying *message*.
   def initialize(@message : String)
   end
 
+  # The message, so the error interpolates as its sentence.
   def to_s : String
     @message
   end
 end
 
 impl Error for Base32Error
+  # The sentence saying what is wrong and where.
   def message : String
     @message
   end
@@ -74,10 +97,33 @@ BASE32HEX_VALUES = Base32Codec.values_of(BASE32HEX_ALPHABET)
 
 # RFC 4648 section 6, the alphabet authenticator secrets are written in.
 pub struct Base32
+  # Encodes the bytes of *data* in the Base32 alphabet, upper case, padded with
+  # `=` to a multiple of eight characters unless *padding* is false. An
+  # empty input encodes as `""`.
+  #
+  # ```iyi
+  # import std/base32::{Base32}
+  #
+  # Base32.encode("f")                 # => "MY======"
+  # Base32.encode("f", padding: false) # => "MY"
+  # Base32.encode([255_u8])            # => "74======"
+  # ```
   def self.encode(data : String | Array(UInt8), padding : Bool = true) : String
     Base32Codec.encode(data, BASE32_ALPHABET, padding)
   end
 
+  # Decodes *text*, in either case, into its bytes, or answers a
+  # `Base32Error` naming what is wrong and where. Padding may be left out;
+  # whitespace is not skipped.
+  #
+  # ```iyi
+  # import std/base32::{Base32, Base32Error}
+  #
+  # Base32.decode("MY======").or_panic # => [102]
+  # Base32.decode("my").or_panic       # => [102]
+  # Base32.decode("MZ").as(Base32Error).message
+  # # => "base32: the last data character, 'Z' at byte 1, sets bits past the data; canonically it is 'Y'"
+  # ```
   def self.decode(text : String) : Array(UInt8) | Base32Error
     Base32Codec.decode(text, BASE32_VALUES, BASE32_ALPHABET, "base32")
   end
@@ -86,10 +132,33 @@ end
 # RFC 4648 section 7, the extended-hex alphabet: what DNSSEC's NSEC3
 # records (RFC 5155) write their hashed names in.
 pub struct Base32Hex
+  # Encodes the bytes of *data* in the Base32Hex alphabet, upper case, padded with
+  # `=` to a multiple of eight characters unless *padding* is false. An
+  # empty input encodes as `""`.
+  #
+  # ```iyi
+  # import std/base32::{Base32Hex}
+  #
+  # Base32Hex.encode("f")                 # => "CO======"
+  # Base32Hex.encode("f", padding: false) # => "CO"
+  # Base32Hex.encode([255_u8])            # => "VS======"
+  # ```
   def self.encode(data : String | Array(UInt8), padding : Bool = true) : String
     Base32Codec.encode(data, BASE32HEX_ALPHABET, padding)
   end
 
+  # Decodes *text*, in either case, into its bytes, or answers a
+  # `Base32Error` naming what is wrong and where. Padding may be left out;
+  # whitespace is not skipped.
+  #
+  # ```iyi
+  # import std/base32::{Base32Hex, Base32Error}
+  #
+  # Base32Hex.decode("CO======").or_panic # => [102]
+  # Base32Hex.decode("co").or_panic       # => [102]
+  # Base32Hex.decode("CP").as(Base32Error).message
+  # # => "base32hex: the last data character, 'P' at byte 1, sets bits past the data; canonically it is 'O'"
+  # ```
   def self.decode(text : String) : Array(UInt8) | Base32Error
     Base32Codec.decode(text, BASE32HEX_VALUES, BASE32HEX_ALPHABET, "base32hex")
   end

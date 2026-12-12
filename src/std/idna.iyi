@@ -2,6 +2,24 @@
 # carried to and from their ASCII form label by label (IDNA2008: RFC 5890,
 # 5891 and 5892).
 #
+# ```iyi
+# import std/idna::{IDNA, Punycode, IdnaError}
+#
+# IDNA.to_ascii("bücher.example")           # => "xn--bcher-kva.example"
+# IDNA.to_unicode("XN--BCHER-KVA.Example.") # => "bücher.example."
+# Punycode.encode("bücher")                 # => "bcher-kva"
+# Punycode.decode("bcher-kva")              # => "bücher"
+# IDNA.to_ascii("☃.net").is_a?(IdnaError)   # => true
+# ```
+#
+# * `IDNA.to_ascii`, `IDNA.to_unicode`: a host name to and from its DNS form;
+# * `Punycode.encode`, `Punycode.decode`: the raw label encoding;
+# * `IDNA.property`: whether a code point may appear in a name.
+#
+# Every conversion that can fail answers an error value, `IdnaError` or
+# `PunycodeError`, whose message names the label and the code point;
+# nothing here panics on input.
+#
 # `Punycode.encode` writes any string as the ASCII Punycode of its code
 # points, the basic ones first and a `-` after them when there are any,
 # exactly as RFC 3492 section 6.3 does (`"bücher"` is `"bcher-kva"`);
@@ -66,18 +84,28 @@ import std/slice::{Bytes}
 import std/unicode::{Unicode}
 
 # What `Punycode.decode` answers for input that is not Punycode.
+#
+# ```iyi
+# import std/idna::{Punycode, PunycodeError}
+#
+# Punycode.decode("ü-").is_a?(PunycodeError) # => true
+# ```
 pub struct PunycodeError
+  # Why the input is not Punycode, as one sentence.
   getter message : String
 
+  # An error saying *message*.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for PunycodeError
+  # The message.
   def message : String
     @message
   end
@@ -85,18 +113,28 @@ end
 
 # What `IDNA.to_ascii`, `IDNA.to_unicode` and `URI.ascii_host` answer for a
 # name they cannot carry: the sentence names the label and why.
+#
+# ```iyi
+# import std/idna::{IDNA, IdnaError}
+#
+# IDNA.to_ascii("-a.com").is_a?(IdnaError) # => true
+# ```
 pub struct IdnaError
+  # Which label is refused and why, as one sentence.
   getter message : String
 
+  # An error saying *message*.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for IdnaError
+  # The message.
   def message : String
     @message
   end
@@ -130,7 +168,15 @@ pub struct Punycode
 
   # The Punycode of *text*'s code points (section 6.3). Total: every
   # string has one. Bytes that are not UTF-8 are read as `each_char` reads
-  # them, U+FFFD each.
+  # them, U+FFFD each. No `xn--` prefix is added: `IDNA.to_ascii` does that.
+  #
+  # ```iyi
+  # import std/idna::{Punycode}
+  #
+  # Punycode.encode("münchen") # => "mnchen-3ya"
+  # Punycode.encode("abc")     # => "abc-"
+  # Punycode.encode("日本")    # => "wgv71a"
+  # ```
   def self.encode(text : String) : String
     points = [] of Int64
     text.each_char { |char| points << char.ord.to_i64 }
@@ -188,6 +234,13 @@ pub struct Punycode
   # The string *text* is the Punycode of (section 6.2), or the reason it
   # is none. Digits are read in either case; basic code points are kept
   # in the case they were written.
+  #
+  # ```iyi
+  # import std/idna::{Punycode}
+  #
+  # Punycode.decode("mnchen-3ya") # => "münchen"
+  # Punycode.decode("WGV71A")     # => "日本"
+  # ```
   def self.decode(text : String) : String | PunycodeError
     bytes = Bytes.of(text)
     size = text.bytesize
@@ -308,13 +361,29 @@ pub struct IDNA
   MAX_NAME  = 253
 
   # The name as DNS looks it up: every U-label as its `xn--` A-label,
-  # every ASCII label lower-cased.
+  # every ASCII label lower-cased; an `IdnaError` for a name that fails a
+  # check the module overview lists.
+  #
+  # ```iyi
+  # import std/idna::{IDNA}
+  #
+  # IDNA.to_ascii("Example.COM") # => "example.com"
+  # IDNA.to_ascii("faß.de")      # => "xn--fa-hia.de"
+  # IDNA.to_ascii("日本。jp")    # => "xn--wgv71a.jp"
+  # ```
   def self.to_ascii(name : String) : String | IdnaError
     convert(name, true)
   end
 
   # The name as a person reads it: every A-label decoded, every ASCII
   # label lower-cased; checked as `to_ascii` checks it.
+  #
+  # ```iyi
+  # import std/idna::{IDNA, IdnaError}
+  #
+  # IDNA.to_unicode("xn--wgv71a.jp")               # => "日本.jp"
+  # IDNA.to_unicode("xn--abc.jp").is_a?(IdnaError) # => true
+  # ```
   def self.to_unicode(name : String) : String | IdnaError
     convert(name, false)
   end
@@ -325,6 +394,14 @@ pub struct IDNA
   # mark that neither case folding nor NFKC changes, that is not default
   # ignorable, white space or a noncharacter, and not in the ignorable
   # blocks or old Hangul jamo. Everything else is Disallowed.
+  #
+  # ```iyi
+  # import std/idna::{IDNA, IdnaProperty}
+  #
+  # IDNA.property('ü') == IdnaProperty::PValid     # => true
+  # IDNA.property('Ü') == IdnaProperty::Disallowed # => true
+  # IDNA.property('·') == IdnaProperty::ContextO   # => true
+  # ```
   def self.property(char : Char) : IdnaProperty
     cp = char.ord
     exception = exception(cp)
@@ -351,6 +428,13 @@ pub struct IDNA
   end
 
   # `U+00FC`: four hex digits at least, upper case.
+  #
+  # ```iyi
+  # import std/idna::{IDNA}
+  #
+  # IDNA.u_plus(0xFC_i64)    # => "U+00FC"
+  # IDNA.u_plus(0x1F600_i64) # => "U+1F600"
+  # ```
   def self.u_plus(cp : Int64) : String
     "U+" + cp.to_s(16).upcase.rjust(4, '0')
   end

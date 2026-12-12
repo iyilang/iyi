@@ -1,3 +1,70 @@
+# Levelled logging: loggers named by source, severities from Trace to
+# Fatal, and backends that write each entry to a stream or keep it.
+#
+# ```iyi
+# import std/log::{Log, Severity, MemoryBackend, Formatter, Entry}
+#
+# class Short < Formatter
+#   def format(entry : Entry) : String
+#     "#{entry.severity} #{entry.source}: #{entry.message}"
+#   end
+# end
+#
+# mem = MemoryBackend.new(Short.new)
+# Log.setup(Severity::Debug, mem)
+# db = Log.for("db.pool")
+# db.debug("connect")
+# db.trace("hidden") # below Debug: dropped
+# Log.with_context(request: 7) do
+#   db.info("query", rows: 3)
+# end
+# mem.output          # => ["DEBUG db.pool: connect", "INFO db.pool: query"]
+# mem.entries[1].data # => {"request" => "7", "rows" => "3"}
+# ```
+#
+# * `Log.info("...")` and the other severities log through the root logger;
+#   `Log.for("db.pool")` answers the logger for a source.
+# * `Logger`: `trace`, `debug`, `info`, `notice`, `warn`, `error`, `fatal`,
+#   each with a message or a block that builds it; `level=`, `backend=`,
+#   `bind` for data on every entry.
+# * `Log.setup(level, backend)` configures the root, and with it every logger
+#   that has no level or backend of its own; `Log.setup_from_env` reads the
+#   level from `LOG_LEVEL`.
+# * `Severity`: `Trace < Debug < Info < Notice < Warn < Error < Fatal`, and
+#   `None` to silence a logger. The default level is Info.
+# * Backends: `IOBackend` writes a line per entry to an IO with a file
+#   descriptor (`STDOUT`, the default, `STDERR`, a file); `AsyncBackend`
+#   does the same from a thread of its own; `MemoryBackend` keeps the
+#   entries for a test to read back. Subclass `Backend` for another.
+# * `DefaultFormatter` writes
+#   `2024-02-29T15:30:45.123456Z INFO - db.pool: query -- request=7 rows=3`;
+#   subclass `Formatter` to write something else.
+#
+# Loggers form a tree by the dots in their names: `db.pool` is a child of
+# `db`, a child of the root, and `Log.for` answers the same object every
+# time for a name. A logger with no level or backend of its own uses its
+# parent's, so a later `Log.setup` reaches loggers handed out before it.
+# An entry below the level is dropped before its message block runs, so
+# `log.debug { expensive }` costs nothing when Debug is off.
+#
+# An entry's data comes from three places, each over the one before: the
+# open `Log.with_context` blocks of the task (and of the tasks that started
+# it), the logger's `bind`, and the call's own keyword arguments. Values
+# are turned into strings.
+#
+# Logging is synchronous except through `AsyncBackend`: the entry is written
+# before the call returns. Loggers and backends may be shared between
+# threads; each line is written whole. A backend or formatter of your own
+# must be shareable too: no fields, or its state behind a `Mutex`.
+#
+# How it fails: logging itself does not fail. `IOBackend.new` and
+# `AsyncBackend.new` panic on an IO with no file descriptor (an in-memory
+# IO: use `MemoryBackend`), `Severity.parse` and `Log.setup_from_env` panic
+# on a name that is no severity, and an `AsyncBackend` panics on an entry
+# written after `close`.
+
+module std/log
+
 # Levelled logging with named sources.
 #
 # `Log.info "started"` writes an `Entry` — source, severity, message and
@@ -51,13 +118,23 @@
 #
 # `Log.setup_from_env` sets the root's level from `LOG_LEVEL`.
 
-module std/log
-
 import std/time::{Time}
 import std/tuple
 import std/mutex::{Mutex}
 import std/list::{List}
 
+# How serious an entry is, in increasing order: `Trace`, `Debug`, `Info`,
+# `Notice`, `Warn`, `Error`, `Fatal`. `None` is a level only: a logger set
+# to it writes nothing, and nothing is logged at it.
+#
+# ```iyi
+# import std/log::{Severity}
+#
+# Severity::Info < Severity::Warn # => true
+# Severity.parse("warn").label    # => "WARN"
+# Severity.parse?("loud")         # => nil
+# Severity::Error.value           # => 5
+# ```
 pub enum Severity
   Trace  = 0
   Debug  = 1
@@ -68,6 +145,7 @@ pub enum Severity
   Fatal  = 6
   None   = 7
 
+  # The upper-case name, `"INFO"`, which `DefaultFormatter` writes.
   def label : String
     case value
     when 0 then "TRACE"
@@ -97,45 +175,75 @@ pub enum Severity
     end
   end
 
+  # The severity named by *name*, case-insensitively. Panics on a name that
+  # is no severity; `parse?` answers nil instead.
   def self.parse(name : String) : Severity
     parse?(name) || raise "not a severity: #{name.inspect}"
   end
 
+  # The same as `label`.
   def to_s : String
     label
   end
 
+  # Whether this severity is less serious than *other*.
   def <(other : Severity) : Bool
     value < other.value
   end
 
+  # Whether this severity is less serious than *other* or the same.
   def <=(other : Severity) : Bool
     value <= other.value
   end
 
+  # Whether this severity is more serious than *other* or the same.
   def >=(other : Severity) : Bool
     value >= other.value
   end
 
+  # Whether this severity is more serious than *other*.
   def >(other : Severity) : Bool
     value > other.value
   end
 end
 
+# One logged event: where it came from, how serious it is, its message,
+# when it was made, and its data. A backend is handed one per call.
+#
+# ```iyi
+# import std/log::{Entry, Severity}
+# import std/time::{Time}
+#
+# at = Time.utc(2024, 2, 29, 15, 30, 45)
+# e = Entry.new("db", Severity::Warn, "slow", at, {"ms" => "1200"})
+# e.source   # => "db"
+# e.severity # => WARN
+# e.data     # => {"ms" => "1200"}
+# ```
 pub struct Entry
+  # The logger's source, `"db.pool"`; `""` for the root.
   getter source : String
+  # The severity the entry was logged at.
   getter severity : Severity
+  # The message, built already when the call passed a block.
   getter message : String
+  # When the entry was made, in UTC.
   getter timestamp : Time
   # The task's context, the logger's bound data and the call's own, in
   # that order, a later key's value over an earlier's in the earlier's
   # place, as a `Hash` keeps them. Kept as pairs, which nothing writes once
   # the entry is made, so an entry is `Share` and goes into a
   # `MemoryBackend`'s lock from any thread; `data` is a hash of them.
+
+  # The entry's data as key-value pairs in order: the task's context, the
+  # logger's bound data, then the call's own; a key given twice keeps its
+  # first place and its last value.
   getter pairs : List({String, String})
 
   NO_PAIRS = List({String, String}).new([] of {String, String})
 
+  # An entry from *source* at *severity*, made at *timestamp* (now by
+  # default), carrying *data*.
   def initialize(@source : String, @severity : Severity, @message : String, @timestamp : Time = Time.utc, data : Hash(String, String) = {} of String => String)
     @pairs = data.empty? ? NO_PAIRS : Entry.pairs_of(data)
   end
@@ -152,6 +260,7 @@ pub struct Entry
     found
   end
 
+  # The pairs of *data*, in its order, as an immutable list.
   protected def self.pairs_of(data : Hash(String, String)) : List({String, String})
     pairs = Array({String, String}).new(data.size)
     data.each { |key, value| pairs << {key, value} }
@@ -161,11 +270,26 @@ end
 
 # Keys and values, the newest first: immutable, so a task's context can sit
 # in the table every thread reads.
+
+# A list of keys and values, the newest first, that is never changed once
+# made: the data `bind` and `Log.with_context` attach to entries.
+#
+# ```iyi
+# import std/log::{Metadata}
+#
+# m = Metadata.new("b", "2", Metadata.new("a", "1", nil))
+# m.key  # => "b"
+# m.to_h # => {"a" => "1", "b" => "2"}
+# ```
 pub class Metadata
+  # The newest key.
   getter key : String
+  # The newest key's value.
   getter value : String
+  # The older pairs, nil at the end.
   getter rest : Metadata?
 
+  # *key* and *value* in front of *rest*.
   def initialize(@key : String, @value : String, @rest : Metadata?)
   end
 
@@ -178,6 +302,8 @@ pub class Metadata
     into[@key] = @value
   end
 
+  # A new hash of every pair, the oldest first; a key given twice has its
+  # newest value.
   def to_h : Hash(String, String)
     found = {} of String => String
     merge_into(found)
@@ -185,11 +311,45 @@ pub class Metadata
   end
 end
 
+# Turns an entry into the line a backend writes. Subclass it and define
+# `format`; the subclass must be shareable between threads (no fields, or
+# state behind a `Mutex`).
+#
+# ```iyi
+# import std/log::{Formatter, Entry, Severity}
+#
+# class Short < Formatter
+#   def format(entry : Entry) : String
+#     "[#{entry.severity}] #{entry.message}"
+#   end
+# end
+#
+# Short.new.format(Entry.new("", Severity::Info, "up")) # => "[INFO] up"
+# ```
 pub abstract class Formatter
+  # The text for *entry*, without a line end.
   abstract def format(entry : Entry) : String
 end
 
+# The formatter backends use unless given another: the time in RFC 3339
+# with microseconds, the severity, the source and the message, then the
+# data.
+#
+# ```iyi
+# import std/log::{DefaultFormatter, Entry, Severity}
+# import std/time::{Time}
+#
+# at = Time.utc(2024, 2, 29, 15, 30, 45)
+# f = DefaultFormatter.new
+# f.format(Entry.new("db", Severity::Warn, "slow", at, {"ms" => "1 200", "n" => "3"}))
+# # => "2024-02-29T15:30:45.000000Z WARN - db: slow -- ms=\"1 200\" n=3"
+# f.format(Entry.new("", Severity::Info, "up", at)) # => "2024-02-29T15:30:45.000000Z INFO - up"
+# ```
 pub class DefaultFormatter < Formatter
+  # `TIME SEVERITY - source: message -- key=value ...`. The root's entries
+  # leave out the source and its `: `; with no data the ` -- ` part is left
+  # out. A value that is empty or holds a space, a quote, `=` or a newline is
+  # written quoted, as `inspect` writes it.
   def format(entry : Entry) : String
     head = "#{entry.timestamp.to_rfc3339(6)} #{entry.severity.label}"
     text = entry.source.empty? ? "#{head} - #{entry.message}" : "#{head} - #{entry.source}: #{entry.message}"
@@ -206,8 +366,13 @@ pub class DefaultFormatter < Formatter
   end
 end
 
+# Where entries go. Subclass it with `write` and `close` to send entries
+# somewhere new; the subclass must be shareable between threads, since any
+# logger on any thread may write to it.
 pub abstract class Backend
+  # Writes *entry*. Called on the thread that logged.
   abstract def write(entry : Entry) : Nil
+  # Writes out anything held back and releases what the backend holds.
   abstract def close : Nil
 end
 
@@ -225,16 +390,38 @@ end
 # `AsyncBackend`'s thread does, and flushes it after every line. What the
 # program writes to that IO itself goes out when the IO flushes, which
 # STDOUT and STDERR do at every write.
+
+# Writes each entry as one line, formatted by `formatter`, to the file
+# descriptor of an IO such as `STDOUT`, `STDERR` or an open file, and
+# flushes after every line. Lines from many threads come out whole, never
+# one inside another.
+#
+# The backend writes through a handle of its own on the IO's descriptor, so
+# what the program writes to the same IO itself may come out of order with
+# the log lines unless that IO flushes at every write, as `STDOUT` and
+# `STDERR` do. An in-memory IO has no descriptor: use `MemoryBackend`.
+#
+# ```iyi compile
+# import std/log::{Log, Severity, IOBackend}
+#
+# Log.setup(Severity::Info, IOBackend.new(STDERR))
+# Log.info("listening", port: 8080)
+# # 2024-02-29T15:30:45.123456Z INFO - listening -- port=8080
+# ```
 pub class IOBackend < Backend
+  # The formatter that turns each entry into its line.
   getter formatter : Formatter
   @out : Mutex(IyiIO)
 
+  # A backend writing to *io*'s file descriptor. Panics when *io* has none,
+  # as an in-memory IO does.
   def initialize(io : IO, @formatter : Formatter = DefaultFormatter.new)
     handle = io.handle
     raise "IOBackend: the IO has no descriptor to write to" if handle < 0_i64
     @out = Mutex.new { IyiIO.new(handle) }
   end
 
+  # Formats *entry* and writes it with a newline, then flushes.
   def write(entry : Entry) : Nil
     line = @formatter.format(entry)
     while true
@@ -256,14 +443,32 @@ end
 
 # The entries, kept for a test to read back, behind a lock: the workers of
 # a parallel test may all log to one.
+
+# Keeps every entry in memory, in order, for a test to read back. Safe to
+# write from many threads.
+#
+# ```iyi
+# import std/log::{Logger, Severity, MemoryBackend}
+#
+# mem = MemoryBackend.new
+# log = Logger.new("app", Severity::Info, mem)
+# log.info("one")
+# log.debug("two")
+# mem.entries.map(&.message) # => ["one"]
+# mem.clear
+# mem.entries.size # => 0
+# ```
 pub class MemoryBackend < Backend
+  # The formatter `output` uses.
   getter formatter : Formatter
   @store : Mutex(Array(Entry))
 
+  # An empty backend; *formatter* is used only by `output`.
   def initialize(@formatter : Formatter = DefaultFormatter.new)
     @store = Mutex.new { [] of Entry }
   end
 
+  # Adds *entry* at the end.
   def write(entry : Entry) : Nil
     while true
       done = @store.lock do |entries|
@@ -273,6 +478,7 @@ pub class MemoryBackend < Backend
     end
   end
 
+  # Does nothing; the entries stay readable.
   def close : Nil
   end
 
@@ -290,6 +496,7 @@ pub class MemoryBackend < Backend
     entries.map { |e| @formatter.format(e) }
   end
 
+  # Removes every entry kept so far.
   def clear : Nil
     while true
       return unless @store.update { |_| [] of Entry }.is_a?(Cancelled)
@@ -302,10 +509,14 @@ end
 # queued, and a writer thread writes what has queued up since its last
 # write, in order, in one write, to *io*'s descriptor.
 #
-#     AsyncBackend.open do |backend|   # closed, and drained, at the end
-#       Log.setup(Severity::Info, backend)
-#       ...
-#     end
+# ```iyi compile
+# import std/log::{Log, Severity, AsyncBackend}
+#
+# AsyncBackend.open do |backend|   # closed, and drained, at the end
+#   Log.setup(Severity::Info, backend)
+#   Log.info("started")
+# end
+# ```
 #
 # `close` waits for every queued entry to be written and the thread to
 # end; an entry written after it is refused. Entries queued when a program
@@ -316,11 +527,16 @@ end
 # A thread needs the collector and a target with threads: under
 # `-Dgc_none` or `-Dgc_boehm`, or on another target, `new` refuses.
 pub class AsyncBackend < Backend
+  # The formatter that turns each entry into its line.
   getter formatter : Formatter
   @queue : Mutex(AsyncQueue)
   # 1 once `close` has begun.
   @closed : Atomic(UInt8)
 
+  # A backend writing to *io*'s file descriptor from a thread it starts.
+  # Panics when *io* has no descriptor, and on a build without threads
+  # (`-Dgc_none`, `-Dgc_boehm`, or a target other than Linux, macOS on arm64
+  # and Windows on x86-64).
   def initialize(io : IO = STDOUT, @formatter : Formatter = DefaultFormatter.new)
     @queue = Mutex.new { AsyncQueue.new }
     @closed = Atomic(UInt8).new(0_u8)
@@ -369,6 +585,8 @@ pub class AsyncBackend < Backend
     block.call(backend)
   end
 
+  # Formats *entry* on this thread and queues its line for the writer.
+  # Panics after `close`.
   def write(entry : Entry) : Nil
     raise "AsyncBackend: an entry written after close" if @closed.get != 0_u8
     line = @formatter.format(entry) + "\n"
@@ -377,6 +595,8 @@ pub class AsyncBackend < Backend
     end
   end
 
+  # Waits until every queued line is written and the writer thread has
+  # ended. Calling it again does nothing.
   def close : Nil
     return if @closed.swap(1_u8) != 0_u8
     while true
@@ -442,7 +662,25 @@ class AsyncQueue
   end
 end
 
+# A named source of entries, with a level and a backend of its own or its
+# parent's. Get one with `Log.for`; loggers made with `new` stand alone.
+#
+# ```iyi
+# import std/log::{Logger, Severity, MemoryBackend}
+#
+# mem = MemoryBackend.new
+# app = Logger.new("app", Severity::Info, mem)
+# db = app.for("db")
+# db.source # => "app.db"
+# db.level  # => INFO
+# db.level = Severity::Debug
+# db.debug?  # => true
+# app.debug? # => false
+# db.debug { "built only when Debug is on" }
+# mem.entries.map(&.message) # => ["built only when Debug is on"]
+# ```
 pub class Logger
+  # The dotted name entries carry, `"db.pool"`; `""` for the root.
   getter source : String
   # This logger's own level, a severity's value, or `INHERIT` to hand the
   # decision to its parent: an atomic, so `level=` on one thread and a
@@ -469,6 +707,9 @@ pub class Logger
 
   INHERIT = -1
 
+  # A logger for *source*. *level* and *backend* are its own, nil to use
+  # *parent*'s; *bound* is data put on every entry. A logger with no parent,
+  # no level and no backend logs at Info and writes nowhere.
   def initialize(@source : String, level : Severity? = nil, backend : Backend? = nil, parent : Logger? = nil, bound : Metadata? = nil)
     @own_level = Atomic(Int32).new(level ? level.value : INHERIT)
     # Upcast, or the Mutex is one of the argument's own class.
@@ -494,6 +735,7 @@ pub class Logger
     Severity.new(level_value)
   end
 
+  # The value of `level`.
   protected def level_value : Int32
     logger = self
     while true
@@ -505,10 +747,12 @@ pub class Logger
     end
   end
 
+  # The value of `own_level`, or `INHERIT` when it is nil.
   protected def own_level_value : Int32
     @own_level.get
   end
 
+  # The logger this one was made under, nil for a root.
   protected def parent : Logger?
     @parent
   end
@@ -518,6 +762,7 @@ pub class Logger
     @own_level.set(lvl ? lvl.value : INHERIT)
   end
 
+  # The level set on this logger itself, nil when it uses its parent's.
   def own_level : Severity?
     own = @own_level.get
     own == INHERIT ? nil : Severity.new(own)
@@ -536,6 +781,8 @@ pub class Logger
     end
   end
 
+  # Sets this logger's own backend, or with nil hands the choice back to its
+  # parent. Loggers under this one that have none of their own follow it.
   def backend=(b : Backend?) : Nil
     held = b.as(Backend?)
     while true
@@ -547,6 +794,7 @@ pub class Logger
     end
   end
 
+  # The backend set on this logger itself, nil when it uses its parent's.
   def own_backend : Backend?
     return nil if @has_backend.get == 0_u8
     while true
@@ -568,6 +816,7 @@ pub class Logger
     current
   end
 
+  # The direct child named *name*, made on first ask.
   protected def get_or_create_child(name : String) : Logger
     while true
       found = @children.get { |children| children[name]? || (children[name] = Logger.new(child_source(name), nil, nil, self)) }
@@ -584,6 +833,11 @@ pub class Logger
 
   # None is a level and not a severity: an entry logged at None was
   # written by a logger set to None, the one level meant to write nothing.
+
+  # Logs *message* at *severity* with *data* as the entry's own keys and
+  # values, when *severity* is at or above `level`; logging at `None` writes
+  # nothing. Each value is turned into a string with `to_s`. With no backend
+  # anywhere up the tree, the entry is dropped.
   def log(severity : Severity, message : String, **data) : Nil
     return if severity.value < level_value || severity == Severity::None
     if b = backend
@@ -591,6 +845,8 @@ pub class Logger
     end
   end
 
+  # Logs the message *block* answers at *severity*, with *data*, when
+  # *severity* is at or above `level`. Below it, the block is not called.
   def log(severity : Severity, **data, &block : -> String) : Nil
     return if severity.value < level_value || severity == Severity::None
     if b = backend
@@ -615,86 +871,122 @@ pub class Logger
     end
   end
 
+  # Logs *message* at Trace, with *data* as the entry's keys and values.
   def trace(message : String, **data) : Nil
     log(Severity::Trace, message, **data)
   end
 
+  # Logs the message the block answers at Trace, with *data*; the block runs
+  # only when Trace is enabled.
   def trace(**data, &b : -> String) : Nil
     log(Severity::Trace, **data, &b)
   end
 
+  # Logs *message* at Debug, with *data* as the entry's keys and values.
   def debug(message : String, **data) : Nil
     log(Severity::Debug, message, **data)
   end
 
+  # Logs the message the block answers at Debug, with *data*; the block runs
+  # only when Debug is enabled.
   def debug(**data, &b : -> String) : Nil
     log(Severity::Debug, **data, &b)
   end
 
+  # Logs *message* at Info, with *data* as the entry's keys and values.
+  #
+  # ```iyi
+  # import std/log::{Logger, Severity, MemoryBackend}
+  #
+  # mem = MemoryBackend.new
+  # Logger.new("app", Severity::Trace, mem).info("hello", user: "ada")
+  # mem.entries[0].data # => {"user" => "ada"}
+  # ```
   def info(message : String, **data) : Nil
     log(Severity::Info, message, **data)
   end
 
+  # Logs the message the block answers at Info, with *data*; the block runs
+  # only when Info is enabled.
   def info(**data, &b : -> String) : Nil
     log(Severity::Info, **data, &b)
   end
 
+  # Logs *message* at Notice, with *data* as the entry's keys and values.
   def notice(message : String, **data) : Nil
     log(Severity::Notice, message, **data)
   end
 
+  # Logs the message the block answers at Notice, with *data*; the block runs
+  # only when Notice is enabled.
   def notice(**data, &b : -> String) : Nil
     log(Severity::Notice, **data, &b)
   end
 
+  # Logs *message* at Warn, with *data* as the entry's keys and values.
   def warn(message : String, **data) : Nil
     log(Severity::Warn, message, **data)
   end
 
+  # Logs the message the block answers at Warn, with *data*; the block runs
+  # only when Warn is enabled.
   def warn(**data, &b : -> String) : Nil
     log(Severity::Warn, **data, &b)
   end
 
+  # Logs *message* at Error, with *data* as the entry's keys and values.
   def error(message : String, **data) : Nil
     log(Severity::Error, message, **data)
   end
 
+  # Logs the message the block answers at Error, with *data*; the block runs
+  # only when Error is enabled.
   def error(**data, &b : -> String) : Nil
     log(Severity::Error, **data, &b)
   end
 
+  # Logs *message* at Fatal, with *data* as the entry's keys and values.
   def fatal(message : String, **data) : Nil
     log(Severity::Fatal, message, **data)
   end
 
+  # Logs the message the block answers at Fatal, with *data*; the block runs
+  # only when Fatal is enabled.
   def fatal(**data, &b : -> String) : Nil
     log(Severity::Fatal, **data, &b)
   end
 
+  # Whether an entry at Trace would be written: `level` is Trace or lower.
   def trace? : Bool
     level <= Severity::Trace
   end
 
+  # Whether an entry at Debug would be written: `level` is Debug or lower.
   def debug? : Bool
     level <= Severity::Debug
   end
 
+  # Whether an entry at Info would be written: `level` is Info or lower.
   def info? : Bool
     level <= Severity::Info
   end
 
+  # Whether an entry at Notice would be written: `level` is Notice or lower.
   def notice? : Bool
     level <= Severity::Notice
   end
 
+  # Whether an entry at Warn would be written: `level` is Warn or lower.
   def warn? : Bool
     level <= Severity::Warn
   end
 
+  # Whether an entry at Error would be written: `level` is Error or lower.
   def error? : Bool
     level <= Severity::Error
   end
 
+  # Whether an entry at Fatal would be written: `level` is Fatal or lower.
   def fatal? : Bool
     level <= Severity::Fatal
   end
@@ -708,6 +1000,8 @@ pub class Log
   # loggers made under the one that lost would follow no `setup`.
   @@root : Logger = Logger.new("", Severity::Info, IOBackend.new(STDOUT))
 
+  # The root logger, the parent of every logger `Log.for` makes. Its source
+  # is `""`; it starts at Info, writing to `STDOUT`.
   def self.root : Logger
     @@root
   end
@@ -733,6 +1027,16 @@ pub class Log
     setup(level, backend)
   end
 
+  # The logger for *source*, made on first ask and the same object after;
+  # `"db.pool"` is the child `pool` of the child `db` of the root, and `""`
+  # is the root itself.
+  #
+  # ```iyi
+  # import std/log::{Log}
+  #
+  # Log.for("db.pool").source                       # => "db.pool"
+  # Log.for("db").for("pool") == Log.for("db.pool") # => true
+  # ```
   def self.for(source : String) : Logger
     root.for(source)
   end
@@ -823,74 +1127,99 @@ pub class Log
     @@open.sub(1_u64)
   end
 
+  # The root's level.
   def self.level : Severity
     root.level
   end
 
+  # Sets the root's level.
   def self.level=(level : Severity) : Nil
     root.level = level
   end
 
+  # The root's backend.
   def self.backend : Backend?
     root.backend
   end
 
+  # Sets the root's backend; nil silences every logger that uses it.
   def self.backend=(backend : Backend?) : Nil
     root.backend = backend
   end
 
+  # Logs *msg* at Trace through the root logger, with *data*.
   def self.trace(msg : String, **data) : Nil
     root.trace(msg, **data)
   end
 
+  # Logs the message the block answers at Trace through the root logger; the
+  # block runs only when Trace is enabled.
   def self.trace(**data, &b : -> String) : Nil
     root.trace(**data, &b)
   end
 
+  # Logs *msg* at Debug through the root logger, with *data*.
   def self.debug(msg : String, **data) : Nil
     root.debug(msg, **data)
   end
 
+  # Logs the message the block answers at Debug through the root logger; the
+  # block runs only when Debug is enabled.
   def self.debug(**data, &b : -> String) : Nil
     root.debug(**data, &b)
   end
 
+  # Logs *msg* at Info through the root logger, with *data*.
   def self.info(msg : String, **data) : Nil
     root.info(msg, **data)
   end
 
+  # Logs the message the block answers at Info through the root logger; the
+  # block runs only when Info is enabled.
   def self.info(**data, &b : -> String) : Nil
     root.info(**data, &b)
   end
 
+  # Logs *msg* at Notice through the root logger, with *data*.
   def self.notice(msg : String, **data) : Nil
     root.notice(msg, **data)
   end
 
+  # Logs the message the block answers at Notice through the root logger; the
+  # block runs only when Notice is enabled.
   def self.notice(**data, &b : -> String) : Nil
     root.notice(**data, &b)
   end
 
+  # Logs *msg* at Warn through the root logger, with *data*.
   def self.warn(msg : String, **data) : Nil
     root.warn(msg, **data)
   end
 
+  # Logs the message the block answers at Warn through the root logger; the
+  # block runs only when Warn is enabled.
   def self.warn(**data, &b : -> String) : Nil
     root.warn(**data, &b)
   end
 
+  # Logs *msg* at Error through the root logger, with *data*.
   def self.error(msg : String, **data) : Nil
     root.error(msg, **data)
   end
 
+  # Logs the message the block answers at Error through the root logger; the
+  # block runs only when Error is enabled.
   def self.error(**data, &b : -> String) : Nil
     root.error(**data, &b)
   end
 
+  # Logs *msg* at Fatal through the root logger, with *data*.
   def self.fatal(msg : String, **data) : Nil
     root.fatal(msg, **data)
   end
 
+  # Logs the message the block answers at Fatal through the root logger; the
+  # block runs only when Fatal is enabled.
   def self.fatal(**data, &b : -> String) : Nil
     root.fatal(**data, &b)
   end

@@ -11,7 +11,7 @@ import compiler/syntax/visitor::{Visitor}
 #
 # This file is the port of the hosted format in src/compiler/iyi/iyimod.cr and
 # follows it version for version. The change log below is the port's record of
-# what moved, from v50 (the version this port was written against) to v65, in
+# what moved, from v50 (the version this port was written against) to v66, in
 # the order the hosted compiler made each change (`git log -S'FORMAT_VERSION'`
 # on the hosted file):
 #
@@ -31,9 +31,11 @@ import compiler/syntax/visitor::{Visitor}
 #   v63  Spawns: pinned bit and pin records. Share annotations carry lends.
 #   v64  Reaches: owning type for pin records.
 #   v65  Demands (68): what the module's object code calls in other modules' units.
+#   v66  Doc (69): the module's overview, the comment above its `module` line.
 #
-# Section numbers in use at v65: 1-19 as before, 20 Inputs, 21 SymbolLiterals,
-# 64 Layouts, 65 SourcePositions, 66 Spawns, 67 Reaches, 68 Demands. 22 to 63 are free.
+# Section numbers in use at v66: 1-19 as before, 20 Inputs, 21 SymbolLiterals,
+# 64 Layouts, 65 SourcePositions, 66 Spawns, 67 Reaches, 68 Demands, 69 Doc.
+# 22 to 63 are free.
 #
 # Container layout:
 #   magic:          "IYIMOD\0\0" (8 bytes)
@@ -43,7 +45,7 @@ import compiler/syntax/visitor::{Visitor}
 #   payloads:       in table order
 
 pub MAGIC          = "IYIMOD\0\0"
-pub FORMAT_VERSION = 65_u32
+pub FORMAT_VERSION = 66_u32
 
 pub enum Section : UInt16
   Header          =  1_u16
@@ -72,6 +74,7 @@ pub enum Section : UInt16
   Spawns          = 66_u16
   Reaches         = 67_u16
   Demands         = 68_u16
+  Doc             = 69_u16
 end
 
 pub TOP_LEVEL_CONTAINER = "::"
@@ -418,6 +421,8 @@ pub class Artifact
   property reaches : Array(ReachRecord)?
   # What the module's object code calls in other modules' units. Empty when the section is absent (`Section::Demands`).
   property demands : Array(Demand)
+  # The module's overview, empty when none was written (`Section::Doc`). In no hash.
+  property doc : String
   # Where the nodes of each body in `mono_bodies`, and of the initialiser, were written (`Section::SourcePositions`).
   property body_positions : Hash(String, Array(SourcePosition))
   property initialiser_positions : Array(SourcePosition)
@@ -460,6 +465,7 @@ pub class Artifact
     @unsafe : String = "",
     @body_positions : Hash(String, Array(SourcePosition)) = {} of String => Array(SourcePosition),
     @initialiser_positions : Array(SourcePosition) = [] of SourcePosition,
+    @doc : String = "",
   )
     @spawns = [] of SpawnRecord
     @pins = [] of PinRecord
@@ -779,7 +785,7 @@ end
 
 pub class IyiMod
   MAGIC               = "IYIMOD\0\0"
-  FORMAT_VERSION      = 65_u32
+  FORMAT_VERSION      = 66_u32
   TOP_LEVEL_CONTAINER = "::"
   MACRO_HOOKS         = ["included", "extended", "inherited", "method_added", "finished"]
 
@@ -884,6 +890,7 @@ pub class IyiMod
     when 66_u16 then "Spawns"
     when 67_u16 then "Reaches"
     when 68_u16 then "Demands"
+    when 69_u16 then "Doc"
     else             "an unknown"
     end
   end
@@ -964,6 +971,7 @@ pub class IyiMod
     pins = [] of PinRecord
     reaches : Array(ReachRecord)? = nil
     demands = [] of Demand
+    doc = ""
     source_positions : SourcePositionsDecoded? = nil
     body_positions = {} of String => Array(SourcePosition)
     initialiser_positions = [] of SourcePosition
@@ -1018,6 +1026,7 @@ pub class IyiMod
         pins = decoded_spawns[1]
       when 67_u16 then reaches = decode_reaches(payload, path)
       when 68_u16 then demands = decode_demands(payload, path)
+      when 69_u16 then doc = payload
       else
         # Unknown section skipped
       end
@@ -1075,6 +1084,7 @@ pub class IyiMod
       h.unsafe,
       body_positions,
       initialiser_positions,
+      doc,
     )
     artifact.spawns = spawns
     artifact.pins = pins
@@ -1154,6 +1164,7 @@ pub class IyiMod
     sections << {11_u16, encode_requires(artifact)} unless artifact.requires.empty?
     sections << {20_u16, encode_strings(artifact.inputs)} unless artifact.inputs.empty?
     sections << {4_u16, encode_exports(artifact)}
+    sections << {69_u16, artifact.doc} unless artifact.doc.empty?
     sections << {66_u16, encode_spawns(artifact.spawns, artifact.pins)} unless artifact.spawns.empty? && artifact.pins.empty?
     if reaches = artifact.reaches
       sections << {67_u16, encode_reaches(reaches)}
@@ -2662,6 +2673,7 @@ pub class IyiMod
     res = res + "compiler      " + artifact.compiler_version + "\n"
     res = res + "target        " + artifact.target_triple + "\n"
     res = res + "flags         " + (artifact.flags.empty? ? "(none)" : artifact.flags.join(", ")) + "\n"
+    res = res + "doc           " + artifact.doc.lines.size.to_s + " line(s)\n" unless artifact.doc.empty?
 
     if artifact.has_initialiser
       res = res + "initialiser   has code this file cannot carry — cannot be linked against\n"
@@ -3157,8 +3169,18 @@ pub class IyiMod
     io.print(top_level_declarations_to_s(artifact))
   end
 
-  def self.surface_to_s(artifact : Artifact, docs : Bool = true) : String
+  # With summary, the overview's first paragraph alone: `mod context`'s pack (see the hosted `surface`).
+  def self.surface_to_s(artifact : Artifact, docs : Bool = true, summary : Bool = false) : String
     res = "module " + artifact.module_name + "\n"
+    if docs
+      lines = artifact.doc.lines
+      i = 0
+      while i < lines.size
+        break if summary && lines[i].empty?
+        res = res + (lines[i].empty? ? "#" : "# " + lines[i]) + "\n"
+        i = i + 1
+      end
+    end
 
     i = 0
     while i < artifact.exports.functions.size
@@ -3220,8 +3242,8 @@ pub class IyiMod
     res
   end
 
-  def self.surface(artifact : Artifact, io : IyiIO, docs : Bool = true) : Nil
-    io.print(surface_to_s(artifact, docs))
+  def self.surface(artifact : Artifact, io : IyiIO, docs : Bool = true, summary : Bool = false) : Nil
+    io.print(surface_to_s(artifact, docs, summary))
   end
 
   # JSON API from iyimod_json.cr
@@ -3376,6 +3398,7 @@ pub class IyiMod
   def self.api_json(artifact : Artifact, json : Builder) : Nil
     json.object do
       json.field("module", artifact.module_name)
+      json.field("doc", artifact.doc) unless artifact.doc.empty?
       json.field("interface_hash", artifact.hashes.interface)
       json.field("functions") do
         json.array do

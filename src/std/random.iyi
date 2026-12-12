@@ -1,3 +1,51 @@
+# Random numbers: a fast seedable generator for simulations, games and
+# shuffles, and `Random::Secure` for tokens and keys nobody may guess.
+#
+# ```iyi
+# import std/random::{Random}
+#
+# dice = Random.new(42)
+# dice.rand(100)                          # => 70
+# dice.rand(1..6)                         # => 3
+# [1, 2, 3, 4, 5].shuffle(Random.new(42)) # => [3, 2, 4, 5, 1]
+# Random::Secure.hex(16).size             # => 32
+# Random.rand(10) < 10                    # => true
+# ```
+#
+# * `Random.new(seed)`: a PCG-32 generator; the same seed makes the same
+#   numbers on every run and every machine. `Random.new` with no seed is
+#   seeded from the operating system.
+# * `Random::Secure`: every byte from the operating system's entropy
+#   source, for secrets.
+# * `rand`, `rand(n)`, `rand(range)`, `next_bool`, `next_u`: numbers.
+# * `random_bytes`, `hex`, `base64`, `urlsafe_base64`: bytes and tokens.
+# * `Random.rand(...)` and the other class-level forms: the same draws
+#   without a generator in hand, from one generator a thread.
+# * `Array#shuffle`, `Array#sample` and `shuffle_in_place`, added by this
+#   module, which take a generator to make them repeatable.
+#
+# Every draw over an integer bound is uniform: no value is likelier than
+# another. A seeded generator makes the same numbers, draw for draw, as
+# Crystal's `Random.new(seed)`, so a seeded program ported from Crystal
+# prints the same values.
+#
+# A bound that holds no value (`rand(0)`, `rand(5..1)`) panics with
+# `empty range`, as does a negative byte count; `Random::Secure` panics when
+# the operating system answers no bytes, rather than hand out bytes that
+# only look random. Nothing here answers an error value.
+#
+# The seeded generator is not for secrets: a few of its outputs give its
+# state away, and with it every number after. Use `Random::Secure` for
+# tokens, keys, nonces and anything else a guess must not reach. For a UUID
+# see std/uuid.
+
+@[Unsafe("random bytes are written straight into the caller's buffer, and the system's entropy read through raw calls")]
+module std/random
+
+import std/int
+import std/base64::{Base64}
+import std/time::{Time}
+
 # A PCG-32 generator, and a handful of random values from it - the same
 # stream, draw for draw, as the other library's `Random.new(seed)`, so a
 # program seeded there and ported here prints the same numbers.
@@ -37,13 +85,6 @@
 # `sample(n)` in std/indexable make the same choices for a `Deque` or a
 # `Slice`.
 
-@[Unsafe("random bytes are written straight into the caller's buffer, and the system's entropy read through raw calls")]
-module std/random
-
-import std/int
-import std/base64::{Base64}
-import std/time::{Time}
-
 {% if flag?(:win32) %}
   # The entropy source Windows offers a program that only wants bytes.
   # `RtlGenRandom` lives in advapi32.dll, which ships with the machine, and is
@@ -77,6 +118,22 @@ import std/time::{Time}
   end
 {% end %}
 
+# A PCG-32 pseudo-random generator: fast, seedable, and not for secrets.
+#
+# Seeded with `Random.new(seed)` it makes the same numbers in the same
+# order on every run; `Random.new` seeds it from the operating system.
+# Each instance has its own state, so two generators do not disturb each
+# other's sequence. `Random::Secure` is a `Random` too, so code that takes
+# a generator takes either.
+#
+# ```iyi
+# import std/random::{Random}
+#
+# a = Random.new(7)
+# b = Random.new(7)
+# a.next_u == b.next_u                            # => true
+# Random.new(7, 3).next_u == Random.new(7).next_u # => false
+# ```
 pub class Random
   @state : UInt64
   @inc : UInt64
@@ -84,6 +141,19 @@ pub class Random
   # The stream came from the seed, and one seed was one stream: the other
   # library takes the stream apart from the seed, zero unless asked, and
   # the same seed gave two different sequences in the two libraries.
+
+  # A generator seeded with *seed* on stream *sequence*.
+  #
+  # The seed sets where the generator starts and the sequence picks one of
+  # 2^63 streams; generators that differ in either make different numbers,
+  # and the same pair always makes the same ones.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new(42_u64).rand(100)        # => 70
+  # Random.new(42_u64, 1_u64).rand(100) # => 81
+  # ```
   def initialize(seed : UInt64, sequence : UInt64 = 0_u64)
     @inc = (sequence << 1) | 1_u64
     @state = 0_u64
@@ -98,14 +168,33 @@ pub class Random
   # the form the comment above writes, cast its literals to all three and
   # was an ambiguous call, and a `UInt32` seed matched none of them. A
   # negative seed or sequence panics in the conversion, as it raises there.
+
+  # A generator seeded with *seed* on stream *sequence*, for an integer
+  # of any type. Panics on a negative seed or sequence.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new(42).rand(100)    # => 70
+  # Random.new(42, 0).rand(100) # => 70
+  # ```
   def self.new(seed : ::Int, sequence : ::Int = 0_u64) : Random
     new(seed.to_u64, sequence.to_u64)
   end
 
+  # A generator seeded from the operating system's entropy, so its numbers
+  # differ on every run. On wasm32 the seed comes from the clocks instead.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new.rand(1..6) <= 6 # => true
+  # ```
   def self.new : Random
     new(entropy, entropy)
   end
 
+  # The next 32 bits of the stream, every value equally likely.
   def next_u : UInt32
     old = @state
     @state = old &* 6364136223846793005_u64 &+ @inc
@@ -128,16 +217,37 @@ pub class Random
 
   # 2^53 values, the high draw first: two 32-bit draws make the integer,
   # and it is divided by 2^53 - 1, so both ends can come out.
+
+  # A float from 0.0 to 1.0, both ends included: one of 2^53 evenly spaced
+  # values, made from two draws.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new(1).next_float # => 0.7871480007974927
+  # ```
   def next_float : Float64
     high = next_u.to_u64
     low = next_u.to_u64
     ((high << 32) | low).unsafe_mod(9007199254740992_u64).to_f64 / 9007199254740991.0
   end
 
+  # The same as `next_float`: a float from 0.0 to 1.0, both ends included.
+  # `rand(x)` answers one below a bound.
   def rand : Float64
     next_float
   end
 
+  # A random integer from 0 up to but not including *n*, each value equally
+  # likely. Panics with `empty range` when *n* is zero or negative.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # rng = Random.new(42)
+  # rng.rand(100) # => 70
+  # rng.rand(100) # => 84
+  # ```
   def rand(n : Int32) : Int32
     raise "empty range: #{n}" if n <= 0
     bound = n.to_u32
@@ -148,20 +258,35 @@ pub class Random
     end
   end
 
+  # True or false with even odds, from one draw.
   def next_bool : Bool
     (next_u & 1_u32) == 1_u32
   end
 
+  # A random `UInt32` from 0 up to but not including *n*, each value
+  # equally likely. Panics with `empty range` when *n* is zero.
   def rand(n : UInt32) : UInt32
     raise "empty range: #{n}" if n == 0_u32
     below(n.to_u64).to_u32
   end
 
+  # A random `Int64` from 0 up to but not including *n*, each value equally
+  # likely; a bound past 2^32 takes two draws a value. Panics with
+  # `empty range` when *n* is zero or negative.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new(42).rand(1_000_000_000_000_i64) # => 107436103504
+  # ```
   def rand(n : Int64) : Int64
     raise "empty range: #{n}" if n <= 0_i64
     below(n.to_u64).to_i64
   end
 
+  # A random `UInt64` from 0 up to but not including *n*, each value
+  # equally likely; a bound past 2^32 takes two draws a value. Panics with
+  # `empty range` when *n* is zero.
   def rand(n : UInt64) : UInt64
     raise "empty range: #{n}" if n == 0_u64
     below(n)
@@ -169,6 +294,16 @@ pub class Random
 
   # In `[0, x)`: 2^53 evenly spaced values, scaled. Not `rand * x`, which
   # divides by 2^53 - 1 and can answer *x* itself.
+
+  # A random float from 0.0 up to but not including *x*: one of 2^53 evenly
+  # spaced values, scaled. Panics with `empty range` unless *x* is greater
+  # than zero, so a NaN bound panics too.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new(42).rand(10.0) # => 7.293618943001352
+  # ```
   def rand(x : Float64) : Float64
     raise "empty range: #{x}" unless x > 0.0
     below(9007199254740992_u64).to_f64 / 9007199254740992.0 * x
@@ -179,6 +314,18 @@ pub class Random
   # an `Int32`, as the other library reads it, rather than added to the
   # bottom of the range, which would answer the same value with its top
   # bit turned over.
+
+  # A random integer in *range*, each value equally likely: `1..6` can
+  # answer 6, `1...6` cannot. The range may cross zero and may span the
+  # whole of `Int32`. Panics with `empty range` when it holds no value.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # rng = Random.new(42)
+  # rng.rand(1..6)     # => 1
+  # rng.rand(-10...10) # => -6
+  # ```
   def rand(range : Range(Int32, Int32)) : Int32
     first = range.begin
     last = range.end
@@ -196,6 +343,17 @@ pub class Random
 
   # As the `Int32` range: the whole of `Int64` is 2^64 values, one more than
   # a `UInt64` span can count, and is two draws, high first, read as one.
+
+  # A random `Int64` in *range*, each value equally likely, as the `Int32`
+  # form: the end is included for `a..b` and not for `a...b`, the range
+  # may cross zero and may span the whole of `Int64`. Panics with
+  # `empty range` when it holds no value.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new(42).rand(-5_i64..5_i64) # => 4
+  # ```
   def rand(range : Range(Int64, Int64)) : Int64
     first = range.begin
     last = range.end
@@ -217,6 +375,18 @@ pub class Random
 
   # An end left out is the other library's choice too: `rand(x)` cannot
   # reach *x*, and an inclusive range scales `rand`, which can.
+
+  # A random float in *range*: from its start up to but not including its
+  # end for `a...b`, and up to and including the end for `a..b`. Panics
+  # with `empty range` when an exclusive range ends at or before its start,
+  # or an inclusive one before its start.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new(42).rand(1.0...2.0) # => 1.7293618943001352
+  # Random.new(42).rand(0.5..0.5)  # => 0.5
+  # ```
   def rand(range : Range(Float64, Float64)) : Float64
     first = range.begin
     last = range.end
@@ -236,6 +406,17 @@ pub class Random
   # `hash_bytes` are, rather than the other library's `Bytes`: std/slice
   # reaches this module through std/indexable's `sample`, and an import
   # back would be a cycle.
+
+  # Fills *buffer* with random bytes, four from each draw; the buffer keeps
+  # its size.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # buffer = Array(UInt8).new(6) { 0_u8 }
+  # Random.new(42).random_bytes(buffer)
+  # buffer # => [238, 86, 183, 33, 80, 247]
+  # ```
   def random_bytes(buffer : Array(UInt8)) : Nil
     p = buffer.to_unsafe
     n = buffer.size
@@ -251,6 +432,14 @@ pub class Random
     end
   end
 
+  # *n* random bytes in a new array, 16 unless given. Panics on a negative
+  # *n*.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new(42).random_bytes(4) # => [238, 86, 183, 33]
+  # ```
   def random_bytes(n : Int32 = 16) : Array(UInt8)
     raise "random_bytes of a negative size: #{n}" if n < 0
     buffer = Array(UInt8).new(n) { 0_u8 }
@@ -258,7 +447,15 @@ pub class Random
     buffer
   end
 
-  # *n* random bytes as two lowercase hex digits each.
+  # *n* random bytes, 16 unless given, as two lowercase hex digits each: a
+  # string of twice *n* characters. Panics on a negative *n*.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new(42).hex(4)   # => "ee56b721"
+  # Random::Secure.hex.size # => 32
+  # ```
   def hex(n : Int32 = 16) : String
     bytes = random_bytes(n)
     digits = "0123456789abcdef".to_unsafe
@@ -272,7 +469,14 @@ pub class Random
     end
   end
 
-  # *n* random bytes in base64 with `+` `/` and `=` padding, no line breaks.
+  # *n* random bytes, 16 unless given, in base64 with the `+` and `/`
+  # alphabet and `=` padding, on one line. Panics on a negative *n*.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new(42).base64(4) # => "7la3IQ=="
+  # ```
   def base64(n : Int32 = 16) : String
     Base64.encode(Random.text_of(random_bytes(n)))
   end
@@ -280,6 +484,18 @@ pub class Random
   # *n* random bytes in the URL-safe alphabet, `-` and `_`; unpadded unless
   # asked, as the other library answers it, since a token in a URL or a
   # file name has no use for the `=`.
+
+  # *n* random bytes, 16 unless given, in the URL-safe base64 alphabet (`-`
+  # and `_` where base64 has `+` and `/`), without the `=` padding unless
+  # *padding* is true: a token that goes in a URL or a file name as it is.
+  # Panics on a negative *n*.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.new(42).urlsafe_base64(4)                # => "7la3IQ"
+  # Random.new(42).urlsafe_base64(4, padding: true) # => "7la3IQ=="
+  # ```
   def urlsafe_base64(n : Int32 = 16, padding : Bool = false) : String
     text = Base64.urlsafe_encode(Random.text_of(random_bytes(n)))
     return text if padding
@@ -326,66 +542,111 @@ pub class Random
   # (`PerThread`), seeded the first time that thread asks.
   # `Random::Secure.rand(...)` and the rest are these, answered by the
   # operating system instead.
+
+  # `next_u` from the calling thread's own generator, which is seeded from
+  # the operating system the first time that thread draws. On
+  # `Random::Secure` this and the other class-level draws ask the
+  # operating system every time.
   def self.next_u : UInt32
     shared.next_u
   end
 
+  # `next_bool` from the calling thread's generator.
   def self.next_bool : Bool
     shared.next_bool
   end
 
+  # `rand` from the calling thread's generator: a float from 0.0 to 1.0,
+  # both ends included.
   def self.rand : Float64
     shared.rand
   end
 
+  # `rand(n)` from the calling thread's generator: an integer from 0 up to
+  # but not including *n*. Panics with `empty range` when *n* is zero or
+  # negative.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # Random.rand(6) < 6         # => true
+  # Random::Secure.rand(6) < 6 # => true
+  # ```
   def self.rand(n : Int32) : Int32
     shared.rand(n)
   end
 
+  # `rand(n)` for a `UInt32` bound, from the calling thread's generator.
   def self.rand(n : UInt32) : UInt32
     shared.rand(n)
   end
 
+  # `rand(n)` for an `Int64` bound, from the calling thread's generator.
   def self.rand(n : Int64) : Int64
     shared.rand(n)
   end
 
+  # `rand(n)` for a `UInt64` bound, from the calling thread's generator.
   def self.rand(n : UInt64) : UInt64
     shared.rand(n)
   end
 
+  # `rand(x)` from the calling thread's generator: a float from 0.0 up to
+  # but not including *x*.
   def self.rand(x : Float64) : Float64
     shared.rand(x)
   end
 
+  # `rand(range)` from the calling thread's generator: an integer in
+  # *range*. Panics with `empty range` when it holds no value.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # roll = Random.rand(1..6)
+  # roll >= 1 && roll <= 6 # => true
+  # ```
   def self.rand(range : Range(Int32, Int32)) : Int32
     shared.rand(range)
   end
 
+  # `rand(range)` for an `Int64` range, from the calling thread's generator.
   def self.rand(range : Range(Int64, Int64)) : Int64
     shared.rand(range)
   end
 
+  # `rand(range)` for a `Float64` range, from the calling thread's
+  # generator.
   def self.rand(range : Range(Float64, Float64)) : Float64
     shared.rand(range)
   end
 
+  # `random_bytes(buffer)` from the calling thread's generator: fills
+  # *buffer* with random bytes.
   def self.random_bytes(buffer : Array(UInt8)) : Nil
     shared.random_bytes(buffer)
   end
 
+  # `random_bytes(n)` from the calling thread's generator: *n* random bytes
+  # in a new array.
   def self.random_bytes(n : Int32 = 16) : Array(UInt8)
     shared.random_bytes(n)
   end
 
+  # `hex(n)` from the calling thread's generator: *n* random bytes as hex
+  # digits. For a token that must stay secret use `Random::Secure.hex`.
   def self.hex(n : Int32 = 16) : String
     shared.hex(n)
   end
 
+  # `base64(n)` from the calling thread's generator: *n* random bytes in
+  # padded base64.
   def self.base64(n : Int32 = 16) : String
     shared.base64(n)
   end
 
+  # `urlsafe_base64(n, padding)` from the calling thread's generator: *n*
+  # random bytes in URL-safe base64, unpadded unless asked.
   def self.urlsafe_base64(n : Int32 = 16, padding : Bool = false) : String
     shared.urlsafe_base64(n, padding)
   end
@@ -408,10 +669,6 @@ pub class Random
   end
 end
 
-# What `Random.rand(...)` and the other class-level draws draw from: one
-# PCG-32 stream a thread, its state in two thread-local words, each
-# thread's seeded from the operating system the first time it draws.
-#
 # One generator every thread shared raced: a draw reads the state and
 # writes the next, so two threads drawing at once could both read one
 # state and answer the same number, and a parallel unit's first draw left
@@ -429,6 +686,10 @@ end
 # `SafeReach`: a `SafeReach` the proof has to walk the whole program for
 # in every build that imports std/random, which is every program that
 # shuffles an array, and none did before.
+
+# The generator `Random.rand(...)` and the other class-level draws use: one
+# PCG-32 stream a thread, each thread's seeded from the operating system
+# the first time it draws.
 class Random::PerThread < Random
   @[ThreadLocal]
   @@state : UInt64 = 0_u64
@@ -470,20 +731,36 @@ end
 # seed: each draw is a fresh request to the kernel (or libSystem, or the
 # Windows or WASI host), and nothing is held between draws, so a `fork`
 # cannot hand the child the parent's next value.
+#
+# ```iyi
+# import std/random::{Random}
+#
+# token = Random::Secure.urlsafe_base64(32)
+# token.size                     # => 43
+# Random::Secure.rand(1..6) <= 6 # => true
+# ```
 class Random::Secure < Random
   # The generator fields a `Random` carries, which nothing here reads.
+
+  # A handle on the operating system's randomness. It holds no state, so
+  # every instance draws alike, and the class-level forms
+  # (`Random::Secure.hex`) need none.
   def initialize
     @state = 0_u64
     @inc = 1_u64
   end
 
+  # 32 bits from the operating system's entropy source. Panics when it
+  # answers none.
   def next_u : UInt32
     word = 0_u32
     Secure.fill(pointerof(word).as(UInt8*), 4)
     word
   end
 
-  # The whole buffer in one request rather than four bytes at a time.
+  # Fills *buffer* from the operating system's entropy source, the whole
+  # buffer in one request rather than four bytes at a time. Panics when the
+  # operating system answers no bytes.
   def random_bytes(buffer : Array(UInt8)) : Nil
     Secure.fill(buffer.to_unsafe, buffer.size)
   end
@@ -623,6 +900,18 @@ end
 class ::Array(T)
   # Fisher-Yates from the back, `rand(i + 1)` a step: the other library's
   # `shuffle!`, so a seeded generator puts the elements where it would.
+
+  # Shuffles the array in place and answers it, every order equally likely.
+  # *random* draws the positions; without one a fresh `Random.new` does, so
+  # the order differs on every run.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # cards = [1, 2, 3, 4, 5]
+  # cards.shuffle_in_place(Random.new(42))
+  # cards # => [3, 2, 4, 5, 1]
+  # ```
   def shuffle_in_place(random : Std::Random::Random? = nil) : Array(T)
     rng = random || Std::Random::Random.new
     i = @size - 1
@@ -636,10 +925,30 @@ class ::Array(T)
     self
   end
 
+  # A shuffled copy of the array, every order equally likely; the array
+  # keeps its order. *random* draws the positions; without one a fresh
+  # `Random.new` does.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # cards = [1, 2, 3, 4, 5]
+  # cards.shuffle(Random.new(42)) # => [3, 2, 4, 5, 1]
+  # cards                         # => [1, 2, 3, 4, 5]
+  # ```
   def shuffle(random : Std::Random::Random? = nil) : Array(T)
     dup.shuffle_in_place(random)
   end
 
+  # One element chosen at random, every position equally likely. Panics on
+  # an empty array. *random* draws the position; without one a fresh
+  # `Random.new` does.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # [10, 20, 30].sample(Random.new(42)) # => 10
+  # ```
   def sample(random : Std::Random::Random? = nil) : T
     raise "sample of an empty array" if empty?
     rng = random || Std::Random::Random.new
@@ -649,6 +958,19 @@ class ::Array(T)
   # *n* distinct elements. One is `sample` in a list; more are a reservoir
   # (each element past the first *n* replaces a slot with probability
   # n/(i+1)) shuffled at the end - both as the other library does it.
+
+  # *n* elements from different positions of the array, in random order.
+  # Asked for at least as many as the array holds, it answers all of them
+  # shuffled; asked for none, or asked of an empty array, an empty array.
+  # Panics on a negative *n*. *random* makes the choices; without one a
+  # fresh `Random.new` does.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  #
+  # [1, 2, 3, 4, 5].sample(2, Random.new(42)) # => [4, 2]
+  # [1, 2, 3].sample(5, Random.new(42))       # => [2, 3, 1]
+  # ```
   def sample(n : Int32, random : Std::Random::Random? = nil) : Array(T)
     raise "sample of a negative count: #{n}" if n < 0
     picked = Array(T).new(n)
@@ -677,6 +999,19 @@ struct ::StaticArray(T, N)
   # the other library's `StaticArray#shuffle!`, the same draws in the same
   # order, so a seeded generator puts the elements where it would. Its
   # sample of noise does exactly this to a 256-entry permutation table.
+
+  # Shuffles the elements in place and answers the array, every order
+  # equally likely. *random* draws the positions; without one a fresh
+  # `Random.new` does.
+  #
+  # ```iyi
+  # import std/random::{Random}
+  # import std/static_array
+  #
+  # five = StaticArray(Int32, 5).new { |i| i + 1 }
+  # five.shuffle_in_place(Random.new(3))
+  # five.to_a # => [2, 3, 4, 1, 5]
+  # ```
   def shuffle_in_place(random : Std::Random::Random? = nil) : self
     rng = random || Std::Random::Random.new
     elements = pointerof(@buffer)

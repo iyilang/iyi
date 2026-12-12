@@ -1,7 +1,53 @@
-# JSON, read and written in iyi: a byte lexer and a recursive parser into
-# `Any`, a streaming `PullParser`, a `Builder` that writes a document one
-# value at a time, and `JSON.parse` / `JSON.parse?` / `JSON.build` /
-# `JSON.to_json` / `JSON.from_json` on top of them.
+# Reads and writes JSON as RFC 8259 defines it: a document to an `Any`
+# tree, typed values to text and back through `derive serializable`, and
+# event by event with `PullParser` and `Builder`.
+#
+# ```iyi
+# import std/json::{JSON, Any, serializable}
+#
+# doc = JSON.parse(%({"name": "Ada", "langs": ["en", "fr"], "age": 36}))
+# doc["langs"][1].as_s                        # => "fr"
+# doc.dig("langs", -1)                        # => "fr"
+# doc["age"].as_i                             # => 36
+# doc.to_json                                 # => "{\"name\":\"Ada\",\"langs\":[\"en\",\"fr\"],\"age\":36}"
+# JSON.parse?("[1,")                          # => nil
+# JSON.to_json({"a" => [1, nil], "b" => 2.5}) # => "{\"a\":[1,null],\"b\":2.5}"
+#
+# struct User
+#   getter name : String
+#   @[JSON::Field(key: "userAge")]
+#   getter age : Int32
+#   getter email : String?
+#   derive serializable
+# end
+#
+# user = User.from_json(%({"name": "Ada", "userAge": 36}))
+# user.age     # => 36
+# user.email   # => nil
+# user.to_json # => "{\"name\":\"Ada\",\"userAge\":36,\"email\":null}"
+# ```
+#
+# * `JSON.parse` / `JSON.parse?`: a document as an `Any`, panicking or
+#   answering nil on text that is not JSON.
+# * `Any`: one value; `as_i`, `as_s`, `as_h` and the rest, each with a `?`
+#   form, and `[]`, `[]?`, `dig`, `dig?` to walk a tree.
+# * `JSON.to_json` / `JSON.from_json`: typed values (scalars, arrays,
+#   hashes, enums, unions, derived types) to text and back.
+# * `derive serializable` and `JSON::Field`: a struct or class as an
+#   object, a key per field.
+# * `JSON.build` and `Builder`: write a document one value at a time,
+#   compact or indented, optionally ASCII only.
+# * `PullParser`: read a document one event at a time without building a
+#   tree.
+#
+# How it fails. `JSON.parse`, `JSON.from_json`, a derived `from_json` and
+# the `PullParser` panic on text that is not JSON, naming line and column;
+# `from_json` also panics on a value of the wrong kind, a missing required
+# key or an integer outside the field's type. For input from outside the
+# program use `JSON.parse?`, which answers nil, or `Parser`, whose `error`
+# gives the sentence without a panic. The `as_x` accessors and `[]` panic on
+# another kind or a missing key or index; their `?` forms answer nil. The
+# writer panics on a misuse (see below): that is the program's mistake.
 #
 # What a document becomes: `null` is `Nil`, `true`/`false` are `Bool`, an
 # integer literal that fits Int64 is `Int64` (`-0` is the integer 0), every
@@ -34,6 +80,11 @@
 # `ToJSON` is the trait a type implements to be written by `JSON.to_json`;
 # `Any` implements it, and so do the prelude's scalars, arrays and hashes
 # through `write_value`.
+#
+# Not supported: streaming input from an `IO` (the whole text is in
+# memory), comments, trailing commas, `NaN`/`Infinity` and other JSON5
+# extensions, and duplicate keys, which RFC 8259 leaves open and this
+# module refuses.
 
 @[Unsafe("output is built in a byte buffer it allocates, grows and indexes itself, and input is read through raw pointers")]
 module std/json
@@ -162,22 +213,45 @@ end
 # A type that can write itself into a `Builder`. `JSON.to_json` accepts any
 # value whose type implements it, as a `derive serializable` type does.
 pub trait ToJSON
+  # Writes the value into *json* as one JSON value.
   abstract def to_json(json : Builder) : Nil
 end
+
+# `derive serializable` is what Crystal's `include
+# JSON::Serializable` writes, and the derive runs once, in the type's own
+# module (SPEC.md II.4), so a consumer calls the methods without the macro.
+#
+# Each field's options are read off the type when its methods are compiled,
+# in one `begin` so what a field's annotation says is known to every line
+# after it; and refused there, with the field named, when they do not make
+# sense.
 
 # `derive serializable`, in a struct or class whose fields are written with
 # their types: the type reads and writes itself as a JSON object, a key per
 # field, named as the field is.
 #
-#     pub struct Coord
-#       getter x : Float64
-#       @[JSON::Field(key: "label")]
-#       getter name : String
-#       derive serializable
-#     end
+# ```iyi
+# import std/json::{JSON, serializable}
 #
-#     Coord.from_json(%({"x": 1.5, "label": "a"})).x   # => 1.5
-#     coord.to_json                                    # => {"x":1.5,"label":"a"}
+# enum Shape
+#   Circle
+#   DarkSquare
+# end
+#
+# struct Coord
+#   getter x : Float64
+#   @[JSON::Field(key: "label")]
+#   getter name : String
+#   getter shape : Shape = Shape::Circle
+#   getter tags : Array(String) = [] of String
+#   derive serializable
+# end
+#
+# coord = Coord.from_json(%({"x": 1.5, "label": "a", "shape": "dark_square", "extra": 0}))
+# coord.x       # => 1.5
+# coord.shape   # => DarkSquare
+# coord.to_json # => "{\"x\":1.5,\"label\":\"a\",\"shape\":\"dark_square\",\"tags\":[]}"
+# ```
 #
 # A field's value is read and written as `JSON.read_value` and
 # `JSON.write_value` read and write its type: the built-in values, an enum,
@@ -189,14 +263,8 @@ end
 # name unless its type admits `nil`, which it then holds.
 # `@[JSON::Field(...)]` renames a field, leaves it out either way, leaves
 # a nil one out, or reads and writes it through a converter (see
-# `JSON::Field`). It is what the other library's `include
-# JSON::Serializable` writes, and the derive runs once, in the type's own
-# module (SPEC.md II.4), so a consumer calls the methods without the macro.
-#
-# Each field's options are read off the type when its methods are compiled,
-# in one `begin` so what a field's annotation says is known to every line
-# after it; and refused there, with the field named, when they do not make
-# sense.
+# `JSON::Field`). An option that does not make sense is refused when
+# the type is compiled, naming the field.
 pub macro serializable(declaration)
   impl ::Std::Json::ToJSON for {{ declaration[:name].id }}
     def to_json(json : ::Std::Json::Builder) : Nil
@@ -333,7 +401,7 @@ pub macro serializable(declaration)
                 {% else %}
                   # A `null` for a field with a default whose type does not
                   # admit nil is no value, and the field keeps its default, as
-                  # the other library's derive reads it; it was refused as not
+                  # Crystal's derive reads it; it was refused as not
                   # the type.
                   \{% if json_default_{{ field[:name][1..].id }} %}
                     \{% if json_converter_{{ field[:name][1..].id }} %}
@@ -393,13 +461,25 @@ end
 # One JSON value of any kind, the result of `JSON.parse`. The `as_x` methods
 # panic when the value is of another kind; the `as_x?` ones answer `nil`.
 pub struct Any
+  # The types a value can hold: an integer is `Int64`, any other number
+  # `Float64`, an object `Hash(String, Any)` in the order its keys were
+  # written.
   alias Type = Nil | Bool | Int64 | Float64 | String | Array(Any) | Hash(String, Any)
 
+  # The value itself, as the `Type` union.
   getter raw : Type
 
+  # Wraps *raw*.
+  #
+  # ```iyi
+  # import std/json::{Any}
+  #
+  # Any.new({"a" => Any.new([Any.new(1), Any.new(nil)])}).to_json # => "{\"a\":[1,null]}"
+  # ```
   def initialize(@raw : Type)
   end
 
+  # Wraps *val* as the `Int64` JSON integers are.
   def self.new(val : Int32) : Any
     new(val.to_i64)
   end
@@ -424,16 +504,19 @@ pub struct Any
     end
   end
 
+  # Nil; panics on any other kind.
   def as_nil : Nil
     raise "as_nil of a JSON #{kind}" unless @raw.nil?
     nil
   end
 
+  # The boolean; panics on any other kind.
   def as_bool : Bool
     raise "as_bool of a JSON #{kind}" unless @raw.is_a?(Bool)
     @raw.as(Bool)
   end
 
+  # The boolean, or nil for any other kind.
   def as_bool? : Bool?
     case r = @raw
     when Bool then r
@@ -441,6 +524,17 @@ pub struct Any
     end
   end
 
+  # The integer as an `Int32`; panics on any other kind (a float
+  # included) and on an integer outside `Int32`.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.parse("[7, 7.0, 3000000000]")[0].as_i   # => 7
+  # JSON.parse("[7, 7.0, 3000000000]")[1].as_i?  # => nil
+  # JSON.parse("[7, 7.0, 3000000000]")[2].as_i?  # => nil
+  # JSON.parse("[7, 7.0, 3000000000]")[2].as_i64 # => 3000000000
+  # ```
   def as_i : Int32
     r = as_i64? || raise "as_i of a JSON #{kind}"
     if r < -2147483648_i64 || r > 2147483647_i64
@@ -449,16 +543,20 @@ pub struct Any
     r.to_i32
   end
 
+  # The integer as an `Int32`, or nil for any other kind or an integer
+  # outside `Int32`.
   def as_i? : Int32?
     r = as_i64?
     return nil if r.nil?
     r >= -2147483648_i64 && r <= 2147483647_i64 ? r.to_i32 : nil
   end
 
+  # The integer; panics on any other kind, a float included.
   def as_i64 : Int64
     as_i64? || raise "as_i64 of a JSON #{kind}"
   end
 
+  # The integer, or nil for any other kind.
   def as_i64? : Int64?
     case r = @raw
     when Int64 then r
@@ -471,6 +569,7 @@ pub struct Any
     as_f? || raise "as_f of a JSON #{kind}"
   end
 
+  # A float, or an integer read as one; nil for any other kind.
   def as_f? : Float64?
     case r = @raw
     when Float64 then r
@@ -479,6 +578,7 @@ pub struct Any
     end
   end
 
+  # The float, or nil for any other kind; an integer is not widened.
   protected def float_value? : Float64?
     case r = @raw
     when Float64 then r
@@ -486,10 +586,12 @@ pub struct Any
     end
   end
 
+  # The string; panics on any other kind.
   def as_s : String
     as_s? || raise "as_s of a JSON #{kind}"
   end
 
+  # The string, or nil for any other kind.
   def as_s? : String?
     case r = @raw
     when String then r
@@ -497,10 +599,12 @@ pub struct Any
     end
   end
 
+  # The array; panics on any other kind.
   def as_a : Array(Any)
     as_a? || raise "as_a of a JSON #{kind}"
   end
 
+  # The array, or nil for any other kind.
   def as_a? : Array(Any)?
     case r = @raw
     when Array(Any) then r
@@ -508,10 +612,12 @@ pub struct Any
     end
   end
 
+  # The object, keys in the order written; panics on any other kind.
   def as_h : Hash(String, Any)
     as_h? || raise "as_h of a JSON #{kind}"
   end
 
+  # The object, or nil for any other kind.
   def as_h? : Hash(String, Any)?
     case r = @raw
     when Hash(String, Any) then r
@@ -524,6 +630,7 @@ pub struct Any
     size? || raise "size of a JSON #{kind}"
   end
 
+  # How many elements an array or an object holds, or nil for a scalar.
   def size? : Int32?
     if a = as_a?
       a.size
@@ -534,6 +641,16 @@ pub struct Any
     end
   end
 
+  # The element at *index* of an array, counting from the end when
+  # negative. Panics when this is not an array or the index is out of range.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # xs = JSON.parse("[1, 2, 3]")
+  # xs[-1] # => 3
+  # xs[5]? # => nil
+  # ```
   def [](index : Int32) : Any
     a = as_a? || raise "index #{index} into a JSON #{kind}"
     actual = index < 0 ? index + a.size : index
@@ -543,6 +660,8 @@ pub struct Any
     a[actual]
   end
 
+  # The element at *index*, negative from the end, or nil when this is not
+  # an array or the index is out of range.
   def []?(index : Int32) : Any?
     a = as_a?
     return nil if a.nil?
@@ -550,48 +669,72 @@ pub struct Any
     actual < 0 || actual >= a.size ? nil : a[actual]
   end
 
+  # The value under *key* of an object; panics when this is not an object or
+  # has no such key.
   def [](key : String) : Any
     h = as_h? || raise "key #{key.inspect} into a JSON #{kind}"
     h[key]? || raise "no such key #{key.inspect}"
   end
 
+  # The value under *key*, or nil when this is not an object or has no
+  # such key. A key holding `null` answers an `Any` that holds nil.
   def []?(key : String) : Any?
     h = as_h?
     h.nil? ? nil : h[key]?
   end
 
+  # `self[key]?`.
   def dig?(key : String) : Any?
     self[key]?
   end
 
+  # `self[index]?`.
   def dig?(index : Int32) : Any?
     self[index]?
   end
 
+  # Follows *k* and then each of *subkeys*, a string an object key and an
+  # integer an array index; nil as soon as a step finds nothing.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # doc = JSON.parse(%({"users": [{"name": "Ada"}]}))
+  # doc.dig?("users", 0, "name") # => "Ada"
+  # doc.dig?("users", 1, "name") # => nil
+  # ```
   def dig?(k : String, *subkeys : String | Int32) : Any?
     v = self[k]?
     return nil unless v
     v.dig?(*subkeys)
   end
 
+  # Follows *idx* and then each of *subkeys*; nil as soon as a step finds
+  # nothing.
   def dig?(idx : Int32, *subkeys : String | Int32) : Any?
     v = self[idx]?
     return nil unless v
     v.dig?(*subkeys)
   end
 
+  # `self[key]`, panicking as it does.
   def dig(key : String) : Any
     self[key]
   end
 
+  # `self[index]`, panicking as it does.
   def dig(index : Int32) : Any
     self[index]
   end
 
+  # Follows *k* and then each of *subkeys*, panicking at the first step that
+  # finds nothing.
   def dig(k : String, *subkeys : String | Int32) : Any
     self[k].dig(*subkeys)
   end
 
+  # Follows *idx* and then each of *subkeys*, panicking at the first step
+  # that finds nothing.
   def dig(idx : Int32, *subkeys : String | Int32) : Any
     self[idx].dig(*subkeys)
   end
@@ -701,12 +844,21 @@ pub struct Any
     end
   end
 
+  # The value as compact JSON text.
   def to_json : String
     b = Builder.new
     to_json(b)
     b.to_s
   end
 
+  # The value as JSON text, each element and key on its own line, nested
+  # ones indented by *indent* more.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.parse(%({"a": [1]})).to_pretty_json # => "{\n  \"a\": [\n    1\n  ]\n}"
+  # ```
   def to_pretty_json(indent : String = "  ") : String
     b = Builder.new
     b.indent = indent
@@ -714,6 +866,14 @@ pub struct Any
     b.to_s
   end
 
+  # The value as compact JSON text with every non-ASCII character escaped
+  # as `\uXXXX` (a surrogate pair past the basic plane).
+  #
+  # ```iyi
+  # import std/json::{Any}
+  #
+  # Any.new("é").to_ascii_json # => "\"\\u00e9\""
+  # ```
   def to_ascii_json : String
     b = Builder.new
     b.ascii_only = true
@@ -721,10 +881,21 @@ pub struct Any
     b.to_s
   end
 
-  # A string as itself and null as nothing, as `YAML::Any#to_s` and the
-  # other library answer them; a number, a boolean or a collection as its
-  # JSON text. A string was its JSON text too, so `"hello #{doc["name"]}"`
+  # A string was its JSON text too, so `"hello #{doc["name"]}"`
   # printed `hello "Ada"`, and null printed `null`.
+
+  # A string as itself and null as nothing, as `YAML::Any#to_s` and
+  # the other library answer them; a number, a boolean or a collection as its
+  # JSON text.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # doc = JSON.parse(%({"name": "Ada", "n": null, "xs": [1]}))
+  # "hello #{doc["name"]}" # => "hello Ada"
+  # doc["n"].to_s          # => ""
+  # doc["xs"].to_s         # => "[1]"
+  # ```
   def to_s : String
     if s = as_s?
       s
@@ -735,12 +906,14 @@ pub struct Any
     end
   end
 
+  # The value as compact JSON text, strings quoted.
   def inspect : String
     to_json
   end
 end
 
 impl ToJSON for Any
+  # Writes the value into *json*.
   def to_json(json : Builder) : Nil
     if @raw.nil?
       json.null
@@ -1413,6 +1586,7 @@ pub class Parser
   @nesting : Int32
   @error : String?
 
+  # A parser over *input*; nothing is read until `parse`.
   def initialize(input : String)
     @lexer = Lexer.new(input)
     @nesting = 0
@@ -1420,6 +1594,8 @@ pub class Parser
     @lexer.next_token
   end
 
+  # The sentence saying what is wrong and where, once `parse` has failed;
+  # nil otherwise.
   def error : String?
     @error
   end
@@ -1446,6 +1622,16 @@ pub class Parser
     fail(reason, token.line_number, token.column_number)
   end
 
+  # The document as an `Any`. On failure it answers an `Any` holding nil and
+  # sets `error`; it never panics.
+  #
+  # ```iyi
+  # import std/json::{Parser}
+  #
+  # parser = Parser.new("[1,]")
+  # parser.parse # => null
+  # parser.error # => "trailing comma in array at line 1, column 3"
+  # ```
   def parse : Any
     if token.kind == TokenKind::EOF
       return fail("empty JSON input", 1, 1)
@@ -1611,6 +1797,7 @@ end
 # the `read_x` methods take it and move on. The grammar is checked as it is
 # read, so a missing comma or colon is refused where it is, with a panic.
 pub class PullParser
+  # What the reader is on; the `?` methods test for one kind.
   enum Kind
     Null
     Bool
@@ -1678,19 +1865,28 @@ pub class PullParser
   ROOT_DONE    = 9 # after it: the end of the input
 
   @lexer : Lexer
+  # What the reader is on now.
   getter kind : Kind
+  # The last boolean read.
   getter bool_value : Bool
+  # The last integer read.
   getter int_value : Int64
+  # The last float read.
   getter float_value : Float64
+  # The last string or key read, escapes decoded.
   getter string_value : String
   @raw_input : String
   @raw_start : Int32
   @raw_size : Int32
   # The keys of the objects open on the way down (`read_object_key`).
   @keys : Array(String)
+  # How deep arrays and objects may nest before the reader panics; 256
+  # unless set.
   property max_nesting : Int32
   @states : Array(Int32)
 
+  # A reader over *input*, already on the first value: `kind` names it.
+  # Panics when *input* is empty or does not begin with a value.
   def initialize(input : String)
     @lexer = Lexer.new(input)
     @kind = Kind::EOF
@@ -1718,10 +1914,12 @@ pub class PullParser
     @raw_size = tok.raw_size
   end
 
+  # The line of the value the reader is on, from 1.
   def line_number : Int32
     @lexer.token.line_number
   end
 
+  # The column of the value the reader is on, from 1.
   def column_number : Int32
     @lexer.token.column_number
   end
@@ -1766,6 +1964,8 @@ pub class PullParser
     @states << container_state
   end
 
+  # Moves to the next value, key or bracket and answers its kind. Panics on
+  # text that is not JSON there.
   def read_next : Kind
     while true
       tok = @lexer.next_token
@@ -1855,26 +2055,32 @@ pub class PullParser
     end
   end
 
+  # Takes the `[` the reader is on; panics on anything else.
   def read_begin_array : Nil
     parse_error("expected begin of array, got #{@kind}") unless @kind == Kind::BeginArray
     read_next
   end
 
+  # Takes the `]` the reader is on; panics on anything else.
   def read_end_array : Nil
     parse_error("expected end of array, got #{@kind}") unless @kind == Kind::EndArray
     read_next
   end
 
+  # Takes the `{` the reader is on; panics on anything else.
   def read_begin_object : Nil
     parse_error("expected begin of object, got #{@kind}") unless @kind == Kind::BeginObject
     read_next
   end
 
+  # Takes the `}` the reader is on; panics on anything else.
   def read_end_object : Nil
     parse_error("expected end of object, got #{@kind}") unless @kind == Kind::EndObject
     read_next
   end
 
+  # The key the reader is on, and moves to its value; panics when it is not
+  # on a key. Unlike `read_object`, it does not check for a key given twice.
   def read_object_key : String
     parse_error("expected object key string, got #{@kind}") unless @kind == Kind::String
     key = @string_value
@@ -1882,12 +2088,14 @@ pub class PullParser
     key
   end
 
+  # Takes the `null` the reader is on; panics on anything else.
   def read_null : Nil
     parse_error("expected null, got #{@kind}") unless @kind == Kind::Null
     read_next
     nil
   end
 
+  # The boolean the reader is on, and moves past it; panics on anything else.
   def read_bool : Bool
     parse_error("expected bool, got #{@kind}") unless @kind == Kind::Bool
     val = @bool_value
@@ -1895,6 +2103,8 @@ pub class PullParser
     val
   end
 
+  # The integer the reader is on, and moves past it; panics on anything
+  # else, a float included.
   def read_int : Int64
     parse_error("expected int, got #{@kind}") unless @kind == Kind::Int
     val = @int_value
@@ -1917,6 +2127,7 @@ pub class PullParser
     end
   end
 
+  # The string the reader is on, and moves past it; panics on anything else.
   def read_string : String
     parse_error("expected string, got #{@kind}") unless @kind == Kind::String
     val = @string_value
@@ -1924,6 +2135,17 @@ pub class PullParser
     val
   end
 
+  # Takes an array, calling the block once at each element; the block must
+  # read or `skip` that element.
+  #
+  # ```iyi
+  # import std/json::{PullParser}
+  #
+  # pull = PullParser.new("[1, 2, 3]")
+  # sum = 0_i64
+  # pull.read_array { sum += pull.read_int }
+  # sum # => 6
+  # ```
   def read_array(& : -> Nil) : Nil
     read_begin_array
     while @kind != Kind::EndArray
@@ -2009,6 +2231,7 @@ pub class PullParser
     end
   end
 
+  # Takes a `null` and answers true, or answers false and stays where it is.
   def read_null? : Bool
     if @kind == Kind::Null
       read_next
@@ -2068,11 +2291,13 @@ pub class PullParser
     end
   end
 
-  # The value the reader is on, written into `json` as it is read. A number
-  # is written as its own text, the text it was read from: rebuilt from the
+  # Rebuilt from the
   # Int64 or Float64 it parsed to, `12345678901234567890` came back as
   # `1.2345678901234567e+19` and `1E+2` as `100.0`, and a UInt64 id passed
   # through here did not read back as itself.
+
+  # The value the reader is on, written into `json` as it is read. A number
+  # is written as its own text, the text it was read from.
   def read_raw(json : Builder) : Nil
     if @kind == Kind::Null
       read_next
@@ -2131,7 +2356,11 @@ pub class Builder
   # String it was written from.
   @keys : Array(Hash(String, String))
 
+  # How deep arrays and objects may nest before the builder panics; 256
+  # unless set.
   property max_nesting : Int32
+  # Whether every non-ASCII character in a string is written as `\uXXXX`;
+  # false unless set.
   property ascii_only : Bool
 
   def initialize
@@ -2144,10 +2373,13 @@ pub class Builder
     @ascii_only = false
   end
 
+  # Indents each level by *spaces* spaces and puts each element and key on
+  # its own line; 0 or less writes compact JSON. Set it before writing.
   def indent=(spaces : Int32) : Nil
     @indent_str = spaces > 0 ? " " * spaces : nil
   end
 
+  # Indents each level by *str*; an empty string writes compact JSON.
   def indent=(str : String) : Nil
     @indent_str = str.empty? ? nil : str
   end
@@ -2190,36 +2422,46 @@ pub class Builder
     end
   end
 
+  # Writes `null`. Like every value below, panics where a key is due or the
+  # document already has its root value.
   def null : Nil
     before_value
     @buffer.append("null")
   end
 
+  # Writes `true` or `false`.
   def bool(val : Bool) : Nil
     before_value
     @buffer.append(val ? "true" : "false")
   end
 
+  # Writes the integer *val*.
   def number(val : Int32) : Nil
     before_value
     @buffer.append(val.to_s)
   end
 
+  # Writes the integer *val*.
   def number(val : Int64) : Nil
     before_value
     @buffer.append(val.to_s)
   end
 
+  # Writes the integer *val*.
   def number(val : UInt8) : Nil
     before_value
     @buffer.append(val.to_s)
   end
 
+  # Writes the integer *val*, the whole `UInt64` range.
   def number(val : UInt64) : Nil
     before_value
     @buffer.append(val.to_s)
   end
 
+  # Writes *val* as the shortest text that reads back as the same double
+  # (`1.0`, `1.0e+20`); panics on NaN and the infinities, which JSON has no
+  # number for.
   def number(val : Float64) : Nil
     raise "NaN is not a JSON number" if val != val
     raise "#{val} is not a JSON number" if val.abs > 1.7976931348623157e308
@@ -2233,6 +2475,14 @@ pub class Builder
     @buffer.append(str)
   end
 
+  # Writes *val* as a JSON string: `"`, `\` and control characters escaped,
+  # bytes that are not UTF-8 written as U+FFFD.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.build { |json| json.string("a\"b\n") } # => "\"a\\\"b\\n\""
+  # ```
   def string(val : String) : Nil
     before_value
     write_escaped_string(val)
@@ -2333,6 +2583,7 @@ pub class Builder
     @buffer.append(hex[val & 0x0F])
   end
 
+  # Opens an array; panics past `max_nesting`.
   def start_array : Nil
     before_value
     @buffer.append(91_u8) # '['
@@ -2341,6 +2592,7 @@ pub class Builder
     @states << ARRAY_FIRST
   end
 
+  # Closes the innermost array; panics when it is not an array.
   def end_array : Nil
     st = state
     raise "end_array without start_array" unless st == ARRAY_FIRST || st == ARRAY_NEXT
@@ -2350,12 +2602,20 @@ pub class Builder
     @buffer.append(93_u8) # ']'
   end
 
+  # Writes an array, the block writing its elements.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.build { |json| json.array { json.number(1); json.null } } # => "[1,null]"
+  # ```
   def array(& : -> Nil) : Nil
     start_array
     yield
     end_array
   end
 
+  # Opens an object; panics past `max_nesting`.
   def start_object : Nil
     before_value
     @buffer.append(123_u8) # '{'
@@ -2365,6 +2625,8 @@ pub class Builder
     @keys << Hash(String, String).new
   end
 
+  # Closes the innermost object; panics when it is not an object or a
+  # field's value is still due.
   def end_object : Nil
     st = state
     raise "end_object with a field's value still due" if st == OBJECT_VALUE
@@ -2376,18 +2638,27 @@ pub class Builder
     @buffer.append(125_u8) # '}'
   end
 
+  # Writes an object, the block writing its fields.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.build { |json| json.object { json.field("a", 1); json.field("b") { json.array { } } } } # => "{\"a\":1,\"b\":[]}"
+  # ```
   def object(& : -> Nil) : Nil
     start_object
     yield
     end_object
   end
 
-  # A key; the value that follows it is written by the next call. A key
-  # whose text is one this object already holds is refused, naming both:
-  # the reader refuses a duplicate key, and the builder wrote one - a key
+  # The reader refuses a duplicate key, and the builder wrote one - a key
   # given twice, or two Strings whose bytes are not UTF-8 and are both
   # written as U+FFFD (`{"a\xFF" => 1, "a\xFE" => 2}` was written
   # `{"a\uFFFD":1,"a\uFFFD":2}`, and `JSON.parse` refused it).
+
+  # A key; the value that follows it is written by the next call. Panics
+  # outside an object, and on a key whose text this object already holds,
+  # naming both.
   def field(name : String) : Nil
     st = state
     raise "a field outside an object" unless st == OBJECT_FIRST || st == OBJECT_NEXT
@@ -2407,41 +2678,49 @@ pub class Builder
     @buffer.append(32_u8) unless @indent_str.nil? # ' '
   end
 
+  # Writes the key *name* and lets the block write its value.
   def field(name : String, & : -> Nil) : Nil
     field(name)
     yield
   end
 
+  # Writes the key *name* and the value *val*.
   def field(name : String, val : Any) : Nil
     field(name)
     val.to_json(self)
   end
 
+  # Writes the key *name* and the string *val*.
   def field(name : String, val : String) : Nil
     field(name)
     string(val)
   end
 
+  # Writes the key *name* and the integer *val*.
   def field(name : String, val : Int32) : Nil
     field(name)
     number(val)
   end
 
+  # Writes the key *name* and the integer *val*.
   def field(name : String, val : Int64) : Nil
     field(name)
     number(val)
   end
 
+  # Writes the key *name* and the float *val*.
   def field(name : String, val : Float64) : Nil
     field(name)
     number(val)
   end
 
+  # Writes the key *name* and the boolean *val*.
   def field(name : String, val : Bool) : Nil
     field(name)
     bool(val)
   end
 
+  # Writes the key *name* and `null`.
   def field(name : String, val : Nil) : Nil
     field(name)
     null
@@ -2463,12 +2742,27 @@ pub class Builder
   end
 end
 
+# The entry points: parse, build and convert JSON text, and the
+# `JSON::Field` annotation.
 pub struct JSON
   # How `derive serializable` writes and reads one field, the other
   # library's `JSON::Field`:
   #
-  #     @[JSON::Field(key: "userName")]
-  #     getter user_name : String
+  # ```iyi
+  # import std/json::{JSON, serializable}
+  #
+  # struct Account
+  #   @[JSON::Field(key: "userName")]
+  #   getter user_name : String
+  #   @[JSON::Field(ignore: true)]
+  #   getter cache : Int32 = 0
+  #   @[JSON::Field(emit_null: false)]
+  #   getter note : String?
+  #   derive serializable
+  # end
+  #
+  # Account.from_json(%({"userName": "ada"})).to_json # => "{\"userName\":\"ada\"}"
+  # ```
   #
   # * `key:` the object key, where it is not the field's own name;
   # * `ignore: true` neither written nor read, `ignore_serialize: true` not
@@ -2486,7 +2780,16 @@ pub struct JSON
   end
 
   # The document as an `Any`; panics with the line and column of the first
-  # thing it refuses.
+  # thing it refuses. Use `parse?` for input from outside the program.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # doc = JSON.parse(%({"a": [1, 2.5, "x", null, true], "b": {}}))
+  # doc["a"]         # => [1,2.5,"x",null,true]
+  # doc["a"][1].as_f # => 2.5
+  # doc["b"].size    # => 0
+  # ```
   def self.parse(input : String) : Any
     parser = Parser.new(input)
     result = parser.parse
@@ -2496,6 +2799,14 @@ pub struct JSON
   end
 
   # The document as an `Any`, or `nil` when it is not one.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.parse?(%({"a": 1}))         # => {"a":1}
+  # JSON.parse?(%({"a": 1, "a": 2})) # => nil
+  # JSON.parse?("")                  # => nil
+  # ```
   def self.parse?(input : String) : Any?
     parser = Parser.new(input)
     result = parser.parse
@@ -2504,7 +2815,14 @@ pub struct JSON
 
   # Text written through a `Builder` the block is handed. `indent` is a
   # count of spaces or the string one level is indented by. A block that
-  # writes no value, or leaves a container open, is refused.
+  # writes no value, or leaves a container open, panics.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.build { |json| json.object { json.field("ok", true) } } # => "{\"ok\":true}"
+  # JSON.build(2) { |json| json.array { json.number(1) } }       # => "[\n  1\n]"
+  # ```
   def self.build(indent : String | Int32 | Nil = nil, & : Builder -> Nil) : String
     builder = Builder.new
     if indent.is_a?(Int32)
@@ -2520,7 +2838,16 @@ pub struct JSON
   # Any value `write_value` knows: `nil`, a `Bool`, a prelude integer, a
   # `Float64`, a `String`, an `Any`, an enum, an `Array` or `Hash` of those,
   # or a type that implements `ToJSON`; a union of them, written as the
-  # member it holds is.
+  # member it holds is. Panics on a NaN or infinite float, and on two hash
+  # keys written as one text.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.to_json([1, 2])         # => "[1,2]"
+  # JSON.to_json({"k" => "v\n"}) # => "{\"k\":\"v\\n\"}"
+  # JSON.to_json(nil)            # => "null"
+  # ```
   def self.to_json(obj : T) : String forall T
     build do |b|
       write_or_null(obj, b)
@@ -2540,42 +2867,54 @@ pub struct JSON
     end
   end
 
+  # Writes `null`. The `write_value` overloads write one value of each type
+  # `JSON.to_json` takes into *b*; `to_json` and `derive serializable` call
+  # them.
   def self.write_value(val : Nil, b : Builder) : Nil
     b.null
   end
 
+  # Writes the boolean *val*.
   def self.write_value(val : Bool, b : Builder) : Nil
     b.bool(val)
   end
 
+  # Writes the integer *val*.
   def self.write_value(val : Int32, b : Builder) : Nil
     b.number(val)
   end
 
+  # Writes the integer *val*.
   def self.write_value(val : Int64, b : Builder) : Nil
     b.number(val)
   end
 
+  # Writes the integer *val*.
   def self.write_value(val : UInt8, b : Builder) : Nil
     b.number(val)
   end
 
+  # Writes the integer *val*.
   def self.write_value(val : UInt64, b : Builder) : Nil
     b.number(val)
   end
 
+  # Writes the float *val*; panics on NaN and the infinities.
   def self.write_value(val : Float64, b : Builder) : Nil
     b.number(val)
   end
 
+  # Writes the string *val*.
   def self.write_value(val : String, b : Builder) : Nil
     b.string(val)
   end
 
+  # Writes *val*.
   def self.write_value(val : Any, b : Builder) : Nil
     val.to_json(b)
   end
 
+  # Writes an array, each element as its type is written.
   def self.write_value(val : Array(T), b : Builder) : Nil forall T
     b.array do
       val.each { |e| write_or_null(e, b) }
@@ -2592,11 +2931,19 @@ pub struct JSON
     end
   end
 
-  # Any other key is written by its `to_s`, `nil` as `"null"`, the word a
-  # JSON null is, so two keys can be one text: `{nil => 1, "null" => 2}`
+  # `{nil => 1, "null" => 2}`
   # was written `{"null":1,"null":2}`, which `JSON.parse` refuses
-  # ("duplicate key 'null' at line 1, column 11"). The texts written are
-  # kept, and a repeat is refused, naming both keys.
+  # ("duplicate key 'null' at line 1, column 11").
+
+  # Any other key is written by its `to_s`, `nil` as `"null"`, the word a
+  # JSON null is, so two keys can be one text; the texts written are kept,
+  # and a repeat panics, naming both keys.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.to_json({1 => "a", 2 => "b"}) # => "{\"1\":\"a\",\"2\":\"b\"}"
+  # ```
   def self.write_value(val : Hash(K, V), b : Builder) : Nil forall K, V
     written = Hash(String, K).new
     b.object do
@@ -2622,11 +2969,7 @@ pub struct JSON
     key.to_s
   end
 
-  # A `ToJSON` value writes itself. An enum member is written as the other
-  # library writes one: its name underscored (`Color::DarkRed` is
-  # `"dark_red"`), and a `@[Flags]` enum as the array of its members'
-  # names; a value no member has is written as its number. Told apart here
-  # and not by an overload restricted to `Enum`, which a program built
+  # Told apart here  # and not by an overload restricted to `Enum`, which a program built
   # from this module's artifact read as a class and could not pass an enum
   # to.
   #
@@ -2637,6 +2980,18 @@ pub struct JSON
   # is still compiled for the whole union, and reached for the rest: an
   # enum, a `ToJSON` type. Each is written as it is alone, by
   # `Object#__json_write` below.
+
+  # A `ToJSON` value writes itself. An enum member is written as the other
+  # library writes one: its name underscored (`Color::DarkRed` is
+  # `"dark_red"`), and a `@[Flags]` enum as the array of its members'
+  # names; a value no member has is written as its number. A union is
+  # written as the member it holds.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.to_json([1.as(Int32 | String), "a"]) # => "[1,\"a\"]"
+  # ```
   def self.write_value(val : T, b : Builder) : Nil forall T
     {% if T.union? %}
       val.__json_write(b)
@@ -2736,8 +3091,16 @@ pub struct JSON
   # The document read into `type`: `Nil`, `Bool`, `Int32`, `Int64`, `UInt8`,
   # `UInt64`, `Float64`, `String`, `Any`, an enum, a type with `derive
   # serializable`, a union of them as `read_union` reads one, or an `Array`
-  # or `Hash(String, V)` of those. An integer outside the type is refused,
-  # as is anything after the root value.
+  # or `Hash(String, V)` of those. Panics on text that is not JSON, on a
+  # value of another kind, on an integer outside the type, and on anything
+  # after the root value.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.from_json(%({"a": [1, 2]}), Hash(String, Array(Int64))) # => {"a" => [1, 2]}
+  # JSON.from_json("18446744073709551615", UInt64)               # => 18446744073709551615
+  # ```
   def self.from_json(str : String, type : T.class) : T forall T
     pull = PullParser.new(str)
     value = read_value(pull, type)
@@ -2745,24 +3108,31 @@ pub struct JSON
     value
   end
 
+  # Reads `null`. The `read_value` overloads read one value of each type
+  # `JSON.from_json` takes from *pull*, panicking on a value of another kind;
+  # `from_json` and `derive serializable` call them.
   def self.read_value(pull : PullParser, type : Nil.class) : Nil
     pull.read_null
   end
 
+  # Reads a boolean.
   def self.read_value(pull : PullParser, type : Bool.class) : Bool
     pull.read_bool
   end
 
+  # Reads an integer, panicking when it is outside `Int32`.
   def self.read_value(pull : PullParser, type : Int32.class) : Int32
     v = pull.read_int
     raise "integer #{v} out of Int32 range" if v < -2147483648_i64 || v > 2147483647_i64
     v.to_i32
   end
 
+  # Reads an integer.
   def self.read_value(pull : PullParser, type : Int64.class) : Int64
     pull.read_int
   end
 
+  # Reads an integer, panicking when it is outside 0 to 255.
   def self.read_value(pull : PullParser, type : UInt8.class) : UInt8
     v = pull.read_int
     raise "integer #{v} out of UInt8 range" if v < 0_i64 || v > 255_i64
@@ -2814,18 +3184,22 @@ pub struct JSON
     val
   end
 
+  # Reads a float, or an integer as one.
   def self.read_value(pull : PullParser, type : Float64.class) : Float64
     pull.read_float
   end
 
+  # Reads a string.
   def self.read_value(pull : PullParser, type : String.class) : String
     pull.read_string
   end
 
+  # Reads any value as an `Any`.
   def self.read_value(pull : PullParser, type : Any.class) : Any
     pull.read_any
   end
 
+  # Reads an array, each element as `T`.
   def self.read_value(pull : PullParser, type : Array(T).class) : Array(T) forall T
     ary = [] of T
     pull.read_begin_array
@@ -2836,6 +3210,7 @@ pub struct JSON
     ary
   end
 
+  # Reads an object, each value as `V`; panics on a key given twice.
   def self.read_value(pull : PullParser, type : Hash(String, V).class) : Hash(String, V) forall V
     h = Hash(String, V).new
     pull.read_object do |k|
@@ -2844,12 +3219,26 @@ pub struct JSON
     h
   end
 
-  # A type that reads itself: the `initialize(pull)` a `derive
-  # serializable` wrote. A type that admits nil reads `null` as the nil and
-  # anything else as the other type (`x || raise`, as the derive asks it),
+  # (`x || raise`, as the derive asks it),
   # the way `write_or_null` writes it. That was `T.new(pull)` too, and
   # `Int32 | Nil` has no such `new`, so `JSON.from_json("5", Int32?)` and
   # `Array(Int32?)` did not build. Any other union is `read_union`'s.
+
+  # A type that reads itself: the `initialize(pull)` a `derive
+  # serializable` wrote. A type that admits nil reads `null` as the nil and
+  # anything else as the other type. An enum reads a member's name (in any
+  # case, with or without underscores) or its number. A union reads by the
+  # kind of value: a boolean into `Bool`, an integer into the first of
+  # `Int64`, `UInt64`, `Int32`, `UInt8` that holds it, then `Float64`, a
+  # string into `String`, an array or object into its `Array` or `Hash`
+  # member, anything else into its one other member.
+  #
+  # ```iyi
+  # import std/json::{JSON}
+  #
+  # JSON.from_json("[1, null]", Array(Int32?))         # => [1, nil]
+  # JSON.from_json(%(["a", 2]), Array(String | Int32)) # => ["a", 2]
+  # ```
   def self.read_value(pull : PullParser, type : T.class) : T forall T
     {% if T.nilable? %}
       pull.read_null? ? nil : read_value(pull, typeof(nil.as(T) || raise("")))
@@ -2979,6 +3368,8 @@ end
 # this module, `Std::Time::Time` was refused as not imported here
 # (SPEC.md R-1), and a program's private type was an undefined constant.
 class ::Object
+  # Writes `self` into *json* as `JSON.write_value` writes a value of its
+  # type. `JSON.write_value` calls it for a union; a program has no need to.
   def __json_write(json : ::Std::Json::Builder) : Nil
     ::Std::Json::JSON.write_value(self, json)
   end

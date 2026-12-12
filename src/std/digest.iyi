@@ -1,3 +1,54 @@
+# Hashes and checksums: SHA-2, SHA-3 and SHAKE for security, MD5 and SHA-1
+# for old formats, CRC-32, CRC-64, Adler-32 and XXH64 for catching
+# accidental damage.
+#
+# ```iyi
+# import std/digest::{SHA256, SHA3_256, SHAKE128, CRC32}
+#
+# SHA256.hexdigest("abc")      # => "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+# SHA3_256.hexdigest("abc")    # => "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
+# SHAKE128.hexdigest("", 16)   # => "7f9c2ba4e88f827d616045507605853e"
+# CRC32.hexdigest("123456789") # => "cbf43926"
+#
+# sha = SHA256.new
+# sha.update("a").update("bc")
+# sha.hexfinal # => "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+# ```
+#
+# The names to reach for:
+#
+# * `SHA256`: the default hash (FIPS 180-4), 32 bytes. `SHA224`, `SHA384`,
+#   `SHA512` are the same family at other sizes.
+# * `SHA3_256` and its siblings `SHA3_224`, `SHA3_384`, `SHA3_512`: SHA-3
+#   (FIPS 202), a different design, for when a standard asks for it.
+# * `SHAKE128`, `SHAKE256`: SHA-3's extendable-output functions, as many
+#   bytes as asked for.
+# * `MD5` (RFC 1321) and `SHA1` (RFC 3174): broken for security, as
+#   collisions can be made on purpose; for formats and protocols that name
+#   them, never for a signature, a password or anything an attacker picks.
+# * `CRC32` (ISO 3309, as zlib and gzip use it), `CRC64` (as xz uses it),
+#   `Adler32` (RFC 1950), `XXH64`: fast checks against corruption, with
+#   nothing to stop someone making a collision on purpose.
+#
+# The SHA and MD5 hashes are each a `Digest`, with the same calls:
+# `hexdigest(data)` (lowercase hex) and `hash_bytes(data)` for one piece,
+# or `new`, `update` as the data arrives, then `final` or `hexfinal` once.
+# Data is a `String`, whose bytes are hashed, or an `Array(UInt8)`. A
+# digest is safe to use from one thread at a time; different digests may
+# hash on different threads at once.
+#
+# Nothing here answers an error value. Misuse panics: `update` or a second
+# `final` after `final` without `reset`, a negative count, a `final` into
+# an array too small, `copy_from` across two algorithms.
+#
+# For a keyed hash (a MAC) use `HMAC` from std/crypto; for a password, use
+# std/password. `ValueBarrier`, at the end, is a tool for the library's
+# constant-time code and not a hash.
+@[Unsafe("each hash reads its input and writes its digest through raw byte pointers, a block at a time, for speed")]
+module std/digest
+
+# Header notes from before the reference was written for callers:
+#
 # Digests, written in iyi: MD5, SHA-1, the SHA-2 family (SHA-224, SHA-256,
 # SHA-384, SHA-512), the SHA-3 family (SHA3-224, SHA3-256, SHA3-384,
 # SHA3-512) with its extendable-output functions SHAKE128 and SHAKE256,
@@ -38,9 +89,6 @@
 # std/p256, std/p384 and std/curve25519 all import this module and share
 # no other: one barrier, written once, with no import any of them lacked.
 
-@[Unsafe("each hash reads its input and writes its digest through raw byte pointers, a block at a time, for speed")]
-module std/digest
-
 import std/int
 import std/lazy::{Lazy}
 import std/slice::{Slice, Bytes}
@@ -49,6 +97,23 @@ import std/slice::{Slice, Bytes}
 # one padded with a one bit, zeros and the message's length in bits, and
 # each block is compressed into the state. A subclass is the state and
 # its compression; this is the cutting and the padding.
+
+# A hash of the SHA or MD5 families: `MD5`, `SHA1`, `SHA224`, `SHA256`,
+# `SHA384`, `SHA512`, `SHA3_224`, `SHA3_256`, `SHA3_384`, `SHA3_512`.
+#
+# Every one answers the same calls. A digest is a state that takes the
+# message a piece at a time; after `final` it refuses `update` and a
+# second `final` until `reset`.
+#
+# ```iyi
+# import std/digest::{Digest, SHA256, SHA1}
+#
+# d = SHA1.new.as(Digest)
+# d.update("ab").update([99_u8])
+# d.hexfinal # => "a9993e364706816aba3e25717850c26c9cd0d89d"
+# d.reset
+# d.update("abc").final == SHA1.hash_bytes("abc") # => true
+# ```
 pub abstract class Digest
   @block : Pointer(UInt8)
   @block_size : Int32
@@ -56,6 +121,7 @@ pub abstract class Digest
   @length : UInt64
   @finished : Bool
 
+  # For a subclass: a digest that compresses *block_size* bytes at a time.
   def initialize(block_size : Int32)
     @block_size = block_size
     @block = Pointer(UInt8).malloc(block_size.to_u64)
@@ -92,14 +158,38 @@ pub abstract class Digest
     @block_size
   end
 
+  # The digest of *data* as lowercase hex.
+  #
+  # ```iyi
+  # import std/digest::{MD5, SHA1, SHA512}
+  #
+  # MD5.hexdigest("abc")      # => "900150983cd24fb0d6963f7d28e17f72"
+  # SHA1.hexdigest("abc")     # => "a9993e364706816aba3e25717850c26c9cd0d89d"
+  # SHA512.hexdigest("").size # => 128
+  # ```
   def self.hexdigest(data : String | Array(UInt8)) : String
     new.update(data).hexfinal
   end
 
+  # The digest of *data* as `digest_size` bytes.
+  #
+  # ```iyi
+  # import std/digest::{SHA256}
+  #
+  # SHA256.hash_bytes("abc")[0, 4] # => [186, 120, 22, 191]
+  # ```
   def self.hash_bytes(data : String | Array(UInt8)) : Array(UInt8)
     new.update(data).final
   end
 
+  # The digest of *data* as bytes, like `hash_bytes`, also taking a
+  # `Slice(UInt8)` (the bytes it views are hashed, without a copy).
+  #
+  # ```iyi
+  # import std/digest::{SHA256}
+  #
+  # SHA256.digest("abc") == SHA256.hash_bytes("abc") # => true
+  # ```
   def self.digest(data : String | Array(UInt8) | Slice(UInt8)) : Array(UInt8)
     d = new
     if data.is_a?(String)
@@ -120,14 +210,21 @@ pub abstract class Digest
     start
   end
 
+  # Adds the bytes of *data* to the message and answers the digest, so
+  # calls chain. Panics after `final` until `reset`.
   def update(data : String) : self
     update(data.to_unsafe, data.bytesize)
   end
 
+  # Adds *data* to the message and answers the digest. Panics after
+  # `final` until `reset`.
   def update(data : Array(UInt8)) : self
     update(data.to_unsafe, data.size)
   end
 
+  # Adds *count* bytes at *data* to the message, without a copy, and
+  # answers the digest. Panics on a negative *count*, and after `final`
+  # until `reset`.
   def update(data : Pointer(UInt8), count : Int32) : self
     raise "#{self.class}: update after final; reset first" if @finished
     raise "#{self.class}: a negative count of bytes: #{count}" if count < 0
@@ -166,12 +263,16 @@ pub abstract class Digest
     @finished = true
   end
 
+  # The digest of everything added since `new` or `reset`, as a new array
+  # of `digest_size` bytes. Panics if called twice without a `reset`.
   def final : Array(UInt8)
     bytes = Array(UInt8).new(digest_size, 0_u8)
     final(bytes)
     bytes
   end
 
+  # The digest as lowercase hex: `final`, written out. Panics if called
+  # twice without a `reset`.
   def hexfinal : String
     DigestUtil.hex(final, digest_size)
   end
@@ -190,6 +291,17 @@ pub abstract class Digest
     take_state(other)
   end
 
+  # A copy of this digest that shares nothing with it: the two go on
+  # separately from the same bytes, so a common prefix is hashed once.
+  #
+  # ```iyi
+  # import std/digest::{SHA256}
+  #
+  # a = SHA256.new.update("a")
+  # b = a.dup
+  # a.update("bc").hexfinal == SHA256.hexdigest("abc") # => true
+  # b.update("x").hexfinal == SHA256.hexdigest("ax")   # => true
+  # ```
   def dup : self
     copy = self.class.new
     copy.copy_from(self)
@@ -234,6 +346,15 @@ pub abstract class Digest
   end
 end
 
+# MD5, RFC 1321: a 16-byte digest. Collisions are cheap to make, so it
+# proves nothing against an attacker; use it only where a format or
+# protocol names it.
+#
+# ```iyi
+# import std/digest::{MD5}
+#
+# MD5.hexdigest("") # => "d41d8cd98f00b204e9800998ecf8427e"
+# ```
 pub class MD5 < Digest
   @h : Pointer(UInt32)
   @w : Pointer(UInt32)
@@ -244,6 +365,7 @@ pub class MD5 < Digest
     super(64)
   end
 
+  # 16.
   def digest_size : Int32
     16
   end
@@ -375,6 +497,15 @@ pub class MD5 < Digest
   end
 end
 
+# SHA-1, RFC 3174: a 20-byte digest. Collisions have been made on
+# purpose; use it only where a format or protocol names it (git object
+# names, old TLS), never for a new signature.
+#
+# ```iyi
+# import std/digest::{SHA1}
+#
+# SHA1.hexdigest("abc") # => "a9993e364706816aba3e25717850c26c9cd0d89d"
+# ```
 pub class SHA1 < Digest
   @h : Pointer(UInt32)
   @w : Pointer(UInt32)
@@ -385,6 +516,7 @@ pub class SHA1 < Digest
     super(64)
   end
 
+  # 20.
   def digest_size : Int32
     20
   end
@@ -451,8 +583,15 @@ pub class SHA1 < Digest
   end
 end
 
-# SHA-256, FIPS 180-4 §6.2. SHA-224 is the same compression from another
-# starting state, its digest the first 28 bytes.
+# SHA-256, FIPS 180-4: a 32-byte digest, and the hash to reach for when
+# nothing else is named.
+#
+# ```iyi
+# import std/digest::{SHA256}
+#
+# SHA256.hexdigest("abc") # => "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+# SHA256.hexdigest("")    # => "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+# ```
 pub class SHA256 < Digest
   @h : Pointer(UInt32)
   @w : Pointer(UInt32)
@@ -463,6 +602,7 @@ pub class SHA256 < Digest
     super(64)
   end
 
+  # 32.
   def digest_size : Int32
     32
   end
@@ -582,7 +722,16 @@ struct SHA256Rounds
   end
 end
 
+# SHA-224, FIPS 180-4: SHA-256 from another starting state, cut to 28
+# bytes.
+#
+# ```iyi
+# import std/digest::{SHA224}
+#
+# SHA224.hexdigest("abc") # => "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7"
+# ```
 pub class SHA224 < SHA256
+  # 28.
   def digest_size : Int32
     28
   end
@@ -601,9 +750,15 @@ pub class SHA224 < SHA256
   end
 end
 
-# SHA-512, FIPS 180-4 §6.4: 64-bit words, 128-byte blocks, 80 rounds.
-# SHA-384 is the same compression from another starting state, its digest
-# the first 48 bytes.
+# SHA-512, FIPS 180-4: a 64-byte digest from 64-bit words, often faster
+# than SHA-256 on a 64-bit machine without SHA instructions.
+#
+# ```iyi
+# import std/digest::{SHA512}
+#
+# SHA512.hexdigest("abc")[0, 32] # => "ddaf35a193617abacc417349ae204131"
+# SHA512.hash_bytes("abc").size  # => 64
+# ```
 pub class SHA512 < Digest
   @h : Pointer(UInt64)
   @w : Pointer(UInt64)
@@ -614,6 +769,7 @@ pub class SHA512 < Digest
     super(128)
   end
 
+  # 64.
   def digest_size : Int32
     64
   end
@@ -735,7 +891,16 @@ struct SHA512Rounds
   end
 end
 
+# SHA-384, FIPS 180-4: SHA-512 from another starting state, cut to 48
+# bytes.
+#
+# ```iyi
+# import std/digest::{SHA384}
+#
+# SHA384.hexdigest("abc")[0, 32] # => "cb00753f45a35e8bb5a03d699ac65007"
+# ```
 pub class SHA384 < SHA512
+  # 48.
   def digest_size : Int32
     48
   end
@@ -889,10 +1054,16 @@ end
 # kept and its padding is replaced. The digest is shorter than the rate
 # in all four, so it is the first bytes of the state after the last
 # block, with no further permutation.
+
+# The SHA-3 hashes of FIPS 202: `SHA3_224`, `SHA3_256`, `SHA3_384`,
+# `SHA3_512`, named by their digest's size. A different design from SHA-2
+# and not affected by length extension; use it where a standard asks for
+# it.
 pub abstract class SHA3 < Digest
   @a : Pointer(UInt64)
   @c : Pointer(UInt64)
 
+  # For a subclass: a sponge that absorbs *rate* bytes at a time.
   def initialize(rate : Int32)
     @a = Pointer(UInt64).malloc(25_u64)
     @c = Pointer(UInt64).malloc(5_u64)
@@ -932,52 +1103,95 @@ pub abstract class SHA3 < Digest
   end
 end
 
+# SHA3-224, FIPS 202: a 28-byte digest.
+#
+# ```iyi
+# import std/digest::{SHA3_224}
+#
+# SHA3_224.hexdigest("abc") # => "e642824c3f8cf24ad09234ee7d3c766fc9a3a5168d0c94ad73b46fdf"
+# ```
 pub class SHA3_224 < SHA3
   def initialize
     super(144)
   end
 
+  # 28.
   def digest_size : Int32
     28
   end
 end
 
+# SHA3-256, FIPS 202: a 32-byte digest.
+#
+# ```iyi
+# import std/digest::{SHA3_256}
+#
+# SHA3_256.hexdigest("abc") # => "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
+# ```
 pub class SHA3_256 < SHA3
   def initialize
     super(200 - 2 * 32)
   end
 
+  # 32.
   def digest_size : Int32
     32
   end
 end
 
+# SHA3-384, FIPS 202: a 48-byte digest.
+#
+# ```iyi
+# import std/digest::{SHA3_384}
+#
+# SHA3_384.hexdigest("abc")[0, 32] # => "ec01498288516fc926459f58e2c6ad8d"
+# ```
 pub class SHA3_384 < SHA3
   def initialize
     super(104)
   end
 
+  # 48.
   def digest_size : Int32
     48
   end
 end
 
+# SHA3-512, FIPS 202: a 64-byte digest.
+#
+# ```iyi
+# import std/digest::{SHA3_512}
+#
+# SHA3_512.hexdigest("abc")[0, 32] # => "b751850b1a57168a5693cd924b6b096e"
+# ```
 pub class SHA3_512 < SHA3
   def initialize
     super(72)
   end
 
+  # 64.
   def digest_size : Int32
     64
   end
 end
 
-# SHAKE128 and SHAKE256, FIPS 202 section 6.2: the sponge at a capacity of
-# 256 and 512 bits, as much output as is asked for. `update` absorbs;
-# the first `read` pads and every `read` squeezes on from where the last
-# stopped, so reads of 3 and 5 bytes are the first 8 bytes of one read.
-# Absorbing after squeezing would be a different function, not more
-# input, and is refused until `reset`.
+# SHAKE128 and SHAKE256, FIPS 202: extendable-output functions, which
+# give as many bytes of output as are asked for.
+#
+# `update` adds input; the first `read` ends the input, and every `read`
+# goes on from where the last stopped, so reads of 3 and 5 bytes are the
+# first 8 bytes of one read. `update` after a `read` panics until `reset`.
+# The output of a shorter request is a prefix of a longer one, so do not
+# use two lengths of one input as if they were independent keys.
+#
+# ```iyi
+# import std/digest::{SHAKE256}
+#
+# s = SHAKE256.new
+# s.update("")
+# s.read(3) + s.read(5) == SHAKE256.hash_bytes("", 8) # => true
+# SHAKE256.hexdigest("", 8)                           # => "46b9dd2b0ba88d13"
+# ```
 pub abstract class Shake
   @a : Pointer(UInt64)
   @c : Pointer(UInt64)
@@ -986,6 +1200,7 @@ pub abstract class Shake
   @fill : Int32
   @squeezing : Bool
 
+  # For a subclass: a sponge that absorbs *rate* bytes at a time.
   def initialize(rate : Int32)
     @rate = rate
     @a = Pointer(UInt64).malloc(25_u64)
@@ -1000,6 +1215,14 @@ pub abstract class Shake
     new.update(data).read(count)
   end
 
+  # *count* bytes of the output for *data*, as lowercase hex (twice
+  # *count* characters).
+  #
+  # ```iyi
+  # import std/digest::{SHAKE128}
+  #
+  # SHAKE128.hexdigest("", 32) # => "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26"
+  # ```
   def self.hexdigest(data : String | Array(UInt8), count : Int32) : String
     DigestUtil.hex(hash_bytes(data, count), count)
   end
@@ -1009,6 +1232,7 @@ pub abstract class Shake
     @rate
   end
 
+  # Back to no input, ready for `update` again.
   def reset : Nil
     i = 0
     while i < 25
@@ -1019,14 +1243,19 @@ pub abstract class Shake
     @squeezing = false
   end
 
+  # Adds the bytes of *data* to the input and answers the function, so
+  # calls chain. Panics after a `read` until `reset`.
   def update(data : String) : self
     update(data.to_unsafe, data.bytesize)
   end
 
+  # Adds *data* to the input. Panics after a `read` until `reset`.
   def update(data : Array(UInt8)) : self
     update(data.to_unsafe, data.size)
   end
 
+  # Adds *count* bytes at *data* to the input, without a copy. Panics on a
+  # negative *count*, and after a `read` until `reset`.
   def update(data : Pointer(UInt8), count : Int32) : self
     raise "#{self.class}: update after read; reset first" if @squeezing
     raise "#{self.class}: a negative count of bytes: #{count}" if count < 0
@@ -1073,6 +1302,8 @@ pub abstract class Shake
     end
   end
 
+  # The next *count* bytes of output, as a new array. Panics on a negative
+  # *count*.
   def read(count : Int32) : Array(UInt8)
     raise "#{self.class}: a negative count of bytes to read: #{count}" if count < 0
     bytes = Array(UInt8).new(count, 0_u8)
@@ -1081,12 +1312,14 @@ pub abstract class Shake
   end
 end
 
+# SHAKE128, FIPS 202: 128-bit security when at least 32 bytes are read.
 pub class SHAKE128 < Shake
   def initialize
     super(168)
   end
 end
 
+# SHAKE256, FIPS 202: 256-bit security when at least 64 bytes are read.
 pub class SHAKE256 < Shake
   def initialize
     super(136)
@@ -1099,7 +1332,23 @@ end
 # before and after done inside, so 0 is the start (the CRC-32 of nothing)
 # and `update(update(0, a), b)` is the CRC-32 of *a* then *b*, the same
 # number `checksum` answers for the two joined.
+
+# CRC-32 as zlib, gzip, PNG and zip compute it (ISO 3309): a checksum
+# against accidental damage, not against an attacker.
+#
+# `checksum(data)` is the CRC-32 of *data*. `update(crc, data, count)`
+# goes on from a CRC-32 already taken, as zlib's `crc32` does: 0 is the
+# start, and `update` of *b* from the checksum of *a* is the checksum of
+# *a* then *b*.
+#
+# ```iyi
+# import std/digest::{CRC32}
+#
+# CRC32.checksum("123456789")  # => 3421780262
+# CRC32.hexdigest("123456789") # => "cbf43926"
+# ```
 pub struct CRC32
+  # The CRC-32 of *data*.
   def self.checksum(data : String) : UInt32
     update(0_u32, data.to_unsafe, data.bytesize)
   end
@@ -1107,6 +1356,11 @@ pub struct CRC32
   # Eight bytes a step through eight tables (slicing-by-8), where it had
   # been one bit a step: twenty megabytes took 105 ms, which was most of
   # what `Gzip.decompress` spent, the inflating itself taking 30.
+
+  # The CRC-32 of the bytes whose checksum is *crc*, followed by *count*
+  # bytes at *data*. *crc* of 0 starts from nothing. Panics on a negative
+  # *count*. Takes raw memory, so the caller's module must be marked
+  # `@[Unsafe]`; `checksum` is the safe form.
   def self.update(crc : UInt32, data : Pointer(UInt8), count : Int32) : UInt32
     raise "CRC32: a negative count of bytes: #{count}" if count < 0
     t = tables
@@ -1164,6 +1418,8 @@ pub struct CRC32
     t
   end
 
+  # The CRC-32 of *data* as eight lowercase hex digits, most significant
+  # first.
   def self.hexdigest(data : String) : String
     DigestUtil.hex_u32(checksum(data))
   end
@@ -1172,11 +1428,25 @@ end
 # The same convention as `CRC32`: `update(sum, data, count)` goes on from a
 # finished Adler-32, and 1 is the start (the Adler-32 of nothing), as in
 # zlib's `adler32(adler, buf, len)`.
+
+# Adler-32, RFC 1950: the checksum of a zlib stream. Faster than CRC-32
+# and weaker on short inputs; against accidental damage only.
+#
+# ```iyi
+# import std/digest::{Adler32}
+#
+# Adler32.checksum("Wikipedia")  # => 300286872
+# Adler32.hexdigest("Wikipedia") # => "11e60398"
+# ```
 pub struct Adler32
+  # The Adler-32 of *data*; 1 for no bytes.
   def self.checksum(data : String) : UInt32
     update(1_u32, data.to_unsafe, data.bytesize)
   end
 
+  # The Adler-32 of the bytes whose checksum is *sum*, followed by *count*
+  # bytes at *data*. *sum* of 1 starts from nothing. Panics on a negative
+  # *count*.
   def self.update(sum : UInt32, data : Pointer(UInt8), count : Int32) : UInt32
     raise "Adler32: a negative count of bytes: #{count}" if count < 0
     a = (sum & 0xffff_u32) % 65521_u32
@@ -1199,6 +1469,7 @@ pub struct Adler32
     (b << 16) | a
   end
 
+  # The Adler-32 of *data* as eight lowercase hex digits.
   def self.hexdigest(data : String) : String
     DigestUtil.hex_u32(checksum(data))
   end
@@ -1212,7 +1483,21 @@ end
 # CRC-64 of nothing), and `hexdigest` writes the number most significant
 # digit first, as `xz --robot --list` does; the stream stores it
 # little-endian.
+
+# CRC-64 as the xz format checks a block (CRC-64/XZ, ECMA-182's
+# polynomial): a checksum against accidental damage, not an attacker.
+#
+# The same calls as `CRC32`: `checksum`, `hexdigest`, and `update` going
+# on from a checksum already taken, 0 being the start.
+#
+# ```iyi
+# import std/digest::{CRC64}
+#
+# CRC64.hexdigest("123456789") # => "995dc9bbdf1939fa"
+# CRC64.checksum("")           # => 0
+# ```
 pub struct CRC64
+  # The CRC-64 of *data*.
   def self.checksum(data : String) : UInt64
     update(0_u64, data.to_unsafe, data.bytesize)
   end
@@ -1221,6 +1506,10 @@ pub struct CRC64
   # loaded as one little-endian word, xored into the checksum, and each
   # of the eight looked up in the table for how many bytes of zeros
   # follow it in the step.
+
+  # The CRC-64 of the bytes whose checksum is *crc*, followed by *count*
+  # bytes at *data*. *crc* of 0 starts from nothing. Panics on a negative
+  # *count*.
   def self.update(crc : UInt64, data : Pointer(UInt8), count : Int32) : UInt64
     raise "CRC64: a negative count of bytes: #{count}" if count < 0
     t = tables
@@ -1279,6 +1568,8 @@ pub struct CRC64
     t
   end
 
+  # The CRC-64 of *data* as sixteen lowercase hex digits, most significant
+  # first, as `xz --list` prints it.
   def self.hexdigest(data : String) : String
     sum = checksum(data)
     DigestUtil.hex_u32(sum.unsafe_shr(32).to_u32) + DigestUtil.hex_u32((sum & 0xffffffff_u64).to_u32)
@@ -1298,6 +1589,25 @@ end
 # asked midway and the hash go on. `hexdigest` is xxhash's canonical form,
 # most significant byte first. A word of the message is loaded as one
 # little-endian load, which is what every target iyi builds for is.
+
+# XXH64, the 64-bit xxHash: a very fast hash for checksums and hash
+# tables, and the hash whose low 32 bits check a Zstandard frame. Not
+# cryptographic: anyone can make two inputs that collide.
+#
+# `checksum(data, seed)` hashes one piece. `new(seed)`, then `update` as
+# the data arrives, then `digest`, hashes it in pieces; `digest` leaves
+# the state as it was, so it can be asked midway and the hash go on.
+#
+# ```iyi
+# import std/digest::{XXH64}
+#
+# XXH64.hexdigest("") # => "ef46db3751d8e999"
+# h = XXH64.new
+# h.update("ab")
+# h.update("c")
+# h.digest == XXH64.checksum("abc")                     # => true
+# XXH64.checksum("abc", 1_u64) == XXH64.checksum("abc") # => false
+# ```
 pub class XXH64
   P1 = 0x9E3779B185EBCA87_u64
   P2 = 0xC2B2AE3D27D4EB4F_u64
@@ -1315,6 +1625,8 @@ pub class XXH64
   @stripe : Pointer(UInt8)
   @fill : Int32
 
+  # A hash of no bytes yet under *seed*. Different seeds give unrelated
+  # hashes of the same data.
   def initialize(seed : UInt64 = 0_u64)
     @seed = seed
     @v1 = 0_u64
@@ -1327,12 +1639,15 @@ pub class XXH64
     reset
   end
 
+  # The XXH64 of *data* under *seed*.
   def self.checksum(data : String, seed : UInt64 = 0_u64) : UInt64
     h = new(seed)
     h.update(data.to_unsafe, data.bytesize)
     h.digest
   end
 
+  # The XXH64 of *data* under *seed* as sixteen lowercase hex digits, most
+  # significant first, xxhash's canonical form.
   def self.hexdigest(data : String, seed : UInt64 = 0_u64) : String
     sum = checksum(data, seed)
     DigestUtil.hex_u32(sum.unsafe_shr(32).to_u32) + DigestUtil.hex_u32((sum & 0xffffffff_u64).to_u32)
@@ -1348,10 +1663,13 @@ pub class XXH64
     @fill = 0
   end
 
+  # Adds the bytes of *data*.
   def update(data : String) : Nil
     update(data.to_unsafe, data.bytesize)
   end
 
+  # Adds *count* bytes at *data*, without a copy. Panics on a negative
+  # *count*.
   def update(data : Pointer(UInt8), count : Int32) : Nil
     raise "XXH64: a negative count of bytes: #{count}" if count < 0
     @total = @total &+ count.to_u64
@@ -1434,14 +1752,19 @@ pub class XXH64
     @v4 = XXH64.round(@v4, (p + 24_i64).as(Pointer(UInt64)).value)
   end
 
+  # One XXH64 round of *input* into the accumulator *acc*: a step of the
+  # hash, public for no caller's use, not a hash on its own.
   def self.round(acc : UInt64, input : UInt64) : UInt64
     rotl(acc &+ input &* P2, 31) &* P1
   end
 
+  # XXH64's merge of the lane *v* into *acc*: a step of the hash, not a
+  # hash on its own.
   def self.merge(acc : UInt64, v : UInt64) : UInt64
     (acc ^ round(0_u64, v)) &* P1 &+ P4
   end
 
+  # *x* rotated left by *n* bits, *n* from 1 to 63.
   def self.rotl(x : UInt64, n : Int32) : UInt64
     x.unsafe_shl(n) | x.unsafe_shr(64 - n)
   end
@@ -1582,6 +1905,21 @@ end
 # It hides one value from one compiler. It does not make the arithmetic
 # around it constant-time, and it says nothing of what runs the code
 # afterwards: a wasm32 module is compiled again by its engine.
+
+# A value handed back as one the optimiser knows nothing about, for code
+# that must pick by a secret without a branch or a secret-dependent load.
+#
+# A mask made from a secret is 0 or all ones; passing it through `u64` or
+# `u8` before `(a & mask) | (b & ~mask)` keeps the compiler from turning
+# that into a branch or a choice of address. It hides one value from one
+# compiler: it does not make the arithmetic around it constant-time.
+#
+# ```iyi
+# import std/digest::{ValueBarrier}
+#
+# mask = ValueBarrier.u64(0_u64 &- 1_u64)
+# (5_u64 & mask) | (9_u64 & ~mask) # => 5
+# ```
 pub struct ValueBarrier
   # *x*, unchanged.
   @[AlwaysInline]

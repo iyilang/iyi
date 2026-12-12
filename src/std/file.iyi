@@ -1,14 +1,65 @@
+# Files beyond reading and writing: what is at a path (`File.info`),
+# permissions, links, renames, temporary files, seeking and locking an
+# open file, and `open?`, `read?` and `write?`, which answer a refusal
+# as an `IOError` value instead of panicking.
+#
+# ```iyi
+# import std/file::{File, IOError}
+# import std/dir::{Dir}
+#
+# path = File.join(Dir.tempdir, "iyi-doc-file.txt")
+# File.write(path, "hello\nworld\n")
+# File.read_lines(path) # => ["hello", "world"]
+# File.info(path).size  # => 12
+# File.extname(path)    # => ".txt"
+#
+# missing = File.read?(File.join(Dir.tempdir, "iyi-doc-missing"))
+# missing.is_a?(IOError) && missing.not_found? # => true
+# File.delete(path)
+# ```
+#
+# * `File.info`, `File.info?`: size, kind, permissions, times, owner;
+#   `File.file?`, `File.directory?`, `File.symlink?`, `File.readable?`
+#   and the other questions;
+# * `File.open?`, `File.read?`, `File.write?`: the prelude's `open`,
+#   `read` and `write` answering an `IOError` value;
+# * `File.rename`, `File.link`, `File.symlink`, `File.readlink`,
+#   `File.real_path`, `File.chmod`, `File.chown`, `File.truncate`,
+#   `File.touch`: change the file system;
+# * `File.tempfile`, `File.open_new?`, `File.rename_new?`,
+#   `File.fsync_directory?`: write a file safely, so a crash or another
+#   user cannot leave a half-written or planted one;
+# * `File.join`, `File.basename`, `File.dirname`, `File.extname`,
+#   `File.expand_path`, `File.match?`: path text, through std/path;
+# * on an open file: `seek`, `pos`, and advisory locks (`flock_exclusive`,
+#   `flock_shared`, `try_flock_*`).
+#
+# How it fails: the `?` forms answer an `IOError`, whose `not_found?`,
+# `denied?`, `exists?` and `full?` say why (and `message` says it in
+# words); `info?` answers nil. Everything else panics when the platform
+# refuses, with a message naming the path - on Windows with Windows' own
+# reason. Use the `?` form for anything a user or another program
+# controls.
+#
+# Platforms differ: Windows has no POSIX permission bits (only read-only,
+# which `chmod` sets from the owner's write bit), no numeric owners
+# (`chown` does nothing there), and makes links only with Developer Mode
+# or administrator rights; its locks are mandatory where POSIX `flock` is
+# advisory. Paths there may use `/` or `\`, be longer than `MAX_PATH` and
+# hold any Unicode name. For whole trees, see std/file_utils; for
+# directories, std/dir.
+
+@[Unsafe("file metadata, permissions, links, temp files, seeking and locks are reached through the platform's raw calls with C path strings and struct buffers")]
+module std/file
+
+import std/path::{Path}
+
 # File: comprehensive file operations, metadata inspection, and manipulation.
 #
 # Extends the prelude's core File with File::Info, File::Type, File::Permissions,
 # path queries, permissions, timestamps, symlinks, and iteration without external C libraries,
 # and with `open?`, `read?` and `write?`, which answer what the system refuses as an
 # `IOError` where the prelude's `open`, `read` and `write` panic.
-
-@[Unsafe("file metadata, permissions, links, temp files, seeking and locks are reached through the platform's raw calls with C path strings and struct buffers")]
-module std/file
-
-import std/path::{Path}
 
 {% if flag?(:darwin) %}
   lib LibC
@@ -174,9 +225,17 @@ import std/path::{Path}
   # back as the negative errno the kernel answers, which every caller
   # here reads as "not zero". `realpath` is a walk over `readlinkat` and
   # `newfstatat`, since libc's is a library function and not a call.
+
+  # The Linux system calls behind `File`, shaped like the C library's file
+  # functions, each answering 0 or a negative errno. Internal to std/file
+  # and std/dir: call `File` instead.
   pub struct LibC
+    # A time as whole seconds and nanoseconds since the Unix epoch, as the
+    # kernel's `struct timespec` holds it.
     pub struct Timespec
+      # Whole seconds since the Unix epoch.
       getter tv_sec : Int64
+      # Nanoseconds past `tv_sec`.
       getter tv_nsec : Int64
 
       def initialize
@@ -187,23 +246,43 @@ import std/path::{Path}
 
     {% if flag?(:aarch64) %}
       # asm-generic `struct stat`, 128 bytes.
+      #
+      # What the kernel's `stat` call fills in for a file. The fields are named
+      # as the kernel names them.
       pub struct Stat
+        # The device the file is on.
         getter st_dev : UInt64
+        # The inode number: with `st_dev`, the file's identity.
         getter st_ino : UInt64
+        # The file type and permission bits.
         getter st_mode : Int32
+        # How many hard links name the file.
         getter st_nlink : Int32
+        # The owner's user id.
         getter st_uid : Int32
+        # The group id.
         getter st_gid : Int32
+        # The device number, for a device file.
         getter st_rdev : UInt64
+        # Padding, unused.
         getter st_pad1 : UInt64
+        # The size in bytes.
         getter st_size : Int64
+        # The preferred size for reads and writes.
         getter st_blksize : Int32
+        # Padding, unused.
         getter st_pad2 : Int32
+        # The 512-byte blocks allocated.
         getter st_blocks : Int64
+        # The last access.
         getter st_atime : Timespec
+        # The last change to the contents.
         getter st_mtime : Timespec
+        # The last change to the metadata.
         getter st_ctime : Timespec
+        # Reserved, unused.
         getter st_unused0 : Int32
+        # Reserved, unused.
         getter st_unused1 : Int32
 
       def initialize
@@ -228,23 +307,43 @@ import std/path::{Path}
       end
     {% else %}
       # x86_64 `struct stat`, 144 bytes, the layout glibc shares with the kernel.
+      #
+      # What the kernel's `stat` call fills in for a file. The fields are named
+      # as the kernel names them.
       pub struct Stat
+        # The device the file is on.
         getter st_dev : UInt64
+        # The inode number: with `st_dev`, the file's identity.
         getter st_ino : UInt64
+        # How many hard links name the file.
         getter st_nlink : UInt64
+        # The file type and permission bits.
         getter st_mode : Int32
+        # The owner's user id.
         getter st_uid : Int32
+        # The group id.
         getter st_gid : Int32
+        # Padding, unused.
         getter st_pad0 : Int32
+        # The device number, for a device file.
         getter st_rdev : UInt64
+        # The size in bytes.
         getter st_size : Int64
+        # The preferred size for reads and writes.
         getter st_blksize : Int64
+        # The 512-byte blocks allocated.
         getter st_blocks : Int64
+        # The last access.
         getter st_atime : Timespec
+        # The last change to the contents.
         getter st_mtime : Timespec
+        # The last change to the metadata.
         getter st_ctime : Timespec
+        # Reserved, unused.
         getter st_reserved0 : Int64
+        # Reserved, unused.
         getter st_reserved1 : Int64
+        # Reserved, unused.
         getter st_reserved2 : Int64
 
       def initialize
@@ -272,6 +371,8 @@ import std/path::{Path}
     AT_FDCWD           =  -100_i64
     AT_SYMLINK_NOFOLLOW = 0x100_i64
 
+    # Makes Linux system call *number* with up to five arguments and answers
+    # the kernel's result: a negative errno on failure.
     @[Effect(:primitive)]
     def self.sys(number : Int64, a : Int64, b : Int64, c : Int64, d : Int64 = 0_i64, e : Int64 = 0_i64) : Int64
       result = uninitialized Int64
@@ -332,56 +433,72 @@ import std/path::{Path}
       SYS_RENAMEAT2  = 276_i64
     {% end %}
 
+    # Fills *buf* for the file at the C string *path*, following links.
     def self.stat(path : UInt8*, buf : Stat*) : Int32
       sys(SYS_NEWFSTATAT, AT_FDCWD, path.address.to_i64, buf.address.to_i64, 0_i64).to_i32
     end
 
+    # Fills *buf* for *path* itself, not following a final link.
     def self.lstat(path : UInt8*, buf : Stat*) : Int32
       sys(SYS_NEWFSTATAT, AT_FDCWD, path.address.to_i64, buf.address.to_i64, AT_SYMLINK_NOFOLLOW).to_i32
     end
 
+    # Fills *buf* for the open descriptor *fd*.
     def self.fstat(fd : Int32, buf : Stat*) : Int32
       sys(SYS_FSTAT, fd.to_i64, buf.address.to_i64, 0_i64).to_i32
     end
 
+    # Renames *oldpath* to *newpath*, replacing what is there.
     def self.rename(oldpath : UInt8*, newpath : UInt8*) : Int32
       sys(SYS_RENAMEAT, AT_FDCWD, oldpath.address.to_i64, AT_FDCWD, newpath.address.to_i64).to_i32
     end
 
+    # Makes *newpath* a hard link to *oldpath*.
     def self.link(oldpath : UInt8*, newpath : UInt8*) : Int32
       sys(SYS_LINKAT, AT_FDCWD, oldpath.address.to_i64, AT_FDCWD, newpath.address.to_i64, 0_i64).to_i32
     end
 
+    # Makes *linkpath* a symbolic link whose text is *target*.
     def self.symlink(target : UInt8*, linkpath : UInt8*) : Int32
       sys(SYS_SYMLINKAT, target.address.to_i64, AT_FDCWD, linkpath.address.to_i64).to_i32
     end
 
+    # Copies the link text of *path* into *buf*, at most *bufsiz* bytes and
+    # not terminated, and answers how many.
     def self.readlink(path : UInt8*, buf : UInt8*, bufsiz : UInt64) : Int64
       sys(SYS_READLINKAT, AT_FDCWD, path.address.to_i64, buf.address.to_i64, bufsiz.to_i64)
     end
 
+    # Sets the permission bits of *path* to *mode*.
     def self.chmod(path : UInt8*, mode : Int32) : Int32
       sys(SYS_FCHMODAT, AT_FDCWD, path.address.to_i64, mode.to_i64).to_i32
     end
 
+    # Sets the owner and group of *path*; -1 leaves one unchanged.
     def self.chown(path : UInt8*, owner : Int32, group : Int32) : Int32
       sys(SYS_FCHOWNAT, AT_FDCWD, path.address.to_i64, owner.to_i64, group.to_i64, 0_i64).to_i32
     end
 
+    # Cuts or extends the file at *path* to *length* bytes.
     def self.truncate(path : UInt8*, length : Int64) : Int32
       sys(SYS_TRUNCATE, path.address.to_i64, length, 0_i64).to_i32
     end
 
+    # Cuts or extends the open file *fd* to *length* bytes.
     def self.ftruncate(fd : Int32, length : Int64) : Int32
       sys(SYS_FTRUNCATE, fd.to_i64, length, 0_i64).to_i32
     end
 
+    # Whether the real user may access *path* as *mode* asks (4 read, 2
+    # write, 1 execute, 0 exists): 0 when so.
     def self.access(path : UInt8*, mode : Int32) : Int32
       sys(SYS_FACCESSAT, AT_FDCWD, path.address.to_i64, mode.to_i64).to_i32
     end
 
     # *sec* 0 is "now" (a null timespec, as utimensat documents). Otherwise
     # atime and mtime are both that Unix second.
+    #
+    # Sets the access and modification times of *path*.
     def self.utimensat(path : UInt8*, sec : Int64) : Int32
       if sec == 0_i64
         sys(SYS_UTIMENSAT, AT_FDCWD, path.address.to_i64, 0_i64, 0_i64).to_i32
@@ -548,6 +665,14 @@ class ::File
   # whose `write?`, `flush?` and `close?` answer a refused write too. A
   # mode it does not know and a path with a NUL in it never reach the
   # system; they are the program's mistake and panic, as `open` does.
+  #
+  #
+  # ```iyi
+  # import std/file::{File, IOError}
+  #
+  # opened = File.open?("/no/such/iyi-doc/file")
+  # opened.is_a?(IOError) && opened.not_found? # => true
+  # ```
   def self.open?(path : String, mode : String = "r", buffer_size : Int32 = 4096, perm : Int32 = 0o644) : Std::File::FileIO | Std::File::IOError
     flags = open_flags(mode)
     fd = __iyi_open_file(c_path(path), flags & 1 != 0, flags & 2 != 0, flags & 4 != 0, flags & 8 != 0, flags & 16 != 0, perm)
@@ -557,6 +682,14 @@ class ::File
 
   # `read`, with a path that will not open or a read the system refuses -
   # a directory, on POSIX - answered rather than raised.
+  #
+  #
+  # ```iyi
+  # import std/file::{File, IOError}
+  #
+  # text = File.read?("/no/such/iyi-doc/file")
+  # text.as(IOError).message # => "cannot read /no/such/iyi-doc/file: no such file or directory"
+  # ```
   def self.read?(path : String) : String | Std::File::IOError
     fd = __iyi_open_read(c_path(path))
     return Std::File::IOError.last("read", path, fd) if fd < 0_i64
@@ -571,6 +704,13 @@ class ::File
   # `write`, with a file that will not open or a write the system refuses
   # - a full disk - answered rather than raised. The file is closed either
   # way.
+  #
+  #
+  # ```iyi
+  # import std/file::{File, IOError}
+  #
+  # File.write?("/no/such/iyi-doc/dir/f", "x").is_a?(IOError) # => true
+  # ```
   def self.write?(path : String, contents : String) : Nil | Std::File::IOError
     io = open?(path, "w")
     return Std::File::IOError.new("write", path, io.code) if io.is_a?(Std::File::IOError)
@@ -579,6 +719,10 @@ class ::File
     refused.nil? ? closing : refused
   end
 
+  # What kind of thing a path names, as `File.info` reports it. `Unknown`
+  # is anything else the platform has. Windows reports only `File`,
+  # `Directory`, `Symlink` and, for a DOS device such as `NUL`,
+  # `CharacterDevice`.
   enum Type : UInt8
     File            = 0
     Directory       = 1
@@ -589,85 +733,120 @@ class ::File
     BlockDevice     = 6
     Unknown         = 7
 
+    # Whether this is a regular file.
     def file? : Bool
       value == 0_u8
     end
 
+    # Whether this is a directory.
     def directory? : Bool
       value == 1_u8
     end
 
+    # Whether this is a symbolic link (on Windows, also a junction).
     def symlink? : Bool
       value == 2_u8
     end
 
+    # Whether this is a Unix domain socket.
     def socket? : Bool
       value == 3_u8
     end
 
+    # Whether this is a named pipe (FIFO).
     def pipe? : Bool
       value == 4_u8
     end
 
+    # Whether this is a character device, such as `/dev/null`.
     def character_device? : Bool
       value == 5_u8
     end
 
+    # Whether this is a block device, such as a disk.
     def block_device? : Bool
       value == 6_u8
     end
 
+    # Whether this is a character or block device.
     def device? : Bool
       character_device? || block_device?
     end
   end
 
+  # The nine POSIX permission bits, `rwxrwxrwx`, of owner, group and
+  # others. On Windows, which has no such bits, `File.info` makes them up:
+  # 0o644 for a file and 0o755 for a directory, with the write bits cleared
+  # when the file is read-only.
+  #
+  # ```iyi
+  # import std/file::{File}
+  #
+  # perms = File::Permissions.new(0o754)
+  # perms.to_s           # => "rwxr-xr--"
+  # perms.group_execute? # => true
+  # perms.other_write?   # => false
+  # ```
   struct Permissions
+    # The bits as a number, such as `0o644`.
     getter value : Int32
 
+    # Permissions holding the bits of *value*; only the low nine bits are
+    # read by the questions below.
     def initialize(@value : Int32)
     end
 
+    # The bits as a number, as `value`.
     def to_i : Int32
       @value
     end
 
+    # Whether the owner may read (0o400).
     def owner_read? : Bool
       (@value & 0o400) != 0
     end
 
+    # Whether the owner may write (0o200).
     def owner_write? : Bool
       (@value & 0o200) != 0
     end
 
+    # Whether the owner may execute, or search a directory (0o100).
     def owner_execute? : Bool
       (@value & 0o100) != 0
     end
 
+    # Whether the group may read (0o040).
     def group_read? : Bool
       (@value & 0o040) != 0
     end
 
+    # Whether the group may write (0o020).
     def group_write? : Bool
       (@value & 0o020) != 0
     end
 
+    # Whether the group may execute (0o010).
     def group_execute? : Bool
       (@value & 0o010) != 0
     end
 
+    # Whether others may read (0o004).
     def other_read? : Bool
       (@value & 0o004) != 0
     end
 
+    # Whether others may write (0o002).
     def other_write? : Bool
       (@value & 0o002) != 0
     end
 
+    # Whether others may execute (0o001).
     def other_execute? : Bool
       (@value & 0o001) != 0
     end
 
+    # Writes the bits to *io* as `ls -l` shows them, `rw-r--r--`.
     def to_s(io : IO) : Nil
       io.write(owner_read? ? "r" : "-")
       io.write(owner_write? ? "w" : "-")
@@ -680,6 +859,7 @@ class ::File
       io.write(other_execute? ? "x" : "-")
     end
 
+    # The bits as `ls -l` shows them: `rw-r--r--` for 0o644.
     def to_s : String
       res = ""
       res = res + (owner_read? ? "r" : "-")
@@ -695,66 +875,111 @@ class ::File
     end
   end
 
+  # The set-user-id, set-group-id and sticky bits of a file's mode. Always
+  # empty on Windows.
   struct Flags
+    # The bits: 1 set-user-id, 2 set-group-id, 4 sticky.
     getter value : Int32
 
+    # Flags holding *value*'s bits: 1 set-user-id, 2 set-group-id, 4 sticky.
     def initialize(@value : Int32 = 0)
     end
 
+    # Whether the file runs as its owner (set-user-id).
     def set_user? : Bool
       (@value & 1) != 0
     end
 
+    # Whether the file runs as its group (set-group-id).
     def set_group? : Bool
       (@value & 2) != 0
     end
 
+    # Whether the sticky bit is set: in a directory, only an entry's owner
+    # may remove or rename it.
     def sticky? : Bool
       (@value & 4) != 0
     end
   end
 
+  # What `File.info` learns about a path: its size, kind, permissions,
+  # modification time, owner and identity.
+  #
+  # ```iyi
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # path = File.join(Dir.tempdir, "iyi-doc-info.txt")
+  # File.write(path, "hello")
+  # info = File.info(path)
+  # info.size       # => 5
+  # info.file?      # => true
+  # info.directory? # => false
+  # File.delete(path)
+  # ```
   struct Info
+    # The size in bytes. For a directory, what the platform reports.
     getter size : Int64
+    # The permission bits.
     getter permissions : Permissions
+    # What kind of thing the path names.
     getter type : Type
+    # The set-user-id, set-group-id and sticky bits.
     getter flags : Flags
+    # When the contents last changed, in whole seconds since the Unix epoch.
     @[Effect(:clock)]
     def modification_time : Int64
       @modification_time
     end
 
+    # The owner's user id in decimal; `"0"` on Windows, which has none.
     getter owner_id : String
+    # The group id in decimal; `"0"` on Windows.
     getter group_id : String
+    # The device the file is on (the volume serial number on Windows); with
+    # `ino`, its identity. 0 when unknown.
     getter dev : Int64
+    # The file's number on its device (the file index on Windows); 0 when
+    # unknown, as for a Windows file another process holds open exclusively.
     getter ino : UInt64
 
+    # An `Info` from its fields, as given. `File.info` makes these; a program
+    # rarely needs to.
     def initialize(@size : Int64, @permissions : Permissions, @type : Type,
                    @flags : Flags, @modification_time : Int64,
                    @owner_id : String, @group_id : String,
                    @dev : Int64 = 0_i64, @ino : UInt64 = 0_u64)
     end
 
+    # Whether the path is a regular file.
     def file? : Bool
       @type.file?
     end
 
+    # Whether the path is a directory.
     def directory? : Bool
       @type.directory?
     end
 
+    # Whether the path is a symbolic link; only an `Info` read with
+    # `follow_symlinks: false` can say so.
     def symlink? : Bool
       @type.symlink?
     end
 
+    # Whether the owner's read bit is set. This reads the bits alone, for the
+    # owner whoever is asking; `File.readable?` asks whether this process may.
     def readable? : Bool
       @permissions.owner_read?
     end
 
+    # Whether the owner's write bit is set; see `readable?`. `File.writable?`
+    # asks whether this process may.
     def writable? : Bool
       @permissions.owner_write?
     end
 
+    # Whether the owner's execute bit is set; see `readable?`.
     def executable? : Bool
       @permissions.owner_execute?
     end
@@ -762,11 +987,19 @@ class ::File
     # An identity of 0 is none: Windows answers a path it could not open
     # with the attributes alone (`info?`), and two such files - different
     # sizes, different contents - were the same file.
+
+    # Whether this and *other* describe the same file: same device and same
+    # number, as two hard links or a link and its target do. False when the
+    # identity is unknown (0).
     def same_file?(other : Info) : Bool
       @ino != 0_u64 && @dev == other.dev && @ino == other.ino
     end
   end
 
+  # What the file system knows about *path*. A link is followed unless
+  # *follow_symlinks* is false, and then the link itself is described.
+  # Panics with "File not found" when there is nothing there or it cannot
+  # be examined; use `info?` for nil instead.
   def self.info(path : String | Path, follow_symlinks : Bool = true) : Info
     res = info?(path, follow_symlinks)
     if res
@@ -776,6 +1009,16 @@ class ::File
     end
   end
 
+  # What the file system knows about *path*, or nil when there is nothing
+  # there, it cannot be examined, or (following links) it is a link to
+  # nothing.
+  #
+  # ```iyi
+  # import std/file::{File}
+  #
+  # File.info?("/no/such/iyi-doc/file") # => nil
+  # File.info?("/").nil?                # => false
+  # ```
   @[Effect(:file_stat)]
   def self.info?(path : String | Path, follow_symlinks : Bool = true) : Info?
     p = path.to_s
@@ -977,20 +1220,28 @@ class ::File
     {% end %}
   end
 
+  # The size of *path* in bytes, following links. Panics when there is
+  # nothing there.
   def self.size(path : String | Path) : Int64
     info(path).size
   end
 
+  # Whether *path* is a regular file, following links; false when nothing
+  # is there.
   def self.file?(path : String | Path) : Bool
     inf = info?(path)
     inf ? inf.file? : false
   end
 
+  # Whether *path* is a directory, following links; false when nothing is
+  # there.
   def self.directory?(path : String | Path) : Bool
     inf = info?(path)
     inf ? inf.directory? : false
   end
 
+  # Whether *path* itself is a symbolic link (on Windows also a junction),
+  # whatever it points at.
   def self.symlink?(path : String | Path) : Bool
     inf = info?(path, follow_symlinks: false)
     inf ? inf.symlink? : false
@@ -1034,6 +1285,9 @@ class ::File
     end
   {% end %}
 
+  # Whether this process may read *path*. POSIX asks the kernel (`access`)
+  # for the real user; Windows opens the file to see, so access rules are
+  # heeded.
   @[Effect(:file_stat)]
   def self.readable?(path : String | Path) : Bool
     {% if flag?(:darwin) || flag?(:linux) %}
@@ -1049,6 +1303,7 @@ class ::File
     {% end %}
   end
 
+  # Whether this process may write *path*, asked as `readable?` asks.
   @[Effect(:file_stat)]
   def self.writable?(path : String | Path) : Bool
     {% if flag?(:darwin) || flag?(:linux) %}
@@ -1068,6 +1323,12 @@ class ::File
   # and `CreateProcess`'s search go by - and a directory is searchable
   # when it can be read. `cmd.exe` answered false: the made-up mode gave
   # the execute bit to directories alone.
+
+  # Whether this process may run *path*, or search it when a directory. On
+  # POSIX that is the kernel's execute permission. On Windows a file runs
+  # by its extension: it is executable when its extension is one of
+  # `PATHEXT`'s (`.COM;.EXE;.BAT;.CMD` when unset) and it can be read; a
+  # directory is searchable when it can be read.
   def self.executable?(path : String | Path) : Bool
     {% if flag?(:darwin) || flag?(:linux) %}
       Std::File::LibC.access(sys_path(path.to_s), 1) == 0
@@ -1085,11 +1346,15 @@ class ::File
     {% end %}
   end
 
+  # Whether *path* has a size of 0; false when nothing is there.
   def self.empty?(path : String | Path) : Bool
     inf = info?(path)
     inf ? inf.size == 0_i64 : false
   end
 
+  # Whether *path1* and *path2* are the same file, following links: one
+  # file under two names, a link and its target. False when either is
+  # missing.
   def self.same?(path1 : String | Path, path2 : String | Path) : Bool
     i1 = info?(path1)
     i2 = info?(path2)
@@ -1097,6 +1362,9 @@ class ::File
     i1.same_file?(i2)
   end
 
+  # Whether *path1* and *path2* are regular files with the same bytes.
+  # Both files are read whole into memory; `FileUtils.compare_file` in
+  # std/file_utils reads them a piece at a time.
   def self.same_content?(path1 : String | Path, path2 : String | Path) : Bool
     p1 = path1.to_s
     p2 = path2.to_s
@@ -1118,6 +1386,21 @@ class ::File
   # `Int64` second and an `Int32` microsecond padded to eight, so four
   # `Int64` slots are the two structures and the odd slots are the
   # microseconds, zero.
+
+  # Sets the access and modification times of *path* to *time*, a Unix
+  # second, or to now when *time* is 0; an empty file is made first when
+  # nothing is there. Panics when the times cannot be set, and on Windows
+  # for a *time* outside 1601 to 30828.
+  #
+  # ```iyi
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # path = File.join(Dir.tempdir, "iyi-doc-touch")
+  # File.touch(path, 1_000_000_000)
+  # File.info(path).modification_time # => 1000000000
+  # File.delete(path)
+  # ```
   @[Effect(:file_write, :touch)]
   def self.touch(path : String | Path, time : Int64 = 0_i64) : Nil
     p = path.to_s
@@ -1181,6 +1464,8 @@ class ::File
     {% end %}
   end
 
+  # Touches *path* as `touch` does and answers true. It does not answer
+  # false today: where `touch` panics, this panics too.
   def self.touch?(path : String | Path, time : Int64 = 0_i64) : Bool
     touch(path, time)
     true
@@ -1231,6 +1516,26 @@ class ::File
     end
   {% end %}
 
+  # Renames *old_path* to *new_path*, replacing a file already there. A
+  # directory may replace an empty directory, never a file. On Windows a
+  # destination that is read-only or held open by another reader is
+  # replaced too where the volume allows, and a rename across volumes is a
+  # copy. Panics when the platform refuses. Use `rename_new?` to refuse
+  # rather than replace, and `FileUtils.mv` to move across devices on
+  # POSIX.
+  #
+  # ```iyi
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # from = File.join(Dir.tempdir, "iyi-doc-rename-a")
+  # to = File.join(Dir.tempdir, "iyi-doc-rename-b")
+  # File.write(from, "x")
+  # File.rename(from, to)
+  # File.exists?(from) # => false
+  # File.read(to)      # => "x"
+  # File.delete(to)
+  # ```
   @[Effect(:file_write, :rename)]
   def self.rename(old_path : String | Path, new_path : String | Path) : Nil
     o = old_path.to_s
@@ -1331,6 +1636,9 @@ class ::File
     end
   {% end %}
 
+  # Makes *new_path* a hard link to *old_path*: a second name for the same
+  # file. Panics when the platform refuses, as for a name already there or
+  # across devices.
   @[Effect(:file_write, :link)]
   def self.link(old_path : String | Path, new_path : String | Path) : Nil
     o = old_path.to_s
@@ -1351,6 +1659,23 @@ class ::File
     {% end %}
   end
 
+  # Makes *new_path* a symbolic link whose target is the text *old_path*,
+  # which need not exist; a relative target is read from the link's own
+  # directory. On Windows the link is made a directory link when the target
+  # is a directory at the time, `/` in the target is written `\`, and
+  # making links needs Developer Mode or administrator rights. Panics when
+  # the platform refuses.
+  #
+  # ```iyi
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # link = File.join(Dir.tempdir, "iyi-doc-link")
+  # File.delete(link) if File.symlink?(link)
+  # File.symlink("target.txt", link)
+  # File.readlink(link) # => "target.txt"
+  # File.delete(link)
+  # ```
   @[Effect(:file_write, :symlink)]
   def self.symlink(old_path : String | Path, new_path : String | Path) : Nil
     o = old_path.to_s
@@ -1399,6 +1724,10 @@ class ::File
     {% end %}
   end
 
+  # The target text of the link *path*, as it was written, not resolved.
+  # Panics when *path* is not a link. On Windows a junction's target is
+  # read too, and a target that is a volume GUID path keeps its `\\?\`
+  # prefix.
   @[Effect(:file_read)]
   def self.readlink(path : String | Path) : String
     p = path.to_s
@@ -1474,6 +1803,16 @@ class ::File
     {% end %}
   end
 
+  # The absolute path of *path* with every `.`, `..` and link resolved: the
+  # one name the file system has for it. Panics when any part does not
+  # exist. On Windows the drive letter form is answered, without a `\\?\`
+  # prefix.
+  #
+  # ```iyi compile
+  # import std/file::{File}
+  #
+  # puts File.real_path(".")
+  # ```
   @[Effect(:file_stat)]
   def self.real_path(path : String | Path) : String
     p = path.to_s
@@ -1538,6 +1877,21 @@ class ::File
     {% end %}
   end
 
+  # Sets the permission bits of *path* to *mode*, following links. On
+  # Windows only the owner's write bit (0o200) counts: without it the file
+  # is made read-only, with it writable; on a directory the read-only
+  # attribute only stops its removal. Panics when the platform refuses.
+  #
+  # ```iyi
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # path = File.join(Dir.tempdir, "iyi-doc-chmod")
+  # File.write(path, "")
+  # File.chmod(path, 0o600)
+  # File.info(path).permissions.to_s # => "rw-------"
+  # File.delete(path)
+  # ```
   def self.chmod(path : String | Path, mode : Int32) : Nil
     record_chmod_attempt(path)
     chmod_after_attempt(path, mode)
@@ -1585,6 +1939,10 @@ class ::File
     {% end %}
   end
 
+  # Sets the owner of *path* to the user id *uid* and the group id *gid*,
+  # following links; -1 leaves either unchanged. Usually only the
+  # superuser may. Panics when the platform refuses. Does nothing on
+  # Windows, where an owner is not a number.
   @[Effect(:file_write, :chmod)]
   def self.chown(path : String | Path, uid : Int32, gid : Int32) : Nil
     p = path.to_s
@@ -1601,6 +1959,19 @@ class ::File
     # looks portable and is not.
   end
 
+  # Cuts the file *path* to *size* bytes, or extends it with zero bytes.
+  # Panics when the platform refuses, or the file is not there.
+  #
+  # ```iyi
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # path = File.join(Dir.tempdir, "iyi-doc-truncate")
+  # File.write(path, "hello")
+  # File.truncate(path, 2)
+  # File.read(path) # => "he"
+  # File.delete(path)
+  # ```
   @[Effect(:file_write, :create)]
   def self.truncate(path : String | Path, size : Int64 = 0_i64) : Nil
     p = path.to_s
@@ -1634,30 +2005,72 @@ class ::File
     {% end %}
   end
 
+  # The last component of *path*, without *suffix* when it ends with it, as
+  # `Path#basename` reads it for the platform.
+  #
+  # ```iyi
+  # import std/file::{File}
+  #
+  # File.basename("/a/b.txt")         # => "b.txt"
+  # File.basename("/a/b.txt", ".txt") # => "b"
+  # ```
   def self.basename(path : String | Path, suffix : String? = nil) : String
     Path.new(path.to_s).basename(suffix)
   end
 
+  # Everything before the last component of *path*, as `Path#dirname`.
+  #
+  # ```iyi
+  # import std/file::{File}
+  #
+  # File.dirname("/a/b.txt") # => "/a"
+  # ```
   def self.dirname(path : String | Path) : String
     Path.new(path.to_s).dirname
   end
 
+  # The extension of *path* with its dot, or `""`, as `Path#extension`.
+  #
+  # ```iyi
+  # import std/file::{File}
+  #
+  # File.extname("a/b.tar.gz") # => ".gz"
+  # ```
   def self.extname(path : String | Path) : String
     Path.new(path.to_s).extension
   end
 
+  # *path* made absolute and normalized, under *base* or the current
+  # directory, with a leading `~` read as the home directory: `Path#expand`
+  # with `home: true`. Panics as that does.
+  #
+  # ```iyi
+  # import std/file::{File}
+  #
+  # File.expand_path("b/../c", "/a") # => "/a/c"
+  # ```
   def self.expand_path(path : String | Path, base : String? = nil) : String
     Path.new(path.to_s).expand(base, home: true).to_s
   end
 
+  # *first* and *second* joined with the platform's separator, as
+  # `Path#join` joins.
+  #
+  # ```iyi
+  # import std/file::{File}
+  #
+  # File.join("logs", "today.log") # => "logs/today.log"
+  # ```
   def self.join(first : String | Path, second : String | Path) : String
     Path.new(first.to_s).join(second.to_s).to_s
   end
 
+  # *first*, *second* and *third* joined, as `Path#join` joins.
   def self.join(first : String | Path, second : String | Path, third : String | Path) : String
     Path.new(first.to_s).join(second.to_s).join(third.to_s).to_s
   end
 
+  # Every element of *parts* joined in order, as `Path#join` joins.
   def self.join(parts : Array(String)) : String
     p = Path.new("")
     parts.each do |part|
@@ -1666,6 +2079,19 @@ class ::File
     p.to_s
   end
 
+  # Every line of the file *path*, without its `\n` or a `\r` before it; a
+  # last line without `\n` keeps a final `\r`. Reads the whole file; use
+  # `each_line` for a large one. Panics when the file cannot be read.
+  #
+  # ```iyi
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # path = File.join(Dir.tempdir, "iyi-doc-lines")
+  # File.write(path, "one\r\ntwo\n")
+  # File.read_lines(path) # => ["one", "two"]
+  # File.delete(path)
+  # ```
   def self.read_lines(path : String | Path) : Array(String)
     content = File.read(path.to_s)
     res = [] of String
@@ -1695,6 +2121,11 @@ class ::File
   # into an array of its lines first, so a log of any size was the
   # program's memory twice over before the first line was seen. Lines as
   # `read_lines` gives them, without their `\n` or a `\r` before it.
+
+  # Calls the block with each line of the file *path*, as `read_lines`
+  # splits them, reading as it goes so a file of any size takes little
+  # memory. Panics when nothing is there, it is a directory, or a read
+  # fails.
   def self.each_line(path : String | Path, &block : String -> Nil) : Nil
     raise "cannot read #{path}" unless File.exists?(path.to_s)
     # Asked before the open: Windows refuses to open a directory at all,
@@ -1717,11 +2148,29 @@ class ::File
   # separator as well, and a pattern's `\` is one too rather than an
   # escape: `Dir.glob` answers with either.
   #
-  # The other library's algorithm (a port of the glob-match crate, after
+  # Crystal's algorithm (a port of the glob-match crate, after
   # research.swtch.com/glob), linear in the name but for braces. This
   # had `*` and `?` alone, byte by byte: `*` crossed separators, `?` took
   # half of a two-byte character, `[a]` and `{a,b}` were literal text,
   # and `*a*a*a*a*a*a*a*a*a*a*b` against forty `a`s did not finish.
+
+  # Whether *path* matches the shell-style *pattern*: `*` any run of
+  # characters within a segment, `**` any run of segments (a whole segment
+  # of the pattern), `?` one character but a separator, `[abc]`, `[a-z]`
+  # and `[^...]` one character of a set, `{a,b}` one of the branches
+  # (nested to ten), and `\` the next character literally. Only `/` in the
+  # pattern matches a separator. On Windows a name's `\` is a separator as
+  # well, and a pattern's `\` is one too rather than an escape. Linear in
+  # the length of *path*, braces aside.
+  #
+  # ```iyi
+  # import std/file::{File}
+  #
+  # File.match?("src/a.iyi", "src/*.iyi")      # => true
+  # File.match?("src/x/a.iyi", "src/*.iyi")    # => false
+  # File.match?("src/x/a.iyi", "src/**/*.iyi") # => true
+  # File.match?("a.cr", "*.{cr,iyi}")          # => true
+  # ```
   def self.match?(path : String | Path, pattern : String) : Bool
     stack = Pointer(Int32).malloc(20_u64)
     glob_from(pattern, path.to_s, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, stack, 0)
@@ -2002,6 +2451,23 @@ class ::File
   # cannot be planted in advance either; Windows' `%TEMP%` belongs to the
   # user, and there the create's refusal is the guarantee and the name
   # needs only to be new. The file is the owner's alone, mode 0600.
+
+  # Makes a new, empty file in the temporary directory and answers its
+  # path: *prefix*, `_`, sixteen random hex digits, then *suffix*. The
+  # directory is `TMPDIR`, `TEMP` or `TMP`, else `/tmp` (on Windows, the
+  # user's temporary directory). The file is created exclusively, so
+  # nothing already there - a planted link included - is followed, and is
+  # readable and writable by its owner alone (0o600). The caller deletes
+  # it. Panics when the file cannot be made.
+  #
+  # ```iyi
+  # import std/file::{File}
+  #
+  # path = File.tempfile("report", ".csv")
+  # File.basename(path).starts_with?("report_") # => true
+  # File.basename(path).ends_with?(".csv")      # => true
+  # File.delete(path)
+  # ```
   def self.tempfile(prefix : String = "tmp", suffix : String = "") : String
     # The same observed environment reads and precedence as Dir.tempdir.
     tmpdir = ""
@@ -2078,6 +2544,15 @@ class ::File
   # system's, as `open?` answers it. Write to such a name beside the
   # final path, then `rename`, and a reader of the final path sees the
   # whole file or none. `tempfile` makes its file with this.
+  #
+  #
+  # ```iyi
+  # import std/file::{File, IOError}
+  #
+  # path = File.tempfile
+  # File.open_new?(path).as(IOError).exists? # => true
+  # File.delete(path)
+  # ```
   @[Effect(:file_write, :create)]
   def self.open_new?(path : String, buffer_size : Int32 = 4096, perm : Int32 = 0o600) : Std::File::FileIO | Std::File::IOError
     fd = -1_i64
@@ -2205,6 +2680,13 @@ class ::File
   # may have renamed it into place - write to a temporary name, then
   # rename, is what the name is for - and `delete` of a path that is gone
   # panicked after the block had done its work.
+
+  # Makes a file as `tempfile` does, calls the block with its path, and
+  # deletes the file afterwards if it is still there, so the block may
+  # rename it into place.
+  #
+  # Today the file is already gone when the block runs: the path it is
+  # given names nothing, though it is still a fresh, unpredictable name.
   def self.tempfile(prefix : String = "tmp", suffix : String = "", &block : String -> Nil) : Nil
     p = tempfile(prefix, suffix)
     defer File.delete(p) if File.exists?(p)
@@ -2219,6 +2701,8 @@ end
 # move, and read-ahead the move skips is dropped, so the next read is
 # from the new place.
 class ::IyiIO
+  # Where a `seek` offset counts from: `Set` the start of the file,
+  # `Current` the present position, `End` the end.
   enum Seek
     Set     = 0
     Current = 1
@@ -2227,6 +2711,24 @@ class ::IyiIO
 
   # Moves to *offset* from the start, from here, or from the end, and
   # answers the new position.
+  #
+  # A negative *offset* moves back from *whence*. Pending writes are
+  # flushed first and read-ahead is dropped. Panics on a closed stream, a
+  # stream with no file under it (such as a `Memory`), or a position the
+  # platform refuses, such as one before the start.
+  #
+  # ```iyi
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # path = File.join(Dir.tempdir, "iyi-doc-seek")
+  # File.write(path, "abcdef")
+  # File.open(path, "r") do |io|
+  #   io.seek(-2, IyiIO::Seek::End) # => 4
+  #   io.read_bytes(2)              # => "ef"
+  # end
+  # File.delete(path)
+  # ```
   def seek(offset : Int64, whence : Seek = Seek::Set) : Int64
     raise "cannot seek a closed IO" if closed?
     # The kernel's position is past what was read ahead, so "from here"
@@ -2241,11 +2743,16 @@ class ::IyiIO
     moved
   end
 
+  # The same as `seek` with an `Int64` *offset*.
   def seek(offset : Int32, whence : Seek = Seek::Set) : Int64
     seek(offset.to_i64, whence)
   end
 
   # Bytes from the start to where the next read or write happens.
+  #
+  # Counts what was read ahead and what is still buffered to write, so it
+  # is where the program is, not where the kernel is. Panics on a closed
+  # stream or one with no file under it.
   def pos : Int64
     raise "cannot ask a closed IO its position" if closed?
     here = IyiIO.lseek(handle, 0_i64, 1)
@@ -2254,11 +2761,13 @@ class ::IyiIO
     here - unread + @write_pos.to_i64
   end
 
+  # Moves to *position* bytes from the start, as `seek(position)`, and
+  # answers it.
   def pos=(position : Int64) : Int64
     seek(position, Seek::Set)
   end
 
-  # Advisory locks on the whole file, the other library's `flock_*`: a
+  # Advisory locks on the whole file, Crystal's `flock_*`: a
   # shared one many holders may have at once, an exclusive one a single
   # holder. The holder is this open file - another `File.open` of the same
   # path, in this process or another, is another holder - until
@@ -2278,10 +2787,25 @@ class ::IyiIO
   # one handle holds it exclusively, another handle's reads and writes of
   # the file fail - and counts each lock a handle takes: unlock a shared
   # lock before taking the exclusive one.
+  #
+  # Takes the exclusive lock, waiting while another holder has any lock,
+  # and answers nil; answers `Cancelled` when the task is cancelled while
+  # waiting.
+  #
+  # ```iyi compile
+  # import std/file::{File}
+  #
+  # File.open("app.lock", "w") do |f|
+  #   f.flock_exclusive { puts "running alone" }
+  # end
+  # ```
   def flock_exclusive : Nil | Cancelled
     flock_wait(true)
   end
 
+  # Takes a shared lock, waiting while another holder has the exclusive
+  # one, and answers nil; `Cancelled` when the task is cancelled while
+  # waiting. Many holders may share it.
   def flock_shared : Nil | Cancelled
     flock_wait(false)
   end
@@ -2295,6 +2819,9 @@ class ::IyiIO
     block.call
   end
 
+  # The block's answer, run with a shared lock held and unlocked after it,
+  # even when the block panics; `Cancelled` if the task was cancelled
+  # before the lock was taken.
   def flock_shared(&block : -> R) : R | Cancelled forall R
     waited = flock_wait(false)
     return waited if waited.is_a?(Cancelled)
@@ -2302,10 +2829,15 @@ class ::IyiIO
     block.call
   end
 
+  # Takes the exclusive lock if no other holder has a lock, and answers
+  # whether it did; it never waits. Panics on a failure other than another
+  # holder's lock.
   def try_flock_exclusive : Bool
     flock_try(true)
   end
 
+  # Takes a shared lock if no holder has the exclusive one, and answers
+  # whether it did; it never waits.
   def try_flock_shared : Bool
     flock_try(false)
   end
@@ -2412,18 +2944,33 @@ end
 # stream's `write`, `flush` and `close` panic. Its `message` is what the
 # file's own panic says, and why: `cannot open /srv/up/a: no such file or
 # directory`.
+#
+#
+# ```iyi
+# import std/file::{File, IOError}
+#
+# refused = File.read?("/no/such/iyi-doc/file").as(IOError)
+# refused.operation  # => "read"
+# refused.not_found? # => true
+# refused.reason     # => "no such file or directory"
+# ```
 pub struct IOError
   # "open", "read" or "write": what was asked of the system.
   getter operation : String
+  # The path the operation was asked of.
   getter path : String
   # The platform's number; 0 when a write took nothing and named nothing.
   getter code : Int32
 
+  # An error for *operation* on *path* with the platform's number *code*.
   def initialize(@operation : String, @path : String, @code : Int32)
   end
 
   # The refusal of the call that just answered *result*: its number is
   # read before anything else can leave one of its own.
+  #
+  # *result* is the failed call's answer: on Linux the negative errno
+  # itself.
   def self.last(operation : String, path : String, result : Int64) : IOError
     IOError.new(operation, path, code_of(result))
   end
@@ -2508,6 +3055,8 @@ pub struct IOError
 end
 
 impl Error for IOError
+  # `cannot <operation> <path>: <reason>`, the sentence the panicking form
+  # would have said.
   def message : String
     "cannot #{operation} #{path}: #{reason}"
   end
@@ -2524,11 +3073,15 @@ end
 # it does after a write - and tries none of the bytes after it, which is
 # what the panic would have done. The kept refusal is the answer.
 pub class FileIO < IyiIO
+  # The path the file was opened with.
   getter path : String
   @answering : ::Bool
   @refusal : IOError?
   @read_refusal : IOError?
 
+  # A stream over the open descriptor *fd* (a handle on Windows) with a
+  # buffer of *buffer_size* bytes; `File.open?` and `File.open_new?` make
+  # these.
   def initialize(fd : Int64, buffer_size : Int32, @path : String)
     super(fd, buffer_size, false)
     @answering = false
@@ -2536,6 +3089,10 @@ pub class FileIO < IyiIO
     @read_refusal = nil
   end
 
+  # Writes *count* bytes from *bytes* as `write` does, and answers nil, or
+  # the `IOError` the system refused with; bytes after a refusal are not
+  # tried. Bytes held in the buffer may only be refused at a later
+  # `flush?` or `close?`.
   def write?(bytes : Pointer(UInt8), count : Int32) : Nil | IOError
     @answering = true
     defer @answering = false
@@ -2543,6 +3100,18 @@ pub class FileIO < IyiIO
     taken_refusal
   end
 
+  # Writes *text* as `write?` writes bytes.
+  #
+  # ```iyi
+  # import std/file::{File, FileIO}
+  #
+  # path = File.tempfile
+  # io = File.open?(path, "w").as(FileIO)
+  # io.write?("hello") # => nil
+  # io.close?          # => nil
+  # File.read(path)    # => "hello"
+  # File.delete(path)
+  # ```
   def write?(text : String) : Nil | IOError
     write?(text.to_unsafe, text.bytesize)
   end
@@ -2575,6 +3144,7 @@ pub class FileIO < IyiIO
     0
   end
 
+  # Writes what is buffered, and answers nil or the system's refusal.
   def flush? : Nil | IOError
     @answering = true
     defer @answering = false
@@ -2620,4 +3190,6 @@ pub class FileIO < IyiIO
   end
 end
 
+# The prelude's `File`, which this module extends: `import std/file::{File}`
+# brings it with everything above.
 pub alias File = ::File

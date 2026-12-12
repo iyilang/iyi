@@ -1,3 +1,57 @@
+# WebSocket (RFC 6455) over std/http: a server's `upgrade` and a client's
+# `connect`, then whole text and binary messages both ways, compressed
+# with permessage-deflate when both ends agree.
+#
+# ```iyi compile
+# import std/http::{Server}
+# import std/socket::{IyiSocket}
+# import std/websocket::{WebSocket}
+#
+# # An echo server: every message goes back as it came.
+# Server.serve(IyiSocket.listen("127.0.0.1", 8080)) do |request|
+#   WebSocket.upgrade(request) do |ws|
+#     while message = ws.receive.or_panic
+#       if message.binary?
+#         ws.send_binary(message.data)
+#       else
+#         ws.send(message.data)
+#       end
+#     end
+#   end
+# end
+# ```
+#
+# ```iyi compile
+# import std/websocket::{WebSocket}
+#
+# ws = WebSocket.connect("ws://127.0.0.1:8080/chat").or_panic
+# ws.send("hello")
+# reply = ws.receive.or_panic
+# ws.close
+# ```
+#
+# The handshake's pure pieces run without a network:
+#
+# ```iyi
+# import std/http::{Request}
+# import std/websocket::{WebSocket}
+#
+# WebSocket.accept("dGhlIHNhbXBsZSBub25jZQ==") # => "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+# plain = Request.new("GET", "/chat", nil, {"Host" => "example.com"}, "")
+# WebSocket.upgrade(plain) { |ws| ws.send("unreached") }.status # => 400
+# WebSocket.close_code?(1000)                                   # => true
+# WebSocket.close_code?(1006)                                   # => false
+# ```
+#
+# The names to reach for:
+#
+# * `WebSocket.upgrade(request) { |ws| ... }`, the server's answer, and
+#   `WebSocket.connect(url)`, the client's;
+# * on a `WebSocket`: `send`, `send_binary`, `ping`, `receive`, `close`,
+#   `close_code`, `close_reason`;
+# * `Message`, what `receive` answers; `WebSocketError`, what fails a
+#   connection; `PerMessageDeflate`, the compression agreed.
+#
 # WebSocket (RFC 6455) over std/http: the server's handshake, the
 # client's, and the frames after them, written in iyi.
 #
@@ -88,16 +142,6 @@
 # away by the sizes (CRIME; RFC 7692 §8): a server that sends both turns
 # it off.
 #
-# Measured here (`--release`, one machine, both ends in one process over
-# loopback): eight 16 MiB messages of this repository's CHANGELOG.md,
-# repeated, from a client to a server in 1.5 s at level 1 and 5.2 s at
-# level 6, where they took 74 ms uncompressed. Nearly all of it is the
-# compressor: one of those messages, 16.6 MB, goes to 7.2 MB in 121 ms at
-# level 1 and to 6.1 MB in 589 ms at level 6, and inflates in 60 to 67
-# ms either way - which is why the default is 1, as gorilla/websocket's
-# is. 64 MiB of zeros compressed at level 1, 292,849 bytes, are refused
-# by the decoder at a limit of 1 MiB in 0.13 ms.
-#
 # **What the other end does wrong** fails the connection as §7.1.7 has
 # it: a close frame with the code that names the fault is sent, the
 # socket is closed, and `receive` answers a `WebSocketError` with that
@@ -125,6 +169,27 @@
 # (1000 to 1003, 1007 to 1014, 3000 to 4999), a caller's header that is
 # the handshake's own, a protocol name that is not a token.
 #
+# Frames are written whole, one at a time per connection: a task that
+# sends while another receives (whose pongs and close replies are writes
+# too) waits for the frame being written to finish, so one connection may
+# be shared by a sending task and a receiving one.
+#
+# Not here: extensions other than permessage-deflate, sending a message
+# in fragments, and WebSocket over HTTP/2 (RFC 8441).
+
+@[Unsafe("frames are read into byte buffers it allocates, grows and indexes itself")]
+module std/websocket
+
+# Measured here (`--release`, one machine, both ends in one process over
+# loopback): eight 16 MiB messages of this repository's CHANGELOG.md,
+# repeated, from a client to a server in 1.5 s at level 1 and 5.2 s at
+# level 6, where they took 74 ms uncompressed. Nearly all of it is the
+# compressor: one of those messages, 16.6 MB, goes to 7.2 MB in 121 ms at
+# level 1 and to 6.1 MB in 589 ms at level 6, and inflates in 60 to 67
+# ms either way - which is why the default is 1, as gorilla/websocket's
+# is. 64 MiB of zeros compressed at level 1, 292,849 bytes, are refused
+# by the decoder at a limit of 1 MiB in 0.13 ms.
+#
 # Masks come from `Random::Secure`, four fresh bytes a frame (§5.3 asks
 # that they not be predictable), and are applied, like the UTF-8 check's
 # run over ASCII, eight bytes a time. A message in one frame is read
@@ -145,9 +210,10 @@
 # message in fragments. `bench/std_websocket_exercise.sh` runs both
 # halves against each other, against hand-made frames, and against
 # Python and Node peers, compressed and not.
-
-@[Unsafe("frames are read into byte buffers it allocates, grows and indexes itself")]
-module std/websocket
+#
+# `bench/std_websocket_exercise.sh` runs both halves against each other,
+# against hand-made frames, and against Python and Node peers,
+# compressed and not.
 
 import std/http::{HTTP, Request, Response, Upgraded, HTTPError, TlsStream}
 import std/socket::{IyiSocket, SocketError}
@@ -161,19 +227,32 @@ import std/compress::{Deflater, Inflater, Envelope, CompressError}
 # code it stands for (1002 a protocol error, 1007 bytes that are not
 # UTF-8, 1009 a message too large, 1006 a connection that ended without
 # a close). `message` says it is WebSocket's.
+#
+# ```iyi
+# import std/websocket::{WebSocketError}
+#
+# error = WebSocketError.new("a text message is not UTF-8", 1007)
+# error.code    # => 1007
+# error.message # => "WebSocket: a text message is not UTF-8"
+# ```
 pub struct WebSocketError
+  # The sentence saying what went wrong.
   getter reason : String
+  # The close code the fault stands for.
   getter code : Int32
 
+  # An error with *reason* as its sentence, standing for close *code*.
   def initialize(@reason : String, @code : Int32 = 1002)
   end
 
+  # The sentence with `WebSocket: ` before it.
   def to_s : String
     "WebSocket: " + @reason
   end
 end
 
 impl Error for WebSocketError
+  # The sentence with `WebSocket: ` before it.
   def message : String
     "WebSocket: " + @reason
   end
@@ -181,16 +260,30 @@ end
 
 # One whole message: its bytes, and whether it came as text (UTF-8,
 # checked) or binary.
+#
+# ```iyi
+# import std/websocket::{Message}
+#
+# message = Message.new("hi", false)
+# message.text?   # => true
+# message.binary? # => false
+# message.data    # => "hi"
+# ```
 pub struct Message
+  # The message's bytes: UTF-8 for a text message, anything for a binary
+  # one.
   getter data : String
 
+  # A message of *data*, binary when *binary* is true.
   def initialize(@data : String, @binary : Bool)
   end
 
+  # Whether the message came as text.
   def text? : Bool
     !@binary
   end
 
+  # Whether the message came as binary.
   def binary? : Bool
     @binary
   end
@@ -205,13 +298,34 @@ end
 # its messages are compressed at, std/compress's 0 (stored) to 9, 1 by
 # default. A window outside 8 to 15, or a level outside 0 to 9, is a
 # panic.
+#
+# ```iyi
+# import std/websocket::{PerMessageDeflate}
+#
+# terms = PerMessageDeflate.new(client_no_context_takeover: true, server_max_window_bits: 10)
+# terms.server_max_window_bits     # => 10
+# terms.client_max_window_bits     # => 15
+# terms.client_no_context_takeover # => true
+# terms.level                      # => 1
+# ```
 pub struct PerMessageDeflate
+  # Whether the server starts each message it compresses with an empty
+  # window.
   getter server_no_context_takeover : Bool
+  # Whether the client starts each message it compresses with an empty
+  # window.
   getter client_no_context_takeover : Bool
+  # How far back the server's matches reach, as a base-2 logarithm, 8 to
+  # 15.
   getter server_max_window_bits : Int32
+  # How far back the client's matches reach, as a base-2 logarithm, 8 to
+  # 15.
   getter client_max_window_bits : Int32
+  # The DEFLATE level this end compresses at, 0 to 9.
   getter level : Int32
 
+  # Terms as given. Panics on a window outside 8 to 15 or a level outside
+  # 0 to 9.
   def initialize(@server_no_context_takeover : Bool = false, @client_no_context_takeover : Bool = false, @server_max_window_bits : Int32 = 15, @client_max_window_bits : Int32 = 15, @level : Int32 = 1)
     [@server_max_window_bits, @client_max_window_bits].each do |bits|
       raise "WebSocket: a max_window_bits is 8 to 15, not #{bits}" if bits < 8 || bits > 15
@@ -274,6 +388,7 @@ pub class WebSocket
   # ends in a flush, and the compressor's window grows to hold a piece.
   DEFLATE_SLICE = 262144
 
+  # The subprotocol the handshake agreed to; nil for none.
   getter protocol : String?
   # The permessage-deflate agreed; nil for none.
   getter deflate : PerMessageDeflate?
@@ -305,6 +420,10 @@ pub class WebSocket
   # first frame): its fragments are then compressed bytes.
   @parts_compressed : Bool
 
+  # Takes over *socket*, whose handshake some other code did: *leftover*
+  # is what arrived after the handshake's head, read first; *client* says
+  # which end this is (a client masks its frames); *protocol* and *deflate*
+  # are what the handshake agreed. Panics on a negative *max_message*.
   def initialize(@socket : IyiSocket | TlsStream, leftover : String, @client : Bool, @protocol : String? = nil, @max_message : Int32 = MAX_MESSAGE, @deflate : PerMessageDeflate? = nil)
     raise "WebSocket: max_message is a count of bytes, not #{@max_message}" if @max_message < 0
     @in_room = leftover.bytesize > ROOM ? leftover.bytesize : ROOM
@@ -332,6 +451,10 @@ pub class WebSocket
   # subprotocols the server speaks, in its order of preference. With
   # *deflate* the first permessage-deflate offer this end can keep is
   # accepted, and messages are compressed at *deflate_level*.
+  #
+  # The block runs after the 101 is written, and the connection is closed
+  # (1000) when it returns if it did not close it. Panics on a
+  # *deflate_level* outside 0 to 9 and a protocol name that is not a token.
   def self.upgrade(req : Request, protocols : Array(String) = [] of String, max_message : Int32 = MAX_MESSAGE, deflate : Bool = true, deflate_level : Int32 = 1, &handler : WebSocket -> Nil) : Response
     raise "WebSocket: a deflate level is 0 to 9, not #{deflate_level}" if deflate_level < 0 || deflate_level > 9
     protocols.each do |name|
@@ -578,6 +701,13 @@ pub class WebSocket
   # and `https` for `wss`, the schemes whose variables it reads. With
   # *deflate* permessage-deflate is offered, and messages are compressed
   # at *deflate_level*.
+  #
+  # Answers the connection, or why there is none: a `WebSocketError` for a
+  # URL that is not `ws://` or `wss://` or a 101 that does not answer the
+  # handshake, an `HTTPError` for an answer that is not 101, a
+  # `SocketError` for a connection that failed. Panics on a header that is
+  # the handshake's own, a protocol name that is not a token, and a
+  # *deflate_level* outside 0 to 9.
   def self.connect(url : String, headers : Hash(String, String) = {} of String => String, protocols : Array(String) = [] of String, max_message : Int32 = MAX_MESSAGE, proxy : String? = nil, deflate : Bool = true, deflate_level : Int32 = 1) : WebSocket | Cancelled | SocketError | HTTPError | WebSocketError
     raise "WebSocket: a deflate level is 0 to 9, not #{deflate_level}" if deflate_level < 0 || deflate_level > 9
     headers.each do |name, _|
@@ -676,7 +806,9 @@ pub class WebSocket
     @close_reason
   end
 
-  # *text* as one text message. It must be UTF-8.
+  # *text* as one text message. Panics when it is not UTF-8; answers a
+  # `WebSocketError` once the connection is closed or closing, and the
+  # socket's error when the write fails.
   def send(text : String) : Nil | Cancelled | SocketError | WebSocketError
     raise "WebSocket: send's text is not UTF-8; send_binary sends bytes" unless WebSocket.utf8_scan(text.to_unsafe, text.bytesize, 0) == 0
     write_frame(OP_TEXT, text)
@@ -688,13 +820,17 @@ pub class WebSocket
   end
 
   # A ping, which the peer answers with a pong `receive` reads past.
+  # Panics on *data* past 125 bytes.
   def ping(data : String = "") : Nil | Cancelled | SocketError | WebSocketError
     raise "WebSocket: a ping carries at most 125 bytes, not #{data.bytesize}" if data.bytesize > 125
     write_frame(OP_PING, data)
   end
 
   # The next whole message, or nil when the connection is closed: the
-  # close handshake is done, or the connection was already closed.
+  # close handshake is done, or the connection was already closed. Pings
+  # are answered and pongs read past on the way. A `WebSocketError` when
+  # the peer broke the protocol: the connection is failed with its code
+  # first.
   def receive : Message | Nil | Cancelled | SocketError | WebSocketError
     return nil if @socket.closed?
     while true
@@ -720,7 +856,8 @@ pub class WebSocket
   # The close handshake from this end: a close with *code* and *reason*,
   # then the peer's, read past whatever messages it sent first, for up
   # to ten seconds. Nil once it is done, or when the connection was
-  # already closed.
+  # already closed. Panics on a *code* an endpoint may not send, a
+  # *reason* past 123 bytes or not UTF-8.
   def close(code : Int32 = 1000, reason : String = "") : Nil | Cancelled | SocketError | WebSocketError
     raise "WebSocket: close code #{code} is not one an endpoint sends: 1000-1003, 1007-1014 or 3000-4999" unless WebSocket.close_code?(code)
     raise "WebSocket: a close reason is at most 123 bytes, not #{reason.bytesize}" if reason.bytesize > 123
@@ -763,6 +900,8 @@ pub class WebSocket
     (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999)
   end
 
+  # A close frame's payload: *code* in two bytes, big-endian, then
+  # *reason*.
   protected def self.close_payload(code : Int32, reason : String) : String
     String.new(2 + reason.bytesize) do |dst|
       dst[0] = (code >> 8).to_u8

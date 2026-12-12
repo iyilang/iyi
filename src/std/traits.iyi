@@ -1,3 +1,41 @@
+# The three traits generic code asks of a type: `Comparable` (ordered),
+# `Num` (a number) and `Hashable` (a table key), and their implementations
+# for the built-in types.
+#
+# ```iyi
+# import std/traits::{Comparable, Num, Hashable}
+#
+# def largest(items : Array(T)) : T forall T : Comparable
+#   best = items[0]
+#   items.each { |item| best = item if item > best }
+#   best
+# end
+#
+# largest([3, 7, 2])       # => 7
+# largest(["pear", "fig"]) # => "pear"
+# 5.clamp(1, 3)            # => 3
+# Int64.one                # => 1
+# ```
+#
+# * `Comparable`: implement `<=>` and get `<`, `<=`, `>`, `>=`, `==`,
+#   `clamp` and `between?`. `Heap`, `sorted`, `min` and `max` ask for it.
+# * `Num`: implement `zero`, `one`, `add` and `mul`; `Enumerable#sum` and
+#   `#product` ask for it.
+# * `Hashable`: implement `hash_key`, a hash that agrees with `==`;
+#   `group_by`, `tally`, `tally_by`, `index_by` and `to_h` ask it of their
+#   keys.
+#
+# Every integer type, `Float32` and `Float64` are all three; `String` and
+# `Char` are `Comparable` and `Hashable`; `Bool`, `Nil`, `Symbol`, tuples,
+# named tuples and arrays are `Hashable`. A type of your own implements a
+# trait with `impl Comparable for MyType ... end` in the module that
+# declares the type; each trait's entry shows one.
+#
+# Nothing here fails, except `clamp(range)`, which panics on an exclusive
+# range. Integer `add` and `mul` are the checked `+` and `*`, which panic on
+# overflow.
+module std/traits
+
 # Comparable, Num and Hashable over the prelude's scalars, and Hashable over
 # the other keys a table takes: tuples, named tuples, arrays, nil and
 # symbols.
@@ -15,63 +53,186 @@
 # Each named, though `std/float` imports `std/int` itself: an integer's hash
 # is not a thing to reach through a float, and a rule that holds only while
 # somebody else's import survives is not held.
-module std/traits
 
 import std/int
 import std/float
 import std/tuple
 
+# A type whose values are ordered: implement `<=>`, and the comparison
+# operators, `clamp` and `between?` come with it.
+#
+# ```iyi
+# import std/traits::{Comparable}
+#
+# struct Version
+#   getter major : Int32
+#   getter minor : Int32
+#
+#   def initialize(@major : Int32, @minor : Int32)
+#   end
+# end
+#
+# impl Comparable for Version
+#   def <=>(other : self) : Int32
+#     major == other.major ? minor <=> other.minor : major <=> other.major
+#   end
+# end
+#
+# Version.new(1, 2) < Version.new(1, 10)                           # => true
+# Version.new(2, 0).between?(Version.new(1, 0), Version.new(3, 0)) # => true
+# ```
 pub trait Comparable
+  # -1 when this value sorts before *other*, 0 when they are equal, 1 when
+  # it sorts after. The one method an implementation writes.
   abstract def <=>(other : self) : Int32
 
+  # Whether this value sorts before *other*, by `<=>`.
   def <(other : self) : Bool
     (self <=> other) < 0
   end
 
+  # Whether this value sorts before or equals *other*, by `<=>`.
   def <=(other : self) : Bool
     (self <=> other) <= 0
   end
 
+  # Whether this value sorts after *other*, by `<=>`.
   def >(other : self) : Bool
     (self <=> other) > 0
   end
 
+  # Whether this value sorts after or equals *other*, by `<=>`.
   def >=(other : self) : Bool
     (self <=> other) >= 0
   end
 
+  # Whether `<=>` answers 0.
   def ==(other : self) : Bool
     (self <=> other) == 0
   end
 
+  # This value, raised to *min* or lowered to *max* when it lies outside
+  # them. *max* wins when *min* is greater than *max*.
+  #
+  # ```iyi
+  # import std/traits::{Comparable}
+  #
+  # 15.clamp(0, 10) # => 10
+  # -3.clamp(0, 10) # => 0
+  # 4.clamp(0, 10)  # => 4
+  # ```
   def clamp(min : self, max : self) : self
     return max if self > max
     return min if self < min
     self
   end
 
+  # This value clamped to *range*'s ends. Panics with
+  # `Can't clamp an exclusive range` for `a...b`.
+  #
+  # ```iyi
+  # import std/traits::{Comparable}
+  #
+  # 42.clamp(1..9) # => 9
+  # ```
   def clamp(range : Range) : self
     raise "Can't clamp an exclusive range" if range.exclusive?
     clamp(range.begin, range.end)
   end
 
+  # Whether this value lies in *min*..*max*, both ends included.
+  #
+  # ```iyi
+  # import std/traits::{Comparable}
+  #
+  # 'm'.between?('a', 'z') # => true
+  # ```
   def between?(min : self, max : self) : Bool
     min <= self && self <= max
   end
 end
 
+# A number: `Comparable`, with zero, one, addition and multiplication.
+#
+# ```iyi
+# import std/traits::{Comparable, Num}
+#
+# struct Money
+#   getter cents : Int64
+#
+#   def initialize(@cents : Int64)
+#   end
+# end
+#
+# impl Comparable for Money
+#   def <=>(other : self) : Int32
+#     cents <=> other.cents
+#   end
+# end
+#
+# impl Num for Money
+#   def self.zero : self
+#     Money.new(0_i64)
+#   end
+#
+#   def self.one : self
+#     Money.new(1_i64)
+#   end
+#
+#   def add(other : self) : self
+#     Money.new(cents + other.cents)
+#   end
+#
+#   def mul(other : self) : self
+#     Money.new(cents * other.cents)
+#   end
+# end
+#
+# Money.new(250_i64).add(Money.new(5_i64)).cents # => 255
+# Money.zero.cents                               # => 0
+# ```
 pub trait Num : Comparable
   # Class-level requirements. `Enumerable#sum` and `#product` need an additive
   # and a multiplicative identity, and an identity belongs to the type, not to
   # any value of it — there is no element to ask when the collection is empty.
+
+  # The additive identity: `x.add(zero) == x`. What the sum of nothing is.
   abstract def self.zero : self
+  # The multiplicative identity: `x.mul(one) == x`. What the product of
+  # nothing is.
   abstract def self.one : self
 
+  # This value plus *other*.
   abstract def add(other : self) : self
+  # This value times *other*.
   abstract def mul(other : self) : self
 end
 
+# A type that can be a key in a table built by `group_by`, `tally`,
+# `tally_by`, `index_by` or `to_h`.
+#
+# ```iyi
+# import std/traits::{Hashable}
+#
+# struct Point
+#   getter x : Int32
+#   getter y : Int32
+#
+#   def initialize(@x : Int32, @y : Int32)
+#   end
+# end
+#
+# impl Hashable for Point
+#   def hash_key : Int32
+#     {x, y}.hash
+#   end
+# end
+#
+# Point.new(1, 2).hash_key == Point.new(1, 2).hash_key # => true
+# ```
 pub trait Hashable
+  # A hash that agrees with `==`: equal values must answer equal numbers.
+  # Unequal values may collide, at a cost in speed only.
   abstract def hash_key : Int32
 end
 
@@ -89,6 +250,8 @@ end
      ] %}
   {% for t in prelude_ints %}
     impl Comparable for {{ t[0].id }}
+      # -1, 0 or 1 as this number is less than, equal to or greater than
+      # *other*. Never overflows, whatever the two numbers are.
       def <=>(other : self) : Int32
         self < other ? -1 : (self == other ? 0 : 1)
       end
@@ -99,20 +262,26 @@ end
     # one for an empty array and a `.iyi` file may not redefine a method
     # the prelude has (R-3). The requirement is satisfied by that one.
     impl Num for {{ t[0].id }}
+      # The number 1 of this type.
       def self.one : self
         {{ t[2].id }}
       end
 
+      # This number plus *other*: the checked `+`, which panics on overflow
+      # for an integer.
       def add(other : self) : self
         self + other
       end
 
+      # This number times *other*: the checked `*`, which panics on overflow
+      # for an integer.
       def mul(other : self) : self
         self * other
       end
     end
 
     impl Hashable for {{ t[0].id }}
+      # The number's own `hash`, so equal numbers hash alike.
       def hash_key : Int32
         hash
       end
@@ -121,6 +290,9 @@ end
 {% end %}
 
 impl Comparable for Float64
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. NaN is neither less than nor equal to anything, so a NaN on
+  # either side answers 1.
   def <=>(other : self) : Int32
     self < other ? -1 : (self == other ? 0 : 1)
   end
@@ -128,20 +300,24 @@ end
 
 # `self.zero` is the prelude's too, as above.
 impl Num for Float64
+  # The number 1.0 of this type.
   def self.one : self
     1.0
   end
 
+  # This number plus *other*.
   def add(other : self) : self
     self + other
   end
 
+  # This number times *other*.
   def mul(other : self) : self
     self * other
   end
 end
 
 impl Hashable for Float64
+  # The number's own `hash`, so equal numbers hash alike.
   def hash_key : Int32
     hash
   end
@@ -150,30 +326,44 @@ end
 impl Comparable for String
   # `<=>` is not a method the prelude's `String` has, so this was a call
   # nobody could make; `<` and `==` are what it does have.
+
+  # -1, 0 or 1 as this string sorts before, equals or sorts after *other*,
+  # byte by byte.
+  #
+  # ```iyi
+  # import std/traits::{Comparable}
+  #
+  # "apple" <=> "banana" # => -1
+  # "b" <=> "B"          # => 1
+  # ```
   def <=>(other : self) : Int32
     self < other ? -1 : (self == other ? 0 : 1)
   end
 end
 
 impl Hashable for String
+  # The string's own `hash`, computed from its bytes.
   def hash_key : Int32
     hash # FNV, not the length
   end
 end
 
 impl Comparable for Char
+  # -1, 0 or 1 by code point.
   def <=>(other : self) : Int32
     self < other ? -1 : (self == other ? 0 : 1)
   end
 end
 
 impl Hashable for Char
+  # The character's own `hash`.
   def hash_key : Int32
     hash
   end
 end
 
 impl Hashable for Bool
+  # 1231 for true, 1237 for false.
   def hash_key : Int32
     self ? 1231 : 1237
   end
@@ -193,30 +383,39 @@ end
      ] %}
   {% for t in rest %}
     impl Comparable for {{ t[0].id }}
+      # -1, 0 or 1 as this number is less than, equal to or greater than
+      # *other*. Never overflows, whatever the two numbers are.
       def <=>(other : self) : Int32
         self < other ? -1 : (self == other ? 0 : 1)
       end
     end
 
     impl Num for {{ t[0].id }}
+      # The number 0 of this type.
       def self.zero : self
         {{ t[1].id }}
       end
 
+      # The number 1 of this type.
       def self.one : self
         {{ t[2].id }}
       end
 
+      # This number plus *other*: the checked `+`, which panics on overflow
+      # for an integer.
       def add(other : self) : self
         self + other
       end
 
+      # This number times *other*: the checked `*`, which panics on overflow
+      # for an integer.
       def mul(other : self) : self
         self * other
       end
     end
 
     impl Hashable for {{ t[0].id }}
+      # The number's own `hash`, so equal numbers hash alike.
       def hash_key : Int32
         hash
       end
@@ -225,30 +424,38 @@ end
 {% end %}
 
 impl Comparable for Float32
+  # -1, 0 or 1 as this number is less than, equal to or greater than
+  # *other*. NaN is neither less than nor equal to anything, so a NaN on
+  # either side answers 1.
   def <=>(other : self) : Int32
     self < other ? -1 : (self == other ? 0 : 1)
   end
 end
 
 impl Num for Float32
+  # The number 0.0 of this type.
   def self.zero : self
     0.0_f32
   end
 
+  # The number 1.0 of this type.
   def self.one : self
     1.0_f32
   end
 
+  # This number plus *other*.
   def add(other : self) : self
     self + other
   end
 
+  # This number times *other*.
   def mul(other : self) : self
     self * other
   end
 end
 
 impl Hashable for Float32
+  # The number's own `hash`, so equal numbers hash alike.
   def hash_key : Int32
     hash
   end
@@ -265,30 +472,35 @@ end
 # tuple's `==` and `hash` are `std/tuple`'s, which is the third import above:
 # without it a named tuple hashed as its type's id, every value alike.
 impl Hashable for ::Tuple(*T) forall T
+  # The tuple's own `hash`, from its elements in order.
   def hash_key : Int32
     hash
   end
 end
 
 impl Hashable for ::NamedTuple(T) forall T
+  # The named tuple's own `hash`, from its keys and values.
   def hash_key : Int32
     hash
   end
 end
 
 impl Hashable for Array(T) forall T
+  # The array's own `hash`, from its elements in order.
   def hash_key : Int32
     hash
   end
 end
 
 impl Hashable for Nil
+  # `nil`'s own `hash`, the same every time.
   def hash_key : Int32
     hash
   end
 end
 
 impl Hashable for Symbol
+  # The symbol's own `hash`.
   def hash_key : Int32
     hash
   end

@@ -1,10 +1,49 @@
+# The run-time recorder behind `iyi test --cached`: what a test read from
+# the world, so a later run can reuse its result while those inputs are
+# unchanged.
+#
+# ```iyi
+# import std/observe
+#
+# Std::Observe.enabled?                                         # => false
+# Std::Observe.safe_real_path("/a/../b/./c").ends_with?("/b/c") # => true
+# ```
+#
+# A program never calls this module itself. A test program built with
+# `-Diyi_observe` calls `start` before its main code, the standard library's
+# file, directory, environment, clock, network and process calls report what
+# they touch through the `__iyi_observe_*` hooks, and `finish` writes the
+# last record when the program ends. Outside such a run, `IYI_OBSERVE`
+# unset, `start` leaves recording off and every hook returns at once.
+#
+# What a run records:
+#
+# * inputs that can be checked again later: a file read, stat or existence
+#   test (`file`), a directory listing (`dir_list`), an environment variable
+#   (`env_get`, `env_all`), the current directory (`cwd`), the host name
+#   (`host`);
+# * its own writes (`file_write`, `env_write`), so that reading back what it
+#   wrote is not taken for an input;
+# * anything that makes the result unrepeatable - the clock, randomness,
+#   timers, the network, child processes, signals (`not_reusable` and the
+#   hooks after it). Such a run is "tainted" and its result is not reused.
+#
+# Paths are recorded resolved (`safe_real_path`); anything under the
+# temporary directory (`TMPDIR`, `TEMP` or `TMP`) is the test's scratch
+# space and is not recorded.
+#
+# Nothing here fails or panics. When recording itself goes wrong - the
+# channel cannot be written, or a hook runs while another record is being
+# written - the run is marked failed, no more records are written, and the
+# runner treats the result as not reusable.
+
+@[Unsafe("observation writes run-time event buffers through raw pointers, platform libraries and system calls")]
+module std/observe
+
 # std/observe: test observation runtime for stale test caching.
 #
 # Provides runtime observation channel and event recording for
 # `iyi test --cached` and `-Diyi_observe`.
-
-@[Unsafe("observation writes run-time event buffers through raw pointers, platform libraries and system calls")]
-module std/observe
 
 import std/int
 import std/slice::{Slice, Bytes}
@@ -231,6 +270,9 @@ end
 @[UnsafeReach("set once by Observe.start, before any thread starts; read under @@record_lock")]
 @@writer : RecordWriter? = nil
 
+# Marks entry into an observed call and answers whether it is the outermost
+# one on this task. Only the outermost call records, so a library call that
+# calls another is recorded once. Answers true when recording is off.
 pub def enter_frame : ::Bool
   return true unless @@enabled
   {% if !flag?(:single_thread) && flag?(:iyi_observe) %}
@@ -248,6 +290,7 @@ pub def enter_frame : ::Bool
   d == 0
 end
 
+# Marks the end of an observed call entered with `enter_frame`.
 pub def leave_frame : Nil
   return unless @@enabled
   {% if !flag?(:single_thread) && flag?(:iyi_observe) %}
@@ -264,6 +307,7 @@ pub def leave_frame : Nil
   @@thread_depth = d - 1 if d > 0
 end
 
+# How many observed calls the current task is inside; 0 outside any.
 pub def frame_depth : Int32
   {% if !flag?(:single_thread) && flag?(:iyi_observe) %}
     if IyiScheduler.state_id != 0_u64
@@ -274,6 +318,9 @@ pub def frame_depth : Int32
   @@thread_depth
 end
 
+# Sets the current task's depth of observed calls to 0 and answers what it
+# was, so that `resume_frames` can put it back. Answers 0 when recording is
+# off.
 pub def suspend_frames : Int32
   return 0_i32 unless @@enabled
   {% if !flag?(:single_thread) && flag?(:iyi_observe) %}
@@ -291,6 +338,8 @@ pub def suspend_frames : Int32
   old
 end
 
+# Adds *depth*, from `suspend_frames`, back to the current task's depth of
+# observed calls.
 pub def resume_frames(depth : Int32) : Nil
   return unless @@enabled
   return if depth <= 0
@@ -306,25 +355,37 @@ pub def resume_frames(depth : Int32) : Nil
   @@thread_depth += depth
 end
 
+# Drops the current task's depth of observed calls, for a task that ends
+# inside one.
 pub def abandon_frames : Nil
   suspend_frames
   nil
 end
 
 {% if !flag?(:single_thread) && flag?(:iyi_observe) %}
+  # Moves the thread's depth of observed calls onto *fiber*, when the
+  # scheduler starts running the main thread as a fiber. Does nothing when
+  # the program is not built for observation with threads.
   pub def thread_became_fiber(fiber : IyiFiber) : Nil
     fiber.observe_depth += @@thread_depth
     @@thread_depth = 0_i32
   end
 
+  # Moves *fiber*'s depth of observed calls back onto the thread, the
+  # reverse of `thread_became_fiber`.
   pub def fiber_became_thread(fiber : IyiFiber) : Nil
     @@thread_depth += fiber.observe_depth
     fiber.observe_depth = 0_i32
   end
 {% else %}
+  # Moves the thread's depth of observed calls onto *fiber*, when the
+  # scheduler starts running the main thread as a fiber. Does nothing when
+  # the program is not built for observation with threads.
   pub def thread_became_fiber(fiber) : Nil
   end
 
+  # Moves *fiber*'s depth of observed calls back onto the thread, the
+  # reverse of `thread_became_fiber`.
   pub def fiber_became_thread(fiber) : Nil
   end
 {% end %}
@@ -359,11 +420,14 @@ pub def channel_open(path : String) : Int64
   {% end %}
 end
 
+# Writes *len* bytes at *buf* to the channel *fd* and answers how many were
+# written, or a negative number on an error.
 @[Effect(:observation_channel)]
 pub def channel_write(fd : Int64, buf : Void*, len : UInt64) : Int64
   __iyi_write(fd, buf, len)
 end
 
+# Closes the channel *fd*.
 @[Effect(:observation_channel)]
 pub def channel_close(fd : Int64) : Nil
   __iyi_close(fd)
@@ -412,10 +476,15 @@ private def fail_observation : Nil
   end
 end
 
+# Whether this thread is writing a record right now; an observed call
+# made in the middle of one would deadlock, so callers check it first.
 pub def recording_here? : ::Bool
   @@recording
 end
 
+# Writes *writer*'s record to the channel, with its length in front, and
+# clears the writer. Does nothing when the channel is closed or has failed,
+# or when the record is empty; a failed write marks the run failed.
 pub def emit(writer : RecordWriter) : Nil
   return if @@failed || @@fd < 0_i64
   return if writer.size <= 4
@@ -441,10 +510,17 @@ pub def emit(writer : RecordWriter) : Nil
   writer.reset
 end
 
+# Whether this run is being recorded: true between a `start` that found
+# `IYI_OBSERVE` and `finish`.
 pub def enabled? : ::Bool
   @@enabled
 end
 
+# Starts recording when the environment variable `IYI_OBSERVE` names the
+# channel file, and removes the variable so the program does not see it.
+# Also fixes the scratch directory from `TMPDIR`, `TEMP` or `TMP` (`/tmp`
+# without any). Only the first call does anything; without the variable,
+# or when the channel cannot be opened, recording stays off.
 pub def start : Nil
   return if @@started
   @@started = true
@@ -468,6 +544,9 @@ pub def start : Nil
   @@enabled = true
 end
 
+# Writes the end record with the exit *status* and closes the channel;
+# recording is off afterwards. Does nothing when recording is off. Called
+# from inside a record, it marks the run failed instead.
 pub def finish(status : Int32 = 0) : Nil
   return unless @@enabled
   if @@recording
@@ -484,6 +563,11 @@ pub def finish(status : Int32 = 0) : Nil
   unlock_recorder
 end
 
+# Records that the program looked at the file *path*: *kind* is 1 for a
+# read, 2 for a stat and 3 for an existence test. The record holds the path
+# as given and resolved, the current directory, *open_flags*, and whether
+# the file was there, its type, size and modification time. Paths in the
+# scratch directory or written earlier by the run are not recorded.
 pub def file(kind : UInt8, path : String, open_flags : UInt32 = 0_u32) : Nil
   return if !@@enabled || @@tainted || @@failed
   if @@recording
@@ -521,22 +605,29 @@ pub def file(kind : UInt8, path : String, open_flags : UInt32 = 0_u32) : Nil
   unlock_recorder
 end
 
+# The hook for `file(kind, path)`.
 pub def __iyi_observe_file(kind : UInt8, path : String) : Nil
   file(kind, path)
 end
 
+# The hook for a file read: `file(1, path)`.
 pub def __iyi_observe_file_read(path : String) : Nil
   file(1_u8, path)
 end
 
+# The hook for a stat: `file(2, path)`.
 pub def __iyi_observe_file_stat(path : String) : Nil
   file(2_u8, path)
 end
 
+# The hook for an existence test: `file(3, path)`.
 pub def __iyi_observe_file_exists(path : String) : Nil
   file(3_u8, path)
 end
 
+# Records that the program listed the directory *path* and saw *names*.
+# Directories in the scratch space or written by the run are not
+# recorded.
 pub def dir_list(path : String, names : Array(String)) : Nil
   return if !@@enabled || @@tainted || @@failed
   if @@recording
@@ -571,10 +662,16 @@ pub def dir_list(path : String, names : Array(String)) : Nil
   unlock_recorder
 end
 
+# The hook for `dir_list`.
 pub def __iyi_observe_dir_list(path : String, names : Array(String)) : Nil
   dir_list(path, names)
 end
 
+# Records that the program read the environment variable *name* and got
+# *value* (nil when it was unset). For `TMPDIR`, `TEMP` and `TMP` only
+# whether it was set is recorded, since the runner makes a new scratch
+# directory for every run. The record also says whether the run had set
+# *name* itself first.
 pub def env_get(name : String, value : String?) : Nil
   return if !@@enabled || @@tainted || @@failed
   if @@recording
@@ -613,10 +710,13 @@ pub def env_get(name : String, value : String?) : Nil
   unlock_recorder
 end
 
+# The hook for `env_get`.
 pub def __iyi_observe_env_get(name : String, value : String?) : Nil
   env_get(name, value)
 end
 
+# Records that the program read the whole environment, which makes any
+# change to it a reason to run again.
 pub def env_all : Nil
   return if !@@enabled || @@tainted || @@failed
   if @@recording
@@ -640,11 +740,15 @@ pub def env_all : Nil
   unlock_recorder
 end
 
+# The hook for `env_all`.
 pub def __iyi_observe_env_all : Nil
   env_all
 end
 
 # `ENV.[]=` or `ENV.delete` on *name*: a later read of it records
+
+# Records that the program set or deleted the environment variable *name*;
+# later reads of it are marked as reads of the run's own write.
 pub def env_write(name : String) : Nil
   return if !@@enabled || @@failed
   if @@recording
@@ -671,6 +775,7 @@ pub def env_write(name : String) : Nil
   unlock_recorder
 end
 
+# The hook for `env_write`.
 pub def __iyi_observe_env_write(name : String) : Nil
   env_write(name)
 end
@@ -679,6 +784,10 @@ end
 # stands in the directory `cd` moved to. Resolving the def's argument again
 # would apply a relative `cd` twice (`sub` became `sub/sub`); the record is
 # the real current directory, which is what the program sees.
+
+# Records the current directory after the program changed it; *path* is
+# the argument of the change and is not used, the directory itself is read
+# again.
 pub def cwd(path : String) : Nil
   return if !@@enabled || @@tainted || @@failed
   if @@recording
@@ -704,10 +813,12 @@ pub def cwd(path : String) : Nil
   unlock_recorder
 end
 
+# The hook for `cwd`.
 pub def __iyi_observe_cwd(path : String) : Nil
   cwd(path)
 end
 
+# Records that the program read the host name and got *value*.
 pub def host(value : String) : Nil
   return if !@@enabled || @@tainted || @@failed
   if @@recording
@@ -732,10 +843,18 @@ pub def host(value : String) : Nil
   unlock_recorder
 end
 
+# The hook for `host`.
 pub def __iyi_observe_host(value : String) : Nil
   host(value)
 end
 
+# Records that the program wrote to the file system: *op* is `create`,
+# `delete`, `rename`, `mkdir`, `link`, `symlink`, `touch` or `chmod` (as a
+# symbol, a string or its code 1 to 8; anything else counts as `create`).
+# *target* is the second path of a rename, link or symlink. Paths written
+# here are remembered, so the run reading them back is not taken for an
+# input; whether the write stayed inside the scratch directory is recorded
+# too.
 pub def file_write(op : UInt8 | ::Symbol | String, path : String, target : String? = nil) : Nil
   return if !@@enabled || @@tainted || @@failed
   if @@recording
@@ -878,14 +997,17 @@ pub def file_write(op : UInt8 | ::Symbol | String, path : String, target : Strin
   unlock_recorder
 end
 
+# The hook for `file_write`.
 pub def __iyi_observe_file_write(op : UInt8 | ::Symbol | String, path : String, target : String? = nil) : Nil
   file_write(op, path, target)
 end
 
+# Ends recording with the exit *status*; the same as `finish`.
 pub def exit(status : Int32) : Nil
   finish(status)
 end
 
+# The hook for the program's exit: `finish(status)`.
 pub def __iyi_observe_exit(status : Int32) : Nil
   finish(status)
 end
@@ -895,6 +1017,12 @@ end
 # each kind of taint is recorded once, at its first site, so the reasons
 # reported stay complete while the observers stop allocating. That keeps a
 # network-heavy program's own allocation measurements what they are in a
+
+# Records that the run did something that cannot be repeated - read the
+# clock, drew random numbers, used the network - so its result is not
+# reused. *kind* names the reason (a symbol, a string, or a code from 32
+# up), and *site* where it happened. Each kind is recorded once, at its
+# first site; after the first, the run's other observations are dropped.
 pub def not_reusable(kind : UInt8 | ::Symbol | String, site : String) : Nil
   return if !@@enabled || @@failed
   if @@recording
@@ -927,51 +1055,66 @@ pub def not_reusable(kind : UInt8 | ::Symbol | String, site : String) : Nil
   unlock_recorder
 end
 
+# The hook for `not_reusable`.
 pub def __iyi_observe_not_reusable(kind : UInt8 | ::Symbol | String, site : String) : Nil
   not_reusable(kind, site)
 end
 
+# The hook for a read of the wall clock or the monotonic clock at *site*.
 pub def __iyi_observe_clock(site : String) : Nil
   not_reusable(32_u8, site)
 end
 
+# The hook for a read of random bytes at *site*.
 pub def __iyi_observe_entropy(site : String) : Nil
   not_reusable(33_u8, site)
 end
 
+# The hook for a timer or sleep at *site*.
 pub def __iyi_observe_timer(site : String) : Nil
   not_reusable(34_u8, site)
 end
 
+# The hook for network use at *site*.
 pub def __iyi_observe_network(site : String) : Nil
   not_reusable(35_u8, site)
 end
 
+# The hook for starting a child process at *site*.
 pub def __iyi_observe_process(site : String) : Nil
   not_reusable(36_u8, site)
 end
 
+# The hook for installing or receiving a signal at *site*.
 pub def __iyi_observe_signal(site : String) : Nil
   not_reusable(37_u8, site)
 end
 
+# The hook for reading run-time timings (the collector's, the
+# scheduler's) at *site*.
 pub def __iyi_observe_runtime_timing(site : String) : Nil
   not_reusable(38_u8, site)
 end
 
+# The hook for reading the program's own code addresses at *site*.
 pub def __iyi_observe_code_location(site : String) : Nil
   not_reusable(39_u8, site)
 end
 
+# Answers 0; marked as reading code locations, so a call to it taints the
+# run. It exists for the runner's own tests.
 @[Effect(:code_location)]
 pub def probe_code_location : Int32
   0
 end
 
+# The hook for reading a directory entry by entry at *site*, which cannot
+# be checked again as a whole listing can.
 pub def __iyi_observe_dir_stream(site : String) : Nil
   not_reusable(40_u8, site)
 end
 
+# The hook for reading other state of the machine at *site*.
 pub def __iyi_observe_host_state(site : String) : Nil
   not_reusable(41_u8, site)
 end
@@ -1052,6 +1195,8 @@ private def current_task_id : UInt64
   {% end %}
 end
 
+# The NUL-terminated bytes at *ptr* as a `String`; `""` for a null
+# pointer.
 @[Effect(:observation_channel)]
 pub def c_str(ptr : UInt8*) : String
   return "" if ptr.address == 0_u64
@@ -1171,6 +1316,7 @@ private def current_cwd : String
   {% end %}
 end
 
+# The machine's host name, read without recording it.
 @[Effect(:observation_channel)]
 pub def current_host : String
   {% if flag?(:win32) %}
@@ -1315,6 +1461,10 @@ end
   end
 {% end %}
 
+# The absolute, resolved form of *path*: symbolic links followed, `.` and
+# `..` removed. When the file does not exist, its directory is resolved and
+# the name added; when that fails too, *path* is made absolute against the
+# current directory and normalised. Never answers an error.
 @[Effect(:observation_channel)]
 pub def safe_real_path(path : String) : String
   {% if flag?(:darwin) %}
@@ -1412,6 +1562,9 @@ private def path_absolute?(path : String) : ::Bool
   false
 end
 
+# `safe_real_path` of *path* read relative to *base_dir* rather than the
+# current directory (an absolute *path* ignores it); `""` for an empty
+# *path*. Used for a symbolic link's target.
 @[Effect(:observation_channel)]
 pub def safe_real_path_relative_to(path : String, base_dir : String) : String
   return "" if path.empty?
@@ -1521,6 +1674,10 @@ private def normalize_path(path : String) : String
   "/" + res.join("/")
 end
 
+# The resolved path of the directory entry *path* itself: its directory is
+# resolved, its last name is kept as it is, so a symbolic link names the
+# link and not what it points at. Trailing separators are dropped; `""` for
+# an empty *path*.
 @[Effect(:observation_channel)]
 pub def safe_real_path_entry(path : String) : String
   # SAFE_REAL_PATH_ENTRY_START

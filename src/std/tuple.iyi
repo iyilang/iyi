@@ -1,22 +1,61 @@
-# Size, equality, each and printing for the prelude's Tuple and NamedTuple.
+# Iteration, ends, concatenation and conversion for the prelude's `Tuple`,
+# and size, key tests, equality by name, hashing and printing for its
+# `NamedTuple`.
 #
+# ```iyi
+# import std/tuple
+#
+# t = {1, "two", 3.0}
+# t.first              # => 1
+# t.last               # => 3.0
+# t.reverse            # => {3.0, "two", 1}
+# t + {:x}             # => {1, "two", 3.0, x}
+# t.map { |v| v.to_s } # => {"1", "two", "3.0"}
+# t.to_a               # => [1, "two", 3.0]
+#
+# n = {name: "Alice", age: 30}
+# n.keys                        # => {name, age}
+# n == {age: 30, name: "Alice"} # => true
+# n.to_s                        # => "{name: \"Alice\", age: 30}"
+# ```
+#
+# A tuple's members may each have another type, so a tuple is not
+# `Indexable` and has no `Enumerable`; the methods here are written out for
+# its shape when the program is compiled. Every one answers a new value: a
+# tuple never changes. `first` and `last` on the empty tuple panic; `first?`
+# and `last?` answer nil. For lookups by a runtime key on a named tuple,
+# `merge` and `to_h`, see std/named_tuple.
+
+module std/tuple
+
 # Heterogeneous tuples cannot implement Indexable (one Elem). This module
 # adds what the compiler does not: size, empty?, first/last, ==, each, to_s.
 #
-module std/tuple
 
 struct ::Tuple
-  # Creates a new Tuple containing the given arguments.
+  # A tuple of the arguments, the same as the literal `{a, b}`.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # Tuple.new(1, "a") # => {1, "a"}
+  # ```
   def self.new(*args : *T)
     args
   end
 
-  # Returns true when the tuple contains zero elements.
+  # Whether the tuple has no members, known when the program is compiled.
   def empty? : Bool
     {{ T.size == 0 }}
   end
 
-  # Returns the first element. Raises if empty.
+  # The first member. Panics on the empty tuple; `first?` answers nil.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {1, "a"}.first # => 1
+  # ```
   def first
     {% if T.size == 0 %}
       raise "first of an empty tuple"
@@ -25,7 +64,14 @@ struct ::Tuple
     {% end %}
   end
 
-  # Returns the first element, or nil if empty.
+  # The first member, or nil for the empty tuple.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {1, "a"}.first?  # => 1
+  # Tuple.new.first? # => nil
+  # ```
   def first?
     {% if T.size == 0 %}
       nil
@@ -34,7 +80,13 @@ struct ::Tuple
     {% end %}
   end
 
-  # Returns the last element. Raises if empty.
+  # The last member. Panics on the empty tuple; `last?` answers nil.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {1, "a"}.last # => "a"
+  # ```
   def last
     {% if T.size == 0 %}
       raise "last of an empty tuple"
@@ -43,7 +95,13 @@ struct ::Tuple
     {% end %}
   end
 
-  # Returns the last element, or nil if empty.
+  # The last member, or nil for the empty tuple.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # Tuple.new.last? # => nil
+  # ```
   def last?
     {% if T.size == 0 %}
       nil
@@ -52,29 +110,54 @@ struct ::Tuple
     {% end %}
   end
 
-  # Value identity.
+  # Whether *other* is equal, the same as `==`: a tuple is a value and has
+  # no identity of its own.
   def same?(other : self) : Bool
     self == other
   end
 
-  # Yields each element sequentially.
+  # Yields each member in order.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # out = [] of String
+  # {1, "a"}.each { |v| out << v.to_s }
+  # out # => ["1", "a"]
+  # ```
   def each(&) : Nil
     {% for i in 0...T.size %}
       yield self[{{i}}]
     {% end %}
   end
 
-  # Yields each element alongside its index.
+  # Yields each member and its position, from 0.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # out = [] of String
+  # {"a", "b"}.each_with_index { |v, i| out << "#{i}#{v}" }
+  # out # => ["0a", "1b"]
+  # ```
   def each_with_index(&) : Nil
     {% for i in 0...T.size %}
       yield self[{{i}}], {{i}}
     {% end %}
   end
 
-  # Converts the tuple into an Array typed as the union of all element types.
   # The empty tuple's is `[] of NoReturn`, the union of no types: the
   # `typeof` below had no argument there, and `Tuple.new.to_a` did not
   # compile.
+
+  # The members as an `Array` whose element type is the union of the
+  # members' types. The empty tuple answers an empty array.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {1, "a"}.to_a # => [1, "a"]
+  # ```
   def to_a
     {% if T.size == 0 %}
       [] of NoReturn
@@ -91,12 +174,19 @@ struct ::Tuple
     {% end %}
   end
 
-  # Returns a new Tuple with each element mapped through the block.
-  #
   # This, `+`, `reverse`, and `NamedTuple#keys` and `#values` build with
   # `Tuple.new(...)`, not braces: with no members `{ }` is an empty hash
   # literal, so on the empty tuple each failed to compile with "for empty
   # hashes use '{} of KeyType => ValueType'".
+
+  # A new tuple of what the block answers for each member, in order; each
+  # result keeps its own type.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {1, "a"}.map { |v| v.to_s.size } # => {1, 1}
+  # ```
   def map(&)
     {% begin %}
       Tuple.new(
@@ -107,7 +197,13 @@ struct ::Tuple
     {% end %}
   end
 
-  # Concatenates two tuples.
+  # A new tuple of this tuple's members and then *other*'s.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {1} + {"a", 2.5} # => {1, "a", 2.5}
+  # ```
   def +(other : Tuple(*U)) forall U
     {% begin %}
       Tuple.new(
@@ -121,7 +217,13 @@ struct ::Tuple
     {% end %}
   end
 
-  # Reverses elements in tuple.
+  # A new tuple of the members in reverse order.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {1, "a"}.reverse # => {"a", 1}
+  # ```
   def reverse
     {% begin %}
       Tuple.new(
@@ -141,6 +243,9 @@ struct ::NamedTuple
   # key, because `==` matches by name: `{x: 1, y: 2} == {y: 2, x: 1}`, so
   # the two have to hash alike although their types list the keys in
   # another order.
+
+  # A hash code that agrees with `==`: named tuples with the same keys and
+  # values hash alike whatever order their keys are written in.
   def hash : Int32
     value = 0x9E3779B97F4A7C15_u64
     {% for key in T.keys.sort_by { |k| k.stringify } %}
@@ -150,23 +255,31 @@ struct ::NamedTuple
     value.hash
   end
 
-  # Number of key-value pairs in the named tuple.
+  # The number of keys.
   def size : Int32
     {{ T.keys.size }}
   end
 
-  # Returns true when the named tuple contains zero entries.
+  # Whether the named tuple has no keys.
   def empty? : Bool
     {{ T.keys.size == 0 }}
   end
 
-  # Returns true if the named tuple contains the given key symbol.
-  #
   # The keys here and below are written with `symbolize`, never as
   # `:{{key.id}}`: a quoted key such as `"content-type"` or `"x y"` pasted
   # that way is `:content-type`, a symbol minus a call, or `:x y`, which
   # does not parse, so every one of these methods failed to compile for
   # such a key. `std/named_tuple` already wrote them this way.
+
+  # Whether the named tuple has the key *key*. std/named_tuple adds the
+  # form that takes a string.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {a: 1}.has_key?(:a) # => true
+  # {a: 1}.has_key?(:b) # => false
+  # ```
   def has_key?(key : Symbol) : Bool
     {% for k in T.keys %}
       return true if key == {{k.symbolize}}
@@ -174,19 +287,27 @@ struct ::NamedTuple
     false
   end
 
-  # Compares the values by name.
-  #
   # Any named tuple: the keys are sorted and compared, then the values in
   # that order as tuples compare (src/iyi/object.iyi), member by member
   # where one type holds the other. `self` took `{a: 1, b: 2}` for `{a: 1,
   # b: y}` (y : Int32?) and not back, so the pair answered true one way and
   # false the other, and `case` over them did not match.
+
+  # Whether *other* has the same keys with equal values, whatever the
+  # order the keys are written in.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {a: 1, b: 2} == {b: 2, a: 1} # => true
+  # {a: 1} == {a: 1, b: 2}       # => false
+  # ```
   def ==(other : NamedTuple) : Bool
     sorted_keys == other.sorted_keys && sorted_values == other.sorted_values
   end
 
-  # The keys, and the values, in sorted key order: the order a type lists
-  # its keys in is not part of the value.
+  # The keys, in sorted order: the order a type lists its keys in is not
+  # part of the value.
   protected def sorted_keys
     {% begin %}
       Tuple.new(
@@ -197,6 +318,7 @@ struct ::NamedTuple
     {% end %}
   end
 
+  # The values, in the sorted order of their keys.
   protected def sorted_values
     {% begin %}
       Tuple.new(
@@ -207,28 +329,45 @@ struct ::NamedTuple
     {% end %}
   end
 
-  # Value identity.
+  # Whether *other* is equal, the same as `==`.
   def same?(other : self) : Bool
     self == other
   end
 
-  # Yields each key symbol and corresponding value.
+  # Yields each key, as a symbol, and its value, in the order the keys are
+  # written.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # out = [] of String
+  # {a: 1, b: 2}.each { |k, v| out << "#{k}=#{v}" }
+  # out # => ["a=1", "b=2"]
+  # ```
   def each(&) : Nil
     {% for key in T.keys %}
       yield {{key.symbolize}}, self[{{key.symbolize}}]
     {% end %}
   end
 
-  # Yields each value in order.
+  # Yields each value in key order.
   def each_value(&) : Nil
     {% for key in T.keys %}
       yield self[{{key.symbolize}}]
     {% end %}
   end
 
-  # Returns a Tuple containing the key symbols in order. Built with
+  # Built with
   # `Tuple.new`, as `Tuple#map` is: for the named tuple with no keys,
   # braces are an empty hash literal.
+
+  # The keys, as a tuple of symbols in the order they are written.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {b: 1, a: 2}.keys # => {b, a}
+  # ```
   def keys
     {% begin %}
       Tuple.new(
@@ -239,7 +378,13 @@ struct ::NamedTuple
     {% end %}
   end
 
-  # Returns a Tuple containing the values in order.
+  # The values, as a tuple in key order.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {b: 1, a: "x"}.values # => {1, "x"}
+  # ```
   def values
     {% begin %}
       Tuple.new(
@@ -250,8 +395,15 @@ struct ::NamedTuple
     {% end %}
   end
 
-  # String representation: `{name: "Alice", age: 30}`. A key that is not a
-  # name is quoted, as it is written: `{"content-type": "text/plain"}`.
+  # The named tuple as it is written, values inspected. A key that is not
+  # a plain name is quoted.
+  #
+  # ```iyi
+  # import std/tuple
+  #
+  # {name: "Alice", age: 30}.to_s # => "{name: \"Alice\", age: 30}"
+  # {"content-type": "text"}.to_s # => "{\"content-type\": \"text\"}"
+  # ```
   def to_s : String
     parts = [] of String
     {% for key in T.keys %}
@@ -278,6 +430,7 @@ struct ::NamedTuple
     key
   end
 
+  # The same as `to_s`.
   def inspect : String
     to_s
   end

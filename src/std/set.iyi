@@ -1,60 +1,110 @@
-# The set algebra the prelude's `Set(T)` does not have.
+# Set algebra for the prelude's `Set(T)`: union, intersection, difference,
+# subset tests, and equality by membership.
 #
-# The prelude's `Set(T)` (src/iyi/set.iyi) answers "have I seen this":
-# `add`, `includes?`, `delete`, `each`, `to_a`, `-`, `size`, `empty?`.
-# This module reopens that one type rather than defining a second one, so
-# `[1, 2].to_set | other` works on the set the prelude hands out, and a
-# program has one `Set`. It adds:
+# ```iyi
+# import std/set
 #
-#   * union `|` (and `+`, the same thing), intersection `&`, symmetric
-#     difference `^`; `-` is the prelude's;
-#   * the relations `subset_of?`, `proper_subset_of?`, `superset_of?`,
-#     `proper_superset_of?`, `disjoint?`, `intersects?`;
-#   * `==` by membership (the prelude's `Object#==` is identity), and a
-#     `hash` that agrees with it, so a set can be a hash key;
-#   * `<<`, `concat`, `dup`.
+# a = [1, 2, 3, 4].to_set
+# b = [3, 4, 5].to_set
+# a | b                    # => Set{1, 2, 3, 4, 5}
+# a & b                    # => Set{3, 4}
+# a - b                    # => Set{1, 2}
+# a ^ b                    # => Set{1, 2, 5}
+# a.subset_of?(a | b)      # => true
+# a == [4, 3, 2, 1].to_set # => true
+# ```
 #
-# Every operator answers a new set, in this set's order first; nothing
-# here moves the receiver except `<<` and `concat`, which say so.
+# The prelude's `Set(T)` keeps unique values in the order they were first
+# added and answers `add`, `includes?`, `delete`, `each`, `to_a`, `-`,
+# `size` and `empty?`. This module adds to that same type, so there is one
+# `Set` in a program and the set `to_set` hands out has everything below:
 #
-# `impl Enumerable for Set(T)` lives in std/enumerable beside `Array`'s —
-# the module that owns the trait is the one R-3 lets say it — so with
-# `import std/enumerable` a set also has `map`, `select`, `sum`, `min`,
-# `max`, `to_a` and the rest. This module imports it, so a caller of
-# std/set gets both.
+# * `|` (and `+`), `&`, `^`: union, intersection, symmetric difference;
+# * `subset_of?`, `superset_of?`, their `proper_` forms, `disjoint?`,
+#   `intersects?`: the relations;
+# * `==` by membership in any order, and a `hash` that agrees with it, so a
+#   set can be a `Hash` key;
+# * `<<`, `concat`, `dup`.
+#
+# Every operator answers a new set with the receiver's elements first, in
+# their order; only `<<` and `concat` change the receiver. The other set may
+# have another element type: the union of a `Set(Int32)` and a
+# `Set(Int32?)` is a `Set(Int32?)`, either way round.
+#
+# Importing this module also brings `Enumerable` for sets (`map`, `select`,
+# `sum`, `min`, `max` and the rest), from std/enumerable.
 
 module std/set
 
 import std/enumerable::{Enumerable}
 
+# The impl Enumerable for Set(T) lives in std/enumerable beside Array's - the
+# module that owns the trait is the one R-3 lets say it - and this import is
+# what gives a caller of std/set both.
+
 class ::Set(T)
-  # Adds value and answers the set, for chaining: `set << 1 << 2`.
+  # Adds *value* and answers the set, so additions chain.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # set = Set(Int32).new
+  # set << 1 << 2 << 1
+  # set # => Set{1, 2}
+  # ```
   def <<(value : T) : Set(T)
     add(value)
     self
   end
 
-  # Adds every element of other; answers the set.
+  # Adds every element of *other* that is not already a member, in
+  # *other*'s order, and answers the set.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # set = [1, 2].to_set
+  # set.concat([2, 3].to_set) # => Set{1, 2, 3}
+  # set.size                  # => 3
+  # ```
   def concat(other : Set(T)) : Set(T)
     other.each { |v| add(v) }
     self
   end
 
-  # A copy with the same elements in the same order.
+  # A new set with the same elements in the same order. Changing the copy
+  # leaves this set as it was.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # set = [1, 2].to_set
+  # copy = set.dup
+  # copy << 3
+  # set # => Set{1, 2}
+  # ```
   def dup : Set(T)
     copy = Set(T).new
     each { |v| copy.add(v) }
     copy
   end
 
-  # Union: everything in either, this set's elements first. The other set
-  # may be of another element type, as everything below may: the union of
-  # a `Set(Int32)` and a `Set(Int32?)` is a `Set(Int32?)`, either way round.
-  # Restricted to `Set(T)`, a set of the narrower type was taken for the
-  # wider one and not back, and where the body then asked the narrower set
-  # about a member of the wider type it failed to compile inside this file:
-  # `Set(Int32?) == Set(Int32)`, `&`, `^`, `subset_of?` and the rest, while
-  # `Set(Int32) == Set(Int32?)` answered false for the same members.
+  # Over any element type, as everything below is. Restricted to `Set(T)`,
+  # a set of the narrower type was taken for the wider one and not back,
+  # and where the body then asked the narrower set about a member of the
+  # wider type it failed to compile inside this file: `Set(Int32?) ==
+  # Set(Int32)`, `&`, `^`, `subset_of?` and the rest, while `Set(Int32) ==
+  # Set(Int32?)` answered false for the same members.
+
+  # Union: every element of either set, this set's first, then the ones
+  # only *other* has, each in its set's order.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [3, 1].to_set | [1, 2].to_set # => Set{3, 1, 2}
+  # ([1].to_set | [nil].to_set)   # => Set{1, nil}
+  # ```
   def |(other : Set(U)) : Set(T | U) forall U
     result = Set(T | U).new
     each { |v| result.add(v) }
@@ -62,19 +112,39 @@ class ::Set(T)
     result
   end
 
-  # `+` is union: two sets added are one set.
+  # Union, the same as `|`.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [1].to_set + [2].to_set # => Set{1, 2}
+  # ```
   def +(other : Set(U)) : Set(T | U) forall U
     self | other
   end
 
-  # Intersection: what is in both, in this set's order.
+  # Intersection: the elements of this set that *other* also has, in this
+  # set's order.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [1, 2, 3].to_set & [3, 2, 9].to_set # => Set{2, 3}
+  # ```
   def &(other : Set(U)) : Set(T) forall U
     result = Set(T).new
     each { |v| result.add(v) if other.has_member?(v) }
     result
   end
 
-  # Symmetric difference: what is in exactly one of the two.
+  # Symmetric difference: the elements that are in exactly one of the two
+  # sets, this set's first.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [1, 2, 3].to_set ^ [3, 4].to_set # => Set{1, 2, 4}
+  # ```
   def ^(other : Set(U)) : Set(T | U) forall U
     result = Set(T | U).new
     each { |v| result.add(v) unless other.has_member?(v) }
@@ -82,58 +152,128 @@ class ::Set(T)
     result
   end
 
-  # Every element of this set is in other. The empty set is a subset of
-  # every set, itself included.
+  # Whether every element of this set is in *other*. The empty set is a
+  # subset of every set, itself included.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [1, 2].to_set.subset_of?([2, 1, 3].to_set) # => true
+  # [1, 4].to_set.subset_of?([1, 2].to_set)    # => false
+  # Set(Int32).new.subset_of?([1].to_set)      # => true
+  # ```
   def subset_of?(other : Set(U)) : Bool forall U
     return false if size > other.size
     each { |v| return false unless other.has_member?(v) }
     true
   end
 
-  # A subset that is not the same set.
+  # Whether this set is a subset of *other* and *other* has an element this
+  # set does not.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [1].to_set.proper_subset_of?([1, 2].to_set) # => true
+  # [1].to_set.proper_subset_of?([1].to_set)    # => false
+  # ```
   def proper_subset_of?(other : Set(U)) : Bool forall U
     size < other.size && subset_of?(other)
   end
 
+  # Whether every element of *other* is in this set: `subset_of?` the other
+  # way round.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [1, 2, 3].to_set.superset_of?([3, 1].to_set) # => true
+  # ```
   def superset_of?(other : Set(U)) : Bool forall U
     other.subset_of?(self)
   end
 
+  # Whether this set is a superset of *other* and has an element *other*
+  # does not.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [1, 2].to_set.proper_superset_of?([2].to_set)    # => true
+  # [1, 2].to_set.proper_superset_of?([1, 2].to_set) # => false
+  # ```
   def proper_superset_of?(other : Set(U)) : Bool forall U
     other.proper_subset_of?(self)
   end
 
-  # No element in common; two empty sets are disjoint.
+  # Whether the two sets have no element in common. Two empty sets are
+  # disjoint.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [1, 2].to_set.disjoint?([3].to_set) # => true
+  # [1, 2].to_set.disjoint?([2].to_set) # => false
+  # ```
   def disjoint?(other : Set(U)) : Bool forall U
     each { |v| return false if other.has_member?(v) }
     true
   end
 
-  # At least one element in common.
+  # Whether the two sets have at least one element in common: the opposite
+  # of `disjoint?`.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [1, 2].to_set.intersects?([2, 3].to_set) # => true
+  # ```
   def intersects?(other : Set(U)) : Bool forall U
     !disjoint?(other)
   end
 
-  # The same members, in any order, where one element type holds the
-  # other, as tuples compare (src/iyi/object.iyi).
+  # As tuples compare (src/iyi/object.iyi): unrelated element types are
+  # never equal, related ones compare by membership.
+
+  # Whether the two sets have the same members, in any order. Sets whose
+  # element types differ are equal when one type holds the other and the
+  # members are the same; otherwise they are not.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [1, 2].to_set == [2, 1].to_set               # => true
+  # [1, 2].to_set == [1].to_set                  # => false
+  # [1].to_set == [1, nil].to_set - [nil].to_set # => true
+  # ```
   def ==(other : Set(U)) : Bool forall U
     {{ T <= U || U <= T }} && size == other.size && subset_of?(other)
   end
 
-  # Whether value, of any type, is a member: one this set's type cannot
-  # hold is not.
+  # Whether *value*, of any type, is a member. A value of a type this set
+  # cannot hold is not one.
   protected def has_member?(value) : Bool
     value.is_a?(T) && includes?(value)
   end
 
-  # Equal sets hash alike, and unequal ones apart. Each member's hash goes
-  # through splitmix64's finaliser before a wrapping sum, which does not
-  # care about order the way the sets do not, and the size is folded in
-  # after, as `Array#hash` folds it. The members' hashes summed as they
-  # were put a set of small integers at their total, `Int32#hash` being the
-  # value: {1, 4} and {2, 3} were one key, the 11,175 sets {i, j} with
-  # i < j < 150 had 297 hashes between them, and a table of such keys grew
-  # quadratically.
+  # Each member's hash goes through splitmix64's finaliser before a
+  # wrapping sum, which does not care about order the way the sets do not,
+  # and the size is folded in after, as `Array#hash` folds it. The
+  # members' hashes summed as they were put a set of small integers at
+  # their total, `Int32#hash` being the value: {1, 4} and {2, 3} were one
+  # key, the 11,175 sets {i, j} with i < j < 150 had 297 hashes between
+  # them, and a table of such keys grew quadratically.
+
+  # A hash code that agrees with `==`: equal sets hash alike whatever their
+  # order, so a set can be a `Hash` key.
+  #
+  # ```iyi
+  # import std/set
+  #
+  # [1, 2].to_set.hash == [2, 1].to_set.hash # => true
+  # seen = {[1, 2].to_set => "pair"}
+  # seen[[2, 1].to_set] # => "pair"
+  # ```
   def hash : Int32
     sum = 0_u64
     each do |v|

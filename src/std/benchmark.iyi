@@ -1,5 +1,40 @@
-# Timing a block: wall-clock ips and bm, built on std/time.
+# Timing blocks of code by the wall clock: `Benchmark.realtime` and
+# `Benchmark.measure` time one run, `Benchmark.bm` prints a table of runs,
+# and `Benchmark.ips` compares how many times per second blocks run.
 #
+# ```iyi compile
+# import std/benchmark::{Benchmark}
+#
+# elapsed = Benchmark.realtime { (1..1000).sum }
+# puts elapsed.total_milliseconds
+#
+# Benchmark.ips(warmup: 1, calculation: 2) do |x|
+#   x.report("sum") { (1..100).sum }
+#   x.report("each") { s = 0; (1..100).each { |i| s += i } }
+# end
+# # prints, per block, a line like
+# #  sum   3.21M (311.53ns) (± 1.02%)  fastest
+# # each   1.10M (909.09ns) (± 2.31%)  2.92× slower
+# ```
+#
+# * `Benchmark.realtime { }`: the `Span` one run took;
+# * `Benchmark.measure(label) { }`: the same as a `BM::Tms`, seconds as a
+#   `Float64`;
+# * `Benchmark.bm { |x| x.report("a") { } }`: runs each block once and
+#   prints a table of real times;
+# * `Benchmark.ips { |x| x.report("a") { } }`: warms each block up, measures
+#   its iterations per second, and prints them with each block's distance
+#   from the fastest; the `IPS::Entry` values hold the numbers.
+#
+# Times come from the monotonic clock (`Time.monotonic`), so a change of
+# the system clock does not skew them. Nothing here fails: a block that
+# panics ends the task as it would anywhere else.
+#
+# Wall clock only: there is no CPU time (user, system) and no count of
+# bytes allocated per call. `Benchmark::Time` and `Benchmark::Span` name
+# std/time's types.
+module std/benchmark
+
 # Wall clock only. The other library also prints the CPU time a block took
 # (`bm`'s user, system and total columns) and the bytes it allocated per
 # call (`ips`'s B/op); nothing here reads the process's CPU time, and the
@@ -9,44 +44,79 @@
 # 0B/op for a block that builds an array. They are not printed now, and
 # `Tms` and `IPS::Entry` have no field for them.
 #
-module std/benchmark
 
 pub import std/time
 import std/time::{Time, Span}
+# std/time's instant, `Std::Time::Time`.
 pub alias Time = Std::Time::Time
+# std/time's length of time, `Std::Time::Span`.
 pub alias Span = Std::Time::Span
 import std/math::{Math}
 import std/format::{sprintf, printf}
 
+# The entry points: `realtime`, `measure`, `bm` and `ips`.
+#
+# ```iyi
+# import std/benchmark::{Benchmark}
+#
+# tms = Benchmark.measure("noop") { }
+# tms.label       # => "noop"
+# tms.real >= 0.0 # => true
+# ```
 pub class Benchmark
+  # A table of single runs: `Benchmark.bm` hands a `BM::Job` to its block,
+  # each `report` adds a row, and every row runs once when the block
+  # returns.
   module BM
+    # One timed run: its real (wall-clock) time in seconds and its label.
+    #
+    # ```iyi
+    # import std/benchmark::{Benchmark}
+    #
+    # Benchmark::BM::Tms.new(0.25, "x").to_s # => "(  0.250000)"
+    # ```
     class Tms
+      # The run's wall-clock time in seconds.
       getter real : Float64
+      # The label given to `measure` or `report`, `""` when none was.
       getter label : String
 
+      # A run of *real* seconds named *label*.
       def initialize(@real : Float64, @label : String = "")
       end
 
+      # Writes `to_s` to *io*.
       def to_s(io) : Nil
         io.write(to_s)
       end
 
+      # The real time with six decimals in brackets, `(  0.250000)`, the
+      # column `bm` prints.
       def to_s : String
         Std::Format.sprintf("(  %.6f)", real)
       end
     end
 
+    # The rows of a `Benchmark.bm` table, collected by `report` and run by
+    # `execute`.
     class Job
+      # An empty table.
       def initialize
         @reports = [] of {String, ->}
         @label_width = 0
       end
 
+      # Adds a row named *label* that runs *block* once. The row does not
+      # run yet: `execute` runs every row in the order they were added.
       def report(label : String = " ", &block : ->) : Nil
         @label_width = label.size if label.size > @label_width
         @reports << {label, block}
       end
 
+      # Runs each row's block once, in order, and prints a heading and one
+      # line per row: the label padded to the longest one, then its
+      # `Tms`. `Benchmark.bm` calls it; calling it again runs every row
+      # again.
       def execute : Nil
         if @label_width > 0
           print " " * @label_width
@@ -67,20 +137,53 @@ pub class Benchmark
     end
   end
 
+  # Iterations per second: `Benchmark.ips` hands an `IPS::Job` to its block,
+  # each `report` adds an `IPS::Entry`, and the job warms up, measures and
+  # compares them.
   module IPS
+    # One block under measurement and, once it has run, its statistics:
+    # `mean` iterations per second over the samples, their `stddev`, and how
+    # many times `slower` than the fastest block it is.
+    #
+    # ```iyi
+    # import std/benchmark::{Benchmark}
+    #
+    # e = Benchmark::IPS::Entry.new("add", -> { })
+    # e.calculate_stats([100.0, 300.0])
+    # e.mean                 # => 200.0
+    # e.stddev               # => 100.0
+    # e.relative_stddev      # => 50.0
+    # e.human_mean           # => " 200.00 "
+    # e.human_iteration_time # => "  5.00ms"
+    # ```
     class Entry
+      # The name printed at the start of the entry's line.
       property label : String
+      # The block being measured.
       property action : ->
+      # How many calls `call_for_100ms` makes, set by `set_cycles` from the
+      # warm-up; 0 before it.
       property cycles : Int32 = 0
+      # How many samples the statistics were computed from.
       property size : Int32 = 0
+      # The mean of the samples, in iterations per second.
       property mean : Float64 = 0.0
+      # The population variance of the samples.
       property variance : Float64 = 0.0
+      # The standard deviation of the samples, in iterations per second.
       property stddev : Float64 = 0.0
+      # The standard deviation as a percentage of the mean; 0 when the mean
+      # is not positive.
       property relative_stddev : Float64 = 0.0
+      # How many times the fastest entry's mean this one's is: 1.0 for the
+      # fastest, 2.0 for one at half its rate. Set by the job after
+      # measuring.
       property slower : Float64 = 1.0
 
       @ran : Bool = false
 
+      # An entry named *label* measuring *action*, with every statistic at
+      # zero (`slower` at 1.0).
       def initialize(@label : String, @action : ->)
         @cycles = 0
         @size = 0
@@ -91,14 +194,19 @@ pub class Benchmark
         @slower = 1.0
       end
 
+      # Whether `calculate_stats` has run, that is whether the job has
+      # measured this entry.
       def ran? : Bool
         @ran
       end
 
+      # Calls the block once.
       def call : Nil
         action.call
       end
 
+      # Calls the block `cycles` times in a row, the batch that one sample
+      # times.
       def call_for_100ms : Nil
         i = 0
         c = cycles
@@ -108,6 +216,17 @@ pub class Benchmark
         end
       end
 
+      # Sets `cycles` to the number of calls that should take about 100 ms,
+      # given that *iterations* calls took *duration*; at least 1, and 1
+      # when *duration* is zero.
+      #
+      # ```iyi
+      # import std/benchmark::{Benchmark, Span}
+      #
+      # e = Benchmark::IPS::Entry.new("x", -> { })
+      # e.set_cycles(Span.milliseconds(50), 1000_u64)
+      # e.cycles # => 2000
+      # ```
       def set_cycles(duration : Std::Time::Span, iterations : UInt64) : Nil
         ms = duration.total_milliseconds
         if ms <= 0.0
@@ -118,6 +237,9 @@ pub class Benchmark
         @cycles = 1 if @cycles <= 0
       end
 
+      # Computes `size`, `mean`, `variance`, `stddev` and `relative_stddev`
+      # from *samples*, each a rate in iterations per second, and marks the
+      # entry as run. An empty array gives zeros.
       def calculate_stats(samples : Array(Float64)) : Nil
         @ran = true
         @size = samples.size
@@ -136,6 +258,17 @@ pub class Benchmark
         @relative_stddev = @mean > 0.0 ? (100.0 * (@stddev / @mean)) : 0.0
       end
 
+      # The mean rate in seven columns with two decimals and a unit: `k`,
+      # `M` or `G` for thousands, millions and billions, a space below a
+      # thousand, so lines align.
+      #
+      # ```iyi
+      # import std/benchmark::{Benchmark}
+      #
+      # e = Benchmark::IPS::Entry.new("x", -> { })
+      # e.mean = 2_500_000.0
+      # e.human_mean # => "   2.50M"
+      # ```
       def human_mean : String
         m = mean
         if m >= 1_000_000_000.0
@@ -152,6 +285,8 @@ pub class Benchmark
         end
       end
 
+      # The time one call takes at the mean rate, in `s`, `ms`, `µs` or
+      # `ns`; `       -` when the mean is not positive.
       def human_iteration_time : String
         m = mean
         return "       -" if m <= 0.0
@@ -167,6 +302,17 @@ pub class Benchmark
         end
       end
 
+      # `fastest` for the fastest entry (`slower` within 0.0001 of 1), and
+      # otherwise how many times slower, `2.50× slower`.
+      #
+      # ```iyi
+      # import std/benchmark::{Benchmark}
+      #
+      # e = Benchmark::IPS::Entry.new("x", -> { })
+      # e.human_compare # => "fastest"
+      # e.slower = 2.5
+      # e.human_compare # => " 2.50× slower"
+      # ```
       def human_compare : String
         if slower <= 1.0001 && slower >= 0.9999
           "fastest"
@@ -176,12 +322,26 @@ pub class Benchmark
       end
     end
 
+    # The entries of one `Benchmark.ips` comparison and the times it spends:
+    # *warmup* per entry to find a batch size, then *calculation* per entry
+    # taking 100 ms samples.
+    #
+    # ```iyi
+    # import std/benchmark::{Benchmark}
+    #
+    # job = Benchmark::IPS::Job.new(0.5, 0.25)
+    # job.report("noop") { }
+    # job.items.map(&.label) # => ["noop"]
+    # ```
     class Job
+      # The entries, in the order `report` added them.
       getter items : Array(Entry)
       @warmup_time : Std::Time::Span
       @calculation_time : Std::Time::Span
       @interactive : Bool
 
+      # A job that warms each entry up for *warmup* and measures it for
+      # *calculation*. *interactive* is accepted and has no effect.
       def initialize(calculation : Std::Time::Span = Std::Time::Span.seconds(5), warmup : Std::Time::Span = Std::Time::Span.seconds(2), interactive : Bool = false)
         @calculation_time = calculation
         @warmup_time = warmup
@@ -194,6 +354,9 @@ pub class Benchmark
       # `Job.new(1, 1)` did not compile; a length of time is a `Span`. The
       # answer is named: a program built from this module's artifact read
       # a method with none as one that answers nil.
+
+      # A job whose *calculation* and *warmup* times are numbers of seconds,
+      # integers or fractions (`0.5` is half a second).
       def self.new(calculation = 5, warmup = 2, interactive = false) : Job
         new(span_of(calculation), span_of(warmup), !!interactive)
       end
@@ -206,18 +369,26 @@ pub class Benchmark
         Std::Time::Span.nanoseconds((seconds.to_f * 1_000_000_000.0).round.to_i64)
       end
 
+      # Adds an entry named *label* measuring *action*, and answers it. It
+      # does not run until `execute`.
       def report(label : String = "", &action : ->) : Entry
         item = Entry.new(label, action)
         @items << item
         item
       end
 
+      # Warms up every entry, measures every entry, then sets each one's
+      # `slower`. Takes about (*warmup* + *calculation*) times the number of
+      # entries.
       def execute : Nil
         run_warmup
         run_calculation
         run_comparison
       end
 
+      # Prints a line per measured entry: the label right-aligned, the rate,
+      # the time per call, the relative deviation and the comparison.
+      # Entries not yet measured are left out.
       def report : Nil
         max_label = 0
         @items.each { |it| max_label = it.label.size if it.label.size > max_label }
@@ -291,6 +462,17 @@ pub class Benchmark
     end
   end
 
+  # Runs the block with a `BM::Job`, then runs each row it reported once and
+  # prints the table; answers the job.
+  #
+  # ```iyi compile
+  # import std/benchmark::{Benchmark}
+  #
+  # Benchmark.bm do |x|
+  #   x.report("small") { (1..1_000).sum }
+  #   x.report("large") { (1..1_000_000).sum }
+  # end
+  # ```
   def self.bm(& : BM::Job -> Nil) : BM::Job
     report = BM::Job.new
     yield report
@@ -298,6 +480,18 @@ pub class Benchmark
     report
   end
 
+  # Runs the block with an `IPS::Job`, then measures, compares and prints
+  # every entry it reported; answers the job, whose `items` hold the
+  # numbers. *warmup* and *calculation* are spent on each entry.
+  #
+  # ```iyi compile
+  # import std/benchmark::{Benchmark, Span}
+  #
+  # job = Benchmark.ips(Span.milliseconds(300), Span.milliseconds(100)) do |x|
+  #   x.report("sum") { (1..100).sum }
+  # end
+  # puts job.items[0].mean
+  # ```
   def self.ips(calculation : Std::Time::Span = Std::Time::Span.seconds(5), warmup : Std::Time::Span = Std::Time::Span.seconds(2), interactive : Bool = false, & : IPS::Job -> Nil) : IPS::Job
     job = IPS::Job.new(calculation, warmup, interactive)
     yield job
@@ -306,10 +500,19 @@ pub class Benchmark
     job
   end
 
+  # `ips` with *calculation* and *warmup* in whole seconds.
   def self.ips(calculation : Int32 = 5, warmup : Int32 = 2, interactive : Bool = false, & : IPS::Job -> Nil) : IPS::Job
     ips(Std::Time::Span.seconds(calculation.to_i64), Std::Time::Span.seconds(warmup.to_i64), !!interactive) { |job| yield job }
   end
 
+  # Runs the block once and answers its wall-clock time as a `BM::Tms`
+  # labelled *label*.
+  #
+  # ```iyi compile
+  # import std/benchmark::{Benchmark}
+  #
+  # puts Benchmark.measure("sum") { (1..1_000_000).sum }.real
+  # ```
   def self.measure(label : String = "", & : -> Nil) : BM::Tms
     t0 = Std::Time::Time.monotonic
     yield
@@ -318,6 +521,15 @@ pub class Benchmark
     BM::Tms.new(real, label)
   end
 
+  # Runs the block once and answers the time it took, by the monotonic
+  # clock.
+  #
+  # ```iyi compile
+  # import std/benchmark::{Benchmark}
+  #
+  # span = Benchmark.realtime { (1..1_000_000).sum }
+  # puts span.total_milliseconds
+  # ```
   def self.realtime(& : -> Nil) : Std::Time::Span
     t0 = Std::Time::Time.monotonic
     yield

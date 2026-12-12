@@ -1,18 +1,41 @@
-# ASN.1 values read from DER (ITU-T X.690, the Distinguished Encoding
-# Rules), written in iyi: what a certificate, a key or a signature is
-# written in.
+# Reads ASN.1 values written in DER (ITU-T X.690, the Distinguished
+# Encoding Rules), the encoding certificates, keys and signatures use.
 #
-#     import std/asn1::{Der, DerValue, DerClass, Asn1Error}
+# ```iyi
+# import std/asn1::{Der, DerValue, Asn1Error}
 #
-#     cert = Der.parse(bytes).or_panic       # exactly one value, nothing after
-#     tbs = cert.children.or_panic[0]        # a SEQUENCE's elements
-#     tbs.raw                                # its own bytes, header included
-#     serial = tbs.children.or_panic[1].unsigned_integer.or_panic
-#     algorithm = seq[0].oid.or_panic        # "1.2.840.113549.1.1.11"
-#     not_after = validity[1].time.or_panic  # a Time, from UTCTime or GeneralizedTime
+# # SEQUENCE { INTEGER 5, OBJECT IDENTIFIER 2.5.4.3, UTF8String "hi" }
+# bytes = [0x30, 0x0c, 0x02, 0x01, 0x05, 0x06, 0x03, 0x55, 0x04, 0x03,
+#          0x0c, 0x02, 0x68, 0x69].map(&.to_u8)
+# fields = Der.parse(bytes).or_panic.sequence.or_panic
+# fields.size                # => 3
+# fields[0].integer.or_panic # => 5
+# fields[1].oid.or_panic     # => "2.5.4.3"
+# fields[2].string.or_panic  # => "hi"
+# fields[2].describe         # => "UTF8String"
 #
-# Reading only. A TLS client reads certificates and verifies signatures;
-# it writes no DER, so there is no writer here to be wrong.
+# # An INTEGER with a needless leading zero is BER, not DER:
+# bad = Der.parse([0x02, 0x02, 0x00, 0x05].map(&.to_u8)).or_panic.integer
+# bad.as(Asn1Error).message # => "asn1: an INTEGER with a redundant leading byte at offset 2"
+# ```
+#
+# The names to reach for:
+#
+# * `Der.parse`: the one value a byte array holds;
+# * `DerValue`: one value, with `sequence`, `set`, `children` and
+#   `explicit` to go one level down, and the typed readers `integer`,
+#   `unsigned_integer`, `oid`, `string`, `time`, `bit_string`,
+#   `octet_string`, `boolean`, `null`, `enumerated` for its content;
+# * `Der.walk`: every value of a tree, depth first;
+# * `Asn1Error`: what every reader answers for bytes that are not the DER
+#   asked for.
+#
+# How it fails: every reader answers an `Asn1Error` value naming the
+# offset of the trouble; none panics on any input. Handle it with `!`,
+# `.or` or a `case`; `.or_panic` suits only bytes the program wrote itself.
+#
+# It reads only: there is no DER writer, and no BER (indefinite lengths,
+# constructed strings) reader.
 #
 # A value is a view into the bytes it was read from: `content` and `raw`
 # copy, nothing else does, and `children` reads one level at a time. A
@@ -57,39 +80,49 @@
 # UTF-8. TeletexString (T.61) is read as ISO-8859-1, the way Go and
 # OpenSSL read the certificates that still carry one.
 #
-# UTF-8 is checked here rather than through std/unicode, whose tables
-# every program reading a certificate would otherwise compile.
-#
 # Pure computation over the bytes given: no platform, no clock, no
-# randomness. std/time is imported for its `Time` alone.
+# randomness.
 
 module std/asn1
 
 import std/time::{Time}
 
+# UTF-8 is checked here rather than through std/unicode, whose tables
+# every program reading a certificate would otherwise compile.
+# std/time is imported for its `Time` alone.
+
 # What `Der.parse`, `children` and the typed readers answer for bytes that
 # are not the DER they were asked for: a sentence, and the offset in the
 # bytes `Der.parse` was given where the trouble is.
 pub struct Asn1Error
+  # The whole sentence: "asn1: what went wrong at offset N".
   getter message : String
+  # Where in the bytes given to `Der.parse` the trouble starts, counted
+  # from 0.
   getter offset : Int32
 
+  # Makes an error for *message* at byte *offset*; `message` becomes
+  # "asn1: *message* at offset *offset*".
   def initialize(message : String, @offset : Int32)
     @message = "asn1: #{message} at offset #{@offset}"
   end
 
+  # The error's sentence, the same as `message`.
   def to_s : String
     @message
   end
 end
 
 impl Error for Asn1Error
+  # The error's sentence: "asn1: what went wrong at offset N".
   def message : String
     @message
   end
 end
 
-# The two bits at the top of an identifier byte.
+# The class of a value's tag, the two bits at the top of its identifier
+# byte: `Universal` for the types ASN.1 itself names, `ContextSpecific` for
+# the `[n]` tags a schema adds.
 pub enum DerClass
   Universal
   Application
@@ -97,7 +130,16 @@ pub enum DerClass
   Private
 end
 
-# The universal tag numbers this module reads (X.680 section 8.6).
+# The universal tag numbers this module reads (X.680 section 8.6), to
+# compare with `DerValue#tag` or pass to `DerValue#universal?`.
+#
+# ```iyi
+# import std/asn1::{Der, DerTag}
+#
+# value = Der.parse([0x05_u8, 0x00_u8]).or_panic
+# value.universal?(DerTag::NULL) # => true
+# DerTag::SEQUENCE               # => 16
+# ```
 pub struct DerTag
   BOOLEAN           =  1
   INTEGER           =  2
@@ -120,12 +162,27 @@ pub struct DerTag
   BMP_STRING        = 30
 end
 
+# Entry points for reading DER: `parse` for the value a byte array holds,
+# `walk` for every value of a tree.
 pub struct Der
   # How deep `walk` goes before it refuses. A certificate is six or seven
   # deep; a value nested further is someone's attempt at the stack.
   MAX_DEPTH = 64
 
-  # The one value *bytes* hold, and nothing after it.
+  # Reads the one value *bytes* hold, and checks nothing follows it.
+  #
+  # Answers an `Asn1Error` for bytes that are not one DER value: a header
+  # cut short, a length past the end, a non-minimal length or tag, bytes
+  # left over. Only the outer header is checked here; the values inside
+  # are read when `children` or a typed reader asks.
+  #
+  # ```iyi
+  # import std/asn1::{Der, Asn1Error}
+  #
+  # Der.parse([0x02_u8, 0x01_u8, 0x07_u8]).or_panic.integer.or_panic # => 7
+  # extra = Der.parse([0x05_u8, 0x00_u8, 0x00_u8])
+  # extra.as(Asn1Error).message # => "asn1: 1 bytes after the value at offset 2"
+  # ```
   def self.parse(bytes : Array(UInt8)) : DerValue | Asn1Error
     value = DerValue.read(bytes, 0, bytes.size)!
     if value.end_offset != bytes.size
@@ -134,10 +191,24 @@ pub struct Der
     value
   end
 
-  # Every value under *value*, *value* first, in the order they are
-  # written, each with its depth below it: the whole tree read and every
-  # length and tag checked. Primitive contents are not decoded; that is
-  # the typed readers' job, asked of the values a schema names.
+  # Calls the block with every value under *value*, *value* first at depth
+  # 0, in the order they are written (depth first), each with its depth.
+  #
+  # The whole tree is read and every header checked, so this is the way to
+  # validate a structure before trusting it. Primitive contents are not
+  # decoded; that is the typed readers' job. Answers an `Asn1Error` for
+  # the first bad header, or for a value nested deeper than `MAX_DEPTH`;
+  # the block has already seen the values before it.
+  #
+  # ```iyi
+  # import std/asn1::{Der}
+  #
+  # # SEQUENCE { INTEGER 1, SEQUENCE { NULL } }
+  # tree = Der.parse([0x30, 0x07, 0x02, 0x01, 0x01, 0x30, 0x02, 0x05, 0x00].map(&.to_u8)).or_panic
+  # seen = [] of String
+  # Der.walk(tree) { |v, depth| seen << "#{depth}:#{v.describe}" }
+  # seen # => ["0:SEQUENCE constructed", "1:INTEGER", "1:SEQUENCE constructed", "2:NULL"]
+  # ```
   def self.walk(value : DerValue, & : DerValue, Int32 -> Nil) : Nil | Asn1Error
     # A stack of its own rather than the call stack, so a value nested a
     # million deep is a refusal at depth 65 and not an overflow, and in
@@ -164,36 +235,65 @@ end
 
 # One value: its identifier, and where its header and content are in the
 # bytes it was read from.
+#
+# A value is a view into those bytes: `content` and `raw` copy, nothing
+# else does, and `children` reads one level down at a time. The typed
+# readers (`integer`, `oid`, `string`, `time` and the rest) check the tag
+# and DER's rules for that type and answer an `Asn1Error` otherwise.
+#
+# ```iyi
+# import std/asn1::{Der, DerClass}
+#
+# value = Der.parse([0x04, 0x02, 0x01, 0x02].map(&.to_u8)).or_panic
+# value.tag_class             # => Universal
+# value.tag                   # => 4
+# value.header_size           # => 2
+# value.content_size          # => 2
+# value.octet_string.or_panic # => [1, 2]
+# ```
 pub struct DerValue
+  # The class of the tag.
   getter tag_class : DerClass
+  # The tag number within its class.
   getter tag : Int32
+  # Where the value's first header byte is in the bytes read.
   getter offset : Int32
+  # How many bytes the identifier and length take.
   getter header_size : Int32
+  # How many content bytes follow the header.
   getter content_size : Int32
   @constructed : Bool
   @data : Array(UInt8)
 
+  # Makes a value over *data*; `DerValue.read` and `Der.parse` are the
+  # ways to get one that has been checked.
   def initialize(@data : Array(UInt8), @tag_class : DerClass, @constructed : Bool, @tag : Int32,
                  @offset : Int32, @header_size : Int32, @content_size : Int32)
   end
 
+  # Whether the value holds other values (a SEQUENCE, a SET, an explicit
+  # tag) rather than bytes.
   def constructed? : Bool
     @constructed
   end
 
-  # The offset of the first content byte, and of the byte after the value.
+  # The offset of the first content byte.
   def content_offset : Int32
     @offset + @header_size
   end
 
+  # The offset of the byte after the value: where the next one starts.
   def end_offset : Int32
     content_offset + @content_size
   end
 
+  # Whether the value carries universal tag *tag* (one of `DerTag`).
   def universal?(tag : Int32) : Bool
     @tag_class == DerClass::Universal && @tag == tag
   end
 
+  # Whether the value carries the context-specific tag `[`*tag*`]`, the
+  # way a schema marks an optional or implicit field.
   def context?(tag : Int32) : Bool
     @tag_class == DerClass::ContextSpecific && @tag == tag
   end
@@ -246,6 +346,8 @@ pub struct DerValue
     inner[0]
   end
 
+  # A BOOLEAN: true for 0xFF, false for 0x00. Any other byte, or a length
+  # other than one, answers an `Asn1Error`.
   def boolean : Bool | Asn1Error
     expect_primitive(DerTag::BOOLEAN, "a BOOLEAN")!
     return Asn1Error.new("a BOOLEAN of #{@content_size} bytes, where DER writes one", @offset) unless @content_size == 1
@@ -255,6 +357,8 @@ pub struct DerValue
     Asn1Error.new("a BOOLEAN of 0x#{byte.to_s(16)}, where DER writes 0x00 or 0xFF", content_offset)
   end
 
+  # Checks the value is a NULL with no content, answering nil, or an
+  # `Asn1Error` otherwise.
   def null : Nil | Asn1Error
     expect_primitive(DerTag::NULL, "a NULL")!
     return Asn1Error.new("a NULL with #{@content_size} bytes of content", @offset) unless @content_size == 0
@@ -262,6 +366,17 @@ pub struct DerValue
   end
 
   # An INTEGER that fits an Int64.
+  #
+  # Answers an `Asn1Error` for another tag, a non-minimal encoding, or an
+  # INTEGER of more than 8 bytes; use `integer_bytes` or
+  # `unsigned_integer` for those (a serial number, a key).
+  #
+  # ```iyi
+  # import std/asn1::{Der}
+  #
+  # Der.parse([0x02_u8, 0x01_u8, 0xff_u8]).or_panic.integer.or_panic          # => -1
+  # Der.parse([0x02_u8, 0x02_u8, 0x00_u8, 0x80_u8]).or_panic.integer.or_panic # => 128
+  # ```
   def integer : Int64 | Asn1Error
     int64(integer_bytes!, "an INTEGER")
   end
@@ -310,6 +425,12 @@ pub struct DerValue
   # A non-negative INTEGER's magnitude, big-endian, without the 0x00 a
   # high bit makes DER write: an RSA modulus, a serial number. A negative
   # one is refused.
+  #
+  # ```iyi
+  # import std/asn1::{Der}
+  #
+  # Der.parse([0x02_u8, 0x02_u8, 0x00_u8, 0x80_u8]).or_panic.unsigned_integer.or_panic # => [128]
+  # ```
   def unsigned_integer : Array(UInt8) | Asn1Error
     bytes = integer_bytes!
     return Asn1Error.new("a negative INTEGER where a non-negative one is expected", @offset) if bytes[0] >= 0x80_u8
@@ -379,6 +500,7 @@ pub struct DerValue
     {Array(UInt8).new(@content_size - 1) { |i| @data[content_offset + 1 + i] }, unused}
   end
 
+  # An OCTET STRING's bytes, copied.
   def octet_string : Array(UInt8) | Asn1Error
     expect_primitive(DerTag::OCTET_STRING, "an OCTET STRING")!
     content
@@ -427,7 +549,22 @@ pub struct DerValue
     end
   end
 
-  # A UTCTime or a GeneralizedTime, in the one form DER writes each.
+  # A UTCTime or a GeneralizedTime, in the one form DER writes each, as a
+  # UTC `Time`.
+  #
+  # A UTCTime is exactly `YYMMDDHHMMSSZ`, years 50 to 99 being 1950 to
+  # 1999 and 00 to 49 being 2000 to 2049 (RFC 5280). A GeneralizedTime is
+  # `YYYYMMDDHHMMSSZ`, optionally with a fraction of a second after a `.`
+  # that does not end in 0. Any other form, or a date that does not exist
+  # (month 13, February 30), answers an `Asn1Error`.
+  #
+  # ```iyi
+  # import std/asn1::{Der}
+  # import std/text
+  #
+  # utc = [0x17_u8, 13_u8] + "491231235959Z".bytes
+  # Der.parse(utc).or_panic.time.or_panic.year # => 2049
+  # ```
   def time : Time | Asn1Error
     return Asn1Error.new("expected a time, found #{describe}", @offset) unless @tag_class == DerClass::Universal
     return Asn1Error.new("#{describe} written constructed", @offset) if @constructed
@@ -471,6 +608,15 @@ pub struct DerValue
     @constructed ? "#{name} constructed" : name
   end
 
+  # The name ASN.1 gives universal tag *tag*, `"UNIVERSAL n"` for one this
+  # module does not read.
+  #
+  # ```iyi
+  # import std/asn1::{DerValue}
+  #
+  # DerValue.universal_name(12) # => "UTF8String"
+  # DerValue.universal_name(7)  # => "UNIVERSAL 7"
+  # ```
   def self.universal_name(tag : Int32) : String
     case tag
     when DerTag::BOOLEAN           then "BOOLEAN"

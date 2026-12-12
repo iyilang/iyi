@@ -1,3 +1,48 @@
+# P-384 private keys: ECDSA signatures (FIPS 186-5, RFC 6979) and ECDH key
+# agreement (SEC 1), in constant time; std/p256's sibling for the larger
+# NIST curve.
+#
+# ```iyi
+# import std/p384::{P384PrivateKey}
+# import std/ecdsa::{EcdsaHash}
+#
+# # In a program: 48 bytes from `Random::Secure.random_bytes(48)`, or a
+# # key read with `from_pkcs8`.
+# key = P384PrivateKey.from_bytes(Array(UInt8).new(48, 1_u8)).as(P384PrivateKey)
+# signature = key.sign(EcdsaHash::SHA384, "message")
+# key.public_key.verify(EcdsaHash::SHA384, "message", signature) # => true
+# key.public_point.size                                          # => 97
+# ```
+#
+# The names to reach for:
+#
+# * `P384PrivateKey.from_bytes`, `from_pkcs8`, `from_sec1`: a key from 48
+#   raw bytes, or from the DER that OpenSSL writes.
+# * `sign`, and `sign_digest` for a digest taken elsewhere: an ECDSA
+#   signature, DER-encoded as X.509 and TLS carry it.
+# * `shared_secret`: ECDH with a peer's point, 48 bytes.
+# * `public_key` and `public_point`: what to hand out; verify with
+#   std/ecdsa's `EcdsaPublicKey`.
+#
+# There is no key generator: take 48 bytes from `Random::Secure` and pass
+# them to `from_bytes`, which refuses the rare value that is not below
+# the group order (try again with fresh bytes).
+#
+# How it fails: every reader answers an `EcdsaError` for bytes that are
+# not a P-384 key; `shared_secret` answers one for a peer point that is
+# not on the curve, checked before the private key is used; `sign_digest`
+# answers one for a digest of the wrong length. `sign` does not fail.
+#
+# Constant time: nothing branches on the private key or the nonce, and no
+# memory address depends on them. The nonce is RFC 6979's, so signing
+# needs no randomness and one key and message always give the same
+# signature. Pass the shared secret through `HKDF` (std/crypto) before
+# using it as a key. It is slower than std/p256; use P-384 where a peer or
+# a policy asks for it.
+module std/p384
+
+# Header notes from before the reference was written for callers:
+#
 # ECDSA signatures made on P-384 (FIPS 186-5, SEC 1, RFC 6979), and its
 # Diffie-Hellman (ECDH, SEC 1 section 3.3.1), written in iyi, in constant
 # time.
@@ -80,8 +125,6 @@
 # allocator's slow path, and that of `P384Point.lookup`, which it calls,
 # on its own counter and the bounds of the table.
 
-module std/p384
-
 import std/int
 import std/digest::{SHA256, SHA384, SHA512, ValueBarrier}
 import std/crypto::{HMAC}
@@ -89,17 +132,48 @@ import std/asn1::{Der, DerValue, DerTag, Asn1Error}
 import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaHash, EcdsaError}
 
 # A P-384 private key, and the public key that goes with it.
+#
+# The vector is RFC 6979's, appendix A.2.6: the key, the message "sample"
+# and SHA-384 give this signature, whatever the machine or the run.
+#
+# ```iyi
+# import std/p384::{P384PrivateKey}
+# import std/ecdsa::{EcdsaHash}
+#
+# def unhex(s : String) : Array(UInt8)
+#   (0...s.bytesize // 2).map { |i| (nibble(s.byte_at(i * 2)) * 16 + nibble(s.byte_at(i * 2 + 1))).to_u8 }
+# end
+#
+# def nibble(c : UInt8) : Int32
+#   c <= 57 ? c.to_i32 - 48 : c.to_i32 - 87
+# end
+#
+# key = P384PrivateKey.from_bytes(unhex("6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5")).as(P384PrivateKey)
+# sig = key.sign(EcdsaHash::SHA384, "sample")
+# sig == unhex("306602310094edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe4602310099ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8") # => true
+# ```
 pub struct P384PrivateKey
+  # The public key, for std/ecdsa's `verify` or to put in a certificate.
   getter public_key : EcdsaPublicKey
   # The public key's point, uncompressed: 0x04, then x and y, 48 bytes each.
   getter public_point : Array(UInt8)
   @d : P384Num
 
+  # A key from parts already worked out together; it checks nothing. Make
+  # a key with `from_bytes`, `from_pkcs8` or `from_sec1`.
   def initialize(@d : P384Num, @public_key : EcdsaPublicKey, @public_point : Array(UInt8))
   end
 
   # The key whose d is *bytes*, 48 big-endian, or why it is not one: not
   # 48 bytes, or not in [1, n - 1].
+  #
+  # ```iyi
+  # import std/p384::{P384PrivateKey}
+  # import std/ecdsa::{EcdsaError}
+  #
+  # P384PrivateKey.from_bytes(Array(UInt8).new(48, 0_u8)).is_a?(EcdsaError) # => true
+  # P384PrivateKey.from_bytes(Array(UInt8).new(32, 1_u8)).is_a?(EcdsaError) # => true
+  # ```
   def self.from_bytes(bytes : String | Array(UInt8)) : P384PrivateKey | EcdsaError
     raw = bytes.is_a?(String) ? Array(UInt8).new(bytes.bytesize) { |i| bytes.byte_at(i) } : bytes
     return EcdsaError.new("a P-384 private key is 48 bytes, not #{raw.size}") unless raw.size == 48
@@ -115,7 +189,16 @@ pub struct P384PrivateKey
 
   # ECDH: x of [d]Q for the peer's point Q, 48 bytes big-endian - or why
   # *peer* is not a point of P-384 (checked before d is used), or why the
-  # answer is no secret.
+  # answer is no secret. *peer* is the uncompressed point, as
+  # `public_point` writes it.
+  #
+  # ```iyi
+  # import std/p384::{P384PrivateKey}
+  #
+  # a = P384PrivateKey.from_bytes(Array(UInt8).new(48, 3_u8)).as(P384PrivateKey)
+  # b = P384PrivateKey.from_bytes(Array(UInt8).new(48, 4_u8)).as(P384PrivateKey)
+  # a.shared_secret(b.public_point) == b.shared_secret(a.public_point) # => true
+  # ```
   def shared_secret(peer : Array(UInt8)) : Array(UInt8) | EcdsaError
     q = P384Point.decode(peer)
     return q if q.is_a?(EcdsaError)
@@ -193,7 +276,18 @@ pub struct P384PrivateKey
   end
 
   # The signature of a message whose digest under *hash* is *digest*, as
-  # `sign` makes it - or why *digest* is not one of *hash*'s.
+  # `sign` makes it - or why *digest* is not one of *hash*'s (its length
+  # is not the hash's).
+  #
+  # ```iyi
+  # import std/p384::{P384PrivateKey}
+  # import std/ecdsa::{EcdsaHash, EcdsaError}
+  #
+  # key = P384PrivateKey.from_bytes(Array(UInt8).new(48, 5_u8)).as(P384PrivateKey)
+  # digest = EcdsaHash::SHA384.digest([104_u8, 105_u8])
+  # key.sign_digest(EcdsaHash::SHA384, digest) == key.sign(EcdsaHash::SHA384, "hi") # => true
+  # key.sign_digest(EcdsaHash::SHA256, digest).is_a?(EcdsaError)                    # => true
+  # ```
   def sign_digest(hash : EcdsaHash, digest : Array(UInt8)) : Array(UInt8) | EcdsaError
     size = hash == EcdsaHash::SHA256 ? 32 : (hash == EcdsaHash::SHA384 ? 48 : 64)
     return EcdsaError.new("a #{hash} digest is #{size} bytes, not #{digest.size}") unless digest.size == size

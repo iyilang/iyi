@@ -1,10 +1,50 @@
+# Directories: list their entries, create and remove them, find files by
+# pattern, and change the working directory.
+#
+# ```iyi
+# import std/dir::{Dir}
+# import std/file::{File}
+# import std/file_utils::{FileUtils}
+#
+# root = File.join(Dir.tempdir, "iyi-doc-dir")
+# FileUtils.rm_rf(root)
+# Dir.mkdir_p(File.join(root, "src"))
+# File.write(File.join(root, "src/main.iyi"), "")
+# File.write(File.join(root, "README"), "")
+#
+# Dir.children(root).sorted                                                  # => ["README", "src"]
+# Dir.exists?(File.join(root, "src"))                                        # => true
+# Dir.glob(File.join(root, "**/*.iyi")) == [File.join(root, "src/main.iyi")] # => true
+# FileUtils.rm_rf(root)
+# ```
+#
+# * `Dir.children`, `Dir.entries`, `Dir.each_child`: what a directory
+#   holds; `Dir.open` to read it a name at a time;
+# * `Dir.glob`: paths matching a shell pattern, `**` included;
+# * `Dir.mkdir`, `Dir.mkdir_p`, `Dir.delete`, `Dir.delete?`: create and
+#   remove;
+# * `Dir.exists?`, `Dir.empty?`: ask;
+# * `Dir.current`, `Dir.cd`: the working directory; `Dir.tempdir`.
+#
+# Listings come in the file system's order, not sorted, and `entries`
+# includes `.` and `..` where `children` does not. A call the platform
+# refuses panics with a message naming the path (`Cannot create
+# directory: x`), with Windows' own reason on Windows; `delete?` answers
+# false instead, and `exists?` answers false for anything it cannot
+# examine. To copy, move or remove whole trees, use std/file_utils; for
+# files, std/file; for path text, std/path.
+#
+# Paths on Windows may use `\` or `/`, may be longer than `MAX_PATH`, and
+# may hold any Unicode name; on POSIX they are bytes. `mode` arguments
+# are POSIX permission bits, ignored on Windows.
+
+@[Unsafe("directories are opened, read and changed through the platform's raw calls with C path strings")]
+module std/dir
+
 # Dir: directory stream and filesystem directory operations.
 #
 # Provides opening, reading entries, creating, deleting, traversing,
 # changing current working directory, and globbing without external C libraries.
-
-@[Unsafe("directories are opened, read and changed through the platform's raw calls with C path strings")]
-module std/dir
 
 import std/path::{Path}
 import std/env::{ENV}
@@ -68,6 +108,10 @@ import std/file::{File}
   # callers below read the same. A directory stream is a descriptor and
   # a buffer of `linux_dirent64` records from `getdents64`, which is the
   # record libc's `readdir` hands back: the name sits at byte 19 either way.
+
+  # The Linux system calls behind `Dir`, shaped like the C library's
+  # directory functions. Internal to std/dir and std/file: call `Dir`
+  # instead.
   pub struct LibC
     AT_FDCWD     = -100_i64
     AT_REMOVEDIR = 0x200_i64
@@ -88,6 +132,8 @@ import std/file::{File}
       SYS_UNLINKAT   =  35_i64
     {% end %}
 
+    # Makes Linux system call *number* with three arguments and answers the
+    # kernel's result: a negative errno on failure.
     @[Effect(:primitive)]
     def self.sys(number : Int64, a : Int64, b : Int64, c : Int64) : Int64
       result = uninitialized Int64
@@ -114,6 +160,8 @@ import std/file::{File}
     # (measured on Windows, whose stream had the same shape).
     HEAD = 24_i64
 
+    # Opens the directory named by the C string *name* as a stream, or
+    # answers a null pointer when it cannot be opened.
     def self.opendir(name : UInt8*) : Void*
       # x86_64: O_DIRECTORY 00200000 | O_CLOEXEC 02000000 = 0x90000
       # aarch64: O_DIRECTORY (1<<14)=0x4000 | O_CLOEXEC 02000000 = 0x84000
@@ -132,6 +180,8 @@ import std/file::{File}
       stream.as(Void*)
     end
 
+    # The next `linux_dirent64` record of the stream *dirp*, its name at byte
+    # 19, or a null pointer at the end or on an error.
     def self.readdir(dirp : Void*) : Void*
       words = dirp.as(Int64*)
       records = dirp.as(UInt8*) + HEAD
@@ -146,11 +196,13 @@ import std/file::{File}
       record.as(Void*)
     end
 
+    # Closes the stream *dirp*; answers 0.
     def self.closedir(dirp : Void*) : Int32
       __iyi_close(dirp.as(Int64*)[0])
       0
     end
 
+    # Moves the stream *dirp* back to its first record.
     def self.rewinddir(dirp : Void*) : Nil
       words = dirp.as(Int64*)
       sys(SYS_LSEEK, words[0], 0_i64, 0_i64)
@@ -158,40 +210,87 @@ import std/file::{File}
       words[2] = 0_i64
     end
 
+    # Writes the working directory into *buf*, at most *size* bytes with its
+    # terminator, and answers *buf*, or a null pointer when it does not fit.
     def self.getcwd(buf : UInt8*, size : UInt64) : UInt8*
       sys(SYS_GETCWD, buf.address.to_i64, size.to_i64, 0_i64) < 0_i64 ? Pointer(UInt8).new(0_u64) : buf
     end
 
+    # Changes the working directory to the C string *path*: 0, or a negative
+    # errno.
     def self.chdir(path : UInt8*) : Int32
       sys(SYS_CHDIR, path.address.to_i64, 0_i64, 0_i64).to_i32
     end
 
+    # Creates the directory *path* with permission bits *mode*: 0, or a
+    # negative errno.
     def self.mkdir(path : UInt8*, mode : Int32) : Int32
       sys(SYS_MKDIRAT, AT_FDCWD, path.address.to_i64, mode.to_i64).to_i32
     end
 
+    # Removes the empty directory *path*: 0, or a negative errno.
     def self.rmdir(path : UInt8*) : Int32
       sys(SYS_UNLINKAT, AT_FDCWD, path.address.to_i64, AT_REMOVEDIR).to_i32
     end
   end
 {% end %}
 
+# An open directory, read one entry name at a time; and, as class methods,
+# the operations on directories by path.
+#
+# ```iyi
+# import std/dir::{Dir}
+# import std/file::{File}
+#
+# root = File.join(Dir.tempdir, "iyi-doc-dir-class")
+# Dir.mkdir(root) unless Dir.exists?(root)
+# File.write(File.join(root, "a.txt"), "")
+# Dir.open(root) do |dir|
+#   dir.children # => ["a.txt"]
+# end
+# File.delete(File.join(root, "a.txt"))
+# Dir.delete(root)
+# ```
 pub class Dir
+  # The path the directory was opened with, as given.
   getter path : String
 
   @handle : Void*
   @closed : Bool
 
+  # Opens the directory at *path* for reading. Panics when it cannot be
+  # opened: it does not exist, is not a directory, or may not be read.
+  # Close it with `close`, or use the block form of `Dir.open`.
   def initialize(path : String | Path)
     @path = path.to_s
     @handle = open_dir(@path)
     @closed = false
   end
 
+  # Opens the directory at *path*, as `Dir.new` does; panics as it does.
+  # The caller closes it.
+  #
+  # ```iyi compile
+  # import std/dir::{Dir}
+  #
+  # dir = Dir.open(".")
+  # while name = dir.read
+  #   puts name
+  # end
+  # dir.close
+  # ```
   def self.open(path : String | Path) : Dir
     Dir.new(path)
   end
 
+  # Opens the directory at *path*, calls the block with it, and closes it
+  # when the block ends, however it ends.
+  #
+  # ```iyi compile
+  # import std/dir::{Dir}
+  #
+  # Dir.open("/etc") { |dir| puts dir.children.size }
+  # ```
   def self.open(path : String | Path, &block : Dir -> Nil) : Nil
     d = Dir.new(path)
     defer d.close
@@ -236,6 +335,10 @@ pub class Dir
     {% end %}
   end
 
+  # The next entry's name, or nil at the end. `.` and `..` are among the
+  # names, on every platform, and the order is the file system's, not
+  # sorted. Panics on a closed directory. On Windows a name that has no
+  # UTF-8 spelling is skipped.
   @[Effect(:dir_stream)]
   def read : String?
     raise "Cannot read from closed Dir" if @closed
@@ -293,6 +396,8 @@ pub class Dir
     {% end %}
   end
 
+  # Goes back to the first entry, so `read` starts over. Panics on a closed
+  # directory.
   @[Effect(:stdio)]
   def rewind : self
     raise "Cannot rewind closed Dir" if @closed
@@ -318,6 +423,7 @@ pub class Dir
     self
   end
 
+  # Closes the directory. Closing it again does nothing.
   @[Effect(:stdio)]
   def close : Nil
     return if @closed
@@ -330,16 +436,21 @@ pub class Dir
     @closed = true
   end
 
+  # Whether `close` has been called.
   def closed? : Bool
     @closed
   end
 
+  # Calls the block with each name `read` has not answered yet, `.` and
+  # `..` included.
   def each(&block : String -> Nil) : Nil
     while entry = read
       yield entry
     end
   end
 
+  # Every name in the directory, `.` and `..` included, read from the start
+  # (it rewinds first), in the file system's order.
   @[Effect(:dir_list)]
   def entries : Array(String)
     res = [] of String
@@ -350,6 +461,8 @@ pub class Dir
     res
   end
 
+  # Calls the block with each name except `.` and `..`, from the start (it
+  # rewinds first).
   def each_child(&block : String -> Nil) : Nil
     rewind
     while entry = read
@@ -359,6 +472,8 @@ pub class Dir
     end
   end
 
+  # Every name except `.` and `..`, from the start, in the file system's
+  # order.
   @[Effect(:dir_list)]
   def children : Array(String)
     res = [] of String
@@ -368,10 +483,12 @@ pub class Dir
     res
   end
 
+  # `#<Dir:path>`, with the path it was opened with.
   def to_s : String
     "#<Dir:#{@path}>"
   end
 
+  # The same as `to_s`.
   def inspect : String
     to_s
   end
@@ -382,14 +499,36 @@ pub class Dir
   # answer and cannot import this module (`std/dir` imports `std/path`),
   # so the platform arms live beside `Program.args` and `Program.env`,
   # which are the process's other facts.
+
+  # The process's working directory, as an absolute path. Panics when the
+  # platform cannot answer it, as when the directory was removed.
+  #
+  # ```iyi compile
+  # import std/dir::{Dir}
+  #
+  # puts Dir.current
+  # ```
   def self.current : String
     Program.cwd || raise "Error getting current working directory"
   end
 
+  # Changes the working directory to *path*, as `cd` does.
   def self.current=(path : String | Path) : String
     cd(path)
   end
 
+  # Changes the process's working directory to *path* and answers *path*.
+  # Every task and thread of the process sees the change. Where `PWD` is set
+  # it is updated to the new directory, as a shell's `cd` does. Panics when
+  # the directory does not exist or may not be entered; on Windows also
+  # when it is longer than Windows accepts as a working directory (past 254
+  # characters unless long paths are enabled).
+  #
+  # ```iyi compile
+  # import std/dir::{Dir}
+  #
+  # Dir.cd("/tmp")
+  # ```
   @[Effect(:cwd)]
   def self.cd(path : String | Path) : String
     target = path.to_s
@@ -422,6 +561,19 @@ pub class Dir
     target
   end
 
+  # Changes the working directory to *path* for the block, and back to the
+  # one before when the block ends, however it ends. As the working
+  # directory is the whole process's, other tasks see the change while the
+  # block runs.
+  #
+  # ```iyi
+  # import std/dir::{Dir}
+  # import std/file::{File}
+  #
+  # Dir.cd(Dir.tempdir) do
+  #   File.expand_path(".") == File.expand_path(Dir.tempdir) # => true
+  # end
+  # ```
   def self.cd(path : String | Path, &block : -> Nil) : Nil
     old_dir = current
     cd(path)
@@ -446,6 +598,16 @@ pub class Dir
     end
   {% end %}
 
+  # The directory for temporary files: `TMPDIR`, else `TEMP`, else `TMP`,
+  # the first that is set and not empty; with none of them, `/tmp`, or on
+  # Windows the directory Windows names for the user. One trailing
+  # separator is removed. The directory is not checked or created.
+  #
+  # ```iyi compile
+  # import std/dir::{Dir}
+  #
+  # puts Dir.tempdir # "/tmp"
+  # ```
   def self.tempdir : String
     tmp = Program.env("TMPDIR")
     return without_trailing_separator(tmp) if tmp && !tmp.empty?
@@ -467,6 +629,17 @@ pub class Dir
   # `C:\`, whose separator is the root: without it `C:` is the current
   # directory on that drive, and a TMP of `C:\` answered the directory
   # the program happened to be in.
+
+  # *dir* with one trailing separator removed: `/`, and on Windows `\` too.
+  # A root keeps its separator: `/` alone, and on Windows a drive's root
+  # `C:\`, since `C:` would be the drive's current directory.
+  #
+  # ```iyi
+  # import std/dir::{Dir}
+  #
+  # Dir.without_trailing_separator("/tmp/") # => "/tmp"
+  # Dir.without_trailing_separator("/")     # => "/"
+  # ```
   def self.without_trailing_separator(dir : String) : String
     return dir if dir.bytesize <= 1
     last = dir[dir.bytesize - 1]
@@ -478,6 +651,8 @@ pub class Dir
     trailing ? dir[0, dir.bytesize - 1] : dir
   end
 
+  # Calls the block with each name in the directory *dirname*, `.` and `..`
+  # included. Panics when it cannot be opened.
   def self.each(dirname : String | Path, &block : String -> Nil) : Nil
     Dir.open(dirname) do |dir|
       dir.each do |filename|
@@ -486,6 +661,8 @@ pub class Dir
     end
   end
 
+  # Every name in the directory *dirname*, `.` and `..` included, in the
+  # file system's order. Panics when it cannot be opened.
   @[Effect(:dir_list)]
   def self.entries(dirname : String | Path) : Array(String)
     Dir.open(dirname) do |dir|
@@ -494,6 +671,8 @@ pub class Dir
     [] of String
   end
 
+  # Calls the block with each name in the directory *dirname* except `.`
+  # and `..`. Panics when it cannot be opened.
   def self.each_child(dirname : String | Path, &block : String -> Nil) : Nil
     Dir.open(dirname) do |dir|
       dir.each_child do |filename|
@@ -502,6 +681,23 @@ pub class Dir
     end
   end
 
+  # Every name in the directory *dirname* except `.` and `..`, in the file
+  # system's order (sort them for a stable listing). Hidden names are
+  # included. Panics when it cannot be opened.
+  #
+  # ```iyi
+  # import std/dir::{Dir}
+  # import std/file::{File}
+  # import std/file_utils::{FileUtils}
+  #
+  # root = File.join(Dir.tempdir, "iyi-doc-dir-children")
+  # FileUtils.rm_rf(root)
+  # Dir.mkdir(root)
+  # File.write(File.join(root, "b.txt"), "")
+  # File.write(File.join(root, ".hidden"), "")
+  # Dir.children(root).sorted # => [".hidden", "b.txt"]
+  # FileUtils.rm_rf(root)
+  # ```
   @[Effect(:dir_list)]
   def self.children(dirname : String | Path) : Array(String)
     Dir.open(dirname) do |dir|
@@ -510,6 +706,15 @@ pub class Dir
     [] of String
   end
 
+  # Whether *path* names a directory, following links. False for a file,
+  # for nothing there, and for a path that may not be examined.
+  #
+  # ```iyi
+  # import std/dir::{Dir}
+  #
+  # Dir.exists?(Dir.tempdir)              # => true
+  # Dir.exists?("/no/such/iyi-doc/place") # => false
+  # ```
   @[Effect(:file_stat)]; def self.exists?(path : String | Path) : Bool
     p = path.to_s
     {% if flag?(:darwin) %}
@@ -534,6 +739,8 @@ pub class Dir
     {% end %}
   end
 
+  # Whether the directory *path* has no entries besides `.` and `..`.
+  # Panics when it cannot be opened.
   def self.empty?(path : String | Path) : Bool
     Dir.open(path) do |dir|
       dir.each_child do |_|
@@ -543,6 +750,22 @@ pub class Dir
     true
   end
 
+  # Creates the directory *path*. *mode* is the permission bits on POSIX,
+  # narrowed by the process's umask; Windows ignores it. Panics when the
+  # directory cannot be made: it exists already, its parent does not, or
+  # permission is refused (on Windows the message carries Windows' reason).
+  # Use `mkdir_p` to make the parents too and accept one that exists.
+  #
+  # ```iyi
+  # import std/dir::{Dir}
+  # import std/file::{File}
+  #
+  # path = File.join(Dir.tempdir, "iyi-doc-mkdir")
+  # Dir.delete?(path)
+  # Dir.mkdir(path)
+  # Dir.exists?(path) # => true
+  # Dir.delete(path)
+  # ```
   @[Effect(:file_write, :mkdir)]
   def self.mkdir(path : String | Path, mode : Int32 = 0o777) : Nil
     p = path.to_s
@@ -562,6 +785,22 @@ pub class Dir
     {% end %}
   end
 
+  # Creates the directory *path* and every missing parent, as `mkdir -p`
+  # does. A directory already there is accepted. Panics when *path* still
+  # does not exist at the end, for example because a parent is a file or
+  # may not be written.
+  #
+  # ```iyi
+  # import std/dir::{Dir}
+  # import std/file::{File}
+  # import std/file_utils::{FileUtils}
+  #
+  # root = File.join(Dir.tempdir, "iyi-doc-mkdir-p")
+  # Dir.mkdir_p(File.join(root, "a/b/c"))
+  # Dir.exists?(File.join(root, "a/b/c")) # => true
+  # Dir.mkdir_p(File.join(root, "a/b/c")) # already there: nothing happens
+  # FileUtils.rm_rf(root)
+  # ```
   @[Effect(:file_write, :mkdir)]
   def self.mkdir_p(path : String | Path, mode : Int32 = 0o777) : Nil
     p_str = path.to_s
@@ -611,6 +850,10 @@ pub class Dir
     raise "Cannot create directory: #{p_str}#{refusal}" unless exists?(p_str)
   end
 
+  # Removes the empty directory *path*. Panics when it is not there, not a
+  # directory, not empty, or may not be removed. On Windows a read-only
+  # directory is removed too, as POSIX allows its owner. To remove a tree,
+  # use `FileUtils.rm_r` from std/file_utils.
   @[Effect(:file_write, :delete)]
   def self.delete(path : String | Path) : Nil
     p = path.to_s
@@ -627,6 +870,14 @@ pub class Dir
     {% end %}
   end
 
+  # Removes the empty directory *path* and answers true, or answers false
+  # when it cannot be removed, for whatever reason.
+  #
+  # ```iyi
+  # import std/dir::{Dir}
+  #
+  # Dir.delete?("/no/such/iyi-doc/place") # => false
+  # ```
   @[Effect(:file_write, :delete)]
   def self.delete?(path : String | Path) : Bool
     p = path.to_s
@@ -665,10 +916,38 @@ pub class Dir
     end
   {% end %}
 
+  # The same as `delete`.
   def self.rmdir(path : String | Path) : Nil
     delete(path)
   end
 
+  # Every path that matches *patterns*, a pattern or several. Patterns are
+  # read as `File.match?` reads them, a segment at a time: `*` and `?` stay
+  # within one name, `[abc]` and `{a,b}` choose, `\` escapes on POSIX, and
+  # `**` is any number of directories, none included. Names starting with
+  # `.` are matched only by a segment that starts with `.` itself. A
+  # pattern ending in a separator answers directories only. Links to
+  # directories are not walked into. Answers are spelled as the pattern
+  # spells them, in the file system's order, not sorted; a pattern that
+  # matches nothing answers an empty array.
+  #
+  # ```iyi
+  # import std/dir::{Dir}
+  # import std/file::{File}
+  # import std/file_utils::{FileUtils}
+  #
+  # root = File.join(Dir.tempdir, "iyi-doc-glob")
+  # FileUtils.rm_rf(root)
+  # Dir.mkdir_p(File.join(root, "a"))
+  # File.write(File.join(root, "x.txt"), "")
+  # File.write(File.join(root, "a/y.txt"), "")
+  # Dir.cd(root) do
+  #   Dir.glob("*.txt")           # => ["x.txt"]
+  #   Dir.glob("**/*.txt").sorted # => ["a/y.txt", "x.txt"]
+  #   Dir.glob("*/")              # => ["a/"]
+  # end
+  # FileUtils.rm_rf(root)
+  # ```
   def self.glob(patterns : String | Array(String)) : Array(String)
     res = [] of String
     glob(patterns) do |entry|
@@ -677,6 +956,8 @@ pub class Dir
     res
   end
 
+  # Calls the block with each path that matches *patterns*, as `glob`
+  # answers them.
   def self.glob(patterns : String | Array(String), &block : String -> Nil) : Nil
     if patterns.is_a?(String)
       glob_single(patterns, &block)
@@ -687,6 +968,7 @@ pub class Dir
     end
   end
 
+  # The same as `glob`.
   def self.[](patterns : String | Array(String)) : Array(String)
     glob(patterns)
   end
@@ -913,6 +1195,8 @@ pub class Dir
     {% end %}
   end
 
+  # *str* as a NUL-terminated copy for a platform call. Panics when *str*
+  # holds a NUL byte, which no path can.
   protected def self.c_str(str : String) : UInt8*
     n = str.bytesize
     ptr = str.to_unsafe

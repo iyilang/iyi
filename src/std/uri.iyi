@@ -1,3 +1,55 @@
+# Parses, builds, resolves and normalises URI references (RFC 3986), and
+# percent-encodes and decodes their parts and HTML form queries.
+#
+# ```iyi
+# import std/uri::{URI, Params}
+#
+# uri = URI.parse("https://user@Example.COM:443/a/./b/../c?q=1&tag=x#top")
+# uri.scheme                 # => "https"
+# uri.host                   # => "Example.COM"
+# uri.port                   # => 443
+# uri.path                   # => "/a/./b/../c"
+# uri.query_params["tag"]    # => "x"
+# uri.fragment               # => "top"
+# uri.normalize.to_s         # => "https://user@example.com/a/c?q=1&tag=x#top"
+# uri.resolve("../d?z").to_s # => "https://user@Example.COM:443/d?z"
+#
+# URI.encode_www_form("a b&c")                 # => "a+b%26c"
+# URI.decode("caf%C3%A9")                      # => "café"
+# Params.parse("x=1&x=2&y=a+b").fetch_all("x") # => ["1", "2"]
+# ```
+#
+# * `URI`: one reference. `URI.parse` (panics) and `URI.parse?` (nil)
+#   read it; `URI.new(scheme:, host:, ...)` builds one; `to_s` writes it;
+#   `resolve` and `normalize` work on it.
+# * `Params`: an ordered query or form, keys repeatable: `Params.parse`,
+#   `[]`, `fetch_all`, `add`, `to_s`.
+# * `URI.encode`, `URI.encode_path`, `URI.encode_path_segment`,
+#   `URI.encode_userinfo`, `URI.encode_www_form`: percent-encoding, each
+#   keeping its own set of bytes; `URI.decode` and `URI.decode_www_form`
+#   undo any of them.
+# * `URI.ascii_host`: a host in the form DNS looks up, an international
+#   name as its `xn--` labels.
+#
+# Parts are kept as the text wrote them: `host` keeps its case and an IPv6
+# host its brackets (`hostname` drops them), `path` and `query` keep their
+# escapes, and `to_s` writes the same text back. `user` and `password` are
+# answered decoded.
+#
+# How it fails: `URI.parse` panics, and `URI.parse?` answers nil, for text
+# that cannot be a URI reference (see `parse?`); use `parse?` for text from
+# outside the program. `URI.decode` panics, and `URI.decode?` answers nil,
+# for a `%` not followed by two hex digits. `Params.parse` never fails: a
+# stray `%` is kept. `URI.ascii_host` answers an `IdnaError`.
+#
+# It does not check percent escapes in the path, query or fragment, nor
+# the shape of a bracketed IPv6 host (std/netip reads that); it does not
+# implement the WHATWG URL standard's browser repairs (backslashes,
+# tabs, missing slashes). To fetch a URI, use std/http.
+
+@[Unsafe("URIs are parsed and escaped by reading the bytes of their strings directly")]
+module std/uri
+
 # URI references as RFC 3986 spells them: scheme, userinfo, host, port,
 # path, query and fragment, read by `URI.parse` (`URI.parse?` answers nil
 # where `parse` panics with the reason), written back by `to_s`, resolved
@@ -21,36 +73,53 @@
 # DNS looks up and an HTTP `Host` header carries, an internationalized
 # name in its `xn--` labels by `std/idna`.
 
-@[Unsafe("URIs are parsed and escaped by reading the bytes of their strings directly")]
-module std/uri
-
 import std/text
 import std/idna::{IDNA, IdnaError}
 
 # An ordered multi-value collection representing URI query parameters
 # or application/x-www-form-urlencoded form data.
+# An ordered list of name and value pairs: a URI's query or an
+# application/x-www-form-urlencoded form. A name may appear more than once;
+# pairs keep the order they were added in.
+#
+# ```iyi
+# import std/uri::{Params}
+#
+# params = Params.new
+# params.add("tag", "a")
+# params.add("tag", "b c")
+# params["page"] = "2"
+# params.to_s             # => "tag=a&tag=b+c&page=2"
+# params.fetch_all("tag") # => ["a", "b c"]
+# ```
 pub struct Params
   @keys : Array(String)
   @values : Array(String)
 
+  # An empty collection.
   def initialize
     @keys = [] of String
     @values = [] of String
   end
 
+  # Pairs *keys*[i] and *values*[i], in that order, the arrays taken (not
+  # copied). The two must be the same length; nothing checks it.
   def initialize(keys : Array(String), values : Array(String))
     @keys = keys
     @values = values
   end
 
+  # Whether there are no pairs.
   def empty? : Bool
     @keys.empty?
   end
 
+  # The number of pairs, each repeat of a name counted.
   def size : Int32
     @keys.size
   end
 
+  # Whether some pair is named *key*.
   def has_key?(key : String) : Bool
     i = 0
     while i < @keys.size
@@ -60,7 +129,15 @@ pub struct Params
     false
   end
 
-  # Returns the first value for *key*, or raises if not found.
+  # Returns the first value for *key*; panics when there is none. See
+  # `[]?`, which answers nil.
+  #
+  # ```iyi
+  # import std/uri::{Params}
+  #
+  # Params.parse("a=1&a=2")["a"] # => "1"
+  # Params.parse("a=1")["b"]?    # => nil
+  # ```
   def [](key : String) : String
     val = self[key]?
     if val
@@ -80,7 +157,7 @@ pub struct Params
     nil
   end
 
-  # Returns all values associated with *key*.
+  # Returns all values for *key*, in order; empty when there are none.
   def fetch_all(key : String) : Array(String)
     result = [] of String
     i = 0
@@ -99,7 +176,17 @@ pub struct Params
     @values << value
   end
 
-  # Sets the value for *key*, replacing all previous occurrences.
+  # Sets the value for *key*, replacing all previous occurrences: the
+  # first pair named *key* keeps its place and the others go. A new name
+  # is added at the end.
+  #
+  # ```iyi
+  # import std/uri::{Params}
+  #
+  # params = Params.parse("a=1&b=2&a=3")
+  # params["a"] = "9"
+  # params.to_s # => "a=9&b=2"
+  # ```
   def []=(key : String, value : String) : Nil
     new_keys = [] of String
     new_values = [] of String
@@ -127,6 +214,15 @@ pub struct Params
   end
 
   # Deletes all entries for *key*, returning the removed values or nil.
+  #
+  # ```iyi
+  # import std/uri::{Params}
+  #
+  # params = Params.parse("a=1&b=2&a=3")
+  # params.delete("a") # => ["1", "3"]
+  # params.delete("z") # => nil
+  # params.to_s        # => "b=2"
+  # ```
   def delete(key : String) : Array(String)?
     new_keys = [] of String
     new_values = [] of String
@@ -146,7 +242,7 @@ pub struct Params
     removed.empty? ? nil : removed
   end
 
-  # Iterates through each key-value pair.
+  # Yields each name and value, in order, repeats included.
   def each(& : (String, String) -> Nil) : Nil
     i = 0
     while i < @keys.size
@@ -165,6 +261,24 @@ pub struct Params
   # Never a panic - the query is whatever a client sent, and `?q=100%`
   # is what browsers send for "100%". `URI.decode` stays strict: it is
   # asked of text a program made.
+
+  # Parses a query string or form body into `Params`.
+  #
+  # A leading `?` is skipped. Pairs are separated by `&` and also by `;`
+  # (`a=1;b=2` is two pairs; the WHATWG standard reads one); empty pairs
+  # are skipped; a pair with no `=` has the value `""`. Each name and value
+  # is decoded the form way: `+` is a space, `%XX` is the byte, and a `%`
+  # that does not start two hex digits is kept as itself. Never panics.
+  #
+  # ```iyi
+  # import std/uri::{Params}
+  #
+  # params = Params.parse("?q=caf%C3%A9+au+lait&flag&rate=100%")
+  # params["q"]                  # => "café au lait"
+  # params["flag"]               # => ""
+  # params["rate"]               # => "100%"
+  # Params.parse("a=1;b=2").size # => 2
+  # ```
   def self.parse(query : String) : Params
     params = Params.new
     return params if query.empty?
@@ -201,7 +315,18 @@ pub struct Params
     params
   end
 
-  # Encodes parameters to application/x-www-form-urlencoded string.
+  # Encodes the pairs as an application/x-www-form-urlencoded string,
+  # `name=value` joined by `&`, each part through `URI.encode_www_form`
+  # (a space is `+`). Without the leading `?`.
+  #
+  # ```iyi
+  # import std/uri::{Params}
+  #
+  # params = Params.new
+  # params.add("q", "a&b c")
+  # params.add("lang", "tr")
+  # params.to_s # => "q=a%26b+c&lang=tr"
+  # ```
   def to_s : String
     parts = [] of String
     i = 0
@@ -215,6 +340,22 @@ pub struct Params
   end
 end
 
+# A URI reference: scheme, userinfo, host, port, path, query and
+# fragment, each nil (or `""` for the path) when absent.
+#
+# `URI.parse` fills one from text and `to_s` writes it back; the parts are
+# properties, so a URI can be built or changed piece by piece.
+#
+# ```iyi
+# import std/uri::{URI}
+#
+# uri = URI.new(scheme: "https", host: "example.com", path: "/search", query: "q=iyi")
+# uri.to_s # => "https://example.com/search?q=iyi"
+# uri.port = 8443
+# uri.fragment = "results"
+# uri.to_s                                  # => "https://example.com:8443/search?q=iyi#results"
+# URI.parse("mailto:a@example.com").opaque? # => true
+# ```
 pub class URI
   @scheme : String?
   @user : String?
@@ -224,12 +365,31 @@ pub class URI
   @path : String
   @query : String?
   @fragment : String?
+  # The scheme as written (`"https"`), without its `:`; nil for a relative
+  # reference.
   property scheme : String?
+  # The port, or nil when the reference gives none (the scheme's default
+  # is not filled in; see `URI.default_port`).
   property port : Int32?
+  # The path as written, escapes kept; `""` when there is none.
   property path : String
+  # The query as written, without its `?` and with its escapes; nil when
+  # there is no `?`, `""` when it is empty. `query_params` reads it.
   property query : String?
+  # The fragment as written, without its `#`; nil when there is no `#`.
   property fragment : String?
 
+  # A URI from its parts, each absent by default. *host* is stored as given
+  # (an IPv6 address with its brackets); *user* and *password* are encoded
+  # with `URI.encode_userinfo`. *path* is not checked or encoded: one that
+  # does not start with `/` is written after a `/` when there is an
+  # authority.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.new(scheme: "ftp", user: "me", password: "p@ss", host: "[::1]", port: 21, path: "f").to_s # => "ftp://me:p%40ss@[::1]:21/f"
+  # ```
   def initialize(
     scheme : String? = nil,
     host : String? = nil,
@@ -250,22 +410,42 @@ pub class URI
     self.host = host
   end
 
+  # The host as written, its case and escapes kept and an IPv6 address in
+  # brackets; nil when there is no authority, `""` for `file:///x`.
   def host : String?
     @host
   end
 
-  # Stored as given: an IPv6 address is written with its brackets,
-  # `"[::1]"`, the way it appears in a URI, and `hostname` takes them off.
+  # Sets the host. Stored as given: an IPv6 address is written with its
+  # brackets, `"[::1]"`, the way it appears in a URI, and `hostname` takes
+  # them off. Nothing is checked or encoded.
   def host=(h : String?) : Nil
     @host = h
   end
 
   # The host without the brackets an IPv6 address carries.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # uri = URI.parse("http://[::1]:8080/")
+  # uri.host     # => "[::1]"
+  # uri.hostname # => "::1"
+  # ```
   def hostname : String?
     h = @host
     h ? URI.unwrap_ipv6(h) : nil
   end
 
+  # *h* without its surrounding `[` and `]` when it has both, else *h* as
+  # it is.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.unwrap_ipv6("[fe80::1]")   # => "fe80::1"
+  # URI.unwrap_ipv6("example.com") # => "example.com"
+  # ```
   def self.unwrap_ipv6(h : String) : String
     if h.starts_with?('[') && h.ends_with?("]") && h.bytesize >= 2
       h[1, h.bytesize - 2]
@@ -282,6 +462,14 @@ pub class URI
   # (`file:///x`) are answered as they are. What `IDNA.to_ascii` refuses
   # is its `IdnaError`, and so is a malformed escape. `hostname` is not
   # this: it answers what the reference wrote.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.ascii_host("Bücher.example").to_s      # => "xn--bcher-kva.example"
+  # URI.ascii_host("b%C3%BCcher.example").to_s # => "xn--bcher-kva.example"
+  # URI.ascii_host("[::1]").to_s               # => "[::1]"
+  # ```
   def self.ascii_host(host : String) : String | IdnaError
     return host if host.empty? || (host.starts_with?('[') && host.ends_with?("]"))
     name = host.index('%') ? URI.decode?(host) : host
@@ -295,30 +483,53 @@ pub class URI
   # section 2.2 counts a different URI, and `é` came back `%C3%A9`. The
   # getters decode; the setters and the constructor encode what they are
   # given with `encode_userinfo`.
+
+  # The user before the `@`, decoded; nil when there is none. The URI
+  # keeps the user as written and `to_s` writes it so; setting `user`
+  # encodes the new value with `URI.encode_userinfo`.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # uri = URI.parse("ftp://j%C3%B6rg:s%3Acret@host/")
+  # uri.user     # => "jörg"
+  # uri.password # => "s:cret"
+  # uri.userinfo # => "jörg:s:cret"
+  # uri.user = "a@b"
+  # uri.to_s # => "ftp://a%40b:s%3Acret@host/"
+  # ```
   def user : String?
     u = @user
     u ? URI.decode(u) : nil
   end
 
+  # Sets the user, encoded with `URI.encode_userinfo`; nil removes it (the
+  # password stays).
   def user=(user : String?) : Nil
     @user = user ? URI.encode_userinfo(user) : nil
   end
 
+  # The password after the user's `:`, decoded; nil when there is none.
   def password : String?
     p = @password
     p ? URI.decode(p) : nil
   end
 
+  # Sets the password, encoded with `URI.encode_userinfo`; nil removes it.
   def password=(password : String?) : Nil
     @password = password ? URI.encode_userinfo(password) : nil
   end
 
-  # The user and the password as written, taken as they are.
+  # Sets the user and the password as written, escapes and all, without
+  # encoding them.
   protected def written_userinfo(user : String?, password : String?) : Nil
     @user = user
     @password = password
   end
 
+  # `user:password` decoded, or the user alone; nil when there is no user.
+  # A decoded `:` in the user makes the answer ambiguous; read `user` and
+  # `password` instead.
   def userinfo : String?
     u = user
     return nil unless u
@@ -326,6 +537,8 @@ pub class URI
     p ? (u + ":" + p) : u
   end
 
+  # Sets the user and the password from *info*, split at its first `:`, each
+  # encoded with `URI.encode_userinfo`; nil removes both.
   def userinfo=(info : String?) : Nil
     if info
       colon = info.index(':')
@@ -341,27 +554,46 @@ pub class URI
     end
   end
 
+  # Whether the reference has a scheme.
   def absolute? : Bool
     !@scheme.nil?
   end
 
+  # Whether the reference has no scheme: it needs a base (`resolve`).
   def relative? : Bool
     @scheme.nil?
   end
 
+  # Whether the reference has a scheme, no authority and a path not starting
+  # with `/`: `mailto:a@b`, `urn:isbn:0451450523`.
   def opaque? : Bool
     !@scheme.nil? && @host.nil? && !@path.starts_with?('/')
   end
 
+  # The query parsed by `Params.parse`, a new collection each call; changing
+  # it does not change the URI (assign it back with `query_params=`).
   def query_params : Params
     Params.parse(@query || "")
   end
 
+  # Sets the query to *params* encoded with `Params#to_s`; an empty
+  # collection removes the query.
+  #
+  # ```iyi
+  # import std/uri::{Params, URI}
+  #
+  # uri = URI.parse("http://h/p?a=1")
+  # params = uri.query_params
+  # params.add("b", "x y")
+  # uri.query_params = params
+  # uri.to_s # => "http://h/p?a=1&b=x+y"
+  # ```
   def query_params=(params : Params) : Nil
     @query = params.empty? ? nil : params.to_s
   end
 
-  # `userinfo@host:port`, the userinfo and the host written as stored.
+  # `userinfo@host:port`, the userinfo and the host written as stored;
+  # nil when there is no host, user or port.
   def authority : String?
     return nil unless @host || @user || @port
 
@@ -385,6 +617,19 @@ pub class URI
     parts.join("")
   end
 
+  # The reference as text, from its parts as stored. Where a path would be
+  # misread it is written so it is not: after an authority a path without a
+  # leading `/` gets one; with no authority, a path starting `//` is written
+  # behind `/.`, and a relative path whose first segment holds a `:` behind
+  # `./`.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.parse("http://a/b?c#d").to_s   # => "http://a/b?c#d"
+  # URI.new(path: "C:/Users").to_s     # => "./C:/Users"
+  # URI.new(host: "h", path: "x").to_s # => "//h/x"
+  # ```
   def to_s : String
     parts = [] of String
     if s = @scheme
@@ -428,6 +673,8 @@ pub class URI
   # are. Without it every URI hashed to its type, so `http://a/` and
   # `https://b:8/x?y#z` hashed alike and a table of 16,000 URI keys took
   # 11.3 s to fill where the same texts as strings took 4 ms.
+
+  # A hash code that agrees with `==`, so a URI can be a `Hash` key.
   def hash : Int32
     {@scheme, @host, @port, @path, @query, @user, @password, @fragment}.hash
   end
@@ -443,6 +690,8 @@ pub class URI
     false
   end
 
+  # A copy with the same parts, the userinfo as written. Changing the copy
+  # leaves this URI as it was.
   def dup : URI
     copy = URI.new(
       scheme: @scheme,
@@ -458,6 +707,17 @@ pub class URI
 
   # The userinfo is compared as written, as the path is: `u%3Btype%3Da` and
   # `u;type=a` are two URIs (RFC 3986 section 2.2).
+
+  # Whether every part is the same as written: no normalisation, so
+  # `http://A/` and `http://a/` differ. Compare `normalize` forms to ask
+  # whether two URIs name the same resource.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.parse("http://A/x") == URI.parse("http://a/x")                        # => false
+  # URI.parse("http://A:80/x").normalize == URI.parse("http://a/x").normalize # => true
+  # ```
   def ==(other : URI) : Bool
     @scheme == other.scheme &&
       @host == other.host &&
@@ -473,7 +733,8 @@ pub class URI
   # RFC 3986 Section 2: Percent-Encoding and Decoding
   # =========================================================================
 
-  # Unreserved characters: ALPHA / DIGIT / "-" / "." / "_" / "~"
+  # Whether *byte* is unreserved (RFC 3986 section 2.3): ALPHA / DIGIT /
+  # "-" / "." / "_" / "~". Every encoder here keeps these.
   def self.unreserved?(byte : UInt8) : Bool
     (byte >= 97_u8 && byte <= 122_u8) ||  # a-z
       (byte >= 65_u8 && byte <= 90_u8) || # A-Z
@@ -484,7 +745,8 @@ pub class URI
       byte == 126_u8                      # ~
   end
 
-  # Gen-delims: ":" / "/" / "?" / "#" / "[" / "]" / "@"
+  # Whether *byte* is a general delimiter: ":" / "/" / "?" / "#" / "[" /
+  # "]" / "@".
   def self.gen_delim?(byte : UInt8) : Bool
     byte == 58_u8 ||   # :
       byte == 47_u8 || # /
@@ -495,7 +757,8 @@ pub class URI
       byte == 64_u8    # @
   end
 
-  # Sub-delims: "!" / "$" / "&" / "'" / "(" / ")" / "*" / "+" / "," / ";" / "="
+  # Whether *byte* is a sub-delimiter: "!" / "$" / "&" / "'" / "(" / ")" /
+  # "*" / "+" / "," / ";" / "=".
   def self.sub_delim?(byte : UInt8) : Bool
     byte == 33_u8 ||   # !
       byte == 36_u8 || # $
@@ -510,6 +773,15 @@ pub class URI
       byte == 61_u8    # =
   end
 
+  # Whether *byte* is reserved: a general delimiter or a sub-delimiter.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.reserved?('/'.ord.to_u8)   # => true
+  # URI.unreserved?('~'.ord.to_u8) # => true
+  # URI.reserved?('%'.ord.to_u8)   # => false
+  # ```
   def self.reserved?(byte : UInt8) : Bool
     gen_delim?(byte) || sub_delim?(byte)
   end
@@ -578,11 +850,29 @@ pub class URI
   # `"+"` when *space_to_plus*, which then writes a `+` as `"%2B"`). Bytes
   # above ASCII are encoded one by one, so UTF-8 text round-trips through
   # `decode`.
+  #
+  # Keeps the delimiters, so it suits text that is already a URI. For one
+  # part, use the narrower encoders.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.encode("/a b/c?d=é")                 # => "/a%20b/c?d=%C3%A9"
+  # URI.encode("100%")                       # => "100%25"
+  # URI.encode("a b+c", space_to_plus: true) # => "a+b%2Bc"
+  # ```
   def self.encode(str : String, space_to_plus : Bool = false) : String
     percent_encode(str, 0, space_to_plus)
   end
 
-  # Encodes a path, keeping `/` between its segments.
+  # Encodes a path, keeping `/` between its segments: only unreserved bytes
+  # and `/` pass.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.encode_path("/docs/my file?.txt") # => "/docs/my%20file%3F.txt"
+  # ```
   def self.encode_path(str : String) : String
     percent_encode(str, 1, false)
   end
@@ -590,18 +880,38 @@ pub class URI
   # Encodes a user or a password for the authority: unreserved bytes and
   # the sub-delims, which RFC 3986 section 3.2.1 lets userinfo hold, pass;
   # `:`, which separates the two, and `@`, which ends them, do not.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.encode_userinfo("p@ss:w;rd") # => "p%40ss%3Aw;rd"
+  # ```
   def self.encode_userinfo(str : String) : String
     percent_encode(str, 3, false)
   end
 
-  # Encodes one path segment: only unreserved bytes pass.
+  # Encodes one path segment: only unreserved bytes pass, `/` included
+  # among the encoded.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.encode_path_segment("a/b c") # => "a%2Fb%20c"
+  # ```
   def self.encode_path_segment(str : String) : String
     percent_encode(str, 2, false)
   end
 
   # Encodes a form field the application/x-www-form-urlencoded way: a
   # space is `+` unless *space_to_plus* is false, and only unreserved
-  # bytes pass.
+  # bytes pass; with *space_to_plus*, a `+` is written `%2B`.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.encode_www_form("x=1&y=2 3")                 # => "x%3D1%26y%3D2+3"
+  # URI.encode_www_form("a b", space_to_plus: false) # => "a%20b"
+  # ```
   def self.encode_www_form(str : String, space_to_plus : Bool = true) : String
     percent_encode(str, 2, space_to_plus)
   end
@@ -609,7 +919,17 @@ pub class URI
   # Decodes `%XX` escapes (and `+` to a space when *plus_to_space*).
   # `decode?` answers nil and `decode` panics for a `%` not followed by
   # two hex digits; a multi-byte UTF-8 character encoded byte by byte
-  # comes back as the character.
+  # comes back as the character. Escapes that do not form UTF-8 are
+  # decoded to those bytes all the same.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.decode?("a%20b+c")                      # => "a b+c"
+  # URI.decode?("a%20b+c", plus_to_space: true) # => "a b c"
+  # URI.decode?("100%")                         # => nil
+  # URI.decode?("%zz")                          # => nil
+  # ```
   def self.decode?(str : String, plus_to_space : Bool = false) : String?
     bytes = [] of UInt8
     raw = str.to_unsafe
@@ -666,14 +986,32 @@ pub class URI
     end
   end
 
+  # `decode?` with `+` read as a space unless *plus_to_space* is false: the
+  # reading of a form field. Answers nil for a malformed `%`; `Params.parse`
+  # keeps such a `%` instead.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.decode_www_form?("a+b%26c") # => "a b&c"
+  # ```
   def self.decode_www_form?(str : String, plus_to_space : Bool = true) : String?
     decode?(str, plus_to_space: plus_to_space)
   end
 
+  # `decode?`, panicking on a `%` not followed by two hex digits. For text
+  # the program wrote; text from outside goes to `decode?`.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.decode("caf%C3%A9") # => "café"
+  # ```
   def self.decode(str : String, plus_to_space : Bool = false) : String
     decode?(str, plus_to_space: plus_to_space) || raise "malformed percent escape in #{str.inspect}"
   end
 
+  # `decode_www_form?`, panicking on a malformed `%`.
   def self.decode_www_form(str : String, plus_to_space : Bool = true) : String
     decode(str, plus_to_space: plus_to_space)
   end
@@ -688,12 +1026,36 @@ pub class URI
   # `/`, `?` or `#` whose prefix is not a scheme (`invalid scheme "ht!tp"
   # in ...`), a `[` in the host with no `]`, a host with a byte a host
   # cannot hold, and a port that is not decimal digits or is above 65535.
-  # Percent escapes are not checked here; `decode` does that.
+  # Percent escapes are not checked here; `decode` does that, except in
+  # the userinfo, where a malformed escape is refused too. The empty string
+  # is a valid reference (all parts absent).
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.parse?("http://exa mple.com") # => nil
+  # URI.parse?("http://h:99999/")     # => nil
+  # URI.parse?("ht!tp://h/")          # => nil
+  # URI.parse?("//h/p?q").nil?        # => false
+  # ```
   def self.parse?(raw_url : String) : URI?
     uri = URI.new
     scan(raw_url, uri) ? nil : uri
   end
 
+  # Reads *raw_url* as a URI reference, as `parse?` does, panicking with the
+  # reason where `parse?` answers nil.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # uri = URI.parse("https://example.com:8080/p/a/t/h?query=1#frag")
+  # uri.host                    # => "example.com"
+  # uri.port                    # => 8080
+  # uri.path                    # => "/p/a/t/h"
+  # uri.query                   # => "query=1"
+  # URI.parse("../x").relative? # => true
+  # ```
   def self.parse(raw_url : String) : URI
     uri = URI.new
     if reason = scan(raw_url, uri)
@@ -842,6 +1204,18 @@ pub class URI
   # rest of the path into a new string, so removing the dot segments took
   # time in the square of the path's length: 132 KB of `/a/./b/../c` took
   # 12.8 s in a release build, where splitting it at its slashes took 3 ms.
+
+  # *path* with its `.` and `..` segments removed, RFC 3986 section 5.2.4,
+  # the step `resolve` and `normalize` take on an absolute path. A `..`
+  # past the root is dropped. Linear in the path's length.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.remove_dot_segments("/a/b/c/./../../g") # => "/a/g"
+  # URI.remove_dot_segments("/../x")            # => "/x"
+  # URI.remove_dot_segments("/a/b/..")          # => "/a/"
+  # ```
   def self.remove_dot_segments(path : String) : String
     raw = path.to_unsafe
     len = path.bytesize
@@ -903,6 +1277,8 @@ pub class URI
   # reference's own segments stays, since only the base knows what it
   # climbs out of, and a path that ends in a dot segment names a
   # directory, so `a/..` is `./`.
+  #
+  # Used by `normalize` on a relative reference.
   protected def self.remove_relative_dot_segments(path : String) : String
     return path if path.empty?
     segments = path.split('/')
@@ -941,6 +1317,23 @@ pub class URI
   # =========================================================================
 
   # Resolves *ref* against this URI as Base URI according to RFC 3986 section 5.2.
+  #
+  # Answers a new URI; this one is unchanged. A string *ref* is read with
+  # `URI.parse`, so it panics on text `parse` refuses. Dot segments are
+  # removed from the result's path; the fragment is always *ref*'s.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # base = URI.parse("http://a/b/c/d;p?q")
+  # base.resolve("g").to_s       # => "http://a/b/c/g"
+  # base.resolve("../g").to_s    # => "http://a/b/g"
+  # base.resolve("/g").to_s      # => "http://a/g"
+  # base.resolve("?y").to_s      # => "http://a/b/c/d;p?y"
+  # base.resolve("#s").to_s      # => "http://a/b/c/d;p?q#s"
+  # base.resolve("//g/x").to_s   # => "http://g/x"
+  # base.resolve("https:z").to_s # => "https:z"
+  # ```
   def resolve(ref : URI | String) : URI
     r = ref.is_a?(URI) ? ref : URI.parse(ref)
 
@@ -1010,6 +1403,16 @@ pub class URI
   # Normalization
   # =========================================================================
 
+  # The port *scheme* uses when a URI gives none: 80 for `http` and `ws`,
+  # 443 for `https` and `wss`, 21 for `ftp`, 22 for `ssh`, 23 for `telnet`,
+  # in any case; nil for any other scheme.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.default_port("HTTPS")  # => 443
+  # URI.default_port("gopher") # => nil
+  # ```
   def self.default_port(scheme : String) : Int32?
     s = scheme.downcase
     if s == "http" || s == "ws"
@@ -1031,6 +1434,8 @@ pub class URI
   # two rules RFC 3986 section 6.2.2.1 gives: `downcase` alone wrote
   # `%C3%A9` as `%c3%a9`, the one spelling of the escape the section
   # normalizes away from.
+
+  # *host* in lower case with its escapes' hex digits in upper case.
   protected def self.normalized_host(host : String) : String
     lower = host.downcase
     return lower unless lower.index('%')
@@ -1051,10 +1456,24 @@ pub class URI
     end
   end
 
+  # A normalised copy, this URI unchanged: the scheme and host in lower
+  # case, the host's escapes' hex digits in upper case, the port dropped when
+  # it is the scheme's default, and the path's dot segments removed (for a
+  # relative path, only those the path itself can settle: a leading `..`
+  # stays). The path's own escapes, the query and the fragment are kept as
+  # written; an empty path is not turned into `/`.
+  #
+  # ```iyi
+  # import std/uri::{URI}
+  #
+  # URI.parse("HTTP://Example.COM:80/a/../b/%7e?Q#F").normalize.to_s # => "http://example.com/b/%7e?Q#F"
+  # URI.parse("a/b/../../../c").normalize.to_s                       # => "../c"
+  # ```
   def normalize : URI
     dup.normalize_in_place
   end
 
+  # Normalises this URI as `normalize` describes, and answers it.
   def normalize_in_place : URI
     if s = @scheme
       @scheme = s.downcase

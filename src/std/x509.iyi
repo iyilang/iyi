@@ -1,14 +1,69 @@
-# X.509 certificates read and chains checked (RFC 5280), written in iyi:
-# what a TLS client asks of a server's certificates - and, for an ACME
-# client (std/acme), a certificate request and a self-signed certificate
-# written and signed.
+# Reads X.509 certificates and checks chains of them (RFC 5280), and
+# writes the self-signed certificates and certificate requests an ACME
+# client needs.
 #
-#     import std/x509::{Certificate, X509, X509Error}
+# ```iyi
+# import std/x509::{Certificate, X509, X509Error}
+# import std/time::{Time}
 #
-#     roots = Certificate.from_pem(File.read("/etc/ssl/certs/ca-certificates.crt")).or_panic
-#     leaf = Certificate.parse(der).or_panic
-#     chain = X509.verify(leaf, intermediates, roots, "example.com").or_panic
-#     # the chain from leaf to root, or an X509Error saying why there is none
+# leaf_pem = "-----BEGIN CERTIFICATE-----\n" \
+#            "MIIBQzCB9qADAgECAgEDMAUGAytlcDAZMRcwFQYDVQQDDA5peWkgYmVuY2ggcm9v\n" \
+#            "dDAgFw0yNTAxMDEwMDAwMDBaGA85OTk5MTIzMTIzNTk1OVowFDESMBAGA1UEAwwJ\n" \
+#            "bG9jYWxob3N0MCowBQYDK2VwAyEAOeskudtTVi76JObK6QHqJy6M7PaEu/aLlC5H\n" \
+#            "B5OLks+jZjBkMBQGA1UdEQQNMAuCCWxvY2FsaG9zdDAMBgNVHRMBAf8EAjAAMB0G\n" \
+#            "A1UdDgQWBBQN8ZJay/U7zf07disj78hKukvGAjAfBgNVHSMEGDAWgBSNjkTWVhBs\n" \
+#            "a874Ao2cPFX4w4saajAFBgMrZXADQQAcAgj9qe58GnzceRkYfxyfNHxmqWOgDJkn\n" \
+#            "b3rO1pz+8OCRioO1P+BhFa1FR/FMHSH9bOFEKfXfy3Nwr+y+GkMM\n" \
+#            "-----END CERTIFICATE-----\n"
+# root_pem = "-----BEGIN CERTIFICATE-----\n" \
+#            "MIIBJDCB16ADAgECAgEBMAUGAytlcDAZMRcwFQYDVQQDDA5peWkgYmVuY2ggcm9v\n" \
+#            "dDAgFw0yNTAxMDEwMDAwMDBaGA85OTk5MTIzMTIzNTk1OVowGTEXMBUGA1UEAwwO\n" \
+#            "aXlpIGJlbmNoIHJvb3QwKjAFBgMrZXADIQCQIEeX9suXr4DL8DiLdBUfoWaJU+Hv\n" \
+#            "7JhN3IpqspsuOqNCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYw\n" \
+#            "HQYDVR0OBBYEFI2ORNZWEGxrzvgCjZw8VfjDixpqMAUGAytlcANBAFEfpUf437+b\n" \
+#            "PwJvPGD/gB0zIegp6+3cJzF42Tx6Hj8tIJgdtXVKA58EXmitGetqb788+xoJ49My\n" \
+#            "4Wc3L1uxxAI=\n" \
+#            "-----END CERTIFICATE-----\n"
+#
+# leaf = Certificate.from_pem(leaf_pem).or_panic[0]
+# root = Certificate.from_pem(root_pem).or_panic[0]
+# leaf.subject_name   # => "CN=localhost"
+# leaf.issuer_name    # => "CN=iyi bench root"
+# leaf.dns_names      # => ["localhost"]
+# leaf.not_after.year # => 9999
+#
+# now = Time.utc(2026, 1, 1)
+# chain = X509.verify(leaf, [] of Certificate, [root], "localhost", now).or_panic
+# chain.map(&.subject_name) # => ["CN=localhost", "CN=iyi bench root"]
+# wrong = X509.verify(leaf, [] of Certificate, [root], "example.com", now)
+# wrong.as(X509Error).message # => "x509: CN=localhost is not valid for example.com: it names localhost"
+# ```
+#
+# The names to reach for:
+#
+# * `Certificate.parse` (DER) and `Certificate.from_pem` (PEM): read
+#   certificates; the fields are getters on `Certificate`;
+# * `X509.verify`: the chain from a leaf to a trusted root, for a host, at
+#   a time, or why there is none;
+# * `Certificate#matches_host?`: the host check alone;
+# * `SigningKey`, `X509.self_signed`, `X509.request`: a key, a
+#   self-signed certificate and a PKCS #10 request, as DER;
+# * `X509Error`: what every reader and check answers when it fails.
+#
+# How it fails: reading, verifying and writing answer an `X509Error` value
+# whose message says why; none panics on bad input. The one panic is a
+# `SigningKey` built with `SigningKey.new(nil, nil, nil, nil)`, which holds
+# no key. A chain that fails `X509.verify` must not be trusted: there is
+# no "verify anyway" switch, so a caller that wants to accept it has to
+# decide that itself.
+#
+# What it does not do: revocation (no CRLs; OCSP is std/ocsp's, and
+# `X509.verify` asks nothing about it); certificate policies (a
+# certificatePolicies extension, critical or not, is accepted and its
+# policies are not enforced); a CA's certificates (`self_signed` writes no
+# basicConstraints, keyUsage or key identifiers); and the operating
+# system's trust store (std/system_roots reads that). The details of what
+# is read and checked follow.
 #
 # `Certificate.parse` reads a certificate's DER through std/asn1 and its
 # key through std/rsa, std/ecdsa or std/curve25519: version, serial,
@@ -101,8 +156,6 @@
 # (a request leaves a longer first name out of its subject, a self-signed
 # certificate refuses it), and a serial that is positive and 20 octets
 # at most.
-# bench/std_acme_exercise.sh holds both to OpenSSL and Python's
-# cryptography.
 #
 # Pure computation: std/asn1, std/rsa, std/ecdsa, std/p256, std/p384,
 # std/curve25519, std/base64 for PEM and std/idna for a host written in
@@ -123,20 +176,28 @@ import std/time::{Time}
 import std/base64::{Base64, Base64Error}
 import std/idna::{IDNA, IdnaError}
 
-# What reading a certificate, or checking a chain, answers when it fails.
+# bench/std_acme_exercise.sh holds both to OpenSSL and Python's
+# cryptography.
+
+# What reading a certificate, checking a chain or writing one answers when
+# it fails: a sentence starting `x509: `.
 pub struct X509Error
+  # The sentence, `x509: ` and why.
   getter message : String
 
+  # Makes an error saying *message*, after `x509: `.
   def initialize(message : String)
     @message = "x509: #{message}"
   end
 
+  # The sentence, the same as `message`.
   def to_s : String
     @message
   end
 end
 
 impl Error for X509Error
+  # The sentence, `x509: ` and why.
   def message : String
     @message
   end
@@ -155,46 +216,88 @@ end
 # to 11,768. Nothing in a certificate is written after `parse`, so
 # sharing one is not observable, and two are equal when they are the
 # same DER, as two structs were when every field was.
+
+# One certificate, read: every field `Certificate.parse` takes from its
+# DER. Nothing changes after it is read, and two certificates are equal
+# when their DER is.
+#
+# ```iyi
+# import std/x509::{Certificate, X509, SigningKey}
+# import std/time::{Time}
+#
+# key = SigningKey.ed25519(Array(UInt8).new(32, 7_u8)).or_panic
+# der = X509.self_signed(key, ["example.test", "www.example.test"],
+#   Time.utc(2026, 1, 1), Time.utc(2027, 1, 1), serial: [1_u8]).or_panic
+# cert = Certificate.parse(der).or_panic
+# cert.subject_name        # => "CN=example.test"
+# cert.dns_names           # => ["example.test", "www.example.test"]
+# cert.serial              # => [1]
+# cert.version             # => 3
+# cert.signature_algorithm # => "1.3.101.112"
+# cert.ca                  # => false
+# ```
 pub class Certificate
-  # The whole certificate as it was read, and its signed part.
+  # The whole certificate as it was read.
   getter raw : Array(UInt8)
+  # The signed part, tbsCertificate, as written: what the signature is
+  # over.
   getter tbs : Array(UInt8)
+  # 1, 2 or 3: the version number, not the 0-based value written.
   getter version : Int32
   # The serial number's two's-complement bytes, as written.
   getter serial : Array(UInt8)
-  # Issuer and subject as their DER: two names are the same name when
-  # these are the same bytes.
+  # The issuer as its DER: two names are the same name when these are the
+  # same bytes.
   getter issuer : Array(UInt8)
+  # The subject as its DER, compared as `issuer` is.
   getter subject : Array(UInt8)
-  # The subject and issuer written out for a person, `CN=..., O=...`.
+  # The subject written out for a person, `CN=..., O=...`.
   getter subject_name : String
+  # The issuer written out for a person, as `subject_name`.
   getter issuer_name : String
+  # The first moment the certificate is valid, in UTC.
   getter not_before : Time
+  # The last moment the certificate is valid, in UTC, inclusive.
   getter not_after : Time
+  # The subject's key: RSA, ECDSA (P-256, P-384, P-521) or Ed25519.
   getter public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey
-  # The signature algorithm's OID, and the signature.
+  # The signature algorithm's OID, `"1.2.840.113549.1.1.11"` for
+  # sha256WithRSAEncryption.
   getter signature_algorithm : String
+  # The issuer's signature, as the BIT STRING holds it.
   getter signature : Array(UInt8)
-  # basicConstraints: whether it was present, cA, and pathLenConstraint.
+  # Whether the basicConstraints extension is present.
   getter basic_constraints : Bool
+  # basicConstraints' cA: whether this is a CA's certificate. False when
+  # the extension is absent.
   getter ca : Bool
+  # basicConstraints' pathLenConstraint: how many intermediates may follow
+  # below this CA; nil when not given.
   getter path_length : Int32?
-  # keyUsage's bits, bit 0 digitalSignature to bit 8 decipherOnly; nil
-  # when the extension is absent.
+  # keyUsage's bits, bit n set as `1 << n`, from bit 0 digitalSignature to
+  # bit 8 decipherOnly; nil when the extension is absent.
   getter key_usage : Int32?
   # extKeyUsage's OIDs; nil when the extension is absent.
   getter extended_key_usage : Array(String)?
-  # subjectAltName's dNSName and iPAddress entries.
+  # subjectAltName's dNSName entries, as written.
   getter dns_names : Array(String)
+  # subjectAltName's iPAddress entries: 4 bytes for IPv4, 16 for IPv6.
   getter ip_addresses : Array(Array(UInt8))
-  # nameConstraints: DNS names and IP ranges (address and mask), and
-  # whether a constraint of any other kind is there.
+  # nameConstraints' permitted DNS names.
   getter permitted_dns : Array(String)
+  # nameConstraints' excluded DNS names.
   getter excluded_dns : Array(String)
+  # nameConstraints' permitted IP ranges, each the address then the mask
+  # (8 or 32 bytes).
   getter permitted_ips : Array(Array(UInt8))
+  # nameConstraints' excluded IP ranges, as `permitted_ips`.
   getter excluded_ips : Array(Array(UInt8))
+  # Whether nameConstraints holds a constraint of a kind other than DNS
+  # name or IP range; a chain through this certificate is then refused.
   getter other_constraints : Bool
+  # The subjectKeyIdentifier, nil when absent.
   getter subject_key_id : Array(UInt8)?
+  # The authorityKeyIdentifier's keyIdentifier, nil when absent.
   getter authority_key_id : Array(UInt8)?
   # The SubjectPublicKeyInfo as written: two certificates hold the same
   # key when these are the same bytes.
@@ -209,7 +312,8 @@ pub class Certificate
   # Whether id-pkix-ocsp-nocheck is here (RFC 6960 section 4.2.2.2.1): an
   # OCSP responder's certificate saying its own status is not asked.
   getter ocsp_nocheck : Bool
-  # Critical extensions this does not understand, by OID.
+  # Critical extensions this does not understand, by OID. `X509.verify`
+  # refuses a chain through a certificate that has any.
   getter unhandled_critical : Array(String)
   @signature_parameters : DerValue?
 
@@ -217,6 +321,9 @@ pub class Certificate
   KEY_DIGITAL_SIGNATURE = 0
   KEY_CERT_SIGN         = 5
 
+  # Makes a certificate from fields already read; `Certificate.parse` is
+  # the way to get one, and nothing here checks the fields agree with
+  # *raw*.
   def initialize(@raw : Array(UInt8), @tbs : Array(UInt8), @version : Int32, @serial : Array(UInt8),
                  @issuer : Array(UInt8), @subject : Array(UInt8), @subject_name : String, @issuer_name : String,
                  @not_before : Time, @not_after : Time, @public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey,
@@ -246,11 +353,25 @@ pub class Certificate
     @raw == other.raw
   end
 
+  # A hash code of the DER, agreeing with `==`.
   def hash : Int32
     @raw.hash
   end
 
-  # The certificate *der* holds (RFC 5280 section 4.1).
+  # Reads the certificate *der* holds (RFC 5280 section 4.1).
+  #
+  # Answers an `X509Error` for DER that is not a certificate, a version past
+  # 3, an extension twice, a key of a kind not read (RSA, ECDSA on P-256,
+  # P-384 or P-521, and Ed25519 are), or a signature algorithm inside the
+  # signed part that
+  # differs from the one outside. Parsing checks no signature and no date:
+  # that is `X509.verify`'s.
+  #
+  # ```iyi
+  # import std/x509::{Certificate, X509Error}
+  #
+  # Certificate.parse([0x30_u8, 0x00_u8]).as(X509Error).message # => "x509: a Certificate of 0 values, not 3"
+  # ```
   def self.parse(der : Array(UInt8)) : Certificate | X509Error
     outer = X509Asn1.values(X509Asn1.value(Der.parse(der))!.sequence)!
     return X509Error.new("a Certificate of #{outer.size} values, not 3") unless outer.size == 3
@@ -312,8 +433,25 @@ pub class Certificate
       not_before, not_after, key, signature_algorithm, parameters, signature, tbs[at + 5].raw, key_bits, extensions)
   end
 
-  # Every CERTIFICATE block in a PEM text, read; the first one that is not
-  # a certificate is the answer.
+  # Reads every CERTIFICATE block in a PEM text, in order; text outside
+  # the blocks is skipped. The first block that is not base64 or not a
+  # certificate is the answer, as an `X509Error`; a text with no blocks
+  # answers an empty array.
+  #
+  # ```iyi
+  # import std/x509::{Certificate}
+  #
+  # Certificate.from_pem("no certificates here").or_panic # => []
+  # ```
+  #
+  # A system bundle, on Debian and Ubuntu:
+  #
+  # ```iyi compile
+  # import std/x509::{Certificate}
+  # import std/file::{File}
+  #
+  # roots = Certificate.from_pem(File.read("/etc/ssl/certs/ca-certificates.crt")).or_panic
+  # ```
   def self.from_pem(text : String) : Array(Certificate) | X509Error
     found = [] of Certificate
     X509Pem.blocks(text)!.each do |der|
@@ -322,22 +460,41 @@ pub class Certificate
     found
   end
 
-  # The DER of every CERTIFICATE block in a PEM text, unread: a store
-  # can keep what it can read and count the rest.
+  # The DER of every CERTIFICATE block in a PEM text, not parsed: a store
+  # can keep the ones `Certificate.parse` reads and count the rest. Answers
+  # an `X509Error` for a block that is not base64 or has no END line.
   def self.pem_blocks(text : String) : Array(Array(UInt8)) | X509Error
     X509Pem.blocks(text)
   end
 
+  # Whether *time* lies within `not_before` and `not_after`, both ends
+  # included.
   def valid_at?(time : Time) : Bool
     @not_before <= time && time <= @not_after
   end
 
-  # Whether *issuer*'s key made this certificate's signature.
+  # Whether *issuer*'s key made this certificate's signature. Nothing else
+  # about *issuer* is checked; see `X509.verify`. SHA-1 signatures and
+  # algorithms this module does not know answer false.
+  #
+  # ```iyi
+  # import std/x509::{Certificate, X509, SigningKey}
+  # import std/time::{Time}
+  #
+  # key = SigningKey.ed25519(Array(UInt8).new(32, 1_u8)).or_panic
+  # other = SigningKey.ed25519(Array(UInt8).new(32, 2_u8)).or_panic
+  # a = Certificate.parse(X509.self_signed(key, ["a.test"], Time.utc(2026, 1, 1), Time.utc(2027, 1, 1)).or_panic).or_panic
+  # b = Certificate.parse(X509.self_signed(other, ["b.test"], Time.utc(2026, 1, 1), Time.utc(2027, 1, 1)).or_panic).or_panic
+  # a.signed_by?(a)      # => true
+  # a.signed_by?(b)      # => false
+  # a.signature_error(b) # => "CN=a.test's signature is not CN=b.test's"
+  # ```
   def signed_by?(issuer : Certificate) : Bool
     signature_error(issuer).nil?
   end
 
-  # Why *issuer*'s key did not make this certificate's signature, or nil.
+  # Why *issuer*'s key did not make this certificate's signature, as a
+  # sentence, or nil when it did.
   def signature_error(issuer : Certificate) : String?
     X509.signature_error(issuer.public_key, @signature_algorithm, @signature_parameters, @tbs, @signature, @subject_name, issuer.subject_name)
   end
@@ -349,8 +506,27 @@ pub class Certificate
     !features.nil? && features.includes?(5)
   end
 
-  # Whether *host* is a name this certificate is for: a DNS name or an IP
-  # address in its subjectAltName (see the module's header).
+  # Whether *host* is a name this certificate is for, by its
+  # subjectAltName alone (never the subject's common name).
+  #
+  # A DNS name matches without regard to case or a final dot, and a
+  # `*.rest` entry matches exactly one leftmost label; a name in Unicode is
+  # converted to its ASCII form first. An IP address, v4 or v6 (bracketed
+  # or not), matches the iPAddress entries, an IPv4-mapped IPv6 address
+  # being the IPv4 address it stands for.
+  #
+  # ```iyi
+  # import std/x509::{Certificate, X509, SigningKey}
+  # import std/time::{Time}
+  #
+  # key = SigningKey.ed25519(Array(UInt8).new(32, 1_u8)).or_panic
+  # der = X509.self_signed(key, ["example.test", "*.example.test"], Time.utc(2026, 1, 1), Time.utc(2027, 1, 1)).or_panic
+  # cert = Certificate.parse(der).or_panic
+  # cert.matches_host?("EXAMPLE.test.")    # => true
+  # cert.matches_host?("www.example.test") # => true
+  # cert.matches_host?("a.b.example.test") # => false
+  # cert.matches_host?("127.0.0.1")        # => false
+  # ```
   def matches_host?(host : String) : Bool
     name = host
     name = name[1, name.size - 2] if name.starts_with?("[") && name.ends_with?("]")
@@ -373,6 +549,8 @@ pub class Certificate
   end
 end
 
+# Chain verification and certificate writing: `verify`, `self_signed`,
+# `request`, and the bounds they hold to.
 pub struct X509
   MAX_CHAIN = 10
   # Candidate issuers one search for a chain may weigh, each at most one
@@ -483,6 +661,25 @@ pub struct X509
   # certificates never to be trusted: a chain is refused at any
   # certificate that is one of them or holds the key of one. See the
   # module's header for what else is checked.
+  #
+  # What is checked by default, with only the three arrays given: every
+  # signature up the chain, the dates of every certificate at the current
+  # time, CA status, key usage, path length, name constraints, serverAuth,
+  # key sizes, and no critical extension left unread. The host is checked
+  # only when *host* is given: a TLS client must pass it. Revocation is
+  # not checked. There is no option to skip a check; give *now* to judge
+  # at another time.
+  #
+  # ```iyi
+  # import std/x509::{Certificate, X509, X509Error, SigningKey}
+  # import std/time::{Time}
+  #
+  # key = SigningKey.ed25519(Array(UInt8).new(32, 3_u8)).or_panic
+  # der = X509.self_signed(key, ["a.test"], Time.utc(2026, 1, 1), Time.utc(2027, 1, 1)).or_panic
+  # cert = Certificate.parse(der).or_panic
+  # late = X509.verify(cert, [] of Certificate, [cert], "a.test", Time.utc(2028, 1, 1))
+  # late.as(X509Error).message.includes?("is not valid at") # => true
+  # ```
   def self.verify(leaf : Certificate, intermediates : Array(Certificate), roots : Array(Certificate),
                   host : String? = nil, now : Time = Time.utc, purpose : X509Purpose = X509Purpose::Server,
                   distrusted : Array(Array(UInt8))? = nil) : Array(Certificate) | X509Error
@@ -525,6 +722,22 @@ pub struct X509
   # past `MAX_SERIAL_OCTETS` (section 4.1.2.2). The sixteen bytes drawn
   # when it is nil write 17 octets at most and are drawn again in the
   # 2^-128 chance they are all zero.
+  #
+  # Each name must be a DNS host name, letters, digits and hyphens in
+  # labels of up to 63, or `*.` and one; anything else, an empty list or
+  # *not_after* before *not_before* answers an `X509Error`.
+  #
+  # ```iyi
+  # import std/x509::{Certificate, X509, SigningKey, X509Error}
+  # import std/time::{Time}
+  #
+  # key = SigningKey.ed25519(Array(UInt8).new(32, 7_u8)).or_panic
+  # der = X509.self_signed(key, ["example.test"], Time.utc(2026, 1, 1), Time.utc(2027, 1, 1), serial: [1_u8]).or_panic
+  # cert = Certificate.parse(der).or_panic
+  # cert.issuer_name                                                                                       # => "CN=example.test"
+  # cert.signed_by?(cert)                                                                                  # => true
+  # X509.self_signed(key, ["no spaces"], Time.utc(2026, 1, 1), Time.utc(2027, 1, 1)).as(X509Error).message # => "x509: \"no spaces\" is not a host name"
+  # ```
   def self.self_signed(key : SigningKey, names : Array(String), not_before : Time, not_after : Time,
                        serial : Array(UInt8)? = nil, extensions : Array(X509Extension) = [] of X509Extension) : Array(UInt8) | X509Error
     alt = X509Der.alt_names(names)!
@@ -561,6 +774,17 @@ pub struct X509
   # extensionRequest attribute (RFC 2985 section 5.4.2) asking for
   # subjectAltName with *names* as dNSNames - which is what an ACME server
   # issues for (RFC 8555 section 7.4).
+  #
+  # The names are held to the rules `self_signed` holds them to.
+  #
+  # ```iyi
+  # import std/x509::{X509, SigningKey}
+  # import std/asn1::{Der}
+  #
+  # key = SigningKey.ed25519(Array(UInt8).new(32, 7_u8)).or_panic
+  # csr = X509.request(key, ["example.test", "www.example.test"]).or_panic
+  # Der.parse(csr).or_panic.sequence.or_panic.size # => 3
+  # ```
   def self.request(key : SigningKey, names : Array(String)) : Array(UInt8) | X509Error
     alt = X509Der.alt_names(names)!
     subject = names[0].bytesize <= MAX_COMMON_NAME ? X509Der.name(names[0]) : X509Der.sequence([] of Array(UInt8))
@@ -871,6 +1095,7 @@ pub enum X509Purpose
   Server
   Client
 
+  # The extKeyUsage OID that allows this purpose.
   def oid : String
     self == X509Purpose::Server ? X509Oids::SERVER_AUTH : X509Oids::CLIENT_AUTH
   end
@@ -880,6 +1105,8 @@ pub enum X509Purpose
     self == X509Purpose::Server ? "serverAuth" : "clientAuth"
   end
 
+  # Who holds a certificate for this purpose, for a sentence: `"server"`
+  # or `"client"`.
   def holder : String
     self == X509Purpose::Server ? "server" : "client"
   end
@@ -1469,10 +1696,15 @@ end
 # subjectAltName: its OID, whether it is critical, and *value*, the DER
 # that extnValue's OCTET STRING holds.
 pub struct X509Extension
+  # The extension's OID, dotted.
   getter oid : String
+  # Whether the extension is marked critical.
   getter critical : Bool
+  # The DER the extension's extnValue OCTET STRING holds.
   getter value : Array(UInt8)
 
+  # An extension with *oid*, *critical*, and *value* as the DER inside
+  # extnValue. Nothing checks *value* is DER.
   def initialize(@oid : String, @critical : Bool, @value : Array(UInt8))
   end
 end
@@ -1484,23 +1716,41 @@ end
 # The signature is the one X.509 carries: ECDSA's the DER of
 # Ecdsa-Sig-Value under SHA-256 on P-256 and SHA-384 on P-384, RSA's PKCS
 # #1 v1.5 under SHA-256, Ed25519's its 64 bytes.
+#
+# ```iyi
+# import std/x509::{SigningKey}
+#
+# key = SigningKey.ed25519(Array(UInt8).new(32, 7_u8)).or_panic
+# key.kind                             # => "Ed25519"
+# key.sign([1_u8, 2_u8]).or_panic.size # => 64
+# SigningKey.p256.kind                 # => "P-256"
+# ```
 pub struct SigningKey
+  # The P-256 key, when this is one.
   getter p256 : P256PrivateKey?
+  # The P-384 key, when this is one.
   getter p384 : P384PrivateKey?
+  # The RSA key, when this is one.
   getter rsa : RsaPrivateKey?
   @seed : Array(UInt8)?
 
+  # A key from its parts: exactly one should be given. With none,
+  # `public_key`, `sign` and `public_key_info` panic. Prefer
+  # `SigningKey.new(key)`, `ed25519`, `p256`, `p384` or `from_pem`.
   def initialize(@p256 : P256PrivateKey?, @p384 : P384PrivateKey?, @rsa : RsaPrivateKey?, @seed : Array(UInt8)?)
   end
 
+  # Wraps a P-256 key; it signs under ecdsa-with-SHA256.
   def self.new(key : P256PrivateKey) : SigningKey
     SigningKey.new(key, nil, nil, nil)
   end
 
+  # Wraps a P-384 key; it signs under ecdsa-with-SHA384.
   def self.new(key : P384PrivateKey) : SigningKey
     SigningKey.new(nil, key, nil, nil)
   end
 
+  # Wraps an RSA key; it signs under sha256WithRSAEncryption.
   def self.new(key : RsaPrivateKey) : SigningKey
     SigningKey.new(nil, nil, key, nil)
   end
@@ -1584,6 +1834,7 @@ pub struct SigningKey
     end
   end
 
+  # The public half of the key.
   def public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey
     if key = @p256
       return key.public_key

@@ -1,5 +1,41 @@
-# XML for iyi: a well-formedness parser, a document tree, a serializer, and
-# XPath 1.0.
+# XML 1.0 for iyi: a well-formedness parser, a document tree you can walk
+# and edit, a serializer, and XPath 1.0.
+#
+# ```iyi
+# import std/xml::{parse, parse?, Document, Node}
+#
+# doc = parse(%(<library><book id="b1"><title>Dune</title></book><book id="b2"><title>Emma &amp; co</title></book></library>))
+# doc.root.name                            # => "library"
+# doc.find_all("book").map { |b| b["id"] } # => ["b1", "b2"]
+# doc.xpath_string("//book[2]/title")      # => "Emma & co"
+# doc.xpath_float("count(//book)")         # => 2.0
+# parse?("<a><b></a>")                     # => nil
+#
+# built = Document.new
+# note = built.add_child(Node.new_element("note"))
+# note.set_attribute("lang", "en")
+# note.text = "1 < 2"
+# built.to_xml # => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<note lang=\"en\">1 &lt; 2</note>\n"
+# ```
+#
+# * `parse`, `parse?`: text to a `Document`; `Parser` for the error
+#   sentence without a panic.
+# * `Node`: an element, text, CDATA, comment or processing instruction,
+#   with its children, attributes and namespaces; `Document` is the node
+#   at the top, with the declaration's version, encoding and standalone.
+# * `Node#find`, `Node#find_all`, `Node#xpath_string` and the other
+#   `xpath_` methods: searching. `XPath` compiles an expression once.
+# * `Node#to_xml`, `Document#to_xml`, `Node#inner_xml`: writing it out.
+# * `escape`, `escape_attribute`, `unescape`: the character-reference
+#   rules on their own.
+#
+# How it fails: `parse` panics with a sentence naming the line and column
+# of the first thing that is not well-formed XML, and `parse?` answers nil
+# instead; read anything that comes from outside the program with
+# `parse?`, or with `Parser#parse?` to keep the sentence. `Node#[]`
+# panics on a missing attribute (`[]?` answers nil), `Document#root` on a
+# document with no root element, `XPath.parse` on a malformed expression,
+# and `to_xml` on a tree that would not read back as the same document.
 #
 # `parse` reads an XML 1.0 document - declaration, comments, processing
 # instructions, an internal DTD subset with its entity, element,
@@ -10,8 +46,7 @@
 # `xpath`, `xpath_nodes`, `xpath_node`, `xpath_string`, `xpath_float`,
 # `xpath_bool` with all of XPath 1.0 - see `XPath`), located (`path`), edited
 # (`add_child`, `set_attribute`, `text=`) and written back out (`to_xml`,
-# `inner_xml`). `escape`, `escape_attribute` and `unescape` are the
-# character-reference rules on their own.
+# `inner_xml`).
 #
 # Bytes are UTF-8 and stay as they are: text is copied by the run, never
 # decoded and re-encoded, so a document with "café" or an emoji reads and
@@ -82,10 +117,24 @@
 # which attributes it declares of type ID (`Document#id_attributes`, what
 # XPath's `id()` reads): `to_xml` writes no DOCTYPE, and entity references
 # come out as the text they stood for.
+#
+# Not here: validation against a DTD or schema, XML 1.1, encodings other
+# than UTF-8 and US-ASCII, streaming (SAX or pull) reading, XSLT, and
+# pretty-printing: `to_xml` writes the white space the tree holds. For
+# HTML escaping see std/html.
 
 @[Unsafe("the parser and its name checks walk the bytes of the text through a raw pointer")]
 module std/xml
 
+# What a `Node` is: an `Element`, `Text`, a `CData` section, a `Comment`,
+# a `ProcessingInstruction`, or the `Document` at the top of a tree.
+#
+# ```iyi
+# import std/xml::{parse, NodeType}
+#
+# parse("<a><![CDATA[x]]></a>").root.children[0].node_type # => CData
+# NodeType::CData.cdata?                                   # => true
+# ```
 pub enum NodeType
   Element
   Text
@@ -94,10 +143,12 @@ pub enum NodeType
   ProcessingInstruction
   Document
 
+  # Whether this is `CData`.
   def cdata? : Bool
     self == NodeType::CData
   end
 
+  # Whether this is `ProcessingInstruction`.
   def pi? : Bool
     self == NodeType::ProcessingInstruction
   end
@@ -108,17 +159,36 @@ XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
 # The namespace the `xmlns` prefix is bound to; nothing may be bound to it.
 XMLNS_NAMESPACE = "http://www.w3.org/2000/xmlns/"
 
+# A namespace declaration on an element: `xmlns:prefix="uri"`, or the
+# default namespace `xmlns="uri"` with an empty prefix.
+#
+# ```iyi
+# import std/xml::{parse, Namespace}
+#
+# ns = parse(%(<a xmlns:d="urn:dc"/>)).root.namespaces[0]
+# ns.prefix                       # => "d"
+# ns.uri                          # => "urn:dc"
+# ns.default?                     # => false
+# Namespace.new("", "urn:a").to_s # => "xmlns=\"urn:a\""
+# ```
 pub struct Namespace
+  # The prefix declared, "" for the default namespace.
   getter prefix : String
+  # The namespace name the prefix is bound to; "" for `xmlns=""`, which
+  # undeclares the default namespace.
   getter uri : String
 
+  # A declaration binding *prefix* (or the default namespace, for "") to
+  # *uri*. Nothing is checked here.
   def initialize(@prefix : String, @uri : String)
   end
 
+  # Whether this declares the default namespace (an empty prefix).
   def default? : Bool
     @prefix.empty?
   end
 
+  # The declaration as an attribute, `xmlns:d="urn:dc"`, its uri escaped.
   # With *ascii*, a character past U+007F in the uri is written as a
   # character reference, for a document declared US-ASCII.
   def to_s(ascii : Bool = false) : String
@@ -130,15 +200,34 @@ pub struct Namespace
   end
 end
 
+# An attribute of an element: its name as written, split into prefix and
+# local name, its value, and its namespace.
+#
+# ```iyi
+# import std/xml::{parse, Attribute}
+#
+# attr = parse(%(<a xmlns:x="urn:x" x:href="b"/>)).root.attributes[0]
+# attr.name                       # => "x:href"
+# attr.local_name                 # => "href"
+# attr.namespace_uri              # => "urn:x"
+# Attribute.new("k", "a\"b").to_s # => "k=\"a&quot;b\""
+# ```
 pub struct Attribute
+  # The name as written, prefix included: `"x:href"`.
   getter name : String
+  # The value, its references decoded.
   getter value : String
+  # The part of the name before its colon, or "".
   getter prefix : String
+  # The name without its prefix.
   getter local_name : String
   # The namespace the prefix was bound to; "" for an unprefixed attribute,
   # which has no namespace, not even the default one.
   getter namespace_uri : String
 
+  # An attribute named *name* with *value*, in *namespace_uri*. The name
+  # is split at its first colon; nothing is checked until it is written.
+  # `Node#set_attribute` finds the namespace for a prefix itself.
   def initialize(@name : String, @value : String, @namespace_uri : String = "")
     @prefix = ""
     @local_name = @name
@@ -149,33 +238,76 @@ pub struct Attribute
     end
   end
 
-  # With *ascii*, as `Namespace#to_s`.
+  # The attribute as written in a start tag, `name="value"`, the value
+  # escaped. With *ascii*, as `Namespace#to_s`.
   def to_s(ascii : Bool = false) : String
     "#{@name}=\"#{Std::Xml.escape_attribute(@value, ascii)}\""
   end
 end
 
+# A node of a document tree: an element, a text, a CDATA section, a
+# comment or a processing instruction (`node_type` says which), with its
+# parent, its children in order, and for an element its attributes and
+# namespace declarations.
+#
+# ```iyi
+# import std/xml::{parse, Node}
+#
+# book = parse(%(<book id="b1"><title>Dune</title><!-- c --></book>)).root
+# book["id"]                             # => "b1"
+# book.children.size                     # => 2
+# book.first_element_child.as(Node).text # => "Dune"
+# book.content                           # => "Dune"
+# book.inner_xml                         # => "<title>Dune</title><!-- c -->"
+# ```
+#
+# Make nodes with `new_element`, `new_text`, `new_cdata`, `new_comment`
+# and `new_pi`, and attach them with `add_child`. The setters on
+# `children`, `parent`, `attributes`, `namespaces` and the name parts
+# change the node as they are told and keep nothing else in step: prefer
+# `add_child`, `set_attribute` and `text=`.
 pub class Node
   @@next_id : Int32 = 0
+  # A number unique to this node among the nodes made in this program,
+  # counting up from 1 in the order they were made.
   getter id : Int32
+  # What the node is.
   property node_type : NodeType
+  # An element's name as written, prefix included (`"d:creator"`); a
+  # processing instruction's target; `"#document"` for a document; "" for
+  # the rest. Setting it does not update `prefix` and `local_name`.
   property name : String
+  # The part of an element's name before its colon, or "".
   property prefix : String
+  # An element's name without its prefix.
   property local_name : String
+  # An element's attributes, in the order they were written; namespace
+  # declarations are in `namespaces`, not here.
   property attributes : Array(Attribute)
+  # The child nodes, in document order.
   property children : Array(Node)
+  # The node this one is a child of, or nil for a document or a node not
+  # yet attached.
   property parent : Node?
+  # The namespace declarations written on this element, in order.
   property namespaces : Array(Namespace)
   @content : String
 
-  # The same node, by identity. It compared `id`s, and a `Document` counts
+  # It compared `id`s, and a `Document` counts
   # its own: the first `Document.new` and the first `Node.new_element`
   # were both 1, so the two were `==`, and `add_child`'s question "is this
   # node one of my ancestors" would answer yes for a stranger.
+
+  # Whether *other* is this same node, by identity: two elements written
+  # alike are not `==`.
   def ==(other : Node) : Bool
     object_id == other.object_id
   end
 
+  # A detached node of *node_type* with *name* and *content*; the `new_`
+  # functions below say the same more plainly. Panics on a comment that
+  # holds `--` or ends in `-`, and a processing instruction that holds
+  # `?>`, which could not be written.
   def initialize(@node_type : NodeType, @name : String = "", @content : String = "")
     @@next_id = @@next_id + 1
     @id = @@next_id
@@ -205,32 +337,67 @@ pub class Node
     end
   end
 
+  # A detached element named *name*, which may have a prefix
+  # (`"d:creator"`). The name is checked when it is written.
   def self.new_element(name : String) : Node
     Node.new(NodeType::Element, name: name)
   end
 
+  # A detached text node holding *content*, unescaped: it is escaped when
+  # written.
   def self.new_text(content : String) : Node
     Node.new(NodeType::Text, content: content)
   end
 
+  # A detached CDATA section holding *content*; a `]]>` in it is written
+  # as two sections.
   def self.new_cdata(content : String) : Node
     Node.new(NodeType::CData, content: content)
   end
 
+  # A detached comment holding *content*. Panics when it holds `--` or
+  # ends in `-`.
+  #
+  # ```iyi
+  # import std/xml::{Node}
+  #
+  # Node.new_comment(" note ").to_xml # => "<!-- note -->"
+  # ```
   def self.new_comment(content : String) : Node
     Node.new(NodeType::Comment, content: content)
   end
 
+  # A detached processing instruction with *target* and *content*. Panics
+  # when the content holds `?>`.
+  #
+  # ```iyi
+  # import std/xml::{Node}
+  #
+  # Node.new_pi("xml-stylesheet", %(href="a.css")).to_xml
+  # # => "<?xml-stylesheet href=\"a.css\"?>"
+  # ```
   def self.new_pi(target : String, content : String) : Node
     Node.new(NodeType::ProcessingInstruction, name: target, content: content)
   end
 
+  # The same as `content`: a leaf's own text, or an element's text and
+  # CDATA joined.
   def text : String
     content
   end
 
   # For a text, CDATA, comment or PI node, its own text; for an element, its
-  # children are replaced by one text node with *value*.
+  # children are replaced by one text node with *value*. Panics for a
+  # document, and for comment or processing-instruction text that could
+  # not be written.
+  #
+  # ```iyi
+  # import std/xml::{parse}
+  #
+  # root = parse("<a><b/>old</a>").root
+  # root.text = "new & shiny"
+  # root.to_xml # => "<a>new &amp; shiny</a>"
+  # ```
   def text=(value : String) : Nil
     if @node_type.element?
       i = 0
@@ -249,7 +416,14 @@ pub class Node
   end
 
   # A text, CDATA, comment or PI node's own text; for an element or a
-  # document, the text and CDATA of every descendant, joined.
+  # document, the text and CDATA of every descendant, joined, comments
+  # and processing instructions left out.
+  #
+  # ```iyi
+  # import std/xml::{parse}
+  #
+  # parse("<p>a<b>b</b><!--x--><![CDATA[c]]></p>").root.content # => "abc"
+  # ```
   def content : String
     return @content unless @node_type.element? || @node_type.document?
     parts = [] of String
@@ -257,6 +431,7 @@ pub class Node
     parts.join("")
   end
 
+  # Appends the text and CDATA under this node to *parts*. Internal.
   protected def collect_text_into(parts : Array(String)) : Nil
     if @node_type.text? || @node_type.cdata?
       parts << @content
@@ -271,16 +446,35 @@ pub class Node
 
   # The namespace this element's name is in: the one its prefix is bound to,
   # or the default namespace in scope, or nil.
+  #
+  # ```iyi
+  # import std/xml::{parse, Node}
+  #
+  # doc = parse(%(<a xmlns="urn:a"><b/></a>))
+  # doc.root.first_child.as(Node).namespace_uri # => "urn:a"
+  # ```
   def namespace : Namespace?
     return resolve_namespace_prefix(@prefix) unless @prefix.empty?
     resolve_default_namespace
   end
 
+  # The uri of `namespace`, or "" when the element is in no namespace.
   def namespace_uri : String
     ns = namespace
     ns.nil? ? "" : ns.uri
   end
 
+  # The declaration that binds *prefix* in scope here: on this node or the
+  # nearest ancestor that declares it, or the built-in one for `xml`; nil
+  # when it is bound nowhere.
+  #
+  # ```iyi
+  # import std/xml::{parse, Namespace}
+  #
+  # leaf = parse(%(<a xmlns:d="urn:dc"><b/></a>)).root.children[0]
+  # leaf.resolve_namespace_prefix("d").as(Namespace).uri # => "urn:dc"
+  # leaf.resolve_namespace_prefix("z")                   # => nil
+  # ```
   def resolve_namespace_prefix(prefix : String) : Namespace?
     return Namespace.new("xml", XML_NAMESPACE) if prefix == "xml"
     i = 0
@@ -294,8 +488,10 @@ pub class Node
     nil
   end
 
-  # `xmlns=""` undeclares the default namespace, so a declaration with an
-  # empty uri answers nil rather than being passed over.
+  # The default namespace declaration in scope here, from this node or the
+  # nearest ancestor that declares one, or nil. `xmlns=""` undeclares the
+  # default namespace, so a declaration with an empty uri answers nil
+  # rather than being passed over.
   def resolve_default_namespace : Namespace?
     i = 0
     while i < @namespaces.size
@@ -310,7 +506,9 @@ pub class Node
     nil
   end
 
-  # The root element of the tree this node is in.
+  # The root element of the tree this node is in. For a node not in a
+  # document, the topmost ancestor; for a document with no element, the
+  # document itself.
   def root : Node
     curr = self
     while !(p = curr.parent).nil?
@@ -323,12 +521,24 @@ pub class Node
     curr
   end
 
-  # Moves *child* here, as the last child: a node is in one place in a
-  # tree. It stayed among its old parent's children as well, so a node
+  # It stayed among its old parent's children as well, so a node
   # moved from `<a>` to `<b>` was written under both and an attribute set
   # on it showed in both places; and a node added under itself or under one
   # of its own descendants made a loop that `to_xml` followed until the
-  # stack ran out. That is refused, and so is a document as a child.
+  # stack ran out.
+
+  # Moves *child* here, as the last child, and answers it: a node is in
+  # one place in a tree, so it leaves its old parent. Panics when *child*
+  # is this node or one of its ancestors, or a document.
+  #
+  # ```iyi
+  # import std/xml::{parse, Node}
+  #
+  # root = parse("<a><b/><c/></a>").root
+  # root.children[1].add_child(root.children[0])
+  # root.to_xml                                  # => "<a><c><b/></c></a>"
+  # root.add_child(Node.new_text("t")).node_type # => Text
+  # ```
   def add_child(child : Node) : Node
     raise "a document cannot be the child of a node" if child.node_type.document?
     n = self
@@ -344,21 +554,25 @@ pub class Node
   end
 
   # The parser's own append: the child was just made, under this node, and
-  # is in no list yet.
+  # is in no list yet. Internal.
   protected def append_parsed(child : Node) : Node
     child.parent = self
     @children << child
     child
   end
 
+  # The first child of any kind, or nil.
   def first_child : Node?
     @children.empty? ? nil : @children[0]
   end
 
+  # The last child of any kind, or nil.
   def last_child : Node?
     @children.empty? ? nil : @children[@children.size - 1]
   end
 
+  # The first child that is an element, skipping text, comments and the
+  # rest; nil when there is none.
   def first_element_child : Node?
     i = 0
     while i < @children.size
@@ -368,6 +582,13 @@ pub class Node
     nil
   end
 
+  # The children that are elements, in order, as a new array.
+  #
+  # ```iyi
+  # import std/xml::{parse}
+  #
+  # parse("<a> <b/>x<c/> </a>").root.element_children.map(&.name) # => ["b", "c"]
+  # ```
   def element_children : Array(Node)
     res = [] of Node
     i = 0
@@ -389,22 +610,45 @@ pub class Node
     nil
   end
 
+  # The value of the attribute named exactly *name*; panics with
+  # `missing attribute: 'name'` when there is none. See `[]?`.
   def [](name : String) : String
     val = attribute(name)
     raise "missing attribute: '#{name}'" if val.nil?
     val
   end
 
+  # The value of the attribute named exactly *name*, or nil; the same as
+  # `attribute`.
+  #
+  # ```iyi
+  # import std/xml::{parse}
+  #
+  # book = parse(%(<book id="b1"/>)).root
+  # book["id"]    # => "b1"
+  # book["year"]? # => nil
+  # ```
   def []?(name : String) : String?
     attribute(name)
   end
 
+  # Whether the element has an attribute named exactly *name*.
   def has_attribute?(name : String) : Bool
     !attribute(name).nil?
   end
 
   # Sets or replaces the attribute; a prefixed name takes the namespace its
-  # prefix is bound to here, "" where none is declared.
+  # prefix is bound to here, "" where none is declared. Answers the
+  # attribute. The name is checked when the tree is written.
+  #
+  # ```iyi
+  # import std/xml::{parse}
+  #
+  # a = parse(%(<a k="1"/>)).root
+  # a.set_attribute("k", "2")
+  # a.set_attribute("m", "x\"y")
+  # a.to_xml # => "<a k=\"2\" m=\"x&quot;y\"/>"
+  # ```
   def set_attribute(name : String, value : String) : Attribute
     attr = Attribute.new(name, value)
     if !attr.prefix.empty?
@@ -423,7 +667,17 @@ pub class Node
     attr
   end
 
-  # The first descendant element whose name or local name is *name*.
+  # The first descendant element whose name or local name is *name*, depth
+  # first in document order, or nil. The node itself is not a candidate.
+  #
+  # ```iyi
+  # import std/xml::{parse, Node}
+  #
+  # doc = parse(%(<a xmlns:d="urn:dc"><d:b>1</d:b></a>))
+  # doc.find("b").as(Node).name   # => "d:b"
+  # doc.find("d:b").as(Node).text # => "1"
+  # doc.find("z")                 # => nil
+  # ```
   def find(name : String) : Node?
     i = 0
     while i < @children.size
@@ -446,6 +700,7 @@ pub class Node
     res
   end
 
+  # Appends `find_all`'s matches to *res*. Internal.
   protected def collect_find_all(name : String, res : Array(Node)) : Nil
     i = 0
     while i < @children.size
@@ -459,7 +714,14 @@ pub class Node
   end
 
   # Where this element is, as `/root/item[2]/name[1]`: each step counts
-  # same-named element siblings from 1.
+  # same-named element siblings from 1. The root element has no index.
+  #
+  # ```iyi
+  # import std/xml::{parse}
+  #
+  # doc = parse("<r><i/><i><n/></i></r>")
+  # doc.find_all("n")[0].path # => "/r/i[2]/n[1]"
+  # ```
   def path : String
     p = @parent
     if p.nil?
@@ -489,46 +751,106 @@ pub class Node
   # the expression uses (a prefix not in it is looked up where it is
   # declared at this node); *variables* gives `$name` its value. Each call
   # compiles *expression*; `XPath.parse` once and `evaluate` many times
-  # for a loop.
+  # for a loop. Panics on a malformed expression and on what only
+  # evaluation shows (see `XPath`).
+  #
+  # ```iyi
+  # import std/xml::{parse, XPathValue}
+  #
+  # doc = parse(%(<r><n>2</n><n>3</n></r>))
+  # doc.xpath("sum(//n)")                                 # => 5.0
+  # doc.xpath("$a > 1", nil, {"a" => 2.0.as(XPathValue)}) # => true
+  # ```
   def xpath(expression : String, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : XPathValue
     XPath.parse(expression).evaluate(self, namespaces, variables)
   end
 
   # The node-set *expression* is, in document order; panics when it is a
-  # number, a string or a boolean.
+  # number, a string or a boolean. *namespaces* and *variables* are as
+  # for `xpath`.
+  #
+  # ```iyi
+  # import std/xml::{parse}
+  #
+  # doc = parse(%(<r><n k="a"/><n k="b"/></r>))
+  # doc.xpath_nodes("//n/@k").map(&.text) # => ["a", "b"]
+  # ```
   def xpath_nodes(expression : String, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : Array(XPathNode)
     XPath.parse(expression).nodes(self, namespaces, variables)
   end
 
-  # The first node of that node-set in document order, or nil.
+  # The first node of the node-set *expression* is, in document order, or
+  # nil when it is empty; panics as `xpath_nodes` does.
+  #
+  # ```iyi
+  # import std/xml::{parse, XPathNode}
+  #
+  # doc = parse(%(<f xmlns="urn:atom"><t>Hi</t></f>))
+  # doc.xpath_node("//a:t", {"a" => "urn:atom"}).as(XPathNode).text # => "Hi"
+  # doc.xpath_node("//t")                                           # => nil
+  # ```
   def xpath_node(expression : String, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : XPathNode?
     found = xpath_nodes(expression, namespaces, variables)
     found.empty? ? nil : found[0]
   end
 
-  # The value converted as `string()`, `number()` and `boolean()` convert.
+  # The value of *expression* converted as XPath's `string()` converts it:
+  # a node-set's first node's text, "" for an empty one.
+  #
+  # ```iyi
+  # import std/xml::{parse}
+  #
+  # doc = parse(%(<r><n>2</n><n>3</n></r>))
+  # doc.xpath_string("//n")         # => "2"
+  # doc.xpath_string("//z")         # => ""
+  # doc.xpath_string("1 div 4")     # => "0.25"
+  # doc.xpath_float("sum(//n) * 2") # => 10.0
+  # doc.xpath_bool("//n = 3")       # => true
+  # ```
   def xpath_string(expression : String, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : String
     XPath.parse(expression).string(self, namespaces, variables)
   end
 
+  # The value of *expression* converted as XPath's `number()` converts it;
+  # NaN for text that is not a number.
   def xpath_float(expression : String, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : Float64
     XPath.parse(expression).number(self, namespaces, variables)
   end
 
+  # The value of *expression* converted as XPath's `boolean()` converts
+  # it: a node-set is true when not empty.
   def xpath_bool(expression : String, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : Bool
     XPath.parse(expression).bool(self, namespaces, variables)
   end
 
+  # The node as XML, as `to_xml`.
   def to_s : String
     to_xml
   end
 
+  # The node and everything under it as XML, without a declaration; panics
+  # on a name that is not an XML name or a character XML cannot hold.
+  #
+  # ```iyi
+  # import std/xml::{Node}
+  #
+  # n = Node.new_element("p")
+  # n.add_child(Node.new_cdata("a]]>b"))
+  # n.to_xml # => "<p><![CDATA[a]]]]><![CDATA[>b]]></p>"
+  # ```
   def to_xml : String
     buf = [] of String
     serialize_node(buf)
     buf.join("")
   end
 
+  # The children as XML, without the node's own tags.
+  #
+  # ```iyi
+  # import std/xml::{parse}
+  #
+  # parse("<p>a <b>c</b></p>").root.inner_xml # => "a <b>c</b>"
+  # ```
   def inner_xml : String
     buf = [] of String
     i = 0
@@ -539,20 +861,20 @@ pub class Node
     buf.join("")
   end
 
-  # With *ascii* (a document declared US-ASCII), a character past U+007F in
-  # text or an attribute value is written as a character reference: written
-  # as its UTF-8 bytes, it made a document no other parser reads. A name, a
-  # comment and a processing instruction have no references, so one holding
-  # such a character is refused; it was written as UTF-8, and this module's
-  # own parser refused the result ("byte 0xC3 is not US-ASCII, the declared
-  # encoding").
-  #
-  # A name that is not an XML name, and a character XML cannot hold at all
-  # (a C0 control but tab, newline and carriage return; U+FFFE, U+FFFF; a
-  # byte that is not UTF-8), are refused here: both were written as they
-  # were, so `set_attribute("k=\"1\" j", "2")` wrote two attributes and a
-  # "\u0001" in text a document no parser reads. A parsed tree holds
-  # neither.
+  # Written as its UTF-8 bytes, a character past U+007F made a document no
+  # other parser reads; written as UTF-8 in a name, comment or PI, this
+  # module's own parser refused the result ("byte 0xC3 is not US-ASCII,
+  # the declared encoding"). A bad name and a character XML cannot hold
+  # were both written as they were, so `set_attribute("k=\"1\" j", "2")`
+  # wrote two attributes and a "\u0001" in text a document no parser reads.
+
+  # Appends the node as XML to *buf*. With *ascii* (a document declared
+  # US-ASCII), a character past U+007F in text or an attribute value is
+  # written as a character reference, and one in a name, a comment or a
+  # processing instruction panics. A name that is not an XML name, and a
+  # character XML cannot hold at all (a C0 control but tab, newline and
+  # carriage return; U+FFFE, U+FFFF; a byte that is not UTF-8), panic. A
+  # parsed tree holds neither. Internal: `to_xml` calls it.
   protected def serialize_node(buf : Array(String), ascii : Bool = false) : Nil
     if @node_type.element?
       Node.check_writable_name(@name, "element")
@@ -689,7 +1011,7 @@ pub class Node
     raise "U+#{cp.to_s(16).upcase.rjust(4, '0')} cannot be written in #{what} of a document declared US-ASCII" if cp >= 0
   end
 
-  # The first character past U+007F in *text*, decoded, or -1.
+  # The first character past U+007F in *text*, decoded, or -1. Internal.
   protected def self.first_non_ascii(text : String) : Int32
     ptr = text.to_unsafe
     len = text.bytesize
@@ -755,10 +1077,12 @@ pub class Node
 
   # What `to_xml` refuses to write (see `serialize_node`): a name that is
   # not an XML name, and a character XML cannot hold raw or as a reference.
+  # Panics on a *name* that is not an XML name. Internal.
   protected def self.check_writable_name(name : String, what : String) : Nil
     raise "'#{name}' is not an XML name, so the #{what} cannot be written" unless Parser.name_shaped?(name)
   end
 
+  # Panics on a character in *text* that XML cannot hold. Internal.
   protected def self.check_writable_text(text : String) : Nil
     ptr = text.to_unsafe
     i = 0
@@ -773,7 +1097,8 @@ pub class Node
     raise "#{bad[1]}, so it cannot be written" if bad[0] >= 0
   end
 
-  # Nothing but XML's white space: space, tab, newline, carriage return.
+  # Whether *text* is nothing but XML's white space: space, tab, newline,
+  # carriage return. Internal.
   protected def self.xml_blank?(text : String) : Bool
     ptr = text.to_unsafe
     i = 0
@@ -786,38 +1111,71 @@ pub class Node
   end
 end
 
+# The top of a tree: what `parse` answers and what `to_xml` writes with
+# its XML declaration. Its children are the root element and any comments,
+# processing instructions and white space around it.
+#
+# ```iyi
+# import std/xml::{parse, Document, Node}
+#
+# doc = parse(%(<?xml version="1.0" standalone="yes"?><a/>))
+# doc.version    # => "1.0"
+# doc.encoding   # => ""
+# doc.standalone # => true
+# doc.root.name  # => "a"
+#
+# fresh = Document.new(encoding: "US-ASCII")
+# fresh.add_child(Node.new_element("p")).text = "café"
+# fresh.to_xml # => "<?xml version=\"1.0\" encoding=\"US-ASCII\"?>\n<p>caf&#233;</p>\n"
+# ```
 pub class Document < Node
+  # The declaration's version, `"1.0"` when there was no declaration.
   property version : String
+  # The declaration's encoding as written; "" when a parsed document did
+  # not declare one, in which case `to_xml` writes none. A document
+  # declared `US-ASCII` (or `ascii`) is written with references for every
+  # character past U+007F.
   property encoding : String
+  # The declaration's standalone, `yes` as true and `no` as false; nil
+  # when not given, and then not written.
   property standalone : Bool?
   # The attributes the internal DTD subset declares of type ID, by element
   # name: what XPath's `id()` finds an element by, beside `xml:id`. The
   # rest of the DTD is not kept.
   property id_attributes : Hash(String, Array(String)) = Hash(String, Array(String)).new
 
+  # An empty document with this declaration; add a root element with
+  # `add_child`.
   def initialize(@version : String = "1.0", @encoding : String = "UTF-8", @standalone : Bool? = nil)
     super(NodeType::Document, name: "#document")
   end
 
+  # The root element; panics when the document has none. See `root?`.
   def root : Node
     el = first_element_child
     raise "document has no root element" if el.nil?
     el
   end
 
+  # The root element, or nil for a document that has none yet.
   def root? : Node?
     first_element_child
   end
 
-  # The declaration and the document's own children are checked as the
-  # reader checks them: the declaration first, the shape after each node's
-  # own refusals. `version` and `encoding` were written between quotes as
+  # `version` and `encoding` were written between quotes as
   # they were, so an encoding holding a `"` closed the declaration and wrote
   # markup of its own (`Document.new(encoding: "x\" standalone=\"maybe")`),
   # and a version that is not `1.` and digits or an encoding this module
   # does not read (`ISO-8859-1`) made a document its parser refuses. So did
   # a second root element, none, text that is not white space, or a CDATA
   # section beside the root.
+
+  # The XML declaration, a newline, and the document's children, each
+  # top-level node followed by a newline. The declaration and the
+  # document's own children are checked as the reader checks them, and
+  # panic: a version that is not digits, a dot and digits; an encoding
+  # other than UTF-8 or US-ASCII; no root element or more than one; text
+  # that is not white space or a CDATA section beside the root.
   def to_xml : String
     if !Parser.version_number?(@version)
       raise "version '#{@version}' is not a version number, so the document cannot be written"
@@ -856,8 +1214,19 @@ pub class Document < Node
 end
 
 # The parser keeps the first thing that went wrong in `error` and, once
-# something has, runs its cursor to the end so every loop above it unwinds:
-# `parse?` then answers nil and `parse` panics with that sentence.
+# something has, runs its cursor to the end so every loop above it unwinds.
+
+# A parser for one document, for a caller that wants the error sentence
+# without a panic: `parse?` answers nil and `error` then says why.
+# `parse` and `parse?` at the module level make one of these.
+#
+# ```iyi
+# import std/xml::{Parser}
+#
+# parser = Parser.new("<a>&x;</a>")
+# parser.parse? # => nil
+# parser.error  # => "undefined entity reference &x; at line 1, column 4"
+# ```
 pub class Parser
   @input : String
   @len : Int32
@@ -884,6 +1253,9 @@ pub class Parser
   @bad_at : Int32
   @bad_message : String
 
+  # A parser for *input*, refusing elements nested deeper than
+  # *max_depth* and more than *max_expansions* entity expansions. Call
+  # `parse` or `parse?` once.
   def initialize(input : String, @max_depth : Int32 = 256, @max_expansions : Int32 = 1000)
     @input = Parser.normalize_line_ends(input)
     @len = @input.bytesize
@@ -910,11 +1282,15 @@ pub class Parser
     @error
   end
 
+  # The document, or nil when the input is not well-formed; `error` then
+  # holds the sentence.
   def parse? : Document?
     doc = parse_document
     @error.empty? ? doc : nil
   end
 
+  # The document; panics with the sentence `error` would hold when the
+  # input is not well-formed.
   def parse : Document
     doc = parse_document
     raise @error unless @error.empty?
@@ -979,12 +1355,14 @@ pub class Parser
     end
   end
 
-  # Where the first byte at or after *from* that does not begin an XML
-  # character is, with the sentence it is refused with; -1 and "" when there
-  # is none. Only a C0 control is caught where the text is read, so without
+  # Only a C0 control is caught where the text is read, so without
   # this a byte that is not UTF-8, an encoded surrogate, U+FFFE and U+FFFF
   # were read and written back, while their character references were
-  # refused. With *ascii*, any byte past 0x7F is one.
+  # refused.
+
+  # Where the first byte at or after *from* that does not begin an XML
+  # character is, with the sentence it is refused with; -1 and "" when there
+  # is none. With *ascii*, any byte past 0x7F is one. Internal.
   protected def self.first_bad_character(input : String, from : Int32, ascii : Bool) : Tuple(Int32, String)
     ptr = input.to_unsafe
     len = input.bytesize
@@ -1078,6 +1456,7 @@ pub class Parser
     i == len
   end
 
+  # *value* in upper-case hexadecimal, at least four digits. Internal.
   protected def self.hex4(value : Int32) : String
     digits = value.to_s(16).upcase
     while digits.bytesize < 4
@@ -2420,15 +2799,45 @@ end
 
 # -- the module's functions --------------------------------------------------
 
+# Parses *xml* into a `Document`, refusing elements nested deeper than
+# *max_depth* and more than *max_entity_expansions* entity expansions.
+# Panics with the line and column of the first thing that is not
+# well-formed: for text from outside the program use `parse?`.
+#
+# ```iyi
+# import std/xml::{parse}
+#
+# doc = parse("<a>x &amp; y<b/></a>")
+# doc.root.content # => "x & y"
+# doc.root.to_xml  # => "<a>x &amp; y<b/></a>"
+# ```
 pub def parse(xml : String, max_depth : Int32 = 256, max_entity_expansions : Int32 = 1000) : Document
   Parser.new(xml, max_depth: max_depth, max_expansions: max_entity_expansions).parse
 end
 
+# Parses *xml* as `parse` does, answering nil where `parse` panics. Use
+# `Parser#parse?` and `Parser#error` to learn why.
+#
+# ```iyi
+# import std/xml::{parse?, Document}
+#
+# parse?("<a/><b/>")                                                         # => nil
+# parse?("<a>&bogus;</a>")                                                   # => nil
+# parse?(%(<!DOCTYPE a [<!ENTITY e "x">]><a>&e;</a>)).as(Document).root.text # => "x"
+# ```
 pub def parse?(xml : String, max_depth : Int32 = 256, max_entity_expansions : Int32 = 1000) : Document?
   Parser.new(xml, max_depth: max_depth, max_expansions: max_entity_expansions).parse?
 end
 
 # Whether *cp* is a character XML 1.0 allows in a document (production [2]).
+#
+# ```iyi
+# import std/xml::{xml_char?}
+#
+# xml_char?(0x41)   # => true
+# xml_char?(0x1)    # => false
+# xml_char?(0xFFFE) # => false
+# ```
 pub def xml_char?(cp : Int32) : Bool
   return true if cp == 9 || cp == 10 || cp == 13
   return true if cp >= 0x20 && cp <= 0xD7FF
@@ -2465,6 +2874,13 @@ end
 # *text* as character data: `&`, `<`, `>` and `\r` become references,
 # every other byte is copied as it is. With *ascii*, a character past U+007F
 # becomes a decimal reference as well, for a document declared US-ASCII.
+#
+# ```iyi
+# import std/xml::{escape}
+#
+# escape(%(a<b & "c"))        # => "a&lt;b &amp; \"c\""
+# escape("café", ascii: true) # => "caf&#233;"
+# ```
 pub def escape(text : String, ascii : Bool = false) : String
   escape_bytes(text, false, ascii)
 end
@@ -2472,6 +2888,12 @@ end
 # *text* for inside a double-quoted attribute value: `"` and a literal tab
 # or newline become references as well, so the value reads back unchanged.
 # *ascii* is as for `escape`.
+#
+# ```iyi
+# import std/xml::{escape_attribute}
+#
+# escape_attribute("a\"b\tc") # => "a&quot;b&#9;c"
+# ```
 pub def escape_attribute(text : String, ascii : Bool = false) : String
   escape_bytes(text, true, ascii)
 end
@@ -2531,11 +2953,28 @@ end
 # The five predefined entities and character references decoded, the same
 # way and with the same refusals as inside a document; nil where `unescape`
 # panics.
+#
+# ```iyi
+# import std/xml::{unescape?}
+#
+# unescape?("&lt;&#65;&#x42;&apos;") # => "<AB'"
+# unescape?("&nbsp;")                # => nil
+# unescape?("&#0;")                  # => nil
+# ```
 pub def unescape?(text : String) : String?
   result = unescape_or_error(text)
   result[1].empty? ? result[0] : nil
 end
 
+# The five predefined entities and character references in *text*
+# decoded; panics on an unknown entity, one without its `;`, or a
+# reference to a character XML cannot hold. See `unescape?`.
+#
+# ```iyi
+# import std/xml::{unescape}
+#
+# unescape("1 &lt; 2 &amp;&amp; &#x263A;") # => "1 < 2 && ☺"
+# ```
 pub def unescape(text : String) : String
   result = unescape_or_error(text)
   raise result[1] unless result[1].empty?
@@ -2640,6 +3079,14 @@ end
 
 # The seven kinds of node in XPath 1.0's data model (section 5): the
 # document is the root node, and a CDATA section is a text node.
+#
+# ```iyi
+# import std/xml::{parse, XPathNode}
+#
+# doc = parse(%(<a k="v">t</a>))
+# doc.xpath_node("/a/@k").as(XPathNode).kind # => Attribute
+# doc.xpath_node("/").as(XPathNode).kind     # => Root
+# ```
 pub enum XPathKind
   Root
   Element
@@ -2655,9 +3102,25 @@ end
 # attributes and its declarations as values - so it is the element it
 # belongs to and which of them it is. Two are `==` when they are the same
 # node, which is what a node-set's union and `xpath_node` compare.
+#
+# ```iyi
+# import std/xml::{parse, XPathNode, Attribute}
+#
+# doc = parse(%(<r xmlns:d="urn:dc"><d:b k="1">t</d:b></r>))
+# b = doc.xpath_node("//d:b").as(XPathNode)
+# b.name          # => "d:b"
+# b.local_name    # => "b"
+# b.namespace_uri # => "urn:dc"
+# b.text          # => "t"
+# k = doc.xpath_node("//@k").as(XPathNode)
+# k.to_s                          # => "k=\"1\""
+# k.node.name                     # => "d:b"
+# k.attribute.as(Attribute).value # => "1"
+# ```
 pub struct XPathNode
   # The node itself, or the element an attribute or namespace node is on.
   getter node : Node
+  # Which of XPath's seven kinds of node this is.
   getter kind : XPathKind
   # An attribute node's place in its element's `attributes`, a namespace
   # node's in the element's namespaces in scope ordered by prefix, a text
@@ -2665,8 +3128,11 @@ pub struct XPathNode
   getter index : Int32
   # A namespace node's prefix ("" for the default namespace) and uri.
   getter namespace_prefix : String
+  # A namespace node's uri; "" for any other kind.
   getter namespace_target : String
 
+  # A node of *kind* on *node*; `of` makes the tree nodes, and evaluation
+  # the attribute and namespace nodes.
   def initialize(@node : Node, @kind : XPathKind, @index : Int32 = -1, @namespace_prefix : String = "", @namespace_target : String = "")
   end
 
@@ -2690,6 +3156,8 @@ pub struct XPathNode
     XPathNode.new(node, kind, kind == XPathKind::Text ? place : -1)
   end
 
+  # Whether *other* is the same node: the same tree node and kind, and for
+  # an attribute or namespace node the same one of them.
   def ==(other : XPathNode) : Bool
     return false unless @node == other.node && @kind == other.kind
     @kind == XPathKind::Attribute || @kind == XPathKind::Namespace ? @index == other.index : true
@@ -2775,7 +3243,7 @@ pub alias XPathValue = Array(XPathNode) | Float64 | String | Bool
 # says: `<feed xmlns="urn:a">` is `a:feed` with `{"a" => "urn:a"}`, never
 # `feed`.
 #
-# Where libxml2 - the engine under the other library's XPath - departs
+# Where libxml2 (the engine under lxml and many other libraries) departs
 # from the recommendation, this follows the recommendation:
 #   * a number becomes the fewest digits that read back as it, written
 #     out in full: `string(1 div 3)` is `0.3333333333333333` and
@@ -2795,7 +3263,19 @@ pub alias XPathValue = Array(XPathNode) | Float64 | String | Bool
 # column; `parse?` answers nil. Evaluation panics on what only a value can
 # show: a function given a number where it takes a node-set, a variable
 # not given, a prefix bound nowhere.
+#
+# ```iyi
+# import std/xml::{parse, XPath}
+#
+# doc = parse(%(<r><n>1</n><n>2.5</n></r>))
+# total = XPath.parse("sum(//n)")
+# total.number(doc)                      # => 3.5
+# total.string(doc)                      # => "3.5"
+# XPath.parse("//n[last()]").string(doc) # => "2.5"
+# XPath.parse?("//[")                    # => nil
+# ```
 pub class XPath
+  # The expression as it was written.
   getter source : String
   @expression : XPathExpression
   # The prefixes the expression's name tests use, each resolved before
@@ -2803,9 +3283,13 @@ pub class XPath
   # node reaches the step that names it.
   @prefixes : Array(String)
 
+  # The compiled form of *source*; use `parse`. Internal.
   def initialize(@source : String, @expression : XPathExpression, @prefixes : Array(String))
   end
 
+  # Compiles *source*; panics with what was expected and the column when
+  # it is not an XPath 1.0 expression, an unknown function or a wrong
+  # argument count included. See `parse?`.
   def self.parse(source : String) : XPath
     parser = XPathParser.new(source)
     expression = parser.parse
@@ -2813,6 +3297,7 @@ pub class XPath
     XPath.new(source, expression, parser.prefixes)
   end
 
+  # Compiles *source*, or answers nil where `parse` panics.
   def self.parse?(source : String) : XPath?
     parser = XPathParser.new(source)
     expression = parser.parse
@@ -2824,6 +3309,9 @@ pub class XPath
     evaluate(XPathNode.of(node), namespaces, variables)
   end
 
+  # The value at *node*, which may be an attribute or namespace node, at
+  # position 1 of 1. *namespaces* binds the expression's prefixes and
+  # *variables* its `$names`, as for `Node#xpath`.
   def evaluate(node : XPathNode, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : XPathValue
     XPathRun.new(node.node, namespaces, variables, @prefixes).evaluate(@expression, node, 1, 1)
   end
@@ -2835,19 +3323,30 @@ pub class XPath
     raise "XPath #{@source.inspect} is a #{XPath.type_name(value)}, not a node-set"
   end
 
+  # The value at *node* converted as `string()` converts it.
   def string(node : Node | XPathNode, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : String
     XPath.to_s(evaluate(node, namespaces, variables))
   end
 
+  # The value at *node* converted as `number()` converts it.
   def number(node : Node | XPathNode, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : Float64
     XPath.to_number(evaluate(node, namespaces, variables))
   end
 
+  # The value at *node* converted as `boolean()` converts it.
   def bool(node : Node | XPathNode, namespaces : Hash(String, String)? = nil, variables : Hash(String, XPathValue)? = nil) : Bool
     XPath.to_bool(evaluate(node, namespaces, variables))
   end
 
-  # `string()` of a value.
+  # `string()` of a value: a number as `number_string` writes it, a
+  # node-set's first node's text or "".
+  #
+  # ```iyi
+  # import std/xml::{XPath}
+  #
+  # XPath.to_s(1.0 / 3.0) # => "0.3333333333333333"
+  # XPath.to_s(true)      # => "true"
+  # ```
   def self.to_s(value : XPathValue) : String
     case value
     when String  then value
@@ -2857,7 +3356,8 @@ pub class XPath
     end
   end
 
-  # `number()` of a value.
+  # `number()` of a value: a string as `string_number` reads it, true as
+  # 1 and false as 0.
   def self.to_number(value : XPathValue) : Float64
     case value
     when Float64 then value
@@ -2867,7 +3367,8 @@ pub class XPath
     end
   end
 
-  # `boolean()` of a value.
+  # `boolean()` of a value: a number other than zero and NaN, a string or
+  # node-set that is not empty.
   def self.to_bool(value : XPathValue) : Bool
     case value
     when Bool    then value
@@ -2877,6 +3378,8 @@ pub class XPath
     end
   end
 
+  # XPath's name for the type of *value*: `"node-set"`, `"number"`,
+  # `"string"` or `"boolean"`. Internal.
   protected def self.type_name(value : XPathValue) : String
     case value
     when Bool    then "boolean"
@@ -2888,6 +3391,13 @@ pub class XPath
 
   # A string as a number (section 4.4): white space, an optional minus,
   # digits with at most one point, white space; anything else is NaN.
+  #
+  # ```iyi
+  # import std/xml::{XPath}
+  #
+  # XPath.string_number(" -1.5 ")   # => -1.5
+  # XPath.string_number("1e3").to_s # => "NaN"
+  # ```
   def self.string_number(text : String) : Float64
     ptr = text.to_unsafe
     stop = text.bytesize
@@ -2923,6 +3433,14 @@ pub class XPath
   # A number as a string (section 4.2): NaN, Infinity, an integer without a
   # point, and otherwise the fewest digits that read back as the number,
   # never with an exponent; both zeros are `0`.
+  #
+  # ```iyi
+  # import std/xml::{XPath}
+  #
+  # XPath.number_string(2.0)   # => "2"
+  # XPath.number_string(1e21)  # => "1000000000000000000000"
+  # XPath.number_string(-1e-7) # => "-0.0000001"
+  # ```
   def self.number_string(value : Float64) : String
     return "NaN" if value != value
     return "0" if value == 0.0
@@ -2971,6 +3489,14 @@ pub class XPath
 
   # `round()` (section 4.4): the nearest integer, a tie to the one toward
   # positive infinity, with the sign of a zero kept: `round(-0.5)` is -0.
+  #
+  # ```iyi
+  # import std/xml::{XPath}
+  #
+  # XPath.round(2.5)  # => 3.0
+  # XPath.round(-2.5) # => -2.0
+  # XPath.round(-0.5) # => -0.0
+  # ```
   def self.round(value : Float64) : Float64
     return value if value != value || value * 0.0 != 0.0
     return value * 0.0 if value >= -0.5 && value < 0.5

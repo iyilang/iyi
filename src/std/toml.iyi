@@ -1,36 +1,140 @@
-# TOML 1.0.0 (https://toml.io/en/v1.0.0), read and written in iyi alone:
-# a reader that answers a document as an `Any` or a `TOMLError` saying
-# what is wrong and where, a writer whose text reads back to the value it
-# was given, and `derive toml_serializable`.
+# Reads and writes TOML 1.0.0 (https://toml.io/en/v1.0.0), the
+# configuration format: a document to an `Any` tree, a table back to text,
+# and typed structs through `derive toml_serializable`.
+#
+# ```iyi
+# import std/toml::{TOML, Any, toml_serializable}
+#
+# text = "title = \"demo\"\n[server]\nhost = \"example.org\"\nport = 8080\ntags = [\"a\", \"b\"]\nstarted = 1979-05-27T07:32:00Z\n"
+# doc = TOML.parse(text).or_panic
+# doc["server"]["port"].as_i                          # => 8080
+# doc.dig("server", "tags", 1).as_s                   # => "b"
+# doc["server"]["started"].as_datetime.year           # => 1979
+# TOML.parse?("a = ")                                 # => nil
+# TOML.dump(TOML.parse("b = 2\na = [1, 2]").or_panic) # => "b = 2\na = [1, 2]\n"
+#
+# struct Server
+#   getter host : String
+#   getter port : Int32
+#   getter debug : Bool?
+#   derive toml_serializable
+# end
+#
+# server = Server.from_toml("host = \"h\"\nport = 1\n")
+# server.port    # => 1
+# server.debug   # => nil
+# server.to_toml # => "host = \"h\"\nport = 1\n"
+# ```
+#
+# * `TOML.parse` answers a document as an `Any` (always a table) or a
+#   `TOMLError` naming what is wrong and where; `TOML.parse?` answers nil
+#   instead of the error.
+# * `Any` holds one value: `as_i`, `as_s`, `as_h` and the rest, each with a
+#   `?` form, and `[]`, `[]?`, `dig`, `dig?` to walk a tree.
+# * `TOMLDateTime` holds the four date and time kinds TOML has.
+# * `TOML.dump` writes a table; `TOML.to_toml` and `TOML.from_toml` go
+#   straight between text and typed values.
+# * `derive toml_serializable` makes a struct or class read and write
+#   itself as a table, a key per field.
+#
+# How it fails. `TOML.parse` and `TOML.parse?` never panic on anything a
+# document says: a bad document is a `TOMLError` value (or nil), with the
+# line and column (in characters, from 1); handle it, or `.or_panic` to
+# end the task with its sentence. `TOML.from_toml` and a derived
+# `from_toml` panic: on text that is not TOML, with the error's sentence,
+# and on a value of the wrong kind, a missing required key or an integer
+# out of the field's range. The `as_x` accessors and `[]` panic on a value
+# of another kind or a missing key, their `?` forms answer nil. `dump`
+# panics on a value that is not a table, and `to_any` on a nil.
 #
 # What it reads, which is all of 1.0.0:
-#   * Keys bare (`A-Za-z0-9_-`, digits alone too, always a string),
-#     quoted as a basic or a literal string (the empty `""` included), and
-#     dotted, with blanks around the dots.
-#   * Basic strings with the nine escapes the format has (`\b`, `\t`,
-#     `\n`, `\f`, `\r`, `\"`, `\\`, `\uXXXX`, `\UXXXXXXXX`, the last two
-#     naming a Unicode scalar value), literal strings, and the multi-line
-#     forms of both: the line break right after the opening `"""` or `'''`
-#     is dropped, a line-ending backslash drops the blanks and line breaks
-#     after it, and one or two quotes may stand just before the closing
-#     three. A CRLF inside a multi-line string is read as LF, as the spec
-#     allows and Python's `tomllib` does.
-#   * Integers decimal (`+`/`-`, no leading zero but `0`, `+0` and `-0`),
-#     `0x`, `0o` and `0b` (no sign, leading zeros allowed), an underscore
-#     only between two digits, into an `Int64`; floats with a fraction, an
-#     exponent or both (a digit on each side of the point), `inf` and
-#     `nan` with either sign, into a `Float64`, the nearest double to the
-#     decimal (the prelude's `String#to_f` rounds correctly).
-#   * `true` and `false`.
-#   * Offset date-times, local date-times, local dates and local times,
-#     each a `TOMLDateTime` that keeps its kind. `T`, `t` or a space
-#     between date and time, `Z`/`z` or `+HH:MM`/`-HH:MM` for the offset.
-#     Fractional seconds are kept to the nanosecond; digits past the ninth
-#     are dropped, which the spec allows ("truncated, not rounded").
-#   * Arrays of anything, mixed, across lines, with comments and a
-#     trailing comma; inline tables, on one line, closed to extension.
-#   * `[table]` and `[[array.of.tables]]` headers, with blanks inside the
-#     brackets, and the tables dotted keys open.
+# * Keys bare (`A-Za-z0-9_-`, digits alone too, always a string),
+#   quoted as a basic or a literal string (the empty `""` included), and
+#   dotted, with blanks around the dots.
+# * Basic strings with the nine escapes the format has (`\b`, `\t`,
+#   `\n`, `\f`, `\r`, `\"`, `\\`, `\uXXXX`, `\UXXXXXXXX`, the last two
+#   naming a Unicode scalar value), literal strings, and the multi-line
+#   forms of both: the line break right after the opening `"""` or `'''`
+#   is dropped, a line-ending backslash drops the blanks and line breaks
+#   after it, and one or two quotes may stand just before the closing
+#   three. A CRLF inside a multi-line string is read as LF, as the spec
+#   allows and Python's `tomllib` does.
+# * Integers decimal (`+`/`-`, no leading zero but `0`, `+0` and `-0`),
+#   `0x`, `0o` and `0b` (no sign, leading zeros allowed), an underscore
+#   only between two digits, into an `Int64`; floats with a fraction, an
+#   exponent or both (a digit on each side of the point), `inf` and
+#   `nan` with either sign, into a `Float64`, the nearest double to the
+#   decimal.
+# * `true` and `false`.
+# * Offset date-times, local date-times, local dates and local times,
+#   each a `TOMLDateTime` that keeps its kind. `T`, `t` or a space
+#   between date and time, `Z`/`z` or `+HH:MM`/`-HH:MM` for the offset.
+#   Fractional seconds are kept to the nanosecond; digits past the ninth
+#   are dropped, which the spec allows ("truncated, not rounded").
+# * Arrays of anything, mixed, across lines, with comments and a
+#   trailing comma; inline tables, on one line, closed to extension.
+# * `[table]` and `[[array.of.tables]]` headers, with blanks inside the
+#   brackets, and the tables dotted keys open.
+#
+# What it refuses, each a `TOMLError` naming the line and the column
+# (counted in characters, from 1) where the trouble is:
+# * Text that is not UTF-8, and a byte order mark (the grammar has none,
+#   and `tomllib` refuses one too).
+# * A control character other than tab in a comment or a string
+#   (U+0000-U+0008, U+000A-U+001F, U+007F), a CR not before an LF, a
+#   line break in a single-line string, an escape the format does not
+#   have (TOML 1.1's `\e` and `\xHH` among them) or one naming a
+#   surrogate or past U+10FFFF, a string that does not close, six or
+#   more quotes closing a multi-line string.
+# * A key with no value or a value with no key, a key/value pair
+#   followed by more than a comment on its line, a bare key with a
+#   character outside its set, a multi-line string as a key.
+# * An integer with a leading zero, a doubled, leading or trailing
+#   underscore, a sign on `0x`/`0o`/`0b`, an uppercase prefix, or a value
+#   past the `Int64` range; a
+#   float with no digit on one side of its point (`.7`, `7.`, `3.e+20`).
+# * A date that is not one (February 30th, month 13, hour 24, minute or
+#   second 60 - a leap second is refused, as `tomllib`'s datetime does),
+#   a time without its seconds (allowed only from TOML 1.1), an offset
+#   past 23:59, a date-time missing a part.
+# * An array or an inline table that does not close, a missing comma, a
+#   trailing comma or a line break in an inline table.
+# * Every redefinition the spec forbids: a key given twice (`a` and
+#   `"a"` are one key), a `[table]` declared twice, a `[table]` header
+#   naming a table that dotted keys made, dotted keys adding to a table
+#   a `[header]` declared or to one dotted keys made under another
+#   header, a header or dotted key going into an inline table or an
+#   array written as a value, `[[x]]` where `x` is a table or a static
+#   array, `[x]` where `x` is an array of tables, a value where a table
+#   is. A header may still go into a table dotted keys made
+#   (`[fruit.apple.texture]` after `apple.color = "red"` under
+#   `[fruit]`), and a super-table may be declared after its sub-table.
+#   These follow the spec's text and its examples, and where the text is
+#   silent, what `tomllib` does: dotted keys may add to a table a header
+#   made only on the way to another (`[a.b.c]` then `[a]` `b.d = 1`),
+#   and once they have, that table may not be declared by a header.
+# * Nesting past 64 levels, counting tables, arrays and inline
+#   tables alike, so `==`, `dump` and `hash` over any value this reader
+#   answers stay within a task's stack.
+#
+# `TOML.dump(value)` writes a table as TOML that reads back to an equal
+# value: a table's plain keys first, as `key = value`, then each sub-table
+# under a `[header]` and each non-empty array whose items are all tables
+# as `[[header]]` entries; other arrays and tables inside arrays are
+# written inline. Keys are bare where the bare set allows and quoted
+# otherwise; strings are basic strings, with `"`, `\` and every control
+# character escaped (so no string spans lines); floats are the shortest
+# text that reads back as the same double, `inf`, `-inf` and `nan` as TOML
+# spells them. Comments and the layout of the text read are not kept.
+#
+# Not supported: TOML 1.1 (`\e`, `\xHH`, times without seconds, line
+# breaks in inline tables), and streaming: the whole document is read
+# into memory. A date-time is a `TOMLDateTime`, not std/time's `Time`.
+
+@[Unsafe("the parser and printer read the bytes of strings through raw pointers")]
+module std/toml
+
+# Notes on the design, kept from the module header.
 #
 # Why its own date-time type and not std/time's `Time`: three of the four
 # kinds are not instants (a local date-time has no zone, a local date no
@@ -41,98 +145,51 @@
 # reason to reach. `TOMLDateTime#unix_seconds` gives an offset date-time's
 # instant to whoever wants a `Time` of it.
 #
-# What it refuses, each a `TOMLError` naming the line and the column
-# (counted in characters, from 1) where the trouble is:
-#   * Text that is not UTF-8, and a byte order mark (the grammar has none,
-#     and `tomllib` refuses one too).
-#   * A control character other than tab in a comment or a string
-#     (U+0000-U+0008, U+000A-U+001F, U+007F), a CR not before an LF, a
-#     line break in a single-line string, an escape the format does not
-#     have (TOML 1.1's `\e` and `\xHH` among them) or one naming a
-#     surrogate or past U+10FFFF, a string that does not close, six or
-#     more quotes closing a multi-line string.
-#   * A key with no value or a value with no key, a key/value pair
-#     followed by more than a comment on its line, a bare key with a
-#     character outside its set, a multi-line string as a key.
-#   * An integer with a leading zero, a doubled, leading or trailing
-#     underscore, a sign on `0x`/`0o`/`0b`, an uppercase prefix, or a value
-#     past the `Int64` range (the spec requires the refusal; `tomllib`
-#     reads any size, so the gate compares these as this reader's own); a
-#     float with no digit on one side of its point (`.7`, `7.`, `3.e+20`).
-#   * A date that is not one (February 30th, month 13, hour 24, minute or
-#     second 60 - a leap second is refused, as `tomllib`'s datetime does),
-#     a time without its seconds (allowed only from TOML 1.1), an offset
-#     past 23:59, a date-time missing a part.
-#   * An array or an inline table that does not close, a missing comma, a
-#     trailing comma or a line break in an inline table.
-#   * Every redefinition the spec forbids: a key given twice (`a` and
-#     `"a"` are one key), a `[table]` declared twice, a `[table]` header
-#     naming a table that dotted keys made, dotted keys adding to a table
-#     a `[header]` declared or to one dotted keys made under another
-#     header, a header or dotted key going into an inline table or an
-#     array written as a value, `[[x]]` where `x` is a table or a static
-#     array, `[x]` where `x` is an array of tables, a value where a table
-#     is. A header may still go into a table dotted keys made
-#     (`[fruit.apple.texture]` after `apple.color = "red"` under
-#     `[fruit]`), and a super-table may be declared after its sub-table.
-#     These follow the spec's text and its examples, and where the text is
-#     silent, what `tomllib` does: dotted keys may add to a table a header
-#     made only on the way to another (`[a.b.c]` then `[a]` `b.d = 1`),
-#     and once they have, that table may not be declared by a header.
-#   * Nesting past DEPTH_LIMIT levels, counting tables, arrays and inline
-#     tables alike, so `==`, `dump` and `hash` over any value this reader
-#     answers stay within a task's stack.
-#
-# `TOML.parse(text)` answers `Any | TOMLError`; `TOML.parse?(text)` answers
-# nil where `parse` answers the error, as `JSON.parse?` and `YAML.parse?`
-# do. Neither panics on anything a document says. `TOML.parse(text).or_panic`
-# panics with the sentence, and `TOML.from_toml` panics as
-# `YAML.from_yaml` does.
-#
-# `TOML.dump(value)` writes a table as TOML that this reader and `tomllib`
-# read to an equal value: a table's plain keys first, as `key = value`,
-# then each sub-table under a `[header]` and each non-empty array whose
-# items are all tables as `[[header]]` entries; other arrays and tables
-# inside arrays are written inline. Keys are bare where the bare set
-# allows and quoted otherwise; strings are basic strings, with `"`, `\`
-# and every control character escaped (so no string spans lines); floats
-# are the shortest text that reads back as the same double, `inf`, `-inf`
-# and `nan` as TOML spells them. A value that is not a table cannot be a
-# document and is refused, a panic: that is the program's mistake.
-#
-# `derive toml_serializable` makes a type read and write itself as a
-# table, a key per field, as std/yaml's `derive yaml_serializable` does:
-# `to_toml`, `self.from_toml(text)`, `initialize(toml : Any)` and the
-# `ToTOML` trait's `to_toml_any`. TOML has no null: a nil field is left
-# out when written and a missing key reads as nil where the field admits
-# it; a nil anywhere else (inside an array, as a hash value) cannot be
-# written and is refused by name.
-#
 # `Any` holds a value: `raw` is the union, `as_x`/`as_x?` are the pairs,
 # `[]`/`[]?`/`dig`/`dig?` walk it, `==` is structural (two NaNs are equal,
 # a document that says `nan` twice says the same thing) and `hash` agrees
 # with it. As in std/yaml, every test of the union goes through
 # `Any#kind`, which tests the reference types first.
-
-@[Unsafe("the parser and printer read the bytes of strings through raw pointers")]
-module std/toml
+#
+# On the Int64 range refusal: (the spec requires the refusal; `tomllib` reads any size, so the gate compares these as this reader's own)
+#
+# Floats read are the nearest double to the decimal (the prelude's
+# `String#to_f` rounds correctly).
 
 # What is wrong with a document, and where: `line` and `column` count from
 # 1, a column in characters. `message` is "<reason> at line L, column C".
+#
+# ```iyi
+# import std/toml::{TOML, TOMLError}
+#
+# got = TOML.parse("a = 1\na = 2\n")
+# if got.is_a?(TOMLError)
+#   got.reason  # => "the key a is defined twice"
+#   got.line    # => 2
+#   got.column  # => 1
+#   got.message # => "the key a is defined twice at line 2, column 1"
+# end
+# ```
 pub struct TOMLError
+  # The sentence without its place.
   getter reason : String
+  # The line of the trouble, from 1.
   getter line : Int32
+  # The column of the trouble, in characters from 1.
   getter column : Int32
 
+  # An error saying *reason* at *line* and *column*.
   def initialize(@reason : String, @line : Int32, @column : Int32)
   end
 
+  # The message.
   def to_s : String
     message
   end
 end
 
 impl Error for TOMLError
+  # "<reason> at line L, column C", as `Error` asks for it.
   def message : String
     "#{@reason} at line #{@line}, column #{@column}"
   end
@@ -151,14 +208,25 @@ pub struct TOMLDateTime
   LOCAL_DATE       = 2
   LOCAL_TIME       = 3
 
+  # Which of the four kinds this is: `OFFSET_DATE_TIME`, `LOCAL_DATE_TIME`,
+  # `LOCAL_DATE` or `LOCAL_TIME`.
   getter kind : Int32
+  # The year, 0 to 9999; 0 for a local time.
   getter year : Int32
+  # The month, 1 to 12; 0 for a local time.
   getter month : Int32
+  # The day of the month, from 1; 0 for a local time.
   getter day : Int32
+  # The hour, 0 to 23; 0 for a local date.
   getter hour : Int32
+  # The minute, 0 to 59.
   getter minute : Int32
+  # The second, 0 to 59.
   getter second : Int32
+  # The fraction of the second, in nanoseconds.
   getter nanosecond : Int32
+  # The offset from UTC in minutes, east positive; 0 unless an offset
+  # date-time.
   getter offset_minutes : Int32
 
   # Fields that do not make a value of the kind are the caller's mistake,
@@ -168,18 +236,44 @@ pub struct TOMLDateTime
     raise "TOMLDateTime: #{wrong}" unless wrong.nil?
   end
 
+  # A date and time with an offset from UTC of *offset_minutes* (0 is `Z`).
+  # Panics on fields that make no such value (a day past the month's end,
+  # an hour of 24, an offset past 23:59).
+  #
+  # ```iyi
+  # import std/toml::{TOMLDateTime}
+  #
+  # t = TOMLDateTime.offset_date_time(1979, 5, 27, 7, 32, 0, offset_minutes: -420)
+  # t.to_s         # => "1979-05-27T07:32:00-07:00"
+  # t.unix_seconds # => 296663520
+  # ```
   def self.offset_date_time(year : Int32, month : Int32, day : Int32, hour : Int32, minute : Int32, second : Int32, nanosecond : Int32 = 0, offset_minutes : Int32 = 0) : TOMLDateTime
     new(OFFSET_DATE_TIME, year, month, day, hour, minute, second, nanosecond, offset_minutes)
   end
 
+  # A date and time with no zone. Panics on fields that make no such value.
   def self.local_date_time(year : Int32, month : Int32, day : Int32, hour : Int32, minute : Int32, second : Int32, nanosecond : Int32 = 0) : TOMLDateTime
     new(LOCAL_DATE_TIME, year, month, day, hour, minute, second, nanosecond, 0)
   end
 
+  # A date with no time. Panics on a date that does not exist.
+  #
+  # ```iyi
+  # import std/toml::{TOMLDateTime}
+  #
+  # TOMLDateTime.local_date(2024, 2, 29).to_s # => "2024-02-29"
+  # ```
   def self.local_date(year : Int32, month : Int32, day : Int32) : TOMLDateTime
     new(LOCAL_DATE, year, month, day, 0, 0, 0, 0, 0)
   end
 
+  # A time of day with no date. Panics on fields out of range.
+  #
+  # ```iyi
+  # import std/toml::{TOMLDateTime}
+  #
+  # TOMLDateTime.local_time(7, 32, 0, 500_000_000).to_s # => "07:32:00.5"
+  # ```
   def self.local_time(hour : Int32, minute : Int32, second : Int32, nanosecond : Int32 = 0) : TOMLDateTime
     new(LOCAL_TIME, 0, 0, 0, hour, minute, second, nanosecond, 0)
   end
@@ -212,10 +306,12 @@ pub struct TOMLDateTime
     nil
   end
 
+  # Whether *year* is a leap year in the Gregorian calendar.
   def self.leap_year?(year : Int32) : Bool
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
   end
 
+  # The number of days in *month* (1 to 12) of *year*.
   def self.days_in_month(year : Int32, month : Int32) : Int32
     return 29 if month == 2 && leap_year?(year)
     return 28 if month == 2
@@ -232,22 +328,28 @@ pub struct TOMLDateTime
     text
   end
 
+  # Whether this is an offset date-time.
   def offset? : Bool
     @kind == OFFSET_DATE_TIME
   end
 
+  # Whether this is a local date-time.
   def local_date_time? : Bool
     @kind == LOCAL_DATE_TIME
   end
 
+  # Whether this is a local date.
   def local_date? : Bool
     @kind == LOCAL_DATE
   end
 
+  # Whether this is a local time.
   def local_time? : Bool
     @kind == LOCAL_TIME
   end
 
+  # The kind in words: "an offset date-time", "a local date-time", "a local
+  # date" or "a local time".
   def kind_name : String
     if @kind == OFFSET_DATE_TIME
       "an offset date-time"
@@ -306,20 +408,25 @@ pub struct TOMLDateTime
     text.to_s
   end
 
+  # The same text as `to_s`.
   def inspect : String
     to_s
   end
 
+  # Whether the kind and every field are equal; the same instant written
+  # with two offsets is two values.
   def ==(other : TOMLDateTime) : Bool
     @kind == other.kind && @year == other.year && @month == other.month && @day == other.day &&
       @hour == other.hour && @minute == other.minute && @second == other.second &&
       @nanosecond == other.nanosecond && @offset_minutes == other.offset_minutes
   end
 
+  # The negation of `==`.
   def !=(other : TOMLDateTime) : Bool
     !(self == other)
   end
 
+  # A hash code that agrees with `==`.
   def hash : Int32
     {@kind, @year, @month, @day, @hour, @minute, @second, @nanosecond, @offset_minutes}.hash
   end
@@ -336,13 +443,23 @@ pub struct Any
   KIND_ARRAY    = 5
   KIND_TABLE    = 6
 
+  # The types a value can hold: a table is `Hash(String, Any)`.
   alias Type = Bool | Int64 | Float64 | String | TOMLDateTime | Array(Any) | Hash(String, Any)
 
+  # The value itself, as the `Type` union.
   getter raw : Type
 
+  # Wraps *raw*.
+  #
+  # ```iyi
+  # import std/toml::{Any}
+  #
+  # Any.new([Any.new(1), Any.new("a")]).inspect # => "[1, \"a\"]"
+  # ```
   def initialize(@raw : Type)
   end
 
+  # Wraps *value* as the `Int64` TOML integers are.
   def initialize(value : Int32)
     @raw = value.to_i64
   end
@@ -350,6 +467,7 @@ pub struct Any
   # Which member of the union `raw` is, as one of the KIND_ constants.
   # Reference types are tested first, for the reason std/yaml's header
   # gives.
+  # Which member of the union `raw` is, as one of the `KIND_` constants.
   def kind : Int32
     r = @raw
     if r.is_a?(Array(Any))
@@ -370,6 +488,8 @@ pub struct Any
   end
 
   # The name of the kind, for the sentences below.
+  # The kind in words, "an integer", "a table" and so on, as the panics
+  # say it.
   def kind_name : String
     k = kind
     if k == KIND_ARRAY
@@ -389,20 +509,24 @@ pub struct Any
     end
   end
 
+  # The boolean; panics on any other kind.
   def as_bool : Bool
     raise "expected a boolean, not #{kind_name}" unless kind == KIND_BOOL
     @raw.as(Bool)
   end
 
+  # The boolean, or nil for any other kind.
   def as_bool? : Bool?
     kind == KIND_BOOL ? @raw.as(Bool) : nil
   end
 
+  # The integer; panics on any other kind, a float included.
   def as_i : Int64
     raise "expected an integer, not #{kind_name}" unless kind == KIND_INT
     @raw.as(Int64)
   end
 
+  # The integer, or nil for any other kind.
   def as_i? : Int64?
     kind == KIND_INT ? @raw.as(Int64) : nil
   end
@@ -415,6 +539,7 @@ pub struct Any
     raise "expected a float, not #{kind_name}"
   end
 
+  # A float, or an integer widened to one; nil for any other kind.
   def as_f? : Float64?
     k = kind
     return @raw.as(Float64) if k == KIND_FLOAT
@@ -422,38 +547,46 @@ pub struct Any
     nil
   end
 
+  # The string; panics on any other kind.
   def as_s : String
     raise "expected a string, not #{kind_name}" unless kind == KIND_STRING
     @raw.as(String)
   end
 
+  # The string, or nil for any other kind.
   def as_s? : String?
     kind == KIND_STRING ? @raw.as(String) : nil
   end
 
+  # The date or time; panics on any other kind.
   def as_datetime : TOMLDateTime
     raise "expected a date or time, not #{kind_name}" unless kind == KIND_DATETIME
     @raw.as(TOMLDateTime)
   end
 
+  # The date or time, or nil for any other kind.
   def as_datetime? : TOMLDateTime?
     kind == KIND_DATETIME ? @raw.as(TOMLDateTime) : nil
   end
 
+  # The array; panics on any other kind.
   def as_a : Array(Any)
     raise "expected an array, not #{kind_name}" unless kind == KIND_ARRAY
     @raw.as(Array(Any))
   end
 
+  # The array, or nil for any other kind.
   def as_a? : Array(Any)?
     kind == KIND_ARRAY ? @raw.as(Array(Any)) : nil
   end
 
+  # The table, keys in document order; panics on any other kind.
   def as_h : Hash(String, Any)
     raise "expected a table, not #{kind_name}" unless kind == KIND_TABLE
     @raw.as(Hash(String, Any))
   end
 
+  # The table, or nil for any other kind.
   def as_h? : Hash(String, Any)?
     kind == KIND_TABLE ? @raw.as(Hash(String, Any)) : nil
   end
@@ -467,6 +600,16 @@ pub struct Any
     raise "#{kind_name} has no size"
   end
 
+  # The value under *key* in a table. Panics when this is not a table or
+  # has no such key; `[]?` answers nil instead.
+  #
+  # ```iyi
+  # import std/toml::{TOML}
+  #
+  # doc = TOML.parse("a = { b = 1 }").or_panic
+  # doc["a"]["b"].as_i # => 1
+  # doc["x"]?          # => nil
+  # ```
   def [](key : String) : Any
     h = as_h
     found = h[key]?
@@ -474,36 +617,56 @@ pub struct Any
     found
   end
 
+  # The value under *key*, or nil when this is not a table or has no such
+  # key.
   def []?(key : String) : Any?
     h = as_h?
     return nil if h.nil?
     h[key]?
   end
 
+  # The item at *index* of an array; panics when this is not an array or
+  # the index is out of range.
   def [](index : Int32) : Any
     as_a[index]
   end
 
+  # The item at *index*, or nil when this is not an array or the index is
+  # out of range.
   def []?(index : Int32) : Any?
     a = as_a?
     return nil if a.nil?
     a[index]?
   end
 
+  # `self[key]?`, a string a table key and an integer an array index.
   def dig?(key : String | Int32) : Any?
     step?(key)
   end
 
+  # Follows *key* and then each of *rest*, nil as soon as a step finds
+  # nothing.
+  #
+  # ```iyi
+  # import std/toml::{TOML}
+  #
+  # doc = TOML.parse("[[p]]\nn = \"a\"").or_panic
+  # doc.dig?("p", 0, "n") # => "a"
+  # doc.dig?("p", 5, "n") # => nil
+  # ```
   def dig?(key : String | Int32, *rest : String | Int32) : Any?
     v = step?(key)
     return nil if v.nil?
     v.dig?(*rest)
   end
 
+  # `self[key]`, panicking as it does.
   def dig(key : String | Int32) : Any
     step(key)
   end
 
+  # Follows *key* and then each of *rest*, panicking at the first step that
+  # finds nothing.
   def dig(key : String | Int32, *rest : String | Int32) : Any
     step(key).dig(*rest)
   end
@@ -579,13 +742,16 @@ pub struct Any
     end
   end
 
+  # The negation of `==`.
   def !=(other : Any) : Bool
     !(self == other)
   end
 
+  # Mixed as std/yaml's `Any` mixes, for the spread that file measured.
+
   # Agrees with `==`: a table's hash does not depend on its order, `0.0`
   # and `-0.0` share one and so do all NaNs. Mixed as std/yaml's `Any`
-  # mixes, for the spread that file measured.
+  # mixes.
   def hash : Int32
     k = kind
     if k == KIND_ARRAY
@@ -1878,6 +2044,7 @@ end
 # types: a value whose type implements it, as a `derive
 # toml_serializable` type does.
 pub trait ToTOML
+  # The table this value is written as.
   abstract def to_toml_any : Any
 end
 
@@ -1885,14 +2052,21 @@ end
 # with their types: the type reads and writes itself as a TOML table, a
 # key per field, named as the field is.
 #
-#     pub struct Coord
-#       getter x : Float64
-#       getter name : String
-#       derive toml_serializable
-#     end
+# ```iyi
+# import std/toml::{toml_serializable}
 #
-#     Coord.from_toml("x = 1.5\nname = \"a\"\n").x   # => 1.5
-#     coord.to_toml                                 # => "x = 1.5\nname = \"a\"\n"
+# struct Coord
+#   getter x : Float64
+#   getter name : String
+#   getter tags : Array(String) = [] of String
+#   derive toml_serializable
+# end
+#
+# coord = Coord.from_toml("x = 1.5\nname = \"a\"\n")
+# coord.x       # => 1.5
+# coord.tags    # => []
+# coord.to_toml # => "x = 1.5\nname = \"a\"\ntags = []\n"
+# ```
 #
 # It is std/yaml's `derive yaml_serializable` over TOML, field for field:
 # a value is read and written as `TOML.read_value` and `TOML.to_any` take
@@ -1954,24 +2128,61 @@ pub macro toml_serializable(declaration)
   end
 end
 
+# The entry points: parse and dump documents, and convert between typed
+# values and `Any`.
 pub struct TOML
-  # The document `text` holds, a table, or what is wrong with it.
+  # Parses *text* as a TOML 1.0.0 document: the table it holds, or a
+  # `TOMLError` with the line and column of the first thing wrong with it.
+  # Never panics on what the text says.
+  #
+  # ```iyi
+  # import std/toml::{TOML, TOMLError}
+  #
+  # TOML.parse("[a]\nb.c = 1").or_panic["a"]["b"]["c"].as_i # => 1
+  # TOML.parse("").or_panic.as_h.empty?                     # => true
+  # TOML.parse("x = 01").is_a?(TOMLError)                   # => true
+  # ```
   def self.parse(text : String) : Any | TOMLError
     Reader.new(text).document
   end
 
   # The document, or nil where `parse` answers a `TOMLError`.
+  #
+  # ```iyi
+  # import std/toml::{TOML}
+  #
+  # TOML.parse?("a = [1, 2]") # => { a = [1, 2] }
+  # TOML.parse?("a = [1, 2")  # => nil
+  # ```
   def self.parse?(text : String) : Any?
     answer = Reader.new(text).document
     answer.is_a?(TOMLError) ? nil : answer
   end
 
   # TOML for a table, ending in a line break unless the table is empty.
+  #
+  # Plain keys come first, then a `[header]` per sub-table and `[[header]]`
+  # entries per array of tables. Panics when *value* is not a table: only a
+  # table can be a document.
+  #
+  # ```iyi
+  # import std/toml::{TOML, Any}
+  #
+  # doc = Any.new({"name" => Any.new("x"), "db" => Any.new({"port" => Any.new(5432)})})
+  # TOML.dump(doc) # => "name = \"x\"\n\n[db]\nport = 5432\n"
+  # ```
   def self.dump(value : Any) : String
     Writer.new.document(value)
   end
 
   # TOML for any table `to_any` makes of `obj`, as `dump` writes it.
+  # Panics when *obj* is not a hash or a derived type, or holds a nil.
+  #
+  # ```iyi
+  # import std/toml::{TOML}
+  #
+  # TOML.to_toml({"ports" => [80, 443]}) # => "ports = [80, 443]\n"
+  # ```
   def self.to_toml(obj : T) : String forall T
     dump(to_any(obj))
   end
@@ -1981,15 +2192,29 @@ pub struct TOML
   # with `derive toml_serializable`, one of those or nil, or an `Array` or a
   # `Hash(String, _)` of those. Text that is not TOML panics with the
   # `TOMLError`'s sentence; a value of another kind, or an integer outside
-  # the type, is refused.
+  # the type, panics too.
+  #
+  # ```iyi
+  # import std/toml::{TOML}
+  #
+  # TOML.from_toml("x = [1, 2]", Hash(String, Array(Int32))) # => {"x" => [1, 2]}
+  # ```
   def self.from_toml(text : String, type : T.class) : T forall T
     read_value(parse(text).or_panic, type)
   end
 
-  # The `Any` a value is written as. TOML has no null: a nil is refused
-  # here, named, and a derived type leaves a nil field out before it gets
-  # this far. Taken out before the rest dispatches, for the reason
+  # Taken out before the rest dispatches, for the reason
   # std/json's `write_or_null` gives.
+
+  # The `Any` a value is written as: any of the types `from_toml` reads.
+  # TOML has no null, so a nil panics; a derived type leaves a nil field
+  # out before it gets this far.
+  #
+  # ```iyi
+  # import std/toml::{TOML}
+  #
+  # TOML.to_any({"a" => [1, 2]}).inspect # => "{ a = [1, 2] }"
+  # ```
   def self.to_any(val : T) : Any forall T
     if val.nil?
       raise "TOML has no null, so a nil cannot be written"
@@ -1998,18 +2223,23 @@ pub struct TOML
     end
   end
 
+  # The `Any` for *val*, one overload per type `to_any` takes; `to_any`
+  # calls these after refusing nil. An integer is widened to `Int64`.
   def self.write_value(val : Bool) : Any
     Any.new(val)
   end
 
+  # `val`, widened to `Int64`.
   def self.write_value(val : Int32) : Any
     Any.new(val.to_i64)
   end
 
+  # `val` as an integer.
   def self.write_value(val : Int64) : Any
     Any.new(val)
   end
 
+  # `val`, widened to `Int64`.
   def self.write_value(val : UInt8) : Any
     Any.new(val.to_i64)
   end
@@ -2020,22 +2250,27 @@ pub struct TOML
     Any.new(val.to_i64)
   end
 
+  # `val` as a float.
   def self.write_value(val : Float64) : Any
     Any.new(val)
   end
 
+  # `val` as a string.
   def self.write_value(val : String) : Any
     Any.new(val)
   end
 
+  # `val` as a date or time.
   def self.write_value(val : TOMLDateTime) : Any
     Any.new(val)
   end
 
+  # `val` itself.
   def self.write_value(val : Any) : Any
     val
   end
 
+  # An array of each item's `to_any`; panics on a nil item.
   def self.write_value(val : Array(T)) : Any forall T
     Any.new(val.map { |item| to_any(item) })
   end
@@ -2047,30 +2282,37 @@ pub struct TOML
     Any.new(pairs)
   end
 
+  # The table a derived type writes, its `to_toml_any`.
   def self.write_value(val : T) : Any forall T : ToTOML
     val.to_toml_any
   end
 
+  # *value* read as *type*, one overload per type `from_toml` takes.
+  # Panics when *value* is of another kind.
   def self.read_value(value : Any, type : Bool.class) : Bool
     value.as_bool
   end
 
+  # The integer, panicking when it is outside `Int32`.
   def self.read_value(value : Any, type : Int32.class) : Int32
     v = value.as_i
     raise "integer #{v} out of Int32 range" if v < -2147483648_i64 || v > 2147483647_i64
     v.to_i32
   end
 
+  # The integer.
   def self.read_value(value : Any, type : Int64.class) : Int64
     value.as_i
   end
 
+  # The integer, panicking when it is outside 0 to 255.
   def self.read_value(value : Any, type : UInt8.class) : UInt8
     v = value.as_i
     raise "integer #{v} out of UInt8 range" if v < 0_i64 || v > 255_i64
     v.to_u8
   end
 
+  # The integer, panicking when it is negative.
   def self.read_value(value : Any, type : UInt64.class) : UInt64
     v = value.as_i
     raise "integer #{v} out of UInt64 range" if v < 0_i64
@@ -2082,22 +2324,27 @@ pub struct TOML
     value.as_f
   end
 
+  # The string.
   def self.read_value(value : Any, type : String.class) : String
     value.as_s
   end
 
+  # The date or time.
   def self.read_value(value : Any, type : TOMLDateTime.class) : TOMLDateTime
     value.as_datetime
   end
 
+  # *value* itself.
   def self.read_value(value : Any, type : Any.class) : Any
     value
   end
 
+  # An array, each item read as `T`.
   def self.read_value(value : Any, type : Array(T).class) : Array(T) forall T
     value.as_a.map { |item| read_value(item, T) }
   end
 
+  # A table, each value read as `V`.
   def self.read_value(value : Any, type : Hash(String, V).class) : Hash(String, V) forall V
     h = Hash(String, V).new
     value.as_h.each { |key, item| h[key] = read_value(item, V) }

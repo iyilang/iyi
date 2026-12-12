@@ -1,51 +1,138 @@
+# Complex numbers: a `Complex` with `Float64` real and imaginary parts,
+# its arithmetic, and the functions that leave the real line (`sqrt` of a
+# negative, `log`, `exp`).
+#
+# ```iyi
+# import std/complex::{Complex}
+#
+# a = Complex.new(1, 2)
+# b = 3 + 1.i
+# a + b                   # => (4.0 + 3.0i)
+# a * b                   # => (1.0 + 7.0i)
+# a.conj                  # => (1.0 - 2.0i)
+# Complex.new(3, 4).abs   # => 5.0
+# Complex.new(-4, 0).sqrt # => (0.0 + 2.0i)
+# a.to_s                  # => "1.0 + 2.0i"
+# ```
+#
+# * `Complex.new(real, imag)`, or from any number: `x.to_c`, `y.i` (the
+#   imaginary `y`), `angle.cis` (the unit complex at that angle);
+# * `+`, `-`, `*`, `/` between two complexes and between a complex and any
+#   number, either way round;
+# * `abs`, `abs2`, `phase`, `polar`, `sign`, `conj`, `inv`: magnitude,
+#   angle and their relatives;
+# * `exp`, `log`, `sqrt`: the principal values, with the branch cut along
+#   the negative real axis.
+#
+# Arithmetic never fails: as for floats, a division by zero answers
+# infinities and NaN. The one panic is converting a complex with a
+# non-zero imaginary part to a real number (`to_f64`, `to_i32` and the
+# rest); check `imag == 0.0` first, or take `real`.
+#
+# The parts keep their signs, negative zero included, so a value just
+# below the negative real axis is told from one just above it:
+# `Complex.new(-4, -0.0).sqrt` is `0.0 - 2.0i`. Each part is a `Float64`,
+# with its precision; there is no complex of integers or big numbers.
+
 module std/complex
 
 import std/math::{Math}
 import std/float
 import std/int
 
+# A complex number, `real + imag i`, each part a `Float64`. A value: a
+# copy is independent, and `==` compares the parts.
+#
+# ```iyi
+# import std/complex::{Complex}
+#
+# z = Complex.new(1.5, -2)
+# z.real # => 1.5
+# z.imag # => -2.0
+# z      # => (1.5 - 2.0i)
+# ```
 pub struct Complex
+  # The real part.
   getter real : Float64
+  # The imaginary part.
   getter imag : Float64
 
+  # The complex `real + imag i`, each part converted to `Float64`;
+  # `Complex.new(5)` is real.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(5)    # => (5.0 + 0.0i)
+  # Complex.new(1, 2) # => (1.0 + 2.0i)
+  # ```
   def initialize(real : ::Number, imag : ::Number = 0)
     @real = real.to_f64
     @imag = imag.to_f64
   end
 
+  # *c* itself, so `Complex.new` accepts a complex as well as a number.
   def self.new(c : Complex) : Complex
     c
   end
 
+  # Whether both parts are equal. As for floats, `0.0` equals `-0.0` and a
+  # NaN part equals nothing.
   def ==(other : Complex) : ::Bool
     @real == other.real && @imag == other.imag
   end
 
+  # Whether the imaginary part is zero and the real part equals *other*.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(2, 0) == 2 # => true
+  # Complex.new(2, 1) == 2 # => false
+  # ```
   def ==(other : ::Number) : ::Bool
     @real == other.to_f64 && @imag == 0.0
   end
 
+  # The complex itself.
   def to_c : Complex
     self
   end
 
+  # The real part, when the imaginary part is zero. Panics with "Complex
+  # number with non-zero imaginary part can't be converted to real"
+  # otherwise: read `real` to drop the imaginary part on purpose.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(2.5, 0).to_f64 # => 2.5
+  # Complex.new(2.5, 1).real   # => 2.5
+  # ```
   def to_f64 : Float64
     raise "Complex number with non-zero imaginary part can't be converted to real" unless @imag == 0.0
     @real
   end
 
+  # The same as `to_f64`: the real part, panicking when the imaginary part is not zero.
   def to_f : Float64
     to_f64
   end
 
+  # The real part as an `Int32`, as `Float64#to_i32` converts it (the
+  # fraction dropped). Panics when the imaginary part is not zero.
   def to_i32 : Int32
     to_f64.to_i32
   end
 
+  # The real part as an `Int64`, as `Float64#to_i64` converts it. Panics
+  # when the imaginary part is not zero.
   def to_i64 : Int64
     to_f64.to_i64
   end
 
+  # The real part as a `Float32`. Panics when the imaginary part is not
+  # zero.
   def to_f32 : Float32
     to_f64.to_f32
   end
@@ -53,27 +140,45 @@ pub struct Complex
   # The joiner is the imaginary part's sign bit and its magnitude follows,
   # as the other library prints: comparing `>= 0.0` printed `1.0 + -0.0i`
   # for a negative zero and `1.0 - NaNi` for NaN.
+
+  # The number as `real + imag i`, the sign of the imaginary part written
+  # between them: `"1.0 + 2.0i"`, `"1.0 - 0.0i"` for a negative zero. A NaN
+  # imaginary part is written with `+`.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(1, -2).to_s   # => "1.0 - 2.0i"
+  # Complex.new(1, -0.0).to_s # => "1.0 - 0.0i"
+  # ```
   def to_s : String
     joiner = @imag.nan? || Math.copysign(1.0, @imag) > 0.0 ? " + " : " - "
     @real.to_s + joiner + @imag.abs.to_s + "i"
   end
 
+  # Writes `to_s` to *io*.
   def to_s(io : IyiIO) : ::Nil
     io.print(to_s)
   end
 
+  # `to_s` in parentheses: `"(1.0 + 2.0i)"`.
   def inspect : String
     "(" + to_s + ")"
   end
 
+  # Writes `inspect` to *io*.
   def inspect(io : IyiIO) : ::Nil
     io.print(inspect)
   end
 
+  # The magnitude, `sqrt(real² + imag²)`, computed without overflowing or
+  # underflowing in the squares.
   def abs : Float64
     Math.hypot(@real, @imag)
   end
 
+  # The squared magnitude, `real² + imag²`; cheaper than `abs` and exact
+  # for small integers, but it overflows to infinity past about 1e154.
   def abs2 : Float64
     @real * @real + @imag * @imag
   end
@@ -81,6 +186,17 @@ pub struct Complex
   # The other library's cases, one by one: dividing by `abs` answered NaN
   # for an infinite part, 0 once `abs` overflowed (both parts 1.5e308),
   # and a magnitude of 1.414 for two subnormal parts, whose `abs` rounds.
+
+  # The complex of magnitude 1 in the same direction, or zero for zero. An
+  # infinite part points the answer along it; a NaN part answers NaN in
+  # both.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(0, -5).sign # => (0.0 - 1.0i)
+  # Complex.new(-2, 0).sign # => (-1.0 + 0.0i)
+  # ```
   def sign : Complex
     return self if zero?
     return Complex.new(Float64::NAN, Float64::NAN) if @real.nan? || @imag.nan?
@@ -101,16 +217,27 @@ pub struct Complex
     end
   end
 
+  # The angle from the positive real axis, in radians, between -π and π;
+  # the sign of a zero imaginary part picks the side at π.
   def phase : Float64
     Math.atan2(@imag, @real)
   end
 
+  # The polar form, `{abs, phase}`.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(0, 2).polar # => {2.0, 1.5707963267948966}
+  # ```
   def polar : {Float64, Float64}
     {abs, phase}
   end
 
   # Negated, not subtracted from 0.0: `0.0 - 0.0` is `+0.0`, so the
   # conjugate of `-1 + 0i` sat above the branch cut and its log was `+pi i`.
+
+  # The complex conjugate, `real - imag i`; a zero imaginary part changes sign.
   def conj : Complex
     Complex.new(@real, -@imag)
   end
@@ -120,6 +247,15 @@ pub struct Complex
   # of 1e-170 was `Infinity + NaNi` and of 1e170 `0.0 - 0.0i`. There the
   # conjugate is scaled as the division scales it (Smith's), which keeps
   # its zeros' signs.
+
+  # The reciprocal, `1 / self`, kept accurate when the magnitude is very
+  # large or very small. The inverse of zero has infinite or NaN parts.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(1, 2).inv # => (0.2 - 0.4i)
+  # ```
   def inv : Complex
     d = abs2
     return conj / d if zero? || d.nan? || (d >= Float64::MIN_POSITIVE && d <= Float64::MAX)
@@ -134,34 +270,42 @@ pub struct Complex
     end
   end
 
+  # The complex itself (unary plus).
   def + : Complex
     self
   end
 
+  # The sum, part by part.
   def +(other : Complex) : Complex
     Complex.new(@real + other.real, @imag + other.imag)
   end
 
+  # The sum with a real *other*: the real part moves, the imaginary part is kept.
   def +(other : ::Number) : Complex
     Complex.new(@real + other.to_f64, @imag)
   end
 
+  # The negation, both parts negated.
   def - : Complex
     Complex.new(-@real, -@imag)
   end
 
+  # The difference, part by part.
   def -(other : Complex) : Complex
     Complex.new(@real - other.real, @imag - other.imag)
   end
 
+  # The difference with a real *other*: the imaginary part is kept.
   def -(other : ::Number) : Complex
     Complex.new(@real - other.to_f64, @imag)
   end
 
+  # The product, `(a + bi)(c + di) = (ac - bd) + (ad + bc)i`.
   def *(other : Complex) : Complex
     Complex.new(@real * other.real - @imag * other.imag, @real * other.imag + @imag * other.real)
   end
 
+  # The product with a real *other*: both parts scaled by it.
   def *(other : ::Number) : Complex
     n = other.to_f64
     Complex.new(@real * n, @imag * n)
@@ -171,6 +315,18 @@ pub struct Complex
   # `abs2`, a divisor past 1e154 squared to infinity and gave 0, and one
   # under 1e-162 squared to 0 and panicked "Division by zero". A zero
   # divisor answers what a float quotient does, infinities and NaN.
+
+  # The quotient, scaled so that very large and very small divisors do
+  # not overflow or underflow on the way. A zero divisor does not panic: the
+  # answer has infinite or NaN parts, as a float quotient does, and a NaN
+  # in the divisor answers NaN in both.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(1, 2) / Complex.new(3, -1) # => (0.1 + 0.7000000000000001i)
+  # Complex.new(1, 1) / Complex.new(0, 0)  # => (Infinity + Infinityi)
+  # ```
   def /(other : Complex) : Complex
     if other.real.nan? || other.imag.nan?
       Complex.new(Float64::NAN, Float64::NAN)
@@ -196,11 +352,21 @@ pub struct Complex
   end
 
   # A zero divisor is a float quotient's infinities and NaN, not a panic.
+
+  # Each part divided by the real *other*. A zero *other* gives infinities
+  # and NaN, as float division does.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(1, 0) / 0 # => (Infinity + NaNi)
+  # ```
   def /(other : ::Number) : Complex
     n = other.to_f64
     Complex.new(@real / n, @imag / n)
   end
 
+  # The same value: a `Complex` is copied on assignment.
   def clone : Complex
     self
   end
@@ -209,40 +375,74 @@ pub struct Complex
   # the other library does, so `Complex.new(x, 0)` hashes as `x`, which it
   # equals. `to_i64` of a part panicked "arithmetic overflow" past 2^63 or
   # at NaN and infinity, and `to_i32` of that past 2^31.
+
+  # A hash code that agrees with `==`. A complex with a zero imaginary part
+  # hashes as its real part, which it equals.
   def hash : Int32
     h = @real.hash
     return h if @imag == 0.0
     (h.to_i64.unsafe_to_u64 &* 0x100000001B3_u64 ^ @imag.hash.to_i64.unsafe_to_u64).hash
   end
 
+  # The complex zero, `0.0 + 0.0i`.
   def self.zero : Complex
     new(0, 0)
   end
 
+  # Whether both parts are zero (either sign).
   def zero? : ::Bool
     @real == 0.0 && @imag == 0.0
   end
 
+  # The complex zero, which adding leaves a number unchanged by.
   def self.additive_identity : Complex
     zero
   end
 
+  # The complex one, `1.0 + 0.0i`.
   def self.multiplicative_identity : Complex
     new(1, 0)
   end
 
+  # Each part rounded to *digits* places, as `Float64#round(digits)` rounds.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(1.234, 5.678).round(1) # => (1.2 + 5.7i)
+  # ```
   def round(digits : Int32 = 0) : Complex
     Complex.new(@real.round(digits), @imag.round(digits))
   end
 
   # A real exponent keeps its imaginary zero: `r * sin(0.0)` was NaN once
   # `r` overflowed, so e^710 and e^Infinity were `Infinity + NaNi`.
+
+  # e raised to the complex, `e^real (cos imag + i sin imag)`. A real
+  # exponent keeps its imaginary zero, so a huge real answer is not spoilt by
+  # a NaN imaginary part.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(0, 0).exp # => (1.0 + 0.0i)
+  # ```
   def exp : Complex
     r = Math.exp(@real)
     return Complex.new(r, @imag) if @imag == 0.0
     Complex.new(r * Math.cos(@imag), r * Math.sin(@imag))
   end
 
+  # The principal natural logarithm, `log(abs) + phase i`, its imaginary
+  # part between -π and π. The log of zero has a real part of minus
+  # infinity.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(1, 0).log  # => (0.0 + 0.0i)
+  # Complex.new(-1, 0).log # => (0.0 + 3.141592653589793i)
+  # ```
   def log : Complex
     Complex.new(Math.log(abs), phase)
   end
@@ -252,6 +452,18 @@ pub struct Complex
   # and the root of 1e308 + 1e308i was `Infinity + 0.0i`. A power of two
   # scales each step exactly, so the root is the one the steps would
   # answer had they not overflowed.
+
+  # The principal square root: a real part of zero or more, and an
+  # imaginary part with the sign of `imag`, negative zero included. Parts as
+  # large as `Float64::MAX` do not overflow on the way.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # Complex.new(-4, 0).sqrt    # => (0.0 + 2.0i)
+  # Complex.new(-4, -0.0).sqrt # => (0.0 - 2.0i)
+  # Complex.new(3, 4).sqrt     # => (2.0 + 1.0i)
+  # ```
   def sqrt : Complex
     x = @real
     y = @imag
@@ -282,10 +494,25 @@ pub struct Complex
 end
 
 struct ::Number
+  # The number as a complex with a zero imaginary part.
+  #
+  # ```iyi
+  # import std/complex
+  #
+  # 1.5.to_c # => (1.5 + 0.0i)
+  # ```
   def to_c : Std::Complex::Complex
     Std::Complex::Complex.new(self, 0)
   end
 
+  # The number as an imaginary: `3.i` is `0 + 3i`, so `2 + 3.i` reads as
+  # written.
+  #
+  # ```iyi
+  # import std/complex
+  #
+  # 2 + 3.i # => (2.0 + 3.0i)
+  # ```
   def i : Std::Complex::Complex
     Std::Complex::Complex.new(0, self)
   end
@@ -293,19 +520,30 @@ struct ::Number
   # Spelled in full: this file's import of `Math` does not reach the
   # reopened `::Number`, so `0.5.cis` failed to compile ("undefined
   # constant Math") unless the caller had imported `Math` itself.
+
+  # The unit complex at this angle in radians, `cos(x) + i sin(x)`.
+  #
+  # ```iyi
+  # import std/complex
+  #
+  # 0.0.cis # => (1.0 + 0.0i)
+  # ```
   def cis : Std::Complex::Complex
     val = to_f64
     Std::Complex::Complex.new(Std::Math::Math.cos(val), Std::Math::Math.sin(val))
   end
 
+  # The sum of this real number and the complex *other*.
   def +(other : Std::Complex::Complex) : Std::Complex::Complex
     other + self
   end
 
+  # The complex *other* taken from this real number.
   def -(other : Std::Complex::Complex) : Std::Complex::Complex
     Std::Complex::Complex.new(to_f64 - other.real, -other.imag)
   end
 
+  # The complex *other* scaled by this real number.
   def *(other : Std::Complex::Complex) : Std::Complex::Complex
     other * self
   end
@@ -313,11 +551,22 @@ struct ::Number
   # Times the inverse, as the other library divides a number by a complex:
   # dividing `Complex.new(self, 0)` rounded otherwise, and panicked
   # "Division by zero" once the divisor's `abs2` underflowed to 0.
+
+  # This real number divided by the complex *other*: it times `other.inv`.
+  #
+  # ```iyi
+  # import std/complex::{Complex}
+  #
+  # 2 / Complex.new(1, 2) # => (0.4 - 0.8i)
+  # ```
   def /(other : Std::Complex::Complex) : Std::Complex::Complex
     self * other.inv
   end
 
   # `1.0 == Complex.new(1, 0)` was false while the reverse was true.
+
+  # Whether the complex *other* has a zero imaginary part and a real part
+  # equal to this number, the same answer as `other == self`.
   def ==(other : Std::Complex::Complex) : ::Bool
     other == self
   end

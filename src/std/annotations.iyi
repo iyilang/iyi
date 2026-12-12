@@ -1,3 +1,42 @@
+# The annotations the compiler acts on, under names a module can import.
+#
+# ```iyi
+# import std/annotations::{Deprecated, Flags}
+#
+# @[Flags]
+# enum Access
+#   Read
+#   Write
+# end
+#
+# @[Deprecated("use `answer` instead")]
+# def old_answer : Int32
+#   42
+# end
+#
+# Access::Write.value # => 2
+# ```
+#
+# * `Deprecated`: a call to the annotated def or type warns at compile
+#   time, with the message given.
+# * `Flags`: numbers an enum's members as bits (1, 2, 4, ...) and adds
+#   `None` and `All`.
+# * `Link`: names a library the linker adds for a `lib` block
+#   (`@[Link("advapi32")]`, `@[Link(framework: "Security")]`), or raw
+#   linker flags with `ldflags:`.
+# * `Experimental`: marks a def or type as still under development, for
+#   documentation; the compiler checks its one optional message and
+#   otherwise ignores it.
+# * `TargetFeature`: compiles one def for extra CPU features
+#   (`@[TargetFeature("+avx2")]`) or a CPU (`@[TargetFeature(cpu: "apple-m4")]`).
+#   The caller must make sure the machine has them; running such a def on
+#   one that does not is undefined.
+#
+# Each name is an alias of the compiler's own annotation, so the import only
+# brings the name into scope; nothing is checked at run time.
+
+module std/annotations
+
 # Compiler annotations, re-exported for `import std/annotations::{...}`.
 #
 # `::Deprecated`, `::Flags`, `::Link`, `::Experimental` and `::TargetFeature`
@@ -7,10 +46,18 @@
 # declaration in this module is a different type; a selective import would
 # attach that copy and the compiler would ignore it.
 
-module std/annotations
-
+# Warns at compile time where the annotated def or type is used, with the
+# message given as the annotation's argument.
 pub alias Deprecated = ::Deprecated
+# Makes an enum a set of bit flags: members are numbered 1, 2, 4, ..., and
+# `None` (0) and `All` (every bit) are added.
 pub alias Flags = ::Flags
+# Names a native library, framework or linker flags for the linker to add
+# when the annotated `lib` block is used.
 pub alias Link = ::Link
+# Marks a def or type as experimental, with an optional message. Only the
+# argument is checked; using the item does not warn.
 pub alias Experimental = ::Experimental
+# Compiles the annotated def for the CPU features (`"+avx2,+bmi2"`) or the CPU
+# (`cpu: "..."`) given, whatever the target the program is compiled for.
 pub alias TargetFeature = ::TargetFeature

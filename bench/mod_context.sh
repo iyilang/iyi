@@ -813,4 +813,43 @@ else
 fi
 cd "$WORK" || exit 1
 
+# A module's overview is the comment above its `module` line, which no
+# declaration carries: `iyi doc std/set` began at `module std/set`, and the
+# introduction the website reads from the same file was in no answer the
+# compiler gave. It comes under the module line in doc, and is the API's
+# `doc`: two paragraphs however many blank lines part them, whatever the
+# line endings, and nothing for a module without one. The text pack carries
+# its first paragraph and no more, because it pays per byte
+# (`bench/context_pack.py`).
+mkdir -p "$WORK/overview/lf/app" "$WORK/overview/crlf/app"
+cd "$WORK/overview" || exit 1
+export IYI_PATH="$REPO/src"
+printf '# Boxes integers.\n\n\n# Doubles them.\n\nmodule app/box\n\n# Doubles *n*.\npub def twice(n : Int32) : Int32\n  n * 2\nend\n' > lf/app/box.iyi
+awk '{ printf "%s\r\n", $0 }' lf/app/box.iyi > crlf/app/box.iyi
+printf 'module app/bare\n\n# One.\npub def one : Int32\n  1\nend\n' > lf/app/bare.iyi
+printf 'import app/box::{twice}\nimport app/bare::{one}\n\nputs twice(one)\n' > lf/main.iyi
+printf 'module app/box\n# Boxes integers.\n#\n# Doubles them.\n\n# Doubles *n*.\npub def twice(n : Int32) : Int32\n' > box.expected
+printf 'module app/bare\n\n# One.\npub def one : Int32\n' > bare.expected
+"$IYI" doc lf/app/box.iyi > box_lf.txt 2>&1
+"$IYI" doc crlf/app/box.iyi > box_crlf.txt 2>&1
+"$IYI" doc lf/app/bare.iyi > bare.txt 2>&1
+"$IYI" mod context lf/main.iyi > overview_ctx.txt 2>&1
+"$IYI" mod context --json lf/main.iyi > overview_ctx.json 2>&1
+if cmp -s box.expected box_lf.txt && cmp -s box.expected box_crlf.txt && cmp -s bare.expected bare.txt &&
+   [ "$(grep -A2 -xF 'module app/box' overview_ctx.txt | sed -n '2,3p')" = "$(printf '# Boxes integers.\n')" ] &&
+   ! grep -qF 'Doubles them.' overview_ctx.txt &&
+   grep -qF '"module":"app/box","doc":"Boxes integers.\n\nDoubles them."' overview_ctx.json &&
+   grep -qF '"module":"app/bare","interface_hash"' overview_ctx.json; then
+  echo "a module's overview heads its doc and the API's, and its first paragraph its block of the pack"
+else
+  echo "FAIL: a module's overview is not where doc, the pack and the API put it"
+  diff box.expected box_lf.txt | sed 's/^/  lf: /'
+  diff box.expected box_crlf.txt | od -c | sed -n '1,4p' | sed 's/^/  crlf: /'
+  diff bare.expected bare.txt | sed 's/^/  bare: /'
+  grep -A3 -xF 'module app/box' overview_ctx.txt | sed 's/^/  pack: /'
+  grep -o '"module":"app/b[a-z]*",[^,]*' overview_ctx.json | sed 's/^/  json: /'
+  status=1
+fi
+cd "$WORK" || exit 1
+
 exit "$status"

@@ -1,22 +1,61 @@
-# An ACME client (RFC 8555), written in iyi: the protocol Let's Encrypt
-# and the other automated CAs speak, so that a server here gets its own
-# certificate.
+# An ACME client (RFC 8555): gets a certificate for a server's own names
+# from Let's Encrypt or another automated CA.
 #
-#     import std/acme::{AcmeClient, AcmeError, AcmeHttp01}
-#     import std/x509::{SigningKey}
+# The whole flow, by http-01, the answers served by a std/http server
+# beside it:
 #
-#     account = SigningKey.p256         # the account is this key: keep it
-#     acme = AcmeClient.new("https://acme-v02.api.letsencrypt.org/directory", account).or_panic
-#     acme.register(["mailto:admin@example.com"], terms_agreed: true).or_panic
-#     order = acme.new_order(["example.com"]).or_panic
-#     order.authorizations.each do |url|
-#       challenge = acme.authorization(url).or_panic.challenge("http-01").or_panic
-#       responder.add(challenge.token, acme.key_authorization(challenge.token))
-#       acme.respond(challenge).or_panic
-#       acme.wait_authorization(url).or_panic
-#     end
-#     order = acme.finalize(order, SigningKey.p256).or_panic  # the CSR, then polled
-#     pem = acme.certificate(order).or_panic                  # the chain, leaf first
+# ```iyi compile
+# import std/acme::{AcmeClient, AcmeError, AcmeHttp01}
+# import std/x509::{SigningKey}
+#
+# def obtain(responder : AcmeHttp01) : String | AcmeError
+#   account = SigningKey.p256 # the account is this key: keep it
+#   acme = AcmeClient.new("https://acme-v02.api.letsencrypt.org/directory", account)!
+#   acme.register(["mailto:admin@example.com"], terms_agreed: true)!
+#   order = acme.new_order(["example.com"])!
+#   order.authorizations.each do |url|
+#     challenge = acme.authorization(url)!.challenge("http-01")!
+#     responder.add(challenge.token, acme.key_authorization(challenge.token))
+#     acme.respond(challenge)!
+#     acme.wait_authorization(url)!
+#   end
+#   order = acme.finalize(order, SigningKey.p256)! # keep this key: it is the certificate's
+#   acme.certificate(order)                       # the chain as PEM, leaf first
+# end
+# ```
+#
+# The pieces that need no server run anywhere:
+#
+# ```iyi
+# import std/acme::{AcmeClient, AcmeDirectory, AcmeError}
+# import std/x509::{SigningKey}
+#
+# text = %({"newNonce": "https://ca.test/nonce", ) +
+#        %("newAccount": "https://ca.test/acct", "newOrder": "https://ca.test/order"})
+# directory = AcmeDirectory.parse(text).or_panic
+# key = SigningKey.ed25519(Array(UInt8).new(32, 7_u8)).or_panic
+# acme = AcmeClient.new("https://ca.test/dir", key, directory, 30000)
+# acme.key_authorization("tok")        # => "tok.--6IM5l0OosLj9yWskISYhUA3n_3CURQkmrYMSha_ck"
+# AcmeClient.dns_name("*.example.com") # => "_acme-challenge.example.com"
+# ```
+#
+# The names to reach for:
+#
+# * `AcmeClient`: a session under one account key - `register`,
+#   `new_order`, `authorization`, `respond`, `wait_authorization`,
+#   `finalize`, `certificate`;
+# * `AcmeHttp01`, `AcmeClient#dns_txt`, `AcmeTlsAlpn01`: the answers to
+#   the three kinds of challenge;
+# * `AcmeOrder`, `AcmeAuthorization`, `AcmeChallenge`: the server's
+#   objects, read;
+# * `AcmeError`: what every step answers when it fails;
+# * std/autocert, for a server that wants all of this done for it,
+#   renewal included.
+#
+# How it fails: every network step answers an `AcmeError` value, the CA's
+# problem document or what failed beneath it (see "Errors are values"
+# below). Two calls panic on a programming error: `AcmeClient.new` with a
+# *timeout_ms* under 1, and `new_order` with no names.
 #
 # **Requests.** `AcmeClient.new` reads the directory (section 7.1.1). Every
 # request after it is a POST whose body is a JWS in the flattened JSON
@@ -98,12 +137,6 @@
 # chains (the `Link: rel="alternate"` answers), and the
 # `profiles` extension. Keys are not written out: a `SigningKey` is made
 # from a PEM or its bytes and keeping it is the caller's.
-#
-# bench/std_acme_exercise.sh holds it to RFC 7515's, 7638's and 8037's
-# examples, to OpenSSL and Python's cryptography for the request and the
-# tls-alpn-01 certificate, to a server in the exercise that breaks the
-# protocol one rule at a time, and to Let's Encrypt's Pebble for whole
-# orders by all three challenges where Go is there to build it.
 
 @[Unsafe("its parsers walk the bytes of the text they read straight through the string's buffer, for speed")]
 module std/acme
@@ -122,20 +155,43 @@ import std/digest::{SHA256}
 import std/time::{Time, Span}
 import std/uri::{URI}
 
+# bench/std_acme_exercise.sh holds it to RFC 7515's, 7638's and 8037's
+# examples, to OpenSSL and Python's cryptography for the request and the
+# tls-alpn-01 certificate, to a server in the exercise that breaks the
+# protocol one rule at a time, and to Let's Encrypt's Pebble for whole
+# orders by all three challenges where Go is there to build it.
+
 # What a request answered that it should not have, or could not do: a
 # problem document's `type` and `detail` (RFC 7807), or, with
 # `problem_type` empty, what failed beneath ACME.
+#
+# ```iyi
+# import std/acme::{AcmeError}
+#
+# e = AcmeError.new("bad CSR", "urn:ietf:params:acme:error:badCSR", 400)
+# e.problem?                                  # => true
+# e.message                                   # => "acme: urn:ietf:params:acme:error:badCSR: bad CSR"
+# AcmeError.new("connection refused").message # => "acme: connection refused"
+# ```
 pub struct AcmeError
+  # The problem document's `type` URN, such as
+  # `urn:ietf:params:acme:error:rateLimited`; "" for a failure beneath
+  # ACME.
   getter problem_type : String
+  # The problem's `detail`, or what failed.
   getter detail : String
   # The HTTP status the problem came with; 0 when there was no answer.
   getter status : Int32
   # The identifier a subproblem is about (section 6.7.1), "" otherwise.
   getter identifier : String
+  # The problem's subproblems (section 6.7.1), each naming its identifier;
+  # empty when there are none.
   getter subproblems : Array(AcmeError)
 
   BAD_NONCE = "urn:ietf:params:acme:error:badNonce"
 
+  # An error saying *detail*, with the problem document's other fields
+  # when it came from one.
   def initialize(@detail : String, @problem_type : String = "", @status : Int32 = 0, @identifier : String = "",
                  @subproblems : Array(AcmeError) = [] of AcmeError)
   end
@@ -145,12 +201,15 @@ pub struct AcmeError
     !@problem_type.empty?
   end
 
+  # The sentence, the same as `message`.
   def to_s : String
     message
   end
 end
 
 impl Error for AcmeError
+  # The sentence: `acme: `, the type when there is one, the detail, then
+  # each subproblem's identifier, type and detail.
   def message : String
     text = problem? ? "acme: #{@problem_type}: #{@detail}" : "acme: #{@detail}"
     @subproblems.each do |sub|
@@ -160,20 +219,46 @@ impl Error for AcmeError
   end
 end
 
-# The directory's URLs (section 7.1.1).
+# The directory's URLs (section 7.1.1), each checked to be `https://`.
+#
+# ```iyi
+# import std/acme::{AcmeDirectory}
+#
+# text = %({"newNonce": "https://ca.test/n", "newAccount": "https://ca.test/a", ) +
+#        %("newOrder": "https://ca.test/o", "meta": {"termsOfService": "https://ca.test/tos"}})
+# d = AcmeDirectory.parse(text).or_panic
+# d.new_order                 # => "https://ca.test/o"
+# d.terms_of_service          # => "https://ca.test/tos"
+# d.key_change                # => nil
+# d.external_account_required # => false
+# ```
 pub struct AcmeDirectory
+  # Where a fresh nonce is asked (a HEAD).
   getter new_nonce : String
+  # Where an account is made or found.
   getter new_account : String
+  # Where an order is placed.
   getter new_order : String
+  # Where an account's key is changed; nil when the server offers none.
   getter key_change : String?
+  # Where a certificate is revoked; nil when the server names none. Not
+  # used here: revocation is not implemented.
   getter revoke_cert : String?
+  # The terms of service page, for a person to read; nil when not given.
+  # Not checked to be `https://`.
   getter terms_of_service : String?
+  # Whether the server requires external account binding, which `register`
+  # then refuses.
   getter external_account_required : Bool
 
+  # A directory from its parts; `AcmeDirectory.parse` checks them.
   def initialize(@new_nonce : String, @new_account : String, @new_order : String, @key_change : String?,
                  @revoke_cert : String?, @terms_of_service : String?, @external_account_required : Bool)
   end
 
+  # Reads a directory object from JSON *text*. Answers an `AcmeError` when
+  # it is not a JSON object, lacks newNonce, newAccount or newOrder, or
+  # names a URL (terms of service aside) that is not `https://`.
   def self.parse(text : String) : AcmeDirectory | AcmeError
     object = AcmeJson.object(text, "the directory")!
     nonce = AcmeJson.text(object, "newNonce")
@@ -202,15 +287,25 @@ end
 # where to answer it, its token, and its status, with the problem that
 # made it invalid.
 pub struct AcmeChallenge
+  # The challenge type: `"http-01"`, `"dns-01"`, `"tls-alpn-01"` or
+  # another the server offers.
   getter kind : String
+  # Where `AcmeClient#respond` posts to say the answer is in place.
   getter url : String
+  # The token the key authorization is made from; "" when the server
+  # gave none.
   getter token : String
+  # `"pending"`, `"processing"`, `"valid"` or `"invalid"`.
   getter status : String
+  # The problem that made the challenge invalid, nil otherwise.
   getter error : AcmeError?
 
+  # A challenge from its parts; `AcmeChallenge.from` reads one.
   def initialize(@kind : String, @url : String, @token : String, @status : String, @error : AcmeError?)
   end
 
+  # Reads a challenge from its JSON *object*. Answers an `AcmeError` when
+  # it has no type, url or status.
   def self.from(object : Hash(String, Any)) : AcmeChallenge | AcmeError
     kind = AcmeJson.text(object, "type")
     url = AcmeJson.text(object, "url")
@@ -226,16 +321,38 @@ end
 
 # An authorization (section 7.1.4): the identifier, its status, and the
 # challenges by which it can be proved.
+#
+# ```iyi
+# import std/acme::{AcmeAuthorization, AcmeError}
+# import std/json::{JSON}
+#
+# text = %({"status": "pending", "identifier": {"type": "dns", "value": "example.com"}, ) +
+#        %("challenges": [{"type": "http-01", "url": "https://ca.test/c/1", "token": "tok", "status": "pending"}]})
+# object = JSON.parse(text).as_h
+# authorization = AcmeAuthorization.from("https://ca.test/a/1", object).or_panic
+# authorization.identifier                                # => "example.com"
+# authorization.challenge("http-01").or_panic.token       # => "tok"
+# authorization.challenge("dns-01").as(AcmeError).message # => "acme: example.com is offered http-01, not dns-01"
+# ```
 pub struct AcmeAuthorization
+  # Where the authorization is read.
   getter url : String
+  # The name it is for, without a wildcard's `*.`; "" when not given.
   getter identifier : String
+  # `"pending"`, `"valid"`, `"invalid"`, `"deactivated"`, `"expired"` or
+  # `"revoked"`.
   getter status : String
+  # Whether it was made for a wildcard name (`*.` and `identifier`).
   getter wildcard : Bool
+  # The challenges offered; proving any one is enough.
   getter challenges : Array(AcmeChallenge)
 
+  # An authorization from its parts; `AcmeAuthorization.from` reads one.
   def initialize(@url : String, @identifier : String, @status : String, @wildcard : Bool, @challenges : Array(AcmeChallenge))
   end
 
+  # Reads the authorization at *url* from its JSON *object*. Answers an
+  # `AcmeError` when it has no status or a challenge is malformed.
   def self.from(url : String, object : Hash(String, Any)) : AcmeAuthorization | AcmeError
     status = AcmeJson.text(object, "status")
     return AcmeError.new("the authorization #{url} has no status") unless status
@@ -259,19 +376,42 @@ end
 
 # An order (section 7.1.3): its URL, status, names, the authorizations to
 # prove, where to finalize it, and, once it is valid, its certificate.
+#
+# ```iyi
+# import std/acme::{AcmeOrder}
+# import std/json::{JSON}
+#
+# text = %({"status": "pending", "identifiers": [{"type": "dns", "value": "example.com"}], ) +
+#        %("authorizations": ["https://ca.test/a/1"], "finalize": "https://ca.test/o/1/fin"})
+# object = JSON.parse(text).as_h
+# order = AcmeOrder.from("https://ca.test/o/1", object).or_panic
+# order.identifiers     # => ["example.com"]
+# order.authorizations  # => ["https://ca.test/a/1"]
+# order.certificate_url # => nil
+# ```
 pub struct AcmeOrder
+  # The order's URL, from newOrder's Location.
   getter url : String
+  # `"pending"`, `"ready"`, `"processing"`, `"valid"` or `"invalid"`.
   getter status : String
+  # The names ordered.
   getter identifiers : Array(String)
+  # The URLs of the authorizations to prove before the order is ready.
   getter authorizations : Array(String)
+  # Where the certificate request is sent once the order is ready.
   getter finalize_url : String
+  # Where the certificate is read once the order is valid; nil before.
   getter certificate_url : String?
+  # The problem that made the order invalid, nil otherwise.
   getter error : AcmeError?
 
+  # An order from its parts; `AcmeOrder.from` reads one.
   def initialize(@url : String, @status : String, @identifiers : Array(String), @authorizations : Array(String),
                  @finalize_url : String, @certificate_url : String?, @error : AcmeError?)
   end
 
+  # Reads the order at *url* from its JSON *object*. Answers an
+  # `AcmeError` when it has no status or finalize URL.
   def self.from(url : String, object : Hash(String, Any)) : AcmeOrder | AcmeError
     status = AcmeJson.text(object, "status")
     finalize = AcmeJson.text(object, "finalize")
@@ -285,7 +425,19 @@ pub struct AcmeOrder
   end
 end
 
-# A session with an ACME server under one account key.
+# A session with an ACME server under one account key: requests signed by
+# the key, nonces kept, answers bounded in size and time.
+#
+# ```iyi compile
+# import std/acme::{AcmeClient}
+# import std/x509::{SigningKey}
+#
+# key = SigningKey.p256
+# acme = AcmeClient.new("https://acme-staging-v02.api.letsencrypt.org/directory", key).or_panic
+# acme.poll_ms = 2000
+# url = acme.register(terms_agreed: true).or_panic
+# # keep *key* and *url*: AcmeClient.new(..., key, account_url: url) resumes the account
+# ```
 pub class AcmeClient
   # A `badNonce` answer is sent again this many times at most in a row.
   MAX_BAD_NONCE = 10
@@ -295,7 +447,9 @@ pub class AcmeClient
   MAX_BODY   = 1048576_i64
   USER_AGENT = "iyi-acme"
 
+  # The server's directory, read when the session began.
   getter directory : AcmeDirectory
+  # The account key every request is signed with; `roll_key` changes it.
   getter key : SigningKey
   # The account's URL, the `kid` every request after newAccount carries.
   getter account_url : String? = nil
@@ -303,8 +457,9 @@ pub class AcmeClient
   getter bad_nonce_retries : Int32 = 0
   # How long to wait between polls when an answer has no Retry-After.
   property poll_ms : Int32 = 1000
-  # The most polls one wait makes, and the most milliseconds it takes.
+  # The most polls one wait makes.
   property max_polls : Int32 = 60
+  # The most milliseconds one wait takes in all, 5 minutes by default.
   property wait_ms : Int32 = 300000
   # Each HTTP exchange's connect, and each read and write in it.
   property timeout_ms : Int32
@@ -312,6 +467,9 @@ pub class AcmeClient
   @nonce : String? = nil
   @thumbprint : String
 
+  # A session over a *directory* already read, sending nothing: what
+  # `AcmeClient.new` makes after reading it. *timeout_ms* is not checked
+  # here.
   def initialize(@directory_url : String, @key : SigningKey, @directory : AcmeDirectory, @timeout_ms : Int32)
     @thumbprint = AcmeJws.thumbprint(@key.public_key)
   end
@@ -338,6 +496,13 @@ pub class AcmeClient
   # refuses it as *what*: RFC 8555 section 6.1 requires HTTPS of every
   # ACME request, and anything else is plaintext an attacker on the path
   # can answer as the CA.
+  #
+  # ```iyi
+  # import std/acme::{AcmeClient}
+  #
+  # AcmeClient.https("https://ca.test/dir", "the directory")     # => nil
+  # AcmeClient.https("http://ca.test/dir", "the directory").nil? # => false
+  # ```
   def self.https(url : String, what : String) : AcmeError?
     uri = URI.parse?(url)
     scheme = uri ? uri.scheme : nil
@@ -346,6 +511,7 @@ pub class AcmeClient
     AcmeError.new("#{what} #{url.inspect} is not https://, which RFC 8555 section 6.1 requires of ACME")
   end
 
+  # Sets the account URL a session resumes with.
   protected def account=(url : String?) : String?
     @account_url = url
   end
@@ -367,6 +533,13 @@ pub class AcmeClient
 
   # The name dns-01's TXT record is put under for *domain*: a wildcard's
   # base domain, with `_acme-challenge.` before it.
+  #
+  # ```iyi
+  # import std/acme::{AcmeClient}
+  #
+  # AcmeClient.dns_name("www.example.com") # => "_acme-challenge.www.example.com"
+  # AcmeClient.dns_name("*.example.com")   # => "_acme-challenge.example.com"
+  # ```
   def self.dns_name(domain : String) : String
     "_acme-challenge." + (domain.starts_with?("*.") ? domain[2, domain.bytesize - 2] : domain)
   end
@@ -829,21 +1002,33 @@ pub struct AcmeJws
     out
   end
 
+  # *text*'s UTF-8 bytes.
   def self.bytes(text : String) : Array(UInt8)
     Array(UInt8).new(text.bytesize) { |i| text.to_unsafe[i] }
   end
 end
 
-# http-01's answers (section 8.3), by token, for a std/http server: GET
-# `/.well-known/acme-challenge/<token>` is answered with the token's key
-# authorization, a token not held with 404, any other path with nil - the
-# server's own to answer.
+# http-01's answers (section 8.3), by token, for a std/http server: GET or
+# HEAD `/.well-known/acme-challenge/<token>` is answered with the token's
+# key authorization, a token not held with 404, another method with 405,
+# and any other path with nil - the server's own to answer.
 #
-#     responder = AcmeHttp01.new
-#     Server.serve(listener, workers: 1) { |request| responder.answer(request) || app(request) }
+# ```iyi
+# import std/acme::{AcmeHttp01}
+# import std/http::{Request, Response}
 #
-# The table of answers is written as orders run, so it is one thread's:
-# the server that answers from it serves on that thread (`workers: 1`).
+# responder = AcmeHttp01.new
+# responder.add("tok", "tok.thumbprint")
+# get = ->(path : String) { Request.new("GET", path, nil, {} of String => String, "") }
+# (responder.answer(get.call("/.well-known/acme-challenge/tok")) || Response.new(500)).body # => "tok.thumbprint"
+# (responder.answer(get.call("/.well-known/acme-challenge/x")) || Response.new(500)).status # => 404
+# responder.answer(get.call("/index.html"))                                                 # => nil
+# ```
+#
+# In a server, `Server.serve(listener, workers: 1) { |request|
+# responder.answer(request) || app(request) }`. The table of answers is
+# written as orders run, so it is one thread's: the server that answers
+# from it serves on that thread (`workers: 1`).
 pub class AcmeHttp01
   PATH = "/.well-known/acme-challenge/"
   @answers : Hash(String, String) = {} of String => String
@@ -851,14 +1036,19 @@ pub class AcmeHttp01
   def initialize
   end
 
+  # Answers *token* with *key_authorization* (`AcmeClient#key_authorization`)
+  # from now on, replacing what it was answered with before.
   def add(token : String, key_authorization : String) : Nil
     @answers[token] = key_authorization
   end
 
+  # Stops answering *token*; one not held is ignored.
   def remove(token : String) : Nil
     @answers.delete(token)
   end
 
+  # The answer to *request* when its path is under
+  # `/.well-known/acme-challenge/`, nil otherwise.
   def answer(request : Request) : Response?
     path = request.path
     return nil unless path.starts_with?(PATH)
@@ -881,6 +1071,19 @@ pub struct AcmeTlsAlpn01
   # of the SHA-256 of *key_authorization*; signed by *key*, valid from a
   # day before *now* to a week after. A *domain* past 64 characters is
   # refused, as std/x509 refuses its common name.
+  #
+  # ```iyi
+  # import std/acme::{AcmeTlsAlpn01}
+  # import std/x509::{Certificate, SigningKey}
+  # import std/time::{Time}
+  #
+  # key = SigningKey.ed25519(Array(UInt8).new(32, 7_u8)).or_panic
+  # der = AcmeTlsAlpn01.certificate("example.com", "tok.thumbprint", key, Time.utc(2026, 1, 10)).or_panic
+  # cert = Certificate.parse(der).or_panic
+  # cert.dns_names          # => ["example.com"]
+  # cert.not_before.day     # => 9
+  # cert.unhandled_critical # => ["1.3.6.1.5.5.7.1.31"]
+  # ```
   def self.certificate(domain : String, key_authorization : String, key : SigningKey, now : Time = Time.utc) : Array(UInt8) | AcmeError
     digest = SHA256.hash_bytes(key_authorization)
     value = [4_u8, digest.size.to_u8] + digest

@@ -1,39 +1,70 @@
-# Cookies (RFC 6265), for both ends of std/http: `Cookie` reads a
-# `Set-Cookie` line as a user agent reads one and writes one as a server
-# writes one, and `CookieJar` is the client's store, handed to
-# `HTTP.request(..., jar: jar)` (it is std/http's `CookieStore`).
+# Cookies (RFC 6265) for both ends of std/http: reading and writing
+# `Set-Cookie` lines, and a client-side jar that sends them back.
 #
-# A line is read as §5.2 has it: a name and value, then attributes in
-# any case, an unknown one passed over, `Expires` in any of RFC 9110's
-# three date forms, `Max-Age` before `Expires` (§5.3, step 3), a
-# `Domain`'s leading dot dropped. A line without a name-value pair is no
-# cookie. A server's line is refused, with the byte that would break it,
-# when its name is not a token or its value holds what a cookie-octet
-# cannot (§4.1.1): a space, a comma, a semicolon, a backslash, a quote.
-# It is refused as well when its `Path` holds a semicolon, a control byte
-# or a byte outside ASCII, when its `Domain`, past one leading dot, is not
-# a host name as std/dns's `DnsName.valid?` reads one, and when its
-# `SameSite` is not `Strict`, `Lax` or `None`, whatever its case: each
-# would end its attribute early or write one no reader takes.
+# ```iyi
+# import std/cookie::{Cookie, CookieJar}
 #
-# The jar matches a request as §5.4 does - domain, path at a slash, not
-# lapsed - sends the longer paths first, and sends a `Secure` cookie over
-# `https://` alone, taking one only from an answer that came over it. An
-# answer over `http://` leaves a `Secure` cookie alone (RFC 6265bis
-# §5.7): its cookie of that name is ignored when its domain matches the
-# kept one's, either way round, and its path is the kept one's or under
-# it, so it does not replace the kept cookie, remove it with `Max-Age=0`,
-# or go beside it from a longer path. A name's prefix is held to (RFC
-# 6265bis §4.1.3), read in any case: a `__Secure-` cookie is taken only
-# with `Secure`, so from `https://` alone, and a `__Host-` cookie only
-# with that, no `Domain`, and `Path=/` written out. There is no
-# public-suffix list: a `Domain` of one label is refused, and one like
-# `co.uk` is taken, which a browser would refuse. This module is apart
-# from std/http because it reads the clock: std/time is what knows what
-# an `Expires` date means, and std/http reaches the network alone.
+# cookie = Cookie.parse("sid=abc123; Path=/; HttpOnly; SameSite=Lax").as(Cookie)
+# cookie.name      # => "sid"
+# cookie.value     # => "abc123"
+# cookie.http_only # => true
+#
+# Cookie.new("lang", "en", path: "/", secure: true).to_set_cookie # => "lang=en; Path=/; Secure"
+# Cookie.parse_header("a=1; b=2")                                 # => {"a" => "1", "b" => "2"}
+#
+# jar = CookieJar.new
+# jar.add("https://example.com/app/login", cookie)
+# jar.header_for("https://example.com/") # => "sid=abc123"
+# jar.header_for("https://other.org/")   # => nil
+# ```
+#
+# A client hands a jar to std/http, which reads each answer into it and
+# writes the `Cookie` header of each request from it (a `CookieJar` is
+# std/http's `CookieStore`):
+#
+# ```iyi compile
+# import std/http::{HTTP}
+# import std/cookie::{CookieJar}
+#
+# jar = CookieJar.new
+# HTTP.request("GET", "https://example.com/login", jar: jar)
+# HTTP.request("GET", "https://example.com/account", jar: jar)
+# ```
+#
+# The names to reach for:
+#
+# * `Cookie.parse` reads a `Set-Cookie` value, `Cookie.from_response` every
+#   one of an answer, `Cookie.parse_header` a request's `Cookie` header;
+# * `Cookie.new` and `Cookie#to_set_cookie` write one, as a server does;
+# * `CookieJar`, the client's store: `add`, `update`, `cookies_for`,
+#   `header_for`.
+#
+# A line is read as a browser reads one (RFC 6265 §5.2): attribute names in
+# any case, an unknown attribute passed over, `Expires` in any of the three
+# HTTP date forms, `Max-Age` winning over `Expires`, a `Domain`'s leading
+# dot dropped. Reading never fails loudly: `Cookie.parse` answers nil for a
+# line with no name-value pair, and a malformed attribute is ignored.
+# Writing is strict: `to_set_cookie` panics when the name is not a token,
+# the value holds a space, comma, semicolon, backslash or quote, the path
+# holds a semicolon, a control byte or a byte outside ASCII, the domain is
+# not a host name, or `SameSite` is not `Strict`, `Lax` or `None`. Check
+# anything that comes from a request before it goes into a cookie.
+#
+# The jar matches a request as RFC 6265 §5.4 does - domain, path at a
+# slash, not lapsed - sends longer paths first, and sends a `Secure` cookie
+# over `https://` alone, taking one only from an answer that came over it.
+# An answer over `http://` cannot replace, remove or shadow a kept `Secure`
+# cookie of the same name (RFC 6265bis §5.7). The `__Secure-` and `__Host-`
+# name prefixes are enforced, in any case (RFC 6265bis §4.1.3). There is no
+# public-suffix list: a `Domain` of one label (`com`) is refused, but one
+# like `co.uk` is taken, which a browser would refuse.
 
 @[Unsafe("a header's fields are parsed by walking the bytes of its string through a raw pointer")]
 module std/cookie
+
+# This module is apart from std/http because it reads the clock: std/time
+# is what knows what an `Expires` date means, and std/http reaches the
+# network alone.
 
 import std/http::{HTTP, Response, CookieStore}
 import std/dns::{DnsName}
@@ -44,24 +75,76 @@ import std/time::{Time, Span}
 # keeps. `Cookie.parse(line)` reads a `Set-Cookie` value as RFC 6265 §5.2
 # has a user agent read one - a name and value, then attributes in any
 # case, an unknown attribute ignored - and answers nil for a line that
-# has no name-value pair. `to_set_cookie` writes one, refusing a name,
+# has no name-value pair. `to_set_cookie` writes one, and panics on a name,
 # value, `path`, `domain` or `same_site` that would break the line.
 # `expires` is the instant it lapses, from `Max-Age` before `Expires`
-# (§5.3, step 3); nil is a session cookie.
+# (RFC 6265 §5.3, step 3); nil is a session cookie.
+#
+# ```iyi
+# import std/cookie::{Cookie}
+#
+# cookie = Cookie.new("id", "7", domain: "example.com", secure: true, same_site: "Strict")
+# cookie.to_set_cookie                                    # => "id=7; Domain=example.com; Secure; SameSite=Strict"
+# Cookie.parse(cookie.to_set_cookie).as(Cookie).same_site # => "Strict"
+# ```
 pub class Cookie
+  # The cookie's name, as written.
   getter name : String
+  # The cookie's value, with one pair of surrounding double quotes removed
+  # by `parse`.
   getter value : String
+  # The `Path` attribute; nil when the line had none, or one that does not
+  # start with `/`.
   getter path : String?
+  # The `Domain` attribute in lower case without its leading dot; nil when
+  # absent, and the cookie goes back to the host that set it alone.
   getter domain : String?
+  # The instant the cookie lapses; nil for a session cookie. `parse` takes
+  # it from `Max-Age` when there is one (counted from the moment of
+  # parsing, the Unix epoch for zero or less), else from `Expires`.
   getter expires : Time?
+  # The `Max-Age` attribute in seconds, as written (it may be zero or
+  # negative); nil when absent. `to_set_cookie` writes it in preference to
+  # `expires`.
   getter max_age : Int64?
+  # Whether the cookie carries `Secure`: it is sent over `https://` alone.
   getter secure : Bool
+  # Whether the cookie carries `HttpOnly`.
   getter http_only : Bool
+  # The `SameSite` attribute as written (`Strict`, `Lax`, `None` in any
+  # case, or whatever a peer sent); nil when absent.
   getter same_site : String?
 
+  # A cookie with *name* and *value* and the given attributes. Nothing is
+  # checked here: `to_set_cookie` checks the fields when it writes them.
+  #
+  # ```iyi
+  # import std/cookie::{Cookie}
+  #
+  # cookie = Cookie.new("theme", "dark", path: "/", max_age: 3600_i64, http_only: true)
+  # cookie.to_set_cookie # => "theme=dark; Path=/; Max-Age=3600; HttpOnly"
+  # ```
   def initialize(@name : String, @value : String, @path : String? = nil, @domain : String? = nil, @expires : Time? = nil, @max_age : Int64? = nil, @secure : Bool = false, @http_only : Bool = false, @same_site : String? = nil)
   end
 
+  # Reads *line*, the value of one `Set-Cookie` header, as a browser does;
+  # nil when it has no `name=value` pair or the name is empty.
+  #
+  # Attribute names are matched in any case and unknown ones are ignored, as
+  # is a `Max-Age` that is not an integer, an `Expires` that is not an HTTP
+  # date, and a `Path` that does not start with `/`. No field is validated:
+  # a cookie read from a peer may hold what `to_set_cookie` refuses.
+  #
+  # ```iyi
+  # import std/cookie::{Cookie}
+  #
+  # cookie = Cookie.parse(%(id="42"; domain=.Example.COM; secure; max-age=60)).as(Cookie)
+  # cookie.value                 # => "42"
+  # cookie.domain                # => "example.com"
+  # cookie.secure                # => true
+  # cookie.max_age               # => 60
+  # Cookie.parse("no pair here") # => nil
+  # ```
   def self.parse(line : String) : Cookie?
     parts = line.split(';')
     return nil if parts.empty?
@@ -202,7 +285,16 @@ pub class Cookie
     text.to_s
   end
 
-  # Whether the cookie has lapsed at *now*.
+  # Whether the cookie has lapsed at *now*: its `expires` is *now* or
+  # earlier. A session cookie (no `expires`) never lapses.
+  #
+  # ```iyi
+  # import std/cookie::{Cookie}
+  # import std/time::{Time}
+  #
+  # Cookie.parse("a=1; Max-Age=0").as(Cookie).expired?(Time.utc) # => true
+  # Cookie.parse("a=1").as(Cookie).expired?(Time.utc)            # => false
+  # ```
   def expired?(now : Time) : Bool
     if lapse = @expires
       return lapse <= now
@@ -226,17 +318,32 @@ end
 # `Secure`, and one named `__Host-` and on only with `Secure`, no `Domain`
 # and `Path=/`, the prefix in any case (RFC 6265bis §4.1.3). A jar may be
 # shared by tasks on one thread, not across threads.
+#
+# ```iyi
+# import std/cookie::{Cookie, CookieJar}
+#
+# jar = CookieJar.new
+# jar.add("https://shop.example/", Cookie.parse("sid=1; Path=/; Secure").as(Cookie))
+# jar.add("https://shop.example/cart/view", Cookie.parse("step=2").as(Cookie))
+# jar.size                                         # => 2
+# jar.header_for("https://shop.example/cart/view") # => "step=2; sid=1"
+# jar.header_for("http://shop.example/cart/view")  # => "step=2"
+# jar.header_for("https://shop.example/")          # => "sid=1"
+# ```
 pub class CookieJar
   # Each cookie, the host it was set by (what one without a `Domain` goes
   # back to), and the order it was made in.
   @kept : Array({Cookie, String, Int64})
   @made : Int64
 
+  # An empty jar.
   def initialize
     @kept = [] of {Cookie, String, Int64}
     @made = 0_i64
   end
 
+  # How many cookies the jar holds, lapsed ones included until a lookup
+  # drops them.
   def size : Int32
     @kept.size
   end

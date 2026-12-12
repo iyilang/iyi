@@ -2,6 +2,25 @@
 # `MAJOR.MINOR.PATCH`, an optional `-prerelease` of dot-separated
 # identifiers, an optional `+build` tail.
 #
+# ```iyi
+# import std/semantic_version::{SemanticVersion}
+#
+# v = SemanticVersion.parse("1.4.0-beta.2+sha.5114f85")
+# v.major                            # => 1
+# v.prerelease.to_s                  # => "beta.2"
+# v.build                            # => "sha.5114f85"
+# v < SemanticVersion.parse("1.4.0") # => true
+# v.bump_minor.to_s                  # => "1.5.0"
+# SemanticVersion.parse?("v1.0")     # => nil
+# ```
+#
+# * `SemanticVersion.parse`, `parse?`, `valid?`: read a version;
+# * `major`, `minor`, `patch`, `prerelease`, `build`: its parts;
+# * `<=>` and the `Comparable` operators: precedence;
+# * `bump_major`, `bump_minor`, `bump_patch`, `copy_with`: new versions.
+#
+# Version ranges and constraints (`^1.2`, `>= 1.0, < 2`) are not here.
+#
 # `SemanticVersion.parse?` answers nil and `SemanticVersion.parse` panics
 # with `not a semantic version: "1.0"` for anything the grammar refuses:
 # a missing field, a leading zero in a numeric field or in a numeric
@@ -22,19 +41,47 @@ module std/semantic_version
 
 import std/traits::{Comparable}
 
+# A version: three numeric fields, a prerelease (empty for a release) and
+# optional build metadata. Immutable; the `bump_` methods answer new ones.
+#
+# ```iyi
+# import std/semantic_version::{SemanticVersion}
+#
+# v = SemanticVersion.new(2, 0, 1, "rc.1")
+# v.to_s  # => "2.0.1-rc.1"
+# v.patch # => 1
+# v.build # => nil
+# ```
 pub struct SemanticVersion
+  # The major field.
   getter major : Int32
+  # The minor field.
   getter minor : Int32
+  # The patch field.
   getter patch : Int32
+  # The build metadata after `+`, or nil when there is none.
   getter build : String?
+  # The prerelease identifiers after `-`; empty for a release.
   getter prerelease : Prerelease
 
   # The dot-separated identifiers after `-`; a numeric identifier is held
   # as a number so that `beta.2 < beta.11`, and one too long for an Int32
   # is held as its digits and still ordered as a number.
+  #
+  # ```iyi
+  # import std/semantic_version::{SemanticVersion}
+  #
+  # pre = SemanticVersion::Prerelease.parse("beta.11")
+  # pre.identifiers                                   # => ["beta", 11]
+  # pre > SemanticVersion::Prerelease.parse("beta.2") # => true
+  # ```
   struct Prerelease
+    # The identifiers in order, numbers as `Int32`.
     getter identifiers : Array(String | Int32)
 
+    # The identifiers of *str*, split at `.`, without checking the grammar:
+    # a run of digits that fits an `Int32` becomes a number, anything else
+    # stays a string. The empty string is the empty prerelease.
     def self.parse(str : String) : self
       identifiers = [] of String | Int32
       return new(identifiers) if str.empty?
@@ -55,17 +102,21 @@ pub struct SemanticVersion
       new(identifiers)
     end
 
+    # A prerelease of *identifiers*; the empty one by default.
     def initialize(@identifiers : Array(String | Int32) = [] of String | Int32)
     end
 
+    # Whether there are no identifiers, which is to say a release.
     def empty? : Bool
       @identifiers.empty?
     end
 
+    # Writes the identifiers joined with `.` to *io*.
     def to_s(io : IO) : Nil
       io.write(to_s)
     end
 
+    # The identifiers joined with `.`.
     def to_s : String
       res = ""
       i = 0
@@ -80,6 +131,10 @@ pub struct SemanticVersion
     # `Prerelease`, not `self`: spelled `self` it was the very method the
     # `impl Comparable` below defines, which replaced it, and that one's
     # `self <=> other` then called itself until the stack ran out.
+
+    # Precedence: identifier by identifier, numbers before strings, numbers
+    # by value, strings by bytes, a shorter list first; the empty prerelease
+    # (a release) after every other.
     def <=>(other : Prerelease) : Int32
       if @identifiers.empty?
         return other.identifiers.empty? ? 0 : 1
@@ -132,10 +187,12 @@ pub struct SemanticVersion
       true
     end
 
+    # Whether the two order equal.
     def ==(other : Prerelease) : Bool
       (self <=> other) == 0
     end
 
+    # A hash code that agrees with `==`.
     def hash : Int32
       value = 17
       i = 0
@@ -148,19 +205,49 @@ pub struct SemanticVersion
   end
 
   impl Comparable for Prerelease
+    # Precedence, as `Prerelease#<=>`.
     def <=>(other : self) : Int32
       self <=> other
     end
   end
 
+  # Whether *str* is a semantic version `parse` accepts.
+  #
+  # ```iyi
+  # import std/semantic_version::{SemanticVersion}
+  #
+  # SemanticVersion.valid?("1.0.0-alpha") # => true
+  # SemanticVersion.valid?("01.0.0")      # => false
+  # ```
   def self.valid?(str : String) : Bool
     !scan(str).nil?
   end
 
+  # Reads *str* as a version, panicking with `not a semantic version:
+  # "…"` for anything `parse?` answers nil for: use `parse?` for input from
+  # outside the program.
+  #
+  # ```iyi
+  # import std/semantic_version::{SemanticVersion}
+  #
+  # SemanticVersion.parse("1.2.3\n").to_s # => "1.2.3"
+  # ```
   def self.parse(str : String) : self
     parse?(str) || raise "not a semantic version: #{str.inspect}"
   end
 
+  # Reads *str* as a version, or nil where the grammar is not met: a
+  # missing field, a leading zero, an empty identifier, a byte outside
+  # `[0-9A-Za-z-]`, a `v` prefix, or a field too large for an `Int32`. One
+  # trailing line feed (or CRLF) is accepted.
+  #
+  # ```iyi
+  # import std/semantic_version::{SemanticVersion}
+  #
+  # SemanticVersion.parse?("1.0.0-rc.1+b7").to_s # => "1.0.0-rc.1+b7"
+  # SemanticVersion.parse?("1.0")                # => nil
+  # SemanticVersion.parse?("1.0.0-01")           # => nil
+  # ```
   def self.parse?(str : String) : self?
     parts = scan(str)
     return nil unless parts
@@ -272,6 +359,8 @@ pub struct SemanticVersion
     true
   end
 
+  # A version from its parts; *prerelease* may be a string, which is split
+  # as `Prerelease.parse` splits it. A negative field panics.
   def initialize(@major : Int32, @minor : Int32, @patch : Int32, prerelease : String | Prerelease | Nil = nil, @build : String? = nil)
     raise "negative version field: #{@major}.#{@minor}.#{@patch}" if @major < 0 || @minor < 0 || @patch < 0
     @prerelease = case prerelease
@@ -284,10 +373,12 @@ pub struct SemanticVersion
                   end
   end
 
+  # Writes `to_s` to *io*.
   def to_s(io : IO) : Nil
     io.write(to_s)
   end
 
+  # The version as the standard writes it, `1.2.3-pre+build`.
   def to_s : String
     res = "#{@major}.#{@minor}.#{@patch}"
     unless @prerelease.empty?
@@ -299,19 +390,44 @@ pub struct SemanticVersion
     res
   end
 
+  # A version with the given fields changed and the rest as they are.
+  #
+  # ```iyi
+  # import std/semantic_version::{SemanticVersion}
+  #
+  # v = SemanticVersion.parse("1.2.3-rc.1")
+  # v.copy_with(prerelease: nil).to_s # => "1.2.3"
+  # v.copy_with(build: "x").to_s      # => "1.2.3-rc.1+x"
+  # ```
   def copy_with(major : Int32 = @major, minor : Int32 = @minor, patch : Int32 = @patch, prerelease : String | Prerelease | Nil = @prerelease, build : String? = @build) : SemanticVersion
     SemanticVersion.new(major, minor, patch, prerelease, build)
   end
 
+  # The next major version: minor and patch 0, no prerelease or build.
+  #
+  # ```iyi
+  # import std/semantic_version::{SemanticVersion}
+  #
+  # SemanticVersion.parse("1.2.3-rc+b").bump_major.to_s # => "2.0.0"
+  # ```
   def bump_major : self
     copy_with(major: @major + 1, minor: 0, patch: 0, prerelease: nil, build: nil)
   end
 
+  # The next minor version: patch 0, no prerelease or build.
   def bump_minor : self
     copy_with(minor: @minor + 1, patch: 0, prerelease: nil, build: nil)
   end
 
   # A prerelease of a patch is bumped to that patch; a release to the next.
+  # Build metadata is dropped.
+  #
+  # ```iyi
+  # import std/semantic_version::{SemanticVersion}
+  #
+  # SemanticVersion.parse("1.2.3-rc.1").bump_patch.to_s # => "1.2.3"
+  # SemanticVersion.parse("1.2.3").bump_patch.to_s      # => "1.2.4"
+  # ```
   def bump_patch : self
     if @prerelease.empty?
       copy_with(patch: @patch + 1, prerelease: nil, build: nil)
@@ -320,10 +436,21 @@ pub struct SemanticVersion
     end
   end
 
-  # Precedence, with build metadata ignored as the standard says. The
-  # parameter is `SemanticVersion` for the reason `Prerelease#<=>` gives:
+  # The parameter is `SemanticVersion` for the reason `Prerelease#<=>` gives:
   # as `self` the `impl Comparable` replaced this, and every `<=>`, `==`,
   # `<` and sort recursed until the stack ran out (a hang under --release).
+
+  # Precedence, with build metadata ignored as the standard says: the
+  # three fields by value, then the prerelease, a release after its
+  # prereleases.
+  #
+  # ```iyi
+  # import std/semantic_version::{SemanticVersion}
+  #
+  # a = SemanticVersion.parse("1.0.0-alpha.1")
+  # a <=> SemanticVersion.parse("1.0.0-alpha.beta")                       # => -1
+  # SemanticVersion.parse("1.0.0+a") <=> SemanticVersion.parse("1.0.0+b") # => 0
+  # ```
   def <=>(other : SemanticVersion) : Int32
     r = @major == other.major ? 0 : (@major < other.major ? -1 : 1)
     return r unless r == 0
@@ -339,6 +466,7 @@ pub struct SemanticVersion
     (self <=> other) == 0 && @build == other.build
   end
 
+  # A hash code that agrees with `==`, build metadata included.
   def hash : Int32
     value = @major
     value = (value &* 31) &+ @minor
@@ -352,6 +480,7 @@ pub struct SemanticVersion
 end
 
 impl Comparable for SemanticVersion
+  # Precedence, as `SemanticVersion#<=>`.
   def <=>(other : self) : Int32
     self <=> other
   end

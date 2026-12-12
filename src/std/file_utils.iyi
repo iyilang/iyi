@@ -1,3 +1,54 @@
+# Copies, moves, removes and compares files and whole directory trees:
+# the operations made of many file system calls, like `cp -R`, `mv` and
+# `rm -rf`.
+#
+# ```iyi
+# import std/file_utils::{FileUtils}
+# import std/file::{File}
+# import std/dir::{Dir}
+#
+# root = File.join(Dir.tempdir, "iyi-doc-file-utils")
+# FileUtils.rm_rf(root)
+# Dir.mkdir_p(File.join(root, "src/sub"))
+# File.write(File.join(root, "src/a.txt"), "hello")
+#
+# FileUtils.cp_r(File.join(root, "src"), File.join(root, "copy"))
+# File.read(File.join(root, "copy/a.txt"))                                            # => "hello"
+# Dir.children(File.join(root, "copy")).sorted                                        # => ["a.txt", "sub"]
+# FileUtils.compare_file(File.join(root, "src/a.txt"), File.join(root, "copy/a.txt")) # => true
+#
+# FileUtils.rm_rf(root)
+# Dir.exists?(root) # => false
+# ```
+#
+# * `FileUtils.cp`: one file, its bytes and permission bits;
+# * `FileUtils.cp_r`: a file or a tree, links copied as links;
+# * `FileUtils.mv`: a rename, or a copy and removal across devices;
+# * `FileUtils.rm_r`, `FileUtils.rm_rf`: remove a tree, never following a
+#   link;
+# * `FileUtils.compare_file`: whether two files hold the same bytes.
+#
+# Every call panics when the platform refuses it, with a message that
+# starts `Cannot copy`, `Cannot remove` or `Cannot move` and names the
+# paths; there is no `?` form, so check first (`File.exists?`,
+# `Dir.exists?`) where a refusal is expected. A copy or move that panics
+# part way leaves its source as it was: a move removes the source only
+# after the whole copy is in.
+#
+# A destination that is an existing directory receives the source under
+# its own name, as `cp` and `mv` do. Owners and times are not copied
+# (no `cp -p`), links inside a tree are never followed (no `cp -L`), and
+# nothing stops `rm_rf` from removing `/`. For single calls (rename, link,
+# `mkdir -p`), use std/file and std/dir. Permission bits are the nine
+# `rwxrwxrwx` bits on POSIX and the read-only attribute on Windows.
+
+@[Unsafe("files are opened, copied and compared through the platform's raw calls with C path strings")]
+module std/file_utils
+
+import std/path::{Path}
+import std/file::{File}
+import std/dir::{Dir}
+
 # FileUtils: the operations on files and trees that are made of several
 # calls - copy a file, copy a tree, remove a tree, move a file or a tree
 # to another device, compare two files - under Crystal's name for them.
@@ -100,13 +151,7 @@
 # Left out: preserving owners and times (`cp -p`), following links
 # within a tree (`cp -L`), and a guard against removing `/`.
 
-@[Unsafe("files are opened, copied and compared through the platform's raw calls with C path strings")]
-module std/file_utils
-
-import std/path::{Path}
-import std/file::{File}
-import std/dir::{Dir}
-
+# The namespace of the tree operations; every method is a class method.
 pub struct FileUtils
   # The size of one piece of a copy or a comparison: what `cp` and
   # `shutil` use for a regular file (Python's COPY_BUFSIZE is 64 KiB on
@@ -115,7 +160,26 @@ pub struct FileUtils
   PIECE = 65536
 
   # Copies the file *src* to *dst*, its bytes and its permission bits. A
-  # *dst* that is a directory receives the file under its own name.
+  # *dst* that is a directory receives the file under its own name. A link
+  # as *src* is followed. Owner and times are not copied.
+  #
+  # Panics when *src* does not exist, is a directory (use `cp_r`), or is
+  # the same file as the target, and when the platform refuses a read or
+  # a write.
+  #
+  # ```iyi
+  # import std/file_utils::{FileUtils}
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # root = File.join(Dir.tempdir, "iyi-doc-cp")
+  # FileUtils.rm_rf(root)
+  # Dir.mkdir(root)
+  # File.write(File.join(root, "a.txt"), "data")
+  # FileUtils.cp(File.join(root, "a.txt"), File.join(root, "b.txt"))
+  # File.read(File.join(root, "b.txt")) # => "data"
+  # FileUtils.rm_rf(root)
+  # ```
   def self.cp(src : String | Path, dst : String | Path) : Nil
     s = src.to_s
     d = dst.to_s
@@ -132,6 +196,27 @@ pub struct FileUtils
   # a directory already at the target is filled, as `cp -R` fills one.
   # `link/`, with its separator, is the directory the link names, as
   # `cp -R link/ x` copies that directory: a copy takes nothing away.
+  # Each directory gets its source's permission bits after it is filled.
+  #
+  # Panics when *src* does not exist, when the target's parent directory
+  # does not exist, when the target is inside the tree being copied, on a
+  # FIFO, socket or device in the tree, and when the platform refuses a
+  # call.
+  #
+  # ```iyi
+  # import std/file_utils::{FileUtils}
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # root = File.join(Dir.tempdir, "iyi-doc-cp-r")
+  # FileUtils.rm_rf(root)
+  # Dir.mkdir(root)
+  # Dir.mkdir(File.join(root, "a"))
+  # File.write(File.join(root, "a/x"), "1")
+  # FileUtils.cp_r(File.join(root, "a"), File.join(root, "b"))
+  # File.read(File.join(root, "b/x")) # => "1"
+  # FileUtils.rm_rf(root)
+  # ```
   def self.cp_r(src : String | Path, dst : String | Path) : Nil
     s = src.to_s
     d = dst.to_s
@@ -161,7 +246,29 @@ pub struct FileUtils
   end
 
   # Removes *path*: a file, a link (not what it names), or a directory
-  # and everything under it. A path that is not there is refused.
+  # and everything under it. A link is removed as a link: what it names,
+  # in the tree or outside it, is not touched, and a trailing separator on
+  # *path* is dropped first, so `link/` removes the link too.
+  #
+  # Panics when *path* does not exist (use `rm_rf` to accept that) and at
+  # the first entry the platform refuses to remove, such as one in a
+  # directory the user may not write; what was removed before stays
+  # removed.
+  #
+  # ```iyi
+  # import std/file_utils::{FileUtils}
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # root = File.join(Dir.tempdir, "iyi-doc-rm-r")
+  # FileUtils.rm_rf(root)
+  # Dir.mkdir(root)
+  # Dir.mkdir(File.join(root, "t"))
+  # File.write(File.join(root, "t/f"), "")
+  # FileUtils.rm_r(File.join(root, "t"))
+  # Dir.exists?(File.join(root, "t")) # => false
+  # FileUtils.rm_rf(root)
+  # ```
   def self.rm_r(path : String | Path) : Nil
     p = bare(path.to_s)
     info = File.info?(p, follow_symlinks: false)
@@ -169,7 +276,21 @@ pub struct FileUtils
     remove_entry(p, info)
   end
 
-  # `rm_r`, with a path that is not there accepted.
+  # Removes *path* as `rm_r` does, with a path that is not there accepted.
+  # Any other refusal still panics.
+  #
+  # ```iyi
+  # import std/file_utils::{FileUtils}
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # root = File.join(Dir.tempdir, "iyi-doc-rm-rf")
+  # FileUtils.rm_rf(root)
+  # Dir.mkdir(root)
+  # FileUtils.rm_rf(File.join(root, "missing"))
+  # Dir.exists?(root) # => true
+  # FileUtils.rm_rf(root)
+  # ```
   def self.rm_rf(path : String | Path) : Nil
     p = bare(path.to_s)
     info = File.info?(p, follow_symlinks: false)
@@ -180,6 +301,29 @@ pub struct FileUtils
   # across two. A *dst* that is a directory receives *src* under its own
   # name. `link/` moves the link, as `rm_r` removes it: moving takes the
   # source away, and the directory a link names is not the caller's.
+  #
+  # Across devices, a file replaces a file and a directory replaces an
+  # empty directory, as a rename would. It panics when *src* does not
+  # exist, when the target's directory does not exist, on a directory onto
+  # a file or a non-empty directory, a file onto a directory, and (on
+  # POSIX) when the source could not be removed after the copy because it
+  # sits in, or holds, a read-only directory; that last check happens
+  # before anything is copied.
+  #
+  # ```iyi
+  # import std/file_utils::{FileUtils}
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # root = File.join(Dir.tempdir, "iyi-doc-mv")
+  # FileUtils.rm_rf(root)
+  # Dir.mkdir(root)
+  # File.write(File.join(root, "old"), "x")
+  # FileUtils.mv(File.join(root, "old"), File.join(root, "new"))
+  # File.exists?(File.join(root, "old")) # => false
+  # File.read(File.join(root, "new"))    # => "x"
+  # FileUtils.rm_rf(root)
+  # ```
   def self.mv(src : String | Path, dst : String | Path) : Nil
     s = bare(src.to_s)
     d = dst.to_s
@@ -241,7 +385,27 @@ pub struct FileUtils
   end
 
   # Whether the files *a* and *b* hold the same bytes, read a piece at a
-  # time up to the first difference.
+  # time up to the first difference. Files of different sizes answer
+  # false without a read, and one file under two names true. Unlike
+  # `File.same_content?`, neither file is read whole into memory.
+  #
+  # Panics when either path is not a regular file, or a read fails.
+  #
+  # ```iyi
+  # import std/file_utils::{FileUtils}
+  # import std/file::{File}
+  # import std/dir::{Dir}
+  #
+  # root = File.join(Dir.tempdir, "iyi-doc-compare")
+  # FileUtils.rm_rf(root)
+  # Dir.mkdir(root)
+  # File.write(File.join(root, "a"), "same")
+  # File.write(File.join(root, "b"), "same")
+  # File.write(File.join(root, "c"), "diff")
+  # FileUtils.compare_file(File.join(root, "a"), File.join(root, "b")) # => true
+  # FileUtils.compare_file(File.join(root, "a"), File.join(root, "c")) # => false
+  # FileUtils.rm_rf(root)
+  # ```
   def self.compare_file(a : String | Path, b : String | Path) : Bool
     pa = a.to_s
     pb = b.to_s

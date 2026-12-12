@@ -1,3 +1,52 @@
+# Compresses and decompresses DEFLATE data, raw or in its zlib and gzip
+# envelopes, whole or a piece at a time.
+#
+# ```iyi
+# import std/compress::{Gzip, Zlib, Deflate}
+#
+# text = "hello hello hello hello hello"
+# packed = Gzip.compress(text)
+# packed.bytesize < text.bytesize               # => true
+# Gzip.decompress(packed)                       # => "hello hello hello hello hello"
+# Zlib.decompress(Zlib.compress(text, 9))       # => "hello hello hello hello hello"
+# Deflate.decompress(Deflate.compress(text, 1)) # => "hello hello hello hello hello"
+# ```
+#
+# A compressed stream is a `String` whose bytes are the stream; nothing is
+# text-decoded. The names to reach for:
+#
+# * `Gzip`, `Zlib`, `Deflate`: `compress(data, level)` and
+#   `decompress(data)` on whole strings. Levels run 0 (stored, no
+#   compression) and 1 (fastest) to 9 (smallest); 6 is the default.
+# * `Inflater`: reads a stream a piece at a time, pulling compressed bytes
+#   from a block, with memory held to the 32 KiB window and what is
+#   waiting to be read.
+# * `Deflater`: writes a stream a piece at a time, each piece flushed so
+#   the reader can decode it at once.
+# * `Inflater.flushed` with `Inflater#inflate`: pieces of a raw stream
+#   decoded one at a time with an output limit, as WebSocket's
+#   permessage-deflate sends them.
+#
+# How it fails: the whole-string `decompress` calls panic on a stream that
+# is corrupt, has the wrong header, a checksum or length that does not
+# match, or ends early; use them on bytes the program made or vouches
+# for. For bytes from outside, use `Inflater`, whose `read` and `inflate`
+# answer a `CompressError` value instead. A level outside 0 to 9 panics.
+#
+# Decompression bombs: the whole-string calls have no output limit and
+# grow their result to whatever the stream expands to. To cap the output,
+# read with `Inflater#read` and stop when you have had enough, or give
+# `Inflater#inflate` a *limit*.
+#
+# Implements RFC 1951 (DEFLATE), RFC 1950 (zlib) and RFC 1952 (gzip; every
+# member of a multi-member file is read). It does not do zlib's
+# strategies (filtered, Huffman-only, RLE) or a preset dictionary; a zlib
+# stream that asks for one is refused. For other formats see std/zstd,
+# std/xz and std/bzip2; for archives, std/tar and std/zip.
+
+@[Unsafe("the output of a stream is built in a byte buffer it allocates, grows and indexes itself")]
+module std/compress
+
 # DEFLATE (RFC 1951), and the two envelopes it travels in: zlib (RFC
 # 1950) and gzip (RFC 1952). Written in iyi; no zlib is linked, which is
 # what SPEC.md III.10 asks for ("own it. DEFLATE is a known quantity and
@@ -42,27 +91,36 @@
 # Strings are the byte type here, as everywhere in `src/std`: a
 # compressed stream is a `String` whose bytes are the stream.
 
-@[Unsafe("the output of a stream is built in a byte buffer it allocates, grows and indexes itself")]
-module std/compress
-
 import std/int
 import std/digest::{CRC32, Adler32}
 
 # What `Inflater#read` answers for a stream it cannot read: one that is
 # corrupt, whose checksum or length does not match, or that ends early.
-# `message` is the sentence the whole-string calls panic with.
+# `message` is the sentence the whole-string calls panic with, and
+# `to_s` and `inspect` show it.
+#
+# ```iyi
+# import std/compress::{Inflater, Envelope, CompressError}
+#
+# chunks = ["not gzip at all"]
+# got = Inflater.new(Envelope::Gzip) { chunks.shift? }.read
+# got.is_a?(CompressError) # => true
+# ```
 pub struct CompressError
   getter message : String
 
+  # An error carrying *message*.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for CompressError
+  # The message, as `to_s` gives it.
   def message : String
     @message
   end
@@ -1115,18 +1173,39 @@ end
 # from the block, the decompressed ones go out through `read`, and memory
 # stays at the 32 KiB window and what is waiting to be read.
 #
-# ```
-# body = Inflater.new(Envelope::Gzip) { socket_read }
-# while (piece = body.read(65536)!) != ""
-#   ...
+# ```iyi
+# import std/compress::{Gzip, Inflater, Envelope, CompressError}
+#
+# chunks = [Gzip.compress("hello, " * 1000)]
+# body = Inflater.new(Envelope::Gzip) { chunks.shift? }
+# total = 0
+# loop do
+#   piece = body.read(4096)
+#   break if piece.is_a?(CompressError) || piece == ""
+#   total += piece.bytesize
 # end
+# total          # => 7000
+# body.finished? # => true
 # ```
+#
+# Stopping once the total passes a cap is how a reader bounds what an
+# untrusted stream may expand to.
 #
 # `Inflater.flushed` is the same decoder for a raw stream that comes as
 # pieces each ending between blocks - zlib's sync flush, what each
 # `Deflater#compress` ends with - and is decoded a piece at a time, the
 # window kept from one to the next: RFC 7692's permessage-deflate, whose
 # messages are such pieces with the flush's last four bytes left off.
+#
+# ```iyi
+# import std/compress::{Deflater, Inflater, Envelope}
+#
+# writer = Deflater.new(Envelope::Raw)
+# reader = Inflater.flushed
+# reader.inflate(writer.compress("first"))                                      # => "first"
+# reader.inflate(writer.compress("second"))                                     # => "second"
+# Inflater.flushed.inflate(Deflater.new(Envelope::Raw).compress("x" * 100), 10) # => nil
+# ```
 pub class Inflater
   @core : Inflate
 
@@ -1147,6 +1226,7 @@ pub class Inflater
     new(core)
   end
 
+  # An inflater over *core*, the decoder `flushed` has set up.
   protected def initialize(@core : Inflate)
   end
 
@@ -1201,6 +1281,14 @@ end
 # stream written in pieces costs little more than the same bytes written
 # whole. `finish` writes the final block, empty, and the envelope's
 # trailer.
+#
+# ```iyi
+# import std/compress::{Deflater, Zlib, Envelope}
+#
+# writer = Deflater.new(Envelope::Zlib, 9)
+# stream = writer.compress("abc") + writer.compress("def") + writer.finish
+# Zlib.decompress(stream) # => "abcdef"
+# ```
 pub class Deflater
   @envelope : Envelope
   @level : Int32
@@ -2254,6 +2342,14 @@ class Encoder
   end
 end
 
+# A raw DEFLATE stream (RFC 1951), with no header or checksum.
+#
+# ```iyi
+# import std/compress::{Deflate}
+#
+# packed = Deflate.compress("abcabcabcabc", 9)
+# Deflate.decompress(packed) # => "abcabcabcabc"
+# ```
 pub struct Deflate
   # *data* as a DEFLATE stream, at *level*: 1 is fastest, 9 smallest, 6
   # (the default) zlib's own balance, 0 stored blocks only; anything else
@@ -2263,6 +2359,9 @@ pub struct Deflate
     Encoder.whole(data, level)
   end
 
+  # The bytes a raw DEFLATE stream holds; bytes after the final block are
+  # ignored. Panics on a corrupt stream or one that ends early. There is
+  # no output limit: for untrusted input use `Inflater`.
   def self.decompress(data : String) : String
     sink, used = inflate(data, 0)
     sink
@@ -2282,6 +2381,16 @@ pub struct Deflate
   end
 end
 
+# DEFLATE in zlib's envelope (RFC 1950): a two-byte header and an Adler-32
+# checksum, the format of PNG's image data and HTTP's `deflate` encoding.
+#
+# ```iyi
+# import std/compress::{Zlib}
+#
+# packed = Zlib.compress("abcabcabcabc")
+# packed.byte_at(0)       # => 120
+# Zlib.decompress(packed) # => "abcabcabcabc"
+# ```
 pub struct Zlib
   # CMF 0x78 (deflate, a 32 KiB window), FLG with the level's band and the
   # check bits that make the pair a multiple of 31 (no dictionary), then
@@ -2302,10 +2411,15 @@ pub struct Zlib
     end
   end
 
+  # The bytes a zlib stream holds. Panics on a header that is not zlib's,
+  # one that asks for a preset dictionary, a corrupt stream, an Adler-32
+  # that does not match, or a stream that ends early. No output limit.
   def self.decompress(data : String) : String
     Inflate.whole(Envelope::Zlib, data, 0, Wire.capacity(data.bytesize, -1_i64)).output
   end
 
+  # *w* as eight lowercase hexadecimal digits, as the checksum errors
+  # print it: `Zlib.hex(255_u32)` is `"000000ff"`.
   def self.hex(w : UInt32) : String
     digits = "0123456789abcdef"
     String.new(8) do |buf|
@@ -2318,6 +2432,16 @@ pub struct Zlib
   end
 end
 
+# DEFLATE in gzip's envelope (RFC 1952), the format of `.gz` files and
+# HTTP's `gzip` encoding.
+#
+# ```iyi
+# import std/compress::{Gzip}
+#
+# packed = Gzip.compress("abcabcabcabc")
+# packed.byte_at(0)       # => 31
+# Gzip.decompress(packed) # => "abcabcabcabc"
+# ```
 pub struct Gzip
   # The ten-byte header with nothing optional set, an mtime of zero, the
   # level's XFL and an unknown OS; then the CRC-32 and the length modulo
@@ -2336,9 +2460,6 @@ pub struct Gzip
     end
   end
 
-  # Every member of the file, one after another; bytes after the last
-  # that do not start another are left as zlib leaves them.
-  #
   # The last member's trailer names its length, which for a file of one
   # member is the length of the answer, so that is the size the output
   # starts at; a file of several grows past it by doubling. Every member
@@ -2346,6 +2467,12 @@ pub struct Gzip
   # bytes after it, so each allocated what the rest of the file could
   # hold, and a hundred two-byte members ahead of one of 64 MB took 2.5 s
   # to read where Python's gzip took 0.15.
+
+  # Every member of the file, one after another; bytes after the last
+  # that do not start another are ignored. Panics on a header that is not
+  # gzip's, a corrupt stream, a CRC-32 or length that does not match, or
+  # a stream that ends early. No output limit: for untrusted input use
+  # `Inflater`.
   def self.decompress(data : String) : String
     expected = -1_i64
     expected = Wire.get_le(data.to_unsafe + (data.bytesize - 4).to_i64).to_i64 if data.bytesize >= 18

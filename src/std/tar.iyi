@@ -1,3 +1,82 @@
+# Reads and writes tar archives (POSIX ustar and pax), plain or
+# compressed, an entry at a time over any `IyiIO`.
+#
+# ```iyi
+# import std/tar::{TarReader, TarWriter}
+# import std/io::{Memory}
+# import std/time::{Time}
+#
+# buf = Memory.new
+# tar = TarWriter.new(buf, gzip: true)
+# tar.add("hello.txt", "hi there", mtime: Time.unix(0))
+# tar.add_directory("bin", mtime: Time.unix(0))
+# tar.finish
+#
+# reader = TarReader.new(Memory.new(buf.to_s))
+# names = [] of String
+# texts = [] of String
+# while entry = reader.next_entry.or_panic
+#   names << entry.name
+#   texts << entry.read_all.or_panic if entry.file?
+# end
+# texts        # => ["hi there"]
+# names        # => ["hello.txt", "bin/"]
+# reader.gzip? # => true
+# ```
+#
+# The names to reach for:
+#
+# * `TarReader`: reads an archive from the front, with no seeking, so a
+#   file, a pipe or a socket will do. `next_entry` answers each
+#   `TarEntry`; the entry's `read` and `read_all` give its data, and data
+#   not read is skipped by the next `next_entry`. A gzip, bzip2 or xz
+#   stream is recognised by its first bytes and decompressed as it is
+#   read, as `tar -x` without `-z`, `-j` or `-J` does.
+# * `TarReader#extract`: writes every entry under a directory, refusing
+#   paths that would land outside it.
+# * `TarWriter`: writes entries to an `IyiIO`, gzip-compressed if asked,
+#   and `finish` ends the archive.
+# * `TarEntry`: one entry's header: name, size, mode, owner, times, type.
+#
+# Reading takes ustar, pax (extended and global headers; every record is
+# kept in `TarEntry#pax`), GNU long names and links, GNU base-256 numbers,
+# and old v7 headers. Writing gives ustar headers, with a pax header in
+# front of an entry only where a field does not fit: a long or non-ASCII
+# name, a size past 8 GiB - 1, and the like. Modification times are
+# written in whole seconds, and the archive is padded to a multiple of
+# 10,240 bytes as GNU tar pads it.
+#
+# How it fails: anything wrong with an archive is a `TarError` value from
+# `next_entry`, `TarEntry#read` and `extract`, and every call after it
+# answers the same one: a header whose checksum does not add up, a
+# number that is not one, a header or data cut short, a bad pax record,
+# an extended header past 1 MiB, or a compressed stream its decoder
+# refuses. In a compressed archive the stream's own checksums are checked
+# at the end, so changed content is refused by the `next_entry` that
+# reaches it. A wrong call panics: a writer given an empty, absolute or
+# NUL-holding name, a negative size, a mode outside 0 to 0o7777, an
+# `add` after `finish`; an entry read after the reader has moved on.
+#
+# Path safety on extract: `extract` refuses "tar slip". A name that is
+# absolute or has a `..` part; a symbolic link whose target is absolute,
+# climbs above the directory, or goes down and back up (`a/../b`); a hard
+# link to anything but a regular file the archive already wrote; and any
+# entry that would be written through a symbolic link are refused, and
+# on Windows so is a name with `\` or `:`. Devices and FIFOs are refused,
+# setuid, setgid and sticky bits are dropped, and a file already there
+# is replaced, not written through. The archive is read once, so the
+# entries before a refused one have been written. `TarReader.unsafe_name`
+# and `TarReader.unsafe_link` give the same verdicts for a caller that
+# writes entries itself.
+#
+# Not done: writing GNU or v7 headers, `.tar.bz2` or `.tar.xz`; sparse
+# files (read as their stored data); access and change times, ACLs and
+# extended attributes (kept in `pax`, not applied); multi-volume
+# archives; appending. For random access to members, see std/zip.
+
+@[Unsafe("headers are read and written through raw byte pointers into the archive's blocks")]
+module std/tar
+
 # Tar archives - POSIX.1-2001 pax and ustar (IEEE Std 1003.1, the `pax`
 # utility's "ustar Interchange Format" and "pax Interchange Format"),
 # read and written in iyi, with GNU's long names and the old v7 header
@@ -100,9 +179,6 @@
 # writer streams), writing `.tar.xz` (std/xz decompresses only), and
 # devices made on extraction.
 
-@[Unsafe("headers are read and written through raw byte pointers into the archive's blocks")]
-module std/tar
-
 import std/compress::{Deflater, Inflater, Envelope, CompressError}
 import std/bzip2::{Bzip2Reader, Bzip2Error}
 import std/xz::{XzReader, XzError}
@@ -111,19 +187,31 @@ import std/file::{File}
 import std/dir::{Dir}
 
 # What is wrong with an archive: `message` is the sentence, which names
-# the entry, or the header's offset in the (uncompressed) stream.
+# the entry, or the header's offset in the (uncompressed) stream. `to_s`
+# and `inspect` show it.
+#
+# ```iyi
+# import std/tar::{TarReader, TarError}
+# import std/io::{Memory}
+#
+# got = TarReader.new(Memory.new("x" * 512)).next_entry
+# got.as(TarError).message # => "tar: the block at offset 0 is not a tar header: its checksum field holds \"xxxxxxxx\""
+# ```
 pub struct TarError
   getter message : String
 
+  # An error carrying *message*.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for TarError
+  # The message, as `to_s` gives it.
   def message : String
     @message
   end
@@ -369,6 +457,33 @@ end
 
 # One entry's header, read by `TarReader#next_entry`; its data is read
 # with `read` and `read_all` until the reader moves on.
+#
+# ```iyi
+# import std/tar::{TarReader, TarWriter, TarType, TarEntry}
+# import std/io::{Memory}
+# import std/time::{Time}
+#
+# buf = Memory.new
+# tar = TarWriter.new(buf)
+# tar.add("run.sh", "echo hi", mode: 0o755, mtime: Time.unix(86400), uname: "ana")
+# tar.add_symlink("latest", "run.sh", mtime: Time.unix(0))
+# tar.finish
+#
+# reader = TarReader.new(Memory.new(buf.to_s))
+# entry = reader.next_entry.or_panic.as(TarEntry)
+# entry.name              # => "run.sh"
+# entry.size              # => 7
+# entry.mode == 0o755     # => true
+# entry.uname             # => "ana"
+# entry.mtime.to_unix     # => 86400
+# entry.file?             # => true
+# entry.read(4).or_panic  # => "echo"
+# entry.read_all.or_panic # => " hi"
+# link = reader.next_entry.or_panic.as(TarEntry)
+# link.type == TarType::Symlink # => true
+# link.linkname                 # => "run.sh"
+# link.data_size                # => 0
+# ```
 pub class TarEntry
   # The name: a pax `path`, a GNU long name, the ustar prefix and name
   # joined by `/`, or the name field, the first of these there is.
@@ -379,26 +494,40 @@ pub class TarEntry
   # FIFOs and directories carry no data whatever it says, as POSIX
   # specifies and Go reads them.
   getter size : Int64
+  # The mode bits as written: permissions, and setuid, setgid and sticky
+  # (`0o644` is 420).
   getter mode : Int32
+  # The owner's numeric user id.
   getter uid : Int64
+  # The owner's numeric group id.
   getter gid : Int64
+  # The owner's user name, "" when the archive gives none.
   getter uname : String
+  # The owner's group name, "" when the archive gives none.
   getter gname : String
+  # The modification time, to the nanosecond when a pax record gives it.
   getter mtime : Time
   # The typeflag byte as written.
   getter typeflag : UInt8
+  # A device entry's major number; 0 for every other kind.
   getter devmajor : Int64
+  # A device entry's minor number; 0 for every other kind.
   getter devminor : Int64
   # Every pax record given to this entry, the global ones under the ones
   # of its own.
   getter pax : Hash(String, String)
+  # Which header the entry was read from.
   getter format : TarFormat
   # Where its header is, from the start of the (uncompressed) archive.
   getter offset : Int64
+  # What the entry is, from its typeflag (and, in a v7 header, a name
+  # ending in `/`).
   getter type : TarType
   @reader : TarReader
   @index : Int32
 
+  # An entry as `TarReader#next_entry` makes it, *index* counting entries
+  # from 1; not for a caller to build.
   def initialize(@reader : TarReader, @index : Int32, @name : String, @linkname : String, @size : Int64, @mode : Int32,
                  @uid : Int64, @gid : Int64, @uname : String, @gname : String, @mtime : Time, @typeflag : UInt8,
                  @devmajor : Int64, @devminor : Int64, @pax : Hash(String, String), @format : TarFormat, @offset : Int64)
@@ -417,22 +546,27 @@ pub class TarEntry
             end
   end
 
+  # The entry's position in the archive, counting from 1.
   def index : Int32
     @index
   end
 
+  # Whether it is a regular file (or a contiguous file, read as one).
   def file? : Bool
     @type == TarType::Regular || @type == TarType::Contiguous
   end
 
+  # Whether it is a directory.
   def directory? : Bool
     @type == TarType::Directory
   end
 
+  # Whether it is a symbolic link; `linkname` is its target.
   def symlink? : Bool
     @type == TarType::Symlink
   end
 
+  # Whether it is a hard link; `linkname` names the earlier entry.
   def hardlink? : Bool
     @type == TarType::Hardlink
   end
@@ -469,12 +603,33 @@ end
 
 # An archive read entry by entry.
 #
-# ```
-# tar = TarReader.new(File.open("src.tar.gz"))
+# ```iyi
+# import std/tar::{TarReader, TarWriter}
+# import std/io::{Memory}
+# import std/time::{Time}
+#
+# buf = Memory.new
+# writer = TarWriter.new(buf)
+# writer.add("a.txt", "alpha", mtime: Time.unix(0))
+# writer.add("b.txt", "beta", mtime: Time.unix(0))
+# writer.finish
+#
+# tar = TarReader.new(Memory.new(buf.to_s))
+# sizes = {} of String => Int64
 # while entry = tar.next_entry.or_panic
-#   puts "#{entry.name} #{entry.size}"
-#   text = entry.read_all.or_panic if entry.name == "README"
+#   sizes[entry.name] = entry.size
 # end
+# sizes # => {"a.txt" => 5, "b.txt" => 4}
+# ```
+#
+# Reading a file from disk is the same over `File.open`:
+#
+# ```iyi compile
+# import std/tar::{TarReader}
+# import std/file::{File}
+#
+# tar = TarReader.new(File.open("src.tar.gz"))
+# tar.extract("out").or_panic
 # ```
 pub class TarReader
   @io : IyiIO
@@ -555,6 +710,15 @@ pub class TarReader
   # with `..` no higher than the link's own directory, and only before
   # its first other part - after one, the part could be a link itself and
   # the `..` would climb from wherever that points.
+  #
+  # ```iyi
+  # import std/tar::{TarReader}
+  #
+  # TarReader.unsafe_link("a/l", "../b")      # => nil
+  # TarReader.unsafe_link("a/l", "../../etc") # => "the target climbs out with .."
+  # TarReader.unsafe_name("../x")             # => "the name climbs out with .."
+  # TarReader.unsafe_name("a/b")              # => nil
+  # ```
   def self.unsafe_link(name : String, target : String, windows : Bool = false) : String?
     return "the target is empty" if target.empty?
     return "the target is absolute" if target.starts_with?("/") || (windows && TarReader.windows_absolute?(target))
@@ -1044,16 +1208,22 @@ end
 
 # An archive written to an `IyiIO`, an entry at a time.
 #
+# ```iyi
+# import std/tar::{TarReader, TarWriter}
+# import std/io::{Memory}
+# import std/time::{Time}
+#
+# buf = Memory.new
+# tar = TarWriter.new(buf)
+# tar.add("README", "read me", mtime: Time.unix(0))
+# tar.add_directory("bin", mtime: Time.unix(0))
+# tar.add("bin/run", "echo hi", mode: 0o755, mtime: Time.unix(0))
+# tar.add_symlink("latest", "bin/run", mtime: Time.unix(0))
+# tar.finish
+# buf.size # => 10240
 # ```
-# File.open("out.tar.gz", "w") do |io|
-#   tar = TarWriter.new(io, gzip: true)
-#   tar.add("README", text)
-#   tar.add_directory("bin")
-#   tar.add("bin/run", script, mode: 0o755)
-#   tar.add_symlink("latest", "bin/run")
-#   tar.finish
-# end
-# ```
+#
+# The *mtime* of every `add` defaults to the clock's now.
 #
 # What is wrong with the calls is a panic: a name that is empty, holds a
 # NUL or is absolute; a link without a target; a negative size, id or

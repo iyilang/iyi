@@ -1,5 +1,11 @@
-# `SharedProc`, a proc that may be called from any thread - SPEC.md
-# III.4.4, III.4.13.
+# `SharedProc`, a proc that may be called from any thread.
+#
+# ```iyi
+# import std/shared_proc::{SharedProc}
+#
+# doubled = SharedProc(Int32, Int32).of { |n| n * 2 }
+# doubled.call(21) # => 42
+# ```
 #
 # A `Proc` is never `Share`: what it captured is not written in its type.
 # So a value that holds one - a table of routes, a handler a server calls
@@ -14,20 +20,43 @@
 # `R` are: a call's argument and answer belong to the thread that makes
 # the call.
 #
-#     doubled = SharedProc(Int32, Int32).of { |n| n * 2 }
-#     group do |g|
-#       4.times { |i| g.spawn(unit: :new) { doubled.call(i) } }
-#     end
+# ```iyi compile
+# import std/shared_proc::{SharedProc}
+#
+# def double_on_every_core(doubled : SharedProc(Int32, Int32)) : Nil
+#   group do |g|
+#     4.times { |i| g.spawn(unit: :new) { doubled.call(i) } }
+#   end
+# end
+#
+# double_on_every_core(SharedProc(Int32, Int32).of { |n| n * 2 })
+# ```
 #
 # A def that keeps a block and is itself `@[Share]` - std/http's
 # `Server.serve { }`, std/router's `SharedRouter#handle` - hands
 # its block on with `SharedProc(...).of(&block)`: that block was checked
 # where the def was given it, and it is the one proc a boundary takes on
 # trust. Any other `&proc` is refused there.
+#
+# A `SharedProc` adds no locking: the block runs on the calling thread, at
+# the same time as any other call. That is safe because everything it
+# captured is `Share` (immutable, or synchronised itself, as an `Atomic` or
+# a `Mutex` is); a block that would capture anything else does not compile.
 
 @[Unsafe("a proc is trusted to cross tasks under @[Share] because the def it came from was checked to be shareable")]
 module std/shared_proc
 
+# `SharedProc`, a proc that may be called from any thread - SPEC.md
+# III.4.4, III.4.13.
+
+# A proc from `A` to `R` that any thread may call, made by `SharedProc.of`.
+#
+# ```iyi
+# import std/shared_proc::{SharedProc}
+#
+# greet = SharedProc(String, String).of { |name| "hello, " + name }
+# greet.call("ada") # => "hello, ada"
+# ```
 @[Share(owns: true)]
 pub struct SharedProc(A, R)
   @proc : Proc(A, R)
@@ -47,10 +76,14 @@ pub struct SharedProc(A, R)
     end
   {% end %}
 
-  # The block, checked as a parallel task's block is, as a value any
-  # thread may call. With `-Dheap_partitions` what it captured is
+  # With `-Dheap_partitions` what it captured is
   # published here (heap22 row 8); *pinned* is the compiler's, as
   # `spawn_new`'s is.
+
+  # The block, checked as a parallel task's block is, as a value any
+  # thread may call. A block that captures a value that is not `Share`, or
+  # a local assigned more than once, does not compile. *pinned* is set by
+  # the compiler; leave it out.
   @[Share]
   def self.of(*, pinned : Bool = false, &block : A -> R) : SharedProc(A, R)
     # Named outside the `{% if %}`: a block parameter read only inside one
@@ -65,6 +98,8 @@ pub struct SharedProc(A, R)
     {% end %}
   end
 
+  # Runs the block with *argument* on the calling thread and answers its
+  # result.
   def call(argument : A) : R
     {% if flag?(:heap_partitions) %}
       IyiHeap.pin if @pinned

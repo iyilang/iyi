@@ -3,17 +3,34 @@
 # type is worth compressing on the wire, the type with its charset, and
 # RFC 9110's `type/subtype; name=value` parsed.
 #
-# The table is fixed and lives here. Crystal's `MIME` and Python's
-# `mimetypes` read `/etc/mime.types` and its relatives, so the same name
-# answers differently on two machines; this one reads no file and answers
-# the same everywhere. The values are IANA's registrations where one
-# exists and what browsers and Go's `mime` send where none does:
+# ```iyi
+# import std/mime::{MIME}
+#
+# MIME.from_extension("index.HTML")     # => "text/html"
+# MIME.from_extension("photo.raw")      # => "application/octet-stream"
+# MIME.from_extension?("README")        # => nil
+# MIME.extensions("text/html")          # => [".htm", ".html"]
+# MIME.compressible?("image/svg+xml")   # => true
+# MIME.with_charset("application/json") # => "application/json; charset=utf-8"
+# MIME.parse?(%(Text/HTML; Charset="utf-8"))
+# # => {"text/html", {"charset" => "utf-8"}}
+# ```
+#
+# * `MIME.from_extension?`, `MIME.from_extension`: the type for a file
+#   name or extension, nil or a default when unknown.
+# * `MIME.extensions`: the extensions of a type.
+# * `MIME.compressible?`: whether to gzip a body of that type.
+# * `MIME.with_charset`: the `Content-Type` value for a text type.
+# * `MIME.parse?`: a `Content-Type` value split into type and parameters.
+#
+# Nothing panics. A lookup that finds nothing answers nil, an empty list or
+# the default; `parse?` answers nil for a value that is not a media type.
+#
+# The table is fixed and lives here: no `/etc/mime.types` is read, so a
+# name answers the same on every machine. The values are IANA's
+# registrations where one exists and what browsers send where none does:
 # `.js` and `.mjs` are `text/javascript` (RFC 9239), `.xml` is
-# `application/xml` (RFC 7303 prefers it to `text/xml`), `.ico` is IANA's
-# `image/vnd.microsoft.icon` rather than the older `image/x-icon`, which
-# browsers accept as well. Every entry is checked against Python's table
-# by bench/std_mime_exercise.sh, which lists the few deliberate
-# differences and why.
+# `application/xml` (RFC 7303), `.ico` is `image/vnd.microsoft.icon`.
 #
 # Left out: registering types at run time, which would make the answer
 # depend on what ran before, and sniffing a type from the bytes of a
@@ -22,8 +39,20 @@
 
 @[Unsafe("types and extensions are matched by walking the bytes of their strings through a raw pointer")]
 module std/mime
+
+# Crystal's `MIME` and Python's
+# `mimetypes` read `/etc/mime.types` and its relatives, so the same name
+# answers differently on two machines; this one reads no file and answers
+# the same everywhere. The values are IANA's registrations where one
+# exists and what browsers and Go's `mime` send where none does:
+# `.ico` is IANA's
+# `image/vnd.microsoft.icon` rather than the older `image/x-icon`, which
+# browsers accept as well. Every entry is checked against Python's table
+# by bench/std_mime_exercise.sh, which lists the few deliberate
+# differences and why.
 import std/lazy::{Lazy}
 
+# Media type lookups: every function is on the type, nothing to construct.
 pub struct MIME
   # Extension without its dot, lowercase, then the media type. The first
   # entry of a type is not special; `extensions` sorts them.
@@ -162,6 +191,15 @@ pub struct MIME
   # "index.HTML" and "a/b.tar.gz" (by its last extension) all work, in
   # any case. A path whose base name has no dot has no extension; a bare
   # word is taken as the extension itself. Nil when unknown.
+  #
+  # ```iyi
+  # import std/mime::{MIME}
+  #
+  # MIME.from_extension?("a/b.tar.gz") # => "application/gzip"
+  # MIME.from_extension?("json")       # => "application/json"
+  # MIME.from_extension?(".PNG")       # => "image/png"
+  # MIME.from_extension?("Makefile")   # => nil
+  # ```
   def self.from_extension?(name : String) : String?
     bytes = name.to_unsafe
     size = name.bytesize
@@ -181,7 +219,16 @@ pub struct MIME
     by_extension[lower(ext)]?
   end
 
-  # The same, falling back to *default*.
+  # The media type for a file name or extension, as `from_extension?`
+  # finds it, falling back to *default* when it is unknown.
+  #
+  # ```iyi
+  # import std/mime::{MIME}
+  #
+  # MIME.from_extension("x.css")               # => "text/css"
+  # MIME.from_extension("x.zzz")               # => "application/octet-stream"
+  # MIME.from_extension("x.zzz", "text/plain") # => "text/plain"
+  # ```
   def self.from_extension(name : String, default : String = "application/octet-stream") : String
     from_extension?(name) || default
   end
@@ -190,6 +237,13 @@ pub struct MIME
   # ("text/html" is [".htm", ".html"]). Parameters are ignored and case
   # does not matter; empty when the type is unknown. The array is a fresh
   # copy the caller may change.
+  #
+  # ```iyi
+  # import std/mime::{MIME}
+  #
+  # MIME.extensions("Image/PNG; q=1") # => [".png"]
+  # MIME.extensions("x/unknown")      # => []
+  # ```
   def self.extensions(media_type : String) : Array(String)
     essence = essence_of(media_type)
     return Array(String).new if essence.nil?
@@ -204,6 +258,14 @@ pub struct MIME
   # compressed, nor zip, gzip and the other archives, nor WOFF and WOFF2,
   # which are compressed fonts. WebAssembly is included because its code
   # roughly halves under gzip, which is why servers compress it.
+  #
+  # ```iyi
+  # import std/mime::{MIME}
+  #
+  # MIME.compressible?("text/css")            # => true
+  # MIME.compressible?("application/ld+json") # => true
+  # MIME.compressible?("image/png")           # => false
+  # ```
   def self.compressible?(media_type : String) : Bool
     essence = essence_of(media_type)
     return false if essence.nil?
@@ -225,6 +287,14 @@ pub struct MIME
   # JavaScript or XML (`+json` and `+xml` included) and names no charset
   # yet. Anything else, and anything that does not parse, comes back as
   # given.
+  #
+  # ```iyi
+  # import std/mime::{MIME}
+  #
+  # MIME.with_charset("text/html")                 # => "text/html; charset=utf-8"
+  # MIME.with_charset("text/html; charset=latin1") # => "text/html; charset=latin1"
+  # MIME.with_charset("image/png")                 # => "image/png"
+  # ```
   def self.with_charset(media_type : String) : String
     parsed = parse?(media_type)
     return media_type if parsed.nil?
@@ -235,13 +305,26 @@ pub struct MIME
     textual ? media_type + "; charset=utf-8" : media_type
   end
 
-  # RFC 9110 §8.3.1: `type/subtype` followed by `; name=value` parameters,
+  # Splits a media type value, as a `Content-Type` header carries it, into
+  # its type and its parameters.
+  #
+  # The grammar is RFC 9110's: `type/subtype` followed by `; name=value` parameters,
   # whitespace allowed around the semicolons and at either end, a value a
   # token or a quoted string whose backslash escapes are undone. Answers
   # the type lowercased and the parameters with lowercased names and
   # values as written; a name given twice keeps its last value. Nil when
   # any part is not a token, a parameter has no `=`, or a quote is left
   # open.
+  #
+  # ```iyi
+  # import std/mime::{MIME}
+  #
+  # MIME.parse?(%(Multipart/Form-Data; boundary="a\\"b"))
+  # # => {"multipart/form-data", {"boundary" => "a\"b"}}
+  # MIME.parse?("text/plain; a=1; a=2") # => {"text/plain", {"a" => "2"}}
+  # MIME.parse?("text")                 # => nil
+  # MIME.parse?("text/plain; charset")  # => nil
+  # ```
   def self.parse?(value : String) : {String, Hash(String, String)}?
     bytes = value.to_unsafe
     size = value.bytesize

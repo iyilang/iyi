@@ -1,3 +1,44 @@
+# HTTP Datagrams and the Capsule Protocol (RFC 9297), with the QUIC
+# variable-length integers they are written in (RFC 9000) and the checks
+# of Extended CONNECT (RFC 8441, RFC 9220): the framing under WebTransport
+# and MASQUE.
+#
+# ```iyi
+# import std/slice::{Bytes}
+# import std/capsule::{VarInt, Capsule, CapsuleType, CapsuleReader, HttpDatagram}
+#
+# VarInt.encode(37_u64)               # => Bytes[37]
+# VarInt.decode(Bytes.of("\x7b\xbd")) # => {15293, 2}
+#
+# capsule = Capsule.new(CapsuleType::DATAGRAM, Bytes.of("hi"))
+# capsule.encode.to_a                         # => [0, 2, 104, 105]
+# CapsuleReader.read_all(capsule.encode).size # => 1
+#
+# datagram = HttpDatagram.from_stream_id(8_u64, Bytes.of("hi"))
+# datagram.encode.to_a # => [2, 104, 105]
+# ```
+#
+# The names to reach for:
+#
+# * `VarInt`: QUIC's 1, 2, 4 or 8-byte integers up to 2^62 - 1, encoded
+#   and decoded, with a strict mode that refuses non-minimal encodings.
+# * `Capsule` and `CapsuleType`: one Type-Length-Value capsule on an HTTP
+#   stream; `CapsuleReader` reads a buffer of them, keeping or skipping
+#   the types it does not know, as RFC 9297 says a receiver must.
+# * `HttpDatagram`: a datagram's Quarter Stream ID and payload.
+# * `ExtendedConnect`, `CapsuleProtocol`: the setting, pseudo-headers and
+#   header field that open a capsule stream.
+#
+# How it fails: every `decode?` answers nil for bytes that are truncated,
+# overlong in strict mode, or out of range; use it on bytes from the
+# network. `decode`, and `CapsuleReader`'s readers, panic on the same
+# input, as do `encode` and `new` on a value out of range. Bytes are
+# std/slice's `Bytes`. This module frames; it does not open a connection
+# or speak HTTP/3.
+module std/capsule
+
+# Header notes from before the reference was written for callers:
+#
 # HTTP Datagrams and the Capsule Protocol — RFC 9297, RFC 8441, RFC 9220, RFC 9000.
 #
 # Answers the protocol architecture requirements:
@@ -37,14 +78,26 @@
 # 5. Capsule-Protocol Header (RFC 9297 Section 3.3):
 #    Item Structured Field `Capsule-Protocol: ?1` enabling capsule framing.
 
-module std/capsule
-
 import std/slice::{Slice, Bytes}
 
 # =============================================================================
 # 1. QUIC Variable-Length Integer Encoding (RFC 9000 Section 16 & Appendix A)
 # =============================================================================
 
+# QUIC variable-length integers, RFC 9000 section 16: the top two bits of
+# the first byte give the length (1, 2, 4 or 8 bytes), the rest a value up
+# to 2^62 - 1, big-endian. The vectors are RFC 9000's, appendix A.1.
+#
+# ```iyi
+# import std/slice::{Bytes}
+# import std/capsule::{VarInt}
+#
+# VarInt.encode(151288809941952652_u64).to_a             # => [194, 25, 124, 94, 255, 20, 232, 140]
+# VarInt.encode(37_u64, 2).to_a                          # => [64, 37]
+# VarInt.decode(VarInt.encode(37_u64, 2))                # => {37, 2}
+# VarInt.decode?(VarInt.encode(37_u64, 2), strict: true) # => nil
+# VarInt.decode?(Bytes.of("\x40"))                       # => nil
+# ```
 pub struct VarInt
   # Maximum value representable in a QUIC 62-bit variable-length integer: 2^62 - 1.
   pub MAX = 4611686018427387903_u64
@@ -55,12 +108,12 @@ pub struct VarInt
   pub MAX_4BYTE =          1073741823_u64
   pub MAX_8BYTE = 4611686018427387903_u64
 
-  # Checks if value can be represented as a 62-bit QUIC varint.
+  # Whether *value* fits a varint: at most 2^62 - 1.
   def self.valid_value?(value : UInt64) : Bool
     value <= MAX
   end
 
-  # Calculates the minimum number of bytes required to canonically encode value.
+  # The fewest bytes that encode *value*: 1, 2, 4 or 8. Panics past 2^62 - 1.
   def self.encoded_size(value : UInt64) : Int32
     if value <= MAX_1BYTE
       1
@@ -75,15 +128,15 @@ pub struct VarInt
     end
   end
 
-  # Encodes value into its canonical (minimum-length) QUIC varint representation.
+  # *value* in the fewest bytes that hold it. Panics past 2^62 - 1.
   def self.encode(value : UInt64) : Bytes
     size = encoded_size(value)
     encode(value, size)
   end
 
-  # Encodes value using an explicit length (1, 2, 4, or 8 bytes).
-  # Used to produce canonical encodings or explicit multi-byte encodings as
-  # specified in RFC 9000 Appendix A (e.g. 37 encoded in 2, 4, or 8 bytes).
+  # *value* in exactly *length* bytes (1, 2, 4 or 8), as RFC 9000's
+  # appendix A writes 37 in two. Panics on another length, or a value
+  # that does not fit it.
   def self.encode(value : UInt64, length : Int32) : Bytes
     unless length == 1 || length == 2 || length == 4 || length == 8
       raise "invalid varint encoding length: #{length} (must be 1, 2, 4, or 8)"
@@ -127,7 +180,9 @@ pub struct VarInt
     buf
   end
 
-  # Decodes a QUIC variable-length integer, returning nil if truncated, overlong, or reserved.
+  # The value of the varint at *offset* in *bytes* and the number of bytes
+  # it took, or nil when the bytes end first, *offset* is outside *bytes*,
+  # or, with *strict*, the encoding is longer than the value needs.
   def self.decode?(bytes : Bytes, offset : Int32 = 0, strict : Bool = false) : {UInt64, Int32}?
     return nil if offset < 0 || offset >= bytes.size
     # The room left is measured as `size - offset`, which cannot overflow;
@@ -169,8 +224,9 @@ pub struct VarInt
     end
   end
 
-  # Decodes a QUIC variable-length integer from *bytes* starting at *offset*.
-  # Raises on truncated buffers, reserved values, or overlong encodings (if strict).
+  # The value of the varint at *offset* in *bytes* and the number of bytes
+  # it took. Panics where `decode?` answers nil, saying why: truncated, or
+  # (with *strict*) overlong.
   def self.decode(bytes : Bytes, offset : Int32 = 0, strict : Bool = false) : {UInt64, Int32}
     res = decode?(bytes, offset, strict: strict)
     if res.nil?
@@ -189,11 +245,14 @@ pub struct VarInt
     res
   end
 
-  # Strict decoding shorthand: refuses overlong and reserved encodings.
+  # `decode` with *strict*: panics on an encoding longer than its value
+  # needs.
   def self.decode_strict(bytes : Bytes, offset : Int32 = 0) : {UInt64, Int32}
     decode(bytes, offset, strict: true)
   end
 
+  # `decode?` with *strict*: nil for an encoding longer than its value
+  # needs.
   def self.decode_strict?(bytes : Bytes, offset : Int32 = 0) : {UInt64, Int32}?
     decode?(bytes, offset, strict: true)
   end
@@ -203,6 +262,20 @@ end
 # 2. HTTP Datagrams (RFC 9297 Section 2)
 # =============================================================================
 
+# An HTTP Datagram, RFC 9297 section 2: a payload and the Quarter Stream
+# ID (the request stream's ID divided by four) that ties it to a request.
+#
+# ```iyi
+# import std/slice::{Bytes}
+# import std/capsule::{HttpDatagram}
+#
+# d = HttpDatagram.from_stream_id(4_u64, Bytes.of("ping"))
+# d.quarter_stream_id # => 1
+# back, used = HttpDatagram.decode(d.encode)
+# back.stream_id                     # => 4
+# used                               # => 5
+# HttpDatagram.decode?(Bytes.new(0)) # => nil
+# ```
 pub struct HttpDatagram
   # The largest legal Quarter Stream ID (RFC 9297 Section 2.1): the largest
   # stream ID, 2^62 - 1, divided by four.
@@ -211,13 +284,17 @@ pub struct HttpDatagram
   @quarter_stream_id : UInt64
   @payload : Bytes
 
+  # A datagram for *quarter_stream_id* carrying *payload*. Panics past
+  # `MAX_QUARTER_STREAM_ID`, 2^60 - 1.
   def initialize(@quarter_stream_id : UInt64, @payload : Bytes)
     if @quarter_stream_id > MAX_QUARTER_STREAM_ID
       raise "http datagram quarter stream id exceeds maximum 2^60 - 1: #{@quarter_stream_id}"
     end
   end
 
+  # The request stream's ID divided by four.
   getter quarter_stream_id : UInt64
+  # The datagram's payload, any bytes.
   getter payload : Bytes
 
   # Maps the quarter stream ID back to the associated HTTP/3 stream ID.
@@ -226,14 +303,17 @@ pub struct HttpDatagram
     @quarter_stream_id * 4_u64
   end
 
-  # Creates an HTTP Datagram associated with the given HTTP/3 stream ID,
-  # which is a client-initiated bidirectional stream: RFC 9297 Section 2.1
-  # associates a datagram with no other kind, and that is why the division
-  # by four always comes out even. Any other stream ID is refused. It was
+  # It was
   # divided down instead, so `from_stream_id(19_u64, payload)` was a
   # datagram for stream 16 - another request's - and `stream_id` answered
   # 16. A stream ID past 2^62 - 1 is left to `new`, whose sentence names
   # the quarter it would be.
+
+  # Creates an HTTP Datagram associated with the given HTTP/3 stream ID,
+  # which is a client-initiated bidirectional stream: RFC 9297 Section 2.1
+  # associates a datagram with no other kind, and that is why the division
+  # by four always comes out even. Any other stream ID panics, as does one
+  # past 2^62 - 1.
   def self.from_stream_id(stream_id : UInt64, payload : Bytes) : self
     quarter = stream_id // 4_u64
     if quarter <= MAX_QUARTER_STREAM_ID && (stream_id & 3_u64) != 0_u64
@@ -262,9 +342,10 @@ pub struct HttpDatagram
     buf
   end
 
-  # Decodes an HTTP Datagram from a byte slice.
-  # Decodes an HTTP Datagram, returning nil if truncated or if the Quarter
-  # Stream ID is past 2^60 - 1, which RFC 9297 Section 2.1 makes an error.
+  # The datagram at *offset* in *bytes*, its payload running to the end of
+  # *bytes*, and the number of bytes it took; or nil if *bytes* is empty
+  # there, the Quarter Stream ID is truncated or past 2^60 - 1, or (with
+  # *strict*) overlong.
   def self.decode?(bytes : Bytes, offset : Int32 = 0, strict : Bool = false) : {HttpDatagram, Int32}?
     return nil if offset < 0 || offset >= bytes.size
 
@@ -287,10 +368,9 @@ pub struct HttpDatagram
     {new(qid, payload), bytes.size - offset}
   end
 
-  # Decodes an HTTP Datagram from a byte slice, raising on truncation or on
-  # a Quarter Stream ID past 2^60 - 1.
-  # Overlong quarter-stream IDs in strict mode raise the varint overlong
-  # sentence rather than pretending the buffer was truncated.
+  # The datagram at *offset* in *bytes* and the number of bytes it took.
+  # Panics where `decode?` answers nil: on truncation, on a Quarter Stream
+  # ID past 2^60 - 1, and with *strict* on an overlong one, saying which.
   def self.decode(bytes : Bytes, offset : Int32 = 0, strict : Bool = false) : {HttpDatagram, Int32}
     res = decode?(bytes, offset, strict: false)
     if res.nil?
@@ -315,36 +395,59 @@ end
 # 3. The Capsule Protocol (RFC 9297 Section 3)
 # =============================================================================
 
-# Standard and extended capsule types.
+# The capsule types this module names: RFC 9297's DATAGRAM (0x00) and
+# WebTransport's CLOSE_WEBTRANSPORT_SESSION and DRAIN_WEBTRANSPORT_SESSION.
 pub struct CapsuleType
   pub DATAGRAM                   =   0x00_u64
   pub CLOSE_WEBTRANSPORT_SESSION = 0x2843_u64
   pub DRAIN_WEBTRANSPORT_SESSION = 0x78ae_u64
 end
 
+# One capsule, RFC 9297 section 3.2: a type, a length and a value, each
+# length and type a varint. Unknown types are kept, not refused.
+#
+# ```iyi
+# import std/slice::{Bytes}
+# import std/capsule::{Capsule, CapsuleType}
+#
+# c = Capsule.new(CapsuleType::DATAGRAM, Bytes.of("abc"))
+# c.encode.to_a # => [0, 3, 97, 98, 99]
+# c.datagram?   # => true
+# back, used = Capsule.decode(c.encode)
+# back.value.to_a                              # => [97, 98, 99]
+# used                                         # => 5
+# Capsule.new(0x17_u64, Bytes.new(0)).unknown? # => true
+# Capsule.decode?(Bytes.of("\x00\x05ab"))      # => nil
+# ```
 pub struct Capsule
   @capsule_type : UInt64
   @value : Bytes
 
+  # A capsule of *capsule_type* holding *value*.
   def initialize(@capsule_type : UInt64, @value : Bytes)
   end
 
+  # The capsule's type, a `CapsuleType` constant or any other varint.
   getter capsule_type : UInt64
+  # The capsule's value.
   getter value : Bytes
 
+  # Whether this is a DATAGRAM capsule.
   def datagram? : Bool
     @capsule_type == CapsuleType::DATAGRAM
   end
 
+  # Whether this is a CLOSE_WEBTRANSPORT_SESSION capsule.
   def close_webtransport_session? : Bool
     @capsule_type == CapsuleType::CLOSE_WEBTRANSPORT_SESSION
   end
 
+  # Whether this is a DRAIN_WEBTRANSPORT_SESSION capsule.
   def drain_webtransport_session? : Bool
     @capsule_type == CapsuleType::DRAIN_WEBTRANSPORT_SESSION
   end
 
-  # Returns true if this capsule type is unrecognized by base specifications.
+  # Whether the type is none of `CapsuleType`'s three.
   def unknown? : Bool
     !datagram? && !close_webtransport_session? && !drain_webtransport_session?
   end
@@ -384,10 +487,9 @@ pub struct Capsule
     buf
   end
 
-  # Decodes a single capsule from bytes starting at offset.
-  # Returns {Capsule, total_bytes_consumed}.
-  # Refuses truncated capsules or lengths that overrun the buffer.
-  # Decodes a single capsule, returning nil if truncated or length overruns buffer.
+  # The capsule at *offset* in *bytes* and the number of bytes it took, or
+  # nil if it is truncated, its length runs past the end of *bytes*, or
+  # (with *strict*) a varint in it is overlong.
   def self.decode?(bytes : Bytes, offset : Int32 = 0, strict : Bool = false) : {Capsule, Int32}?
     return nil if offset < 0 || offset >= bytes.size
 
@@ -419,7 +521,8 @@ pub struct Capsule
     {new(capsule_type, val), hdr_len + capsule_len}
   end
 
-  # Decodes a single capsule from bytes starting at offset, raising on error.
+  # The capsule at *offset* in *bytes* and the number of bytes it took.
+  # Panics where `decode?` answers nil, saying why.
   def self.decode(bytes : Bytes, offset : Int32 = 0, strict : Bool = false) : {Capsule, Int32}
     if offset < 0 || offset >= bytes.size
       raise "truncated capsule: buffer empty or offset beyond end"
@@ -453,12 +556,26 @@ pub struct Capsule
   end
 end
 
-# Capsule stream processing enforcing RFC 9297 Section 3.2 rules:
-# - Unknown capsule types are skipped rather than erroring (extensibility).
-# - Truncated capsules and length overruns are strictly refused.
+# Reads a buffer of whole capsules, as RFC 9297 section 3.2 has a
+# receiver do with unknown types: kept for inspection, or skipped.
+#
+# Every reader panics on a truncated or overrunning capsule, as
+# `Capsule.decode` does; a buffer from the network that may end mid-capsule
+# is read a capsule at a time with `Capsule.decode?` instead.
+#
+# ```iyi
+# import std/slice::{Bytes}
+# import std/capsule::{Capsule, CapsuleReader}
+#
+# bytes = Bytes.of("\x00\x01a\x17\x00\x00\x01b")
+# CapsuleReader.read_all(bytes).size   # => 3
+# CapsuleReader.read_known(bytes).size # => 2
+# known, skipped = CapsuleReader.read_with_skip_count(bytes)
+# skipped # => 1
+# ```
 pub struct CapsuleReader
-  # Decodes all capsules in buffer into an array.
-  # Preserves unknown capsules in the list for inspection.
+  # Every capsule in *bytes*, unknown types included, in order. Panics on
+  # a malformed capsule.
   def self.read_all(bytes : Bytes, strict : Bool = false) : Array(Capsule)
     capsules = [] of Capsule
     offset = 0
@@ -470,8 +587,8 @@ pub struct CapsuleReader
     capsules
   end
 
-  # Decodes capsules from stream buffer, actively skipping unknown types
-  # and returning only recognized capsules, demonstrating RFC 9297 extensibility.
+  # The capsules in *bytes* whose type is a `CapsuleType`, unknown ones
+  # skipped. Panics on a malformed capsule.
   def self.read_known(bytes : Bytes, strict : Bool = false) : Array(Capsule)
     capsules = [] of Capsule
     offset = 0
@@ -485,7 +602,8 @@ pub struct CapsuleReader
     capsules
   end
 
-  # Decodes capsules and reports both known capsules and the count of skipped unknown types.
+  # The known capsules in *bytes* and how many unknown ones were skipped.
+  # Panics on a malformed capsule.
   def self.read_with_skip_count(bytes : Bytes, strict : Bool = false) : {Array(Capsule), Int32}
     capsules = [] of Capsule
     skipped = 0
@@ -507,10 +625,22 @@ end
 # 4. Extended CONNECT (RFC 8441 & RFC 9220)
 # =============================================================================
 
+# Extended CONNECT, RFC 8441 (HTTP/2) and RFC 9220 (HTTP/3): the setting a
+# server sends to allow it, and the checks on a request and its answer.
+#
+# ```iyi
+# import std/capsule::{ExtendedConnect}
+#
+# ExtendedConnect.settings_id                                                           # => 8
+# ExtendedConnect.valid_request?("CONNECT", "websocket", "https", "a.example", "/chat") # => true
+# ExtendedConnect.valid_request?("CONNECT", nil, "https", "a.example", "/chat")         # => false
+# ExtendedConnect.valid_response?(200)                                                  # => true
+# ```
 pub struct ExtendedConnect
   # Setting identifier enabling Extended CONNECT protocol negotiation.
   pub SETTINGS_ENABLE_CONNECT_PROTOCOL = 0x08_u64
 
+  # SETTINGS_ENABLE_CONNECT_PROTOCOL, 0x08.
   def self.settings_id : UInt64
     SETTINGS_ENABLE_CONNECT_PROTOCOL
   end
@@ -527,7 +657,9 @@ pub struct ExtendedConnect
   pub PROTOCOL_WEBTRANSPORT = "webtransport"
   pub PROTOCOL_WEBSOCKET    = "websocket"
 
-  # Validates whether the given parameters form a valid Extended CONNECT request.
+  # Whether a request with these pseudo-headers is an Extended CONNECT:
+  # *method* is `CONNECT` and *protocol*, *scheme*, *authority* and *path*
+  # are all present and not empty. Their values are not checked further.
   def self.valid_request?(method : String, protocol : String?, scheme : String?, authority : String?, path : String?) : Bool
     return false unless method == METHOD_CONNECT
     return false if protocol.nil? || protocol.empty?
@@ -537,7 +669,7 @@ pub struct ExtendedConnect
     true
   end
 
-  # Validates whether a response status code establishes the Extended CONNECT tunnel (2xx).
+  # Whether *status* opens the tunnel: any 2xx.
   def self.valid_response?(status : Int32) : Bool
     status >= 200 && status < 300
   end
@@ -547,19 +679,32 @@ end
 # 5. Capsule-Protocol Header (RFC 9297 Section 3.3)
 # =============================================================================
 
+# The `Capsule-Protocol` header field, RFC 9297 section 3.4, which says a
+# stream carries capsules: an Item Structured Field whose value is `?1`.
+#
+# ```iyi
+# import std/capsule::{CapsuleProtocol}
+#
+# CapsuleProtocol.header_name                                 # => "Capsule-Protocol"
+# CapsuleProtocol.valid_header?("capsule-protocol", "?1;a=2") # => true
+# CapsuleProtocol.valid_header?("Capsule-Protocol", "?0")     # => false
+# ```
 pub struct CapsuleProtocol
   pub HEADER_NAME  = "Capsule-Protocol"
   pub HEADER_VALUE = "?1"
 
+  # `"Capsule-Protocol"`.
   def self.header_name : String
     HEADER_NAME
   end
 
+  # `"?1"`, the value that turns it on.
   def self.header_value : String
     HEADER_VALUE
   end
 
-  # Checks if a header key-value pair enables the Capsule Protocol.
+  # Whether the field *name* (any case) and *value* turn the Capsule
+  # Protocol on.
   def self.valid_header?(name : String, value : String) : Bool
     name.downcase == "capsule-protocol" && is_capsule_protocol_header?(value)
   end

@@ -1,3 +1,60 @@
+# IP addresses and CIDR prefixes as values: parse, print, classify,
+# compare, and do prefix arithmetic, with no socket and no resolver.
+#
+# ```iyi
+# import std/netip::{IP, Prefix, PrefixSet}
+#
+# ip = IP.parse("192.168.1.20").or_panic
+# ip.private?                                    # => true
+# ip.reverse_pointer                             # => "20.1.168.192.in-addr.arpa"
+# IP.parse("2001:DB8:0:0:0:0:0:1").or_panic.to_s # => "2001:db8::1"
+#
+# net = Prefix.parse("192.168.1.0/24").or_panic
+# net.contains?(ip)           # => true
+# net.last.to_s               # => "192.168.1.255"
+# net.subnets(26).map(&.to_s) # => ["192.168.1.0/26", "192.168.1.64/26", "192.168.1.128/26", "192.168.1.192/26"]
+#
+# routes = PrefixSet.new([Prefix.parse("10.0.0.0/8").or_panic, Prefix.parse("10.1.0.0/16").or_panic])
+# routes.lookup(IP.parse("10.1.2.3").or_panic).to_s # => "10.1.0.0/16"
+# IP.parse("010.0.0.1").to_s                        # => "netip: \"010.0.0.1\" is not an IPv4 address: the octet \"010\" has a leading zero, which some readers take for octal"
+# ```
+#
+# * `IP`: an IPv4 or IPv6 address (with its zone, `fe80::1%eth0`).
+#   `IP.parse` reads text, `IP.v4`/`IP.v6`/`IP.from_bytes` build one; the
+#   predicates (`loopback?`, `private?`, `global?`, ...) classify it.
+# * `Prefix`: an address and a length, a CIDR block. `Prefix.parse` reads
+#   `10.0.0.0/8` (or `/255.0.0.0`); `contains?`, `overlaps?`, `subnets`,
+#   `supernet`, `first`, `last` do the arithmetic.
+# * `PrefixSet`: many prefixes of both families: longest-prefix `lookup`
+#   (a routing table), `contains?` (an allowlist), `collapsed`.
+# * `NetipError`: why a text is not an address or a prefix.
+#
+# Reading is strict, so an allowlist check cannot be fooled by an address
+# another program reads differently: IPv4 is exactly four decimal octets
+# with no leading zeros (`010.0.0.1`, `127.1` and `0x7f.0.0.1` are
+# refused, since some readers take them as octal or shorthand); IPv6 is
+# RFC 4291 text, with an optional `%zone`. Writing is RFC 5952: lower
+# case, the longest run of zero groups as `::`, an IPv4-mapped address
+# with its dotted tail. An IPv4-mapped IPv6 address (`::ffff:192.0.2.1`)
+# is an IPv6 address, not equal to the IPv4 one; `unmap` takes it apart.
+# The zone is part of an address's `==` and order.
+#
+# How it fails: `IP.parse` and `Prefix.parse` answer a `NetipError` for
+# text that is not an address or a prefix; handle it, or call `or_panic`
+# on text the program wrote itself. A program's own mistakes panic: a
+# prefix length outside 0 to 32 (IPv4) or 0 to 128 (IPv6), a zone on an
+# IPv4 address or a zone holding `%`, a byte count other than 4 or 16, a
+# subnet length shorter than the prefix's or a supernet length longer,
+# asking `subnets` for more than 65,536 blocks.
+#
+# Nothing here touches the network: to connect, use std/socket; to look a
+# name up, std/dns. Classification follows Python 3.14's `ipaddress` and
+# the IANA special-purpose address registries (RFC 6890), except that
+# `private?` is RFC 1918 and RFC 4193 only, as Go's `IsPrivate`.
+
+@[Unsafe("addresses and prefixes are parsed by walking the bytes of the text through a raw pointer")]
+module std/netip
+
 # IP addresses and prefixes as values, the way Go's `net/netip` holds
 # them and Python's `ipaddress` reads and classifies them: no socket, no
 # resolver, nothing of the platform. `std/socket` connects to addresses;
@@ -89,31 +146,58 @@
 # count that is neither 4 nor 16, a subnet length shorter than the prefix
 # or a supernet length longer.
 
-@[Unsafe("addresses and prefixes are parsed by walking the bytes of the text through a raw pointer")]
-module std/netip
-
 import std/int
 import std/traits::{Comparable}
 
 # Why a text is not an address or a prefix: `message` names the text.
+#
+# `IP.parse`, `IP.parse_v4`, `IP.parse_v6` and `Prefix.parse` answer one
+# for text they refuse. Its message starts `netip: ` and quotes the text.
+#
+# ```iyi
+# import std/netip::{IP, NetipError}
+#
+# result = IP.parse("1.2.3")
+# result.is_a?(NetipError) # => true
+# result.to_s              # => "netip: \"1.2.3\" is not an IPv4 address: 3 octets, not four"
+# ```
 pub struct NetipError
+  # The sentence saying which text was refused and why.
   getter message : String
 
+  # An error carrying *message*.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for NetipError
+  # The message, for the `Error` trait.
   def message : String
     @message
   end
 end
 
 # An IPv4 or IPv6 address, an IPv6 one with its zone ("" for none).
+#
+# A value: two addresses are `==` when family, bits and zone agree, and it
+# can be a `Hash` key. Order (`<`, `sort`) is IPv4 first, then by value,
+# then by zone.
+#
+# ```iyi
+# import std/netip::{IP}
+#
+# a = IP.v4(10, 0, 0, 1)
+# a.to_s                             # => "10.0.0.1"
+# a == IP.parse("10.0.0.1").or_panic # => true
+# a.next.to_s                        # => "10.0.0.2"
+# a < IP.parse("::1").or_panic       # => true
+# a.ipv6_mapped.to_s                 # => "::ffff:10.0.0.1"
+# ```
 pub struct IP
   # Two words, not one `UInt128`: a struct holding a `UInt128` wants 16-byte
   # alignment, which an array's buffer past a few pages does not get, and
@@ -124,6 +208,8 @@ pub struct IP
   @v6 : ::Bool
   @zone : String
 
+  # An address from its bits (*value*, in the low 32 for IPv4), family and
+  # zone, unchecked; callers use `IP.v4`, `IP.v6`, `IP.from_bytes`.
   protected def initialize(*, value : UInt128, v6 : ::Bool, zone : String)
     @high = (value >> 64).to_u64
     @low = (value & 0xFFFFFFFFFFFFFFFF_u128).to_u64
@@ -132,22 +218,47 @@ pub struct IP
   end
 
   # The IPv4 address *a*.*b*.*c*.*d*.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.v4(192, 0, 2, 1).to_s # => "192.0.2.1"
+  # ```
   def self.v4(a : UInt8, b : UInt8, c : UInt8, d : UInt8) : IP
     new(value: (a.to_u128 << 24) | (b.to_u128 << 16) | (c.to_u128 << 8) | d.to_u128, v6: false, zone: "")
   end
 
   # The IPv4 address whose 32 bits, network order, are *value*.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.v4(0x7F000001_u32).to_s # => "127.0.0.1"
+  # ```
   def self.v4(value : UInt32) : IP
     new(value: value.to_u128, v6: false, zone: "")
   end
 
-  # The IPv6 address whose 128 bits, network order, are *value*.
+  # The IPv6 address whose 128 bits, network order, are *value*, with no
+  # zone.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.v6(1_u128).to_s # => "::1"
+  # ```
   def self.v6(value : UInt128) : IP
     new(value: value, v6: true, zone: "")
   end
 
   # Four bytes are an IPv4 address and sixteen an IPv6 one, network order,
-  # as `bytes` answers them.
+  # as `bytes` answers them. Panics for any other count.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.from_bytes([192_u8, 0_u8, 2_u8, 1_u8]).to_s # => "192.0.2.1"
+  # ```
   def self.from_bytes(bytes : Array(UInt8)) : IP
     raise "IP: #{bytes.size} bytes are no address; IPv4 is 4 and IPv6 is 16" unless bytes.size == 4 || bytes.size == 16
     value = 0_u128
@@ -158,12 +269,35 @@ pub struct IP
   # Either family, as Python's `ip_address` reads it: IPv4 when it is
   # IPv4, else IPv6. Text with a colon can only be IPv6 and text without
   # one only IPv4, so the refusal is the one family's that applies.
+  #
+  # Answers a `NetipError` for anything else: an IPv4 octet with a leading
+  # zero or past 255, fewer or more than four octets, shorthand like
+  # `127.1`, a malformed IPv6 group or `::`, an empty zone, a `/` (a
+  # prefix: use `Prefix.parse`), surrounding spaces, brackets.
+  #
+  # ```iyi
+  # import std/netip::{IP, NetipError}
+  #
+  # IP.parse("127.0.0.1").or_panic.loopback?   # => true
+  # IP.parse("fe80::1%eth0").or_panic.zone     # => "eth0"
+  # IP.parse("::ffff:192.0.2.1").or_panic.to_s # => "::ffff:192.0.2.1"
+  # IP.parse("127.1").is_a?(NetipError)        # => true
+  # IP.parse("[::1]").is_a?(NetipError)        # => true
+  # ```
   def self.parse(text : String) : IP | NetipError
     return parse_v6(text) if NetipBits.find(text, 58_u8, 0) >= 0
     parse_v4(text)
   end
 
-  # Dotted decimal, four octets, Python's `IPv4Address`.
+  # Dotted decimal, four octets, Python's `IPv4Address`: IPv4 only, a
+  # `NetipError` for anything else, IPv6 text included.
+  #
+  # ```iyi
+  # import std/netip::{IP, NetipError}
+  #
+  # IP.parse_v4("8.8.8.8").or_panic.to_s # => "8.8.8.8"
+  # IP.parse_v4("::1").is_a?(NetipError) # => true
+  # ```
   def self.parse_v4(text : String) : IP | NetipError
     return NetipError.new("netip: an empty string is not an address") if text.empty?
     if NetipBits.find(text, 47_u8, 0) >= 0
@@ -174,7 +308,17 @@ pub struct IP
     new(value: read, v6: false, zone: "")
   end
 
-  # RFC 4291 text with an optional `%zone`, Python's `IPv6Address`.
+  # RFC 4291 text with an optional `%zone`, Python's `IPv6Address`: IPv6
+  # only, a `NetipError` for anything else. A dotted IPv4 tail is allowed in
+  # place of the last two groups.
+  #
+  # ```iyi
+  # import std/netip::{IP, NetipError}
+  #
+  # IP.parse_v6("2001:db8::0:1").or_panic.to_s # => "2001:db8::1"
+  # IP.parse_v6("::1.2.3.4").or_panic.exploded # => "0000:0000:0000:0000:0000:0000:0102:0304"
+  # IP.parse_v6("1.2.3.4").is_a?(NetipError)   # => true
+  # ```
   def self.parse_v6(text : String) : IP | NetipError
     return NetipError.new("netip: an empty string is not an address") if text.empty?
     if NetipBits.find(text, 47_u8, 0) >= 0
@@ -194,15 +338,17 @@ pub struct IP
     new(value: read, v6: true, zone: zone)
   end
 
+  # Whether this is an IPv4 address. An IPv4-mapped IPv6 address is not.
   def v4? : ::Bool
     !@v6
   end
 
+  # Whether this is an IPv6 address.
   def v6? : ::Bool
     @v6
   end
 
-  # 32 or 128.
+  # The family's width in bits: 32 or 128.
   def bit_length : Int32
     @v6 ? 128 : 32
   end
@@ -219,6 +365,14 @@ pub struct IP
 
   # This address in *zone*, or with none for `""`. Python's rules for a
   # zone hold: no `%` in it. IPv4 has no zones.
+  #
+  # Panics for a non-empty zone on an IPv4 address or a zone holding `%`.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.parse("fe80::1").or_panic.with_zone("en0").to_s # => "fe80::1%en0"
+  # ```
   def with_zone(zone : String) : IP
     raise "IP: #{to_s} is IPv4, which has no zones" unless @v6 || zone.empty?
     why = zone.empty? ? nil : NetipBits.zone_refused(zone)
@@ -227,6 +381,12 @@ pub struct IP
   end
 
   # Four or sixteen bytes, network order.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.v4(10, 0, 0, 1).bytes # => [10, 0, 0, 1]
+  # ```
   def bytes : Array(UInt8)
     count = @v6 ? 16 : 4
     result = Array(UInt8).new(count)
@@ -239,48 +399,97 @@ pub struct IP
   end
 
   # The IPv4 address inside an IPv4-mapped one (`::ffff:a.b.c.d`), or nil.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.parse("::ffff:10.0.0.1").or_panic.ipv4_mapped.to_s # => "10.0.0.1"
+  # IP.parse("::1").or_panic.ipv4_mapped                  # => nil
+  # ```
   def ipv4_mapped : IP?
     return nil unless @v6 && (to_u128 >> 32) == 0xFFFF_u128
     IP.new(value: to_u128 & 0xFFFFFFFF_u128, v6: false, zone: "")
   end
 
   # The IPv4 address inside an IPv4-mapped one, any other address itself.
+  # Use it before comparing an address a dual-stack socket reported.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.parse("::ffff:10.0.0.1").or_panic.unmap.to_s # => "10.0.0.1"
+  # IP.parse("::2").or_panic.unmap.to_s             # => "::2"
+  # ```
   def unmap : IP
     ipv4_mapped || self
   end
 
   # `::ffff:a.b.c.d` for an IPv4 address (RFC 4291 section 2.5.5.2).
+  # Panics on an IPv6 address.
   def ipv6_mapped : IP
     raise "IP: #{to_s} is IPv6 already; ipv6_mapped maps IPv4" if @v6
     IP.new(value: to_u128 | (0xFFFF_u128 << 32), v6: true, zone: "")
   end
 
-  # The address after this one, nil after the family's last.
+  # The address after this one, nil after the family's last. The zone is
+  # kept.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.v4(10, 0, 0, 255).next.to_s # => "10.0.1.0"
+  # IP.v4(255, 255, 255, 255).next # => nil
+  # ```
   def next : IP?
     return nil if to_u128 == max_value
     IP.new(value: to_u128 &+ 1_u128, v6: @v6, zone: @zone)
   end
 
-  # The address before this one, nil before the family's first.
+  # The address before this one, nil before the family's first. The zone
+  # is kept.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.v4(10, 0, 1, 0).prev.to_s # => "10.0.0.255"
+  # IP.v4(0, 0, 0, 0).prev       # => nil
+  # ```
   def prev : IP?
     return nil if to_u128 == 0_u128
     IP.new(value: to_u128 &- 1_u128, v6: @v6, zone: @zone)
   end
 
   # The prefix of *length* bits holding this address, its host bits
-  # cleared and its zone left behind.
+  # cleared and its zone left behind. Panics for a *length* outside 0 to
+  # `bit_length`.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.v4(192, 168, 7, 9).prefix(16).to_s # => "192.168.0.0/16"
+  # ```
   def prefix(length : Int32) : Prefix
     NetipBits.check_length(self, length)
     Prefix.new(IP.new(value: to_u128 & NetipBits.netmask(@v6, length), v6: @v6, zone: ""), length)
   end
 
+  # The family's last address as bits: all 32 or all 128 ones.
   protected def max_value : UInt128
     @v6 ? ~0_u128 : 0xFFFFFFFF_u128
   end
 
   # --- classification ---
 
-  # 127.0.0.0/8, ::1.
+  # Whether the address is loopback: 127.0.0.0/8, ::1. Like every
+  # predicate but `site_local?`, an IPv4-mapped address answers for the
+  # IPv4 address inside it.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.parse("127.8.8.8").or_panic.loopback?        # => true
+  # IP.parse("::ffff:127.0.0.1").or_panic.loopback? # => true
+  # ```
   def loopback? : ::Bool
     if v4 = v4_view
       return NetipBits.within(v4, 0x7F000000_u128, 8, 32)
@@ -288,7 +497,7 @@ pub struct IP
     to_u128 == 1_u128
   end
 
-  # 0.0.0.0, ::.
+  # Whether the address is the unspecified one: 0.0.0.0, ::.
   def unspecified? : ::Bool
     if v4 = v4_view
       return v4 == 0_u128
@@ -296,7 +505,8 @@ pub struct IP
     to_u128 == 0_u128
   end
 
-  # 169.254.0.0/16 (RFC 3927), fe80::/10.
+  # Whether the address is link-local: 169.254.0.0/16 (RFC 3927),
+  # fe80::/10.
   def link_local? : ::Bool
     if v4 = v4_view
       return NetipBits.within(v4, 0xA9FE0000_u128, 16, 32)
@@ -304,7 +514,7 @@ pub struct IP
     NetipBits.within(to_u128, 0xFE80_u128 << 112, 10, 128)
   end
 
-  # 224.0.0.0/4, ff00::/8.
+  # Whether the address is multicast: 224.0.0.0/4, ff00::/8.
   def multicast? : ::Bool
     if v4 = v4_view
       return NetipBits.within(v4, 0xE0000000_u128, 4, 32)
@@ -312,7 +522,8 @@ pub struct IP
     NetipBits.within(to_u128, 0xFF_u128 << 120, 8, 128)
   end
 
-  # 240.0.0.0/4 (RFC 1112's class E), and for IPv6 the blocks RFC 4291
+  # Whether the address is reserved: 240.0.0.0/4 (RFC 1112's class E),
+  # 255.255.255.255 included, and for IPv6 the blocks RFC 4291
   # section 2.4 leaves unassigned: Python's `is_reserved`.
   def reserved? : ::Bool
     if v4 = v4_view
@@ -321,14 +532,26 @@ pub struct IP
     NetipBits.listed(to_u128, NetipBits::RESERVED_V6, 128)
   end
 
-  # fec0::/10, deprecated by RFC 3879; read off the IPv6 bits alone, as
+  # Whether the address is IPv6 site-local, fec0::/10, deprecated by RFC
+  # 3879; read off the IPv6 bits alone, as
   # Python reads it, and never IPv4.
   def site_local? : ::Bool
     @v6 && NetipBits.within(to_u128, 0xFEC0_u128 << 112, 10, 128)
   end
 
-  # RFC 1918 (10/8, 172.16/12, 192.168/16) and RFC 4193 (fc00::/7): the
-  # networks people number their own machines from, Go's `IsPrivate`.
+  # Whether the address is in RFC 1918 (10/8, 172.16/12, 192.168/16) or RFC
+  # 4193 (fc00::/7): the networks people number their own machines from,
+  # Go's `IsPrivate`. Not the opposite of `global?`: loopback, link-local
+  # and documentation addresses are neither.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.parse("172.20.0.1").or_panic.private? # => true
+  # IP.parse("fd00::1").or_panic.private?    # => true
+  # IP.parse("127.0.0.1").or_panic.private?  # => false
+  # IP.parse("127.0.0.1").or_panic.global?   # => false
+  # ```
   def private? : ::Bool
     if v4 = v4_view
       return NetipBits.within(v4, 0x0A000000_u128, 8, 32) || NetipBits.within(v4, 0xAC100000_u128, 12, 32) || NetipBits.within(v4, 0xC0A80000_u128, 16, 32)
@@ -336,8 +559,21 @@ pub struct IP
     NetipBits.within(to_u128, 0xFC_u128 << 120, 7, 128)
   end
 
-  # Globally reachable by the IANA special-purpose registries, as Python
-  # 3.14's `is_global` reads them.
+  # Whether the address is globally reachable by the IANA special-purpose
+  # registries, as Python 3.14's `is_global` reads them: false for every
+  # block the registry marks not globally reachable (private, loopback,
+  # link-local, documentation, benchmarking, 6to4, ...) except the
+  # exceptions inside them (192.0.0.9, 2001:3::/32 and others), and false
+  # for 100.64.0.0/10, the carrier-grade NAT space.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.parse("8.8.8.8").or_panic.global?      # => true
+  # IP.parse("192.0.2.1").or_panic.global?    # => false
+  # IP.parse("100.64.0.1").or_panic.global?   # => false
+  # IP.parse("2606:4700::1").or_panic.global? # => true
+  # ```
   def global? : ::Bool
     if v4 = v4_view
       return false if NetipBits.within(v4, 0x64400000_u128, 10, 32)
@@ -356,6 +592,14 @@ pub struct IP
 
   # --- text ---
 
+  # The address as RFC 5952 writes it, zone after a `%`.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.parse("2001:0db8:0000:0000:0001:0000:0000:0001").or_panic.to_s # => "2001:db8::1:0:0:1"
+  # IP.parse("::FFFF:1.2.3.4").or_panic.to_s                          # => "::ffff:1.2.3.4"
+  # ```
   def to_s : String
     return NetipBits.dotted(to_u128) unless @v6
     text = if (to_u128 >> 32) == 0xFFFF_u128
@@ -366,16 +610,25 @@ pub struct IP
     @zone.empty? ? text : text + "%" + @zone
   end
 
+  # Writes `to_s` to *io*.
   def to_s(io : IO) : Nil
     io.write(to_s)
   end
 
+  # The same as `to_s`, without quotes, so an array of addresses reads
+  # as one.
   def inspect : String
     to_s
   end
 
   # Every IPv6 group in four digits (an IPv4-mapped tail kept dotted, as
-  # Python writes it); IPv4 as `to_s` writes it.
+  # Python writes it), the zone kept; IPv4 as `to_s` writes it.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.parse("2001:db8::1").or_panic.exploded # => "2001:0db8:0000:0000:0000:0000:0000:0001"
+  # ```
   def exploded : String
     return NetipBits.dotted(to_u128) unless @v6
     text = String.build do |io|
@@ -391,7 +644,14 @@ pub struct IP
   end
 
   # The name a PTR record for this address is under: `4.3.2.1.in-addr.arpa`,
-  # or thirty-two nibbles and `ip6.arpa`.
+  # or thirty-two nibbles and `ip6.arpa`. A zone is left out.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.v4(192, 0, 2, 5).reverse_pointer                       # => "5.2.0.192.in-addr.arpa"
+  # IP.v6(1_u128).reverse_pointer.ends_with?(".0.0.ip6.arpa") # => true
+  # ```
   def reverse_pointer : String
     String.build do |io|
       if @v6
@@ -426,10 +686,20 @@ pub struct IP
     mine < theirs ? -1 : 1
   end
 
+  # Whether *other* has the same family, bits and zone. An IPv4 address is
+  # never equal to its IPv4-mapped IPv6 form.
+  #
+  # ```iyi
+  # import std/netip::{IP}
+  #
+  # IP.v4(1, 2, 3, 4) == IP.parse("::ffff:1.2.3.4").or_panic.unmap # => true
+  # IP.v4(1, 2, 3, 4) == IP.parse("::ffff:1.2.3.4").or_panic       # => false
+  # ```
   def ==(other : IP) : ::Bool
     @v6 == other.v6? && to_u128 == other.to_u128 && @zone == (other.zone || "")
   end
 
+  # A hash code that agrees with `==`, so an address can be a `Hash` key.
   def hash : Int32
     mix = to_u128.hash
     mix = (mix &* 31) &+ (@v6 ? 1 : 0)
@@ -438,6 +708,8 @@ pub struct IP
 end
 
 impl Comparable for IP
+  # The order of `IP#<=>`, which gives addresses `<`, `>`, `clamp` and the
+  # rest.
   def <=>(other : self) : Int32
     self <=> other
   end
@@ -445,18 +717,57 @@ end
 
 # An address and a length: a CIDR block (RFC 4632), with the address's
 # host bits as it was given them.
+#
+# `Prefix.parse` refuses host bits past the length unless asked to clear
+# them; `Prefix.new` keeps them, to hold an interface's address with its
+# network's length, and `masked` clears them. Everything that answers about
+# the block (`first`, `last`, `contains?`, `overlaps?`, subnets and
+# supernets) answers about the masked one. Containment never crosses
+# families and ignores a zone.
+#
+# ```iyi
+# import std/netip::{IP, Prefix}
+#
+# iface = Prefix.new(IP.v4(192, 168, 1, 20), 24)
+# iface.to_s                               # => "192.168.1.20/24"
+# iface.masked.to_s                        # => "192.168.1.0/24"
+# iface.netmask.to_s                       # => "255.255.255.0"
+# iface.contains?(IP.v4(192, 168, 1, 200)) # => true
+# ```
 pub struct Prefix
+  # The address as given, host bits included.
   getter ip : IP
+  # The number of leading bits that name the block.
   getter length : Int32
 
   # *ip* and *length* as they are, host bits and all; `IP#prefix` clears
   # them. A zoned address is refused: a block has no zone.
+  #
+  # Panics for a *length* outside 0 to the family's width, or a zoned
+  # *ip*.
   def initialize(@ip : IP, @length : Int32)
     NetipBits.check_length(@ip, @length)
     raise "Prefix: #{@ip} has a zone, and a prefix has none" if @ip.zone
   end
 
   # Python's `ip_network(text, strict: !mask)`, a zone refused.
+  #
+  # Reads an address, then `/` and a decimal length (leading zeros
+  # allowed), or for IPv4 a dotted netmask (`/255.255.255.0`) or hostmask
+  # (`/0.0.0.255`); with no `/`, the address alone at full length. Answers
+  # a `NetipError` for text that is not that, and for host bits set past the
+  # length unless *mask* is true, which clears them.
+  #
+  # ```iyi
+  # import std/netip::{NetipError, Prefix}
+  #
+  # Prefix.parse("10.0.0.0/8").or_panic.to_s             # => "10.0.0.0/8"
+  # Prefix.parse("10.0.0.0/255.0.0.0").or_panic.to_s     # => "10.0.0.0/8"
+  # Prefix.parse("2001:db8::/32").or_panic.to_s          # => "2001:db8::/32"
+  # Prefix.parse("10.1.2.3").or_panic.to_s               # => "10.1.2.3/32"
+  # Prefix.parse("10.1.2.3/8").is_a?(NetipError)         # => true
+  # Prefix.parse("10.1.2.3/8", mask: true).or_panic.to_s # => "10.0.0.0/8"
+  # ```
   def self.parse(text : String, mask : ::Bool = false) : Prefix | NetipError
     slash = NetipBits.find(text, 47_u8, 0)
     address = slash < 0 ? text : text[0, slash]
@@ -481,15 +792,17 @@ pub struct Prefix
     Prefix.new(ip, length)
   end
 
+  # Whether this is an IPv4 prefix.
   def v4? : ::Bool
     @ip.v4?
   end
 
+  # Whether this is an IPv6 prefix.
   def v6? : ::Bool
     @ip.v6?
   end
 
-  # 32 or 128.
+  # The family's width in bits: 32 or 128.
   def bit_length : Int32
     @ip.bit_length
   end
@@ -500,6 +813,13 @@ pub struct Prefix
   end
 
   # The block's first address (Python's `network_address`).
+  #
+  # ```iyi
+  # import std/netip::{Prefix}
+  #
+  # Prefix.parse("10.0.0.0/30").or_panic.first.to_s # => "10.0.0.0"
+  # Prefix.parse("10.0.0.0/30").or_panic.last.to_s  # => "10.0.0.3"
+  # ```
   def first : IP
     NetipBits.ip(@ip.v6?, @ip.to_u128 & NetipBits.netmask(@ip.v6?, @length))
   end
@@ -515,40 +835,83 @@ pub struct Prefix
     NetipBits.ip(@ip.v6?, NetipBits.netmask(@ip.v6?, @length))
   end
 
-  # The host bits as an address: `0.0.0.255` for a /24.
+  # The host bits as an address: `0.0.0.255` for a /24 (Cisco's wildcard
+  # mask).
   def hostmask : IP
     NetipBits.ip(@ip.v6?, NetipBits.all_ones(@ip.v6?) & ~NetipBits.netmask(@ip.v6?, @length))
   end
 
   # Whether *ip* is in the block: never across families, the zone not read.
+  # An IPv4-mapped IPv6 address is in no IPv4 prefix; `unmap` it first.
+  #
+  # ```iyi
+  # import std/netip::{IP, Prefix}
+  #
+  # net = Prefix.parse("10.0.0.0/8").or_panic
+  # net.contains?(IP.v4(10, 9, 9, 9))                         # => true
+  # net.contains?(IP.parse("::ffff:10.9.9.9").or_panic)       # => false
+  # net.contains?(IP.parse("::ffff:10.9.9.9").or_panic.unmap) # => true
+  # ```
   def contains?(ip : IP) : ::Bool
     return false if ip.v6? != @ip.v6?
     mask = NetipBits.netmask(@ip.v6?, @length)
     (ip.to_u128 & mask) == (@ip.to_u128 & mask)
   end
 
-  # Whether all of *other* is in this block (Python's `supernet_of`).
+  # Whether all of *other* is in this block (Python's `supernet_of`); a
+  # prefix contains itself.
+  #
+  # ```iyi
+  # import std/netip::{Prefix}
+  #
+  # big = Prefix.parse("10.0.0.0/8").or_panic
+  # big.contains?(Prefix.parse("10.2.0.0/16").or_panic) # => true
+  # big.contains?(Prefix.parse("0.0.0.0/0").or_panic)   # => false
+  # ```
   def contains?(other : Prefix) : ::Bool
     other.v6? == @ip.v6? && other.length >= @length && contains?(other.ip)
   end
 
-  # Whether every address of this block is in *other*.
+  # Whether every address of this block is in *other*:
+  # `other.contains?(self)`.
   def subnet_of?(other : Prefix) : ::Bool
     other.contains?(self)
   end
 
   # Whether the two blocks share an address: as blocks nest or are
   # apart, one holds the other's first address or neither shares any.
+  # Never across families.
+  #
+  # ```iyi
+  # import std/netip::{Prefix}
+  #
+  # a = Prefix.parse("10.0.0.0/24").or_panic
+  # a.overlaps?(Prefix.parse("10.0.0.128/25").or_panic) # => true
+  # a.overlaps?(Prefix.parse("10.0.1.0/24").or_panic)   # => false
+  # ```
   def overlaps?(other : Prefix) : ::Bool
     other.v6? == @ip.v6? && (contains?(other.ip) || other.contains?(@ip))
   end
 
-  # The block one bit shorter; a /0 is its own.
+  # The block one bit shorter; a /0 is its own (masked).
+  #
+  # ```iyi
+  # import std/netip::{Prefix}
+  #
+  # Prefix.parse("10.0.1.0/24").or_panic.supernet.to_s # => "10.0.0.0/23"
+  # ```
   def supernet : Prefix
     @length == 0 ? masked : supernet(@length - 1)
   end
 
-  # The block of *new_length* holding this one.
+  # The block of *new_length* holding this one. Panics when *new_length* is
+  # negative or longer than this prefix's.
+  #
+  # ```iyi
+  # import std/netip::{Prefix}
+  #
+  # Prefix.parse("10.20.30.0/24").or_panic.supernet(8).to_s # => "10.0.0.0/8"
+  # ```
   def supernet(new_length : Int32) : Prefix
     raise "Prefix: a supernet of #{self} is shorter, and /#{new_length} is not" if new_length > @length || new_length < 0
     @ip.prefix(new_length)
@@ -558,7 +921,16 @@ pub struct Prefix
   # answered at once.
   MAX_SUBNETS = 65536
 
-  # The /*new_length* blocks this one splits into, in order.
+  # The /*new_length* blocks this one splits into, in order. Panics when
+  # *new_length* is shorter than this prefix's or longer than the family's
+  # width, or when there would be more than `MAX_SUBNETS`; `subnet` reaches
+  # any one of them.
+  #
+  # ```iyi
+  # import std/netip::{Prefix}
+  #
+  # Prefix.parse("10.0.0.0/23").or_panic.subnets(24).map(&.to_s) # => ["10.0.0.0/24", "10.0.1.0/24"]
+  # ```
   def subnets(new_length : Int32) : Array(Prefix)
     check_subnet_length(new_length)
     if new_length - @length > 16
@@ -574,7 +946,14 @@ pub struct Prefix
     result
   end
 
-  # The *index*th /*new_length* block of this one, from 0.
+  # The *index*th /*new_length* block of this one, from 0. Panics for a
+  # *new_length* `subnets` refuses, or an *index* past the last block.
+  #
+  # ```iyi
+  # import std/netip::{Prefix}
+  #
+  # Prefix.parse("2001:db8::/32").or_panic.subnet(64, 5_u128).to_s # => "2001:db8:0:5::/64"
+  # ```
   def subnet(new_length : Int32, index : UInt128) : Prefix
     check_subnet_length(new_length)
     room = new_length - @length
@@ -591,20 +970,32 @@ pub struct Prefix
     end
   end
 
+  # The address as held, `/`, and the length: `10.0.0.0/8`.
   def to_s : String
     "#{@ip}/#{@length}"
   end
 
+  # Writes `to_s` to *io*.
   def to_s(io : IO) : Nil
     io.write(to_s)
   end
 
+  # The same as `to_s`, without quotes.
   def inspect : String
     to_s
   end
 
   # IPv4 first, then by first address, then shorter first, then by the
   # address as held - Python's order of networks, host bits after.
+  #
+  # ```iyi
+  # import std/netip::{Prefix}
+  #
+  # a = Prefix.parse("10.0.0.0/8").or_panic
+  # b = Prefix.parse("10.0.0.0/16").or_panic
+  # a <=> b                             # => -1
+  # b <=> Prefix.parse("::/0").or_panic # => -1
+  # ```
   def <=>(other : Prefix) : Int32
     return v6? ? 1 : -1 if v6? != other.v6?
     mine = first.to_u128
@@ -614,16 +1005,21 @@ pub struct Prefix
     @ip <=> other.ip
   end
 
+  # Whether *other* has the same length and the same address, host bits
+  # and all: `10.0.0.1/8` is not `10.0.0.0/8`; compare `masked` forms to
+  # ask whether two prefixes are the same block.
   def ==(other : Prefix) : ::Bool
     @length == other.length && @ip == other.ip
   end
 
+  # A hash code that agrees with `==`, so a prefix can be a `Hash` key.
   def hash : Int32
     (@ip.hash &* 31) &+ @length
   end
 end
 
 impl Comparable for Prefix
+  # The order of `Prefix#<=>`, which gives prefixes `<`, `>` and the rest.
   def <=>(other : self) : Int32
     self <=> other
   end
@@ -634,12 +1030,36 @@ end
 # after it, so each has a larger index than its parent - which is what
 # lets `collapsed` decide a node from its children in one backward pass.
 # A removed prefix leaves its nodes behind, unmarked.
+
+# A set of prefixes of both families that answers which of them holds an
+# address: a routing table's longest match, or an allowlist.
+#
+# Prefixes are stored masked (`10.1.2.3/8` is `10.0.0.0/8`). `lookup` and
+# `contains?` take at most 33 or 129 steps however many prefixes the set
+# holds, and allocate nothing. Memory grows with the prefixes added and is
+# not given back by `delete`.
+#
+# ```iyi
+# import std/netip::{IP, Prefix, PrefixSet}
+#
+# set = PrefixSet.new
+# set.add(Prefix.parse("10.0.0.0/8").or_panic)    # => true
+# set.add(Prefix.parse("10.0.0.0/8").or_panic)    # => false
+# set.add(Prefix.parse("10.1.0.0/16").or_panic)   # => true
+# set.add(Prefix.parse("2001:db8::/32").or_panic) # => true
+# set.size                                        # => 3
+# set.lookup(IP.v4(10, 1, 9, 9)).to_s             # => "10.1.0.0/16"
+# set.lookup(IP.v4(10, 2, 0, 1)).to_s             # => "10.0.0.0/8"
+# set.contains?(IP.v4(11, 0, 0, 1))               # => false
+# set.prefixes.map(&.to_s)                        # => ["10.0.0.0/8", "10.1.0.0/16", "2001:db8::/32"]
+# ```
 pub class PrefixSet
   @zero : Array(Int32)
   @one : Array(Int32)
   @member : Array(::Bool)
   @size : Int32
 
+  # An empty set.
   def initialize
     @zero = [-1, -1]
     @one = [-1, -1]
@@ -647,6 +1067,7 @@ pub class PrefixSet
     @size = 0
   end
 
+  # A set holding each of *prefixes*, masked; duplicates count once.
   def initialize(prefixes : Array(Prefix))
     @zero = [-1, -1]
     @one = [-1, -1]
@@ -660,6 +1081,7 @@ pub class PrefixSet
     @size
   end
 
+  # Whether the set holds no prefix.
   def empty? : ::Bool
     @size == 0
   end
@@ -704,6 +1126,14 @@ pub class PrefixSet
 
   # Whether *prefix*, masked, is one of the set's - this prefix, not one
   # holding it; `lookup(prefix.first)` asks that.
+  #
+  # ```iyi
+  # import std/netip::{Prefix, PrefixSet}
+  #
+  # set = PrefixSet.new([Prefix.parse("10.0.0.0/8").or_panic])
+  # set.includes?(Prefix.parse("10.0.0.0/8").or_panic)  # => true
+  # set.includes?(Prefix.parse("10.1.0.0/16").or_panic) # => false
+  # ```
   def includes?(prefix : Prefix) : ::Bool
     node = find(prefix)
     node >= 0 && @member[node]
@@ -731,6 +1161,15 @@ pub class PrefixSet
 
   # The fewest prefixes holding exactly the addresses the set's do,
   # IPv4 first, in order: Python's `collapse_addresses`, per family.
+  # Prefixes inside another are dropped and two halves of a block are
+  # merged; the set itself is unchanged.
+  #
+  # ```iyi
+  # import std/netip::{Prefix, PrefixSet}
+  #
+  # set = PrefixSet.new(["10.0.0.0/25", "10.0.0.128/25", "10.0.0.7/32", "10.0.1.0/24"].map { |t| Prefix.parse(t).or_panic })
+  # set.collapsed.map(&.to_s) # => ["10.0.0.0/23"]
+  # ```
   def collapsed : Array(Prefix)
     full = Array(::Bool).new(@member.size, false)
     node = @member.size - 1

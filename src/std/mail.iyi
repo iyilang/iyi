@@ -1,3 +1,84 @@
+# Builds and reads Internet mail messages (RFC 5322) with MIME: text and
+# HTML bodies, attachments, encoded headers, and multipart trees.
+#
+# ```iyi
+# import std/mail::{Mail}
+#
+# msg = Mail::Message.new
+# msg.from = Mail::Address.new("jorg@example.com", "Jörg Müller")
+# msg.to << Mail::Address.new("ann@example.org")
+# msg.subject = "Grüße aus Köln"
+# msg.date = Mail.date(1792224000_i64, 120)
+# msg.text = "Hallo Ann,\nbis bald."
+# msg.html = "<p>Hallo Ann,</p>"
+# msg.attach("bericht.txt", "data")
+# wire = msg.to_s
+# wire.starts_with?("Date: Sat, 17 Oct 2026 10:00:00 +0200\r\n") # => true
+#
+# part = Mail.parse(wire).as(Mail::Part)
+# part.media_type                                         # => "multipart/mixed"
+# part.header("Subject")                                  # => "Grüße aus Köln"
+# part.addresses("From").as(Array(Mail::Address))[0].name # => "Jörg Müller"
+# part.find("text/plain").as(Mail::Part).text             # => "Hallo Ann,\nbis bald."
+# part.attachments.map(&.filename)                        # => ["bericht.txt"]
+# ```
+#
+# Nothing here reaches the network, the clock or the disk; std/smtp sends
+# what this builds. The names to reach for:
+#
+# * `Mail::Message`: a message to write. Set `from`, `to`, `cc`, `bcc`,
+#   `reply_to`, `subject`, `date`, `message_id`, `text`, `html`, and
+#   `attach` files; `to_s` writes it with CRLF line breaks.
+# * `Mail.parse`: reads a message into a `Mail::Part`, whose `header`,
+#   `addresses`, `body`, `text`, `parts`, `find` and `attachments` take it
+#   apart.
+# * `Mail::Address`: a mailbox, built from `user@example.com` and a name,
+#   or read with `Address.parse` and `Address.parse_list`.
+# * `Mail.date` and `Mail.parse_date`: the Date header from and to Unix
+#   seconds; the encodings `Mail.encode_base64`, `Mail.fold` and the rest.
+#
+# Building: a From and a Date are required (RFC 5322 section 3.6); the
+# Date is not taken from the clock and the Message-ID is not made up, so
+# set them: `msg.date = Mail.date(unix_seconds, offset_minutes)`. Text
+# alone is one `text/plain` part; text and HTML are
+# `multipart/alternative`, plain first; attachments put that and
+# themselves in a `multipart/mixed`. Text goes as `7bit` when it is ASCII
+# in lines of 78 or fewer, else as whichever of quoted-printable and
+# base64 is shorter; attachments go as base64. Line breaks in text become
+# CRLF. Headers are folded at 78 columns, and non-ASCII values are written
+# as RFC 2047 encoded-words, an attachment's non-ASCII file name as RFC
+# 2231 `filename*`. Bcc is never written into the message, only listed by
+# `recipients`. Boundaries come from a hash of the parts, so the same
+# message always builds to the same bytes.
+#
+# Reading: lines may end in CRLF or LF. `header` decodes encoded-words;
+# `body` undoes base64 and quoted-printable; `text` converts from the
+# charset (UTF-8, US-ASCII, ISO-8859-1, ISO-8859-15, windows-1252) to
+# UTF-8. `addresses` reads mailboxes and groups (a group's members, its
+# name dropped), quoted local parts, domain literals and RFC 6532 UTF-8;
+# comments are skipped and never taken for a name. Reading is forgiving
+# where RFC 2045 asks it to be: stray characters in base64 are skipped,
+# a lone `=` in quoted-printable is kept, an encoded-word that does not
+# decode is left as written, and an unreadable Content-Type is
+# `text/plain`.
+#
+# How it fails: what leaves a message's structure in doubt is a
+# `MailError` value from `Mail.parse`: a header line that is not a field,
+# a header section that begins with a folded line, a multipart with no
+# boundary or no closing line, parts nested deeper than 32. So is an
+# address list that is not one, a transfer encoding or charset that is
+# not read (from `body` and `text`), and a date that is not one. Building
+# panics on the caller's mistakes: a header value or name with a line
+# break, text that is not UTF-8, an address that is not one, a message
+# written with no From or Date.
+#
+# Not here: S/MIME and PGP, DKIM, `format=flowed`, other charsets, and
+# writing 8-bit bodies: everything written is 7-bit but an RFC 6532
+# address, which `Message#utf8?` reports so a sender can ask for SMTPUTF8.
+
+@[Unsafe("headers and bodies are encoded by reading the bytes of strings through raw pointers")]
+module std/mail
+
 # Internet mail messages (RFC 5322) with MIME (RFC 2045 to 2047, RFC
 # 2231): a message built from its parts, and a message read back into its
 # headers, its tree of parts and their decoded bodies, written in iyi.
@@ -104,28 +185,38 @@
 # five, and writing 8-bit bodies: everything this writes is 7-bit but for
 # an RFC 6532 address, which `Message#utf8?` names for SMTPUTF8.
 
-@[Unsafe("headers and bodies are encoded by reading the bytes of strings through raw pointers")]
-module std/mail
-
 import std/digest::{SHA1}
 import std/base64::{Base64}
 import std/mime::{MIME}
 import std/text
 
 # What a message, a header or an address is that it should not be, as a
-# value: `reason` says what; `message` says it is mail's.
+# value: `reason` says what; `message`, `to_s` and `inspect` say it with
+# `mail: ` in front.
+#
+# ```iyi
+# import std/mail::{Mail, MailError}
+#
+# err = Mail.parse("not a header\r\n\r\n").as(MailError)
+# err.reason  # => "line 1 of a header section is not a field: \"not a header\""
+# err.message # => "mail: line 1 of a header section is not a field: \"not a header\""
+# ```
 pub struct MailError
+  # What is wrong, without the `mail: ` prefix.
   getter reason : String
 
+  # An error saying *reason*.
   def initialize(@reason : String)
   end
 
+  # `mail: ` and the reason.
   def to_s : String
     "mail: " + @reason
   end
 end
 
 impl Error for MailError
+  # `mail: ` and the reason, as `to_s` gives it.
   def message : String
     "mail: " + @reason
   end
@@ -1560,6 +1651,22 @@ struct MailEntity
   end
 end
 
+# The module's functions: parsing a message, dates, header folding and
+# the transfer encodings; and the `Address`, `Message` and `Part` types.
+#
+# ```iyi
+# import std/mail::{Mail}
+#
+# Mail.date(0_i64)                                   # => "Thu, 01 Jan 1970 00:00:00 +0000"
+# Mail.parse_date("Sat, 17 Oct 2026 14:00:00 +0200") # => {1792238400, 120}
+# Mail.fold("Subject", "Grüße")                      # => "Subject: =?utf-8?b?R3LDvMOfZQ==?=\r\n"
+# Mail.decode_words("=?utf-8?q?Gr=C3=BC=C3=9Fe?=")   # => "Grüße"
+# Mail.encode_base64("hi")                           # => "aGk=\r\n"
+# Mail.decode_base64("aGk=")                         # => "hi"
+# Mail.encode_quoted_printable("café")               # => "caf=C3=A9"
+# Mail.decode_quoted_printable("caf=C3=A9")          # => "café"
+# Mail.decode_charset("caf\xe9", "iso-8859-1")       # => "café"
+# ```
 pub struct Mail
   # How deep parts may nest before a message is refused.
   MAX_DEPTH = 32
@@ -1697,11 +1804,25 @@ pub struct Mail
   end
 
   # A mailbox: an address and the name shown with it.
+  #
+  # ```iyi
+  # import std/mail::{Mail}
+  #
+  # a = Mail::Address.parse(%("Doe, John" <john@example.com>)).as(Mail::Address)
+  # a.name                                                                                               # => "Doe, John"
+  # a.local                                                                                              # => "john"
+  # a.domain                                                                                             # => "example.com"
+  # a.address                                                                                            # => "john@example.com"
+  # a.to_s                                                                                               # => "\"Doe, John\" <john@example.com>"
+  # Mail::Address.parse_list("a@x.org, Team: b@y.org, c@z.org;").as(Array(Mail::Address)).map(&.address) # => ["a@x.org", "b@y.org", "c@z.org"]
+  # Mail::Address.parse("nope").is_a?(Mail::Address)                                                     # => false
+  # ```
   class Address
     # The display name, decoded; "" when there is none.
     getter name : String
-    # The local part, unquoted, and the domain as written.
+    # The local part, unquoted.
     getter local : String
+    # The domain, as written.
     getter domain : String
 
     # *address* is an addr-spec: `user@example.com`, or
@@ -1746,6 +1867,7 @@ pub struct Mail
       !MailText.ascii?(@local) || !MailText.ascii?(@domain)
     end
 
+    # Whether *other* has the same name, local part and domain.
     def ==(other : Address) : Bool
       @name == other.name && @local == other.local && @domain == other.domain
     end
@@ -1766,11 +1888,33 @@ pub struct Mail
 
   # A message to be written: its addresses, subject, date and identifier,
   # its text and HTML, and its attachments.
+  #
+  # ```iyi
+  # import std/mail::{Mail}
+  #
+  # msg = Mail::Message.new
+  # msg.from = Mail::Address.new("me@example.com")
+  # msg.to << Mail::Address.new("ann@example.org")
+  # msg.bcc << Mail::Address.new("boss@example.org")
+  # msg.date = Mail.date(0_i64)
+  # msg.message_id = "1@example.com"
+  # msg.text = "hi"
+  # msg.message_id                                                   # => "<1@example.com>"
+  # msg.recipients                                                   # => ["ann@example.org", "boss@example.org"]
+  # msg.to_s.includes?("boss@")                                      # => false
+  # msg.to_s.ends_with?("Content-Transfer-Encoding: 7bit\r\n\r\nhi") # => true
+  # ```
   class Message
+    # The sender, required before the message is written.
     property from : Address? = nil
+    # The To recipients; add with `<<`.
     getter to : Array(Address) = [] of Address
+    # The Cc recipients; add with `<<`.
     getter cc : Array(Address) = [] of Address
+    # The Bcc recipients: sent to by std/smtp, never written into the
+    # message.
     getter bcc : Array(Address) = [] of Address
+    # The Reply-To addresses; add with `<<`.
     getter reply_to : Array(Address) = [] of Address
     @subject : String? = nil
     @date : String? = nil
@@ -1786,15 +1930,19 @@ pub struct Mail
     def initialize
     end
 
+    # The subject, nil until set.
     def subject : String?
       @subject
     end
 
+    # Sets the subject; any UTF-8 text, encoded when written. A line
+    # break in it is a panic.
     def subject=(value : String) : String
       MailText.check_field("Subject", value)
       @subject = value
     end
 
+    # The Date as it will be written, nil until set.
     def date : String?
       @date
     end
@@ -1807,6 +1955,7 @@ pub struct Mail
       @date = value
     end
 
+    # The Message-ID with its angle brackets, nil until set.
     def message_id : String?
       @message_id
     end
@@ -1828,19 +1977,24 @@ pub struct Mail
       @message_id = "<" + id + ">"
     end
 
+    # The plain-text body, nil until set.
     def text : String?
       @text
     end
 
+    # Sets the plain-text body; text that is not UTF-8 is a panic.
     def text=(value : String) : String
       raise "mail: the text is not UTF-8" unless MailText.utf8?(value)
       @text = value
     end
 
+    # The HTML body, nil until set.
     def html : String?
       @html
     end
 
+    # Sets the HTML body, sent beside the text as an alternative; HTML
+    # that is not UTF-8 is a panic.
     def html=(value : String) : String
       raise "mail: the HTML is not UTF-8" unless MailText.utf8?(value)
       @html = value
@@ -1919,6 +2073,7 @@ pub struct Mail
       head.to_s
     end
 
+    # A *name* header line listing *list*, folded and encoded.
     protected def self.addresses(name : String, list : Array(Address)) : String
       f = MailFolder.new(name)
       list.each_with_index do |a, i|
@@ -1951,6 +2106,7 @@ pub struct Mail
       Message.multipart("mixed", children)
     end
 
+    # A `text/*subtype*` part in UTF-8, its transfer encoding chosen.
     protected def self.text_part(subtype : String, text : String) : MailEntity
       canonical = MailText.crlf(text)
       encoding = "7bit"
@@ -1984,6 +2140,7 @@ pub struct Mail
       true
     end
 
+    # An attachment part: its type, disposition and base64 body.
     protected def self.attachment(filename : String, kind : String, data : String) : MailEntity
       type = MailFolder.new("Content-Type")
       kind.split(' ').each { |w| type.token(w) }
@@ -2070,6 +2227,20 @@ pub struct Mail
   # A message or one of its parts, as read: its header fields unfolded and
   # in order, and its body - a multipart's parts, a `message/rfc822`'s
   # message, or bytes in a transfer encoding.
+  #
+  # ```iyi
+  # import std/mail::{Mail}
+  #
+  # raw = "Content-Type: text/plain; charset=iso-8859-1\r\n" +
+  #       "Content-Transfer-Encoding: quoted-printable\r\n\r\ncaf=E9"
+  # part = Mail.parse(raw).as(Mail::Part)
+  # part.charset           # => "iso-8859-1"
+  # part.transfer_encoding # => "quoted-printable"
+  # part.body              # => "caf\xE9"
+  # part.text              # => "café"
+  # part.multipart?        # => false
+  # part.attachment?       # => false
+  # ```
   class Part
     # Each field's name as written and its value unfolded, whitespace at
     # either end dropped, nothing decoded.
@@ -2084,13 +2255,17 @@ pub struct Mail
     @body_at : Int32
     @body_end : Int32
 
+    # A part as `Mail.parse` reads it; not for a caller to build.
     def initialize(@source : String, @headers : Array({String, String}), @media_type : String, @params : Hash(String, String), @body_at : Int32, @body_end : Int32, @parts : Array(Part))
     end
 
+    # A message read from *text*, as `Mail.parse` reads it.
     def self.parse(text : String) : Part | MailError
       Part.read(text, 0, text.bytesize, 0, "text/plain")
     end
 
+    # The part between *start* and *stop* of *source*, at nesting *depth*,
+    # *default_type* its type when it names none.
     protected def self.read(source : String, start : Int32, stop : Int32, depth : Int32, default_type : String) : Part | MailError
       return MailError.new("parts are nested deeper than #{MAX_DEPTH}") if depth > MAX_DEPTH
       p = source.to_unsafe
@@ -2178,6 +2353,7 @@ pub struct Mail
       Part.new(source, headers, media, params, body_at, stop, parts)
     end
 
+    # *value* without the whitespace at either end.
     protected def self.trim(value : String) : String
       p = value.to_unsafe
       a = 0
@@ -2191,6 +2367,8 @@ pub struct Mail
       a == 0 && b == value.bytesize ? value : MailText.cut(value, a, b)
     end
 
+    # The value of the first of *headers* whose name in lower case is
+    # *lower*, or nil.
     protected def self.first(headers : Array({String, String}), lower : String) : String?
       headers.each do |pair|
         return pair[1] if pair[0].downcase == lower
@@ -2245,6 +2423,7 @@ pub struct Mail
       MailError.new("a #{media} body ends before its closing line --#{boundary}--")
     end
 
+    # Whether the *size* bytes at *a* and *b* are equal.
     protected def self.prefix?(a : Pointer(UInt8), b : Pointer(UInt8), size : Int32) : Bool
       k = 0
       while k < size
@@ -2275,6 +2454,7 @@ pub struct Mail
       Part.first(@headers, name.downcase)
     end
 
+    # The Subject, decoded, or nil.
     def subject : String?
       header("Subject")
     end
@@ -2325,10 +2505,12 @@ pub struct Mail
       @params["name"]?
     end
 
+    # Whether the part's disposition is `attachment`.
     def attachment? : Bool
       disposition == "attachment"
     end
 
+    # Whether the part is a `multipart/*`, its pieces in `parts`.
     def multipart? : Bool
       @media_type.starts_with?("multipart/")
     end

@@ -1,15 +1,25 @@
-# `std/parallel`: data parallelism as a library - SPEC.md III.4.14.
+# Data parallelism: `map`, `each`, `sum` and `reduce` over a list, an array
+# or a range, run in chunks on every core.
 #
-#     import std/parallel
+# ```iyi
+# import std/parallel
 #
-#     squares = (0...1000).map_parallel { |i| i * i }      # order kept
-#     total = words.sum_parallel { |w| w.size }            # an Array, copied once
-#     failed = jobs.each_parallel { |job| job.run }        # nil, or the first error
+# squares = (0...1000).map_parallel { |i| i * i }
+# squares[999] # => 998001
+# words = ["one", "three", "five"]
+# words.sum_parallel { |w| w.size }           # => 12
+# (1..10).reduce_parallel(0) { |a, b| a + b } # => 55
+# (0...5).each_parallel { |i| i * 2 }         # => nil
+# ```
+#
+# The answers do not depend on how many workers ran or in which order the
+# chunks finished: `map_parallel` keeps the elements' order, and the sums
+# and folds combine the chunks in order.
 #
 # `each_parallel`, `map_parallel`, `sum_parallel` and `reduce_parallel` on
 # a `List(T)` (std/list), an `Array(T)` and an integer `Range`: the
 # elements are cut into chunks, and as many parallel tasks as the pool
-# has workers (`g.spawn(unit: :new)`, III.4.13) take the chunks one at a
+# has workers (`g.spawn(unit: :new)`) take the chunks one at a
 # time from a shared count until none is left, so a worker that finishes
 # early takes more. The caller waits in the tasks' group, so a caller on
 # a worker - inside a parallel task, or inside another `map_parallel` -
@@ -18,7 +28,12 @@
 # What the compiler asks, at the call: the block may capture only `Share`
 # values, as `spawn(unit: :new)`'s block may, and what the method hands the
 # block - the elements - must be `Share` too, since chunks on several
-# workers read them at once (`@[Share(elements: ...)]`). The sequence the
+# workers read them at once. A block that needs to count or collect across
+# elements captures an `Atomic` or a `Mutex`, which are `Share`; anything
+# else does not compile. The block runs on several threads at once, in no
+# particular order: write it so that no element's result depends on
+# another's. When the call returns, every element's block has finished
+# and everything the blocks wrote is visible to the caller. The sequence the
 # chunks read must not change under them either: a `List` and a range
 # cannot, and an `Array` is copied into a `List` first, the price `List`
 # already names for an array nobody else may write while tasks read it.
@@ -48,40 +63,89 @@
 # pool would have one worker (`IYI_WORKERS=1`), when there is one chunk,
 # and in a build under `-Dgc_none` or `-Dgc_boehm`, which has no threads.
 # The answers are the same.
+#
+# *grain* (every verb's optional first argument) is the number of elements
+# in a chunk; 0, the default, cuts eight chunks a worker. Raise it when
+# each element's work is tiny, so that a chunk is worth a task.
 
 module std/parallel
+
+# `std/parallel`: data parallelism as a library - SPEC.md III.4.14.
+# The tasks are `g.spawn(unit: :new)`'s, III.4.13.
 
 import std/list::{List}
 import std/shared_proc::{SharedProc}
 
 # The four verbs, on whatever can say how many elements it has and give
 # the sequence the chunks read (`ParallelRun.source`).
+#
+# Implemented for `List(T)`, `Array(T)` and an `Int32` or `Int64` `Range`.
+#
+# ```iyi
+# import std/parallel
+#
+# [3, 1, 2].map_parallel { |n| n * 10 } # => [30, 10, 20]
+# ```
 pub trait Parallel
+  # The element type the block is handed.
   type Elem
 
   # The block on every element, in chunks the pool's tasks take one at a
   # time; nil, or the error the block answered for the lowest index that
   # answered one. A chunk is *grain* elements; 0 cuts `PIECES` chunks a
   # worker. The same for the three below.
+  #
+  # An answer is an error when it is an `Error` value; any other answer is
+  # dropped. No element after the first failing one is started, and every
+  # element before it is run.
+  #
+  # ```iyi
+  # import std/parallel
+  #
+  # (1..100).each_parallel { |i| i * i } # => nil
+  # ```
   @[Share(elements: "Make the elements Share - every field assigned only in `initialize`, what changes behind a `Mutex` (std/mutex) - or use `each`, which stays on one thread")]
   def each_parallel(grain : Int32 = 0, &block : Elem -> R) : R? forall R
     ParallelRun.each(ParallelRun.source(self), grain, SharedProc(Elem, R).of(&block))
   end
 
   # `map`'s answer, computed in chunks on the pool, in the elements' order.
+  #
+  # ```iyi
+  # import std/parallel
+  #
+  # (1..4).map_parallel(grain: 2) { |i| i.to_s } # => ["1", "2", "3", "4"]
+  # ```
   @[Share(elements: "Make the elements Share - every field assigned only in `initialize`, what changes behind a `Mutex` (std/mutex) - or use `map`, which stays on one thread")]
   def map_parallel(grain : Int32 = 0, &block : Elem -> U) : Array(U) forall U
     ParallelRun.map(ParallelRun.source(self), grain, SharedProc(Elem, U).of(&block))
   end
 
   # The sum of what the block answers for each element, and its type's
-  # zero when there are none.
+  # zero when there are none. Chunks are added in order; a `Float64` sum
+  # may differ from `sum`'s in its last bits, and depends on the number of
+  # workers.
+  #
+  # ```iyi
+  # import std/parallel
+  #
+  # (1..100).sum_parallel { |i| i } # => 5050
+  # ```
   @[Share(elements: "Make the elements Share - every field assigned only in `initialize`, what changes behind a `Mutex` (std/mutex) - or use `sum`, which stays on one thread")]
   def sum_parallel(grain : Int32 = 0, &block : Elem -> U) : U forall U
     ParallelRun.sum(ParallelRun.source(self), grain, SharedProc(Elem, U).of(&block))
   end
 
   # The elements folded with the block from *identity*, a chunk at a time.
+  # The block must be associative and *identity* its identity (0 for `+`,
+  # 1 for `*`): each chunk starts from *identity*, and the chunks' answers
+  # are folded in order.
+  #
+  # ```iyi
+  # import std/parallel
+  #
+  # [4, 9, 2].reduce_parallel(0) { |a, b| a > b ? a : b } # => 9
+  # ```
   @[Share(elements: "Make the elements Share - every field assigned only in `initialize`, what changes behind a `Mutex` (std/mutex) - or use `reduce`, which stays on one thread")]
   def reduce_parallel(identity : Elem, grain : Int32 = 0, &block : Elem, Elem -> Elem) : Elem
     ParallelRun.reduce(ParallelRun.source(self), identity, grain, SharedProc({Elem, Elem}, Elem).of { |pair| block.call(pair[0], pair[1]) })
@@ -101,6 +165,10 @@ impl Parallel for Range(B, E) forall B, E
 end
 
 # :nodoc: - the engine the verbs share.
+
+# The engine under the `Parallel` verbs: how the elements are cut and
+# handed to tasks. Call the verbs instead; these are public only so that
+# the verbs' code, which is expanded in the caller, can reach them.
 pub class ParallelRun
   # Chunks a worker when the program names no grain. On macOS 26.6, an
   # M2 Pro with 10 cores (the user's machine), ten workers summing
@@ -111,41 +179,51 @@ pub class ParallelRun
   # III.4.14 has the table.
   PIECES = 8
 
-  # The sequence the chunks read, which nothing may write while they do.
+  # The sequence the chunks read, which nothing may write while they do:
+  # *list* itself.
   def self.source(list : List(T)) : List(T) forall T
     list
   end
 
+  # The sequence the chunks read: a `List` copy of *array*, so that nothing
+  # writes it while they do.
   def self.source(array : Array(T)) : List(T) forall T
     List.new(array)
   end
 
+  # The sequence the chunks read: *range* itself.
   def self.source(range : Range(Int32, Int32)) : Range(Int32, Int32)
     range
   end
 
+  # The sequence the chunks read: *range* itself.
   def self.source(range : Range(Int64, Int64)) : Range(Int64, Int64)
     range
   end
 
+  # The number of elements in *list*.
   def self.size(list : List(T)) : Int64 forall T
     list.size.to_i64
   end
 
+  # The number of integers in *range*; 0 when it is empty or backwards.
   def self.size(range : Range(B, E)) : Int64 forall B, E
     span = range.end.to_i64 - range.begin.to_i64
     span = span + 1_i64 unless range.exclusive?
     span < 0_i64 ? 0_i64 : span
   end
 
+  # The element of *list* at *index*.
   def self.fetch(list : List(T), index : Int64) : T forall T
     list.at(index.to_i32)
   end
 
+  # The *index*-th integer of *range*, counted from its start.
   def self.fetch(range : Range(Int32, Int32), index : Int64) : Int32
     range.begin + index.to_i32
   end
 
+  # The *index*-th integer of *range*, counted from its start.
   def self.fetch(range : Range(Int64, Int64), index : Int64) : Int64
     range.begin + index
   end
@@ -182,6 +260,8 @@ pub class ParallelRun
 
   # ---- map -----------------------------------------------------------------
 
+  # `map_parallel` over *source*: plans the chunks, runs them on tasks or
+  # here, and joins the pieces in order.
   def self.map(source : S, grain : Int32, work : SharedProc(T, U)) : Array(U) forall S, T, U
     size = ParallelRun.size(source)
     cut = plan(size, grain)
@@ -201,6 +281,8 @@ pub class ParallelRun
     {% end %}
   end
 
+  # `map_parallel` run on the caller, element after element, checking for
+  # cancellation at each chunk's start.
   def self.map_here(source : S, size : Int64, chunk : Int64, work : SharedProc(T, U)) : Array(U) forall S, T, U
     result = Array(U).new(size.to_i32)
     index = 0_i64
@@ -248,6 +330,8 @@ pub class ParallelRun
 
   # ---- each ----------------------------------------------------------------
 
+  # `each_parallel` over *source*: plans the chunks, runs them on tasks or
+  # here, and answers the error at the lowest failing index, or nil.
   def self.each(source : S, grain : Int32, work : SharedProc(T, R)) : R? forall S, T, R
     size = ParallelRun.size(source)
     cut = plan(size, grain)
@@ -273,6 +357,7 @@ pub class ParallelRun
     {% end %}
   end
 
+  # `each_parallel` run on the caller, stopping at the first error.
   def self.each_here(source : S, size : Int64, chunk : Int64, work : SharedProc(T, R)) : R? forall S, T, R
     index = 0_i64
     while index < size
@@ -339,6 +424,8 @@ pub class ParallelRun
 
   # ---- sum -----------------------------------------------------------------
 
+  # `sum_parallel` over *source*: the chunks' sums, added in chunk order;
+  # the type's zero when *source* is empty.
   def self.sum(source : S, grain : Int32, work : SharedProc(T, U)) : U forall S, T, U
     size = ParallelRun.size(source)
     return U.zero if size == 0_i64
@@ -363,6 +450,7 @@ pub class ParallelRun
     {% end %}
   end
 
+  # `sum_parallel` run on the caller, element after element.
   def self.sum_here(source : S, size : Int64, chunk : Int64, work : SharedProc(T, U)) : U forall S, T, U
     total = work.call(ParallelRun.fetch(source, 0_i64))
     index = 1_i64
@@ -375,6 +463,8 @@ pub class ParallelRun
   end
 
   {% if !flag?(:gc_none) && !flag?(:gc_boehm) %}
+    # The tasks for `sum`, each taking chunks until none is left and
+    # answering each chunk's sum by chunk number.
     def self.sum_tasks(source : S, size : Int64, chunk : Int64, chunks : Int64, tasks : Int32, work : SharedProc(T, U)) : Array(IyiTask(Array({Int64, U}))) forall S, T, U
       taken = Atomic(Int64).new(0_i64)
       handles = group do |g|
@@ -408,6 +498,8 @@ pub class ParallelRun
 
   # ---- reduce --------------------------------------------------------------
 
+  # `reduce_parallel` over *source*: each chunk folded from *identity*, the
+  # chunks' answers folded in order.
   def self.reduce(source : S, identity : T, grain : Int32, work : SharedProc({T, T}, T)) : T forall S, T
     size = ParallelRun.size(source)
     cut = plan(size, grain)
@@ -427,6 +519,7 @@ pub class ParallelRun
     {% end %}
   end
 
+  # `reduce_parallel` run on the caller, element after element.
   def self.reduce_here(source : S, identity : T, size : Int64, chunk : Int64, work : SharedProc({T, T}, T)) : T forall S, T
     total = identity
     index = 0_i64
@@ -439,6 +532,8 @@ pub class ParallelRun
   end
 
   {% if !flag?(:gc_none) && !flag?(:gc_boehm) %}
+    # The tasks for `reduce`, each taking chunks until none is left and
+    # answering each chunk's fold by chunk number.
     def self.reduce_tasks(source : S, identity : T, size : Int64, chunk : Int64, chunks : Int64, tasks : Int32, work : SharedProc({T, T}, T)) : Array(IyiTask(Array({Int64, T}))) forall S, T
       taken = Atomic(Int64).new(0_i64)
       handles = group do |g|

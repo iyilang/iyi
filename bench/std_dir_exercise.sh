@@ -270,6 +270,8 @@ case "$(uname -s)" in
       stream.as(Void*)
     end
 
+    # The next `linux_dirent64` record of the stream *dirp*, its name at byte
+    # 19, or a null pointer at the end or on an error.
     def self.readdir(dirp : Void*) : Void*
       words = dirp.as(Int64*)
       records = dirp.as(UInt8*) + HEAD' '      stream = Pointer(UInt8).malloc((HEAD + 8_i64).to_u64)
@@ -281,6 +283,8 @@ case "$(uname -s)" in
       stream.as(Void*)
     end
 
+    # The next `linux_dirent64` record of the stream *dirp*, its name at byte
+    # 19, or a null pointer at the end or on an error.
     def self.readdir(dirp : Void*) : Void*
       words = dirp.as(Int64*)
       records = Pointer(UInt8).new(words[3].to_u64)' 'across\|written over' ;;

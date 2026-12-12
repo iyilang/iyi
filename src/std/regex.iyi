@@ -1,4 +1,37 @@
-# Regular expressions, RE2's contract, written in iyi.
+# Regular expressions with RE2's syntax and guarantee: matching in time
+# linear in the text, written in iyi.
+#
+# ```iyi
+# import std/regex::{Regex}
+#
+# date = Regex.new("(?<y>\\d{4})-(?<m>\\d\\d)-(?<d>\\d\\d)")
+# m = date.match("due 2026-12-08, paid") || raise "no match"
+# m[0]                                                              # => "2026-12-08"
+# m["m"]                                                            # => "12"
+# m.byte_begin(0)                                                   # => 4
+# date.match?("2026-12-08")                                         # => true
+# date.find("none")                                                 # => nil
+# "2026-12-08".gsub(date, "\\k<d>/\\k<m>/\\k<y>")                   # => "08/12/2026"
+# Regex.new("\\s*,\\s*").split("a , b,c")                           # => ["a", "b", "c"]
+# Regex.new("\\d+").scan("1 22 333")                                # => ["1", "22", "333"]
+# "Hello" =~ Regex.new("l+")                                        # => 2
+# Regex.new("colou?r", Regex::Options::IGNORE_CASE).match?("COLOR") # => true
+# ```
+#
+# * `Regex.new` (or `compile`, or a literal `/a+b/i`): compile a pattern;
+#   `Regex.escape` and `Regex.union` build one from text;
+# * `match?` (the whole text), `===` (anywhere), `find`, `=~`, `match`,
+#   `match_at`: one match;
+# * `scan`, `each_match`, `split`, `replace`: every match;
+# * `Regex::MatchData`: a match's groups, by number or name, and where
+#   they are;
+# * on `String`: `match`, `=~`, `index`, `matches?`, `sub`, `gsub` (with
+#   `\1` and `\k<name>` in the replacement), `scan`.
+#
+# A pattern this engine does not take panics at `Regex.new` with a
+# sentence saying why; a literal is compiled once, when the program
+# starts. A failed match is nil, never an error. Asking a match for a
+# group it does not have panics; `[]?` answers nil instead.
 #
 # Linear time: a Thompson NFA run as a Pike VM, one pass over the text
 # with a thread list in priority order, so a search costs the text's
@@ -17,7 +50,7 @@
 # `é` or `中`. A byte that begins no character is one U+FFFD, as
 # `String#each_char` reads it. Positions stay byte offsets, as everywhere
 # in iyi: `find`, `=~`, `index` and `MatchData#byte_begin` answer bytes,
-# and `MatchData#begin` the character index the other library answers.
+# and `MatchData#begin` the character index Crystal answers.
 #
 # The surface is RE2's: `.`, `^` `$` `\A` `\z`, `\b` `\B`, `\d` `\w` `\s`
 # and their negations (ASCII, as in RE2: `\w` is `[0-9A-Za-z_]` and `\b`
@@ -31,7 +64,7 @@
 # and `$` at each line), `s` (`.` takes a newline), `U` (greedy and lazy
 # swap) and `x` (whitespace and `#` comments are not the pattern), inline
 # as `(?i)` and `(?i-s)` or scoped as `(?i:..)`. `Options` gives a whole
-# pattern its flags; `MULTILINE` is the other library's, `m` and `s` at
+# pattern its flags; `MULTILINE` is Crystal's, `m` and `s` at
 # once, and `MULTILINE_ONLY` and `DOTALL` are each half.
 #
 # `match?` is the whole string; `find` the first match; `match` its
@@ -280,16 +313,27 @@ class RxRuns
   end
 end
 
+# A compiled pattern. Immutable, so one value may be matched from several
+# threads at once. `==` compares the source text and the flags.
+#
+# ```iyi
+# import std/regex::{Regex}
+#
+# word = Regex.new("\\b\\w")
+# word.replace("hello big world") { |w| w.upcase } # => "Hello Big World"
+# word.source                                      # => "\\b\\w"
+# word.inspect                                     # => "/\\b\\w/"
+# ```
 pub struct Regex
   # The flags a whole pattern is compiled with, combined with `|`. The
-  # numbers are the other library's, which is what lets a literal's flags
+  # numbers are Crystal's, which is what lets a literal's flags
   # (`/a/i`, `/a/mx`) reach this type unchanged.
   @[Flags]
   pub enum Options
     # `i`: letters match in either case, by Unicode simple case folding.
     IGNORE_CASE = 1
 
-    # `m` as the other library means it: `^` and `$` at every line, and `.`
+    # `m` as Crystal means it: `^` and `$` at every line, and `.`
     # takes a newline too. The pattern's own `(?m)` is only the first half,
     # as in RE2 and PCRE; `(?ms)` is both.
     MULTILINE = 6
@@ -310,6 +354,19 @@ pub struct Regex
   # ended, in bytes. A group that took no part in the match - the second
   # of `(a)|(b)` when `a` matched, `(x)?` when `x` did not - has no span,
   # and `[]?` answers nil for it.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # m = Regex.new("(a)|(?<b>b)").match("xb") || raise "no match"
+  # m[1]?            # => nil
+  # m["b"]           # => "b"
+  # m.pre_match      # => "x"
+  # m.to_a           # => ["b", nil, "b"]
+  # m.captures       # => [nil]
+  # m.named_captures # => {"b" => "b"}
+  # m.inspect        # => "Regex::MatchData(\"b\" 1:nil b:\"b\")"
+  # ```
   pub class MatchData
     @regex : Regex
     @string : String
@@ -317,6 +374,9 @@ pub struct Regex
     # not take part.
     @slots : Array(Int32)
 
+    # A match of *regex* in *string*, with *slots* holding two byte
+    # offsets a group, group 0 first, -1 for a group that took no part.
+    # `Regex#match` makes these; a program has no need to.
     def initialize(@regex : Regex, @string : String, @slots : Array(Int32))
     end
 
@@ -351,7 +411,7 @@ pub struct Regex
       @slots[2 * matched_group(n) + 1]
     end
 
-    # Where group *n* begins, in characters, as the other library counts:
+    # Where group *n* begins, in characters, as Crystal counts:
     # `"クリスタル".match(/リ(ス)/).begin(0)` is 1 where `byte_begin` is 3.
     def begin(n : Int32 = 0) : Int32
       @string[0, byte_begin(n)].size
@@ -407,7 +467,7 @@ pub struct Regex
     end
 
     # What each unnamed group matched, in order, nil for one that took no
-    # part; the named ones are `named_captures`, as in the other library.
+    # part; the named ones are `named_captures`, as in Crystal.
     def captures : Array(String?)
       found = [] of String?
       n = 1
@@ -447,7 +507,7 @@ pub struct Regex
       self[0]
     end
 
-    # `Regex::MatchData("ab" 1:"a" name:"b")`, as the other library writes it.
+    # `Regex::MatchData("ab" 1:"a" name:"b")`, as Crystal writes it.
     def inspect : String
       String.build do |io|
         io << "Regex::MatchData("
@@ -475,9 +535,16 @@ pub struct Regex
 
     # *replacement* with its references filled from this match: `\0` to
     # `\9` are groups, `\k<name>` a named one, `\\` one backslash, and any
-    # other `\` is itself - how the other library reads the replacement
+    # other `\` is itself - how Crystal reads the replacement
     # `String#sub` and `gsub` are given. A group that took no part is
     # empty; a name the pattern does not have panics.
+    #
+    # ```iyi
+    # import std/regex::{Regex}
+    #
+    # m = Regex.new("(\\w+)@(?<host>\\w+)").match("me@home") || raise "no match"
+    # m.expand("\\k<host>: \\1 \\\\ \\q") # => "home: me \\ \\q"
+    # ```
     def expand(replacement : String) : String
       src = replacement.to_unsafe
       n = replacement.bytesize
@@ -547,6 +614,8 @@ pub struct Regex
   # is first and has none.
   @names : List(String?)
 
+  # A pattern from its compiled parts. `Regex.new` and `compile` make
+  # these; a program has no need to.
   def initialize(@nfa : RxNfa, @literal : String?, @runs : RxRuns?, @source : String, @options : Options, @names : List(String?))
   end
 
@@ -556,6 +625,17 @@ pub struct Regex
   # change what that text means, is the machine's alone. So is one holding
   # U+FFFD: the machine reads a byte that begins no character as that
   # character, and comparing bytes would find only its three-byte spelling.
+
+  # Compiles *pattern* with *options*. A pattern this engine does not take
+  # (lookaround, a backreference, an unclosed group, a bad escape and the
+  # rest) panics with the reason.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # Regex.compile("a.c", Regex::Options::DOTALL).match?("a\nc") # => true
+  # Regex.compile("(?x) a b  # spaced").match?("ab")            # => true
+  # ```
   def self.compile(pattern : String, options : Options = Options::None) : Regex
     compiler = RxCompiler.new(pattern, options)
     nfa = compiler.compile
@@ -565,7 +645,7 @@ pub struct Regex
     new(nfa, literal, runs, pattern, options, List(String?).new(compiler.names))
   end
 
-  # The other library's name for `compile`.
+  # Crystal's name for `compile`.
   def self.new(pattern : String, options : Options = Options::None) : Regex
     compile(pattern, options)
   end
@@ -573,6 +653,12 @@ pub struct Regex
   # *text* with every character a pattern would read as an operator
   # escaped, so `Regex.compile(Regex.escape(text))` matches *text* and
   # nothing else - with `x` too, whose whitespace and `#` are escaped.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # Regex.escape("1+1=2?") # => "1\\+1\\=2\\?"
+  # ```
   def self.escape(text : String) : String
     special = " .\\+*?[^]$(){}=!<>|:-#/\t\n\v\f\r"
     String.build(text.bytesize) do |io|
@@ -597,12 +683,25 @@ pub struct Regex
   # `Regex` with its flags kept to itself (`(?i-msx:...)`, its `to_s`).
   # The groups of every pattern after the first are numbered after the
   # groups before them.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # Regex.union(["a.b", "c"]).source # => "a\\.b|c"
+  # ```
   def self.union(patterns : Array(T)) : Regex forall T
     parts = [] of String
     patterns.each { |pattern| parts << union_part(pattern) }
     compile(parts.join("|"))
   end
 
+  # `union` with the patterns as arguments.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # Regex.union("x", Regex.new("y+", Regex::Options::IGNORE_CASE)).match?("YY") # => true
+  # ```
   def self.union(*patterns : String | Regex) : Regex
     parts = [] of String
     i = 0
@@ -621,7 +720,7 @@ pub struct Regex
     escape(pattern)
   end
 
-  # The pattern as written, the other library's `Regex#source`: what a
+  # The pattern as written, Crystal's `Regex#source`: what a
   # literal was compiled from, for a program that prints its patterns.
   def source : String
     @source
@@ -732,7 +831,7 @@ pub struct Regex
     pattern
   end
 
-  # Whether the pattern spans the whole of *text*. The other library's
+  # Whether the pattern spans the whole of *text*. Crystal's
   # `match?` asks whether it occurs anywhere, which is `===` and
   # `String#matches?` here.
   def match?(text : String) : Bool
@@ -745,6 +844,13 @@ pub struct Regex
     !@nfa.full(text).nil?
   end
 
+  # The text of the first match, or nil.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # Regex.new("[aeiou]+").find("strength") # => "e"
+  # ```
   def find(text : String) : String?
     span = search(text, 0)
     return nil unless span
@@ -775,7 +881,7 @@ pub struct Regex
   end
 
   # The match that begins exactly at byte *pos*, with its groups, or nil:
-  # the other library's `match_at_byte_index` with `MatchOptions::ANCHORED`,
+  # Crystal's `match_at_byte_index` with `MatchOptions::ANCHORED`,
   # Python's `pattern.match(text, pos)`, what a scanner asks at its
   # offset. As there, the text before *pos* is still the text: `^` and
   # `\A` mean its start, not *pos*, and `\b` sees the byte before *pos*.
@@ -787,8 +893,8 @@ pub struct Regex
     slots ? MatchData.new(self, text, slots) : nil
   end
 
-  # Where the first match begins, in bytes, or nil. It sets nothing: the
-  # other library's `=~` also fills `$~`, which iyi does not have, and a
+  # Where the first match begins, in bytes, or nil. It sets nothing:
+  # Crystal's `=~` also fills `$~`, which iyi does not have, and a
   # program that wants the groups asks `match`.
   def =~(text : String) : Int32?
     byte_index(text)
@@ -822,12 +928,29 @@ pub struct Regex
     text.byte_index(literal, from)
   end
 
+  # The text of every non-overlapping match, leftmost first. An empty
+  # match takes no text, so the search moves on a character.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # Regex.new("o+").scan("foo boo") # => ["oo", "oo"]
+  # Regex.new("x*").scan("ab")      # => ["", "", ""]
+  # ```
   def scan(text : String) : Array(String)
     found = [] of String
     each_span(text) { |a, b| found << text[a, b - a] }
     found
   end
 
+  # The pieces of *text* between the matches, empty pieces kept, so a
+  # text with n matches gives n + 1 pieces.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # Regex.new(",").split("a,,b,") # => ["a", "", "b", ""]
+  # ```
   def split(text : String) : Array(String)
     pieces = [] of String
     last = 0
@@ -843,12 +966,21 @@ pub struct Regex
   # the text so far at each match, and eleven substitutions over a 60 MB
   # sequence with a million matches each did not finish. The replacement
   # is taken as written; `String#gsub` is the one that reads `\1` in it.
+
+  # Every match replaced by *replacement*, taken as written: `\1` in it is
+  # two characters. `String#gsub` is the form that reads references.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # Regex.new("\\d").replace("a1b22", "#") # => "a#b##"
+  # ```
   def replace(text : String, replacement : String) : String
     replace(text) { |match| replacement }
   end
 
   # Every match replaced by what the block answers for it — the per-match
-  # substitution (`gsub(pattern, hash)` in the other library) that a fixed
+  # substitution (`gsub(pattern, hash)` in Crystal) that a fixed
   # replacement cannot say.
   def replace(text : String, & : String -> String) : String
     last = 0
@@ -2310,33 +2442,59 @@ class RxCompiler
   end
 end
 
-# The other library's spellings on the text side. `text.match(pattern)`,
+# Crystal's spellings on the text side. `text.match(pattern)`,
 # `text =~ pattern` and `text.index(pattern)` ask `Regex`; `sub` and `gsub`
 # replace the first and every match, a string replacement read for `\1`
 # and `\k<name>` and a block given the matched text and its groups;
-# `scan` answers each match with its groups, as the other library's does -
+# `scan` answers each match with its groups, as Crystal's does -
 # `Regex#scan` answers the matched texts alone, and which a program meant
 # is said by which side it starts from. `text.matches?(pattern)` asks
-# whether the pattern occurs anywhere, as the other library's `match?`
+# whether the pattern occurs anywhere, as Crystal's `match?`
 # does - `Regex#match?` asks whether it spans the whole text, and is a
 # different question. Positions are bytes, as every iyi `index` is.
 class ::String
+  # `pattern.match(self, pos)`: the first match at or after byte *pos*.
   def match(pattern : Std::Regex::Regex, pos : Int32 = 0) : Std::Regex::Regex::MatchData?
     pattern.match(self, pos)
   end
 
+  # Where the first match of *pattern* begins, in bytes, or nil.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # "a1" =~ Regex.new("\\d") # => 1
+  # ```
   def =~(pattern : Std::Regex::Regex) : Int32?
     pattern.byte_index(self)
   end
 
+  # Where the first match at or after byte *offset* begins, in bytes, or
+  # nil.
   def index(pattern : Std::Regex::Regex, offset : Int32 = 0) : Int32?
     pattern.byte_index(self, offset)
   end
 
+  # This string with the first match replaced by *replacement*, read for
+  # `\0`-`\9`, `\k<name>` and `\\` as `MatchData#expand` reads it.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # "a-b-c".sub(Regex.new("(\\w)-"), "\\1+") # => "a+b-c"
+  # ```
   def sub(pattern : Std::Regex::Regex, replacement : String) : String
     sub(pattern) { |text, match| match.expand(replacement) }
   end
 
+  # This string with the first match replaced by what the block answers,
+  # given the matched text and the match.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # "x=3".sub(Regex.new("\\d")) { |t, m| (t.to_i * 2).to_s } # => "x=6"
+  # ```
   def sub(pattern : Std::Regex::Regex, & : String, Std::Regex::Regex::MatchData -> String) : String
     match = pattern.match(self)
     return self unless match
@@ -2349,11 +2507,27 @@ class ::String
     end
   end
 
+  # This string with every match replaced by *replacement*, read for
+  # references as `sub` reads it.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # "john smith".gsub(Regex.new("(\\w)(\\w*)"), "\\1.") # => "j. s."
+  # ```
   def gsub(pattern : Std::Regex::Regex, replacement : String) : String
     return pattern.replace(self, replacement) unless replacement.includes?("\\")
     gsub(pattern) { |text, match| match.expand(replacement) }
   end
 
+  # This string with every match replaced by what the block answers,
+  # given the matched text and the match.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # "a1b2".gsub(Regex.new("\\d")) { |t, m| "<#{t}>" } # => "a<1>b<2>"
+  # ```
   def gsub(pattern : Std::Regex::Regex, & : String, Std::Regex::Regex::MatchData -> String) : String
     last = 0
     String.build(bytesize) do |io|
@@ -2368,22 +2542,39 @@ class ::String
   end
 
   # Each match replaced by its entry in *table*; a match the table has no
-  # entry for is dropped, as the other library drops it.
+  # entry for is dropped, as Crystal drops it.
   def gsub(pattern : Std::Regex::Regex, table : Hash(String, String)) : String
     pattern.replace(self) { |match| table[match]? || "" }
   end
 
+  # Every match with its groups; `Regex#scan` answers the texts alone.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # "k=1 j=2".scan(Regex.new("(\\w)=(\\d)")).map { |m| m[2] } # => ["1", "2"]
+  # ```
   def scan(pattern : Std::Regex::Regex) : Array(Std::Regex::Regex::MatchData)
     found = [] of Std::Regex::Regex::MatchData
     pattern.each_match(self) { |match| found << match }
     found
   end
 
+  # Yields every match with its groups, and answers this string.
   def scan(pattern : Std::Regex::Regex, & : Std::Regex::Regex::MatchData -> Nil) : String
     pattern.each_match(self) { |match| yield match }
     self
   end
 
+  # Whether *pattern* occurs anywhere in this string. `Regex#match?` asks
+  # whether it spans the whole of it.
+  #
+  # ```iyi
+  # import std/regex::{Regex}
+  #
+  # "abc".matches?(Regex.new("b")) # => true
+  # Regex.new("b").match?("abc")   # => false
+  # ```
   def matches?(pattern : Std::Regex::Regex) : Bool
     !pattern.find(self).nil?
   end

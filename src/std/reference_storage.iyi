@@ -6,11 +6,45 @@
 #
 # WARNING: `ReferenceStorage` is for manual memory management, such as
 # allocating an instance on the stack or with a custom arena allocator.
+#
+# ```iyi
+# @[Unsafe("the point lives in stack storage this block owns")]
+# import std/reference_storage::{ReferenceStorage}
+#
+# class Point
+#   getter x : Int32
+#   getter y : Int32
+#
+#   def initialize(@x : Int32, @y : Int32)
+#   end
+# end
+#
+# storage = uninitialized ReferenceStorage(Point)
+# point = Point.unsafe_construct(pointerof(storage), 3, 4)
+# point.x                # => 3
+# storage.to_reference.y # => 4
+# ```
+#
+# * `ReferenceStorage(T)`: the bytes, declared as a local, a field or an
+#   array element;
+# * `T.unsafe_construct(address, args...)`: builds a `T` in those bytes and
+#   runs its `initialize`;
+# * `to_reference`: the object living in the storage.
+#
+# Nothing here checks anything: the caller promises that the address is
+# memory it owns, big enough and aligned for `T`, and that the storage
+# outlives every reference to the object: the object's memory is the
+# storage's, gone when the storage is. A module that uses it is marked
+# `@[Unsafe("...")]`.
 
 @[Unsafe("an object is built in storage the caller provides, through the compiler's initialisation primitive")]
 module std/reference_storage
 
 class ::Reference
+  # Fills the memory at *address* with an instance of this class before
+  # any `initialize` runs: its type id set and its fields at their zero or
+  # default values. `unsafe_construct` calls it; call it directly only to
+  # run a different constructor yourself.
   @[Primitive(:pre_initialize)]
   def self.pre_initialize(address : Pointer)
     {% @type %}
@@ -18,6 +52,12 @@ class ::Reference
 
   # The storage may be memory no collection looks in, so with
   # `-Dheap_partitions` the running unit is pinned first (heap22 row 9).
+
+  # Builds an instance of this class in the memory at *address*, running
+  # `initialize` with *args* and *opts*, and answers it. *address* must be
+  # memory the caller owns, at least `instance_sizeof` the class and aligned
+  # for it, that nothing else uses; a `ReferenceStorage` of the class is
+  # that memory.
   @[Unsafe(call: "address is memory the caller owns, sized and aligned for the type, and nothing else holds")]
   def self.unsafe_construct(address : Pointer, *args, **opts) : self
     IyiCross.pin
@@ -27,18 +67,40 @@ class ::Reference
   end
 end
 
+# Storage exactly the size of an instance of `T`, the reference type
+# whose object is built in it.
+#
+# ```iyi
+# @[Unsafe("the tally lives in stack storage this block owns")]
+# import std/reference_storage::{ReferenceStorage}
+#
+# class Tally
+#   property count : Int32 = 0
+# end
+#
+# storage = uninitialized ReferenceStorage(Tally)
+# tally = Tally.unsafe_construct(pointerof(storage))
+# tally.count += 2
+# storage.to_reference.count # => 2
+# ```
 @[Primitive(:ReferenceStorageType)]
 pub struct ReferenceStorage(T) < Value
+  # The object stored here, as a `T`. Valid only after `unsafe_construct`
+  # built one in this storage, and only while the storage lives.
   def to_reference : T
     pointerof(@type_id).as(T)
   end
 
-  # Field-wise, with class fields compared by identity. `T#==` on a
+  # `T#==` on a
   # `String` field follows the pointer, so uninitialized storage died of
   # a memory fault; two storages with equal string contents at different
   # addresses compared equal while `hash` mixed the pointer bytes. Whole-
   # blob compare is also wrong: `other` is passed by value and padding
   # bytes are not copied, so two constructed `Node`s compared unequal.
+
+  # Whether the two storages hold equal objects, field by field: a field
+  # holding a class instance compares by identity, any other field by its
+  # own `==`.
   def ==(other : ReferenceStorage(T)) : Bool
     {% for ivar in T.instance_vars %}
       {% if ivar.type.class? %}
@@ -50,17 +112,20 @@ pub struct ReferenceStorage(T) < Value
     true
   end
 
+  # Always false: storage only equals storage of the same `T`.
   def ==(other : Object) : Bool
     false
   end
 
-  # Field by field, exactly as `==` compares: a class field by its
-  # identity, any other by its own `hash`, mixed with a wrapping step
+  # Mixed with a wrapping step
   # (checked `h * 31` panicked once `instance_sizeof(T)` passed a few
   # bytes). Mixing the raw bytes disagreed with `==`: a `Float64` field
   # holding `0.0` and one holding `-0.0` compare equal and differ in their
   # sign bit, and a `String?` field compares by content while its bytes
   # are the pointer, so equal storages hashed apart.
+
+  # A hash that agrees with `==`: field by field, exactly as `==` compares,
+  # a class field by its identity, any other by its own `hash`.
   def hash : Int32
     h = 0
     {% for ivar in T.instance_vars %}
@@ -73,10 +138,12 @@ pub struct ReferenceStorage(T) < Value
     h
   end
 
+  # `ReferenceStorage(#<T>)`, without the contents.
   def to_s : String
     "ReferenceStorage(#<" + {{ T.name.stringify }} + ">)"
   end
 
+  # The same text as `to_s`.
   def inspect : String
     to_s
   end

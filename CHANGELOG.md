@@ -2345,6 +2345,18 @@
 
 ### Fixed
 
+- **A constant after an `of` literal is the next argument.**
+  `total({} of String => Int32, ZERO)` read `ZERO` as a second value type
+  and refused `Int32, ZERO` as a list of types; a literal or a local in
+  that place parsed. A type inside an expression (after `of`, after
+  `uninitialized`, in a type declaration such as `f(y : T, ZERO)`) now
+  goes on past a comma only when the list ends in `->`, a proc type's
+  inputs, so `{} of String => Int32, String -> Nil` still parses, with a
+  line break after a comma or a `|` and strings inside a bracket of it;
+  otherwise the comma ends the type, in call arguments, array and tuple
+  elements alike. Both compilers read it the same way (#321, reported by
+  @Lillevang).
+
 - **A type declared with its module's own name is no longer taken for the
   module.** In a package, `pub struct Fraction` in `module fraction` drew
   the moved-package-path warning (SPEC.md III.7) on its own declaration -

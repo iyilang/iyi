@@ -28,6 +28,7 @@ import compiler/semantic/top_level::{AliasType, LibType, LinkAnnotationRecord, M
 import compiler/types/types::{GenericClassInstanceMetaclassType}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal, TypedInstance, node_class_name}
 import compiler/semantic/match::{YieldFinder}
+import compiler/semantic/late_instances::{LateInstances}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget}
@@ -160,8 +161,12 @@ pub def type_bodies(typed : TypedProgram) : Nil
   unless typed.visitor.total
     validate_aliases(typed.prog, typed.prog, Set(UInt64).new)
   end
+  typed.visitor.preseed_late_instances(LateInstances.seed) unless LateInstances.seed.empty?
   typed.root.accept(typed.visitor)
   typed.visitor.recalculate_subclass_calls
+  if LateInstances.discovering?
+    LateInstances.harvest(typed.prog, typed.visitor.refusals.map { |refusal| refusal.reason })
+  end
   RecursiveStructChecker.new(typed.prog).run
 end
 

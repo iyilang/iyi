@@ -1,0 +1,46 @@
+# `show` narrows `o` to the generic GB (`o.is_a?(GB)`) and its `o.name`/`o.class` are typed by definition probes
+# while only Base exists. Each GB instance made afterwards (GB(Int32), then GD(String) making GB(String), then
+# GB(Float64)) notifies GB, so hosted looks the calls up again over every instance (semantic/call.cr
+# Call#on_new_subclass, attach_subclass_observer on the generic class) and dispatches each value right. The port has
+# no dependency graph to re-type with: a compilation refused with such a call typed is run again from source with
+# the instances the program makes made before anything is typed (LateInstances in semantic/late_instances.iyi,
+# preseeded in lower/program.iyi type_bodies), so the calls see every instance from the start. A type made under an
+# existing instance with no new GB instance after it is the neighbour in pipeline_virtual_late_generic_twice, which
+# hosted never looks up again and the port still refuses by name (bench/selfhost_pipeline_exercise.sh).
+class Base
+  def name : String
+    "base"
+  end
+end
+
+class GB(T) < Base
+  def name : String
+    "gb"
+  end
+end
+
+class GD(T) < GB(T)
+  def name : String
+    "gd"
+  end
+end
+
+def show(o : Base) : Nil
+  if o.is_a?(GB)
+    puts o.name
+    puts o.class
+  else
+    puts "no"
+  end
+end
+
+arr = [] of Base
+arr << Base.new
+arr.each { |x| show(x) }
+arr << GB(Int32).new
+arr.each { |x| show(x) }
+arr << GD(String).new
+arr.each { |x| show(x) }
+arr << GB(Float64).new
+arr.each { |x| show(x) }
+puts Class.crystal_type_id

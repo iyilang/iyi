@@ -14,6 +14,7 @@ import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, Mo
 import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, dir_of, normalize_path}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger}
+import compiler/semantic/late_instances::{LateInstances}
 import compiler/exception_handlers::{refuse_exception_handlers}
 import compiler/loader::{Loader, ModuleInfo, IyiPath}
 import compiler/syntax/token::{NumberKind}
@@ -86,6 +87,13 @@ pub class Compiler
   # The real names of the program's top-level `fun`s with a body: iyi code, which the link never takes for C.
   @typed_iyi_funs : Array(String)
 
+  # The compilations of this program so far (compile): a refusal with a call on a generic class typed is followed by a
+  # run that finds the generic instances the program makes and one that makes them first (LateInstances).
+  @late_runs : Int32 = 1
+  @late_first : String? = nil
+
+  LATE_RUNS = 5
+
   def initialize(@config : CompilerConfig, @loader : Loader = Loader.new)
     @emit_ir = false
     @refusal = nil
@@ -94,10 +102,60 @@ pub class Compiler
     @typed_iyi_funs = [] of String
   end
 
+  # One program from source to a native executable. Hosted types a call on a generic class over the instances the
+  # class has, and again each time it gets one, so a call typed before them (a definition probe's) ends up typed over
+  # all. The port types such a call once. A program refused with one typed is compiled again from source to find the
+  # generic instances it makes (a total-mode run, which reaches the end), and again with them made before anything is
+  # typed (LateInstances); the first refusal stands when no instance is new or hosted's lookup would miss one. A
+  # keep-going run (the probe's refusal table) compiles once.
+  def compile(root_filename : String) : CompileResult
+    LateInstances.reset
+    @late_runs = 1
+    result = compile_once(root_filename)
+    while !@refusal.nil? && !@config.keep_going && @late_runs < LATE_RUNS
+      first = @refusal
+      if LateInstances.discovering?
+        grown = LateInstances.adopt
+        if missed = LateInstances.missed
+          @refusal = "bodies: #{missed}"
+          break
+        end
+        unless grown
+          @refusal = @late_first
+          break
+        end
+      elsif LateInstances.noted? && !first.nil? && first.as(String).starts_with?("bodies: ")
+        @late_first = first
+        LateInstances.start_discovery
+      else
+        break
+      end
+      @refusal = nil
+      @typed_links = [] of LinkAnnotationRecord
+      @typed_thread_call = nil
+      @typed_iyi_funs = [] of String
+      InlineMacroLedger.reset
+      @loader = fresh_loader(@loader)
+      @late_runs += 1
+      result = compile_once(root_filename)
+    end
+    result
+  end
+
+  # A loader with the settings of `old` and nothing loaded: a compilation again starts from the source.
+  def fresh_loader(old : Loader) : Loader
+    made = Loader.new(old.iyi_path)
+    made.working_dir = old.working_dir
+    made.header_root = old.header_root
+    made.project_root = old.project_root
+    made.load_prelude = old.load_prelude
+    made
+  end
+
   # One program from source to a native executable, through the typed analysis and the typed lowering, with no LLVM.
   # Each phase is a spawned task, so a raise inside a phase is caught and named by phase. A refusal writes no output
   # and records its phase and reason in `refusal`. The output is written at the link.
-  def compile(root_filename : String) : CompileResult
+  def compile_once(root_filename : String) : CompileResult
     triple = @config.target_triple
     defines = @config.release ? ["release"] : [] of String
     @config.flags.each { |flag| defines << flag }
@@ -174,7 +232,7 @@ pub class Compiler
       return nil
     end
     typed = declared
-    if @config.keep_going
+    if @config.keep_going || LateInstances.discovering?
       # The probe's table: the body typer records each refusal on its node and goes on (total mode).
       typed.visitor.total = true
       typed.prog.total_mode = true
@@ -206,6 +264,26 @@ pub class Compiler
     if bodies.is_a?(Panicked)
       typed_refusal_site(typed, bodies.message)
       typed_refuse("bodies", reached, bodies.message)
+      return nil
+    end
+    if LateInstances.discovering?
+      # Not a refusal: the run only found the generic instances (compile), and nothing after it is lowered.
+      @refusal = "bodies: the generic instances were found"
+      return nil
+    end
+    if !@config.keep_going && (deferred = typed.visitor.deferred_refusal)
+      # A refusal deferred instead of raised (a call on a generic class was typed, so compile may retry this
+      # program with the instances made first): refuse with the first deferred message, or with a notifier
+      # refusal when one was recorded, since that is the one hosted's lookup misses by.
+      message = deferred.as(String)
+      typed.visitor.refusals.each do |refusal|
+        if refusal.reason.includes?("never looks it up again")
+          message = refusal.reason
+          break
+        end
+      end
+      typed_refusal_site(typed, message)
+      typed_refuse("bodies", reached, message)
       return nil
     end
     reached = typed_pass("bodies")

@@ -1600,6 +1600,28 @@ else
   [ -f "$WORK/generic_plain.run.out" ] && { echo "  native:"; cat "$WORK/generic_plain.run.out"; }
   status=1
 fi
+# A call narrowed to a generic class whose instances are made after its definition probe typed it, a new instance of
+# the generic class after each (pipeline_virtual_late_generic_widen): hosted re-looks it up each time
+# (Call#on_new_subclass) and the port's retry with the instances made first runs it equal. The mutation drops the
+# preseeding, and the widened call is refused again by name.
+generic_widen_check() { target_fixture_check "$1" pipeline_virtual_late_generic_widen generic_widen "${2:-}" "${3:-}"; }
+generic_widen_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/generic_widen_tool" || return 2
+  generic_widen_check "$WORK/generic_widen_tool$EXE" "${1:-}" "${2:-}"
+}
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_widen.iyi" > "$WORK/generic_widen.hosted" 2> "$WORK/generic_widen.hosted.err" &&
+   [ "$(cat "$WORK/generic_widen.hosted")" = "$(printf 'no\nno\ngb\nGB(Int32)\nno\ngb\nGB(Int32)\ngd\nGD(String)\nno\ngb\nGB(Int32)\ngd\nGD(String)\ngb\nGB(Float64)\n312')" ] && generic_widen_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_widen.hosted" "$WORK/generic_widen.run.out"; }; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a call narrowed to a generic class widens over instances made after it was typed, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  prove_mutation "the generic instances a refused run found are not made before the bodies pass" "$REPO/src/compiler/lower/program.iyi" \
+    '  typed.visitor.preseed_late_instances(LateInstances.seed) unless LateInstances.seed.empty?' '  typed.visitor.preseed_late_instances([] of String) unless LateInstances.seed.empty?' -- generic_widen_mutation_check \
+    src/compiler/semantic/main_visitor.iyi "^not ported: the call class on .*changes type from GB\\(T\\)\\.class to Base\\+\\.class.*$" || status=1
+else
+  echo "  FAIL: a call narrowed to a generic class over instances made after it was typed"
+  echo "  hosted:"; cat "$WORK/generic_widen.hosted" "$WORK/generic_widen.hosted.err"
+  [ -f "$WORK/generic_widen.run.out" ] && { echo "  native:"; cat "$WORK/generic_widen.run.out"; }
+  status=1
+fi
 prove_mutation "a typed block parameter the body never reads leaves its block untyped" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '(y_nodes = @current_yield_nodes) && y_nodes.empty?' '(y_nodes = @current_yield_nodes) && y_nodes.empty? && false' -- \

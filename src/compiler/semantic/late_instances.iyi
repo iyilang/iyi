@@ -1,0 +1,149 @@
+module compiler/semantic/late_instances
+
+import compiler/semantic/top_level::{GenericClassType, ClassType, NamedType, SemanticProgram, Type, UnionType}
+import compiler/types/types::{GenericClassInstanceType}
+
+# Hosted looks a call on a generic class (`o.is_a?(GB)` on a `Base+`, then `o.v`) up over the instances GB has when the
+# call is typed, and again each time GB gets a new one (semantic/call.cr Call#on_new_subclass); what the call flows
+# into is re-typed through the dependency graph. The definition probe of `def show(o : Base)` is typed before any
+# instance exists, so `o.v` has no match there and `puts x` waits; the port types the call once, over the unbound
+# GB, and then sees a `T`. The port has no graph to re-type with.
+#
+# A program whose compilation was refused with such a call typed is compiled again from source, this time with every
+# instance of the generic classes those calls name (and their generic subclasses) made before the body typer starts,
+# in the order the earlier run made them: the calls see every instance from the start, as hosted's fixed point holds
+# them. The instances are found by a run in total mode, which does not stop at the first refusal, so it reaches the
+# end of the program; that run also says whether hosted's lookup would miss an instance (the refusal that names
+# `never looks it up again`, MainVisitor#generic_notice_missed): then the program stays refused, since the instances
+# made early in the next run would hide it.
+pub class LateInstances
+  @@seed = [] of String
+  @@relevant = Set(String).new
+  @@discovering = false
+  @@harvest = [] of String
+  @@missed = [] of String
+
+  # A compilation starts with nothing.
+  def self.reset : Nil
+    @@seed = [] of String
+    @@relevant = Set(String).new
+    @@discovering = false
+    @@harvest = [] of String
+    @@missed = [] of String
+    nil
+  end
+
+  # Typing met a call on *receiver*, a generic class or a union holding one (hosted lookup_matches_in(GenericType)).
+  def self.note(receiver : Type) : Nil
+    members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
+    members.each do |member|
+      if member.is_a?(GenericClassType)
+        @@relevant.add(member.full_name)
+      elsif member.is_a?(GenericClassInstanceType)
+        @@relevant.add(member.as(GenericClassInstanceType).generic_type.full_name)
+      end
+    end
+    nil
+  end
+
+  def self.noted? : Bool
+    !@@relevant.empty?
+  end
+
+  # A live refusal may be deferred instead of raised: a call on a generic class was typed in this run, so the
+  # compilation may be retried with the instances made first (compiler.iyi compile). False while discovering (that
+  # run is total) and in a keep-going run's table is handled by the visitor's total mode, which this precedes.
+  def self.defer? : Bool
+    !@@discovering && !@@relevant.empty?
+  end
+
+  def self.seed : Array(String)
+    @@seed
+  end
+
+  def self.discovering? : Bool
+    @@discovering
+  end
+
+  def self.start_discovery : Nil
+    @@discovering = true
+    @@harvest = [] of String
+    @@missed = [] of String
+    nil
+  end
+
+  # The notifier refusal the discovery run recorded, if it did.
+  def self.missed : String?
+    @@missed.empty? ? nil : @@missed[0]
+  end
+
+  # The end of a discovery run: the instances of the generic classes the calls named, in the order they were made, and
+  # whether a refusal says hosted's lookup misses one.
+  def self.harvest(program : SemanticProgram, reasons : Array(String)) : Nil
+    @@missed = reasons.select { |reason| reason.includes?("never looks it up again") }
+    generics = [] of GenericClassType
+    collect_generics(program, Set(UInt64).new, generics)
+    made = [] of GenericClassInstanceType
+    generics.each do |generic|
+      next unless relevant?(generic)
+      generic.instantiated_types.each do |instance|
+        made << instance.as(GenericClassInstanceType) if instance.is_a?(GenericClassInstanceType) && instance.as(GenericClassInstanceType).made_at > 0
+      end
+    end
+    made.sort_in_place_by { |instance| instance.made_at }
+    names = [] of String
+    seen = Set(String).new
+    made.each do |instance|
+      name = instance.full_name
+      next if seen.includes?(name)
+      seen.add(name)
+      names << name
+    end
+    @@harvest = names
+    nil
+  end
+
+  # Ends the discovery run. True when it found instances the next run does not make early yet, which become its seed;
+  # false when there is nothing to add, or hosted's lookup would miss one (the refusal stands).
+  def self.adopt : Bool
+    @@discovering = false
+    return false unless @@missed.empty?
+    return false if @@harvest.size <= @@seed.size
+    @@seed = @@harvest
+    @@harvest = [] of String
+    true
+  end
+
+  def self.collect_generics(root : NamedType, seen : Set(UInt64), found : Array(GenericClassType)) : Nil
+    return if seen.includes?(root.object_id)
+    seen.add(root.object_id)
+    root.types.each_value do |type|
+      found << type.as(GenericClassType) if type.is_a?(GenericClassType)
+      collect_generics(type.as(NamedType), seen, found) if type.is_a?(NamedType)
+    end
+    nil
+  end
+
+  # A generic class a call names, or one that has such a class among its superclasses.
+  def self.relevant?(generic : GenericClassType) : Bool
+    return true if @@relevant.includes?(generic.full_name)
+    up : Type? = generic.superclass
+    guard = 0
+    while up && guard < 64
+      guard += 1
+      if up.is_a?(GenericClassInstanceType)
+        inst = up.as(GenericClassInstanceType)
+        return true if @@relevant.includes?(inst.generic_type.full_name)
+        up = inst.superclass
+      elsif up.is_a?(GenericClassType)
+        return true if @@relevant.includes?(up.full_name)
+        up = up.as(GenericClassType).superclass
+      elsif up.is_a?(ClassType)
+        up = up.as(ClassType).superclass
+      else
+        return false
+      end
+    end
+    false
+  end
+end

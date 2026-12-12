@@ -1,0 +1,178 @@
+# HTTP alternative-service discovery for std/http and std/http3.
+#
+# An HTTPS response can advertise an h3 service on the same host. The client
+# remembers fresh alternatives in memory and uses one on later requests. TCP
+# handles proxied requests, non-HTTPS URLs and streaming request bodies.
+# A connect error before the client block is entered marks the alternative
+# broken, even if the handshake finished before HTTP/3 became usable.
+# Once a request was sent, a transport close never replays a non-idempotent
+# request. A POST is replayed over TCP on VERSION_FALLBACK before a final
+# response head, even when the server has already run its handler.
+# The caller owns the HTTP client, cache, TLS roots and network-change policy.
+# Redirects, cookies and decompression are left to the caller.
+module std/alt_svc_client
+
+import std/alt_svc::{AltSvc, AltSvcCache, AltSvcChoice}
+import std/http::{HTTP, HTTPClient, HTTPError, Response}
+import std/http3::{Http3Client, Http3Error, Http3Settings, QuicSettings, QuicCloseInfo}
+import std/quic::{QuicError}
+import std/socket::{SocketError}
+import std/time::{Time}
+import std/uri::{URI}
+
+class AltSvcAnswer
+  property result : Response | Http3Error | HTTPError | Cancelled | Nil = nil
+  property entered : Bool = false
+end
+
+pub class AltSvcClient
+  getter cache : AltSvcCache
+  getter last_protocol : String
+  getter h3_attempts : Int32
+  getter h3_requests : Int32
+  getter tcp_requests : Int32
+  getter fallbacks : Int32
+
+  def initialize(@http : HTTPClient = HTTPClient.new, @cache : AltSvcCache = AltSvcCache.new,
+                 @settings : Http3Settings = Http3Settings.new, @quic : QuicSettings? = nil, @clock : Proc(Int64)? = nil)
+    @last_protocol = "tcp"
+    @h3_attempts = 0
+    @h3_requests = 0
+    @tcp_requests = 0
+    @fallbacks = 0
+  end
+
+  def request(method : String, url : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "") : Response | Cancelled | SocketError | HTTPError | Http3Error
+    uri = URI.parse?(url)
+    return tcp(method, url, headers, body, nil) unless uri
+    scheme = uri.scheme
+    host = uri.hostname
+    return tcp(method, url, headers, body, nil) unless scheme && scheme.downcase == "https" && host && !host.empty?
+
+    port = uri.port || 443
+    named = host.includes?(":") ? "[#{host}]" : host
+    origin = "https://#{named.downcase}:#{port}"
+    authority = port == 443 ? named : "#{named}:#{port}"
+    if @http.proxy || body.is_a?(IyiIO)
+      return tcp(method, url, headers, body, origin)
+    end
+    choice = @cache.lookup(origin, now)
+    return tcp(method, url, headers, body, origin) unless choice
+
+    target = uri.path.empty? ? "/" : uri.path
+    if query = uri.query
+      target = target + "?" + query
+    end
+    sent = Hash(String, String).new
+    headers.each { |name, value| sent[name] = value unless name.downcase == "alt-used" }
+    sent["alt-used"] = AltSvc.used(choice.host, choice.port)
+    quic = if configured = @quic
+             configured.dup
+           else
+             QuicSettings.new
+           end
+    if quic.handshake_timeout_ms <= 0 || quic.handshake_timeout_ms > 3000
+      quic.handshake_timeout_ms = 3000
+    end
+    answer = AltSvcAnswer.new
+    @h3_attempts = @h3_attempts + 1
+    connected = Http3Client.connect(host, choice.port, @http.tls || HTTP.tls_config, @settings, quic, authority: authority) do |client|
+      answer.entered = true
+      @last_protocol = "h3"
+      @h3_requests = @h3_requests + 1
+      answer.result = client.request(method, target, sent, body)
+      nil
+    end
+    result = answer.result
+    if result.is_a?(Response)
+      if result.status == 421
+        @cache.remove(origin, choice)
+        @fallbacks = @fallbacks + 1
+        return tcp(method, url, headers, body, origin)
+      end
+      @cache.worked(origin, choice)
+      remember(origin, result)
+      return result
+    end
+    return result if result.is_a?(Cancelled)
+    idempotent = method == "GET" || method == "HEAD" || method == "PUT" || method == "DELETE" || method == "OPTIONS" || method == "TRACE"
+    if result
+      refused = result.is_a?(Http3Error) && (result.unprocessed || result.fallback)
+      return result unless refused || idempotent
+      @fallbacks = @fallbacks + 1
+      return tcp(method, url, headers, body, origin)
+    end
+    return connected if connected.is_a?(Cancelled)
+    if answer.entered
+      unless idempotent
+        return Http3Error.closed(connected.code, false, false, connected.message) if connected.is_a?(QuicError)
+        return Http3Error.closed(connected.code, connected.application, connected.remote, connected.reason) if connected.is_a?(QuicCloseInfo)
+        return Http3Error.new(nil, connected.message)
+      end
+    elsif !connected.is_a?(QuicCloseInfo)
+      @cache.broken(origin, choice, now)
+    end
+    @fallbacks = @fallbacks + 1
+    tcp(method, url, headers, body, origin)
+  end
+
+  def get(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError | Http3Error
+    request("GET", url, headers)
+  end
+
+  def head(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError | Http3Error
+    request("HEAD", url, headers)
+  end
+
+  def post(url : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError | Http3Error
+    request("POST", url, headers, body)
+  end
+
+  def put(url : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError | Http3Error
+    request("PUT", url, headers, body)
+  end
+
+  def delete(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError | Http3Error
+    request("DELETE", url, headers)
+  end
+
+  private def tcp(method : String, url : String, headers : Hash(String, String), body : String | IyiIO, origin : String?) : Response | Cancelled | SocketError | HTTPError
+    @last_protocol = "tcp"
+    @tcp_requests = @tcp_requests + 1
+    result = @http.request(method, url, headers, body, redirects: 0, decompress: false)
+    remember(origin, result) if origin && result.is_a?(Response)
+    result
+  end
+
+  private def remember(origin : String, response : Response) : Nil
+    values = response.header_values("alt-svc")
+    return if values.empty?
+    @cache.update(origin, values, now, age(response.header("age")))
+  end
+
+  # An overflowing, otherwise valid Age is older than any representable ma.
+  private def age(value : String?) : Int64
+    return 0_i64 unless value
+    text = value.strip
+    return 0_i64 if text.empty?
+    result = 0_i64
+    index = 0
+    while index < text.bytesize
+      byte = text.byte_at(index)
+      return 0_i64 if byte < 48_u8 || byte > 57_u8
+      digit = byte.to_i64 - 48_i64
+      if result > (9223372036854775807_i64 - digit) // 10_i64
+        result = 9223372036854775807_i64
+      else
+        result = result * 10_i64 + digit
+      end
+      index = index + 1
+    end
+    result
+  end
+
+  private def now : Int64
+    clock = @clock
+    clock ? clock.call : Time.monotonic.total_milliseconds.to_i64
+  end
+end

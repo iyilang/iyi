@@ -1,0 +1,347 @@
+# HTTP/3 frame encoding and incremental decoding (RFC 9114).
+#
+# DATA is returned in pieces, unknown frames are skipped, and known control
+# and field-section frames are held only up to their configured limits.
+# Stream context, frame ordering and connection state belong to the caller.
+
+module std/http3_frame
+
+import std/traits
+import std/slice::{Bytes}
+import std/quic::{VarInt, QuicError}
+
+pub struct Http3Error
+  NO_ERROR                   = 0x0100_u64
+  GENERAL_PROTOCOL_ERROR     = 0x0101_u64
+  INTERNAL_ERROR             = 0x0102_u64
+  STREAM_CREATION_ERROR      = 0x0103_u64
+  CLOSED_CRITICAL_STREAM     = 0x0104_u64
+  FRAME_UNEXPECTED           = 0x0105_u64
+  FRAME_ERROR                = 0x0106_u64
+  EXCESSIVE_LOAD             = 0x0107_u64
+  ID_ERROR                   = 0x0108_u64
+  SETTINGS_ERROR             = 0x0109_u64
+  MISSING_SETTINGS           = 0x010a_u64
+  REQUEST_REJECTED           = 0x010b_u64
+  REQUEST_CANCELLED          = 0x010c_u64
+  REQUEST_INCOMPLETE         = 0x010d_u64
+  MESSAGE_ERROR              = 0x010e_u64
+  CONNECT_ERROR              = 0x010f_u64
+  VERSION_FALLBACK           = 0x0110_u64
+  QPACK_DECOMPRESSION_FAILED = 0x0200_u64
+  QPACK_ENCODER_STREAM_ERROR = 0x0201_u64
+  QPACK_DECODER_STREAM_ERROR = 0x0202_u64
+
+  getter code : UInt64?
+  getter message : String
+  getter connection : Bool
+  getter remote : Bool
+  getter unprocessed : Bool
+  getter fallback : Bool
+  getter transport_code : UInt64?
+
+  def initialize(@code : UInt64?, @message : String, @connection : Bool = true, @remote : Bool = false, @unprocessed : Bool = false, @fallback : Bool = false, @transport_code : UInt64? = nil)
+  end
+
+  def self.closed(code : UInt64?, application : Bool, remote : Bool, message : String) : Http3Error
+    return Http3Error.new(code, message, true, remote) if application || code.nil?
+    Http3Error.new(nil, message, true, remote, false, false, code)
+  end
+
+  def self.name(code : UInt64) : String
+    case code
+    when NO_ERROR                   then "H3_NO_ERROR"
+    when GENERAL_PROTOCOL_ERROR     then "H3_GENERAL_PROTOCOL_ERROR"
+    when INTERNAL_ERROR             then "H3_INTERNAL_ERROR"
+    when STREAM_CREATION_ERROR      then "H3_STREAM_CREATION_ERROR"
+    when CLOSED_CRITICAL_STREAM     then "H3_CLOSED_CRITICAL_STREAM"
+    when FRAME_UNEXPECTED           then "H3_FRAME_UNEXPECTED"
+    when FRAME_ERROR                then "H3_FRAME_ERROR"
+    when EXCESSIVE_LOAD             then "H3_EXCESSIVE_LOAD"
+    when ID_ERROR                   then "H3_ID_ERROR"
+    when SETTINGS_ERROR             then "H3_SETTINGS_ERROR"
+    when MISSING_SETTINGS           then "H3_MISSING_SETTINGS"
+    when REQUEST_REJECTED           then "H3_REQUEST_REJECTED"
+    when REQUEST_CANCELLED          then "H3_REQUEST_CANCELLED"
+    when REQUEST_INCOMPLETE         then "H3_REQUEST_INCOMPLETE"
+    when MESSAGE_ERROR              then "H3_MESSAGE_ERROR"
+    when CONNECT_ERROR              then "H3_CONNECT_ERROR"
+    when VERSION_FALLBACK           then "H3_VERSION_FALLBACK"
+    when QPACK_DECOMPRESSION_FAILED then "QPACK_DECOMPRESSION_FAILED"
+    when QPACK_ENCODER_STREAM_ERROR then "QPACK_ENCODER_STREAM_ERROR"
+    when QPACK_DECODER_STREAM_ERROR then "QPACK_DECODER_STREAM_ERROR"
+    else                                 "0x#{code.to_s(16)}"
+    end
+  end
+
+  def to_s : String
+    @message
+  end
+end
+
+impl Error for Http3Error
+  def message : String
+    @message
+  end
+end
+
+pub class Http3PeerSettings
+  getter qpack_max_table_capacity : UInt64
+  getter max_field_section_size : UInt64?
+  getter qpack_blocked_streams : UInt64
+  getter ignored : Int32
+
+  def initialize(@qpack_max_table_capacity : UInt64 = 0_u64, @max_field_section_size : UInt64? = nil, @qpack_blocked_streams : UInt64 = 0_u64, @ignored : Int32 = 0)
+  end
+end
+
+pub class Http3Frames
+  DATA         = 0x00_u64
+  HEADERS      = 0x01_u64
+  CANCEL_PUSH  = 0x03_u64
+  SETTINGS     = 0x04_u64
+  PUSH_PROMISE = 0x05_u64
+  GOAWAY       = 0x07_u64
+  MAX_PUSH_ID  = 0x0d_u64
+
+  CONTROL_STREAM = 0x00_u64
+  PUSH_STREAM    = 0x01_u64
+  ENCODER_STREAM = 0x02_u64
+  DECODER_STREAM = 0x03_u64
+
+  SETTING_QPACK_MAX_TABLE_CAPACITY = 0x01_u64
+  SETTING_MAX_FIELD_SECTION_SIZE   = 0x06_u64
+  SETTING_QPACK_BLOCKED_STREAMS    = 0x07_u64
+  MAX_CONTROL_PAYLOAD              = 4096_u64
+
+  def self.reserved?(value : UInt64) : Bool
+    value >= 0x21_u64 && (value - 0x21_u64) % 0x1f_u64 == 0_u64
+  end
+
+  def self.reserved(n : UInt64) : UInt64
+    raise "reserved HTTP/3 identifier exceeds 62 bits" if n > (VarInt::MAX - 0x21_u64) // 0x1f_u64
+    0x1f_u64 * n + 0x21_u64
+  end
+
+  def self.http2_frame?(type : UInt64) : Bool
+    type == 0x02_u64 || type == 0x06_u64 || type == 0x08_u64 || type == 0x09_u64
+  end
+
+  def self.http2_setting?(id : UInt64) : Bool
+    id == 0x00_u64 || (id >= 0x02_u64 && id <= 0x05_u64)
+  end
+
+  def self.encoded(value : UInt64) : Array(UInt8)
+    bytes = VarInt.encode(value)
+    raise bytes.message if bytes.is_a?(QuicError)
+    bytes
+  end
+
+  # Decode only the integer, not the rest of a potentially large input.
+  def self.varint_at(bytes : Array(UInt8), offset : Int32) : Tuple(UInt64, Int32)?
+    return nil if offset < 0 || offset >= bytes.size
+    width = 1 << (bytes[offset].to_i32 >> 6)
+    return nil if width > bytes.size - offset
+    result = VarInt.decode(Bytes.new(width) { |i| bytes[offset + i] })
+    return nil if result.is_a?(QuicError)
+    {result[0], offset + width}
+  end
+
+  def self.header(type : UInt64, length : UInt64) : Array(UInt8)
+    bytes = encoded(type)
+    bytes.concat(encoded(length))
+    bytes
+  end
+
+  def self.frame(type : UInt64, payload : Array(UInt8)) : Array(UInt8)
+    bytes = header(type, payload.size.to_u64)
+    bytes.concat(payload)
+    bytes
+  end
+
+  def self.id_frame(type : UInt64, id : UInt64) : Array(UInt8)
+    frame(type, encoded(id))
+  end
+
+  def self.read_id(payload : Array(UInt8)) : UInt64 | Http3Error
+    result = varint_at(payload, 0)
+    return Http3Error.new(Http3Error::FRAME_ERROR, "invalid HTTP/3 identifier payload") unless result && result[1] == payload.size
+    result[0]
+  end
+
+  def self.settings(pairs : Array(Tuple(UInt64, UInt64))) : Array(UInt8)
+    payload = [] of UInt8
+    pairs.each do |pair|
+      payload.concat(encoded(pair[0]))
+      payload.concat(encoded(pair[1]))
+    end
+    frame(SETTINGS, payload)
+  end
+
+  def self.read_settings(payload : Array(UInt8)) : Http3PeerSettings | Http3Error
+    seen = {} of UInt64 => Bool
+    capacity = 0_u64
+    field_size : UInt64? = nil
+    blocked = 0_u64
+    ignored = 0
+    offset = 0
+    while offset < payload.size
+      key = varint_at(payload, offset)
+      return Http3Error.new(Http3Error::FRAME_ERROR, "truncated SETTINGS identifier") unless key
+      value = varint_at(payload, key[1])
+      return Http3Error.new(Http3Error::FRAME_ERROR, "truncated SETTINGS value") unless value
+      id = key[0]
+      return Http3Error.new(Http3Error::SETTINGS_ERROR, "duplicate SETTINGS identifier") if seen.has_key?(id)
+      return Http3Error.new(Http3Error::SETTINGS_ERROR, "HTTP/2 SETTINGS identifier") if http2_setting?(id)
+      seen[id] = true
+      case id
+      when SETTING_QPACK_MAX_TABLE_CAPACITY
+        capacity = value[0]
+      when SETTING_MAX_FIELD_SECTION_SIZE
+        field_size = value[0]
+      when SETTING_QPACK_BLOCKED_STREAMS
+        blocked = value[0]
+      else
+        ignored = ignored + 1
+      end
+      offset = value[1]
+    end
+    Http3PeerSettings.new(capacity, field_size, blocked, ignored)
+  end
+
+  def self.stream_type(bytes : Array(UInt8)) : Tuple(UInt64, Int32)?
+    varint_at(bytes, 0)
+  end
+end
+
+pub struct Http3FrameStart
+  getter type : UInt64
+  getter length : UInt64
+
+  def initialize(@type : UInt64, @length : UInt64)
+  end
+end
+
+pub struct Http3DataPiece
+  getter bytes : Array(UInt8)
+
+  def initialize(@bytes : Array(UInt8))
+  end
+end
+
+pub struct Http3WholeFrame
+  getter type : UInt64
+  getter payload : Array(UInt8)
+
+  def initialize(@type : UInt64, @payload : Array(UInt8))
+  end
+end
+
+pub struct Http3Oversize
+  getter type : UInt64
+  getter length : UInt64
+
+  def initialize(@type : UInt64, @length : UInt64)
+  end
+end
+
+pub class Http3FrameReader
+  # Leaves ample Int32 headroom for array growth and the caller's feed piece.
+  MAX_BUFFER = 16777216_u64
+
+  # 0 type, 1 length, 2 DATA, 3 skip, 4 held payload.
+  def initialize(@max_headers : UInt64, @max_control : UInt64 = Http3Frames::MAX_CONTROL_PAYLOAD)
+    raise "HTTP/3 frame limit exceeds 16 MiB" if @max_headers > MAX_BUFFER || @max_control > MAX_BUFFER
+    @buffer = [] of UInt8
+    @offset = 0
+    @state = 0
+    @type = 0_u64
+    @length = 0_u64
+    @remaining = 0_u64
+  end
+
+  def clear : Nil
+    @buffer = [] of UInt8
+    @offset = 0
+    @state = 0
+    @type = 0_u64
+    @length = 0_u64
+    @remaining = 0_u64
+  end
+
+  def feed(bytes : Array(UInt8)) : Nil
+    if @offset > 0
+      count = buffered
+      @buffer = Array(UInt8).new(count) { |i| @buffer[@offset + i] }
+      @offset = 0
+    end
+    @buffer.concat(bytes)
+  end
+
+  def buffered : Int32
+    @buffer.size - @offset
+  end
+
+  def clean? : Bool
+    @state == 0 && buffered == 0
+  end
+
+  def next : Http3FrameStart | Http3DataPiece | Http3WholeFrame | Http3Oversize | Nil
+    loop do
+      if @state == 0
+        value = Http3Frames.varint_at(@buffer, @offset)
+        return nil unless value
+        @type = value[0]
+        @offset = value[1]
+        @state = 1
+      elsif @state == 1
+        value = Http3Frames.varint_at(@buffer, @offset)
+        return nil unless value
+        @length = value[0]
+        @remaining = @length
+        @offset = value[1]
+        if @type == Http3Frames::DATA
+          @state = @remaining == 0_u64 ? 0 : 2
+          return Http3FrameStart.new(@type, @length)
+        elsif @type == Http3Frames::HEADERS || @type == Http3Frames::PUSH_PROMISE
+          if @length > @max_headers
+            @state = 3
+            return Http3Oversize.new(@type, @length)
+          end
+          @state = 4
+        elsif @type == Http3Frames::SETTINGS || @type == Http3Frames::GOAWAY || @type == Http3Frames::MAX_PUSH_ID || @type == Http3Frames::CANCEL_PUSH || Http3Frames.http2_frame?(@type)
+          if @length > @max_control
+            @state = 3
+            return Http3Oversize.new(@type, @length)
+          end
+          @state = 4
+        else
+          @state = @remaining == 0_u64 ? 0 : 3
+          return Http3FrameStart.new(@type, @length)
+        end
+      elsif @state == 2
+        return nil if buffered == 0
+        count = @remaining < buffered.to_u64 ? @remaining.to_i32 : buffered
+        bytes = Array(UInt8).new(count) { |i| @buffer[@offset + i] }
+        @offset = @offset + count
+        @remaining = @remaining - count.to_u64
+        @state = 0 if @remaining == 0_u64
+        return Http3DataPiece.new(bytes)
+      elsif @state == 3
+        count = @remaining < buffered.to_u64 ? @remaining.to_i32 : buffered
+        @offset = @offset + count
+        @remaining = @remaining - count.to_u64
+        return nil if @remaining > 0_u64
+        @state = 0
+      else
+        return nil if @remaining > buffered.to_u64
+        count = @remaining.to_i32
+        payload = Array(UInt8).new(count) { |i| @buffer[@offset + i] }
+        @offset = @offset + count
+        @remaining = 0_u64
+        @state = 0
+        return Http3WholeFrame.new(@type, payload)
+      end
+    end
+  end
+end

@@ -1,0 +1,178 @@
+# QUIC invariant and version 1 packet headers (RFC 9000 section 17).
+module std/quic_packet
+
+import std/slice::{Bytes}
+import std/quic::{VarInt, RetryIntegrity, QuicError}
+
+pub enum PacketType
+  Initial
+  ZeroRtt
+  Handshake
+  Retry
+  OneRtt
+  VersionNegotiation
+  UnknownVersion
+end
+
+pub struct PacketHeader
+  getter type : PacketType
+  getter version : UInt32
+  getter dcid : Array(UInt8)
+  getter scid : Array(UInt8)
+  getter token : Array(UInt8)
+  getter pn_offset : Int32
+  getter packet_end : Int32
+
+  def initialize(@type : PacketType, @version : UInt32, @dcid : Array(UInt8), @scid : Array(UInt8), @token : Array(UInt8), @pn_offset : Int32, @packet_end : Int32)
+  end
+
+  # pn_offset is the first packet number byte for protected packets. For a
+  # Retry, Version Negotiation or unknown-version packet it is the first byte
+  # following the invariant connection ID fields.
+  def self.parse(datagram : Bytes, offset : Int32, local_cid_length : Int32) : PacketHeader | QuicError
+    return QuicError.new("missing QUIC packet") if offset < 0 || offset >= datagram.size
+    first = datagram[offset]
+    cursor = offset + 1
+    if (first & 0x80_u8) == 0_u8
+      return QuicError.new("invalid QUIC fixed bit") if (first & 0x40_u8) == 0_u8
+      return QuicError.new("invalid local connection ID length") if local_cid_length < 0 || local_cid_length > 20
+      return QuicError.new("truncated short connection ID") if local_cid_length > datagram.size - cursor
+      dcid = Array(UInt8).new(local_cid_length) { |i| datagram[cursor + i] }
+      cursor = cursor + local_cid_length
+      return QuicError.new("truncated packet protection sample") if datagram.size - cursor < 20
+      return PacketHeader.new(PacketType::OneRtt, 1_u32, dcid, [] of UInt8, [] of UInt8, cursor, datagram.size)
+    end
+
+    return QuicError.new("truncated QUIC version") if datagram.size - cursor < 4
+    version = (datagram[cursor].to_u32 << 24) | (datagram[cursor + 1].to_u32 << 16) |
+              (datagram[cursor + 2].to_u32 << 8) | datagram[cursor + 3].to_u32
+    cursor = cursor + 4
+    return QuicError.new("missing destination connection ID length") if cursor >= datagram.size
+    dcid_length = datagram[cursor].to_i32
+    cursor = cursor + 1
+    return QuicError.new("truncated destination connection ID") if dcid_length > datagram.size - cursor
+    dcid = Array(UInt8).new(dcid_length) { |i| datagram[cursor + i] }
+    cursor = cursor + dcid_length
+    return QuicError.new("missing source connection ID length") if cursor >= datagram.size
+    scid_length = datagram[cursor].to_i32
+    cursor = cursor + 1
+    return QuicError.new("truncated source connection ID") if scid_length > datagram.size - cursor
+    scid = Array(UInt8).new(scid_length) { |i| datagram[cursor + i] }
+    cursor = cursor + scid_length
+
+    if version == 0_u32
+      remaining = datagram.size - cursor
+      return QuicError.new("invalid Version Negotiation version list") if remaining == 0 || remaining % 4 != 0
+      return PacketHeader.new(PacketType::VersionNegotiation, version, dcid, scid, [] of UInt8, cursor, datagram.size)
+    end
+    if version != 1_u32
+      return PacketHeader.new(PacketType::UnknownVersion, version, dcid, scid, [] of UInt8, cursor, datagram.size)
+    end
+    return QuicError.new("invalid QUIC fixed bit") if (first & 0x40_u8) == 0_u8
+    return QuicError.new("version 1 connection ID too long") if dcid_length > 20 || scid_length > 20
+
+    kind = (first >> 4) & 3_u8
+    if kind == 3_u8
+      return QuicError.new("Retry needs a token and integrity tag") if datagram.size - cursor < 17
+      token = Array(UInt8).new(datagram.size - cursor - 16) { |i| datagram[cursor + i] }
+      return PacketHeader.new(PacketType::Retry, version, dcid, scid, token, cursor, datagram.size)
+    end
+    packet_type = kind == 0_u8 ? PacketType::Initial : kind == 1_u8 ? PacketType::ZeroRtt : PacketType::Handshake
+    token = [] of UInt8
+    if packet_type == PacketType::Initial
+      token_length = VarInt.decode(datagram, cursor)
+      return token_length if token_length.is_a?(QuicError)
+      cursor = token_length[1]
+      return QuicError.new("truncated Initial token") if token_length[0] > (datagram.size - cursor).to_u64
+      count = token_length[0].to_i32
+      token = Array(UInt8).new(count) { |i| datagram[cursor + i] }
+      cursor = cursor + count
+    end
+    length = VarInt.decode(datagram, cursor)
+    return length if length.is_a?(QuicError)
+    cursor = length[1]
+    return QuicError.new("truncated protected QUIC packet") if length[0] > (datagram.size - cursor).to_u64
+    return QuicError.new("truncated packet protection sample") if length[0] < 20_u64
+    packet_end = cursor + length[0].to_i32
+    PacketHeader.new(packet_type, version, dcid, scid, token, cursor, packet_end)
+  end
+
+  # Length is encoded in two bytes and includes the packet number and AEAD tag.
+  def self.long_header(type : PacketType, dcid : Array(UInt8), scid : Array(UInt8), token : Array(UInt8), pn_bytes : Array(UInt8), payload_length : Int32) : Array(UInt8) | QuicError
+    return QuicError.new("invalid long packet type") unless type == PacketType::Initial || type == PacketType::ZeroRtt || type == PacketType::Handshake
+    return QuicError.new("version 1 connection ID too long") if dcid.size > 20 || scid.size > 20
+    return QuicError.new("invalid packet number width") if pn_bytes.size < 1 || pn_bytes.size > 4
+    return QuicError.new("negative payload length") if payload_length < 0
+    return QuicError.new("long packet length exceeds two-byte encoding") if payload_length > 16383 - 16 - pn_bytes.size
+    return QuicError.new("token only belongs on Initial") if type != PacketType::Initial && !token.empty?
+    kind = type == PacketType::Initial ? 0_u8 : type == PacketType::ZeroRtt ? 0x10_u8 : 0x20_u8
+    result = [0xc0_u8 | kind | (pn_bytes.size - 1).to_u8, 0_u8, 0_u8, 0_u8, 1_u8, dcid.size.to_u8]
+    dcid.each { |byte| result << byte }
+    result << scid.size.to_u8
+    scid.each { |byte| result << byte }
+    if type == PacketType::Initial
+      token_length = VarInt.encode(token.size.to_u64)
+      return token_length if token_length.is_a?(QuicError)
+      token_length.each { |byte| result << byte }
+      token.each { |byte| result << byte }
+    end
+    packet_length = payload_length + pn_bytes.size + 16
+    length = VarInt.encode(packet_length.to_u64, 2)
+    return length if length.is_a?(QuicError)
+    length.each { |byte| result << byte }
+    pn_bytes.each { |byte| result << byte }
+    result
+  end
+
+  def self.short_header(dcid : Array(UInt8), key_phase : Bool, pn_bytes : Array(UInt8)) : Array(UInt8) | QuicError
+    return QuicError.new("version 1 connection ID too long") if dcid.size > 20
+    return QuicError.new("invalid packet number width") if pn_bytes.size < 1 || pn_bytes.size > 4
+    phase = key_phase ? 0x04_u8 : 0_u8
+    result = [0x40_u8 | phase | (pn_bytes.size - 1).to_u8]
+    dcid.each { |byte| result << byte }
+    pn_bytes.each { |byte| result << byte }
+    result
+  end
+
+  def self.version_negotiation(dcid : Array(UInt8), scid : Array(UInt8), versions : Array(UInt32)) : Array(UInt8) | QuicError
+    return QuicError.new("connection ID too long") if dcid.size > 255 || scid.size > 255
+    return QuicError.new("empty Version Negotiation version list") if versions.empty?
+    result = [0xc0_u8, 0_u8, 0_u8, 0_u8, 0_u8, dcid.size.to_u8]
+    dcid.each { |byte| result << byte }
+    result << scid.size.to_u8
+    scid.each { |byte| result << byte }
+    versions.each do |version|
+      result << ((version >> 24) & 255_u32).to_u8
+      result << ((version >> 16) & 255_u32).to_u8
+      result << ((version >> 8) & 255_u32).to_u8
+      result << (version & 255_u32).to_u8
+    end
+    result
+  end
+
+  def self.versions(datagram : Bytes, header : PacketHeader) : Array(UInt32) | QuicError
+    return QuicError.new("not a Version Negotiation packet") unless header.type == PacketType::VersionNegotiation
+    start = header.pn_offset
+    finish = header.packet_end
+    return QuicError.new("invalid Version Negotiation bounds") if start < 0 || finish > datagram.size || finish < start
+    return QuicError.new("invalid Version Negotiation version list") if finish == start || (finish - start) % 4 != 0
+    result = [] of UInt32
+    while start < finish
+      version = (datagram[start].to_u32 << 24) | (datagram[start + 1].to_u32 << 16) |
+                (datagram[start + 2].to_u32 << 8) | datagram[start + 3].to_u32
+      result << version
+      start = start + 4
+    end
+    result
+  end
+
+  def self.retry(datagram : Bytes, original_dcid : Array(UInt8)) : Tuple(Array(UInt8), Array(UInt8)) | QuicError
+    header = parse(datagram, 0, 0)
+    return header if header.is_a?(QuicError)
+    return QuicError.new("not a Retry packet") unless header.type == PacketType::Retry
+    packet = Array(UInt8).new(datagram.size) { |i| datagram[i] }
+    error = RetryIntegrity.verify(original_dcid, packet)
+    return error if error.is_a?(QuicError)
+    {header.scid, header.token}
+  end
+end

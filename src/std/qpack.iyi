@@ -1,0 +1,1022 @@
+# QPACK field compression for HTTP/3 (RFC 9204).
+#
+# Implements the 99-entry static table, a capacity-bounded dynamic table,
+# both instruction streams, blocked sections and every field representation.
+# Huffman coding uses the HPACK table from std/hpack.
+#
+# Encoder and decoder instruction streams accept incremental input. A field
+# section is passed whole; a blocked section is returned when its required
+# inserts arrive. Call take_encoder_stream and take_decoder_stream after
+# processing to collect the instructions to send to the peer.
+# QUIC streams, their type bytes and HTTP/3 frames belong to the caller.
+
+module std/qpack
+
+import std/traits
+pub import std/slice
+pub import std/hpack
+import std/slice::{Slice, Bytes}
+import std/text
+import std/hpack::{HeaderField, IndexingMode, Huffman, Integer, HpackError}
+
+pub alias Bytes = Std::Slice::Bytes
+pub alias HeaderField = Std::Hpack::HeaderField
+pub alias IndexingMode = Std::Hpack::IndexingMode
+
+pub struct QpackError
+  DECOMPRESSION_FAILED = 0x0200_u64
+  ENCODER_STREAM_ERROR = 0x0201_u64
+  DECODER_STREAM_ERROR = 0x0202_u64
+
+  getter code : UInt64
+  getter message : String
+  getter stream_error : Bool
+
+  def initialize(@code : UInt64, @message : String, @stream_error : Bool = false)
+  end
+
+  def to_s : String
+    @message
+  end
+end
+
+impl Error for QpackError
+  def message : String
+    @message
+  end
+end
+
+pub class StaticTable
+  @[SafeReach("set before the first parallel task starts, then only read")]
+  ENTRIES = [
+    HeaderField.new(":authority", ""),
+    HeaderField.new(":path", "/"),
+    HeaderField.new("age", "0"),
+    HeaderField.new("content-disposition", ""),
+    HeaderField.new("content-length", "0"),
+    HeaderField.new("cookie", ""),
+    HeaderField.new("date", ""),
+    HeaderField.new("etag", ""),
+    HeaderField.new("if-modified-since", ""),
+    HeaderField.new("if-none-match", ""),
+    HeaderField.new("last-modified", ""),
+    HeaderField.new("link", ""),
+    HeaderField.new("location", ""),
+    HeaderField.new("referer", ""),
+    HeaderField.new("set-cookie", ""),
+    HeaderField.new(":method", "CONNECT"),
+    HeaderField.new(":method", "DELETE"),
+    HeaderField.new(":method", "GET"),
+    HeaderField.new(":method", "HEAD"),
+    HeaderField.new(":method", "OPTIONS"),
+    HeaderField.new(":method", "POST"),
+    HeaderField.new(":method", "PUT"),
+    HeaderField.new(":scheme", "http"),
+    HeaderField.new(":scheme", "https"),
+    HeaderField.new(":status", "103"),
+    HeaderField.new(":status", "200"),
+    HeaderField.new(":status", "304"),
+    HeaderField.new(":status", "404"),
+    HeaderField.new(":status", "503"),
+    HeaderField.new("accept", "*/*"),
+    HeaderField.new("accept", "application/dns-message"),
+    HeaderField.new("accept-encoding", "gzip, deflate, br"),
+    HeaderField.new("accept-ranges", "bytes"),
+    HeaderField.new("access-control-allow-headers", "cache-control"),
+    HeaderField.new("access-control-allow-headers", "content-type"),
+    HeaderField.new("access-control-allow-origin", "*"),
+    HeaderField.new("cache-control", "max-age=0"),
+    HeaderField.new("cache-control", "max-age=2592000"),
+    HeaderField.new("cache-control", "max-age=604800"),
+    HeaderField.new("cache-control", "no-cache"),
+    HeaderField.new("cache-control", "no-store"),
+    HeaderField.new("cache-control", "public, max-age=31536000"),
+    HeaderField.new("content-encoding", "br"),
+    HeaderField.new("content-encoding", "gzip"),
+    HeaderField.new("content-type", "application/dns-message"),
+    HeaderField.new("content-type", "application/javascript"),
+    HeaderField.new("content-type", "application/json"),
+    HeaderField.new("content-type", "application/x-www-form-urlencoded"),
+    HeaderField.new("content-type", "image/gif"),
+    HeaderField.new("content-type", "image/jpeg"),
+    HeaderField.new("content-type", "image/png"),
+    HeaderField.new("content-type", "text/css"),
+    HeaderField.new("content-type", "text/html; charset=utf-8"),
+    HeaderField.new("content-type", "text/plain"),
+    HeaderField.new("content-type", "text/plain;charset=utf-8"),
+    HeaderField.new("range", "bytes=0-"),
+    HeaderField.new("strict-transport-security", "max-age=31536000"),
+    HeaderField.new("strict-transport-security", "max-age=31536000; includesubdomains"),
+    HeaderField.new("strict-transport-security", "max-age=31536000; includesubdomains; preload"),
+    HeaderField.new("vary", "accept-encoding"),
+    HeaderField.new("vary", "origin"),
+    HeaderField.new("x-content-type-options", "nosniff"),
+    HeaderField.new("x-xss-protection", "1; mode=block"),
+    HeaderField.new(":status", "100"),
+    HeaderField.new(":status", "204"),
+    HeaderField.new(":status", "206"),
+    HeaderField.new(":status", "302"),
+    HeaderField.new(":status", "400"),
+    HeaderField.new(":status", "403"),
+    HeaderField.new(":status", "421"),
+    HeaderField.new(":status", "425"),
+    HeaderField.new(":status", "500"),
+    HeaderField.new("accept-language", ""),
+    HeaderField.new("access-control-allow-credentials", "FALSE"),
+    HeaderField.new("access-control-allow-credentials", "TRUE"),
+    HeaderField.new("access-control-allow-headers", "*"),
+    HeaderField.new("access-control-allow-methods", "get"),
+    HeaderField.new("access-control-allow-methods", "get, post, options"),
+    HeaderField.new("access-control-allow-methods", "options"),
+    HeaderField.new("access-control-expose-headers", "content-length"),
+    HeaderField.new("access-control-request-headers", "content-type"),
+    HeaderField.new("access-control-request-method", "get"),
+    HeaderField.new("access-control-request-method", "post"),
+    HeaderField.new("alt-svc", "clear"),
+    HeaderField.new("authorization", ""),
+    HeaderField.new("content-security-policy", "script-src 'none'; object-src 'none'; base-uri 'none'"),
+    HeaderField.new("early-data", "1"),
+    HeaderField.new("expect-ct", ""),
+    HeaderField.new("forwarded", ""),
+    HeaderField.new("if-range", ""),
+    HeaderField.new("origin", ""),
+    HeaderField.new("purpose", "prefetch"),
+    HeaderField.new("server", ""),
+    HeaderField.new("timing-allow-origin", "*"),
+    HeaderField.new("upgrade-insecure-requests", "1"),
+    HeaderField.new("user-agent", ""),
+    HeaderField.new("x-forwarded-for", ""),
+    HeaderField.new("x-frame-options", "deny"),
+    HeaderField.new("x-frame-options", "sameorigin"),
+  ]
+
+  def self.size : Int32
+    99
+  end
+
+  def self.get(index : UInt64) : HeaderField?
+    return nil if index >= 99_u64
+    ENTRIES[index.to_i32]
+  end
+
+  def self.find(name : String, value : String) : Tuple(Int32, Bool)
+    first = -1
+    i = 0
+    while i < ENTRIES.size
+      entry = ENTRIES[i]
+      if entry.name == name
+        return {i, true} if entry.value == value
+        first = i if first < 0
+      end
+      i = i + 1
+    end
+    {first, false}
+  end
+end
+
+pub class DynamicTable
+  getter capacity : UInt64
+  getter size : UInt64
+  getter dropped : UInt64
+
+  def initialize
+    @capacity = 0_u64
+    @size = 0_u64
+    @dropped = 0_u64
+    @head = 0
+    @entries = [] of HeaderField
+  end
+
+  def insert_count : UInt64
+    @dropped + length.to_u64
+  end
+
+  def length : Int32
+    @entries.size - @head
+  end
+
+  def get(absolute : UInt64) : HeaderField?
+    return nil if absolute < @dropped
+    offset = absolute - @dropped
+    return nil if offset >= length.to_u64
+    @entries[@head + offset.to_i32]
+  end
+
+  def self.field_size(field : HeaderField) : UInt64
+    field.name.bytesize.to_u64 + field.value.bytesize.to_u64 + 32_u64
+  end
+
+  def evict_oldest : Nil
+    field = @entries[@head]
+    @size = @size - DynamicTable.field_size(field)
+    @entries[@head] = HeaderField.new("", "")
+    @head = @head + 1
+    @dropped = @dropped + 1_u64
+    if @head == @entries.size
+      @entries = [] of HeaderField
+      @head = 0
+    elsif @head >= 1024 && @head > @entries.size // 2
+      @entries = @entries[@head, @entries.size - @head]
+      @head = 0
+    end
+  end
+
+  def resize(capacity : UInt64) : Nil
+    while @size > capacity
+      evict_oldest
+    end
+    @capacity = capacity
+  end
+
+  def add(field : HeaderField) : Nil
+    bytes = DynamicTable.field_size(field)
+    while @size > @capacity - bytes
+      evict_oldest
+    end
+    @entries << HeaderField.new(field.name, field.value)
+    @size = @size + bytes
+  end
+end
+
+pub struct Blocked
+  getter required_insert_count : UInt64
+
+  def initialize(@required_insert_count : UInt64)
+  end
+end
+
+pub struct DecodedSection
+  getter stream_id : UInt64
+  getter result : Array(HeaderField) | QpackError
+
+  def initialize(@stream_id : UInt64, @result : Array(HeaderField) | QpackError)
+  end
+end
+
+# A parser result status is 0 for incomplete, 1 for complete, 2 for
+# integer overflow, and 3 for a declared string length above the limit.
+struct IntegerResult
+  getter status : Int32
+  getter value : UInt64
+  getter next_pos : Int32
+
+  def initialize(@status : Int32, @value : UInt64 = 0_u64, @next_pos : Int32 = 0)
+  end
+end
+
+struct StringSpan
+  getter status : Int32
+  getter start : Int32
+  getter length : Int32
+  getter next_pos : Int32
+  getter huffman : Bool
+
+  def initialize(@status : Int32, @start : Int32 = 0, @length : Int32 = 0, @next_pos : Int32 = 0, @huffman : Bool = false)
+  end
+end
+
+class Wire
+  MAX = 0xffffffffffffffff_u64
+
+  def self.integer(bytes : Array(UInt8) | Bytes, pos : Int32, bits : Int32) : IntegerResult
+    return IntegerResult.new(0) if pos >= bytes.size
+    limit = (1_u64.unsafe_shl(bits)) - 1_u64
+    value = bytes[pos].to_u64 & limit
+    pos = pos + 1
+    return IntegerResult.new(1, value, pos) if value < limit
+    shift = 0
+    count = 0
+    while pos < bytes.size
+      byte = bytes[pos]
+      pos = pos + 1
+      count = count + 1
+      part = (byte & 0x7f_u8).to_u64
+      return IntegerResult.new(2) if shift == 63 && part > 1_u64
+      amount = part.unsafe_shl(shift)
+      return IntegerResult.new(2) if value > MAX - amount
+      value = value + amount
+      return IntegerResult.new(1, value, pos) if (byte & 0x80_u8) == 0_u8
+      return IntegerResult.new(2) if count >= 10
+      shift = shift + 7
+    end
+    IntegerResult.new(0)
+  end
+
+  def self.span(bytes : Array(UInt8) | Bytes, pos : Int32, bits : Int32, limit : UInt64, whole : Bool = false) : StringSpan
+    return StringSpan.new(0) if pos >= bytes.size
+    flag = (1_u8.unsafe_shl(bits - 1))
+    huffman = (bytes[pos] & flag) != 0_u8
+    n = integer(bytes, pos, bits - 1)
+    return StringSpan.new(n.status) if n.status != 1
+    # A complete field section cannot acquire more literal bytes later.
+    return StringSpan.new(0) if whole && n.value > (bytes.size - n.next_pos).to_u64
+    return StringSpan.new(3) if n.value > limit
+    # Array and Bytes offsets are Int32; reject a length that cannot fit
+    # before retaining any of its payload.
+    return StringSpan.new(3) if n.value > 0x7fffffff_u64 - n.next_pos.to_u64
+    return StringSpan.new(0) if n.value > (bytes.size - n.next_pos).to_u64
+    length = n.value.to_i32
+    StringSpan.new(1, n.next_pos, length, n.next_pos + length, huffman)
+  end
+
+  def self.string(bytes : Array(UInt8) | Bytes, span : StringSpan) : String | HpackError
+    if span.huffman
+      if bytes.is_a?(Bytes)
+        Huffman.decode(bytes, span.start, span.length)
+      else
+        data = Bytes.new(span.length) { |i| bytes[span.start + i] }
+        Huffman.decode(data, 0, span.length)
+      end
+    elsif bytes.is_a?(Bytes)
+      String.new(bytes[span.start, span.length])
+    else
+      String.new(bytes, span.start, span.length)
+    end
+  end
+
+  def self.write_string(value : String, bits : Int32, prefix : UInt8, huffman : Bool, buffer : Array(UInt8)) : Nil
+    if huffman
+      n = Huffman.encoded_size(value)
+      Integer.encode(n.to_u64, bits - 1, prefix | (1_u8.unsafe_shl(bits - 1)), buffer)
+      Huffman.encode(value, buffer)
+    else
+      Integer.encode(value.bytesize.to_u64, bits - 1, prefix, buffer)
+      i = 0
+      while i < value.bytesize
+        buffer << value.byte_at(i)
+        i = i + 1
+      end
+    end
+  end
+end
+
+struct WaitingSection
+  getter stream_id : UInt64
+  getter required : UInt64
+  getter base : UInt64
+  getter bytes : Bytes
+
+  def initialize(@stream_id : UInt64, @required : UInt64, @base : UInt64, @bytes : Bytes)
+  end
+end
+
+struct OutstandingSection
+  getter stream_id : UInt64
+  getter required : UInt64
+  getter refs : Array(UInt64)
+
+  def initialize(@stream_id : UInt64, @required : UInt64, @refs : Array(UInt64))
+  end
+end
+
+pub class Decoder
+  getter max_table_capacity : UInt64
+  getter max_blocked_streams : UInt64
+  property max_field_section_size : UInt64
+  getter table : DynamicTable
+  getter known_received_count : UInt64
+
+  def initialize(@max_table_capacity : UInt64 = 0_u64, @max_blocked_streams : UInt64 = 0_u64, @max_field_section_size : UInt64 = 65536_u64)
+    raise "QPACK maximum table capacity exceeds 2^30" if @max_table_capacity > (1_u64 << 30)
+    @table = DynamicTable.new
+    @known_received_count = 0_u64
+    @enc_buf = [] of UInt8
+    @out = [] of UInt8
+    @waiting = [] of WaitingSection
+  end
+
+  def insert_count : UInt64
+    @table.insert_count
+  end
+
+  def blocked_streams : Int32
+    @waiting.size
+  end
+
+  def cancel_stream(stream_id : UInt64) : Nil
+    i = 0
+    while i < @waiting.size
+      if @waiting[i].stream_id == stream_id
+        @waiting.delete_at(i)
+      else
+        i = i + 1
+      end
+    end
+    Integer.encode(stream_id, 6, 0x40_u8, @out) if @max_table_capacity > 0_u64
+  end
+
+  def take_decoder_stream : Bytes
+    if @table.insert_count > @known_received_count
+      Integer.encode(@table.insert_count - @known_received_count, 6, 0_u8, @out)
+      @known_received_count = @table.insert_count
+    end
+    result = Bytes.new(@out.size) { |i| @out[i] }
+    @out = [] of UInt8
+    result
+  end
+
+  def decode_section(stream_id : UInt64, section : Bytes) : Array(HeaderField) | Blocked | QpackError
+    i = 0
+    while i < @waiting.size
+      raise "QPACK stream already has a blocked section" if @waiting[i].stream_id == stream_id
+      i = i + 1
+    end
+    bytes = section
+    encoded = Wire.integer(bytes, 0, 8)
+    return section_integer_error(encoded.status) if encoded.status != 1
+    pos = encoded.next_pos
+    return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Missing Delta Base") if pos >= bytes.size
+    negative = (bytes[pos] & 0x80_u8) != 0_u8
+    delta = Wire.integer(bytes, pos, 7)
+    return section_integer_error(delta.status) if delta.status != 1
+
+    required = 0_u64
+    if encoded.value != 0_u64
+      max_entries = @max_table_capacity // 32_u64
+      full_range = max_entries * 2_u64
+      if full_range == 0_u64 || encoded.value > full_range
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid Required Insert Count")
+      end
+      if @table.insert_count > Wire::MAX - max_entries
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Required Insert Count overflow")
+      end
+      max_value = @table.insert_count + max_entries
+      wrapped = (max_value // full_range) * full_range
+      addition = encoded.value - 1_u64
+      if wrapped > Wire::MAX - addition
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Required Insert Count overflow")
+      end
+      required = wrapped + addition
+      if required > max_value
+        if required <= full_range
+          return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid wrapped Required Insert Count")
+        end
+        required = required - full_range
+      end
+      return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid zero Required Insert Count") if required == 0_u64
+    end
+
+    base = 0_u64
+    if negative
+      if required <= delta.value
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid negative Delta Base")
+      end
+      base = required - delta.value - 1_u64
+    else
+      if required > Wire::MAX - delta.value
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Base overflow")
+      end
+      base = required + delta.value
+    end
+
+    if required > @table.insert_count
+      if @waiting.size.to_u64 >= @max_blocked_streams
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Blocked stream limit exceeded")
+      end
+      rest = Bytes.new(bytes.size - delta.next_pos) { |j| bytes[delta.next_pos + j] }
+      @waiting << WaitingSection.new(stream_id, required, base, rest)
+      return Blocked.new(required)
+    end
+    decode_lines(stream_id, required, base, bytes, delta.next_pos)
+  end
+
+  def feed_encoder_stream(data : Bytes) : Array(DecodedSection) | QpackError
+    ready = [] of DecodedSection
+    i = 0
+    while i < data.size
+      @enc_buf << data[i]
+      i = i + 1
+      consumed = encoder_instruction
+      return consumed if consumed.is_a?(QpackError)
+      next if consumed == 0
+      @enc_buf = [] of UInt8
+      j = 0
+      while j < @waiting.size
+        pending = @waiting[j]
+        if pending.required <= @table.insert_count
+          @waiting.delete_at(j)
+          decoded = decode_lines(pending.stream_id, pending.required, pending.base, pending.bytes, 0)
+          if decoded.is_a?(QpackError) && !decoded.stream_error
+            return decoded
+          end
+          ready << DecodedSection.new(pending.stream_id, decoded)
+        else
+          j = j + 1
+        end
+      end
+    end
+    ready
+  end
+
+  private def section_integer_error(status : Int32) : QpackError
+    QpackError.new(QpackError::DECOMPRESSION_FAILED, status == 0 ? "Truncated field section" : "Invalid field section integer or length")
+  end
+
+  private def encoder_error(message : String) : QpackError
+    QpackError.new(QpackError::ENCODER_STREAM_ERROR, message)
+  end
+
+  private def encoder_instruction : Int32 | QpackError
+    b = @enc_buf[0]
+    if (b & 0x80_u8) != 0_u8
+      index = Wire.integer(@enc_buf, 0, 6)
+      return 0 if index.status == 0
+      return encoder_error("Encoder stream integer overflow") if index.status != 1
+      value_span = Wire.span(@enc_buf, index.next_pos, 8, @table.capacity * 4_u64)
+      return 0 if value_span.status == 0
+      return encoder_error("Invalid encoder string length") if value_span.status != 1
+      entry = if (b & 0x40_u8) != 0_u8
+                StaticTable.get(index.value)
+              else
+                relative_entry(index.value)
+              end
+      return encoder_error("Invalid encoder name index") if entry.nil?
+      value = Wire.string(@enc_buf, value_span)
+      return encoder_error("Invalid Huffman value") if value.is_a?(HpackError)
+      field = HeaderField.new(entry.name, value)
+      return encoder_error("Entry exceeds dynamic table capacity") if DynamicTable.field_size(field) > @table.capacity
+      return encoder_error("Insert Count overflow") if @table.insert_count == Wire::MAX
+      @table.add(field)
+      value_span.next_pos
+    elsif (b & 0x40_u8) != 0_u8
+      name_span = Wire.span(@enc_buf, 0, 6, @table.capacity * 4_u64)
+      return 0 if name_span.status == 0
+      return encoder_error("Invalid encoder name length") if name_span.status != 1
+      value_span = Wire.span(@enc_buf, name_span.next_pos, 8, @table.capacity * 4_u64)
+      return 0 if value_span.status == 0
+      return encoder_error("Invalid encoder value length") if value_span.status != 1
+      name = Wire.string(@enc_buf, name_span)
+      return encoder_error("Invalid Huffman name") if name.is_a?(HpackError)
+      value = Wire.string(@enc_buf, value_span)
+      return encoder_error("Invalid Huffman value") if value.is_a?(HpackError)
+      field = HeaderField.new(name, value)
+      return encoder_error("Entry exceeds dynamic table capacity") if DynamicTable.field_size(field) > @table.capacity
+      return encoder_error("Insert Count overflow") if @table.insert_count == Wire::MAX
+      @table.add(field)
+      value_span.next_pos
+    elsif (b & 0x20_u8) != 0_u8
+      capacity = Wire.integer(@enc_buf, 0, 5)
+      return 0 if capacity.status == 0
+      return encoder_error("Encoder stream integer overflow") if capacity.status != 1
+      return encoder_error("Dynamic table capacity exceeds maximum") if capacity.value > @max_table_capacity
+      @table.resize(capacity.value)
+      capacity.next_pos
+    else
+      index = Wire.integer(@enc_buf, 0, 5)
+      return 0 if index.status == 0
+      return encoder_error("Encoder stream integer overflow") if index.status != 1
+      field = relative_entry(index.value)
+      return encoder_error("Invalid duplicate index") if field.nil?
+      return encoder_error("Entry exceeds dynamic table capacity") if DynamicTable.field_size(field) > @table.capacity
+      return encoder_error("Insert Count overflow") if @table.insert_count == Wire::MAX
+      @table.add(field)
+      index.next_pos
+    end
+  end
+
+  private def relative_entry(index : UInt64) : HeaderField?
+    return nil if index >= @table.insert_count
+    @table.get(@table.insert_count - index - 1_u64)
+  end
+
+  private def field_entry(base : UInt64, index : UInt64, required : UInt64) : HeaderField?
+    return nil if index >= base
+    absolute = base - index - 1_u64
+    return nil if absolute >= required
+    @table.get(absolute)
+  end
+
+  private def post_entry(base : UInt64, index : UInt64, required : UInt64) : HeaderField?
+    absolute = base + index
+    return nil if absolute >= required
+    @table.get(absolute)
+  end
+
+  private def decode_lines(stream_id : UInt64, required : UInt64, base : UInt64, bytes : Bytes, pos : Int32) : Array(HeaderField) | QpackError
+    fields = [] of HeaderField
+    total = 0_u64
+    while pos < bytes.size
+      b = bytes[pos]
+      name = ""
+      value = ""
+      never = false
+      if (b & 0x80_u8) != 0_u8
+        index = Wire.integer(bytes, pos, 6)
+        return section_integer_error(index.status) if index.status != 1
+        pos = index.next_pos
+        field = if (b & 0x40_u8) != 0_u8
+                  StaticTable.get(index.value)
+                else
+                  field_entry(base, index.value, required)
+                end
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid indexed field") if field.nil?
+        name = field.name
+        value = field.value
+      elsif (b & 0x40_u8) != 0_u8
+        never = (b & 0x20_u8) != 0_u8
+        index = Wire.integer(bytes, pos, 4)
+        return section_integer_error(index.status) if index.status != 1
+        pos = index.next_pos
+        field = if (b & 0x10_u8) != 0_u8
+                  StaticTable.get(index.value)
+                else
+                  field_entry(base, index.value, required)
+                end
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid name index") if field.nil?
+        name = field.name
+        span = Wire.span(bytes, pos, 8, Wire::MAX, true)
+        return section_integer_error(span.status) if span.status != 1
+        text = Wire.string(bytes, span)
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid Huffman value") if text.is_a?(HpackError)
+        value = text
+        pos = span.next_pos
+      elsif (b & 0x20_u8) != 0_u8
+        never = (b & 0x10_u8) != 0_u8
+        name_span = Wire.span(bytes, pos, 4, Wire::MAX, true)
+        return section_integer_error(name_span.status) if name_span.status != 1
+        text = Wire.string(bytes, name_span)
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid Huffman name") if text.is_a?(HpackError)
+        name = text
+        span = Wire.span(bytes, name_span.next_pos, 8, Wire::MAX, true)
+        return section_integer_error(span.status) if span.status != 1
+        text = Wire.string(bytes, span)
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid Huffman value") if text.is_a?(HpackError)
+        value = text
+        pos = span.next_pos
+      elsif (b & 0x10_u8) != 0_u8
+        index = Wire.integer(bytes, pos, 4)
+        return section_integer_error(index.status) if index.status != 1
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Post-Base index overflow") if base > Wire::MAX - index.value
+        field = post_entry(base, index.value, required)
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid post-Base index") if field.nil?
+        name = field.name
+        value = field.value
+        pos = index.next_pos
+      else
+        never = (b & 0x08_u8) != 0_u8
+        index = Wire.integer(bytes, pos, 3)
+        return section_integer_error(index.status) if index.status != 1
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Post-Base index overflow") if base > Wire::MAX - index.value
+        field = post_entry(base, index.value, required)
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid post-Base name index") if field.nil?
+        name = field.name
+        span = Wire.span(bytes, index.next_pos, 8, Wire::MAX, true)
+        return section_integer_error(span.status) if span.status != 1
+        text = Wire.string(bytes, span)
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Invalid Huffman value") if text.is_a?(HpackError)
+        value = text
+        pos = span.next_pos
+      end
+      field = HeaderField.new(name, value, never ? IndexingMode::NeverIndexed : IndexingMode::Incremental)
+      n = DynamicTable.field_size(field)
+      if n > @max_field_section_size || total > @max_field_section_size - n
+        return QpackError.new(QpackError::DECOMPRESSION_FAILED, "Field section size limit exceeded", true)
+      end
+      total = total + n
+      fields << field
+    end
+    if required > 0_u64
+      Integer.encode(stream_id, 7, 0x80_u8, @out)
+      @known_received_count = required if required > @known_received_count
+    end
+    fields
+  end
+end
+
+pub class Encoder
+  property use_huffman : Bool
+  property max_tracked_sections : Int32
+  getter max_table_capacity : UInt64
+  getter peer_max_table_capacity : UInt64
+  getter peer_max_blocked_streams : UInt64
+  getter table : DynamicTable
+  getter known_received_count : UInt64
+
+  def initialize(@max_table_capacity : UInt64 = 4096_u64, @use_huffman : Bool = true)
+    raise "QPACK maximum table capacity exceeds 2^30" if @max_table_capacity > (1_u64 << 30)
+    @max_tracked_sections = 1024
+    @peer_max_table_capacity = 0_u64
+    @peer_max_blocked_streams = 0_u64
+    @known_received_count = 0_u64
+    @table = DynamicTable.new
+    @out = [] of UInt8
+    @dec_buf = [] of UInt8
+    @sections = [] of OutstandingSection
+    @encoding_refs = [] of UInt64
+  end
+
+  def insert_count : UInt64
+    @table.insert_count
+  end
+
+  def outstanding_sections : Int32
+    @sections.size
+  end
+
+  def blocked_streams : Int32
+    count = 0
+    i = 0
+    while i < @sections.size
+      section = @sections[i]
+      if section.required > @known_received_count
+        earlier = false
+        j = 0
+        while j < i
+          if @sections[j].stream_id == section.stream_id && @sections[j].required > @known_received_count
+            earlier = true
+            break
+          end
+          j = j + 1
+        end
+        count = count + 1 unless earlier
+      end
+      i = i + 1
+    end
+    count
+  end
+
+  def references(absolute : UInt64) : Int32
+    count = 0
+    i = 0
+    while i < @sections.size
+      refs = @sections[i].refs
+      j = 0
+      while j < refs.size
+        count = count + 1 if refs[j] == absolute
+        j = j + 1
+      end
+      i = i + 1
+    end
+    i = 0
+    while i < @encoding_refs.size
+      count = count + 1 if @encoding_refs[i] == absolute
+      i = i + 1
+    end
+    count
+  end
+
+  def apply_peer_settings(max_table_capacity : UInt64, max_blocked_streams : UInt64) : Nil | QpackError
+    if @peer_max_table_capacity != 0_u64 && @peer_max_table_capacity != max_table_capacity
+      return QpackError.new(QpackError::DECODER_STREAM_ERROR, "Peer changed its remembered maximum capacity")
+    end
+    @peer_max_table_capacity = max_table_capacity
+    @peer_max_blocked_streams = max_blocked_streams
+    capacity = max_table_capacity < @max_table_capacity ? max_table_capacity : @max_table_capacity
+    set_capacity(capacity) if capacity >= 32_u64 && capacity > @table.capacity
+    nil
+  end
+
+  def set_capacity(capacity : UInt64) : Bool
+    limit = @peer_max_table_capacity < @max_table_capacity ? @peer_max_table_capacity : @max_table_capacity
+    return false if capacity > limit
+    return true if capacity == @table.capacity
+    return false unless can_fit(capacity, 0_u64)
+    @table.resize(capacity)
+    Integer.encode(capacity, 5, 0x20_u8, @out)
+    true
+  end
+
+  def insert(field : HeaderField) : UInt64?
+    return nil if @peer_max_table_capacity == 0_u64
+    bytes = DynamicTable.field_size(field)
+    return nil if bytes > @table.capacity || @table.insert_count == Wire::MAX
+    return nil unless can_fit(@table.capacity, bytes)
+    instruction = [] of UInt8
+    static = StaticTable.find(field.name, field.value)
+    if static[0] >= 0
+      Integer.encode(static[0].to_u64, 6, 0xc0_u8, instruction)
+    else
+      name_index = find_dynamic(field.name, "", false, false, false)
+      if name_index.nil?
+        Wire.write_string(field.name, 6, 0x40_u8, @use_huffman, instruction)
+      else
+        Integer.encode(@table.insert_count - name_index - 1_u64, 6, 0x80_u8, instruction)
+      end
+    end
+    Wire.write_string(field.value, 8, 0_u8, @use_huffman, instruction)
+    absolute = @table.insert_count
+    @table.add(field)
+    i = 0
+    while i < instruction.size
+      @out << instruction[i]
+      i = i + 1
+    end
+    absolute
+  end
+
+  def duplicate(absolute : UInt64) : UInt64?
+    return nil if @peer_max_table_capacity == 0_u64
+    field = @table.get(absolute)
+    return nil if field.nil?
+    bytes = DynamicTable.field_size(field)
+    return nil if bytes > @table.capacity || @table.insert_count == Wire::MAX
+    return nil unless can_fit(@table.capacity, bytes)
+    relative = @table.insert_count - absolute - 1_u64
+    result = @table.insert_count
+    @table.add(field)
+    Integer.encode(relative, 5, 0_u8, @out)
+    result
+  end
+
+  def take_encoder_stream : Bytes
+    result = Bytes.new(@out.size) { |i| @out[i] }
+    @out = [] of UInt8
+    result
+  end
+
+  def feed_decoder_stream(data : Bytes, handed_inserts : UInt64? = nil) : Nil | QpackError
+    i = 0
+    while i < data.size
+      @dec_buf << data[i]
+      i = i + 1
+      b = @dec_buf[0]
+      bits = (b & 0x80_u8) != 0_u8 ? 7 : 6
+      parsed = Wire.integer(@dec_buf, 0, bits)
+      next if parsed.status == 0
+      if parsed.status != 1
+        return QpackError.new(QpackError::DECODER_STREAM_ERROR, "Decoder stream integer overflow")
+      end
+      if (b & 0x80_u8) != 0_u8
+        found = -1
+        j = 0
+        while j < @sections.size
+          if @sections[j].stream_id == parsed.value
+            found = j
+            break
+          end
+          j = j + 1
+        end
+        if found < 0
+          return QpackError.new(QpackError::DECODER_STREAM_ERROR, "Section Acknowledgment has no outstanding section")
+        end
+        section = @sections[found]
+        @known_received_count = section.required if section.required > @known_received_count
+        @sections.delete_at(found)
+      elsif (b & 0x40_u8) != 0_u8
+        j = 0
+        while j < @sections.size
+          if @sections[j].stream_id == parsed.value
+            @sections.delete_at(j)
+          else
+            j = j + 1
+          end
+        end
+      else
+        limit = handed_inserts || @table.insert_count
+        if parsed.value == 0_u64 || @known_received_count >= limit || parsed.value > limit - @known_received_count
+          return QpackError.new(QpackError::DECODER_STREAM_ERROR, "Invalid Insert Count Increment")
+        end
+        @known_received_count = @known_received_count + parsed.value
+      end
+      @dec_buf = [] of UInt8
+    end
+    nil
+  end
+
+  def encode(stream_id : UInt64, fields : Array(HeaderField)) : Bytes
+    base = @table.insert_count
+    @encoding_refs = [] of UInt64
+    body = [] of UInt8
+    may_reference = @peer_max_table_capacity >= 32_u64 && @sections.size < @max_tracked_sections
+    allow_unacknowledged = may_reference && @peer_max_blocked_streams > 0_u64 &&
+                           (stream_at_risk(stream_id) || blocked_streams.to_u64 < @peer_max_blocked_streams)
+    i = 0
+    while i < fields.size
+      field = fields[i]
+      static = StaticTable.find(field.name, field.value)
+      never = field.indexing == IndexingMode::NeverIndexed
+      if !never && static[1]
+        Integer.encode(static[0].to_u64, 6, 0xc0_u8, body)
+        i = i + 1
+        next
+      end
+
+      exact = find_dynamic(field.name, field.value, true, may_reference, allow_unacknowledged)
+      if !never && may_reference && !exact.nil?
+        write_indexed(exact, base, body)
+        i = i + 1
+        next
+      end
+
+      if !never && field.indexing == IndexingMode::Incremental &&
+         find_dynamic(field.name, field.value, true, false, false).nil?
+        added = insert(field)
+        if !added.nil? && may_reference && (added < @known_received_count || allow_unacknowledged)
+          write_indexed(added, base, body)
+          i = i + 1
+          next
+        end
+      end
+
+      if static[0] >= 0
+        prefix = never ? 0x70_u8 : 0x50_u8
+        Integer.encode(static[0].to_u64, 4, prefix, body)
+      else
+        name_index = find_dynamic(field.name, "", false, may_reference, allow_unacknowledged)
+        if may_reference && !name_index.nil?
+          write_name_index(name_index, base, never, body)
+        else
+          Wire.write_string(field.name, 4, never ? 0x30_u8 : 0x20_u8, @use_huffman, body)
+        end
+      end
+      Wire.write_string(field.value, 8, 0_u8, @use_huffman, body)
+      i = i + 1
+    end
+
+    required = 0_u64
+    i = 0
+    while i < @encoding_refs.size
+      candidate = @encoding_refs[i] + 1_u64
+      required = candidate if candidate > required
+      i = i + 1
+    end
+    result = [] of UInt8
+    if required == 0_u64
+      Integer.encode(0_u64, 8, 0_u8, result)
+      Integer.encode(0_u64, 7, 0_u8, result)
+    else
+      full_range = (@peer_max_table_capacity // 32_u64) * 2_u64
+      Integer.encode((required % full_range) + 1_u64, 8, 0_u8, result)
+      if base >= required
+        Integer.encode(base - required, 7, 0_u8, result)
+      else
+        Integer.encode(required - base - 1_u64, 7, 0x80_u8, result)
+      end
+      @sections << OutstandingSection.new(stream_id, required, @encoding_refs)
+    end
+    @encoding_refs = [] of UInt64
+    i = 0
+    while i < body.size
+      result << body[i]
+      i = i + 1
+    end
+    Bytes.new(result.size) { |j| result[j] }
+  end
+
+  private def stream_at_risk(stream_id : UInt64) : Bool
+    i = 0
+    while i < @sections.size
+      section = @sections[i]
+      return true if section.stream_id == stream_id && section.required > @known_received_count
+      i = i + 1
+    end
+    false
+  end
+
+  private def can_fit(capacity : UInt64, added : UInt64) : Bool
+    return false if added > capacity
+    current = @table.size
+    absolute = @table.dropped
+    while current > capacity - added
+      return false if absolute >= @known_received_count || references(absolute) > 0
+      field = @table.get(absolute)
+      return false if field.nil?
+      current = current - DynamicTable.field_size(field)
+      absolute = absolute + 1_u64
+    end
+    true
+  end
+
+  # reference_only chooses entries safe for a field section. Encoder stream
+  # name references can use any resident entry.
+  private def find_dynamic(name : String, value : String, exact : Bool, reference_only : Bool, allow_unacknowledged : Bool) : UInt64?
+    absolute = @table.insert_count
+    while absolute > @table.dropped
+      absolute = absolute - 1_u64
+      field = @table.get(absolute)
+      if !field.nil? && field.name == name && (!exact || field.value == value)
+        if !reference_only || absolute < @known_received_count || allow_unacknowledged
+          return absolute
+        end
+      end
+    end
+    nil
+  end
+
+  private def retain_reference(absolute : UInt64) : Nil
+    i = 0
+    while i < @encoding_refs.size
+      return if @encoding_refs[i] == absolute
+      i = i + 1
+    end
+    @encoding_refs << absolute
+  end
+
+  private def write_indexed(absolute : UInt64, base : UInt64, body : Array(UInt8)) : Nil
+    retain_reference(absolute)
+    if absolute < base
+      Integer.encode(base - absolute - 1_u64, 6, 0x80_u8, body)
+    else
+      Integer.encode(absolute - base, 4, 0x10_u8, body)
+    end
+  end
+
+  private def write_name_index(absolute : UInt64, base : UInt64, never : Bool, body : Array(UInt8)) : Nil
+    retain_reference(absolute)
+    if absolute < base
+      Integer.encode(base - absolute - 1_u64, 4, never ? 0x60_u8 : 0x40_u8, body)
+    else
+      Integer.encode(absolute - base, 3, never ? 0x08_u8 : 0_u8, body)
+    end
+  end
+end

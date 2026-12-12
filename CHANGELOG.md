@@ -22,6 +22,77 @@
   kept, and `"abc".split("")` is `["a", "b", "c"]`, as Crystal answers;
   `std/text` keeps the form with a limit (#319, reported by @Lillevang).
 
+- **HTTP/3 (RFC 9114).** `std/http3` serves and makes requests over QUIC.
+  `Http3Server.bind` takes a TLS server configuration whose ALPN includes
+  `h3` and runs the same `Request -> Response` handler as `Server.serve`.
+  `stop` sends GOAWAY, gives requests in flight `drain_ms` to finish, and
+  closes with H3_NO_ERROR. `Http3Client.connect` holds one connection to one
+  origin for the length of its block; `Http3.get` and `Http3.request` make
+  one request from a URL. Bodies stream under QUIC flow control, field
+  sections use QPACK with its dynamic table, and a malformed message is a
+  stream error that leaves the connection open. `Http3Settings` bounds a
+  server: `max_requests` requests in flight across its connections,
+  `header_timeout_ms` and `request_timeout_ms` for each request, and
+  `max_body` for each body, where a declared length past the limit is
+  answered 413 before the handler runs. A client's `response_timeout_ms`
+  bounds the wait for the final response head. An `Http3Error` says whether
+  the request was `unprocessed` and can be sent again, whether the peer
+  asked for `fallback` to another HTTP version, and carries a
+  `transport_code` when QUIC closed the connection. Server push, CONNECT,
+  datagrams, priorities and 0-RTT are not implemented; CONNECT is answered
+  501. The exercises run the client against the server in one process. A
+  second driver runs curl `--http3-only` and `aioquic` against the server,
+  and the client against an `aioquic` server.
+
+- **A QUIC endpoint over UDP.** `std/quic_endpoint` adds `QuicServer` and
+  `QuicClient`, which carry `std/quic_core` connections over UDP sockets and
+  hand out `QuicConnection` and `QuicStream`. The client follows a Retry,
+  and the server answers an unknown version with Version Negotiation.
+  `QuicConnection#drain` waits for written stream data to be acknowledged,
+  and a stream's buffers are released once both directions have finished.
+  0-RTT, migration, issuing new connection IDs, stateless resets, path-MTU
+  discovery and ECN are not implemented. The exercise passes transfers
+  through a relay that drops and reorders datagrams, and can run both roles
+  against `aioquic`.
+
+- **Alt-Svc (RFC 7838).** `std/alt_svc` parses and writes the header and
+  keeps an `AltSvcCache` of h3 alternatives with their lifetimes.
+  `AltSvcClient` sends the first request to an `https://` origin over TCP
+  and later ones over HTTP/3 once the origin has advertised an alternative
+  on the same host. It checks the alternative's certificate against the
+  origin's name, sends `Alt-Used`, drops an alternative on 421, and falls
+  back to TCP when the alternative fails. After a request has been sent it
+  retries an idempotent method, and any other method only when the server
+  reports the request unprocessed or asks for another HTTP version.
+  Alternatives on other hosts, the HTTP/2 ALTSVC frame and HTTPS records
+  are not used.
+
+- **QUIC connection building blocks.** Separate modules encode and validate
+  transport parameters and packet headers, track acknowledgments and loss,
+  and buffer streams with flow control. A transport-independent core drives
+  the TLS handshake, packet spaces, stream frames, recovery, close and key
+  phase updates. `UdpSocket#send_to?` returns address and socket failures
+  as values. Recovery does not retain descriptors for packets acknowledged
+  after they were declared lost, or timestamps for ACK-only packets.
+
+- **A QUIC transport can drive the TLS 1.3 handshake without TLS records.**
+  `TlsClient.quic` and `TlsServer.quic` use a `TlsQuicLink` to exchange
+  handshake bytes and traffic secrets by encryption level. QUIC requires
+  ALPN and exchanges transport parameters in extension 57. ECH and 0-RTT
+  are refused on this interface; the caller owns QUIC packet transport.
+
+- **QUIC version 1 primitives (RFC 9000 and RFC 9001).** `std/quic`
+  provides variable-length integers, packet numbers, transport frames,
+  Initial key derivation, Retry integrity, and AES-GCM or ChaCha20-Poly1305
+  packet and header protection. The exercise checks RFC packet vectors and
+  can compare packet protection against `aioquic`.
+
+- **QPACK field compression (RFC 9204).** `std/qpack` encodes and decodes
+  field sections, dynamic-table instructions and decoder feedback, including
+  blocked streams and HPACK Huffman coding. `std/http3` uses it for request
+  and response fields. The exercise checks the RFC Appendix B exchanges and
+  refusals, and can compare both directions with `pylsqpack`.
+
 - **An x86_64 Linux program the self-hosted compiler builds may call any C,
   and then links libc, as Go links a cgo program** (decided by the owner,
   2026-12-08). A program whose C stays inside the C subset, or that calls
@@ -2301,6 +2372,11 @@
   still rewritten. The deprecated-superclass warning now also reaches a
   class declared inside a namespace, which the root lookup never found
   (#318, reported by @Lillevang).
+
+- **The reach-verdict cache retains entries for the expanded std library.**
+  Its rotation budget now covers 16 modules per build instead of 12; 14
+  modules currently carry `@[SafeReach]` claims. The cache rotation exercise
+  checks the same bound.
 
 - **An inherited class variable's copy is thread-local exactly when its
   origin is, and a lazily initialised thread-local is initialised on each

@@ -1,0 +1,927 @@
+# QUIC stream buffering and flow control (RFC 9000).
+module std/quic_stream
+
+import std/quic::{QuicError, VarInt}
+import std/slice::{Bytes}
+
+# Buffered bytes retain their absolute offsets until acknowledged. A byte is
+# unsent, in flight, lost, or acknowledged; loss never revives an ACKed byte.
+pub class SendBuffer
+  @capacity : Int32
+  @bytes : Array(UInt8)
+  @states : Array(UInt8)
+  @base : UInt64
+  @head : Int32
+  @finishing : Bool
+  @fin_sent : Bool
+  @fin_lost : Bool
+  @fin_acked : Bool
+  @abandoned : Bool
+
+  def initialize(capacity : Int32 = 262144)
+    raise "negative send buffer capacity" if capacity < 0
+    @capacity = capacity
+    @bytes = [] of UInt8
+    @states = [] of UInt8
+    @base = 0_u64
+    @head = 0
+    @finishing = false
+    @fin_sent = false
+    @fin_lost = false
+    @fin_acked = false
+    @abandoned = false
+  end
+
+  def write(bytes : Array(UInt8) | Bytes) : Int32
+    return 0 if @finishing
+    available = @capacity - (@bytes.size - @head)
+    count = bytes.size < available ? bytes.size : available
+    remaining = VarInt::MAX - (@base + @bytes.size.to_u64)
+    count = remaining.to_i32 if remaining < count.to_u64
+    return 0 if count <= 0
+    if @head > 0
+      size = @bytes.size - @head
+      @bytes = Array(UInt8).new(size) { |i| @bytes[@head + i] }
+      @states = Array(UInt8).new(size) { |i| @states[@head + i] }
+      @base = @base + @head.to_u64
+      @head = 0
+    end
+    i = 0
+    while i < count
+      @bytes << bytes[i]
+      @states << 0_u8
+      i = i + 1
+    end
+    count
+  end
+
+  def finish : QuicError?
+    return QuicError.new("stream sending was reset", QuicError::STREAM_STATE_ERROR) if @abandoned
+    @finishing = true
+    nil
+  end
+
+  # The limit bounds the end offset, including a FIN. Lost bytes remain
+  # eligible when new data is blocked by connection or stream credit.
+  def next_chunk(max : Int32, limit : UInt64 = VarInt::MAX) : Tuple(UInt64, Array(UInt8), Bool)?
+    return nil if max < 0 || @abandoned
+    start = -1
+    wanted = 2_u8
+    if max > 0
+      i = @head
+      while i < @states.size && @base + i.to_u64 < limit
+        if @states[i] == 2_u8
+          start = i
+          break
+        end
+        i = i + 1
+      end
+      if start < 0
+        wanted = 0_u8
+        i = @head
+        while i < @states.size && @base + i.to_u64 < limit
+          if @states[i] == 0_u8
+            start = i
+            break
+          end
+          i = i + 1
+        end
+      end
+    end
+    if start >= 0
+      bytes = [] of UInt8
+      i = start
+      while i < @states.size && @states[i] == wanted && bytes.size < max && @base + i.to_u64 < limit
+        bytes << @bytes[i]
+        @states[i] = 1_u8
+        i = i + 1
+      end
+      fin = @finishing && i == @bytes.size && !@fin_acked && (!@fin_sent || @fin_lost)
+      if fin
+        @fin_sent = true
+        @fin_lost = false
+      end
+      return {@base + start.to_u64, bytes, fin}
+    end
+    if @finishing && @base + @bytes.size.to_u64 <= limit && !@fin_acked && (!@fin_sent || @fin_lost)
+      @fin_sent = true
+      @fin_lost = false
+      return {@base + @bytes.size.to_u64, [] of UInt8, true}
+    end
+    nil
+  end
+
+  def end_offset : UInt64
+    @base + @bytes.size.to_u64
+  end
+
+  def on_acked(offset : UInt64, length : UInt64, fin : Bool) : Nil
+    return if offset > VarInt::MAX || length > VarInt::MAX - offset
+    last = offset + length
+    start = offset > @base + @head.to_u64 ? offset : @base + @head.to_u64
+    stop = last < @base + @bytes.size.to_u64 ? last : @base + @bytes.size.to_u64
+    while start < stop
+      i = (start - @base).to_i32
+      @states[i] = 3_u8 if @states[i] == 1_u8 || @states[i] == 2_u8
+      start = start + 1_u64
+    end
+    while @head < @states.size && @states[@head] == 3_u8
+      @head = @head + 1
+    end
+    if fin && @fin_sent && last == @base + @bytes.size.to_u64
+      @fin_acked = true
+      @fin_lost = false
+    end
+  end
+
+  def on_lost(offset : UInt64, length : UInt64, fin : Bool) : Nil
+    return if offset > VarInt::MAX || length > VarInt::MAX - offset
+    last = offset + length
+    start = offset > @base + @head.to_u64 ? offset : @base + @head.to_u64
+    stop = last < @base + @bytes.size.to_u64 ? last : @base + @bytes.size.to_u64
+    while start < stop
+      i = (start - @base).to_i32
+      @states[i] = 2_u8 if @states[i] == 1_u8
+      start = start + 1_u64
+    end
+    if fin && @fin_sent && !@fin_acked && last == @base + @bytes.size.to_u64
+      @fin_lost = true
+    end
+  end
+
+  def sent_final_size : UInt64?
+    return nil unless @fin_sent
+    @base + @bytes.size.to_u64
+  end
+
+  def abandon : Nil
+    @base = @base + @bytes.size.to_u64
+    @bytes.clear
+    @states.clear
+    @head = 0
+    @finishing = true
+    @abandoned = true
+  end
+
+  def release : Nil
+    @base = @base + @bytes.size.to_u64
+    @bytes = [] of UInt8
+    @states = [] of UInt8
+    @head = 0
+  end
+
+  {% if flag?(:iyi_quic_open_count) %}
+    def retained_bytes : Int32
+      @bytes.size
+    end
+  {% end %}
+
+  def done? : Bool
+    @fin_acked && @head == @states.size
+  end
+
+  def drained? : Bool
+    @head == @states.size && (!@finishing || @fin_acked || @abandoned)
+  end
+end
+
+# Absolute limit whose increment is driven by application consumption.
+pub class Credit
+  getter window : UInt64
+  getter limit : UInt64
+  @consumed : UInt64
+
+  def initialize(@window : UInt64)
+    raise "flow window exceeds QUIC integer" if @window > VarInt::MAX
+    @limit = @window
+    @consumed = 0_u64
+  end
+
+  def update(consumed : UInt64, ceiling : UInt64 = VarInt::MAX) : UInt64?
+    ceiling = VarInt::MAX if ceiling > VarInt::MAX
+    return nil if consumed < @consumed || consumed > @limit || ceiling < @limit
+    @consumed = consumed
+    return nil if (@limit - consumed) * 2_u64 >= @window
+    room = ceiling - consumed
+    next_limit = @window > room ? ceiling : consumed + @window
+    return nil if next_limit <= @limit
+    @limit = next_limit
+    next_limit
+  end
+
+  def increase(limit : UInt64) : Nil
+    @limit = limit if limit <= VarInt::MAX && limit > @limit
+  end
+end
+
+# A sparse receive chunk owns its bytes and advances without copying on read.
+class RecvChunk
+  getter offset : UInt64
+  getter last : UInt64
+  property next : RecvChunk?
+  @data : Array(UInt8)
+  @at : Int32
+
+  def initialize(@offset : UInt64, @data : Array(UInt8))
+    @last = @offset + @data.size.to_u64
+    @at = 0
+    @next = nil
+  end
+
+  def remaining : Int32
+    @data.size - @at
+  end
+
+  def take(count : Int32, result : Array(UInt8)) : Nil
+    i = 0
+    while i < count
+      result << @data[@at + i]
+      i = i + 1
+    end
+    @at = @at + count
+    @offset = @offset + count.to_u64
+  end
+end
+
+# Sparse data is stored only for received ranges, not the intervening gaps.
+pub class RecvBuffer
+  getter highest : UInt64
+  getter consumed : UInt64
+  getter final_size : UInt64?
+  @head : RecvChunk?
+  @tail : RecvChunk?
+  @credit : Credit
+  @reset : Bool
+  getter abandoned : Bool
+
+  def initialize(window : UInt64 = 262144_u64)
+    @head = nil
+    @tail = nil
+    @credit = Credit.new(window)
+    @highest = 0_u64
+    @consumed = 0_u64
+    @final_size = nil
+    @reset = false
+    @abandoned = false
+  end
+
+  def limit : UInt64
+    @credit.limit
+  end
+
+  def check_insert(offset : UInt64, length : UInt64, fin : Bool) : QuicError?
+    return QuicError.new("stream offset exceeds QUIC integer", QuicError::FRAME_ENCODING_ERROR) if offset > VarInt::MAX || length > VarInt::MAX - offset
+    last = offset + length
+    final_size = @final_size
+    return QuicError.new("stream data exceeds final size", QuicError::FINAL_SIZE_ERROR) if final_size && last > final_size
+    if fin && ((final_size && last != final_size) || last < @highest)
+      return QuicError.new("inconsistent stream final size", QuicError::FINAL_SIZE_ERROR)
+    end
+    return QuicError.new("stream flow control exceeded", QuicError::FLOW_CONTROL_ERROR) if last > @credit.limit
+    nil
+  end
+
+  private def add_chunk(previous : RecvChunk?, following : RecvChunk?, position : UInt64, last : UInt64, source_offset : UInt64, data : Array(UInt8)) : RecvChunk
+    chunk = RecvChunk.new(position, data[(position - source_offset).to_i32, (last - position).to_i32])
+    chunk.next = following
+    if previous
+      previous.next = chunk
+    else
+      @head = chunk
+    end
+    @tail = chunk unless following
+    chunk
+  end
+
+  def insert(offset : UInt64, data : Array(UInt8), fin : Bool) : QuicError?
+    error = check_insert(offset, data.size.to_u64, fin)
+    return error if error
+    last = offset + data.size.to_u64
+    @final_size = last if fin
+    @highest = last if last > @highest
+    if @abandoned
+      @consumed = @highest
+      return nil
+    end
+    return nil if @reset
+    position = offset > @consumed ? offset : @consumed
+    return nil if position >= last
+    tail = @tail
+    if !tail || position >= tail.last
+      add_chunk(tail, nil, position, last, offset, data)
+      return nil
+    end
+    previous : RecvChunk? = nil
+    current = @head
+    while current && position < last
+      if current.last <= position
+        previous = current
+        current = current.next
+      elsif current.offset > position
+        gap_end = current.offset < last ? current.offset : last
+        previous = add_chunk(previous, current, position, gap_end, offset, data)
+        position = gap_end
+      else
+        position = current.last
+        previous = current
+        current = current.next
+      end
+    end
+    add_chunk(previous, current, position, last, offset, data) if position < last
+    nil
+  end
+
+  def check_reset(final_size : UInt64) : QuicError?
+    known = @final_size
+    return QuicError.new("reset final size exceeds QUIC integer", QuicError::FRAME_ENCODING_ERROR) if final_size > VarInt::MAX
+    if final_size < @highest || (known && known != final_size)
+      return QuicError.new("inconsistent stream reset final size", QuicError::FINAL_SIZE_ERROR)
+    end
+    return QuicError.new("stream flow control exceeded", QuicError::FLOW_CONTROL_ERROR) if final_size > @credit.limit
+    nil
+  end
+
+  def reset(final_size : UInt64) : QuicError?
+    error = check_reset(final_size)
+    return error if error
+    @final_size = final_size
+    @highest = final_size
+    @consumed = final_size
+    @head = nil
+    @tail = nil
+    @reset = true
+    nil
+  end
+
+  def read(max : Int32) : Array(UInt8)
+    return [] of UInt8 if max <= 0
+    remaining = max
+    position = @consumed
+    current = @head
+    while current && current.offset == position && remaining > 0
+      count = current.remaining < remaining ? current.remaining : remaining
+      remaining = remaining - count
+      position = position + count.to_u64
+      current = current.next
+    end
+    total = max - remaining
+    result = Array(UInt8).new(total)
+    while result.size < total
+      chunk = @head
+      break unless chunk
+      left = total - result.size
+      count = chunk.remaining < left ? chunk.remaining : left
+      chunk.take(count, result)
+      @consumed = @consumed + count.to_u64
+      if chunk.remaining == 0
+        @head = chunk.next
+        @tail = nil unless @head
+      end
+    end
+    result
+  end
+
+  def readable? : Bool
+    chunk = @head
+    !!(chunk && chunk.offset == @consumed)
+  end
+
+  def abandon : Nil
+    @abandoned = true
+    @consumed = @highest
+    @head = nil
+    @tail = nil
+  end
+
+  {% if flag?(:iyi_quic_open_count) %}
+    def retained_bytes : Int32
+      size = 0
+      chunk = @head
+      while chunk
+        size = size + chunk.remaining
+        chunk = chunk.next
+      end
+      size
+    end
+  {% end %}
+
+  def finished? : Bool
+    final_size = @final_size
+    !!(final_size && @consumed == final_size)
+  end
+
+  def credit_update : UInt64?
+    @credit.update(@consumed)
+  end
+
+  def increase_limit(limit : UInt64) : Nil
+    @credit.increase(limit)
+  end
+end
+
+pub class StreamId
+  def self.server_initiated?(id : UInt64) : Bool
+    (id & 1_u64) != 0_u64
+  end
+
+  def self.bidirectional?(id : UInt64) : Bool
+    (id & 2_u64) == 0_u64
+  end
+
+  def self.local?(id : UInt64, server : Bool) : Bool
+    server_initiated?(id) == server
+  end
+
+  def self.number(id : UInt64) : UInt64
+    id >> 2
+  end
+
+  def self.make(number : UInt64, server : Bool, bidi : Bool) : UInt64
+    raise "stream number exceeds 60 bits" if number >= 1152921504606846976_u64
+    (number << 2) | (server ? 1_u64 : 0_u64) | (bidi ? 0_u64 : 2_u64)
+  end
+end
+
+pub class StreamRecord
+  getter id : UInt64
+  getter send : SendBuffer
+  getter recv : RecvBuffer
+  getter can_send : Bool
+  getter can_recv : Bool
+  getter send_limit : UInt64
+  getter early_send_limit : UInt64
+  getter send_highest : UInt64
+  getter early_send_highest : UInt64
+  getter reset_code : UInt64?
+  getter stop_code : UInt64?
+  getter local_reset_code : UInt64?
+  getter local_reset_size : UInt64?
+  getter reset_acked : Bool
+  getter retired : Bool
+
+  def initialize(@id : UInt64, @can_send : Bool, @can_recv : Bool, @send_limit : UInt64, recv_window : UInt64, @early_send_limit : UInt64)
+    @send_highest = 0_u64
+    @early_send_highest = 0_u64
+    @send = SendBuffer.new
+    @recv = RecvBuffer.new(recv_window)
+    @reset_code = nil
+    @stop_code = nil
+    @local_reset_code = nil
+    @local_reset_size = nil
+    @reset_acked = false
+    @retired = false
+  end
+
+  def increase_send_limit(limit : UInt64) : Nil
+    @send_limit = limit if limit <= VarInt::MAX && limit > @send_limit
+  end
+
+  def record_sent(last : UInt64, early : Bool) : Nil
+    @send_highest = last if last > @send_highest
+    @early_send_highest = last if early && last > @early_send_highest
+  end
+
+  def record_reset(code : UInt64) : Nil
+    @reset_code = code if @reset_code.nil?
+  end
+
+  def record_stop(code : UInt64) : Nil
+    @stop_code = code if @stop_code.nil?
+  end
+
+  def reset_send(code : UInt64, final_size : UInt64) : Nil
+    if @local_reset_code.nil?
+      @local_reset_code = code
+      @local_reset_size = final_size
+      @send.abandon
+    end
+  end
+
+  def ack_reset : Nil
+    @reset_acked = true if @local_reset_code
+  end
+
+  def retire : Nil
+    @send.release
+    @retired = true
+  end
+end
+
+class PendingStreams
+  getter bidi : Bool
+  getter last : UInt64
+  property current : UInt64
+
+  def initialize(@bidi : Bool, @current : UInt64, @last : UInt64)
+  end
+end
+
+# Limits named peer are limits we grant the peer; limits named local are
+# granted by the peer. Stream-data limits name the initiating endpoint.
+pub class StreamTable
+  @server : Bool
+  @peer_bidi : Credit
+  @peer_uni : Credit
+  @local_bidi : UInt64
+  @local_uni : UInt64
+  @early_local_bidi : UInt64
+  @early_local_uni : UInt64
+  @opened_bidi : UInt64
+  @opened_uni : UInt64
+  @local_opened_bidi : UInt64
+  @local_opened_uni : UInt64
+  @closed_bidi : UInt64
+  @closed_uni : UInt64
+  @pending_bidi_update : UInt64?
+  @pending_uni_update : UInt64?
+  @pending : Array(PendingStreams)
+  @streams : Hash(UInt64, StreamRecord)
+  @recv_local_bidi : UInt64
+  @recv_peer_bidi : UInt64
+  @recv_uni : UInt64
+  @send_local_bidi : UInt64
+  @send_peer_bidi : UInt64
+  @send_uni : UInt64
+  @early_send_local_bidi : UInt64
+  @early_send_peer_bidi : UInt64
+  @early_send_uni : UInt64
+  @recv_connection : Credit
+  @recv_highest : UInt64
+  @recv_consumed : UInt64
+  @send_connection : UInt64
+  @early_send_connection : UInt64
+  @send_highest : UInt64
+  @early_send_highest : UInt64
+
+  def initialize(@server : Bool, peer_bidi : UInt64 = 0_u64, peer_uni : UInt64 = 0_u64, local_bidi : UInt64 = 0_u64, local_uni : UInt64 = 0_u64, @recv_local_bidi : UInt64 = 262144_u64, @recv_peer_bidi : UInt64 = 262144_u64, @recv_uni : UInt64 = 262144_u64, @send_local_bidi : UInt64 = 0_u64, @send_peer_bidi : UInt64 = 0_u64, @send_uni : UInt64 = 0_u64, recv_connection : UInt64 = 1048576_u64, send_connection : UInt64 = 0_u64)
+    stream_max = 1152921504606846976_u64
+    if peer_bidi > stream_max || peer_uni > stream_max || local_bidi > stream_max || local_uni > stream_max
+      raise "stream count exceeds 2^60"
+    end
+    if @recv_local_bidi > VarInt::MAX || @recv_peer_bidi > VarInt::MAX || @recv_uni > VarInt::MAX || @send_local_bidi > VarInt::MAX || @send_peer_bidi > VarInt::MAX || @send_uni > VarInt::MAX || send_connection > VarInt::MAX
+      raise "stream limit exceeds QUIC integer"
+    end
+    @peer_bidi = Credit.new(peer_bidi)
+    @peer_uni = Credit.new(peer_uni)
+    @local_bidi = local_bidi
+    @local_uni = local_uni
+    @early_local_bidi = local_bidi
+    @early_local_uni = local_uni
+    @early_send_local_bidi = @send_local_bidi
+    @early_send_peer_bidi = @send_peer_bidi
+    @early_send_uni = @send_uni
+    @opened_bidi = 0_u64
+    @opened_uni = 0_u64
+    @local_opened_bidi = 0_u64
+    @local_opened_uni = 0_u64
+    @closed_bidi = 0_u64
+    @closed_uni = 0_u64
+    @pending_bidi_update = nil
+    @pending_uni_update = nil
+    @pending = [] of PendingStreams
+    @streams = {} of UInt64 => StreamRecord
+    @recv_connection = Credit.new(recv_connection)
+    @recv_highest = 0_u64
+    @recv_consumed = 0_u64
+    @send_connection = send_connection
+    @early_send_connection = send_connection
+    @send_highest = 0_u64
+    @early_send_highest = 0_u64
+  end
+
+  private def create(id : UInt64) : StreamRecord
+    local = StreamId.local?(id, @server)
+    bidi = StreamId.bidirectional?(id)
+    can_send = bidi || local
+    can_recv = bidi || !local
+    send_limit = bidi ? (local ? @send_local_bidi : @send_peer_bidi) : (local ? @send_uni : 0_u64)
+    early_limit = bidi ? (local ? @early_send_local_bidi : @early_send_peer_bidi) : (local ? @early_send_uni : 0_u64)
+    recv_window = bidi ? (local ? @recv_local_bidi : @recv_peer_bidi) : (local ? 0_u64 : @recv_uni)
+    record = StreamRecord.new(id, can_send, can_recv, send_limit, recv_window, early_limit)
+    @streams[id] = record
+    record
+  end
+
+  def stream(id : UInt64) : StreamRecord?
+    @streams[id]?
+  end
+
+  def local_stream_limit(bidi : Bool) : UInt64
+    bidi ? @local_bidi : @local_uni
+  end
+
+  def send_connection_limit : UInt64
+    @send_connection
+  end
+
+  def send_connection_highest : UInt64
+    @send_highest
+  end
+
+  def peer_stream(id : UInt64, frame_kind : UInt64) : StreamRecord | QuicError
+    return QuicError.new("invalid stream identifier", QuicError::FRAME_ENCODING_ERROR) if id > VarInt::MAX
+    receives = frame_kind == 4_u64 || frame_kind == 0x15_u64 || (frame_kind >= 8_u64 && frame_kind <= 15_u64)
+    sends = frame_kind == 5_u64 || frame_kind == 0x11_u64
+    return QuicError.new("invalid stream frame", QuicError::STREAM_STATE_ERROR) unless receives || sends
+    local = StreamId.local?(id, @server)
+    bidi = StreamId.bidirectional?(id)
+    if !bidi && ((local && receives) || (!local && sends))
+      return QuicError.new("frame on wrong stream direction", QuicError::STREAM_STATE_ERROR)
+    end
+    number = StreamId.number(id)
+    if local
+      opened = bidi ? @local_opened_bidi : @local_opened_uni
+      return QuicError.new("locally initiated stream is not open", QuicError::STREAM_STATE_ERROR) if number >= opened
+    else
+      credit = bidi ? @peer_bidi : @peer_uni
+      return QuicError.new("peer stream limit exceeded", QuicError::STREAM_LIMIT_ERROR) if number >= credit.limit
+      opened = bidi ? @opened_bidi : @opened_uni
+      if number >= opened
+        @pending << PendingStreams.new(bidi, opened, number)
+        if bidi
+          @opened_bidi = number + 1_u64
+        else
+          @opened_uni = number + 1_u64
+        end
+      end
+    end
+    record = @streams[id]?
+    record || create(id)
+  end
+
+  def open_local(bidi : Bool, early : Bool = false) : UInt64?
+    return nil if early && @server
+    opened = bidi ? @local_opened_bidi : @local_opened_uni
+    limit = if early
+              bidi ? @early_local_bidi : @early_local_uni
+            else
+              bidi ? @local_bidi : @local_uni
+            end
+    return nil if opened >= limit
+    id = StreamId.make(opened, @server, bidi)
+    if bidi
+      @local_opened_bidi = opened + 1_u64
+    else
+      @local_opened_uni = opened + 1_u64
+    end
+    create(id)
+    id
+  end
+
+  def accept_next : UInt64?
+    return nil if @pending.empty?
+    range = @pending[0]
+    id = StreamId.make(range.current, !@server, range.bidi)
+    create(id) unless @streams.has_key?(id)
+    if range.current == range.last
+      @pending.delete_at(0)
+    else
+      range.current = range.current + 1_u64
+    end
+    id
+  end
+
+  def update_local_streams(bidi : Bool, limit : UInt64) : QuicError?
+    return QuicError.new("stream count exceeds 2^60", QuicError::FRAME_ENCODING_ERROR) if limit > 1152921504606846976_u64
+    if bidi
+      @local_bidi = limit if limit > @local_bidi
+    else
+      @local_uni = limit if limit > @local_uni
+    end
+    nil
+  end
+
+  def increase_peer_streams(bidi : Bool, limit : UInt64) : QuicError?
+    return QuicError.new("stream count exceeds 2^60", QuicError::FRAME_ENCODING_ERROR) if limit > 1152921504606846976_u64
+    credit = bidi ? @peer_bidi : @peer_uni
+    credit.increase(limit)
+    nil
+  end
+
+  def retire_peer(id : UInt64) : QuicError?
+    record = @streams[id]?
+    if !record || StreamId.local?(id, @server)
+      return QuicError.new("peer stream is not open", QuicError::STREAM_STATE_ERROR)
+    end
+    return nil if record.retired
+    if (record.can_recv && !record.recv.finished?) || (record.can_send && !record.send.done? && !record.reset_acked)
+      return QuicError.new("peer stream is not closed", QuicError::STREAM_STATE_ERROR)
+    end
+    record.retire
+    if StreamId.bidirectional?(id)
+      @closed_bidi = @closed_bidi + 1_u64
+      limit = @peer_bidi.update(@closed_bidi, 1152921504606846976_u64)
+      if limit
+        @pending_bidi_update = limit
+      end
+    else
+      @closed_uni = @closed_uni + 1_u64
+      limit = @peer_uni.update(@closed_uni, 1152921504606846976_u64)
+      if limit
+        @pending_uni_update = limit
+      end
+    end
+    nil
+  end
+
+  def retire_local(id : UInt64) : QuicError?
+    record = @streams[id]?
+    return QuicError.new("local stream is not open", QuicError::STREAM_STATE_ERROR) unless record && StreamId.local?(id, @server)
+    return nil if record.retired
+    if (record.can_recv && !record.recv.finished?) || (record.can_send && !record.send.done? && !record.reset_acked)
+      return QuicError.new("local stream is not closed", QuicError::STREAM_STATE_ERROR)
+    end
+    record.retire
+    nil
+  end
+
+  {% if flag?(:iyi_quic_open_count) %}
+    def retained_stream_bytes : Int64
+      size = [0_i64]
+      @streams.each { |id, record| size[0] = size[0] + record.send.retained_bytes.to_i64 + record.recv.retained_bytes.to_i64 }
+      size[0]
+    end
+
+    def test_credit_state : Array(UInt64)
+      [@streams.size.to_u64, @recv_connection.limit, @recv_highest, @recv_consumed,
+       @peer_bidi.limit, @peer_uni.limit, @local_bidi, @local_uni,
+       @closed_bidi, @closed_uni, @send_connection, @send_highest]
+    end
+  {% end %}
+
+  def max_streams_update : Tuple(Bool, UInt64)?
+    bidi = @pending_bidi_update
+    if bidi
+      @pending_bidi_update = nil
+      return {true, bidi}
+    end
+    uni = @pending_uni_update
+    if uni
+      @pending_uni_update = nil
+      return {false, uni}
+    end
+    nil
+  end
+
+  def receive(id : UInt64, offset : UInt64, bytes : Array(UInt8), fin : Bool) : QuicError?
+    record = peer_stream(id, 8_u64)
+    return record if record.is_a?(QuicError)
+    error = record.recv.check_insert(offset, bytes.size.to_u64, fin)
+    return error if error
+    last = offset + bytes.size.to_u64
+    delta = last > record.recv.highest ? last - record.recv.highest : 0_u64
+    return QuicError.new("connection flow control exceeded", QuicError::FLOW_CONTROL_ERROR) if delta > @recv_connection.limit - @recv_highest
+    old_consumed = record.recv.consumed
+    error = record.recv.insert(offset, bytes, fin)
+    return error if error
+    @recv_highest = @recv_highest + delta
+    @recv_consumed = @recv_consumed + record.recv.consumed - old_consumed
+    nil
+  end
+
+  def receive_reset(id : UInt64, final_size : UInt64, code : UInt64) : QuicError?
+    record = peer_stream(id, 4_u64)
+    return record if record.is_a?(QuicError)
+    error = record.recv.check_reset(final_size)
+    return error if error
+    delta = final_size > record.recv.highest ? final_size - record.recv.highest : 0_u64
+    return QuicError.new("connection flow control exceeded", QuicError::FLOW_CONTROL_ERROR) if delta > @recv_connection.limit - @recv_highest
+    return nil if record.retired
+    old_consumed = record.recv.consumed
+    error = record.recv.reset(final_size)
+    return error if error
+    @recv_highest = @recv_highest + delta
+    @recv_consumed = @recv_consumed + record.recv.consumed - old_consumed
+    record.record_reset(code)
+    nil
+  end
+
+  def receive_stop(id : UInt64, code : UInt64) : QuicError?
+    record = peer_stream(id, 5_u64)
+    return record if record.is_a?(QuicError)
+    return nil if record.retired
+    record.record_stop(code)
+    nil
+  end
+
+  def read_stream(id : UInt64, max : Int32) : Array(UInt8) | QuicError
+    record = @streams[id]?
+    return QuicError.new("stream cannot be read", QuicError::STREAM_STATE_ERROR) if !record || !record.can_recv
+    bytes = record.recv.read(max)
+    @recv_consumed = @recv_consumed + bytes.size.to_u64
+    bytes
+  end
+
+  def stop_receiving(id : UInt64) : QuicError?
+    record = @streams[id]?
+    return QuicError.new("stream cannot be stopped", QuicError::STREAM_STATE_ERROR) unless record && record.can_recv
+    previous = record.recv.consumed
+    record.recv.abandon
+    @recv_consumed = @recv_consumed + record.recv.consumed - previous
+    nil
+  end
+
+  def stream_credit_update(id : UInt64) : UInt64?
+    record = @streams[id]?
+    return nil if !record || !record.can_recv
+    record.recv.credit_update
+  end
+
+  def connection_credit_update : UInt64?
+    @recv_connection.update(@recv_consumed)
+  end
+
+  def increase_send_connection(limit : UInt64) : Nil
+    @send_connection = limit if limit <= VarInt::MAX && limit > @send_connection
+  end
+
+  # Apply larger 1-RTT transport parameters to open and future streams while
+  # retaining the remembered limits for packets still sent with 0-RTT keys.
+  def increase_initial_send_limits(local_bidi : UInt64, peer_bidi : UInt64, uni : UInt64) : QuicError?
+    if local_bidi > VarInt::MAX || peer_bidi > VarInt::MAX || uni > VarInt::MAX
+      return QuicError.new("stream limit exceeds QUIC integer", QuicError::TRANSPORT_PARAMETER_ERROR)
+    end
+    @send_local_bidi = local_bidi if local_bidi > @send_local_bidi
+    @send_peer_bidi = peer_bidi if peer_bidi > @send_peer_bidi
+    @send_uni = uni if uni > @send_uni
+    @streams.each do |id, record|
+      if record.can_send
+        local = StreamId.local?(id, @server)
+        bidi = StreamId.bidirectional?(id)
+        limit = bidi ? (local ? @send_local_bidi : @send_peer_bidi) : @send_uni
+        record.increase_send_limit(limit)
+      end
+    end
+    nil
+  end
+
+  def increase_send_stream(id : UInt64, limit : UInt64) : QuicError?
+    record = peer_stream(id, 0x11_u64)
+    return record if record.is_a?(QuicError)
+    record.increase_send_limit(limit)
+    nil
+  end
+
+  def write_credit(id : UInt64, early : Bool = false) : UInt64
+    record = @streams[id]?
+    return 0_u64 if !record || !record.can_send || record.local_reset_code
+    stream = record.send_limit - record.send_highest
+    connection = @send_connection - @send_highest
+    if early
+      return 0_u64 if @server || !StreamId.local?(id, @server)
+      limit = StreamId.bidirectional?(id) ? @early_local_bidi : @early_local_uni
+      return 0_u64 if StreamId.number(id) >= limit || record.send_highest >= record.early_send_limit
+      early_stream = record.early_send_limit - record.send_highest
+      stream = early_stream if early_stream < stream
+      early_connection = @early_send_connection - @early_send_highest
+      gap = record.send_highest - record.early_send_highest
+      return 0_u64 if early_connection <= gap
+      early_connection = early_connection - gap
+      connection = early_connection if early_connection < connection
+    end
+    stream < connection ? stream : connection
+  end
+
+  def reserve_write(id : UInt64, last : UInt64, early : Bool = false) : QuicError?
+    record = @streams[id]?
+    return QuicError.new("stream cannot be written", QuicError::STREAM_STATE_ERROR) if !record || !record.can_send || record.local_reset_code
+    if early
+      return QuicError.new("server cannot send 0-RTT", QuicError::STREAM_STATE_ERROR) if @server
+      allowed = StreamId.bidirectional?(id) ? @early_local_bidi : @early_local_uni
+      if !StreamId.local?(id, @server) || StreamId.number(id) >= allowed
+        return QuicError.new("stream exceeds 0-RTT limit", QuicError::STREAM_LIMIT_ERROR)
+      end
+      return QuicError.new("stream flow control exceeded", QuicError::FLOW_CONTROL_ERROR) if last > record.early_send_limit
+      early_delta = last > record.early_send_highest ? last - record.early_send_highest : 0_u64
+      return QuicError.new("connection flow control exceeded", QuicError::FLOW_CONTROL_ERROR) if early_delta > @early_send_connection - @early_send_highest
+    else
+      early_delta = 0_u64
+    end
+    return QuicError.new("stream flow control exceeded", QuicError::FLOW_CONTROL_ERROR) if last > record.send_limit
+    delta = last > record.send_highest ? last - record.send_highest : 0_u64
+    return QuicError.new("connection flow control exceeded", QuicError::FLOW_CONTROL_ERROR) if delta > @send_connection - @send_highest
+    @send_highest = @send_highest + delta
+    @early_send_highest = @early_send_highest + early_delta
+    record.record_sent(last, early)
+    nil
+  end
+
+  def reset_write(id : UInt64, final_size : UInt64, code : UInt64, early : Bool = false) : QuicError?
+    record = @streams[id]?
+    return QuicError.new("stream cannot be reset", QuicError::STREAM_STATE_ERROR) if !record || !record.can_send
+    previous = record.local_reset_size
+    if previous
+      return QuicError.new("inconsistent stream reset final size", QuicError::FINAL_SIZE_ERROR) if previous != final_size
+      return nil
+    end
+    sent_final = record.send.sent_final_size
+    if sent_final && sent_final != final_size
+      return QuicError.new("reset disagrees with sent FIN", QuicError::FINAL_SIZE_ERROR)
+    end
+    return QuicError.new("reset final size below sent data", QuicError::FINAL_SIZE_ERROR) if final_size < record.send_highest
+    error = reserve_write(id, final_size, early)
+    return error if error
+    record.reset_send(code, final_size)
+    nil
+  end
+end

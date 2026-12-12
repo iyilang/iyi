@@ -311,6 +311,8 @@ src/iyi/thread.iyi 93
 src/iyi/thread.iyi@linux 111
 src/std/acme.iyi 146
 src/std/aead.iyi 104
+src/std/alt_svc.iyi 72
+src/std/alt_svc_client.iyi 25
 src/std/annotations.iyi 7
 src/std/asn1.iyi 89
 src/std/atomic.iyi 35
@@ -361,8 +363,11 @@ src/std/heap.iyi 11
 src/std/hpack.iyi 95
 src/std/hpke.iyi 118
 src/std/html.iyi 12
-src/std/http.iyi 532
-src/std/http3.iyi 112
+src/std/http.iyi 550
+# file shrank: the file holds 108 declarations and every one agrees; this row was 112, written before master had any src/std/http3.iyi
+src/std/http3.iyi 108
+src/std/http3_frame.iyi 98
+src/std/http3_session.iyi 177
 src/std/http_proxy.iyi 7
 src/std/idna.iyi 56
 src/std/indexable.iyi 58
@@ -404,8 +409,14 @@ src/std/png.iyi 117
 src/std/process.iyi 151
 src/std/process.iyi@linux 158
 src/std/process.iyi@windows 154
-src/std/qpack.iyi 91
-src/std/quic.iyi 384
+src/std/qpack.iyi 125
+src/std/quic.iyi 87
+src/std/quic_core.iyi 229
+src/std/quic_endpoint.iyi 90
+src/std/quic_packet.iyi 25
+src/std/quic_params.iyi 52
+src/std/quic_recovery.iyi 135
+src/std/quic_stream.iyi 117
 src/std/random.iyi 67
 src/std/random.iyi@linux 69
 src/std/reference_storage.iyi 13
@@ -442,13 +453,13 @@ src/std/text.iyi 102
 src/std/time.iyi 360
 src/std/time.iyi@darwin 362
 src/std/time.iyi@windows 367
-src/std/tls.iyi 664
+src/std/tls.iyi 699
 src/std/toml.iyi 211
 src/std/traits.iyi 115
 src/std/tuple.iyi 32
-src/std/udp.iyi 95
-src/std/udp.iyi@linux 96
-src/std/udp.iyi@windows 125
+src/std/udp.iyi 96
+src/std/udp.iyi@linux 97
+src/std/udp.iyi@windows 126
 src/std/unicode.iyi 180
 src/std/unit.iyi 10
 src/std/uri.iyi 85

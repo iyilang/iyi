@@ -1,5 +1,6 @@
 # HTTP/1.1 and HTTP/2 over `IyiSocket`, written in iyi: a client, a server,
 # and the bodies between them as streams.
+# HTTP/3 is implemented separately in `std/http3`.
 #
 # **The client.** `HTTP.get`, `head`, `post`, `put`, `delete` and the
 # `request` under them speak `http://` and `https://`, to a host name
@@ -769,6 +770,8 @@ pub class BodyReader
   TEXT    = 4
   # An HTTP/2 stream's DATA frames.
   FRAMES = 5
+  # Pieces supplied by a caller.
+  PIECES = 6
 
   # What a body may carry past its content, refused past these: trailer
   # lines after the last chunk (each 4096 bytes at most), and bytes after
@@ -781,6 +784,7 @@ pub class BodyReader
   @conn : Conn?
   @frames : H2Connection? = nil
   @frames_id : Int32 = 0
+  @piece_source : Proc(Int32, String | HTTPError | Cancelled | SocketError)? = nil
   @kind : Int32
   # LENGTH: bytes still to come. CHUNKED: bytes left of this chunk, -1
   # when a size line comes next.
@@ -832,6 +836,18 @@ pub class BodyReader
   protected def on_frames(h2 : H2Connection, id : Int32) : Nil
     @frames = h2
     @frames_id = id
+  end
+
+  # A body supplied piece by piece, refused past *limit*. The source
+  # answers at most the requested number of bytes.
+  def self.pieces(limit : Int64, &source : Int32 -> String | HTTPError | Cancelled | SocketError) : BodyReader
+    reader = BodyReader.new(nil, PIECES, 0_i64, limit)
+    reader.on_pieces(source)
+    reader
+  end
+
+  protected def on_pieces(source : Proc(Int32, String | HTTPError | Cancelled | SocketError)) : Nil
+    @piece_source = source
   end
 
   # Whether the body ends where the connection does: nothing can follow
@@ -1097,6 +1113,23 @@ pub class BodyReader
       @total = @total + got.bytesize.to_i64
       return remember(HTTPError.new("body past #{@limit} bytes", 413)) if @total > @limit
       got
+    when PIECES
+      source = @piece_source
+      raise "BodyReader: a pieces body without a source" unless source
+      got = source.call(max)
+      return remember(got) unless got.is_a?(String)
+      if got.empty?
+        @finished = true
+        return got
+      end
+      @total += got.bytesize.to_i64
+      if @limit < @total
+        return remember(HTTPError.new("body past #{@limit} bytes", 413))
+      end
+      if got.bytesize > max
+        return remember(HTTPError.new("body source exceeds #{max} bytes"))
+      end
+      got
     else
       @finished = true
       ""
@@ -1182,6 +1215,34 @@ pub class BodyReader
   end
 end
 
+# A destination for body bytes supplied by another protocol.
+pub class BodySink
+  @write : Proc(String, Int32 | Cancelled | SocketError)
+  @accepted : Int64 = 0_i64
+
+  def initialize(&write : String -> Int32 | Cancelled | SocketError)
+    @write = write
+  end
+
+  def write(text : String) : Int32 | Cancelled | SocketError
+    got = @write.call(text)
+    if got.is_a?(Int32)
+      if got >= 0 && got <= text.bytesize
+        @accepted += got.to_i64
+      end
+      if got != text.bytesize
+        return SocketError.layered("write a body", "sink accepted #{got} of #{text.bytesize} bytes")
+      end
+    end
+    got
+  end
+
+  # Bytes accepted by the sink, including framing.
+  protected def accepted : Int64
+    @accepted
+  end
+end
+
 # What a streamed body is written to: an answer's `Response.stream`
 # block's, and a client's upload from an `IyiIO`. Each `write` goes out as
 # one chunk (RFC 9112 §7.1), or as it is where the connection's close ends
@@ -1191,14 +1252,14 @@ end
 # first failure is kept, and every write after it answers it; `finish`,
 # which the server calls when the block returns, writes the end.
 pub class BodyWriter
-  @socket : IyiSocket | TlsStream | H2Out
+  @socket : IyiSocket | TlsStream | H2Out | BodySink
   @chunked : Bool
   @deflater : Deflater?
   @fault : Cancelled | SocketError | Nil
   @written : Int64
   @done : Bool
 
-  def initialize(@socket : IyiSocket | TlsStream | H2Out, @chunked : Bool, @deflater : Deflater? = nil)
+  def initialize(@socket : IyiSocket | TlsStream | H2Out | BodySink, @chunked : Bool, @deflater : Deflater? = nil)
     @fault = nil
     @written = 0_i64
     @done = false
@@ -1215,6 +1276,20 @@ pub class BodyWriter
     end
     raise "BodyWriter: a write after the body's end" if @done
     return nil if text.bytesize == 0
+    if sink = @socket.as?(BodySink)
+      if @deflater.nil?
+        before = sink.accepted
+        result = put(text)
+        accepted = sink.accepted - before
+        if @chunked
+          accepted -= HTTP.hex_text(text.bytesize.to_i64).bytesize.to_i64 + 2_i64
+          accepted = 0_i64 if accepted < 0_i64
+          accepted = text.bytesize.to_i64 if accepted > text.bytesize.to_i64
+        end
+        @written += accepted
+        return result
+      end
+    end
     @written = @written + text.bytesize.to_i64
     if deflater = @deflater
       return put(deflater.compress(text))
@@ -6396,6 +6471,37 @@ class H2Out
     fault = @h2.failure
     return fault if fault.is_a?(Cancelled) || fault.is_a?(SocketError)
     SocketError.layered("write an HTTP/2 answer", fault ? fault.message : "the client reset the stream")
+  end
+end
+
+# The common HTTP/2 and HTTP/3 field rules, applied by HTTP/2's helpers.
+pub struct HTTPFields
+  def self.request_flaw(fields : Array(Std::Hpack::HeaderField)) : String?
+    H2Connection.request_flaw(fields)
+  end
+
+  def self.answer_status(fields : Array(Std::Hpack::HeaderField)) : Int32?
+    H2Connection.answer_status(fields)
+  end
+
+  def self.field_flaw(field : Std::Hpack::HeaderField) : String?
+    H2Connection.field_flaw(field)
+  end
+
+  def self.connection_specific?(name : String) : Bool
+    H2Connection.connection_specific?(name)
+  end
+
+  def self.answer_fields(response : Response, length : Int64?, head : Bool) : Array(Std::Hpack::HeaderField)
+    H2Connection.answer_fields(response, length, head)
+  end
+
+  def self.join(headers : Hash(String, String), name : String, value : String) : Nil
+    H2Connection.join(headers, name, value)
+  end
+
+  def self.field(fields : Array(Std::Hpack::HeaderField), name : String) : String?
+    H2Connection.field(fields, name)
   end
 end
 

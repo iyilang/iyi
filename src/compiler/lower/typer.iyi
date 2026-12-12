@@ -130,11 +130,20 @@ pub def module_implementors(type : Type) : Array(Type)
 end
 
 # A module that includes this one stands for its own includers (hosted add_to_including_types), in place.
+# A module already expanded on this walk is not expanded again (visited), as in
+# TypeIntersect.add_including_types: the includer graph's diamonds otherwise
+# multiply the walk by the number of paths to each shared module.
 def collect_implementors(type : Type, found : Array(Type)) : Nil
+  collect_implementors(type, found, [] of UInt64)
+end
+
+def collect_implementors(type : Type, found : Array(Type), visited : Array(UInt64)) : Nil
+  return nil if visited.includes?(type.object_id)
+  visited << type.object_id
   TypeIntersect.direct_includers(type).each do |t|
     next if t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType)
     if TypeIntersect.module_like?(t)
-      collect_implementors(t, found)
+      collect_implementors(t, found, visited)
     elsif !found.any? { |known| known.object_id == t.object_id }
       found << t
     end

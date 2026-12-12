@@ -113,17 +113,25 @@ pub class AbstractDefChecker
     if type.abstract? || AbstractDefChecker.module_like?(type)
       type.defs.each_value do |list|
         list.each do |a_def|
-          check_implemented_in_subtypes(type, type, a_def) if a_def.abstract
+          check_implemented_in_subtypes(type, type, a_def, Set(UInt64).new) if a_def.abstract
         end
       end
     end
     check_types(type)
   end
 
-  def check_implemented_in_subtypes(base : ModuleType, type : ModuleType, method : Def) : Nil
+  # A subtype already asked on this walk is not asked again (seen): the subtype
+  # graph is a DAG with diamonds, so the hosted walk this ports asks a shared
+  # subtype once per path to it — exponential in the diamond depth (a 20-level
+  # module diamond over one abstract def took the port tool ~30 s where its
+  # types number ~45). The verdict for a subtype does not depend on the path,
+  # so the first asking decides it, as the hosted walk's first asking does.
+  def check_implemented_in_subtypes(base : ModuleType, type : ModuleType, method : Def, seen : Set(UInt64)) : Nil
     subtypes = @children[type.object_id]?
     return nil if subtypes.nil?
     subtypes.each do |subtype|
+      next if seen.includes?(subtype.object_id)
+      seen.add(subtype.object_id)
       verdict = implements_with_ancestors(subtype, method, base)
       next if verdict == 1
       # Union doesn't need a hash, dup, to_s, etc., methods because it's special
@@ -132,7 +140,7 @@ pub class AbstractDefChecker
         raise "not ported: whether #{AbstractDefChecker.label(subtype)} implements abstract `def #{def_full_name(base, method)}` (hosted AbstractDefChecker#implements?)"
       end
       if subtype.abstract? || AbstractDefChecker.module_like?(subtype)
-        check_implemented_in_subtypes(base, subtype, method)
+        check_implemented_in_subtypes(base, subtype, method, seen)
       else
         raise "abstract `def #{def_full_name(base, method)}` must be implemented by #{AbstractDefChecker.label(subtype)}"
       end

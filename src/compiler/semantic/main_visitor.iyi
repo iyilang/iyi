@@ -2131,15 +2131,24 @@ pub class MainVisitor < TypeNodeHost
 
   # Hosted Type#has_def? (types.cr 622-628): a def of *name* in the type or any of its ancestors.
   def type_has_def?(type : Type, name : String) : Bool
+    type_has_def?(type, name, Set(UInt64).new)
+  end
+
+  # A type already asked on this walk is not asked again (seen), as in
+  # TypeFiltering.has_def?: the parent graph is a DAG with diamonds, so a
+  # shared ancestor was otherwise re-asked once per path to it.
+  private def type_has_def?(type : Type, name : String, seen : Set(UInt64)) : Bool
+    return false if seen.includes?(type.object_id)
+    seen.add(type.object_id)
     if type.is_a?(GenericInstanceType)
       generic = type.as(GenericInstanceType)
-      return true if type_has_def?(generic.generic_type, name)
-      return generic.parents.any? { |parent| type_has_def?(parent, name) }
+      return true if type_has_def?(generic.generic_type, name, seen)
+      return generic.parents.any? { |parent| type_has_def?(parent, name, seen) }
     end
     return false unless type.is_a?(ModuleType)
     owner = type.as(ModuleType)
     return true if owner.defs.has_key?(name)
-    owner.parents.any? { |parent| type_has_def?(parent, name) }
+    owner.parents.any? { |parent| type_has_def?(parent, name, seen) }
   end
 
   # iyi: `x.is_a?(T)` and `x.nil?` are Bool and record a SimpleTypeFilter

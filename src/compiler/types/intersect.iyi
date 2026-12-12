@@ -240,10 +240,22 @@ pub class TypeIntersect
 
   # add_to_including_types: a module's includers, each as its virtual type, and
   # the includers of a module that includes this one, in place of the module.
+  # A module already expanded on this walk is not expanded again (visited): the
+  # includer graph is a DAG with diamonds (and a cycle is writable), so the
+  # hosted walk re-expands a shared module once per path to it — exponential in
+  # the diamond depth, measured: a 20-level diamond of modules over one base
+  # took the port tool 29 s to build a call through the base where the walked
+  # modules number 41. First-expansion order (and so the result) is unchanged.
   def self.add_including_types(mod : Type, all : Array(Type)) : Nil
+    add_including_types(mod, all, [] of UInt64)
+  end
+
+  private def self.add_including_types(mod : Type, all : Array(Type), visited : Array(UInt64)) : Nil
+    return nil if visited.includes?(mod.object_id)
+    visited << mod.object_id
     direct_includers(mod).each do |inc|
       if module_like?(inc)
-        add_including_types(inc, all)
+        add_including_types(inc, all, visited)
       else
         vt = TypeQueries.virtual_type(inc)
         all << vt unless includes_type?(all, vt)

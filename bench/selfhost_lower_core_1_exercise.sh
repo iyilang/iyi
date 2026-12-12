@@ -1234,7 +1234,7 @@ prove_mutation "a macro called on a type's path is not expanded" "$REPO/src/comp
   '    elsif obj.is_a?(Path)' '    elsif false' -- fixture_mutant_check lowconst_path_macro \
   src/compiler/semantic/main_visitor.iyi "^undefined method '(mac|inc)' for (Foo|Sub)\\.class\$" || status=1
 prove_mutation "a macro called on a type's path is not looked up in its ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)' '        found = nil' -- fixture_mutant_check lowconst_path_macro \
+  '        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call, seen)' '        found = nil' -- fixture_mutant_check lowconst_path_macro \
   src/compiler/semantic/main_visitor.iyi "^undefined method 'inc' for Sub\\.class\$" || status=1
 # The mutant expands Other.inc as Base's macro, which the probe of `def self.inc(n : Int32) : Int32` meets in the main
 # pass: hosted's "must be defined before this point" (semantic_visitor.cr:2117-2122).

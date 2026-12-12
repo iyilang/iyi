@@ -318,15 +318,30 @@ pub abstract class Type
   end
 
   def subtype_of?(other : Type) : Bool
+    subtype_of?(other, [] of UInt64)
+  end
+
+  # The parents walk under one (devirtualized) target: a type already asked on
+  # this walk is not asked again (seen). The parent graph is a DAG with
+  # diamonds — a module included through two others reaches the same ancestors
+  # by both paths — so the hosted walk this ports re-asks a shared ancestor
+  # once per path to it, exponential in the diamond depth (a 20-level module
+  # diamond took the port tool ~30 s to type a call through its base module,
+  # where the types number ~45). The answer for a type under one target does
+  # not depend on the path, so the first asking decides it. No plain module
+  # subclass overrides subtype_of?, so a plain-module parent is asked through
+  # this worker directly; any other parent is asked through the public
+  # subtype_of? (its own override), marked seen here so it is asked once.
+  def subtype_of?(other : Type, seen : Array(UInt64)) : Bool
     return true if self == other
     # Hosted types.cr:421-433 unwraps virtual restriction types before checking parents.
     target = other.devirtualize
-    return subtype_of?(target) unless target == other
+    return subtype_of?(target, seen) unless target == other
     if self.is_a?(UnionType)
       sut = self.as(UnionType)
       i = 0
       while i < sut.union_types.size
-        return false unless sut.union_types[i].subtype_of?(other)
+        return false unless subtype_of_parent?(sut.union_types[i], other, seen)
         i = i + 1
       end
       return true
@@ -341,14 +356,27 @@ pub abstract class Type
       return false
     end
     if self.is_a?(ModuleType)
+      return false if seen.includes?(object_id)
+      seen << object_id
       mod = self.as(ModuleType)
       p_idx = 0
       while p_idx < mod.parents.size
-        return true if mod.parents[p_idx].subtype_of?(other)
+        return true if subtype_of_parent?(mod.parents[p_idx], other, seen)
         p_idx = p_idx + 1
       end
     end
     false
+  end
+
+  # One step of the subtype_of? walk: a plain module continues in the worker
+  # (sharing seen); any other type is asked through its public subtype_of?.
+  def subtype_of_parent?(parent : Type, other : Type, seen : Array(UInt64)) : Bool
+    if parent.is_a?(ModuleType)
+      return parent.as(ModuleType).subtype_of?(other, seen)
+    end
+    return false if seen.includes?(parent.object_id)
+    seen << parent.object_id
+    parent.subtype_of?(other)
   end
 
   def implements?(other : Type) : Bool
@@ -575,6 +603,19 @@ pub abstract class ModuleType < NamedType
   # among the parents, so a module included in front of it is still overridden by it,
   # as when the table was built twice.
   def all_instance_vars : Hash(String, MetaTypeVar)
+    all_instance_vars(Hash(UInt64, Hash(String, MetaTypeVar)).new)
+  end
+
+  # The table above, with each type's table built once per walk (memo): the
+  # parent graph is a DAG with diamonds, so a shared ancestor's table was
+  # otherwise rebuilt once per path to it — exponential in the diamond depth,
+  # asked for every type the lowerer lays out. A type's table is a pure
+  # function of the type, and every merge below copies its entries in the
+  # same order, so a memoized table merges exactly as a rebuilt one did.
+  def all_instance_vars(memo : Hash(UInt64, Hash(String, MetaTypeVar))) : Hash(String, MetaTypeVar)
+    if built = memo[object_id]?
+      return built
+    end
     all_ivars = Hash(String, MetaTypeVar).new
     superclass : Type? = nil
     inherited : Hash(String, MetaTypeVar)? = nil
@@ -582,7 +623,7 @@ pub abstract class ModuleType < NamedType
       superclass = self.as(ClassType).superclass
       if sc = superclass
         if sc.is_a?(ModuleType)
-          inherited = sc.as(ModuleType).all_instance_vars
+          inherited = sc.as(ModuleType).all_instance_vars(memo)
         else
           inherited = sc.all_instance_vars?
         end
@@ -597,7 +638,7 @@ pub abstract class ModuleType < NamedType
           vars.each { |k, v| all_ivars[k] = v }
         end
       elsif p.is_a?(ModuleType)
-        p.as(ModuleType).all_instance_vars.each do |k, v|
+        p.as(ModuleType).all_instance_vars(memo).each do |k, v|
           all_ivars[k] = v
         end
       elsif vars = p.all_instance_vars?
@@ -607,10 +648,19 @@ pub abstract class ModuleType < NamedType
     @instance_vars.each do |k, v|
       all_ivars[k] = v
     end
+    memo[object_id] = all_ivars
     all_ivars
   end
 
   def all_class_vars : Hash(String, MetaTypeVar)
+    all_class_vars(Hash(UInt64, Hash(String, MetaTypeVar)).new)
+  end
+
+  # As all_instance_vars: each type's table built once per walk (memo).
+  def all_class_vars(memo : Hash(UInt64, Hash(String, MetaTypeVar))) : Hash(String, MetaTypeVar)
+    if built = memo[object_id]?
+      return built
+    end
     all_cvars = Hash(String, MetaTypeVar).new
     superclass : Type? = nil
     inherited : Hash(String, MetaTypeVar)? = nil
@@ -618,7 +668,7 @@ pub abstract class ModuleType < NamedType
       superclass = self.as(ClassType).superclass
       if sc = superclass
         if sc.is_a?(ModuleType)
-          inherited = sc.as(ModuleType).all_class_vars
+          inherited = sc.as(ModuleType).all_class_vars(memo)
         end
       end
     end
@@ -631,7 +681,7 @@ pub abstract class ModuleType < NamedType
           vars.each { |k, v| all_cvars[k] = v }
         end
       elsif p.is_a?(ModuleType)
-        p.as(ModuleType).all_class_vars.each do |k, v|
+        p.as(ModuleType).all_class_vars(memo).each do |k, v|
           all_cvars[k] = v
         end
       end
@@ -639,6 +689,7 @@ pub abstract class ModuleType < NamedType
     @class_vars.each do |k, v|
       all_cvars[k] = v
     end
+    memo[object_id] = all_cvars
     all_cvars
   end
 
@@ -945,6 +996,17 @@ pub abstract class ModuleType < NamedType
   end
 
   def lookup_call_macro_in_scope?(call : Call) : Macro | Bool | Nil
+    lookup_call_macro_in_scope?(call, Set(UInt64).new)
+  end
+
+  # A type already searched on this walk is not searched again (seen): the
+  # parent graph is a DAG with diamonds, so a shared ancestor was otherwise
+  # re-searched once per path to it — exponential in the diamond depth. The
+  # first hit in the walk's order does not depend on the path, so the first
+  # search decides it, as the hosted walk's first search does.
+  def lookup_call_macro_in_scope?(call : Call, seen : Set(UInt64)) : Macro | Bool | Nil
+    return nil if seen.includes?(object_id)
+    seen.add(object_id)
     if list = @macros[call.name]?
       i = 0
       while i < list.size
@@ -955,7 +1017,7 @@ pub abstract class ModuleType < NamedType
     return true if @defs.has_key?(call.name)
     @parents.each do |parent|
       if parent.is_a?(ModuleType)
-        found = parent.as(ModuleType).lookup_call_macro_in_scope?(call)
+        found = parent.as(ModuleType).lookup_call_macro_in_scope?(call, seen)
         return found unless found.nil?
       end
     end
@@ -966,6 +1028,13 @@ pub abstract class ModuleType < NamedType
   # (types.cr:641-667). The type's own macros (the port keeps them on the type, hosted on its metaclass), then,
   # unless its metaclass has a def of that name (hosted DefInMacroLookup, true here), each parent's in turn.
   def lookup_path_macro_in_scope?(call : Call) : Macro | Bool | Nil
+    lookup_path_macro_in_scope?(call, Set(UInt64).new)
+  end
+
+  # As lookup_call_macro_in_scope?: a type already searched is not searched again.
+  def lookup_path_macro_in_scope?(call : Call, seen : Set(UInt64)) : Macro | Bool | Nil
+    return nil if seen.includes?(object_id)
+    seen.add(object_id)
     if list = @macros[call.name]?
       i = 0
       while i < list.size
@@ -978,7 +1047,7 @@ pub abstract class ModuleType < NamedType
     end
     @parents.each do |parent|
       if parent.is_a?(ModuleType)
-        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)
+        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call, seen)
         return found unless found.nil?
       end
     end
@@ -987,6 +1056,13 @@ pub abstract class ModuleType < NamedType
 
   # The type among this one and its ancestors whose own macros hold `a_macro` (hosted `Macro#owner`).
   def macro_owner?(a_macro : Macro) : ModuleType?
+    macro_owner?(a_macro, Set(UInt64).new)
+  end
+
+  # As lookup_call_macro_in_scope?: a type already searched is not searched again.
+  def macro_owner?(a_macro : Macro, seen : Set(UInt64)) : ModuleType?
+    return nil if seen.includes?(object_id)
+    seen.add(object_id)
     if list = @macros[a_macro.name]?
       i = 0
       while i < list.size
@@ -996,7 +1072,7 @@ pub abstract class ModuleType < NamedType
     end
     @parents.each do |parent|
       if parent.is_a?(ModuleType)
-        found = parent.as(ModuleType).macro_owner?(a_macro)
+        found = parent.as(ModuleType).macro_owner?(a_macro, seen)
         return found unless found.nil?
       end
     end
@@ -1013,9 +1089,12 @@ pub abstract class ModuleType < NamedType
     end
   end
 
-  # Records a type that includes this module, for including_types.
+  # Records a type that includes this module, for including_types. An includer
+  # already recorded is not recorded again: the walks over including_types
+  # expand a recorded module at each occurrence.
   def add_including_type(type : Type) : Nil
     return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
+    return nil if @including_types.any? { |known| known.object_id == type.object_id }
     @including_types << type
     nil
   end

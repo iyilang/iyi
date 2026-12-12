@@ -878,6 +878,11 @@ target_fixture_check() {
         echo "decisive: module includer dispatch assertion failed"
         return 1
       fi ;;
+    module_diamond:*)
+      if grep -Fq 'wrong module diamond' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: module diamond dispatch assertion failed"
+        return 1
+      fi ;;
     folded_branch_value:*|folded_branch_store:*|folded_branch_paths:*)
       if grep -Fq 'wrong folded-branch' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
         echo "decisive: folded branch assertion failed"
@@ -904,6 +909,82 @@ module_dispatch_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/module_dispatch_tool" || return 2
   module_dispatch_check "$WORK/module_dispatch_tool$EXE" "${1:-}" "${2:-}"
 }
+module_diamond_check() { target_fixture_check "$1" pipeline_module_diamond module_diamond "${2:-}" "${3:-}"; }
+# A diamond of modules (see pipeline_module_diamond): each level doubles the paths through the types, so a
+# walk with no visited set takes 2^k where the visited one takes the types. The check is a ratio, so it holds
+# on fast and slow hosts alike: a 24-level diamond must build within DIAMOND_RATIO times a 12-level one's
+# build. The builds' fixed cost (the tool over the prelude, about a second here) dominates both, so the
+# visited walks give about 1; a re-asking walk gives over 40 at these sizes (the abstract-def checker's 24
+# levels alone passed 90 s, one instance-variable table rebuild 50 s), and its larger run is stopped at the
+# bound rather than waited for: 1 when the bound is passed (decisive), 2 when a build fails.
+DIAMOND_SMALL=12
+DIAMOND_LARGE=24
+DIAMOND_RATIO=8
+DIAMOND_REPORT=""
+diamond_programs() {
+  local diam_k
+  for diam_k in "$DIAMOND_SMALL" "$DIAMOND_LARGE"; do
+    awk -v k="$diam_k" 'BEGIN {
+      print "module M0"; print "  abstract def say : Int32"; print "end"
+      for (i = 1; i <= k; i++) for (s = 0; s < 2; s++) {
+        print "module " (s == 0 ? "A" : "B") i
+        if (i == 1) print "  include M0"
+        else { print "  include A" i - 1; print "  include B" i - 1 }
+        print "end"
+      }
+      for (j = 1; j <= 4; j++) {
+        print "class Leaf" j; print "  include A" k; print "  include B" k
+        print "  def say : Int32"; print "    " j; print "  end"; print "end"
+      }
+      print "def run(m : M0)"; print "  m.say"; print "end"; print "puts run(Leaf2.new)"
+    }' > "$WORK_NATIVE/diamond$diam_k.iyi"
+  done
+}
+diamond_time() {
+  # diamond_time TOOL LEVELS DEADLINE: the tool's seconds building the LEVELS-level diamond; `timeout` past
+  # DEADLINE seconds, `fail` when the build fails.
+  "$PY" - "$(native_path "$1")" "$WORK_NATIVE/diamond$2.iyi" "$WORK_NATIVE/diamond$2$EXE" "$3" "$WORK_NATIVE/diamond$2.build.log" <<'PY'
+import subprocess
+import sys
+import time
+
+tool, program, exe, deadline, log = sys.argv[1:6]
+with open(log, 'wb') as out:
+    started = time.monotonic()
+    child = subprocess.Popen([tool, program, "-o", exe, "--pipeline", "typed", "--prelude"], stdout=out, stderr=subprocess.STDOUT)
+    try:
+        rc = child.wait(timeout=float(deadline))
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+        print('timeout')
+        sys.exit(0)
+    print('%.2f' % (time.monotonic() - started) if rc == 0 else 'fail')
+PY
+}
+diamond_ratio_check() {
+  local tool="$1" small large limit
+  diamond_programs
+  small="$(diamond_time "$tool" "$DIAMOND_SMALL" 900)"
+  case "$small" in
+    timeout|fail|'') echo "  $DIAMOND_SMALL-level diamond: $small"; cat "$WORK_NATIVE/diamond$DIAMOND_SMALL.build.log" 2>/dev/null; DIAMOND_REPORT="$DIAMOND_SMALL levels $small"; return 2 ;;
+  esac
+  limit="$(awk -v s="$small" -v r="$DIAMOND_RATIO" 'BEGIN { printf "%.2f", s * r }')"
+  large="$(diamond_time "$tool" "$DIAMOND_LARGE" "$limit")"
+  case "$large" in
+    timeout)
+      echo "decisive: $DIAMOND_LARGE-level diamond not built within ${DIAMOND_RATIO}x the ${small}s of $DIAMOND_SMALL levels"
+      DIAMOND_REPORT="$DIAMOND_SMALL levels ${small}s, $DIAMOND_LARGE levels not within ${limit}s"
+      return 1 ;;
+    fail|'') echo "  $DIAMOND_LARGE-level diamond: $large"; cat "$WORK_NATIVE/diamond$DIAMOND_LARGE.build.log" 2>/dev/null; DIAMOND_REPORT="$DIAMOND_SMALL levels ${small}s, $DIAMOND_LARGE levels $large"; return 2 ;;
+  esac
+  DIAMOND_REPORT="$DIAMOND_SMALL levels ${small}s, $DIAMOND_LARGE levels ${large}s (bound ${limit}s)"
+  return 0
+}
+module_diamond_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/module_diamond_tool" || return 2
+  diamond_ratio_check "$WORK/module_diamond_tool$EXE"
+}
 array_baseline=0
 virtual_baseline=0
 nested_baseline=0
@@ -911,6 +992,7 @@ emptied_baseline=0
 trait_late_baseline=0
 virtual_late_baseline=0
 module_dispatch_baseline=0
+module_diamond_baseline=0
 
 if imported_array_check "$WORK/tool$EXE"; then
   array_baseline=1
@@ -1010,6 +1092,27 @@ else
   echo "  FAIL: a call through a module-typed value whose includers grew after it was typed"
   echo "  hosted:"; cat "$WORK/module_dispatch.hosted" "$WORK/module_dispatch.hosted.err"
   [ -f "$WORK/module_dispatch.run.out" ] && { echo "  native:"; cat "$WORK/module_dispatch.run.out"; }
+  status=1
+fi
+echo "== 4f4. A diamond of modules over an abstract def builds in the sizes of the types, not the paths"
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_diamond.iyi" > "$WORK/module_diamond.hosted" 2> "$WORK/module_diamond.hosted.err" && module_diamond_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/module_diamond.hosted" "$WORK/module_diamond.run.out"; }; then
+  module_diamond_baseline=1
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each leaf answers through the diamond, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  if diamond_ratio_check "$WORK/tool$EXE"; then
+    echo "  builds scale with the levels, not the paths: $DIAMOND_REPORT"
+  else
+    echo "  FAIL: a diamond build re-asks shared types per path ($DIAMOND_REPORT)"
+    status=1
+  fi
+  prove_mutation "the abstract-def subtype walk re-asks a shared subtype per path" "$REPO/src/compiler/semantic/abstract_def_checker.iyi" \
+    '      next if seen.includes?(subtype.object_id)' '      next if false && seen.includes?(subtype.object_id)' -- module_diamond_mutation_check || status=1
+  prove_mutation "a type's instance-variable table is rebuilt per path to it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    memo[object_id] = all_ivars' '    nil' -- module_diamond_mutation_check || status=1
+else
+  echo "  FAIL: a call through a diamond of modules over an abstract def"
+  echo "  hosted:"; cat "$WORK/module_diamond.hosted" "$WORK/module_diamond.hosted.err"
+  [ -f "$WORK/module_diamond.run.out" ] && { echo "  native:"; cat "$WORK/module_diamond.run.out"; }
   status=1
 fi
 echo "== 4f2. Folded branch values keep their joined type"

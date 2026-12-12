@@ -454,21 +454,30 @@ pub class GenericClassInstanceType < GenericInstanceType
   # The instance variables of this instance and of its superclass, as the hosted
   # all_instance_vars: the superclass's first, then its own.
   def all_instance_vars : Hash(String, MetaTypeVar)
+    all_instance_vars(Hash(UInt64, Hash(String, MetaTypeVar)).new)
+  end
+
+  # As ModuleType#all_instance_vars: each type's table built once per walk
+  # (memo), the entries merging in the same order as a rebuilt table did.
+  def all_instance_vars(memo : Hash(UInt64, Hash(String, MetaTypeVar))) : Hash(String, MetaTypeVar)
+    if built = memo[object_id]?
+      return built
+    end
     all = Hash(String, MetaTypeVar).new
     if sc = @superclass
       if sc.is_a?(ModuleType)
-        sc.as(ModuleType).all_instance_vars.each do |k, v|
+        sc.as(ModuleType).all_instance_vars(memo).each do |k, v|
           all[k] = v
         end
       elsif sc.is_a?(GenericClassInstanceType)
-        sc.as(GenericClassInstanceType).all_instance_vars.each do |k, v|
+        sc.as(GenericClassInstanceType).all_instance_vars(memo).each do |k, v|
           all[k] = v
         end
       end
     end
     included_modules.each do |parent|
       if parent.is_a?(ModuleType)
-        parent.as(ModuleType).all_instance_vars.each { |k, v| all[k] = v }
+        parent.as(ModuleType).all_instance_vars(memo).each { |k, v| all[k] = v }
       elsif vars = parent.all_instance_vars?
         vars.each { |k, v| all[k] = v }
       end
@@ -476,6 +485,7 @@ pub class GenericClassInstanceType < GenericInstanceType
     instance_vars.each do |k, v|
       all[k] = v
     end
+    memo[object_id] = all
     all
   end
 
@@ -508,6 +518,7 @@ pub class GenericModuleInstanceType < GenericInstanceType
   # unbound includer (a generic class, whose instances record themselves) is not one.
   def add_including_type(type : Type) : Nil
     return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)
+    return nil if @including_types.any? { |known| known.object_id == type.object_id }
     @including_types << type
     nil
   end

@@ -892,8 +892,8 @@ if folded_branch_check lower_responds_union && responds_runtime_check; then
     '    return answering.empty? ? false : nil' \
     '    return false' -- responds_runtime_check || status=1
   prove_mutation "responds_to? does not find a method an included module gives" "$REPO/src/compiler/types/filtering.iyi" \
-    '    mt.parents.any? { |parent| has_def?(parent, name) }' \
-    '    mt.parents.any? { |parent| parent.is_a?(ClassType) && has_def?(parent, name) }' -- responds_runtime_check || status=1
+    '    mt.parents.any? { |parent| has_def?(parent, name, seen) }' \
+    '    mt.parents.any? { |parent| parent.is_a?(ClassType) && has_def?(parent, name, seen) }' -- responds_runtime_check || status=1
   prove_mutation "responds_to? does not find a method a generic instance's generic defines" "$REPO/src/compiler/types/filtering.iyi" \
     '    if type.is_a?(GenericInstanceType)' \
     '    if false && type.is_a?(GenericInstanceType)' -- responds_runtime_check || status=1

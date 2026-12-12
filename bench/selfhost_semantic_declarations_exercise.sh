@@ -1250,7 +1250,7 @@ prove_mutation "a printed type argument keeps its virtual wrapper" "$MUT_TYPES" 
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a virtual restriction does not accept its base or subclasses" "$MUT_SEM" \
-  '    return subtype_of?(target) unless target == other' \
+  '    return subtype_of?(target, seen) unless target == other' \
   '    return false unless target == other' \
   -- check_virtual_subtype_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

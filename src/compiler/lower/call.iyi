@@ -708,8 +708,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   elsif context_type = low.current_context.type
     runtime_type = TypeIndirection.remove_indirection(context_type)
   end
-  if node.super? || node.previous_def?
-    pending_visit_node("super or previous_def dispatched over #{runtime_type.full_name}")
+  if node.previous_def?
+    pending_visit_node("previous_def dispatched over #{runtime_type.full_name}")
   end
   arguments = call_args(low, node)
   receiver_dynamic = runtime_type.is_a?(UnionType) || runtime_type.is_a?(VirtualType)
@@ -843,7 +843,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         unit_call = defining.is_a?(ModuleType) && defining.as(ModuleType).iyi_unit
       end
     end
-    unless unit_call || arm.receiver.is_a?(SemanticProgram)
+    # A super call always matches the object's type (hosted codegen/call.cr:473-475).
+    unless unit_call || arm.receiver.is_a?(SemanticProgram) || node.super?
       matches = match_type_id(low, runtime_type, arm.receiver, tid)
     end
     params = arm.arg_types || arg_types

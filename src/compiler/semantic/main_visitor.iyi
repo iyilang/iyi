@@ -773,6 +773,8 @@ pub class MainVisitor < TypeNodeHost
   # reached (that ancestor, call.cr:1697). Shared with a fun body's visitor.
   property super_lookups : NodeMap(Type) = NodeMap(Type).new
   property super_owners : NodeMap(Type) = NodeMap(Type).new
+  # The overloads a `super` with a dispatching argument matched, left by super_target_def for visit_super.
+  @super_arms : Array(Match)? = nil
   # Every finished instantiation by its key (see def_instance_key). Shared with a fun body's visitor.
   property def_instances : Hash(String, DefInstance)
   # Per-concrete-type initializers, shared by every visitor typing this program.
@@ -9392,6 +9394,10 @@ pub class MainVisitor < TypeNodeHost
     target_def = arm.definition
     original_def = target_def
     ut = arm.owner
+    # A `super` arm is typed with the call's own self; the ancestor it was found in is only the def's owner.
+    if node.super?
+      ut = @scope.as(Type)
+    end
     bound_types = match_bound_types(arm)
     @matched_call_args[node] = bound_types
     union_instance_owner : Type = ut
@@ -9401,6 +9407,10 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     dkey = def_instance_key(target_def, union_instance_owner, node)
+    # As instantiate_call_target keys the def a `super` reached.
+    if @super_lookups.has_key?(node) && (key = dkey)
+      dkey = "#{key}|super"
+    end
     expanded = call_expansion(node, target_def)
     if expanded.nil?
       @matched_call_args.delete(node)
@@ -9441,6 +9451,9 @@ pub class MainVisitor < TypeNodeHost
         instantiated_def.previous = target_def.previous
         defaults_bind_splat(original_def, instantiated_def, supplied_args)
         @program.copy_def_owner(target_def, instantiated_def)
+        if lookup = @super_lookups[node]?
+          @super_owners[instantiated_def] = lookup
+        end
       end
       @call_target_defs[node] = instantiated_def
       ret_t = type_method_body(instantiated_def, union_instance_owner, arguments, node.block, node, dkey, node)
@@ -9718,9 +9731,15 @@ pub class MainVisitor < TypeNodeHost
 
   # Hosted super starts at the lexical def owner, but retains the call's dynamic self.
   def visit_super(node : Call) : Bool
+    @super_arms = nil
     target_def = super_target_def(node)
     return false if target_def.nil?
     scope = @scope.as(Type)
+    # An argument that several of the parent's overloads answer dispatches over them (hosted codegen/call.cr:473-475).
+    if arms = @super_arms
+      @super_arms = nil
+      return dispatch_call(node, arms)
+    end
     instantiate_call_target(node, scope, scope, target_def, false)
   end
 
@@ -9889,16 +9908,37 @@ pub class MainVisitor < TypeNodeHost
       owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
     end
     return refuse_call(node, "not ported: super in #{current.name}, whose defining type is not recorded") if owner.nil?
-    unless owner.is_a?(NonGenericClassType)
-      return refuse_call(node, "not ported: super in a method of #{owner.full_name} (hosted call.cr lookup_super_matches: only a non-generic class owner is ported)")
+    # Hosted lookup_super_matches (call.cr:1073-1118) reads `enclosing_def.owner`: the type that wrote the def, or in a
+    # literal the receiver or ancestor its typed def has. A class that wrote it (`class K`, or a generic `class K(T)`
+    # whose instance is the scope) walks the ancestors below it; a module owner is a walk of its own, not ported.
+    unless owner.is_a?(NonGenericClassType) || owner.is_a?(GenericClassType) || owner.is_a?(GenericClassInstanceType)
+      return refuse_call(node, "not ported: super in a method of #{owner.full_name} (hosted call.cr lookup_super_matches: only a class owner is ported)")
     end
     self_base = scope.is_a?(VirtualType) ? scope.as(VirtualType).base_type : scope
-    unless self_base.is_a?(NonGenericClassType)
-      return refuse_call(node, "not ported: super with the self #{scope.full_name} (hosted call.cr lookup_super_matches: only a non-generic class self is ported)")
+    unless self_base.is_a?(NonGenericClassType) || self_base.is_a?(GenericClassInstanceType)
+      return refuse_call(node, "not ported: super with the self #{scope.full_name} (hosted call.cr lookup_super_matches: only a class self is ported)")
     end
-    owner_module = owner.as(ModuleType)
     parents = [] of Type
-    super_ancestors(owner_module, parents)
+    if owner.is_a?(GenericClassType)
+      # `when GenericType` (call.cr:1095-1103): the ancestors of the scope, after the instance of the generic class
+      # that wrote the def; a scope that is not such an instance (the generic class's own instance has none among
+      # its ancestors) walks them all.
+      ancestors = [] of Type
+      super_ancestors(self_base, ancestors)
+      at = -1
+      ancestors.each_with_index do |ancestor, i|
+        if at < 0 && ancestor.is_a?(GenericClassInstanceType) && ancestor.as(GenericClassInstanceType).generic_type.object_id == owner.object_id
+          at = i
+        end
+      end
+      if at < 0
+        parents = ancestors
+      else
+        ancestors.each_with_index { |ancestor, i| parents << ancestor if i > at }
+      end
+    else
+      super_ancestors(owner, parents)
+    end
     return refuse_call(node, "there's no superclass in this scope") if parents.empty?
     lookup_in = parents.last
     parents.each do |parent|
@@ -9928,13 +9968,14 @@ pub class MainVisitor < TypeNodeHost
         dispatch_arg = true if expanded.is_a?(UnionType) || expanded.is_a?(VirtualType)
       end
     end
+    @super_lookups[node] = lookup_in
     if dispatch_arg
-      arms = lookup_call_arms(lookup_in, scope.as(Type), current.name, node.args, node, ArmWalk::Parents)
+      arms = lookup_call_arms(lookup_in, lookup_in, current.name, node.args, node, ArmWalk::Parents)
       if arms.matches.size > 1
-        return refuse_call(node, "not ported: super with an argument dispatch (hosted codegen/call.cr:473-475)")
+        @super_arms = arms.matches
+        return arms.matches[0].definition
       end
     end
-    @super_lookups[node] = lookup_in
     lookup_method_matching(lookup_in, current.name, node.args, node, candidates)
   end
 

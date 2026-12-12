@@ -2106,7 +2106,7 @@ fi
 # not a variable (evaluated once, hosted main_visitor.cr 1596-1603) go with it. The four run fixtures print as hosted's
 # build does; each mutation undoes one rule.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for ds in pipeline_double_splat pipeline_double_splat_restricted pipeline_named_super pipeline_splat_once; do
+  for ds in pipeline_double_splat pipeline_double_splat_restricted pipeline_named_super pipeline_splat_once pipeline_named_tuple_type_path; do
     if closure_run_check "$WORK/tool$EXE" "$ds"; then
       echo "  $ds runs as hosted's: $(tr '\n' ' ' < "$WORK/$ds.runcheck.typed.out" | cut -c1-120)"
     else
@@ -2244,23 +2244,9 @@ for pair in \
     status=1
   fi
 done
-# Kept refused by name: a named tuple type read as a value (`T.to_s` with T bound to a named tuple, pipeline_named_tuple_type_path_refused)
-# is typed as the named tuple itself, so it would print a type id as its fields. Hosted prints the type's name.
-NAMED_TUPLE_PATH_REFUSAL="a named tuple type path is typed as the named tuple, not its metaclass"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_named_tuple_type_path_refused.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_named_tuple_type_path_refused.iyi" > "$WORK/pipeline_named_tuple_type_path_refused.hosted.log" 2>&1; then
-  echo "  FAIL: hosted does not build pipeline_named_tuple_type_path_refused"
-  cat "$WORK/pipeline_named_tuple_type_path_refused.hosted.log"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_named_tuple_type_path_refused "$NAMED_TUPLE_PATH_REFUSAL"; then
-  echo "  pipeline_named_tuple_type_path_refused refused by name, where hosted builds it"
-else
-  echo "  FAIL: pipeline_named_tuple_type_path_refused is not refused by name: $NAMED_TUPLE_PATH_REFUSAL"
-  status=1
-fi
-prove_mutation "a named tuple type path is lowered as a value" \
-  "$REPO/src/compiler/lower/const.iyi" \
-  '    if typ.is_a?(NamedTupleInstanceType)' '    if false' -- \
-  refuses_with_mutation_check pipeline_named_tuple_type_path_refused "$NAMED_TUPLE_PATH_REFUSAL" || status=1
+# A named tuple type read as a value (`T.to_s` with `T` bound to a named tuple, pipeline_named_tuple_type_path) prints
+# the type's name, as hosted's does (the run check above); the codegen_path refusal guards a typing that would print
+# a type id's fields instead, and no tested shape reaches it.
 prove_mutation "a call that leaves one parameter out is not told which" \
   "$REPO/src/compiler/semantic/call_error.iyi" \
   $'    if defs.size == 1 && (named || defs[0].splat_index)' \

@@ -976,7 +976,7 @@ bench/fixtures/pipeline_folded_branch_value.iyi
 bench/fixtures/pipeline_forall_new.iyi
 bench/fixtures/pipeline_forall_new_broken.iyi
 bench/fixtures/pipeline_framework_link.iyi
-bench/fixtures/pipeline_generic_narrow_class_refused.iyi
+bench/fixtures/pipeline_generic_narrow_class.iyi
 bench/fixtures/pipeline_import_cycle.iyi
 bench/fixtures/pipeline_import_cycle_a.iyi
 bench/fixtures/pipeline_import_cycle_b.iyi

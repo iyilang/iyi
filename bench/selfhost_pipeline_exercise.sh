@@ -2591,24 +2591,18 @@ prove_mutation "a captured block that binds its output's free variable to two ty
   '                      elsif unbound_output' '                      elsif false' -- \
   refuses_with_mutation_check pipeline_block_free_conflict "$BLOCK_CONFLICT_REFUSAL" || status=1
 
-# Refusal group Q, kept refused by name: a narrowing of Base+ by a generic class or a sibling leaves the port's union
-# holding the generic class itself (pipeline_generic_narrow_class_refused, co/w2b), where hosted narrows to the
-# class's virtual type. Hosted builds it.
-NARROW_CLASS_REFUSAL="not ported: \`class\` on (GB | Kid), which holds the generic class GB itself"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_generic_narrow_class_refused.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_narrow_class_refused.iyi" > "$WORK/pipeline_generic_narrow_class_refused.hosted.log" 2>&1; then
-  echo "  FAIL: hosted does not build pipeline_generic_narrow_class_refused"
-  cat "$WORK/pipeline_generic_narrow_class_refused.hosted.log"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_generic_narrow_class_refused "$NARROW_CLASS_REFUSAL"; then
-  echo "  pipeline_generic_narrow_class_refused refused by name, where hosted builds it"
+# A narrowing of Base+ by a generic class or a sibling holds the generic class's virtual type, as hosted's does
+# (pipeline_generic_narrow_class, co/w2b): `class` on it lowers and runs as hosted's.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_generic_narrow_class; then
+    echo "  pipeline_generic_narrow_class runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_generic_narrow_class.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_generic_narrow_class does not run as hosted's"
+    status=1
+  fi
 else
-  echo "  FAIL: pipeline_generic_narrow_class_refused is not refused by name: $NARROW_CLASS_REFUSAL"
-  status=1
+  host_limited "selfhost_pipeline: pipeline_generic_narrow_class's run check needs a host that runs the program it builds"
 fi
-prove_mutation "class on a union holding a generic class is a BUG, not a refusal by name" \
-  "$REPO/src/compiler/lower/primitives.iyi" \
-  '      if meta.nil? && t1.is_a?(UnionType) && t1.as(UnionType).union_types.any? { |member| member.is_a?(GenericClassType) }' '      if false' -- \
-  refuses_with_mutation_check pipeline_generic_narrow_class_refused "$NARROW_CLASS_REFUSAL" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

@@ -1,6 +1,5 @@
-# A virtual Base+ narrowed by a generic class or a sibling (`o.is_a?(GB) || o.is_a?(Kid)`), then `.class`: the port's
-# union holds the generic class itself where hosted narrows to its virtual type, so the lowering refuses `class` on it
-# by name rather than as a BUG (co/w2b; refusal group Q).
+# A virtual Base+ narrowed by a generic class or a sibling (`o.is_a?(GB) || o.is_a?(Kid)`), then `.class`: the union holds
+# the generic class's virtual type, as hosted's narrowing does (x7-narrow), so `class` on it lowers and runs as hosted's.
 class Base
   def name : String
     "base"

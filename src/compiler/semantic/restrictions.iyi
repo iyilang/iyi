@@ -870,7 +870,10 @@ pub class FreeBindings
       # Hosted binds a generic restriction's free variables while it restricts (restrictions.cr Type#restrict(Generic)):
       # the argument's own instance of the generic, else its parents in order, non-generic modules left out; a union's
       # members in order, the first that meets it fixing the variables; a virtual type's base, else its subclasses.
-      FreeBindings.bind_generic(node.as(Generic), arg_type, free, bound, ts, Set(UInt64).new)
+      # An instance of the generic the node names whose arguments bind a free variable to two types does not match.
+      if !FreeBindings.bind_generic(node.as(Generic), arg_type, free, bound, ts, Set(UInt64).new) && arg_type.is_a?(GenericInstanceType) && FreeBindings.names_generic?(node.as(Generic), arg_type.as(GenericInstanceType).generic_type)
+        return false
+      end
     end
     true
   end

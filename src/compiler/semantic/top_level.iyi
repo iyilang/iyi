@@ -702,7 +702,11 @@ pub abstract class ModuleType < NamedType
   # (type_lookup.cr:222-234); before the type system is installed the declaration pass can only join the members,
   # so the def is placed again once it is (place_again).
   def names_union_alias?(a_def : Def) : Bool
-    a_def.args.any? do |arg|
+    # Hosted resolves a def's restrictions with lookup_type?, which answers nil for a path to a private item (no refusal
+    # at the def): the lookups below ask that question.
+    saved_private = @program.private_paths_unresolved
+    @program.private_paths_unresolved = true
+    answer = a_def.args.any? do |arg|
       written = arg.restriction
       found = written.is_a?(Path) ? @program.lookup_type_path?(written.as(Path), self) : nil
       seen = 0
@@ -716,6 +720,8 @@ pub abstract class ModuleType < NamedType
       end
       found.is_a?(AliasType) && found.as(AliasType).value.is_a?(Union)
     end
+    @program.private_paths_unresolved = saved_private
+    answer
   end
 
   # Places the defs of a name again, in the order they were added, now that restrictions resolve as hosted's do.

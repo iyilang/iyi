@@ -987,7 +987,14 @@ pub class FreeBindings
           generic_node = alternative.as(Generic)
           l = 0
           while l < left.size
-            l = left.size if FreeBindings.bind_generic(generic_node, left[l], free, bound, nil, Set(UInt64).new)
+            member = left[l]
+            if FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new)
+              l = left.size
+            elsif member.is_a?(GenericInstanceType) && FreeBindings.names_generic?(generic_node, member.as(GenericInstanceType).generic_type)
+              # An instance of the generic this alternative names whose arguments bind a free variable to two
+              # types does not match, as a bare generic restriction does not (bind's Generic branch).
+              return false
+            end
             l += 1
           end
         elsif left.size == 1

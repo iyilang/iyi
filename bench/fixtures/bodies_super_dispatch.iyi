@@ -71,11 +71,11 @@ class SgBase
     "ss #{a} #{b}"
   end
 
-  def blk(x : Int32)
+  def blk(x : Int32, &)
     yield x
   end
 
-  def blk(x : String)
+  def blk(x : String, &)
     yield x.size
   end
 end
@@ -101,7 +101,7 @@ class SgChild < SgBase
     super
   end
 
-  def blk(x : Int32 | String)
+  def blk(x : Int32 | String, &)
     super(x) { |v| yield v * 2 }
   end
 end

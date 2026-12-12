@@ -5,7 +5,7 @@ class SgBase
     block.call(x) + 1
   end
 
-  def each_pair(x : Int32)
+  def each_pair(x : Int32, &)
     yield x, x + 1
   end
 

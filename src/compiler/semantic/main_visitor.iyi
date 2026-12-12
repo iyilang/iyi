@@ -5545,6 +5545,9 @@ pub class MainVisitor < TypeNodeHost
       text = "#{text} (compile-time type is #{obj_t.to_s})"
     elsif obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)
       text = "#{text} (compile-time type is #{obj_t.as(Type).full_name})"
+    elsif obj_t && TypeIndirection.includer_dispatch?(obj_t.as(Type)) && obj_t.as(Type).full_name != owner.full_name
+      # A module receiver is looked up on its includers (hosted `obj.type != owner`).
+      text = "#{text} (compile-time type is #{obj_t.as(Type).full_name})"
     end
     text
   end

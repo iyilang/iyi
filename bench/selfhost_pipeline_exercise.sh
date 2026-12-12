@@ -873,6 +873,11 @@ target_fixture_check() {
         echo "decisive: late virtual subclass assertion failed"
         return 1
       fi ;;
+    module_dispatch:*)
+      if grep -Fq 'wrong module dispatch' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: module includer dispatch assertion failed"
+        return 1
+      fi ;;
     folded_branch_value:*|folded_branch_store:*|folded_branch_paths:*)
       if grep -Fq 'wrong folded-branch' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
         echo "decisive: folded branch assertion failed"
@@ -890,9 +895,14 @@ emptied_branch_check() { target_fixture_check "$1" pipeline_emptied_branch_call 
 trait_late_check() { target_fixture_check "$1" pipeline_trait_late_implementer trait_late "${2:-}" "${3:-}"; }
 virtual_late_check() { target_fixture_check "$1" pipeline_virtual_late_subclass virtual_late "${2:-}" "${3:-}"; }
 virtual_twice_check() { target_fixture_check "$1" pipeline_virtual_late_twice virtual_twice "${2:-}" "${3:-}"; }
+module_dispatch_check() { target_fixture_check "$1" pipeline_module_dispatch module_dispatch "${2:-}" "${3:-}"; }
 virtual_twice_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/virtual_twice_tool" || return 2
   virtual_twice_check "$WORK/virtual_twice_tool$EXE" "${1:-}" "${2:-}"
+}
+module_dispatch_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/module_dispatch_tool" || return 2
+  module_dispatch_check "$WORK/module_dispatch_tool$EXE" "${1:-}" "${2:-}"
 }
 array_baseline=0
 virtual_baseline=0
@@ -900,6 +910,7 @@ nested_baseline=0
 emptied_baseline=0
 trait_late_baseline=0
 virtual_late_baseline=0
+module_dispatch_baseline=0
 
 if imported_array_check "$WORK/tool$EXE"; then
   array_baseline=1
@@ -984,6 +995,21 @@ else
   echo "  FAIL: a late subclass's call that meets one class twice"
   echo "  hosted:"; cat "$WORK/virtual_twice.hosted" "$WORK/virtual_twice.hosted.err"
   [ -f "$WORK/virtual_twice.run.out" ] && { echo "  native:"; cat "$WORK/virtual_twice.run.out"; }
+  status=1
+fi
+echo "== 4f3. A call through a module-typed value dispatches over its includers"
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_dispatch.iyi" > "$WORK/module_dispatch.hosted" 2> "$WORK/module_dispatch.hosted.err" && module_dispatch_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/module_dispatch.hosted" "$WORK/module_dispatch.run.out"; }; then
+  module_dispatch_baseline=1
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each call through a module-typed value dispatches over its includers, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  prove_mutation "a call through a module-typed value keeps the includers it was first typed over" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    changed = true\n    while changed' \
+    $'    changed = false\n    while changed' -- module_dispatch_mutation_check \
+    src/compiler/lower/pending.iyi '^lower: visit\(a call to say through Speak whose targets miss its includer Box\(Int32\) \(hosted semantic\/call\.cr Call#on_new_subclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+else
+  echo "  FAIL: a call through a module-typed value whose includers grew after it was typed"
+  echo "  hosted:"; cat "$WORK/module_dispatch.hosted" "$WORK/module_dispatch.hosted.err"
+  [ -f "$WORK/module_dispatch.run.out" ] && { echo "  native:"; cat "$WORK/module_dispatch.run.out"; }
   status=1
 fi
 echo "== 4f2. Folded branch values keep their joined type"

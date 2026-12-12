@@ -1,19 +1,19 @@
-class CensusParent
-  def compute : Int32
-    7
-  end
-
+module CensusSeedMod
   def self.seed : Int32
     7
   end
 end
 
-class CensusDerived < CensusParent
+class CensusDerived
+  include CensusSeedMod
+
   def consume(value : Int32) : Int32
     value
   end
 
-  # A class method's super is refused by name, so its call has no type.
+  # A module's self-method is not among the including class's metaclass
+  # ancestors, so a class method's super finds no seed there and is
+  # refused, leaving its call with no type.
   def self.seed
     super
   end

@@ -1,0 +1,8 @@
+module pipeline_check_import_reopened_late
+
+# Broken: Late is declared without `pub` first, so it is its module's own, and the `pub` reopening after it does
+# not change that (hosted top_level_visitor.cr sets a type private and never back). Its name is exported, so the
+# import is not refused, but no lookup finds the type.
+import pipeline_check_exports/reopen::{Late}
+
+puts Late.new.a

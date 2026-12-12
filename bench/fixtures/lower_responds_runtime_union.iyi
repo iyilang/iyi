@@ -1,0 +1,26 @@
+# Only `Node` defines `available`: the hosted compiler matches the receiver's type id at run time
+# (codegen.cr: visit(RespondsTo), codegen_type_filter with filter_by_responds_to), and the test narrows
+# `value` to Node in its branch (RespondsToTypeFilter), so `value.available` is a call on Node.
+@[Unsafe("declares the external process exit")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Node
+  def available : Bool
+    true
+  end
+end
+
+class Other
+end
+
+def pick(flag : Bool) : Node | Other
+  flag ? Node.new : Other.new
+end
+
+value = pick(true)
+if value.responds_to?(:available)
+  LibC.exit(value.available ? 0 : 2)
+end
+LibC.exit(1)

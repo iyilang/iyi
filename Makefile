@@ -2,6 +2,13 @@ all: ##
 
 -include Makefile.local # for optional local options e.g. threads
 
+# Populate pinned upstream files before parse-time source and version reads.
+ifneq ($(strip $(if $(MAKECMDGOALS),$(filter-out clean clean_crystal clean_man clean_cache help,$(MAKECMDGOALS)),all)),)
+ifneq ($(shell sh scripts/crystal-upstream.sh),ok)
+$(error the files iyi takes unchanged from Crystal are not in place: the lines above say why and what to do)
+endif
+endif
+
 # Recipes for this Makefile
 
 ## Build the compiler and `iyi`, then run a program with ./bin/iyi
@@ -258,8 +265,11 @@ check_llvm_config = $(eval \
 # `crystal` and nothing called `iyi` is a confusing way to build iyi.
 all: crystal iyi iyi-fetch
 
-.PHONY: test
-test: spec ## Run tests
+.PHONY: test iyi_test
+test: spec iyi_test ## Run tests
+
+iyi_test: $(O)/iyi$(EXE) ## Run iyi's own tests (test/)
+	$(O)/iyi$(EXE) test test/
 
 .PHONY: spec
 spec: std_spec primitives_spec compiler_spec
@@ -383,7 +393,7 @@ uninstall: uninstall_compiler uninstall_man uninstall_completions
 
 # iyi: the binary and its prelude, and nothing else — an iyi program requires
 # only the prelude and the prelude requires only itself, so what is installed
-# beside `bin/iyi` is 1,580 KB rather than a standard library.
+# beside `bin/iyi` is 1,582 KB rather than a standard library.
 .PHONY: install_iyi
 install_iyi: ## iyi: install `iyi` and its prelude at DESTDIR
 install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
@@ -419,7 +429,7 @@ install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
 # iyi: the other library, because `--crystal` is not a developer's switch.
 #
 # A program built with it gets Crystal's standard library, and an install that
-# ships only iyi's own 1,580 KB answers `require "json"` with "can't find file",
+# ships only iyi's own 1,582 KB answers `require "json"` with "can't find file",
 # which is the headline feature failing in the thing people download.
 #
 # `compiler/` was cut from this, on the grounds that a compiler carrying its own
@@ -610,7 +620,7 @@ $(O)/$(CRYSTAL_BIN): $(DEPS) $(SOURCES)
 # iyi: the same compiler under its own name — the commands iyi has, a usage
 # line that names them, and a version that says what it is a fork of. It links
 # what `crystal` links, because it *is* `crystal`; what differs is the surface.
-# Its prelude is its own, and it is 1,580 KB: `iyi` installed as `bin/iyi` finds
+# Its prelude is its own, and it is 1,582 KB: `iyi` installed as `bin/iyi` finds
 # `share/iyi/src/iyi/prelude.iyi` beside it and needs nothing else — no
 # `IYI_PATH`, no standard library, because an iyi program requires only the
 # prelude and the prelude requires only itself.
@@ -688,7 +698,7 @@ clean_man:
 
 .PHONY: clean_cache
 clean_cache: ## Clean up IYI_CACHE_DIR files
-	rm -rf $(shell ./bin/crystal env IYI_CACHE_DIR)
+	rm -rf $(shell IYI_CRYSTAL_UPSTREAM=off ./bin/crystal env IYI_CACHE_DIR)
 
 .PHONY: help
 help: ## Show this help

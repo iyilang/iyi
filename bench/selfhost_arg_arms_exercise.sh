@@ -244,8 +244,8 @@ status=0
 prove_mutation 'cover requires a matching arm for each combination' "$REPO/src/compiler/semantic/cover.iyi" \
   '        return true if accepted' '        return false if accepted' -- check_arms || status=1
 prove_mutation 'stricter overload is inserted before broader overload' "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '          break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' -- check_arms || status=1
+  '      break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '      break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' -- check_arms || status=1
 prove_mutation 'generic metaclass restrictions use the bound instance' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          match_owner = instance if instance.is_a?(GenericInstanceType)' \
   '          match_owner = owner if instance.is_a?(GenericInstanceType)' -- check_arms || status=1
@@ -259,8 +259,8 @@ prove_mutation 'module-only walk does not search the superclass' "$REPO/src/comp
   '      return Matches.new(matches, CallCover.all?(signature, matches)) if walk == ArmWalk::Modules && matches.size > level_start' \
   '      return Matches.new(matches, CallCover.all?(signature, matches)) if false' -- check_arms || status=1
 prove_mutation 'unmatched numeric calls receive an autocast pass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    unless NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types)' \
-  '    unless false' -- check_arms || status=1
+  '    unless autocast && (NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))' \
+  '    unless autocast && false' -- check_arms || status=1
 prove_mutation 'unresolved restrictions are reported only when no arm matches' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return Matches.new(matches, false, first_error) if matches.empty? && first_error' \
   '    return Matches.new(matches, false, first_error) if first_error' -- check_arms || status=1

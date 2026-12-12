@@ -1,0 +1,6 @@
+# Broken: the argument makes T Int32, and the block returns a String; hosted names the output by that binding.
+def same(x : T, &block : T -> T) : Int32 forall T
+  13
+end
+
+puts same(1) { |a| "s" }

@@ -33,8 +33,9 @@ import compiler/lower/context::{BodyVisit, Lowerer, LowerContext, LowerSavedStat
 import compiler/lower/locals::{preallocate_locals}
 import compiler/lower/closure::{allocate_closure, closure_self_type, setup_closure_vars}
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
+import compiler/lower/pending::{refuse_port}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/lower/helpers::{load_aligned, store_aligned, symbol_text, unique_global_name}
+import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, symbol_text, unique_global_name}
 import compiler/lower/instance_var::{self_by_pointer?}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/lower/preempt::{preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
@@ -117,8 +118,10 @@ end
 
 # The receiver's name in a symbol, then `^` and the defining owner when the hosted compiler writes
 # that segment (codegen/ast.cr: original_owner != self_type). A class method compares instance types.
+# A metaclass receiver (Class, the one class owner that is a metaclass: `metaclass_class_owner`) is spelled by its
+# instance type, as hosted writes `self_type.instance_type.llvm_name`.
 def owner_segment(receiver : Type, name : String, class_method : Bool, defining : Type? = nil) : String
-  shown = owner_spell(receiver)
+  shown = owner_spell(class_method && receiver.is_a?(MetaclassType) ? receiver.as(MetaclassType).instance_type : receiver)
   if class_method && receiver.is_a?(ModuleType) && receiver.as(ModuleType).iyi_unit
     if recorded = defining
       return shown + "^" + owner_spell(recorded) if recorded.object_id == receiver.object_id
@@ -137,7 +140,9 @@ def owner_segment(receiver : Type, name : String, class_method : Bool, defining 
     defined = defined.as(MetaclassType).instance_type
   end
   defined_spell = owner_spell(defined)
-  return shown if defined_spell == shown
+  # Hosted writes the segment when original_owner != self_type. A class method reached from Object or Class is
+  # spelled `Object^Object` (`Object == Object`, `Class.hash`), apart from Class's own `*Object::==` (`Class == Object`).
+  return shown if defined_spell == shown && !(class_method && found.object_id != start.as(Type).object_id)
   shown + "^" + defined_spell
 end
 
@@ -239,6 +244,13 @@ pub def visit_node(low : Lowerer, node : ASTNode) : Nil
   visitor = low.body_visitor
   raise "BUG: the lowering has no node visitor installed (lower.iyi: codegen_program)" if visitor.nil?
   visitor.as(BodyVisit).visit_body(low, node)
+end
+
+# visit_node for the address a by-value value lives at (call.iyi visit_address), through the installed dispatch.
+pub def visit_node_address(low : Lowerer, node : ASTNode) : Nil
+  visitor = low.body_visitor
+  raise "BUG: the lowering has no node visitor installed (lower.iyi: codegen_program)" if visitor.nil?
+  visitor.as(BodyVisit).visit_address_body(low, node)
 end
 
 # Bodies this process finished emitting, per module. A probe that dies does not mark its
@@ -422,6 +434,8 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   end
   # The calls of this body mark it afresh (helpers.iyi note_raises); a probe that died left nothing to keep.
   low.raise_calls[name] = 0
+  # Inside a block's inline the hosted cleanup transforms this body here (Lowerer#enter_marks; finish_main_function).
+  low.enter_marks(name)
 
   # Hosted codegen_fun_signature names parameters before any block, local
   # alloca or captured-variable GEP can claim the same name. A result passed
@@ -485,6 +499,9 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   # A closure literal keeps the frame recorded by its enclosing walk.
   found = closure_source.nil? ? facts.analyse_def(target, self_type) : facts.frame?(target)
   raise "BUG: a closure literal has no closure frame (closures.iyi visit(ProcLiteral))" if found.nil?
+  if reason = facts.refusal
+    refuse_port(reason)
+  end
   own = found.as(ClosureFrame)
   low.current_context.closure_facts = facts
   if source = closure_source
@@ -543,6 +560,7 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   low.finish_main_function
   low.leave_main(saved)
   low.emitting.delete(name)
+  settle_pending_invokes(low, name)
   mark_fun_emission_done(low.module, name)
   fn
 end
@@ -595,6 +613,15 @@ pub def def_context_type(self_type : Type?, class_owner : Type?) : Type?
     end
   end
   class_owner
+end
+
+# The class owner a call on a metaclass receiver names its method after, when no self is passed (hosted
+# passed_as_self? is false for every MetaclassType). It is the instance type, except for Class: Class is Object's
+# metaclass (program.cr 1551), and Object as owner means Object.class's methods, whose self is Object.class's id.
+# Class is its own owner, spelled `Object` (owner_segment), and its body's self is Class's id.
+pub def metaclass_class_owner(meta : MetaclassType) : Type
+  return meta if TypeQueries.class_itself?(meta)
+  meta.instance_type
 end
 
 # Whether the block the builder is in already ends (its last instruction is a terminator,

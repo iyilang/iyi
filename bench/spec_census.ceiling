@@ -16,8 +16,7 @@ spec/compiler/codegen/closure_spec.cr	2
 spec/compiler/codegen/const_spec.cr	1
 spec/compiler/codegen/exception_spec.cr	6
 spec/compiler/codegen/indirect_value_spec.cr	10
-spec/compiler/codegen/iyi_case_equality_spec.cr	6
-spec/compiler/codegen/iyi_object_type_id_spec.cr	3
+spec/compiler/codegen/iyi_case_equality_spec.cr	4
 spec/compiler/codegen/layout_fold_crystal_spec.cr	13
 spec/compiler/codegen/layout_fold_iyi_spec.cr	10
 spec/compiler/codegen/multi_assign_spec.cr	1
@@ -53,7 +52,7 @@ spec/compiler/normalize/regex_spec.cr	7
 spec/compiler/normalize/select_spec.cr	1
 spec/compiler/object_header_spec.cr	17
 spec/compiler/parser/inspect_spec.cr	1
-spec/compiler/parser/parser_spec.cr	178
+spec/compiler/parser/parser_spec.cr	202
 spec/compiler/parser/to_s_spec.cr	15
 spec/compiler/semantic/cast_spec.cr	1
 spec/compiler/semantic/doc_spec.cr	1

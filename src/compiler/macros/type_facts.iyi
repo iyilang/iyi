@@ -23,11 +23,18 @@ pub class MacroTypeFacts
   property methods_known : Bool = false
   getter ancestors : Array(MacroAncestorFact)
   getter methods : Array(Def)
-  # Hosted TypeNode#<= asks the type itself (`implements?`, methods.cr:2542-2549). A caller that
-  # can answer it for a pair of its type nodes keys each node and supplies the question; `<=`
-  # then asks it with the other node's key.
+  # Hosted TypeNode#<, <=, > and >= ask the type itself (`implements?`, methods.cr:2536-2556). A
+  # caller that can answer it keys each node it makes from one program-wide key space and supplies the
+  # question; the operators then ask it with the other node's key.
   property type_key : UInt64 = 0_u64
-  property implements : Proc(UInt64, Bool)? = nil
+  # Nil when the caller cannot answer the pair as hosted does; the comparison is then refused by name.
+  property implements : Proc(UInt64, Bool?)? = nil
+  # Whether the other key's type is this one, for `<` and `>` (hosted `self_type != other_type` after
+  # devirtualizing both).
+  property same : Proc(UInt64, Bool)? = nil
+  # Hosted TypeNode#nilable? (methods.cr:2407, types.cr:339-341): Nil, or a type Nil implements. Nil when
+  # the caller did not key the node or cannot answer it.
+  property nilable : Bool? = nil
   # Hosted TypeNode.has_constant? (methods.cr:2758-2760) asks the type's own types table. A
   # caller that holds that table supplies the question (the program, for `@top_level`).
   property has_type : Proc(String, Bool)? = nil

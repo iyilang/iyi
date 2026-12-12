@@ -81,6 +81,7 @@ module std/process
 #
 # Each of its three streams is a `Redirect`: a `Pipe` the handle writes or
 # reads, this program's own (`Inherit`, the default), or the null device.
+# For errors alone, `Output` joins them to the child's output in write order.
 # The handle has the child's `pid`; `wait` for its `ProcessStatus`,
 # `ended?` to ask without waiting, `terminate`, `kill` and `signal` to end
 # it. A child is this program's to `wait` for. A task cancelled in any of
@@ -325,6 +326,8 @@ pub enum Redirect
   Inherit
   # The null device: the child reads nothing, and what it writes is gone.
   Null
+  # Only for errors: write to the same stream as the child's output.
+  Output
 end
 
 # How a child ended: `exit_code`, and on Linux and darwin the `signal`
@@ -444,6 +447,7 @@ pub struct Process
                  input : Redirect = Redirect::Inherit, output : Redirect = Redirect::Inherit,
                  error : Redirect = Redirect::Inherit, chdir : String? = nil,
                  env : Hash(String, String) | Hash(String, String?) | Hash(String, Nil) | Nil = nil) : ChildProcess | ProcessError
+    raise "Redirect::Output is only for error" if input == Redirect::Output || output == Redirect::Output
     if output == Redirect::Inherit || error == Redirect::Inherit
       # What this program wrote before the child started comes first.
       stdout.flush
@@ -701,6 +705,7 @@ class ProcessChild
   PIPE        = 0
   INHERIT     = 1
   NULL_DEVICE = 2
+  OUTPUT      = 3
 
   # Typed where they are declared: an assignment written in a type body is
   # code an artifact does not carry (SPEC.md IV.1g), a declaration is not.
@@ -745,9 +750,10 @@ class ProcessChild
 
   def self.mode(redirect : Redirect) : Int32
     case redirect
-    when Redirect::Pipe then PIPE
-    when Redirect::Null then NULL_DEVICE
-    else                     INHERIT
+    when Redirect::Pipe   then PIPE
+    when Redirect::Null   then NULL_DEVICE
+    when Redirect::Output then OUTPUT
+    else                       INHERIT
     end
   end
 
@@ -1286,6 +1292,8 @@ class ProcessChild
           theirs[index] = ::LibC.CreateFileW(__iyi_win_env_wide(nul.to_unsafe, nul.bytesize),
             index == 0 ? -2147483648 : 0x40000000, 3, ProcessChild.inheritable.as(Void*), 3, 0, Pointer(Void).new(0_u64))
           theirs[index] = Pointer(Void).new(0_u64) if theirs[index].address == INVALID
+        when OUTPUT
+          theirs[index] = Pointer(Void).new(0_u64)
         else
           theirs[index] = ProcessChild.inherited(-10 - index)
         end
@@ -1322,7 +1330,8 @@ class ProcessChild
       Pointer(Int32).new(info.address + 60_u64).value = 0x100
       info[10] = theirs[0].address
       info[11] = theirs[1].address
-      info[12] = theirs[2].address
+      # Errors joined to the output are the output's own handle, which the list above names once.
+      info[12] = error == OUTPUT ? theirs[1].address : theirs[2].address
       info[13] = attributes.address
       answer = Pointer(UInt64).malloc(3_u64)
       # bInheritHandles, EXTENDED_STARTUPINFO_PRESENT, and CREATE_SUSPENDED
@@ -2060,6 +2069,7 @@ class ProcessChild
         3.times do |index|
           LibC.posix_spawn_file_actions_adddup2(actions.as(Void*), theirs[index], index) if theirs[index] >= 0
         end
+        LibC.posix_spawn_file_actions_adddup2(actions.as(Void*), 1, 2) if error == OUTPUT
         if directory = chdir
           LibC.posix_spawn_file_actions_addchdir_np(actions.as(Void*), ProcessChild.c_text(directory))
         end
@@ -2265,6 +2275,7 @@ class ProcessChild
             theirs[index] = opened
           end
         end
+        theirs[2] = -2 if error == OUTPUT
         # What the child says if it cannot go on: the step and the errno,
         # eight bytes, over a pipe closed on exec - so an `execve` that
         # worked says nothing and the parent reads the end.
@@ -2363,6 +2374,7 @@ class ProcessChild
           end
           index = index + 1
         end
+        __iyi_conc_syscall3(SYS_DUP3, 1_i64, 2_i64, 0_i64) if theirs[2] == -2
         # The child's three streams and no others, as on Windows: a
         # descriptor this program opened without O_CLOEXEC - its poller's
         # epoll, a `File.open`, a socket - was the child's too, and a

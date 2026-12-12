@@ -1,0 +1,13 @@
+# A protected method of a with ... yield's scope, called from a block written at the top level: hosted checks it
+# against the call's own scope (call_error.cr check_visibility) and refuses it, as the port does.
+class TcWyProt
+  protected def prot : Int32
+    7
+  end
+
+  def go(&) : Int32
+    with self yield
+  end
+end
+
+puts TcWyProt.new.go { prot }

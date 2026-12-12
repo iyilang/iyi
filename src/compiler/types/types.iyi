@@ -16,6 +16,20 @@ pub class VirtualType < Type
     @metaclass = nil
   end
 
+  # Hosted VirtualType delegates implements? to its base type (types.cr:3845-3848).
+  def macro_implements?(other : Type) : Bool?
+    @base_type.macro_implements?(other)
+  end
+
+  def macro_same?(other : Type) : Bool
+    return true if object_id == other.object_id
+    other.is_a?(VirtualType) && @base_type.macro_same?(other.as(VirtualType).base_type)
+  end
+
+  def macro_virtual_base : Type?
+    @base_type
+  end
+
   def virtual? : Bool
     true
   end
@@ -62,6 +76,8 @@ pub class VirtualType < Type
     end
   end
 
+  # The port's virtual lookup walk (MethodLookup.lookup_virtual, Cover): the non-abstract classes below the base,
+  # a generic class among them (the walk looks up its defs for its instances).
   def subtypes : Array(Type)
     result = [] of Type
     collect_subtypes(@base_type, result)
@@ -76,6 +92,24 @@ pub class VirtualType < Type
       type.as(ClassType).subclasses.each do |sub|
         collect_subtypes(sub, result)
       end
+    end
+  end
+
+  # Hosted VirtualType#subtypes (types.cr:3869-3888): the base and every type below it, an abstract one too,
+  # leaving out a generic type and an unbound one (`GA(T)`) but searching below them and below a generic
+  # instance (`GD(String)` is a subclass of `GB(String)`).
+  def hosted_subtypes : Array(Type)
+    result = [] of Type
+    collect_hosted_subtypes(@base_type, result)
+    result
+  end
+
+  private def collect_hosted_subtypes(type : Type, result : Array(Type)) : Nil
+    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)
+      result << type
+    end
+    TypeQueries.subclasses(type).each do |sub|
+      collect_hosted_subtypes(sub, result)
     end
   end
 
@@ -97,6 +131,18 @@ pub class VirtualMetaclassType < Type
 
   def initialize(program : SemanticProgram, @instance_type : VirtualType)
     super(program, nil, "#{@instance_type.name}.class")
+  end
+
+  # Hosted VirtualMetaclassType#implements? (types.cr:3986-3988): its base type's metaclass's answer.
+  def macro_implements?(other : Type) : Bool?
+    base = @instance_type.base_type
+    return nil unless base.is_a?(ModuleType)
+    base.as(ModuleType).metaclass.macro_implements?(other)
+  end
+
+  def macro_same?(other : Type) : Bool
+    return true if object_id == other.object_id
+    other.is_a?(VirtualMetaclassType) && @instance_type.macro_same?(other.as(VirtualMetaclassType).instance_type)
   end
 
   def full_name : String
@@ -159,6 +205,50 @@ pub abstract class GenericInstanceType < Type
   end
 
   def generic_instance? : Bool
+    true
+  end
+
+  def macro_parents : Array(Type)
+    parents
+  end
+
+  # Hosted GenericInstanceType#implements? (types.cr:2440-2460): an instance of the same generic with the
+  # same type arguments (each devirtualized), else what Type#implements? answers, else what its generic
+  # implements.
+  def macro_implements?(other : Type) : Bool?
+    return true if macro_same?(other)
+    if other.is_a?(GenericInstanceType) && @generic_type.macro_same?(other.as(GenericInstanceType).generic_type)
+      return true if macro_same_args?(other.as(GenericInstanceType), true)
+    end
+    mine = macro_type_implements?(other)
+    return true if mine == true
+    generic = @generic_type.macro_implements?(other)
+    return true if generic == true
+    return nil if mine.nil? || generic.nil?
+    false
+  end
+
+  def macro_same?(other : Type) : Bool
+    return true if object_id == other.object_id
+    return false unless other.is_a?(GenericInstanceType)
+    their = other.as(GenericInstanceType)
+    @generic_type.macro_same?(their.generic_type) && macro_same_args?(their, false)
+  end
+
+  # Whether the type arguments are the same types, each devirtualized first when *devirtualized*.
+  def macro_same_args?(other : GenericInstanceType, devirtualized : Bool) : Bool
+    return false unless @type_args.size == other.type_args.size
+    i = 0
+    while i < @type_args.size
+      mine = @type_args[i]
+      theirs = other.type_args[i]
+      if devirtualized
+        mine = mine.devirtualize
+        theirs = theirs.devirtualize
+      end
+      return false unless mine.macro_same?(theirs)
+      i = i + 1
+    end
     true
   end
 
@@ -407,6 +497,22 @@ pub class GenericModuleInstanceType < GenericInstanceType
     true
   end
 
+  # Hosted GenericInstanceType#implements? (types.cr:2457-2460): `super || generic_type.implements?(other)`.
+  # Type#implements? (types.cr:430-450) also walks the instance's own parents at its arguments, so `Named(Int32)` is
+  # a `Named`, a `Plain` when Named includes Plain, and a `Cmp(Int32)` when Named includes `Cmp(T)`.
+  def subtype_of?(other : Type) : Bool
+    return true if super
+    target = other.devirtualize
+    parents.each do |parent|
+      return true if parent.subtype_of?(target)
+    end
+    @generic_type.subtype_of?(target)
+  end
+
+  def implements?(other : Type) : Bool
+    subtype_of?(other)
+  end
+
   def type_desc : String
     "module"
   end
@@ -506,6 +612,12 @@ pub class GenericClassInstanceMetaclassType < MetaclassType
   def type_desc : String
     "metaclass"
   end
+
+  # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in
+  # (types.cr:3390-3407); this one holds the generic's metaclass instead, so its comparisons are refused.
+  def macro_answerable? : Bool
+    false
+  end
 end
 
 pub class GenericModuleInstanceMetaclassType < MetaclassType
@@ -528,6 +640,12 @@ pub class GenericModuleInstanceMetaclassType < MetaclassType
   def type_desc : String
     "metaclass"
   end
+
+  # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in
+  # (types.cr:3390-3407); this one holds the generic's metaclass instead, so its comparisons are refused.
+  def macro_answerable? : Bool
+    false
+  end
 end
 
 pub class TupleInstanceType < GenericClassInstanceType
@@ -537,6 +655,24 @@ pub class TupleInstanceType < GenericClassInstanceType
   def initialize(program : SemanticProgram, @tuple_types : Array(Type))
     super(program, program.types["Tuple"], Hash(String, Type).new, @tuple_types, program.struct_type)
     @struct = true
+  end
+
+  # Hosted TupleInstanceType#implements?(TupleInstanceType) (types.cr:2885-2894): a tuple of the same size
+  # whose every element implements the other's.
+  def macro_implements?(other : Type) : Bool?
+    return super unless other.is_a?(TupleInstanceType)
+    return true if macro_same?(other)
+    theirs = other.as(TupleInstanceType).tuple_types
+    return false unless theirs.size == @tuple_types.size
+    unknown = false
+    i = 0
+    while i < @tuple_types.size
+      answer = @tuple_types[i].macro_implements?(theirs[i])
+      return false if answer == false
+      unknown = true if answer.nil?
+      i = i + 1
+    end
+    unknown ? nil : true
   end
 
   def full_name : String
@@ -602,6 +738,37 @@ pub class NamedTupleInstanceType < GenericClassInstanceType
     @struct = true
   end
 
+  # Hosted NamedTupleInstanceType#implements?(NamedTupleInstanceType) (types.cr:3009-3022): the same names,
+  # and each entry's type implements the other's entry of that name.
+  def macro_implements?(other : Type) : Bool?
+    return super unless other.is_a?(NamedTupleInstanceType)
+    return true if macro_same?(other)
+    their = other.as(NamedTupleInstanceType)
+    return false unless their.entries.size == @entries.size
+    unknown = false
+    @entries.each do |entry|
+      their_type = their.name_type(entry.name)
+      return false if their_type.nil?
+      answer = entry.type.macro_implements?(their_type.as(Type))
+      return false if answer == false
+      unknown = true if answer.nil?
+    end
+    unknown ? nil : true
+  end
+
+  def macro_same?(other : Type) : Bool
+    return true if object_id == other.object_id
+    return false unless other.is_a?(NamedTupleInstanceType)
+    their = other.as(NamedTupleInstanceType)
+    return false unless their.entries.size == @entries.size
+    i = 0
+    while i < @entries.size
+      return false unless @entries[i].name == their.entries[i].name && @entries[i].type.macro_same?(their.entries[i].type)
+      i = i + 1
+    end
+    true
+  end
+
   def full_name : String
     entries_s = @entries.map { |e| "#{e.name}: #{e.type.devirtualize.arg_full_name}" }
     "NamedTuple(#{entries_s.join(", ")})"
@@ -665,13 +832,28 @@ pub class ProcInstanceType < GenericClassInstanceType
     all_args = [] of Type
     @arg_types.each { |a| all_args << a }
     all_args << @return_type
-    # Hosted ProcInstanceType#initialize (types.cr:2758-2765) binds the
-    # splatted arguments as T and the result as R.
+    # Hosted ProcInstanceType#initialize (types.cr:2779-2786) binds the
+    # splatted arguments as T, the program's Tuple of them, and the result as R.
     vars = Hash(String, Type).new
-    vars["T"] = TupleInstanceType.new(program, @arg_types)
+    vars["T"] = TypeQueries.tuple_of(program, @arg_types)
     vars["R"] = @return_type
     super(program, program.types["Proc"], vars, all_args, program.struct_type)
     @struct = true
+  end
+
+  # Hosted ProcInstanceType#implements?(ProcInstanceType) (types.cr:2793-2801): the same argument types, and
+  # a NoReturn result, or the other's result is Void or Nil.
+  def macro_implements?(other : Type) : Bool?
+    return super unless other.is_a?(ProcInstanceType)
+    return true if macro_same?(other)
+    their = other.as(ProcInstanceType)
+    return false unless their.arg_types.size == @arg_types.size
+    i = 0
+    while i < @arg_types.size
+      return false unless @arg_types[i].macro_same?(their.arg_types[i])
+      i = i + 1
+    end
+    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType) || their.return_type.is_a?(NilType)
   end
 
   def full_name : String
@@ -749,6 +931,11 @@ pub class StaticArrayInstanceType < GenericClassInstanceType
     @struct = true
   end
 
+  # The size is a type argument too (hosted StaticArray(T, N)).
+  def macro_same_args?(other : GenericInstanceType, devirtualized : Bool) : Bool
+    other.is_a?(StaticArrayInstanceType) && other.as(StaticArrayInstanceType).size_int == @size_int && super
+  end
+
   def full_name : String
     "StaticArray(#{@element_type.devirtualize.arg_full_name}, #{@size_int})"
   end
@@ -783,10 +970,6 @@ pub class NilableType < UnionType
 
   def full_name : String
     "(#{arg_full_name})"
-  end
-
-  def to_s : String
-    full_name
   end
 end
 
@@ -889,6 +1072,10 @@ pub class TypeSplat < Type
     super(program, nil, "*#{@splatted_type.name}")
   end
 
+  def macro_answerable? : Bool
+    false
+  end
+
   def full_name : String
     "*#{@splatted_type.full_name}"
   end
@@ -927,6 +1114,12 @@ pub class TypeQueries
   # The generic instance metaclasses derive from MetaclassType here.
   def self.metaclass?(type : Type) : Bool
     type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
+  end
+
+  # Whether *type* is Class itself: Object's metaclass (program.cr 1551), the one metaclass that is its own
+  # metaclass (types.cr 3327). Hosted treats it as its own instance type where an owner is asked for.
+  def self.class_itself?(type : Type) : Bool
+    type.is_a?(MetaclassType) && type.as(MetaclassType).metaclass.object_id == type.object_id
   end
 
   # Hosted Type#replace_type_parameters (types.cr): the type with each type parameter replaced by the
@@ -995,14 +1188,14 @@ pub class TypeQueries
   end
 
   # A generic instance, rebuilt with its replaced arguments. The built-in instances (tuple,
-  # named tuple, proc, pointer, static array) are rebuilt by their own constructors, as the
-  # hosted replace_type_parameters of each class does.
+  # named tuple, proc, pointer, static array) are made by their factories below, as the
+  # hosted replace_type_parameters of each class asks the program for them.
   def self.replace_generic_instance(inst : GenericClassInstanceType, tv_map : Hash(String, Type)) : Type
     if inst.is_a?(TupleInstanceType)
       tuple_types = inst.as(TupleInstanceType).tuple_types
       replaced = replace_list(tuple_types, tv_map)
       return inst if same_types?(replaced, tuple_types)
-      return TupleInstanceType.new(inst.program, replaced)
+      return tuple_of(inst.program, replaced)
     end
     if inst.is_a?(NamedTupleInstanceType)
       entries = inst.as(NamedTupleInstanceType).entries
@@ -1014,26 +1207,26 @@ pub class TypeQueries
         replaced_entries << NamedArgumentType.new(entry.name, replaced_type)
       end
       return inst unless changed
-      return NamedTupleInstanceType.new(inst.program, replaced_entries)
+      return named_tuple_of(inst.program, replaced_entries)
     end
     if inst.is_a?(ProcInstanceType)
       proc_type = inst.as(ProcInstanceType)
       args = replace_list(proc_type.arg_types, tv_map)
       ret = replace_type_parameters(proc_type.return_type, tv_map)
       return inst if same_types?(args, proc_type.arg_types) && ret == proc_type.return_type
-      return ProcInstanceType.new(inst.program, args, ret)
+      return proc_of(inst.program, args, ret)
     end
     if inst.is_a?(PointerInstanceType)
       element = inst.as(PointerInstanceType).element_type
       replaced = replace_type_parameters(element, tv_map)
       return inst if replaced == element
-      return PointerInstanceType.new(inst.program, replaced)
+      return pointer_of(inst.program, replaced)
     end
     if inst.is_a?(StaticArrayInstanceType)
       array_type = inst.as(StaticArrayInstanceType)
       replaced = replace_type_parameters(array_type.element_type, tv_map)
       return inst if replaced == array_type.element_type
-      return StaticArrayInstanceType.new(inst.program, replaced, array_type.size_int)
+      return static_array_of(inst.program, replaced, array_type.size_int)
     end
     generic = inst.generic_type
     if generic.is_a?(GenericClassType)
@@ -1044,6 +1237,76 @@ pub class TypeQueries
       end
     end
     inst
+  end
+
+  # The built-in instances, one object per spelling (hosted `program.tuple_of`, `named_tuple_of`,
+  # `proc_of`, `pointer_of`, `static_array_of`). Each is made once and recorded in its generic's
+  # instantiated types, so it joins Struct's subclasses once and the type-id walk numbers it under
+  # its generic, where the hosted walk does.
+  def self.tuple_of(program : SemanticProgram, elements : Array(Type)) : TupleInstanceType
+    generic = program.types["Tuple"].as(GenericClassType)
+    key = elements.map(&.full_name).join(", ")
+    if cached = generic.builtin_instances[key]?
+      return cached.as(TupleInstanceType)
+    end
+    inst = TupleInstanceType.new(program, elements)
+    record_builtin(generic, key, inst)
+    inst
+  end
+
+  def self.named_tuple_of(program : SemanticProgram, entries : Array(NamedArgumentType)) : NamedTupleInstanceType
+    generic = program.types["NamedTuple"].as(GenericClassType)
+    key = entries.map { |e| "#{e.name}: #{e.type.full_name}" }.join(", ")
+    if cached = generic.builtin_instances[key]?
+      return cached.as(NamedTupleInstanceType)
+    end
+    inst = NamedTupleInstanceType.new(program, entries)
+    record_builtin(generic, key, inst)
+    inst
+  end
+
+  # A Void result is Nil (hosted ProcType#instantiate).
+  def self.proc_of(program : SemanticProgram, arg_types : Array(Type), return_type : Type) : ProcInstanceType
+    ret = return_type
+    ret = program.nil_type if return_type.is_a?(VoidType)
+    generic = program.types["Proc"].as(GenericClassType)
+    key = "#{arg_types.map(&.full_name).join(", ")} -> #{ret.full_name}"
+    if cached = generic.builtin_instances[key]?
+      return cached.as(ProcInstanceType)
+    end
+    inst = ProcInstanceType.new(program, arg_types, ret)
+    record_builtin(generic, key, inst)
+    inst
+  end
+
+  # Kept apart from a Pointer(T) that the generic instantiation makes: that one is cached by the
+  # type system's instances, not here.
+  def self.pointer_of(program : SemanticProgram, element_type : Type) : PointerInstanceType
+    generic = program.types["Pointer"].as(GenericClassType)
+    key = element_type.full_name
+    if cached = generic.builtin_instances[key]?
+      return cached.as(PointerInstanceType)
+    end
+    inst = PointerInstanceType.new(program, element_type)
+    record_builtin(generic, key, inst)
+    inst
+  end
+
+  def self.static_array_of(program : SemanticProgram, element_type : Type, size : Int64) : StaticArrayInstanceType
+    generic = program.types["StaticArray"].as(GenericClassType)
+    key = "#{element_type.full_name}, #{size}"
+    if cached = generic.builtin_instances[key]?
+      return cached.as(StaticArrayInstanceType)
+    end
+    inst = StaticArrayInstanceType.new(program, element_type, size)
+    record_builtin(generic, key, inst)
+    inst
+  end
+
+  def self.record_builtin(generic : GenericClassType, key : String, inst : Type) : Nil
+    generic.builtin_instances[key] = inst
+    generic.instantiated_types << inst
+    nil
   end
 
   # Hosted reference_like?: a single pointer represents the value. Nil and the

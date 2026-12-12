@@ -1,0 +1,223 @@
+# Hosted TypeNode#<, <=, >, >= and nilable? (macros/methods.cr:2407, 2536-2556) ask the types themselves: a def's
+# free variable, a generic owner's parameter, a path and `@type` each name a type. `<=` is whether one implements
+# the other, `<` and `>` only between two different types; `nilable?` is whether the type is Nil or Nil implements
+# it. The port refused each of these by name (std_math, std_weak_ref, std_deque, std_set, std_json).
+module Mo
+end
+
+class A
+  include Mo
+end
+
+class B < A
+end
+
+class C
+end
+
+struct S
+end
+
+def cmp(a : T, b : U) : String forall T, U
+  {{ (T < U).stringify + (T <= U).stringify + (T > U).stringify + (T >= U).stringify }}
+end
+
+puts cmp(B.new, A.new)
+puts cmp(A.new, B.new)
+puts cmp(A.new, A.new)
+puts cmp(B.new, C.new)
+puts cmp(1, 1)
+puts cmp(1, 2_i64)
+
+def to_mo(a : T) : String forall T
+  {% if T < Mo %} "mo" {% else %} "no" {% end %}
+end
+
+puts to_mo(B.new)
+puts to_mo(C.new)
+puts to_mo(S.new)
+
+def ref?(a : T) : String forall T
+  {% if T < Reference %} "ref" {% elsif T <= Value %} "value" {% else %} "?" {% end %}
+end
+
+puts ref?(B.new)
+puts ref?(S.new)
+puts ref?(1)
+
+def intish(a : T) : Bool forall T
+  {{ T < ::Int }}
+end
+
+puts intish(1)
+puts intish(1.5)
+
+class Box(T)
+  def initialize(@v : T)
+  end
+
+  def nil_ok : Bool
+    {{ T.nilable? }}
+  end
+
+  def same(other : Box(U)) : Bool forall U
+    {{ T <= U || U <= T }}
+  end
+end
+
+def maybe(flag : Bool) : String?
+  flag ? "s" : nil
+end
+
+def either(flag : Bool) : Int32 | String
+  flag ? 1 : "s"
+end
+
+puts Box.new(maybe(true)).nil_ok
+puts Box.new("a").nil_ok
+puts Box.new(nil).nil_ok
+puts Box.new(either(true)).same(Box.new(2))
+puts Box.new(1).same(Box.new("s"))
+
+def nilable_paths : String
+  {{ Nil.nilable?.stringify + Int32.nilable?.stringify + Object.nilable?.stringify + Value.nilable?.stringify + Reference.nilable?.stringify }}
+end
+
+puts nilable_paths
+
+class Base
+  NILABLE = {{ @type.nilable? }}
+
+  def self.kind : String
+    {% if @type < Base %} "sub" {% else %} "base" {% end %}
+  end
+end
+
+class Sub < Base
+end
+
+puts Base.kind
+puts Sub.kind
+puts Base::NILABLE
+
+# A generic instance implements what its generic does and what its generic superclass includes (hosted
+# GenericInstanceType#implements?, types.cr:2440-2460); a tuple, named tuple or proc is no Struct (their
+# generics' superclass is Value); a proc whose result is Nil takes any result (types.cr:2793-2801); `Tuple(A+)`
+# is not `Tuple(A)`, so `<` holds between them.
+module GMod(T)
+end
+
+class GBase(T)
+  include GMod(T)
+
+  def initialize(@v : T)
+  end
+end
+
+class G(T) < GBase(T)
+end
+
+class GK < G(Int32)
+end
+
+def to_generic(a : T) : String forall T
+  {{ (T <= GBase).stringify + (T <= GMod).stringify + (T < GBase).stringify + (GMod > T).stringify }}
+end
+
+puts to_generic(G.new(1))
+puts to_generic(GK.new(1))
+puts to_generic(1)
+
+def generic_paths : String
+  {{ (G <= GMod).stringify + (GBase <= GMod).stringify + (GMod > G).stringify + (G <= GBase).stringify }}
+end
+
+puts generic_paths
+
+def to_struct(a : T) : String forall T
+  {{ (T <= Struct).stringify + (T <= Value).stringify + (T < Struct).stringify }}
+end
+
+puts to_struct({1, "a"})
+puts to_struct({a: 1})
+puts to_struct(-> { 1 })
+puts to_struct(S.new)
+
+puts cmp(-> { 1 }, -> { nil })
+puts cmp(-> { nil }, -> { 1 })
+
+def virt(flag : Bool) : A
+  flag ? B.new : A.new
+end
+
+puts cmp({virt(true)}, {A.new})
+
+# A derive's field type that is an instance of a generic is not the generic itself: `DBox(T) < DBox`.
+struct DBox(T)
+  def initialize(@v : T)
+  end
+end
+
+macro typenode_answers(declaration)
+  {% for field, index in declaration[:fields] %}
+    def self.f_{{index}} : String
+      {{ (field[:type] < DBox).stringify + (field[:type] <= DBox).stringify + (field[:type] <= Value).stringify + field[:type].nilable?.stringify }}
+    end
+  {% end %}
+end
+
+struct Gen(T)
+  @b : DBox(T)
+  @c : DBox(Int32)
+  @d : DBox(Int32)?
+
+  def initialize(@b : DBox(T), @c : DBox(Int32), @d : DBox(Int32)?)
+  end
+
+  derive typenode_answers
+end
+
+puts Gen(Int32).f_0
+puts Gen(Int32).f_1
+puts Gen(Int32).f_2
+
+# A field of a generic's own parameter type compares with the other fields that hold it.
+macro typenode_parameter_answers(declaration)
+  {% for field, index in declaration[:fields] %}
+    def self.p_{{index}} : String
+      {{ (declaration[:fields][0][:type] <= field[:type]).stringify + (declaration[:fields][0][:type] < field[:type]).stringify }}
+    end
+  {% end %}
+end
+
+struct GenParam(T)
+  @v : T
+  @o : T?
+  @b : DBox(T)
+
+  def initialize(@v : T, @o : T?, @b : DBox(T))
+  end
+
+  derive typenode_parameter_answers
+end
+
+puts GenParam(Int32).p_0
+puts GenParam(Int32).p_1
+puts GenParam(Int32).p_2
+
+# A metaclass's parents are its instance's superclass's metaclass, or Class (hosted MetaclassType#parents);
+# NoReturn implements every type (types.cr:1771-1773).
+def meta(a : T, b : U) : String forall T, U
+  {{ (T <= U).stringify + (T < U).stringify + (T <= Class).stringify + (T <= Object).stringify }}
+end
+
+puts meta(B, A)
+puts meta(A, B)
+puts meta(C, A)
+puts meta(A, A)
+
+def no_return_paths : String
+  {{ (NoReturn <= Int32).stringify + (Int32 <= NoReturn).stringify + (NoReturn < A).stringify }}
+end
+
+puts no_return_paths

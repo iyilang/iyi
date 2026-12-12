@@ -531,6 +531,7 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
       if TypeQueries.reference_like?(vt) && vt.implements?(ut)
         member = true
       end
+      member = true if metaclass_under?(vt, ut)
     end
     unless member
       pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: #{vt.full_name} is not a member (hosted assign_distinct, cast of compatible members)")
@@ -572,11 +573,24 @@ pub def assign_mixed_union(low : Lowerer, pointer : Value, target : MixedUnionTy
       member = true if value_type.implements?(ut)
     end
   end
+  if !member
+    target.union_types.each do |ut|
+      member = true if metaclass_under?(value_type, ut)
+    end
+  end
   unless member
     pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: not a member (hosted cast.cr, compatible type)")
     return
   end
   store_in_union(low, target, pointer, value_type, value)
+end
+
+# A metaclass id under a virtual metaclass member of a mixed union (`Kid.class` in `Base+.class | Int32`) is stored with
+# its own id, as hosted store_value stores it (cast.cr 197-209).
+def metaclass_under?(value_type : Type, member : Type) : Bool
+  return false unless member.is_a?(VirtualMetaclassType)
+  return false unless value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType)
+  TypeQueries.instance_type(value_type).implements?(member.as(VirtualMetaclassType).instance_type.base_type)
 end
 
 # A Bool widened to the area's width. A constant bool is folded here to the constant 0 or 1, as
@@ -617,7 +631,15 @@ pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, 
     return
   end
   field = union_value_ptr(low, struct_ir, union_pointer)
-  if kind == "int" || kind == "char" || kind == "symbol" || kind == "float" || value_type.is_a?(EnumType)
+  # A metaclass is its type id, an Int32 (hosted llvm_typer.cr create_llvm_type(MetaclassType), store_value's plain store).
+  if kind == "int" || kind == "char" || kind == "symbol" || kind == "float" || value_type.is_a?(EnumType) || value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType)
+    store_aligned(low, value, field)
+    clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(low.typer.llvm_type(value_type)))
+    return
+  end
+  # A proc is its {function, context} pair, stored as one aggregate (hosted store_value: `store to_rhs(value, type)`,
+  # a proc is not passed indirectly); its two pointers leave no hole.
+  if value_type.is_a?(ProcInstanceType)
     store_aligned(low, value, field)
     clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(low.typer.llvm_type(value_type)))
     return
@@ -695,6 +717,10 @@ pub def upcast(low : Lowerer, value : Value, from : Type, to : Type) : Value
     return temp if low.typer.passed_indirectly?(t)
     return load_aligned(low, low.typer.llvm_type(t), temp)
   end
+  # Hosted upcast_distinct(GenericClassInstanceType, Type) for a proc (ProcInstanceType < GenericClassInstanceType):
+  # `cast_to`, a pointer cast that is the value itself under opaque pointers; both procs are the same {fn, ctx} pair
+  # (`Proc(Int32, Int32)` returned where `Proc(Int32, Nil)` is declared).
+  return value if t.is_a?(ProcInstanceType) && f.is_a?(ProcInstanceType)
   pending_visit_node("upcast #{f.full_name} to #{t.full_name} (hosted cast.cr: upcast_distinct)")
   value
 end
@@ -935,7 +961,8 @@ def nonmixed_type_id_of_value(low : Lowerer, value : Value, rt : Type) : Value
   if rt.is_a?(NilableType)
     is_null = low.builder.icmp(IntPredicate::EQ, value, low.builder.const_null_pointer)
     nil_id = type_id_value(low, low.analysed.program.nil_type)
-    other_id = type_id_value(low, rt.as(NilableType).not_nil_type)
+    # Hosted type_id(type.not_nil_type) removes its indirection: `GB | Nil` answers GB's including union's id.
+    other_id = type_id_value(low, TypeIndirection.remove_indirection(rt.as(NilableType).not_nil_type))
     return low.builder.select(is_null, nil_id, other_id)
   end
   if rt.is_a?(ReferenceUnionType) || rt.is_a?(VirtualType)
@@ -989,7 +1016,9 @@ pub def match_any_type_id(low : Lowerer, type : Type, tid : Value) : Value
 end
 
 private def match_any_type_id_with_function(low : Lowerer, type : Type, tid : Value) : Value
-  name = "~match<#{type.full_name}>"
+  # Hosted `"~match<#{type.llvm_name}>"`: the codegen spelling keeps a generic argument's `+`
+  # (`(Array(ASTNode+) | Nil)`), which `full_name` drops.
+  name = "~match<#{TypeRenderer.render(type, codegen: true)}>"
   existing = low.module.get_function?(name)
   fn : Function? = existing
   if fn.nil?
@@ -1009,21 +1038,16 @@ private def match_any_type_id_with_function(low : Lowerer, type : Type, tid : Va
       upper = low.builder.icmp(IntPredicate::SLE, param_tid, max_id)
       acc = low.builder.bitwise_and(lower, upper)
     elsif type.is_a?(VirtualMetaclassType)
-      # Hosted create_match_fun_body (match.cr 173-180) over VirtualMetaclassType#each_concrete_type (types.cr
-      # 3962-3966): the metaclass of each subtype of the instance type, the base first, then its subclasses depth
-      # first, abstract ones included and generic types and unbound instances left out (collect_subtypes).
-      base = type.as(VirtualMetaclassType).instance_type.base_type
-      subtypes = [base] of Type
-      TypeQueries.all_subclasses(base).each { |sub| subtypes << sub }
-      subtypes.each do |sub|
-        next if sub.is_a?(GenericClassType) || TypeQueries.unbound?(sub)
-        meta = sub.is_a?(GenericClassInstanceType) ? sub.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(sub)
-        raise "BUG: no metaclass for #{sub.full_name} in a virtual metaclass match" if meta.nil?
-        is_meta = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)
-        if prior = acc
-          acc = low.builder.bitwise_or(prior, is_meta)
+      # Hosted create_match_fun_body(type): VirtualMetaclassType#each_concrete_type yields the metaclass of each
+      # subtype of its instance, abstract ones too, each compared by its id.
+      TypeIndirection.concrete_types(type.as(VirtualMetaclassType).instance_type.base_type, true).each do |sub_type|
+        meta = sub_type.is_a?(GenericClassInstanceType) ? sub_type.as(GenericClassInstanceType).metaclass : TypeUnification.metaclass_of(sub_type)
+        raise "BUG: concrete type #{sub_type.full_name} has no metaclass" if meta.nil?
+        cond = low.builder.icmp(IntPredicate::EQ, type_id_value(low, meta.as(Type)), param_tid)
+        if cur = acc
+          acc = low.builder.bitwise_or(cur, cond)
         else
-          acc = is_meta
+          acc = cond
         end
       end
     else

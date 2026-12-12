@@ -1,0 +1,6 @@
+# Broken: the block's result is a String where the unread block parameter says Bool.
+def typed(&block : Int32, String -> Bool) : Int32
+  1
+end
+
+puts typed { |a, b| "wrong" }

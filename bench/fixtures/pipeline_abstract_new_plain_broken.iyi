@@ -1,0 +1,8 @@
+# Broken: `Plain` is abstract and not virtual where `new` is called on it.
+abstract class Plain
+  def initialize(@n : Int32)
+  end
+end
+
+plain = Plain.new(4)
+puts "built"

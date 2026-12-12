@@ -135,7 +135,7 @@ forward_components_at_expected() {
     return $?
   fi
   local rc=0
-  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(45|46|47|48|49|53|55|68|70)' \
+  body_assertion_probe 'bodies_forward_block_key_probe\.iyi:(45|46|47|48|49|53|55|69|71)' \
     'argument type was omitted from a key|return type was omitted from a key|virtual argument type was erased|virtual return type was erased|same forwarded proc type did not share both keys|written blocks were merged|yielding blocks were merged|same-entry proc-only cache missed|proc-only cache accepted changed entry flow' \
     "$WORK/forward_components$EXE" || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
@@ -175,8 +175,8 @@ body_prove prove_mutation "lib call result type" "$MAIN_VISITOR" \
   "set_type(node, target.result_type.as(Type))" \
   "set_type(node, @program.nil_type)" -- bodies_at_floor || status=1
 body_prove prove_mutation "next value joins the block type" "$MAIN_VISITOR" \
-  "blk_type = merge_jump_values(child_type(blk.body), @next_types)" \
-  "blk_type = child_type(blk.body)" -- bodies_at_floor || status=1
+  "blk_type = merge_jump_values(body_type, @next_types)" \
+  "blk_type = body_type" -- bodies_at_floor || status=1
 body_prove prove_mutation "return value joins the def type" "$MAIN_VISITOR" \
   "body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)" \
   "body_type = child_type(body.as(ASTNode))" -- bodies_at_floor || status=1
@@ -253,4 +253,37 @@ body_prove prove_mutation "early exit in then branch narrows the rest of the bod
           merged_vars[name] = else_var" \
   "        elsif false
           merged_vars[name] = else_var" -- bodies_at_floor || status=1
+# A variable no branch of an `if` rebinds keeps its type from before the `if` (hosted merge_if_var): the union
+# `(GMeta | Ty+ | Nil)` a negated `&&` makes reaches ucol_sink_keep and ucol_sink_and whole, where merging the
+# branches' types folds it into `(Ty+ | Nil)`. An assignment, a loop, a call with a block and an inner `if` that
+# cannot reach one branch each rebind it, so ucol_sink_assign/loop/block/early get the merged `(Ty+ | Nil)`.
+union_fixture="$REPO/bench/fixtures/sem_bodies_if_keeps_union.iyi"
+body_prove prove_mutation "a variable no branch rebinds keeps its type from before the if" "$MAIN_VISITOR" \
+  "        elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
+  "        elsif cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1
+body_prove prove_mutation "an assignment in a branch rebinds its variable" "$MAIN_VISITOR" \
+  "      note_rebind(v.name)
+      handler_assign(v.name, val_type)" \
+  "      nil
+      handler_assign(v.name, val_type)" -- typed_fixture_at_floor "$union_fixture" || status=1
+body_prove prove_mutation "a loop in a branch rebinds every variable" "$MAIN_VISITOR" \
+  "    note_rebind_all
+    before_cond_vars_copy = @vars.dup" \
+  "    nil
+    before_cond_vars_copy = @vars.dup" -- typed_fixture_at_floor "$union_fixture" || status=1
+body_prove prove_mutation "a call with a block in a branch rebinds every variable" "$MAIN_VISITOR" \
+  "    note_rebind_all if node.block || node.block_arg" \
+  "    nil" -- typed_fixture_at_floor "$union_fixture" || status=1
+body_prove prove_mutation "an inner if that does not keep a variable rebinds it for the outer branch" "$MAIN_VISITOR" \
+  "      unless restored || (then_var && else_var && then_frame.untouched?(name) && else_frame.untouched?(name))" \
+  "      if false" -- typed_fixture_at_floor "$union_fixture" || status=1
+# ucol_dead: the then branch's filter leaves `t` no type and neither branch rebinds it, so hosted keeps the union.
+body_prove prove_mutation "a variable one branch's filter left no type keeps its type from before the if" "$MAIN_VISITOR" \
+  "          if cond_var && !then_unreachable && !then_frame.rebound?(name) && else_frame.kept?(name, else_var, cond_var)" \
+  "          if cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1
+# ucol_untyped: an assignment whose value has no type still rebinds `t`, so the outer `if` folds the union as hosted.
+body_prove prove_mutation "an assignment of a value with no type rebinds its variable" "$MAIN_VISITOR" \
+  "        # Still a new binding (hosted: a MetaVar of its own), so no enclosing branch keeps the variable it had.
+        note_rebind(name)" \
+  "        nil" -- typed_fixture_at_floor "$union_fixture" || status=1
 bodies_verdict

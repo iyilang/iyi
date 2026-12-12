@@ -464,15 +464,17 @@ class ::String
   # a *limit* above 1, at most that many pieces, the last holding the
   # rest; a limit of 1 or less answers the string whole. An empty
   # separator splits into characters; an empty string is one empty piece.
+  # Without a limit this is the prelude's `split(separator : String)`, which
+  # takes no limit.
   #
   # ```iyi
   # import std/text
   #
   # "a,b,c".split(",", 2) # => ["a", "b,c"]
-  # "a,".split(",")       # => ["a", ""]
-  # "héj".split("")       # => ["h", "é", "j"]
+  # "a,".split(",", nil)  # => ["a", ""]
+  # "abc".split("", 2)    # => ["a", "bc"]
   # ```
-  def split(separator : String, limit : Int32? = nil) : Array(String)
+  def split(separator : String, limit : Int32?) : Array(String)
     return [self] if empty? || (limit && limit <= 1)
     limit = limit || 0
 

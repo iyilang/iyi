@@ -11,9 +11,8 @@ import compiler/types/unification::{TypeUnification}
 #
 # The hosted code has one overload per pair of type kinds, and the hosted compiler
 # picks the most specific. The dispatch below tests the same pairs in the same order of
-# specificity. One hosted path needs state the port does not carry, and it
-# answers nil here: generic instances of a generic type (instantiated_types, which
-# the port keeps in no list). Typedefs are ported as `typedef_descendent`.
+# specificity. Typedefs are ported as `typedef_descendent`. A generic's instances
+# (`GenericClassType#instantiated_types`) are searched where hosted searches them.
 # Including types, aliases and procs are ported; each is named at its branch.
 pub class TypeIntersect
   def self.common_descendent(program : SemanticProgram, t1 : Type, t2 : Type) : Type?
@@ -83,20 +82,6 @@ pub class TypeIntersect
       return base_descendent(t1, t2)
     end
 
-    if t1.is_a?(MetaclassType) && t2.is_a?(VirtualMetaclassType)
-      inst1 = TypeQueries.instance_type(t1)
-      return nil if inst1.is_a?(NonGenericModuleType) || inst1.is_a?(GenericModuleInstanceType)
-      return t2 if t1 == program.types["Class"]
-      restricted = common_descendent(program, inst1, t2.as(VirtualMetaclassType).instance_type.base_type)
-      return metaclass_or_nil(restricted)
-    end
-    if t1.is_a?(VirtualMetaclassType) && t2.is_a?(MetaclassType)
-      return common_descendent(program, t2, t1)
-    end
-    if t1.is_a?(VirtualMetaclassType) && t2.is_a?(VirtualMetaclassType)
-      restricted = common_descendent(program, TypeQueries.instance_type(t1), TypeQueries.instance_type(t2))
-      return metaclass_or_nil(restricted)
-    end
     if generic_metaclass?(t1) && (t2.is_a?(MetaclassType) || t2.is_a?(VirtualMetaclassType))
       gm = generic_metaclass_of_type(t1)
       if gm.nil? == false
@@ -111,6 +96,23 @@ pub class TypeIntersect
     end
     if (t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)) && generic_metaclass?(t2)
       return common_descendent(program, t2, t1)
+    end
+    # The generic instance metaclass branches come first: hosted GenericClassInstanceMetaclassType is no
+    # MetaclassType, so `GB(Int32).is_a?(Base.class)` (a Base+.class restriction) takes the overload above, not the
+    # (MetaclassType, VirtualMetaclassType) one below, whose instance-type metaclass a generic instance lacks.
+    if t1.is_a?(MetaclassType) && t2.is_a?(VirtualMetaclassType)
+      inst1 = TypeQueries.instance_type(t1)
+      return nil if inst1.is_a?(NonGenericModuleType) || inst1.is_a?(GenericModuleInstanceType)
+      return t2 if t1 == program.types["Class"]
+      restricted = common_descendent(program, inst1, t2.as(VirtualMetaclassType).instance_type.base_type)
+      return metaclass_or_nil(restricted)
+    end
+    if t1.is_a?(VirtualMetaclassType) && t2.is_a?(MetaclassType)
+      return common_descendent(program, t2, t1)
+    end
+    if t1.is_a?(VirtualMetaclassType) && t2.is_a?(VirtualMetaclassType)
+      restricted = common_descendent(program, TypeQueries.instance_type(t1), TypeQueries.instance_type(t2))
+      return metaclass_or_nil(restricted)
     end
 
     if t1.is_a?(UnionType)
@@ -283,11 +285,24 @@ pub class TypeIntersect
       return TypeQueries.virtual_type(t2)
     end
     return t1 if base.implements?(t2)
-    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleInstanceType)
+    # Hosted type_intersect.cr 200 `type2.module?`, an uninstantiated generic module (`Named`) included.
+    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleInstanceType) || t2.is_a?(GenericModuleType)
       types = [] of Type
       TypeQueries.subclasses(base).each do |sub|
         cd = common_descendent(program, TypeQueries.virtual_type(sub), t2)
         types << cd unless cd.nil?
+      end
+      return union_or_nil(program, types)
+    end
+    if base.is_a?(GenericInstanceType) && t2.is_a?(GenericClassType)
+      # Hosted type_intersect.cr 205-212: `Par(Int32)+` against `K1(T) < Par(T)` is the instances of K1 that
+      # implement the base (`K1(Int32)+`), searched among the generic's instantiations, unbound and abstract
+      # ones left out.
+      types = [] of Type
+      t2.as(GenericClassType).instantiated_types.each do |instance|
+        next if TypeQueries.unbound?(instance)
+        next if instance.is_a?(GenericClassInstanceType) && instance.as(GenericClassInstanceType).abstract?
+        types << TypeQueries.virtual_type(instance) if instance.implements?(base)
       end
       return union_or_nil(program, types)
     end
@@ -298,19 +313,37 @@ pub class TypeIntersect
   # supertraits and included modules; a generic class instance's parent is its
   # superclass.
   def self.parents_of(t : Type) : Array(Type)
-    if t.is_a?(MetaclassType)
-      # The hosted superclass of a metaclass is the metaclass of the superclass,
-      # and Class for a class without one.
-      inst = TypeQueries.instance_type(t)
-      if inst.is_a?(ClassType)
-        sc = inst.as(ClassType).superclass
-        if sc.nil?
-          return [t.program.types["Class"]] of Type
-        end
-        meta = TypeUnification.metaclass_of(sc.as(Type))
-        return [meta] of Type unless meta.nil?
+    if t.is_a?(GenericClassInstanceMetaclassType)
+      # Hosted GenericClassInstanceMetaclassType#parents: the generic's metaclass parents at the instance's
+      # arguments, the metaclass of its superclass (`K1(Int32).class` under `Par(Int32).class`), and Class
+      # for an instance with no superclass.
+      inst = t.as(GenericClassInstanceMetaclassType).generic_instance_type
+      sc = inst.superclass
+      return [t.program.types["Class"]] of Type if sc.nil?
+      if sc.is_a?(GenericClassInstanceType)
+        return [sc.as(GenericClassInstanceType).metaclass] of Type
       end
-      return [] of Type
+      meta = TypeUnification.metaclass_of(sc.as(Type))
+      return meta.nil? ? [] of Type : [meta.as(Type)]
+    end
+    if t.is_a?(MetaclassType)
+      # Hosted MetaclassType#parents: its superclass (the superclass's metaclass, a generic instance's own as for
+      # `K2 < Par(Int32)`; Enum's for an enum; Class otherwise; Value for Class itself) and the modules the class
+      # extends, as the metaclass records them.
+      return t.as(MetaclassType).parents
+    end
+    if t.is_a?(VirtualMetaclassType)
+      # Hosted VirtualMetaclassType#parents (types.cr 3945-3947): the metaclass of the base's superclass, or Class,
+      # so `Base+.class` meets Object and Value through Reference.class, Class and Value (`c.is_a?(Object)`).
+      base = t.as(VirtualMetaclassType).instance_type.base_type
+      vsc : Type? = nil
+      if base.is_a?(ClassType)
+        vsc = base.as(ClassType).superclass
+      elsif base.is_a?(GenericClassInstanceType)
+        vsc = base.as(GenericClassInstanceType).superclass
+      end
+      meta = metaclass_or_nil(vsc)
+      return [meta.nil? ? t.program.types["Class"] : meta.as(Type)] of Type
     end
     if t.is_a?(ModuleType)
       return t.as(ModuleType).parents
@@ -345,8 +378,10 @@ pub class TypeIntersect
     nil
   end
 
+  # Hosted `restricted.try(&.metaclass)`: a generic instance has its own metaclass.
   def self.metaclass_or_nil(restricted : Type?) : Type?
     return nil if restricted.nil?
+    return restricted.as(GenericClassInstanceType).metaclass if restricted.is_a?(GenericClassInstanceType)
     TypeUnification.metaclass_of(restricted)
   end
 

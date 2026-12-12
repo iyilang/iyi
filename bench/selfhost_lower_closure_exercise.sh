@@ -481,6 +481,13 @@ prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.i
   'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1
 prove_mutation 'yielded block loses closure context' "$REPO/src/compiler/lower/block.iyi" \
   'body.copy_closure_from(caller)' 'nil' -- check_specific_refusal lower_closure_nested_block src/compiler/lower/pending.iyi '^proc literal reads outer, a local of the enclosing code without closure facts$' || status=1
+# The prelude's runtime funs assign `result`; walked as the program's code, that local is the one the proc literal in
+# lower_proc_yielded_blocks assigns, captured and widened, and the program is refused (closures.iyi visit(FunDef)).
+prove_mutation "a fun body's locals are the program's" "$REPO/src/compiler/semantic/closures.iyi" \
+  '  def visit(node : FunDef) : Bool
+    false' \
+  '  def visit(node : FunDef) : Bool
+    true' -- check_specific_refusal lower_proc_yielded_blocks src/compiler/lower/pending.iyi "^not ported: variable 'result' is captured by a proc literal or captured block and assigned again" || status=1
 prove_mutation 'forwarded closure loses its captured environment' "$REPO/src/compiler/lower/proc.iyi" \
   '  ctx = closure ? source.closure_ptr.as(Value) : low.builder.const_null(low.module.types.ptr(0)).as(Value)' \
   '  ctx = low.builder.const_null(low.module.types.ptr(0)).as(Value)' -- check_self_behavior_mutant closure_forward_recursion || status=1
@@ -614,11 +621,23 @@ else
   echo 'FAIL: recursive-call semantic baseline was not Int32'
   status=1
 fi
+# A callee whose body is refused leaves no instance behind: a later call with the same argument types types it again.
+# Strict mode stops at the first refusal, and a callee first reached from a narrowed-out branch is typed live since
+# gap-e (hosted parity), so only total mode, which goes on past a refusal, shows the second typing: base refuses
+# `missing_method` once per call, a kept abandoned instance answers the second call from the cache.
+cat > "$WORK/abandoned.iyi" <<'IYI'
+def broken(n : Int32)
+  n.missing_method
+end
+
+broken(1)
+broken(2)
+IYI
 cat > "$WORK/abandoned-probe.iyi" <<'IYI'
 import bench/lib/lower_gate::{analyse}
 fixture = Program.args[0]
-analyse(File.read(fixture), fixture, true)
-puts "ABANDONED-CACHE ACCEPTED"
+analysis = analyse(File.read(fixture), fixture, true, nil, true)
+analysis.visitor.refusals.each { |refusal| puts "REFUSED #{refusal.line}:#{refusal.column} #{refusal.reason}" }
 IYI
 abandoned_semantic_check() {
   if ! IYI_PATH="$PROBE_IYI_PATH" "$IYI" build -o "$WORK_NATIVE/abandoned-probe$EXE" "$WORK_NATIVE/abandoned-probe.iyi" > "$WORK/abandoned.build.log" 2>&1; then
@@ -626,16 +645,20 @@ abandoned_semantic_check() {
     cat "$WORK/abandoned.build.log"
     return 2
   fi
-  local result=0
-  "$WORK/abandoned-probe$EXE" "$REPO_NATIVE/bench/fixtures/noreturn_dead_instance_refuse.iyi" > "$WORK/abandoned.out" 2>"$WORK/abandoned.err" || result=$?
-  if expected_refusal "$result" "$WORK/abandoned.err" src/compiler/semantic/main_visitor.iyi "^undefined method 'missing_method' for Int32$"; then return 0; fi
-  if [ -f "$WORK/abandoned.baseline" ] && [ "$result" -eq 0 ] && [ ! -s "$WORK/abandoned.err" ] &&
-     grep -Fxq 'ABANDONED-CACHE ACCEPTED' "$WORK/abandoned.out"; then
-    echo 'decisive: dead-branch cache suppressed the live missing_method refusal'
+  local result=0 refused
+  "$WORK/abandoned-probe$EXE" "$WORK_NATIVE/abandoned.iyi" > "$WORK/abandoned.out" 2>"$WORK/abandoned.err" || result=$?
+  if [ "$result" -ne 0 ] || [ -s "$WORK/abandoned.err" ] || grep -v "^REFUSED 2:3 undefined method 'missing_method' for Int32$" "$WORK/abandoned.out" | grep -q .; then
+    echo 'INVALID: abandoned-cache probe did not reach the expected semantic result'
+    cat "$WORK/abandoned.out" "$WORK/abandoned.err"
+    return 2
+  fi
+  refused=$(grep -c . "$WORK/abandoned.out")
+  [ "$refused" -eq 2 ] && return 0
+  if [ -f "$WORK/abandoned.baseline" ] && [ "$refused" -eq 1 ]; then
+    echo 'decisive: the second broken(2) call read the abandoned instance and was not refused again'
     return 1
   fi
-  echo 'INVALID: abandoned-cache probe did not reach the expected semantic result'
-  cat "$WORK/abandoned.out" "$WORK/abandoned.err"
+  echo "INVALID: abandoned-cache probe refused missing_method $refused times"
   return 2
 }
 if abandoned_semantic_check; then
@@ -643,7 +666,7 @@ if abandoned_semantic_check; then
   prove_mutation 'abandoned instance keeps its provisional NoReturn' "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '@def_instances.delete(abandoned)' 'nil' -- abandoned_semantic_check || status=1
 else
-  echo 'FAIL: abandoned-cache semantic baseline did not refuse missing_method'
+  echo 'FAIL: abandoned-cache semantic baseline did not refuse missing_method at both calls'
   status=1
 fi
 prove_mutation 'call on a NoReturn receiver is looked up' "$REPO/src/compiler/semantic/main_visitor.iyi" \

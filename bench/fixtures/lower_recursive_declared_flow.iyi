@@ -1,0 +1,106 @@
+# A recursive call to a def with a declared return type reads what hosted's bindings give it: the
+# values the body has returned so far, or the declared type before any (Def#type? is
+# `@type || freeze_type`), and then the body's type, carried back to the call. Each def below is
+# named with the type hosted settles at: first returns Mod before it recurses (:Mod, not the
+# declared Ty+); maybe is declared `Ty?` and returns nil first ((Mod | Nil)); ping and pong reach
+# each other ((Mod | Mod2) is Mod+ in both, one of them undeclared); the proc literal's return
+# is virtual (:Mod+); late reaches itself before any return and settles at its body's Mod; a
+# Holder(T) instance, a virtual receiver (Leaf#depth:Mod2, Node+#depth:Mod+) and an argument that
+# is returned (pass<Mod2>:Mod2, pass<Unres>:Unres) each settle per instance.
+@[Unsafe("calls C exit to end the program")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+struct Proc
+  @[Primitive(:proc_call)]
+  def probe_call(*args : *T) : R
+  end
+end
+
+abstract class Ty
+end
+
+class Mod < Ty
+end
+
+class Mod2 < Mod
+end
+
+class Unres < Ty
+end
+
+def first(go : Bool) : Ty
+  return Mod.new unless go
+  first(false)
+end
+
+def maybe(go : Bool, stop : Bool) : Ty?
+  return nil if stop
+  go ? maybe(false, false) : Mod.new
+end
+
+def ping(go : Bool) : Ty
+  return Mod.new unless go
+  pong(false)
+end
+
+def pong(go : Bool)
+  return Mod2.new unless go
+  ping(false)
+end
+
+def via_proc(go : Bool) : Ty
+  return Mod.new unless go
+  f = ->(again : Bool) { via_proc(again) }
+  f.probe_call(false)
+end
+
+def late(go : Bool) : Ty
+  if go
+    late(false)
+  end
+  Mod.new
+end
+
+def pass(go : Bool, t : Ty) : Ty
+  return t unless go
+  pass(false, t)
+end
+
+class Holder(T)
+  def initialize(@value : T)
+  end
+
+  def walk(go : Bool) : Ty
+    return Mod.new unless go
+    walk(false)
+  end
+end
+
+class Node
+  def depth(go : Bool) : Ty
+    return Mod.new unless go
+    depth(false)
+  end
+end
+
+class Leaf < Node
+  def depth(go : Bool) : Ty
+    return Mod2.new unless go
+    depth(false)
+  end
+end
+
+first(true)
+maybe(true, false)
+ping(true)
+pong(true)
+via_proc(true)
+late(true)
+pass(true, Mod2.new)
+pass(true, Unres.new)
+Holder(Bool).new(true).walk(true)
+node = Leaf.new.as(Node)
+node.depth(true)
+LibC.exit(0)

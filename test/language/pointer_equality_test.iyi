@@ -1,0 +1,14 @@
+@[Unsafe("takes pointers to two locals and builds a null pointer from a raw address")]
+module test/language/pointer_equality_test
+
+test "compares pointers by the address they hold" do
+  x = 1
+  y = 2
+  a = pointerof(x)
+  assert_eq true, a == pointerof(x)
+  assert_eq false, a == pointerof(y)
+  assert_eq true, a.as(Void*) == pointerof(x).as(Void*)
+  assert_eq true, Pointer(Void).new(0_u64) == Pointer(Void).new(0_u64)
+  assert_eq true, a != pointerof(y)
+  assert_eq true, {a => 1}[pointerof(x)]? == 1
+end

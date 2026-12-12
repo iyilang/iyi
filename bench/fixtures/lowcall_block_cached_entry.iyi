@@ -24,7 +24,7 @@ end
 
 # The second typing reaches the inner call with seen widened to Mark?.
 def hits : Int32
-  seen : Mark? = nil
+  seen = nil
   count = 0
   each_it(3) do |i|
     once { count = count &+ 1 unless seen.nil? }
@@ -37,11 +37,11 @@ end
 # must write found into that owner's storage.
 def rehomed : Int32
   total = 0
-  mark : Mark? = nil
+  mark = nil
   each_it(2) do |outer|
     once do
       total = total &+ 1 unless mark.nil?
-      found : Int32? = nil
+      found = nil
       each_value { |value| found = value }
       total = total &+ (found || 0)
     end

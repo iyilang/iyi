@@ -1,0 +1,8 @@
+# Hosted builds this and prints 6: the block parameter's restriction has one input, so `b` takes no value and what
+# reads it is left untyped (call.cr 1320-1325). The port cannot leave a read untyped outside dead code, so it refuses
+# the program by name; before, it refused it with "read before assignment to local variable 'b'".
+def one(x = 6, &block : Int32 -> Int32) : Int32
+  x
+end
+
+puts one { |a, b| b }

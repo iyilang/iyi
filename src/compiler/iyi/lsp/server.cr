@@ -98,6 +98,8 @@ module Iyi::Lsp
     @inbox = Deque(JSON::Any).new
     @cancelled = Set(String).new
     @eof = false
+    # A proxy checkpoint belongs only to the next worker turn.
+    @checkpoint : {String, String, Int64}?
     # Whether the client renders snippets, said at initialize.
     @snippets = false
     # The last semantic-token stream per document, for delta answers.
@@ -383,6 +385,25 @@ module Iyi::Lsp
       method = message["method"]?.try(&.as_s?)
       id = message["id"]?
       params = message["params"]?
+      if method == "iyi/proxy/checkpoint"
+        fields = params.try(&.as_h?)
+        token = fields.try(&.["token"]?).try(&.as_s?)
+        uri = fields.try(&.["uri"]?).try(&.as_s?)
+        version = fields.try(&.["version"]?).try(&.as_i64?)
+        @checkpoint = token && uri && version ? {token, uri, version} : nil
+        return
+      end
+      checkpoint = @checkpoint
+      @checkpoint = nil
+
+      # The proxy's FIFO fence has its own notification shape, separate
+      # from client request IDs, including before init and after shutdown.
+      if method == "iyi/proxy/fence" && (token = params.try(&.["token"]?).try(&.as_s?))
+        notify("iyi/proxy/fenceAck") do |json|
+          json.object { json.field "token", token }
+        end
+        return
+      end
 
       # After `shutdown` the session is over but the process is not: the
       # client owes an `exit` and nothing else, and anything it does send
@@ -454,6 +475,9 @@ module Iyi::Lsp
         # it needs the fallback.
         params.not_nil!["documents"].as_a.each do |document|
           uri = document["uri"].as_s
+          if version = document["version"]?.try(&.as_i64?)
+            @versions[uri] = version
+          end
           text = document["text"].as_s
           @documents[uri] = text
           @analysis.open(path_of(uri))
@@ -467,7 +491,7 @@ module Iyi::Lsp
         @documents[uri] = params.not_nil!["textDocument"]["text"].as_s
         @versions[uri] = params.not_nil!["textDocument"]["version"]?.try(&.as_i64?) || 0_i64
         @analysis.open(path_of(uri))
-        publish_diagnostics(uri)
+        publish_diagnostics(uri, checkpoint)
       when "textDocument/didChange"
         uri = params.not_nil!["textDocument"]["uri"].as_s
         # Incremental sync: each change names a range in wire units, or
@@ -502,7 +526,7 @@ module Iyi::Lsp
         end
         @documents[uri] = text
         @versions[uri] = version || (@versions[uri]? || 0_i64) + 1
-        publish_diagnostics(uri)
+        publish_diagnostics(uri, checkpoint)
       when "textDocument/didSave"
         publish_diagnostics(params.not_nil!["textDocument"]["uri"].as_s)
       when "textDocument/didClose"
@@ -885,7 +909,11 @@ module Iyi::Lsp
     # can arrive about a version the person has already typed past.
     # Without the number, pairing it with whatever the buffer holds now
     # would hand over a text that never compiled.
-    private def publish_diagnostics(uri : String) : Nil
+    private def publish_diagnostics(uri : String, checkpoint : {String, String, Int64}? = nil) : Nil
+      if checkpoint
+        return unless checkpoint[1] == uri && @versions[uri]? == checkpoint[2]
+        return unless await_diagnostic_grant(checkpoint)
+      end
       rows = diagnostic_rows(uri)
       notify("textDocument/publishDiagnostics") do |json|
         json.object do
@@ -900,6 +928,40 @@ module Iyi::Lsp
               end
             end
           end
+        end
+      end
+    end
+
+    # The grant may sit behind the turn's fence and sideband frames.
+    # Keep those frames in order while the reader advances to the grant.
+    private def await_diagnostic_grant(checkpoint : {String, String, Int64}) : Bool
+      token, uri, version = checkpoint
+      return false if @eof
+      notify("iyi/proxy/diagnosticReady") do |json|
+        json.object do
+          json.field "token", token
+          json.field "uri", uri
+          json.field "version", version
+        end
+      end
+      return false unless messages = @messages
+      loop do
+        select
+        when message = messages.receive
+          unless message
+            @eof = true
+            return false
+          end
+          fields = message["params"]?.try(&.as_h?)
+          if message["method"]?.try(&.as_s?) == "iyi/proxy/diagnosticGrant" &&
+             fields.try(&.["token"]?).try(&.as_s?) == token &&
+             fields.try(&.["uri"]?).try(&.as_s?) == uri &&
+             fields.try(&.["version"]?).try(&.as_i64?) == version
+            return true
+          end
+          @inbox << message
+        when finished = @finished_verbs.receive
+          answer_verb(finished)
         end
       end
     end
@@ -1137,6 +1199,7 @@ module Iyi::Lsp
         next false unless method
         next false if method == "$/cancelRequest"
         next false if method == "workspace/diagnostic"
+        next false if method == "iyi/proxy/fence"
         true
       end
     end

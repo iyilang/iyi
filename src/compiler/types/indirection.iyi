@@ -1,6 +1,6 @@
 module compiler/types/indirection
 
-import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, NonGenericModuleType, TraitType, Type}
+import compiler/semantic/top_level::{AliasType, FileModule, GenericClassType, GenericModuleType, GenericTraitType, LibType, NonGenericModuleType, SemanticProgram, TraitType, Type}
 import compiler/types/types::{GenericModuleInstanceType, TypeQueries, VirtualType}
 import compiler/types/intersect::{TypeIntersect}
 
@@ -91,10 +91,18 @@ pub class TypeIndirection
     nil
   end
 
-  def self.trait_value_type(type : Type) : Type
-    if type.is_a?(TraitType) && !type.is_a?(GenericTraitType)
-      return remove_indirection(type)
-    end
+  # A call through a trait or a plain module dispatches over the types that include it (hosted call.cr
+  # lookup_matches_in(NonGenericModuleType) walks `including_types`), so such a receiver is looked up as the
+  # union of its includers. The program, a file's module and a lib are namespaces, not values.
+  def self.includer_dispatch?(type : Type) : Bool
+    return true if type.is_a?(TraitType) && !type.is_a?(GenericTraitType)
+    type.is_a?(NonGenericModuleType) && !type.is_a?(SemanticProgram) && !type.is_a?(FileModule) && !type.is_a?(LibType)
+  end
+
+  # The union of the includers a call through *type* dispatches over (see includer_dispatch?); *type* itself
+  # when it is not such a type or nothing includes it yet.
+  def self.includers_value_type(type : Type) : Type
+    return remove_indirection(type) if includer_dispatch?(type)
     type
   end
 end

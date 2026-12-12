@@ -605,8 +605,8 @@ def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, disp
   end
   return if receiver_type.nil?
   rt = receiver_type.as(Type)
-  trait_type : TraitType? = nil
-  trait_type = rt.as(TraitType) if rt.is_a?(TraitType) && !rt.is_a?(GenericTraitType)
+  trait_type : ModuleType? = nil
+  trait_type = rt.as(ModuleType) if TypeIndirection.includer_dispatch?(rt)
   layout = TypeIndirection.remove_indirection(rt)
   return if !trait_type.nil? && layout.object_id == rt.object_id
   members = layout.is_a?(UnionType) ? layout.as(UnionType).union_types : [layout]
@@ -623,7 +623,7 @@ def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, disp
         targets.each { |target| covered = true if target.receiver.object_id == member.object_id }
       end
       unless covered
-        pending_visit_node("a call to #{node.name} through #{described.full_name} whose targets miss its implementer #{member.full_name} (hosted semantic/call.cr Call#on_new_subclass)")
+        pending_visit_node("a call to #{node.name} through #{described.full_name} whose targets miss its #{described.is_a?(TraitType) ? "implementer" : "includer"} #{member.full_name} (hosted semantic/call.cr Call#on_new_subclass)")
       end
     end
   end
@@ -644,7 +644,7 @@ def check_virtual_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Ca
     next if concrete.abstract? && (!metaclass || TypeQueries.subclasses(concrete).empty?)
     next if dispatch_owned_by?(targets, virtual_arm_owner(low, node, concrete, base, metaclass, targets))
     shown = metaclass ? "#{concrete.full_name}.class" : concrete.full_name
-    relation = described.is_a?(TraitType) ? "through #{described.full_name} whose targets miss its implementer" : "on #{described.full_name} whose targets miss its subclass"
+    relation = described.is_a?(TraitType) || described.is_a?(NonGenericModuleType) ? "through #{described.full_name} whose targets miss its #{described.is_a?(TraitType) ? "implementer" : "includer"}" : "on #{described.full_name} whose targets miss its subclass"
     pending_visit_node("a call to #{node.name} #{relation} #{shown} (hosted semantic/call.cr Call#on_new_subclass)")
   end
   nil
@@ -988,7 +988,7 @@ def dispatch_receiver_storage(low : Lowerer, obj : ASTNode, runtime_type : Type)
   return nil if slot.nil?
   lv = slot.as(LowerVar)
   return nil if lv.already_loaded
-  return nil if TypeIndirection.trait_value_type(lv.type).full_name != runtime_type.full_name
+  return nil if TypeIndirection.includers_value_type(lv.type).full_name != runtime_type.full_name
   lv.pointer
 end
 
@@ -2135,7 +2135,7 @@ def struct_storage(low : Lowerer, o : ASTNode, st : Type) : Value?
   return nil if var.nil?
   lv = var.as(LowerVar)
   return nil if lv.already_loaded
-  return nil if TypeIndirection.trait_value_type(lv.type).full_name != st.full_name
+  return nil if TypeIndirection.includers_value_type(lv.type).full_name != st.full_name
   lv.pointer
 end
 

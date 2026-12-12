@@ -737,8 +737,8 @@ prove_mutation "a reference-only module union lowered as a mixed union, not a po
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module's own metaclass counted as an implementor" "$TYPER_FILE" \
-  "    found << t unless t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType)" \
-  "    found << t" \
+  "    next if t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType)" \
+  "    next if false" \
   -- check_own_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

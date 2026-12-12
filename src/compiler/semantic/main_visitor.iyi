@@ -113,21 +113,21 @@ end
 
 # A call whose receiver can gain types after the call is typed, kept so that its targets can
 # be recalculated once the program is typed (recalculate_subclass_calls): a call through a
-# value of a trait type, whose implementers can grow (*trait_type* is set and *receiver* is
-# the trait), or a call on a virtual receiver (`Ref+`, `Ref+.class`, or a union holding one),
+# value of a trait or module type, whose includers can grow (*module_type* is set and *receiver* is
+# the trait or module), or a call on a virtual receiver (`Ref+`, `Ref+.class`, or a union holding one),
 # whose concrete subclasses can grow. *subclasses* counts the virtual receiver's subclasses when its arms
 # were last looked up (virtual_subclass_count); a trait call is recalculated every time. A call on a generic
 # class or a union holding one keeps the receiver as written in *generic_receiver*, *receiver* being its
 # including types when last looked up; the call is recalculated when they grew.
 pub class SubclassCallSite
   getter call : Call
-  getter trait_type : TraitType?
+  getter module_type : ModuleType?
   property receiver : Type
   property subclasses : Int32
   getter caller : CallerScope
   getter generic_receiver : Type?
 
-  def initialize(@call : Call, @trait_type : TraitType?, @receiver : Type, @subclasses : Int32, @caller : CallerScope, @generic_receiver : Type? = nil)
+  def initialize(@call : Call, @module_type : ModuleType?, @receiver : Type, @subclasses : Int32, @caller : CallerScope, @generic_receiver : Type? = nil)
   end
 end
 
@@ -8836,10 +8836,10 @@ pub class MainVisitor < TypeNodeHost
     trait_receiver = false
     generic_written_receiver : Type? = nil
     unless node.obj.nil?
-      if rec_type.is_a?(TraitType) && !rec_type.is_a?(GenericTraitType)
-        @subclass_call_sites << SubclassCallSite.new(node, rec_type.as(TraitType), rec_type, -1, caller_scope)
+      if TypeIndirection.includer_dispatch?(rec_type)
+        @subclass_call_sites << SubclassCallSite.new(node, rec_type.as(ModuleType), rec_type, -1, caller_scope)
       end
-      concrete = TypeIndirection.trait_value_type(rec_type)
+      concrete = TypeIndirection.includers_value_type(rec_type)
       unless concrete.object_id == rec_type.object_id
         rec_type = concrete
         trait_receiver = true
@@ -9521,11 +9521,11 @@ pub class MainVisitor < TypeNodeHost
         site = @subclass_call_sites[i]
         i += 1
         next if seen.includes?(site.call.object_id)
-        if trait_type = site.trait_type
+        if module_type = site.module_type
           seen.add(site.call.object_id)
-          receiver = TypeIndirection.trait_value_type(trait_type)
-          next if receiver.object_id == trait_type.object_id
-          if recalculate_subclass_call(site.call, receiver, trait_type, site.caller)
+          receiver = TypeIndirection.includers_value_type(module_type)
+          next if receiver.object_id == module_type.object_id
+          if recalculate_subclass_call(site.call, receiver, module_type, site.caller)
             changed = true
             counts.clear
           end
@@ -9619,9 +9619,9 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Whether the call gained an arm for an owner its lookup over *receiver* now gives (an
-  # implementer of *trait_type* when set, a subclass of a virtual receiver otherwise) and it
+  # implementer or includer of *module_type* when set, a subclass of a virtual receiver otherwise) and it
   # lacked.
-  def recalculate_subclass_call(node : Call, receiver : Type, trait_type : TraitType?, caller : CallerScope) : Bool
+  def recalculate_subclass_call(node : Call, receiver : Type, module_type : ModuleType?, caller : CallerScope) : Bool
     current = type_of?(node)
     return false if current.nil?
     existing = @call_dispatch_targets[node]? || [] of DispatchTarget
@@ -9634,7 +9634,7 @@ pub class MainVisitor < TypeNodeHost
       missing = arm.owner if !known && missing.nil?
     end
     return false if missing.nil?
-    late = trait_type ? "through #{trait_type.as(TraitType).full_name}, which #{missing.as(Type).full_name} implements after the call was typed" : "on #{receiver.full_name}, whose subclass #{missing.as(Type).full_name} is made after the call was typed"
+    late = module_type ? "through #{module_type.as(ModuleType).full_name}, which #{missing.as(Type).full_name} #{module_type.is_a?(TraitType) ? "implements" : "includes"} after the call was typed" : "on #{receiver.full_name}, whose subclass #{missing.as(Type).full_name} is made after the call was typed"
     if node.block || node.block_arg
       refuse_call(node, "not ported: the call #{node.name} with a block #{late} (hosted semantic/call.cr Call#on_new_subclass)")
       return false

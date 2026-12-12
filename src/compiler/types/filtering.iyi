@@ -5,6 +5,8 @@ import compiler/syntax/ast::{ASTNode}
 import compiler/syntax/token
 import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type, UnionType, VoidType}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import compiler/types/indirection::{TypeIndirection}
+import compiler/types/intersect::{TypeIntersect}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/unification::{TypeUnification}
 
@@ -32,6 +34,14 @@ pub class TypeFiltering
       collect_answering(base, name, answering)
       return nil if answering.empty?
       return TypeUnification.union_of(program, TypeMerge.compact_types(program, answering))
+    end
+
+    # Hosted NonGenericModuleType#filter_by_responds_to: `including_types.try &.filter_by_responds_to(name)`, the
+    # includers that answer (nothing when no type includes the module), not the module's own defs.
+    if TypeIndirection.includer_dispatch?(type)
+      including = TypeIntersect.including_union(program, type)
+      return nil if including.nil?
+      return filter_by_responds_to(program, including.as(Type), name)
     end
 
     return type if has_def?(type, name)

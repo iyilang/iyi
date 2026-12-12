@@ -91,7 +91,7 @@ pub def passed_by_value?(type : Type) : Bool
     return type.struct?
   end
   if type.is_a?(TraitType)
-    concrete = TypeIndirection.trait_value_type(type)
+    concrete = TypeIndirection.includers_value_type(type)
     return passed_by_value?(concrete) unless concrete.object_id == type.object_id
   end
   if type.is_a?(NonGenericModuleType) || type.is_a?(TraitType)
@@ -128,10 +128,21 @@ end
 # includes the module (for `extend`), and that is not an implementor.
 pub def module_implementors(type : ModuleType) : Array(Type)
   found = [] of Type
-  type.including_types.each do |t|
-    found << t unless t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType)
-  end
+  collect_implementors(type, found)
   found
+end
+
+# A module that includes this one stands for its own includers (hosted add_to_including_types), in place.
+def collect_implementors(type : ModuleType, found : Array(Type)) : Nil
+  type.including_types.each do |t|
+    next if t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType)
+    if TypeIntersect.module_like?(t)
+      collect_implementors(t.as(ModuleType), found)
+    elsif !found.any? { |known| known.object_id == t.object_id }
+      found << t
+    end
+  end
+  nil
 end
 
 # The hosted reference unions (ReferenceUnionType, NilableReferenceUnionType) are one pointer: a union
@@ -362,7 +373,7 @@ pub class LowerTyper
       return @table.int1
     end
     if type.is_a?(TraitType)
-      concrete = TypeIndirection.trait_value_type(type)
+      concrete = TypeIndirection.includers_value_type(type)
       return llvm_type(concrete, wants_size) unless concrete.object_id == type.object_id
     end
     if (type.is_a?(NonGenericModuleType) || type.is_a?(TraitType)) && !type.is_a?(LibType)

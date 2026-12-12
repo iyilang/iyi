@@ -152,7 +152,7 @@ src/compiler/native/wasm/codegen.iyi verify
 src/compiler/native/wasm/leb.iyi declarations
 src/compiler/native/wasm/module.iyi verify
 src/compiler/platform/flags.iyi verify
-src/compiler/platform/linker.iyi declarations
+src/compiler/platform/linker.iyi verify
 src/compiler/platform/target.iyi verify
 src/compiler/semantic/abstract_def_checker.iyi verify
 src/compiler/semantic/call.iyi verify

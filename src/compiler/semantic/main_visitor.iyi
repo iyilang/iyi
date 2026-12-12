@@ -3587,8 +3587,12 @@ pub class MainVisitor < TypeNodeHost
               return refuse(node, member.as(LookupError).message) if member.is_a?(LookupError)
               bound = member.as(Type)
             end
-            if @in_type_args == 0 && bound.is_a?(ModuleType)
-              set_type(node, bound.as(ModuleType).metaclass)
+            if @in_type_args == 0
+              if meta = type_node_metaclass(bound)
+                set_type(node, meta)
+              else
+                set_type(node, bound)
+              end
             else
               set_type(node, bound)
             end
@@ -3652,8 +3656,12 @@ pub class MainVisitor < TypeNodeHost
     inherited_instance = inherited_body_instance(@scope)
     if (inherited = inherited_instance) && !node.global && node.names.size == 1
       if bound = inherited.type_vars[node.names.first]?
-        if @in_type_args == 0 && bound.is_a?(ModuleType)
-          set_type(node, bound.as(ModuleType).metaclass)
+        if @in_type_args == 0
+          if meta = type_node_metaclass(bound)
+            set_type(node, meta)
+          else
+            set_type(node, bound)
+          end
         else
           set_type(node, bound)
         end
@@ -3667,8 +3675,12 @@ pub class MainVisitor < TypeNodeHost
         if bound = inst.type_vars[path.names.first]?
           # A type parameter in an expression names the bound type's metaclass, as a
           # type name does (`T.new`), except inside a type argument.
-          if @in_type_args == 0 && bound.is_a?(ModuleType)
-            set_type(node, bound.as(ModuleType).metaclass)
+          if @in_type_args == 0
+            if meta = type_node_metaclass(bound)
+              set_type(node, meta)
+            else
+              set_type(node, bound)
+            end
           else
             set_type(node, bound)
           end

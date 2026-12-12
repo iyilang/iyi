@@ -2114,6 +2114,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
+  prove_mutation "a free variable bound to a named tuple is read as the named tuple, not its metaclass" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'              bound = member.as(Type)\n            end\n            if @in_type_args == 0\n              if meta = type_node_metaclass(bound)\n                set_type(node, meta)' \
+    $'              bound = member.as(Type)\n            end\n            if @in_type_args == 0\n              if meta = type_node_metaclass(bound)\n                set_type(node, bound)' -- \
+    builds_mutation_check pipeline_named_tuple_type_path "a named tuple type path is typed as the named tuple, not its metaclass" || status=1
   prove_mutation "a double splat takes the names a parameter claims too" \
     "$REPO/src/compiler/semantic/default_arguments.iyi" \
     $'Var.new(named_temps[named_i])) if param_index(rec_def, named.name) < 0' \
@@ -2246,7 +2251,8 @@ for pair in \
 done
 # A named tuple type read as a value (`T.to_s` with `T` bound to a named tuple, pipeline_named_tuple_type_path) prints
 # the type's name, as hosted's does (the run check above); the codegen_path refusal guards a typing that would print
-# a type id's fields instead, and no tested shape reaches it.
+# a type id's fields instead, and no tested shape reaches it. The mutation above undoes the free-variable metaclass
+# read in MainVisitor#visit(Path), and the typed pipeline then refuses the fixture with that sentence.
 prove_mutation "a call that leaves one parameter out is not told which" \
   "$REPO/src/compiler/semantic/call_error.iyi" \
   $'    if defs.size == 1 && (named || defs[0].splat_index)' \

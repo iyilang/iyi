@@ -1479,25 +1479,125 @@ prove_mutation "a block given to a def that takes none never names the def's _by
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          unless paired_defs.empty?' '          if false' -- \
   refuses_with_mutation_check pipeline_unyielded_block_by_broken "\`rank_by\` is the block form" || status=1
-# A late subclass's new lookup over Base+ (pipeline_virtual_late_generic_twice) meets K (`K < GB(Int32)`) twice with
-# one def, next to GD(Int32) (`GD(T) < GB(T)`). Hosted's dispatch drops the call for GD(Int32) (it prints only `no`;
-# NEEDS.md), so the port refuses by name rather than print `gd`. BoxKid, met twice without such a sibling, still runs
-# (pipeline_virtual_late_twice).
-GENERIC_TWICE_REFUSAL="not ported: the call name dispatched on an argument on Base+, whose subclass GD(Int32) is made after the call was typed (hosted semantic/call.cr Call#on_new_subclass)"
-"$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_twice.iyi" > "$WORK/generic_twice.hosted" 2> "$WORK/generic_twice.hosted.err" || true
-if [ "$(cat "$WORK/generic_twice.hosted")" != "no" ]; then
-  echo "  FAIL: hosted no longer drops the call of pipeline_virtual_late_generic_twice; revisit the refusal (NEEDS.md)"
-  cat "$WORK/generic_twice.hosted" "$WORK/generic_twice.hosted.err"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_virtual_late_generic_twice "$GENERIC_TWICE_REFUSAL"; then
-  echo "  pipeline_virtual_late_generic_twice refused by name, where hosted drops the call"
-  prove_mutation "a class met twice next to a generic sibling instance runs its late dispatch" \
+# A call on a value narrowed to the generic GB (`case o when GB`, or by a module GB includes) is looked up through GB's
+# including types, and hosted looks it up again only when GB gets a new instance. GD(Int32) (`GD(T) < GB(T)`) made
+# after the call was typed, under the GB(Int32) that K (`K < GB(Int32)`) made before, gets no arm there:
+# pipeline_virtual_late_generic_twice (late) and pipeline_virtual_generic_pick (pick) print nothing for it (`no`,
+# `no k`), and pipeline_virtual_generic_module_narrow sends it to the arm on GB(Int32)+ (`no k gb`; NEEDS.md). With
+# (GB | Oth+) the call observes Oth, which GD(Int32) does not notify (pipeline_virtual_generic_union_virtual,
+# `no k oth oth2`). The port refuses all four by name rather than print `gd`. The first mutation drops the refusal,
+# and all four build; the second lets a call observing a non-generic class see every later instance, and the
+# union one builds.
+GENERIC_MISSED_REFUSAL="is made after the call was typed and after the generic class hosted's lookup observes got its last instance"
+GENERIC_MISSED_FIXTURES="pipeline_virtual_late_generic_twice pipeline_virtual_generic_pick pipeline_virtual_generic_module_narrow pipeline_virtual_generic_union_virtual"
+generic_missed_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/generic_missed_tool" || return 2
+  local fixture rc built=0
+  for fixture in $GENERIC_MISSED_FIXTURES; do
+    rc=0
+    port_refuses_with "$WORK/generic_missed_tool$EXE" "$fixture" "$GENERIC_MISSED_REFUSAL" || rc=$?
+    [ "$rc" -eq 2 ] && return 2
+    [ "$rc" -eq 1 ] && built=$((built + 1))
+  done
+  if [ "$built" -eq 4 ]; then
+    echo "decisive: no generic-notice fixture is refused"
+    return 1
+  fi
+  echo "  the mutant still refuses $((4 - built)) of the generic-notice fixtures"
+  return 0
+}
+generic_missed_ok=1
+for pair in 'pipeline_virtual_late_generic_twice|no' 'pipeline_virtual_generic_pick|no\nk' 'pipeline_virtual_generic_module_narrow|no\nk\ngb' 'pipeline_virtual_generic_union_virtual|no\nk\noth\noth2'; do
+  fixture=${pair%%|*} hosted_out=${pair#*|}
+  "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err" || true
+  if [ "$(cat "$WORK/$fixture.hosted")" != "$(printf "$hosted_out")" ]; then
+    echo "  FAIL: hosted no longer misses GD(Int32) in $fixture; revisit the refusal (NEEDS.md)"
+    cat "$WORK/$fixture.hosted" "$WORK/$fixture.hosted.err"
+    status=1 generic_missed_ok=0
+  elif port_refuses_with "$WORK/tool$EXE" "$fixture" "$GENERIC_MISSED_REFUSAL"; then
+    echo "  $fixture refused by name, where hosted's dispatch has no arm for GD(Int32)"
+  else
+    echo "  FAIL: $fixture is not refused by name: $GENERIC_MISSED_REFUSAL"
+    status=1 generic_missed_ok=0
+  fi
+done
+if [ "$generic_missed_ok" -eq 1 ]; then
+  prove_mutation "a call on a generic class runs with a type hosted's lookup never saw" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        next if known.object_id == arm.definition.object_id && !generic_sibling_arm?(arms.as(Array(Match)), arm.owner)' \
-    '        next if known.object_id == arm.definition.object_id' -- \
-    refuses_with_mutation_check pipeline_virtual_late_generic_twice "$GENERIC_TWICE_REFUSAL" || status=1
+    '    if notice && (missed = generic_notice_missed(notice.as(SubclassCallSite).generic_receiver.as(Type), receiver, notice.as(SubclassCallSite).typed_at))' \
+    '    if false && notice && (missed = generic_notice_missed(notice.as(SubclassCallSite).generic_receiver.as(Type), receiver, notice.as(SubclassCallSite).typed_at))' -- \
+    generic_missed_mutation_check || status=1
+  prove_mutation "a call observing a non-generic class sees a generic instance made outside it" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    seen_at = typed_at' \
+    '    seen_at = typed_at; return nil unless notifier.is_a?(GenericClassType)' -- \
+    refuses_with_mutation_check pipeline_virtual_generic_union_virtual "$GENERIC_MISSED_REFUSAL" || status=1
+fi
+# The same narrowed call when GD(String) makes GB(String) after GD(Int32) exists
+# (pipeline_virtual_generic_two_instances): GB's new instance makes hosted look the call up again, it dispatches every
+# value right (`no k gd gd`), and the port runs it equal. The mutation ignores GB's later instances, and the port
+# refuses it.
+generic_two_check() { target_fixture_check "$1" pipeline_virtual_generic_two_instances generic_two "${2:-}" "${3:-}"; }
+generic_two_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/generic_two_tool" || return 2
+  generic_two_check "$WORK/generic_two_tool$EXE" "${1:-}" "${2:-}"
+}
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_two_instances.iyi" > "$WORK/generic_two.hosted" 2> "$WORK/generic_two.hosted.err" &&
+   [ "$(cat "$WORK/generic_two.hosted")" = "$(printf 'no\nk\ngd\ngd')" ] && generic_two_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_two.hosted" "$WORK/generic_two.run.out"; }; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a narrowed call that hosted looks up again runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  prove_mutation "a generic class's later instance does not count as hosted's new lookup" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'        announced = instance.as(GenericClassInstanceType).announced_at\n        seen_at = announced if announced > seen_at' \
+    $'        announced = instance.as(GenericClassInstanceType).announced_at\n        seen_at = announced if false' -- generic_two_mutation_check \
+    src/compiler/semantic/main_visitor.iyi "^not ported: the call name on .*, whose including type .* $GENERIC_MISSED_REFUSAL" || status=1
 else
-  echo "  FAIL: pipeline_virtual_late_generic_twice is not refused by name: $GENERIC_TWICE_REFUSAL"
+  echo "  FAIL: a narrowed call that hosted looks up again after GB's new instance"
+  echo "  hosted:"; cat "$WORK/generic_two.hosted" "$WORK/generic_two.hosted.err"
+  [ -f "$WORK/generic_two.run.out" ] && { echo "  native:"; cat "$WORK/generic_two.run.out"; }
+  status=1
+fi
+# The narrowed call typed only in the definition probe's `show<Base+>`, while every call passes a concrete value
+# (pipeline_virtual_generic_concrete_calls): hosted never generates that instance and prints `no k gd`, and the port
+# runs it equal. The mutation counts a site no live code reaches, and the port refuses it.
+generic_concrete_check() { target_fixture_check "$1" pipeline_virtual_generic_concrete_calls generic_concrete "${2:-}" "${3:-}"; }
+generic_concrete_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/generic_concrete_tool" || return 2
+  generic_concrete_check "$WORK/generic_concrete_tool$EXE" "${1:-}" "${2:-}"
+}
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_generic_concrete_calls.iyi" > "$WORK/generic_concrete.hosted" 2> "$WORK/generic_concrete.hosted.err" &&
+   [ "$(cat "$WORK/generic_concrete.hosted")" = "$(printf 'no\nk\ngd')" ] && generic_concrete_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_concrete.hosted" "$WORK/generic_concrete.run.out"; }; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a narrowed call typed only in a definition probe runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  prove_mutation "a narrowed call typed only in a definition probe is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '          next if @inert_ledger.inert.includes?(typed_in.as(Def).object_id)' \
+    '          next if false && @inert_ledger.inert.includes?(typed_in.as(Def).object_id)' -- generic_concrete_mutation_check \
+    src/compiler/semantic/main_visitor.iyi "^not ported: the call name on .*, whose including type GD\\(Int32\\) $GENERIC_MISSED_REFUSAL" || status=1
+else
+  echo "  FAIL: a narrowed call typed only in a definition probe"
+  echo "  hosted:"; cat "$WORK/generic_concrete.hosted" "$WORK/generic_concrete.hosted.err"
+  [ -f "$WORK/generic_concrete.run.out" ] && { echo "  native:"; cat "$WORK/generic_concrete.run.out"; }
+  status=1
+fi
+# The same classes met by a plain late dispatch over Base+, with no narrowing to the generic GB
+# (pipeline_virtual_late_generic_plain), and by Base#name's definition probe in the fixtures above: the call observes
+# Base, hosted dispatches it right (`gd`, `sub`) and the port runs it equal. The mutation counts SubGB, met twice
+# with one def, as dispatch on an argument (train7's refusal of the shape).
+generic_plain_check() { target_fixture_check "$1" pipeline_virtual_late_generic_plain generic_plain "${2:-}" "${3:-}"; }
+generic_plain_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/generic_plain_tool" || return 2
+  generic_plain_check "$WORK/generic_plain_tool$EXE" "${1:-}" "${2:-}"
+}
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_plain.iyi" > "$WORK/generic_plain.hosted" 2> "$WORK/generic_plain.hosted.err" &&
+   [ "$(cat "$WORK/generic_plain.hosted")" = "$(printf 'gd\nsub')" ] && generic_plain_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_plain.hosted" "$WORK/generic_plain.run.out"; }; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a plain late dispatch next to a generic sibling runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  prove_mutation "a plain late dispatch that meets a class twice is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        next if known.object_id == arm.definition.object_id' '        next if false && known.object_id == arm.definition.object_id' -- generic_plain_mutation_check \
+    src/compiler/semantic/main_visitor.iyi "^not ported: the call tag dispatched on an argument on Base\\+, whose subclass .* is made after the call was typed" || status=1
+else
+  echo "  FAIL: a plain late dispatch next to a generic sibling instance"
+  echo "  hosted:"; cat "$WORK/generic_plain.hosted" "$WORK/generic_plain.hosted.err"
+  [ -f "$WORK/generic_plain.run.out" ] && { echo "  native:"; cat "$WORK/generic_plain.run.out"; }
   status=1
 fi
 prove_mutation "a typed block parameter the body never reads leaves its block untyped" \
@@ -3222,7 +3322,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # A value narrowed to GB, alone or in a union, is looked up over GB's including types, and the call observes GB:
   # an instance made after `show` is typed adds its arm, so GM(String) prints its own `name`, not GN(T)'s.
   prove_mutation "a call on a generic class value is not recalculated for a later instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver)' '        nil' \
+    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, @current_def, @inert_depth > 0)' '        nil' \
     -- prelude_mutation pipeline_generic_narrow || status=1
   prove_mutation "a generic class in a union receiver takes the generic's own defs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      members << (member.is_a?(GenericClassType) ? TypeIndirection.remove_indirection(member) : member)' '      members << member' \

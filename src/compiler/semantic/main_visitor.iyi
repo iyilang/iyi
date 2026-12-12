@@ -9980,6 +9980,13 @@ pub class MainVisitor < TypeNodeHost
     @super_lookups[node] = lookup_in
     if dispatch_arg
       arms = lookup_call_arms(lookup_in, lookup_in, current.name, node.args, node, ArmWalk::Parents)
+      unless arms.cover_all?
+        if message = arms.error
+          return refuse_call(node, message)
+        end
+        refuse_uncovered(node, lookup_in, current.name, node.args)
+        return nil
+      end
       if arms.matches.size > 1
         @super_arms = arms.matches
         return arms.matches[0].definition

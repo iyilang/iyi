@@ -102,7 +102,7 @@
   codegen examples (a range arm, pointer equality, two dispatches over
   generic instances' type ids, and a program that names both streams) are
   named cases in `test/language/*_test.iyi`, run by `iyi test test/` in
-  the `iyi` job and by `make iyi_test`, which `make test` includes.
+  the `iyi-tests` job and by `make iyi_test`, which `make test` includes.
   `test/MOVED.tsv` records each moved example, and `bench/test_ledger.py`
   fails when a moved case is deleted, renamed or skipped, or when its
   example is found again anywhere under `spec/`.

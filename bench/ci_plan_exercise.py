@@ -76,7 +76,7 @@ check("and not the job that only mentions it in a comment",
 
 reason, jobs = planned("bench/std_base64_exercise.sh")
 check("an exercise no step names is still run, through the siblings",
-      "std-siblings" in jobs and reason.startswith("only bench files changed"), f"{reason}: {sorted(jobs)}")
+      "std-siblings" in jobs and reason.startswith("only the compiler written in iyi"), f"{reason}: {sorted(jobs)}")
 
 reason, jobs = planned("bench/panics.sh")
 check("a gate a job runs selects that job", "windows-native" in jobs, f"{reason}: {sorted(jobs)}")
@@ -187,8 +187,9 @@ for changed in ["samples/iyi/hello.iyi", "samples/iyi/calc/parser.iyi"]:
           f"{reason}: {sorted(jobs)}")
 
 reason, jobs = planned("test/language/x_test.iyi")
-check("an iyi test change selects the fast tier without self-host jobs",
-      reason.startswith("the fast tier") and "iyi" in jobs
+check("an iyi test change selects the hosted test job without self-host jobs",
+      reason.startswith("only the compiler written in iyi") and {"iyi-tests", "format"} <= jobs
+      and "iyi" not in jobs
       and not {"selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"} & jobs,
       f"{reason}: {sorted(jobs)}")
 
@@ -204,8 +205,8 @@ std_exercise_before = {
     "std", "std-platforms", "std-siblings", "windows-gates", "windows-native",
     "windows-native-gates", "windows-std", "windows-std-platforms", "windows-std-siblings",
 }
-check("a std exercise change selects what it selected before",
-      jobs == std_exercise_before, f"{reason}: {sorted(jobs)}")
+check("a std exercise change selects what it selected before, and the formatter",
+      jobs == std_exercise_before | {"format"}, f"{reason}: {sorted(jobs)}")
 
 stale_jobs = {
     "iyi", "compiler-specs", "stale-rg3", "stale-callpath", "stale-equivalence", "stale-fresh",
@@ -239,6 +240,306 @@ spec.loader.exec_module(planner)
 
 # Execute the workflow's result command: selected jobs must have actually run.
 actual_jobs = planner.parse_jobs((ROOT / ".github" / "workflows" / "iyi.yml").read_text(encoding="utf-8"))
+
+# These rows hold the selection contract at the planner's command line.
+fast_jobs = set(planner.FAST)
+selfhost_jobs = set(planner.SELFHOST)
+selfhost_plan = selfhost_jobs | {"build", "darwin-build", "docs"}
+for label, files, expected in [
+    ("A1: an iyi compiler source", ["src/compiler/semantic/main_visitor.iyi"],
+     selfhost_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+    ("A2: the native IR runtime", ["src/compiler/native/rt/builtins.ir"],
+     selfhost_plan | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+    ("A3: a self-host gate", ["bench/selfhost_parser_exercise.sh"], selfhost_plan),
+    ("A4: the self-host weights", ["bench/selfhost_gates.weights"], selfhost_plan),
+    ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan),
+    ("A6: the host helper", ["bench/lib/host.sh"], selfhost_plan),
+    ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests"}),
+    ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests"}),
+    ("A15: test documentation", ["test/README.md"], {"docs"}),
+]:
+    reason, selected = planned(*files)
+    check(f"{label} selects exactly its readers and their needs", selected == expected,
+          f"{reason}: got {sorted(selected)}, expected {sorted(expected)}")
+
+# The hosted test job reads port sources only when a test imports them.
+with tempfile.TemporaryDirectory() as scratch:
+    original_root = planner.ROOT
+    try:
+        planner.ROOT = Path(scratch)
+        test_dir = planner.ROOT / "test" / "language"
+        test_dir.mkdir(parents=True)
+        test_file = test_dir / "probe.iyi"
+        test_file.write_text("import std/box\n", encoding="utf-8")
+        selected, _ = planner.plan(actual_jobs, "pull_request", "", ["src/compiler/probe.iyi"], {})
+        check("a port source does not select hosted tests without a compiler import", "iyi-tests" not in selected)
+        test_file.write_text("import compiler/semantic/types\n", encoding="utf-8")
+        selected, _ = planner.plan(actual_jobs, "pull_request", "", ["src/compiler/probe.iyi"], {})
+        check("a port source selects hosted tests when a test imports compiler", "iyi-tests" in selected)
+    finally:
+        planner.ROOT = original_root
+        planner.tests_import_compiler.cache_clear()
+
+# A path built from parts writes no `bench/<directory>`: bench/build_speed.py puts its
+# own place and "build_speed" together to import generate_pair.py. A change to a file
+# in that directory selects every job that runs the script.
+build_speed_reason, build_speed_jobs = planned("bench/build_speed.py")
+for nested_file in ["bench/build_speed/generate_pair.py", "bench/build_speed/hello.go"]:
+    reason, selected = planned(nested_file)
+    check(f"A13: {nested_file} selects every job that runs the script that builds its path from parts",
+          bool(build_speed_jobs - {"docs"}) and build_speed_jobs <= selected,
+          f"{reason}: got {sorted(selected)}; bench/build_speed.py is run by {sorted(build_speed_jobs)} ({build_speed_reason})")
+
+for module, driver in [
+    ("bool", "std_bool_exercise.sh"),
+    ("tls", "std_tls_exercise.sh"),
+    ("format", "format_exercise.sh"),
+    ("socket", "socket_exercise.sh"),
+]:
+    driver_reason, driver_jobs = planned("bench/" + driver)
+    reason, selected = planned(f"src/std/{module}.iyi")
+    expected = fast_jobs | driver_jobs
+    check(f"std {module}: a module selects its exercise's jobs and the fast tier",
+          selected == expected, f"{reason}: got {sorted(selected)}, expected {sorted(expected)}; {driver_reason}")
+reason, selected = planned("src/std/list.iyi")
+check("std list: a module without its own driver selects only the fast tier",
+      not (ROOT / "bench" / "std_list_exercise.sh").is_file() and selected == fast_jobs,
+      f"{reason}: {sorted(selected)}")
+
+reason, selected = planned("src/iyi/string.iyi")
+check("A8: a prelude source selects the fast tier and no self-host jobs",
+      fast_jobs <= selected and not selected & selfhost_jobs, f"{reason}: {sorted(selected)}")
+reason, selected = planned("src/compiler/x.iyi", "src/compiler/iyi/parser.cr")
+check("A9: mixed port and hosted compiler changes select both tiers",
+      fast_jobs | selfhost_jobs <= selected, f"{reason}: {sorted(selected)}")
+reason, selected = planned("scripts/ci_plan.py", base=ROOT / ".github" / "workflows" / "iyi.yml")
+check("A10: a planner change selects the fast tier and self-host gates",
+      fast_jobs | selfhost_jobs <= selected, f"{reason}: {sorted(selected)}")
+
+iyi_steps = planner.code(actual_jobs["iyi"]["text"])
+docs_steps = planner.code(actual_jobs["docs"]["text"])
+check("A11: the hosted compiler job no longer runs the three tree checks",
+      not re.search(r"\bmake\b[^\n]*\bformat\b", iyi_steps)
+      and not any(name in iyi_steps for name in ("gates_reachable.py", "language_is_named.py")))
+check("A12: docs runs both compiler-independent tree checks",
+      all(re.search(rf"^\s*run:\s*python3\s+bench/{name}\s*$", docs_steps, re.M)
+          for name in (r"gates_reachable\.py", r"language_is_named\.py")))
+format_steps = planner.code(actual_jobs["format"]["text"])
+check("format is planned, required by the result, and runs the pinned stoop action after build",
+      "format" in fast_jobs and "format" in actual_jobs["result"]["needs"]
+      and actual_jobs["format"]["needs"] == ["plan", "build"]
+      and "permissions: {contents: read, id-token: write}" in format_steps
+      and "jwaldrip/stoop@f2ab95ad580f942b5666125c54469ccce980796d" in format_steps
+      and "stoop run -- make format check=1" in format_steps)
+tests_steps = planner.code(actual_jobs["iyi-tests"]["text"])
+check("iyi-tests is required by the result and runs the ledger and the tests under the pinned stoop action",
+      "iyi-tests" in actual_jobs["result"]["needs"]
+      and actual_jobs["iyi-tests"]["needs"] == ["plan", "build"]
+      and "permissions: {contents: read, id-token: write}" in tests_steps
+      and "jwaldrip/stoop@f2ab95ad580f942b5666125c54469ccce980796d" in tests_steps
+      and all(f"stoop run -- {command}" in tests_steps
+              for command in ("make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"))
+      and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
+check("a release waits for the formatter and iyi's own tests, which ran in the iyi job before they moved",
+      {"iyi", "format", "iyi-tests"} <= set(actual_jobs["release"]["needs"]), str(actual_jobs["release"]["needs"]))
+for label, path in [("a hosted compiler source", "src/compiler/iyi/parser.cr"),
+                    ("a spec, which the test ledger reads", "spec/compiler/semantic/iyi_spec.cr"),
+                    ("a library module a test imports", "src/std/process.iyi")]:
+    reason, selected = planned(path)
+    check(f"{label} selects the hosted test job", "iyi-tests" in selected, f"{reason}: {sorted(selected)}")
+ledger = (ROOT / "test" / "MOVED.tsv").read_text(encoding="utf-8").splitlines()
+named = {fields[3] for fields in (line.split("\t") for line in ledger[1:]) if len(fields) > 3}
+outside = sorted(path for path in named if not path.startswith("test/"))
+check("every test the ledger names is under test/, so a change to it selects the hosted test job",
+      bool(named) and not outside, ", ".join(outside) or "the ledger names no test")
+library_imports = sorted(path.relative_to(ROOT).as_posix()
+                         for directory in ("iyi", "std") for path in (ROOT / "src" / directory).rglob("*.iyi")
+                         if any(line.startswith("import compiler/")
+                                for line in path.read_text(encoding="utf-8").splitlines()))
+check("no prelude or library source imports the compiler written in iyi, so a test's own imports are the "
+      "only way the hosted tests read it", not library_imports, ", ".join(library_imports))
+
+
+def script_paths(reach, job):
+    """The top-level bench files a job reaches, following the planner's caller graph."""
+    callees = {}
+    for callee, callers in reach.called_by.items():
+        for caller in callers:
+            callees.setdefault(caller, set()).add(callee)
+    reached = set(reach.job_files[job])
+    pending = list(reached)
+    while pending:
+        for callee in callees.get(pending.pop(), set()) - reached:
+            reached.add(callee)
+            pending.append(callee)
+    return reached
+
+
+def fast_reach_violations(jobs, bench, fixtures):
+    """V1: the fast tier must not reach self-host bench inputs."""
+    reach = planner.Reach(jobs, bench)
+    fast = (set(planner.FAST) - {"docs", "format"}) & set(jobs)
+    paths = ["bench/" + name for name in bench if planner.is_selfhost("bench/" + name)]
+    paths += ["bench/lib/host.sh", "bench/lib/native_pe.sh"]
+    violations = []
+    for path in paths:
+        users = reach.running_jobs(path) & fast
+        if users:
+            violations.append(f"{path}: {', '.join(sorted(users))}")
+
+    # A nested fixture can be reached only when a job or its script names
+    # bench/fixtures. Avoid a filesystem-wide reach walk when none does.
+    fixture_ref = re.compile(r"(?<![A-Za-z0-9_])bench[/\\]fixtures(?![A-Za-z0-9_.-])")
+    for job in sorted(fast):
+        texts = [reach.jobs[job]] + [reach.scripts.get(name, "") for name in script_paths(reach, job)]
+        if any(fixture_ref.search(text) for text in texts):
+            for path in fixtures:
+                if job in reach.running_jobs(path):
+                    violations.append(f"{path}: {job}")
+                    break
+    return violations
+
+
+PORT_INPUT = re.compile(
+    r"(?:src[/\\]compiler[/\\][A-Za-z0-9_*${}./\\-]+\.(?:iyi|ir)\b"
+    r"|\b(?:stage1|compile_native)\.iyi\b)"
+)
+TEST_ENV_INPUT = re.compile(r"""\$\{?(?:REPO|ROOT|PWD)\}?[/\\](test[/\\][^\s"'`;|)]*)""")
+STEP_TEST_INPUT = re.compile(r"""(?:^|\s)["']?(?:\./)?(test[/\\][^\s"'`;|)]*)""")
+
+
+def fast_port_violations(jobs, bench, sources, make_text=None):
+    """V2: fast jobs do not read the port or undeclared test paths."""
+    reach = planner.Reach(jobs, bench)
+    fast = (set(planner.FAST) - {"docs", "format"}) & set(jobs)
+    violations = []
+
+    def scan(label, text, step=False, owner=None):
+        for line in planner.code(text).splitlines():
+            if PORT_INPUT.search(line):
+                violations.append(f"{label}: {line.strip()}")
+            paths = [match.group(1).replace("\\", "/") for match in TEST_ENV_INPUT.finditer(line)]
+            if step:
+                paths.extend(match.group(1).replace("\\", "/") for match in STEP_TEST_INPUT.finditer(line))
+            if any(not any(owner in readers and matches(path) for _, matches, readers in planner.READ_BY)
+                   for path in paths):
+                violations.append(f"{label}: {line.strip()}")
+
+    for name, text in sources:
+        scan(name, text)
+    for job in sorted(fast):
+        scan(f"job {job}", reach.jobs[job], step=True, owner=job)
+        for name in sorted(script_paths(reach, job)):
+            if name in reach.scripts:
+                scan(f"job {job}, bench/{name}", reach.scripts[name], owner=job)
+
+    if make_text is not None:
+        # The hosted compiler's prerequisites determine which source tree it reads.
+        declarations = {
+            "SOURCES": [(":=", "$(shell find src -name '*.cr') src/VERSION src/IYI_VERSION")],
+            "SPEC_SOURCES": [(":=", "$(shell find spec -name '*.cr')")],
+            "DEPS": [("=", "$(LLVM_EXT_OBJ)"), ("=", "")],
+        }
+        for name, expected in declarations.items():
+            pattern = rf"^[ \t]*(?:(?:override|export|private)[ \t]+)*{name}[ \t]*([:+?!]*=)[ \t]*([^\n]*)$"
+            found = re.findall(pattern, make_text, re.M)
+            if [(op, value.strip()) for op, value in found] != expected:
+                violations.append(f"Makefile: {name} no longer has the checked inputs")
+        for target in (r"\$\(O\)/\$\(CRYSTAL_BIN\)", r"\$\(O\)/iyi\$\(EXE\)"):
+            found = list(re.finditer(rf"^{target}:[ \t]*([^\n]*)$", make_text, re.M))
+            if len(found) != 1 or set(found[0].group(1).split()) != {"$(DEPS)", "$(SOURCES)"}:
+                violations.append(f"Makefile: {target} no longer has the checked prerequisites")
+            for rule in found:
+                recipe = []
+                for line in make_text[rule.end():].splitlines()[1:]:
+                    if line and not line[0].isspace():
+                        break
+                    recipe.append(line)
+                scan(f"Makefile: {target}", "\n".join(recipe))
+    return violations
+
+
+real_bench = planner.bench_texts()
+for event in ("push", "schedule"):
+    selected, reason = planner.plan(actual_jobs, event, "refs/heads/master", [], real_bench)
+    check(f"the {event} tier starts with every planned job",
+          selected == set(actual_jobs) - planner.NOT_PLANNED, f"{reason}: {sorted(selected)}")
+fixtures = [path.relative_to(ROOT).as_posix() for path in (ROOT / "bench" / "fixtures").rglob("*") if path.is_file()]
+v1 = fast_reach_violations(actual_jobs, real_bench, fixtures)
+check("V1: no fast-tier job reaches a self-host bench input", not v1, "\n".join(v1))
+hosted_sources = ((path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8", errors="ignore"))
+                   for directory in ("src", "spec") for path in (ROOT / directory).rglob("*.cr") if path.is_file())
+make_text = (ROOT / "Makefile").read_text(encoding="utf-8")
+v2 = fast_port_violations(actual_jobs, real_bench, hosted_sources, make_text)
+check("V2: fast jobs do not read the port or undeclared iyi test paths", not v2, "\n".join(v2))
+
+
+def probe_jobs(command):
+    return planner.parse_jobs("jobs:\n  iyi:\n    steps:\n      - run: " + command + "\n")
+
+
+gate_name = "selfhost_" + "x_exercise.sh"
+gate_path = "bench/" + gate_name
+direct_port = "./bin/iyi build src/compiler/x.iyi"
+gate_bench = {gate_name: "true\n"}
+v1_gate = fast_reach_violations(probe_jobs("bash " + gate_path), gate_bench, ())
+v2_port = fast_port_violations(probe_jobs(direct_port), {}, ())
+check("V3: V1 detects a fast job that runs a self-host gate", bool(v1_gate) and gate_path in "\n".join(v1_gate))
+check("V3: V2 detects a fast job that builds the port directly",
+      bool(v2_port) and "src/compiler/x.iyi" in "\n".join(v2_port))
+fixture_path = "bench/fixtures/probe.iyi"
+fixture_bench = {"runner.sh": 'cat "$REPO/' + fixture_path + '"\n'}
+v1_fixture = fast_reach_violations(probe_jobs("bash bench/runner.sh"), fixture_bench, [fixture_path])
+check("V3: V1 detects a fixture reached through a fast job's script",
+      bool(v1_fixture) and fixture_path in "\n".join(v1_fixture))
+check("V3: V2 detects an iyi test passed to a fast job",
+      bool(fast_port_violations(probe_jobs("./bin/iyi test test/example.iyi"), {}, ())))
+planner.READ_BY.append(("a synthetic test reader", lambda p: p.startswith("test/"), ["iyi"]))
+try:
+    check("V3: V2 permits a test path declared for that fast job",
+          not fast_port_violations(probe_jobs("./bin/iyi test test/example.iyi"), {}, ()))
+finally:
+    planner.READ_BY.pop()
+test_bench = {"runner.sh": 'cat "$REPO/test/example.iyi"\n'}
+check("V3: V2 detects an iyi test read by a fast job's script",
+      bool(fast_port_violations(probe_jobs("bash bench/runner.sh"), test_bench, ())))
+check("V3: the separate declarations distinguish a port-only read and a gate-only read",
+      not fast_reach_violations(probe_jobs(direct_port), {}, ())
+      and not fast_port_violations(probe_jobs("bash " + gate_path), gate_bench, ()))
+
+both_jobs = planner.parse_jobs("jobs:\n  iyi:\n    steps:\n      - run: " + direct_port
+                               + "\n      - run: bash " + gate_path + "\n")
+check("V3: both declarations reject a fast job that builds the port and runs a self-host gate",
+      bool(fast_reach_violations(both_jobs, gate_bench, ()))
+      and bool(fast_port_violations(both_jobs, gate_bench, ())))
+indirect_bench = {"runner.sh": "bash " + gate_path + "\n", gate_name: direct_port + "\n"}
+indirect_jobs = probe_jobs("bash bench/runner.sh")
+check("V3: both declarations reject a fast job reaching a port-building gate through a script",
+      bool(fast_reach_violations(indirect_jobs, indirect_bench, ()))
+      and bool(fast_port_violations(indirect_jobs, indirect_bench, ())))
+clean_bench = {"runner.sh": "# bash " + gate_path + "\nprintf '%s' 'module test/fixture'\n", gate_name: "true\n"}
+check("V3: comments and scratch program strings do not trip either declaration",
+      not fast_reach_violations(indirect_jobs, clean_bench, ())
+      and not fast_port_violations(indirect_jobs, clean_bench, ()))
+check("V3: V2 rejects a Crystal source reading the port",
+      bool(fast_port_violations(probe_jobs("true"), {}, [("src/probe.cr", 'File.read("src/compiler/probe.iyi")')])))
+changed_make = make_text.replace("src/IYI_VERSION", "src/IYI_VERSION test/probe.iyi", 1)
+check("V3: V2 rejects additional hosted compiler prerequisites",
+      changed_make != make_text and bool(fast_port_violations(probe_jobs("true"), {}, (), changed_make)))
+added_assignment = make_text + "\nSOURCES += src/compiler/probe.iyi\n"
+assignment_violations = fast_port_violations(probe_jobs("true"), {}, (), added_assignment)
+check("V3: V2 detects an appended compiler source assignment",
+      any("SOURCES" in item for item in assignment_violations))
+added_dep = make_text + "\nDEPS += src/compiler/probe.iyi\n"
+dep_violations = fast_port_violations(probe_jobs("true"), {}, (), added_dep)
+check("V3: V2 detects an appended compiler dependency assignment",
+      any("DEPS" in item for item in dep_violations))
+target_line = "$(O)/iyi$(EXE): $(DEPS) $(SOURCES)"
+changed_recipe = make_text.replace(target_line, target_line + "\n\tcat src/compiler/probe.iyi", 1)
+recipe_violations = fast_port_violations(probe_jobs("true"), {}, (), changed_recipe)
+check("V3: V2 detects a hosted compiler recipe reading the port",
+      changed_recipe != make_text and "src/compiler/probe.iyi" in "\n".join(recipe_violations))
+
 check("the Windows shards wait for the oracle, not the Linux shards",
       actual_jobs["selfhost-windows"]["needs"] == ["plan", "selfhost-ir-oracle"],
       str(actual_jobs["selfhost-windows"]["needs"]))
@@ -391,9 +692,99 @@ else:
         found = reach.running_jobs(path)
         check(f"{what}: {path} -> {sorted(expected) or 'nothing'}", found == expected, f"got {sorted(found)}")
 
+    nested_jobs = planner.parse_jobs("jobs:\n  alpha:\n    steps:\n      - run: bash bench/runner.sh\n")
+    for what, script, path, expected in [
+        ("a scratch fixture glob", 'for f in "$WORK"/fixtures/*.bz2; do :; done',
+         "bench/fixtures/a.iyi", set()),
+        ("a variable fixture name", 'input="$REPO/bench/fixtures/$name.iyi"',
+         "bench/fixtures/a.iyi", {"alpha"}),
+        ("a variable name with another extension", 'input="$REPO/bench/fixtures/$name.iyi"',
+         "bench/fixtures/a.ir", set()),
+        ("the fixture directory", 'FIX="$REPO/bench/fixtures"',
+         "bench/fixtures/a.ir", {"alpha"}),
+        ("a fixture word without the directory", 'echo "the five fixtures keep"',
+         "bench/fixtures/a.iyi", set()),
+        ("a sourced library", '. "$REPO/bench/lib/host.sh"',
+         "bench/lib/host.sh", {"alpha"}),
+        ("another library", '. "$REPO/bench/lib/host.sh"',
+         "bench/lib/mutation.sh", set()),
+        ("a Windows library path", r'call bench\lib\host.sh',
+         "bench/lib/host.sh", {"alpha"}),
+        ("a path built from the script's own place",
+         'sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "build_speed"))',
+         "bench/build_speed/generate_pair.py", {"alpha"}),
+        ("a path built from bench, which reaches the whole directory",
+         'hello_go = ROOT / "bench" / "build_speed" / "hello.go"',
+         "bench/build_speed/generate_pair.py", {"alpha"}),
+        ("a work directory with a bench directory's name",
+         'os.makedirs(os.path.join(work, "lib"), exist_ok=True)',
+         "bench/lib/host.sh", set()),
+    ]:
+        nested = planner.Reach(nested_jobs, {"runner.sh": script})
+        found = nested.running_jobs(path)
+        check(f"nested reach: {what}", found == expected, f"got {sorted(found)}")
+
+    # The planner follows two shapes of a path built from parts: a bench directory's
+    # name in quotes on a line that starts from `__file__` or from "bench". Any other
+    # shape (`HERE / "fixtures"`, `os.path.join(here, "lib")`) is a read it cannot
+    # follow, and a change to the directory would skip the jobs that run the script.
+    # Each such line in this tree is followed, or is listed here as a directory of
+    # the same name somewhere else.
+    not_a_bench_directory = {
+        ("agent_loop.py", "lib"): "the work directory's lib",
+        ("stale_chmod_failure.sh", "lib"): "the scratch repository's lib",
+        ("stale_dir_exists.sh", "lib"): "the scratch repository's lib",
+    }
+
+    def unfollowed_parts(reach, directories, listed):
+        """The scripts that build a path with a bench directory's name as a quoted part and
+        whose jobs a change to that directory's files would not select, and the listed rows
+        that a line still meets."""
+        unfollowed, met = [], set()
+        for directory, files in sorted(directories.items()):
+            part = re.compile(rf"""(?:/[ \t]*|\bjoin\([^()\n]*,[ \t]*)(["']){re.escape(directory)}\1""")
+            for name, text in sorted(reach.scripts.items()):
+                if not part.search(text):
+                    continue
+                if (name, directory) in listed:
+                    met.add((name, directory))
+                    continue
+                owners = reach.running_jobs("bench/" + name)
+                for path in dict.fromkeys(files[:1] + files[-1:]):
+                    lost = owners - reach.running_jobs(path)
+                    if lost:
+                        unfollowed.append(f'bench/{name} builds a path with "{directory}": '
+                                          f"{path} changes without {sorted(lost)}")
+        return unfollowed, met
+
+    real_reach = planner.Reach(real_jobs, planner.bench_texts(ROOT / "bench"))
+    directories = {}
+    for found_file in sorted((ROOT / "bench").rglob("*")):
+        if (found_file.is_file() and found_file.parent != ROOT / "bench"
+                and "__pycache__" not in found_file.parts):
+            relative = found_file.relative_to(ROOT).as_posix()
+            directories.setdefault(relative.split("/")[1], []).append(relative)
+    unfollowed, met = unfollowed_parts(real_reach, directories, not_a_bench_directory)
+    check("every path built from parts into a bench directory is one the planner follows",
+          not unfollowed, "\n".join(unfollowed))
+    check("every row listed as another directory of the same name is still such a line",
+          met == set(not_a_bench_directory), f"rows no line meets: {sorted(set(not_a_bench_directory) - met)}")
+    parts_jobs = planner.parse_jobs("jobs:\n  alpha:\n    steps:\n      - run: python3 bench/runner.py\n")
+    for what, script, expected in [
+        ("a path from a name set on another line is reported",
+         'HERE = pathlib.Path(__file__).resolve().parent\nsys.path.insert(0, str(HERE / "data"))\n', 1),
+        ("a path joined from a name set on another line is reported",
+         'here = os.path.dirname(os.path.abspath(__file__))\nopen(os.path.join(here, "data", "x.txt"))\n', 1),
+        ("a path from the script's own place on one line is followed",
+         'sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "data"))\n', 0),
+    ]:
+        planted, _ = unfollowed_parts(planner.Reach(parts_jobs, {"runner.py": script}),
+                                      {"data": ["bench/data/x.txt"]}, {})
+        check(f"parts: {what}", len(planted) == expected, "\n".join(planted) or "nothing reported")
+
     selected, reason = planner.plan(planner.parse_jobs(workflow), "pull_request", "", ["bench/std_one.eiy"], bench)
     check("a plan of one bench file is its jobs, what they need, and the docs gates",
-          selected == {"alpha", "docs"} and reason.startswith("only bench files changed"), f"{reason}: {sorted(selected)}")
+          selected == {"alpha", "docs"} and reason.startswith("only the compiler written in iyi"), f"{reason}: {sorted(selected)}")
 
     # The Windows native loop selects every bench/*.iyi except its named
     # exclusions. A wasm-only fixture must remain reached by its wasm driver

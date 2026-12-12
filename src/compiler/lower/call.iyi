@@ -605,8 +605,8 @@ def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, disp
   end
   return if receiver_type.nil?
   rt = receiver_type.as(Type)
-  trait_type : ModuleType? = nil
-  trait_type = rt.as(ModuleType) if TypeIndirection.includer_dispatch?(rt)
+  trait_type : Type? = nil
+  trait_type = rt if TypeIndirection.includer_dispatch?(rt)
   layout = TypeIndirection.remove_indirection(rt)
   return if !trait_type.nil? && layout.object_id == rt.object_id
   members = layout.is_a?(UnionType) ? layout.as(UnionType).union_types : [layout]
@@ -644,7 +644,7 @@ def check_virtual_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Ca
     next if concrete.abstract? && (!metaclass || TypeQueries.subclasses(concrete).empty?)
     next if dispatch_owned_by?(targets, virtual_arm_owner(low, node, concrete, base, metaclass, targets))
     shown = metaclass ? "#{concrete.full_name}.class" : concrete.full_name
-    relation = described.is_a?(TraitType) || described.is_a?(NonGenericModuleType) ? "through #{described.full_name} whose targets miss its #{described.is_a?(TraitType) ? "implementer" : "includer"}" : "on #{described.full_name} whose targets miss its subclass"
+    relation = TypeIndirection.includer_dispatch?(described) ? "through #{described.full_name} whose targets miss its #{described.is_a?(TraitType) ? "implementer" : "includer"}" : "on #{described.full_name} whose targets miss its subclass"
     pending_visit_node("a call to #{node.name} #{relation} #{shown} (hosted semantic/call.cr Call#on_new_subclass)")
   end
   nil

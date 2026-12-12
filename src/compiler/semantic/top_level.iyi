@@ -260,6 +260,12 @@ pub abstract class Type
     false
   end
 
+  # Records *type* as one that includes this module. A module type keeps its includers (ModuleType, and the
+  # instance of a generic module, which is not a ModuleType); any other type is not included.
+  def add_including_type(type : Type) : Nil
+    nil
+  end
+
   def trait? : Bool
     false
   end
@@ -1002,6 +1008,8 @@ pub abstract class ModuleType < NamedType
     @parents.insert(0, mod)
     if mod.is_a?(NonGenericModuleType) || (mod.is_a?(TraitType) && !mod.is_a?(GenericTraitType))
       mod.as(ModuleType).add_including_type(self)
+    elsif mod.module? && !mod.is_a?(ModuleType)
+      mod.add_including_type(self)
     end
   end
 
@@ -3856,6 +3864,8 @@ pub class SemanticProgram < NonGenericModuleType
       while index < parents.size
         if parents[index].object_id == pending.base.object_id
           parents[index] = resolved
+          # The instance is what includes it now: a generic module's instance records its includers (hosted `include`).
+          resolved.add_including_type(pending.owner) if resolved.module? && !resolved.is_a?(ModuleType)
           break
         end
         index += 1

@@ -73,7 +73,32 @@ pub class TypeInstances
 
     inst = GenericModuleInstanceType.new(@program, generic_type, tv_map, type_args)
     @generic_cache[key] = inst
+    register_module_includer(inst)
     inst
+  end
+
+  # Hosted GenericModuleInstanceType#after_initialize: the modules the instance includes, at its arguments, record it
+  # as an includer, so a call through one of them reaches whatever includes the instance. An instance made while the
+  # program's own includes are still being resolved is registered again by register_module_includers, when they are.
+  def register_module_includer(inst : GenericModuleInstanceType) : Nil
+    return nil if TypeQueries.unbound?(inst)
+    inst.parents.each do |parent|
+      if parent.is_a?(GenericModuleInstanceType)
+        known = parent.as(GenericModuleInstanceType).including_types
+        parent.add_including_type(inst) unless known.any? { |t| t.object_id == inst.object_id }
+      elsif parent.is_a?(NonGenericModuleType)
+        known = parent.as(NonGenericModuleType).including_types
+        parent.add_including_type(inst) unless known.any? { |t| t.object_id == inst.object_id }
+      end
+    end
+    nil
+  end
+
+  def register_module_includers : Nil
+    @generic_cache.values.each do |cached|
+      register_module_includer(cached.as(GenericModuleInstanceType)) if cached.is_a?(GenericModuleInstanceType)
+    end
+    nil
   end
 
   def instantiate_generic_trait(generic_type : GenericTraitType, type_args : Array(Type)) : GenericTraitInstanceType

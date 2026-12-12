@@ -241,8 +241,7 @@ pub class TypeIntersect
   # add_to_including_types: a module's includers, each as its virtual type, and
   # the includers of a module that includes this one, in place of the module.
   def self.add_including_types(mod : Type, all : Array(Type)) : Nil
-    return nil unless mod.is_a?(ModuleType)
-    mod.as(ModuleType).including_types.each do |inc|
+    direct_includers(mod).each do |inc|
       if module_like?(inc)
         add_including_types(inc, all)
       else
@@ -251,6 +250,13 @@ pub class TypeIntersect
       end
     end
     nil
+  end
+
+  # The types that include *mod* directly, as recorded (add_including_type); none for a type that is not a module.
+  def self.direct_includers(mod : Type) : Array(Type)
+    return mod.as(ModuleType).including_types if mod.is_a?(ModuleType)
+    return mod.as(GenericModuleInstanceType).including_types if mod.is_a?(GenericModuleInstanceType)
+    [] of Type
   end
 
   # common_descendent_union: t when it meets at least one member of the union.

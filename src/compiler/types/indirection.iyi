@@ -96,6 +96,7 @@ pub class TypeIndirection
   # union of its includers. The program, a file's module and a lib are namespaces, not values.
   def self.includer_dispatch?(type : Type) : Bool
     return true if type.is_a?(TraitType) && !type.is_a?(GenericTraitType)
+    return true if type.is_a?(GenericModuleInstanceType)
     type.is_a?(NonGenericModuleType) && !type.is_a?(SemanticProgram) && !type.is_a?(FileModule) && !type.is_a?(LibType)
   end
 

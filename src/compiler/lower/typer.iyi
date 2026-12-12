@@ -94,20 +94,17 @@ pub def passed_by_value?(type : Type) : Bool
     concrete = TypeIndirection.includers_value_type(type)
     return passed_by_value?(concrete) unless concrete.object_id == type.object_id
   end
-  if type.is_a?(NonGenericModuleType) || type.is_a?(TraitType)
+  if type.is_a?(NonGenericModuleType) || type.is_a?(TraitType) || type.is_a?(GenericModuleInstanceType)
     # The hosted rule (codegen/types.cr; TraitType < NonGenericModuleType there): the union of the
     # implementors is passed by value when it is a mixed union, and one implementor answers for
     # itself (NEEDS.md row 5).
-    implementors = module_implementors(type.as(ModuleType))
+    implementors = module_implementors(type)
     return false if implementors.size == 0
     return passed_by_value?(implementors[0]) if implementors.size == 1
     implementors.each do |member|
       return true unless TypeQueries.reference_like?(member)
     end
     return false
-  end
-  if type.is_a?(GenericModuleInstanceType)
-    raise "BUG: passed_by_value? of a generic module instance is not ported (hosted types.cr: including_types)"
   end
   if type.is_a?(GenericClassInstanceType)
     return passed_by_value?(type.as(GenericClassInstanceType).generic_type)
@@ -126,18 +123,18 @@ end
 
 # The types that include a module, as the hosted `including_types` gives them. A module's own metaclass
 # includes the module (for `extend`), and that is not an implementor.
-pub def module_implementors(type : ModuleType) : Array(Type)
+pub def module_implementors(type : Type) : Array(Type)
   found = [] of Type
   collect_implementors(type, found)
   found
 end
 
 # A module that includes this one stands for its own includers (hosted add_to_including_types), in place.
-def collect_implementors(type : ModuleType, found : Array(Type)) : Nil
-  type.including_types.each do |t|
+def collect_implementors(type : Type, found : Array(Type)) : Nil
+  TypeIntersect.direct_includers(type).each do |t|
     next if t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType)
     if TypeIntersect.module_like?(t)
-      collect_implementors(t.as(ModuleType), found)
+      collect_implementors(t, found)
     elsif !found.any? { |known| known.object_id == t.object_id }
       found << t
     end
@@ -376,11 +373,17 @@ pub class LowerTyper
       concrete = TypeIndirection.includers_value_type(type)
       return llvm_type(concrete, wants_size) unless concrete.object_id == type.object_id
     end
+    # An instance of a generic module with includers is the union of them as well (hosted remove_indirection); one
+    # without any reaches `create_llvm_type(Type)` in hosted, a BUG there too.
+    if type.is_a?(GenericModuleInstanceType)
+      implementors = module_implementors(type)
+      return module_union_struct(type, implementors, wants_size) unless implementors.empty?
+    end
     if (type.is_a?(NonGenericModuleType) || type.is_a?(TraitType)) && !type.is_a?(LibType)
       # A namespace or trait has no implementors and answers `i1`: the hosted typer's answer for a
       # NonGenericModuleType / TraitType (codegen/llvm_typer.cr, `create_llvm_type(NonGenericModuleType | GenericClassType)`).
       # A module with implementors is the hosted union of them (NEEDS.md row 5).
-      implementors = module_implementors(type.as(ModuleType))
+      implementors = module_implementors(type)
       if implementors.size == 0
         # The file's own module (its `module a/b/c` header, an iyi unit) answers `i32`, the hosted answer
         # measured on `Compiler::Backend::Backend` and every header module of src/compiler.

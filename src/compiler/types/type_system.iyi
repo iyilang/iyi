@@ -27,6 +27,7 @@ pub class TypeSystem < TypeHook
     # early instances of their subclass.
     @program.resolve_pending_generic_superclasses
     @program.resolve_pending_generic_includes
+    @instances.register_module_includers
     @program.resolve_declared_types
   end
 

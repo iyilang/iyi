@@ -340,10 +340,15 @@ pub class GenericClassInstanceType < GenericInstanceType
       plain = parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
       next unless plain || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
       fresh << parent
-      next unless plain
+      next unless plain || parent.is_a?(GenericModuleInstanceType)
       known = false
       @included_modules.each { |old| known = true if old.object_id == parent.object_id }
-      parent.as(ModuleType).add_including_type(self) unless known
+      next if known
+      if parent.is_a?(GenericModuleInstanceType)
+        parent.as(GenericModuleInstanceType).add_including_type(self)
+      else
+        parent.as(ModuleType).add_including_type(self)
+      end
     end
     @included_modules = fresh
     fresh
@@ -485,16 +490,26 @@ end
 
 pub class GenericModuleInstanceType < GenericInstanceType
   @metaclass : GenericModuleInstanceMetaclassType?
+  getter including_types : Array(Type)
 
   def initialize(program : SemanticProgram, generic_type : Type, type_vars : Hash(String, Type), type_args : Array(Type))
     super(program, generic_type, type_vars, type_args)
     @metaclass = nil
+    @including_types = [] of Type
     @instance_vars = Hash(String, MetaTypeVar).new
     @copied_from = Hash(String, MetaTypeVar).new
   end
 
   def module? : Bool
     true
+  end
+
+  # Records a type that includes this instance, as hosted GenericModuleInstanceType#add_including_type does: an
+  # unbound includer (a generic class, whose instances record themselves) is not one.
+  def add_including_type(type : Type) : Nil
+    return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)
+    @including_types << type
+    nil
   end
 
   # Hosted GenericInstanceType#implements? (types.cr:2457-2460): `super || generic_type.implements?(other)`.

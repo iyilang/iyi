@@ -684,6 +684,10 @@ pub class MainVisitor < TypeNodeHost
   property call_target_defs : NodeMap(Def)
   property call_dispatch_targets : NodeMap(Array(DispatchTarget))
   property call_arguments : NodeMap(Array(ASTNode))
+  # The calls with a double splat among their written arguments, for the text of a no-overload error.
+  @double_splat_calls : Set(UInt64) = Set(UInt64).new
+  # The named arguments a double splat stood for, which hosted's Call#named_args does not hold.
+  @double_splat_entries : Set(UInt64) = Set(UInt64).new
   # The calls whose receiver can gain types, in typing order (recalculate_subclass_calls).
   property subclass_call_sites : Array(SubclassCallSite) = [] of SubclassCallSite
   property current_def : Def?
@@ -2368,6 +2372,9 @@ pub class MainVisitor < TypeNodeHost
           return false
         end
       end
+    end
+    if node.name == "pre_initialize"
+      return refuse(node, "not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)")
     end
     untyped(node, "primitive #{node.name} without a declared return type")
     false
@@ -6323,8 +6330,15 @@ pub class MainVisitor < TypeNodeHost
     # types failed to match. The hosted error excludes overloads with a
     # different block arity before listing the expected sizes.
     named = call_node.named_args
+    compatible = candidates.select { |d| CallMatch.yields?(d) == !call_node.block.nil? }
+    # Hosted checks the names a call misses, adds or repeats before the number of arguments (call_error.cr:443-445).
+    if named.nil? || named.empty? || call_named_types(call_node)
+      if reason = CallError.named_arguments_message(compatible, args.size, call_named_types(call_node), written_named_types(call_node))
+        refuse_call(call_node, reason)
+        return nil
+      end
+    end
     if named.nil? || named.empty?
-      compatible = candidates.select { |d| CallMatch.yields?(d) == !call_node.block.nil? }
       method_name = format_method_display_name(diagnostic_type, name)
       if wrong = CallError.wrong_number_for(method_name, args.size, compatible, candidates.size)
         refuse_call(call_node, wrong)
@@ -6351,6 +6365,46 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The types of the named arguments the call wrote, which hosted's Call#named_args holds: not a double splat's entries.
+  def written_named_types(call_node : Call) : Array(NamedArgumentType)?
+    named = call_node.named_args
+    return nil if named.nil?
+    collected = [] of NamedArgumentType
+    named.each do |arg|
+      next if @double_splat_entries.includes?(arg.object_id)
+      found = type_of?(arg.value)
+      return nil if found.nil?
+      collected << NamedArgumentType.new(arg.name, found.as(Type))
+    end
+    collected.empty? ? nil : collected
+  end
+
+  # The types of a call's named arguments, nil when one has none or the call has no named arguments.
+  def call_named_types(call_node : Call) : Array(NamedArgumentType)?
+    named = call_node.named_args
+    return nil if named.nil?
+    collected = [] of NamedArgumentType
+    named.each do |arg|
+      found = type_of?(arg.value)
+      return nil if found.nil?
+      collected << NamedArgumentType.new(arg.name, found.as(Type))
+    end
+    collected
+  end
+
+  # The first line of "no overload matches" (hosted no_overload_matches_message, call_error.cr:1003-1027): the written
+  # arguments' types, a double splat counting as a written argument whatever its entries, then the named ones.
+  def no_overload_head(call_node : Call, method_disp : String, arg_types_strs : Array(String)) : String
+    named_types = call_named_types(call_node)
+    named_list = named_types.nil? ? [] of NamedArgumentType : named_types
+    written = !arg_types_strs.empty? || @double_splat_calls.includes?(call_node.object_id)
+    return "no overload matches '#{method_disp}'" + named_list.map { |entry| ", #{entry.name}: #{entry.type.to_s}" }.join("") unless written
+    plural = (arg_types_strs.size > 1 || !named_list.empty?) ? "s" : ""
+    text = "no overload matches '#{method_disp}' with type#{plural} #{arg_types_strs.join(", ")}"
+    named_list.each { |entry| text = text + ", #{entry.name}: #{entry.type.to_s}" }
+    text
+  end
+
   def refuse_uncovered_with_defs(call_node : Call, rec_type : Type, name : String, args : Array(ASTNode), count_matches : Array(Def)) : Nil
     # Hosted call_error.cr:993-1005 formats types after argument typing. A
     # refused port child can lack one; retain the overload refusal and name the
@@ -6374,7 +6428,7 @@ pub class MainVisitor < TypeNodeHost
       method_disp = format_method_display_name(rec_type, name)
       overload_lines = count_matches.map { |d| " - #{format_overload_signature(rec_type, d)}" }
       plural = args.size > 1 ? "s" : ""
-      refuse_call(call_node, "no overload matches '#{method_disp}' with type#{plural} #{arg_types_strs.join(", ")}\n\nOverloads are:\n#{overload_lines.join("\n")}")
+      refuse_call(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\nOverloads are:\n#{overload_lines.join("\n")}")
       return nil
     end
     # Hosted compute_call_error_reason records every argument a def's restriction refuses, in def and argument
@@ -6471,8 +6525,7 @@ pub class MainVisitor < TypeNodeHost
       refuse_call(call_node, "expected argument ##{chosen + 1} to '#{method_disp}' to be #{expected_types_str}, not #{actual_type_str}\n\n#{overloads_str}")
     else
       arg_types_strs = args.map { |a| type_of(a).to_s }
-      plural = (args.size > 1) ? "s" : ""
-      refuse_call(call_node, "no overload matches '#{method_disp}' with type#{plural} #{arg_types_strs.join(", ")}\n\n#{overloads_str}")
+      refuse_call(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\n#{overloads_str}")
     end
   end
 
@@ -8698,6 +8751,7 @@ pub class MainVisitor < TypeNodeHost
         next
       end
       if arg.is_a?(DoubleSplat)
+        @double_splat_calls.add(node.object_id)
         exp = arg.as(DoubleSplat).exp
         exp.accept(self)
         splat_type = child_type(exp)
@@ -8720,7 +8774,9 @@ pub class MainVisitor < TypeNodeHost
             sym = SymbolLiteral.new(entry.name)
             set_type(sym, @program.symbol_type)
             @program.add_symbol(entry.name)
-            entries << NamedArgument.new(entry.name, Call.new(exp, "[]", sym).at(arg)).at(arg).as(NamedArgument)
+            synthesized = NamedArgument.new(entry.name, Call.new(exp, "[]", sym).at(arg)).at(arg).as(NamedArgument)
+            @double_splat_entries.add(synthesized.object_id)
+            entries << synthesized
           end
         elsif splat_type.is_a?(UnionType)
           refuse_call(node, "double splatting a union #{splat_type.full_name} is not yet supported")
@@ -10056,14 +10112,20 @@ pub class MainVisitor < TypeNodeHost
   # does not port (hosted codegen/call.cr:473-475).
   def super_named_target(node : Call, scope : Type, candidates : Array(Def)) : Def?
     found : Match? = nil
+    found_owner : ModuleType? = nil
     candidates.each do |definition|
       next unless CallMatch.yields?(definition) == !node.block.nil?
       match = signature_match(node, scope, definition)
       next if match.nil?
+      # The nearest ancestor with a def that accepts the call answers it; two of its own overloads are an argument
+      # dispatch.
       if found
+        this_owner = @program.def_owner(definition)
+        break if this_owner.nil? || found_owner.nil? || this_owner.object_id != found_owner.object_id
         return refuse_call(node, "not ported: super with named arguments that several overloads accept (hosted codegen/call.cr:473-475)")
       end
       found = match
+      found_owner = @program.def_owner(definition)
     end
     if found.nil?
       return refuse_call(node, "not ported: super with named arguments the parent's overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)")

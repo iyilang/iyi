@@ -3,6 +3,7 @@ module compiler/semantic/call_error
 import compiler/syntax/ast::{ASTNode, Def, Path, Splat}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
 import compiler/types/type_system::{TypeSystem}
+import compiler/types/types::{NamedArgumentType}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
 
 # The messages the hosted call pass raises when a call has no match, first line
@@ -288,6 +289,106 @@ pub class CallError
     end
     names = sorted_strings(names)
     "expected argument ##{chosen + 1} to '#{full_name(owner, name)}' to be #{to_sentence(names)}, not #{actual}"
+  end
+
+  # The names a def still needs for a call with *given* positional arguments and the named arguments *named*: the
+  # hosted extract_missing_named_args (call_error.cr:1896-1927), for a call that has named arguments.
+  def self.missing_names(d : Def, given : Int32, written : Array(NamedArgumentType)?) : Array(String)
+    missing = [] of String
+    splat = d.splat_index
+    return missing if splat.nil? && written.nil?
+    return missing if splat && splat == d.args.size - 1
+    covered = [] of Bool
+    d.args.each { |_| covered << false }
+    prefix = splat ? splat.as(Int32) : d.args.size
+    i = 0
+    while i < given && i < prefix
+      covered[i] = true
+      i += 1
+    end
+    covered[splat.as(Int32)] = true if splat && given > splat.as(Int32)
+    if names = written
+      names.each do |entry|
+        d.args.each_with_index do |arg, index|
+          covered[index] = true if arg.external_name == entry.name
+        end
+      end
+    end
+    d.args.each_with_index do |arg, index|
+      next if covered[index] || arg.default_value || arg.external_name.empty?
+      missing << arg.external_name
+    end
+    missing
+  end
+
+  # The first line of the error for a call with named arguments that no def in *defs* accepts, when every def fails for
+  # the same reason about names (hosted compute_call_error_reason and check_missing_named_arguments,
+  # check_extra_named_arguments, check_arguments_already_specified, call_error.cr:525-587, 838-880): the names that
+  # reason lists in every overload. Nil when the defs fail otherwise.
+  def self.named_arguments_message(defs : Array(Def), given : Int32, named : Array(NamedArgumentType)?, written : Array(NamedArgumentType)?) : String?
+    return nil if defs.empty?
+    kind = -1
+    lists = [] of Array(String)
+    defs.each do |d|
+      this_kind = -1
+      # Without named arguments a def of another arity fails on that first (compute_call_error_reason, call_error.cr:843-846).
+      return nil if named.nil? && arity_mismatch(d, given)
+      names = missing_names(d, given, written)
+      if !names.empty?
+        this_kind = 0
+      else
+        already = [] of String
+        extra = [] of String
+        (named || [] of NamedArgumentType).each do |entry|
+          found = -1
+          d.args.each_with_index { |arg, index| found = index if found < 0 && arg.external_name == entry.name }
+          if found >= 0
+            already << entry.name if found < given
+          elsif d.double_splat.nil?
+            extra << entry.name
+          end
+        end
+        if !already.empty?
+          this_kind = 1
+          names = already
+        elsif !extra.empty?
+          this_kind = 2
+          names = extra
+        end
+      end
+      return nil if this_kind < 0
+      kind = this_kind if kind < 0
+      return nil if kind != this_kind
+      lists << names
+    end
+    common = [] of String
+    lists[0].each do |name|
+      next if common.includes?(name)
+      common << name if lists.all? { |names| names.includes?(name) }
+    end
+    return nil if common.empty?
+    if kind == 0
+      return common.size == 1 ? "missing argument: #{common[0]}" : "missing arguments: #{common.join(", ")}"
+    end
+    quoted = common.map { |name| "'#{name}'" }
+    if kind == 2
+      return quoted.size == 1 ? "no parameter named #{quoted[0]}" : "no parameters named #{quoted.join(", ")}"
+    end
+    quoted.size == 1 ? "argument for parameter #{quoted[0]} already specified" : "arguments for parameters #{quoted.join(", ")} already specified"
+  end
+
+  # Hosted no_overload_matches_message (call_error.cr:1003-1027): the written arguments' types, then the named ones as
+  # `name: Type`. *written* is whether the call has written arguments (a double splat counts, whatever its entries).
+  def self.no_overload_with_named(owner_name : String, written : Bool, arg_types : Array(Type), named : Array(NamedArgumentType)) : String
+    text = "no overload matches '#{owner_name}'"
+    if written
+      text = text + (arg_types.size > 1 || !named.empty? ? " with types " : " with type ")
+      parts = [] of String
+      arg_types.each { |t| parts << t.to_s }
+      text = text + parts.join(", ")
+    end
+    named.each { |entry| text = text + ", #{entry.name}: #{entry.type.to_s}" }
+    text
   end
 
   # "no overload matches '<name>' with type A, B" (or "with type A" for one, and

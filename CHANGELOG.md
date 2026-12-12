@@ -15,6 +15,15 @@
 
 ### Added
 
+- **A call through a value typed by a plain or generic module dispatches over
+  the types that include it, in the self-hosted compiler as in the hosted
+  one.** `xs = [] of Speak; xs << Dog.new; xs.each { |s| puts s.say }` printed
+  the module's own word (`?`) where each includer answers with its own; it
+  now prints the includer's, for classes, structs, generic classes and
+  modules that include the module, late includers included. A bare generic
+  written as a variable's type or in a declared union is refused by name,
+  as the hosted compiler refuses it.
+
 - **`Int64` counts and answers parity, and `String#split` takes a string.**
   `3_i64.times { |i| ... }` yields `Int64`s and `odd?` and `even?` answer as
   `Int32`'s do, on `UInt8` and `UInt64` too. `"a,b".split(",")` splits

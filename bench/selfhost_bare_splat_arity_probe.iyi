@@ -49,7 +49,7 @@ restriction = Path.new("Bool")
 flag = Arg.new("flag", BoolLiteral.new(false), restriction)
 restricted_bare = Def.new("restricted_bare", [required, bare, flag])
 restricted_bare.splat_index = 1
-expanded = DefaultArguments.expand_splat(restricted_bare, 1, [] of String, named).as(Def)
+expanded = DefaultArguments.expand_retained(restricted_bare, 1, [] of String, named).as(Def)
 copied = expanded.args[1].restriction
 raise "splat named restriction lost" unless copied && copied.to_s == restriction.to_s && copied.object_id != restriction.object_id
 ordinary = Def.new("ordinary", [required, flag])

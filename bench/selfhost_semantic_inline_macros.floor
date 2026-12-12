@@ -44,7 +44,7 @@ src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/driver.iyi 263
 src/compiler/command/execute.iyi 15
 src/compiler/command/test_runner.iyi 24
-src/compiler/compiler.iyi 62
+src/compiler/compiler.iyi 65
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
@@ -215,11 +215,12 @@ src/compiler/semantic/definition_typing.iyi 27
 src/compiler/semantic/exhaustiveness.iyi 80
 src/compiler/semantic/inline_macros.iyi 43
 src/compiler/semantic/instance_vars.iyi 82
+src/compiler/semantic/late_instances.iyi 14
 src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 787
+src/compiler/semantic/main_visitor.iyi 794
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 32
@@ -231,7 +232,7 @@ src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 184
-src/compiler/semantic/top_level.iyi 958
+src/compiler/semantic/top_level.iyi 960
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197
@@ -275,7 +276,7 @@ src/compiler/types/rendering.iyi 8
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 273
+src/compiler/types/types.iyi 277
 src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 104
 src/iyi/atomic.iyi 9

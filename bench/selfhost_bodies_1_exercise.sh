@@ -934,7 +934,10 @@ call_refusal_at_expected() {
     echo "decisive: the port built $2, which hosted refuses"
     return 1
   fi
+  # A refusal deferred for a late-instance retry (LateInstances) never raises in the bodies task, so no
+  # `iyi: panic:` line is printed; the refusal that stands is printed by the tool as `bodies: <message>`.
   grep -Fxq "iyi: panic: $3" "$WORK/$2.port.log" && return 0
+  grep -Fxq "iyi-compile-native: bodies: $3" "$WORK/$2.port.log" && return 0
   echo "decisive: the port refused $2 otherwise: $(awk 'NR == 1' "$WORK/$2.port.log")"
   return 1
 }

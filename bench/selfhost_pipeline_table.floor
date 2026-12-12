@@ -9,4 +9,4 @@ parse 5108 5108 4395 4395
 # instances hosted never emits (IR census at 1c99b876a 22,455/22,455, 0/0); approved by Main.
 # 42874/38380 at t9-batch2 2a902dc3a (tmac RAISE): genmod-virtual-call, macro-methods and group-d on t9-gapd.
 # 42879/38385, parse 5108/4395 with #321 at its train9 merge (darwin-target table, measured on Linux): the parser fix adds five defs.
-compile_native 42879 42879 38385 38385
+compile_native 42888 42888 38393 38393

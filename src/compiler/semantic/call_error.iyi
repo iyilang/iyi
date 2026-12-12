@@ -325,7 +325,19 @@ pub class CallError
   # the same reason about names (hosted compute_call_error_reason and check_missing_named_arguments,
   # check_extra_named_arguments, check_arguments_already_specified, call_error.cr:525-587, 838-880): the names that
   # reason lists in every overload. Nil when the defs fail otherwise.
-  def self.named_arguments_message(defs : Array(Def), given : Int32, named : Array(NamedArgumentType)?, written : Array(NamedArgumentType)?) : String?
+  def self.named_arguments_message(defs : Array(Def), given : Int32, named : Array(NamedArgumentType)?, written : Array(NamedArgumentType)?, objects : Int32) : String?
+    reason = named_reason_message(defs, given, named, written, objects)
+    return reason if reason
+    # Failing that, a call to the one def of its name that leaves a parameter out says so (hosted
+    # single_def_error_message, call_error.cr:1879-1894), from every named argument the call has.
+    if defs.size == 1 && (named || defs[0].splat_index)
+      missing = missing_names(defs[0], objects, named)
+      return missing.size == 1 ? "missing argument: #{missing[0]}" : "missing arguments: #{missing.join(", ")}" unless missing.empty?
+    end
+    nil
+  end
+
+  def self.named_reason_message(defs : Array(Def), given : Int32, named : Array(NamedArgumentType)?, written : Array(NamedArgumentType)?, objects : Int32) : String?
     return nil if defs.empty?
     kind = -1
     lists = [] of Array(String)
@@ -333,7 +345,7 @@ pub class CallError
       this_kind = -1
       # Without named arguments a def of another arity fails on that first (compute_call_error_reason, call_error.cr:843-846).
       return nil if named.nil? && arity_mismatch(d, given)
-      names = missing_names(d, given, written)
+      names = missing_names(d, objects, written)
       if !names.empty?
         this_kind = 0
       else

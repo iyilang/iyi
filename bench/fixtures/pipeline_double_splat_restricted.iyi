@@ -1,0 +1,112 @@
+import std/named_tuple
+import std/tuple
+
+# A restricted double splat: `**o : T` restricts each named argument it takes, and needs at least one; `**o : **T`
+# restricts them as a named tuple, also when there are none (hosted method_lookup.cr 359-445). Free variables of the
+# restriction are bound from the arguments, and overloads are ordered by the restriction.
+def ints(**o : Int32)
+  o
+end
+
+def numbers(**o : Number)
+  o
+end
+
+def floats(**o : Float64)
+  o
+end
+
+def either(**o : Int32 | String)
+  o
+end
+
+puts ints(a: 1, b: 2).inspect
+puts numbers(a: 1, b: 2.5).inspect
+puts floats(a: 1, b: 2.5).inspect
+puts either(a: 1, b: "x").inspect
+
+# Overloads that differ only in the double splat's restriction.
+def pick(**o : Int32)
+  "int"
+end
+
+def pick(**o : String)
+  "str"
+end
+
+puts pick(a: 1)
+puts pick(a: "x")
+
+# A restricted double splat is stricter than a bare one, and takes no call without named arguments.
+def rank(**o : Int32)
+  "restricted"
+end
+
+def rank(**o)
+  "plain"
+end
+
+puts rank(a: 1)
+puts rank(a: "x")
+puts rank
+
+# `**o : **T` restricts the whole tuple.
+def shaped(**o : **NamedTuple(a: Int32, b: String))
+  "shaped"
+end
+
+def shaped(**o)
+  "other"
+end
+
+puts shaped(a: 1, b: "x")
+puts shaped(b: "x", a: 1)
+puts shaped(a: 1)
+puts shaped
+
+# Free variables: `T` is the named tuple (`o` is typed from it), or each named argument's type.
+def tuple_of(**o : **T) forall T
+  o
+end
+
+def same(**o : T) forall T
+  puts T.to_s
+  o
+end
+
+puts tuple_of.inspect
+puts tuple_of(a: 1, b: "x").inspect
+puts same(a: 1, b: 2).inspect
+
+# `NamedTuple.new` is `new(**options : **T)` on the generic NamedTuple.
+puts NamedTuple.new.inspect
+puts NamedTuple.new(x: 10, y: 20).inspect
+
+class Box(T)
+  def initialize(@v : T)
+  end
+
+  def v
+    @v
+  end
+end
+
+puts Box.new(v: 1).v
+puts Box.new(2).v
+
+# The std named tuple's own methods: `merge(**other : **U)` reads `T.keys` and `U.keys` in a macro.
+puts({a: 1}.merge(b: 2).inspect)
+puts({a: 1, c: 3}.merge(a: 5).inspect)
+puts({a: 1}.reverse_merge(b: 2).inspect)
+
+# `Tuple.new(*args : *T)` is inferred the same way.
+puts Tuple.new(1, "a").inspect
+puts Tuple.new.inspect
+
+# A def that binds one free variable from a splat and another from a double splat.
+def both(*xs : *T, **o : **U) forall T, U
+  { {{ T.size }}, {{ U.size }}, xs, o }
+end
+
+puts both(1, "a", k: 1).inspect
+puts both.inspect

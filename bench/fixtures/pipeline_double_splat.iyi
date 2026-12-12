@@ -1,0 +1,126 @@
+# A double splat parameter collects the named arguments no parameter names into a named tuple, and a double splat at
+# the call expands a named tuple into named arguments (hosted default_arguments.cr 111-141, 212-224; call.cr 175-225).
+import std/named_tuple
+
+# `**opts` alone, with positional and defaulted parameters, with a splat, with named-only parameters after it.
+def gather(**opts)
+  opts
+end
+
+def with_positional(x, **opts)
+  {x, opts}
+end
+
+def with_default(x = 5, y = x * 2, **opts)
+  {x, y, opts}
+end
+
+def with_splat(a, *xs, k : Int32, **opts)
+  {a, xs, k, opts}
+end
+
+def count_only(**opts)
+  opts.size
+end
+
+puts gather.inspect
+puts gather(a: 1).inspect
+puts gather(b: "x", a: 1).inspect
+puts gather(a: 1).inspect
+puts with_positional(1).inspect
+puts with_positional(1, a: 2).inspect
+puts with_positional(x: 1, z: 2).inspect
+puts with_default.inspect
+puts with_default(7, a: 1).inspect
+puts with_default(y: 3, x: 8, q: 1).inspect
+puts with_splat(1, k: 2).inspect
+puts with_splat(1, 2, 3, k: 4, z: "q").inspect
+puts count_only
+puts count_only(a: 1, b: 2, c: 3)
+
+# The named arguments are passed in the order written; a parameter's own name takes it out of the tuple, and a
+# parameter's external name is the name a call writes.
+def note(n)
+  puts "n#{n}"
+  n
+end
+
+def by_name(a, b, **o)
+  {a, b, o}
+end
+
+def external(with a : Int32, to b : Int32, **opts)
+  {a, b, opts}
+end
+
+puts by_name(b: note(1), a: note(2), z: note(3)).inspect
+puts external(to: 5, with: 6, extra: 7).inspect
+
+# `**nt` at the call: the entries are named arguments, ahead of the ones written; the expression is evaluated once.
+def make
+  puts "make"
+  {a: 1, b: "x"}
+end
+
+nt = {a: 1, b: "x"}
+puts gather(**nt).inspect
+puts gather(**nt, c: 2).inspect
+puts gather(**make).inspect
+puts with_positional(**{x: 1, y: 2}).inspect
+puts by_name(**{b: 1, a: 10}).inspect
+puts with_splat(*{1, 2}, **{k: 3}, z: 4).inspect
+
+# Forwarding `*args, **opts` through a call and through `new`.
+def inner(a, b = 2, *rest, k : Int32 = 0, **opts)
+  {a, b, rest, k, opts}
+end
+
+def outer(*args, **opts)
+  inner(*args, **opts)
+end
+
+puts outer(1).inspect
+puts outer(1, 5, 6, 7, k: 9, z: 1).inspect
+
+class Foo
+  def initialize(@a : Int32, @b : String = "x")
+  end
+
+  def to_s(io)
+    io << @a << @b
+  end
+end
+
+def build(*args, **opts)
+  Foo.new(*args, **opts)
+end
+
+puts build(1)
+puts build(2, b: "y")
+puts build(a: 3, b: "z")
+
+# A generated `new` and `initialize` that take a double splat, on a class and on a struct.
+class Holder
+  def initialize(@x : Int32, **opts)
+    @n = 1
+  end
+
+  def n
+    @n
+  end
+end
+
+struct Bag
+  def initialize(**opts)
+    @n = 2
+  end
+
+  def n
+    @n
+  end
+end
+
+puts Holder.new(1, a: 2).n
+puts Holder.new(x: 3).n
+puts Bag.new(a: 1).n
+puts Bag.new.n

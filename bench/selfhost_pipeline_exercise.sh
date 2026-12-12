@@ -2100,6 +2100,186 @@ else
   host_limited "selfhost_pipeline: pipeline_with_yield's run checks need a host that runs the programs it builds"
 fi
 
+# Refusal group R, double splat: `**opts` collects the named arguments no parameter names into a named tuple, and `**nt`
+# at a call expands a named tuple into named arguments (hosted default_arguments.cr 111-141 and 212-224, call.cr 175-225,
+# method_lookup.cr 359-445). Parameters after a named splat, `super` with named arguments, and a splat expression that is
+# not a variable (evaluated once, hosted main_visitor.cr 1596-1603) go with it. The four run fixtures print as hosted's
+# build does; each mutation undoes one rule.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for ds in pipeline_double_splat pipeline_double_splat_restricted pipeline_named_super pipeline_splat_once; do
+    if closure_run_check "$WORK/tool$EXE" "$ds"; then
+      echo "  $ds runs as hosted's: $(tr '\n' ' ' < "$WORK/$ds.runcheck.typed.out" | cut -c1-120)"
+    else
+      echo "  FAIL: $ds does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a double splat takes the names a parameter claims too" \
+    "$REPO/src/compiler/semantic/default_arguments.iyi" \
+    $'Var.new(named_temps[named_i])) if param_index(rec_def, named.name) < 0' \
+    $'Var.new(named_temps[named_i])) if true' -- \
+    builds_mutation_check pipeline_double_splat "read before assignment to local variable" || status=1
+  prove_mutation "a double splat's named tuple is never assigned" \
+    "$REPO/src/compiler/semantic/default_arguments.iyi" \
+    $'      body << Assign.new(Var.new(dsplat.name).at(dsplat), NamedTupleLiteral.new(entries).at(dsplat)).at(dsplat)' \
+    $'      nil' -- \
+    builds_mutation_check pipeline_double_splat "read before assignment to local variable 'opts'" || status=1
+  prove_mutation "a def with a double splat is called as written, not expanded" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'elsif named || definition.splat_index || definition.double_splat || (node.args' \
+    $'elsif named || definition.splat_index || (node.args' -- \
+    builds_mutation_check pipeline_double_splat "read before assignment to local variable 'opts'" || status=1
+  prove_mutation "a named argument finds its parameter by the internal name" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'      return i if definition.args[i].external_name == name' \
+    $'      return i if definition.args[i].name == name' -- \
+    builds_mutation_check pipeline_double_splat "no overload matches 'external'" || status=1
+  prove_mutation "a double splat's entries are not the call's named arguments" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'      node.named_args = entries.empty? ? nil : entries' \
+    $'      nil' -- \
+    builds_mutation_check pipeline_double_splat "wrong number of arguments for 'with_positional'" || status=1
+  prove_mutation "a restricted double splat takes a named argument its restriction does not accept" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'              return MatchAttempt.none if restricted.nil?\n              value = restricted.as(Type)\n              exact = false if value != named_arg.type' \
+    $'              value = (restricted || value).as(Type)\n              exact = false if value != named_arg.type' -- \
+    closure_run_mutation_check pipeline_double_splat_restricted || status=1
+  prove_mutation "a restricted double splat takes a call with no named arguments" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'    return MatchAttempt.none if dsplat_restriction && !dsplat_collects && !found_unmatched' \
+    $'    nil' -- \
+    closure_run_mutation_check pipeline_double_splat_restricted || status=1
+  prove_mutation "a `**T` double splat takes any named tuple" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'      return MatchAttempt.none if collected_restricted.nil?' \
+    $'      collected_restricted = dsplat_tuple if collected_restricted.nil?' -- \
+    closure_run_mutation_check pipeline_double_splat_restricted || status=1
+  prove_mutation "a `**T` double splat binds no free variable before matching" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts)' \
+    $'        nil' -- \
+    builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
+  prove_mutation "a `**opts : T` double splat binds no free variable before matching" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'            elsif restriction = dsplat_restriction\n              unbound.clear\n              match_free.each { |name| unbound << name unless bound.has_key?(name) }\n              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)' \
+    $'            elsif restriction = dsplat_restriction\n              nil' -- \
+    builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
+  prove_mutation "a double splat's free variables are not bound in the body" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    $'    if !ts.nil? && !named.nil? && dsplat && dsplat.restriction' \
+    $'    if false && !ts.nil? && !named.nil? && dsplat && dsplat.restriction' -- \
+    builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
+  prove_mutation "a def's double splat is not read for the free variables of its body" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    if (definition.splat_index || definition.double_splat) && definition.free_vars' \
+    $'    if definition.splat_index && definition.free_vars' -- \
+    builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
+  prove_mutation "a named parameter binds no free variable of the class it constructs" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    $'    if !named.nil?\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' \
+    $'    if false\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' -- \
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'Box#initialize', v: Int32" || status=1
+  prove_mutation "overloads that differ in a double splat's restriction replace each other" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)' \
+    $'      nil' -- \
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'pick', a: Int32" || status=1
+  prove_mutation "a generic's new infers no type variables from named arguments" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    infer_class_vars = node.block_arg.nil?' \
+    $'    infer_class_vars = node.named_args.nil? && node.block_arg.nil?' -- \
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'NamedTuple.new'" || status=1
+  prove_mutation "Tuple.new infers its tuple" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'    return nil unless generic.splat_index.nil? || tuple' \
+    $'    return nil unless generic.splat_index.nil?' -- \
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'Tuple.new'" || status=1
+  prove_mutation "a macro's TypeNode has no keys" \
+    "$REPO/src/compiler/macros/methods.iyi" \
+    $'        if tn.sized && tn.name.starts_with?("NamedTuple(")' \
+    $'        if false' -- \
+    builds_mutation_check pipeline_double_splat_restricted "undefined method 'keys' for TypeNode" || status=1
+  prove_mutation "a splat expression that is not a variable is evaluated at each element" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'  def call_needs_splat_expansion?(node : Call) : Bool\n    node.args.each do |arg|' \
+    $'  def call_needs_splat_expansion?(node : Call) : Bool\n    return false if true\n    node.args.each do |arg|' -- \
+    closure_run_mutation_check pipeline_splat_once || status=1
+  prove_mutation "a super's named arguments take the overloads of every ancestor" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'        break if this_owner.nil? || found_owner.nil? || this_owner.object_id != found_owner.object_id' \
+    $'        nil' -- \
+    builds_mutation_check pipeline_named_super "super with named arguments that several overloads accept" || status=1
+  prove_mutation "a super in a def expanded for named arguments reads the expansion's name" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    current = current.origin || current unless current.nil?' \
+    $'    nil' -- \
+    builds_mutation_check pipeline_named_super "super with named arguments the parent's overloads do not match" || status=1
+else
+  host_limited "selfhost_pipeline: the double splat fixtures' run checks need a host that runs the programs it builds"
+fi
+# The refusals hosted gives a double splat or a named argument that matches nothing, in its sentence (call.cr 190-222,
+# call_error.cr 525-587 and 1003-1027 and 1879-1927).
+for pair in \
+  "pipeline_double_splat_not_tuple|argument to double splat must be a named tuple, not Int32" \
+  "pipeline_double_splat_union|double splatting a union (NamedTuple(a: Int32) | NamedTuple(b: Int32)) is not yet supported" \
+  "pipeline_double_splat_duplicate|duplicate key: a" \
+  "pipeline_named_missing|missing argument: b" \
+  "pipeline_named_extra|no parameter named 'c'" \
+  "pipeline_named_already|argument for parameter 'a' already specified" \
+  "pipeline_named_no_overload|no overload matches 'f', a: String" \
+  "pipeline_named_no_overload_splat|no overload matches 'f' with types , a: Int32, b: String" \
+  "pipeline_named_dsplat_covers|no overload matches 'f' with types , b: Int32" \
+  "pipeline_named_tail_missing|missing argument: k"; do
+  stem=${pair%%|*}
+  refusal=${pair#*|}
+  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
+     ! grep -Fq -- "$refusal" "$WORK/$stem.hosted.log"; then
+    echo "  FAIL: hosted does not refuse $stem with: $refusal"
+    cat "$WORK/$stem.hosted.log"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$stem" "$refusal"; then
+    echo "  $stem refused by both: $refusal"
+  else
+    echo "  FAIL: $stem is not refused with hosted's sentence: $refusal"
+    status=1
+  fi
+done
+prove_mutation "a call that leaves one parameter out is not told which" \
+  "$REPO/src/compiler/semantic/call_error.iyi" \
+  $'    if defs.size == 1 && (named || defs[0].splat_index)' \
+  $'    if false' -- \
+  refuses_with_mutation_check pipeline_named_missing "missing argument: b" || status=1
+prove_mutation "a named argument for a parameter the positional ones fill is not told so" \
+  "$REPO/src/compiler/semantic/call_error.iyi" \
+  $'            already << entry.name if found < given' \
+  $'            nil' -- \
+  refuses_with_mutation_check pipeline_named_already "argument for parameter 'a' already specified" || status=1
+prove_mutation "a named argument no parameter takes is not told so" \
+  "$REPO/src/compiler/semantic/call_error.iyi" \
+  $'          elsif d.double_splat.nil?\n            extra << entry.name' \
+  $'          elsif false\n            extra << entry.name' -- \
+  refuses_with_mutation_check pipeline_named_extra "no parameter named 'c'" || status=1
+prove_mutation "a parameter after a splat is missing from a call that gives the splat's arguments" \
+  "$REPO/src/compiler/semantic/call_error.iyi" \
+  $'    covered[splat.as(Int32)] = true if splat && given > splat.as(Int32)' \
+  $'    nil' -- \
+  refuses_with_mutation_check pipeline_named_tail_missing "missing argument: k" || status=1
+prove_mutation "the named arguments of a no-overload error are not named" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    named_list.each { |entry| text = text + ", #{entry.name}: #{entry.type.to_s}" }\n    text' \
+  $'    text' -- \
+  refuses_with_mutation_check pipeline_named_no_overload_splat "no overload matches 'f' with types , a: Int32, b: String" || status=1
+prove_mutation "a double splat is not a written argument in a no-overload error" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    written = !arg_types_strs.empty? || @double_splat_calls.includes?(call_node.object_id)' \
+  $'    written = !arg_types_strs.empty?' -- \
+  refuses_with_mutation_check pipeline_named_no_overload_splat "no overload matches 'f' with types , a: Int32, b: String" || status=1
+prove_mutation "a double splat counts as no written argument for the missing ones" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'@written_arg_counts[call_node.object_id]? || args.size)' \
+  $'args.size)' -- \
+  refuses_with_mutation_check pipeline_named_dsplat_covers "no overload matches 'f' with types , b: Int32" || status=1
+
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
 # one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence

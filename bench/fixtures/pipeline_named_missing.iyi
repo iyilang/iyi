@@ -1,0 +1,6 @@
+def f(a, b)
+  a + b
+end
+
+nt = {a: 1}
+puts f(**nt)

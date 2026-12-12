@@ -200,24 +200,20 @@ body_prove prove_mutation "a tuple restriction permits an empty splat" "$MAIN_VI
   "if !restriction.is_a?(Splat) && !(default_index >= 0 && default_index < splat_index)" \
   "if !(default_index >= 0 && default_index < splat_index)" -- bare_splat_bounds || status=1
 body_prove prove_mutation "a named argument survives splat expansion" "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  "        matching = rec_def.args[param_index(rec_def, named.name)]
-        new_args << Arg.new(matching.name, nil, copy_node(matching.restriction), named.name)" \
-  "        matching = rec_def.args[param_index(rec_def, named.name)]
-        nil" -- bare_splat_bounds || status=1
+  "          new_args << Arg.new(matching.name, nil, copy_node(matching.restriction), named.name)" \
+  "          nil" -- bare_splat_bounds || status=1
 body_prove prove_mutation "a splat expansion retains its call-site name" "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  '        new_name = "#{new_name}:#{named.name}"
-        matching = rec_def.args[param_index(rec_def, named.name)]' \
-  '        new_name = rec_def.name
-        matching = rec_def.args[param_index(rec_def, named.name)]' -- bare_splat_bounds || status=1
+  '        new_name = "#{new_name}:#{named.name}"' \
+  '        new_name = rec_def.name' -- bare_splat_bounds || status=1
 body_prove prove_mutation "a bare splat rejects excess positionals" "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  "    if rec_def.args[index].name.empty? && given > index" \
+  "    if index && rec_def.args[index.as(Int32)].name.empty? && given > splat_at" \
   "    if false" -- bare_splat_bounds || status=1
 body_prove prove_mutation "invalid or duplicate names are rejected" "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  "        if named_index < before || named_index == index || seen.includes?(named.name)" \
+  "        if named_index < before || named_index == splat_at || seen.includes?(named.name)" \
   "        if false" -- bare_splat_bounds || status=1
 body_prove prove_mutation "a supplied named parameter is not defaulted" "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  "      if k != index && !named_given?(named_args, rec_def.args[k].external_name)" \
-  "      if k != index" -- bare_splat_bounds || status=1
+  "      if k != splat_at && !named_given?(named_args, rec_def.args[k].external_name)" \
+  "      if k != splat_at" -- bare_splat_bounds || status=1
 restriction_scope_at_floor() {
   if ! "$IYI" build -o "$WORK_NATIVE/scope_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/scope_tool_build.log" 2>&1; then
     body_build_failed "$WORK/scope_tool_build.log"
@@ -705,13 +701,13 @@ body_prove prove_mutation "a dispatched call's def instance keeps its written de
   "$(printf '%s\n' '        # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).' '        instantiated_def.origin = original_def')" \
   '        nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a call's def instance keeps its written def" "$MAIN_VISITOR" \
-  "$(printf '%s\n' '        instantiated_def.origin = original_def' '        defaults_bind_splat(original_def, instantiated_def, node.args)')" \
-  '        defaults_bind_splat(original_def, instantiated_def, node.args)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+  "$(printf '%s\n' '        instantiated_def.origin = original_def' '        defaults_bind_splat(original_def, instantiated_def, node.args, node)')" \
+  '        defaults_bind_splat(original_def, instantiated_def, node.args, node)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def in a default-argument expansion asks the written def" "$MAIN_VISITOR" \
   '    enclosing = current.origin || current' \
   '    enclosing = current' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def matches the previous def with its named arguments and free variables" "$MAIN_VISITOR" \
-  '    match = previous_def_match(node, scope, previous)' \
+  '    match = signature_match(node, scope, previous)' \
   '    match = nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def in a def that redefined nothing is refused" "$MAIN_VISITOR" \
   '    previous = enclosing.previous' \

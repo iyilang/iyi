@@ -1,0 +1,30 @@
+# A splat or double splat whose expression is not a variable is evaluated once, before the call, in argument order
+# (hosted main_visitor.cr 1596-1603, replace_call_splats 1712-1750).
+def tup
+  puts "tup"
+  {1, 2}
+end
+
+def opt
+  puts "opt"
+  {c: 3}
+end
+
+def mark(n)
+  puts "mark#{n}"
+  n
+end
+
+def three(a, b, c)
+  a * 100 + b * 10 + c
+end
+
+def two(a, b)
+  a + b
+end
+
+puts two(*tup)
+puts three(*tup, c: mark(3))
+puts three(*tup, **opt)
+puts three(mark(1), *{2}, **opt)
+puts three(*{1}, *{2}, **opt)

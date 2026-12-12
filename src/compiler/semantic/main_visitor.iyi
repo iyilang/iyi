@@ -688,6 +688,9 @@ pub class MainVisitor < TypeNodeHost
   @double_splat_calls : Set(UInt64) = Set(UInt64).new
   # The named arguments a double splat stood for, which hosted's Call#named_args does not hold.
   @double_splat_entries : Set(UInt64) = Set(UInt64).new
+  # How many arguments a call wrote when a splat or double splat is among them: hosted's `a_def.match(args)` counts each
+  # of those as one object (call_error.cr:1896-1909).
+  @written_arg_counts : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
   # The calls whose receiver can gain types, in typing order (recalculate_subclass_calls).
   property subclass_call_sites : Array(SubclassCallSite) = [] of SubclassCallSite
   property current_def : Def?
@@ -6333,7 +6336,7 @@ pub class MainVisitor < TypeNodeHost
     compatible = candidates.select { |d| CallMatch.yields?(d) == !call_node.block.nil? }
     # Hosted checks the names a call misses, adds or repeats before the number of arguments (call_error.cr:443-445).
     if named.nil? || named.empty? || call_named_types(call_node)
-      if reason = CallError.named_arguments_message(compatible, args.size, call_named_types(call_node), written_named_types(call_node))
+      if reason = CallError.named_arguments_message(compatible, args.size, call_named_types(call_node), written_named_types(call_node), @written_arg_counts[call_node.object_id]? || args.size)
         refuse_call(call_node, reason)
         return nil
       end
@@ -7198,13 +7201,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if call_arg_types.size == args.size
       if free_types = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program))
-        unless free_types.empty?
-          if earlier = @def_free_types[target_def]?
-            free_types.each { |name, bound_type| earlier[name] = bound_type }
-          else
-            @def_free_types[target_def] = free_types
-          end
-        end
+        @def_free_types[target_def] = free_types unless free_types.empty?
       end
     end
     # Hosted match_block_arg (call.cr:1255-1274) looks a block parameter's input types up at every call with a block,
@@ -8671,13 +8668,6 @@ pub class MainVisitor < TypeNodeHost
       return nil if arg_type.nil?
       ordered << arg_type.as(Type)
     end
-    # A NamedTuple's or Tuple's one type variable stands for the whole tuple (`**options : **T`, `*args : *T`), which is the instance.
-    if generic.as(GenericClassType).full_name == "NamedTuple" && ordered.size == 1 && ordered[0].is_a?(NamedTupleInstanceType)
-      return type_node_metaclass(ordered[0])
-    end
-    if generic.as(GenericClassType).full_name == "Tuple" && ordered.size == 1 && ordered[0].is_a?(TupleInstanceType)
-      return type_node_metaclass(ordered[0])
-    end
     type_node_metaclass(ts.instantiate_type(generic.as(GenericClassType), ordered))
   end
 
@@ -8743,6 +8733,7 @@ pub class MainVisitor < TypeNodeHost
   # False when the splat refuses the call.
   def expand_call_splats(node : Call) : Bool
     return true unless node.args.any? { |arg| arg.is_a?(Splat) || arg.is_a?(DoubleSplat) }
+    @written_arg_counts[node.object_id] = node.args.size
     expanded = [] of ASTNode
     named_entries : Array(NamedArgument)? = nil
     node.args.each do |arg|

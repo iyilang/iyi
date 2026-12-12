@@ -454,9 +454,11 @@ body_prove prove_mutation "a top-level block's protected call is refused in the 
 body_prove prove_mutation "a unit's top-level block is inside the unit" "$MAIN_VISITOR" \
   '      @scope = owner.scope' \
   '      @scope = owner.scope || @scope' -- visibility_at_expected bodies_visibility_unit/top_block.iyi || status=1
+# Since 9d57204b5 a module metaclass's own to_s spells `M:Module`, so label(owner) == owner.to_s here
+# (the <Program> case label adds is the protected proof below's); name the owner by its instance type instead.
 body_prove prove_mutation "a private def's owner is named as hosted names it" "$MAIN_VISITOR" \
   "      return refuse(node, \"private method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}\")" \
-  "      return refuse(node, \"private method '#{definition.name}' called for #{owner.to_s}\")" -- visibility_at_expected bodies_visibility_private_module_method.iyi || status=1
+  "      return refuse(node, \"private method '#{definition.name}' called for #{visibility_instance_type(owner)}\")" -- visibility_at_expected bodies_visibility_private_module_method.iyi || status=1
 body_prove prove_mutation "a protected def's owner is named as hosted names it" "$MAIN_VISITOR" \
   "      return refuse(node, \"protected method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}\")" \
   "      return refuse(node, \"protected method '#{definition.name}' called for #{owner.to_s}\")" -- visibility_at_expected bodies_visibility_protected_program.iyi || status=1

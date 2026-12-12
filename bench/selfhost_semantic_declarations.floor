@@ -96,7 +96,7 @@ src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 12
 src/compiler/lower/call.iyi 82
-src/compiler/lower/cast.iyi 50
+src/compiler/lower/cast.iyi 51
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
@@ -114,7 +114,7 @@ src/compiler/lower/instance_var.iyi 18
 src/compiler/lower/layouts.iyi 22
 src/compiler/lower/locals.iyi 17
 # file shrank: the file holds 61 declarations and every one agrees; this row was 62 while the file held more
-src/compiler/lower/lower.iyi 65
+src/compiler/lower/lower.iyi 67
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 19
 src/compiler/lower/preempt.iyi 56
@@ -215,19 +215,19 @@ src/compiler/semantic/instance_vars.iyi 95
 src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 733
-src/compiler/semantic/match.iyi 64
+src/compiler/semantic/main_visitor.iyi 742
+src/compiler/semantic/match.iyi 67
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 33
 src/compiler/semantic/new.iyi 17
 src/compiler/semantic/normalizer.iyi 69
 src/compiler/semantic/recursive_struct_checker.iyi 11
-src/compiler/semantic/restrictions.iyi 55
+src/compiler/semantic/restrictions.iyi 57
 src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 264
-src/compiler/semantic/top_level.iyi 979
+src/compiler/semantic/top_level.iyi 1026
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197
@@ -271,7 +271,7 @@ src/compiler/types/rendering.iyi 9
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 20
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 294
+src/compiler/types/types.iyi 298
 src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 108
 src/iyi/atomic.iyi 11

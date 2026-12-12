@@ -1,0 +1,26 @@
+# A with ... yield whose scope is a module type with two including types: hosted itself fails
+# (call.cr:622); the port refuses it by name.
+module TcWyMod
+  def v : String
+    "m"
+  end
+end
+
+class TcWyMx
+  include TcWyMod
+end
+
+class TcWyMy
+  include TcWyMod
+
+  def v : String
+    "y"
+  end
+end
+
+def tc_wy_mod(m : TcWyMod, &) : String
+  with m yield
+end
+
+ms = [TcWyMx.new, TcWyMy.new] of TcWyMod
+ms.each { |m| puts tc_wy_mod(m) { v } }

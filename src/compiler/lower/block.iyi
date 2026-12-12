@@ -17,8 +17,11 @@ module compiler/lower/block
 # a phi that merges (`branch_to_phi`); and a block or yield whose type is NoReturn, whose phi is a
 # `NoReturnPhi` (hosted `Phi#add` with a NoReturn node type: every value is `unreachable`).
 # Refused by name, at the yield that reaches them: a splat, a tuple unpacked into several block
-# arguments, a block with a splat argument, a yield with a scope (`with ... yield`), and a yield with no
-# block in scope.
+# arguments, a block with a splat argument, and a yield with no block in scope.
+#
+# A yield with a scope (`with <scope> yield`, hosted codegen.cr visit(Yield) node_scope) evaluates the scope before
+# its expressions into the block context's `%scope`, the receiver of the block's calls the scope answers (typing
+# expanded each to `%scope.name(args)`); a struct scope is its own address, so the block's calls can change it.
 #
 # The AST `Block` is written in full: inside this module the name `Block` means the module.
 
@@ -26,8 +29,8 @@ import compiler/syntax/ast::{ASTNode, Splat, Yield}
 import compiler/ir/values::{Value}
 import compiler/ir/types::{IrType}
 import compiler/lower/cast::{assign, union_temp, upcast}
-import compiler/lower/context::{BranchPhi, Lowerer, LowerContext, LowerVar}
-import compiler/lower/fun::{block_ended?, visit_node}
+import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerContext, LowerVar}
+import compiler/lower/fun::{block_ended?, visit_node, visit_node_address}
 import compiler/lower/helpers::{enter_block_marks, llvm_nil}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
@@ -38,6 +41,7 @@ import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{TupleInstanceType}
 import compiler/lower/locals::{reset_nilable_locals}
 import compiler/lower/closure::{allocate_closure}
+import compiler/lower/instance_var::{self_by_pointer?}
 
 # The phi of a branch whose value never arrives: a block call or a yield whose type is NoReturn. The
 # hosted `Phi#add` with a NoReturn node type (phi.cr:40-55) emits `unreachable` for every value added, and
@@ -56,6 +60,10 @@ impl BranchPhi for NoReturnPhi
 
   def semantic_join_type : Type?
     nil
+  end
+
+  def merges_address : Bool
+    false
   end
 end
 
@@ -91,6 +99,9 @@ end
 # whose type is NoReturn never yields a value: its body is followed by `unreachable`, and so is the
 # yield.
 pub def lower_yield(low : Lowerer, node : Yield) : Nil
+  # The yield's address is wanted (an inlined body lowered for its address: codegen_call_with_block): the block body
+  # is lowered for its address too, as hosted's yield leaves the block's `@last`.
+  yield_address = low.address_node == node.object_id
   frame = low.current_context
   blk = frame.block_node
   if blk.nil?
@@ -100,9 +111,6 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   caller = frame.block_context
   if caller.nil?
     raise "BUG: a yield's frame has no block context (hosted codegen.cr: visit(Yield))"
-  end
-  unless node.scope.nil?
-    pending_visit_node("yield with a scope (hosted codegen.cr: visit(Yield), node_scope)")
   end
   unless block.splat_index.nil?
     pending_visit_node("a block with a splat argument (hosted codegen.cr: visit(Yield), splat_index)")
@@ -115,6 +123,35 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
     low.context = caller
     allocate_closure(low, own, caller.closure_parent_context)
     low.context = frame
+  end
+  if sc = node.scope
+    st_opt = low.analysed.type_of?(sc)
+    raise "BUG: the analysed program has no type for a with ... yield's scope" if st_opt.nil?
+    st = st_opt.as(Type)
+    if self_by_pointer?(st)
+      # Hosted keeps the scope's own address (`LLVMVar.new(@last, node_scope.type)`, codegen.cr visit(Yield)), so a
+      # struct scope's mutating calls in the block change the scope itself, as a struct receiver's do (struct_address).
+      address = low.body_visitor.as(BodyVisit).struct_receiver(low, sc, st)
+      if block_ended?(low)
+        low.last = nil
+        return
+      end
+      caller.vars["%scope"] = LowerVar.new(address, st, false)
+    else
+      wants_scope = low.needs_value
+      low.needs_value = true
+      visit_node(low, sc)
+      low.needs_value = wants_scope
+      if block_ended?(low)
+        low.last = nil
+        return
+      end
+      sv = low.last
+      raise "BUG: a with ... yield's scope left no value (hosted codegen.cr: visit(Yield), request_value(node_scope))" if sv.nil?
+      scope_var = LowerVar.new(low.alloca(low.typer.llvm_type(st), "scope"), st, false)
+      caller.vars["%scope"] = scope_var
+      store_local(low, scope_var, st, sv.as(Value))
+    end
   end
 
   wants = low.needs_value
@@ -164,6 +201,8 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
     merge = passed_by_value?(bt.as(Type)) ? low.module.types.ptr(0) : low.typer.llvm_type(bt.as(Type))
   end
   phi = LowerPhi.new(wants && !noreturn, merge, join)
+  # A `next` value joins the yield's value: lowered for its address when the yield's is wanted.
+  phi.address_wanted = yield_address && wants
 
   # The hosted `with_cloned_context(block_context)`: the body's context shares the block context's
   # variables and its return; `break` is the call's value, `next` is this yield's phi.
@@ -202,7 +241,11 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   reset_nilable_locals(low)
   # Inside a call's inline on an MSVC target, the block's body is a step of the walk at its first `yield` only.
   entered = enter_block_marks(low, block.object_id)
-  visit_node(low, block.body)
+  if yield_address && wants
+    visit_node_address(low, block.body)
+  else
+    visit_node(low, block.body)
+  end
   low.mark_steps.pop if entered
   if noreturn
     unless block_ended?(low)
@@ -241,7 +284,11 @@ pub def branch_to_phi(low : Lowerer, phi : BranchPhi, exp : ASTNode?, target : A
   if e = exp
     wants = low.needs_value
     low.needs_value = true
-    visit_node(low, e)
+    if phi.merges_address
+      visit_node_address(low, e)
+    else
+      visit_node(low, e)
+    end
     low.needs_value = wants
     v = low.last
     raise "BUG: a branch's expression left no value (hosted codegen.cr: accept_control_expression)" if v.nil?

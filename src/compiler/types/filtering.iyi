@@ -4,59 +4,73 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode}
 import compiler/syntax/token
 import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type, UnionType, VoidType}
-import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/unification::{TypeUnification}
 
 pub class TypeFiltering
+  # Hosted filter_by_responds_to (types.cr): a type with the method, in itself or an ancestor (has_def?), keeps
+  # itself; a union keeps its members that answer, joined without merging them into a parent
+  # (type_merge_union_of); a virtual type keeps itself when its base answers, and otherwise the topmost subclasses
+  # that answer, each in its virtual form (VirtualTypeLookup#filter_by_responds_to).
   def self.filter_by_responds_to(program : SemanticProgram, type : Type, name : String) : Type?
     if type.is_a?(UnionType)
-      u = type.as(UnionType)
       filtered = [] of Type
-      i = 0
-      while i < u.union_types.size
-        f = filter_by_responds_to(program, u.union_types[i], name)
-        if f
-          filtered << f
+      type.as(UnionType).union_types.each do |member|
+        if kept = filter_by_responds_to(program, member, name)
+          filtered << kept
         end
-        i = i + 1
       end
       return nil if filtered.empty?
-      return TypeMerge.merge_all(program, filtered)
-    end
-
-    if type.is_a?(ModuleType)
-      mt = type.as(ModuleType)
-      if mt.defs[name]?
-        return type
-      end
-      i = 0
-      while i < mt.parents.size
-        p = mt.parents[i]
-        if p.is_a?(ModuleType) && p.as(ModuleType).defs[name]?
-          return type
-        end
-        i = i + 1
-      end
-      return nil
+      return TypeUnification.union_of(program, TypeMerge.compact_types(program, filtered))
     end
 
     if type.is_a?(VirtualType)
-      vt = type.as(VirtualType)
-      base = vt.base_type
-      if base.is_a?(ModuleType) && base.as(ModuleType).defs[name]?
-        return type
-      end
-      sub_res = [] of Type
-      vt.subtypes.each do |st|
-        if filter_by_responds_to(program, st, name)
-          sub_res << st
-        end
-      end
-      return nil if sub_res.empty?
-      return TypeMerge.merge_all(program, sub_res)
+      base = type.as(VirtualType).base_type
+      return type if has_def?(base, name)
+      answering = [] of Type
+      collect_answering(base, name, answering)
+      return nil if answering.empty?
+      return TypeUnification.union_of(program, TypeMerge.compact_types(program, answering))
     end
 
+    return type if has_def?(type, name)
     nil
+  end
+
+  # Hosted Type#has_def? (types.cr:622): the type's own defs or one of its parents' (superclasses and included
+  # modules), as call lookup walks them. A generic instance answers with its generic's defs (hosted delegates
+  # `defs` to @generic_type) and its own resolved parents.
+  def self.has_def?(type : Type, name : String) : Bool
+    if type.is_a?(GenericInstanceType)
+      gi = type.as(GenericInstanceType)
+      generic = gi.generic_type
+      return true if generic.is_a?(ModuleType) && generic.as(ModuleType).defs[name]?
+      return gi.parents.any? { |parent| has_def?(parent, name) }
+    end
+    return false unless type.is_a?(ModuleType)
+    mt = type.as(ModuleType)
+    return true if mt.defs[name]?
+    mt.parents.any? { |parent| has_def?(parent, name) }
+  end
+
+  # Hosted collect_filtered_by_responds_to (types.cr:3795): below a base that does not answer, each subclass that
+  # answers is kept virtual and its own subclasses are not visited; one that does not answer, is a generic type
+  # (whose instances are subclasses too) or is unbound (`GA(T)`, the superclass written by `GB(T) < GA(T)`) is
+  # searched below.
+  def self.collect_answering(type : Type, name : String, answering : Array(Type)) : Nil
+    subclasses_of(type).each do |sub|
+      if !sub.is_a?(GenericClassType) && !TypeQueries.unbound?(sub) && has_def?(sub, name)
+        answering << TypeQueries.virtual_type(sub)
+        next
+      end
+      collect_answering(sub, name, answering)
+    end
+  end
+
+  def self.subclasses_of(type : Type) : Array(Type)
+    return type.as(ClassType).subclasses if type.is_a?(ClassType)
+    return type.as(GenericClassInstanceType).subclasses if type.is_a?(GenericClassInstanceType)
+    [] of Type
   end
 end

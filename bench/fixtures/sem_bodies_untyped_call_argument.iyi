@@ -1,6 +1,10 @@
 class CensusParent
-  def compute(&) : Int32
-    yield 7
+  def compute : Int32
+    7
+  end
+
+  def self.seed : Int32
+    7
   end
 end
 
@@ -9,9 +13,13 @@ class CensusDerived < CensusParent
     value
   end
 
+  # A class method's super is refused by name, so its call has no type.
+  def self.seed
+    super
+  end
+
   def compute : Int32
-    blk = ->(value : Int32) { value }
-    fresh = super(&blk)
+    fresh = CensusDerived.seed
     self.consume(fresh)
     self.consume(value: fresh)
   end

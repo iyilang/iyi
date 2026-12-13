@@ -1076,4 +1076,60 @@ owner_mutant_at_expected() {
 body_prove prove_mutation "program defs use their declared owner" "$MAIN_VISITOR" \
   "        instance_owner = declared_owner if declared_owner.is_a?(SemanticProgram)" \
   "        instance_owner = rec_type if declared_owner.is_a?(SemanticProgram)" -- owner_mutant_at_expected || status=1
+
+# A bare generic written as an ivar's type refuses as hosted's does, in each shape: a field
+# declaration, a union member of one, a generic module field, and an `@ivar : T` initialize
+# argument (alone, in a union, used, and in a struct). The instantiated spelling builds and
+# runs as hosted's does.
+bare_ivar_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/bare_ivar_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/bare_ivar_build.log" 2>&1 || { body_build_failed "$WORK/bare_ivar_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/bare_ivar_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local name message row fixture rc
+  for row in \
+    "field:can't declare variable of generic non-instantiated type Box(T)" \
+    "field_union:can't use Box(T) in unions yet, use a more specific type" \
+    "field_module:can't use Greet(T) as the type of an instance variable yet, use a more specific type" \
+    "init:can't infer the type of instance variable '@b' of Holder" \
+    "init_union:can't use Box(T) in unions yet, use a more specific type" \
+    "init_used:can't infer the type of instance variable '@b' of Holder" \
+    "struct_init:can't infer the type of instance variable '@b' of Holder"; do
+    name="${row%%:*}"
+    message="${row#*:}"
+    fixture="$REPO/bench/fixtures/bodies_bare_ivar_$name.iyi"
+    if "$IYI" build --no-codegen "$(native_path "$fixture")" > "$WORK/bare_ivar_$name.hosted.err" 2>&1 ||
+       ! grep -Fq "Error: $message" "$WORK/bare_ivar_$name.hosted.err"; then
+      echo "INVALID PROOF: hosted did not refuse bodies_bare_ivar_$name with \"$message\"" >&9
+      cat "$WORK/bare_ivar_$name.hosted.err" >&9
+      return 2
+    fi
+    rc=0
+    "$WORK/bare_ivar_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/bare_ivar_$name.port$EXE" --pipeline typed --prelude > "$WORK/bare_ivar_$name.port.out" 2> "$WORK/bare_ivar_$name.port.err" || rc=$?
+    if ! expected_refusal "$rc" "$WORK/bare_ivar_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
+      echo "decisive: the port did not refuse bodies_bare_ivar_$name as hosted does (exit $rc)"
+      return 1
+    fi
+  done
+  fixture="$REPO/bench/fixtures/bodies_bare_ivar_ok.iyi"
+  "$IYI" run "$(native_path "$fixture")" > "$WORK/bare_ivar_ok.hosted.out" 2> "$WORK/bare_ivar_ok.hosted.err" || { echo "INVALID PROOF: hosted did not run bodies_bare_ivar_ok" >&9; cat "$WORK/bare_ivar_ok.hosted.err" >&9; return 2; }
+  rc=0
+  "$WORK/bare_ivar_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/bare_ivar_ok.port$EXE" --pipeline typed --prelude > "$WORK/bare_ivar_ok.port.out" 2> "$WORK/bare_ivar_ok.port.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "decisive: the port refused bodies_bare_ivar_ok (exit $rc)"
+    return 1
+  fi
+  "$WORK_NATIVE/bare_ivar_ok.port$EXE" > "$WORK/bare_ivar_ok.port.run" 2>&1 || { echo "decisive: the port's bodies_bare_ivar_ok did not run"; return 1; }
+  if ! cmp -s "$WORK/bare_ivar_ok.hosted.out" "$WORK/bare_ivar_ok.port.run"; then
+    echo "decisive: bodies_bare_ivar_ok prints differently"
+    return 1
+  fi
+}
+body_prove prove_mutation "a bare generic field type is not refused" "$MAIN_VISITOR" \
+  " || node.var.is_a?(InstanceVar))" \
+  ")" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a bare generic initialize argument is not refused" "$MAIN_VISITOR" \
+  "      if restriction_node = param.restriction" \
+  "      if false && (restriction_node = param.restriction)" -- bare_ivar_at_expected || status=1
 bodies_verdict

@@ -8,6 +8,7 @@
 # 42874/38380 at t9-batch2 2a902dc3a (tmac RAISE): genmod-virtual-call, macro-methods and group-d on t9-gapd.
 # 42879/38385, parse 5108/4395 with #321 at its train9 merge (darwin-target table, measured on Linux): the parser fix adds five defs.
 # 43092/38586 at module-dispatch (tmac RAISE): subtype_of? completed-answer memoization; compile_native reached/typed +213, lowered +201 vs 42879/38385.
+# 43099/38593 at module-dispatch bare-ivar refusal (Linux §6 spot): the ivar-param assign scan and its helper add seven defs.
 hello 984 984 801 801
 parse 5108 5108 4395 4395
-compile_native 43092 43092 38586 38586
+compile_native 43099 43099 38593 38593

@@ -3371,8 +3371,10 @@ pub class MainVisitor < TypeNodeHost
     decl_type = @program.remove_alias(decl_found.as(Type))
     # Hosted visit(node : DeclaredVar): a bare generic (a Path, written without type arguments) can't be
     # a variable's type — a generic class refuses outright, a generic module "yet". `Box(T)` written out
-    # is a Generic node, not a Path, and stays allowed inside the generic's own defs.
-    if node.declared_type.is_a?(Path) && (node.var.is_a?(Var) || node.var.is_a?(ClassVar))
+    # is a Generic node, not a Path, and stays allowed inside the generic's own defs. An ivar declared in
+    # the class body is such a variable; an `@ivar : T` initialize argument names its type by guess and is
+    # refused in type_method_body_in_file, where the def is first typed.
+    if node.declared_type.is_a?(Path) && (node.var.is_a?(Var) || node.var.is_a?(ClassVar) || node.var.is_a?(InstanceVar))
       bare : Type? = nil
       if decl_type.is_a?(GenericClassType) || decl_type.is_a?(GenericModuleType)
         bare = decl_type
@@ -3385,7 +3387,10 @@ pub class MainVisitor < TypeNodeHost
         if bare.is_a?(GenericClassType)
           return refuse(node, "can't declare variable of generic non-instantiated type #{bare.to_s}")
         end
-        return refuse(node, "can't use #{bare.to_s} as the type of a variable yet, use a more specific type")
+        kind = "a variable"
+        kind = "a class variable" if node.var.is_a?(ClassVar)
+        kind = "an instance variable" if node.var.is_a?(InstanceVar)
+        return refuse(node, "can't use #{bare.to_s} as the type of #{kind} yet, use a more specific type")
       end
     end
     # A bare generic as a union member of a declared type (`u : Greet | Nil`) refuses the same way in
@@ -7182,6 +7187,18 @@ pub class MainVisitor < TypeNodeHost
     declared
   end
 
+  # The ivar (or class variable) `stmt` assigns the parameter `name` to, as written by the parser for
+  # an `@ivar : T` parameter and as a user writes it (`@ivar = param`): the variable's name, or nil.
+  def param_ivar_assign?(stmt : ASTNode, name : String) : String?
+    return nil unless stmt.is_a?(Assign)
+    asgn = stmt.as(Assign)
+    return nil unless asgn.value.is_a?(Var) && asgn.value.as(Var).name == name
+    target = asgn.target
+    return "@#{name}" if target.is_a?(InstanceVar) && target.as(InstanceVar).name == "@#{name}"
+    return "@@#{name}" if target.is_a?(ClassVar) && target.as(ClassVar).name == "@@#{name}"
+    nil
+  end
+
   def type_method_body_in_file(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode?, cache_key : String?, writer_type : ModuleType, call_node : Call?, retyping : Bool) : Type?
     # Hosted call.cr binds the match's free variables from the call arguments,
     # including for primitive and recursive definitions with no body to visit.
@@ -7616,6 +7633,78 @@ pub class MainVisitor < TypeNodeHost
     while i < target_def.args.size
       param = target_def.args[i]
       param_type : Type? = nil
+      # Hosted: an `@ivar : T` parameter (and an `@ivar = param` in the body) declares the ivar by
+      # guess from the parameter's restriction, and a bare generic restriction — alone or as a union
+      # member — names no storable type, so the ivar is left with none: alone it refuses as
+      # can't-infer, in a union as a union member. The parser strips the `@` from the parameter's
+      # name and writes the assignment into the body, so that assignment is what marks the parameter
+      # an ivar's. Checked where the def is first typed, so a def nothing calls stays as hosted's does.
+      if restriction_node = param.restriction
+        bare_union_member : ASTNode? = nil
+        bare_union_type : Type? = nil
+        bare_plain = false
+        if restriction_node.is_a?(Union)
+          restriction_node.as(Union).types.each do |member_node|
+            next unless member_node.is_a?(Path)
+            member_type = lookup_declared?(member_node, rec_type)
+            next if member_type.nil?
+            mt = member_type.as(Type)
+            if mt.is_a?(GenericClassType) || mt.is_a?(GenericModuleType)
+              bare_union_member = member_node
+              bare_union_type = mt
+              break
+            elsif mt.is_a?(GenericModuleInstanceType) && TypeQueries.unbound?(mt)
+              bare_union_member = member_node
+              bare_union_type = mt.as(GenericModuleInstanceType).generic_type
+              break
+            elsif mt.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(mt)
+              bare_union_member = member_node
+              bare_union_type = mt.as(GenericClassInstanceType).generic_type
+              break
+            end
+          end
+        elsif restriction_node.is_a?(Path)
+          declared = lookup_declared?(restriction_node, rec_type)
+          if declared
+            dt = declared.as(Type)
+            bare_plain = dt.is_a?(GenericClassType) || dt.is_a?(GenericModuleType) ||
+                         (dt.is_a?(GenericModuleInstanceType) && TypeQueries.unbound?(dt)) ||
+                         (dt.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(dt))
+          end
+        end
+        if bare_union_member || bare_plain
+          assigned_name : String? = nil
+          if body_node = target_def.body
+            if body_node.is_a?(Expressions)
+              body_node.as(Expressions).expressions.each do |stmt|
+                if (found = param_ivar_assign?(stmt, param.name))
+                  assigned_name = found
+                  break
+                end
+              end
+            elsif (found = param_ivar_assign?(body_node, param.name))
+              assigned_name = found
+            end
+          end
+          if assigned_name
+            if (member_node = bare_union_member) && (bt = bare_union_type)
+              refuse(member_node, "can't use #{bt.to_s} in unions yet, use a more specific type")
+            else
+              owner_type : Type = rec_type
+              owner_type = owner_type.as(MetaclassType).instance_type if owner_type.is_a?(MetaclassType)
+              owner_type = owner_type.as(VirtualType).base_type if owner_type.is_a?(VirtualType)
+              unless owner_type.is_a?(SemanticProgram)
+                if assigned_name.starts_with?("@@")
+                  owner_type = owner_type.as(GenericInstanceType).generic_type if owner_type.is_a?(GenericInstanceType)
+                  refuse(param, "can't infer the type of class variable '#{assigned_name}' of #{owner_type.full_name}")
+                else
+                  refuse(param, "can't infer the type of instance variable '#{assigned_name}' of #{owner_type.full_name}")
+                end
+              end
+            end
+          end
+        end
+      end
       splat_index = target_def.splat_index
       if splat_index && i == splat_index.as(Int32)
         # Hosted call.cr binds the splat local to a tuple, including the empty tuple.

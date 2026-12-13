@@ -281,11 +281,16 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
-      - uses: jwaldrip/stoop@f2ab95ad580f942b5666125c54469ccce980796d # v0.6.1
+      - uses: jwaldrip/stoop@18675ba8d5c6f29be23dd136a32773e4dba2e777 # v0.13.1
         with:
           scope: format
-      # The formatter reads tracked source and the bootstrap compiler without network access.
-      - run: stoop run -- make format check=1
+      - run: make format check=1
+        shell: stoop sh {0}
+        env:
+          # The downloaded compiler and git's file list are outside the source trace.
+          STOOP_PROBE: |
+            git hash-object .build/crystal
+            git ls-files -z --cached --others --exclude-standard '*.cr' '*.iyi' | git hash-object --stdin
 
   iyi-tests:
     needs: [plan, build]
@@ -305,12 +310,23 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
-      - uses: jwaldrip/stoop@f2ab95ad580f942b5666125c54469ccce980796d # v0.6.1
+      - uses: jwaldrip/stoop@18675ba8d5c6f29be23dd136a32773e4dba2e777 # v0.13.1
         with:
           scope: iyi-tests
-      - run: stoop run -- make -o .build/crystal iyi
-      - run: stoop run -- python3 bench/test_ledger.py
-      - run: stoop run -- ./bin/iyi test test/
+      - run: make -o .build/crystal iyi
+        shell: stoop sh {0}
+        env:
+          # The build embeds the commit and its timestamp and uses the downloaded compiler.
+          STOOP_PROBE: |
+            git rev-parse HEAD
+            git hash-object .build/crystal
+      - run: python3 bench/test_ledger.py
+        shell: stoop sh {0}
+      - run: ./bin/iyi test test/
+        shell: stoop sh {0}
+        env:
+          # The compiler that executes the tests is an untracked build output.
+          STOOP_PROBE: git hash-object .build/iyi
 
   iyi:
     needs: [plan, build]
@@ -369,10 +385,6 @@ jobs:
         run: |
           python3 bench/std_docs.py --self-test
           python3 bench/std_docs.py
-      - name: iyi's own tests, in iyi
-        run: |
-          python3 bench/test_ledger.py
-          ./bin/iyi test test/
 
       # Stale tests are a separate proof, not an assertion over YAML. The
       # acceptance suite includes the local rows; stale-fresh below owns the

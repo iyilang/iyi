@@ -301,6 +301,9 @@ for module, driver in [
     expected = fast_jobs | driver_jobs
     check(f"std {module}: a module selects its exercise's jobs and the fast tier",
           selected == expected, f"{reason}: got {sorted(selected)}, expected {sorted(expected)}; {driver_reason}")
+reason, selected = planned("bench/std_docs.py")
+check("the documentation checker selects the job that runs its examples, not the language tests",
+      "iyi" in selected and "iyi-tests" not in selected, f"{reason}: {sorted(selected)}")
 reason, selected = planned("src/std/list.iyi")
 check("std list: a module without its own driver selects only the fast tier",
       not (ROOT / "bench" / "std_list_exercise.sh").is_file() and selected == fast_jobs,
@@ -324,21 +327,29 @@ check("A11: the hosted compiler job no longer runs the three tree checks",
 check("A12: docs runs both compiler-independent tree checks",
       all(re.search(rf"^\s*run:\s*python3\s+bench/{name}\s*$", docs_steps, re.M)
           for name in (r"gates_reachable\.py", r"language_is_named\.py")))
+
+
+def stoop_steps(text, commands):
+    # Dependabot bumps the action. Require a commit pin, not a second copy of it.
+    pin = re.search(r"^      - uses: jwaldrip/stoop@[0-9a-f]{40} # v\d+\.\d+\.\d+$", text, re.M)
+    if not pin:
+        return False
+    wrapped = re.findall(r"^      - run: (.+)\n        shell: stoop sh \{0\}$", text[pin.end():], re.M)
+    return wrapped == commands
+
+
 format_steps = planner.code(actual_jobs["format"]["text"])
 check("format is planned, required by the result, and runs the pinned stoop action after build",
       "format" in fast_jobs and "format" in actual_jobs["result"]["needs"]
       and actual_jobs["format"]["needs"] == ["plan", "build"]
       and "permissions: {contents: read, id-token: write}" in format_steps
-      and "jwaldrip/stoop@f2ab95ad580f942b5666125c54469ccce980796d" in format_steps
-      and "stoop run -- make format check=1" in format_steps)
+      and stoop_steps(format_steps, ["make format check=1"]))
 tests_steps = planner.code(actual_jobs["iyi-tests"]["text"])
 check("iyi-tests is required by the result and runs the ledger and the tests under the pinned stoop action",
       "iyi-tests" in actual_jobs["result"]["needs"]
       and actual_jobs["iyi-tests"]["needs"] == ["plan", "build"]
       and "permissions: {contents: read, id-token: write}" in tests_steps
-      and "jwaldrip/stoop@f2ab95ad580f942b5666125c54469ccce980796d" in tests_steps
-      and all(f"stoop run -- {command}" in tests_steps
-              for command in ("make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"))
+      and stoop_steps(tests_steps, ["make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"])
       and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
 check("a release waits for the formatter and iyi's own tests, which ran in the iyi job before they moved",
       {"iyi", "format", "iyi-tests"} <= set(actual_jobs["release"]["needs"]), str(actual_jobs["release"]["needs"]))

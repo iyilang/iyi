@@ -10,4 +10,9 @@ parse 5108 5108 4395 4395
 # 42874/38380 at t9-batch2 2a902dc3a (tmac RAISE): genmod-virtual-call, macro-methods and group-d on t9-gapd.
 # 42991/38463 at late-subclass 884a0d985 (tmac RAISE ls6): late_instances; superseded on master by
 # 44014/39451 and parse 5108/4395 (train10), kept until the train11 RAISE re-measures them.
+# 42879/38385, parse 5108/4395 with #321 at its train9 merge (darwin-target table, measured on Linux): the parser fix adds five defs.
+# 42907/38413 at std-tail 8db5422af (darwin-target table, measured on Linux).
+# 42911/38417 at std-tail 39e9442e171 plus the StaticArray guard widening (darwin-target table, measured on Linux):
+# match.iyi's free_size_var/static_array? add four defs reached and lowered; superseded by master's
+# 44014/39451 below until the train11 RAISE re-measures them.
 compile_native 44014 44014 39451 39451

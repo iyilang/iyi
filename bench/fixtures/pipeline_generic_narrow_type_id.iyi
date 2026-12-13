@@ -1,0 +1,25 @@
+# `pb(i).as?(GB)` widens over GB's instances (GB(Int32), GB(String), GB(T), GD(String)); its type is that union
+# with Nil. Hosted answers `crystal_type_id` on it with the static id of the not-nil type for every non-nil
+# value (type_id.cr NilableType) and skips the following `class` puts for non-nil values (hosted prints
+# 0, then the not-nil id, then Class's id). The port's dispatch over the including types matched no arm for
+# that static id and died on unreachable (rc=132, silent) after the first iteration; reading the header id
+# instead would print different ids than hosted's. Refused by name at the dispatch (2274-co-v2d).
+class Base
+end
+
+class GB(T) < Base
+end
+
+class GD(T) < GB(T)
+end
+
+def pb(i : Int32) : Base
+  i == 0 ? Base.new : (i == 1 ? GB(Int32).new : GD(String).new)
+end
+
+3.times do |i|
+  g = pb(i).as?(GB)
+  puts g.crystal_type_id
+  puts g.class.crystal_type_id
+end
+puts Class.crystal_type_id

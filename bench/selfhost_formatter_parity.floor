@@ -977,6 +977,7 @@ bench/fixtures/pipeline_forall_new.iyi
 bench/fixtures/pipeline_forall_new_broken.iyi
 bench/fixtures/pipeline_framework_link.iyi
 bench/fixtures/pipeline_generic_narrow_class.iyi
+bench/fixtures/pipeline_generic_narrow_type_id.iyi
 bench/fixtures/pipeline_import_cycle.iyi
 bench/fixtures/pipeline_import_cycle_a.iyi
 bench/fixtures/pipeline_import_cycle_b.iyi

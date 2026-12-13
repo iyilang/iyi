@@ -210,8 +210,10 @@ end
 
 # An RFC 9881 ML-DSA certificate key, with its parameter set and raw bytes.
 pub class MlDsaCertKey
+  # The ML-DSA public key the certificate carries.
   getter key : MlDsaPublicKey
 
+  # A certificate key holding *key*.
   def initialize(@key : MlDsaPublicKey)
   end
 end
@@ -1809,6 +1811,8 @@ pub struct SigningKey
     SigningKey.new(nil, nil, key, nil)
   end
 
+  # Wraps an ML-DSA key; it signs with an empty context and fresh
+  # randomness, under the parameter set's own algorithm identifier.
   def self.new(key : MlDsaPrivateKey) : SigningKey
     SigningKey.new(nil, nil, nil, nil, key)
   end

@@ -4062,6 +4062,8 @@ pub class TlsIdentity
     !@rsa.nil?
   end
 
+  # Whether the key is ML-DSA's: only TLS 1.3 signs with one, so a TLS 1.2
+  # handshake does not offer it.
   def mldsa? : Bool
     !@mldsa.nil?
   end

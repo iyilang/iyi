@@ -1,5 +1,5 @@
-# ML-DSA (FIPS 204), the module-lattice digital signature algorithm, in
-# iyi: ML-DSA-44, ML-DSA-65 and ML-DSA-87, the "pure" signing of
+# ML-DSA (FIPS 204), the module-lattice digital signature algorithm,
+# written in iyi: ML-DSA-44, ML-DSA-65 and ML-DSA-87, the "pure" signing of
 # Algorithms 2 and 3 with a context string, and the internal functions of
 # Algorithms 6 and 8 under them.
 #
@@ -61,17 +61,21 @@ import std/digest::{SHAKE128, SHAKE256}
 # What is wrong with a key or a request from outside: `message` is the
 # sentence.
 pub struct MlDsaError
+  # The sentence saying what is wrong.
   getter message : String
 
+  # An error carrying *message*, the sentence saying what is wrong.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for MlDsaError
+  # The sentence saying what is wrong.
   def message : String
     @message
   end
@@ -79,30 +83,63 @@ end
 
 # A parameter set (FIPS 204 section 4, table 1) and the sizes that follow.
 pub struct MlDsaParams
+  # The set's name: `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`.
   getter name : String
+  # The rows of the matrix A, and the length of s2 and t (k).
   getter k : Int32
+  # The columns of the matrix A, and the length of s1 (l).
   getter l : Int32
+  # The bound on a coefficient of s1 and s2 (eta).
   getter eta : Int32
+  # The number of coefficients of the challenge that are 1 or -1 (tau).
   getter tau : Int32
+  # The bound a signature's norm checks lower by: tau times eta (beta).
   getter beta : Int32
+  # The range of a coefficient of the masking vector y (gamma1).
   getter gamma1 : Int32
+  # The width of the intervals that split a coefficient into high and low
+  # bits, half of it (gamma2).
   getter gamma2 : Int32
+  # The most ones a signature's hint may carry (omega).
   getter omega : Int32
   # lambda / 4: the bytes of the commitment hash c-tilde.
   getter c_tilde_size : Int32
 
+  # A parameter set from its table 1 values; `ml_dsa_44`, `ml_dsa_65` and
+  # `ml_dsa_87` are the three FIPS 204 defines.
   def initialize(@name : String, @k : Int32, @l : Int32, @eta : Int32, @tau : Int32, @beta : Int32,
                  @gamma1 : Int32, @gamma2 : Int32, @omega : Int32, @c_tilde_size : Int32)
   end
 
+  # ML-DSA-44, the set for security category 2.
+  #
+  # ```iyi
+  # import std/mldsa::{MlDsaParams}
+  #
+  # MlDsaParams.ml_dsa_44.name # => "ML-DSA-44"
+  # ```
   def self.ml_dsa_44 : MlDsaParams
     MlDsaParams.new("ML-DSA-44", 4, 4, 2, 39, 78, 131072, 95232, 80, 32)
   end
 
+  # ML-DSA-65, the set for security category 3.
+  #
+  # ```iyi
+  # import std/mldsa::{MlDsaParams}
+  #
+  # MlDsaParams.ml_dsa_65.public_key_size # => 1952
+  # ```
   def self.ml_dsa_65 : MlDsaParams
     MlDsaParams.new("ML-DSA-65", 6, 5, 4, 49, 196, 524288, 261888, 55, 48)
   end
 
+  # ML-DSA-87, the set for security category 5.
+  #
+  # ```iyi
+  # import std/mldsa::{MlDsaParams}
+  #
+  # MlDsaParams.ml_dsa_87.signature_size # => 4627
+  # ```
   def self.ml_dsa_87 : MlDsaParams
     MlDsaParams.new("ML-DSA-87", 8, 7, 2, 60, 120, 524288, 261888, 75, 64)
   end
@@ -132,14 +169,19 @@ pub struct MlDsaParams
     @gamma2 == 95232 ? 6 : 4
   end
 
+  # The bytes of an encoded public key (pkEncode): rho and k polynomials
+  # of t1.
   def public_key_size : Int32
     32 + 320 * @k
   end
 
+  # The bytes of an encoded private key (skEncode): rho, K, tr, s1, s2 and
+  # t0.
   def private_key_size : Int32
     128 + 32 * (@l + @k) * eta_bits + 416 * @k
   end
 
+  # The bytes of a signature (sigEncode): c-tilde, z and the hint.
   def signature_size : Int32
     @c_tilde_size + 32 * z_bits * @l + @omega + @k
   end
@@ -654,12 +696,16 @@ end
 
 # An ML-DSA public key.
 pub struct MlDsaPublicKey
+  # The parameter set the key is for.
   getter params : MlDsaParams
+  # The key's encoding (pkEncode, Algorithm 22), what is sent.
   getter bytes : Array(UInt8)
   @a : Pointer(Int32)
   @t1_hat : Pointer(Int32)
   @tr : Array(UInt8)
 
+  # A key from its encoding and the values `from_bytes` expands from it;
+  # `from_bytes` and a private key's `public_key` make one.
   def initialize(@params : MlDsaParams, @bytes : Array(UInt8), @a : Pointer(Int32), @t1_hat : Pointer(Int32), @tr : Array(UInt8))
   end
 
@@ -781,11 +827,13 @@ end
 
 # An ML-DSA key pair: the private key's fields, expanded once.
 pub struct MlDsaPrivateKey
+  # The parameter set the key is for.
   getter params : MlDsaParams
   # skEncode (Algorithm 24): rho, K, tr, s1, s2, t0.
   getter bytes : Array(UInt8)
   # The 32-byte seed the key came from, or nil for a key read from its bytes.
   getter seed : Array(UInt8)?
+  # The public key that goes with this one.
   getter public_key : MlDsaPublicKey
   @key : Array(UInt8)
   @tr : Array(UInt8)
@@ -794,6 +842,8 @@ pub struct MlDsaPrivateKey
   @s2_hat : Pointer(Int32)
   @t0_hat : Pointer(Int32)
 
+  # A key from its encoding and the values `from_seed` and `from_bytes`
+  # expand from it; those two make one.
   def initialize(@params : MlDsaParams, @bytes : Array(UInt8), @seed : Array(UInt8)?, @public_key : MlDsaPublicKey, @key : Array(UInt8), @tr : Array(UInt8),
                  @a : Pointer(Int32), @s1_hat : Pointer(Int32), @s2_hat : Pointer(Int32), @t0_hat : Pointer(Int32))
   end

@@ -414,6 +414,8 @@ pub struct MlKem1024PrivateKey
   @h : Array(UInt8)
   @z : Array(UInt8)
 
+  # A key from parts already worked out together; it checks nothing. Make
+  # a key with `from_seed` or `from_bytes`.
   def initialize(@encapsulation_key : Array(UInt8), @s : Pointer(UInt32), @t : Pointer(UInt32), @a : Pointer(UInt32), @h : Array(UInt8), @z : Array(UInt8))
   end
 

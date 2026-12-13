@@ -124,7 +124,10 @@ sem_bodies_union_overload_order.iyi	bare	6	6	6	6
 sem_bodies_union_restriction.iyi	bare	8	8	15	15
 sem_bodies_unit_scope.iyi	prelude	14	14	6	6
 sem_bodies_unit_scope_inferred.iyi	bare	10	10	2	2
-sem_bodies_untyped_call_argument.iyi	prelude	10	10	27	11
+# c6dc7cf5e reshape (bodies_1/bodies_3 probes): entry 10->11 (new parent node); body counts fall
+# 27/11 -> 17/2 by design — the port refuses the compute bodies (untyped `fresh`), hosted types
+# them. Tracked as a known loud gap in src/compiler/lower/NEEDS.md ("Typed-bodies body mode"); not a silent fall.
+sem_bodies_untyped_call_argument.iyi	prelude	11	11	17	2
 sem_bodies_virtual_late_subclass.iyi	prelude	78	78	141	56
 sem_bodies_virtual_lookup.iyi	bare	27	27	21	21
 sem_bodies_virtual_metaclass.iyi	prelude	11	11	10	10

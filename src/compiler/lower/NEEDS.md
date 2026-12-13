@@ -441,3 +441,17 @@ puts B(String).make
 - Hosted prints `A.make T` twice: the shared free-T instance's interpolation reads the type variable's own name. The instance-method analogue (the same bodies as instance methods) prints `A Int32` / `A String` in both compilers, so the reuse is specific to a metaclass owner's super target keying.
 - The port currently matches hosted on this shape: at head `2fed51857` it prints `A.make T` twice as well, verified on this program and its variants in the super-generic review. The per-instance target instantiation (hosted types the target once at the free variable, not per instance) is a hosted keying detail, copied nowhere; no output is wrong and no divergence remains.
 - To fix in hosted first: key a super target reached from a metaclass owner by the call's instance (as an instance owner's super already is); the port would then need to follow. Until then this shape stays out of the built fixtures (no fixture asserts the hosted output).
+
+### Typed-bodies body mode: `sem_bodies_untyped_call_argument` (known loud gap)
+
+- Fixture `bench/fixtures/sem_bodies_untyped_call_argument.iyi`, reshaped at c6dc7cf5e so the
+  port refuses a call omitting a double-splat def's default (`seed(value = 7, **options)`
+  called bare), leaving `fresh` untyped at both `consume` sites — the shape the bodies_1
+  floor and the bodies_3 untyped-call proofs assert.
+- Measured typed-bodies counts at the reshape: entry 11/11 (floor rose 10/10 -> 11/11, new
+  parent class node), body 2/17 against the previous floor 11/27. The body fall is by design:
+  hosted's body oracle walks 17 reachable body nodes and types the `compute` bodies (it expands
+  the default), while the port refuses those bodies (`an argument was not typed: fresh`), so
+  its typed-body walk matches only 2. The refusal is loud (bodies_3 asserts it by name); the
+  body-mode divergence is recorded here and in the floor comment so the fall is tracked, not
+  silent. Closing it means porting default expansion for double-splat defs in `call_expansion`.

@@ -2852,7 +2852,9 @@ else
 fi
 prove_mutation "a free StaticArray size refuses the call, not just its def" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '    MatchAttempt.new(nil, message, true)' '    MatchAttempt.new(nil, message, false)' -- \
+  '  def self.refused(message : String) : MatchAttempt
+    MatchAttempt.new(nil, message, true)' '  def self.refused(message : String) : MatchAttempt
+    MatchAttempt.new(nil, message, false)' -- \
   refuses_with_mutation_check pipeline_static_array_size_refused "$STATIC_SIZE_REFUSED" || status=1
 # The same refusal for the other spellings of the restriction: a global path, nested in a generic argument, a
 # union member, through an alias, and nested past the old walk depth. Each is built by hosted and refused by
@@ -2873,7 +2875,9 @@ for kin in pipeline_static_array_size_refused_global pipeline_static_array_size_
   fi
   prove_mutation "a free StaticArray size refuses $kin, not just its def" \
     "$REPO/src/compiler/semantic/match.iyi" \
-    '    MatchAttempt.new(nil, message, true)' '    MatchAttempt.new(nil, message, false)' -- \
+    '  def self.refused(message : String) : MatchAttempt
+    MatchAttempt.new(nil, message, true)' '  def self.refused(message : String) : MatchAttempt
+    MatchAttempt.new(nil, message, false)' -- \
     refuses_with_mutation_check "$kin" "$STATIC_SIZE_REFUSED" || status=1
 done
 # The deep spelling's refusal comes from the walk reaching the StaticArray: lowering the written-nesting

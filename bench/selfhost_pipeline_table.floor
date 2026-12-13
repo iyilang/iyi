@@ -15,4 +15,5 @@ parse 5108 5108 4395 4395
 # 42911/38417 at std-tail 39e9442e171 plus the StaticArray guard widening (darwin-target table, measured on Linux):
 # match.iyi's free_size_var/static_array? add four defs reached and lowered; superseded by master's
 # 44014/39451 below until the train11 RAISE re-measures them.
-compile_native 44014 44014 39451 39451
+# 45004/40363 at 89f9e208e (tmac RAISE, train11).
+compile_native 45004 45004 40363 40363

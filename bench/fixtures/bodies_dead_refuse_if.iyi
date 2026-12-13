@@ -1,0 +1,32 @@
+# A narrowed-out `if` branch is typed all the same: `1.nope` there depends on nothing the filter narrowed away,
+# and hosted refuses it.
+abstract class DrifTy
+end
+
+class DrifMod < DrifTy
+  def v : Int32
+    1
+  end
+end
+
+class DrifMod2 < DrifMod
+end
+
+class DrifUnres < DrifTy
+  def v : Int32
+    9
+  end
+end
+
+def drif_pick(n : Int32) : DrifMod
+  n > 5 ? DrifMod2.new : DrifMod.new
+end
+
+def drif_f(t : DrifTy)
+  if t.is_a?(DrifUnres)
+    1.nope
+  end
+  5
+end
+
+puts drif_f(drif_pick(3))

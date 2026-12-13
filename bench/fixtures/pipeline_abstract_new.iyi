@@ -1,0 +1,23 @@
+# An abstract class is instantiated only through a concrete subclass, and an abstract generic class's instance is
+# used only for its class methods: hosted main_visitor.cr:2981-2996 refuses `new` on an abstract type that is not
+# virtual. The port typed the allocation as the abstract type itself and built `Shape(Int32).new`
+# (pipeline_abstract_new_broken) and `Plain.new(4)` (pipeline_abstract_new_plain_broken).
+abstract class Shape(T)
+  def self.describe : String
+    "shape"
+  end
+end
+
+abstract class Plain
+  def initialize(@n : Int32)
+  end
+end
+
+class Kid < Plain
+  def n : Int32
+    @n
+  end
+end
+
+puts Shape(Int32).describe
+puts Kid.new(4).n

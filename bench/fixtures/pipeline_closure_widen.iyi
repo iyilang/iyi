@@ -1,0 +1,63 @@
+# Closured variables whose every read has the type of all their assignments, so the port's flow types agree with
+# hosted's: a captured block writing the type the variable has, a variable assigned twice before a proc captures
+# it, a proc reading a variable a loop assigns, a captured block that a later call runs again, a union assigned one
+# of its own members in a closure, declared locals a proc writes (every read's type is the union of the values the
+# local is assigned; pipeline_closure_declared declares wider types), and `+=` in a proc literal.
+# pipeline_closure_widen_refused writes a new type, which the port refuses by name.
+def cap(&block)
+  block.call
+end
+
+def keep(&block : -> Int32)
+  block
+end
+
+def loop_read : Int32
+  n = 0
+  i = 0
+  pr = -> { n }
+  while i < 2
+    n = n + 5
+    i = i + 1
+  end
+  pr.call
+end
+
+x = 0
+cap { x = 1 }
+puts x + 1
+s = 0
+s = "s"
+show = -> { puts s }
+show.call
+puts loop_read
+k = 0
+bump = keep { k = k + 3; k }
+bump.call
+puts bump.call
+puts k
+z = 1 > 0 ? 1 : nil
+zq = -> { z = 5 }
+zq.call
+puts z.nil?
+u = 1 > 0 ? 1 : "u"
+cap { u = 5 }
+puts u
+w = 1 > 0 ? 1 : nil
+cap { w = nil }
+puts w.nil?
+e : Int32 = 1
+pe = -> { e = 5 }
+puts e
+pe.call
+puts e
+d : Int32 | String = 1
+pd = -> { d = "s" }
+puts d
+pd.call
+puts d
+n = 0
+pn = -> { n += 2 }
+pn.call
+pn.call
+puts n

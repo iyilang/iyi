@@ -1,5 +1,5 @@
-# `with <scope> yield` parses as hosted (parser.cr:7686-7696). Its block's lookup in the
-# scope is not ported, and the port refuses it by name.
+# `with <scope> yield` parses as hosted (parser.cr:7686-7696). The block's receiverless `p` is looked up in the scope
+# first (hosted call.cr:285 lookup_matches_with_scope_in), so it reaches the scope's private `p` and prints 1.
 class TcWith
   private def p : Int32
     1

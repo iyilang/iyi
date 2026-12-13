@@ -1,0 +1,26 @@
+# Broken: `private` applies to a def, a type, a constant, a macro or a macro call (hosted top_level_visitor.cr
+# visit(VisibilityModifier)); a trait is none of them, even one the program uses.
+class Outer
+  private trait Doubler
+    abstract def tv : Int32
+
+    def twice : Int32
+      tv * 2
+    end
+  end
+
+  struct Three
+    def tv : Int32
+      3
+    end
+  end
+
+  impl Doubler for Three
+  end
+
+  def self.six : Int32
+    Three.new.twice
+  end
+end
+
+puts Outer.six

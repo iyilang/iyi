@@ -1,0 +1,9 @@
+# A class variable initializer that assigns the variable to itself builds: the hosted cleanup skips a class
+# variable's initializer (cleanup_transformer.cr 477-479), so it is not "expression has no effect". The program
+# reads the variable while initializing it, so it is built and never run.
+class Box
+  @@count = 1
+  @@count = @@count
+end
+
+puts "built"

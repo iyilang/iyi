@@ -1,0 +1,21 @@
+abstract class ProbeUnionCtl
+end
+
+class ProbeUnionRet < ProbeUnionCtl
+end
+
+class ProbeUnionBrk < ProbeUnionCtl
+end
+
+class ProbeUnionNxt < ProbeUnionCtl
+end
+
+# The restriction looked up as one type is ProbeUnionCtl+, whose printed name (with its +) the hosted definition
+# probe cannot parse, so hosted leaves this def to its callers. Probed with a ProbeUnionCtl+ value, each alternative
+# restricts it by itself and ProbeUnionBrk is left without an overload.
+def probe_union_ret(n : ProbeUnionRet | ProbeUnionNxt) : Int32
+  n.is_a?(ProbeUnionRet) ? 1 : 2
+end
+
+puts probe_union_ret(ProbeUnionRet.new)
+puts probe_union_ret(ProbeUnionNxt.new)

@@ -1,0 +1,40 @@
+# A local declared without a value and first written in a yielded block keeps its written type: `c = 2` stores the
+# Float64 2.0 and `d = 255` a UInt8, at the top level and in a def's nested block.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def run(&)
+  yield
+end
+
+def nested : Int32
+  r = 0
+  c : Float64
+  run do
+    run do
+      c = 2
+      r = r | 4 if c.is_a?(Float64)
+    end
+  end
+  d : UInt8
+  run do
+    d = 255
+    r = r | 8 if d.is_a?(UInt8) && d == 255
+  end
+  r
+end
+
+r = 0
+c : Float64
+run do
+  c = 2
+  r = r | 1 if c.is_a?(Float64) && c > 1.5
+end
+d : UInt8
+run do
+  d = 255
+  r = r | 2 if d.is_a?(UInt8)
+end
+r = r | nested
+LibC.exit(r)

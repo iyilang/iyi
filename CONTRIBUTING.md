@@ -15,6 +15,15 @@ $ make                    # both binaries: .build/crystal and .build/iyi
 $ ./bin/iyi run samples/iyi/hello.iyi
 ```
 
+`make` puts the files listed in `crystal-upstream.lock` into `src/` and
+`spec/` from the pinned upstream commit. `./bin/crystal` does the same when
+its upstream state is missing. Git ignores these files. To change one, run
+`sh scripts/crystal-upstream.sh adopt path/to/file`, then `git add path/to/file`.
+To discard an edit, run `sh scripts/crystal-upstream.sh restore path/to/file`.
+A full clone has the commit locally. For an offline build, set
+`IYI_CRYSTAL_UPSTREAM_SOURCE` to a repository with the pinned commit or
+`IYI_CRYSTAL_UPSTREAM_CACHE` to a populated cache.
+
 Two names, and they are not the same program. `./bin/iyi` is the fork: it takes
 `build`, `run` and `mod`, and it is what a person who downloads the tarball
 has. `./bin/crystal` is Crystal's own wrapper around the same compiler, it

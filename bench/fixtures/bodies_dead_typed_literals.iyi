@@ -1,0 +1,72 @@
+# In a narrowed-out branch a literal's or a proc literal's untyped part adds nothing to its type, as hosted binds
+# them: `[t.v, 1]` is an Array(Int32), `->(a : Int32) { a + t.v }` a Proc(Int32, NoReturn), and a proc literal's
+# typed `return` or declared type still types it. What they reach is widened by them, and hosted builds the program.
+# A block there that a prelude callee yields from its own block (`any?`, `select`) binds nothing and is no error.
+abstract class DtlTy
+end
+
+class DtlMod < DtlTy
+  def v : Int32
+    1
+  end
+end
+
+class DtlMod2 < DtlMod
+end
+
+class DtlUnres < DtlTy
+  def v : Int32
+    9
+  end
+end
+
+def dtl_pick(n : Int32) : DtlMod
+  n > 5 ? DtlMod2.new : DtlMod.new
+end
+
+def dtl_show(x)
+  1
+end
+
+def dtl_arr(t : DtlTy)
+  if t.is_a?(DtlUnres)
+    return [t.v, 1]
+  end
+  5
+end
+
+def dtl_after(t : DtlTy)
+  if t.is_a?(DtlUnres)
+    x = ->(a : Int32) { a + t.v }
+  end
+  x.nil?
+end
+
+def dtl_ret(t : DtlTy)
+  if t.is_a?(DtlUnres)
+    return ->(a : Int32) { return 1 if a > 0; t.v }
+  end
+  ->(a : Int32) { a * 10 }
+end
+
+def dtl_declared(t : DtlTy)
+  if t.is_a?(DtlUnres)
+    return ->(a : Int32) : Int32 { t.v }
+  end
+  ->(a : Int32) { a * 20 }
+end
+
+def dtl_iter(t : DtlTy)
+  if t.is_a?(DtlUnres)
+    b = [1, 2].select { |i| t.v > i }
+    f = [1, 2].any? { |i| t.v == i }
+  end
+  7
+end
+
+r = dtl_arr(dtl_pick(3))
+puts dtl_show(r)
+puts dtl_after(dtl_pick(3))
+puts dtl_ret(dtl_pick(3)).call(4)
+puts dtl_declared(dtl_pick(3)).call(4)
+puts dtl_iter(dtl_pick(3))

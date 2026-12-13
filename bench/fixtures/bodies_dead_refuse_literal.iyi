@@ -1,0 +1,33 @@
+# In a narrowed-out branch a literal's untyped element adds nothing to its type: `[t.v, 1]` is an Array(Int32),
+# and hosted refuses `a.nope` on it.
+abstract class DrlitTy
+end
+
+class DrlitMod < DrlitTy
+  def v : Int32
+    1
+  end
+end
+
+class DrlitMod2 < DrlitMod
+end
+
+class DrlitUnres < DrlitTy
+  def v : Int32
+    9
+  end
+end
+
+def drlit_pick(n : Int32) : DrlitMod
+  n > 5 ? DrlitMod2.new : DrlitMod.new
+end
+
+def drlit_f(t : DrlitTy)
+  if t.is_a?(DrlitUnres)
+    a = [t.v, 1]
+    a.nope
+  end
+  5
+end
+
+puts drlit_f(drlit_pick(3))

@@ -1,0 +1,32 @@
+# A block a narrowed-out branch leaves without a type gives a free block output nothing to bind: hosted refuses
+# `map` there, as it cannot infer the block's return type.
+abstract class DrinfTy
+end
+
+class DrinfMod < DrinfTy
+  def v : Int32
+    1
+  end
+end
+
+class DrinfMod2 < DrinfMod
+end
+
+class DrinfUnres < DrinfTy
+  def v : Int32
+    9
+  end
+end
+
+def drinf_pick(n : Int32) : DrinfMod
+  n > 5 ? DrinfMod2.new : DrinfMod.new
+end
+
+def drinf_f(t : DrinfTy)
+  if t.is_a?(DrinfUnres)
+    a = [1, 2].map { |i| t.v + i }
+  end
+  5
+end
+
+puts drinf_f(drinf_pick(3))

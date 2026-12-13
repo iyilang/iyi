@@ -20,12 +20,14 @@
 #     actual argument types.
 # No instance the hosted program has was lost. The label lists are kept with the PR that lands this file.
 # The existing reach mutations remain.
-samples/iyi/hello.iyi 994
-bench/fixtures/seminl_reach/root.iyi 955
-bench/fixtures/seminl_reach/def_body_if.iyi 959
-bench/fixtures/seminl_reach/def_body_seq.iyi 959
-bench/fixtures/seminl_reach/def_if_branch.iyi 959
-bench/fixtures/seminl_reach/def_while_body.iyi 959
-bench/fixtures/seminl_reach/top_if_class.iyi 954
-bench/fixtures/seminl_reach/const_value_if.iyi 954
-bench/fixtures/seminl_reach/fun_body_local_across.iyi 953
+# Lowered once (owner-approved 2026-12-06): responds_to? narrowing (7d5fc864b) drops the prelude new's
+# GC.add_finalizer instance for classes without finalize, which the hosted program never had either.
+samples/iyi/hello.iyi 984
+bench/fixtures/seminl_reach/root.iyi 948
+bench/fixtures/seminl_reach/def_body_if.iyi 951
+bench/fixtures/seminl_reach/def_body_seq.iyi 951
+bench/fixtures/seminl_reach/def_if_branch.iyi 951
+bench/fixtures/seminl_reach/def_while_body.iyi 951
+bench/fixtures/seminl_reach/top_if_class.iyi 947
+bench/fixtures/seminl_reach/const_value_if.iyi 947
+bench/fixtures/seminl_reach/fun_body_local_across.iyi 946

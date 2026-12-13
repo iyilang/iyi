@@ -188,8 +188,8 @@ prove_fails "the byte table keeps a byte that begins no character" tr_lone "utf8
 prove_fails "a tr run through the surrogates" tr_surrogate "utf8: a tr run has no surrogates" \
   's/^          named << cp.unsafe_chr unless cp >= 0xD800 \&\& cp < 0xE000$/          named << cp.unsafe_chr/'
 
-# 5. String split broken
-prove_fails "string split broken" no_split "string: split str" \
+# 5. String split broken: the limited form, std/text's own since the prelude splits at a string (#319)
+prove_fails "string split broken" no_split "string: split str limit" \
   's/byte_slice(start, idx - start)/"broken"/'
 
 # 6. String substitution broken

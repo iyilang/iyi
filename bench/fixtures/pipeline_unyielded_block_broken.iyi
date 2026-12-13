@@ -1,0 +1,6 @@
+# Broken: `plain` takes no block, so a call that gives it one is refused.
+def plain : Int32
+  1
+end
+
+puts plain { 1 }

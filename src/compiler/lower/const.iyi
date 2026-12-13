@@ -18,8 +18,8 @@ import compiler/ir/values::{Value, u64_as_i64}
 import compiler/ir/inst::{Inst, Op, Block, CallConv, CallAux}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/types::{IrType}
-import compiler/lower/context::{BodyVisit, Lowerer}
-import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, note_raises, raise_union, store_aligned, value_calls_mark}
+import compiler/lower/context::{BodyVisit, Lowerer, MarkEvent, MarkRecord, MarkStep}
+import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, mark_caller, raise_union, record_step, store_aligned, value_calls_mark}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/symbols::{symbol_index}
@@ -619,28 +619,48 @@ end
 # the hosted cleanup's order this lowering cannot prove (unsettled: clean_body_consts) gives EVERY reader, directly or
 # through the calls that reach it (helpers.iyi note_raises), a mark not settled (2) when its initialiser raises: which
 # def the hosted cleanup marked depends on an order this lowering does not follow, and a call to any of them inside
-# an MSVC handler's body is refused by name (helpers.iyi invoke_target?).
+# an MSVC handler's body is refused by name (helpers.iyi invoke_target?). Inside a block's inline the read is a step
+# of the walk (call.iyi replay_block_marks): which read the cleanup meets first is the replay's to say.
 def note_const_read(low : Lowerer, st : ConstState, first : Bool) : Nil
   init = st.init_fn
+  rec = low.mark_record
+  if !init.nil? && !rec.nil?
+    name = init.as(Function).name
+    step = MarkEvent.new(MarkStep::ConstRead, name, low.raise_calls[name]? || 0)
+    step.const_state = st
+    record_step(low, step)
+    inside = rec.as(MarkRecord)
+    inside.const_first[name] = first if inside.steps.has_key?(name) && !inside.const_first.has_key?(name)
+  end
   return if init.nil? || !(first || st.unsettled)
   mark = low.raise_calls[init.as(Function).name]? || 0
-  note_raises(low, st.unsettled && mark != 0 ? 2 : mark)
+  mark_caller(low, st.unsettled && mark != 0 ? 2 : mark)
 end
 
 # Hosted cleanup_transformer.cr:594-596 cleans a folded constant's value too, at its first read or assignment: a
 # raising call in it (`SUM = 1 + 2`, `Int32#+` is `@[Raises]`) marks the def current there, though the value is
 # inlined. A path value cleans the constant it names the same way (`ALIAS = BASE`). With *note*, the function being
 # lowered takes the mark (a mark not settled, 2, when a fun body left the read unsettled: note_const_read); an
-# assignment cleans it with no def current.
+# assignment cleans it with no def current. Inside a block's inline the read or assignment is a step of the walk
+# (call.iyi replay_block_marks), and the constants it cleans are kept (MarkRecord#folded_cleaned).
 def note_folded_read(low : Lowerer, const : Compiler::Semantic::TopLevel::Const, note : Bool) : Nil
+  rec = low.mark_record
+  unless rec.nil?
+    step = MarkEvent.new(MarkStep::FoldedRead, "", 0)
+    step.folded = const
+    step.note = note
+    record_step(low, step)
+  end
   current = const
   seen = [] of UInt64
   while true
     return if seen.includes?(current.object_id)
     seen << current.object_id
-    st = low.globals.const_state(program_const_name(current))
+    key = program_const_name(current)
+    st = low.globals.const_state(key)
     return if st.cleaned
     st.cleaned = true unless st.unsettled
+    rec.as(MarkRecord).folded_cleaned[key] = true unless rec.nil? || st.unsettled
     value = current.value
     if value.is_a?(Path)
       target = low.analysed.target_const?(value.as(Path))
@@ -648,10 +668,37 @@ def note_folded_read(low : Lowerer, const : Compiler::Semantic::TopLevel::Const,
       current = target.as(Compiler::Semantic::TopLevel::Const)
     else
       mark = value_calls_mark(low, value)
-      note_raises(low, st.unsettled && mark != 0 ? 2 : mark) if note
+      mark_caller(low, st.unsettled && mark != 0 ? 2 : mark) if note
       return
     end
   end
+end
+
+# The mark a folded constant's read (*note*) or assignment gives the function walked when the cleanup's order is
+# replayed (call.iyi replay_block_marks), as note_folded_read gives it: a constant counts as cleaned when this lowering
+# cleaned it before the block inline (not in *inside*) or the replay did (*cleaned*).
+pub def replay_folded_read(low : Lowerer, const : Compiler::Semantic::TopLevel::Const, note : Bool, inside : Hash(String, Bool), cleaned : Hash(String, Bool)) : Int32
+  current = const
+  seen = [] of UInt64
+  while true
+    return 0 if seen.includes?(current.object_id)
+    seen << current.object_id
+    key = program_const_name(current)
+    st = low.globals.const_state(key)
+    return 0 if cleaned.has_key?(key) || (st.cleaned && !inside.has_key?(key))
+    cleaned[key] = true unless st.unsettled
+    value = current.value
+    if value.is_a?(Path)
+      target = low.analysed.target_const?(value.as(Path))
+      return 0 if target.nil?
+      current = target.as(Compiler::Semantic::TopLevel::Const)
+    else
+      return 0 unless note
+      mark = value_calls_mark(low, value)
+      return st.unsettled && mark != 0 ? 2 : mark
+    end
+  end
+  0
 end
 
 # Whether any value a folded constant's path chain reaches has a call that may raise (note_folded_read).

@@ -1,0 +1,9 @@
+# Broken: a generic class's generated `new` is made from its own initialize, which takes a block (its typed block
+# parameter gives it a block arity), and the call on the generic instance gives none.
+class Holds(T)
+  def initialize(&block : T -> T)
+  end
+end
+
+Holds(Int32).new
+puts 1

@@ -1,0 +1,18 @@
+# A macro called in a def writes a declared local after it was read: hosted types the read with every value the
+# local is written (the MetaVar binding), and the port, which sees the write only while typing, refuses by name.
+def g(x : T) : Int32 forall T
+  sizeof(T)
+end
+
+macro set_c(v)
+  c = {{v}}
+end
+
+def f : Int32
+  c : Int32 | String = 1
+  r = g(c)
+  set_c("s")
+  r
+end
+
+f

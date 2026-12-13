@@ -216,6 +216,12 @@ prove_mutation "arguments beyond the def's parameters are accepted" "$MATCH_FILE
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "a restricted splat matches zero splatted arguments" "$MATCH_FILE" \
+  "    if splat && splat_restriction && !splat_restriction.is_a?(Splat) && given - prefix == 0" \
+  "    if false" \
+  -- check_calls_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "restrictions are not applied to arguments" "$MATCH_FILE" \
   "        restricted = ts.restrict(arg_type, allowed.as(Type))" \
   "        restricted = arg_type" \
@@ -331,8 +337,8 @@ prove_mutation "a def with a block argument does not yield" "$MATCH_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 if prove_mutation "the less specific of two overloads is chosen" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '          break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '      break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '      break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
   -- check_specificity_diverge; then
   printf '      hosted: '; cat "$WORK/specificity-expected"
   printf '      mutated: '; cat "$WORK/specificity-actual"
@@ -518,8 +524,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # matching lane (match.iyi, restrictions.iyi)
 prove_mutation "a generic restriction does not bind free vars from the instance type arguments" "$RESTRICT_FILE" \
-  '    return RestrictResult.no_match if base_type.full_name != inst.generic_type.full_name' \
-  '    return RestrictResult.no_match if true' \
+  '    if base_type.full_name != inst.generic_type.full_name' \
+  '    if true' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -536,8 +542,8 @@ prove_mutation "a module's restriction reads a name in the receiver instance, no
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a Proc does not bind its argument tuple as T" "$REPO/src/compiler/types/types.iyi" \
-  '    vars["T"] = TupleInstanceType.new(program, @arg_types)' \
-  '    vars["T"] = TupleInstanceType.new(program, [] of Type)' \
+  '    vars["T"] = TypeQueries.tuple_of(program, @arg_types)' \
+  '    vars["T"] = TypeQueries.tuple_of(program, [] of Type)' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

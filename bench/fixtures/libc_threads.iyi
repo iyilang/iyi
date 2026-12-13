@@ -1,0 +1,59 @@
+# A program that calls C beyond the C subset from parallel tasks and from a thread it starts (bench/selfhost_samples_exercise.sh,
+# 3c). Both compilers see a C call outside the prelude, so every thread is libc's (`pthread_create`,
+# IyiThread.program_calls_c?), and the iyi-written compiler links this one with glibc, since strerror, snprintf,
+# pthread_self and __errno_location are not in its C subset. A thread glibc did not make has none of glibc's thread
+# state (issue #158): pthread_self answered 0 there, strerror faulted, and errno was written outside the TLS block.
+# Both builds must print the same line.
+@[Unsafe("declares glibc's pthread_self, strerror, snprintf, strlen, close and __errno_location, which the compiler does not check")]
+lib LibGlibc
+  fun pthread_self : UInt64
+  fun strerror(code : Int32) : UInt8*
+  fun snprintf(buffer : UInt8*, size : UInt64, format : UInt8*, ...) : Int32
+  fun strlen(text : UInt8*) : UInt64
+  fun close(fd : Int32) : Int32
+  fun __errno_location : Int32*
+end
+
+# A C string's bytes as a String.
+def c_string(text : UInt8*) : String
+  size = LibGlibc.strlen(text).to_i32
+  String.new(size) { |buf| buf.copy_from(text, size) }
+end
+
+# How many answers from glibc were wrong over 40 rounds on the calling thread, and its pthread_self.
+def wrong_answers(part : Int32, expected : String) : Int64
+  wrong = 0_i64
+  me = LibGlibc.pthread_self
+  wrong += 1 if me == 0_u64
+  buffer = Pointer(UInt8).malloc(64_u64)
+  40.times do |i|
+    wrong += 1 if LibGlibc.pthread_self != me
+    wrong += 1 if c_string(LibGlibc.strerror(2)) != expected
+    wrong += 1 if LibGlibc.close(-1) != -1
+    wrong += 1 if LibGlibc.__errno_location.value != 9
+    n = LibGlibc.snprintf(buffer, 64_u64, "%d-%d".to_unsafe, part, i)
+    wrong += 1 if n != LibGlibc.strlen(buffer).to_i32
+    wrong += 1 if c_string(buffer) != "#{part}-#{i}"
+  end
+  wrong
+end
+
+expected = c_string(LibGlibc.strerror(2))
+tasks = 0_i64
+group do |g|
+  handles = [] of IyiTask(Int64)
+  4.times do |part|
+    handles << g.spawn(unit: :new) { wrong_answers(part, expected) }
+  end
+  handles.each do |handle|
+    answer = handle.value
+    tasks += answer.is_a?(Int64) ? answer : 1000_i64
+  end
+end
+started = Atomic(Int64).new(-1_i64)
+thread = IyiThread.start do
+  started.add(wrong_answers(9, expected) + 1_i64)
+  nil
+end
+thread.join
+puts "#{expected}: tasks: #{tasks} wrong, thread: #{started.get} wrong"

@@ -1,0 +1,110 @@
+# Blocks written in a branch a type filter narrowed out: their bodies are untyped (`t.v` on a
+# narrowed-out `t`), and the live callees that yield or capture them type as hosted types them.
+abstract class DblkTy
+end
+
+class DblkMod < DblkTy
+  def v : Int32
+    1
+  end
+end
+
+class DblkMod2 < DblkMod
+end
+
+class DblkUnres < DblkTy
+  def v : Int32
+    9
+  end
+end
+
+def dblk_pick(n : Int32) : DblkMod
+  n > 5 ? DblkMod2.new : DblkMod.new
+end
+
+# Two calls in a row to one yielding def.
+def dblk_each(n : Int32, &)
+  i = 0
+  while i < n
+    yield i
+    i += 1
+  end
+  n
+end
+
+def dblk_in_dead(t : DblkTy)
+  if t.is_a?(DblkUnres)
+    dblk_each(2) { |i| return t.v + i }
+    dblk_each(2) { |i| return "s" if i > 5 }
+  end
+  t
+end
+
+# A callee first typed with the dead block, with a live return of its own.
+def dblk_big(n : Int32, &)
+  if n > 100
+    return "big"
+  end
+  yield n
+end
+
+def dblk_first(t : DblkTy)
+  if t.is_a?(DblkUnres)
+    return dblk_big(1) { |i| t.v + i }
+  end
+  dblk_big(2) { |i| i > 0 ? 1.5 : i }
+end
+
+# A block passed through a def that re-yields it.
+def dblk_y(n : Int32, &)
+  yield n
+end
+
+def dblk_fwd(n : Int32, &)
+  dblk_y(n) { |i| yield i + 1 }
+end
+
+def dblk_forward(t : DblkTy)
+  if t.is_a?(DblkUnres)
+    dblk_fwd(1) { |i| return t.v + i }
+    dblk_fwd(1) { |i| return "s" }
+  end
+  dblk_fwd(5) { |i| return 2.5 if i > 100 }
+  t
+end
+
+# A block in the dead tail after an always-taken return.
+def dblk_tail_y(n : Int32, &)
+  yield n
+end
+
+def dblk_tail(t : DblkMod)
+  if t.is_a?(DblkMod)
+    return 1
+  end
+  dblk_tail_y(1) { |i| return t.v.to_s }
+  dblk_tail_y(1) { |i| return 2.5 }
+  t
+end
+
+# A captured block keeps its declared output.
+def dblk_call(&block : Int32 -> Int32)
+  block.call(2)
+end
+
+def dblk_captured(t : DblkTy)
+  if t.is_a?(DblkUnres)
+    g = ->(a : Int32) { a + 1 }
+    return g.call(1).to_s
+  end
+  if t.is_a?(DblkUnres)
+    return dblk_call { |a| a + t.v }
+  end
+  5.5
+end
+
+dblk_in_dead(dblk_pick(3))
+puts dblk_first(dblk_pick(3))
+puts dblk_forward(dblk_pick(3)).is_a?(DblkMod)
+puts dblk_tail(dblk_pick(3))
+puts dblk_captured(dblk_pick(3))

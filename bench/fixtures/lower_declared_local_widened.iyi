@@ -1,0 +1,56 @@
+# Reads of a local declared with a value have the type of every value its scope writes to it, later writes too
+# (hosted MetaVar binding): `g(c)` takes T = (Int32 | String), whose size is 16, before `c = "s"` is typed, and in a
+# def the same. A value built from such a read and yielded or returned before the write is widened with it: the
+# block's parameter and the def's return type are Box(Int32 | String), and `h` reads 16 from them, not 24.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+struct Box(T)
+  def initialize(@v : T)
+  end
+end
+
+def h(x : Box(T)) : Int32 forall T
+  sizeof(T)
+end
+
+def each(&)
+  c : Int32 | String = 1
+  yield Box.new(c)
+  c = "s"
+end
+
+def f(flag : Bool)
+  c : Int32 | String = 1
+  b = Box.new(c)
+  return b if flag
+  c = "s"
+  b
+end
+
+def g(x : T) : Int32 forall T
+  sizeof(T)
+end
+
+def run(&)
+  yield
+end
+
+def in_def(a : Int32) : Int32
+  z : Int32 | Float64 = a
+  n = g(z)
+  z = 2.5 if a > 5
+  n
+end
+
+r = 0
+c : Int32 | String = 1
+r = r | 1 if g(c) == 16
+c = "s"
+r = r | 2 if in_def(3) == 16
+each do |b|
+  r = r | 4 if h(b) == 16
+end
+r = r | 8 if h(f(true)) == 16
+LibC.exit(r)

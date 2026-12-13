@@ -1,0 +1,3 @@
+# Broken: the typeof's expression names a local no code defines.
+y : typeof(nope) = 1
+puts y

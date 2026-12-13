@@ -1,0 +1,57 @@
+# Matches against an uninstantiated generic class under the iyi prelude (bench/selfhost_pipeline_exercise.sh, 4k). A
+# generic class stands for its including types (GenericClassType#including_types): its instances, unbound ones such as
+# GB(T) (the superclass a generic subclass makes) kept, and its subclasses' including types. `o.as?(GB)` is filtered by
+# GB as written and typed `GB | Nil`, a nilable GB whose value's id is the including union's; `when GD` and a def
+# restricted to GD match GD's. Each match compares the members one by one and numbers on demand those the walk left out
+# (GB(T), GD(T), and the union `as?` reads the id of), before Class: so Class's id and hash print hosted's.
+class Base
+end
+
+class GB(T) < Base
+end
+
+class GD(T) < GB(T)
+end
+
+class GE(T) < GD(T)
+end
+
+def pb(i : Int32) : Base
+  i == 0 ? Base.new : (i == 1 ? GB(Int32).new : (i == 2 ? GD(String).new : GE(Char).new))
+end
+
+def gd_or_base(x : GD) : Int32
+  1
+end
+
+def gd_or_base(x : Base) : Int32
+  2
+end
+
+i = 0
+while i < 4
+  o = pb(i)
+  if o.as?(GB)
+    puts "g"
+  else
+    puts "n"
+  end
+  puts o.as?(GD).nil?
+  i += 1
+end
+i = 0
+while i < 4
+  o = pb(i)
+  case o
+  when GE
+    puts "ge"
+  when GD
+    puts "gd"
+  else
+    puts "other"
+  end
+  puts gd_or_base(o)
+  i += 1
+end
+puts Class.crystal_type_id
+puts Class.hash

@@ -1,0 +1,22 @@
+def run(&)
+  yield
+end
+
+c : Float64 = 1.0
+c = 2
+h : Float64 = 1
+e : Int64 = 3
+e = 5
+d : Int32
+d = 7
+f : Float64 = 0.5
+run do
+  f = 3
+end
+x = nil
+while true
+  item : Int32 | Nil = nil
+  item = 13
+  x = item
+  break if x
+end

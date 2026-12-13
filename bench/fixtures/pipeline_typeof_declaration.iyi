@@ -1,0 +1,24 @@
+# A local's declared type may hold a `typeof`: hosted types the declared type as a type argument
+# (main_visitor.cr 442-452), so `typeof(x)` is the type of x where the declaration stands, in a def's
+# instantiation too. pipeline_typeof_declaration_broken names a local no code defines inside the typeof; the
+# port refused all of these ("undefined constant typeof(x)").
+x = 1
+y : typeof(x) = 2
+puts y + x
+u = 1 > 0 ? 1 : "a"
+w : typeof(u) = "b"
+puts w
+z : Array(typeof(u)) = [1, "c"]
+puts z
+
+def same(v)
+  d : typeof(v) = v
+  d
+end
+
+puts same(3)
+puts same("q")
+m : typeof(x, "a") = "s"
+puts m
+m = 3
+puts m

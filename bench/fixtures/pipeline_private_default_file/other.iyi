@@ -1,0 +1,8 @@
+# The required file's own private `say`, of the same parameter list as the requiring file's.
+private def say(n : Int32, k = "xx") : Int32
+  n * 10 + k.size
+end
+
+def other_say(n : Int32) : Int32
+  say(n)
+end

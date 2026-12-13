@@ -1,0 +1,10 @@
+# A declared local a later `defer` cleanup assigns is read, before the scope assigns it again, as every value the scope
+# assigns it (hosted binds the declaration to its meta var): `d.size` is a call on (Int32 | String), which both
+# compilers refuse.
+def value_type
+  d : Int32 | String = "abc"
+  defer d = 1
+  puts d.size
+end
+
+value_type

@@ -1,0 +1,32 @@
+abstract class FirstTy
+end
+
+class FirstMod < FirstTy
+end
+
+class FirstMod2 < FirstMod
+end
+
+class FirstUnres < FirstTy
+end
+
+def first_pick(n : Int32) : FirstMod
+  n > 5 ? FirstMod2.new : FirstMod.new
+end
+
+# first_value is reached only from a branch the filter narrowed out; hosted still types it and reports its error.
+def first_value(a)
+  if a > 100
+    return a.nope
+  end
+  a
+end
+
+def first_caller(t : FirstTy)
+  if t.is_a?(FirstUnres)
+    return first_value(1)
+  end
+  7
+end
+
+puts first_caller(first_pick(3))

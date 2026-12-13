@@ -1,0 +1,25 @@
+# `Gen(Int32)` and `GKid(Int32)` (`class GKid(T) < Gen(T)`) merge into `Gen(Int32)+`, as hosted: a generic class
+# instance is as deep as its generic class (hosted GenericClassInstanceType delegates depth to it), so
+# least_common_ancestor walks GKid(Int32) up to Gen(Int32) (type_merge.cr). A call on the merge dispatches to GKid's
+# def. Exit 1 + 2 * 10 = 21 (bench/selfhost_pipeline_exercise.sh).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Gen(T)
+  def tag : Int32
+    1
+  end
+end
+
+class GKid(T) < Gen(T)
+  def tag : Int32
+    2
+  end
+end
+
+def gp(b : Bool)
+  b ? Gen(Int32).new : GKid(Int32).new
+end
+
+LibC.exit(gp(true).tag &+ gp(false).tag &* 10)

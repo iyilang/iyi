@@ -1,0 +1,12 @@
+# What hosted types after the write that widens a declared local sees the wider type: `b` is Box(Int32 | String) when
+# `b2 : Box(Int32 | String) = b` is typed, and hosted accepts it. The port's first pass met it with Box(Int32) and
+# refused; that refusal came after the widening write, and the pass that typed it again does not refuse.
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+c : Int32 | String = 1
+b = Box.new(c)
+c = "s"
+b2 : Box(Int32 | String) = b

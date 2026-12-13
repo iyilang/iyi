@@ -1,0 +1,36 @@
+# A class kept in a local with an Int32 (`mk = i < 2 ? i : (i < 4 ? Kid : Pl)`): Kid.class and Pl.class merge into
+# Base+.class, so the local is `Base+.class | Int32`, and a Kid.class stored into it keeps its own id (hosted
+# store_value, codegen cast.cr 197-209); `case` then tells Kid.class from Pl.class. Marks: 1 + the Int32, 4 for
+# Kid.class, 5 for Pl.class, folded as h * 6 + mark; hosted exits with the status in bench/selfhost_pipeline_exercise.sh
+# (4k).
+@[Unsafe("calls C exit to report the tests")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Base
+end
+
+class Kid < Base
+end
+
+class Pl < Base
+end
+
+h = 0
+i = 0
+while i < 6
+  mk = i < 2 ? i : (i < 4 ? Kid : Pl)
+  mark = 0
+  case mk
+  when Int32
+    mark = mk &+ 1
+  when Kid.class
+    mark = 4
+  when Pl.class
+    mark = 5
+  end
+  h = h &* 6 &+ mark
+  i = i &+ 1
+end
+LibC.exit(h & 255)

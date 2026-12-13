@@ -1,0 +1,10 @@
+# A type variable bound to a union, read as a value (`T.to_s`). Hosted types `T` as the union's metaclass, a
+# GenericClassInstanceMetaclassType over the union, and prints `(Int32 | String)`. The port has no union metaclass
+# yet (lower/NEEDS.md), so it refuses the read by name; without that refusal it typed `T` as the union itself and
+# the program died on an unreachable dispatch arm (SIGILL).
+# bench/selfhost_pipeline_exercise.sh requires the refusal.
+def tn_union_show(x : T) : String forall T
+  T.to_s
+end
+
+puts tn_union_show(1 > 0 ? 1 : "s")

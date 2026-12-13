@@ -1,0 +1,16 @@
+@[Unsafe("reports what the cleanup read through the process exit status")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+# A panic runs the `defer` cleanup's proc, which reads the local as every type the scope assigns it (hosted
+# iyi_defer_read?): the scope assigns `y` after the `defer`, so the cleanup reads 7, and the program exits 7. Read
+# as the scope's type at the `defer`, Nil, the cleanup exits 40.
+def f
+  y : Int32? = nil
+  defer LibC.exit(y.nil? ? 40 : y)
+  y = 7
+  raise "boom"
+end
+
+f

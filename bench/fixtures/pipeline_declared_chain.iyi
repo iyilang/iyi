@@ -1,0 +1,1400 @@
+# Six chains of 24 levels, each level declaring `r : Int32 | Nil = nil` and writing it from the next level: a call
+# (a), a call inside a block (b), a call with a block that yields (c), that reads a local of its writer (d), that also
+# writes the declared local (e), or that reads it (f). compile_native --pipeline typed types each level a bounded number
+# of times, as hosted (bench/selfhost_pipeline_exercise.sh, the declared chain timing check).
+
+def a1 : Int32
+  r : Int32 | Nil = nil
+  r = a2
+  if x = r
+    return x
+  end
+  0
+end
+
+def a2 : Int32
+  r : Int32 | Nil = nil
+  r = a3
+  if x = r
+    return x
+  end
+  0
+end
+
+def a3 : Int32
+  r : Int32 | Nil = nil
+  r = a4
+  if x = r
+    return x
+  end
+  0
+end
+
+def a4 : Int32
+  r : Int32 | Nil = nil
+  r = a5
+  if x = r
+    return x
+  end
+  0
+end
+
+def a5 : Int32
+  r : Int32 | Nil = nil
+  r = a6
+  if x = r
+    return x
+  end
+  0
+end
+
+def a6 : Int32
+  r : Int32 | Nil = nil
+  r = a7
+  if x = r
+    return x
+  end
+  0
+end
+
+def a7 : Int32
+  r : Int32 | Nil = nil
+  r = a8
+  if x = r
+    return x
+  end
+  0
+end
+
+def a8 : Int32
+  r : Int32 | Nil = nil
+  r = a9
+  if x = r
+    return x
+  end
+  0
+end
+
+def a9 : Int32
+  r : Int32 | Nil = nil
+  r = a10
+  if x = r
+    return x
+  end
+  0
+end
+
+def a10 : Int32
+  r : Int32 | Nil = nil
+  r = a11
+  if x = r
+    return x
+  end
+  0
+end
+
+def a11 : Int32
+  r : Int32 | Nil = nil
+  r = a12
+  if x = r
+    return x
+  end
+  0
+end
+
+def a12 : Int32
+  r : Int32 | Nil = nil
+  r = a13
+  if x = r
+    return x
+  end
+  0
+end
+
+def a13 : Int32
+  r : Int32 | Nil = nil
+  r = a14
+  if x = r
+    return x
+  end
+  0
+end
+
+def a14 : Int32
+  r : Int32 | Nil = nil
+  r = a15
+  if x = r
+    return x
+  end
+  0
+end
+
+def a15 : Int32
+  r : Int32 | Nil = nil
+  r = a16
+  if x = r
+    return x
+  end
+  0
+end
+
+def a16 : Int32
+  r : Int32 | Nil = nil
+  r = a17
+  if x = r
+    return x
+  end
+  0
+end
+
+def a17 : Int32
+  r : Int32 | Nil = nil
+  r = a18
+  if x = r
+    return x
+  end
+  0
+end
+
+def a18 : Int32
+  r : Int32 | Nil = nil
+  r = a19
+  if x = r
+    return x
+  end
+  0
+end
+
+def a19 : Int32
+  r : Int32 | Nil = nil
+  r = a20
+  if x = r
+    return x
+  end
+  0
+end
+
+def a20 : Int32
+  r : Int32 | Nil = nil
+  r = a21
+  if x = r
+    return x
+  end
+  0
+end
+
+def a21 : Int32
+  r : Int32 | Nil = nil
+  r = a22
+  if x = r
+    return x
+  end
+  0
+end
+
+def a22 : Int32
+  r : Int32 | Nil = nil
+  r = a23
+  if x = r
+    return x
+  end
+  0
+end
+
+def a23 : Int32
+  r : Int32 | Nil = nil
+  r = a24
+  if x = r
+    return x
+  end
+  0
+end
+
+def a24 : Int32
+  1
+end
+
+def b1 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b2
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b2 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b3
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b3 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b4
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b4 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b5
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b5 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b6
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b6 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b7
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b7 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b8
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b8 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b9
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b9 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b10
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b10 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b11
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b11 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b12
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b12 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b13
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b13 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b14
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b14 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b15
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b15 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b16
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b16 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b17
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b17 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b18
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b18 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b19
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b19 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b20
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b20 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b21
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b21 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b22
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b22 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b23
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b23 : Int32
+  r : Int32 | Nil = nil
+  run do
+    r = b24
+  end
+  if x = r
+    return x
+  end
+  0
+end
+
+def b24 : Int32
+  1
+end
+
+def c1(&) : Int32
+  r : Int32 | Nil = nil
+  r = c2 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c2(&) : Int32
+  r : Int32 | Nil = nil
+  r = c3 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c3(&) : Int32
+  r : Int32 | Nil = nil
+  r = c4 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c4(&) : Int32
+  r : Int32 | Nil = nil
+  r = c5 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c5(&) : Int32
+  r : Int32 | Nil = nil
+  r = c6 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c6(&) : Int32
+  r : Int32 | Nil = nil
+  r = c7 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c7(&) : Int32
+  r : Int32 | Nil = nil
+  r = c8 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c8(&) : Int32
+  r : Int32 | Nil = nil
+  r = c9 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c9(&) : Int32
+  r : Int32 | Nil = nil
+  r = c10 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c10(&) : Int32
+  r : Int32 | Nil = nil
+  r = c11 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c11(&) : Int32
+  r : Int32 | Nil = nil
+  r = c12 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c12(&) : Int32
+  r : Int32 | Nil = nil
+  r = c13 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c13(&) : Int32
+  r : Int32 | Nil = nil
+  r = c14 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c14(&) : Int32
+  r : Int32 | Nil = nil
+  r = c15 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c15(&) : Int32
+  r : Int32 | Nil = nil
+  r = c16 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c16(&) : Int32
+  r : Int32 | Nil = nil
+  r = c17 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c17(&) : Int32
+  r : Int32 | Nil = nil
+  r = c18 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c18(&) : Int32
+  r : Int32 | Nil = nil
+  r = c19 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c19(&) : Int32
+  r : Int32 | Nil = nil
+  r = c20 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c20(&) : Int32
+  r : Int32 | Nil = nil
+  r = c21 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c21(&) : Int32
+  r : Int32 | Nil = nil
+  r = c22 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c22(&) : Int32
+  r : Int32 | Nil = nil
+  r = c23 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c23(&) : Int32
+  r : Int32 | Nil = nil
+  r = c24 { yield }
+  if x = r
+    return x
+  end
+  0
+end
+
+def c24(&) : Int32
+  yield
+  1
+end
+
+def d1(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d2 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d2(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d3 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d3(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d4 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d4(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d5 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d5(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d6 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d6(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d7 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d7(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d8 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d8(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d9 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d9(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d10 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d10(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d11 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d11(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d12 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d12(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d13 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d13(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d14 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d14(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d15 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d15(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d16 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d16(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d17 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d17(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d18 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d18(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d19 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d19(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d20 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d20(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d21 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d21(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d22 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d22(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d23 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d23(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = d24 { j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def d24(&) : Int32
+  yield
+  1
+end
+
+def e1(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e2 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e2(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e3 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e3(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e4 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e4(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e5 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e5(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e6 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e6(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e7 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e7(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e8 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e8(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e9 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e9(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e10 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e10(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e11 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e11(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e12 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e12(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e13 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e13(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e14 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e14(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e15 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e15(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e16 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e16(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e17 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e17(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e18 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e18(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e19 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e19(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e20 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e20(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e21 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e21(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e22 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e22(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e23 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e23(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = e24 { r = nil; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def e24(&) : Int32
+  yield
+  1
+end
+
+def f1(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f2 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f2(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f3 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f3(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f4 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f4(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f5 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f5(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f6 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f6(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f7 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f7(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f8 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f8(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f9 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f9(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f10 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f10(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f11 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f11(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f12 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f12(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f13 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f13(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f14 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f14(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f15 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f15(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f16 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f16(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f17 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f17(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f18 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f18(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f19 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f19(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f20 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f20(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f21 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f21(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f22 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f22(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f23 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f23(&) : Int32
+  r : Int32 | Nil = nil
+  j = yield
+  r = f24 { r; j }
+  if x = r
+    return x
+  end
+  0
+end
+
+def f24(&) : Int32
+  yield
+  1
+end
+
+def run(&)
+  yield
+end
+
+a1
+b1
+c1 { 2 }
+d1 { 3 }
+e1 { 4 }
+f1 { 5 }

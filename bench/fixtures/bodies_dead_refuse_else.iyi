@@ -1,0 +1,33 @@
+# A narrowed-out `else` branch is typed all the same: `1.nope` there is hosted's error.
+abstract class DrelTy
+end
+
+class DrelMod < DrelTy
+  def v : Int32
+    1
+  end
+end
+
+class DrelMod2 < DrelMod
+end
+
+class DrelUnres < DrelTy
+  def v : Int32
+    9
+  end
+end
+
+def drel_pick(n : Int32) : DrelMod
+  n > 5 ? DrelMod2.new : DrelMod.new
+end
+
+def drel_f(t : DrelTy)
+  if t.is_a?(DrelMod)
+    5
+  else
+    1.nope
+    7
+  end
+end
+
+puts drel_f(drel_pick(3))

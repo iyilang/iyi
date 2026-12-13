@@ -1,0 +1,20 @@
+# previous_def in a proc literal of a def that previous_def reached: hosted names the literal's target
+# with one ' (its next is the literal's def) and the enclosing def too (its next is the later def), so
+# both are one function (codegen/ast.cr:36-40) and the program runs out of stack. The port refuses it
+# by name.
+class TcLitReached
+  def p(a : Int32) : String
+    "one#{a}"
+  end
+
+  def p(a : Int32) : String
+    f = -> { previous_def(a + 1) }
+    "two(" + f.call + ")"
+  end
+
+  def p(a : Int32) : String
+    "three(" + previous_def(a) + ")"
+  end
+end
+
+puts TcLitReached.new.p(1)

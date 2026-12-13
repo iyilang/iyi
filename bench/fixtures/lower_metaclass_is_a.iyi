@@ -1,0 +1,56 @@
+# `is_a?` with a metaclass restriction (`Kid.class`, Kid+.class since Gnd is below it) on a Base+.class value, and on a
+# metaclass. Hosted filters the value's type by the restriction (codegen.cr codegen_type_filter, filter_by): Base.class
+# answers Base.class only (4), Kid.class and Gnd.class answer Kid.class and Base.class (5), Own.class Own.class and
+# Base.class (6); Kid is a Base.class, not an Own.class, and Gnd is a Kid.class. The marks ((4 * 8 + 5) * 8 + 5) * 8 + 6
+# = 2414, then 2414 * 8 + 5 = 19317, & 255 = 117. Restricting by the instance type instead (Own for Own.class) leaves
+# no common descendent of Base+.class and Own, so the test is false (bench/selfhost_pipeline_exercise.sh, 4k).
+@[Unsafe("calls C exit to report the tests")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Object
+  @[Primitive(:class)]
+  def klass
+  end
+end
+
+class Base
+end
+
+class Kid < Base
+end
+
+class Gnd < Kid
+end
+
+class Own < Base
+end
+
+def pick(i : Int32) : Base
+  if i == 0
+    Base.new
+  elsif i == 1
+    Kid.new
+  elsif i == 2
+    Gnd.new
+  else
+    Own.new
+  end
+end
+
+marks = 0
+i = 0
+while i < 4
+  c = pick(i).klass
+  bits = 0
+  bits = bits &+ 1 if c.is_a?(Kid.class)
+  bits = bits &+ 2 if c.is_a?(Own.class)
+  bits = bits &+ 4 if c.is_a?(Base.class)
+  marks = marks &* 8 &+ bits
+  i = i &+ 1
+end
+marks = marks &* 2 &+ (Kid.is_a?(Base.class) ? 1 : 0)
+marks = marks &* 2 &+ (Kid.is_a?(Own.class) ? 1 : 0)
+marks = marks &* 2 &+ (Gnd.is_a?(Kid.class) ? 1 : 0)
+LibC.exit(marks & 255)

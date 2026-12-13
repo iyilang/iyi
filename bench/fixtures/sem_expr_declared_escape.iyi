@@ -1,0 +1,64 @@
+# Statements typed again after a declared local widens (visit(Expressions) passes) keep nothing of the pass the port
+# throws away: hosted widens the yielded value, the block's parameter, the returned value and the storage of a local
+# written from them with the local, so `b` and `r` are Box(Int32 | String), never also Box(Int32). The instance the
+# passes typed for `twice` is reused by the next pass, and `with_twice`, typed once and kept, keeps its block's
+# parameter type. `early`'s block returns from it in the pass thrown away; the next pass reuses the block's instance
+# and makes the return again, so `early` is (Int32 | String) as hosted's.
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+def g(x : Box(T)) forall T
+  x
+end
+
+def each(&)
+  c : Int32 | String = 1
+  yield Box.new(c)
+  c = "s"
+end
+
+def f(flag : Bool)
+  c : Int32 | String = 1
+  b = Box.new(c)
+  return b if flag
+  c = "s"
+  b
+end
+
+def twice(&)
+  yield 1
+  yield 2
+end
+
+def with_twice
+  t = 0
+  twice { |y| t = y }
+  t
+end
+
+def find(&) : Int32
+  yield
+  0
+end
+
+def early(flag : Bool)
+  q : Int32 | Nil = nil
+  n = find { return "early" if flag; 1 }
+  q = n
+  q
+end
+
+n = nil
+each do |b|
+  n = g(b)
+end
+r = f(true)
+z = early(true)
+d : Int32 | String = 1
+k = 0
+twice { |x| k = x }
+e = Box.new(d)
+w = with_twice
+d = "s"

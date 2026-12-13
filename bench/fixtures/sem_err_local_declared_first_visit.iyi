@@ -1,0 +1,9 @@
+# Hosted reports a failing call with what the declared local holds where the call is, before a later write widens it.
+def g(x : T) forall T
+  x
+end
+
+c : Int32 | String = 1
+d = g(c)
+d.nope
+c = "s"

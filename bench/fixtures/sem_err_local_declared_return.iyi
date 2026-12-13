@@ -1,0 +1,15 @@
+# Hosted checks a return against the def's return type with what the declared local holds where the return is.
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+def f(flag : Bool) : Box(Int32 | String)
+  c : Int32 | String = 1
+  b = Box.new(c)
+  return b if flag
+  c = "s"
+  b
+end
+
+f(true)

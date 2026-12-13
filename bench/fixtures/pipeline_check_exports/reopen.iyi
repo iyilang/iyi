@@ -1,0 +1,42 @@
+module pipeline_check_exports/reopen
+
+pub class Shown
+  def a : Int32
+    1
+  end
+end
+
+class Shown
+  def b : Int32
+    2
+  end
+end
+
+pub enum Mode
+  Low
+  High
+end
+
+enum Mode
+  def low? : Bool
+    self == Low
+  end
+end
+
+pub class Open
+  def c : Int32
+    3
+  end
+end
+
+class Late
+  def a : Int32
+    1
+  end
+end
+
+pub class Late
+  def b : Int32
+    2
+  end
+end

@@ -52,9 +52,11 @@
 # process, 5,555 MB resident (5,736 MB working set on windows-2025). Without
 # the root it was 2,781.
 #
-# selfhost_fixed_point_exercise's row is the largest stage peak it printed on
-# Linux: 4,264 MB at ec2079975, 3,964 MB at 2664c4c1b and 4,067 MB at
-# e93962b29 (stage three, the gate's largest process each time).
+# selfhost_fixed_point_exercise's row is the largest stage peak it printed:
+# 4,797 MB working set on Windows (tssh at e469cad44, stage three; the
+# proof's stage three 4,781; 4,717 at 79c032852). On Linux: 4,264 MB at
+# ec2079975, 3,964 MB at 2664c4c1b and 4,067 MB at e93962b29 (stage three,
+# the gate's largest process each time).
 #
 # gate MB
 native_amd64_codegen_exercise 835
@@ -97,7 +99,7 @@ selfhost_default_values_exercise 2699
 selfhost_diagnostic_total_exercise 1254
 selfhost_enum_primitive_exercise 7131
 selfhost_external_address_exercise 7133
-selfhost_fixed_point_exercise 4264
+selfhost_fixed_point_exercise 4797
 selfhost_formatter_exercise 613
 selfhost_iyimod_exercise 5109
 selfhost_lexer_exercise 885

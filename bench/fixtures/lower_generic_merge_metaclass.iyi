@@ -1,0 +1,25 @@
+# `Gen(Int32).class` and `GKid(Int32).class` (`GKid(T) < Gen(T)`) merge into `Gen(Int32)+.class`, as hosted (the
+# merge takes the metaclass of the instances' common ancestor). A class method call on it dispatches on the
+# metaclass id, matched against the metaclass of each subtype. Exit 1 + 2 * 10 = 21
+# (bench/selfhost_pipeline_exercise.sh).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Gen(T)
+  def self.tag : Int32
+    1
+  end
+end
+
+class GKid(T) < Gen(T)
+  def self.tag : Int32
+    2
+  end
+end
+
+def pick(n : Int32)
+  n == 1 ? Gen(Int32) : GKid(Int32)
+end
+
+LibC.exit(pick(1).tag &+ pick(2).tag &* 10)

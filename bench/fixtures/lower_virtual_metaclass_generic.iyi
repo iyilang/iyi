@@ -1,0 +1,52 @@
+# A class method of Base reading `@type` in a macro, called on a Base+.class value with a generic family below Base
+# (`Mid(T) < Base`, `Leaf(T) < Mid(T)`). Hosted copies the def onto each metaclass a call reaches, so the names are
+# "Leaf(Int32)", "P1", "Mid(Int8)" and "Base": sizes 11, 2, 9 and 4, marks ((11 * 16 + 2) * 16 + 9) * 16 + 4 = 45716,
+# & 255 = 148. Base's own arm matches the runtime metaclass with `~match<Base+.class>`: the metaclasses of Base and of
+# the generic instances below it, without the generic types Mid and Leaf and the unbound Mid(T) that `Leaf(T) < Mid(T)`
+# makes (types.cr VirtualMetaclassType#each_concrete_type, collect_subtypes; bench/selfhost_lower_core_exercise.sh,
+# section 2c1, holds its IR to hosted's).
+@[Unsafe("calls C exit to report the name sizes")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Object
+  @[Primitive(:class)]
+  def klass
+  end
+end
+
+class Base
+  def self.own_size : Int32
+    {{ @type.name.size }}
+  end
+end
+
+class Mid(T) < Base
+end
+
+class Leaf(T) < Mid(T)
+end
+
+class P1 < Base
+end
+
+def pick(i : Int32) : Base
+  if i == 0
+    Leaf(Int32).new
+  elsif i == 1
+    P1.new
+  elsif i == 2
+    Mid(Int8).new
+  else
+    Base.new
+  end
+end
+
+marks = 0
+i = 0
+while i < 4
+  marks = marks &* 16 &+ pick(i).klass.own_size
+  i = i &+ 1
+end
+LibC.exit(marks & 255)

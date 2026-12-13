@@ -1,0 +1,39 @@
+# Locals with a written type keep it (hosted MetaVar#freeze_type, main_visitor.cr type_assign): an integer literal
+# written later to a Float64, Int64 or UInt8 local takes the local's type (check_automatic_cast on the assignment),
+# so `c = 2` stores the Float64 2.0 and `u = 255` a UInt8; a local declared without a value is assigned later; a
+# block that writes a captured declared local writes it as the local's type. A top-level `g = 4` is a Float64 too, not
+# an Int32 that would make `g` a union.
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+def run(&)
+  yield
+end
+
+def float_local : Float64
+  c : Float64 = 1.0
+  c = 2
+  c
+end
+
+r = 0
+r = r | 1 if float_local > 1.5 && float_local < 2.5
+e : Int64 = 3
+e = 5
+r = r | 2 if e == 5
+u : UInt8 = 1
+u = 255
+r = r | 4 if u == 255
+d : Int32
+d = 7
+r = r | 8 if d == 7
+f : Float64 = 0.5
+run do
+  f = 3
+end
+r = r | 16 if f > 2.5 && f < 3.5
+g : Float64 = 0.5
+g = 4
+r = r | 32 if g.is_a?(Float64) && g > 3.5
+LibC.exit(r)

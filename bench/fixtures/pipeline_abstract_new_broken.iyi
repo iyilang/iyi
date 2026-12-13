@@ -1,0 +1,10 @@
+# Broken: `Shape(Int32)` is an instance of an abstract generic class.
+abstract class Shape(T)
+  def self.describe : String
+    "shape"
+  end
+end
+
+puts Shape(Int32).describe
+shape = Shape(Int32).new
+puts "built"

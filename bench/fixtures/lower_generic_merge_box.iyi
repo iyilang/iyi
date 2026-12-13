@@ -1,0 +1,24 @@
+# `Base` and `Box(Int32)` (`class Box(T) < Base`) merge into `Base+`, as hosted: Box(Int32) is as deep as its generic
+# class Box, one below Base (type_merge.cr least_common_ancestor). A call on the merge dispatches to Box's def.
+# Exit 1 + 4 * 10 = 41 (bench/selfhost_pipeline_exercise.sh).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Base
+  def tag : Int32
+    1
+  end
+end
+
+class Box(T) < Base
+  def tag : Int32
+    4
+  end
+end
+
+def gp(b : Bool)
+  b ? Base.new : Box(Int32).new
+end
+
+LibC.exit(gp(true).tag &+ gp(false).tag &* 10)

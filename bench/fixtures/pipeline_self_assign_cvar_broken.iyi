@@ -1,0 +1,10 @@
+# Broken: a class variable assigned to itself in a def has no effect.
+class Box
+  @@count = 1
+
+  def self.reset
+    @@count = @@count
+  end
+end
+
+puts Box.reset

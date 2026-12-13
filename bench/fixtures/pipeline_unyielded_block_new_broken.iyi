@@ -1,0 +1,9 @@
+# Broken: the generated `new` takes the initialize's block (its typed block parameter gives it a block arity), and
+# the call gives none.
+class Needs
+  def initialize(&block : Int32 -> Int32)
+  end
+end
+
+Needs.new
+puts 1

@@ -1,42 +1,85 @@
-# INI configuration text: `[section]` headers, `key = value` lines,
-# comments opened by `#` or `;`, and keys before the first header filed
-# under the section named `""`.
+# Reads and writes INI configuration text: `[section]` headers and
+# `key = value` lines, as a hash of sections.
 #
-# `INI.parse` reads a String or an IO into `Hash(String, Hash(String, String))`
-# and panics with a located sentence for what it refuses: a `[` with no
-# `]` (`unterminated section at line 3, column 6`), anything after the
-# `]` including a trailing space (`data after section at line 3, column 7`),
-# and a line that is neither header, comment nor assignment (`expected
-# declaration at line 4, column 4`). The column counts characters, so a
-# section named `[café]` is a section and not an error. A line of nothing
-# but whitespace is skipped like an empty one. Repeating a header
-# continues the earlier section; a value keeps every `=` after its first.
+# ```iyi
+# import std/ini::{INI}
 #
-# `INI.build(ini, space)` and `INI.build(io, ini, space)` write the same
-# text: top-level keys first, then each section as `[name]`, its keys and
-# one blank line. `space` chooses `key = value` over `key=value` and is
-# false unless asked, so `parse(build(x))` and `build(parse(text))` round
-# trip for text written the compact way. What `parse` would read back as
-# something else is refused rather than written: a line break in a name
-# or a value, a `]` in a section's name, a key that is empty, holds `=`
-# or opens with `#`, `;`, `[` or U+FEFF (read as a byte order mark), and
-# blanks at either end of a key or a value. INI has no escapes, so the
-# one honest answer is the panic. The IO form takes the IO first, the
-# way `io.write` reads, and calls only `write`.
+# text = "name = demo\n[server]\nhost = example.org\nport=8080\n"
+# ini = INI.parse(text)
+# ini                   # => {"" => {"name" => "demo"}, "server" => {"host" => "example.org", "port" => "8080"}}
+# ini["server"]["port"] # => "8080"
+# INI.build(ini)        # => "name=demo\n[server]\nhost=example.org\nport=8080\n\n"
+# INI.build(ini, true)  # => "name = demo\n[server]\nhost = example.org\nport = 8080\n\n"
+# ```
+#
+# * `INI.parse` reads a `String` or an `IO` into
+#   `Hash(String, Hash(String, String))`.
+# * `INI.build` writes such a hash back as text, to a `String` or an `IO`.
+#
+# The dialect: comments are whole lines opened by `#` or `;`; keys before
+# the first header go in the section named `""` (left out when there are
+# none); blanks around keys and values are dropped; a value keeps every `=`
+# after the first; a repeated header continues the earlier section; a
+# leading byte order mark and CRLF line ends are accepted. Every value is a
+# `String`: there are no types, escapes, quotes, line continuations, inline
+# comments or nested sections.
+#
+# How it fails: both entry points panic, there is no form that answers an
+# error. `parse` panics on text it cannot read, naming line and column
+# (counted in characters): a `[` with no `]` (`unterminated section at
+# line 3, column 6`), anything after the `]`, even a space (`data after
+# section at line 3, column 7`), and a line that is neither a header, a
+# comment nor an assignment (`expected declaration at line 4, column 4`).
+# `build` panics, rather than write text that `parse` would read back as
+# something else, on a line break in a name or value, a `]` in a section
+# name, a key that is empty, holds `=` or opens with `#`, `;`, `[` or
+# U+FEFF, and blanks at either end of a key or value. Check input from
+# outside the program before handing it over.
+#
+# `parse(build(x))` gives back `x` (less an empty `""` section), and
+# `build(parse(text))` gives back `text` when it was written the compact
+# way, `key=value`, with a blank line after each section.
 
 module std/ini
 
 import std/slice::{Bytes}
 
+# The INI reader and writer; every entry point is a class method.
 pub struct INI
   # Past a byte order mark, which Windows PowerShell 5.1's `Set-Content
   # -Encoding UTF8` and older Notepad write: it panicked "expected
   # declaration at line 1, column 8" at a `[section]` behind one, and the
   # first key of a file without a section kept it and never matched.
+
+  # Parses *string* as INI text into a hash from section name to that
+  # section's keys and values, both in the order first written.
+  #
+  # Keys before the first header are under `""`, which is left out when
+  # there are none. Panics, naming line and column, on a `[` with no `]`,
+  # on anything after a header's `]`, and on a line that is not a header,
+  # a comment or a `key = value` assignment.
+  #
+  # ```iyi
+  # import std/ini::{INI}
+  #
+  # ini = INI.parse("; settings\nmode = fast\n[db]\nurl = a=b\n[db]\nuser=me\n")
+  # ini[""]       # => {"mode" => "fast"}
+  # ini["db"]     # => {"url" => "a=b", "user" => "me"}
+  # INI.parse("") # => {}
+  # ```
   def self.parse(string : String) : Hash(String, Hash(String, String))
     parse_lines(string.lchop('\uFEFF').lines)
   end
 
+  # Reads *io* to its end and parses the text as `parse(String)` does,
+  # panicking on the same input.
+  #
+  # ```iyi
+  # import std/ini::{INI}
+  # import std/io::{Memory}
+  #
+  # INI.parse(Memory.new("[a]\nk=v\n")) # => {"a" => {"k" => "v"}}
+  # ```
   def self.parse(io : IO) : Hash(String, Hash(String, String))
     parse(io.read_all)
   end
@@ -124,6 +167,22 @@ pub struct INI
     count + 1
   end
 
+  # Writes *ini* as INI text: the keys of section `""` first, then each
+  # other section as `[name]`, its keys and one blank line, all in the
+  # hash's order. *space* writes `key = value` instead of `key=value`.
+  #
+  # Panics, naming the section and key, on what `parse` would read back as
+  # something else: a line break anywhere, a `]` in a section name, a key
+  # that is empty, holds `=` or opens with `#`, `;`, `[` or U+FEFF, and
+  # blanks at either end of a key or value. INI has no escapes, so these
+  # cannot be written at all.
+  #
+  # ```iyi
+  # import std/ini::{INI}
+  #
+  # INI.build({"" => {"debug" => "1"}, "db" => {"url" => "a=b"}}) # => "debug=1\n[db]\nurl=a=b\n\n"
+  # INI.build({"s" => {"k" => "v"}}, space: true)                 # => "[s]\nk = v\n\n"
+  # ```
   def self.build(ini : Hash(String, Hash(String, String)), space : Bool = false) : String
     parts = [] of String
     delim = space ? " = " : "="
@@ -169,6 +228,17 @@ pub struct INI
     parts.join("")
   end
 
+  # Writes *ini* to *io* as `build(ini, space)` does, panicking on the same
+  # values before anything is written. Calls only `io.write`.
+  #
+  # ```iyi
+  # import std/ini::{INI}
+  # import std/io::{Memory}
+  #
+  # io = Memory.new
+  # INI.build(io, {"a" => {"k" => "v"}})
+  # io.to_s # => "[a]\nk=v\n\n"
+  # ```
   def self.build(io : IO, ini : Hash(String, Hash(String, String)), space : Bool = false) : Nil
     io.write(build(ini, space))
   end

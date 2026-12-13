@@ -28,7 +28,7 @@ def each_it(n : Int32, &)
 end
 
 def collect : Int32
-  counter : Counter? = nil
+  counter = nil
   each_it(3) do |i|
     current = counter
     if current

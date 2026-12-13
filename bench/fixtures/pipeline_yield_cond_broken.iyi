@@ -1,0 +1,12 @@
+# A yield used as a condition does not narrow the String? it yields, so `w.size` is a call on Nil as well, which hosted
+# refuses ("undefined method 'size' for Nil"). The port took the truthy filter of `w` from the yield, built the
+# program, and the executable died with SIGILL.
+def t(v : String?, &) : Nil
+  w = v
+  if yield w
+    puts w.size
+  end
+end
+
+t(nil) { |x| true }
+puts "end"

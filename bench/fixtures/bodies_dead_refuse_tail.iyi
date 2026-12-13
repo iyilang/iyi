@@ -1,0 +1,33 @@
+# What follows an `if` that returns where the other branch is narrowed out is typed all the same: `1.nope` there
+# is hosted's error.
+abstract class DrtlTy
+end
+
+class DrtlMod < DrtlTy
+  def v : Int32
+    1
+  end
+end
+
+class DrtlMod2 < DrtlMod
+end
+
+class DrtlUnres < DrtlTy
+  def v : Int32
+    9
+  end
+end
+
+def drtl_pick(n : Int32) : DrtlMod
+  n > 5 ? DrtlMod2.new : DrtlMod.new
+end
+
+def drtl_f(t : DrtlTy)
+  if t.is_a?(DrtlMod)
+    return 5
+  end
+  1.nope
+  7
+end
+
+puts drtl_f(drtl_pick(3))

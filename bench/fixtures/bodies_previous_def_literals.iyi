@@ -1,0 +1,141 @@
+# previous_def and super in blocks, captured blocks and proc literals: hosted types each through
+# the def the block or literal is written in (call.cr:1143-1155 enclosing_def), and `super` with a
+# block takes the first ancestor def that yields (types.cr:617-620 lookup_first_def).
+class TcLitPrev
+  def p(a : Int32) : Int32
+    a * 10
+  end
+
+  def p(a : Int32) : Int32
+    s = 0
+    3.times { s += previous_def }
+    s + a
+  end
+
+  def q(a : Int32, b : String) : String
+    "#{a}#{b}"
+  end
+
+  def q(a : Int32, b : String) : String
+    f = -> { previous_def }
+    f.call + "!"
+  end
+
+  def keep(&block : -> Int32) : Int32
+    block.call
+  end
+
+  def r(a : Int32) : Int32
+    a + 1
+  end
+
+  def r(a : Int32) : Int32
+    keep { previous_def(a) * 2 }
+  end
+
+  def s(a : Int32) : Int32
+    a + 100
+  end
+
+  def s(a : Int32) : Int32
+    f = -> do
+      t = 0
+      [1, 2, 3].each { |x| t += previous_def(x) }
+      t
+    end
+    f.call + a
+  end
+
+  def self.c(a : Int32) : Int32
+    a - 1
+  end
+
+  def self.c(a : Int32) : Int32
+    f = -> { previous_def(a) }
+    g = 0
+    2.times { g += previous_def(a) }
+    f.call + g
+  end
+end
+
+struct TcLitStruct
+  def initialize(@v : Int32)
+  end
+
+  def p(a : Int32) : Int32
+    @v + a
+  end
+
+  def p(a : Int32) : Int32
+    f = -> { previous_def(a) }
+    f.call * 2
+  end
+end
+
+def tc_lit_top(a : Int32) : Int32
+  a + 1
+end
+
+def tc_lit_top(a : Int32) : Int32
+  s = 0
+  [5, 6].each { |x| s += previous_def(x) }
+  f = -> { previous_def(a) }
+  s + f.call
+end
+
+class TcLitBase
+  def m(x : Int32) : Int32
+    x * 3
+  end
+
+  def n(x : Int32, y : String) : String
+    "#{x}/#{y}"
+  end
+
+  def y : Int32
+    1
+  end
+end
+
+class TcLitMid < TcLitBase
+  def y(&) : Int32
+    yield 2
+  end
+end
+
+class TcLitSub < TcLitMid
+  def m(x : Int32) : Int32
+    t = 0
+    [1, 2].each { |i| t += super(i) }
+    f = -> { super(x) + 1 }
+    t + f.call
+  end
+
+  def n(x : Int32, y : String) : String
+    r = ""
+    1.times { r = super }
+    r + "."
+  end
+
+  def y : Int32
+    super { |v| v * 10 } + 1
+  end
+end
+
+class TcLitSub2 < TcLitMid
+  def y : Int32
+    super + 100
+  end
+end
+
+puts TcLitPrev.new.p(2)
+puts TcLitPrev.new.q(4, "x")
+puts TcLitPrev.new.r(5)
+puts TcLitPrev.new.s(1)
+puts TcLitPrev.c(10)
+puts TcLitStruct.new(3).p(4)
+puts tc_lit_top(1)
+puts TcLitSub.new.m(10)
+puts TcLitSub.new.n(1, "z")
+puts TcLitSub.new.y
+puts TcLitSub2.new.y

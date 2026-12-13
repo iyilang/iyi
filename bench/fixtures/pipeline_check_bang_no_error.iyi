@@ -1,0 +1,11 @@
+# Broken: `!` on a value no member of which is an error (hosted check_error_union_operand), in a def nothing calls.
+def read_port(path : String) : Int32
+  8080
+end
+
+def read_twice(path : String) : Int32
+  first = read_port(path)!
+  first + 1
+end
+
+puts 1

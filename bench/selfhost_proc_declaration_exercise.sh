@@ -28,4 +28,7 @@ if "$WORK/oracle$EXE" "$negative" > "$WORK/invalid-hosted" 2>&1; then
   echo 'Hosted accepted mismatched proc argument types' >&2; exit 1
 fi
 "$WORK/native$EXE" "$negative" -o "$WORK_NATIVE/out" --pipeline typed --probe-phase > "$WORK/invalid-port" 2>&1 || true
-grep -F 'expected type' "$WORK/invalid-port" || { cat "$WORK/invalid-port"; exit 1; }
+# Hosted's raise_frozen_type text, which the port gives a declared local since local-decl.
+mismatch='type must be Proc(Int32, Nil), not Proc(String, Int32)'
+grep -F "$mismatch" "$WORK/invalid-hosted" > /dev/null || { cat "$WORK/invalid-hosted"; exit 1; }
+grep -F "$mismatch" "$WORK/invalid-port" || { cat "$WORK/invalid-port"; exit 1; }

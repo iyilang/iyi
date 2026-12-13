@@ -201,8 +201,8 @@ prove_mutation "left alias removal bypassed in intersect" "$INTERSECT_FILE" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "Void return cast to Nil bypassed in proc_of" "$REPO/src/compiler/types/instances.iyi" \
-  "    ret = @program.nil_type if return_type.is_a?(VoidType)" \
+prove_mutation "Void return cast to Nil bypassed in proc_of" "$REPO/src/compiler/types/types.iyi" \
+  "    ret = program.nil_type if return_type.is_a?(VoidType)" \
   "    ret = return_type if false" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -240,8 +240,8 @@ prove_mutation "union members printed by full name, not devirtualized" "$TOP_LEV
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "generic type hook bypassed in SemanticProgram lookup" "$TOP_LEVEL_FILE" \
-  $'            type_args = g.type_vars.map { |t| lookup_type_node(t, current_type) }\n            return hook.instantiate_type(base_type, type_args)' \
-  $'            type_args = g.type_vars.map { |t| lookup_type_node(t, current_type) }\n            return base_type' \
+  $'            type_args = g.type_vars.map { |t| remove_alias_if_simple(lookup_type_node(t, current_type)) }\n            return hook.instantiate_type(base_type, type_args)' \
+  $'            type_args = g.type_vars.map { |t| remove_alias_if_simple(lookup_type_node(t, current_type)) }\n            return base_type' \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -313,8 +313,10 @@ prove_mutation "unbound? true on a generic instance" "$REPO/src/compiler/types/t
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module with includers stands for itself" "$REPO/src/compiler/types/indirection.iyi" \
-  "        return including" \
-  "        return type" \
+  "      if including = TypeIntersect.including_union(type.program, type)
+        return including" \
+  "      if including = TypeIntersect.including_union(type.program, type)
+        return type" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

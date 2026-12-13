@@ -1291,7 +1291,7 @@ prove_mutation "a generic instance's declared variable keeps its parameter type"
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a nilable pointer prints without its element type" "$MUT_TYPES" \
-  'Pointer(#{@element_type.full_name})' \
+  'Pointer(#{@element_type.devirtualize.arg_full_name})' \
   'Pointer' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1321,8 +1321,8 @@ prove_mutation "a generic owner's own type variable is looked up as a path when 
   -- check_overload_equivalent_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "two overloads each as strict as the other are both kept, and the first one written answers" "$MUT_SEM" \
-  '          if DeclarationOrder.equivalent?(a_def, l[at], self, yields)' \
-  '          if false' \
+  '      if DeclarationOrder.equivalent?(a_def, l[at], self, yields)' \
+  '      if false' \
   -- check_overload_equivalent_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an external variable's setter is not added" "$MUT_SEM" \

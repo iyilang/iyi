@@ -81,11 +81,17 @@ pub class Compiler
   property emit_ir : Bool
   property refusal : String?
   @typed_links : Array(LinkAnnotationRecord)
+  # The first `pthread_` function the program's own code calls (SemanticProgram#iyi_libc_thread_call), for the link.
+  @typed_thread_call : String?
+  # The real names of the program's top-level `fun`s with a body: iyi code, which the link never takes for C.
+  @typed_iyi_funs : Array(String)
 
   def initialize(@config : CompilerConfig, @loader : Loader = Loader.new)
     @emit_ir = false
     @refusal = nil
     @typed_links = [] of LinkAnnotationRecord
+    @typed_thread_call = nil
+    @typed_iyi_funs = [] of String
   end
 
   # One program from source to a native executable, through the typed analysis and the typed lowering, with no LLVM.
@@ -138,7 +144,7 @@ pub class Compiler
     typed_start("link")
     output = @config.output_filename
     parts = output.split('/')
-    refusal = link_program(mod, objects, parts[parts.size - 1], output, links)
+    refusal = link_program(mod, objects, parts[parts.size - 1], output, links, @typed_thread_call, @typed_iyi_funs)
     unless refusal.nil?
       return typed_refuse("link", reached, refusal.as(String))
     end
@@ -288,6 +294,12 @@ pub class Compiler
       File.write(@config.output_filename + ".stubs", lines.join("\n") + "\n")
     end
     @typed_links = link_annotations(typed.prog)
+    @typed_thread_call = typed.prog.iyi_libc_thread_call
+    typed.prog.global_funs.each do |global|
+      if node = global.node
+        @typed_iyi_funs << global.real_name unless node.body.nil?
+      end
+    end
     mod
   end
 

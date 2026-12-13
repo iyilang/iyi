@@ -1,0 +1,57 @@
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun free(ptr : Void*) : Nil
+  fun exit(status : Int32) : NoReturn
+end
+
+macro exception_runtime
+  fun {{ ("__cry" + "stal_personality").id }}(version : Int32, actions : Int32, exception_class : UInt64, exception_object : Void*, context : Void*) : Int32
+    0
+  end
+  fun {{ ("__cry" + "stal_get_exception").id }}(exception : Void*) : UInt64
+    0_u64
+  end
+  fun {{ ("__cry" + "stal_raise").id }}(exception : Void*) : NoReturn
+    LibC.exit(99)
+  end
+end
+
+exception_runtime
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(98)
+end
+
+# Refused by name for x86_64-pc-windows-msvc (bench/selfhost_lower_core_1_exercise.sh, section 2w): guard's handler
+# calls go, first lowered inside full's block call. The lowering meets go first, in each's body, where go takes mid's
+# mark after mid's checked add, and so invokes go; hosted's cleanup walks the block first, enters the cycle at mid, and
+# go meets mid with nothing marked: hosted calls go. The replay of hosted's order settles go after guard's call was
+# lowered, so that call is refused rather than guessed.
+def each(n : Int32, &)
+  yield go(n)
+end
+
+def full(n : Int32) : Int32
+  each(n) { |v| mid(v) &+ guard(v) }
+end
+
+def go(n : Int32) : Int32
+  n == 0 ? 0 : mid(n &- 1)
+end
+
+def mid(n : Int32) : Int32
+  r = hop(n)
+  r + 1
+end
+
+def hop(n : Int32) : Int32
+  go(n)
+end
+
+def guard(n : Int32) : Int32
+  ptr = LibC.malloc(8_u64)
+  defer LibC.free(ptr)
+  go(n)
+end
+
+LibC.exit(full(2))

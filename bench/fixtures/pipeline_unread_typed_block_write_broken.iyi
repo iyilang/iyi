@@ -1,0 +1,12 @@
+# Broken: the block assigns a String to `x`, so after the call `x` is (Int32 | String), which `only` does not take.
+def typed(&block : Int32 -> Int32) : Int32
+  1
+end
+
+def only(t : Int32) : Int32
+  t
+end
+
+x = 0
+puts typed { |a| x = "s"; 1 }
+puts only(x)

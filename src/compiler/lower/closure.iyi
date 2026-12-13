@@ -9,6 +9,7 @@ import compiler/lower/cast::{assign}
 import compiler/types/types::{GenericClassInstanceType, PointerInstanceType, VirtualType}
 import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/lower/instance_var::{owner_struct?, self_by_pointer?}
+import compiler/lower/typer::{primitive_kind}
 import compiler/lower/pending::{refuse_port}
 import compiler/semantic/closures::{ClosureFrame}
 import compiler/semantic/top_level::{ClassType, MetaclassType, Type}
@@ -42,7 +43,10 @@ def captured_self_type(low : Lowerer, context : LowerContext) : Type
   if self_by_pointer?(st) && !st.is_a?(VirtualType) && !low.typer.passed_indirectly?(st)
     return st
   end
-  refuse_port("closure over self of #{st.full_name}: only a class or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)")
+  # A primitive self is a value (hosted PrimitiveType#passed_by_value? is false): malloc_closure stores it and
+  # setup_closure_vars loads it (codegen.cr:2732-2737, fun.cr:945-946).
+  return st if primitive_kind(st) != "" && !low.typer.passed_indirectly?(st)
+  refuse_port("closure over self of #{st.full_name}: only a class, a primitive or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)")
 end
 
 pub def allocate_closure(low : Lowerer, frame : ClosureFrame, parent : LowerContext? = nil) : Nil

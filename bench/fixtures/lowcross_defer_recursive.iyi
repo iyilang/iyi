@@ -1,0 +1,20 @@
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun free(ptr : Void*) : Nil
+  fun exit(status : Int32) : NoReturn
+end
+
+# `count` calls itself: the hosted cleanup meets the call while still transforming `count`, whose mark has nothing
+# yet, so `count` does not raise and the call to it inside the handler's body is a call, not an invoke
+# (cleanup_transformer.cr:767-784).
+def count(n : Int32) : Int32
+  n == 0 ? 0 : count(n &- 1)
+end
+
+def work(x : Int32) : Int32
+  ptr = LibC.malloc(8_u64)
+  defer LibC.free(ptr)
+  count(x)
+end
+
+LibC.exit(work(3))

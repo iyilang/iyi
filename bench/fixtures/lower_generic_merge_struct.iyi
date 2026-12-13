@@ -1,0 +1,35 @@
+# `PG(Int32)` (`struct PG(T) < PS`) and `PN` under `abstract struct PS` merge into `PS+`, as hosted. A virtual struct
+# is laid out as the union of its concrete types (hosted VirtualType#remove_indirection: union_types), so the
+# if stores each branch's struct in the union and `.tag` dispatches on its type id. Exit 41 + 7 * 10 = 111
+# (bench/selfhost_pipeline_exercise.sh).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract struct PS
+  abstract def tag : Int32
+end
+
+struct PG(T) < PS
+  def initialize(@v : Int32)
+  end
+
+  def tag : Int32
+    @v &+ 1
+  end
+end
+
+struct PN < PS
+  def initialize(@w : Int32)
+  end
+
+  def tag : Int32
+    @w
+  end
+end
+
+def pick(n : Int32)
+  n == 1 ? PG(Int32).new(40) : PN.new(7)
+end
+
+LibC.exit(pick(1).tag &+ pick(2).tag &* 10)

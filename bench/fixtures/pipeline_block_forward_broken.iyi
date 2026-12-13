@@ -1,0 +1,10 @@
+# Broken: an untyped captured `&block` is a proc of no arguments, and the block names one.
+def yields_one(&)
+  yield 1
+end
+
+def outer(&block)
+  yields_one(&block)
+end
+
+puts outer { |a| a }

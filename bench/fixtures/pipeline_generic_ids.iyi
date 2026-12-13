@@ -1,0 +1,44 @@
+# Ids of generic instances in the order hosted makes them (bench/selfhost_pipeline_exercise.sh, 4k). An alias's value
+# and an instance variable's `uninitialized T` are declarations hosted's TypeDeclarationVisitor reads in its one
+# source-order walk, with the instance variables' written types; an alias a top-level path call names (`PB.` below) is
+# resolved by the first pass's macro lookup, before the walk (type_lookup.cr 168-174). So Wrap(Float64) is made first,
+# then Wrap(Int16), Wrap(UInt8), Wrap(UInt32) and Wrap(Int64). A prelude generic instance the program alone names
+# (`Array(String)`, `Hash(String, Int32)`, `Array(Box(Int32))`) copies its generic's instance variables as it is made
+# (GenericClassType#instantiate), which makes their pointer instances right after it, and every later id moves.
+# A metaclass's metaclass is Class (types.cr 3327): `Int32.class` and `Box(Int32).class` print Class's id.
+@[Unsafe("the fixture declares an uninitialized instance variable")]
+class Wrap(T)
+end
+
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+alias PA = Wrap(Int16)
+
+class Holder
+  @x = uninitialized Wrap(UInt8)
+  @p : Wrap(UInt32)?
+
+  def initialize
+  end
+end
+
+alias PB = Wrap(Float64)
+alias PC = Wrap(Int64)
+
+puts PB.crystal_type_id
+pa = PA
+pc = PC
+puts pa.crystal_type_id
+puts Wrap(UInt8).crystal_type_id
+puts Wrap(UInt32).crystal_type_id
+puts pc.crystal_type_id
+puts Array(String).crystal_type_id
+puts Hash(String, Int32).crystal_type_id
+puts Array(Box(Int32)).crystal_type_id
+puts Int32.crystal_type_id
+puts Int32.class.crystal_type_id
+puts Box(Int32).class.crystal_type_id
+puts Class.crystal_type_id

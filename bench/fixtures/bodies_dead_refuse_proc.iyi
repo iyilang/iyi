@@ -1,0 +1,36 @@
+# A proc literal in a block a narrowed-out branch writes is typed as that branch, and its body all the same:
+# `a.nope` on its typed parameter is hosted's error, though the narrowed-out `t` beside it has no type.
+abstract class DrefTy
+end
+
+class DrefMod < DrefTy
+  def v : Int32
+    1
+  end
+end
+
+class DrefMod2 < DrefMod
+end
+
+class DrefUnres < DrefTy
+  def v : Int32
+    9
+  end
+end
+
+def dref_pick(n : Int32) : DrefMod
+  n > 5 ? DrefMod2.new : DrefMod.new
+end
+
+def dref_y(n : Int32, &)
+  yield n
+end
+
+def dref_f(t : DrefTy)
+  if t.is_a?(DrefUnres)
+    dref_y(1) { |i| ->(a : Int32) { x = t.v; a.nope } }
+  end
+  5
+end
+
+puts dref_f(dref_pick(3))

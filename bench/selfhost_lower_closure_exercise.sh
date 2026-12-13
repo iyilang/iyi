@@ -191,40 +191,6 @@ check_refusal_mutant() {
   check_refusal "$1" "$2"
 }
 
-# An unsupported primitive must be refused. The mutant is caught only if it
-# produces an executable, rather than failing to compile for another reason.
-check_primitive_refusal_mutant() {
-  if ! build_compiler; then
-    echo 'INVALID: primitive mutant compiler failed to build'
-    cat "$WORK/build.log"
-    return 2
-  fi
-  rm -f "$WORK/primitive-mutant"
-  if ! "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/closure_self_refuse_primitive.iyi" -o "$WORK_NATIVE/primitive-mutant" --pipeline typed --prelude --emit ir > "$WORK/primitive-mutant.log" 2>&1; then
-    echo 'INVALID: primitive mutant did not emit IR'
-    cat "$WORK/primitive-mutant.log"
-    return 2
-  fi
-  [ -s "$WORK/primitive-mutant" ] || { echo 'INVALID: primitive mutant emitted no IR'; return 2; }
-  if ! "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/closure_self_refuse_primitive.iyi" -o "$WORK_NATIVE/primitive-native" --pipeline typed --prelude > "$WORK/primitive-native.log" 2>&1; then
-    echo 'INVALID: primitive mutant did not emit Mach-O'
-    cat "$WORK/primitive-native.log"
-    return 2
-  fi
-  if [ "$HOST_ID" = darwin-arm64 ]; then
-    if ! codesign -v --strict "$WORK/primitive-native"; then
-      echo 'INVALID: primitive mutant failed signature verification'
-      return 2
-    fi
-    "$WORK/primitive-native" > "$WORK/primitive-mutant.out" 2>&1 || {
-      echo 'INVALID: primitive mutant did not execute'
-      cat "$WORK/primitive-mutant.out"
-      return 2
-    }
-  fi
-  return 1
-}
-
 # Check the whole IR module as well as runtime values: allocation kind and the
 # null-context ABI are observable even when the immediate result is unchanged.
 check_self_ir() {
@@ -444,9 +410,6 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
 else
   echo 'proc_defer_panic: hosted cleanup exits 0 and typed AArch64 IR emitted'
 fi
-check_refusal closure_self_refuse_primitive 'closure over self of Int32: only a class or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)' || { cat "$WORK/refused.log"; exit 1; }
-check_refusal closure_self_refuse_nested 'proc literal: a nested proc, def or class inside a proc literal (hosted closure)' || { cat "$WORK/refused.log"; exit 1; }
-check_refusal closure_refuse_nested_in_defer 'proc literal: a nested proc, def or class inside a proc literal (hosted closure)' || { cat "$WORK/refused.log"; exit 1; }
 check_refusal union_dispatch_captured_refuse 'lower: visit(a dispatched call to a def with a &block parameter (hosted call.cr: codegen_call_with_block_as_fun_literal, closures)) (hosted codegen.cr) is not ported yet' || { cat "$WORK/refused.log"; exit 1; }
 if "$IYI" build --prelude empty -o "$WORK_NATIVE/invalid-dispatch$EXE" "$REPO_NATIVE/bench/fixtures/union_dispatch_invalid_refuse.iyi" > "$WORK/invalid-dispatch.log" 2>&1 ||
    ! grep -Fq "undefined method '&+' for Bool" "$WORK/invalid-dispatch.log"; then
@@ -476,11 +439,18 @@ prove_mutation 'break in a captured block is accepted' "$REPO/src/compiler/seman
 prove_mutation 'dispatched block call joins the first target result' "$REPO/src/compiler/lower/call.iyi" \
   '    arm_type = low.analysed.call_result(node, arm.return_type)' \
   '    arm_type = low.analysed.call_result(node, targets[0].return_type)' -- check_later_refusal lower_union_block_join '^lower: visit\(assign Int32 to \(Bool \| UInt8\): not a member ' || status=1
-echo 'unsupported primitive self and nested proc: refused without an output binary'
+echo 'refused closure forms: refused without an output binary (nested literals and a primitive self run in selfhost_pipeline)'
 prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.iyi" \
   'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1
 prove_mutation 'yielded block loses closure context' "$REPO/src/compiler/lower/block.iyi" \
   'body.copy_closure_from(caller)' 'nil' -- check_specific_refusal lower_closure_nested_block src/compiler/lower/pending.iyi '^proc literal reads outer, a local of the enclosing code without closure facts$' || status=1
+# The prelude's runtime funs assign `result`; walked as the program's code, that local is the one the proc literal in
+# lower_proc_yielded_blocks assigns, captured and widened, and the program is refused (closures.iyi visit(FunDef)).
+prove_mutation "a fun body's locals are the program's" "$REPO/src/compiler/semantic/closures.iyi" \
+  '  def visit(node : FunDef) : Bool
+    false' \
+  '  def visit(node : FunDef) : Bool
+    true' -- check_specific_refusal lower_proc_yielded_blocks src/compiler/lower/pending.iyi "^not ported: variable 'result' is captured by a proc literal or captured block and assigned again" || status=1
 prove_mutation 'forwarded closure loses its captured environment' "$REPO/src/compiler/lower/proc.iyi" \
   '  ctx = closure ? source.closure_ptr.as(Value) : low.builder.const_null(low.module.types.ptr(0)).as(Value)' \
   '  ctx = low.builder.const_null(low.module.types.ptr(0)).as(Value)' -- check_self_behavior_mutant closure_forward_recursion || status=1
@@ -551,9 +521,6 @@ prove_mutation 'capture-free proc receives a context' "$REPO/src/compiler/lower/
   'closure = !frame.nil? && frame.closure' 'closure = !frame.nil? && (frame.closure || (node.def.args.empty? && !source.closure_ptr.nil? && !closure_self_type(source).nil?))' -- check_self_ir_mutant closure_self_class_ir 10 || status=1
 prove_mutation 'unit call incorrectly captures self' "$REPO/src/compiler/semantic/closures.iyi" \
   'return false if owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit' 'nil' -- check_self_ir_mutant closure_self_unit_ir 10 || status=1
-prove_mutation 'primitive self is not refused' "$REPO/src/compiler/lower/closure.iyi" \
-  'refuse_port("closure over self of #{st.full_name}: only a class or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)")' \
-  'return st' -- check_primitive_refusal_mutant || status=1
 cat > "$WORK/recursive-estimate-probe.iyi" <<'IYI'
 import bench/lib/lower_gate::{analyse}
 import compiler/syntax/ast::{Call}
@@ -614,11 +581,23 @@ else
   echo 'FAIL: recursive-call semantic baseline was not Int32'
   status=1
 fi
+# A callee whose body is refused leaves no instance behind: a later call with the same argument types types it again.
+# Strict mode stops at the first refusal, and a callee first reached from a narrowed-out branch is typed live since
+# gap-e (hosted parity), so only total mode, which goes on past a refusal, shows the second typing: base refuses
+# `missing_method` once per call, a kept abandoned instance answers the second call from the cache.
+cat > "$WORK/abandoned.iyi" <<'IYI'
+def broken(n : Int32)
+  n.missing_method
+end
+
+broken(1)
+broken(2)
+IYI
 cat > "$WORK/abandoned-probe.iyi" <<'IYI'
 import bench/lib/lower_gate::{analyse}
 fixture = Program.args[0]
-analyse(File.read(fixture), fixture, true)
-puts "ABANDONED-CACHE ACCEPTED"
+analysis = analyse(File.read(fixture), fixture, true, nil, true)
+analysis.visitor.refusals.each { |refusal| puts "REFUSED #{refusal.line}:#{refusal.column} #{refusal.reason}" }
 IYI
 abandoned_semantic_check() {
   if ! IYI_PATH="$PROBE_IYI_PATH" "$IYI" build -o "$WORK_NATIVE/abandoned-probe$EXE" "$WORK_NATIVE/abandoned-probe.iyi" > "$WORK/abandoned.build.log" 2>&1; then
@@ -626,16 +605,20 @@ abandoned_semantic_check() {
     cat "$WORK/abandoned.build.log"
     return 2
   fi
-  local result=0
-  "$WORK/abandoned-probe$EXE" "$REPO_NATIVE/bench/fixtures/noreturn_dead_instance_refuse.iyi" > "$WORK/abandoned.out" 2>"$WORK/abandoned.err" || result=$?
-  if expected_refusal "$result" "$WORK/abandoned.err" src/compiler/semantic/main_visitor.iyi "^undefined method 'missing_method' for Int32$"; then return 0; fi
-  if [ -f "$WORK/abandoned.baseline" ] && [ "$result" -eq 0 ] && [ ! -s "$WORK/abandoned.err" ] &&
-     grep -Fxq 'ABANDONED-CACHE ACCEPTED' "$WORK/abandoned.out"; then
-    echo 'decisive: dead-branch cache suppressed the live missing_method refusal'
+  local result=0 refused
+  "$WORK/abandoned-probe$EXE" "$WORK_NATIVE/abandoned.iyi" > "$WORK/abandoned.out" 2>"$WORK/abandoned.err" || result=$?
+  if [ "$result" -ne 0 ] || [ -s "$WORK/abandoned.err" ] || grep -v "^REFUSED 2:3 undefined method 'missing_method' for Int32$" "$WORK/abandoned.out" | grep -q .; then
+    echo 'INVALID: abandoned-cache probe did not reach the expected semantic result'
+    cat "$WORK/abandoned.out" "$WORK/abandoned.err"
+    return 2
+  fi
+  refused=$(grep -c . "$WORK/abandoned.out")
+  [ "$refused" -eq 2 ] && return 0
+  if [ -f "$WORK/abandoned.baseline" ] && [ "$refused" -eq 1 ]; then
+    echo 'decisive: the second broken(2) call read the abandoned instance and was not refused again'
     return 1
   fi
-  echo 'INVALID: abandoned-cache probe did not reach the expected semantic result'
-  cat "$WORK/abandoned.out" "$WORK/abandoned.err"
+  echo "INVALID: abandoned-cache probe refused missing_method $refused times"
   return 2
 }
 if abandoned_semantic_check; then
@@ -643,7 +626,7 @@ if abandoned_semantic_check; then
   prove_mutation 'abandoned instance keeps its provisional NoReturn' "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '@def_instances.delete(abandoned)' 'nil' -- abandoned_semantic_check || status=1
 else
-  echo 'FAIL: abandoned-cache semantic baseline did not refuse missing_method'
+  echo 'FAIL: abandoned-cache semantic baseline did not refuse missing_method at both calls'
   status=1
 fi
 prove_mutation 'call on a NoReturn receiver is looked up' "$REPO/src/compiler/semantic/main_visitor.iyi" \

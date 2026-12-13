@@ -1,0 +1,105 @@
+# A block that only forwards with `yield` runs the block its writer was given. While the reads of a declared local
+# widen, the caller's clone is typed again in place and keeps its calls' keys: the instance a forwarding block was
+# typed for holds only for the entry of the block its yields run, as hosted's instances are typed with the wider
+# local. One, two and three levels, a block that also reads a local of its writer, a forwarding block in a block,
+# a `mid` with locals of its own between, and the same inside a def beside other blocks.
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+def fa1(&)
+  yield
+end
+
+def fa0(&)
+  fa1 { yield }
+end
+
+def fb2(&)
+  yield
+end
+
+def fb1(&)
+  fb2 { yield }
+end
+
+def fb0(&)
+  fb1 { yield }
+end
+
+def fc3(&)
+  yield
+end
+
+def fc2(&)
+  fc3 { yield }
+end
+
+def fc1(&)
+  fc2 { yield }
+end
+
+def fc0(&)
+  fc1 { yield }
+end
+
+def fd1(&)
+  yield
+end
+
+def fd0(&)
+  j = 1
+  fd1 { j; yield }
+end
+
+def fe1(&)
+  yield
+end
+
+def fe0(&)
+  fe1 { fe1 { yield } }
+end
+
+def fm1(&)
+  yield
+end
+
+def fm0(&)
+  fm1 { yield }
+end
+
+def mid(&)
+  m = 0
+  n = fm0 { yield }
+  m = 2
+  n
+end
+
+def fg1(&)
+  yield
+end
+
+def fg0(&)
+  fg1 { yield }
+end
+
+def inside
+  k : Int32 | String = 1
+  x = fg0 { k }
+  y = fg0 { Box.new(k) }
+  z = fg0 { 2 }
+  w = fg0 { k }
+  k = "s"
+  x
+end
+
+k : Int32 | String = 1
+a = fa0 { k }
+b = fb0 { k }
+c = fc0 { k }
+d = fd0 { k }
+e = fe0 { k }
+m = mid { k }
+k = "s"
+g = inside

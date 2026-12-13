@@ -1,0 +1,47 @@
+# Type ids of the built-in instances (llvm_id.cr): hosted numbers the named tuple {a: Int32, b: Char}, the static array
+# StaticArray(Int32, 3) and the proc literal's Proc(Int32, Int32) under their generics (NamedTuple, StaticArray, Proc)
+# in the id walk, before any metaclass id; Object.class, Foo.class, Box(Int32).class and Bar.class (from the Foo+.class
+# value) follow. The marks fold the ids in base 31 with the virtual metaclass and metaclass tests, & 255 = 109. An
+# instance left out of its generic's instances is numbered in the metaclass walk instead, from Struct's subclasses: the
+# ids move and the status with them (bench/selfhost_pipeline_exercise.sh, 4k).
+@[Unsafe("calls C exit to report the type ids")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Object
+  @[Primitive(:object_crystal_type_id)]
+  def type_id_probe : Int32
+  end
+
+  @[Primitive(:class)]
+  def klass
+  end
+end
+
+class Foo
+end
+
+class Bar < Foo
+end
+
+struct Box(T)
+end
+
+def pick(i : Int32) : Foo
+  i == 0 ? Bar.new : Foo.new
+end
+
+named = {a: 1, b: 'x'}
+sized = uninitialized StaticArray(Int32, 3)
+twice = ->(x : Int32) { x &* 2 }
+marks = named.type_id_probe
+marks = marks &* 31 &+ sized.type_id_probe
+marks = marks &* 31 &+ twice.type_id_probe
+marks = marks &* 31 &+ Object.type_id_probe
+marks = marks &* 31 &+ Foo.type_id_probe
+marks = marks &* 31 &+ Box(Int32).type_id_probe
+marks = marks &* 31 &+ pick(0).klass.type_id_probe
+marks = marks &* 31 &+ (pick(1).klass.type_id_probe == Foo.type_id_probe ? 1 : 2)
+marks = marks &* 31 &+ (Bar.is_a?(Foo.class) ? 1 : 2)
+LibC.exit(marks & 255)

@@ -1,0 +1,23 @@
+# A call the with ... yield's scope answers only with autocast, in a block written where self is virtual: hosted
+# asks the block's own scope first, without autocast (call.cr:155-165); the port refuses it by name.
+class TcWyAc
+  def f(x : Int64) : String
+    "scope-i64"
+  end
+
+  def go(&) : String
+    with self yield
+  end
+end
+
+abstract class TcWyAcBase
+  def run : String
+    TcWyAc.new.go { f(1) }
+  end
+end
+
+class TcWyAcKid < TcWyAcBase
+end
+
+ks = [TcWyAcKid.new] of TcWyAcBase
+puts ks[0].run

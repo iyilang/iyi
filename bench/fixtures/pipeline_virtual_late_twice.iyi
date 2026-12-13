@@ -1,0 +1,29 @@
+# `BoxKid | Base` merges into `Base+` (`Box(T) < Base`, `BoxKid < Box(Int32)`); its `tag` calls are typed before
+# Box(Int8) exists. Box(Int8) is a subclass made after the calls were typed, so they gain its arm (hosted
+# Call#on_new_subclass). BoxKid is a subclass of Box(Int32) and of the generic Box: the new lookup meets its arm twice
+# with the same def, which is one class met twice, not dispatch on an argument. Prints 5, 1 and 2.
+class Base
+  def tag : Int32
+    1
+  end
+end
+
+class Box(T) < Base
+  def tag : Int32
+    2
+  end
+end
+
+class BoxKid < Box(Int32)
+  def tag : Int32
+    5
+  end
+end
+
+def kid(n : Int32)
+  n == 1 ? BoxKid.new : Base.new
+end
+
+puts kid(1).tag
+puts kid(2).tag
+puts Box(Int8).new.tag

@@ -1,0 +1,13 @@
+# A macro only the with ... yield's scope defines: hosted expands it in the block (call.cr:1216 in_macro_target);
+# the port refuses it by name.
+class TcWyMac
+  macro tc_seven
+    7
+  end
+
+  def go(&) : Int32
+    with self yield
+  end
+end
+
+puts TcWyMac.new.go { tc_seven }

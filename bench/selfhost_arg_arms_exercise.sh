@@ -122,7 +122,7 @@ check_arms_impl() {
     cmp -s "$WORK/bare-$kind" "$WORK/expected" || return 1
   done
   arm_probe sem_arms_named_splat_tail pick > "$WORK/named-tail" || return $?
-  printf '%s\n' 'arms=0 cover=false' 'error=parameters after a named splat are not ported' > "$WORK/expected"
+  printf '%s\n' 'arms=1 cover=true' 'Bare.class#pick:Int32' > "$WORK/expected"
   cmp -s "$WORK/named-tail" "$WORK/expected" || return 1
   arm_probe sem_arms_named_order pick parents signature > "$WORK/named-order" || return $?
   printf '%s\n' 'arms=2 cover=true' 'main#pick:' 'signature=pick(, value : String)' 'main#pick:' 'signature=pick(, value : Object)' > "$WORK/expected"
@@ -244,8 +244,8 @@ status=0
 prove_mutation 'cover requires a matching arm for each combination' "$REPO/src/compiler/semantic/cover.iyi" \
   '        return true if accepted' '        return false if accepted' -- check_arms || status=1
 prove_mutation 'stricter overload is inserted before broader overload' "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '          break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' -- check_arms || status=1
+  '      break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '      break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' -- check_arms || status=1
 prove_mutation 'generic metaclass restrictions use the bound instance' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          match_owner = instance if instance.is_a?(GenericInstanceType)' \
   '          match_owner = owner if instance.is_a?(GenericInstanceType)' -- check_arms || status=1
@@ -259,8 +259,8 @@ prove_mutation 'module-only walk does not search the superclass' "$REPO/src/comp
   '      return Matches.new(matches, CallCover.all?(signature, matches)) if walk == ArmWalk::Modules && matches.size > level_start' \
   '      return Matches.new(matches, CallCover.all?(signature, matches)) if false' -- check_arms || status=1
 prove_mutation 'unmatched numeric calls receive an autocast pass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    unless NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types)' \
-  '    unless false' -- check_arms || status=1
+  '    unless autocast && (NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))' \
+  '    unless autocast && false' -- check_arms || status=1
 prove_mutation 'unresolved restrictions are reported only when no arm matches' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return Matches.new(matches, false, first_error) if matches.empty? && first_error' \
   '    return Matches.new(matches, false, first_error) if first_error' -- check_arms || status=1
@@ -286,8 +286,11 @@ prove_mutation 'a supplied block can bind free names in its output' "$REPO/src/c
   '                    deferred = true if FreeBindings.mentions?(output, [free_names[j]])' \
   '                    nil' -- check_arms || status=1
 prove_mutation 'bare splats allow named-only trailing parameters' "$REPO/src/compiler/semantic/match.iyi" \
-  '      if count > k + 1 && !definition.args[k].name.empty?' \
-  '      if count > k + 1' -- check_arms || status=1
+  '    splat_restriction = CallMatch.splat_restriction_of(definition, splat)' \
+  $'    return MatchAttempt.failed("parameters after a splat are not ported") if splat && count > splat.as(Int32) + 1\n    splat_restriction = CallMatch.splat_restriction_of(definition, splat)' -- check_arms || status=1
+prove_mutation 'named splats allow named-only trailing parameters' "$REPO/src/compiler/semantic/match.iyi" \
+  '    splat_restriction = CallMatch.splat_restriction_of(definition, splat)' \
+  $'    return MatchAttempt.failed("parameters after a named splat are not ported") if splat && count > splat.as(Int32) + 1 && !definition.args[splat.as(Int32)].name.empty?\n    splat_restriction = CallMatch.splat_restriction_of(definition, splat)' -- check_arms || status=1
 prove_mutation 'bare splats reject excess positional arguments' "$REPO/src/compiler/semantic/match.iyi" \
   '    if splat && definition.args[splat.as(Int32)].name.empty? && given > prefix' \
   '    if false' -- check_arms || status=1

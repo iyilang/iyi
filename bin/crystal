@@ -145,6 +145,10 @@ if [ -n "${CRYSTAL_PATH##*"$CRYSTAL_ROOT"/src*}" ]; then
   __warning_msg "CRYSTAL_PATH env variable does not contain $CRYSTAL_ROOT/src"
 fi
 
+if [ -f "$CRYSTAL_ROOT/crystal-upstream.lock" ]; then
+  sh "$CRYSTAL_ROOT/scripts/crystal-upstream.sh" ensure >/dev/null || exit 1
+fi
+
 # iyi: this wrapper drives two compilers. The parent bootstrap compiler is an
 # installed Crystal and reads `CRYSTAL_PATH`; the compiler being built reads
 # `IYI_PATH`, because that is its own name for its own setting. Exporting only

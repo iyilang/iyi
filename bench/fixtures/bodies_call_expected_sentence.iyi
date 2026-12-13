@@ -1,0 +1,24 @@
+# Several expected types are joined as a sentence, sorted: `A, B or C` (call_error.cr to_sentence with " or ").
+abstract class SentenceTy
+end
+
+class SentenceC < SentenceTy
+end
+
+def sentence_take(x : String) : Int32
+  1
+end
+
+def sentence_take(x : Int32) : Int32
+  2
+end
+
+def sentence_take(x : SentenceC) : Int32
+  3
+end
+
+def sentence_take(x : Array(SentenceTy)) : Int32
+  4
+end
+
+puts sentence_take(1.5)

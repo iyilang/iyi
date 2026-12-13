@@ -1,0 +1,52 @@
+# Array, tuple, hash and named tuple literals written over several lines keep their lines, as hosted's
+# format_literal_elements writes them: an element after a comma's newline starts its own line at the first
+# element's column, a newline after the opener indents the elements, and a trailing comma goes before the closer.
+def f(x, y, z)
+  x
+end
+
+def main
+  kinds = [1, 2, 3,
+           4, 5, 6]
+  a = [1, 2,
+    3]
+  b = [
+    1, 2,
+    3,
+  ]
+  c = [
+    1,
+    2
+  ]
+  d = {1, 2,
+       3}
+  e = {
+    "a" => 1,
+    "b" => 2,
+  }
+  h = {"a" => 1,
+       "b" => 2}
+  n = {a: 1,
+       b: 2}
+  m = [[1, 2,
+        3], [4,
+             5]]
+  s = [1, 2].size + [3,
+                     4].size
+  f(1,
+    2, 3)
+  f(
+    1,
+    2,
+    3,
+  )
+  t = [1, # one
+       2]
+  u = [] of Int32
+  v = [
+  ] of Int32
+  w = {1 => [1,
+             2]}
+  x = [1, 2, 3, 4]
+  y = { {1, 2}, 3 }
+end

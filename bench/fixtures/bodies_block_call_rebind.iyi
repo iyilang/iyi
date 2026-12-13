@@ -1,0 +1,58 @@
+abstract class BlockCallTy
+  def kids : Array(BlockCallTy)
+    [] of BlockCallTy
+  end
+end
+
+class BlockCallPlain < BlockCallTy
+end
+
+class BlockCallSub < BlockCallPlain
+end
+
+class BlockCallGen < BlockCallTy
+  def insts : Array(BlockCallTy)
+    [] of BlockCallTy
+  end
+end
+
+class BlockCallOther < BlockCallTy
+end
+
+def blockcall_subs_a(t : BlockCallTy) : Array(BlockCallTy)
+  t.kids
+end
+
+def blockcall_subs_b(t : BlockCallTy) : Array(BlockCallTy)
+  t.kids
+end
+
+# The inner branch calls a method with a block, which rebinds every variable, so the inner `if` merges `t` again
+# (BlockCallTy+) where an `if` that only narrowed it would give back (BlockCallGen | BlockCallPlain+).
+def blockcall_walk_a(t : BlockCallTy) : Int32
+  return 0 if t.object_id == 0
+  if t.is_a?(BlockCallPlain) || t.is_a?(BlockCallGen)
+    if t.is_a?(BlockCallGen)
+      t.as(BlockCallGen).insts.each do |i|
+        blockcall_walk_a(i)
+      end
+    end
+    blockcall_subs_a(t).each { |s| blockcall_walk_a(s) }
+  end
+  1
+end
+
+# No block in the inner branch: `t` gets back the type the outer test gave it.
+def blockcall_walk_b(t : BlockCallTy) : Int32
+  if t.is_a?(BlockCallPlain) || t.is_a?(BlockCallGen)
+    if t.is_a?(BlockCallGen)
+      puts "gen"
+    end
+    blockcall_subs_b(t).size
+  else
+    0
+  end
+end
+
+x = BlockCallSub.new.as(BlockCallTy)
+puts blockcall_walk_a(x) + blockcall_walk_b(BlockCallGen.new)

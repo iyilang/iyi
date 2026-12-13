@@ -381,6 +381,15 @@ prove_fails "chr only ASCII" ascii_chr number.iyi \
   "233 is out of char range" \
   's/^    raise "#{self} is out of char range" if self < 0 || self > 0x10FFFF || (self >= 0xD800 \&\& self <= 0xDFFF)$/    raise "#{self} is out of char range" if self < 0 || self > 127/'
 
+# 13. The wider widths' counting and parity (#319): a `times` that starts
+#     at one, and parity read from the wrong bit.
+prove_fails "times from one" short_times64 number.iyi \
+  "number: int64 times counts from zero to one short of itself" \
+  's/^        index = {{ t\[1\].id }}$/        index = {{ t[2].id }}/'
+prove_fails "parity read from the wrong bit" parity64 number.iyi \
+  "number: int64 parity, negatives and past 32 bits included" \
+  's/^        (self \& {{ t\[2\].id }}) == {{ t\[1\].id }}$/        (self \& 2) == {{ t[1].id }}/'
+
 echo
 echo "== and the check that keeps the processor out of it"
 

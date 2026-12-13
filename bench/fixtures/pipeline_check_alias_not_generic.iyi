@@ -1,0 +1,5 @@
+# Broken: an alias nothing uses, whose value is a generic of a type that is not generic. Hosted resolves every
+# alias's value where it declares it (type_declaration_visitor.cr visit(Alias)) and refuses this one.
+alias BadInt = Int32(String)
+
+puts 1

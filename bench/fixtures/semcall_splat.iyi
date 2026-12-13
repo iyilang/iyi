@@ -22,6 +22,15 @@ def bk(x : Int32, &block) : Nil
   nil
 end
 
+# A restricted splat takes at least one argument (hosted method_lookup.cr:293-299).
+def rsp(x : Int32, *ys : Int32 | String) : Nil
+  nil
+end
+
+def rsu(*ys : Int32) : Nil
+  nil
+end
+
 # call spl()
 # call spl(1, 2)
 # call spl2(1)
@@ -33,3 +42,8 @@ end
 # call dbl2(a: 1)
 # call bk(1) { 1 }
 # call bk(1)
+# call rsp(1)
+# call rsp(1, 2)
+# call rsp(1, "a", 3)
+# call rsu()
+# call rsu(1)

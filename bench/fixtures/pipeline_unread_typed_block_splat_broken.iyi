@@ -1,0 +1,6 @@
+# Broken: the splat parameter takes both inputs as one tuple, so `r[1]` is the String, returned where Int32 is expected.
+def spread(&block : Int32, String -> Int32) : Int32
+  11
+end
+
+puts spread { |*r| r[1] }

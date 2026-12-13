@@ -319,7 +319,7 @@ bench/std_string_scanner_exercise.iyi@windows-x86_64	refused	iyi: panic: unsuppo
 bench/std_symbol_exercise.iyi@windows-x86_64	passes
 bench/std_system_exercise.iyi@windows-x86_64	passes
 bench/std_system_roots_exercise.iyi@windows-x86_64	passes
-bench/std_tar_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined constant File::Info
+bench/std_tar_exercise.iyi@windows-x86_64	passes	without generated archive fixtures
 bench/std_term_exercise.iyi@windows-x86_64	passes
 bench/std_text_exercise.iyi@windows-x86_64	passes
 bench/std_text_scale_exercise.iyi@windows-x86_64	passes

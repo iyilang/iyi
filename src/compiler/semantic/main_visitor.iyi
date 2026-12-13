@@ -7328,6 +7328,132 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # The type a parameter carries in this typing of its def, before the body is typed: the matched
+  # call argument where the call bound one, else the argument node's type, else the restriction
+  # resolved under the owner. A splat parameter binds a tuple, which this pre-body scan does not
+  # judge (nil).
+  def param_value_type?(target_def : Def, rec_type : Type, index : Int32, args : Array(ASTNode), call_node : Call?) : Type?
+    return nil if index < 0 || index >= target_def.args.size
+    if (splat = target_def.splat_index) && splat.as(Int32) == index
+      return nil
+    end
+    if call_node
+      if (matched = @matched_call_args[call_node]?) && index < matched.size
+        return matched[index]
+      end
+    end
+    if index < args.size
+      if t = child_type(args[index])
+        return t
+      end
+    end
+    param = target_def.args[index]
+    if restriction = param.restriction
+      return lookup_declared?(restriction, rec_type)
+    end
+    nil
+  end
+
+  # The type a branch assignment's value carries before the body is typed, for the shapes a type
+  # can be read off statically: a literal, a parameter (by its matched or restricted type), and a
+  # `T.new` call. Anything else is nil here, and the caller does not judge it.
+  def ivar_value_type?(value : ASTNode, target_def : Def, rec_type : Type, args : Array(ASTNode), call_node : Call?) : Type?
+    if value.is_a?(BoolLiteral)
+      return @program.bool_type
+    end
+    if value.is_a?(CharLiteral)
+      return @program.char_type
+    end
+    if value.is_a?(StringLiteral)
+      return @program.string_type
+    end
+    if value.is_a?(NilLiteral)
+      return @program.nil_type
+    end
+    if value.is_a?(NumberLiteral)
+      return type_from_literal_kind(value.as(NumberLiteral).kind)
+    end
+    if value.is_a?(Var)
+      vname = value.as(Var).name
+      idx = 0
+      target_def.args.each do |a|
+        if a.name == vname
+          return param_value_type?(target_def, rec_type, idx, args, call_node)
+        end
+        idx += 1
+      end
+      return nil
+    end
+    if value.is_a?(Call)
+      c = value.as(Call)
+      if c.name == "new"
+        if obj = c.obj
+          return lookup_declared?(obj, rec_type)
+        end
+      end
+      return nil
+    end
+    nil
+  end
+
+  # The concrete types assigned to `at_name` under `stmt`, in hosted's branch walk: assignments of
+  # the bare parameter (or of any bare-restricted parameter) are not concrete; an assignment whose
+  # type cannot be read statically makes the result true and is left out of `concrete`, so the
+  # caller keeps the permissive skip for shapes it cannot judge.
+  def ivar_branch_concrete_types?(stmt : ASTNode, at_name : String, bare_name : String, target_def : Def, rec_type : Type, args : Array(ASTNode), call_node : Call?, concrete : Array(Type)) : Bool
+    if stmt.is_a?(Assign)
+      asgn = stmt.as(Assign)
+      target = asgn.target
+      hit = (target.is_a?(InstanceVar) && target.as(InstanceVar).name == at_name) || (target.is_a?(ClassVar) && target.as(ClassVar).name == at_name)
+      return false unless hit
+      value = asgn.value
+      if value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1
+        value = value.as(Expressions).expressions[0]
+      end
+      if value.is_a?(Var)
+        vname = value.as(Var).name
+        return false if vname == bare_name
+        return false if bare_restricted_param?(target_def, rec_type, vname)
+      end
+      if vt = ivar_value_type?(value, target_def, rec_type, args, call_node)
+        concrete << vt
+        return false
+      end
+      return true
+    end
+    if stmt.is_a?(Expressions)
+      unknown = false
+      stmt.as(Expressions).expressions.each do |child|
+        unknown = true if ivar_branch_concrete_types?(child, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
+      end
+      return unknown
+    end
+    if stmt.is_a?(If)
+      node = stmt.as(If)
+      unknown = ivar_branch_concrete_types?(node.then, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
+      unknown = true if ivar_branch_concrete_types?(node.else, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
+      return unknown
+    end
+    if stmt.is_a?(While)
+      return ivar_branch_concrete_types?(stmt.as(While).body, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
+    end
+    if stmt.is_a?(Until)
+      return ivar_branch_concrete_types?(stmt.as(Until).body, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
+    end
+    if stmt.is_a?(Case)
+      node = stmt.as(Case)
+      unknown = false
+      if else_node = node.else
+        unknown = true if ivar_branch_concrete_types?(else_node, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
+      end
+      node.whens.each do |when_node|
+        unknown = true if ivar_branch_concrete_types?(when_node.body, at_name, bare_name, target_def, rec_type, args, call_node, concrete)
+      end
+      return unknown
+    end
+    false
+  end
+
   # The assignment `param_ivar_assign?` finds under `stmt`, nested in conditionals and loops
   # included, as hosted's walk sees it: `[name]` when every path assigns it, `[name, "conditional"]`
   # when only some path does (an `if`/`case` branch, a loop body, a modifier), and empty when no
@@ -7901,12 +8027,45 @@ pub class MainVisitor < TypeNodeHost
               end
             end
             concrete_typed = false
+            branch_bare : Type? = nil
+            branch_concrete : Type? = nil
             if (hb = target_def.body) && !conditional_assign
-              concrete_typed = ivar_concrete_assign?(hb, assigned_name, param.name, target_def, rec_type)
+              # Hosted guesses an undeclared ivar's type from its concrete assignments (a bare
+              # assignment names no storable type), freezes that merged type, then checks the bare
+              # value, instantiated at this call, against it. Only a concrete branch type that
+              # accepts the bare value skips can't-infer; an incompatible one refuses must-be.
+              concrete_types = [] of Type
+              unknown_concrete = ivar_branch_concrete_types?(hb, assigned_name, param.name, target_def, rec_type, args, call_node, concrete_types)
+              if unknown_concrete
+                concrete_typed = true
+              elsif !concrete_types.empty?
+                if (bare_t = param_value_type?(target_def, rec_type, i, args, call_node))
+                  merged_concrete = @program.type_merge(concrete_types)
+                  if assigned_name.starts_with?("@@")
+                    merged_concrete = @program.type_merge(merged_concrete, @program.nil_type)
+                  end
+                  if bare_t.subtype_of?(merged_concrete)
+                    concrete_typed = true
+                  else
+                    branch_bare = bare_t
+                    branch_concrete = merged_concrete
+                  end
+                else
+                  concrete_typed = true
+                end
+              end
             end
             if declared_var.nil? && !concrete_typed
               if (member_node = bare_union_member) && (bt = bare_union_type)
                 refuse(member_node, "can't use #{bt.to_s} in unions yet, use a more specific type")
+              elsif (fc = branch_concrete) && (fb = branch_bare)
+                if assigned_name.starts_with?("@@")
+                  mv_owner : Type = owner_type
+                  mv_owner = mv_owner.as(GenericInstanceType).generic_type if mv_owner.is_a?(GenericInstanceType)
+                  refuse(param, "class variable '#{assigned_name}' of #{mv_owner.full_name} must be #{fc.to_s}, not #{fb.to_s}")
+                else
+                  refuse(param, "instance variable '#{assigned_name}' of #{owner_type.full_name} must be #{fc.to_s}, not #{fb.to_s}")
+                end
               else
                 unless owner_type.is_a?(SemanticProgram)
                   if assigned_name.starts_with?("@@")

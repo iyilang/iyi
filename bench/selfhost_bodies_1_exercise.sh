@@ -1108,6 +1108,11 @@ bare_ivar_at_expected() {
     "paren:can't infer the type of instance variable '@b' of Holder" \
     "nested_union:can't use Box(T) in unions yet, use a more specific type" \
     "nested_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
+    "diff_string:instance variable '@b' of Holder must be String, not Box(Int32)" \
+    "diff_string_rev:instance variable '@b' of Holder must be String, not Box(Int32)" \
+    "diff_box_string:instance variable '@b' of Holder must be Box(String), not Box(Int32)" \
+    "diff_int:instance variable '@b' of Holder must be Int32, not Box(Int32)" \
+    "diff_case_string:instance variable '@b' of Holder must be String, not Box(Int32)" \
     "case_else_only_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
     "case_empty_when_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
     "struct_init:can't infer the type of instance variable '@b' of Holder"; do
@@ -1173,7 +1178,10 @@ body_prove prove_mutation "a conditional bare assignment beside a definite concr
 body_prove prove_mutation "a Case with an empty when classifies as definite" "$MAIN_VISITOR" \
   "node.whens.all? { |when_node| ivar_assigned_definite?(when_node.body, at_name) }" \
   "true" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "an undeclared ivar assigned bare on one branch and concrete on another is refused can't-infer" "$MAIN_VISITOR" \
-  "concrete_typed = ivar_concrete_assign?(hb, assigned_name, param.name, target_def, rec_type)" \
-  "concrete_typed = false" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "an undeclared ivar assigned bare beside a compatible concrete branch is not inferred" "$MAIN_VISITOR" \
+  "if bare_t.subtype_of?(merged_concrete)" \
+  "if false" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "an undeclared ivar assigned bare beside an incompatible concrete branch is not refused must-be" "$MAIN_VISITOR" \
+  "if bare_t.subtype_of?(merged_concrete)" \
+  "if true" -- bare_ivar_at_expected || status=1
 bodies_verdict

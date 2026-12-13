@@ -77,7 +77,7 @@ check MtcProof.parse(bad_exts + extension_tail).is_a?(MtcError), "unordered entr
 check MtcMerkle.evaluate(13_u64, 8_u64, 13_u64, leaf, [] of UInt8).is_a?(MtcError), "entry outside subtree"
 
 def fixture(name : String) : Array(UInt8)
-  data = File.read("bench/std_mtc_fixture/#{name}")
+  data = File.read("#{__DIR__}/std_mtc_fixture/#{name}")
   Array(UInt8).new(data.bytesize) { |i| data.byte_at(i) }
 end
 

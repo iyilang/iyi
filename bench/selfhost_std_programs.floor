@@ -59,6 +59,7 @@ bench/std_mime_exercise.iyi	passes
 bench/std_mldsa_exercise.iyi	passes
 bench/std_mlkem1024_exercise.iyi	passes
 bench/std_mlkem_exercise.iyi	passes
+bench/std_mtc_exercise.iyi	passes	without the generated signature and TLS peer inputs
 bench/std_mutex_exercise.iyi	passes
 bench/std_named_tuple_exercise.iyi	refused	iyi: panic: a restricted double splat parameter is not ported
 bench/std_netip_exercise.iyi	refused	iyi: panic: undefined method 'blocks' for Std::Netip::NetipBits

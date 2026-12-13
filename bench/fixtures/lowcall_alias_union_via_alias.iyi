@@ -1,0 +1,36 @@
+@[Unsafe("declares the external process exit")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract class AliasChainTy
+end
+
+class AliasChainA < AliasChainTy
+end
+
+class AliasChainB < AliasChainTy
+end
+
+class AliasChainC < AliasChainTy
+end
+
+# An alias of an alias of a hierarchy union resolves as the union does (type_lookup.cr:222-234): AliasChainAB2 is
+# AliasChainTy+, as strict as AliasChainC both ways, so the second def replaces the first and every value,
+# AliasChainC's too, goes to it.
+alias AliasChainAB = AliasChainA | AliasChainB
+alias AliasChainAB2 = AliasChainAB
+
+def alias_chain_pick(n : Int32) : AliasChainTy
+  n > 5 ? AliasChainA.new : (n > 2 ? AliasChainB.new : AliasChainC.new)
+end
+
+def alias_chain(t : AliasChainC) : Int32
+  2
+end
+
+def alias_chain(t : AliasChainAB2) : Int32
+  1
+end
+
+LibC.exit(alias_chain(alias_chain_pick(7)) &* 100 &+ alias_chain(alias_chain_pick(4)) &* 10 &+ alias_chain(alias_chain_pick(1)))

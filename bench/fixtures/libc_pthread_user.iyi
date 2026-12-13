@@ -1,0 +1,31 @@
+# A program that calls pthread_create and pthread_join itself (bench/selfhost_samples_exercise.sh, 3c). The C subset
+# has these names, but only for the runtime's own threads: a NULL attribute is EINVAL there, and its join keeps no
+# return value. So the iyi-written compiler links this program with glibc, as the hosted compiler does, and both
+# builds must print the same three lines.
+@[Unsafe("declares pthread_create and pthread_join, and hands a proc's function to C")]
+lib LibThreads
+  fun pthread_create(thread : UInt64*, attributes : Void*, start : Void*, argument : Void*) : Int32
+  fun pthread_join(thread : Void*, value : Void*) : Int32
+end
+
+# A closure-free proc's first word is its function, which C calls with the argument in the platform's register.
+def address_of(proc : Proc(Void*, Void*)) : UInt64
+  Pointer(UInt64).new(pointerof(proc).address).value
+end
+
+cell = Pointer(Int64).malloc(1_u64)
+cell.value = 5_i64
+entry = address_of(->(arg : Void*) {
+  p = Pointer(Int64).new(arg.address)
+  p.value = p.value + 37_i64
+  Pointer(Void).new(1234_u64)
+})
+handle = 0_u64
+rc = LibThreads.pthread_create(pointerof(handle), Pointer(Void).new(0_u64), Pointer(Void).new(entry), Pointer(Void).new(cell.address))
+puts "create #{rc}"
+ret = 0_u64
+if rc == 0
+  jr = LibThreads.pthread_join(Pointer(Void).new(handle), pointerof(ret).as(Void*))
+  puts "join #{jr} ret #{ret}"
+end
+puts "cell #{cell.value}"

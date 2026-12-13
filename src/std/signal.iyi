@@ -1,3 +1,50 @@
+# Waits for operating system signals (Ctrl-C, `kill`) as values, so a
+# program can stop cleanly instead of being killed mid-request.
+#
+# ```iyi compile
+# import std/signal::{Signal}
+#
+# group do |g|
+#   g.spawn do
+#     Signal.wait(Signal::INT, Signal::TERM)
+#     puts "stopping"
+#     0
+#   end
+# end
+# ```
+#
+# * `Signal.wait`: park the fiber until one of the named signals arrives,
+#   and answer which;
+# * `Signal.each`: run a block for every arrival, until the task is
+#   cancelled - the usual "on SIGHUP, reload";
+# * `Signal.ignore`, `Signal.reset`: drop a signal, or give it its default
+#   action back.
+#
+# From the first `wait` or `each` that names a signal, that signal no longer
+# has its default action - `INT` and `TERM` no longer end the process - and
+# every arrival is kept until a `wait` takes it, so one that comes before
+# the `wait` is not lost. A signal nobody has named keeps its default. A
+# graceful stop is then ordinary structured concurrency: in a group, one
+# task waits for the signal and closes what takes new work, and the group's
+# end waits for the work in flight.
+#
+# `wait` and `each` answer `Cancelled` when their task is cancelled. One
+# fiber waits at a time in the whole process: a second concurrent `wait`
+# panics with "two fibers reading one fd". `wait` with no signals panics.
+#
+# Platforms: Linux (x86_64, aarch64), macOS on arm64 and Windows x86_64;
+# on any other target importing the module is a compile error. On Windows,
+# Ctrl-C and Ctrl-Break arrive as `INT`, and closing the console, logging
+# off and shutting down as `TERM`; Windows then ends the process a few
+# seconds later whatever the program does. The other signals have no
+# Windows event: naming one in `wait` panics, and `ignore`/`reset` accept
+# `INT` alone. The numbers of `USR1`, `USR2` and `CHLD` differ between
+# macOS and Linux. To send a signal to a child process, use
+# `ChildProcess#signal` in std/process.
+
+@[Unsafe("signals are caught, waited for and reset through the platform's raw calls")]
+module std/signal
+
 # Signals: a program told to stop, as a value it waits for.
 #
 #     group do |g|
@@ -42,9 +89,6 @@
 # a write that answers EPIPE - and `Signal.reset` gives it its default
 # back. A `wait` or `each` that names it afterwards takes it again.
 
-@[Unsafe("signals are caught, waited for and reset through the platform's raw calls")]
-module std/signal
-
 {% unless (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
   {% raise "std/signal parks a fiber until a signal arrives, and this target has no runtime to park it in " \
            "(SPEC.md III.4): Linux and darwin arm64 and Windows x86_64 have one." %}
@@ -63,6 +107,15 @@ module std/signal
   end
 {% end %}
 
+# A signal a process can receive, numbered as the platform numbers it.
+#
+# ```iyi
+# import std/signal::{Signal}
+#
+# Signal::INT.value  # => 2
+# Signal::TERM.value # => 15
+# Signal::HUP.to_s   # => "HUP"
+# ```
 pub enum Signal
   HUP   =  1
   INT   =  2
@@ -82,14 +135,37 @@ pub enum Signal
     CHLD = 17
   {% end %}
 
-  # Parks until one of *signals* arrives; answers it.
+  # Parks the fiber until one of *signals* arrives, and answers it. A
+  # signal that arrived since it was first named and has not been taken
+  # yet answers at once; when several are waiting, the first of *signals*
+  # in argument order wins. Answers `Cancelled` when the task is
+  # cancelled.
+  #
+  # Panics when *signals* is empty, when another fiber is already waiting,
+  # and on Windows for a signal other than `INT` and `TERM`.
+  #
+  # ```iyi compile
+  # import std/signal::{Signal}
+  #
+  # got = Signal.wait(Signal::INT, Signal::TERM)
+  # puts "stopping on #{got}" if got.is_a?(Signal)
+  # ```
   def self.wait(*signals : Signal) : Signal | Cancelled
     SignalWaiter.wait(SignalWaiter.listed(signals))
   end
 
   # Runs the block for each arrival of one of *signals*, in this task,
   # until the task is cancelled, and answers `Cancelled` then. Arrivals
-  # while the block runs are kept, each signal once.
+  # while the block runs are kept, each signal once: two `HUP`s during one
+  # call of the block run it once more, not twice. Panics as `wait` does.
+  #
+  # ```iyi compile
+  # import std/signal::{Signal}
+  #
+  # group do |g|
+  #   g.spawn { Signal.each(Signal::HUP) { |s| puts "reloading on #{s}" }; 0 }
+  # end
+  # ```
   def self.each(*signals : Signal, &block : Signal -> _) : Cancelled
     list = SignalWaiter.listed(signals)
     while true
@@ -101,13 +177,29 @@ pub enum Signal
 
   # Sets each of *signals* to be ignored by the process: its arrivals are
   # dropped, and one that was pending is forgotten. Windows can ignore
-  # Ctrl-C (`INT`) alone; anything else is refused there.
+  # Ctrl-C (`INT`) alone; any other signal panics there. On POSIX an
+  # ignored `PIPE` makes a write to a closed pipe or socket answer an
+  # error instead of ending the process. A later `wait` or `each` naming
+  # the signal takes it again.
+  #
+  # ```iyi compile
+  # import std/signal::{Signal}
+  #
+  # Signal.ignore(Signal::PIPE)
+  # ```
   def self.ignore(*signals : Signal) : Nil
     SignalWaiter.listed(signals).each { |signal| SignalWaiter.set_action(signal, true) }
   end
 
   # Gives each of *signals* its default action back: INT and TERM end the
-  # process again, WINCH is ignored again. Windows: `INT` alone.
+  # process again, WINCH is ignored again. A pending arrival is dropped.
+  # On Windows only `INT` is accepted; any other signal panics.
+  #
+  # ```iyi compile
+  # import std/signal::{Signal}
+  #
+  # Signal.reset(Signal::INT)
+  # ```
   def self.reset(*signals : Signal) : Nil
     SignalWaiter.listed(signals).each { |signal| SignalWaiter.set_action(signal, false) }
   end

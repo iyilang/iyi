@@ -256,8 +256,7 @@ binary_union_check() {
 }
 convert_refusal_check() {
   local driver="$1"
-  for spec in "UInt128 Float32 checked checked UInt128 to Float32" \
-              "Float64 Float32 checked checked float narrowing"; do
+  for spec in "Float64 Float32 checked checked float narrowing"; do
     set -- $spec
     from=$1; to=$2; check=$3; shift 3
     if "$driver" convert_refusal "$from" "$to" "$check" > "$WORK/refuse.out" 2> "$WORK/refuse.err"; then
@@ -343,7 +342,7 @@ program_allocator_check() {
     return 2
   fi
   : > "$WORK/alloc_mut_built"
-  for name in lowprim_malloc_program_atomic lowprim_malloc_program_full lowprim_alloc_program_atomic lowprim_malloc_program_fallback; do
+  for name in lowprim_malloc_program_atomic lowprim_malloc_program_full lowprim_alloc_program_atomic lowprim_malloc_program_fallback lowprim_malloc_virtual_struct_atomic lowprim_malloc_virtual_struct_full; do
     if ! "$WORK/alloc_mut$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/alloc_mut.out" 2> "$WORK/alloc_mut.err"; then
       echo "INVALID: allocator mutant could not compare $name"
       cat "$WORK/alloc_mut.err"
@@ -366,6 +365,20 @@ rm -f "$WORK/alloc_mut_built"
 prove_mutation "Pointer#malloc falls back to the other program allocator kind when its own is absent" "$REPO/src/compiler/lower/primitives.iyi" \
   '  callee = prog_alloc.nil? ? c_malloc_function(low) : prog_alloc.as(Function)' '  callee = prog_alloc.nil? ? (program_allocator(low, "malloc64") || c_malloc_function(low)) : prog_alloc.as(Function)' -- program_allocator_check || status=1
 if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: fallback-to-other-kind mutant failed to build"; status=1; fi
+# A virtual struct asks its subtypes (hosted VirtualType#subtypes): the port's lookup walk keeps the generic SG(T),
+# which answers pointerful, and a generic struct instance answers by its instance variables, not pointerful as a class.
+rm -f "$WORK/alloc_mut_built"
+prove_mutation "has_inner_pointers? of a virtual struct asks the generic class too" "$REPO/src/compiler/lower/layouts.iyi" \
+  'type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' 'type.as(VirtualType).subtypes.any? { |t| has_inner_pointers?(t) }' -- program_allocator_check || status=1
+if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: virtual struct subtypes mutant failed to build"; status=1; fi
+rm -f "$WORK/alloc_mut_built"
+prove_mutation "a generic struct instance is pointerful whatever its instance variables" "$REPO/src/compiler/lower/layouts.iyi" \
+  'instance_vars_have_inner_pointers?(type.as(GenericClassInstanceType).all_instance_vars)' 'true' -- program_allocator_check || status=1
+if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: generic struct instance mutant failed to build"; status=1; fi
+rm -f "$WORK/alloc_mut_built"
+prove_mutation "a virtual struct holds a pointer only when every subtype does" "$REPO/src/compiler/lower/layouts.iyi" \
+  'type.as(VirtualType).hosted_subtypes.any? { |t| has_inner_pointers?(t) }' 'type.as(VirtualType).hosted_subtypes.all? { |t| has_inner_pointers?(t) }' -- program_allocator_check || status=1
+if [ ! -f "$WORK/alloc_mut_built" ]; then echo "  NOT PROVEN: virtual struct all-subtypes mutant failed to build"; status=1; fi
 # The baseline: the unmutated port must pass the check, or every mutation below is caught for the wrong reason.
 lower_primitives_check || { echo "  baseline: the unmutated primitives do not pass the check"; status=1; }
 # #300's three mixed-multiply mutations (a negative signed factor ignored, the extra
@@ -528,8 +541,6 @@ prove_mutation "virtual class returns the runtime type id" "$REPO/src/compiler/l
   '      low.last = primitive_metaclass_id(low, tid)' '      low.last = tid' -- lower_primitives_check || status=1
 prove_mutation "metaclass switch returns the type id" "$REPO/src/compiler/lower/primitives.iyi" \
   '        low.builder.ret(low.builder.const_int(low.module.types.int32, meta.as(Int32).to_i64))' '        low.builder.ret(low.builder.const_int(low.module.types.int32, id.to_i64))' -- lower_primitives_check || status=1
-prove_mutation "checked UInt128 to Float32 must refuse" "$REPO/src/compiler/lower/primitives.iyi" \
-  '      pending_visit_node("checked UInt128 to Float32 (hosted codegen_out_of_range)")' '      return value' -- lower_primitives_check || status=1
 prove_mutation "checked float narrowing must refuse" "$REPO/src/compiler/lower/primitives.iyi" \
   '        pending_visit_node("checked float narrowing #{from.full_name} to #{to.full_name} (hosted codegen_out_of_range)")' '        return value' -- lower_primitives_check || status=1
 prove_mutation "a saturating conversion to an unsigned integer is signed" "$REPO/src/compiler/lower/primitives.iyi" \

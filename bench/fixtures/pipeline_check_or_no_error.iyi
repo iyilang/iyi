@@ -1,0 +1,11 @@
+# Broken: `.or` on a value no member of which is an error (hosted check_error_union_operand), in a def nothing
+# calls, which hosted types where it is written.
+def read_port(path : String) : Int32
+  8080
+end
+
+def read_timeout(path : String) : Int32
+  read_port(path).or(8080)
+end
+
+puts 1

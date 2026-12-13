@@ -1,0 +1,28 @@
+# A program that calls no C and runs code on parallel tasks and on a thread it starts (bench/selfhost_samples_exercise.sh,
+# 3c). Neither compiler sees a C call, so its threads are raw clones with the TLS block the runtime makes
+# (IyiThread.program_calls_c? is false), and the iyi-written compiler writes it as the static executable that loads
+# nothing: no interpreter, no dynamic section. Both builds must print the same line.
+def work(part : Int64) : Int64
+  total = 0_i64
+  1000.times { |i| total += (i.to_i64 * (part + 1)) % 7 }
+  total
+end
+
+tasks = 0_i64
+group do |g|
+  handles = [] of IyiTask(Int64)
+  4.times do |part|
+    handles << g.spawn(unit: :new) { work(part.to_i64) }
+  end
+  handles.each do |handle|
+    answer = handle.value
+    tasks += answer.is_a?(Int64) ? answer : -1_i64
+  end
+end
+started = Atomic(Int64).new(0_i64)
+thread = IyiThread.start do
+  started.add(work(9_i64))
+  nil
+end
+thread.join
+puts "tasks: #{tasks}, thread: #{started.get}"

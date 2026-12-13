@@ -418,7 +418,7 @@ abstract class Iyi::SemanticVisitor < Iyi::Visitor
   # use the library it was written against. Answered nil here, it
   # resolves the way a program's does, on `IYI_PATH` alone
   # (`resolve_import`). Importing a package's bare prefix means its root
-  # module, the file `iyi init` writes for it (`ModFile.package_name`).
+  # module, the file `iyi init` writes for it (`ModFile.root_module`).
   private def resolve_package(path : String) : {String, String, String, String}?
     if (current = @iyi_package_stack.last?) && !path.includes?('.')
       prefix, checkout = current
@@ -439,7 +439,8 @@ abstract class Iyi::SemanticVisitor < Iyi::Visitor
           # `github.com/x/iyi-web` `iyi_web.iyi`; it looked for
           # `iyi-web.iyi`, which no module can be named (#328). A last
           # segment that names no module is kept as it is, and refused below.
-          Mod::ModFile.package_name(prefix) || Mod::ModFile.split_major(prefix)[0].rpartition('/')[2]
+          # `iyi_using_segments`, `iyi doc` and `iyi mod context` ask the same.
+          Mod::ModFile.root_module(prefix)
         elsif path.starts_with?("#{prefix}/")
           path[(prefix.size + 1)..]
         else

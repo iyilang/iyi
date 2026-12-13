@@ -293,3 +293,27 @@ struct Int64
     end
   end
 end
+
+# Counting and parity for the other three, as `Int32` has them, each in its
+# own type: `3_i64.times` was "undefined method" (#319).
+{% begin %}
+  {% for t in [{"Int64", "0_i64", "1_i64"}, {"UInt8", "0_u8", "1_u8"}, {"UInt64", "0_u64", "1_u64"}] %}
+    struct {{ t[0].id }}
+      def times(& : {{ t[0].id }} -> Nil) : Nil
+        index = {{ t[1].id }}
+        while index < self
+          yield index
+          index = index + {{ t[2].id }}
+        end
+      end
+
+      def even? : Bool
+        (self & {{ t[2].id }}) == {{ t[1].id }}
+      end
+
+      def odd? : Bool
+        !even?
+      end
+    end
+  {% end %}
+{% end %}

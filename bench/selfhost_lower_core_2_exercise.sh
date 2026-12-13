@@ -36,7 +36,8 @@ fi
 PART2_ORACLE_FIXTURES="lower_atomic_return lower_case lower_case_actual_types lower_case_enum_value lower_case_nilable_struct lower_exit lower_expanded_array
 lower_folded_effects lower_folded_logic lower_folded_paths lower_folded_shapes lower_generic_ivar lower_interpolation lower_interpolation_constant
 lower_macro_expansions lower_name_generic lower_name_metaclass lower_name_owner lower_name_pointer_union lower_name_return lower_named_tuple
-lower_pointer_malloc lower_pointerof_ivar lower_responds_receiver lower_responds_union lower_same_struct_cast
+lower_pointer_malloc lower_pointerof_ivar lower_responds_and_else lower_responds_receiver lower_responds_runtime_module lower_responds_runtime_union lower_responds_runtime_virtual lower_responds_union
+lower_same_struct_cast
 lower_string_collide lower_string_long lower_string_nonascii lower_struct_class_var lower_struct_if_join lower_struct_receiver
 lower_symbol lower_tuple lower_tuple_literal lower_tuple_storage lower_union_read lower_virtual_ivar_read lower_visibility lower_visibility_macro"
 prepared=""
@@ -180,7 +181,7 @@ if struct_receiver_check; then
   prove_mutation "an obj.@x struct receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "  if o.is_a?(ReadInstanceVar)" "  if false && o.is_a?(ReadInstanceVar)" -- struct_receiver_check || status=1
   prove_mutation "an inlined @x getter receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
-    "      field = address && self_by_pointer?(node_t) ?" "      field = false && self_by_pointer?(node_t) ?" -- struct_receiver_check || status=1
+    "      field = address ?" "      field = false ?" -- struct_receiver_check || status=1
   prove_mutation "an inlined self body receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "          keep = self_by_pointer?(st) && (address || low.typer.passed_indirectly?(st))" "          keep = false" -- struct_receiver_check || status=1
   prove_mutation "the struct owner of an obj.@x receiver is read as a copy" "$REPO/src/compiler/lower/call.iyi" \
@@ -816,17 +817,17 @@ echo "== 2e. A folded branch gives its kept arm the type of the whole expression
 if folded_branch_check lower_folded_paths lower_folded_shapes lower_folded_effects lower_folded_logic; then
   echo "  lower_folded_paths, lower_folded_shapes, lower_folded_effects, lower_folded_logic: IR identical to hosted"
   prove_mutation "a branch folded by a literal keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
-    $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_folded_branch(low, node, taken ? then_node : else_node, join_address)' \
     $'    taken = cond_node.is_a?(BoolLiteral) && cond_node.as(BoolLiteral).value\n    codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_shapes || status=1
   prove_mutation "a branch folded by a type test keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
-    $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_folded_branch(low, node, taken ? then_node : else_node)' \
+    $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_folded_branch(low, node, taken ? then_node : else_node, join_address)' \
     $'      taken = negated ? !decided.as(Bool) : decided.as(Bool)\n      codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_effects || status=1
   prove_mutation "a branch folded by a settled condition keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
-    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' \
+    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node, join_address)' \
     '    codegen_node(low, settled.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_folded_logic || status=1
   prove_mutation "the dropped arm of a settled condition is lowered ahead of the kept one" "$REPO/src/compiler/lower/lower.iyi" \
-    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' \
-    $'    codegen_node(low, settled.as(Bool) ? else_node : then_node)\n    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_effects lower_folded_logic || status=1
+    '    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node, join_address)' \
+    $'    codegen_node(low, settled.as(Bool) ? else_node : then_node)\n    codegen_folded_branch(low, node, settled.as(Bool) ? then_node : else_node, join_address)' -- folded_branch_check lower_folded_effects lower_folded_logic || status=1
   prove_mutation "a folded type test runs its receiver twice" "$REPO/src/compiler/lower/lower.iyi" \
     $'        codegen_node(low, folded_obj)\n' \
     $'        codegen_node(low, folded_obj)\n        codegen_node(low, folded_obj)\n' -- folded_branch_check lower_folded_effects || status=1
@@ -841,43 +842,72 @@ if folded_branch_check lower_responds_receiver; then
     '  return if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
     '  return' -- folded_branch_check lower_responds_receiver || status=1
   prove_mutation "a branch folded by responds_to? keeps its arm's type" "$REPO/src/compiler/lower/lower.iyi" \
-    $'    taken = responds_to_value(low, cond_node.as(RespondsTo))\n    codegen_folded_branch(low, node, taken ? then_node : else_node)' \
-    $'    taken = responds_to_value(low, cond_node.as(RespondsTo))\n    codegen_node(low, taken ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_responds_receiver || status=1
+    '      codegen_folded_branch(low, node, folded.as(Bool) ? then_node : else_node, join_address)' \
+    '      codegen_node(low, folded.as(Bool) ? then_node : else_node)' -- folded_branch_check lower_folded_paths lower_responds_receiver || status=1
 else
   echo "FAIL: responds_to? of a receiver that is not a variable does not match the hosted module"
   awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/folded.build.log"
   status=1
 fi
 # A union or virtual receiver whose types all answer alike folds as the hosted cleanup folds it; one whose
-# types answer differently is matched by type id at run time in the hosted codegen, which the port refuses
-# by name instead of folding to one answer (src/compiler/lower/NEEDS.md, folded branches).
-responds_refusal_check() {
+# types answer differently is matched by type id at run time against the types that answer (hosted codegen.cr:
+# visit(RespondsTo), codegen_type_filter with filter_by_responds_to), and the test narrows the variable it tests
+# in its branch (RespondsToTypeFilter), so the call there is typed on the types that answer.
+responds_runtime_check() {
   "$IYI" build -o "$WORK_NATIVE/port-responds$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/responds.build.log" 2>&1 || { cat "$WORK/responds.build.log"; return 2; }
   local name result
-  for name in responds_union_refuse responds_virtual_refuse; do
-    "$WORK/port-responds$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/lower_exit.oracle.ll" > "$WORK/responds.out" 2> "$WORK/responds.err"
+  for name in lower_responds_runtime_union lower_responds_runtime_virtual lower_responds_runtime_module lower_responds_and_else; do
+    "$WORK/port-responds$EXE" lower "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/responds.out" 2> "$WORK/responds.err"
     result=$?
-    [ "$result" -ne 0 ] || return 1
-    if ! expected_refusal "$result" "$WORK/responds.err" src/compiler/lower/pending.iyi '^lower: visit\(responds_to\?\(:available\) on .*, whose types answer differently \(hosted codegen\.cr: codegen_type_filter matches the type id at run time\)\)'; then
-      echo "INVALID: $name failed outside its named refusal"
+    if [ "$result" -ne 0 ]; then
+      if expected_refusal "$result" "$WORK/responds.err" src/compiler/semantic/main_visitor.iyi "^undefined method 'available' for "; then
+        echo "decisive: $name: the call in the narrowed branch is refused: $(awk 'NR == 1' "$WORK/responds.err")"
+        return 1
+      fi
+      # The branch a decided `&&` never takes is lowered, and its responds_to? receiver has no type there.
+      if expected_refusal "$result" "$WORK/responds.err" src/compiler/lower/call.iyi "^BUG: the analysed program has no type for the receiver of responds_to"; then
+        echo "decisive: $name: an untaken branch is lowered: $(awk 'NR == 1' "$WORK/responds.err")"
+        return 1
+      fi
+      echo "INVALID: $name failed outside the narrowed call"
       cat "$WORK/responds.err"
       return 2
     fi
+    awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); split($4,c,"="); exit !(a[2] == b[2] && a[2] > 0 && c[2] == 1) }' "$WORK/responds.out" ||
+      { echo "decisive: $name: the module differs from hosted's"; return 1; }
   done
 }
-if folded_branch_check lower_responds_union && responds_refusal_check; then
-  echo "  lower_responds_union: IR identical to hosted; a union and a virtual receiver whose types answer differently: refused by name"
+if folded_branch_check lower_responds_union && responds_runtime_check; then
+  echo "  lower_responds_union: IR identical to hosted; lower_responds_runtime_union, lower_responds_runtime_virtual, lower_responds_runtime_module, lower_responds_and_else: matched at run time, IR identical to hosted"
+  prove_mutation "an && decided by responds_to? still lowers the branch it never takes" "$REPO/src/compiler/lower/lower.iyi" \
+    '    return responds_to_value(low, node.as(RespondsTo))' \
+    '    return nil' -- responds_runtime_check || status=1
   prove_mutation "responds_to? of a union or virtual receiver is answered from the static type alone" "$REPO/src/compiler/lower/call.iyi" \
-    '  answer = static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)' \
-    '  answer = responds_to_name?(t.as(Type), node.name).as(Bool?)' -- folded_branch_check lower_responds_union || status=1
+    '  static_responds_to(TypeIndirection.remove_indirection(t.as(Type)), node.name)' \
+    '  TypeFiltering.has_def?(t.as(Type), node.name).as(Bool?)' -- folded_branch_check lower_responds_union || status=1
   prove_mutation "responds_to? of a receiver whose types answer differently is folded to false" "$REPO/src/compiler/lower/call.iyi" \
     $'    return false if answering == 0\n    return nil' \
-    $'    return false if answering == 0\n    return false' -- responds_refusal_check || status=1
+    $'    return false if answering == 0\n    return false' -- responds_runtime_check || status=1
   prove_mutation "responds_to? of a virtual receiver ignores its subclasses" "$REPO/src/compiler/lower/call.iyi" \
-    '    return subclass_responds_to?(base, name) ? nil : false' \
-    '    return false' -- responds_refusal_check || status=1
+    '    return answering.empty? ? false : nil' \
+    '    return false' -- responds_runtime_check || status=1
+  prove_mutation "responds_to? does not find a method an included module gives" "$REPO/src/compiler/types/filtering.iyi" \
+    '    mt.parents.any? { |parent| has_def?(parent, name) }' \
+    '    mt.parents.any? { |parent| parent.is_a?(ClassType) && has_def?(parent, name) }' -- responds_runtime_check || status=1
+  prove_mutation "responds_to? does not find a method a generic instance's generic defines" "$REPO/src/compiler/types/filtering.iyi" \
+    '    if type.is_a?(GenericInstanceType)' \
+    '    if false && type.is_a?(GenericInstanceType)' -- responds_runtime_check || status=1
+  prove_mutation "responds_to? at run time matches every type of the receiver" "$REPO/src/compiler/lower/lower.iyi" \
+    '  low.last = match_type_id(low, ot, answering.as(Type), tid)' \
+    '  low.last = match_type_id(low, ot, ot, tid)' -- responds_runtime_check || status=1
+  prove_mutation "responds_to? leaves the variable it tests unnarrowed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        @type_filters = TypeFilters.single(vname, TypeFilterSpec.new("responds_to", nil, node.name))' \
+    '        @type_filters = nil' -- responds_runtime_check || status=1
+  prove_mutation "a generic class instance below a class merges as if at depth 0, outside its base's virtual type" "$REPO/src/compiler/types/merge.iyi" \
+    '      return class_depth(t.as(GenericClassInstanceType).generic_type)' \
+    '      return 0' -- responds_runtime_check || status=1
 else
-  echo "FAIL: responds_to? of a union or virtual receiver does not match the hosted module or its named refusal"
+  echo "FAIL: responds_to? of a union or virtual receiver does not match the hosted module"
   awk 'NR<=12' "$WORK/folded.err" "$WORK/folded.out" "$WORK/responds.err" "$WORK/folded.build.log"
   status=1
 fi
@@ -1031,11 +1061,9 @@ visibility_macro_check() {
 }
 if visibility_macro_check; then
   prove_mutation "an expanded macro is not lowered" "$REPO/src/compiler/lower/lower.iyi" \
-    '  if node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
-    if expanded = low.analysed.expansions[node]?
-      codegen_node(low, expanded)' \
-    '  if node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
-    if expanded = low.analysed.expansions[node]?
+    '    if expanded = low.analysed.expansions[node]?
+      codegen_part(low, macro_address, expanded)' \
+    '    if expanded = low.analysed.expansions[node]?
       nil' -- visibility_macro_check || status=1
 else
   echo "FAIL: wrapped macro fixture does not match the hosted module"
@@ -1535,6 +1563,128 @@ for invalid in "$WORK/m.invalid" "$WORK/union-read.invalid"; do
     status=1
   fi
 done
+
+# The lowering long tail: constructs hosted codegen lowers and the port once refused by name. Each lowtail_* fixture is
+# built by hosted and by the port (typed pipeline, iyi prelude, the host's own target) and both programs run; their
+# output and status must agree. lowtail_fence is also compared on its module: hosted's fence instructions
+# against the port's, sorted, since the two order their functions apart (a fence leaves no trace in a single-threaded
+# run). A mutation that makes the port refuse a fixture
+# by name is caught as well as one that changes its output.
+LOWTAIL_FIXTURES="lowtail_layouts lowtail_symbol lowtail_fence lowtail_next_value lowtail_module_cvar lowtail_module_cvar_includer_refused"
+lowtail_fences() { # lowtail_fences FILE: the fence instructions of a module, one per line, sorted
+  awk '$1 == "fence" { $1 = ""; sub(/^ /, ""); print }' "$1" | sort
+}
+# A *_refused fixture is one the port must refuse with LOWTAIL_REFUSED (the includer's copy of a module's class
+# variable is not ported); building it, or stopping with anything else, is decisive.
+LOWTAIL_REFUSED="which is not a class: its owner is not ported yet"
+# lowtail_one TOOL NAME: 0 runs as hosted's, 1 differs or is refused by name (decisive), 2 no verdict.
+lowtail_one() {
+  local tool="$1" n="$2" fixture="$REPO_NATIVE/bench/fixtures/$2.iyi" w="$WORK/lowtail.$2" hs ps=0
+  case "$n" in
+    *_refused)
+      rm -f "$WORK/lowtail.$n.port$EXE"
+      if "$tool" "$fixture" -o "$WORK_NATIVE/lowtail.$n.port$EXE" --pipeline typed --prelude --target "$LOWTAIL_TARGET" > "$w.port.log" 2>&1; then
+        echo "decisive: $n was built; it must be refused: $LOWTAIL_REFUSED"
+        return 1
+      fi
+      grep -Fq -- "$LOWTAIL_REFUSED" "$w.port.log" && return 0
+      echo "decisive: $n is not refused by name: $(awk 'NR == 1' "$w.port.log")"
+      return 1
+      ;;
+  esac
+  if [ ! -f "$w.hosted.status" ]; then
+    "$IYI" build -o "$WORK_NATIVE/lowtail.$n.hosted$EXE" "$fixture" > "$w.hosted.log" 2>&1 || { cat "$w.hosted.log"; return 2; }
+    hs=0
+    "$WORK/lowtail.$n.hosted$EXE" > "$w.hosted.out" 2>&1 || hs=$?
+    echo "$hs" > "$w.hosted.status"
+  fi
+  rm -f "$WORK/lowtail.$n.port$EXE"
+  if ! "$tool" "$fixture" -o "$WORK_NATIVE/lowtail.$n.port$EXE" --pipeline typed --prelude --target "$LOWTAIL_TARGET" > "$w.port.log" 2>&1; then
+    if grep -q 'is not ported yet' "$w.port.log"; then
+      echo "decisive: $n is refused: $(grep -m1 'is not ported yet' "$w.port.log")"
+      return 1
+    fi
+    cat "$w.port.log"
+    return 2
+  fi
+  "$WORK/lowtail.$n.port$EXE" > "$w.port.out" 2>&1 || ps=$?
+  if [ "$(cat "$w.hosted.status")" != "$ps" ] || ! cmp -s "$w.hosted.out" "$w.port.out"; then
+    echo "decisive: $n: hosted status $(cat "$w.hosted.status") prints $(tr '\n' ' ' < "$w.hosted.out")but the port's status $ps prints $(tr '\n' ' ' < "$w.port.out")"
+    return 1
+  fi
+  if [ "$n" = lowtail_fence ]; then
+    if [ ! -s "$w.hosted.fences" ]; then
+      "$IYI" build --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/lowtail.$n.hosted.o" "$fixture" > "$w.hosted-ir.log" 2>&1 || { cat "$w.hosted-ir.log"; return 2; }
+      lowtail_fences "$WORK/lowtail.$n.hosted.ll" > "$w.hosted.fences"
+      [ "$(wc -l < "$w.hosted.fences")" -ge 4 ] || { echo "INVALID: hosted's module of $n has fewer than four fences"; return 2; }
+    fi
+    "$tool" "$fixture" -o "$WORK_NATIVE/lowtail.$n.port.ir" --pipeline typed --prelude --emit ir --target "$LOWTAIL_TARGET" > "$w.port-ir.log" 2>&1 || { cat "$w.port-ir.log"; return 2; }
+    lowtail_fences "$WORK/lowtail.$n.port.ir" > "$w.port.fences"
+    if ! cmp -s "$w.hosted.fences" "$w.port.fences"; then
+      echo "decisive: $n: hosted's fences $(tr '\n' ';' < "$w.hosted.fences") but the port's $(tr '\n' ';' < "$w.port.fences")"
+      return 1
+    fi
+  fi
+  return 0
+}
+lowtail_check() {
+  local n rc verdict=0
+  "$IYI" build -o "$WORK_NATIVE/lowtail-cn$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/lowtail.build.log" 2>&1 || { cat "$WORK/lowtail.build.log"; return 2; }
+  for n in $LOWTAIL_FIXTURES; do
+    rc=0
+    lowtail_one "$WORK/lowtail-cn$EXE" "$n" || rc=$?
+    case "$rc" in 0) ;; 1) verdict=1 ;; *) return 2 ;; esac
+  done
+  return "$verdict"
+}
+echo "== The lowering long tail runs as hosted's"
+case "$HOST_ID" in
+  linux-x86_64|darwin-arm64)
+    LOWTAIL_TARGET=aarch64-apple-darwin
+    # lowtail_wide_float needs the x86_64 native helpers; the aarch64 selector still refuses a 128-bit to float
+    # conversion by name.
+    [ "$HOST_ID" = linux-x86_64 ] && LOWTAIL_TARGET=x86_64-unknown-linux-gnu && LOWTAIL_FIXTURES="$LOWTAIL_FIXTURES lowtail_wide_float"
+    lowtail_rc=0
+    lowtail_check || lowtail_rc=$?
+    if [ "$lowtail_rc" -eq 0 ]; then
+      echo "  $LOWTAIL_FIXTURES: built by the port and run to hosted's output and status (a *_refused one refused by name)"
+      prove_mutation "alignof measures the size" "$REPO/src/compiler/lower/lower.iyi" \
+        '  align = subject.is_a?(VoidType) ? 1 : low.typer.align_of(low.typer.llvm_type(subject))' \
+        '  align = subject.is_a?(VoidType) ? 1 : low.typer.size_of(low.typer.llvm_type(subject)).to_i32' -- lowtail_check || status=1
+      prove_mutation "instance_sizeof and instance_alignof are swapped" "$REPO/src/compiler/lower/lower.iyi" \
+        '  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type)' \
+        '  value = align ? low.typer.size_of(struct_type) : low.typer.align_of(struct_type).to_i64' -- lowtail_check || status=1
+      prove_mutation "Symbol#to_s reads the first symbol" "$REPO/src/compiler/lower/symbols.iyi" \
+        '  string_ptr = low.builder.gep(table_type, table.as(Value), [zero, index] of Value)' \
+        '  string_ptr = low.builder.gep(table_type, table.as(Value), [zero, zero] of Value)' -- lowtail_check || status=1
+      prove_mutation "a fence is dropped" "$REPO/src/compiler/lower/primitives.iyi" \
+        '  low.builder.fence(ordering, flag.as(BoolLiteral).value)' '  ordering' -- lowtail_check || status=1
+      prove_mutation "a while's next drops its value unevaluated" "$REPO/src/compiler/lower/lower.iyi" \
+        '    codegen_node(low, exp.as(ASTNode))
+    low.needs_value = wants
+    return if block_ended?(low)' \
+        '    low.needs_value = wants
+    return if block_ended?(low)' -- lowtail_check || status=1
+      if [ "$HOST_ID" = linux-x86_64 ]; then
+        prove_mutation "checked UInt128 to Float32 raises at Float32::MAX itself" "$REPO/src/compiler/lower/primitives.iyi" \
+          'low.builder.icmp(IntPredicate::UGT, value, max_value_as_int)' 'low.builder.icmp(IntPredicate::UGE, value, max_value_as_int)' -- lowtail_check || status=1
+        prove_mutation "checked UInt128 to Float32 does not check" "$REPO/src/compiler/lower/primitives.iyi" \
+          '      raise_overflow_cond(low, low.builder.icmp(IntPredicate::UGT, value, max_value_as_int))' '      max_value_as_int' -- lowtail_check || status=1
+        prove_mutation "a native 128-bit to float conversion drops the sticky bit" "$REPO/src/compiler/native/rt/builtins_text.iyi" \
+          'lines << "  %v = or i64 %h, %sticky"' 'lines << "  %v = or i64 %h, 0"' -- lowtail_check || status=1
+      fi
+      prove_mutation "an includer's read of a module's class variable is a BUG, not a refusal" "$REPO/src/compiler/lower/class_var.iyi" \
+        '      refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is not a class' \
+        '      mod.full_name || refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is not a class' -- lowtail_check || status=1
+      prove_mutation "a module's own class variable read from its class methods is refused" "$REPO/src/compiler/lower/class_var.iyi" \
+        '  own_module_read = !o.class_vars[name]?.nil? && ' '  own_module_read = false && ' -- lowtail_check || status=1
+    else
+      echo "FAIL: a lowtail_* fixture is refused by the port, or does not run as hosted's"
+      status=1
+    fi
+    ;;
+  *) host_limited "selfhost_lower_core_2: the lowtail_* run check needs a host that runs the programs it builds" ;;
+esac
 
 echo "== Concurrent GC write barriers"
 bash "$REPO/bench/selfhost_lower_gc_barrier_exercise.sh" || status=1

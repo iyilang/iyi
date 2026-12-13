@@ -1,53 +1,73 @@
-# CSV, RFC 4180, written in iyi.
+# Reads and writes CSV, comma-separated values as RFC 4180 defines them:
+# a whole document at once, or a row at a time from a stream.
 #
-# `CSV.parse` reads a document into rows of fields. A field may be
-# quoted; a quote inside a quoted field is doubled. The separator is
-# a comma. Lines end at LF, CRLF or a lone CR, and a blank line is a row
-# of no fields, as in the other library. `CSV.build` writes the same
-# contract: a field is quoted when it holds a comma, a quote or a
-# line break, a row of one empty field is written `""`, and a last row
-# of no fields is ended with a line break. A quote without its pair is
-# `unterminated quoted field`; text after a closing quote, and a quote in
-# a field that did not open with one, are refused at their line and
-# column, as the other library refuses them. A byte order mark is read
-# past, and a UTF-16 document is refused by its.
+# ```iyi
+# import std/csv::{CSV, CSVReader}
 #
-# `CSVReader` reads the same rules a row at a time, from a `String` or an
-# `IyiIO`, so a file far larger than memory is read through a 64 KiB
-# window and one field's buffer, both reused: `next_row` gives the fields,
-# `next` a `CSVRow` that also answers by the header's names when the
-# reader was made with `headers: true` (the first row; a later name of
-# the same text wins, and blank lines are passed over, as Python's
-# `csv.DictReader` has them). The separator and the quote are the
-# caller's, one ASCII character each, neither a line end and not the
-# same one; `strip: true` drops spaces and tabs around a field that is
-# not quoted and around a quoted one's quotes; `same_size: true` refuses
-# a row whose field count is not the first row's (or the header's).
+# rows = CSV.parse("name,says\nAda,\"hi, \"\"you\"\"\"\n")
+# rows            # => [["name", "says"], ["Ada", "hi, \"you\""]]
+# CSV.build(rows) # => "name,says\nAda,\"hi, \"\"you\"\"\""
 #
-# What the reader is given comes from outside, so what is wrong with it
-# is a `CSVError`, a value with the line and the column (in characters,
-# from 1, a CRLF one line end) where it went wrong: a quote inside a
-# field that did not open with one, text after a closing quote, a quote
-# still open at the end (named where it opened), a row of the wrong size
-# under `same_size`, a UTF-16 byte order mark, a field past what a string
-# holds, and a stream whose read failed. After one, the reader answers
-# the same error again: where the next row begins is not knowable.
-# `CSV.parse` keeps panicking with the same sentences, as it always has.
+# reader = CSVReader.new("name,age\nAda,36\nAlan,41\n", headers: true)
+# ages = [] of String
+# reader.each { |row| ages << row["age"] }
+# ages # => ["36", "41"]
+# ```
 #
-# `CSVWriter` writes rows to an `IyiIO`, each ended by its line end (LF,
-# or CRLF as RFC 4180 has it, or CR). A field is quoted when it holds the
-# separator, the quote or a line break, and when it starts or ends with a
-# space or a tab, which a `strip: true` reader would otherwise drop; a row
-# of one empty field is `""` (bare, it is a blank line, a row of none),
-# and a first field that opens with U+FEFF is quoted so it is not read
-# past as a byte order mark. `quote_all: true` quotes every field. Python's
-# `csv` module reads what it writes, and it reads what Python's writes;
-# `bench/std_csv_exercise.sh` holds both directions on a generated corpus.
+# * `CSV.parse` and `CSV.build`: a whole document to `Array(Array(String))`
+#   and back, comma and double quote only.
+# * `CSVReader`: rows one at a time from a `String` or an `IyiIO`, with a
+#   chosen separator and quote, an optional header row (`CSVRow` answers by
+#   column name), `strip:` and `same_size:`. A file larger than memory is
+#   read through a 64 KiB window.
+# * `CSVWriter`: rows to an `IyiIO`, quoted where a reader needs them.
+#
+# The format: a field may be quoted, and a quote inside a quoted field is
+# doubled; a quoted field may hold the separator and line breaks. A line
+# ends at LF, CRLF or a lone CR. A blank line is a row of no fields (`[]`).
+# A UTF-8 byte order mark is read past; a UTF-16 one is refused. Every field
+# is a `String`: nothing is converted to a number, and no dialect is
+# guessed.
+#
+# How it fails. `CSV.parse` panics on a malformed document, naming line and
+# column (in characters, from 1): a quote in a field that did not open with
+# one (`unexpected quote at line 1, column 2`), text after a closing quote
+# (`expecting comma, newline or end, not 'b' at line 1, column 4`), a quote
+# never closed (`unterminated quoted field`), and UTF-16. For text from
+# outside the program use `CSVReader`, which answers the same problems as
+# a `CSVError` value with `line` and `column`; after one it answers the
+# same error again, since where the next row starts is not knowable. A
+# separator or quote that is not one plain ASCII character panics when a
+# reader or writer is made: that is the program's mistake, not the data's.
+#
+# `CSV.build` and `CSVWriter` quote a field holding the separator, the
+# quote or a line break, so what they write reads back as it was. Python's
+# `csv` module reads what `CSVWriter` writes, and the other way round.
 
 @[Unsafe("the parser walks the bytes of the text through a raw pointer, for speed")]
 module std/csv
 
+# `bench/std_csv_exercise.sh` holds both directions against Python's csv
+# module on a generated corpus.
+
+# Whole-document CSV: `parse` and `build`, with a comma separator and a
+# double quote.
 pub struct CSV
+  # Parses *text* as a CSV document into its rows, each an array of fields.
+  #
+  # A blank line is a row of no fields; a last line break does not start
+  # another row. A leading UTF-8 byte order mark is read past. Panics on a
+  # malformed document, naming line and column: a quote inside a field that
+  # did not open with one, anything but a comma or line end after a closing
+  # quote, a quote never closed, and a UTF-16 byte order mark. For text
+  # from outside the program, `CSVReader` answers a `CSVError` instead.
+  #
+  # ```iyi
+  # import std/csv::{CSV}
+  #
+  # CSV.parse("a,b\r\n\r\n\"x\ny\",\"\"\n") # => [["a", "b"], [], ["x\ny", ""]]
+  # CSV.parse("")                           # => []
+  # ```
   def self.parse(text : String) : Array(Array(String))
     rows = [] of Array(String)
     row = [] of String
@@ -133,6 +153,22 @@ pub struct CSV
 
   # Into one builder: adding each field to the text so far copied that
   # text once per field, and 20,000 rows of five took 12.8 seconds.
+
+  # Writes *rows* as a CSV document, rows separated by LF.
+  #
+  # A field is quoted when it holds a comma, a quote or a line break, with
+  # each quote doubled; a row of one empty field is written `""`; a first
+  # field opening with U+FEFF is quoted. There is no line break after the
+  # last row, unless that row has no fields. `CSV.parse` reads the text back
+  # as *rows*. For other separators, CRLF line ends or a stream, use
+  # `CSVWriter`.
+  #
+  # ```iyi
+  # import std/csv::{CSV}
+  #
+  # CSV.build([["id", "note"], ["1", "a, b"], [""]]) # => "id,note\n1,\"a, b\"\n\"\""
+  # CSV.build([["a"], [] of String])                 # => "a\n\n"
+  # ```
   def self.build(rows : Array(Array(String))) : String
     String.build do |io|
       r = 0
@@ -245,22 +281,41 @@ pub struct CSV
   end
 end
 
-# What is wrong with a document, and where: *line* and *column* count from
-# 1, the column in characters.
+# What is wrong with a document, and where, as `CSVReader` answers it.
+#
+# ```iyi
+# import std/csv::{CSVReader, CSVError}
+#
+# reader = CSVReader.new("a,b\nc\"d\n")
+# reader.next_row # => ["a", "b"]
+# got = reader.next_row
+# got.is_a?(CSVError) # => true
+# if got.is_a?(CSVError)
+#   got.message # => "csv: unexpected quote at line 2, column 2"
+#   got.line    # => 2
+#   got.column  # => 2
+# end
+# ```
 pub struct CSVError
+  # The sentence describing the problem, ending with its line and column.
   getter message : String
+  # The line of the problem, from 1.
   getter line : Int32
+  # The column of the problem, in characters from 1.
   getter column : Int32
 
+  # An error with *message* at *line* and *column*.
   def initialize(@message : String, @line : Int32, @column : Int32)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for CSVError
+  # The message, as `Error` asks for it.
   def message : String
     @message
   end
@@ -284,7 +339,21 @@ end
 
 # One row as `CSVReader#next` gives it: its fields, by position or by the
 # header's names.
+#
+# ```iyi
+# import std/csv::{CSVReader, CSVRow}
+#
+# row = CSVReader.new("id,name\n7,Ada\n", headers: true).next
+# if row.is_a?(CSVRow)
+#   row[1]        # => "Ada"
+#   row["name"]   # => "Ada"
+#   row["email"]? # => nil
+#   row.to_h      # => {"id" => "7", "name" => "Ada"}
+#   row.line      # => 2
+# end
+# ```
 pub class CSVRow
+  # The row's fields, in order.
   getter fields : Array(String)
   # The header row, or none when the reader was made without one.
   getter headers : Array(String)
@@ -292,17 +361,22 @@ pub class CSVRow
   getter line : Int32
   @index : Hash(String, Int32)
 
+  # A row of *fields* under *headers*, *index* mapping each name to its
+  # position, starting on *line*. `CSVReader` makes these.
   def initialize(@fields : Array(String), @headers : Array(String), @index : Hash(String, Int32), @line : Int32)
   end
 
+  # The number of fields.
   def size : Int32
     @fields.size
   end
 
+  # The field at position *at*; panics when there is none.
   def [](at : Int32) : String
     @fields[at]
   end
 
+  # The field at position *at*, or nil when there is none.
   def []?(at : Int32) : String?
     @fields[at]?
   end
@@ -336,13 +410,33 @@ pub class CSVRow
   end
 end
 
-# Rows read one at a time from a `String` or an `IyiIO`.
+# Rows read one at a time from a `String` or an `IyiIO`, problems in the
+# document answered as a `CSVError`.
 #
+# A reader made with `headers: true` takes the first row as the header and
+# passes over blank lines; a later name of the same text wins in lookups.
+# `strip: true` drops spaces and tabs around an unquoted field and around a
+# quoted one's quotes. `same_size: true` answers an error for a row whose
+# field count is not the first row's (or the header's).
+#
+# ```iyi
+# import std/csv::{CSVReader, CSVError}
+#
+# reader = CSVReader.new("a; b\n\"x;y\" ;z\n", separator: ';', strip: true)
+# reader.next_row # => ["a", "b"]
+# reader.next_row # => ["x;y", "z"]
+# reader.next_row # => nil
+#
+# short = CSVReader.new("a,b\nc\n", same_size: true)
+# short.next_row                 # => ["a", "b"]
+# short.next_row.is_a?(CSVError) # => true
 # ```
+#
+# ```iyi compile
+# import std/csv::{CSVReader}
+#
 # reader = CSVReader.new(File.open("people.csv"), headers: true)
-# while row = reader.next.or_panic
-#   puts row["name"]
-# end
+# reader.each { |row| puts row["name"] }
 # ```
 pub class CSVReader
   # Where in a field the reader is.
@@ -382,6 +476,9 @@ pub class CSVReader
   @fcap : Int32 = 0
   @flen : Int32 = 0
 
+  # A reader of the document *text*, with *separator* and *quote* (each one
+  # ASCII character other than a line end, not the same one; panics
+  # otherwise) and the `headers:`, `strip:` and `same_size:` options above.
   def initialize(text : String, separator : Char = ',', quote : Char = '"', headers : Bool = false, strip : Bool = false, same_size : Bool = false)
     CSVBytes.check("CSVReader", separator, quote)
     @text = text
@@ -396,8 +493,9 @@ pub class CSVReader
     @field = Pointer(UInt8).malloc(256_u64)
   end
 
-  # Reads *io* as far as each row needs, CHUNK bytes at a time; it is not
-  # closed.
+  # A reader of *io*, read as far as each row needs, 64 KiB at a time; it is
+  # not closed. The options are those of the `String` form, and a read that
+  # fails is answered as a `CSVError`.
   def initialize(io : IyiIO, separator : Char = ',', quote : Char = '"', headers : Bool = false, strip : Bool = false, same_size : Bool = false)
     CSVBytes.check("CSVReader", separator, quote)
     @io = io
@@ -412,8 +510,9 @@ pub class CSVReader
     @field = Pointer(UInt8).malloc(256_u64)
   end
 
-  # The header row, read now if no row has been. Only for a reader made
-  # with `headers: true`: on any other, the first row is a row.
+  # The header row, read now if no row has been, or what is wrong with it.
+  # Panics on a reader made without `headers: true`, where the first row is
+  # a row. An empty document has an empty header.
   def headers : Array(String) | CSVError
     raise "CSVReader: there is no header row; the reader was made without headers: true" unless @has_headers
     if bad = load_header
@@ -447,14 +546,16 @@ pub class CSVReader
     end
   end
 
-  # The next row with its header's names, nil past the last.
+  # The next row with its header's names, nil past the last, or what is
+  # wrong with the document there.
   def next : CSVRow | CSVError | Nil
     got = next_row
     return got unless got.is_a?(Array(String))
     CSVRow.new(got, @header || [] of String, @index, @row_line)
   end
 
-  # Each row left, in order; the error that stopped them, if one did.
+  # Calls the block with each row left, in order, and answers nil, or the
+  # error that stopped them.
   def each(& : CSVRow -> Nil) : Nil | CSVError
     while true
       got = self.next
@@ -722,10 +823,23 @@ end
 
 # Rows written to an `IyiIO`, quoted where a reader needs them to be.
 #
-# ```
-# out = CSVWriter.new(STDOUT, line_end: "\r\n")
+# A field is quoted when it holds the separator, the quote or a line break,
+# or starts or ends with a space or tab (which a `strip: true` reader would
+# drop); a row of one empty field is `""`, and a first field opening with
+# U+FEFF is quoted so it is not taken for a byte order mark. Each row ends
+# with *line_end*.
+#
+# ```iyi
+# import std/csv::{CSVWriter}
+# import std/io::{Memory}
+#
+# io = Memory.new
+# out = CSVWriter.new(io, line_end: "\r\n")
 # out.row(["name", "says"])
-# out.row(["Ada", "\"hello\", she said"])
+# out.row(["Ada", "\"hi\", she said"])
+# out.row([" x", ""])
+# io.to_s  # => "name,says\r\nAda,\"\"\"hi\"\", she said\"\r\n\" x\",\r\n"
+# out.rows # => 3
 # ```
 pub class CSVWriter
   @io : IyiIO
@@ -735,6 +849,10 @@ pub class CSVWriter
   @line_end : String
   @rows : Int32 = 0
 
+  # A writer to *io*. *separator* and *quote* are each one ASCII character
+  # other than a line end, not the same one; *quote_all* quotes every
+  # field; *line_end* is `"\n"`, `"\r\n"` (as RFC 4180 has it) or `"\r"`.
+  # Panics on any other value of these.
   def initialize(@io : IyiIO, separator : Char = ',', quote : Char = '"', quote_all : Bool = false, line_end : String = "\n")
     CSVBytes.check("CSVWriter", separator, quote)
     unless line_end == "\n" || line_end == "\r\n" || line_end == "\r"
@@ -751,7 +869,8 @@ pub class CSVWriter
     @rows
   end
 
-  # One row, and its line end.
+  # Writes *fields* as one row and its line end. An empty array writes a
+  # blank line, which a reader reads as a row of no fields.
   def row(fields : Array(String)) : Nil
     lone = fields.size == 1 && fields[0].empty?
     i = 0
@@ -772,6 +891,7 @@ pub class CSVWriter
     @rows = @rows + 1
   end
 
+  # Flushes the underlying IO.
   def flush : Nil
     @io.flush
   end

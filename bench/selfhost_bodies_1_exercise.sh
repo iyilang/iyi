@@ -184,9 +184,11 @@ if [ "${splice_count:-}" != 1 ]; then
   echo "  FUN SPLICE: expected 1 typed instance, got ${splice_count:-none}"
   status=1
 fi
+# Six instances, as hosted types them: the default `new`'s `GC.add_finalizer _ if _.responds_to? :finalize` is
+# narrowed out for a class without `finalize`, so add_finalizer is not typed.
 proc_scope_count=$("$TYPED" --instances "$REPO_NATIVE/bench/fixtures/sem_bodies_proc_scope.iyi" "$REPO_NATIVE/src" 2>/dev/null | awk '/^typed instances:/ { print $3 }')
-echo "  sem_bodies_proc_scope.iyi typed instances: ${proc_scope_count:-none} (expected 7)"
-if [ "${proc_scope_count:-}" != 7 ]; then
+echo "  sem_bodies_proc_scope.iyi typed instances: ${proc_scope_count:-none} (expected 6)"
+if [ "${proc_scope_count:-}" != 6 ]; then
   echo "  PROC SCOPE: expected both helper calls to be typed"
   status=1
 fi
@@ -339,12 +341,16 @@ dead_return_tail_at_expected() {
     return 2
   fi
 }
-# defined_names IR PREFIX: the functions an IR file defines whose names start with PREFIX, one per line, sorted. An
-# MSVC target escapes a symbol's punctuation as `.XX.` (`*` is `.2A.`, `<` is `.3C.`) and leaves it unquoted, so
-# names are read back unescaped before matching.
+# ir_defined_names IR: the names of the functions an IR file defines, one per line. An MSVC target escapes a symbol's
+# punctuation as `.XX.` (`*` is `.2A.`, `<` is `.3C.`, `+` is `.2B.`, a space is `.20.`) and leaves it unquoted, so
+# names are read back unescaped before any matching.
+ir_defined_names() {
+  perl -ne 'next unless /^define [^@]*@(?:"([^"]*)"|([^\s(]+))\(/; my $n = defined $1 ? $1 : $2;
+    $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; print "$n\n"' "$1"
+}
+# defined_names IR PREFIX: the functions an IR file defines whose names start with PREFIX, one per line, sorted.
 defined_names() {
-  PREFIX="$2" perl -ne 'next unless /^define [^@]*@(?:"([^"]*)"|([^\s(]+))\(/; my $n = defined $1 ? $1 : $2;
-    $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; print "$n\n" if index($n, $ENV{PREFIX}) == 0' "$1" | LC_ALL=C sort -u
+  ir_defined_names "$1" | PREFIX="$2" perl -ne 'print if index($_, $ENV{PREFIX}) == 0' | LC_ALL=C sort -u
 }
 # A `return`/`next`/`break` in an `is_a?` branch that the argument's type rules out carries an untyped value.
 # Hosted binds nothing from it, so the def, the block and the call keep the types of the other exits
@@ -353,36 +359,46 @@ defined_names() {
 dead_isa_names() {
   defined_names "$1" '*dead_'
 }
-dead_isa_jump_at_expected() {
-  "$IYI" build -o "$WORK_NATIVE/dead_isa_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_isa_build.log" 2>&1 || { body_build_failed "$WORK/dead_isa_build.log"; return $?; }
-  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_isa_compiler$EXE"; then
+# The functions a compiler emitted into the module *1* whose names match the extended regex *2*, sorted.
+fixture_emitted_names() {
+  ir_defined_names "$1" | grep -E "$2" | sort -u
+}
+# emitted_names_at_expected FIXTURE PATTERN NAME...: builds the (mutated) port compiler, and has hosted and the port
+# emit bench/fixtures/FIXTURE.iyi. Each NAME must be among the port's functions whose names match PATTERN, and those
+# must be hosted's. Used where a fixture's typing shows in the instances both compilers emit rather than in the
+# typed dump (a block call the dump leaves untyped on both sides, an is_a? match function).
+emitted_names_at_expected() {
+  local base="$1" pattern="$2" name
+  shift 2
+  "$IYI" build -o "$WORK_NATIVE/emitted_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/emitted_build.log" 2>&1 || { body_build_failed "$WORK/emitted_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/emitted_compiler$EXE"; then
     echo "  INVALID MUTANT: compiler signature failed" >&9
     return 2
   fi
-  local fixture="$REPO/bench/fixtures/bodies_dead_isa_jump.iyi" name
-  rm -f "$WORK/dead_isa_hosted.ll" "$WORK/dead_isa.port.ll"
-  ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/dead_isa_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_isa.err" 2>&1 || { cat "$WORK/dead_isa.err" >&9; return 2; }
+  local fixture="$REPO/bench/fixtures/$base.iyi"
+  rm -f "$WORK/${base}_hosted.ll" "$WORK/$base.port.ll"
+  ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/${base}_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$base.err" 2>&1 || { cat "$WORK/$base.err" >&9; return 2; }
   # A mutant may leave a block untyped, and the port then refuses the fixture (the hosted compiler built it).
-  if ! "$WORK/dead_isa_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_isa.port.ll" --pipeline typed --prelude --emit ir > "$WORK/dead_isa.err" 2>&1; then
-    echo "decisive: the port refused the fixture: $(grep -m1 -E 'Error|panic|refused' "$WORK/dead_isa.err")"
+  if ! "$WORK/emitted_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$base.port.ll" --pipeline typed --prelude --emit ir > "$WORK/$base.err" 2>&1; then
+    echo "decisive: the port refused $base: $(grep -m1 -E 'Error|panic|refused' "$WORK/$base.err")"
     return 1
   fi
-  dead_isa_names "$WORK/dead_isa_hosted.ll" > "$WORK/dead_isa.hosted"
-  dead_isa_names "$WORK/dead_isa.port.ll" > "$WORK/dead_isa.port"
+  fixture_emitted_names "$WORK/${base}_hosted.ll" "$pattern" > "$WORK/$base.hosted"
+  fixture_emitted_names "$WORK/$base.port.ll" "$pattern" > "$WORK/$base.port"
   for name in "$@"; do
-    if ! grep -Fxq "$name" "$WORK/dead_isa.hosted"; then
-      echo "INVALID PROOF: hosted emits no function '$name'" >&9
-      cat "$WORK/dead_isa.hosted" >&9
+    if ! grep -Fxq "$name" "$WORK/$base.hosted"; then
+      echo "INVALID PROOF: hosted emits no function '$name' for $base" >&9
+      cat "$WORK/$base.hosted" >&9
       return 2
     fi
-    if ! grep -Fxq "$name" "$WORK/dead_isa.port"; then
-      echo "decisive: a narrowed-out branch's untyped jump changed '$name'"
+    if ! grep -Fxq "$name" "$WORK/$base.port"; then
+      echo "decisive: the port no longer emits '$name' for $base"
       return 1
     fi
   done
-  if ! diff -q "$WORK/dead_isa.hosted" "$WORK/dead_isa.port" >/dev/null; then
-    echo "INVALID PROOF: the fixture's functions differ outside the checked names" >&9
-    diff -u "$WORK/dead_isa.hosted" "$WORK/dead_isa.port" >&9
+  if ! diff -q "$WORK/$base.hosted" "$WORK/$base.port" >/dev/null; then
+    echo "INVALID PROOF: $base's functions differ outside the checked names" >&9
+    diff -u "$WORK/$base.hosted" "$WORK/$base.port" >&9
     return 2
   fi
 }
@@ -626,15 +642,35 @@ body_prove prove_mutation "virtual metaclass calls dispatch to concrete metaclas
 body_prove prove_mutation "an untyped unreachable tail does not erase returns" "$MAIN_VISITOR" \
   "      last_type = @program.no_return_type if dead_here && last_type.nil?" \
   "      nil" -- dead_return_tail_at_expected || status=1
+# A `return`/`next`/`break` in an `is_a?` branch that the argument's type rules out carries an untyped value.
+# Hosted binds nothing from it, so the def, the block and the call keep the types of the other exits
+# (`dead_isa_return<DeadMod+>:DeadMod+`, not the declared DeadTy+). The typed dump leaves the fixture's block calls
+# untyped either way, so the emitted functions are compared.
 body_prove prove_mutation "a narrowed-out branch's untyped return does not widen the def" "$MAIN_VISITOR" \
   "        if (rts = @return_types) && @dead_depth == 0" \
-  "        if rts = @return_types" -- dead_isa_jump_at_expected '*dead_isa_return<DeadMod+>:DeadMod+' || status=1
+  "        if rts = @return_types" -- emitted_names_at_expected bodies_dead_isa_jump '^\*dead_' '*dead_isa_return<DeadMod+>:DeadMod+' || status=1
 body_prove prove_mutation "a narrowed-out branch's untyped next does not widen the block" "$MAIN_VISITOR" \
   "      nts << value_t if value_t || @dead_depth == 0" \
-  "      nts << value_t" -- dead_isa_jump_at_expected '*dead_isa_next<DeadMod+>:Array(DeadMod+)' || status=1
+  "      nts << value_t" -- emitted_names_at_expected bodies_dead_isa_jump '^\*dead_' '*dead_isa_next<DeadMod+>:Array(DeadMod+)' || status=1
 body_prove prove_mutation "a narrowed-out branch's untyped break does not widen the call" "$MAIN_VISITOR" \
   "      bts << value_t if value_t || @dead_depth == 0" \
-  "      bts << value_t" -- dead_isa_jump_at_expected '*dead_isa_break<DeadMod+>:Nil' || status=1
+  "      bts << value_t" -- emitted_names_at_expected bodies_dead_isa_jump '^\*dead_' '*dead_isa_break<DeadMod+>:Nil' || status=1
+# Hosted merge_if_var: an `if` whose branches only narrowed a variable gives it back its type from before the
+# condition. Merging the narrowed types again collapses (RestoreGMeta | RestoreMod+ | Nil) to (RestoreMod+ | Nil).
+body_prove prove_mutation "an if that only narrowed a variable restores its type" "$MAIN_VISITOR" \
+  "        elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
+  "        elsif cond_var && false" -- emitted_names_at_expected bodies_if_restore '^\*restore_' \
+  '*restore_take_a<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' '*restore_take_d<(RestoreGMeta | RestoreMod+ | Nil)>:Int32' || status=1
+# Hosted visit(Call): a call with a block rebinds every variable, so an enclosing `if` merges them again.
+body_prove prove_mutation "a call with a block rebinds every variable" "$MAIN_VISITOR" \
+  "    note_rebind_all if node.block || node.block_arg" \
+  "    nil" -- emitted_names_at_expected bodies_block_call_rebind '^\*blockcall_' \
+  '*blockcall_subs_a<BlockCallTy+>:Array(BlockCallTy+)' || status=1
+# Hosted codegen_type_filter: an is_a? test matches the object's type filtered by the tested type.
+body_prove prove_mutation "an is_a? test matches the object's filtered type" "$REPO/src/compiler/lower/lower.iyi" \
+  "  low.last = match_type_id(low, ot, ft, tid)" \
+  "  low.last = match_type_id(low, ot, const_t.as(Type), tid)" -- emitted_names_at_expected bodies_isa_filter_match '^(\*isa_filter_|~match<)' \
+  '~match<(IsaFilterGMeta | IsaFilterMeta+)>' || status=1
 body_prove prove_mutation "a callee first typed from a narrowed-out branch is typed on its own" "$MAIN_VISITOR" \
   "    @dead_depth = 0" \
   "    @dead_depth = old_dead_depth" -- dead_first_callee_at_expected || status=1
@@ -697,6 +733,14 @@ body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" 
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \
   "    false" -- strict_typing_at_expected "^undefined method 'new' for BodiesDigestReachHelper::DigestBase\.class \(compile-time type is BodiesDigestReachHelper::DigestBase\+\.class\)$" \
   '^bodies: refused at .*bodies_digest_reach_helper\.iyi:8:12 in BodiesDigestReachHelper::DigestBase\+#dup$' || status=1
+# A union restriction of one hierarchy's classes resolves to a virtual type, whose name (with its +) the hosted
+# definition probe cannot parse: hosted leaves the def to its callers. Probed with the virtual value, which the union
+# restricts per alternative to less than itself, the def's own parameter is an argument-type mismatch.
+strict_fixture="$REPO/bench/fixtures/bodies_union_restriction_probe.iyi"
+body_prove prove_mutation "a restriction that resolves to a virtual type is not probed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
+  "    type.is_a?(VirtualType)" \
+  "    false" -- strict_typing_at_expected "^expected argument #1 to 'probe_union_ret' to be ProbeUnionCtl, not ProbeUnionCtl$" \
+  '^bodies: refused at .*bodies_union_restriction_probe\.iyi:16:1$' || status=1
 # A leaf Self remains nameable, so its incorrect return must still be checked.
 leaf_bad="$REPO/bench/fixtures/bodies_digest_leaf_bad.iyi"
 if "$IYI" build --no-codegen "$(native_path "$leaf_bad")" > "$WORK/leaf_bad.hosted.log" 2>&1 ||
@@ -878,6 +922,105 @@ body_prove prove_mutation "the types outside the declared one are listed with co
   'extra.map(&.full_name).join(" and ")' \
   'extra.map(&.full_name).join(", ")' -- return_mismatch_mutant_at_expected \
   bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
+# A call refused for an argument's type, as hosted words it. Hosted prints a type with `to_s`, which drops the `+`
+# of a union's virtual members (types.cr UnionType#to_s_with_options), and names the expected and actual types of an
+# argument-type mismatch devirtualized, the expected ones sorted (call_error.cr:647, 718, 971). A `Ty+` argument a
+# union restriction takes only in part is such a mismatch (check_argument_type_mismatch: `A | B` restricts it per
+# alternative to `(A+ | B+)`), and an alias of a hierarchy union is the parent's virtual type, as strict as a
+# sibling both ways, so of a def restricted by it and one by the sibling the later replaces the earlier
+# (bodies_call_alias_redefine.iyi: hosted keeps only `redef_take(t : RedefC)`).
+call_refusal_at_expected() {
+  if "$1" "$(native_path "$REPO/bench/fixtures/$2.iyi")" -o "$WORK_NATIVE/$2.native" --pipeline typed --prelude --probe-phase > "$WORK/$2.port.log" 2>&1; then
+    echo "decisive: the port built $2, which hosted refuses"
+    return 1
+  fi
+  grep -Fxq "iyi: panic: $3" "$WORK/$2.port.log" && return 0
+  echo "decisive: the port refused $2 otherwise: $(awk 'NR == 1' "$WORK/$2.port.log")"
+  return 1
+}
+CALL_ALIAS_LINE="expected argument #1 to 'redef_take' to be RedefC, not RedefTy"
+CALL_CHAIN_LINE="expected argument #1 to 'chain_take' to be ChainC, not ChainTy"
+CALL_PARTIAL_LINE="expected argument #1 to 'partial_only' to be PartialTy, not PartialTy"
+CALL_SENTENCE_LINE="expected argument #1 to 'sentence_take' to be Array(SentenceTy), Int32, SentenceC or String, not Float64"
+CALL_OVERLOAD_LINE="expected argument #1 to 'partial_ov' to be PartialOvC, not PartialOvTy"
+CALL_SECOND_LINE="expected argument #2 to 'partial_sec' to be PartialSecTy, not PartialSecTy"
+CALL_OWNER_LINE="undefined method 'try' for OwnerA (compile-time type is (OwnerBase | Nil))"
+CALL_ALIAS_EXPECTED_LINE="expected argument #1 to 'alias_take' to be AliasTy or String, not Int32"
+for call_case in \
+  "bodies_call_partial_union;$CALL_PARTIAL_LINE" \
+  "bodies_call_partial_nilable;expected argument #1 to 'nilable_take' to be (NilableTy | Nil) or NilableC, not (NilableTy | Nil)" \
+  "bodies_call_union_receiver;undefined method 'only_ty' for Int32 (compile-time type is (Int32 | ReceiverTy))" \
+  "bodies_call_alias_redefine;$CALL_ALIAS_LINE" \
+  "bodies_call_alias_chain;$CALL_CHAIN_LINE" \
+  "bodies_call_expected_sentence;$CALL_SENTENCE_LINE" \
+  "bodies_call_partial_overload;$CALL_OVERLOAD_LINE" \
+  "bodies_call_partial_second;$CALL_SECOND_LINE" \
+  "bodies_call_virtual_generic_owner;$CALL_OWNER_LINE" \
+  "bodies_call_alias_expected;$CALL_ALIAS_EXPECTED_LINE"; do
+  IFS=';' read -r call_fixture call_line <<< "$call_case"
+  if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$call_fixture.iyi" > "$WORK/$call_fixture.hosted.log" 2>&1 ||
+     ! grep -Fxq "Error: $call_line" "$WORK/$call_fixture.hosted.log"; then
+    echo "  FAIL: hosted did not refuse $call_fixture with its message"
+    cat "$WORK/$call_fixture.hosted.log"
+    status=1
+  fi
+  if ! call_refusal_at_expected "$WORK/leaf_bad.compiler$EXE" "$call_fixture" "$call_line" > "$WORK/$call_fixture.check.log"; then
+    echo "  FAIL: port did not refuse $call_fixture with hosted's message"
+    cat "$WORK/$call_fixture.check.log" "$WORK/$call_fixture.port.log"
+    status=1
+  fi
+done
+call_refusal_mutant_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/call_mut$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/call_mut.build.log" 2>&1 || { body_build_failed "$WORK/call_mut.build.log"; return $?; }
+  call_refusal_at_expected "$WORK/call_mut$EXE" "$@"
+}
+prove_mutation "a Ty+ argument a union restriction takes in part is no argument-type mismatch" "$MAIN_VISITOR" \
+  '          whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true' \
+  '          whole = true' -- call_refusal_mutant_at_expected \
+  bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
+prove_mutation "an argument-type mismatch names the argument's virtual type" "$MAIN_VISITOR" \
+  '      actual_type_str = type_of(args[chosen]).devirtualize.to_s' \
+  '      actual_type_str = type_of(args[chosen]).full_name' -- call_refusal_mutant_at_expected \
+  bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
+prove_mutation "several expected types are joined with or alone" "$MAIN_VISITOR" \
+  '      expected_types_str = CallError.to_sentence(uniq_exp.sorted)' \
+  '      expected_types_str = uniq_exp.sorted.join(" or ")' -- call_refusal_mutant_at_expected \
+  bodies_call_expected_sentence "$CALL_SENTENCE_LINE" || status=1
+prove_mutation "a partial mismatch also names the overloads that take none of the argument" "$MAIN_VISITOR" \
+  '        expected_list << e_expected[k] if e_extra[k] && e_index[k] == chosen && !expected_list.includes?(e_expected[k])' \
+  '        expected_list << e_expected[k] if e_index[k] == chosen && !expected_list.includes?(e_expected[k])' -- call_refusal_mutant_at_expected \
+  bodies_call_partial_overload "$CALL_OVERLOAD_LINE" || status=1
+prove_mutation "a partial mismatch is not named before a whole one" "$MAIN_VISITOR" \
+  '    first_extra = e_extra.index { |extra| extra }' \
+  '    first_extra = nil.as(Int32?)' -- call_refusal_mutant_at_expected \
+  bodies_call_partial_second "$CALL_SECOND_LINE" || status=1
+prove_mutation "an alias of an alias of a union is not followed to the union" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      while found.is_a?(AliasType) && seen < 64' \
+  '      while false && found.is_a?(AliasType)' -- call_refusal_mutant_at_expected \
+  bodies_call_alias_chain "$CALL_CHAIN_LINE" || status=1
+prove_mutation "an alias of a hierarchy union is compared as its members' union" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        if first_found.virtual?' \
+  '        if false' -- call_refusal_mutant_at_expected \
+  bodies_call_alias_redefine "$CALL_ALIAS_LINE" || status=1
+prove_mutation "a def restricted by an alias of a union keeps its declaration-pass place" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @alias_placed_owners.each_with_index { |owner, i| owner.place_again(@alias_placed_names[i]) }' \
+  '    nil' -- call_refusal_mutant_at_expected \
+  bodies_call_alias_redefine "$CALL_ALIAS_LINE" || status=1
+# An abstract Base+'s undefined method names Base's first concrete subtype in hosted subtypes order, which leaves the
+# generic class out (types.cr collect_subtypes): OwnerGen is declared first, OwnerA is named.
+prove_mutation "an abstract base's undefined method names the port walk's first subtype" "$MAIN_VISITOR" \
+  '        if concrete = virtual.hosted_subtypes.find { |t| !t.abstract? }' \
+  '        if concrete = virtual.subtypes.first?' -- call_refusal_mutant_at_expected \
+  bodies_call_virtual_generic_owner "$CALL_OWNER_LINE" || status=1
+prove_mutation "hosted subtypes keep a generic class" "$REPO/src/compiler/types/types.iyi" \
+  '    unless type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)' \
+  '    unless TypeQueries.unbound?(type)' -- call_refusal_mutant_at_expected \
+  bodies_call_virtual_generic_owner "$CALL_OWNER_LINE" || status=1
+# The expected type of an alias restriction is named resolved (call_error.cr:967 lookup_type?), not by the alias.
+prove_mutation "an alias restriction is named by the alias" "$MAIN_VISITOR" \
+  '            e_expected << @program.remove_alias(exp_t)' \
+  '            e_expected << exp_t' -- call_refusal_mutant_at_expected \
+  bodies_call_alias_expected "$CALL_ALIAS_EXPECTED_LINE" || status=1
 class_self_return_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   fixture="$REPO/bench/fixtures/sem_bodies_class_self_return.iyi"
@@ -911,8 +1054,10 @@ array_restriction_matches() {
   diff -q "$WORK/array_restriction.hosted" "$WORK/array_restriction.port" >/dev/null
 }
 body_prove prove_mutation "generic argument restrictions accept covariant element types" "$REPO/src/compiler/semantic/match.iyi" \
-  'if restricted.nil? && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' \
-  'if false && restricted.nil? && written.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)' -- array_restriction_matches || status=1
+  'if restricted.nil? && written.is_a?(Generic)
+          generic_match' \
+  'if false && restricted.nil? && written.is_a?(Generic)
+          generic_match' -- array_restriction_matches || status=1
 body_prove prove_mutation "an abstract requirement is typed as an empty implementation" "$MAIN_VISITOR" \
   '    if target_def.abstract' '    if false && target_def.abstract' -- abstract_probe_at_expected || status=1
 owner_mutant_at_expected() {

@@ -1,0 +1,31 @@
+# An alias of an alias of a hierarchy union is the parent's virtual type, as the union's alias is
+# (type_lookup.cr:222-234), so `chain_take(t : ChainC)` replaces `chain_take(t : ChainAB2)` and a ChainTy+ argument
+# is refused against ChainC alone.
+abstract class ChainTy
+end
+
+class ChainA < ChainTy
+end
+
+class ChainB < ChainTy
+end
+
+class ChainC < ChainTy
+end
+
+alias ChainAB = ChainA | ChainB
+alias ChainAB2 = ChainAB
+
+def chain_pick(n : Int32) : ChainTy
+  n > 5 ? ChainA.new : (n > 2 ? ChainB.new : ChainC.new)
+end
+
+def chain_take(t : ChainAB2) : Int32
+  1
+end
+
+def chain_take(t : ChainC) : Int32
+  2
+end
+
+puts chain_take(chain_pick(7))

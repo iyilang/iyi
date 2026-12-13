@@ -18,6 +18,9 @@ module Iyi::IyiMod
   def self.api_json(artifact : Artifact, json : JSON::Builder) : Nil
     json.object do
       json.field "module", artifact.module_name
+      # The overview a reader meets first (`Artifact#doc`), absent as an
+      # item's `doc` is when nothing was written.
+      json.field "doc", artifact.doc unless artifact.doc.empty?
       json.field "interface_hash", artifact.hashes.interface
       json.field "functions" do
         json.array do

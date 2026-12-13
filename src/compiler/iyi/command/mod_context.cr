@@ -180,7 +180,9 @@ class Iyi::Command
           puts mod_context_header(written, via)
           if artifact
             print mod_context_consumer_lines(written, artifact, via)
-            IyiMod.surface artifact, STDOUT
+            # The overview's first paragraph, the rest being `iyi doc`'s;
+            # `--json` carries it whole.
+            IyiMod.surface artifact, STDOUT, summary: true
           else
             puts "  (#{failure})"
           end
@@ -214,7 +216,7 @@ class Iyi::Command
         io << mod_context_header(written, via) << '\n'
         if artifact
           io << mod_context_consumer_lines(written, artifact, via)
-          IyiMod.surface artifact, io, docs: docs
+          IyiMod.surface artifact, io, docs: docs, summary: true
         else
           io << "  (" << failure << ")\n"
         end
@@ -304,7 +306,7 @@ class Iyi::Command
       next if prefix.starts_with?('@')
       inner =
         if path == prefix
-          Mod::ModFile.split_major(prefix)[0].rpartition('/')[2]
+          Mod::ModFile.root_module(prefix)
         elsif path.starts_with?("#{prefix}/")
           path[(prefix.size + 1)..]
         else
@@ -455,7 +457,7 @@ class Iyi::Command
       inner =
         if written == prefix
           # A `/vN` suffix is a major version, not the package's name.
-          Mod::ModFile.split_major(prefix)[0].rpartition('/')[2]
+          Mod::ModFile.root_module(prefix)
         elsif written.starts_with?("#{prefix}/")
           written[(prefix.size + 1)..]
         else

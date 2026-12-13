@@ -42,6 +42,8 @@ if [ ! -x "$IYI" ]; then
   make -C "$REPO" -j8 iyi
 fi
 
+sh "$REPO/scripts/crystal-upstream.sh" >/dev/null
+
 MODE="${1:-all}"
 
 export ZERO_AR_DATE=1
@@ -186,10 +188,10 @@ run_rg1() {
     # following libraries: llvm" (llvm-dynamic.lib is in CRYSTAL_LIBRARY_PATH;
     # job 139233358204 failed with them, and the same make without them
     # passed in that job's probe step).
-    env -u IYI_LIBRARY_PATH -u IYI_PATH make -C "$rg1_dir" -f Makefile.win iyi FLAGS="$extra_flags" IYI_CONFIG_BUILD_COMMIT="$commit" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"
+    env -u IYI_LIBRARY_PATH -u IYI_PATH IYI_CRYSTAL_UPSTREAM=off make -C "$rg1_dir" -f Makefile.win iyi FLAGS="$extra_flags" IYI_CONFIG_BUILD_COMMIT="$commit" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"
     c2_iyi="$c2_iyi.exe"
   else
-    make -C "$rg1_dir" -j8 iyi FLAGS="$extra_flags" IYI_CONFIG_BUILD_COMMIT="$commit" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"
+    IYI_CRYSTAL_UPSTREAM=off make -C "$rg1_dir" -j8 iyi FLAGS="$extra_flags" IYI_CONFIG_BUILD_COMMIT="$commit" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"
   fi
   if [ ! -x "$c2_iyi" ]; then
     echo "RG1 FAILED: second compiler binary not found at $c2_iyi" >&2

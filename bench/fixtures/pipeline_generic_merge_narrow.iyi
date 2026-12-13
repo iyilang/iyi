@@ -1,0 +1,73 @@
+# A Base+ made by a merge, narrowed by a generic class (bench/selfhost_pipeline_exercise.sh, 4k). A generic instance is
+# as deep as its generic class (hosted GenericClassInstanceType delegates depth), so `A.new` merged with `GB(Int32).new`
+# or `GD(String).new`, or an array literal of `A` and `Gen(Int32)`, is `Base+`, not a union of the three. `is_a?(GB)`,
+# `as?(GB)` and `when GB` on it match GB's instances and their subclasses' (hosted type_intersect.cr 196:
+# GB.virtual_type, matched over GB's including types), and the calls in the branch dispatch to the object's own defs.
+abstract class Base
+  def tag : String
+    "?"
+  end
+end
+
+class GB(T) < Base
+  def tag : String
+    "gb"
+  end
+
+  def extra : Int32
+    1
+  end
+end
+
+class GD(T) < GB(T)
+  def tag : String
+    "gd"
+  end
+
+  def extra : Int32
+    2
+  end
+end
+
+class A < Base
+  def tag : String
+    "a"
+  end
+end
+
+class Gen(T) < Base
+  def tag : String
+    "gen"
+  end
+end
+
+3.times do |i|
+  v = i == 0 ? A.new : (i == 1 ? GB(Int32).new : GD(String).new)
+  if v.is_a?(GB)
+    puts v.tag
+    puts v.extra
+  end
+  if g = v.as?(GB)
+    puts g.extra
+  end
+  case v
+  when GB
+    puts v.extra
+  end
+end
+
+2.times do |i|
+  v = i == 0 ? A.new : Gen(Int32).new
+  if v.is_a?(Gen)
+    puts "is gen"
+  else
+    puts "not gen"
+  end
+  puts v.tag
+end
+
+xs = [A.new, Gen(Int32).new]
+xs.each do |v|
+  puts(v.is_a?(Gen) ? "each gen" : "each not gen")
+end
+puts xs.count(&.is_a?(Gen))

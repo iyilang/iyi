@@ -340,8 +340,8 @@ prove_caught dashtext "a plain scalar's next line may not start with '- '" \
   $'      if key_colon(look) >= 0\n' $'      if sequence_entry?(look)\n        fail("bad indentation of a sequence entry", @heads[look])\n        break\n      end\n      if key_colon(look) >= 0\n'
 prove_caught intkey "an Int32 never reaches an integer key" \
   "an Int32 reaches an integer key through []? and dig?" \
-  $'    return self[Any.new(index)] if kind == KIND_HASH\n    as_a[index]\n  end\n\n  def []?(index : Int32) : Any?\n    return self[Any.new(index)]? if kind == KIND_HASH\n' \
-  $'    as_a[index]\n  end\n\n  def []?(index : Int32) : Any?\n'
+  $'    return self[Any.new(index)] if kind == KIND_HASH\n    as_a[index]\n  end\n\n  # The item at *index* of a sequence, or the value under the integer key\n  # *index* of a mapping; nil when there is none.\n  def []?(index : Int32) : Any?\n    return self[Any.new(index)]? if kind == KIND_HASH\n' \
+  $'    as_a[index]\n  end\n\n  # The item at *index* of a sequence, or the value under the integer key\n  # *index* of a mapping; nil when there is none.\n  def []?(index : Int32) : Any?\n'
 prove_caught hash "a '#' starts a flow scalar" \
   'accepted "[1,#c' \
   '|| b == 62_u8 || b == 35_u8' '|| b == 62_u8'

@@ -96,15 +96,22 @@ say "init kemal writes iyi.mod and kemal.iyi into the current directory" \
 say "a repository name with - is a module name with _" \
   "$([ -f dash/iyi_web.iyi ] && grep -q '^module iyi_web$' dash/iyi_web.iyi; echo $?)"
 # And a consumer's import of it reads that file, by the package's short name
-# and by its whole path: the import looked for `iyi-web.iyi`, which no
-# module can be named (#328).
+# and by its whole path, bare and bringing a name in: the import looked for
+# `iyi-web.iyi`, which no module can be named, and the names half of it for
+# a type called `Iyi-web` (#328).
+printf '\npub def greeting : String\n  "hi from iyi_web"\nend\n' >> dash/iyi_web.iyi
 mkdir -p dashuser && printf 'module example.com/me/dashuser\nrequire github.com/me/iyi-web v0.0.1 as web\nreplace github.com/me/iyi-web => ../dash\n' > dashuser/iyi.mod
 printf 'import web\n' > dashuser/short.iyi
 printf 'import github.com/me/iyi-web\n' > dashuser/full.iyi
-(cd dashuser && "$IYI" run short.iyi) > dash_short.txt 2>&1
-(cd dashuser && "$IYI" run full.iyi) > dash_full.txt 2>&1
+printf 'import web::*\nputs greeting\n' > dashuser/short_names.iyi
+printf 'import github.com/me/iyi-web::{greeting}\nputs greeting\n' > dashuser/full_names.iyi
+for file in short full short_names full_names; do
+  (cd dashuser && "$IYI" run "$file.iyi") > "dash_$file.txt" 2>&1
+done
 say "a consumer imports it by its short name and by its path" \
   "$([ "$(tail -1 dash_short.txt)" = "hello from iyi_web" ] && [ "$(tail -1 dash_full.txt)" = "hello from iyi_web" ]; echo $?)"
+say "a consumer brings a name in by the short name and by the path" \
+  "$([ "$(tail -1 dash_short_names.txt)" = "hi from iyi_web" ] && [ "$(tail -1 dash_full_names.txt)" = "hi from iyi_web" ]; echo $?)"
 "$IYI" init example.com/me/lib/v2 major > major.txt 2>&1
 say "a /v2 suffix is a version, and the file is the name before it" "$([ -f major/lib.iyi ]; echo $?)"
 "$IYI" init "example.com/me/../app" bad > bad.txt 2>&1

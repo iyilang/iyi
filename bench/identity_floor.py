@@ -36,6 +36,9 @@ REPO = Path(__file__).resolve().parent.parent
 
 # Trees and files that are Crystal's, not iyi's. Each carries its reason.
 ALLOWED_PATHS: list[tuple[str, str]] = [
+    (r"^crystal-upstream\.lock$", "the pin and blob identities for upstream files"),
+    (r"^scripts/crystal-upstream\.sh$", "materializes files from the pinned upstream tree"),
+    (r"^bench/crystal_upstream_exercise\.sh$", "exercises the pinned upstream file materializer"),
     # Crystal's standard library. A `--crystal` program compiles against it,
     # and so does the compiler, which is a Crystal program (SPEC.md B.2).
     # `src/std/` is iyi's own library and is not in this exemption: a std
@@ -113,6 +116,11 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
 
 # Lines that name Crystal legitimately inside a file that is otherwise iyi's.
 ALLOWED_LINES: list[tuple[str, str]] = [
+    (r"crystal-upstream", "the pinned upstream files and the tool that materializes them"),
+    (r"crystal_upstream_exercise\.sh", "the exercise for the pinned upstream files"),
+    (r"^/(src|spec)/\S+$", "exact ignore paths for the pinned upstream files"),
+    (r"IYI_CRYSTAL_UPSTREAM(?:_SOURCE|_CACHE|_EDITS)?", "settings for the pinned upstream files"),
+    (r"the files iyi takes unchanged from Crystal are not in place", "the make refusal for missing upstream files"),
     (r"--crystal", "the compatibility mode's own flag"),
     (r"Crystal library effects are not classified", "stale testing refusal reason for crystal compatibility mode"),
     (r"shared Crystal entrypoint for stale gates|native Crystal launcher", "the Crystal launcher (bin/crystal) a stale gate or spec must start, named as the program it runs"),

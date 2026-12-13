@@ -280,7 +280,11 @@ pub class TypeMerge
       return t.as(VirtualType).base_type
     end
     if t.is_a?(VirtualMetaclassType)
-      m = TypeUnification.metaclass_of(t.as(VirtualMetaclassType).instance_type.base_type)
+      base = t.as(VirtualMetaclassType).instance_type.base_type
+      # Hosted VirtualMetaclassType#devirtualize is `instance_type.base_type.metaclass`; a generic instance's is its
+      # instance metaclass (`Gb(Int32)+.class` is Gb(Int32).class), so it merges with its siblings' into `Base+.class`.
+      return base.as(GenericClassInstanceType).metaclass if base.is_a?(GenericClassInstanceType)
+      m = TypeUnification.metaclass_of(base)
       return t if m.nil?
       return m
     end

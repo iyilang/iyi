@@ -37,7 +37,7 @@ import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/typer::{primitive_kind, primitive_bytes, passed_by_value?, reference_union?}
 import compiler/lower/unions::{mixed_union_value_area}
-import compiler/semantic/top_level::{EnumType, GenericClassType, MetaclassType, NilType, Type, UnionType, VoidType}
+import compiler/semantic/top_level::{EnumType, GenericClassType, MetaclassType, NilType, Type, UnionMetaclassType, UnionType, VoidType}
 import compiler/syntax/ast::{ASTNode, Var}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/rendering::{TypeRenderer}
@@ -314,8 +314,18 @@ def specialize_mixed_union(type : Type) : Type
   type
 end
 
+# A union's metaclass stored or converted into another type (`@t : Class` holding `typeof(x)`): hosted refuses such
+# slots or keeps a GenericClassInstanceMetaclassType there; the port would store a bare type id the reader takes for
+# another layout. Refused by name; storing it in a slot of its own type is a plain copy.
+def refuse_union_metaclass_widening(from : Type, to : Type) : Nil
+  return unless from.is_a?(UnionMetaclassType)
+  return if from.full_name == to.full_name
+  pending_visit_node("store of the union metaclass #{from.full_name} in #{to.full_name} (hosted GenericClassInstanceMetaclassType, not ported)")
+end
+
 pub def assign(low : Lowerer, pointer : Value, target : Type, value_type : Type, value : Value) : Nil
   return if at_terminator?(low) || TypeQueries.no_return?(value_type)
+  refuse_union_metaclass_widening(value_type, target)
   begin_fn = low.module.get_function?("__iyi_write_barrier_begin")
   shade_fn = low.module.get_function?("__iyi_write_barrier")
   if low.analysed.program.types["IyiHeap"]?.nil? || !has_inner_pointers?(target) || stack_pointer?(pointer) || begin_fn.nil? || shade_fn.nil?
@@ -531,6 +541,7 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
       if TypeQueries.reference_like?(vt) && vt.implements?(ut)
         member = true
       end
+      member = true if metaclass_under?(vt, ut)
     end
     unless member
       pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: #{vt.full_name} is not a member (hosted assign_distinct, cast of compatible members)")
@@ -572,11 +583,24 @@ pub def assign_mixed_union(low : Lowerer, pointer : Value, target : MixedUnionTy
       member = true if value_type.implements?(ut)
     end
   end
+  if !member
+    target.union_types.each do |ut|
+      member = true if metaclass_under?(value_type, ut)
+    end
+  end
   unless member
     pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: not a member (hosted cast.cr, compatible type)")
     return
   end
   store_in_union(low, target, pointer, value_type, value)
+end
+
+# A metaclass id under a virtual metaclass member of a mixed union (`Kid.class` in `Base+.class | Int32`) is stored with
+# its own id, as hosted store_value stores it (cast.cr 197-209).
+def metaclass_under?(value_type : Type, member : Type) : Bool
+  return false unless member.is_a?(VirtualMetaclassType)
+  return false unless value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType)
+  TypeQueries.instance_type(value_type).implements?(member.as(VirtualMetaclassType).instance_type.base_type)
 end
 
 # A Bool widened to the area's width. A constant bool is folded here to the constant 0 or 1, as
@@ -617,7 +641,15 @@ pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, 
     return
   end
   field = union_value_ptr(low, struct_ir, union_pointer)
-  if kind == "int" || kind == "char" || kind == "symbol" || kind == "float" || value_type.is_a?(EnumType)
+  # A metaclass is its type id, an Int32 (hosted llvm_typer.cr create_llvm_type(MetaclassType), store_value's plain store).
+  if kind == "int" || kind == "char" || kind == "symbol" || kind == "float" || value_type.is_a?(EnumType) || value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType)
+    store_aligned(low, value, field)
+    clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(low.typer.llvm_type(value_type)))
+    return
+  end
+  # A proc is its {function, context} pair, stored as one aggregate (hosted store_value: `store to_rhs(value, type)`,
+  # a proc is not passed indirectly); its two pointers leave no hole.
+  if value_type.is_a?(ProcInstanceType)
     store_aligned(low, value, field)
     clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(low.typer.llvm_type(value_type)))
     return
@@ -667,6 +699,7 @@ pub def upcast(low : Lowerer, value : Value, from : Type, to : Type) : Value
   f = specialize_mixed_union(TypeIndirection.remove_indirection(from))
   t = specialize_mixed_union(TypeIndirection.remove_indirection(to))
   return value if f.full_name == t.full_name
+  refuse_union_metaclass_widening(f, t)
   if t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType) || t.is_a?(VirtualType) || t.is_a?(ReferenceUnionType)
     return value
   end
@@ -695,6 +728,10 @@ pub def upcast(low : Lowerer, value : Value, from : Type, to : Type) : Value
     return temp if low.typer.passed_indirectly?(t)
     return load_aligned(low, low.typer.llvm_type(t), temp)
   end
+  # Hosted upcast_distinct(GenericClassInstanceType, Type) for a proc (ProcInstanceType < GenericClassInstanceType):
+  # `cast_to`, a pointer cast that is the value itself under opaque pointers; both procs are the same {fn, ctx} pair
+  # (`Proc(Int32, Int32)` returned where `Proc(Int32, Nil)` is declared).
+  return value if t.is_a?(ProcInstanceType) && f.is_a?(ProcInstanceType)
   pending_visit_node("upcast #{f.full_name} to #{t.full_name} (hosted cast.cr: upcast_distinct)")
   value
 end

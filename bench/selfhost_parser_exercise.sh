@@ -64,7 +64,7 @@ for phrase in \
   "testing call and block parsing... ok (calls and blocks verified)" \
   "testing control expressions (if, unless, while, until, case, modifiers)... ok (control expressions verified)" \
   "testing declaration parsing... ok (declarations verified)" \
-  "testing real syntax fixtures parsing... ok (2549 nodes across 38 fixtures)" \
+  "testing real syntax fixtures parsing... ok (2679 nodes across 38 fixtures)" \
   "ALL SELFHOST PARSER CHECKS PASSED SUCCESSFULLY!"; do
   if ! grep -qF "$phrase" "$WORK/plain.out"; then
     echo "  MISSING REPORTED CHECK: '$phrase'"
@@ -806,6 +806,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
+  "$REPO"/bench/fixtures/syntax_type_list_line_breaks.iyi \
   "$REPO"/bench/fixtures/syntax_heredoc_command_and_folds.iyi \
   "$REPO"/bench/fixtures/syntax_heredoc_lines.iyi \
   "$REPO"/bench/fixtures/syntax_block_unpacks.iyi \
@@ -1249,6 +1250,10 @@ refusal_text_sources=(
   'def 1'
   'macro 1'
   'x = "a#{<<-A}b"'
+  'x = {} of String, Foo.new => Int32'
+  'x = {} of String, (a + b) => Int32'
+  'x = {} of String, self.name => Int32'
+  'x = {} of String, ::Foo.new => Int32'
 )
 refusal_texts=(
   "a space is mandatory between ':' and return type"
@@ -1257,6 +1262,10 @@ refusal_texts=(
   "expecting a name after 'def', not '1'"
   "expecting a name after 'macro', not '1'"
   "heredoc cannot be used inside interpolation"
+  "expecting token '=>', not ','"
+  "expecting token '=>', not ','"
+  "expecting token '=>', not ','"
+  "expecting token '=>', not ','"
 )
 for i in "${!refusal_text_sources[@]}"; do
   bad="${refusal_text_sources[$i]}"
@@ -2052,6 +2061,7 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
     "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
     "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
+    "$REPO"/bench/fixtures/syntax_type_list_line_breaks.iyi \
     "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
     "$REPO"/bench/fixtures/syntax_heredoc_command_and_folds.iyi \
     "$REPO"/bench/fixtures/syntax_heredoc_lines.iyi \
@@ -2088,6 +2098,27 @@ run_proof_in() {
   prove_mutation "$1" "$2" "$3" "$4" -- new_fixtures_match || status=1
 }
 
+# A mutant whose refusal text differs from the hosted text, or that accepts a refused source, is caught.
+refusal_text_hold() {
+  local i bad want
+  if ! build_mutant_exercise; then
+    invalid_mutant "parser exercise failed to build"
+    return $?
+  fi
+  for i in "${!refusal_text_sources[@]}"; do
+    bad="${refusal_text_sources[$i]}"
+    want="${refusal_texts[$i]}"
+    printf '%s\n' "$bad" > "$WORK/mut-text.iyi"
+    if "$WORK/mut-exercise$EXE" "$WORK_NATIVE/mut-text.iyi" > "$WORK/mut-text.log" 2>&1; then
+      return 1
+    fi
+    if ! grep -qF "$want" "$WORK/mut-text.log"; then
+      return 1
+    fi
+  done
+  return 0
+}
+
 LEXER="$REPO/src/compiler/syntax/lexer.iyi"
 run_proof_in "mutation 15: no string state push for a #{ interpolation in macro text" "$LEXER" \
   $'if peek_next_char == \'{\'\n            char = next_char\n            @macro_curly_count' \
@@ -2104,8 +2135,12 @@ run_proof_in "mutation 19: index arguments refuse a tuple literal" "$PARSER" \
   "parse_call_args_space_consumed(true, true, true)" "parse_call_args_space_consumed(false, true)"
 run_proof_in "mutation 20: a keyword name followed by a colon is refused in call arguments" "$PARSER" \
   "        return nil unless next_comes_colon_space?" "        return nil"
-run_proof_in "mutation 21: a constant always starts a type in a bare proc type list" "$PARSER" \
-  $'      type_path_start?\n    when TokenKind::OP_COLON_COLON' $'      true\n    when TokenKind::OP_COLON_COLON'
+# Mutations 21 and 30-32: where the type comes, not after `of`, `uninitialized` or in a type declaration
+# (whose list `->` ends decides alone, #321), but as a hash's key, the comma after it is refused by its
+# `=>`; a mutant that reads the next token as a type refuses it with another text.
+prove_mutation "mutation 21: a constant always starts a type in a bare proc type list" "$PARSER" \
+  $'      type_path_start?\n    when TokenKind::OP_COLON_COLON' $'      true\n    when TokenKind::OP_COLON_COLON' \
+  -- refusal_text_hold || status=1
 run_proof_in "mutation 22: a literal interpolation is not folded into the string" "$PARSER" \
   "if interp_exp.is_a?(StringLiteral) && delimiter_state.kind != DelimiterKind::HEREDOC" \
   "if false && interp_exp.is_a?(StringLiteral) && delimiter_state.kind != DelimiterKind::HEREDOC"
@@ -2127,15 +2162,16 @@ run_proof_in "mutation 28: a control keyword before a colon is refused as a void
 run_proof_in "mutation 29: discard the closing call delimiter location" "$PARSER" \
   'CallArgs.new(args, block, block_arg, named_args, false, end_location, true)' \
   'CallArgs.new(args, block, block_arg, named_args, false, nil, true)'
-run_proof_in "mutation 30: an opening parenthesis or brace after a type list starts a type" "$PARSER" \
+prove_mutation "mutation 30: an opening parenthesis or brace after a type list starts a type" "$PARSER" \
   $'    while @token.type == TokenKind::OP_LPAREN || @token.type == TokenKind::OP_LCURLY\n      next_token_skip_space_or_newline\n    end\n' \
-  $'    return true if @token.type == TokenKind::OP_LPAREN || @token.type == TokenKind::OP_LCURLY\n'
-run_proof_in "mutation 31: self after a type list starts a type whatever follows it" "$PARSER" \
+  $'    return true if @token.type == TokenKind::OP_LPAREN || @token.type == TokenKind::OP_LCURLY\n' \
+  -- refusal_text_hold || status=1
+prove_mutation "mutation 31: self after a type list starts a type whatever follows it" "$PARSER" \
   $'        next_token_skip_space\n        delimiter_or_type_suffix?\n' \
-  $'        true\n'
-run_proof_in "mutation 32: a global path after a type list starts a type whatever follows it" "$PARSER" \
+  $'        true\n' -- refusal_text_hold || status=1
+prove_mutation "mutation 32: a global path after a type list starts a type whatever follows it" "$PARSER" \
   $'    when TokenKind::OP_COLON_COLON\n      next_token\n      type_path_start?\n' \
-  $'    when TokenKind::OP_COLON_COLON\n      true\n'
+  $'    when TokenKind::OP_COLON_COLON\n      true\n' -- refusal_text_hold || status=1
 
 # Mutations 33-38: the proc pointer rules. The refused sources are run by the check
 # proc_pointer_refusals_hold; the parser fixture trees by new_fixtures_match.
@@ -2244,26 +2280,6 @@ prove_mutation "mutation 50: a local followed by a space reads / as a regex" "$P
   '      @wants_regex = !is_var' \
   '      @wants_regex = true' -- unspaced_forms_hold || status=1
 
-# A mutant whose refusal text differs from the hosted text, or that accepts a refused source, is caught.
-refusal_text_hold() {
-  local i bad want
-  if ! build_mutant_exercise; then
-    invalid_mutant "parser exercise failed to build"
-    return $?
-  fi
-  for i in "${!refusal_text_sources[@]}"; do
-    bad="${refusal_text_sources[$i]}"
-    want="${refusal_texts[$i]}"
-    printf '%s\n' "$bad" > "$WORK/mut-text.iyi"
-    if "$WORK/mut-exercise$EXE" "$WORK_NATIVE/mut-text.iyi" > "$WORK/mut-text.log" 2>&1; then
-      return 1
-    fi
-    if ! grep -qF "$want" "$WORK/mut-text.log"; then
-      return 1
-    fi
-  done
-  return 0
-}
 # Mutation 51: the second case of a proc literal drops the symbol refusal, so `->(x):Int32` is refused with another text.
 old_sym=$'      # ->() :T { }\n      syntax_error("a space is mandatory between \':\' and return type", @token.location)'
 new_sym=$'      # ->() :T { }\n      nil'
@@ -2481,6 +2497,15 @@ methodmissing_hold() {
 prove_mutation "mutation 78: macro method_missing parses" "$PARSER" \
   '    return unless name == "method_missing"' \
   '    return' -- methodmissing_hold || status=1
+# Mutations 81-84: a type inside an expression goes on past a comma only into a list `->` ends (#321).
+run_proof_in "mutation 81: a type in an expression goes on past a comma whatever ends the list" "$PARSER" \
+  '(!in_expression || proc_type_inputs_ahead?)' 'true'
+run_proof_in "mutation 82: a type in an expression never goes on past a comma" "$PARSER" \
+  '(!in_expression || proc_type_inputs_ahead?)' '!in_expression'
+run_proof_in "mutation 83: a type list's line does not break after a bar" "$PARSER" \
+  '      line_may_break = comma || bar' '      line_may_break = comma'
+run_proof_in "mutation 84: a string inside a type list's bracket ends the look" "$PARSER" \
+  '        result = false unless depth > 0 && delimited_literal_ahead?' '        result = false'
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

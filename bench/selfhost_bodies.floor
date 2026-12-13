@@ -19,7 +19,7 @@ bench/fixtures/sem_bodies_capture_free_output.iyi 11
 bench/fixtures/sem_bodies_capture_none.iyi 23
 bench/fixtures/sem_bodies_class_method_constant.iyi 14
 bench/fixtures/sem_bodies_class_self_return.iyi 8
-bench/fixtures/sem_bodies_class_var_initializer.iyi 15
+bench/fixtures/sem_bodies_class_var_initializer.iyi 16
 bench/fixtures/sem_bodies_const_owner.iyi 16
 bench/fixtures/sem_bodies_dead_return_tail.iyi 3
 bench/fixtures/sem_bodies_declared_block.iyi 15
@@ -48,6 +48,7 @@ bench/fixtures/sem_bodies_generic_alias_restriction.iyi 19
 bench/fixtures/sem_bodies_generic_ivar.iyi 26
 bench/fixtures/sem_bodies_generic_pointer_restriction.iyi 9
 bench/fixtures/sem_bodies_global_fun.iyi 4
+bench/fixtures/sem_bodies_if_keeps_union.iyi 69
 bench/fixtures/sem_bodies_impl_associated_name.iyi 24
 bench/fixtures/sem_bodies_impl_forall_rename.iyi 43
 bench/fixtures/sem_bodies_import_later.iyi 10

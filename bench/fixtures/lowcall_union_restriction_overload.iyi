@@ -1,0 +1,31 @@
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract class UnionSelTy
+end
+
+class UnionSelMod < UnionSelTy
+end
+
+class UnionSelUnres < UnionSelTy
+end
+
+class UnionSelOther < UnionSelTy
+end
+
+def union_sel_pick(n : Int32) : UnionSelTy
+  n > 5 ? UnionSelMod.new : (n > 2 ? UnionSelUnres.new : UnionSelOther.new)
+end
+
+# Each alternative of a union restriction restricts the argument by itself: UnionSelTy+ against
+# `UnionSelMod | UnionSelUnres` takes (UnionSelMod | UnionSelUnres), and UnionSelOther goes to the second overload.
+def union_sel(t : UnionSelMod | UnionSelUnres) : Int32
+  1
+end
+
+def union_sel(t : UnionSelOther) : Int32
+  2
+end
+
+LibC.exit(union_sel(union_sel_pick(7)) &* 100 &+ union_sel(union_sel_pick(4)) &* 10 &+ union_sel(union_sel_pick(1)))

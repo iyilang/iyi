@@ -1,0 +1,12 @@
+# A lib whose ldflags the shell would split into four words (bench/selfhost_samples_exercise.sh, 3e): a tab between
+# two of them, and a quoted rpath with a space in it. The hosted compiler hands the line to the shell; the iyi-written
+# compiler splits it the same way (native/link/libc_link.iyi `shell_words`) and links glibc, libz and libm with it.
+@[Unsafe("declares zlibVersion and cos, which the compiler does not check")]
+@[Link(ldflags: "-Wl,-rpath,'/tmp/iyi a b'\t-lz -lm")]
+lib LibZM
+  fun zlibVersion : UInt8*
+  fun cos(value : Float64) : Float64
+end
+
+puts LibZM.zlibVersion.value > 0_u8
+puts LibZM.cos(0.0)

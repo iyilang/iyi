@@ -15,6 +15,39 @@
 
 ### Added
 
+- **`iyi doc` and `iyi mod context` show a module's overview** (#316): the
+  comment above its `module` line, printed as comment lines right under
+  that line (the `mod context` text pack keeps its first paragraph) and
+  given whole as `doc` in the API JSON (`doc --json`, `mod context --json`,
+  `mod dump --json`). Blank lines between two comment groups are one
+  paragraph break, and an annotation line above the header is read past.
+  The artifact carries it in a section of its own (`.iyimod` format v66, so
+  v65 artifacts are rebuilt) outside every hash, so editing an overview
+  rebuilds no dependent.
+
+- **`Int64` counts and answers parity, and `String#split` takes a string.**
+  `3_i64.times { |i| ... }` yields `Int64`s and `odd?` and `even?` answer as
+  `Int32`'s do, on `UInt8` and `UInt64` too. `"a,b".split(",")` splits
+  at a separator of any length without `import std/text`, empty pieces
+  kept, and `"abc".split("")` is `["a", "b", "c"]`, as Crystal answers;
+  `std/text` keeps the form with a limit (#319, reported by @Lillevang).
+
+- **An x86_64 Linux program the self-hosted compiler builds may call any C,
+  and then links libc, as Go links a cgo program** (decided by the owner,
+  2026-12-08). A program whose C stays inside the C subset, or that calls
+  none, is still the static executable that loads nothing. One that calls a
+  C function outside the subset, or whose libs name a library such as
+  `@[Link("sqlite3")]`, is linked with glibc by the host's C compiler
+  (`$CC` or `cc`), as the hosted compiler links every Linux program, and
+  its threads are glibc's. `IyiThread.program_calls_c?` now answers as
+  the hosted compiler does, so a program that calls only subset C starts
+  its threads through `pthread_create` too; the subset gained the five
+  thread functions the runtime calls, a raw clone, so that program stays
+  static. A program that calls a `pthread_` function itself links glibc.
+  A lib's `ldflags:` go on the link line, split into words as the shell
+  splits them; one that asks the shell for more (an expansion, a pipe) is
+  refused by name. `pkg_config:` is still refused.
+
 - **The self-hosted compiler lowers checked multiplication of signed and
   unsigned integers.** It follows the hosted compiler's overflow checks and
   allows a negative result at the signed minimum; constant operands fold as
@@ -1026,6 +1059,22 @@
   sections 4i, 4i-c).
 
 ### Changed
+
+- **`"42".to_i64` without `import std/text` names the import.** The error
+  said "Did you mean 'to_i'?", a different method answering a different
+  type that `iyi fix` would have written in, and the `import std/text`
+  hint `"abc".chars` gets went unsaid. When a std module adds the very
+  method to a prelude receiver, the import is now the answer and no near
+  spelling is offered; a name no std module has still gets the suggestion.
+  A name the prelude has, called with what only a std overload takes, names
+  the module too (`"a,b".split(",", 2)`: "`std/text` adds `split` to String
+  taking 2 arguments"), and `String.to_i64` is no longer told an instance
+  method is on it (#319, reported by @Lillevang).
+
+- **Unchanged upstream source files are materialized from a pin.** `make`
+  puts missing files listed in `crystal-upstream.lock` in place before building.
+  Git ignores those files; run `scripts/crystal-upstream.sh adopt path/to/file`
+  to bring an edited file into the repository.
 
 - **The body-typing checks run as three independently runnable gates.**
   The second gate's checks and mutation proofs are split between parts 2
@@ -2236,15 +2285,30 @@
 ### Fixed
 
 - **A package whose last path segment has a `-` can have its root module
-  imported.** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`, the
-  CHANGELOG has said since 0.15.1 that a consumer's `import` reads that
+  imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,
+  the CHANGELOG has said since 0.15.1 that a consumer's `import` reads that
   file, and the package's namespace is named the same way; the import
   resolver alone kept the `-` and looked for `iyi-web.iyi`, which no module
   can be named, so neither `import web::*` (a short name) nor
-  `import github.com/me/iyi-web::*` built (#328). It now names the root
-  module through `ModFile.package_name`, as `init` does; a last segment that
-  names no module keeps today's refusal. `bench/init_project.sh` imports the
-  package `init` writes by both spellings.
+  `import github.com/me/iyi-web::*` built, and the names half of the import
+  looked for a type called `Iyi-web`. Both now name the root module through
+  `ModFile.root_module` - `package_name`, as `init` does - and so do
+  `iyi doc` and `iyi mod context`, which could not find such a package's
+  root either; a last segment that names no module keeps today's refusal.
+  `bench/init_project.sh` imports the package `init` writes by both
+  spellings, bare and bringing a name in.
+
+- **A constant after an `of` literal is the next argument.**
+  `total({} of String => Int32, ZERO)` read `ZERO` as a second value type
+  and refused `Int32, ZERO` as a list of types; a literal or a local in
+  that place parsed. A type inside an expression (after `of`, after
+  `uninitialized`, in a type declaration such as `f(y : T, ZERO)`) now
+  goes on past a comma only when the list ends in `->`, a proc type's
+  inputs, so `{} of String => Int32, String -> Nil` still parses, with a
+  line break after a comma or a `|` and strings inside a bracket of it;
+  otherwise the comma ends the type, in call arguments, array and tuple
+  elements alike. Both compilers read it the same way (#321, reported by
+  @Lillevang).
 
 - **A type declared with its module's own name is no longer taken for the
   module.** In a package, `pub struct Fraction` in `module fraction` drew
@@ -2790,20 +2854,25 @@
   literal the test becomes; lowering now does the same
   (`bench/fixtures/lower_responds_receiver.iyi`). Found while reviewing
   #281.
-- **Stage one refuses `responds_to?` of a union or virtual receiver whose
-  types answer differently.** Lowering answered such a test from the
-  static type alone: `false` for every union, and the base class's answer
-  for a virtual receiver whose subclass alone has the method, so the
-  program linked and gave the wrong answer. The hosted compiler folds the
-  test only when every run-time type answers alike and otherwise matches
-  the type id at run time (`codegen.cr`, `codegen_type_filter`). Lowering
-  now folds the alike cases the same way
+- **Stage one tests `responds_to?` of a union or virtual receiver whose
+  types answer differently as the hosted compiler does.** Lowering
+  answered such a test from the static type alone: `false` for every
+  union, and the base class's answer for a virtual receiver whose subclass
+  alone has the method, so the program linked and gave the wrong answer.
+  The hosted compiler folds the test only when every run-time type answers
+  alike and otherwise matches the type id at run time (`codegen.cr`,
+  `codegen_type_filter`), and narrows the variable it tests to the types
+  that answer. Lowering now folds the alike cases the same way
   (`bench/fixtures/lower_responds_union.iyi`, the hosted module function
-  for function) and refuses the others by name
-  (`bench/fixtures/responds_union_refuse.iyi`,
-  `responds_virtual_refuse.iyi`); the lowering-core gate holds three
-  broken copies, the old fold among them. The run-time test itself is not
-  ported (`src/compiler/lower/NEEDS.md`).
+  for function) and matches the others at run time, and the typer narrows
+  the variable, so `x.only_a` under `if x.responds_to?(:only_a)` builds
+  (`bench/fixtures/lower_responds_runtime_union.iyi`,
+  `lower_responds_runtime_virtual.iyi`); the lowering-core gate holds
+  broken copies of the fold, the run-time match and the narrowing. A method
+  an included module gives, or a generic instance's generic defines, now
+  answers as it does for a call (`lower_responds_runtime_module.iyi`), and
+  an `&&` that a `responds_to?` decides no longer lowers the branch it never
+  takes (`lower_responds_and_else.iyi`).
 - **A yield in a def that also captures or forwards its block calls the
   captured proc** (#282, @jwaldrip). The port refused such a yield ("yield
   with no block in scope"). As in the hosted `visit(Yield)`, the yield is
@@ -32304,7 +32373,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,361-line library and nothing else. Every other
+  written against iyi's own 37,405-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

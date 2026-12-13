@@ -1,25 +1,23 @@
-module CensusSeedMod
-  def self.seed : Int32
-    7
+class CensusParent
+  def origin : Int32
+    0
   end
 end
 
-class CensusDerived
-  include CensusSeedMod
-
+class CensusDerived < CensusParent
   def consume(value : Int32) : Int32
     value
   end
 
-  # A module's self-method is not among the including class's metaclass
-  # ancestors, so a class method's super finds no seed there and is
-  # refused, leaving its call with no type.
-  def self.seed
-    super
+  # A def with a double splat is not expanded for an omitted argument: the
+  # port refuses a call that omits its non-magic default and leaves the
+  # call's value untyped, where hosted expands the default and types it.
+  def seed(value : Int32 = 7, **options) : Int32
+    value
   end
 
   def compute : Int32
-    fresh = CensusDerived.seed
+    fresh = seed
     self.consume(fresh)
     self.consume(value: fresh)
   end

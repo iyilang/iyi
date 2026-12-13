@@ -1,0 +1,21 @@
+# Case form of both_branch_bare_concrete: bare in `when`, concrete in `else`, so hosted
+# infers the undeclared ivar's type from the concrete assignment and builds.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+class Holder
+  def initialize(b : Box, cn : Int32, c : Box(Int32))
+    case cn
+    when 1
+      @b = b
+    else
+      @b = c
+    end
+  end
+  def talk : String
+    "ok"
+  end
+end
+puts Holder.new(Box(Int32).new, 1, Box(Int32).new).talk

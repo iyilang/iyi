@@ -1,0 +1,22 @@
+# Every Case path assigns the declared field (bare in `when`, concrete in `else`), so it
+# is set on every path: hosted builds and runs it.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+class Holder
+  @b : Box(Int32)
+  def initialize(b : Box, c : Int32, c2 : Box(Int32))
+    case c
+    when 1
+      @b = b
+    else
+      @b = c2
+    end
+  end
+  def talk : String
+    @b.val
+  end
+end
+puts Holder.new(Box(Int32).new, 1, Box(Int32).new).talk

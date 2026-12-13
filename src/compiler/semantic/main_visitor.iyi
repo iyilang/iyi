@@ -7252,6 +7252,82 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Whether a parameter of `target_def` is restricted by a bare generic type (alone or as a
+  # union member), as the ivar hook above tests each parameter.
+  def bare_restricted_param?(target_def : Def, rec_type : Type, name : String) : Bool
+    target_def.args.each do |arg|
+      next unless arg.name == name
+      restriction_node = arg.restriction
+      return false if restriction_node.nil?
+      rn = restriction_node.as(ASTNode)
+      if rn.is_a?(Union)
+        rn.as(Union).types.each do |member_node|
+          next unless member_node.is_a?(Path)
+          if (member_type = lookup_declared?(member_node, rec_type))
+            mt = member_type.as(Type)
+            return true if mt.is_a?(GenericClassType) || mt.is_a?(GenericModuleType) ||
+                           ((mt.is_a?(GenericModuleInstanceType) || mt.is_a?(GenericClassInstanceType)) && TypeQueries.unbound?(mt))
+          end
+        end
+        return false
+      end
+      if rn.is_a?(Path)
+        if (declared = lookup_declared?(rn, rec_type))
+          dt = declared.as(Type)
+          return dt.is_a?(GenericClassType) || dt.is_a?(GenericModuleType) ||
+                 ((dt.is_a?(GenericModuleInstanceType) || dt.is_a?(GenericClassInstanceType)) && TypeQueries.unbound?(dt))
+        end
+      end
+      return false
+    end
+    false
+  end
+
+  # Whether `stmt` assigns `at_name` from a concrete value: anything but a bare-generic
+  # parameter. A concrete assignment on another path is what an undeclared ivar's type is
+  # inferred from, and what makes a declared field definitely set.
+  def ivar_concrete_assign?(stmt : ASTNode, at_name : String, name : String, target_def : Def, rec_type : Type) : Bool
+    if stmt.is_a?(Assign)
+      asgn = stmt.as(Assign)
+      target = asgn.target
+      hit = (target.is_a?(InstanceVar) && target.as(InstanceVar).name == at_name) || (target.is_a?(ClassVar) && target.as(ClassVar).name == at_name)
+      return false unless hit
+      value = asgn.value
+      if value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1
+        value = value.as(Expressions).expressions[0]
+      end
+      return true unless value.is_a?(Var)
+      return !bare_restricted_param?(target_def, rec_type, value.as(Var).name)
+    end
+    if stmt.is_a?(Expressions)
+      stmt.as(Expressions).expressions.each do |child|
+        return true if ivar_concrete_assign?(child, at_name, name, target_def, rec_type)
+      end
+      return false
+    end
+    if stmt.is_a?(If)
+      node = stmt.as(If)
+      return ivar_concrete_assign?(node.then, at_name, name, target_def, rec_type) || ivar_concrete_assign?(node.else, at_name, name, target_def, rec_type)
+    end
+    if stmt.is_a?(While)
+      return ivar_concrete_assign?(stmt.as(While).body, at_name, name, target_def, rec_type)
+    end
+    if stmt.is_a?(Until)
+      return ivar_concrete_assign?(stmt.as(Until).body, at_name, name, target_def, rec_type)
+    end
+    if stmt.is_a?(Case)
+      node = stmt.as(Case)
+      if else_node = node.else
+        return true if ivar_concrete_assign?(else_node, at_name, name, target_def, rec_type)
+      end
+      node.whens.each do |when_node|
+        return true if ivar_concrete_assign?(when_node.body, at_name, name, target_def, rec_type)
+      end
+      return false
+    end
+    false
+  end
+
   # The assignment `param_ivar_assign?` finds under `stmt`, nested in conditionals and loops
   # included, as hosted's walk sees it: `[name]` when every path assigns it, `[name, "conditional"]`
   # when only some path does (an `if`/`case` branch, a loop body, a modifier), and empty when no
@@ -7297,30 +7373,23 @@ pub class MainVisitor < TypeNodeHost
     end
     if stmt.is_a?(Case)
       node = stmt.as(Case)
-      definite : String? = nil
-      all_definite = !node.else.nil?
+      bare_name : String? = nil
       if else_node = node.else
-        else_found = param_ivar_assign_scan?(else_node, name)
-        if else_found.size == 1
-          definite = else_found[0]
-        else
-          all_definite = false
-        end
+        found = param_ivar_assign_scan?(else_node, name)
+        bare_name = found[0] unless found.empty?
       end
-      when_conditional : String? = nil
       node.whens.each do |when_node|
         found = param_ivar_assign_scan?(when_node.body, name)
-        next if found.empty?
-        when_conditional ||= found[0]
-        if found.size == 1 && definite == found[0]
-          next
+        if bare_name.nil? && !found.empty?
+          bare_name = found[0]
         end
-        all_definite = false
-        definite = found[0] if definite.nil?
       end
-      return [] of String if when_conditional.nil? && definite.nil?
-      return [definite.as(String)] if all_definite && definite
-      return [(definite || when_conditional).as(String), "conditional"]
+      return [] of String if bare_name.nil?
+      at_name = bare_name.as(String)
+      if node.else && ivar_assigned_definite?(node.else.as(ASTNode), at_name) && node.whens.all? { |when_node| ivar_assigned_definite?(when_node.body, at_name) }
+        return [at_name]
+      end
+      return [at_name, "conditional"]
     end
     [] of String
   end
@@ -7831,7 +7900,11 @@ pub class MainVisitor < TypeNodeHost
                 declared_var = nil
               end
             end
-            if declared_var.nil?
+            concrete_typed = false
+            if (hb = target_def.body) && !conditional_assign
+              concrete_typed = ivar_concrete_assign?(hb, assigned_name, param.name, target_def, rec_type)
+            end
+            if declared_var.nil? && !concrete_typed
               if (member_node = bare_union_member) && (bt = bare_union_type)
                 refuse(member_node, "can't use #{bt.to_s} in unions yet, use a more specific type")
               else
@@ -7845,7 +7918,10 @@ pub class MainVisitor < TypeNodeHost
                   end
                 end
               end
-            elsif conditional_assign && !assigned_name.starts_with?("@@")
+            elsif conditional_assign && declared_var && !assigned_name.starts_with?("@@") && target_def.name == "initialize" &&
+                    declared_var.initializer.nil? &&
+                    !(target_def.body && ivar_assigned_definite?(target_def.body.as(ASTNode), assigned_name) &&
+                      ivar_concrete_assign?(target_def.body.as(ASTNode), assigned_name, param.name, target_def, rec_type))
               if (declared_type = declared_var.var_type) && declared_type != @program.nil_type &&
                  !(declared_type.is_a?(UnionType) && declared_type.as(UnionType).union_types.any? { |member| member == @program.nil_type })
                 refuse(param, "instance variable '#{assigned_name}' of #{owner_type.full_name} must be #{declared_type.to_s}, not Nil")

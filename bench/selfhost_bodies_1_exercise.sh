@@ -1108,6 +1108,8 @@ bare_ivar_at_expected() {
     "paren:can't infer the type of instance variable '@b' of Holder" \
     "nested_union:can't use Box(T) in unions yet, use a more specific type" \
     "nested_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
+    "case_else_only_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
+    "case_empty_when_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
     "struct_init:can't infer the type of instance variable '@b' of Holder"; do
     name="${row%%:*}"
     message="${row#*:}"
@@ -1126,7 +1128,7 @@ bare_ivar_at_expected() {
     fi
   done
   local ok_name
-  for ok_name in ok declared_assign declared_shorthand declared_generic_owner declared_cvar declared_union declared_paren declared_else_both; do
+  for ok_name in ok declared_assign declared_shorthand declared_generic_owner declared_cvar declared_union declared_paren declared_else_both cond_reset cond_reset_while declared_before_conditional declared_after_conditional declared_default_conditional case_all_declared both_branch_bare_concrete both_branch_concrete_bare case_bare_concrete_undeclared; do
     fixture="$REPO/bench/fixtures/bodies_bare_ivar_$ok_name.iyi"
     "$IYI" run "$(native_path "$fixture")" > "$WORK/bare_ivar_$ok_name.hosted.out" 2> "$WORK/bare_ivar_$ok_name.hosted.err" || { echo "INVALID PROOF: hosted did not run bodies_bare_ivar_$ok_name" >&9; cat "$WORK/bare_ivar_$ok_name.hosted.err" >&9; return 2; }
     rc=0
@@ -1156,4 +1158,22 @@ body_prove prove_mutation "a bare generic assigned to an already declared ivar i
 body_prove prove_mutation "a bare generic assigned only inside a conditional is not refused" "$MAIN_VISITOR" \
   "      then_found = param_ivar_assign_scan?(node.then, name)" \
   "      then_found = [] of String" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a guessed bare ivar entry counts as a declaration" "$MAIN_VISITOR" \
+  "    return true if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" \
+  "    return false if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a conditional bare assignment outside initialize is refused must-be" "$MAIN_VISITOR" \
+  'target_def.name == "initialize"' \
+  "true" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a declared field with a class-body default is refused must-be" "$MAIN_VISITOR" \
+  "declared_var.initializer.nil?" \
+  "true" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a conditional bare assignment beside a definite concrete one is refused must-be" "$MAIN_VISITOR" \
+  "!(target_def.body && ivar_assigned_definite?(target_def.body.as(ASTNode), assigned_name) &&" \
+  "!(false && ivar_assigned_definite?(target_def.body.as(ASTNode), assigned_name) &&" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a Case with an empty when classifies as definite" "$MAIN_VISITOR" \
+  "node.whens.all? { |when_node| ivar_assigned_definite?(when_node.body, at_name) }" \
+  "true" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "an undeclared ivar assigned bare on one branch and concrete on another is refused can't-infer" "$MAIN_VISITOR" \
+  "concrete_typed = ivar_concrete_assign?(hb, assigned_name, param.name, target_def, rec_type)" \
+  "concrete_typed = false" -- bare_ivar_at_expected || status=1
 bodies_verdict

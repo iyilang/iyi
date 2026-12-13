@@ -3,5 +3,5 @@
 # an operator at two integer types (Int32#+(Int64), Int64#+(Int32), Int64#&+(Int32), Int64#&(Int32) and UInt64#+(Int32)
 # went, Int64#&(Int64) came; bench/selfhost_inline_reach.floor says the same). Its lowered and probed counts stay 801.
 hello 980 980 801 801
-parse 5108 5108 4395 4395
-compile_native 44014 44014 39451 39451
+parse 5114 5114 4407 4407
+compile_native 44415 44415 39845 39845

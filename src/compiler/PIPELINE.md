@@ -235,9 +235,9 @@ can show it.
 ```text
 table: hello defs-reached=980 defs-typed-clean=980 root-refusals=0 refusal-sites=0
 table: hello defs-lowered-clean=801 defs-probed=801 lowering-refusal-sites=0
-table: parse defs-reached=5108 defs-typed-clean=5108 root-refusals=0 refusal-sites=0
-table: parse defs-lowered-clean=4395 defs-probed=4395 lowering-refusal-sites=0
-table: compile_native defs-reached=44014 defs-typed-clean=44014 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=39451 defs-probed=39451 lowering-refusal-sites=0
+table: parse defs-reached=5114 defs-typed-clean=5114 root-refusals=0 refusal-sites=0
+table: parse defs-lowered-clean=4407 defs-probed=4407 lowering-refusal-sites=0
+table: compile_native defs-reached=44415 defs-typed-clean=44415 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=39845 defs-probed=39845 lowering-refusal-sites=0
 ```
 <!-- table:end -->

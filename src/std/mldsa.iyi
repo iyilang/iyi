@@ -1,7 +1,7 @@
 # ML-DSA (FIPS 204), the module-lattice digital signature algorithm,
-# written in iyi: ML-DSA-44, ML-DSA-65 and ML-DSA-87, the "pure" signing of
-# Algorithms 2 and 3 with a context string, and the internal functions of
-# Algorithms 6 and 8 under them.
+# written in iyi: ML-DSA-44, ML-DSA-65 and ML-DSA-87, the "pure" signing and
+# verification of Algorithms 2 and 3 with a context string, and the internal
+# key generation, signing and verification of Algorithms 6 to 8 under them.
 #
 #     import std/mldsa::{MlDsaParams, MlDsaPrivateKey, MlDsaPublicKey, MlDsaError}
 #
@@ -32,16 +32,15 @@
 # reference implementation's branch-free forms (a multiplication for the
 # division by 2 gamma2), and a norm is taken by the same mask.
 #
-# Constant time on secrets. The NTT, the products, the packing and the
-# norm checks run the same instructions whatever the values. What does
-# depend on data: the rejection sampling of s1 and s2 (a half byte of 15,
-# or of 9 and up for eta = 4, is thrown away, so how many bytes of
-# SHAKE256(rho') were read), the rejection loop of Algorithm 7 (a signature
-# attempt that fails a norm check is not output), and the weight of the
-# hint. Those are what the reference implementations of FIPS 204 reveal
-# too, and the standard's own argument is that they are independent of the
-# key and of the message once the attempt is thrown away (section 3.4).
-# Nothing in this module has been measured for timing yet.
+# Timing. The NTT, the products, the packing and the norm checks run fixed
+# loops for a given parameter set, whatever the values. What does depend on
+# data: private-key import (it stops at the first invalid coefficient or
+# unequal byte), the rejection sampling of s1 and s2 (a half byte of 15, or
+# of 9 and up for eta = 4, is thrown away, so how many bytes of
+# SHAKE256(rho') were read), the sampling of the challenge, the rejection
+# loop of Algorithm 7 (a signature attempt that fails a norm check is not
+# output), and the weight of the hint. Nothing in this module has been
+# measured for timing yet.
 #
 # Input checking. `from_bytes` of a private key refuses a key of the wrong
 # size, a coefficient of s1 or s2 outside -eta to eta, and a key whose
@@ -83,7 +82,8 @@ end
 
 # A parameter set (FIPS 204 section 4, table 1) and the sizes that follow.
 pub struct MlDsaParams
-  # The set's name: `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`.
+  # The set's name. The standard sets are `ML-DSA-44`, `ML-DSA-65` and
+  # `ML-DSA-87`; `new` stores the name it is given without checking it.
   getter name : String
   # The rows of the matrix A, and the length of s2 and t (k).
   getter k : Int32
@@ -93,7 +93,8 @@ pub struct MlDsaParams
   getter eta : Int32
   # The number of coefficients of the challenge that are 1 or -1 (tau).
   getter tau : Int32
-  # The bound a signature's norm checks lower by: tau times eta (beta).
+  # For the standard sets, tau times eta (beta): subtracted from the bounds
+  # a signature's z and LowBits(w - c*s2) are checked against.
   getter beta : Int32
   # The range of a coefficient of the masking vector y (gamma1).
   getter gamma1 : Int32
@@ -105,8 +106,9 @@ pub struct MlDsaParams
   # lambda / 4: the bytes of the commitment hash c-tilde.
   getter c_tilde_size : Int32
 
-  # A parameter set from its table 1 values; `ml_dsa_44`, `ml_dsa_65` and
-  # `ml_dsa_87` are the three FIPS 204 defines.
+  # A parameter set from its table 1 values, which it stores without
+  # checking; `ml_dsa_44`, `ml_dsa_65` and `ml_dsa_87` are the three
+  # FIPS 204 defines.
   def initialize(@name : String, @k : Int32, @l : Int32, @eta : Int32, @tau : Int32, @beta : Int32,
                  @gamma1 : Int32, @gamma2 : Int32, @omega : Int32, @c_tilde_size : Int32)
   end
@@ -445,7 +447,7 @@ struct MlDsaPoly
     end
   end
 
-  # LowBits: the r0 of Decompose given r1, in (-gamma2, gamma2].
+  # LowBits: the r0 of Decompose given r1, from -gamma2 through gamma2.
   def self.low_bits(r : Int32, r1 : Int32, gamma2 : Int32) : Int32
     a0 = r &- r1 &* 2 &* gamma2
     a0 &- (((MlDsaField::HALF &- a0) >> 31) & MlDsaField::Q)

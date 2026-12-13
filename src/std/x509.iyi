@@ -1851,7 +1851,9 @@ pub struct SigningKey
   end
 
   # Wraps an ML-DSA key; it signs with an empty context and fresh
-  # randomness, under the parameter set's own algorithm identifier.
+  # randomness. The key's algorithm identifier is chosen by its
+  # parameter-set name, and asking for it panics for a name that is not one
+  # of the three standard sets.
   def self.new(key : MlDsaPrivateKey) : SigningKey
     SigningKey.new(nil, nil, nil, nil, key)
   end

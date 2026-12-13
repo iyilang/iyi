@@ -232,6 +232,16 @@ port_refusal() {
 expected_refusal() {
   local first message site
   [ "$1" -eq 1 ] || return 1
+  # A refusal deferred for a late-instance retry (LateInstances) never raises in the bodies task, so no
+  # `iyi: panic:` line is printed; the refusal that stands is printed by the tool as `bodies: <message>`
+  # (the same form bodies_1's call_refusal_at_expected accepts). It carries no panic site: the message
+  # pattern is the whole check.
+  message="$(grep '^iyi-compile-native: bodies: ' "$2" | head -n 1)"
+  if [ -n "$message" ]; then
+    message="${message#iyi-compile-native: bodies: }"
+    grep -Eq -- "$4" <<< "$message" && return 0
+    return 1
+  fi
   first="$(awk 'NR == 1 { print; exit }' "$2")"
   if [ "$3" = refuse_port ]; then
     case "$first" in "Error: "*) message="${first#Error: }" ;; *) return 1 ;; esac

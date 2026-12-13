@@ -318,30 +318,38 @@ pub abstract class Type
   end
 
   def subtype_of?(other : Type) : Bool
-    subtype_of?(other, [] of UInt64)
+    subtype_of?(other, Hash(UInt64, Bool).new, Hash(UInt64, Bool).new, [] of UInt64)
   end
 
-  # The parents walk under one (devirtualized) target: a type already asked on
-  # this walk is not asked again (seen). The parent graph is a DAG with
-  # diamonds — a module included through two others reaches the same ancestors
-  # by both paths — so the hosted walk this ports re-asks a shared ancestor
-  # once per path to it, exponential in the diamond depth (a 20-level module
-  # diamond took the port tool ~30 s to type a call through its base module,
-  # where the types number ~45). The answer for a type under one target does
-  # not depend on the path, so the first asking decides it. No plain module
-  # subclass overrides subtype_of?, so a plain-module parent is asked through
-  # this worker directly; any other parent is asked through the public
-  # subtype_of? (its own override), marked seen here so it is asked once.
-  def subtype_of?(other : Type, seen : Array(UInt64)) : Bool
+  # The parents walk under one (devirtualized) target: a type whose answer is
+  # known on this walk (seen) is not asked again. The parent graph is a DAG
+  # with diamonds — a module included through two others reaches the same
+  # ancestors by both paths — so the hosted walk this ports re-asks a shared
+  # ancestor once per path to it, exponential in the diamond depth (a 20-level
+  # module diamond took the port tool ~30 s to type a call through its base
+  # module, where the types number ~45). The answer for a type under one
+  # target does not depend on the path, so a completed asking decides it: a
+  # union keeps asking after one member succeeds, and a member whose shared
+  # ancestor already succeeded must succeed too (And and Or both under
+  # BinaryOp under ASTNode: `Or <: ASTNode` must not fail because `And`'s walk
+  # visited BinaryOp first). A type still being asked (active) answers false
+  # provisionally, breaking parent cycles (a module may include its includer);
+  # that provisional answer is recorded in cut, and a false completed under a
+  # cut is not memoized, since another path may yet reach the target through
+  # the type that was still active. No plain module subclass overrides
+  # subtype_of?, so a plain-module parent is asked through this worker
+  # directly; any other parent is asked through the public subtype_of? (its
+  # own override), its completed answer memoized here.
+  def subtype_of?(other : Type, seen : Hash(UInt64, Bool), active : Hash(UInt64, Bool), cut : Array(UInt64)) : Bool
     return true if self == other
     # Hosted types.cr:421-433 unwraps virtual restriction types before checking parents.
     target = other.devirtualize
-    return subtype_of?(target, seen) unless target == other
+    return subtype_of?(target, seen, active, cut) unless target == other
     if self.is_a?(UnionType)
       sut = self.as(UnionType)
       i = 0
       while i < sut.union_types.size
-        return false unless subtype_of_parent?(sut.union_types[i], other, seen)
+        return false unless subtype_of_parent?(sut.union_types[i], other, seen, active, cut)
         i = i + 1
       end
       return true
@@ -356,27 +364,47 @@ pub abstract class Type
       return false
     end
     if self.is_a?(ModuleType)
-      return false if seen.includes?(object_id)
-      seen << object_id
+      return seen[object_id] if seen.has_key?(object_id)
+      if active[object_id]?
+        cut << object_id
+        return false
+      end
+      active[object_id] = true
+      cut_mark = cut.size
+      found = false
       mod = self.as(ModuleType)
       p_idx = 0
       while p_idx < mod.parents.size
-        return true if subtype_of_parent?(mod.parents[p_idx], other, seen)
+        if subtype_of_parent?(mod.parents[p_idx], other, seen, active, cut)
+          found = true
+          break
+        end
         p_idx = p_idx + 1
       end
+      active.delete(object_id)
+      seen[object_id] = found if found || cut.size == cut_mark
+      return found
     end
     false
   end
 
   # One step of the subtype_of? walk: a plain module continues in the worker
-  # (sharing seen); any other type is asked through its public subtype_of?.
-  def subtype_of_parent?(parent : Type, other : Type, seen : Array(UInt64)) : Bool
+  # (sharing seen); any other type is asked through its public subtype_of?,
+  # whose completed answer is memoized in seen.
+  def subtype_of_parent?(parent : Type, other : Type, seen : Hash(UInt64, Bool), active : Hash(UInt64, Bool), cut : Array(UInt64)) : Bool
     if parent.is_a?(ModuleType)
-      return parent.as(ModuleType).subtype_of?(other, seen)
+      return parent.as(ModuleType).subtype_of?(other, seen, active, cut)
     end
-    return false if seen.includes?(parent.object_id)
-    seen << parent.object_id
-    parent.subtype_of?(other)
+    return seen[parent.object_id] if seen.has_key?(parent.object_id)
+    if active[parent.object_id]?
+      cut << parent.object_id
+      return false
+    end
+    active[parent.object_id] = true
+    answer = parent.subtype_of?(other)
+    active.delete(parent.object_id)
+    seen[parent.object_id] = answer
+    answer
   end
 
   def implements?(other : Type) : Bool

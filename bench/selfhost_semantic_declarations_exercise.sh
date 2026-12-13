@@ -1250,7 +1250,7 @@ prove_mutation "a printed type argument keeps its virtual wrapper" "$MUT_TYPES" 
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a virtual restriction does not accept its base or subclasses" "$MUT_SEM" \
-  '    return subtype_of?(target, seen) unless target == other' \
+  '    return subtype_of?(target, seen, active, cut) unless target == other' \
   '    return false unless target == other' \
   -- check_virtual_subtype_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1418,16 +1418,10 @@ if [ "$deep_chain_ok" -eq 1 ] && [ "$deep_walks_ok" -eq 1 ]; then
     $'      if p.is_a?(ModuleType)\n        if cv = p.as(ModuleType).lookup_class_var?(var_name)' \
     -- check_deep_chain_unbounded || status=1
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-  prove_mutation "all_instance_vars builds a superclass's table again among its parents" "$MUT_SEM" \
-    $'      if walked_superclass?(superclass, p)\n        if vars = inherited\n          vars.each { |k, v| all_ivars[k] = v }\n        end\n      elsif p.is_a?(ModuleType)' \
-    '      if p.is_a?(ModuleType)' \
-    -- check_deep_chain_unbounded || status=1
-  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-  prove_mutation "all_class_vars builds a superclass's table again among its parents" "$MUT_SEM" \
-    $'      if walked_superclass?(superclass, p)\n        if vars = inherited\n          vars.each { |k, v| all_cvars[k] = v }\n        end\n      elsif p.is_a?(ModuleType)' \
-    '      if p.is_a?(ModuleType)' \
-    -- check_deep_chain_unbounded || status=1
-  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  # No mutations for the inherited-table reuse in all_instance_vars/all_class_vars: dropping it
+  # answers identically (the entries merge in the same order either way), so no output-based
+  # proof can catch it; the reuse is a memo, and pipeline 4f4's diamond timing ratio proves its
+  # scaling instead (a rebuilt table per path costs 2^k builds).
 else
   echo "  NOT RUN: the deep class chain baseline did not hold"
   status=1

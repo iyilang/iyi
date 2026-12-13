@@ -126,7 +126,7 @@ src/compiler/lower/program.iyi 53
 # file shrank: the file holds 4 declarations and every one agrees; this row was 9 while the file held more
 src/compiler/lower/symbols.iyi 4
 src/compiler/lower/type_id.iyi 25
-src/compiler/lower/typer.iyi 44
+src/compiler/lower/typer.iyi 46
 src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 38
@@ -209,7 +209,7 @@ src/compiler/semantic/call_error.iyi 18
 src/compiler/semantic/call_nodes.iyi 4
 src/compiler/semantic/cleanup.iyi 7
 src/compiler/semantic/closures.iyi 93
-src/compiler/semantic/cover.iyi 6
+src/compiler/semantic/cover.iyi 7
 src/compiler/semantic/default_arguments.iyi 17
 src/compiler/semantic/definition_typing.iyi 27
 src/compiler/semantic/exhaustiveness.iyi 80
@@ -219,11 +219,11 @@ src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 787
+src/compiler/semantic/main_visitor.iyi 788
 src/compiler/semantic/match.iyi 58
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 32
-src/compiler/semantic/new.iyi 17
+src/compiler/semantic/new.iyi 20
 src/compiler/semantic/normalizer.iyi 64
 src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 53
@@ -231,7 +231,7 @@ src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 184
-src/compiler/semantic/top_level.iyi 958
+src/compiler/semantic/top_level.iyi 966
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197
@@ -264,18 +264,18 @@ src/compiler/tools/obj_macho.iyi 12
 src/compiler/tools/parse.iyi 5
 src/compiler/tools/typed_dump.iyi 22
 src/compiler/types.iyi 1
-src/compiler/types/filtering.iyi 6
+src/compiler/types/filtering.iyi 7
 src/compiler/types/filters.iyi 14
-src/compiler/types/indirection.iyi 7
-src/compiler/types/instances.iyi 13
-src/compiler/types/intersect.iyi 19
+src/compiler/types/indirection.iyi 8
+src/compiler/types/instances.iyi 15
+src/compiler/types/intersect.iyi 21
 src/compiler/types/lookup.iyi 36
 src/compiler/types/merge.iyi 24
 src/compiler/types/rendering.iyi 8
 src/compiler/types/restrictions.iyi 6
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 31
-src/compiler/types/types.iyi 273
+src/compiler/types/types.iyi 276
 src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 104
 src/iyi/atomic.iyi 9

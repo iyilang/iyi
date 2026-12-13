@@ -24,6 +24,14 @@
   written as a variable's type or in a declared union is refused by name,
   as the hosted compiler refuses it.
 
+- **A module diamond no longer makes the self-hosted compiler exponential.**
+  When each level of a chain of modules includes the level before it through
+  two paths, the ancestor, subtype, includer and instance-variable walks
+  re-asked per path and took minutes on a 24-level diamond; they now keep a
+  seen set (and merge instance variables once per walk), so the same diamond
+  builds in about a second, with the same answers as before. The hosted
+  compiler shares the exponential shape.
+
 - **`Int64` counts and answers parity, and `String#split` takes a string.**
   `3_i64.times { |i| ... }` yields `Int64`s and `odd?` and `even?` answer as
   `Int32`'s do, on `UInt8` and `UInt64` too. `"a,b".split(",")` splits

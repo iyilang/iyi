@@ -1,0 +1,124 @@
+# Proc literals inside proc literals (hosted codegen_fun's closure_parent_context, fun.cr:508-517, and
+# malloc_closure's parent slot, codegen.cr:2715-2730): an inner literal reads and writes the locals and
+# arguments of the outer literal and of the def around both, through each context's parent pointer, and
+# self (an instance variable, a struct's, a primitive's) through the chain. A literal's context is made
+# when its frame starts, so a later write is seen by every literal that captured it.
+class NpBox
+  def initialize(@v : Int32)
+  end
+
+  def make(n : Int32) : Proc(Int32, Proc(Int32))
+    ->(m : Int32) { -> { @v + n + m } }
+  end
+
+  def bump : Nil
+    @v += 100
+  end
+end
+
+struct NpPair
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def nest : Proc(Proc(Int32))
+    -> { -> { @x * @y } }
+  end
+end
+
+struct Int32
+  def np_deep : Proc(Proc(Int32))
+    -> { -> { self * 3 } }
+  end
+
+  def np_adder : Proc(Int32, Int32)
+    ->(o : Int32) { self &+ o }
+  end
+end
+
+struct Char
+  def np_twice : Proc(String)
+    -> { "#{self}#{self}" }
+  end
+end
+
+def np_later : Proc(Proc(Int32))
+  x = 5
+  f = -> { -> { x } }
+  x = 7
+  f
+end
+
+def np_levels : Int32
+  a = 1
+  f = ->(b : Int32) do
+    c = b + a
+    g = ->(d : Int32) do
+      a += d
+      c += d
+      a + b + c + d
+    end
+    g.call(10) + g.call(100)
+  end
+  r = f.call(1000)
+  r + a
+end
+
+def np_counter : Proc(Proc(Int32))
+  n = 0
+  -> do
+    m = 0
+    -> { n += 1; m += 10; n + m }
+  end
+end
+
+outer = ->(a : Int32) { -> { a + 1 } }
+puts outer.call(4).call
+grow = ->(a : Int32) do
+  b = a * 2
+  g = -> { b += 1; b }
+  g.call
+  g.call + b
+end
+puts grow.call(3)
+x = 1
+three = -> do
+  y = 10
+  -> do
+    z = 100
+    -> { x + y + z }
+  end
+end
+puts three.call.call.call
+x = 2
+puts three.call.call.call
+k = NpBox.new(1)
+q = k.make(10).call(5)
+puts q.call
+k.bump
+puts q.call
+total = 0
+blocks = -> do
+  [1, 2, 3].each do |i|
+    g = -> { total += i }
+    g.call
+  end
+  total
+end
+puts blocks.call
+puts total
+puts np_later.call.call
+puts NpPair.new(6, 7).nest.call.call
+puts 7.np_deep.call.call
+puts 4.np_adder.call(5)
+puts 'q'.np_twice.call
+puts np_levels
+counter = np_counter
+c1 = counter.call
+c2 = counter.call
+puts c1.call
+puts c1.call
+puts c2.call
+w = 1
+writes = -> { inner = -> { w = 2 }; inner.call; w }
+puts writes.call
+puts w

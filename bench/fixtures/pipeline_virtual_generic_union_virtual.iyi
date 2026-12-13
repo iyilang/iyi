@@ -1,0 +1,54 @@
+# `show` narrows `o` to (GB | Oth+), the generic GB next to a class with a subclass, and types `o.name` before pick
+# makes GD(Int32) (`GD(T) < GB(T)`) under the GB(Int32) that K (`K < GB(Int32)`) made before. The call observes Oth,
+# the last type its lookup attached to, and making GD(Int32) notifies GB(Int32) and Base, not Oth, so hosted's
+# dispatch has no arm for GD(Int32): it prints `no k oth oth2` and nothing for it (NEEDS.md). The port refuses it by
+# name (bench/selfhost_pipeline_exercise.sh).
+class Base
+  def name : String
+    "base"
+  end
+end
+
+class GB(T) < Base
+  def name : String
+    "gb"
+  end
+end
+
+class GD(T) < GB(T)
+  def name : String
+    "gd"
+  end
+end
+
+class K < GB(Int32)
+  def name : String
+    "k"
+  end
+end
+
+class Oth < Base
+  def name : String
+    "oth"
+  end
+end
+
+class Oth2 < Oth
+  def name : String
+    "oth2"
+  end
+end
+
+def show(o : Base) : Nil
+  if o.is_a?(GB) || o.is_a?(Oth)
+    puts o.name
+  else
+    puts "no"
+  end
+end
+
+def pick(i : Int32) : Base
+  (i == 0 ? Base.new : (i == 1 ? K.new : (i == 2 ? GD(Int32).new : (i == 3 ? Oth.new : Oth2.new))))
+end
+
+5.times { |i| show(pick(i)) }

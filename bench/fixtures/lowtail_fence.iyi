@@ -1,0 +1,8 @@
+# The fence primitive at each ordering it accepts (hosted codegen_primitive_fence); the module holds one fence per verb.
+import std/atomic
+
+Atomic.fence
+Atomic.fence_acquire
+Atomic.fence_release
+Atomic.fence_acq_rel
+puts "fenced"

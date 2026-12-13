@@ -1,61 +1,83 @@
-# `Unit(T)`: a value that only one unit's tasks reach, one task at a time.
-# SPEC.md III.4.18. A unit is a set of tasks of which at most one runs at
-# any instant and which switch only where one parks; a `Unit` is one you
-# make and give tasks to, with a value it owns that no other code reaches.
+# A value that only one group of tasks reaches, one task at a time: a
+# `Unit` owns a value, and each task given to it runs alone with that value
+# in hand, so the value needs no lock.
+#
+# ```iyi
+# import std/unit::{Unit}
+#
+# counts = Unit.new { {} of String => Int32 }
+# group do |g|
+#   ["a", "b", "a"].each do |w|
+#     g.spawn(in: counts) { |hits| hits[w] = (hits[w]? || 0) + 1; 0 }
+#   end
+# end
+# total = 0
+# group do |g|
+#   task = g.spawn(in: counts) { |hits| hits["a"]? || 0 }
+#   total = task.value.or(0)
+# end
+# total # => 2
+# ```
+#
+# * `Unit.new { value }` makes the value and the `Unit` that owns it;
+# * `g.spawn(in: unit) { |value| ... }` runs a task of the group `g` in the
+#   unit, handed the value. It answers a task handle like any `g.spawn`,
+#   and `value` on the handle is what the block answered.
+#
 # It is the actor without the mailbox: the tasks are the messages.
 #
-#     import std/unit::{Unit}
-#
-#     counts = Unit.new { {} of String => Int32 }
-#     group do |g|
-#       words.each { |w| g.spawn(in: counts) { |hits| hits[w] = (hits[w]? || 0) + 1; 0 } }
-#     end
-#     total = 0
-#     group do |g|
-#       size = g.spawn(in: counts) { |hits| hits.size }
-#       total = size.value.or(0)
-#     end
-#
-# **A task of the group, in the Unit's unit.** `g.spawn(in: u) { |value| }`
-# is a task of `g`, joined, cancelled and failed by `g`'s scope as every
-# task is (III.4.1-III.4.3). It runs in `u`'s unit and is handed the value
-# `u` owns: never at the same instant as another of `u`'s tasks, and on a
-# pool of more than one worker on whichever worker is free. A task it
-# spawns with `unit: :same`, or a plain `spawn` the compiler keeps in its
-# unit, is in `u`'s unit too and may share the value. With one worker
+# **A task of the group, in the Unit's unit.** A task given to a `Unit` is
+# a task of `g`, joined, cancelled and failed by `g`'s scope as every task
+# is. It runs never at the same instant as another of the `Unit`'s tasks,
+# and on a pool of more than one worker on whichever worker is free. A task
+# it spawns with `unit: :same`, or a plain `spawn` the compiler keeps in its
+# unit, is in the same unit and may share the value. With one worker
 # (`IYI_WORKERS=1`) every task of every `Unit` runs on the main thread,
 # whichever thread spawned it, so one worker is one thread.
 #
-# **Tasks interleave where they park.** One task of a `Unit` that parks -
-# a channel's receive, a `sleep`, a join, a lock - lets another of its
-# tasks run before it resumes, as unit-mates always may; Swift's actors
-# do the same. A value read before a park may have changed after it, so
-# what must hold of the value holds at every park, not only at a task's
-# end:
+# **Tasks interleave where they park.** A task that parks - a channel's
+# receive, a `sleep`, a join, a lock - lets another of the `Unit`'s tasks
+# run before it resumes. A value read before a park may have changed after
+# it, so what must hold of the value holds at every park, not only at a
+# task's end:
 #
+# ```iyi compile
+# import std/unit::{Unit}
+#
+# class Account
+#   property balance = 100
+# end
+#
+# def withdraw(account : Unit(Account)) : Nil
+#   group do |g|
 #     g.spawn(in: account) do |a|
 #       seen = a.balance
-#       sleep(1)                   # another task of `account` may run here
-#       a.balance = seen - 10      # wrong: write `a.balance -= 10` after the park
+#       sleep(1)               # another task of `account` may run here
+#       a.balance = seen - 10  # wrong: write `a.balance -= 10` after the park
 #       0
 #     end
+#   end
+# end
+#
+# withdraw(Unit.new { Account.new })
+# ```
 #
 # **Only the Unit's tasks reach the value, and the compiler checks every
-# block.** The value is made by the block `Unit.new` runs, so nothing
-# outside holds it, and is handed only to the blocks `spawn(in:)` runs.
-# Those blocks may capture only `Share` values - a captured array would be
+# block.** The block `Unit.new` runs makes the value, so nothing outside
+# holds it, and only the blocks `spawn(in:)` runs are handed it. Those
+# blocks may capture only `Share` values - a captured array would be
 # within reach of the value and of another unit at once - and what such a
 # task answers must be `Share`, since it leaves the unit while the unit
-# lives on. A block that breaks either is refused where it is written,
-# naming the variable or the answer (`CleanupTransformer#check_share_boundary`).
-# So `Unit(T)` is `Share` for any `T`, as `Mutex(T)` is: a `Unit` may be
-# captured by any task, thread or `Unit` block. What the check does not see
-# is a method the block calls that stores the value somewhere global; that
-# is the same edge `Mutex` and the thread check have.
+# lives on. A block that breaks either does not compile; the error names
+# the variable or the answer. So a `Unit` is itself `Share`, as a `Mutex`
+# is, and any task, thread or `Unit` block may capture it. What the check
+# does not see is a method the block calls that stores the value somewhere
+# global; `Mutex` and the thread check have the same edge.
 #
 # **A panic releases the Unit.** A task of a `Unit` that panics dies alone,
-# as any task does (III.1.4); the `Unit` is not poisoned, and its next
-# task runs. What the panicking task changed of the value stays changed.
+# as any task does: `value` on its handle answers a `Panicked` error. The
+# `Unit` is not poisoned, and its next task runs. What the panicking task
+# changed of the value stays changed.
 #
 # **The value is handed by what it is.** A class, an `Array`, a `Hash` is
 # handed by reference, so a task's change is the next task's value. A
@@ -65,9 +87,19 @@
 @[Unsafe("a Unit is trusted to cross tasks under @[Share(owns: true)] because only its unit's tasks reach the value, one at a time")]
 module std/unit
 
+# SPEC.md III.4.18. `g.spawn(in: u)` is a task of `g`, joined, cancelled
+# and failed by `g`'s scope as every task is (III.4.1-III.4.3). Parking
+# lets another of a Unit's tasks run, as unit-mates always may; Swift's
+# actors do the same. The Share check on the blocks is
+# `CleanupTransformer#check_share_boundary`. A task of a `Unit` that
+# panics dies alone, as any task does (III.1.4).
+
+# SPEC.md III.4.18 (the header above).
+
 # A value that only one unit's tasks reach, one task at a time: the block
 # `Unit.new` runs makes it, and `g.spawn(in: u) { |value| }` runs a task of
-# `g` in its unit, handed it (the header above; SPEC.md III.4.18).
+# `g` in its unit, handed it. The module overview has the rules and an
+# example.
 @[Share(owns: true)]
 pub class Unit(T) < IyiGroup::Unit(T)
   # A `Unit` owning the value *block* makes. The block may capture only
@@ -77,6 +109,22 @@ pub class Unit(T) < IyiGroup::Unit(T)
   # published, the unit and its partition are made first, the value is
   # made in that partition, and the handle, which any unit may hold, in
   # the shared heap. *pinned* is the compiler's, as `spawn_new`'s is.
+
+  # A `Unit` owning the value *block* makes, run once, now. The block may
+  # capture only `Share` values: it is the value's way in, and one that
+  # captures anything else does not compile. Leave *pinned* at its
+  # default; the compiler sets it.
+  #
+  # ```iyi
+  # import std/unit::{Unit}
+  #
+  # log = Unit.new { [] of String }
+  # n = 0
+  # group do |g|
+  #   n = g.spawn(in: log) { |l| l << "hi"; l.size }.value.or(0)
+  # end
+  # n # => 1
+  # ```
   def self.new(*, pinned : Bool = false, &block : -> U) : Unit(U) forall U
     # Named outside the `{% if %}`: a block parameter read only inside one
     # is not captured.
@@ -98,10 +146,13 @@ pub class Unit(T) < IyiGroup::Unit(T)
     {% end %}
   end
 
+  # A `Unit` holding *value*; `new` calls it once it has made the value.
   protected def self.build(value : T) : Unit(T)
     new(value)
   end
 
+  # A `Unit` holding *value* in the runtime's *unit*, on the pool *placed*
+  # names; `new` calls it when the program is built with partitioned heaps.
   protected def self.build(value : T, unit : IyiUnit, placed : UInt64) : Unit(T)
     new(value, unit, placed)
   end

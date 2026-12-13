@@ -1,0 +1,246 @@
+# A plain spawn's block as hosted cleanup leaves it (cleanup_transformer.cr): a captured local assigned again keeps
+# the spawn in its unit unless every assignment is before it, outside any loop or block that spawns it again and in
+# no block or proc that may run later (check_thread_capture_assigned_once); an `if` the cleanup folds keeps its dead
+# branch as written, and one it cannot fold has both branches transformed (transform(If), after_transform). Each
+# `site:` is one mutation's.
+
+def maybe(n : Int32) : String?
+  n > 0 ? "s#{n}" : nil
+end
+
+class Tally
+  @@items = [1]
+
+  def self.spawn_reading(c : Int32) : Int32
+    seen = 0
+    group do |g|
+      t = g.spawn do # hosted: stays; site: fold_dead_class_var
+        if c.is_a?(Int32)
+          c + 1
+        else
+          @@items.is_a?(Array(Int32)) ? 1 : 0
+        end
+      end
+      seen = t.value.or(0)
+    end
+    seen
+  end
+end
+
+def in_def(n : Int32) : Int32
+  a = n
+  b = 0
+  group do |g|
+    t = g.spawn { a + 1 } # hosted: stays; site: assign_def
+    b = t.value.or(0)
+  end
+  a = 7
+  b + a
+end
+
+got = 0
+group do |g|
+  g.spawn do # hosted: stays; site: assign_inside
+    got = 1
+    0
+  end
+end
+puts got
+
+z = 0
+group do |g|
+  g.spawn { z + 1 } # hosted: stays; site: assign_after
+end
+z = 3
+puts z
+
+w = 0
+i = 0
+while i < 3
+  w = w + i
+  i += 1
+end
+r = 0
+group do |g|
+  t = g.spawn { w * 2 } # hosted: parallel; site: assign_while_before
+  r = t.value.or(0)
+end
+puts r
+
+k = 0
+3.times do |n|
+  k = n
+  group do |g|
+    g.spawn { k + 1 } # hosted: stays; site: assign_loop
+  end
+end
+puts k
+
+q = 5
+setq = -> { q = 9 }
+group do |g|
+  g.spawn { q + 1 } # hosted: stays; site: assign_proc
+end
+setq.call
+puts q
+puts in_def(4)
+
+m = 1
+group do |g|
+  g.spawn { m + 1 } # hosted: stays; site: assign_same_block
+  m = 2
+end
+puts m
+
+p1 = 1
+p2 = 2
+group do |g|
+  g.spawn { p1 + p2 } # hosted: stays; site: assign_multi
+end
+p1, p2 = 3, 4
+puts p1 + p2
+
+o = 1
+group do |g|
+  g.spawn { o + 1 } # hosted: stays; site: assign_op
+end
+o += 1
+puts o
+
+y = 0
+group do |g|
+  g.spawn do # hosted: stays; site: assign_nested
+    [1, 2].each { |e| y = e }
+    0
+  end
+end
+puts y
+
+sw = 0
+j = 0
+while j < 2
+  sw = sw + j
+  j += 1
+end
+shadowed = 0
+group do |g|
+  t = g.spawn do # hosted: parallel; site: assign_shadowed
+    [5].each { |sw| sw = 7 }
+    sw + 1
+  end
+  shadowed = t.value.or(0)
+end
+puts shadowed
+
+s = maybe(1)
+base = "b"
+folded = 0
+group do |g|
+  t = g.spawn do # hosted: parallel; site: fold_none
+    x = s || "d"
+    h = {"k" => base}
+    if x.size > 1
+      h2 = {"a" => x}
+      h2.size + h.size
+    else
+      0
+    end
+  end
+  folded = t.value.or(0)
+end
+puts folded
+
+c = 3
+arr = [1, 2]
+dead = 0
+group do |g|
+  t = g.spawn do # hosted: stays; site: fold_dead_capture
+    if c.is_a?(Int32)
+      c + 1
+    else
+      arr.size
+    end
+  end
+  dead = t.value.or(0)
+end
+puts dead
+
+u = maybe(0)
+union_test = 0
+group do |g|
+  t = g.spawn do # hosted: parallel; site: fold_isa_union
+    if u.is_a?(String)
+      h = {"z" => u}
+      h.size
+    else
+      2
+    end
+  end
+  union_test = t.value.or(0)
+end
+puts union_test
+
+nn = nil
+nil_test = 0
+group do |g|
+  t = g.spawn do # hosted: stays; site: fold_nil
+    if nn
+      arr.size
+    else
+      h = {"q" => base}
+      h.size
+    end
+  end
+  nil_test = t.value.or(0)
+end
+puts nil_test
+
+and_test = 0
+group do |g|
+  t = g.spawn do # hosted: parallel; site: fold_and
+    if c.is_a?(Int32) && base.size > 0
+      h = {"q" => base}
+      h.size
+    else
+      0
+    end
+  end
+  and_test = t.value.or(0)
+end
+puts and_test
+
+dropped = false
+group do |g|
+  t = g.spawn { arr.is_a?(Array(Int32)) } # hosted: parallel; site: isa_drop
+  dropped = t.value.or(false)
+end
+puts dropped
+
+tupled = 0
+group do |g|
+  t = g.spawn { {arr, 1}[1] } # hosted: stays; site: tuple_capture
+  tupled = t.value.or(0)
+end
+puts tupled
+
+named = 0
+group do |g|
+  t = g.spawn { {a: arr, b: 2}[:b] } # hosted: stays; site: named_tuple_capture
+  named = t.value.or(0)
+end
+puts named
+
+typed = 0
+group do |g|
+  t = g.spawn { Array(typeof(arr)).new.size } # hosted: parallel; site: typeof_only
+  typed = t.value.or(0)
+end
+puts typed
+
+hashed = 0
+group do |g|
+  t = g.spawn { {"x" => 1}.size } # hosted: parallel; site: generic_path
+  hashed = t.value.or(0)
+end
+puts hashed
+puts Tally.spawn_reading(2)

@@ -1,0 +1,12 @@
+# A union's metaclass against a metaclass restriction: hosted takes `def f(t : Class)` here, where the port's
+# metaclass would take `Union.class`. The port refuses a restriction other than `Class` or a free variable by name.
+def f(t : Union.class) : String
+  "union"
+end
+
+def f(t : Class) : String
+  "c"
+end
+
+x = 1 > 0 ? 1 : "a"
+puts f(typeof(x))

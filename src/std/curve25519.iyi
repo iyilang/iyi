@@ -1,3 +1,62 @@
+# X25519 key agreement (RFC 7748) and Ed25519 signatures (RFC 8032), the
+# two jobs of Curve25519.
+#
+# ```iyi
+# import std/curve25519::{X25519, Ed25519, Ed25519PublicKey}
+#
+# # In a program each private key or seed is 32 bytes from
+# # `Random::Secure.random_bytes(32)`.
+# alice = Array(UInt8).new(32, 1_u8)
+# bob = Array(UInt8).new(32, 2_u8)
+# a_pub = X25519.public_key(alice)
+# b_pub = X25519.public_key(bob)
+# X25519.shared(alice, b_pub) == X25519.shared(bob, a_pub) # => true
+#
+# seed = Array(UInt8).new(32, 3_u8)
+# public = Ed25519.public_key(seed)
+# signature = Ed25519.sign(seed, "hello")
+# signature.bytesize                         # => 64
+# Ed25519.verify(public, "hello", signature) # => true
+# Ed25519.verify(public, "hellO", signature) # => false
+# ```
+#
+# The names to reach for:
+#
+# * `X25519`: `public_key` and `shared`, a Diffie-Hellman agreement on a
+#   32-byte secret. Feed the secret to `HKDF` (std/crypto) before using it
+#   as a key; never use it directly.
+# * `Ed25519`: `public_key`, `sign`, `verify`. A 32-byte seed is the
+#   private key; public keys are 32 bytes and signatures 64. Signing is
+#   deterministic, so it needs no randomness and cannot leak the key
+#   through a bad random number.
+# * `Ed25519PublicKey`: a public key checked once when read
+#   (`from_bytes`), for keys that come from outside.
+# * `CurveError`: what `shared` and `from_bytes` answer for bad input.
+#
+# Keys, seeds, messages and signatures are a `String`, whose bytes are
+# taken, or an `Array(UInt8)`; what comes back is a `String` of raw bytes.
+# The caller brings every secret; this module draws no random numbers.
+#
+# How it fails: a peer's X25519 key that is not 32 bytes, or one that makes
+# the secret all zeros (a point of small order, which a peer can send to
+# force a known secret), is a `CurveError`. `verify` answers false, not an
+# error, for a public key or signature that is malformed, of the wrong
+# size or not canonical. A private key or seed that is not 32 bytes
+# panics: that is the program's mistake.
+#
+# Constant time: everything that touches a private key or seed runs the
+# same instructions and reads the same memory whatever its value. `verify`
+# works on public values only and is not constant-time. Verification is
+# RFC 8032's strict form: S must be below the group order, the public key
+# a canonical point; the cofactorless equation is checked.
+#
+# Not here: P-256 and P-384 (std/p256, std/p384, std/ecdsa), encryption to
+# a public key (std/hpke), post-quantum key exchange (std/mlkem).
+@[Unsafe("keys, points and signatures are read through raw byte pointers by the field arithmetic, for speed")]
+module std/curve25519
+
+# Header notes from before the reference was written for callers:
+#
 # X25519 (RFC 7748) and Ed25519 (RFC 8032), written in iyi on the field
 # of integers modulo 2^255 - 19.
 #
@@ -92,9 +151,6 @@
 # a public key or signature that is malformed, of the wrong size or
 # non-canonical makes `verify` answer false.
 
-@[Unsafe("keys, points and signatures are read through raw byte pointers by the field arithmetic, for speed")]
-module std/curve25519
-
 import std/int
 import std/digest::{SHA512, ValueBarrier}
 import std/lazy::{Lazy}
@@ -103,29 +159,60 @@ import std/lazy::{Lazy}
 pub struct CurveError
   getter message : String
 
+  # An error carrying *message*, the sentence saying what is wrong.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for CurveError
+  # The sentence saying what is wrong.
   def message : String
     @message
   end
 end
 
-# X25519, RFC 7748 §5: the u-coordinate of a clamped scalar times a point
-# on Curve25519. The private key is any 32 bytes; it is clamped here
-# (bits 0 to 2 and 255 cleared, bit 254 set), so the caller need not.
+# X25519, RFC 7748: Diffie-Hellman over Curve25519 on 32-byte keys.
+#
+# The private key is any 32 bytes; it is clamped here (bits 0 to 2 and 255
+# cleared, bit 254 set), so the caller need not. The shared secret is 32
+# bytes that both sides compute alike; pass it through a KDF such as
+# `HKDF` before using it as a key. The vector is RFC 7748's, section 6.1.
+#
+# ```iyi
+# import std/curve25519::{X25519}
+#
+# def unhex(s : String) : Array(UInt8)
+#   (0...s.bytesize // 2).map { |i| (nibble(s.byte_at(i * 2)) * 16 + nibble(s.byte_at(i * 2 + 1))).to_u8 }
+# end
+#
+# def nibble(c : UInt8) : Int32
+#   c <= 57 ? c.to_i32 - 48 : c.to_i32 - 87
+# end
+#
+# alice = unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+# bob_public = unhex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+# X25519.public_key(alice) == String.new(unhex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"))         # => true
+# X25519.shared(alice, bob_public) == String.new(unhex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")) # => true
+# ```
 pub struct X25519
-  # The public key of *private_key*: its multiple of the base point, u = 9.
   # That point is edwards25519's B under RFC 7748 §4.1's map, which keeps
   # multiples, so the clamped scalar times B on the Edwards curve, by the
   # fixed-base table, gives the same u as the ladder from 9 does: 8
   # microseconds where the ladder took 20.
+
+  # The public key of *private_key*: its multiple of the base point, u = 9.
+  # 32 bytes, safe to publish. Panics if *private_key* is not 32 bytes.
+  #
+  # ```iyi
+  # import std/curve25519::{X25519}
+  #
+  # X25519.public_key(Array(UInt8).new(32, 9_u8)).bytesize # => 32
+  # ```
   def self.public_key(private_key : String | Array(UInt8)) : String
     k, n = CurveBytes.of(private_key)
     raise "X25519: a private key is 32 bytes, not #{n}" unless n == 32
@@ -143,6 +230,20 @@ pub struct X25519
   # small order, RFC 7748 §6.1), are a `CurveError`. Whether the secret was
   # zero is the one thing that leaves the ladder by a branch, and it says
   # nothing of the private key: which keys give zero depends on the peer's.
+
+  # The 32-byte secret *private_key* shares with the owner of
+  # *peer_public*, or a `CurveError`: the peer key is not 32 bytes, or it
+  # is a point of small order and the secret came out all zeros. Panics if
+  # *private_key* is not 32 bytes.
+  #
+  # ```iyi
+  # import std/curve25519::{X25519, CurveError}
+  #
+  # me = Array(UInt8).new(32, 5_u8)
+  # X25519.shared(me, Array(UInt8).new(32, 0_u8)).is_a?(CurveError) # => true
+  # X25519.shared(me, "short").is_a?(CurveError)                    # => true
+  # X25519.shared(me, X25519.public_key(me)).is_a?(String)          # => true
+  # ```
   def self.shared(private_key : String | Array(UInt8), peer_public : String | Array(UInt8)) : String | CurveError
     k, n = CurveBytes.of(private_key)
     raise "X25519: a private key is 32 bytes, not #{n}" unless n == 32
@@ -164,12 +265,36 @@ pub struct X25519
   end
 end
 
-# Ed25519, RFC 8032 §5.1: the seed is the 32-byte private key; SHA-512 of
-# it gives the secret scalar (its first half, clamped) and the prefix the
-# per-message nonce is hashed from (its second half). Signing is
-# deterministic: one seed and one message give one signature.
+# Ed25519, RFC 8032: signatures over edwards25519 with 32-byte public keys
+# and 64-byte signatures.
+#
+# The seed is the 32-byte private key; SHA-512 of it gives the secret
+# scalar and the prefix each signature's nonce is hashed from. Signing is
+# deterministic: one seed and one message give one signature. Keep the
+# seed secret; it is all an attacker needs to sign. The vector is RFC
+# 8032's test 1.
+#
+# ```iyi
+# import std/curve25519::{Ed25519}
+#
+# def unhex(s : String) : Array(UInt8)
+#   (0...s.bytesize // 2).map { |i| (nibble(s.byte_at(i * 2)) * 16 + nibble(s.byte_at(i * 2 + 1))).to_u8 }
+# end
+#
+# def nibble(c : UInt8) : Int32
+#   c <= 57 ? c.to_i32 - 48 : c.to_i32 - 87
+# end
+#
+# seed = unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+# public = Ed25519.public_key(seed)
+# public == String.new(unhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")) # => true
+# sig = Ed25519.sign(seed, "")
+# sig == String.new(unhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")) # => true
+# Ed25519.verify(public, "", sig)                                                                                                                              # => true
+# ```
 pub struct Ed25519
-  # The 32-byte public key of *seed*, RFC 8032 §5.1.5.
+  # The 32-byte public key of *seed*, RFC 8032 §5.1.5. Panics if *seed*
+  # is not 32 bytes.
   def self.public_key(seed : String | Array(UInt8)) : String
     h = expand(seed)
     a = CurvePoint.base_mult(h.to_unsafe)
@@ -180,7 +305,8 @@ pub struct Ed25519
   # R = [r]B for r = SHA-512(prefix || M) mod L, then
   # S = (r + SHA-512(R || A || M) * s) mod L. The public key A is worked
   # out again from the seed, which costs a second multiplication of the
-  # base point; the two are each a fixed-window constant-time one.
+  # base point; the two are each a fixed-window constant-time one. Panics
+  # if *seed* is not 32 bytes.
   def self.sign(seed : String | Array(UInt8), message : String | Array(UInt8)) : String
     h = expand(seed)
     hp = h.to_unsafe
@@ -203,10 +329,20 @@ pub struct Ed25519
   end
 
   # Whether *signature* is *public_key*'s signature of *message*, RFC 8032
-  # §5.1.7 with the cofactorless equation (the header says why). False,
-  # not a panic, for a key or signature of the wrong size, a key that is
-  # not a canonical encoding of a point on the curve, and an S of L or
-  # more.
+  # §5.1.7 with the cofactorless equation. False, not a panic, for a key or
+  # signature of the wrong size, a key that is not a canonical encoding of
+  # a point on the curve, and an S of L or more (which rules out the
+  # malleated twin of a good signature).
+  #
+  # ```iyi
+  # import std/curve25519::{Ed25519}
+  #
+  # seed = Array(UInt8).new(32, 4_u8)
+  # public = Ed25519.public_key(seed)
+  # sig = Ed25519.sign(seed, "msg")
+  # Ed25519.verify(public, "msg", sig)     # => true
+  # Ed25519.verify(public, "msg", "short") # => false
+  # ```
   def self.verify(public_key : String | Array(UInt8), message : String | Array(UInt8), signature : String | Array(UInt8)) : Bool
     ap, an = CurveBytes.of(public_key)
     mp, mn = CurveBytes.of(message)
@@ -245,9 +381,22 @@ end
 # 8410): the 32 bytes, checked once to be the canonical encoding of a point
 # on the curve, so a key read from outside that is not one is refused where
 # it is read rather than failing every signature later.
+#
+# ```iyi
+# import std/curve25519::{Ed25519, Ed25519PublicKey, CurveError}
+#
+# seed = Array(UInt8).new(32, 6_u8)
+# key = Ed25519PublicKey.from_bytes(Ed25519.public_key(seed)).as(Ed25519PublicKey)
+# key.verify("m", Ed25519.sign(seed, "m"))                   # => true
+# key.bytes.size                                             # => 32
+# Ed25519PublicKey.from_bytes("too short").is_a?(CurveError) # => true
+# ```
 pub struct Ed25519PublicKey
+  # The key's 32 bytes, as `Ed25519.public_key` answers them.
   getter bytes : Array(UInt8)
 
+  # A key of *bytes*, taken as they are and not checked: use `from_bytes`
+  # for bytes from outside.
   def initialize(@bytes : Array(UInt8))
   end
 

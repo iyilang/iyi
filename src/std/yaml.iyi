@@ -1,59 +1,100 @@
-# YAML, read and written in iyi alone: a parser and an emitter for the
-# YAML 1.2 core schema over the bytes of a `String`, with no library under
-# them.
+# Reads and writes YAML 1.2 (core schema): a stream to an `Any` tree,
+# a value back to block YAML, and typed structs through
+# `derive yaml_serializable`.
+#
+# ```iyi
+# import std/yaml::{YAML, Any, yaml_serializable}
+#
+# doc = YAML.parse("name: demo\nserver:\n  host: example.org\n  port: 8080\n  tags: [a, b]\n")
+# doc["server"]["port"].as_i               # => 8080
+# doc.dig("server", "tags", 1).as_s        # => "b"
+# YAML.dump(doc["server"])                 # => "host: example.org\nport: 8080\ntags:\n  - a\n  - b\n"
+# YAML.parse?("a: [1")                     # => nil
+# YAML.parse("answer: yes")["answer"].as_s # => "yes"
+#
+# struct Server
+#   getter host : String
+#   getter port : Int32
+#   getter tags : Array(String) = [] of String
+#   derive yaml_serializable
+# end
+#
+# server = Server.from_yaml("host: h\nport: 1\n")
+# server.tags    # => []
+# server.to_yaml # => "host: h\nport: 1\ntags: []\n"
+# ```
+#
+# * `YAML.parse` answers the first document of a stream as an `Any`;
+#   `YAML.parse_all` answers every document. Their `?` forms answer nil
+#   where these panic.
+# * `Any` holds one value: `as_i`, `as_s`, `as_h` and the rest, each with a
+#   `?` form, `null?`, and `[]`, `[]?`, `dig`, `dig?` to walk a tree.
+# * `YAML.dump` writes an `Any` as block YAML; `YAML.to_yaml` and
+#   `YAML.from_yaml` go straight between text and typed values.
+# * `derive yaml_serializable` makes a struct or class read and write
+#   itself as a mapping, a key per field.
+#
+# How it fails. `YAML.parse` and `YAML.parse_all` panic on a stream they
+# cannot read, with a sentence naming the line and column; for text from
+# outside the program use `YAML.parse?` or `YAML.parse_all?`, which answer
+# nil (`Parser#error` gives the sentence without a panic). `from_yaml` and
+# a derived `from_yaml` panic on bad text, on a value of the wrong kind, on
+# a missing required key and on an integer outside the field's type. The
+# `as_x` accessors and `[]` panic on another kind or a missing key; their
+# `?` forms answer nil. `dump` panics on a collection used as a key.
 #
 # What it reads:
-#   * Block mappings and block sequences, nested by indentation; a sequence
-#     may sit at the same indentation as the key it belongs to; `- key: v`
-#     opens a mapping inside a sequence entry.
-#   * Flow collections `[a, b]` and `{a: b}`, nested, across lines, with a
-#     trailing comma allowed and `[k: v]` as a one-pair mapping.
-#   * Plain scalars, folded across lines; single-quoted scalars with `''`;
-#     double-quoted scalars with every escape the format names (`\n`, `\t`,
-#     `\"`, `\\`, `\/`, `\0`, `\a`, `\b`, `\e`, `\f`, `\r`, `\v`, `\ `,
-#     `\N`, `\_`, `\L`, `\P`, `\xXX`, `\uXXXX`, `\UXXXXXXXX`, an escaped line
-#     break), both quoted styles folded across lines.
-#   * Block scalars `|` and `>` with `-`, `+` and an explicit indentation
-#     digit, chomped as the header says.
-#   * Anchors `&a`, aliases `*a`, merge keys `<<: *a` and `<<: [*a, *b]`.
-#     A key the mapping spells itself wins over a merged one, wherever it is
-#     spelled; among merged mappings the first wins.
-#   * The core-schema tags `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`,
-#     `!!seq` and `!!map`, on a value or a key; any other tag is refused.
-#   * Streams: `%YAML` and `%TAG` directives are skipped, `---` opens a
-#     document and `...` ends one. `parse_all` answers every document;
-#     `parse` answers the first (nil for an empty stream) after checking the
-#     whole stream.
-#   * Plain scalars resolve as the 1.2 core schema says: `null`, `Null`,
-#     `NULL`, `~` and the empty scalar are nil; `true`/`false` in the three
-#     spellings are booleans; decimal, `0o` octal and `0x` hexadecimal are
-#     `Int64`; `1.5`, `.5`, `7.`, `1e3`, `1.0e+20`, `.inf`, `-.inf`, `.nan`
-#     are `Float64`; a decimal integer past the `Int64` range is read as a
-#     `Float64`; everything else is a `String`. So `yes`, `no`, `on`,
-#     `off`, `1_000`, `1.2.3`, `22:30` and `2001-12-14` are strings here,
-#     and `0777` is the decimal 777, where a 1.1 reader would make some of
-#     them booleans, octal numbers, or a timestamp. Keys resolve the same
-#     way: `1: one` has the `Int64` key 1, `true: x` the `Bool` key true.
+# * Block mappings and block sequences, nested by indentation; a sequence
+#   may sit at the same indentation as the key it belongs to; `- key: v`
+#   opens a mapping inside a sequence entry.
+# * Flow collections `[a, b]` and `{a: b}`, nested, across lines, with a
+#   trailing comma allowed and `[k: v]` as a one-pair mapping.
+# * Plain scalars, folded across lines; single-quoted scalars with `''`;
+#   double-quoted scalars with every escape the format names (`\n`, `\t`,
+#   `\"`, `\\`, `\/`, `\0`, `\a`, `\b`, `\e`, `\f`, `\r`, `\v`, `\ `,
+#   `\N`, `\_`, `\L`, `\P`, `\xXX`, `\uXXXX`, `\UXXXXXXXX`, an escaped line
+#   break), both quoted styles folded across lines.
+# * Block scalars `|` and `>` with `-`, `+` and an explicit indentation
+#   digit, chomped as the header says.
+# * Anchors `&a`, aliases `*a`, merge keys `<<: *a` and `<<: [*a, *b]`.
+#   A key the mapping spells itself wins over a merged one, wherever it is
+#   spelled; among merged mappings the first wins.
+# * The core-schema tags `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`,
+#   `!!seq` and `!!map`, on a value or a key; any other tag is refused.
+# * Streams: `%YAML` and `%TAG` directives are skipped, `---` opens a
+#   document and `...` ends one. `parse_all` answers every document;
+#   `parse` answers the first (nil for an empty stream) after checking the
+#   whole stream.
+# * Plain scalars resolve as the 1.2 core schema says: `null`, `Null`,
+#   `NULL`, `~` and the empty scalar are nil; `true`/`false` in the three
+#   spellings are booleans; decimal, `0o` octal and `0x` hexadecimal are
+#   `Int64`; `1.5`, `.5`, `7.`, `1e3`, `1.0e+20`, `.inf`, `-.inf`, `.nan`
+#   are `Float64`; a decimal integer past the `Int64` range is read as a
+#   `Float64`; everything else is a `String`. So `yes`, `no`, `on`,
+#   `off`, `1_000`, `1.2.3`, `22:30` and `2001-12-14` are strings here,
+#   and `0777` is the decimal 777, where a 1.1 reader would make some of
+#   them booleans, octal numbers, or a timestamp. Keys resolve the same
+#   way: `1: one` has the `Int64` key 1, `true: x` the `Bool` key true.
 #
 # What it refuses, each with a sentence that says where:
-#   a UTF-16 stream (named by its byte order mark), a tab in indentation,
-#   a control character (C0, DEL or C1, but tab and U+0085) or the
-#   noncharacter U+FFFE or U+FFFF, anywhere, a quoted string that does
-#   not close, a flow collection that does not close, an unknown escape or
-#   an escape that names a surrogate, a mapping entry or sequence entry at
-#   an indentation that belongs to nothing, text after a value on its
-#   line, a value whose text is not a node, a duplicate key, a second `<<`
-#   among them (the second spelling of a key is a mistake, not an
-#   override; `<<: [*a, *b]` merges two), an alias to an anchor that is
-#   not defined or is still being built (a cycle), aliases that together
-#   expand to more than ALIAS_NODE_LIMIT nodes (the "billion laughs"
-#   stream), a merge whose value is not a mapping or a sequence of
-#   mappings, an explicit `?` key, an anchor or an alias on a block
-#   mapping's key (a flow mapping's key may carry either), a collection
-#   as a key, a second tag or a second anchor on one node, a tag it
-#   does not know (the verbatim `!<tag:yaml.org,2002:str>` spellings of
-#   the core tags are known), a directive not followed by `---`, and
-#   nesting past DEPTH_LIMIT levels.
+# a UTF-16 stream (named by its byte order mark), a tab in indentation,
+# a control character (C0, DEL or C1, but tab and U+0085) or the
+# noncharacter U+FFFE or U+FFFF, anywhere, a quoted string that does
+# not close, a flow collection that does not close, an unknown escape or
+# an escape that names a surrogate, a mapping entry or sequence entry at
+# an indentation that belongs to nothing, text after a value on its
+# line, a value whose text is not a node, a duplicate key, a second `<<`
+# among them (the second spelling of a key is a mistake, not an
+# override; `<<: [*a, *b]` merges two), an alias to an anchor that is
+# not defined or is still being built (a cycle), aliases that together
+# expand to more than 1,000,000 nodes (the "billion laughs"
+# stream), a merge whose value is not a mapping or a sequence of
+# mappings, an explicit `?` key, an anchor or an alias on a block
+# mapping's key (a flow mapping's key may carry either), a collection
+# as a key, a second tag or a second anchor on one node, a tag it
+# does not know (the verbatim `!<tag:yaml.org,2002:str>` spellings of
+# the core tags are known), a directive not followed by `---`, and
+# nesting past 100 levels.
 #
 # `YAML.parse?` answers nil for any of these; `YAML.parse` panics with the
 # sentence. `YAML.dump` writes a value back as block YAML that this parser
@@ -74,19 +115,27 @@
 # pairs, `[]`/`[]?`/`dig`/`dig?` walk it, `==` is structural and `hash`
 # agrees with it.
 #
+# Not supported: YAML 1.1 types (`yes`/`no` booleans, sexagesimal numbers,
+# timestamps, `0777` octal), tags beyond the core schema, explicit `?`
+# keys, collections as keys, streaming, and keeping comments or layout:
+# `dump` writes its own style. A value of the wrong shape is caught by
+# `from_yaml`, not by a schema.
+
+@[Unsafe("output is built in a byte buffer it allocates, grows and indexes itself")]
+module std/yaml
+
 # The type tests on `Any#raw` are ordered with the reference types first.
 # A chain that tests `Nil` and `Bool` before `Array`/`Hash` over this union
 # sends an array down the hash arm today (a compiler defect being fixed);
 # every dispatch here goes through `Any#kind`, which is written in the
 # order that works, and nothing else in the file tests the union.
 
-@[Unsafe("output is built in a byte buffer it allocates, grows and indexes itself")]
-module std/yaml
-
 import std/text
 
 # The value a document holds.
 pub struct Any
+  # The types a value can hold: a mapping is `Hash(Any, Any)`, its keys
+  # typed as its values are.
   alias Type = Nil | Bool | Int64 | Float64 | String | Array(Any) | Hash(Any, Any)
 
   KIND_NIL    = 0
@@ -97,11 +146,20 @@ pub struct Any
   KIND_ARRAY  = 5
   KIND_HASH   = 6
 
+  # The value itself, as the `Type` union.
   getter raw : Type
 
+  # Wraps *raw*.
+  #
+  # ```iyi
+  # import std/yaml::{Any}
+  #
+  # Any.new([Any.new(1), Any.new(nil)]) # => [1, nil]
+  # ```
   def initialize(@raw : Type)
   end
 
+  # Wraps *value* as the `Int64` YAML integers are.
   def initialize(value : Int32)
     @raw = value.to_i64
   end
@@ -147,33 +205,40 @@ pub struct Any
     end
   end
 
+  # Whether this is null (`~`, `null` or an empty value).
   def null? : Bool
     kind == KIND_NIL
   end
 
+  # Nil; panics on any other kind.
   def as_nil : Nil
     raise "expected null, not #{kind_name}" unless null?
     nil
   end
 
+  # Always nil, whatever the value holds: use `null?` to ask.
   def as_nil? : Nil
     nil
   end
 
+  # The boolean; panics on any other kind.
   def as_bool : Bool
     raise "expected a boolean, not #{kind_name}" unless kind == KIND_BOOL
     @raw.as(Bool)
   end
 
+  # The boolean, or nil for any other kind.
   def as_bool? : Bool?
     kind == KIND_BOOL ? @raw.as(Bool) : nil
   end
 
+  # The integer; panics on any other kind, a float included.
   def as_i : Int64
     raise "expected an integer, not #{kind_name}" unless kind == KIND_INT
     @raw.as(Int64)
   end
 
+  # The integer, or nil for any other kind.
   def as_i? : Int64?
     kind == KIND_INT ? @raw.as(Int64) : nil
   end
@@ -186,6 +251,7 @@ pub struct Any
     raise "expected a float, not #{kind_name}"
   end
 
+  # A float, or an integer widened to one; nil for any other kind.
   def as_f? : Float64?
     k = kind
     return @raw.as(Float64) if k == KIND_FLOAT
@@ -193,29 +259,36 @@ pub struct Any
     nil
   end
 
+  # The string; panics on any other kind. A plain scalar that resolves to a
+  # number, a boolean or null is not a string.
   def as_s : String
     raise "expected a string, not #{kind_name}" unless kind == KIND_STRING
     @raw.as(String)
   end
 
+  # The string, or nil for any other kind.
   def as_s? : String?
     kind == KIND_STRING ? @raw.as(String) : nil
   end
 
+  # The sequence; panics on any other kind.
   def as_a : Array(Any)
     raise "expected a sequence, not #{kind_name}" unless kind == KIND_ARRAY
     @raw.as(Array(Any))
   end
 
+  # The sequence, or nil for any other kind.
   def as_a? : Array(Any)?
     kind == KIND_ARRAY ? @raw.as(Array(Any)) : nil
   end
 
+  # The mapping, keys in document order; panics on any other kind.
   def as_h : Hash(Any, Any)
     raise "expected a mapping, not #{kind_name}" unless kind == KIND_HASH
     @raw.as(Hash(Any, Any))
   end
 
+  # The mapping, or nil for any other kind.
   def as_h? : Hash(Any, Any)?
     kind == KIND_HASH ? @raw.as(Hash(Any, Any)) : nil
   end
@@ -229,22 +302,38 @@ pub struct Any
     raise "size of #{kind_name}"
   end
 
+  # The value under *key* in a mapping; panics when this is not a mapping or
+  # has no such key.
   def [](key : Any) : Any
     h = as_h
     raise "no such key #{key.inspect}" unless h.has_key?(key)
     h[key]
   end
 
+  # The value under *key*, or nil when this is not a mapping or has no such
+  # key.
   def []?(key : Any) : Any?
     h = as_h?
     return nil if h.nil?
     h[key]?
   end
 
+  # The value under the string key *key*; panics when this is not a
+  # mapping or has no such key.
+  #
+  # ```iyi
+  # import std/yaml::{YAML}
+  #
+  # doc = YAML.parse("a: {b: 1}\n1: one\n")
+  # doc["a"]["b"].as_i # => 1
+  # doc[1].as_s        # => "one"
+  # doc["x"]?          # => nil
+  # ```
   def [](key : String) : Any
     self[Any.new(key)]
   end
 
+  # The value under the string key *key*, or nil.
   def []?(key : String) : Any?
     self[Any.new(key)]?
   end
@@ -257,6 +346,8 @@ pub struct Any
     as_a[index]
   end
 
+  # The item at *index* of a sequence, or the value under the integer key
+  # *index* of a mapping; nil when there is none.
   def []?(index : Int32) : Any?
     return self[Any.new(index)]? if kind == KIND_HASH
     a = as_a?
@@ -264,20 +355,34 @@ pub struct Any
     a[index]?
   end
 
+  # `self[key]?`.
   def dig?(key : String | Int32) : Any?
     step?(key)
   end
 
+  # Follows *key* and then each of *rest*, nil as soon as a step finds
+  # nothing.
+  #
+  # ```iyi
+  # import std/yaml::{YAML}
+  #
+  # doc = YAML.parse("p:\n  - n: a\n")
+  # doc.dig?("p", 0, "n") # => "a"
+  # doc.dig?("p", 3, "n") # => nil
+  # ```
   def dig?(key : String | Int32, *rest : String | Int32) : Any?
     v = step?(key)
     return nil if v.nil?
     v.dig?(*rest)
   end
 
+  # `self[key]`, panicking as it does.
   def dig(key : String | Int32) : Any
     step(key)
   end
 
+  # Follows *key* and then each of *rest*, panicking at the first step that
+  # finds nothing.
   def dig(key : String | Int32, *rest : String | Int32) : Any
     step(key).dig(*rest)
   end
@@ -328,6 +433,7 @@ pub struct Any
     end
   end
 
+  # The negation of `==`.
   def !=(other : Any) : Bool
     !(self == other)
   end
@@ -378,6 +484,7 @@ pub struct Any
     end
   end
 
+  # The value as the prelude prints it: `{"a" => [1, nil]}`, strings quoted.
   def inspect : String
     k = kind
     if k == KIND_ARRAY
@@ -654,6 +761,7 @@ pub class Parser
   @open_peaks : Array(Int32)
   @buffer : ByteBuffer
 
+  # A parser over *text*; nothing is read until `parse_all`.
   def initialize(text : String)
     @bytes = text.to_unsafe
     @size = text.bytesize
@@ -677,6 +785,8 @@ pub class Parser
     split_lines
   end
 
+  # The sentence saying what is wrong and where, once `parse_all` has
+  # answered nil; nil before that or after a success.
   def error : String?
     @error
   end
@@ -2479,22 +2589,38 @@ end
 # `YAML.to_any` accept any value whose type implements it, as a `derive
 # yaml_serializable` type does.
 pub trait ToYAML
+  # The value as an `Any`, usually a mapping.
   abstract def to_yaml_any : Any
 end
+
+# The macro is named for its format because a derive names a macro bare:
+# with std/json's `serializable` imported as well, a second `serializable`
+# was refused as "'serializable' is ambiguous here", and `derive` takes no
+# qualified name. A type that is both writes `derive serializable,
+# yaml_serializable`; what the two generate shares no method (`to_json`,
+# `from_json` and `initialize(pull)` against `to_yaml`, `from_yaml`,
+# `to_yaml_any` and `initialize(yaml)`).
 
 # `derive yaml_serializable`, in a struct or class whose fields are written
 # with their types: the type reads and writes itself as a YAML mapping, a
 # key per field, named as the field is, in the order the fields are
 # written.
 #
-#     pub struct Coord
-#       getter x : Float64
-#       getter name : String
-#       derive yaml_serializable
-#     end
+# ```iyi
+# import std/yaml::{yaml_serializable}
 #
-#     Coord.from_yaml("x: 1.5\nname: a\n").x   # => 1.5
-#     coord.to_yaml                            # => "x: 1.5\nname: a\n"
+# struct Coord
+#   getter x : Float64
+#   getter name : String
+#   getter note : String?
+#   derive yaml_serializable
+# end
+#
+# coord = Coord.from_yaml("x: 1.5\nname: a\n")
+# coord.x       # => 1.5
+# coord.note    # => nil
+# coord.to_yaml # => "x: 1.5\nname: a\nnote: null\n"
+# ```
 #
 # It is std/json's `derive serializable` over YAML, field for field: a
 # value is read and written as `YAML.read_value` and `YAML.to_any` read and
@@ -2508,13 +2634,8 @@ end
 # which it then holds. Anchors, aliases and `<<` merges are the parser's,
 # so a mapping merged into another fills its fields.
 #
-# The macro is named for its format because a derive names a macro bare:
-# with std/json's `serializable` imported as well, a second `serializable`
-# was refused as "'serializable' is ambiguous here", and `derive` takes no
-# qualified name. A type that is both writes `derive serializable,
-# yaml_serializable`; what the two generate shares no method (`to_json`,
-# `from_json` and `initialize(pull)` against `to_yaml`, `from_yaml`,
-# `to_yaml_any` and `initialize(yaml)`).
+# A type that is also JSON writes `derive serializable, yaml_serializable`:
+# the methods the two generate do not clash.
 pub macro yaml_serializable(declaration)
   impl ::Std::Yaml::ToYAML for {{ declaration[:name].id }}
     def to_yaml_any : ::Std::Yaml::Any
@@ -2563,16 +2684,36 @@ pub macro yaml_serializable(declaration)
   end
 end
 
+# The entry points: parse and dump streams, and convert between typed
+# values and `Any`.
 pub struct YAML
   # The first document of `text`, or nil when the stream is not YAML this
   # module reads (the whole stream is checked, not just the first
   # document). An empty stream is a null document.
+  #
+  # ```iyi
+  # import std/yaml::{YAML}
+  #
+  # YAML.parse?("a: 1\n--- [") # => nil
+  # YAML.parse?("")            # => nil
+  # YAML.parse?("a: 1")        # => {"a" => 1}
+  # ```
   def self.parse?(text : String) : Any?
     docs = parse_all?(text)
     return nil if docs.nil?
     docs.size == 0 ? Any.new(nil) : docs[0]
   end
 
+  # The first document of *text*, after checking the whole stream; an empty
+  # stream is a null document. Panics with a sentence naming line and column
+  # on a stream it cannot read; `parse?` answers nil instead.
+  #
+  # ```iyi
+  # import std/yaml::{YAML}
+  #
+  # YAML.parse("- 1\n- .5\n- '3'\n- ~\n") # => [1, 0.5, "3", nil]
+  # YAML.parse("")                        # => nil
+  # ```
   def self.parse(text : String) : Any
     parser = Parser.new(text)
     docs = parser.parse_all
@@ -2582,10 +2723,19 @@ pub struct YAML
     docs.size == 0 ? Any.new(nil) : docs[0]
   end
 
+  # Every document of *text*, or nil where `parse_all` panics.
   def self.parse_all?(text : String) : Array(Any)?
     Parser.new(text).parse_all
   end
 
+  # Every document of *text*, in order; `[]` for an empty stream. Panics as
+  # `parse` does.
+  #
+  # ```iyi
+  # import std/yaml::{YAML}
+  #
+  # YAML.parse_all("--- 1\n--- {a: b}\n") # => [1, {"a" => "b"}]
+  # ```
   def self.parse_all(text : String) : Array(Any)
     parser = Parser.new(text)
     docs = parser.parse_all
@@ -2596,11 +2746,28 @@ pub struct YAML
   end
 
   # Block YAML for `value`, ending in a line break.
+  #
+  # A string that would read back as another type (or as a YAML 1.1
+  # boolean such as `yes`) is quoted; numbers, booleans and null keep
+  # their type, as values and as keys. Panics on a collection used as a
+  # key.
+  #
+  # ```iyi
+  # import std/yaml::{YAML}
+  #
+  # YAML.dump(YAML.parse("{a: [1, '2'], b: null}")) # => "a:\n  - 1\n  - \"2\"\nb: null\n"
+  # ```
   def self.dump(value : Any) : String
     Emitter.new.dump(value)
   end
 
   # Block YAML for any value `to_any` knows, written as `dump` writes it.
+  #
+  # ```iyi
+  # import std/yaml::{YAML}
+  #
+  # YAML.to_yaml({1 => "one", 2 => "yes"}) # => "1: one\n2: \"yes\"\n"
+  # ```
   def self.to_yaml(obj : T) : String forall T
     dump(to_any(obj))
   end
@@ -2609,13 +2776,28 @@ pub struct YAML
   # `Int64`, `UInt8`, `UInt64`, `Float64`, `String`, `Any`, a type with
   # `derive yaml_serializable`, one of those or `nil`, or an `Array` or a
   # `Hash` of those. Text that is not YAML panics as `parse` does; a value
-  # of another kind, or an integer outside the type, is refused.
+  # of another kind, or an integer outside the type, panics too.
+  #
+  # ```iyi
+  # import std/yaml::{YAML}
+  #
+  # YAML.from_yaml("[1, 2]", Array(Int32))               # => [1, 2]
+  # YAML.from_yaml("{a: 1, b: ~}", Hash(String, Int32?)) # => {"a" => 1, "b" => nil}
+  # ```
   def self.from_yaml(text : String, type : T.class) : T forall T
     read_value(parse(text), type)
   end
 
   # The `Any` a value is written as: the value or `nil`, the way
-  # `JSON.to_json` takes it. A nil is taken out here, before the rest
+  # `JSON.to_json` takes it.
+  #
+  # ```iyi
+  # import std/yaml::{YAML}
+  #
+  # YAML.to_any([1, nil]) # => [1, nil]
+  # ```
+
+  # A nil is taken out here, before the rest
   # dispatches, for the reason std/json's `write_or_null` gives: handed to
   # `write_value` whole, `Int32 | Nil` matches the `ToYAML` overload as
   # one type and does not build.
@@ -2627,22 +2809,28 @@ pub struct YAML
     end
   end
 
+  # The `Any` for *val*, one overload per type `to_any` takes; `to_any`
+  # calls these.
   def self.write_value(val : Nil) : Any
     Any.new(nil)
   end
 
+  # `val` as a boolean.
   def self.write_value(val : Bool) : Any
     Any.new(val)
   end
 
+  # `val`, widened to `Int64`.
   def self.write_value(val : Int32) : Any
     Any.new(val.to_i64)
   end
 
+  # `val` as an integer.
   def self.write_value(val : Int64) : Any
     Any.new(val)
   end
 
+  # `val`, widened to `Int64`.
   def self.write_value(val : UInt8) : Any
     Any.new(val.to_i64)
   end
@@ -2655,18 +2843,22 @@ pub struct YAML
     Any.new(val.to_i64)
   end
 
+  # `val` as a float.
   def self.write_value(val : Float64) : Any
     Any.new(val)
   end
 
+  # `val` as a string.
   def self.write_value(val : String) : Any
     Any.new(val)
   end
 
+  # `val` itself.
   def self.write_value(val : Any) : Any
     val
   end
 
+  # A sequence of each item's `to_any`.
   def self.write_value(val : Array(T)) : Any forall T
     Any.new(val.map { |item| to_any(item) })
   end
@@ -2680,34 +2872,42 @@ pub struct YAML
     Any.new(pairs)
   end
 
+  # The mapping a derived type writes, its `to_yaml_any`.
   def self.write_value(val : T) : Any forall T : ToYAML
     val.to_yaml_any
   end
 
+  # *value* read as *type*, one overload per type `from_yaml` takes.
+  # Panics when *value* is of another kind.
   def self.read_value(value : Any, type : Nil.class) : Nil
     value.as_nil
   end
 
+  # The boolean.
   def self.read_value(value : Any, type : Bool.class) : Bool
     value.as_bool
   end
 
+  # The integer, panicking when it is outside `Int32`.
   def self.read_value(value : Any, type : Int32.class) : Int32
     v = value.as_i
     raise "integer #{v} out of Int32 range" if v < -2147483648_i64 || v > 2147483647_i64
     v.to_i32
   end
 
+  # The integer.
   def self.read_value(value : Any, type : Int64.class) : Int64
     value.as_i
   end
 
+  # The integer, panicking when it is outside 0 to 255.
   def self.read_value(value : Any, type : UInt8.class) : UInt8
     v = value.as_i
     raise "integer #{v} out of UInt8 range" if v < 0_i64 || v > 255_i64
     v.to_u8
   end
 
+  # The integer, panicking when it is negative.
   def self.read_value(value : Any, type : UInt64.class) : UInt64
     v = value.as_i
     raise "integer #{v} out of UInt64 range" if v < 0_i64
@@ -2719,18 +2919,22 @@ pub struct YAML
     value.as_f
   end
 
+  # The string.
   def self.read_value(value : Any, type : String.class) : String
     value.as_s
   end
 
+  # *value* itself.
   def self.read_value(value : Any, type : Any.class) : Any
     value
   end
 
+  # A sequence, each item read as `T`.
   def self.read_value(value : Any, type : Array(T).class) : Array(T) forall T
     value.as_a.map { |item| read_value(item, T) }
   end
 
+  # A mapping, each key read as `K` and each value as `V`.
   def self.read_value(value : Any, type : Hash(K, V).class) : Hash(K, V) forall K, V
     h = Hash(K, V).new
     value.as_h.each { |key, item| h[read_value(key, K)] = read_value(item, V) }

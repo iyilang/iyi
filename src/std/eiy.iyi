@@ -1,82 +1,145 @@
-# Eiy: embedded iyi. A template is text with iyi code inside it, and this
-# module turns the template into iyi source — at compile time, so a rendered
-# template is ordinary compiled code by the time the program runs.
+# Embedded iyi templates: text with iyi code inside it, turned into iyi
+# source at compile time, so a rendered template is ordinary compiled code
+# by the time the program runs.
+#
+# A template `hello.eiy` beside the program:
+#
+# ```
+# <h1>Hello, <%= name %>!</h1>
+# <%- items.each do |item| -%>
+#   <li><%= item %></li>
+# <%- end -%>
+# ```
+#
+# is rendered where `name` and `items` are in scope with
+# `Eiy.render("hello.eiy")`, which answers the text as a `String`;
+# `Eiy.embed("hello.eiy", io)` prints it to `io` as it goes, and
+# `Eiy.def_to_s("hello.eiy")` inside a class makes the template the
+# class's `to_s`, its code seeing the instance's variables and methods.
+# The translation itself is a value too:
+#
+# ```iyi
+# import std/eiy::{Eiy}
+#
+# code = Eiy.process_string("Hi <%= name %>!")
+# code.starts_with?(%(__io__.print("Hi "))) # => true
+# code.includes?(" name ")                  # => true
+# Eiy.process_string?("a <%= b")            # => nil
+# ```
 #
 # The tags:
-#   * `<%= expr %>` prints the expression's `to_s`.
-#   * `<% code %>` runs the code; `<% if x %>` ... `<% end %>` and every other
-#     iyi statement work, because the code is spliced into the program as is.
-#   * `<%- ... %>` drops the indentation before the tag when the tag is the
-#     first thing on its line; `<% ... -%>` drops the rest of the line after
-#     it, newline included. Both keep a control line from leaving a blank one.
-#   * `<%# note %>` is a comment: nothing is printed and nothing runs.
-#   * `<%% ... %>` is the text `<% ... %>` itself, for a template about
-#     templates.
+#
+# * `<%= expr %>` prints the expression's `to_s`.
+# * `<% code %>` runs the code; `<% if x %>` ... `<% end %>` and every other
+#   iyi statement work, because the code is spliced into the program as is.
+# * `<%- ... %>` drops the indentation before the tag when the tag is the
+#   first thing on its line; `<% ... -%>` drops the rest of the line after
+#   it, newline included. Both keep a control line from leaving a blank one.
+# * `<%# note %>` is a comment: nothing is printed and nothing runs.
+# * `<%% ... %>` is the text `<% ... %>` itself, for a template about
+#   templates.
 #
 # Printing goes through one verb, `print`, so a template writes to anything
 # that has it: an `IyiIO` (`stdout`, a `File`) or `Eiy::Buffer`, which
 # collects the text for `render`.
 #
-# Compile time:
-#   * `Eiy.embed("page.eiy", io)` splices the template's code here; `io`
-#     names what it prints to.
-#   * `Eiy.render("page.eiy")` is the rendered text as a `String`.
-#   * `Eiy.def_to_s("page.eiy")` in a class defines `to_s(io)` and `to_s`
-#     from the template.
-#   The template path is read beside the file that writes the macro, or as
-#   itself when absolute. The macros run `eiy/process`, an iyi program in this
-#   directory that reads the template with the lexer below and prints the
-#   source; it is compiled once and cached with the compiler's other macro
-#   programs, and rebuilt when this module changes.
+# The names to reach for:
 #
-# Run time:
-#   * `Eiy.process_string(text, filename, io_name)` and
-#     `Eiy.process_file(filename, io_name)` are that translation as a value;
-#     `Eiy::Lexer` is the tokeniser under it, for a tool that wants tokens.
+# * at compile time, the macros `Eiy.render`, `Eiy.embed` and
+#   `Eiy.def_to_s`. The template path is read beside the file that writes
+#   the macro, or as itself when absolute. The macros run `eiy/process`, an
+#   iyi program beside this module, compiled once and cached with the
+#   compiler's other macro programs;
+# * at run time, `Eiy.process_string` and `Eiy.process_file`, the same
+#   translation as a value, and `Eiy::Lexer`, the tokeniser under it.
 #
-# What it refuses: a tag that is never closed, with its line and column
-# (`unterminated <%= tag at line 3, column 5`); `next_token?`,
-# `process_string?` and `process_file?` answer nil for the same template.
-# A template file that cannot be read is refused by `File.read`'s own
-# sentence. Positions count lines from 1 and columns from 1 in characters,
-# not bytes, so a column on a line with non-ASCII text is the column a
-# reader sees.
+# How it fails: a tag that is never closed is refused with its line and
+# column (`unterminated <%= tag at line 3, column 5`) - at compile time
+# for the macros, as a panic for `process_string`, `process_file` and
+# `Lexer#next_token`, and as nil from `process_string?`, `process_file?`
+# and `Lexer#next_token?`. A template file that cannot be read is refused
+# with `File.read`'s own sentence. Code inside a tag is checked by the
+# compiler where the template is embedded, and its errors point at the
+# template's line and column. Positions count lines from 1 and columns
+# from 1 in characters, not bytes. Nothing is HTML-escaped: `<%= %>`
+# prints `to_s` as it is.
 
 @[Unsafe("the parser walks the bytes of the template through a raw pointer, for speed")]
 module std/eiy
 
+# The template engine: the macros that splice a template into a program,
+# and the translation and lexer under them.
+#
+# ```iyi
+# import std/eiy::{Eiy}
+#
+# Eiy.process_string("x", io_name: "out") # => "out.print(\"x\")\n"
+# ```
 pub struct Eiy
+  # The name the generated code prints to when a caller gives none.
   DefaultIoName = "__io__"
 
   # Collects what a template prints, for `render` or for a caller that wants
   # the text rather than a stream.
+  #
+  # ```iyi
+  # import std/eiy::{Eiy}
+  #
+  # buffer = Eiy::Buffer.new
+  # buffer.print("n = ")
+  # buffer.print(3)
+  # buffer.to_s # => "n = 3"
+  # ```
   pub class Buffer
     @parts : Array(String)
 
+    # An empty buffer.
     def initialize
       @parts = [] of String
     end
 
+    # Appends *text*.
     def print(text : String) : Nil
       @parts << text
     end
 
+    # Appends *value*'s `to_s`.
     def print(value) : Nil
       @parts << value.to_s
     end
 
+    # Everything printed so far, in order.
     def to_s : String
       @parts.join("")
     end
 
-    # `print`, the one verb a template's target has, so a Buffer can be one.
+    # Prints everything printed so far to *io*, with `print`, the one verb a
+    # template's target has, so a Buffer can be one.
     def to_s(io) : Nil
       io.print(to_s)
     end
   end
 
+  # Cuts a template into tokens: runs of text, `<%= %>` outputs and `<% %>`
+  # code, then an end. What `process_string` reads, for a tool that wants
+  # the tokens themselves.
+  #
+  # ```iyi
+  # import std/eiy::{Eiy}
+  #
+  # lexer = Eiy::Lexer.new("a<%= b -%>")
+  # lexer.next_token.value # => "a"
+  # token = lexer.next_token
+  # token.output?            # => true
+  # token.value              # => " b "
+  # token.column_number      # => 5
+  # token.suppress_trailing? # => true
+  # lexer.next_token.eof?    # => true
+  # ```
   pub class Lexer
+    # One token: its kind, its text, and where it starts.
     pub class Token
+      # A token's kind: text, an output tag, a code tag, or the end.
       enum Type
         String
         Output
@@ -84,37 +147,53 @@ pub struct Eiy
         EOF
       end
 
+      # Whether the token is text to print as it is (a `<%% %>` tag
+      # included).
       def string? : Bool
         @type.value == 0
       end
 
+      # Whether the token is a `<%= %>` tag's expression.
       def output? : Bool
         @type.value == 1
       end
 
+      # Whether the token is a `<% %>` tag's code (a `<%# %>` comment too).
       def control? : Bool
         @type.value == 2
       end
 
+      # Whether the token is the end of the template.
       def eof? : Bool
         @type.value == 3
       end
 
+      # The token's kind.
       property type : Type
+      # The token's text: the text itself, or a tag's contents without its
+      # delimiters and without the `=` or `-` marks.
       property value : String
+      # The line the token starts on, from 1.
       property line_number : Int32
+      # The column the token starts at, from 1, in characters; for a tag,
+      # the column of its contents.
       property column_number : Int32
+      # Whether the tag opened with `<%-`.
       property suppress_leading : Bool
+      # Whether the tag closed with `-%>`.
       property suppress_trailing : Bool
 
+      # Whether the tag opened with `<%-`.
       def suppress_leading? : Bool
         @suppress_leading
       end
 
+      # Whether the tag closed with `-%>`.
       def suppress_trailing? : Bool
         @suppress_trailing
       end
 
+      # An end token at line 0, column 0.
       def initialize
         @type = Type::EOF
         @value = ""
@@ -134,6 +213,7 @@ pub struct Eiy
     @token : Token
     @error : String
 
+    # A lexer at the start of the template *string*.
     def initialize(@string : String)
       @bytes = @string.to_unsafe
       @len = @string.bytesize
@@ -324,6 +404,13 @@ pub struct Eiy
 
   # Where `embed` reads *template* from when it is written in *caller*: the
   # template itself when absolute, otherwise beside the caller.
+  #
+  # ```iyi
+  # import std/eiy::{Eiy}
+  #
+  # Eiy.locate("page.eiy", "/app/views/home.iyi") # => "/app/views/page.eiy"
+  # Eiy.locate("/srv/page.eiy", "/app/home.iyi")  # => "/srv/page.eiy"
+  # ```
   def self.locate(template : String, caller : String) : String
     return template if absolute?(template) || caller.empty?
     raw = caller.to_unsafe
@@ -479,6 +566,7 @@ pub struct Eiy
     parts.join("")
   end
 
+  # The hexadecimal digits, for the `\x` escapes of generated literals.
   HEX = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
 
   # How many bytes the UTF-8 character starting at *i* takes, or 0 when the

@@ -2234,6 +2234,11 @@ for pair in \
   "pipeline_named_no_overload|no overload matches 'f', a: String" \
   "pipeline_named_no_overload_splat|no overload matches 'f' with types , a: Int32, b: String" \
   "pipeline_named_dsplat_covers|no overload matches 'f' with types , b: Int32" \
+  "pipeline_super_dsplat_empty|no overload matches 'P#m' with type" \
+  "pipeline_dsplat_forall_mismatch|no overload matches 'f' with types Int32, a: Int32" \
+  "pipeline_super_named_extra|no parameter named 'z'" \
+  "pipeline_super_named_missing|missing argument: b" \
+  "pipeline_super_named_no_overload|no overload matches 'P#m' with types Int32, z: String" \
   "pipeline_named_tail_missing|missing argument: k"; do
   stem=${pair%%|*}
   refusal=${pair#*|}
@@ -2288,6 +2293,31 @@ prove_mutation "a double splat counts as no written argument for the missing one
   $'@written_arg_counts[call_node.object_id]? || args.size)' \
   $'args.size)' -- \
   refuses_with_mutation_check pipeline_named_dsplat_covers "no overload matches 'f' with types , b: Int32" || status=1
+prove_mutation "an empty double splat forwarded by super takes the pinned path, past the needs-one rule" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if node.named_args || @double_splat_calls.includes?(node.object_id)\n      return super_named_target(node, scope.as(Type), candidates, lookup_in)' \
+  $'    if node.named_args\n      return super_named_target(node, scope.as(Type), candidates, lookup_in)' -- \
+  refuses_with_mutation_check pipeline_super_dsplat_empty "no overload matches 'P#m' with type" || status=1
+prove_mutation "a forall def's free variables are read as undefined constants in its error" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'if (free_names = d.free_vars) && FreeBindings.mentions?(r, free_names)' \
+  $'if (free_names = d.free_vars) && false' -- \
+  refuses_with_mutation_check pipeline_dsplat_forall_mismatch "no overload matches 'f' with types Int32, a: Int32" || status=1
+prove_mutation "a super no parent overload accepts is not told its named reason" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      return "#{reason}\\n\\n#{overloads_str}"' \
+  $'      return "not ported: super with named arguments the parent\'s overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)"' -- \
+  refuses_with_mutation_check pipeline_super_named_extra "no parameter named 'z'" || status=1
+prove_mutation "a super no parent overload accepts is not told it matches nothing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    "#{no_overload_head(node, method_disp, arg_types_strs)}\\n\\n#{overloads_str}"' \
+  $'    "not ported: super with named arguments the parent\'s overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)"' -- \
+  refuses_with_mutation_check pipeline_super_named_no_overload "no overload matches 'P#m' with types Int32, z: String" || status=1
+prove_mutation "the overload listing omits a def's double splat" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      args_strs << entry' \
+  $'      nil' -- \
+  refuses_with_mutation_check pipeline_super_named_no_overload "P#m(a : Int32, **o : Int32)" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

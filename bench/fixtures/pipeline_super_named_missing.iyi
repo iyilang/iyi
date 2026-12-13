@@ -1,0 +1,15 @@
+# `super(**o)` that leaves a parent parameter out: hosted names the missing argument
+# (call.cr lookup_super_matches, call_error.cr check_missing_named_arguments).
+class P
+  def m(a : Int32, b : Int32)
+    a + b
+  end
+end
+
+class Q < P
+  def m(**o)
+    super(**o)
+  end
+end
+
+puts Q.new.m(a: 1)

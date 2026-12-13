@@ -5672,6 +5672,14 @@ pub class MainVisitor < TypeNodeHost
       end
       s
     end
+    # Hosted lists the double splat after the named parameters (call_error.cr a_def.double_splat).
+    if dsplat = d.double_splat
+      entry = "**#{dsplat.name}"
+      if r = dsplat.restriction
+        entry = "#{entry} : #{r.to_s}"
+      end
+      args_strs << entry
+    end
     method_name = format_method_display_name(rec_type, d.name)
     # Hosted lists a private top-level def under its file's scope, a metaclass named by the file: `/path/f.iyi.name`.
     if scope = @program.private_def_scope(d)
@@ -6458,11 +6466,26 @@ pub class MainVisitor < TypeNodeHost
     count_matches.each_with_index do |d, di|
       next if d.splat_index
       before = e_def.size
+      # A `forall` def's restrictions name its free variables, which no lookup resolves: bind them from the
+      # arguments in order, as hosted record_free does, and record the first later argument that disagrees.
+      free_bound = Hash(String, Type).new
       i = 0
       while i < args.size
         arg_t = type_of(args[i])
         param = d.args[i]
         if r = param.restriction
+          if (free_names = d.free_vars) && FreeBindings.mentions?(r, free_names)
+            unless FreeBindings.bind(r, arg_t, free_names, free_bound)
+              if expected = CallError.bound_name(r, free_bound)
+                e_def << di
+                e_index << i
+                e_expected << expected
+                e_extra << false
+              end
+            end
+            i = i + 1
+            next
+          end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
           whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
           unless arg_t.subtype_of?(exp_t) && whole
@@ -9933,7 +9956,9 @@ pub class MainVisitor < TypeNodeHost
     match = signature_match(node, scope, previous)
     if match
       @matched_call_args[node] = match_bound_types(match)
-    elsif node.named_args
+    elsif node.named_args || @double_splat_calls.includes?(node.object_id)
+      # An empty double-splat expansion leaves `named_args` nil; the signature match above already refused the
+      # restricted-double-splat shape, so it must not fall through to the pinned lookup.
       refuse_call(node, "not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)")
       return false
     else
@@ -10091,8 +10116,11 @@ pub class MainVisitor < TypeNodeHost
     else
       collect_candidate_defs(lookup_in, current.name, candidates, Set(String).new)
     end
-    if node.named_args
-      return super_named_target(node, scope.as(Type), candidates)
+    # A double splat that expands to no entries leaves `named_args` nil, but the call still carries the named
+    # signature the splat stood for: a restricted parent double splat needs an entry (method_lookup.cr:441-445),
+    # which only the signature match enforces.
+    if node.named_args || @double_splat_calls.includes?(node.object_id)
+      return super_named_target(node, scope.as(Type), candidates, lookup_in)
     end
     dispatch_arg = false
     node.args.each do |arg|
@@ -10113,7 +10141,7 @@ pub class MainVisitor < TypeNodeHost
   # Hosted lookup_super_matches (call.cr:1066-1107) types the call's signature, named arguments included, over the
   # overloads the parent holds. The one that accepts it is the target; several are an argument dispatch, which super
   # does not port (hosted codegen/call.cr:473-475).
-  def super_named_target(node : Call, scope : Type, candidates : Array(Def)) : Def?
+  def super_named_target(node : Call, scope : Type, candidates : Array(Def), lookup_in : Type) : Def?
     found : Match? = nil
     found_owner : ModuleType? = nil
     candidates.each do |definition|
@@ -10131,10 +10159,40 @@ pub class MainVisitor < TypeNodeHost
       found_owner = @program.def_owner(definition)
     end
     if found.nil?
-      return refuse_call(node, "not ported: super with named arguments the parent's overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)")
+      if candidates.empty?
+        return refuse_call(node, "not ported: super with named arguments the parent's overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)")
+      end
+      return refuse_call(node, super_no_match_message(node, candidates, lookup_in))
     end
     @matched_call_args[node] = match_bound_types(found.as(Match))
     found.as(Match).definition
+  end
+
+  # Hosted raise_matches_not_found for a super no parent overload accepts (call.cr lookup_super_matches): the named
+  # reason when every candidate fails for one named cause, else the wrong number, else no overload matches, each
+  # with the parent overloads listed.
+  def super_no_match_message(node : Call, candidates : Array(Def), lookup_in : Type) : String
+    owner = @program.def_owner(candidates.first) || lookup_in
+    method_disp = format_method_display_name(owner, candidates.first.name)
+    overload_lines = candidates.map do |definition|
+      " - #{format_overload_signature(@program.def_owner(definition) || lookup_in, definition)}"
+    end
+    overloads_str = "Overloads are:\n#{overload_lines.join("\n")}"
+    objects = @written_arg_counts[node.object_id]? || node.args.size
+    if reason = CallError.named_arguments_message(candidates, node.args.size, call_named_types(node), written_named_types(node), objects)
+      return "#{reason}\n\n#{overloads_str}"
+    end
+    raw_named = node.named_args
+    if (raw_named.nil? || raw_named.empty?) && !@double_splat_calls.includes?(node.object_id)
+      if wrong = CallError.wrong_number_for(method_disp, node.args.size, candidates, candidates.size)
+        return "#{wrong}\n\n#{overloads_str}"
+      end
+    end
+    arg_types_strs = [] of String
+    node.args.each do |arg|
+      arg_types_strs << (type_of?(arg) || arg).to_s
+    end
+    "#{no_overload_head(node, method_disp, arg_types_strs)}\n\n#{overloads_str}"
   end
 
   def instantiate_call_target(node : Call, rec_type : Type, instance_owner : Type, original_def : Def, trait_receiver : Bool) : Bool

@@ -1,15 +1,59 @@
 # QPACK field compression for HTTP/3 (RFC 9204).
 #
 # Implements the 99-entry static table, a capacity-bounded dynamic table,
-# both instruction streams, blocked sections and every field representation.
-# Huffman coding uses the HPACK table from std/hpack.
+# both instruction streams, blocked sections and every field
+# representation. Huffman coding uses the HPACK table from `std/hpack`.
 #
-# Encoder and decoder instruction streams accept incremental input. A field
-# section is passed whole; a blocked section is returned when its required
-# inserts arrive. Call take_encoder_stream and take_decoder_stream after
-# processing to collect the instructions to send to the peer.
+# ```iyi
+# import std/qpack::{Decoder, Encoder, HeaderField}
+#
+# enc = Encoder.new(4096_u64)
+# dec = Decoder.new(4096_u64, 4_u64)
+# enc.apply_peer_settings(4096_u64, 4_u64) # => nil
+#
+# section = enc.encode(0_u64, [
+#   HeaderField.new(":method", "GET"),
+#   HeaderField.new("x-custom", "value"),
+# ])
+# dec.feed_encoder_stream(enc.take_encoder_stream) # => []
+# fields = dec.decode_section(0_u64, section).as(Array(HeaderField))
+# fields.map(&.to_s)                               # => [":method: GET", "x-custom: value"]
+# enc.feed_decoder_stream(dec.take_decoder_stream) # => nil
+# enc.known_received_count                         # => 1
+# ```
+#
+# The names to reach for:
+#
+# * `Encoder` and `Decoder`: stateful endpoints that encode/decode field
+#   sections and emit or consume instruction streams.
+# * `HeaderField` and `IndexingMode`: re-exported header field and
+#   indexing policy types from `std/hpack`.
+# * `StaticTable` and `DynamicTable`: the 99 predefined entries and the
+#   capacity-bounded dynamic ring.
+# * `Blocked` and `DecodedSection`: status values for field sections
+#   waiting on dynamic table inserts.
+# * `QpackError`: error value carrying an HTTP/3 error code and stream
+#   scope flag.
+#
+# Encoder and decoder instruction streams accept incremental input. A
+# field section is passed whole; a `Blocked` section is returned again as
+# a `DecodedSection` when its required inserts arrive via
+# `Decoder#feed_encoder_stream`. Call `take_encoder_stream` and
+# `take_decoder_stream` after processing to collect the instructions to
+# send to the peer.
+#
+# How it fails: decoding, stream-feeding and peer-settings errors return a
+# `QpackError` (`DECOMPRESSION_FAILED`, `ENCODER_STREAM_ERROR`, or
+# `DECODER_STREAM_ERROR`); exceeding `Decoder#max_field_section_size` sets
+# `stream_error` to `true`, while all other `QpackError` values indicate
+# connection errors. `Encoder.new` and `Decoder.new` panic if
+# `max_table_capacity` exceeds `2^30`; `Decoder#decode_section` panics if
+# the stream already has a blocked section queued;
+# `DynamicTable#evict_oldest` panics on an empty table, and
+# `DynamicTable#add` panics on arithmetic underflow if a field's size
+# exceeds `capacity`.
+#
 # QUIC streams, their type bytes and HTTP/3 frames belong to the caller.
-
 module std/qpack
 
 import std/traits
@@ -19,33 +63,55 @@ import std/slice::{Slice, Bytes}
 import std/text
 import std/hpack::{HeaderField, IndexingMode, Huffman, Integer, HpackError}
 
+# Contiguous byte slice type used for encoded QPACK sections and streams.
 pub alias Bytes = Std::Slice::Bytes
+# A name/value header field with an `IndexingMode`, re-exported from
+# `std/hpack`.
 pub alias HeaderField = Std::Hpack::HeaderField
+# Header indexing mode (`Incremental`, `WithoutIndexing`, or
+# `NeverIndexed`), re-exported from `std/hpack`.
 pub alias IndexingMode = Std::Hpack::IndexingMode
 
+# An error from QPACK encoding, decoding or instruction stream handling.
+#
+# `code` holds `DECOMPRESSION_FAILED` (`0x0200`), `ENCODER_STREAM_ERROR`
+# (`0x0201`), or `DECODER_STREAM_ERROR` (`0x0202`). When `stream_error` is
+# `true`, the failure is isolated to a single field section (exceeding
+# `Decoder#max_field_section_size`) rather than the connection.
 pub struct QpackError
   DECOMPRESSION_FAILED = 0x0200_u64
   ENCODER_STREAM_ERROR = 0x0201_u64
   DECODER_STREAM_ERROR = 0x0202_u64
 
+  # The HTTP/3 QPACK error code (`DECOMPRESSION_FAILED`,
+  # `ENCODER_STREAM_ERROR`, or `DECODER_STREAM_ERROR`).
   getter code : UInt64
+  # A human-readable description of the error.
   getter message : String
+  # Whether the error applies only to a single stream (`true`) or tears
+  # down the connection (`false`).
   getter stream_error : Bool
 
+  # Creates a `QpackError` with HTTP/3 error *code*, *message* and
+  # optional *stream_error* flag (default `false`).
   def initialize(@code : UInt64, @message : String, @stream_error : Bool = false)
   end
 
+  # Returns the error message.
   def to_s : String
     @message
   end
 end
 
 impl Error for QpackError
+  # Returns the error message.
   def message : String
     @message
   end
 end
 
+# The 99 predefined QPACK static table entries (RFC 9204, indices `0` to
+# `98`).
 pub class StaticTable
   @[SafeReach("set before the first parallel task starts, then only read")]
   ENTRIES = [
@@ -150,15 +216,23 @@ pub class StaticTable
     HeaderField.new("x-frame-options", "sameorigin"),
   ]
 
+  # Returns `99`, the number of entries in the static table.
   def self.size : Int32
     99
   end
 
+  # Returns the `HeaderField` at zero-based *index*, or `nil` if *index*
+  # is `99` or greater.
   def self.get(index : UInt64) : HeaderField?
     return nil if index >= 99_u64
     ENTRIES[index.to_i32]
   end
 
+  # Searches the static table for *name* and *value*.
+  #
+  # Returns `{index, true}` for the first entry matching both *name* and
+  # *value*, `{index, false}` for the first entry matching *name* alone, or
+  # `{-1, false}` when *name* is absent.
   def self.find(name : String, value : String) : Tuple(Int32, Bool)
     first = -1
     i = 0
@@ -174,11 +248,22 @@ pub class StaticTable
   end
 end
 
+# Capacity-bounded QPACK dynamic table indexed by absolute insertion
+# count.
+#
+# Each entry's size is `name.bytesize + value.bytesize + 32` octets.
+# Callers normally interact with the tables owned by `Encoder` and
+# `Decoder`.
 pub class DynamicTable
+  # Maximum capacity of the dynamic table in QPACK octets.
   getter capacity : UInt64
+  # Sum of QPACK sizes in octets of all currently resident entries.
   getter size : UInt64
+  # Total number of evicted entries (the lowest valid absolute index when
+  # the table is non-empty).
   getter dropped : UInt64
 
+  # Creates an empty dynamic table with zero capacity.
   def initialize
     @capacity = 0_u64
     @size = 0_u64
@@ -187,14 +272,18 @@ pub class DynamicTable
     @entries = [] of HeaderField
   end
 
+  # Total number of entries inserted since creation (`dropped + length`).
   def insert_count : UInt64
     @dropped + length.to_u64
   end
 
+  # Number of entries currently resident in the table.
   def length : Int32
     @entries.size - @head
   end
 
+  # Returns the resident entry at zero-based *absolute* insertion index,
+  # or `nil` if it has been evicted (`< dropped`) or not yet inserted.
   def get(absolute : UInt64) : HeaderField?
     return nil if absolute < @dropped
     offset = absolute - @dropped
@@ -202,10 +291,16 @@ pub class DynamicTable
     @entries[@head + offset.to_i32]
   end
 
+  # Returns the QPACK octet size of *field* (`name.bytesize +
+  # value.bytesize + 32`).
   def self.field_size(field : HeaderField) : UInt64
     field.name.bytesize.to_u64 + field.value.bytesize.to_u64 + 32_u64
   end
 
+  # Evicts the oldest resident entry, reducing `size` and advancing
+  # `dropped` by one.
+  #
+  # Panics if the table is empty (`length == 0`).
   def evict_oldest : Nil
     field = @entries[@head]
     @size = @size - DynamicTable.field_size(field)
@@ -221,6 +316,8 @@ pub class DynamicTable
     end
   end
 
+  # Evicts the oldest entries until `size <= capacity` and sets the
+  # table's capacity to *capacity*.
   def resize(capacity : UInt64) : Nil
     while @size > capacity
       evict_oldest
@@ -228,6 +325,12 @@ pub class DynamicTable
     @capacity = capacity
   end
 
+  # Evicts oldest entries as needed and stores *field*'s name and value
+  # with `IndexingMode::Incremental`; the input indexing mode is
+  # discarded.
+  #
+  # Panics with arithmetic underflow if `field_size(field) > capacity`;
+  # `Encoder` and `Decoder` verify that bound before calling `add`.
   def add(field : HeaderField) : Nil
     bytes = DynamicTable.field_size(field)
     while @size > @capacity - bytes
@@ -238,17 +341,27 @@ pub class DynamicTable
   end
 end
 
+# Returned by `Decoder#decode_section` when a field section references
+# dynamic table entries that have not yet arrived on the encoder stream.
 pub struct Blocked
+  # Minimum `insert_count` required before the section can be decoded.
   getter required_insert_count : UInt64
 
+  # Creates a `Blocked` status waiting on *required_insert_count*.
   def initialize(@required_insert_count : UInt64)
   end
 end
 
+# A previously blocked field section returned by
+# `Decoder#feed_encoder_stream` once its required inserts arrive.
 pub struct DecodedSection
+  # Stream identifier of the unblocked field section.
   getter stream_id : UInt64
+  # Decoded header fields, or a stream-scoped `QpackError`
+  # (`stream_error == true`).
   getter result : Array(HeaderField) | QpackError
 
+  # Creates a `DecodedSection` for *stream_id* carrying *result*.
   def initialize(@stream_id : UInt64, @result : Array(HeaderField) | QpackError)
   end
 end
@@ -369,13 +482,33 @@ struct OutstandingSection
   end
 end
 
+# Stateful QPACK decoder handling encoder-stream updates and field
+# sections across streams.
+#
+# Feed incoming encoder-stream bytes incrementally with
+# `feed_encoder_stream`, pass complete field sections to `decode_section`,
+# and collect decoder feedback to send back to the peer with
+# `take_decoder_stream`.
 pub class Decoder
+  # Maximum dynamic table capacity in octets advertised to the peer.
   getter max_table_capacity : UInt64
+  # Maximum number of streams permitted to block simultaneously.
   getter max_blocked_streams : UInt64
+  # Maximum allowed sum of decoded field sizes in QPACK octets (default
+  # `65536`); exceeding it yields a stream-level `QpackError` with
+  # `stream_error == true`.
   property max_field_section_size : UInt64
+  # The decoder's dynamic table.
   getter table : DynamicTable
+  # Highest insert count covered by queued or returned decoder feedback;
+  # this does not track delivery to the peer.
   getter known_received_count : UInt64
 
+  # Creates a `Decoder` advertising *max_table_capacity* (default `0`),
+  # *max_blocked_streams* (default `0`), and *max_field_section_size*
+  # (default `65536`).
+  #
+  # Panics if *max_table_capacity* exceeds `2^30` (`1073741824`).
   def initialize(@max_table_capacity : UInt64 = 0_u64, @max_blocked_streams : UInt64 = 0_u64, @max_field_section_size : UInt64 = 65536_u64)
     raise "QPACK maximum table capacity exceeds 2^30" if @max_table_capacity > (1_u64 << 30)
     @table = DynamicTable.new
@@ -385,14 +518,19 @@ pub class Decoder
     @waiting = [] of WaitingSection
   end
 
+  # Returns the total number of entries inserted into `table` so far.
   def insert_count : UInt64
     @table.insert_count
   end
 
+  # Returns the number of streams currently blocked waiting on dynamic
+  # table insertions.
   def blocked_streams : Int32
     @waiting.size
   end
 
+  # Discards any blocked section held for *stream_id* and queues a Stream
+  # Cancellation decoder instruction when `max_table_capacity > 0`.
   def cancel_stream(stream_id : UInt64) : Nil
     i = 0
     while i < @waiting.size
@@ -405,6 +543,11 @@ pub class Decoder
     Integer.encode(stream_id, 6, 0x40_u8, @out) if @max_table_capacity > 0_u64
   end
 
+  # Returns and clears all queued decoder-stream instruction bytes.
+  #
+  # Appends an Insert Count Increment instruction first if
+  # `table.insert_count` has moved past `known_received_count`, advancing
+  # `known_received_count`.
   def take_decoder_stream : Bytes
     if @table.insert_count > @known_received_count
       Integer.encode(@table.insert_count - @known_received_count, 6, 0_u8, @out)
@@ -415,6 +558,20 @@ pub class Decoder
     result
   end
 
+  # Decodes a complete QPACK field *section* for *stream_id*.
+  #
+  # Panics if *stream_id* already has a blocked section waiting in this
+  # decoder.
+  #
+  # Returns `Blocked` (and stores the section until its required inserts
+  # arrive) if the section's Required Insert Count exceeds `insert_count`
+  # and `blocked_streams < max_blocked_streams`. Returns
+  # `Array(HeaderField)` on success, queueing a Section Acknowledgement
+  # when Required Insert Count is nonzero (each decoded field's `indexing`
+  # is `NeverIndexed` when the never-indexed bit is set, otherwise
+  # `Incremental`). Returns `QpackError` (`DECOMPRESSION_FAILED`) on
+  # malformed input, blocked-stream overflow (`stream_error == false`), or
+  # field section size overflow (`stream_error == true`).
   def decode_section(stream_id : UInt64, section : Bytes) : Array(HeaderField) | Blocked | QpackError
     i = 0
     while i < @waiting.size
@@ -480,6 +637,15 @@ pub class Decoder
     decode_lines(stream_id, required, base, bytes, delta.next_pos)
   end
 
+  # Feeds incremental encoder-stream *data* into the decoder, updating
+  # `table` and decoding any waiting sections that become unblocked.
+  #
+  # Returns sections in the order they become ready (sections unblocked
+  # by the same instruction are returned in waiting order), each holding
+  # `Array(HeaderField)` or a stream-level `QpackError`. Returns a
+  # connection-level `QpackError` (`ENCODER_STREAM_ERROR` or
+  # `DECOMPRESSION_FAILED` with `stream_error == false`) on invalid
+  # instructions or unblocked section errors.
   def feed_encoder_stream(data : Bytes) : Array(DecodedSection) | QpackError
     ready = [] of DecodedSection
     i = 0
@@ -683,15 +849,40 @@ pub class Decoder
   end
 end
 
+# Stateful QPACK encoder tracking peer settings, dynamic table
+# references, blocked-stream budgets and acknowledgements.
+#
+# Call `apply_peer_settings` once the peer's HTTP/3 SETTINGS arrive to
+# enable dynamic table compression, `encode` to compress field sections,
+# `take_encoder_stream` to drain encoder instructions for the peer, and
+# `feed_decoder_stream` as decoder feedback arrives.
 pub class Encoder
+  # Whether literal names and values are Huffman-encoded (default
+  # `true`).
   property use_huffman : Bool
+  # Maximum number of unacknowledged dynamic-referencing sections tracked
+  # at once (default `1024`); once reached, `encode` falls back to static
+  # and literal representations.
   property max_tracked_sections : Int32
+  # Local ceiling on dynamic table capacity in octets (`<= 2^30`).
   getter max_table_capacity : UInt64
+  # Peer's advertised maximum dynamic table capacity (`0` before
+  # `apply_peer_settings`).
   getter peer_max_table_capacity : UInt64
+  # Peer's advertised maximum blocked streams (`0` before
+  # `apply_peer_settings`).
   getter peer_max_blocked_streams : UInt64
+  # The encoder's dynamic table.
   getter table : DynamicTable
+  # Highest insert count confirmed received by the peer.
   getter known_received_count : UInt64
 
+  # Creates an `Encoder` capped at *max_table_capacity* (default `4096`)
+  # with Huffman coding controlled by *use_huffman* (default `true`).
+  #
+  # Panics if *max_table_capacity* exceeds `2^30` (`1073741824`). Dynamic
+  # table insertions remain disabled until `apply_peer_settings` sets a
+  # nonzero peer capacity.
   def initialize(@max_table_capacity : UInt64 = 4096_u64, @use_huffman : Bool = true)
     raise "QPACK maximum table capacity exceeds 2^30" if @max_table_capacity > (1_u64 << 30)
     @max_tracked_sections = 1024
@@ -705,14 +896,19 @@ pub class Encoder
     @encoding_refs = [] of UInt64
   end
 
+  # Returns the total number of entries inserted into `table` so far.
   def insert_count : UInt64
     @table.insert_count
   end
 
+  # Returns the number of encoded field sections awaiting Section
+  # Acknowledgement or Stream Cancellation on the decoder stream.
   def outstanding_sections : Int32
     @sections.size
   end
 
+  # Returns the number of distinct streams with outstanding sections
+  # whose Required Insert Count exceeds `known_received_count`.
   def blocked_streams : Int32
     count = 0
     i = 0
@@ -735,6 +931,8 @@ pub class Encoder
     count
   end
 
+  # Returns the number of outstanding sections that reference dynamic
+  # entry *absolute*, plus one if a section mid-encode references it.
   def references(absolute : UInt64) : Int32
     count = 0
     i = 0
@@ -755,6 +953,15 @@ pub class Encoder
     count
   end
 
+  # Applies the peer's advertised *max_table_capacity* and
+  # *max_blocked_streams*.
+  #
+  # When `min(*max_table_capacity*, self.max_table_capacity)` is at least
+  # `32` and larger than `table.capacity`, automatically calls
+  # `set_capacity` to grow the dynamic table and queue a Set Dynamic
+  # Table Capacity instruction. Returns `QpackError`
+  # (`DECODER_STREAM_ERROR`) if a nonzero `peer_max_table_capacity` was
+  # already recorded with a different value; otherwise returns `nil`.
   def apply_peer_settings(max_table_capacity : UInt64, max_blocked_streams : UInt64) : Nil | QpackError
     if @peer_max_table_capacity != 0_u64 && @peer_max_table_capacity != max_table_capacity
       return QpackError.new(QpackError::DECODER_STREAM_ERROR, "Peer changed its remembered maximum capacity")
@@ -766,6 +973,14 @@ pub class Encoder
     nil
   end
 
+  # Sets the encoder's dynamic table capacity to *capacity* and queues a
+  # Set Dynamic Table Capacity instruction when changed.
+  #
+  # Returns `true` without queueing an instruction if *capacity* equals
+  # `table.capacity` and is within `min(peer_max_table_capacity,
+  # max_table_capacity)`. Returns `false` without changing `table` if
+  # *capacity* exceeds that limit or shrinking would evict an
+  # unacknowledged or referenced entry.
   def set_capacity(capacity : UInt64) : Bool
     limit = @peer_max_table_capacity < @max_table_capacity ? @peer_max_table_capacity : @max_table_capacity
     return false if capacity > limit
@@ -776,6 +991,13 @@ pub class Encoder
     true
   end
 
+  # Inserts *field* into the dynamic table and queues an encoder-stream
+  # insert instruction, returning its zero-based absolute index.
+  #
+  # Ignores `field.indexing`. Returns `nil` without modifying state if
+  # `peer_max_table_capacity == 0`, `DynamicTable.field_size(field) >
+  # table.capacity`, `insert_count == UInt64::MAX`, or making room would
+  # evict an unacknowledged or referenced entry.
   def insert(field : HeaderField) : UInt64?
     return nil if @peer_max_table_capacity == 0_u64
     bytes = DynamicTable.field_size(field)
@@ -804,6 +1026,14 @@ pub class Encoder
     absolute
   end
 
+  # Duplicates the resident entry at *absolute* index, appending a copy
+  # to `table` and queueing a Duplicate instruction, and returns the new
+  # absolute index.
+  #
+  # Returns `nil` without modifying state if `peer_max_table_capacity == 0`,
+  # *absolute* is not resident (`table.get(absolute).nil?`), its size
+  # exceeds `table.capacity`, `insert_count == UInt64::MAX`, or making room
+  # would evict an unacknowledged or referenced entry.
   def duplicate(absolute : UInt64) : UInt64?
     return nil if @peer_max_table_capacity == 0_u64
     field = @table.get(absolute)
@@ -818,12 +1048,23 @@ pub class Encoder
     result
   end
 
+  # Returns and clears all queued encoder-stream instruction bytes.
   def take_encoder_stream : Bytes
     result = Bytes.new(@out.size) { |i| @out[i] }
     @out = [] of UInt8
     result
   end
 
+  # Feeds incremental decoder-stream *data* into the encoder, updating
+  # `known_received_count` and clearing acknowledged or cancelled
+  # outstanding sections.
+  #
+  # *handed_inserts*, when non-nil, bounds Insert Count Increment
+  # instructions to inserts actually flushed to the peer (defaults to
+  # `insert_count` when `nil`). Returns `nil` on success, or `QpackError`
+  # (`DECODER_STREAM_ERROR`) on malformed integers, acknowledgements for
+  # streams with no outstanding section, or invalid insert count
+  # increments.
   def feed_decoder_stream(data : Bytes, handed_inserts : UInt64? = nil) : Nil | QpackError
     i = 0
     while i < data.size
@@ -873,6 +1114,20 @@ pub class Encoder
     nil
   end
 
+  # Encodes *fields* for *stream_id* into a complete QPACK field section,
+  # queueing any new dynamic table insertions onto the encoder stream.
+  #
+  # Honours `IndexingMode::NeverIndexed` with literal never-indexed
+  # representations. `IndexingMode::WithoutIndexing` skips adding new
+  # dynamic entries, though it can still emit an existing static or
+  # eligible dynamic match (including an unconfirmed dynamic reference
+  # that can block). `IndexingMode::Incremental` attempts to insert
+  # missing entries when `peer_max_table_capacity >= 32`. An unconfirmed
+  # entry can be referenced when `peer_max_blocked_streams > 0` and
+  # either *stream_id* already has an outstanding section requiring
+  # unconfirmed inserts or `blocked_streams < peer_max_blocked_streams`.
+  # Records an outstanding section for *stream_id* whenever dynamic
+  # entries are referenced.
   def encode(stream_id : UInt64, fields : Array(HeaderField)) : Bytes
     base = @table.insert_count
     @encoding_refs = [] of UInt64

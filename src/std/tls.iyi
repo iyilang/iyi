@@ -653,13 +653,26 @@ pub enum TlsQuicLevel
 end
 
 # A link is owned by one handshake task. Sends queue whole handshake messages;
-# receive flushes those sends and waits for in-order bytes at the requested
-# level. Transport parameters are provisional until the handshake succeeds.
+# receive wakes the QUIC driver to service queued sends and waits for
+# in-order bytes at the requested level. Transport parameters are provisional
+# until the handshake succeeds.
 pub abstract class TlsQuicLink
+  # The encoded QUIC transport parameters offered by this endpoint (at most
+  # 65531 bytes).
   abstract def transport_parameters : Array(UInt8)
+  # Records and checks the peer's encoded QUIC transport parameters *bytes*,
+  # returning a `TlsError` if invalid.
   abstract def peer_transport_parameters(bytes : Array(UInt8)) : TlsError?
+  # Queues whole outgoing handshake messages *bytes* at encryption *level*,
+  # returning a `TlsError` on failure.
   abstract def send(level : TlsQuicLevel, bytes : Array(UInt8)) : TlsError?
+  # Wakes the QUIC driver to service queued sends and waits up to *left_ms*
+  # milliseconds (or indefinitely when nil) for non-empty, in-order handshake
+  # bytes at encryption *level*.
   abstract def receive(level : TlsQuicLevel, left_ms : Int32?) : Array(UInt8) | TlsError
+  # Installs a derived TLS 1.3 traffic *secret* for cipher *suite* at
+  # encryption *level*, for sending when *write* is true or receiving
+  # otherwise.
   abstract def secret(level : TlsQuicLevel, write : Bool, suite : Int32, secret : Array(UInt8)) : Nil
 end
 
@@ -1403,6 +1416,8 @@ pub abstract class TlsConnection
 
   # Whether this is the server's end.
   abstract def server_side? : Bool
+  # Runs the handshake, returning nil when complete or a `TlsError` when it
+  # fails.
   abstract def handshake : TlsError?
 
   # Up to *max* bytes the peer sent: "" once it has closed with
@@ -1458,6 +1473,9 @@ pub abstract class TlsConnection
     nil
   end
 
+  # The QUIC error code for *error* on this connection: any recorded
+  # connection-level QUIC code first, then `error.quic_code`, then
+  # `0x100 + alert` when *error* carries a TLS alert, or `0x01` otherwise.
   def quic_error_code(error : TlsError) : UInt64
     return @quic_code if @quic_code != 0_u64
     code = error.quic_code
@@ -1467,6 +1485,9 @@ pub abstract class TlsConnection
     0x01_u64
   end
 
+  # Checks that the QUIC ALPN list *protocols* is non-empty, each entry is
+  # 1 to 255 bytes, and the length-prefixed entries total at most 65533 bytes
+  # (excluding the two-byte list length).
   protected def quic_protocols(protocols : Array(String)) : TlsError?
     return TlsError.new("QUIC requires ALPN", TlsAlert::NO_APPLICATION_PROTOCOL) if protocols.empty?
     size = 0
@@ -1479,6 +1500,8 @@ pub abstract class TlsConnection
     nil
   end
 
+  # Validates *protocols* and attaches *link* after checking that its
+  # transport parameters fit within 65531 bytes.
   protected def quic_setup(link : TlsQuicLink, protocols : Array(String)) : TlsError?
     problem = quic_protocols(protocols)
     return problem if problem
@@ -1489,11 +1512,15 @@ pub abstract class TlsConnection
     nil
   end
 
+  # Records a QUIC protocol violation (`0x0a`) on this connection and
+  # returns a `TlsError` with *message*.
   protected def quic_violation(message : String) : TlsError
     @quic_code = 0x0a_u64
     TlsError.new(message)
   end
 
+  # Passes the peer's transport parameters *bytes* to the QUIC link,
+  # recording code `0x08` if the link refuses them.
   protected def quic_peer(bytes : Array(UInt8)) : TlsError?
     link = @quic
     return TlsError.new("this connection has no QUIC link", TlsAlert::INTERNAL_ERROR) unless link
@@ -2478,6 +2505,8 @@ pub class TlsClient < TlsConnection
     client
   end
 
+  # Sets the peer *port* used when matching and saving session tickets for
+  # this QUIC client.
   protected def quic_port=(port : Int32) : Int32
     @port = port
   end
@@ -5270,6 +5299,8 @@ pub class TlsServer < TlsConnection
     server
   end
 
+  # Checks TLS 1.3 and ECH constraints, attaches *link* with the server's
+  # ALPN list, and disables 0-RTT early data on this QUIC server.
   protected def prepare_quic(link : TlsQuicLink) : TlsError?
     return TlsError.new("QUIC requires TLS 1.3", TlsAlert::PROTOCOL_VERSION) unless @config.min_version == TlsVersion::TLS13
     return TlsError.new("ECH over QUIC is not supported") unless @config.ech_keys.empty?

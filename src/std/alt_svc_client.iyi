@@ -1,15 +1,42 @@
 # HTTP alternative-service discovery for std/http and std/http3.
 #
-# An HTTPS response can advertise an h3 service on the same host. The client
-# remembers fresh alternatives in memory and uses one on later requests. TCP
-# handles proxied requests, non-HTTPS URLs and streaming request bodies.
-# A connect error before the client block is entered marks the alternative
-# broken, even if the handshake finished before HTTP/3 became usable.
-# Once a request was sent, a transport close never replays a non-idempotent
-# request. A POST is replayed over TCP on VERSION_FALLBACK before a final
-# response head, even when the server has already run its handler.
-# The caller owns the HTTP client, cache, TLS roots and network-change policy.
-# Redirects, cookies and decompression are left to the caller.
+# An HTTPS response can advertise an `h3` service on the same host. The client
+# remembers fresh alternatives in memory and upgrades eligible later requests
+# to HTTP/3, falling back to TCP over `std/http` when appropriate.
+#
+# ```iyi compile
+# import std/alt_svc_client::{AltSvcClient}
+#
+# client = AltSvcClient.new
+# response = client.get("https://example.com/")
+# ```
+#
+# The names to reach for:
+#
+# * `AltSvcClient`, issuing `request`, `get`, `head`, `post`, `put` and
+#   `delete` calls with cached `h3` upgrades and TCP fallback;
+# * `AltSvcCache` (in `std/alt_svc`), inspecting or sharing cached
+#   alternatives;
+# * `Http3Settings` and `QuicSettings` (in `std/http3`), configuring HTTP/3
+#   and QUIC behaviour.
+#
+# How it fails: request methods return `Response | Cancelled | SocketError |
+# HTTPError | Http3Error`. A pre-block connection failure falls back to TCP and
+# marks the alternative broken unless the failure is a `QuicCloseInfo`
+# (regardless of close code), even if the QUIC handshake finished before
+# HTTP/3 became usable; cancellation returns directly. After sending a
+# non-idempotent request, the client does not retry an ordinary connection
+# close, but retries over TCP on `421` or when HTTP/3 reports `unprocessed`
+# or `fallback`. `VERSION_FALLBACK` can cause a retry after the server handler
+# ran. `Http3Client.connect` panics if `quic.max_streams_uni` is less than
+# `3`, or at session start if `settings.max_field_section_size` exceeds `16`
+# MiB or either `qpack_max_table_capacity` or `encoder_table_capacity`
+# exceeds `2^30`.
+#
+# What it does not do: TCP handles proxied requests, non-HTTPS URLs and
+# streaming `IyiIO` request bodies directly. Redirects (`redirects: 0`), cookies
+# and decompression (`decompress: false`) are left to the caller, as are the
+# HTTP client, cache persistence, TLS roots, clock and network-change policy.
 module std/alt_svc_client
 
 import std/alt_svc::{AltSvc, AltSvcCache, AltSvcChoice}
@@ -25,14 +52,37 @@ class AltSvcAnswer
   property entered : Bool = false
 end
 
+# HTTP client that upgrades eligible HTTPS requests to HTTP/3 using an
+# `AltSvcCache` and falls back to TCP over `std/http`.
 pub class AltSvcClient
+  # The alternative-service cache queried before requests and updated from
+  # response `Alt-Svc` headers.
   getter cache : AltSvcCache
+  # The protocol recorded for the most recent attempt: `"h3"` or `"tcp"`
+  # (initially `"tcp"`).
+  #
+  # If a request is `Cancelled` before entering the HTTP/3 connection block,
+  # this retains the previous request's value.
   getter last_protocol : String
+  # The number of requests that initiated an `Http3Client.connect` attempt.
   getter h3_attempts : Int32
+  # The number of calls handed to `Http3Client#request` after entering the
+  # connection block.
   getter h3_requests : Int32
+  # The number of calls handed to the underlying `HTTPClient`, including calls
+  # that fail before sending.
   getter tcp_requests : Int32
+  # The number of HTTP/3 attempts that fell back to TCP.
   getter fallbacks : Int32
 
+  # Creates an alternative-service client using *http* for TCP requests and TLS
+  # settings, *cache* for discovered `h3` alternatives, *settings* for HTTP/3
+  # connections, optional *quic* settings and an optional monotonic millisecond
+  # *clock*.
+  #
+  # When *quic* is given, each HTTP/3 attempt duplicates it and sets
+  # `handshake_timeout_ms` to `3000` when `<= 0` or `> 3000`. When *clock* is
+  # `nil`, uses `Time.monotonic.total_milliseconds.to_i64`.
   def initialize(@http : HTTPClient = HTTPClient.new, @cache : AltSvcCache = AltSvcCache.new,
                  @settings : Http3Settings = Http3Settings.new, @quic : QuicSettings? = nil, @clock : Proc(Int64)? = nil)
     @last_protocol = "tcp"
@@ -42,6 +92,31 @@ pub class AltSvcClient
     @fallbacks = 0
   end
 
+  # Sends an HTTP *method* request to *url* with optional *headers* and *body*,
+  # trying a cached `h3` alternative when eligible and falling back to TCP when
+  # safe.
+  #
+  # Sends directly over TCP (with `redirects: 0` and `decompress: false`) if
+  # *url* cannot be parsed, is not `https`, has no host, `@http.proxy` is set,
+  # *body* is a streaming `IyiIO`, or `cache` has no fresh unbroken entry for the
+  # origin.
+  #
+  # Over HTTP/3, sends `:authority` for the origin and replaces any existing
+  # `alt-used` header (case-insensitively) with `AltSvc.used`. A `421` response
+  # removes the alternative from `cache` and falls back to TCP; any other
+  # `Response` marks it `worked` and updates `cache` from `Alt-Svc` and `Age`
+  # headers.
+  #
+  # Returns `Cancelled` directly without falling back. Falls back to TCP on a
+  # `Response` status `421`, on an `Http3Error` with `unprocessed` or `fallback`,
+  # on a failure before entering the HTTP/3 block (marking failures other than
+  # `QuicCloseInfo` broken in `cache`, regardless of close code), or when
+  # *method* is an uppercase idempotent method (`GET`, `HEAD`, `PUT`, `DELETE`,
+  # `OPTIONS`, `TRACE`). Otherwise returns the `HTTPError` or `Http3Error`.
+  #
+  # Panics if `quic.max_streams_uni < 3`, or at session start if
+  # `settings.max_field_section_size` exceeds `16` MiB or either
+  # `qpack_max_table_capacity` or `encoder_table_capacity` exceeds `2^30`.
   def request(method : String, url : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "") : Response | Cancelled | SocketError | HTTPError | Http3Error
     uri = URI.parse?(url)
     return tcp(method, url, headers, body, nil) unless uri
@@ -116,22 +191,34 @@ pub class AltSvcClient
     tcp(method, url, headers, body, origin)
   end
 
+  # Sends an HTTP `GET` request to *url* with optional *headers* via `request`.
   def get(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError | Http3Error
     request("GET", url, headers)
   end
 
+  # Sends an HTTP `HEAD` request to *url* with optional *headers* via `request`.
   def head(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError | Http3Error
     request("HEAD", url, headers)
   end
 
+  # Sends an HTTP `POST` request to *url* with *body* and optional *headers* via
+  # `request`.
+  #
+  # Streaming `IyiIO` bodies are always sent over TCP.
   def post(url : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError | Http3Error
     request("POST", url, headers, body)
   end
 
+  # Sends an HTTP `PUT` request to *url* with *body* and optional *headers* via
+  # `request`.
+  #
+  # Streaming `IyiIO` bodies are always sent over TCP.
   def put(url : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError | Http3Error
     request("PUT", url, headers, body)
   end
 
+  # Sends an HTTP `DELETE` request to *url* with optional *headers* via
+  # `request`.
   def delete(url : String, headers : Hash(String, String) = {} of String => String) : Response | Cancelled | SocketError | HTTPError | Http3Error
     request("DELETE", url, headers)
   end

@@ -1107,7 +1107,7 @@ Checking it moved two things and left the shape alone.
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 157,549 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 37,405-line own prelude + 164,864 in std |
+| Library | 8,161 lines (3,551 of it core) | 37,405-line own prelude + 167,509 in std |
 | Specs | 21,146 lines | 18,532 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |

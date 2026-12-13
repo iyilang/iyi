@@ -4,8 +4,46 @@
 # transport frames, Initial key derivation, Retry integrity, and packet and
 # header protection for AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305.
 #
-# Parsing and authentication failures are QuicError values. PacketKeys
-# needs a unique packet number for each packet sealed under a given key.
+# ```iyi
+# import std/quic::{Frame, PacketKeys, PacketNumber, PlainPacket, VarInt}
+# import std/slice::{Bytes}
+#
+# VarInt.encode(37_u64).as(Array(UInt8)) # => [37]
+# encoded_pn = PacketNumber.encode(0xa82f9b32_u64, 0xa82f30ea_u64).as(Array(UInt8))
+# encoded_pn                                         # => [155, 50]
+# PacketNumber.decode(0x9b32_u64, 2, 0xa82f30ea_u64) # => 2821692210
+#
+# # 1-RTT short header protected with derived application traffic keys
+# secret = Array(UInt8).new(32, 1_u8)
+# keys = PacketKeys.derive(secret, PacketKeys::AES_128_GCM).as(PacketKeys)
+# header = [0x40_u8, 1_u8, 2_u8, 3_u8, 4_u8, 0_u8]
+# payload = Array(UInt8).new(16, 0x01_u8)
+# sealed = keys.seal(header, payload, 5, 0_u64).as(Array(UInt8))
+# plain = keys.open(sealed, 5).as(PlainPacket)
+# plain.number # => 0
+#
+# frame_bytes = Frame.new(1_u64).encode.as(Array(UInt8))
+# frame_bytes # => [1]
+# ```
+#
+# The names to reach for:
+#
+# * `VarInt`: 62-bit variable-length integer encoding and decoding.
+# * `PacketNumber`: packet number truncation and reconstruction.
+# * `PacketKeys` and `PlainPacket`: key derivation, key updates, and
+#   packet/header protection.
+# * `RetryIntegrity`: Retry Integrity Tag generation and verification.
+# * `Frame`: QUIC transport frame validation, encoding and decoding.
+# * `QuicError`: error value carrying a message and optional QUIC error code.
+#
+# How it fails: parsing, bounds, key derivation and authentication failures
+# return `QuicError` values. Constructing `PacketKeys.new` directly with an
+# invalid AEAD `key` (or an invalid AES `hp` key) panics, a ChaCha20
+# header key of the wrong length panics when computing the first header
+# mask, and calling `seal` or `open_prepared` on manually constructed keys
+# whose `iv` is not 12 bytes panics. `PacketKeys` needs a unique packet
+# number for each packet sealed under a given key.
+#
 # Connection state, retransmission, stream management, TLS handshake and
 # HTTP/3 framing belong to the caller.
 module std/quic
@@ -16,6 +54,14 @@ import std/crypto::{HKDF}
 import std/digest::{SHA256, SHA384}
 import std/aead::{AES, AesGcm, ChaCha20, ChaCha20Poly1305, AeadError}
 
+# An error from a QUIC primitive, carrying a description and an optional
+# QUIC transport error code.
+#
+# Constants `NO_ERROR` through `NO_VIABLE_PATH` name RFC 9000 transport
+# error codes, and `CRYPTO_ERROR_BASE` (`0x100`) is the base of TLS alert
+# crypto errors. Primitive parsers and packet AEAD tag failures in this
+# module leave `code` as `nil`; other callers can attach a transport error
+# code.
 pub struct QuicError
   NO_ERROR                  =  0x00_u64
   INTERNAL_ERROR            =  0x01_u64
@@ -36,32 +82,53 @@ pub struct QuicError
   NO_VIABLE_PATH            =  0x10_u64
   CRYPTO_ERROR_BASE         = 0x100_u64
 
+  # The error description.
   getter message : String
+  # The QUIC transport error code, or `nil` when no transport code
+  # applies.
   getter code : UInt64?
 
+  # Creates a `QuicError` with *message* and optional transport error
+  # *code*.
   def initialize(@message : String, @code : UInt64? = nil)
   end
 
+  # Returns the error message.
   def to_s : String
     @message
   end
 end
 
 impl Error for QuicError
+  # Returns the error message.
   def message : String
     @message
   end
 end
 
-# RFC 9000 section 16. Non-minimal encodings are accepted on input.
+# 62-bit QUIC variable-length integer codec (RFC 9000 section 16).
+#
+# `MAX` is `2^62 - 1` (`4611686018427387903`). Non-minimal encodings are
+# accepted on input.
 pub class VarInt
   MAX = 4611686018427387903_u64
 
-  # The value must fit a QUIC integer. encode checks this before calling size.
+  # Returns the minimum encoded byte width (`1`, `2`, `4`, or `8`) for
+  # *value*.
+  #
+  # *value* must fit in `VarInt::MAX` (larger values return `8` without
+  # error); `encode` checks this bound before calling `size`.
   def self.size(value : UInt64) : Int32
     value < 64_u64 ? 1 : value < 16384_u64 ? 2 : value < 1073741824_u64 ? 4 : 8
   end
 
+  # Encodes *value* as a QUIC variable-length integer.
+  #
+  # When *width* is `0`, chooses the minimum width (`size(value)`);
+  # otherwise encodes in *width* (`1`, `2`, `4`, or `8`) bytes, allowing
+  # non-minimal encodings when *value* fits. Returns `QuicError` if
+  # *value* exceeds `VarInt::MAX`, *width* is not `0`, `1`, `2`, `4`, or
+  # `8`, or *value* does not fit in *width* bytes.
   def self.encode(value : UInt64, width : Int32 = 0) : Array(UInt8) | QuicError
     return QuicError.new("QUIC integer exceeds 62 bits") if value > MAX
     if width == 0
@@ -78,6 +145,12 @@ pub class VarInt
     bytes
   end
 
+  # Decodes one variable-length integer from *bytes* starting at *offset*,
+  # accepting non-minimal encodings.
+  #
+  # Returns `{value, next_offset}`, or `QuicError` if *offset* is out of
+  # range or fewer bytes remain than the leading two-bit length prefix
+  # requires.
   def self.decode(bytes : Bytes, offset : Int32 = 0) : Tuple(UInt64, Int32) | QuicError
     return QuicError.new("missing QUIC integer") if offset < 0 || offset >= bytes.size
     width = 1 << (bytes[offset].to_i32 >> 6)
@@ -92,9 +165,20 @@ pub class VarInt
   end
 end
 
-# RFC 9000 sections 12.3 and 17.1. The encoded packet number carries only
-# its low one to four octets; reconstruction uses an authenticated largest.
+# QUIC packet number truncation and reconstruction (RFC 9000 sections
+# 12.3 and 17.1).
+#
+# The encoded packet number carries only its low one to four octets;
+# reconstruction uses an authenticated largest packet number.
 pub class PacketNumber
+  # Encodes *number* as 1 to 4 big-endian bytes sufficient to distinguish
+  # it from *largest_acked*.
+  #
+  # When *largest_acked* is `nil`, encodes the complete unacknowledged
+  # *number* (up to `0xffffffff`). Returns `QuicError` if *number* exceeds
+  # `VarInt::MAX`, *largest_acked* is not strictly less than *number*, an
+  # unacknowledged *number* exceeds `0xffffffff`, or the range from
+  # *largest_acked* requires more than 4 bytes.
   def self.encode(number : UInt64, largest_acked : UInt64? = nil) : Array(UInt8) | QuicError
     return QuicError.new("packet number exceeds 62 bits") if number > VarInt::MAX
     width = 1
@@ -118,6 +202,12 @@ pub class PacketNumber
     end
   end
 
+  # Reconstructs a full 62-bit packet number from *truncated* (in *width*
+  # bytes, `1` to `4`) using *largest_received* (`0` expected when `nil`).
+  #
+  # Returns `QuicError` if *width* is outside `1..4`, *truncated* does not
+  # fit in *width* bytes, or *largest_received* (or the reconstructed
+  # packet number) exceeds `VarInt::MAX`.
   def self.decode(truncated : UInt64, width : Int32, largest_received : UInt64? = nil) : UInt64 | QuicError
     return QuicError.new("invalid packet number width") unless width >= 1 && width <= 4
     window = 1_u64.unsafe_shl(width * 8)
@@ -146,11 +236,17 @@ pub class PacketNumber
   end
 end
 
+# An authenticated and decrypted QUIC packet returned by
+# `PacketKeys#open` and `PacketKeys#open_prepared`.
 pub struct PlainPacket
+  # The reconstructed 62-bit packet number.
   getter number : UInt64
+  # The unprotected packet header bytes (the AEAD associated data).
   getter header : Array(UInt8)
+  # The decrypted packet payload bytes.
   getter payload : String
 
+  # Constructs a `PlainPacket` from *number*, *header* and *payload*.
   def initialize(@number : UInt64, @header : Array(UInt8), @payload : String)
   end
 end
@@ -172,16 +268,33 @@ pub class PacketKeys
   AES_256_GCM       = 0x1302
   CHACHA20_POLY1305 = 0x1303
 
+  # The traffic secret for this direction and key phase.
   getter secret : Array(UInt8)
+  # The AEAD packet protection key.
   getter key : Array(UInt8)
+  # Packet protection initialisation vector bytes (derived keys use 12
+  # bytes; `seal` and `open_prepared` require exactly 12 bytes).
   getter iv : Array(UInt8)
+  # Header protection key bytes. Derived keys use 16 bytes for AES-128-GCM
+  # and 32 bytes for AES-256-GCM and ChaCha20-Poly1305.
   getter hp : Array(UInt8)
+  # The TLS 1.3 cipher suite (`AES_128_GCM`, `AES_256_GCM`, or
+  # `CHACHA20_POLY1305`).
   getter suite : Int32
 
   {% if flag?(:iyi_quic_open_count) %}
     property test_open_counter : QuicOpenCounter? = nil
   {% end %}
 
+  # Constructs `PacketKeys` directly from *secret*, *key*, *iv*, *hp* and
+  # *suite*; prefer `PacketKeys.initial` or `PacketKeys.derive`.
+  #
+  # The constructor checks the AEAD *key* (32 bytes for
+  # `CHACHA20_POLY1305`, or 16, 24 or 32 bytes on the AES-GCM path taken
+  # for all other suites) and, on that AES path, the header key *hp*. A
+  # ChaCha20 header key must be 32 bytes and is checked when the first
+  # header mask is computed. Pass an *iv* of exactly 12 bytes; sealing or
+  # opening with any other length panics.
   def initialize(@secret : Array(UInt8), @key : Array(UInt8), @iv : Array(UInt8), @hp : Array(UInt8), @suite : Int32)
     @aes = nil.as(AesGcm?)
     @header_aes = nil.as(AES?)
@@ -206,6 +319,12 @@ pub class PacketKeys
     sha384 ? HKDF.expand(SHA384, secret, info, size) : HKDF.expand(SHA256, secret, info, size)
   end
 
+  # Derives version 1 Initial `PacketKeys` (`AES_128_GCM`) from the
+  # client's initial *destination_id*.
+  #
+  # Uses the client send label when *client* is `true` and the server send
+  # label when `false`. Returns `QuicError` if *destination_id* exceeds 20
+  # bytes.
   def self.initial(destination_id : Array(UInt8), client : Bool) : PacketKeys | QuicError
     return QuicError.new("QUIC connection ID is longer than 20 bytes") if destination_id.size > 20
     salt = [0x38_u8, 0x76_u8, 0x2c_u8, 0xf7_u8, 0xf5_u8, 0x59_u8, 0x34_u8, 0xb3_u8,
@@ -216,10 +335,21 @@ pub class PacketKeys
     derive(secret, AES_128_GCM)
   end
 
+  # Derives `PacketKeys` from traffic *secret* for cipher *suite*
+  # (`AES_128_GCM`, `AES_256_GCM`, or `CHACHA20_POLY1305`).
+  #
+  # Returns `QuicError` if *suite* is unsupported or *secret* does not
+  # match the suite's digest size (48 bytes for `AES_256_GCM`, 32 bytes
+  # otherwise).
   def self.derive(secret : Array(UInt8), suite : Int32) : PacketKeys | QuicError
     derive_with_hp(secret, suite, nil, false)
   end
 
+  # Derives the next 1-RTT key generation from *previous* while
+  # preserving its header protection key and cipher suite.
+  #
+  # Returns `QuicError` if *previous* carries an unsupported `suite` or
+  # mismatched `secret` length.
   def self.update(previous : PacketKeys) : PacketKeys | QuicError
     result = derive_with_hp(previous.secret, previous.suite, previous.hp, true)
     {% if flag?(:iyi_quic_open_count) %}
@@ -240,7 +370,11 @@ pub class PacketKeys
     PacketKeys.new(secret, key, iv, header_key, suite)
   end
 
+  # Returns the next generation of these keys with `secret`, `key` and
+  # `iv` updated.
+  #
   # RFC 9001 section 6: header protection is unchanged across key updates.
+  # Returns `QuicError` if this key's `suite` or `secret` size is invalid.
   def update : PacketKeys | QuicError
     PacketKeys.update(self)
   end
@@ -267,7 +401,13 @@ pub class PacketKeys
     end
   end
 
-  # This reads an unauthenticated bit. Trust it only after open succeeds.
+  # Unmasks and reads the key-phase bit of a short-header *packet* whose
+  # packet number starts at *pn_offset*.
+  #
+  # This reads an unauthenticated bit; trust it only after `open` or
+  # `open_prepared` succeeds. Returns `QuicError` when the sample is out
+  # of bounds or the header-form bit indicates a long header; this does
+  # not validate the rest of the short header.
   def key_phase(packet : Array(UInt8), pn_offset : Int32) : Bool | QuicError
     mask_bytes = mask(packet, pn_offset)
     return mask_bytes if mask_bytes.is_a?(QuicError)
@@ -276,8 +416,16 @@ pub class PacketKeys
     (first & 0x04_u8) != 0_u8
   end
 
-  # The header includes the unprotected packet number at pn_offset. The
-  # returned bytes include header protection and the authenticated tag.
+  # Encrypts *payload* and protects *header* for packet *number*, where
+  # *header* ends with the unprotected packet number starting at
+  # *pn_offset*.
+  #
+  # The returned bytes include header protection and the authenticated
+  # tag. Callers must supply a valid wire header; `seal` checks only that
+  # *header* is non-empty, *pn_offset* is in range (`1..header.size`),
+  # the trailing packet number length and low bits match *number*, *number*
+  # fits `VarInt::MAX`, and the sealed packet holds a 16-byte header
+  # protection sample starting at `pn_offset + 4`.
   def seal(header : Array(UInt8), payload : Array(UInt8), pn_offset : Int32, number : UInt64) : Array(UInt8) | QuicError
     return QuicError.new("packet number exceeds 62 bits") if number > VarInt::MAX
     return QuicError.new("invalid packet header") if header.empty? || pn_offset < 1 || pn_offset > header.size
@@ -317,8 +465,14 @@ pub class PacketKeys
     packet
   end
 
-  # The result is untrusted until open_prepared authenticates the payload.
-  # Header protection stays constant across application key updates.
+  # Removes header protection from *packet* at *pn_offset* and
+  # reconstructs the packet number against *largest_received*.
+  #
+  # Returns `{unprotected_header, packet_number}` (`unprotected_header`
+  # is untrusted until `open_prepared` authenticates the payload). Header
+  # protection stays constant across application key updates. Returns
+  # `QuicError` if the sample is out of bounds, the packet number is
+  # truncated, or packet number reconstruction fails.
   def prepare_open(packet : Array(UInt8), pn_offset : Int32, largest_received : UInt64? = nil) : Tuple(Array(UInt8), UInt64) | QuicError
     mask_bytes = mask(packet, pn_offset)
     return mask_bytes if mask_bytes.is_a?(QuicError)
@@ -340,7 +494,15 @@ pub class PacketKeys
     {header, number}
   end
 
-  # Authenticates a packet against its unprotected header and packet number.
+  # Authenticates and decrypts *packet* using the unprotected *header*
+  # and reconstructed *number* returned by `prepare_open` for this packet.
+  #
+  # Authentication uses *header* as AEAD associated data and skips the
+  # protected prefix of *packet* without rechecking it. Returns
+  # `PlainPacket` on success, `QuicError` with `code == nil` if *header*
+  # is empty or longer than *packet* or the AEAD tag fails, or
+  # `QuicError::PROTOCOL_VIOLATION` for nonzero protected reserved bits
+  # only after the AEAD tag verifies.
   def open_prepared(packet : Array(UInt8), header : Array(UInt8), number : UInt64) : PlainPacket | QuicError
     return QuicError.new("invalid prepared QUIC header") if header.empty? || header.size > packet.size
     encrypted = packet[header.size, packet.size - header.size]
@@ -363,7 +525,12 @@ pub class PacketKeys
     PlainPacket.new(number, header, plaintext)
   end
 
+  # Unprotects *packet* at *pn_offset*, reconstructs its packet number
+  # against *largest_received*, authenticates and decrypts its payload.
+  #
   # A header is trusted only after its payload tag has been authenticated.
+  # Returns `PlainPacket` on success or `QuicError` on sample, packet
+  # number, AEAD authentication or reserved-bit errors.
   def open(packet : Array(UInt8), pn_offset : Int32, largest_received : UInt64? = nil) : PlainPacket | QuicError
     prepared = prepare_open(packet, pn_offset, largest_received)
     return prepared if prepared.is_a?(QuicError)
@@ -382,7 +549,10 @@ pub class RetryIntegrity
   NONCE = [0x46_u8, 0x15_u8, 0x99_u8, 0xd3_u8, 0x5d_u8, 0x63_u8, 0x2b_u8, 0xf2_u8,
            0x23_u8, 0x98_u8, 0x25_u8, 0xbb_u8]
 
-  # `packet` is the Retry packet without its tag.
+  # Computes the 16-byte Retry Integrity Tag for *original_id* and
+  # *packet* (*packet* is the Retry packet without its tag).
+  #
+  # Returns `QuicError` if *original_id* exceeds 20 bytes.
   def self.tag(original_id : Array(UInt8), packet : Array(UInt8)) : Array(UInt8) | QuicError
     return QuicError.new("original destination connection ID is longer than 20 bytes") if original_id.size > 20
     associated = [original_id.size.to_u8]
@@ -392,7 +562,12 @@ pub class RetryIntegrity
     Array(UInt8).new(result.bytesize) { |i| result.byte_at(i) }
   end
 
-  # `packet` includes the 16-byte tag. Authentication is constant time.
+  # Verifies the 16-byte Retry Integrity Tag at the end of *packet*
+  # against *original_id*.
+  #
+  # *packet* includes the trailing 16-byte tag. Returns `nil` when valid,
+  # or `QuicError` if *original_id* exceeds 20 bytes, *packet* has fewer
+  # than 16 bytes, or tag authentication fails.
   def self.verify(original_id : Array(UInt8), packet : Array(UInt8)) : Nil | QuicError
     return QuicError.new("original destination connection ID is longer than 20 bytes") if original_id.size > 20
     return QuicError.new("Retry packet is shorter than its integrity tag") if packet.size < 16
@@ -461,13 +636,26 @@ end
 # is connection ID followed by its 16-byte reset token.
 # A STREAM without the LEN bit consumes the rest of the packet.
 pub class Frame
+  # The QUIC frame type (`0x00` to `0x1e`).
   getter kind : UInt64
+  # The frame's integer fields in wire order (`STREAM` always stores its
+  # offset at index `1`, `0` when omitted on the wire).
   getter values : Array(UInt64)
+  # The frame's byte payload (`CRYPTO`, `NEW_TOKEN`, `STREAM`,
+  # `NEW_CONNECTION_ID` CID + 16-byte reset token, 8-byte path frames,
+  # or `CONNECTION_CLOSE` reason phrase; empty otherwise).
   getter data : Array(UInt8)
 
+  # Constructs a `Frame` with type *kind*, integer fields *values* and
+  # payload bytes *data*; call `validate` or `encode` to check bounds.
   def initialize(@kind : UInt64, @values : Array(UInt64) = [] of UInt64, @data : Array(UInt8) = [] of UInt8)
   end
 
+  # Encodes *value* as a minimal QUIC variable-length integer and appends
+  # it to *bytes*.
+  #
+  # Returns `QuicError` without modifying *bytes* if *value* exceeds
+  # `VarInt::MAX`; otherwise returns `nil`.
   def self.put_integer(value : UInt64, bytes : Array(UInt8)) : QuicError?
     encoded = VarInt.encode(value)
     return encoded if encoded.is_a?(QuicError)
@@ -475,6 +663,12 @@ pub class Frame
     nil
   end
 
+  # Validates `kind`, `values` and `data` against QUIC version 1 frame
+  # rules (integer counts, 62-bit bounds, ACK range arithmetic, stream
+  # count limit `2^60`, offset + length overflow, `NEW_TOKEN`,
+  # `NEW_CONNECTION_ID`, 8-byte path frames and dataless frames).
+  #
+  # Returns `nil` when valid or `QuicError`.
   def validate : QuicError?
     @values.each do |value|
       return QuicError.new("frame integer exceeds 62 bits") if value > VarInt::MAX
@@ -550,6 +744,9 @@ pub class Frame
     nil
   end
 
+  # Validates the frame and encodes it to wire bytes.
+  #
+  # Returns `QuicError` if `validate` fails.
   def encode : Array(UInt8) | QuicError
     err = validate
     return err if err
@@ -583,6 +780,14 @@ pub class Frame
     result
   end
 
+  # Decodes one QUIC frame from *bytes* starting at *offset*.
+  #
+  # Requires the frame type itself to be minimally encoded, while field
+  # integers accept non-minimal encodings. A `STREAM` frame without the
+  # LEN bit (`kind & 2 == 0`) consumes the rest of *bytes*. Returns
+  # `{frame, next_offset}`, or `QuicError` if *offset* is out of bounds,
+  # the frame is unknown, truncated, non-minimally typed, or fails
+  # `validate`.
   def self.decode(bytes : Bytes, offset : Int32 = 0) : Tuple(Frame, Int32) | QuicError
     return QuicError.new("invalid frame offset") if offset < 0 || offset >= bytes.size
     cursor = FrameCursor.new(bytes, offset)

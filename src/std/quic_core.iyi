@@ -1,11 +1,57 @@
-# QUIC v1 connection core, with independent Initial, Handshake and 1-RTT
-# packet spaces, a record-free TLS handshake, stream frames, ACKs, recovery
-# and application key updates. The caller supplies datagrams, a monotonic
-# clock and a wakeup; the core does not open sockets. HTTP/3 framing is not
-# implemented here.
+# QUIC v1 connection core with independent Initial, Handshake and 1-RTT
+# packet spaces, a record-free TLS handshake, stream frames, ACKs,
+# recovery and application key updates.
+#
+# ```iyi
+# import std/quic_core::{QuicBell, QuicSettings}
+#
+# settings = QuicSettings.new
+# settings.max_streams_bidi # => 100
+# bell = QuicBell.new
+# bell.ring
+# bell.wait # => true
+# ```
+#
+# Driving a client core requires a TLS configuration with a non-empty ALPN
+# list, a wakeup bell and a caller-supplied datagram and timer loop:
+#
+# ```iyi compile
+# import std/quic_core::{QuicBell, QuicCore, QuicSettings}
+# import std/time::{Time}
+# import std/tls::{TlsConfig}
+#
+# def build_client(host : String, port : Int32) : QuicCore | String
+#   tls = TlsConfig.new
+#   tls.alpn << "h3"
+#   wake = QuicBell.new
+#   now = Time.monotonic_nanoseconds.to_i64
+#   core = QuicCore.client(QuicSettings.new, tls, host, host, port, wake, now)
+#   return core.message unless core.is_a?(QuicCore)
+#   core
+# end
+# ```
+#
+# The names to reach for:
+#
+# * `QuicCore`: connection state machine (`client`, `server`, `run_tls`,
+#   `receive`, `service`, `transmit`, `deadline`, `close` and stream methods);
+# * `QuicSettings`: timeouts, stream limits, flow-control windows and AEAD ceilings;
+# * `QuicState`, `QuicCloseInfo`, `QuicStats`: connection lifecycle and counters;
+# * `QuicBell`: single-unit wakeup primitive shared across tasks.
+#
+# How it fails: constructors and stream or key-update operations return
+# `QuicError` (and TLS link hooks return `TlsError`). Fatal failures record
+# details in `close_info` and normally enter `QuicState::Closing`;
+# exhausting the authentication-failure limit goes directly to
+# `QuicState::Closed`.
+#
+# The caller supplies datagrams, a monotonic nanosecond clock and a wakeup
+# loop; this module does not open sockets (`std/quic_endpoint` provides UDP
+# endpoints) and does not implement HTTP/3 framing (`std/http3`).
+module std/quic_core
+
 # The no-loss exercise uses a deterministic clock to check progress without a
 # probe. On one unit, TLS computation can exceed a real-clock loopback PTO.
-module std/quic_core
 
 import std/quic::{Frame, PacketKeys, PacketNumber, PlainPacket, QuicError, VarInt}
 {% if flag?(:iyi_quic_open_count) %}
@@ -33,16 +79,22 @@ class QuicBellWaiter
   end
 end
 
+# Single-unit wakeup primitive for coordinating QUIC event loops and waiting
+# tasks.
 pub class QuicBell
   def initialize
     @waiters = [] of QuicBellWaiter
     @pending = false
   end
 
+  # Wakes one currently waiting task, or latches a pending wakeup if none is
+  # waiting.
   def ring : Nil
     signal_waiters(false)
   end
 
+  # Wakes every currently waiting task, or latches a pending wakeup if none
+  # receives the signal.
   def ring_all : Nil
     signal_waiters(true)
   end
@@ -67,6 +119,13 @@ pub class QuicBell
     @pending = true unless delivered
   end
 
+  # Waits until this bell is rung, optionally timing out after *ms*
+  # milliseconds.
+  #
+  # Returns true immediately if a wakeup was already pending or arrives
+  # before *ms* elapses, false on timeout, or `Cancelled` if the waiting task
+  # is cancelled. Preserves a wakeup if this waiter was signalled concurrently
+  # with timeout or cancellation.
   def wait(ms : Int32? = nil) : Bool | Cancelled
     if @pending
       @pending = false
@@ -99,6 +158,7 @@ pub class QuicBell
   end
 end
 
+# Lifecycle state of a `QuicCore` connection.
 pub enum QuicState
   Handshaking
   Established
@@ -107,23 +167,44 @@ pub enum QuicState
   Closed
 end
 
+# Configuration defaults, flow-control limits and policy ceilings for a QUIC
+# connection.
 pub class QuicSettings
+  # Advertised local idle timeout in milliseconds (default 30000); 0 leaves
+  # the timeout to the peer, disabling it only if both are 0. The effective
+  # timeout is the smaller nonzero limit, floored at three PTOs.
   property idle_timeout_ms : UInt64 = 30000_u64
+  # TLS handshake timeout in milliseconds; defaults to 10000.
   property handshake_timeout_ms : Int32 = 10000
+  # Initial connection-level receive flow-control limit in bytes; defaults to
+  # 1048576.
   property max_data : UInt64 = 1048576_u64
+  # Initial per-stream receive flow-control limit in bytes for bidirectional
+  # and unidirectional streams; defaults to 262144.
   property max_stream_data : UInt64 = 262144_u64
+  # Initial limit on peer-initiated bidirectional streams; defaults to 100.
   property max_streams_bidi : UInt64 = 100_u64
+  # Initial limit on peer-initiated unidirectional streams; defaults to 16.
   property max_streams_uni : UInt64 = 16_u64
+  # Upper bound in milliseconds on the `Closing` and `Draining` linger window
+  # (capped at three PTOs, or 0 when non-positive); defaults to 1000.
   property close_linger_ms : Int32 = 1000
+  # Maximum concurrent connections accepted by a server endpoint using these
+  # settings; defaults to 128.
   property max_connections : Int32 = 128
   # Optional ceilings for tests and stricter local policy. Values above the
   # negotiated cipher's RFC limit never raise that limit.
   property aead_seal_limit : UInt64? = nil
+  # Optional cap on failed packet authentications across packet spaces;
+  # reaching the effective limit closes immediately with
+  # `QuicError::AEAD_LIMIT_REACHED` without sending a close packet. Values
+  # above the negotiated cipher's limit never raise that limit.
   property aead_failed_open_limit : UInt64? = nil
 
   def initialize
   end
 
+  # Returns a copy of these settings with all fields preserved.
   def dup : QuicSettings
     copy = QuicSettings.new
     copy.idle_timeout_ms = @idle_timeout_ms
@@ -140,36 +221,78 @@ pub class QuicSettings
   end
 end
 
+# Reason and provenance recorded when a connection enters `Closing`,
+# `Draining` or `Closed`.
 pub struct QuicCloseInfo
+  # QUIC transport or application error code associated with the close.
   getter code : UInt64
+  # Received transport closes retain the wire frame type, including 0 when no
+  # triggering frame was supplied. Locally recorded closes without a frame
+  # and application or idle closes use nil.
   getter frame_type : UInt64?
+  # Human-readable close reason phrase, empty when none was given.
   getter reason : String
+  # Whether the close is an application close rather than a transport close.
   getter application : Bool
+  # Whether the peer initiated the close (including Version Negotiation
+  # refusal).
   getter remote : Bool
+  # Whether the connection closed because its idle timeout expired.
   getter idle : Bool
 
+  # Creates a close descriptor with *code*, *frame_type*, *reason*,
+  # *application*, *remote* and *idle* metadata.
   def initialize(@code : UInt64, @frame_type : UInt64?, @reason : String, @application : Bool, @remote : Bool, @idle : Bool)
   end
 end
 
+# Per-connection counters and recovery snapshots updated by `QuicCore`.
 pub class QuicStats
+  # Total UDP datagrams emitted by `QuicCore#transmit`.
   property datagrams_sent : UInt64 = 0_u64
+  # Total UDP datagrams accepted from the pinned peer by `QuicCore#receive`.
   property datagrams_received : UInt64 = 0_u64
+  # Total sent packets declared lost by recovery.
   property packets_lost : UInt64 = 0_u64
+  # Total PTO timeout probe events triggered during `QuicCore#service`.
   property pto_count : UInt64 = 0_u64
+  # CRYPTO payload lengths in lost packets and CRYPTO bytes sent while probes
+  # are pending.
   property crypto_retransmit_bytes : UInt64 = 0_u64
+  # STREAM payload lengths in lost packets for known, non-retired streams.
   property stream_retransmit_bytes : UInt64 = 0_u64
+  # Inbound packets buffered in memory awaiting read keys.
   property keyless_buffered : UInt64 = 0_u64
+  # Incoming packets dropped because read keys are unavailable and keyless
+  # hold limits prevent buffering them.
   property keyless_dropped : UInt64 = 0_u64
+  # Inbound datagrams or packets dropped for peer mismatch, invalid headers,
+  # unsupported versions or 0-RTT, short server Initials, CID mismatch,
+  # uncoded packet-open failures (including the failure reaching the
+  # authentication limit), or packet numbers rejected by ACK tracking
+  # (duplicates, above `VarInt::MAX`, below the retention floor, or past
+  # the 64-range limit).
   property inbound_dropped : UInt64 = 0_u64
+  # Total packet bytes transmitted before the peer address was validated.
   property unvalidated_sent : UInt64 = 0_u64
+  # Total datagram bytes received before the peer address was validated.
   property unvalidated_received : UInt64 = 0_u64
+  # Total `DATA_BLOCKED`, `STREAM_DATA_BLOCKED` and `STREAMS_BLOCKED` frames
+  # sent.
   property blocked_frames_sent : UInt64 = 0_u64
+  # Total valid Retry packets processed by a client connection.
   property retry_received : UInt64 = 0_u64
+  # Total post-handshake CRYPTO bytes delivered to TLS while `Established`.
   property post_handshake_crypto_bytes : UInt64 = 0_u64
+  # Total 1-RTT write key rotations (both local and peer-triggered).
   property key_updates : UInt64 = 0_u64
+  # Total packets sent carrying a `CONNECTION_CLOSE` frame.
   property close_frames_sent : UInt64 = 0_u64
+  # Smoothed RTT snapshot in microseconds, refreshed when `service` reaches
+  # its recovery update (not on early closure or idle-timeout returns).
   property smoothed_rtt_us : Int64 = 0_i64
+  # Congestion window snapshot in bytes, refreshed when `service` reaches its
+  # recovery update (not on early closure or idle-timeout returns).
   property cwnd : Int64 = 0_i64
 
   def initialize
@@ -294,19 +417,37 @@ class HeldPacket
   end
 end
 
+# QUIC v1 connection state machine handling Initial, Handshake and 1-RTT
+# packet spaces, TLS handshake coordination, streams, recovery and key
+# updates.
 pub class QuicCore
   CID_LENGTH       =     8
   MAX_DATAGRAM     =  1200
   MAX_HELD_PACKETS =    16
   MAX_HELD_BYTES   = 32768
 
+  # Current connection lifecycle state.
   getter state : QuicState
+  # Close descriptor once the connection enters `Closing`, `Draining` or
+  # `Closed`, or nil while active.
   getter close_info : QuicCloseInfo?
+  # Cumulative connection counters and recovery snapshots.
   getter stats : QuicStats
+  # Pinned peer host address string.
   getter peer_host : String
+  # Pinned peer UDP port.
   getter peer_port : Int32
+  # Wakeup bell rung when `state` changes during handshake completion,
+  # closing, draining or final closure.
   getter state_bell : QuicBell
+  # Wakeup bell rung on processed `STREAM` and `RESET_STREAM` frames and on
+  # connection shutdown; recheck `accept_stream` after a wakeup. Some control
+  # frames can queue a peer stream without ringing it, and existing-stream
+  # `STREAM` frames can ring it without queueing a new stream.
   getter accept_bell : QuicBell
+  # Wakeup bell rung on incoming `MAX_STREAMS` frames and on connection
+  # shutdown; retry `open_stream` after a wakeup. A wakeup does not guarantee
+  # that the stream limit increased.
   getter open_bell : QuicBell
 
   @tls : TlsConnection?
@@ -329,6 +470,13 @@ pub class QuicCore
     @test_stream_packets = [] of Array(UInt8)
   {% end %}
 
+  # Creates a low-level connection core using a copy of *settings*, role
+  # *server*, connection IDs *original_cid*, *local_cid* and *peer_cid*,
+  # pinned peer *peer_host*:*peer_port*, driver bell *wake* and initial
+  # monotonic timestamp *now* nanoseconds.
+  #
+  # Initial packet keys and TLS are not attached by this constructor; callers
+  # normally use `QuicCore.client` or `QuicCore.server`.
   def initialize(settings : QuicSettings, @server : Bool, @original_cid : Array(UInt8), @local_cid : Array(UInt8), @peer_cid : Array(UInt8), @peer_host : String, @peer_port : Int32, @wake : QuicBell, now : Int64)
     @settings = settings.dup
     @initial = CryptoSpace.new(Space::Initial)
@@ -399,6 +547,13 @@ pub class QuicCore
     @key_update_probe = false
   end
 
+  # Creates a client `QuicCore`, derives Initial keys, encodes transport
+  # parameters and attaches a `TlsClient` for *server_name*:*port* using *tls*.
+  #
+  # Requires a non-empty `alpn` list on *tls*. Pins peer traffic to
+  # *address*:*port*, rings *wake* on state and outbound changes, and anchors
+  # initial clocks at *now* nanoseconds. Returns `QuicError` if Initial key
+  # derivation, parameter encoding or TLS setup fails.
   def self.client(settings : QuicSettings, tls : TlsConfig, address : String, server_name : String, port : Int32, wake : QuicBell, now : Int64) : QuicCore | QuicError
     original = Random::Secure.random_bytes(CID_LENGTH)
     local = Random::Secure.random_bytes(CID_LENGTH)
@@ -413,6 +568,14 @@ pub class QuicCore
     core
   end
 
+  # Creates a server `QuicCore` from the client's *first* Initial header,
+  # pinning peer traffic to *host*:*port* and attaching a `TlsServer` using
+  # *tls*.
+  #
+  # Rings *wake* on state and outbound changes, and anchors initial clocks at
+  # *now* nanoseconds. Returns `QuicError` if *first* is not a QUIC v1 Initial
+  # packet, its `dcid` is shorter than 8 bytes, Initial key derivation or
+  # parameter encoding fails, or TLS server creation fails.
   def self.server(settings : QuicSettings, tls : TlsServerConfig | TlsFrozenServerConfig, first : PacketHeader, host : String, port : Int32, wake : QuicBell, now : Int64) : QuicCore | QuicError
     return QuicError.new("first packet is not a QUIC v1 Initial", QuicError::PROTOCOL_VIOLATION) unless first.type == PacketType::Initial && first.version == 1_u32
     return QuicError.new("Initial destination connection ID is too short", QuicError::PROTOCOL_VIOLATION) if first.dcid.size < 8
@@ -428,10 +591,17 @@ pub class QuicCore
     core
   end
 
+  # Attaches *connection* as the TLS handshake driver used by `run_tls` and
+  # `service`.
   def attach_tls(connection : TlsConnection) : Nil
     @tls = connection
   end
 
+  # Derives and installs Initial read and write packet keys for destination
+  # connection ID *dcid*.
+  #
+  # Returns `QuicError` if *dcid* is invalid (for example longer than 20
+  # bytes) or key derivation fails.
   def prepare_initial(dcid : Array(UInt8)) : QuicError?
     read = PacketKeys.initial(dcid, @server)
     return read if read.is_a?(QuicError)
@@ -442,6 +612,8 @@ pub class QuicCore
     nil
   end
 
+  # Encodes local QUIC transport parameters from `settings` and local
+  # connection IDs, returning `QuicError` if validation fails.
   def parameters : Array(UInt8) | QuicError
     params = TransportParameters.new
     params.initial_source_connection_id = @local_cid
@@ -458,6 +630,12 @@ pub class QuicCore
     params.encode
   end
 
+  # Decodes the peer's provisional transport parameters from *bytes*,
+  # validates fields and connection IDs, and initialises streams and
+  # ACK-delay settings.
+  #
+  # TLS authenticates the handshake separately. Returns a `TlsError` carrying
+  # `QuicError::TRANSPORT_PARAMETER_ERROR` if decoding or validation fails.
   def peer_parameters(bytes : Array(UInt8)) : TlsError?
     peer = TransportParameters.decode(bytes, !@server)
     return TlsError.new(peer.message, nil, false, false, nil, QuicError::TRANSPORT_PARAMETER_ERROR) if peer.is_a?(QuicError)
@@ -473,16 +651,23 @@ pub class QuicCore
     nil
   end
 
+  # Returns the ALPN protocol negotiated by the attached TLS connection, or
+  # nil if no TLS connection is attached or no protocol was chosen.
   def alpn_protocol : String?
     tls = @tls
     tls ? tls.alpn_protocol : nil
   end
 
+  # Returns the peer's certificate chain from the attached TLS connection, or
+  # an empty array when unavailable.
   def peer_certificates : Array(Certificate)
     tls = @tls
     tls ? tls.peer_certificates : [] of Certificate
   end
 
+  # Returns the active local connection IDs for packet dispatch
+  # (`[local_cid, original_cid]` on a server before Initial keys are
+  # discarded, otherwise `[local_cid]`).
   def local_cids : Array(Array(UInt8))
     if @server && !@initial.discarded
       [@local_cid, @original_cid]
@@ -491,6 +676,8 @@ pub class QuicCore
     end
   end
 
+  # Returns whether packet keys and recovery state for *space* have been
+  # discarded.
   def discarded?(space : Space) : Bool
     crypto(space).discarded
   end
@@ -507,11 +694,17 @@ pub class QuicCore
     requested && requested < limit ? requested : limit
   end
 
+  # Returns the active 1-RTT packet confidentiality seal limit (minimum of
+  # the negotiated cipher's limit and `settings.aead_seal_limit`), or nil
+  # before 1-RTT write keys exist.
   def effective_aead_seal_limit : UInt64?
     keys = @application.write_keys
     keys ? seal_limit(keys) : nil
   end
 
+  # Returns the 1-RTT failed-decryption integrity limit (minimum of the
+  # negotiated 1-RTT read cipher's limit and
+  # `settings.aead_failed_open_limit`), or nil before 1-RTT read keys exist.
   def effective_aead_failed_open_limit : UInt64?
     keys = @application.read_keys
     keys ? failed_open_limit(keys) : nil
@@ -572,7 +765,11 @@ pub class QuicCore
     end
   {% end %}
 
-  # Start a new write phase only after confirmation and an ACK in this phase.
+  # Initiates a 1-RTT key update, rotating write keys and toggling the
+  # key-phase bit.
+  #
+  # Start a new write phase only after confirmation and an ACK in this phase;
+  # returns `QuicError` otherwise or if key derivation fails.
   def request_key_update : QuicError?
     return QuicError.new("QUIC handshake is not confirmed") unless @confirmed && @state == QuicState::Established
     return QuicError.new("current QUIC key phase is not acknowledged") unless @write_phase_acked
@@ -595,6 +792,13 @@ pub class QuicCore
     nil
   end
 
+  # Returns the wakeup bell for stream *id*, creating one if absent, or the
+  # shared retired-stream bell once the stream is retired.
+  #
+  # Note that the shared retired-stream bell is only rung when
+  # `end_stream_notifications` runs (or when the connection closes); callers
+  # checking whether a stream has already retired should use `notify_stream`
+  # or `stream_retired?`.
   def stream_bell(id : UInt64) : QuicBell
     return @retired_stream_bell if stream_retired?(id)
     bell = @stream_bells[id]?
@@ -605,9 +809,10 @@ pub class QuicCore
     bell
   end
 
-  # A bell registered on a stream rings on the stream's next lifecycle event.
-  # It rings at once, without registering, once the connection has ended or
-  # the stream has been released: no later event can reach it.
+  # Registers *bell* for a known, non-retired stream *id* on an active
+  # connection; otherwise rings *bell* immediately without registering.
+  #
+  # Registered bells ring on the stream's next lifecycle event or on shutdown.
   def notify_stream(id : UInt64, bell : QuicBell) : Nil
     table = @stream_table
     record = table ? table.stream(id) : nil
@@ -630,36 +835,48 @@ pub class QuicCore
     watchers.each { |bell| bell.ring_all } if watchers
   end
 
+  # Rings all registered stream watcher bells and the shared retired-stream
+  # bell, then clears all watcher registrations.
   def end_stream_notifications : Nil
     @stream_watchers.each { |id, watchers| watchers.each { |bell| bell.ring_all } }
     @retired_stream_bell.ring_all
     @stream_watchers.clear
   end
 
+  # Returns the peer's initial unidirectional stream limit from its transport
+  # parameters, or 0 before peer parameters are decoded.
   def peer_max_streams_uni : UInt64
     parameters = @peer_parameters
     parameters ? parameters.initial_max_streams_uni : 0_u64
   end
 
+  # Returns the application error code from a peer's `RESET_STREAM` frame on
+  # stream *id*, or nil if not reset by the peer or unknown.
   def peer_reset_code(id : UInt64) : UInt64?
     table = @stream_table
     record = table ? table.stream(id) : nil
     record ? record.reset_code : nil
   end
 
+  # Returns the application error code from a peer's `STOP_SENDING` frame on
+  # stream *id*, or nil if not requested by the peer or unknown.
   def peer_stop_code(id : UInt64) : UInt64?
     table = @stream_table
     record = table ? table.stream(id) : nil
     record ? record.stop_code : nil
   end
 
+  # Returns whether stream *id* exists in the stream table and has been
+  # retired.
   def stream_retired?(id : UInt64) : Bool
     table = @stream_table
     record = table ? table.stream(id) : nil
     !!(record && record.retired)
   end
 
-  # A reset or an acknowledged FIN leaves no application bytes outstanding.
+  # Returns whether all queued bytes on stream *id* are accounted for and any
+  # requested FIN is acknowledged, or whether the send buffer was abandoned
+  # by a reset; returns `QuicError` if unknown or not sendable.
   def stream_send_drained?(id : UInt64) : Bool | QuicError
     table = @stream_table
     record = table ? table.stream(id) : nil
@@ -667,6 +884,12 @@ pub class QuicCore
     record.send.drained?
   end
 
+  # Returns whether stream *id*'s local send state is acknowledged; returns
+  # `QuicError` if unknown or not sendable.
+  #
+  # For a locally reset stream, returns whether `RESET_STREAM` was
+  # acknowledged; otherwise returns whether all queued bytes and any
+  # requested FIN have been acknowledged.
   def stream_send_acknowledged?(id : UInt64) : Bool | QuicError
     table = @stream_table
     record = table ? table.stream(id) : nil
@@ -705,6 +928,8 @@ pub class QuicCore
     @stream_previous.delete(id)
   end
 
+  # Pops and returns the oldest retired stream ID from the released queue, or
+  # nil when none is waiting.
   def take_released_stream : UInt64?
     return nil if @released_streams.empty?
     @released_streams.shift
@@ -764,6 +989,13 @@ pub class QuicCore
     info ? QuicError.new(info.reason, info.code) : QuicError.new("QUIC connection is not established")
   end
 
+  # Opens a local bidirectional (*bidi* true) or unidirectional (*bidi* false)
+  # stream, returning its stream ID, nil if the peer stream limit is
+  # exhausted, or `QuicError` if not `Established`.
+  #
+  # When blocked by the peer's stream limit, returns nil and queues
+  # `STREAMS_BLOCKED` unless that stream type's current limit has already been
+  # reported or queued.
   def open_stream(bidi : Bool) : UInt64 | QuicError | Nil
     return stream_error unless @state == QuicState::Established
     table = @stream_table
@@ -777,6 +1009,12 @@ pub class QuicCore
     id
   end
 
+  # Accepts the next peer-initiated stream ID, returning nil if none is
+  # waiting, or `QuicError` if not `Established`.
+  #
+  # A peer stream that already retired before acceptance (such as a reset
+  # unidirectional stream) is still returned by ID without re-registering it
+  # for round-robin writes.
   def accept_stream : UInt64 | QuicError | Nil
     return stream_error unless @state == QuicState::Established
     table = @stream_table
@@ -786,6 +1024,14 @@ pub class QuicCore
     id
   end
 
+  # Appends up to `bytes.size` bytes from *bytes* to the send buffer of stream
+  # *id*, returning the byte count written or `QuicError`.
+  #
+  # Returns 0 without error if the send buffer is full or already
+  # finishing. Returns `QuicError` if the connection is not `Established` or
+  # the stream cannot send (`STREAM_STATE_ERROR`); a locally reset send side,
+  # including one reset in response to `STOP_SENDING`, returns
+  # `STREAM_STATE_ERROR` (use `peer_stop_code` to retrieve the peer's code).
   def write(id : UInt64, bytes : Bytes) : Int32 | QuicError
     return stream_error unless @state == QuicState::Established
     table = @stream_table
@@ -801,6 +1047,8 @@ pub class QuicCore
     count
   end
 
+  # Marks the send side of stream *id* as finished (queueing a FIN once
+  # buffered bytes are sent), returning `QuicError` on failure.
   def finish(id : UInt64) : QuicError?
     return stream_error unless @state == QuicState::Established
     table = @stream_table
@@ -814,6 +1062,11 @@ pub class QuicCore
     error
   end
 
+  # Abruptly resets the send side of stream *id* with application error *code*,
+  # returning `QuicError` on failure.
+  #
+  # Returns `QuicError` if not `Established`, *code* exceeds `VarInt::MAX`
+  # (`FRAME_ENCODING_ERROR`), or the stream cannot send (`STREAM_STATE_ERROR`).
   def reset(id : UInt64, code : UInt64) : QuicError?
     return stream_error unless @state == QuicState::Established
     return QuicError.new("reset code exceeds QUIC integer", QuicError::FRAME_ENCODING_ERROR) if code > VarInt::MAX
@@ -829,6 +1082,12 @@ pub class QuicCore
     nil
   end
 
+  # Stops reading on stream *id* and queues a `STOP_SENDING` frame with
+  # application error *code*, returning `QuicError` on failure.
+  #
+  # Queues a `MAX_DATA` frame if connection flow-control credit advances, and
+  # attempts stream retirement (requiring a known, accounted receive final
+  # size and an acknowledged FIN or reset on any send side).
   def stop_sending(id : UInt64, code : UInt64) : QuicError?
     return stream_error unless @state == QuicState::Established
     return QuicError.new("stop code exceeds QUIC integer", QuicError::FRAME_ENCODING_ERROR) if code > VarInt::MAX
@@ -846,6 +1105,14 @@ pub class QuicCore
     nil
   end
 
+  # Reads up to *max* contiguous bytes from stream *id*.
+  #
+  # Returns nil when no bytes and no FIN are currently ready, an empty array
+  # when the receive final size is fully accounted for without a peer reset
+  # (including after local abandonment), or `QuicError` if not `Established`,
+  # *max* <= 0, the stream cannot receive (`STREAM_STATE_ERROR`), or the peer
+  # reset the stream (carrying the peer's reset code). Records bytes
+  # consumed, queues credit increases when due and attempts retirement.
   def read(id : UInt64, max : Int32) : Array(UInt8) | QuicError | Nil
     return stream_error unless @state == QuicState::Established
     return QuicError.new("stream read size must be positive") if max <= 0
@@ -903,6 +1170,13 @@ pub class QuicCore
     nil
   end
 
+  # Queues outgoing TLS handshake *bytes* into the CRYPTO send buffer for
+  # encryption level *at*, ringing the driver bell.
+  #
+  # Returns `TlsError` if *at* is unsupported (such as `ZeroRtt`) or the
+  # space's keys were discarded. If the full input does not fit, returns
+  # `CRYPTO_BUFFER_EXCEEDED`; a prefix may already be queued, and the driver
+  # bell is rung only on success.
   def tls_send(at : TlsQuicLevel, bytes : Array(UInt8)) : TlsError?
     buffer = level(at)
     return TlsError.new("unsupported QUIC CRYPTO level", nil, false, false, nil, QuicError::INTERNAL_ERROR) unless buffer
@@ -912,6 +1186,12 @@ pub class QuicCore
     nil
   end
 
+  # Waits for and returns up to 65536 incoming CRYPTO bytes at encryption level
+  # *at*, timing out after *left_ms* milliseconds when non-nil.
+  #
+  # Returns available contiguous bytes first. When none are ready, returns
+  # `TlsError` on close, timeout or cancellation; an unsupported level always
+  # returns `TlsError`.
   def tls_receive(at : TlsQuicLevel, left_ms : Int32?) : Array(UInt8) | TlsError
     buffer = level(at)
     return TlsError.new("unsupported QUIC CRYPTO level", nil, false, false, nil, QuicError::INTERNAL_ERROR) unless buffer
@@ -937,6 +1217,12 @@ pub class QuicCore
     end
   end
 
+  # Installs read or write packet keys derived from *secret* and cipher *suite*
+  # for encryption level *at*, and rings the driver bell.
+  #
+  # When *write* is false at `TlsQuicLevel::OneRtt`, also prepares the
+  # stand-in and next-phase read keys. Fails the connection with
+  # `QuicError::INTERNAL_ERROR` if *at* is unsupported or key derivation fails.
   def tls_secret(at : TlsQuicLevel, write : Bool, suite : Int32, secret : Array(UInt8)) : Nil
     buffer = level(at)
     unless buffer
@@ -978,6 +1264,13 @@ pub class QuicCore
     @wake.ring
   end
 
+  # Runs the attached TLS handshake until completion or failure, transitioning
+  # `state` to `Established` or `Closing` and ringing `state_bell` and the
+  # driver bell.
+  #
+  # On a server, establishing the connection also confirms the handshake,
+  # queues `HANDSHAKE_DONE` and discards the Handshake packet space. Does
+  # nothing if no TLS connection is attached.
   def run_tls : Nil
     tls = @tls
     return unless tls
@@ -1020,6 +1313,16 @@ pub class QuicCore
     @wake.ring
   end
 
+  # Initiates a local connection close with *code* and *reason*, recording
+  # *application* in `close_info`.
+  #
+  # Transitions `state` from `Handshaking` or `Established` to `Closing`,
+  # schedules a close-send attempt and wakes all stream, state, TLS and
+  # driver bells. Sends an application close with *code* and *reason* only in
+  # confirmed 1-RTT, and otherwise sends `APPLICATION_ERROR` as a transport
+  # close with an empty reason; supply a QUIC varint error code to encode a
+  # close frame, as larger values are recorded locally without being sent.
+  # Does nothing if already closing, draining or closed.
   def close(code : UInt64, reason : String, application : Bool) : Nil
     return unless @state == QuicState::Handshaking || @state == QuicState::Established
     @close_info = QuicCloseInfo.new(code, nil, reason, application, false, false)
@@ -1053,6 +1356,13 @@ pub class QuicCore
     now > max - duration ? max : now + duration
   end
 
+  # Processes an inbound UDP *datagram* from *host*:*port* at monotonic
+  # timestamp *now* nanoseconds.
+  #
+  # Updates `stats`, ignores traffic while `Draining` or `Closed`, drops
+  # datagrams not from the pinned peer, re-arms `CONNECTION_CLOSE` pacing
+  # while `Closing`, and decodes coalesced QUIC packets, CRYPTO and stream
+  # frames, ACKs, Version Negotiation and Retry.
   def receive(datagram : Bytes, host : String, port : Int32, now : Int64) : Nil
     @now = now
     return if @state == QuicState::Closed || @state == QuicState::Draining
@@ -1534,6 +1844,14 @@ pub class QuicCore
     end
   end
 
+  # Advances connection timers, held keyless packets, post-handshake TLS data
+  # and recovery probes at monotonic timestamp *now* nanoseconds.
+  #
+  # Transitions `Closing` or `Draining` to `Closed` once the linger deadline
+  # elapses, closes on idle timeout when active, replays buffered packets
+  # whose read keys have arrived, handles recovery deadlines and refreshes
+  # `stats.smoothed_rtt_us` and `stats.cwnd` when reaching the recovery
+  # update (not on early closure or idle-timeout returns).
   def service(now : Int64) : Nil
     expire_previous_keys(now)
     @now = now
@@ -1623,6 +1941,12 @@ pub class QuicCore
     @idle_at > 9223372036854775807_i64 - duration ? 9223372036854775807_i64 : @idle_at + duration
   end
 
+  # Returns the earliest monotonic deadline in nanoseconds at which `service`
+  # or `transmit` should run next, or nil when no timer is armed.
+  #
+  # While `Closing` or `Draining`, returns the linger close deadline; note
+  # that once `service` transitions to `Closed` after that linger expires, the
+  # expired timestamp continues to be returned here.
   def deadline : Int64?
     best = @close_at
     return best if @state == QuicState::Closed || @state == QuicState::Closing || @state == QuicState::Draining
@@ -1639,6 +1963,14 @@ pub class QuicCore
     best
   end
 
+  # Emits up to 16 pending active packets (or up to one close packet per
+  # eligible packet space when `Closing`) into *datagrams* at monotonic
+  # timestamp *now* nanoseconds.
+  #
+  # Coalesces packets within `MAX_DATAGRAM` (1200 bytes), splitting on a
+  # repeated space or after a short-header packet, and increments
+  # `stats.datagrams_sent`. Does nothing when `Draining`, `Closed` or
+  # `Closing` with no close packet pending.
   def transmit(now : Int64, datagrams : Array(Array(UInt8))) : Nil
     {% if flag?(:iyi_quic_open_count) %}
       @test_ack_only_packets.clear

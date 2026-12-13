@@ -1,50 +1,103 @@
 # HTTP alternative service field values and an in-memory cache (RFC 7838).
 #
-# Parses and formats Alt-Svc and Alt-Used, and keeps fresh h3 alternatives
-# on the origin's own host. Callers supply the clock and decide when to use
-# an alternative, verify its certificate, or clear entries on network changes.
+# ```iyi
+# import std/alt_svc::{AltSvc, AltSvcCache, AltSvcChoice, AltSvcHeader}
+#
+# header = AltSvc.parse("h3=\":443\"; ma=3600").as(AltSvcHeader)
+# header.entries[0].protocol # => "h3"
+# header.entries[0].port     # => 443
+# AltSvc.h3(8443, 600_i64)   # => "h3=\":8443\"; ma=600"
+#
+# cache = AltSvcCache.new
+# cache.update("https://example.com:443", ["h3=\":8443\"; ma=600"], 1000_i64)
+# cache.lookup("https://example.com:443", 2000_i64).as(AltSvcChoice).port # => 8443
+# ```
+#
+# The names to reach for:
+#
+# * `AltSvc`, parsing and formatting `Alt-Svc` and `Alt-Used` headers;
+# * `AltSvcHeader`, `AltSvcEntry` and `AltSvcError`, the parsed header value
+#   and parse error;
+# * `AltSvcCache` and `AltSvcChoice`, the per-origin cache of fresh `h3`
+#   alternatives with failure backoff.
+#
+# How it fails: `AltSvc.parse` returns `AltSvcError` on malformed input.
+# `AltSvc.value`, `AltSvc.h3` and `AltSvc.used` panic on invalid ports,
+# negative lifetimes, empty protocols or, in `AltSvc.value`, hosts failing
+# authority syntax and allowed-byte checks. `AltSvcCache#update` ignores
+# malformed updates, non-`h3` protocols and cross-host entries rather than
+# panicking.
+#
+# What it does not do: it does not open connections, verify certificates,
+# persist `persist=1` entries across restarts or watch for network changes.
+# Callers supply the monotonic millisecond clock (`now_ms`) and decide when to
+# use an alternative or clear cached entries.
 module std/alt_svc
 
+# One alternative service advertised inside an `Alt-Svc` header field value.
 pub struct AltSvcEntry
+  # The ALPN protocol identifier, percent-decoded from the header value.
   getter protocol : String
+  # The alternative's host name or unbracketed IP literal, or `""` when omitted.
   getter host : String
+  # The alternative's port number (`1..65535`).
   getter port : Int32
+  # The advertised freshness lifetime in seconds. `AltSvcCache#update`
+  # subtracts response age before calculating expiration.
   getter max_age : Int64
+  # Whether the header marked the alternative with `persist=1`.
   getter persist : Bool
 
+  # Creates an `Alt-Svc` entry for *protocol*, *host* and *port*, with *max_age*
+  # in seconds (default `86400`) and *persist* (default `false`).
   def initialize(@protocol : String, @host : String, @port : Int32, @max_age : Int64 = 86400_i64, @persist : Bool = false)
   end
 end
 
+# The parsed value of one `Alt-Svc` header field.
 pub struct AltSvcHeader
+  # Whether the field value was `clear`, asking to drop cached alternatives for
+  # the origin.
   getter clear : Bool
+  # The alternatives in header order. `AltSvc.parse` returns an empty list for
+  # the bare `clear` directive.
   getter entries : Array(AltSvcEntry)
 
+  # Creates a parsed `Alt-Svc` header value from *clear* and *entries*.
   def initialize(@clear : Bool, @entries : Array(AltSvcEntry))
   end
 end
 
+# An invalid `Alt-Svc` header value returned by `AltSvc.parse`.
 pub struct AltSvcError
+  # The reason parsing failed.
   getter message : String
 
+  # Creates a parse error with *message*.
   def initialize(@message : String)
   end
 
+  # Returns the error message.
   def to_s : String
     @message
   end
 end
 
 impl Error for AltSvcError
+  # Returns the error message.
   def message : String
     @message
   end
 end
 
+# One usable alternative returned by `AltSvcCache#lookup`.
 pub struct AltSvcChoice
+  # The alternative's lower-case host name or unbracketed IP literal.
   getter host : String
+  # The alternative's port number (`1..65535`).
   getter port : Int32
 
+  # Creates a cached alternative choice for *host* and *port*.
   def initialize(@host : String, @port : Int32)
   end
 end
@@ -330,15 +383,61 @@ class AltSvcParser
   end
 end
 
+# Parses and formats `Alt-Svc` and `Alt-Used` HTTP header field values.
 pub struct AltSvc
+  # Parses one `Alt-Svc` header field *value*.
+  #
+  # Returns `AltSvcHeader` with `clear: true` when *value* is `"clear"`, or
+  # with the parsed `AltSvcEntry` list in order. Missing `ma` defaults to
+  # `86400` seconds and overflowing values clamp to `Int64::MAX`; `persist`
+  # is `true` only when `persist=1` or `persist="1"`; unknown parameters are
+  # checked for syntax and ignored. Returns `AltSvcError` on empty or
+  # malformed input, including `"clear"` combined with other alternatives.
+  #
+  # ```iyi
+  # import std/alt_svc::{AltSvc, AltSvcError, AltSvcHeader}
+  #
+  # header = AltSvc.parse("h3=\":443\"; ma=60; persist=1").as(AltSvcHeader)
+  # header.entries[0].max_age                    # => 60
+  # header.entries[0].persist                    # => true
+  # AltSvc.parse("clear").as(AltSvcHeader).clear # => true
+  # AltSvc.parse("").is_a?(AltSvcError)          # => true
+  # ```
   def self.parse(value : String) : AltSvcHeader | AltSvcError
     AltSvcParser.new(value).parse
   end
 
+  # Formats an `Alt-Svc` header value advertising `h3` on the origin's own host
+  # at *port* with lifetime *max_age* in seconds (default `86400`).
+  #
+  # Panics if *port* is outside `1..65535` or *max_age* is negative.
+  #
+  # ```iyi
+  # import std/alt_svc::{AltSvc}
+  #
+  # AltSvc.h3(443)           # => "h3=\":443\"; ma=86400"
+  # AltSvc.h3(8443, 600_i64) # => "h3=\":8443\"; ma=600"
+  # ```
   def self.h3(port : Int32, max_age : Int64 = 86400_i64) : String
     value([AltSvcEntry.new("h3", "", port, max_age)])
   end
 
+  # Formats *entries* into an `Alt-Svc` header field value, or `"clear"` when
+  # *entries* is empty.
+  #
+  # Percent-encodes non-token bytes and `%` in each protocol identifier,
+  # brackets IPv6 hosts containing `:` unless already bracketed, always writes
+  # `ma=`, and adds `persist=1` when `persist` is `true`. Panics if any entry
+  # has an empty protocol, a port outside `1..65535`, a negative `max_age` or
+  # a host that fails authority structure and allowed-byte checks (bracketed
+  # hosts are not checked against the full IPv6 or IPvFuture grammar).
+  #
+  # ```iyi
+  # import std/alt_svc::{AltSvc, AltSvcEntry}
+  #
+  # AltSvc.value([] of AltSvcEntry)                                  # => "clear"
+  # AltSvc.value([AltSvcEntry.new("h3", "::1", 443, 300_i64, true)]) # => "h3=\"[::1]:443\"; ma=300; persist=1"
+  # ```
   def self.value(entries : Array(AltSvcEntry)) : String
     return "clear" if entries.empty?
     String.build do |writer|
@@ -367,6 +466,17 @@ pub struct AltSvc
     end
   end
 
+  # Formats an `Alt-Used` header field value from *host* and *port*.
+  #
+  # Brackets *host* when it contains `:` and does not start with `[`. Panics if
+  # *port* is outside `1..65535`; does not otherwise validate *host*.
+  #
+  # ```iyi
+  # import std/alt_svc::{AltSvc}
+  #
+  # AltSvc.used("example.com", 8443) # => "example.com:8443"
+  # AltSvc.used("::1", 443)          # => "[::1]:443"
+  # ```
   def self.used(host : String, port : Int32) : String
     raise "invalid Alt-Used port" if port < 1 || port > 65535
     "#{AltSvcSyntax.named_host(host)}:#{port}"
@@ -384,6 +494,22 @@ class AltSvcStored
   end
 end
 
+# In-memory cache of same-host `h3` alternatives keyed by origin.
+#
+# Holds up to `MAX_ORIGINS` (`1024`) origins and up to `MAX_ALTERNATIVES` (`8`)
+# port-distinct alternatives per origin, using caller-supplied monotonic
+# milliseconds (*now_ms*) for freshness and exponential failure backoff.
+#
+# ```iyi
+# import std/alt_svc::{AltSvcCache, AltSvcChoice}
+#
+# cache = AltSvcCache.new
+# cache.update("https://example.com:443", ["h3=\":8443\"; ma=60"], 1000_i64)
+# choice = cache.lookup("https://example.com:443", 2000_i64).as(AltSvcChoice)
+# choice.port # => 8443
+# cache.broken("https://example.com:443", choice, 2000_i64)
+# cache.lookup("https://example.com:443", 3000_i64) # => nil
+# ```
 pub class AltSvcCache
   MAX_ORIGINS      =         1024
   MAX_ALTERNATIVES =            8
@@ -393,6 +519,7 @@ pub class AltSvcCache
   @origins : Hash(String, Array(AltSvcStored))
   @order : Array(String)
 
+  # Creates an empty alternative-service cache.
   def initialize
     @origins = {} of String => Array(AltSvcStored)
     @order = [] of String
@@ -401,6 +528,19 @@ pub class AltSvcCache
   # Multiple field values are one update. Refuse a malformed update whole;
   # a clear in any field clears the origin. Preserve backoff on unchanged
   # alternatives, so a TCP fallback cannot immediately re-enable one.
+
+  # Replaces cached `h3` alternatives for *origin* from one response's `Alt-Svc`
+  # field *values* at *now_ms*.
+  #
+  # Supply *origin* in `scheme://host:port` form and bracket IPv6 literals.
+  # Subtracts *age_s* (clamped at zero) from each entry's `max_age`. Does nothing
+  # if *values* is empty, no host can be extracted from *origin*, or any element
+  # of *values* fails to parse.
+  # Removes *origin* if any value is `clear` or no fresh same-host `h3` entry
+  # qualifies. Preserves failure backoff for matching `(host, port)` entries,
+  # caps kept alternatives at `MAX_ALTERNATIVES` (`8`, unique by port), and
+  # evicts the least recently updated origin when adding past `MAX_ORIGINS`
+  # (`1024`).
   def update(origin : String, values : Array(String), now_ms : Int64, age_s : Int64 = 0_i64) : Nil
     return if values.empty?
     host = AltSvcSyntax.origin_host(origin)
@@ -453,6 +593,11 @@ pub class AltSvcCache
     @origins[origin] = kept
   end
 
+  # Returns the first fresh, unbroken alternative for *origin* at *now_ms*, or
+  # `nil` if none is eligible.
+  #
+  # Expired or backed-off entries remain cached until replaced or removed;
+  # lookups do not update eviction order.
   def lookup(origin : String, now_ms : Int64) : AltSvcChoice?
     if items = @origins[origin]?
       items.each do |item|
@@ -463,6 +608,12 @@ pub class AltSvcCache
     nil
   end
 
+  # Records a failure for *choice* on *origin* at *now_ms* with exponential
+  # backoff.
+  #
+  # Starts the cooldown at `BROKEN_MS` (5 minutes) and doubles it on repeated
+  # calls up to `BROKEN_MAX_MS` (24 hours), matched case-insensitively by host
+  # and port. Does nothing if *origin* or *choice* is not cached.
   def broken(origin : String, choice : AltSvcChoice, now_ms : Int64) : Nil
     if items = @origins[origin]?
       items.each do |item|
@@ -474,6 +625,10 @@ pub class AltSvcCache
     end
   end
 
+  # Clears the failure backoff for *choice* on *origin*.
+  #
+  # Matched case-insensitively by host and port; does nothing if *origin* or
+  # *choice* is not cached.
   def worked(origin : String, choice : AltSvcChoice) : Nil
     if items = @origins[origin]?
       items.each do |item|
@@ -485,6 +640,8 @@ pub class AltSvcCache
     end
   end
 
+  # Removes *choice* from *origin*'s cached alternatives, deleting *origin* if
+  # none remain.
   def remove(origin : String, choice : AltSvcChoice) : Nil
     if items = @origins[origin]?
       kept = [] of AltSvcStored

@@ -1,60 +1,82 @@
-# HTTP/3 (RFC 9114) over the QUIC endpoint. `Http3Server` answers std/http's
-# `Request -> Response` handlers, and `Http3Client` sends std/http requests and
-# reads their `Response`s. Frames, QPACK and message state are std/http3_session's;
-# this module owns the QUIC streams, the tasks that drive them and the bodies.
-# A connection runs on one unit, so a handler or client block that computes
-# without parking holds its connection. TLS identities and a server's lifetime
-# belong to the caller.
+# HTTP/3 (RFC 9114) over the QUIC endpoint.
 #
-# Bounds. Each figure names the setting or constant that caps it. Defaults are
-# those of Http3Settings and QuicSettings. A task is one this module spawns.
+# `Http3Server` answers `std/http` `Request -> Response` handlers, `Http3Client`
+# sends requests over one QUIC connection, and `Http3` provides one-shot
+# `https://` requests. A connection runs on one unit, so a handler or client
+# block that computes without parking holds its connection.
 #
-# Per server connection, tasks live at once: the three critical-stream pumps and
-# the watchdog, always; one per peer unidirectional stream still open, at most
-# max_streams_uni (16); two per request stream still open, the request task and
-# its handler task, at most max_streams_bidi (100). So at most
-# 4 + max_streams_uni + 2 * max_streams_bidi (220 by default). The dispatcher is
-# the connection's serving task, not one this module spawns. A client connection
-# has the same pumps, watchdog and uni tasks, one block task, and one body task
-# per request still open.
+# ```iyi compile
+# import std/http3::{Http3}
+# import std/http::{Response}
 #
-# Connections: the QUIC server serves at most max_connections (128) at once.
+# got = Http3.get("https://example.com/")
+# if got.is_a?(Response)
+#   puts got.status
+# end
+# ```
 #
-# Per request: the head is buffered up to max_field_section_size (65536), and a
-# larger head is refused with 431. A setting above the frame reader's 16 MiB
-# buffer is refused (the session raises). A body with stream_bodies false is read
-# whole into memory up to max_body (64 MiB), then 413, so a connection can hold up
-# to max_streams_bidi * max_body bytes at once, and nothing caps their sum. A body
-# with stream_bodies true is read only as the handler asks, 16384 bytes per stream
-# read; the rest waits in QUIC flow control (max_stream_data per stream, max_data
-# per connection). A response is written in DATA frames of at most 16384 bytes,
-# each accepted by the QUIC stream. The adapter copies one frame at a time,
-# but a response built as a String is in memory before it starts, and the stream's
-# send buffer belongs to quic_endpoint (the exercise saw a response park with
-# 311296 bytes in it). An exchange is registered when its request stream is
-# accepted and removed when the request ends.
+# The names to reach for:
 #
-# Per connection, the session: QPACK's dynamic table up to qpack_max_table_capacity
-# (4096) and blocked streams up to qpack_blocked_streams (16), both passed to the
-# QPACK decoder as its limits. The session also keeps per-stream tables for
-# requests. This file has no count of them, so their size is not measured here.
+# * `Http3.get` and `Http3.request`, one-shot requests over a fresh connection;
+# * `Http3Client`, reusing one connection across concurrent or sequential
+#   requests with `request`, `open`, `get`, `head`, `post`, `put` and `delete`;
+# * `Http3Server`, binding a UDP socket and serving `Request -> Response`
+#   handlers;
+# * `Http3Settings`, `Http3Stats`, `Http3Error`, `QuicSettings` and
+#   `QuicCloseInfo`, re-exported configuration, counters and error types.
 #
-# Per server: the Http3Stats counters are fixed in size. resets_sent and
-# resets_received are keyed by error bucket, so their keys are the HTTP/3 codes in
-# two ranges plus one other.
+# How it fails: request and connection calls return errors as values
+# (`Http3Error`, `HTTPError`, `QuicError`, `DnsError`, `SocketError` or
+# `Cancelled`). `Http3Server.bind`, `Http3Client.connect` and `Http3.request`
+# panic if `quic.max_streams_uni < 3` or (for `bind`) if `tls.alpn` omits
+# `"h3"`. Session initialization also panics if `max_field_section_size`
+# exceeds `16` MiB or either `qpack_max_table_capacity` or
+# `encoder_table_capacity` exceeds `2^30`.
 #
-# Not bounded:
-#   request_timeout_ms (300000), response_timeout_ms (0) and max_requests (1024)
-#   are declared in Http3Settings and read by nothing. So no request time, response
-#   time or count of requests per connection is capped beyond QUIC's stream limit.
-#   A handler's work and memory are its own; a handler that never parks holds its
-#   connection's unit. The client's calls in flight are the caller's, held back only
-#   by the stream limit: the exercise's 17th GET waits with 16 streams open.
+# Bounds (with defaults from `Http3Settings` and `QuicSettings`):
 #
-# Proof: the bounds check, built with -D h3_probe, runs 200 sequential requests on
-# one connection and reads its exchanges, tasks and retained uni streams before,
-# inside, and after them. The probe methods exist only under -D h3_probe.
+# * Per server connection, tasks live at once: the 3 critical-stream pumps and
+#   the watchdog, up to `max_streams_uni` (16) peer unidirectional stream tasks,
+#   and 2 tasks per open request stream up to `max_streams_bidi` (100), so up to
+#   `4 + max_streams_uni + 2 * max_streams_bidi` (220) tasks; a client
+#   connection keeps the same pumps, watchdog and uni tasks, one block task,
+#   and one upload task per open request.
+# * Connections: the QUIC server serves at most `max_connections` (128) at once,
+#   and rejects new server requests with `REQUEST_REJECTED` once concurrent
+#   in-flight requests reach `max_requests` (1024).
+# * Per request: `max_field_section_size` (65536) limits a `HEADERS` frame's
+#   declared payload and the decoded field section, not the total bytes
+#   buffered by the reader. The server attempts a 431 response for an
+#   oversized initial request head; the client returns `Http3Error` for an
+#   oversized response head. On the server, `header_timeout_ms` (60000) bounds
+#   head arrival and `request_timeout_ms` (300000, disabled if `<= 0`) bounds
+#   total request arrival. Once the client writes the request head,
+#   `response_timeout_ms` (0, disabled if `<= 0`) bounds the wait for a final
+#   response head.
+# * Bodies: with `stream_bodies` `false`, request bodies buffer up to `max_body`
+#   (64 MiB, clamped to `Int32::MAX`) before 413, so a connection can hold up to
+#   `max_streams_bidi * max_body` bytes; with `stream_bodies` `true`, reads take
+#   at most 16384 bytes per stream read while QUIC flow control (`max_stream_data`,
+#   `max_data`) backpressures the rest. Responses write `DATA` frames of at most
+#   16384 bytes.
+# * Per connection session: the decoder uses `qpack_max_table_capacity` (4096)
+#   and `qpack_blocked_streams` (16); the encoder has a separate
+#   `encoder_table_capacity` (4096) and obeys the peer's advertised limits.
+#   `Http3Stats` counters are fixed-size with reset maps bucketing HTTP/3
+#   codes, QPACK codes and all other codes under `OTHER_ERROR`.
+#
+# What is not bounded and what it leaves to the caller: total sequential
+# requests over a connection's lifetime are capped only by QUIC stream limits
+# and shutdown; a handler's own work and memory after the request arrives are
+# its own; and TLS identities and a server's lifecycle belong to the caller.
 module std/http3
+
+# Bounds proof notes: the bounds check, built with -D h3_probe, runs 200
+# sequential requests on one connection and reads its exchanges, tasks and
+# retained uni streams before, inside, and after them. The probe methods exist
+# only under -D h3_probe. In earlier exercises, a parked response send buffer
+# in quic_endpoint reached 311296 bytes, and a 17th concurrent client GET
+# waited while 16 streams were open.
 
 pub import std/http3_frame
 pub import std/http3_session
@@ -74,10 +96,20 @@ import std/slice::{Bytes}
 import std/uri::{URI}
 import std/time::{Time}
 
+# Re-export of `Std::Http3Session::Http3Settings` for configuring HTTP/3
+# endpoints.
 pub alias Http3Settings = Std::Http3Session::Http3Settings
+# Re-export of `Std::Http3Session::Http3Stats` for per-server and
+# per-connection HTTP/3 counters.
 pub alias Http3Stats = Std::Http3Session::Http3Stats
+# Re-export of `Std::Http3Frame::Http3Error` for HTTP/3 protocol and close
+# errors.
 pub alias Http3Error = Std::Http3Frame::Http3Error
+# Re-export of `Std::QuicCore::QuicSettings` for configuring the underlying
+# QUIC transport.
 pub alias QuicSettings = Std::QuicCore::QuicSettings
+# Re-export of `Std::QuicCore::QuicCloseInfo` describing a closed QUIC
+# connection.
 pub alias QuicCloseInfo = Std::QuicCore::QuicCloseInfo
 
 # One connection's HTTP/3 state and its tasks. The session and each stream's
@@ -995,9 +1027,19 @@ class H3Exchange
   end
 end
 
+# HTTP/3 server that accepts QUIC connections and dispatches requests to a
+# `Request -> Response` handler.
 pub class Http3Server
+  # Live counters shared by all connections served here; `peer_settings` holds
+  # the most recently decoded peer `SETTINGS`.
   getter stats : Http3Stats
 
+  # Binds a UDP socket on *host* and *port* for HTTP/3 using *tls*, *settings*
+  # and *quic*.
+  #
+  # Pass `0` for *port* to bind an ephemeral port, then read `local_port`.
+  # Returns `SocketError` if binding the socket fails. Panics if `tls.alpn`
+  # does not include `"h3"` or `quic.max_streams_uni < 3`.
   def self.bind(host : String, port : Int32, tls : TlsServerConfig | TlsFrozenServerConfig, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new) : Http3Server | SocketError
     raise "HTTP/3 requires the h3 ALPN protocol in tls.alpn" unless tls.alpn.includes?("h3")
     raise "HTTP/3 requires at least three unidirectional streams" if quic.max_streams_uni < 3_u64
@@ -1006,6 +1048,7 @@ pub class Http3Server
     Http3Server.new(server, settings)
   end
 
+  # Wraps an already-bound `QuicServer` *server* with HTTP/3 *settings*.
   def initialize(@server : QuicServer, @settings : Http3Settings)
     @stats = Http3Stats.new
     @live = Hash(Int32, H3Connection).new
@@ -1015,6 +1058,7 @@ pub class Http3Server
     @closing = false
   end
 
+  # Returns the local UDP port the server is bound to.
   def local_port : Int32
     @server.local_port
   end
@@ -1022,6 +1066,10 @@ pub class Http3Server
   # Serves up to *connections* connections, or until closed. A connection accepted
   # while stopping gets a GOAWAY first. One accepted once closing has begun is closed
   # with H3_NO_ERROR at once.
+  #
+  # Session initialization panics if `max_field_section_size` exceeds `16` MiB
+  # or either `qpack_max_table_capacity` or `encoder_table_capacity` exceeds
+  # `2^30`.
   def serve(connections : Int32? = nil, &handler : Request -> Response) : Nil | Cancelled
     @server.serve(connections: connections) do |transport|
       if @closing
@@ -1100,17 +1148,36 @@ pub class Http3Server
   {% end %}
 end
 
+# Client for one HTTP/3 connection, created by `Http3Client.connect`.
 pub class Http3Client
+  # The `:authority` pseudo-header value sent on every request on this
+  # connection.
   getter authority : String
+  # Counters and peer settings recorded for this connection.
   getter stats : Http3Stats
 
+  # Wraps an HTTP/3 *connection* as a client sending *authority* and recording
+  # counters in *stats*.
   def initialize(@connection : H3Connection, @authority : String, @stats : Http3Stats)
   end
 
-  # One connection to *host*, which the block uses inside. The addresses are
-  # tried in IyiSocket.attempt_order, one at a time. `authority`, when given, is
-  # the `:authority` of every request on the connection, verbatim, as an Alt-Svc
-  # alternative needs; the dial address, SNI and certificate checks stay on `host`.
+  # Connects to *host* on *port* over HTTP/3 and passes an `Http3Client` to the
+  # block.
+  #
+  # Resolved addresses are tried in `IyiSocket.attempt_order`, one at a time.
+  # *host* should be an unbracketed host name or IP literal. When *authority* is
+  # given, it becomes `:authority` on every request on the connection verbatim,
+  # while the dial address, SNI and certificate verification remain on *host*;
+  # otherwise `:authority` is `host` (or `host:port` when *port* is not `443`,
+  # bracketing IPv6 addresses).
+  #
+  # Returns `QuicCloseInfo` once the entered connection closes, `DnsError` if
+  # resolution fails, `QuicError` if every address fails before the session
+  # begins, or `Cancelled` if cancelled. Panics if `quic.max_streams_uni < 3`
+  # or if *authority* is invalid or names a host other than *host*. Session
+  # initialization also panics if `max_field_section_size` exceeds `16` MiB or
+  # either `qpack_max_table_capacity` or `encoder_table_capacity` exceeds
+  # `2^30`.
   def self.connect(host : String, port : Int32 = 443, tls : TlsConfig = HTTP.tls_config, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new, authority : String? = nil, &block : Http3Client -> Nil) : QuicCloseInfo | QuicError | DnsError | Cancelled
     raise "HTTP/3 requires at least three unidirectional streams" if quic.max_streams_uni < 3_u64
     if authority
@@ -1176,6 +1243,22 @@ pub class Http3Client
     last
   end
 
+  # Sends one HTTP/3 *method* request for *target* with optional *headers* and
+  # *body*, buffering the response body up to `Int32::MAX` bytes.
+  #
+  # *target* is the `:path` pseudo-header (such as `"/items?page=1"`).
+  # Connection-specific headers and `host` are stripped (`te` is kept only when
+  # `"trailers"`). For a `String` *body*, `content-length` is added when
+  # omitted for non-empty bodies or `POST`, `PUT` and `PATCH`. `CONNECT`
+  # returns `HTTPError` before a stream is opened because `:scheme` and `:path`
+  # are always sent. Does not follow redirects or decompress response bodies.
+  #
+  # Returns `Response` on success; `HTTPError` for invalid request headers, a
+  # `String` body whose size disagrees with `content-length`, a socket error
+  # reading the response body, or a response body past `Int32::MAX` bytes
+  # (status 413); `Http3Error` on streaming upload or response `content-length`
+  # mismatches and stream, connection or timeout failures; or `Cancelled` if
+  # cancelled. Use `open` to stream larger responses without buffering.
   def request(method : String, target : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "") : Response | Http3Error | HTTPError | Cancelled
     open(method, target, headers, body) do |response|
       loaded = response.load
@@ -1183,8 +1266,18 @@ pub class Http3Client
     end
   end
 
-  # One request on a new stream. The block gets the response with its body still
-  # on the stream; a block that leaves the body unread resets the stream.
+  # Sends one HTTP/3 *method* request on a new stream and yields its streaming
+  # `Response` to the block.
+  #
+  # `CONNECT` returns `HTTPError` before a request stream is opened because
+  # `:scheme` and `:path` are always sent. The block receives the response with
+  # its body still on the stream; returning before the body is read to
+  # completion resets the stream with `REQUEST_CANCELLED`. Oversized response
+  # trailers end the response body without an error. Returns the block's value
+  # on success, `HTTPError` on invalid request headers or `String` body
+  # `content-length` mismatch, `Http3Error` on streaming upload or response
+  # `content-length` failures and protocol, stream, connection or timeout
+  # failures, or `Cancelled` if cancelled.
   def open(method : String, target : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "", &block : Response -> R) : R | Http3Error | HTTPError | Cancelled forall R
     fields = request_fields(method, target, headers, body)
     return fields if fields.is_a?(HTTPError)
@@ -1236,22 +1329,32 @@ pub class Http3Client
     answer.as(R | Http3Error | HTTPError | Cancelled)
   end
 
+  # Sends a `GET` request to *target* with optional *headers* and returns the
+  # loaded `Response` or error via `request`.
   def get(target : String, headers : Hash(String, String) = {} of String => String) : Response | Http3Error | HTTPError | Cancelled
     request("GET", target, headers)
   end
 
+  # Sends a `HEAD` request to *target* with optional *headers* and returns the
+  # loaded `Response` or error via `request`.
   def head(target : String, headers : Hash(String, String) = {} of String => String) : Response | Http3Error | HTTPError | Cancelled
     request("HEAD", target, headers)
   end
 
+  # Sends a `POST` request to *target* with *body* (`String` or `IyiIO`) and
+  # optional *headers*, returning the loaded `Response` or error via `request`.
   def post(target : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Http3Error | HTTPError | Cancelled
     request("POST", target, headers, body)
   end
 
+  # Sends a `PUT` request to *target* with *body* (`String` or `IyiIO`) and
+  # optional *headers*, returning the loaded `Response` or error via `request`.
   def put(target : String, body : String | IyiIO = "", headers : Hash(String, String) = {} of String => String) : Response | Http3Error | HTTPError | Cancelled
     request("PUT", target, headers, body)
   end
 
+  # Sends a `DELETE` request to *target* with optional *headers* and returns
+  # the loaded `Response` or error via `request`.
   def delete(target : String, headers : Hash(String, String) = {} of String => String) : Response | Http3Error | HTTPError | Cancelled
     request("DELETE", target, headers)
   end
@@ -1377,9 +1480,19 @@ class H3Answer
   property result : Response | Http3Error | HTTPError | Cancelled | Nil = nil
 end
 
+# One-shot HTTP/3 client entry points over a fresh QUIC connection.
 pub struct Http3
-  # A GET or any other request to an https:// URL over HTTP/3, on a connection
-  # made for it and closed after.
+  # Sends an HTTP/3 *method* request to an `https://` *url* on a new connection
+  # and closes the connection afterwards.
+  #
+  # Returns `HTTPError` if *url* cannot be parsed, does not use `https`, names
+  # no host, fails request validation, or if no request result was recorded and
+  # `Http3Client.connect` returns `QuicCloseInfo` (regardless of close code); or
+  # `Http3Error`, `QuicError`, `DnsError` or `Cancelled` on other protocol,
+  # transport, DNS or cancellation failures. Panics if
+  # `quic.max_streams_uni < 3`, or at session start if
+  # `max_field_section_size` exceeds `16` MiB or either
+  # `qpack_max_table_capacity` or `encoder_table_capacity` exceeds `2^30`.
   def self.request(method : String, url : String, headers : Hash(String, String) = {} of String => String, body : String | IyiIO = "", tls : TlsConfig = HTTP.tls_config, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new) : Response | Http3Error | HTTPError | QuicError | DnsError | Cancelled
     uri = URI.parse?(url)
     return HTTPError.new("not a URL: #{url.inspect}") unless uri
@@ -1402,6 +1515,8 @@ pub struct Http3
     HTTPError.new("the HTTP/3 connection closed before the request was answered")
   end
 
+  # Sends a one-shot `GET` request to an `https://` *url* over a fresh HTTP/3
+  # connection via `Http3.request`.
   def self.get(url : String, headers : Hash(String, String) = {} of String => String, tls : TlsConfig = HTTP.tls_config, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new) : Response | Http3Error | HTTPError | QuicError | DnsError | Cancelled
     request("GET", url, headers, "", tls, settings, quic)
   end

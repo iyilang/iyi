@@ -1012,6 +1012,8 @@ pub class BodyReader
     reader
   end
 
+  # Registers *source* as the callback for later piece reads, each of which
+  # passes the maximum byte count to return.
   protected def on_pieces(source : Proc(Int32, String | HTTPError | Cancelled | SocketError)) : Nil
     @piece_source = source
   end
@@ -1388,10 +1390,15 @@ pub class BodySink
   @write : Proc(String, Int32 | Cancelled | SocketError)
   @accepted : Int64 = 0_i64
 
+  # A body sink that forwards each written piece to *write*.
   def initialize(&write : String -> Int32 | Cancelled | SocketError)
     @write = write
   end
 
+  # Writes *text* through the sink callback and records its accepted byte
+  # count. Answers the byte count, or the `Cancelled` or `SocketError`
+  # from the callback, or a `SocketError` if an integer result differs
+  # from `text.bytesize`.
   def write(text : String) : Int32 | Cancelled | SocketError
     got = @write.call(text)
     if got.is_a?(Int32)
@@ -6794,30 +6801,60 @@ end
 
 # The common HTTP/2 and HTTP/3 field rules, applied by HTTP/2's helpers.
 pub struct HTTPFields
+  # Why a request's *fields* are malformed, or nil: checks pseudo-header
+  # order, duplicates and method requirements (`CONNECT` needs `:authority`
+  # without `:scheme` or `:path`; others need `:scheme` and a non-empty
+  # `:path`), and applies `field_flaw` to each regular field.
   def self.request_flaw(fields : Array(Std::Hpack::HeaderField)) : String?
     H2Connection.request_flaw(fields)
   end
 
+  # The response's three-digit `:status` from *fields*, or nil when
+  # `:status` is missing, repeated, after a regular field, not three ASCII
+  # digits, accompanied by another pseudo-header, or any regular field fails
+  # `field_flaw`.
   def self.answer_status(fields : Array(Std::Hpack::HeaderField)) : Int32?
     H2Connection.answer_status(fields)
   end
 
+  # Why a regular header *field* is malformed, or nil: checks that its
+  # name is a non-empty lower-case HTTP token, not connection-specific,
+  # `te` only with `"trailers"`, and that its value holds no NUL, CR or LF
+  # and neither starts nor ends with space or horizontal tab.
   def self.field_flaw(field : Std::Hpack::HeaderField) : String?
     H2Connection.field_flaw(field)
   end
 
+  # Whether *name* (already lower-case) is one of the connection-specific
+  # fields forbidden in HTTP/2 and HTTP/3 (`connection`, `keep-alive`,
+  # `proxy-connection`, `transfer-encoding`, `upgrade`).
   def self.connection_specific?(name : String) : Bool
     H2Connection.connection_specific?(name)
   end
 
+  # Builds the HTTP/2 and HTTP/3 header list for *response*, starting with
+  # `:status`, lower-casing names, trimming outer spaces and tabs on values,
+  # splitting multi-value headers, and dropping connection-specific fields
+  # other than `transfer-encoding`. Adds `content-length` from *length* only
+  # if no such header exists, *length* is non-nil, and the status takes a
+  # body. Panics if the status is outside `100..999`, a header name or
+  # joined header value is invalid, `transfer-encoding` is set, or an
+  # existing `content-length` disagrees with *length* when *length* is
+  # non-nil, *head* is false, and the status is not `304`; separate values
+  # from `response.apart` are trimmed and emitted without additional
+  # validation.
   def self.answer_fields(response : Response, length : Int64?, head : Bool) : Array(Std::Hpack::HeaderField)
     H2Connection.answer_fields(response, length, head)
   end
 
+  # Adds *name* with *value* into *headers*, joining repeated values with
+  # `"; "` when *name* is `"cookie"` and `", "` otherwise.
   def self.join(headers : Hash(String, String), name : String, value : String) : Nil
     H2Connection.join(headers, name, value)
   end
 
+  # The value of the first field in *fields* whose name equals *name*, or
+  # nil when absent.
   def self.field(fields : Array(Std::Hpack::HeaderField), name : String) : String?
     H2Connection.field(fields, name)
   end

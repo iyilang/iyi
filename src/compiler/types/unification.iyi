@@ -111,6 +111,32 @@ pub class TypeUnification
   end
 
   def self.build_union_of(program : SemanticProgram, unique : Array(Type)) : Type
+    # A member that is itself a union is flattened, as hosted's nilable does
+    # (`types.concat type.union_types`, program.cr): making a NilableType over
+    # a union would give every value the union's own id in
+    # type_id_of_value, where the flattened union reads each object's header
+    # id (hosted type_id.cr NilableReferenceUnionType). v2d: `pb(i).as?(GB)`
+    # widened over GB's instances, then `g.crystal_type_id`.
+    flat = [] of Type
+    changed = true
+    while changed
+      changed = false
+      flat = [] of Type
+      unique.each do |t|
+        if t.is_a?(UnionType)
+          changed = true
+          t.as(UnionType).union_types.each { |member| flat << member }
+        else
+          flat << t
+        end
+      end
+      unique = flat
+    end
+    deduped = [] of Type
+    unique.each do |t|
+      deduped << t unless deduped.any? { |kept| kept.full_name == t.full_name }
+    end
+    unique = deduped
     non_nil = [] of Type
     has_nil = false
     i = 0

@@ -1,0 +1,21 @@
+# A generic owner declaring `@b : Box(U)` takes a bare generic parameter assignment, as
+# hosted's does.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder(U)
+  @b : Box(U)
+
+  def initialize(b : Box)
+    @b = b
+  end
+
+  def talk : String
+    @b.val
+  end
+end
+
+puts Holder(Int32).new(Box(Int32).new).talk

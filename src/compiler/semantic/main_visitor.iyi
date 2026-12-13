@@ -7189,14 +7189,140 @@ pub class MainVisitor < TypeNodeHost
 
   # The ivar (or class variable) `stmt` assigns the parameter `name` to, as written by the parser for
   # an `@ivar : T` parameter and as a user writes it (`@ivar = param`): the variable's name, or nil.
+  # A parenthesized value (`@ivar = (param)`) is the same assignment: the parser wraps it in a
+  # one-expression `Expressions`.
   def param_ivar_assign?(stmt : ASTNode, name : String) : String?
     return nil unless stmt.is_a?(Assign)
     asgn = stmt.as(Assign)
-    return nil unless asgn.value.is_a?(Var) && asgn.value.as(Var).name == name
+    value = asgn.value
+    if value.is_a?(Expressions)
+      exps = value.as(Expressions).expressions
+      value = exps[0] if exps.size == 1
+    end
+    return nil unless value.is_a?(Var) && value.as(Var).name == name
     target = asgn.target
     return "@#{name}" if target.is_a?(InstanceVar) && target.as(InstanceVar).name == "@#{name}"
     return "@@#{name}" if target.is_a?(ClassVar) && target.as(ClassVar).name == "@@#{name}"
     nil
+  end
+
+  # Whether `type` is the bare generic a guess from a bare restriction leaves behind: the generic
+  # itself (`Box(T)`, `Greet(T)`), alone or as a union member. An instantiated declaration such as
+  # `Box(U)` in a generic owner is not bare: it names a storable type. A guessed ivar's entry holds
+  # the bare type, so this tells a class-body declaration from the guess this very assignment made.
+  def bare_declared_type?(type : Type) : Bool
+    return true if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
+    if type.is_a?(UnionType)
+      type.as(UnionType).union_types.each do |member|
+        return true if bare_declared_type?(member)
+      end
+    end
+    false
+  end
+
+  # Whether every path through `stmt` assigns the variable `at_name`, from any value: the other
+  # branch of an `if` that stores a concrete parameter covers a bare parameter's branch, and the
+  # field is definitely set either way.
+  def ivar_assigned_definite?(stmt : ASTNode, at_name : String) : Bool
+    if stmt.is_a?(Assign)
+      target = stmt.as(Assign).target
+      return true if target.is_a?(InstanceVar) && target.as(InstanceVar).name == at_name
+      return true if target.is_a?(ClassVar) && target.as(ClassVar).name == at_name
+      return false
+    end
+    if stmt.is_a?(Expressions)
+      stmt.as(Expressions).expressions.each do |child|
+        return true if ivar_assigned_definite?(child, at_name)
+      end
+      return false
+    end
+    if stmt.is_a?(If)
+      node = stmt.as(If)
+      return ivar_assigned_definite?(node.then, at_name) && ivar_assigned_definite?(node.else, at_name)
+    end
+    if stmt.is_a?(Case)
+      node = stmt.as(Case)
+      return false if node.else.nil?
+      return false unless ivar_assigned_definite?(node.else.as(ASTNode), at_name)
+      node.whens.each do |when_node|
+        return false unless ivar_assigned_definite?(when_node.body, at_name)
+      end
+      return true
+    end
+    false
+  end
+
+  # The assignment `param_ivar_assign?` finds under `stmt`, nested in conditionals and loops
+  # included, as hosted's walk sees it: `[name]` when every path assigns it, `[name, "conditional"]`
+  # when only some path does (an `if`/`case` branch, a loop body, a modifier), and empty when no
+  # path does. Sequences keep scanning past a conditional hit: a later unconditional assignment in
+  # the same sequence is the definite one. Nested defs and blocks are a new scope, never scanned.
+  def param_ivar_assign_scan?(stmt : ASTNode, name : String) : Array(String)
+    if (found = param_ivar_assign?(stmt, name))
+      return [found]
+    end
+    if stmt.is_a?(Expressions)
+      conditional : String? = nil
+      stmt.as(Expressions).expressions.each do |child|
+        found = param_ivar_assign_scan?(child, name)
+        next if found.empty?
+        return found if found.size == 1
+        conditional ||= found[0]
+      end
+      return conditional ? [conditional, "conditional"] : [] of String
+    end
+    if stmt.is_a?(If)
+      node = stmt.as(If)
+      then_found = param_ivar_assign_scan?(node.then, name)
+      else_found = param_ivar_assign_scan?(node.else, name)
+      if !then_found.empty? && then_found.size == 1 && ivar_assigned_definite?(node.else, then_found[0])
+        return [then_found[0]]
+      end
+      if !else_found.empty? && else_found.size == 1 && ivar_assigned_definite?(node.then, else_found[0])
+        return [else_found[0]]
+      end
+      return [then_found[0], "conditional"] unless then_found.empty?
+      return [else_found[0], "conditional"] unless else_found.empty?
+      return [] of String
+    end
+    if stmt.is_a?(While)
+      found = param_ivar_assign_scan?(stmt.as(While).body, name)
+      return [] of String if found.empty?
+      return [found[0], "conditional"]
+    end
+    if stmt.is_a?(Until)
+      found = param_ivar_assign_scan?(stmt.as(Until).body, name)
+      return [] of String if found.empty?
+      return [found[0], "conditional"]
+    end
+    if stmt.is_a?(Case)
+      node = stmt.as(Case)
+      definite : String? = nil
+      all_definite = !node.else.nil?
+      if else_node = node.else
+        else_found = param_ivar_assign_scan?(else_node, name)
+        if else_found.size == 1
+          definite = else_found[0]
+        else
+          all_definite = false
+        end
+      end
+      when_conditional : String? = nil
+      node.whens.each do |when_node|
+        found = param_ivar_assign_scan?(when_node.body, name)
+        next if found.empty?
+        when_conditional ||= found[0]
+        if found.size == 1 && definite == found[0]
+          next
+        end
+        all_definite = false
+        definite = found[0] if definite.nil?
+      end
+      return [] of String if when_conditional.nil? && definite.nil?
+      return [definite.as(String)] if all_definite && definite
+      return [(definite || when_conditional).as(String), "conditional"]
+    end
+    [] of String
   end
 
   def type_method_body_in_file(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode?, cache_key : String?, writer_type : ModuleType, call_node : Call?, retyping : Bool) : Type?
@@ -7674,32 +7800,55 @@ pub class MainVisitor < TypeNodeHost
         end
         if bare_union_member || bare_plain
           assigned_name : String? = nil
+          conditional_assign = false
           if body_node = target_def.body
-            if body_node.is_a?(Expressions)
-              body_node.as(Expressions).expressions.each do |stmt|
-                if (found = param_ivar_assign?(stmt, param.name))
-                  assigned_name = found
-                  break
-                end
-              end
-            elsif (found = param_ivar_assign?(body_node, param.name))
-              assigned_name = found
+            found = param_ivar_assign_scan?(body_node, param.name)
+            unless found.empty?
+              assigned_name = found[0]
+              conditional_assign = found.size > 1
             end
           end
           if assigned_name
-            if (member_node = bare_union_member) && (bt = bare_union_type)
-              refuse(member_node, "can't use #{bt.to_s} in unions yet, use a more specific type")
+            owner_type : Type = rec_type
+            owner_type = owner_type.as(MetaclassType).instance_type if owner_type.is_a?(MetaclassType)
+            owner_type = owner_type.as(VirtualType).base_type if owner_type.is_a?(VirtualType)
+            # A variable the class body already declares keeps the declared type, so nothing is
+            # inferred from the bare parameter: the assignment is hosted's, and builds. A merely
+            # conditional assignment still leaves it possibly Nil on some path, which hosted
+            # refuses against the declared type (class variables and Nil-declared fields aside).
+            declared_var : MetaTypeVar? = nil
+            if assigned_name.starts_with?("@@")
+              cvar_owner : Type = owner_type
+              cvar_owner = cvar_owner.as(GenericInstanceType).generic_type if cvar_owner.is_a?(GenericInstanceType)
+              declared_var = cvar_owner.as(ModuleType).lookup_class_var?(assigned_name) if cvar_owner.is_a?(ModuleType)
             else
-              owner_type : Type = rec_type
-              owner_type = owner_type.as(MetaclassType).instance_type if owner_type.is_a?(MetaclassType)
-              owner_type = owner_type.as(VirtualType).base_type if owner_type.is_a?(VirtualType)
-              unless owner_type.is_a?(SemanticProgram)
-                if assigned_name.starts_with?("@@")
-                  owner_type = owner_type.as(GenericInstanceType).generic_type if owner_type.is_a?(GenericInstanceType)
-                  refuse(param, "can't infer the type of class variable '#{assigned_name}' of #{owner_type.full_name}")
-                else
-                  refuse(param, "can't infer the type of instance variable '#{assigned_name}' of #{owner_type.full_name}")
+              declared_var = owner_type.lookup_instance_var?(assigned_name)
+            end
+            # The assignment itself guesses an undeclared variable's entry with the bare type, so
+            # a lookup hit carrying that (or no) type is no declaration: only a concrete one skips.
+            if declared_var
+              if (guessed_type = declared_var.var_type).nil? || bare_declared_type?(guessed_type.as(Type))
+                declared_var = nil
+              end
+            end
+            if declared_var.nil?
+              if (member_node = bare_union_member) && (bt = bare_union_type)
+                refuse(member_node, "can't use #{bt.to_s} in unions yet, use a more specific type")
+              else
+                unless owner_type.is_a?(SemanticProgram)
+                  if assigned_name.starts_with?("@@")
+                    bare_owner : Type = owner_type
+                    bare_owner = bare_owner.as(GenericInstanceType).generic_type if bare_owner.is_a?(GenericInstanceType)
+                    refuse(param, "can't infer the type of class variable '#{assigned_name}' of #{bare_owner.full_name}")
+                  else
+                    refuse(param, "can't infer the type of instance variable '#{assigned_name}' of #{owner_type.full_name}")
+                  end
                 end
+              end
+            elsif conditional_assign && !assigned_name.starts_with?("@@")
+              if (declared_type = declared_var.var_type) && declared_type != @program.nil_type &&
+                 !(declared_type.is_a?(UnionType) && declared_type.as(UnionType).union_types.any? { |member| member == @program.nil_type })
+                refuse(param, "instance variable '#{assigned_name}' of #{owner_type.full_name} must be #{declared_type.to_s}, not Nil")
               end
             end
           end

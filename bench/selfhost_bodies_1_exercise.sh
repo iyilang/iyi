@@ -1102,6 +1102,12 @@ bare_ivar_at_expected() {
     "init:can't infer the type of instance variable '@b' of Holder" \
     "init_union:can't use Box(T) in unions yet, use a more specific type" \
     "init_used:can't infer the type of instance variable '@b' of Holder" \
+    "nested_if:can't infer the type of instance variable '@b' of Holder" \
+    "nested_while:can't infer the type of instance variable '@b' of Holder" \
+    "modifier:can't infer the type of instance variable '@b' of Holder" \
+    "paren:can't infer the type of instance variable '@b' of Holder" \
+    "nested_union:can't use Box(T) in unions yet, use a more specific type" \
+    "nested_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
     "struct_init:can't infer the type of instance variable '@b' of Holder"; do
     name="${row%%:*}"
     message="${row#*:}"
@@ -1119,20 +1125,24 @@ bare_ivar_at_expected() {
       return 1
     fi
   done
-  fixture="$REPO/bench/fixtures/bodies_bare_ivar_ok.iyi"
-  "$IYI" run "$(native_path "$fixture")" > "$WORK/bare_ivar_ok.hosted.out" 2> "$WORK/bare_ivar_ok.hosted.err" || { echo "INVALID PROOF: hosted did not run bodies_bare_ivar_ok" >&9; cat "$WORK/bare_ivar_ok.hosted.err" >&9; return 2; }
-  rc=0
-  "$WORK/bare_ivar_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/bare_ivar_ok.port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/bare_ivar_ok.port.out" 2> "$WORK/bare_ivar_ok.port.err" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    echo "decisive: the port refused bodies_bare_ivar_ok (exit $rc)"
-    return 1
-  fi
-  [ "$runs" = 1 ] || return 0
-  "$WORK_NATIVE/bare_ivar_ok.port$EXE" > "$WORK/bare_ivar_ok.port.run" 2>&1 || { echo "decisive: the port's bodies_bare_ivar_ok did not run"; return 1; }
-  if ! cmp -s "$WORK/bare_ivar_ok.hosted.out" "$WORK/bare_ivar_ok.port.run"; then
-    echo "decisive: bodies_bare_ivar_ok prints differently"
-    return 1
-  fi
+  local ok_name
+  for ok_name in ok declared_assign declared_shorthand declared_generic_owner declared_cvar declared_union declared_paren declared_else_both; do
+    fixture="$REPO/bench/fixtures/bodies_bare_ivar_$ok_name.iyi"
+    "$IYI" run "$(native_path "$fixture")" > "$WORK/bare_ivar_$ok_name.hosted.out" 2> "$WORK/bare_ivar_$ok_name.hosted.err" || { echo "INVALID PROOF: hosted did not run bodies_bare_ivar_$ok_name" >&9; cat "$WORK/bare_ivar_$ok_name.hosted.err" >&9; return 2; }
+    rc=0
+    "$WORK/bare_ivar_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/bare_ivar_$ok_name.port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/bare_ivar_$ok_name.port.out" 2> "$WORK/bare_ivar_$ok_name.port.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      echo "decisive: the port refused bodies_bare_ivar_$ok_name (exit $rc)"
+      return 1
+    fi
+    if [ "$runs" = 1 ]; then
+      "$WORK_NATIVE/bare_ivar_$ok_name.port$EXE" > "$WORK/bare_ivar_$ok_name.port.run" 2>&1 || { echo "decisive: the port's bodies_bare_ivar_$ok_name did not run"; return 1; }
+      if ! cmp -s "$WORK/bare_ivar_$ok_name.hosted.out" "$WORK/bare_ivar_$ok_name.port.run"; then
+        echo "decisive: bodies_bare_ivar_$ok_name prints differently"
+        return 1
+      fi
+    fi
+  done
 }
 body_prove prove_mutation "a bare generic field type is not refused" "$MAIN_VISITOR" \
   " || node.var.is_a?(InstanceVar))" \
@@ -1140,4 +1150,10 @@ body_prove prove_mutation "a bare generic field type is not refused" "$MAIN_VISI
 body_prove prove_mutation "a bare generic initialize argument is not refused" "$MAIN_VISITOR" \
   "      if restriction_node = param.restriction" \
   "      if false && (restriction_node = param.restriction)" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a bare generic assigned to an already declared ivar is refused" "$MAIN_VISITOR" \
+  "owner_type.lookup_instance_var?(assigned_name)" \
+  "nil" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a bare generic assigned only inside a conditional is not refused" "$MAIN_VISITOR" \
+  "      then_found = param_ivar_assign_scan?(node.then, name)" \
+  "      then_found = [] of String" -- bare_ivar_at_expected || status=1
 bodies_verdict

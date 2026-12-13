@@ -3,7 +3,7 @@
 # an operator at two integer types (Int32#+(Int64), Int64#+(Int32), Int64#&+(Int32), Int64#&(Int32) and UInt64#+(Int32)
 # went, Int64#&(Int64) came; bench/selfhost_inline_reach.floor says the same). Its lowered and probed counts stay 811.
 hello 980 980 801 801
-parse 5108 5108 4395 4395
+parse 5114 5114 4407 4407
 # compile_native 43559/39091 at the frozen train8 (tmac RAISE at 28a5170f7): train8's 43163/38749 plus train7 and libc-path. The
 # fmt-array-lines revert's -8/-7 (13c907ed9's literal_kind_of defs) is inside it, approved by Main.
 # 43560/39092 at t8-fix 01a60dc98 (tmac RAISE): the link's iyi-fun names add one def.
@@ -12,4 +12,6 @@ parse 5108 5108 4395 4395
 # instances hosted never emits (IR census at 1c99b876a 22,455/22,455, 0/0); approved by Main.
 # 42874/38380 at t9-batch2 2a902dc3a (tmac RAISE): genmod-virtual-call, macro-methods and group-d on t9-gapd.
 # 42879/38385, parse 5108/4395 with #321 at its train9 merge (darwin-target table, measured on Linux): the parser fix adds five defs.
-compile_native 42879 42879 38385 38385
+# 5114/4407 and 43280/38779 with #320 at its train9+#324 merge (darwin-target table, measured on Linux): #324's prelude
+# additions (Int64/UInt times/odd?/even?, String#split(String)) reach more defs from the parse and compile_native roots.
+compile_native 43280 43280 38779 38779

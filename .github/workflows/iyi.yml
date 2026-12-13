@@ -5059,11 +5059,19 @@ jobs:
   # a Windows machine before it came here; the two python gates that could
   # not start there ran `bin/iyi`, a shell script, or named a module by
   # its Windows path, and take the exe and a `/` now.
+  #
+  # Its limit is 150 minutes because the job needs 68 to about 91 on this
+  # runner image: 68, 86 and 86 on master (runs 49072892453, 48952534423 and
+  # 48870846851), and 73, 89 and over 90 on one day's pull-request runs (jobs
+  # 151167588715, 151167549655 and 151167597031). That last one was cut off
+  # by the old 90-minute limit six minutes into its final step, Sockets, which
+  # takes six to seven, with every step before it passed. The collector's
+  # gates alone take 26 to 35 minutes.
   windows-gates:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-gates') }}
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 150
     name: "The language and collector gates, on Windows"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

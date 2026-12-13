@@ -6,7 +6,10 @@
 # methods for a module the class extends (its metaclass includes it); and a generic
 # subclass's own parameter in a return type (`U | Nil` for `T | Nil`); and a generic
 # module a class extends, its parameter bound by the instance the metaclass includes
-# (`Int32 | Stop` for `T | Stop`).
+# (`Int32 | Stop` for `T | Stop`); a requirement with a free variable answered by an impl's own, written at the
+# same place (`map(x : V) : V forall V` for `map(x : U) : U forall U`, hosted iyi_free_var_stand_ins); and an
+# associated type bound to a generic impl target's parameter inside a generic return type (`Crate(T)` for
+# `Crate(Elem)`, hosted ReplacePathWithTypeVar).
 lib LibC
   fun exit(status : Int32) : NoReturn
 end
@@ -108,6 +111,38 @@ class Numbers
   def self.next : Int32 | Stop
     Stop.new
   end
+end
+
+trait Maps
+  abstract def map(x : U) : U forall U
+end
+
+struct Ints
+end
+
+impl Maps for Ints
+  def map(x : V) : V forall V
+    x
+  end
+end
+
+class Crate(T)
+end
+
+trait Holds
+  type Elem
+
+  abstract def items : Crate(Elem)
+end
+
+struct Rack(T)
+  def items : Crate(T)
+    Crate(T).new
+  end
+end
+
+impl Holds for Rack(T) forall T
+  type Elem = T
 end
 
 square = Square.new

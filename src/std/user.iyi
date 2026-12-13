@@ -1,3 +1,54 @@
+# Looks up user accounts and groups: who the program runs as, and the
+# accounts and groups the machine knows by name or by id.
+#
+# ```iyi
+# import std/user::{User, Group}
+#
+# users = User.parse("ada:x:1000:1000:Ada Lovelace,Room 4,,:/home/ada:/bin/sh\n")
+# ada = users[0]
+# ada.full_name # => "Ada Lovelace"
+# ada.home      # => "/home/ada"
+#
+# groups = Group.parse("wheel:x:10:ada,bob\nada:x:1000:\n")
+# ada.group_ids(groups) # => ["1000", "10"]
+# ```
+#
+# ```iyi compile
+# import std/user::{User, Group}
+#
+# me = User.current
+# puts "#{me.name} (#{me.id}), home #{me.home}"
+# root = User.find_by_name("root") # a User, or nil
+# wheel = Group.find_by_id("10")   # a Group, or nil
+# ```
+#
+# * `User.current`: the account this program runs as;
+# * `User.find_by_name`, `User.find_by_id`, `Group.find_by_name`,
+#   `Group.find_by_id`: lookups that answer nil for an account nobody has;
+# * `User#group_ids`: the groups a user is in, primary group first;
+# * `User.parse`, `Group.parse`: read text written as `/etc/passwd` or
+#   `/etc/group`, for a file of the caller's (a container image, a chroot).
+#
+# Ids are strings: the number in decimal on Linux and macOS (`"0"` for
+# root), a SID (`"S-1-5-21-..."`) on Windows. A name or id with no account
+# answers nil; a lookup never panics for a missing account. `full_name` is
+# the GECOS field up to its first comma.
+#
+# Platforms differ in where the answers come from:
+#
+# * Linux reads `/etc/passwd` and `/etc/group` on every lookup. Accounts
+#   that only LDAP, sssd or other NSS sources know are not found, though
+#   `getent` finds them. A file that cannot be read has no accounts.
+# * macOS asks the system's directory services.
+# * Windows answers `User.current` alone, with an empty `full_name` and
+#   `shell`; every other lookup, and `group_ids`, panics there.
+#
+# `User.current` panics only when the system has no account for the
+# process's user id and `$USER` is not set.
+
+@[Unsafe("accounts and groups are looked up through the platform's raw calls and C library lookups, or read from the account files into buffers it allocates")]
+module std/user
+
 # Users and groups: who this program runs as, and the accounts and groups
 # the machine knows by name or by number.
 #
@@ -77,9 +128,6 @@
 # to be told it cannot have one, not handed nil for an account that
 # exists.
 
-@[Unsafe("accounts and groups are looked up through the platform's raw calls and C library lookups, or read from the account files into buffers it allocates")]
-module std/user
-
 import std/int
 import std/env::{ENV}
 
@@ -135,12 +183,28 @@ pub struct User
   # The login shell; `""` where none is set, and on Windows.
   getter shell : String
 
+  # A user record from its fields, as given; nothing is looked up or
+  # checked.
+  #
+  # ```iyi
+  # import std/user::{User}
+  #
+  # User.new("ada", "1000", "1000", "Ada", "/home/ada", "/bin/sh").shell # => "/bin/sh"
+  # ```
   def initialize(@name : String, @id : String, @group_id : String, @full_name : String, @home : String, @shell : String)
   end
 
   # The user this program runs as: the real user id's account. Panics
   # only when the system has no account for that id *and* `$USER` does
-  # not name one.
+  # not name one. In that case (a container started as an unknown uid)
+  # the answer is built from the ids and `$USER` and `$HOME`, with no full
+  # name and no shell.
+  #
+  # ```iyi compile
+  # import std/user::{User}
+  #
+  # puts User.current.name
+  # ```
   @[Effect(:host)]
   def self.current : User
     {% if flag?(:win32) %}
@@ -167,7 +231,16 @@ pub struct User
     {% end %}
   end
 
-  # The account called *name*, or nil when there is none.
+  # The account called *name*, or nil when there is none. Panics on
+  # Windows.
+  #
+  # ```iyi compile
+  # import std/user::{User}
+  #
+  # if root = User.find_by_name("root")
+  #   puts root.home
+  # end
+  # ```
   def self.find_by_name(name : String) : User?
     {% if flag?(:win32) %}
       raise "User.find_by_name is not answered on Windows: the account database is netapi32's, which an iyi program does not link" if name.bytesize >= 0
@@ -194,7 +267,13 @@ pub struct User
 
   # The account whose user id is *id*, or nil when there is none or *id*
   # is not a user id. On Linux and darwin an id is compared as the number
-  # it is: `"0"` and `"00"` are both root.
+  # it is: `"0"` and `"00"` are both root. Panics on Windows.
+  #
+  # ```iyi compile
+  # import std/user::{User}
+  #
+  # puts User.find_by_id("0") ? "root exists" : "no uid 0"
+  # ```
   def self.find_by_id(id : String) : User?
     {% if flag?(:win32) %}
       raise "User.find_by_id is not answered on Windows: the account database is netapi32's, which an iyi program does not link" if id.bytesize >= 0
@@ -223,6 +302,13 @@ pub struct User
   # (`name:password:uid:gid:gecos:home:shell`), in the order it has them,
   # and without the lines a lookup skips: what the Linux lookups read, for
   # a file of the caller's - a container image's, a chroot's.
+  #
+  # ```iyi
+  # import std/user::{User}
+  #
+  # text = "root:x:0:0:root:/root:/bin/bash\n# comment\n+nis\nada:x:1000:1000::/home/ada:\n"
+  # User.parse(text).map(&.name) # => ["root", "ada"]
+  # ```
   def self.parse(text : String) : Array(User)
     users = [] of User
     text.split('\n').each do |line|
@@ -233,7 +319,14 @@ pub struct User
   end
 
   # The ids of the groups this user is in: its primary group first, then
-  # every other the system lists it in, each once.
+  # every other the system lists it in, each once. On Linux that is a
+  # fresh read of `/etc/group`; panics on Windows.
+  #
+  # ```iyi compile
+  # import std/user::{User}
+  #
+  # puts User.current.group_ids.join(" ")
+  # ```
   def group_ids : Array(String)
     {% if flag?(:win32) %}
       raise "User#group_ids is not answered on Windows: the account database is netapi32's, which an iyi program does not link" if name.bytesize >= 0
@@ -254,6 +347,14 @@ pub struct User
   # The ids of the groups out of *groups* this user is in, its primary
   # group first, each once: what `group_ids` answers on Linux, for a group
   # file the caller read and handed to `Group.parse`.
+  #
+  # ```iyi
+  # import std/user::{User, Group}
+  #
+  # ada = User.new("ada", "1000", "1000", "", "/home/ada", "")
+  # groups = Group.parse("wheel:x:10:ada,bob\naudio:x:29:bob\n")
+  # ada.group_ids(groups) # => ["1000", "10"]
+  # ```
   def group_ids(groups : Array(Group)) : Array(String)
     ids = [group_id]
     groups.each do |group|
@@ -292,10 +393,26 @@ pub struct Group
   # The names listed in the group, in the order they are listed.
   getter members : Array(String)
 
+  # A group record from its fields, as given; nothing is looked up.
+  #
+  # ```iyi
+  # import std/user::{Group}
+  #
+  # Group.new("staff", "20", ["ada"]).members # => ["ada"]
+  # ```
   def initialize(@name : String, @id : String, @members : Array(String))
   end
 
-  # The group called *name*, or nil when there is none.
+  # The group called *name*, or nil when there is none. Panics on
+  # Windows.
+  #
+  # ```iyi compile
+  # import std/user::{Group}
+  #
+  # if wheel = Group.find_by_name("wheel")
+  #   puts wheel.members.join(", ")
+  # end
+  # ```
   def self.find_by_name(name : String) : Group?
     {% if flag?(:win32) %}
       raise "Group.find_by_name is not answered on Windows: the account database is netapi32's, which an iyi program does not link" if name.bytesize >= 0
@@ -319,7 +436,14 @@ pub struct Group
   end
 
   # The group whose id is *id*, or nil when there is none or *id* is not a
-  # group id; compared as a number, as `User.find_by_id` compares.
+  # group id; compared as a number, as `User.find_by_id` compares. Panics
+  # on Windows.
+  #
+  # ```iyi compile
+  # import std/user::{Group}
+  #
+  # puts Group.find_by_id("0") ? "gid 0 exists" : "no gid 0"
+  # ```
   def self.find_by_id(id : String) : Group?
     {% if flag?(:win32) %}
       raise "Group.find_by_id is not answered on Windows: the account database is netapi32's, which an iyi program does not link" if id.bytesize >= 0
@@ -347,6 +471,14 @@ pub struct Group
   # Every group in *text*, written as `/etc/group` is
   # (`name:password:gid:member,member`), in order, without the lines a
   # lookup skips.
+  #
+  # ```iyi
+  # import std/user::{Group}
+  #
+  # groups = Group.parse("wheel:x:10:ada,,bob\nbad line\n")
+  # groups.size       # => 1
+  # groups[0].members # => ["ada", "bob"]
+  # ```
   def self.parse(text : String) : Array(Group)
     groups = [] of Group
     text.split('\n').each do |line|

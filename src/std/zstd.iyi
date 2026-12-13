@@ -1,3 +1,48 @@
+# Compresses and decompresses Zstandard data (RFC 8878), whole or a piece
+# at a time.
+#
+# ```iyi
+# import std/zstd::{Zstd, ZstdError}
+#
+# text = "zstd " * 200
+# packed = Zstd.compress(text)
+# packed.bytesize < text.bytesize             # => true
+# Zstd.decompress(packed) == text             # => true
+# Zstd.decompress("garbage").is_a?(ZstdError) # => true
+# ```
+#
+# A compressed stream is a `String` whose bytes are the stream. The names
+# to reach for:
+#
+# * `Zstd.compress`: one frame, with its content size and a checksum. It
+#   has one setting, close to the `zstd` tool's level 1; there are no
+#   levels to choose.
+# * `Zstd.decompress`: every frame of a whole string.
+# * `ZstdReader`: reads a stream a piece at a time, pulling compressed
+#   bytes from a block, for an HTTP body or a large file.
+#
+# How it fails: a stream that is corrupt, ends early, has a checksum or
+# content size that does not match, needs a dictionary, or asks for a
+# window past the limit is a `ZstdError` value, from both
+# `Zstd.decompress` and `ZstdReader#read`. Only a caller's own mistake
+# panics: a read of fewer than 1 byte, or a window limit outside 1 KiB to
+# 512 MiB.
+#
+# Memory and decompression bombs: the window a frame asks for is the
+# memory a reader keeps, and the sender chooses it, so a frame whose
+# window is larger than *max_window* (`Zstd::WINDOW_LIMIT`, 8 MiB, by
+# default) is refused before anything is allocated. `ZstdReader` keeps at
+# most two windows and a block whatever the output's size; read from it
+# and stop when you have had enough to cap the output. `Zstd.decompress`
+# has no output limit and returns the whole result.
+#
+# Reads every frame form but dictionaries, skippable frames included.
+# HTTP's `Content-Encoding: zstd` (RFC 9659) is this format. For DEFLATE,
+# gzip and zlib see std/compress.
+
+@[Unsafe("the decoder's tables and window and the encoder's hash table, sequences and output live in buffers it allocates and indexes itself, with word-sized loads and stores through cast pointers, for speed")]
+module std/zstd
+
 # Zstandard (RFC 8878), read and written in iyi; no libzstd is linked.
 # It is the third Content-Encoding HTTP names (RFC 9659) beside gzip
 # and deflate, which std/compress has.
@@ -54,28 +99,35 @@
 # decoder loads words of the stream with one unaligned little-endian
 # load, which every target iyi builds for is.
 
-@[Unsafe("the decoder's tables and window and the encoder's hash table, sequences and output live in buffers it allocates and indexes itself, with word-sized loads and stores through cast pointers, for speed")]
-module std/zstd
-
 import std/int
 import std/digest::{XXH64}
 
 # What `ZstdReader#read` and `Zstd.decompress` answer for a stream they
 # cannot read: one that is corrupt, that ends early, whose checksum or
 # content size does not match, or that asks for what this decoder does
-# not give (a dictionary, a window past the caller's limit).
+# not give (a dictionary, a window past the caller's limit). `to_s` and
+# `inspect` show `message`.
+#
+# ```iyi
+# import std/zstd::{Zstd, ZstdError}
+#
+# Zstd.decompress("not zstd").as(ZstdError).message # => "zstd: not a zstd frame (magic 20746f6e)"
+# ```
 pub struct ZstdError
   getter message : String
 
+  # An error carrying *message*.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for ZstdError
+  # The message, as `to_s` gives it.
   def message : String
     @message
   end
@@ -1266,12 +1318,23 @@ end
 # from the block, the decompressed ones go out through `read`, and memory
 # stays at the frame's window, twice over at most, and a block.
 #
-# ```
-# body = ZstdReader.new { socket_read }
-# while (piece = body.read(65536)!) != ""
-#   ...
+# ```iyi
+# import std/zstd::{Zstd, ZstdReader, ZstdError}
+#
+# chunks = [Zstd.compress("zstd " * 1000)]
+# body = ZstdReader.new { chunks.shift? }
+# total = 0
+# loop do
+#   piece = body.read(4096)
+#   break if piece.is_a?(ZstdError) || piece == ""
+#   total += piece.bytesize
 # end
+# total          # => 5000
+# body.finished? # => true
 # ```
+#
+# Stopping once the total passes a cap is how a reader bounds what an
+# untrusted stream may expand to.
 pub class ZstdReader
   @core : Decoder
 
@@ -1308,6 +1371,14 @@ pub class ZstdReader
   end
 end
 
+# Zstandard on whole strings.
+#
+# ```iyi
+# import std/zstd::{Zstd}
+#
+# Zstd.decompress(Zstd.compress("abc" * 100)) == "abc" * 100 # => true
+# Zstd.decompress(Zstd.compress(""))                         # => ""
+# ```
 pub struct Zstd
   # RFC 8878 §3.1.1.1.2 recommends decoders take windows of at least
   # 8 MB and encoders ask for no more; RFC 9659 holds HTTP's

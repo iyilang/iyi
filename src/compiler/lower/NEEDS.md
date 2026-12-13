@@ -250,9 +250,23 @@ Stage one and `iyi-compile-native` build an x86_64 Windows program with no LLVM 
 | 1 | CLOSED (local-decl): a declared local's reads after its declaration take the type of every value the scope writes to it, later writes too. Hosted binds the declaration's variable to its MetaVar (`visit(TypeDeclaration)`, `var.bind_to(meta_var)`), so `c : Int32 \| String = 1; r = g(c); c = "s"` binds `T` of `def g(x : T) forall T` to `(Int32 \| String)`, and `sizeof(T)` is 16, not 4; a value yielded or returned from such a read before the write, and a proc literal reading it, are widened with it. Hosted checks each statement when it first types it, with what the local holds there, so a refusal there stands after the widening write, and what it types after that write sees the wider type. | `src/compiler/iyi/semantic/main_visitor.cr` `visit(TypeDeclaration)`, `bindings.cr` `bind`/`propagate` | `visit(Expressions)` types the statements from the first declaration that it or a later statement writes (`declared_settle_index`, `DeclaredWrites`) in passes, as a loop body is. A declaration typed again starts its reads from every value written to the local so far (`DeclaredLocal#flow`), and the passes stop when none widens. A pass thrown away is thrown away with each instance it typed with a block and what it added to block parameters, proc literal types, storage, return, break and next values (`SettleUndo`, `sem_expr_declared_{escape,proc}`); an instance typed without a block is kept with its own writes, so a callee is typed once. A refusal the pass met before its first widening write is kept (`sem_err_local_declared_{return,first_visit,ivar}`), a later one is typed again (`sem_expr_declared_later_write`). Refused by name: locals that still widen after 32 passes (`sem_local_declared_unsettled`); a write the statements do not show before typing (a macro expanded in a def while it is typed) that widens a declaration after a read (`sem_local_declared_macro_write`). | `sem_expr_declared_{widened,escape,proc,later_write}` (typed tree), `lower_declared_local_widened` (run, exit 15) |
 | 2 | A declared recursive def whose only untyped return follows a flow-dead `unless`: in `lower_recursive_untyped_return`'s `R.bound`, `unless inner.is_a?(Err); return SplatT.new; end; return inner` (the recursive call read `Ty+`, so the flow after the `unless` is narrowed out). Hosted's bindings skip the untyped `return inner` and leave the def its body's type. | `src/compiler/iyi/semantic/bindings.cr` `type_from_dependencies` | The live untyped return makes the body untyped, so the def settles at its declared type: `R::bound<Node+, (Ty+ \| Nil)>:(Err \| Ty+)` where hosted names `:Ty+`, and `Err:type_id` is emitted. The `elsif` in `type_method_body_in_file` that settles an untyped recursive body is not the cause (`elsif false` gives the same names). | lower_core_1's hosted-names check run on that variant of the fixture (the probe is named in the comment above its `lower_recursive_untyped_return` check) |
 
-### Hosted drops a dispatch to a generic instance met twice (a hosted bug; the port refuses)
+### A type variable bound to a union, read as a value (refused by name)
 
-`bench/fixtures/pipeline_virtual_late_generic_twice.iyi`: `show(o : Base)` is typed over `Base+` while only Base exists; `K < GB(Int32)` and `GD(Int32)` (`class GD(T) < GB(T)`) are made after it.
+`def show(x : T) forall T; T.to_s; end` called with `A.class | B.class`, `Proc(Int32) | Int32` or `Int32 | String`
+(`bench/fixtures/pipeline_union_type_var_refused.iyi`):
+
+- Hosted types the path `T` as the union's metaclass, a GenericClassInstanceMetaclassType over the union
+  (`main_visitor.cr` visit(Path), `check_type_in_type_args(type).devirtualize`), so `T.to_s` is the constant string
+  `(A.class | B.class)`, and `T == x.class`, `T.name` and the like are calls on that metaclass.
+- The port has no union metaclass on this branch, so `MainVisitor#type_var_read` refuses the read by name (`not ported:
+  the type variable T bound to the union ... read as a value`). Before that refusal it typed `T` as the union itself and
+  the program died on an unreachable dispatch arm (SIGILL) or failed the IR verifier.
+- To close: once typeof-value's union metaclass (UnionType#metaclass, UnionMetaclassType) is merged, type the read as
+  `type_node_metaclass(bound)` like any other bound type and run the refused fixture as hosted's.
+
+### Hosted never looks a call on a generic class up again for an instance made under an existing one (a hosted bug; the port refuses)
+
+`bench/fixtures/pipeline_virtual_late_generic_twice.iyi`: `show(o : Base)` narrows `o` to the generic GB and types `o.name` while only Base is made; `K < GB(Int32)` made GB(Int32) when it was declared, and `GD(Int32)` (`class GD(T) < GB(T)`) is made after the call.
 
 ```iyi
 class Base
@@ -290,9 +304,11 @@ arr << GD(Int32).new
 show(arr[2])
 ```
 
-- Hosted prints `no` and then nothing: for `show(arr[2])` (a GD(Int32)) it prints neither `gd` nor `no`, so its dispatch drops the call.
-- The port refuses it: `not ported: the call name dispatched on an argument on Base+, whose subclass GD(Int32) is made after the call was typed (hosted semantic/call.cr Call#on_new_subclass)`. The new lookup over Base+ meets K twice with one def (under the generic GB and under GB(Int32)), next to GD(Int32), whose superclass GB(Int32) is K's too. Running it would print `no` then `gd`, which no hosted output matches, so the late-subclass recalculation (`recalculate_subclass_call`, `generic_sibling_arm?`) keeps refusing that shape; a class met twice without such a generic sibling (BoxKid of `pipeline_virtual_late_twice`) still runs equal to hosted.
-- Without lateness the same hosted drop happens (`3.times { show(pick(i)) }` over Base, K and GD(Int32): hosted `no k`, the port `no k gd`); that shape is not refused yet.
+- Hosted prints `no` and then nothing: for `show(arr[2])` (a GD(Int32)) it prints neither `gd` nor `no`.
+- The mechanism: `o` is typed GB (`case o when GB`; a module GB includes narrows it to `(GB(Int32)+ | GB(T))`), so `o.name` is looked up over `GB#including_types` (`call.cr` `lookup_matches_in(GenericType)`) and the call observes GB (`attach_subclass_observer`, one observed type per call). It is looked up again only when GB is notified, that is when GB itself gets a new instance (`types.cr` `GenericClassType#instantiate`). Making GD(Int32) notifies GD, GB(Int32) and Base, not GB, when GB(Int32) already exists. So the call has no arm for GD(Int32): hosted's dispatch reaches `unreachable` for it (what then runs depends on the block layout: nothing here, `gd` for `o.class.cname`, a crash elsewhere), or, narrowed by a module, the arm on `GB(Int32)+` matches GD(Int32)'s type id and runs GB's def (`no k gb`, `pipeline_virtual_generic_module_narrow`).
+- The port refuses it: `not ported: the call name on GB, whose including type GD(Int32) is made after the call was typed and after the generic class hosted's lookup observes got its last instance (...)`. The port records when each generic instance is made and when its making is done (the program's type clock), and the late-subclass recalculation (`recalculate_subclass_call`, `generic_notice_missed`) refuses a call whose observed generic class got no instance after a type the call can meet was made.
+- When GB does get a new instance after GD(Int32) (GD(String) making GB(String), `pipeline_virtual_generic_two_instances`), hosted looks the call up again and dispatches every value right (`no k gd gd`); the port runs it equal. So does a call observing a non-generic class, which every instance made under it notifies (but not one made outside it: `o.is_a?(GB) || o.is_a?(Oth)` with `Oth2 < Oth` observes Oth, the last type its lookup attached to, and misses GD(Int32), `pipeline_virtual_generic_union_virtual`, refused): a plain late dispatch over Base+ meeting the same classes (`pipeline_virtual_late_generic_plain`, and Base#name's definition probe in the fixture above) prints `gd`, `sub`, and `o.is_a?(K) || o.is_a?(GD)` observes GD, which GD(Int32) notifies.
+- Without a late subclass, `3.times { show(pick(i)) }` over Base, K and GD(Int32) (`pipeline_virtual_generic_pick`, silent hunt x7_l) is the same: `show` is typed before pick, as it is declared first, so hosted prints `no k` and the port refuses it. With GB(Int32) itself made in pick before GD(Int32) and no K, GB(Int32) is GB's new instance but GD(Int32) comes after it: hosted `no gb`, and the port refuses it too. Called only with concrete values (`show(K.new)`, `show(GD(Int32).new)`, `pipeline_virtual_generic_concrete_calls`), `show` over Base+ is typed only by its definition probe, which hosted never generates; each call has its own instance, so hosted prints `no k gd` and the port, which refuses only a site live code reaches, runs it equal.
 
 ### A private def's program instance has one name across files (a hosted bug; the port copies it)
 
@@ -319,3 +335,62 @@ end
 - Hosted prints `4` and then `9`, not `603`: the public `tag(n)` in other.iyi forwards to `*tag<Int32, Int32>:Int32`, which is the main file's private `tag`, so the PUBLIC def is the one miscompiled. Two files' private defs of one signature called with their defaults (a recursive `say(text, last = false, from = 0)` in each file) collide the same way.
 - The port names and instantiates these as hosted does, under the identical-output rule, so it prints the same. It types each file's def and each file's program instance apart, as hosted does (`MainVisitor#instance_key` names the file of each), so only the shared name is copied (`bench/fixtures/pipeline_private_default_program.iyi`, which is not run for that reason).
 - To fix in hosted first: name the program instance with its def's file as the file's instance is named (or keep the forwarded call's match owner the file's scope), then drop this copy from the port (`MainVisitor#instantiate_call_target`, `SemanticProgram#forget_private_def_scope`).
+
+### A union's metaclass (`typeof(x)` of a union value): what stays open
+
+- IR names, census only: the IR names of methods called on a union metaclass lack hosted's owner part (`^Object` / `^Union(*T)`), e.g. hosted `*(A | B)^Object::==` vs port `*(A | B)::==`. The program's output is the same.
+- Accepts invalid: an instance variable whose default is a `typeof` (`@t = typeof(1, "a")`, also `@t = typeof(1)`) builds on the port; hosted refuses it with "can't infer the type of instance variable '@t' of Holder3" (hosted type_guess_visitor.cr guesses nothing from a TypeOf).
+- Accepts invalid, already on train7: `@t : Class` holding a metaclass (`Int32`) builds on the port; hosted refuses "can't use Class as the type of instance variable '@t' of Holder". A union metaclass stored there is refused by name (`store of the union metaclass ... (hosted GenericClassInstanceMetaclassType, not ported)`).
+
+### Alias overloads: what stays open (AliasOverloadReview round 2, P3)
+
+- `lower_alias_resolved_overload` (lower_core_1's KNOWN_DIVERGED): every function is identical to hosted's, the module's
+  type-id constants for `Box(Int32)` and `Box(Foo)` are one higher. The port resolves the alias targets (`alias MB =
+  Box(Int32)` in module M names `M::Box(Int32)`) while it orders the overloads, so that instance takes its id before
+  `Box(Int32)`; hosted creates it at its first use. The program runs as hosted's (the fixture's exit status). Open.
+- A recursive union alias beside an unrelated overload is refused by name, though hosted builds it (probe b8).
+- A class that includes one generic module twice is refused when its def follows an alias def (probe d12).
+- Def order with generic subclasses: with `V11 < V1(Int32) < VB(T)` and `def f(a : VB)` / `def f(a : V11)`, hosted keeps
+  def order and prints `vb`, the port prints `v11`: `restriction_of?`'s parent walk in DeclarationOrder ranks them
+  (probe s04). Already on the base before alias-overload.
+
+### Type names: open P3 (type-names review)
+
+- `TopLevelVisitor#derive_named_tuple_name` still prints unquoted NamedTuple keys (hosted quotes a key that needs it).
+  Unreachable today: the parser rejects the type syntax that names such a key.
+
+### Two calls that reach a private type's path and still build (the port accepts what hosted refuses; open)
+
+Hosted raises `private constant A::Inn referenced` as soon as a call's restriction evaluates a path to a private type
+(restrictions.cr 923-975), and it does not try the next overload. The port does the same (`CallMatch.restriction_failure`,
+semantic/match.iyi) in two places where hosted evaluates the path and the port does not. Both shapes build on the port and
+print `U`; the base before small-groups refused them while declaring the defs (SmallGroupsReview g21, g12).
+
+```iyi
+class A
+  private class Inn
+  end
+end
+class MyArr < Array(Int32)
+end
+def f(*xs : A::Inn) : String # g21: f(1, 2)
+  "P"
+end
+def f(*xs) : String
+  "U"
+end
+def g(x : Array(A::Inn)) : String # g12: g(MyArr.new)
+  "P"
+end
+def g(x) : String
+  "U"
+end
+```
+
+- g21, a restricted splat's elements: the element restriction's lookup error (`CallMatch.attempt`, the loop over the
+  splat's arguments) is a soft `MatchAttempt.failed`. Fix: return `CallMatch.restriction_failure(...)` with the splat
+  parameter's restriction and the element's type, as the positional and named arguments do.
+- g12, a generic restriction against a subclass of one of its instances: `CallMatch.evaluates_restriction?` answers
+  true for a `Generic` only when the argument is itself an instance of that generic, where hosted's restrict walks the
+  argument's parents to the instance (`MyArr < Array(Int32)`) and evaluates the type arguments there. Fix: answer true
+  when the argument or one of its ancestors is an instance of the written generic.

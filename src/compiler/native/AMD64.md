@@ -153,6 +153,7 @@ the reference for each sequence.
 | the overflow family | add and subtract read OF or CF of the `adc` or `sbb`; multiply takes all four partial products (unsigned), or the magnitudes' product negated (signed) |
 | `sdiv` `udiv` `srem` `urem` | a call of `__iyi_native_divti3`, `udivti3`, `modti3`, `umodti3`, as aarch64 does: two i128 arguments, an i128 result |
 | `fptosi`, `fptoui` to i128 | a call of `__iyi_native_fptosi_sat_i128` or `fptoui_sat_i128` with a double in xmm0, as aarch64 does |
+| `sitofp`, `uitofp` from i128 | a call of `__iyi_native_floattidf`, `floatuntidf`, `floattisf` or `floatuntisf` (the i128 in rdi:rsi, the result in xmm0), rounded once as compiler-rt rounds; not under Win64 |
 
 An integer over 128 bits is its 64-bit words for what the hosted compiler
 does with one, as on aarch64: an extension of a value of at most 64 bits, a
@@ -351,7 +352,7 @@ Each is refused by name, with the function, and no object is written.
 | Construct | Refusal |
 |---|---|
 | an integer over 128 bits, outside the four uses above | `an i256 value is used in a way that is not lowered for x86_64: past 128 bits the native backend lowers an extension of a value of at most 64 bits, a constant, a plain load and store, and a truncation` |
-| i128: an integer-to-float conversion, a cast other than an extension or a truncation, a switch, an atomic access | `SIToFP on an i128 is not lowered for x86_64` |
+| i128: an integer-to-float conversion under Win64, a cast other than an extension or a truncation, a switch, an atomic access | `SIToFP on an i128 is not lowered for x86_64` |
 | an atomic operand that is not an integer or a pointer of 8, 16, 32 or 64 bits | `atomicrmw of float is not lowered for x86_64: an atomic operand is an integer or a pointer of 8, 16, 32 or 64 bits` |
 | `atomicrmw` with a floating-point operation | `atomicrmw fadd is not lowered for x86_64` |
 | a thread-local whose model is not local-exec | `thread-local tv has the InitialExec model; x86_64 Linux lowers only the local-exec model` |

@@ -21,7 +21,7 @@ module compiler/semantic/type_nodes
 
 import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, Metaclass, NilableCast, NumberLiteral, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
-import compiler/semantic/top_level::{GenericClassType, GenericModuleType, LibFun, ModuleType, SemanticProgram, Type, TypeHook, TypeParameterType}
+import compiler/semantic/top_level::{GenericClassType, GenericModuleType, LibFun, ModuleType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/unification::{TypeUnification}
@@ -53,6 +53,10 @@ pub def type_node_metaclass(type : Type) : Type?
   end
   if type.is_a?(GenericModuleInstanceType)
     return type.as(GenericModuleInstanceType).metaclass
+  end
+  # Hosted UnionType#metaclass (types.cr 3569): `typeof` of a union value is the union's metaclass.
+  if type.is_a?(UnionType)
+    return type.as(UnionType).metaclass
   end
   TypeUnification.metaclass_of(type)
 end

@@ -398,3 +398,21 @@ end
   through one is never restricted against (`CallMatch.restrict_sim`, `generic_candidates`, semantic/match.iyi;
   `bench/fixtures/pipeline_private_generic_prefix_mismatch.iyi`,
   `bench/fixtures/pipeline_private_generic_nongeneric_module.iyi` build as hosted builds them).
+
+### Mutably closured variables: what stays refused, and the cost of typing them again
+
+The port types the reads hosted binds to a mutably closured variable's MetaVar with the union of its assignments by
+compiling the program again (`ClosuredHints`, `Compiler#compile`). Still open:
+
+- A `defer` cleanup's read is refused by name (`pipeline_closure_defer_flow_refused`): hosted types it from the
+  variable at the `defer` and the writes after it, leaving out a type overwritten before the `defer`. Port that flow
+  rule, proven against the defer-heavy random generator in `~/.cache/crev`, before typing such reads.
+- A def compiled for two argument lists shares one union across its instances, so one whose instances assign
+  different types is refused (`f(1)`, `f(1.5)`); key the union by instance.
+- A read in a user `yield` block typed before a write later in the same block widens the variable gets the narrow
+  type (`def m; yield 1; end; v0 = 1; v1 = 1; m { v0 = v1; v1 = 2.5 }; puts [v0].class`: hosted
+  `Array(Float64 | Int32)`, port `Array(Int32)`). No closure is involved; it predates this work.
+- `Compiler#closured_retry?` runs the closure analysis over every def that typed a proc literal or captured block,
+  about 5-10% of the compile time of a program that needs no second run; skip defs with no captured variable assigned
+  again.
+- A `{% puts %}` in the program prints once per run.

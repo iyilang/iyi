@@ -14,6 +14,8 @@ import compiler/syntax/ast::{ASTNode, Annotation, Nop, Expressions, ClassDef, Mo
 import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, dir_of, normalize_path}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger}
+import compiler/semantic/closured_hints::{ClosuredHints}
+import compiler/semantic/closures::{ClosureFacts}
 import compiler/exception_handlers::{refuse_exception_handlers}
 import compiler/loader::{Loader, ModuleInfo, IyiPath}
 import compiler/syntax/token::{NumberKind}
@@ -85,6 +87,11 @@ pub class Compiler
   @typed_thread_call : String?
   # The real names of the program's top-level `fun`s with a body: iyi code, which the link never takes for C.
   @typed_iyi_funs : Array(String)
+  # The compilations of this program so far (compile): each one after the first types reads of mutably closured
+  # variables the closure analysis recorded (ClosuredHints).
+  @closured_runs : Int32 = 1
+
+  CLOSURED_RUNS = 8
 
   def initialize(@config : CompilerConfig, @loader : Loader = Loader.new)
     @emit_ir = false
@@ -94,10 +101,57 @@ pub class Compiler
     @typed_iyi_funs = [] of String
   end
 
+  # One program from source to a native executable. Hosted types every read of a variable a proc literal or captured
+  # block closes over and assigns again with the union of all its assignments, and which reads those are is known only
+  # after the closure analysis: when it refused reads typed narrower and recorded the ones hosted binds
+  # (ClosuredHints), the program is compiled again from source with those reads given the union, until nothing new is
+  # recorded. A keep-going run (the probe's refusal table) compiles once.
+  def compile(root_filename : String) : CompileResult
+    ClosuredHints.reset
+    @closured_runs = 1
+    result = compile_once(root_filename)
+    while !@refusal.nil? && !@config.keep_going && @closured_runs < CLOSURED_RUNS && ClosuredHints.adopt
+      @refusal = nil
+      @typed_links = [] of LinkAnnotationRecord
+      @typed_thread_call = nil
+      @typed_iyi_funs = [] of String
+      InlineMacroLedger.reset
+      @loader = fresh_loader(@loader)
+      @closured_runs += 1
+      result = compile_once(root_filename)
+    end
+    ClosuredHints.reset
+    result
+  end
+
+  # Before lowering, the closure analysis of the defs whose typing met a proc literal or captured block (and of the
+  # top-level code, when it did): true when it recorded reads to type with the union that this run did not, so the
+  # program is compiled again (compile) without lowering first and refusing.
+  def closured_retry?(typed : TypedProgram) : Bool
+    return false if @config.keep_going || @closured_runs >= CLOSURED_RUNS
+    return false unless ClosuredHints.closures?
+    facts = ClosureFacts.new(typed.visitor)
+    facts.analyse_program(typed.root) if ClosuredHints.closure_top?
+    typed.visitor.typed_instances.each do |instance|
+      facts.analyse_def(instance.definition, instance.self_type) if ClosuredHints.closure_def?(instance.definition)
+    end
+    ClosuredHints.found_new?
+  end
+
+  # A loader with the settings of `old` and nothing loaded: a compilation again starts from the source.
+  def fresh_loader(old : Loader) : Loader
+    made = Loader.new(old.iyi_path)
+    made.working_dir = old.working_dir
+    made.header_root = old.header_root
+    made.project_root = old.project_root
+    made.load_prelude = old.load_prelude
+    made
+  end
+
   # One program from source to a native executable, through the typed analysis and the typed lowering, with no LLVM.
   # Each phase is a spawned task, so a raise inside a phase is caught and named by phase. A refusal writes no output
   # and records its phase and reason in `refusal`. The output is written at the link.
-  def compile(root_filename : String) : CompileResult
+  def compile_once(root_filename : String) : CompileResult
     triple = @config.target_triple
     defines = @config.release ? ["release"] : [] of String
     @config.flags.each { |flag| defines << flag }
@@ -209,6 +263,11 @@ pub class Compiler
       return nil
     end
     reached = typed_pass("bodies")
+    if closured_retry?(typed)
+      # Not a refusal: compile types the program again, and a probe reads the phases of that run, printed after these.
+      @refusal = "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
+      return nil
+    end
     if @config.keep_going
       root_name = Compiler.module_name_from_path(root_filename)
       refused = [] of String

@@ -623,6 +623,12 @@ prove_mutation "a by-value aggregate passed to C as itself, not behind a pointer
   -- check_lowering_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "an extern struct passed to C behind a pointer, not as its named struct" "$TYPER_FILE" \
+  $'    if TypeQueries.extern?(type)\n      return llvm_struct_type(type)\n    end' \
+  $'    if TypeQueries.extern?(type)\n      return @table.ptr\n    end' \
+  -- check_lowering_diverges || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "a tuple returned by an intrinsic as void" "$TYPER_FILE" \
   "      return @table.struct_of(fields)" \
   "      return @table.void" \

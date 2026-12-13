@@ -1,5 +1,26 @@
-# Kernel methods and top-level utilities.
+# Small top-level helpers for scripts: `p` to look at a value, `puts_all`
+# and `print_all` for several values at once, `loop`, and `abort`.
 #
+# ```iyi
+# import std/kernel::{p, puts_all}
+#
+# x = p([1, 2]) # => [1, 2]
+# puts_all "one", 2, :three
+# ```
+#
+# * `p`, `pp`: write a value's `inspect` to standard output and hand the
+#   value back, so they can wrap an expression without changing it;
+# * `puts_all`, `print_all`: write each argument's `to_s`;
+# * `loop`: run a block until it `break`s;
+# * `abort`: write a message to standard error and end the program.
+#
+# Nothing here answers an error. `abort` ends the program; the others only
+# write to standard output. Each name must be imported: `p` is not in scope
+# without `import std/kernel::{p}`. For a pause, use the prelude's `sleep`,
+# which takes milliseconds as an `Int32`.
+
+module std/kernel
+
 # No `sleep`. The prelude has one and it takes **milliseconds** as an
 # `Int32`, parking the fiber on the scheduler; this module carried a second
 # `sleep` taking seconds as a `Float64`, which busy-waited on the monotonic
@@ -10,15 +31,27 @@
 # it says so itself: `sleep 2.0` is refused with "`sleep` takes
 # milliseconds, an `Int32`".
 
-module std/kernel
-
-# Inspects object to standard output followed by newline. Returns object.
+# Writes *object*'s `inspect` and a newline to standard output, and answers
+# *object* unchanged.
+#
+# ```iyi
+# import std/kernel::{p}
+#
+# p("hi").size # => 2
+# ```
 pub def p(object : T) : T forall T
   puts object.inspect
   object
 end
 
-# Inspects each object to standard output. Returns objects tuple.
+# Writes each of *objects*' `inspect` on a line of its own, and answers
+# them as a tuple.
+#
+# ```iyi
+# import std/kernel::{p}
+#
+# p(1, "a") # => {1, "a"}
+# ```
 pub def p(*objects : *T) : Tuple(*T) forall T
   {% for i in 0...T.size %}
     p objects[{{i}}]
@@ -26,13 +59,15 @@ pub def p(*objects : *T) : Tuple(*T) forall T
   objects
 end
 
-# Pretty prints object to standard output. Returns object.
+# Writes *object*'s `inspect` and a newline to standard output, and answers
+# *object*. The same as `p` today: there is no multi-line layout.
 pub def pp(object : T) : T forall T
   puts object.inspect
   object
 end
 
-# Pretty prints each object to standard output. Returns objects tuple.
+# Writes each of *objects*' `inspect` on a line of its own, and answers
+# them as a tuple. The same as `p` today.
 pub def pp(*objects : *T) : Tuple(*T) forall T
   {% for i in 0...T.size %}
     pp objects[{{i}}]
@@ -40,7 +75,15 @@ pub def pp(*objects : *T) : Tuple(*T) forall T
   objects
 end
 
-# Prints objects followed by a newline.
+# Writes each of *objects*' `to_s` to standard output, each followed by a
+# newline. Unlike `puts`, an argument that already ends in a newline still
+# gets another.
+#
+# ```iyi
+# import std/kernel::{puts_all}
+#
+# puts_all "a", 1, nil
+# ```
 pub def puts_all(*objects : *T) : Nil forall T
   {% for i in 0...T.size %}
     print objects[{{i}}].to_s
@@ -48,24 +91,38 @@ pub def puts_all(*objects : *T) : Nil forall T
   {% end %}
 end
 
-# Prints objects without trailing newline.
+# Writes each of *objects*' `to_s` to standard output, with nothing between
+# them and no newline at the end.
+#
+# ```iyi
+# import std/kernel::{print_all}
+#
+# print_all "a", 1, "\n"
+# ```
 pub def print_all(*objects : *T) : Nil forall T
   {% for i in 0...T.size %}
     print objects[{{i}}].to_s
   {% end %}
 end
 
-# Repeatedly executes the block until break.
+# Runs the block again and again until it `break`s (or the program ends).
+#
+# ```iyi
+# import std/kernel::{loop}
+#
+# n = 0
+# loop do
+#   n += 1
+#   break if n == 3
+# end
+# n # => 3
+# ```
 pub def loop(& : -> Nil) : Nil
   while true
     yield
   end
 end
 
-# Terminates the program with *status*, after writing *message* to
-# standard error as a line, as `puts` writes one: a message that already
-# ends in a newline gets no second one, as in the other library.
-#
 # The ending is `exit`'s, as the other library's `abort` is its `exit`:
 # what the task deferred runs, and what a stream set to `sync = false`
 # holds is written. This wrote through the runtime's own `__iyi_write` and
@@ -73,6 +130,19 @@ end
 # `puts "before"`, `abort "bye"` left standard output empty, a `defer`
 # around the call never ran, and a line buffered on standard error before
 # the message was lost.
+
+# Ends the program with exit *status*, after writing *message* to
+# standard error as a line, as `puts` writes one: a message that already
+# ends in a newline gets no second one. With no message, nothing is written.
+#
+# It ends the program as `exit` does: what the task deferred runs, and what
+# a stream set to `sync = false` holds is written.
+#
+# ```iyi compile
+# import std/kernel::{abort}
+#
+# abort "config file missing", 2
+# ```
 pub def abort(message : String? = nil, status : Int32 = 1) : NoReturn
   if message
     STDERR.print(message)

@@ -1,0 +1,73 @@
+# super in a proc literal or captured block starts at the owner of its def as typed (hosted call.cr:1074, set at
+# call.cr:621/1697): the receiver the def was looked up on, or the ancestor a `super` found it in. TcSupLitC
+# inherits B's defs, so their walk meets them again and each level runs B's def once more (prints 30 and 60, not
+# 1011 and 2021). TcSupLitD reaches B's defs through its own `super`, so their owner is TcSupLitB and the walk goes
+# on to TcSupLitA (prints 1111 and 2121). Through the virtual TcSupLitB+ the owner is TcSupLitB for every object
+# that runs B's defs, so TcSupLitC's prints 1011 and 2021 there. A `super` that reaches B's `m` with the self
+# TcSupLitE or TcSupLitF makes a typed def apart from the plain call's, with one symbol, and the function is the
+# one lowered first (codegen/ast.cr:36-40): TcSupLitE's plain call comes first (prints 30 and 35), TcSupLitF's
+# `super` does (prints 1016 and 1011), though the definition probes type both `super`s first.
+class TcSupLitA
+  def m(n : Int32) : Int32
+    n + 1000
+  end
+
+  def k(n : Int32) : Int32
+    n + 2000
+  end
+end
+
+class TcSupLitB < TcSupLitA
+  def keep(&block : -> Int32) : Int32
+    block.call
+  end
+
+  def m(n : Int32) : Int32
+    f = -> { n > 0 ? super(n - 1) : 0 }
+    f.call + 10
+  end
+
+  def k(n : Int32) : Int32
+    keep { n > 0 ? super(n - 1) : 0 } + 20
+  end
+end
+
+class TcSupLitC < TcSupLitB
+end
+
+class TcSupLitD < TcSupLitB
+  def m(n : Int32) : Int32
+    super(n) + 100
+  end
+
+  def k(n : Int32) : Int32
+    super(n) + 100
+  end
+end
+
+class TcSupLitE < TcSupLitB
+  def m(s : String) : Int32
+    super(2) + 5
+  end
+end
+
+class TcSupLitF < TcSupLitB
+  def m(s : String) : Int32
+    super(2) + 5
+  end
+end
+
+puts TcSupLitB.new.m(2)
+puts TcSupLitB.new.k(2)
+puts TcSupLitC.new.m(2)
+puts TcSupLitC.new.k(2)
+puts TcSupLitD.new.m(2)
+puts TcSupLitD.new.k(2)
+[TcSupLitB.new, TcSupLitC.new, TcSupLitD.new].each do |o|
+  puts o.m(2)
+  puts o.k(2)
+end
+puts TcSupLitE.new.m(2)
+puts TcSupLitE.new.m("x")
+puts TcSupLitF.new.m("x")
+puts TcSupLitF.new.m(2)

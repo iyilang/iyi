@@ -167,8 +167,13 @@ pub class LiteralExpander < Transformer
     call.transform(self)
   end
 
+  # Hosted expand(StringInterpolation) (literal_expander.cr:529-537) combines the pieces in the node's own array
+  # (`reject!`), so the interpolation keeps the combined pieces too, and hosted cleanup folds those
+  # (cleanup_transformer.cr:418-434 transform(StringInterpolation)): `"a\"b#{K}"` with a string constant `K` is
+  # `a"b` and K's text, not the run of prefixes the merge leaves behind.
   def transform(node : StringInterpolation) : ASTNode
     pieces = combine_contiguous_string_literals(node.expressions)
+    node.expressions = pieces
     call = Call.new(Path.global(["String"] of String), "interpolation", pieces)
     call.transform(self)
   end

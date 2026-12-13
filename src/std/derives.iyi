@@ -1,27 +1,93 @@
-# Derives, as a library module (SPEC.md R-5, II.4).
+# Two example derives, `described` and `shown`, and the `Show` trait one of
+# them asks about.
 #
-# A derive is an exported macro that takes one argument: the declaration it is
-# attached to. It reads that declaration's name and its fields, each field with
-# the type it was written as. It never sees a type it was not given, and it
-# never runs in the consumer.
+# ```iyi
+# import std/derives::{described}
+#
+# struct Point
+#   @x : Int32
+#   @y : Int32
+#
+#   def initialize(@x : Int32, @y : Int32)
+#   end
+#
+#   derive described
+# end
+#
+# Point.new(3, 4).described # => "Point(@x=3 @y=4 )"
+# ```
+#
+# A derive is an exported macro that takes one argument: the declaration it
+# is attached to. Write `derive name` (or `derive a, b` for several) as the
+# last line of a class or struct body; the macro runs once, there, and the
+# methods it writes become the type's own. It reads that declaration's name
+# and its fields, each field with the type it was written as. It never sees
+# a type it was not given, and it never runs in the consumer: a module that
+# imports the type calls the derived methods like any other.
+#
+# * `described`: writes `described`, the type's name and every field.
+# * `shown`: writes `shown`, only the fields whose type implements `Show`.
+# * `Show` and `Name`: a trait and a type implementing it, for `shown`.
+#
+# To write your own, copy `described`: a `pub macro` taking `declaration`,
+# whose body reads `declaration[:name]` (the type's name, a string) and
+# loops over `declaration[:fields]`, each with `field[:name]` (written with
+# its `@`) and `field[:type]`. A field declared by a macro call such as
+# `getter` exists only once that call has run, so `derive` goes below it;
+# above it, the derive refuses with a message saying which way to move.
+# A misspelt derive, or one outside a class or struct body, is a compile
+# error naming it.
 
 module std/derives
 
+# Derives, as a library module (SPEC.md R-5, II.4).
+
+# Something that can render itself as text for `shown`.
+#
+# ```iyi
+# import std/derives::{Show}
+#
+# struct Celsius
+#   @degrees : Int32
+#
+#   def initialize(@degrees : Int32)
+#   end
+# end
+#
+# impl Show for Celsius
+#   def show : String
+#     @degrees.to_s + "C"
+#   end
+# end
+#
+# Celsius.new(21).show # => "21C"
+# ```
 pub trait Show
+  # The value as text.
   abstract def show : String
 end
 
 # A type this module exports, implementing a trait this module exports. A derive
 # in another module gets to ask about both, and both arrive from this module's
 # `.iyimod` when its source is gone.
+
+# A piece of text that implements `Show` by wrapping itself in `<>`.
+#
+# ```iyi
+# import std/derives::{Name}
+#
+# Name.new("hi").show # => "<hi>"
+# ```
 pub struct Name
   @text : String
 
+  # A name holding *text*.
   def initialize(@text : String)
   end
 end
 
 impl Show for Name
+  # *text* between `<` and `>`.
   def show : String
     "<" + @text + ">"
   end
@@ -29,6 +95,25 @@ end
 
 # Renders a value as its type name and its fields. One macro, any declaration:
 # the fields come from whichever type the derive is written in.
+#
+# Writes `described : String`: the type's name, then `(`, then each field
+# as `@name=value ` (the value's `to_s`, a space after each), then `)`.
+#
+# ```iyi
+# import std/derives::{described}
+#
+# class Span
+#   @from : Int32
+#   @label : String
+#
+#   def initialize(@from : Int32, @label : String)
+#   end
+#
+#   derive described
+# end
+#
+# Span.new(1, "range").described # => "Span(@from=1 @label=range )"
+# ```
 pub macro described(declaration)
   def described : String
     result = {{declaration[:name]}} + "("
@@ -42,6 +127,30 @@ end
 # The question II.4 is about: whether a field's type implements a trait. Only
 # the fields that answer yes are rendered, and each one is rendered by calling
 # the trait's method. A field whose type this macro cannot see answers `nil`.
+
+# Renders the fields whose type implements `Show`, each through its `show`.
+#
+# Writes `shown : String`: `@name=` and the field's `show`, then a space,
+# for each such field in order; the other fields are skipped, and a type
+# with none answers `""`. It shows how a derive asks whether a field's type
+# implements a trait. The code it writes names `Show`, so the module that
+# writes `derive shown` imports `Show` too.
+#
+# ```iyi
+# import std/derives::{Name, Show, shown}
+#
+# struct Tag
+#   getter label : Name
+#   @count : Int32
+#
+#   def initialize(@label : Name, @count : Int32)
+#   end
+#
+#   derive shown
+# end
+#
+# Tag.new(Name.new("hi"), 2).shown # => "@label=<hi> "
+# ```
 pub macro shown(declaration)
   def shown : String
     result = ""

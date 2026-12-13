@@ -1,0 +1,7 @@
+# Symbol#to_s is the primitive symbol_to_s: the symbol's index selects its string from the program's symbol table
+# (hosted codegen_primitive_symbol_to_s).
+puts :lt_abc.to_s
+[:lt_first, :lt_second, :lt_third].each do |s|
+  puts s.to_s
+end
+puts :lt_second.to_s.size

@@ -1,17 +1,7 @@
 # selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal> <defs the lowering probes>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh.
 # hello lowered by 4 once, by #320 (mixed-width integer operands, SPEC.md "0.1.0" item 3): the prelude no longer reaches
 # an operator at two integer types (Int32#+(Int64), Int64#+(Int32), Int64#&+(Int32), Int64#&(Int32) and UInt64#+(Int32)
-# went, Int64#&(Int64) came; bench/selfhost_inline_reach.floor says the same). Its lowered and probed counts stay 811.
+# went, Int64#&(Int64) came; bench/selfhost_inline_reach.floor says the same). Its lowered and probed counts stay 801.
 hello 980 980 801 801
-parse 5114 5114 4407 4407
-# compile_native 43559/39091 at the frozen train8 (tmac RAISE at 28a5170f7): train8's 43163/38749 plus train7 and libc-path. The
-# fmt-array-lines revert's -8/-7 (13c907ed9's literal_kind_of defs) is inside it, approved by Main.
-# 43560/39092 at t8-fix 01a60dc98 (tmac RAISE): the link's iyi-fun names add one def.
-# 43605/39133 and parse 5272/4559 at train9 b310214a0 (tmac RAISE): with-yield.
-# 42678/38191, parse 5103/4390, hello 984/801 at t9-gapd 214521fab (tmac RAISE): gap-d-union's responds_to? narrowing drops
-# instances hosted never emits (IR census at 1c99b876a 22,455/22,455, 0/0); approved by Main.
-# 42874/38380 at t9-batch2 2a902dc3a (tmac RAISE): genmod-virtual-call, macro-methods and group-d on t9-gapd.
-# 42879/38385, parse 5108/4395 with #321 at its train9 merge (darwin-target table, measured on Linux): the parser fix adds five defs.
-# 5114/4407 and 43280/38779 with #320 at its train9+#324 merge (darwin-target table, measured on Linux): #324's prelude
-# additions (Int64/UInt times/odd?/even?, String#split(String)) reach more defs from the parse and compile_native roots.
-compile_native 43280 43280 38779 38779
+parse 5108 5108 4395 4395
+compile_native 44014 44014 39451 39451

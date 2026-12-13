@@ -1,3 +1,64 @@
+# Mathematical functions on floats - trigonometry, exponentials and
+# logarithms, roots, the error, gamma and Bessel functions - and the
+# integer helpers `gcd`, `lcm` and `isqrt`.
+#
+# ```iyi
+# import std/math::{Math}
+#
+# Math.sqrt(2.0)         # => 1.4142135623730951
+# Math.sin(Math::PI / 2) # => 1.0
+# Math.atan2(1.0, -1.0)  # => 2.356194490192345
+# Math.log10(1000.0)     # => 3.0
+# Math.pow(2, 0.5)       # => 1.4142135623730951
+# Math.hypot(3, 4)       # => 5.0
+# Math.gcd(12, 18)       # => 6
+# Math.sqrt(-1.0)        # => NaN
+# ```
+#
+# Everything is a class method or a constant of `Math`:
+#
+# * `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`: angles in
+#   radians.
+# * `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`: hyperbolic.
+# * `exp`, `exp2`, `expm1`, `log`, `log2`, `log10`, `log1p`, `pow`:
+#   exponentials and logarithms; `expm1` and `log1p` keep their precision
+#   near zero.
+# * `sqrt`, `cbrt`, `hypot`, `fma`, `copysign`: roots, lengths and one
+#   rounding where two would lose a bit.
+# * `erf`, `erfc`, `gamma`, `lgamma`, and the Bessel functions `besselj0`,
+#   `besselj1`, `besselj`, `bessely0`, `bessely1`, `bessely`.
+# * `frexp`, `ldexp`, `ilogb`, `logb`, `scalbn`, `scalbln`: a float's
+#   binary exponent.
+# * `min`, `max`: any two values `<` compares, with IEEE 754's rules for
+#   floats.
+# * `gcd`, `lcm`, `isqrt`, `pw2ceil`: integers.
+# * `Math::PI`, `Math::TAU`, `Math::E`, `Math::LOG2`, `Math::LOG10`.
+#
+# Each float function takes a `Float64` and answers one; a `Float32`
+# answers a `Float32`, and an integer, or any other number, is converted
+# with `to_f64` and answers a `Float64`.
+#
+# Accuracy is stated per function in ulps, units in the last place: the
+# gap between a float and its neighbour. `sqrt`, `cbrt`, `hypot`, `fma`,
+# the trigonometric functions and their inverses, `asinh`, `acosh`,
+# `atanh`, `erf`, `erfc`, `gamma` and `lgamma` are correctly rounded: the
+# answer is the float nearest the exact value. `exp`, `exp2`, `log`,
+# `log2` and `pow` are within 0.55 ulp. Those, `expm1`, `log10`, `log1p`,
+# `sinh`, `cosh`, `tanh` and the Bessel functions answer the bits glibc
+# answers on Linux, and on every platform the same bits.
+#
+# The float functions follow IEEE 754 and C99 and never panic or answer
+# an error value: outside a function's domain the answer is NaN
+# (`sqrt(-1.0)`, `asin(2.0)`, `log(-1.0)`), at a pole an infinity
+# (`log(0.0)`), and past the range of a double an infinity or a zero. Test
+# a result with `nan?` where that matters. Only the integer helpers panic:
+# `isqrt` of a negative number, and `gcd`, `lcm` or `pw2ceil` when the
+# answer does not fit the integer type.
+#
+# There are no complex numbers, arbitrary-precision numbers or statistics
+# here; `abs`, `floor`, `round` and the like are methods of the numbers
+# themselves.
+
 @[Unsafe("square roots, signs and fused multiply-adds come from LLVM intrinsics declared as a C library")]
 module std/math
 
@@ -24,6 +85,20 @@ lib LibLLVMMath # llvm.sqrt.f64 llvm.copysign.f64 llvm.fma.f64
   {% end %}
 end
 
+# The namespace of the mathematical functions and constants. Every
+# function is called on it, as `Math.sqrt(2.0)`, and it holds no state.
+#
+# The constants are the `Float64`s nearest their values: `Math::PI` (π),
+# `Math::TAU` (2π), `Math::E`, `Math::LOG2` (the natural logarithm of 2)
+# and `Math::LOG10` (the natural logarithm of 10).
+#
+# ```iyi
+# import std/math::{Math}
+#
+# Math::TAU == 2 * Math::PI   # => true
+# Math.log(2.0) == Math::LOG2 # => true
+# Math.exp(1.0) == Math::E    # => true
+# ```
 pub struct Math
   PI    =  3.14159265358979323846
   TAU   = 6.283185307179586476925
@@ -1705,6 +1780,21 @@ pub struct Math
     cos_dint_tod(uh, ul, uex, usg)
   end
 
+  # The sine of *value*, an angle in radians, correctly rounded for
+  # arguments of any size.
+  #
+  # Odd, so the sign of a zero is kept; an infinity or NaN answers NaN.
+  # `Math::PI` is the double nearest π, not π, so its sines are near the
+  # exact ones but not equal to them.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.sin(0.5)          # => 0.479425538604203
+  # Math.sin(Math::PI / 6) # => 0.49999999999999994
+  # Math.sin(-0.0)         # => -0.0
+  # Math.sin(1.0 / 0.0)    # => NaN
+  # ```
   def self.sin(value : Float64) : Float64
     tu = IyiFloatText.bits_of(value)
     au = tu.unsafe_shl(1_u64)
@@ -1718,14 +1808,28 @@ pub struct Math
     sin_large(value)
   end
 
+  # The sine of a `Float32`, as a `Float32`: the `Float64` answer rounded,
+  # which is the correctly rounded single except where the two roundings
+  # meet a halfway point.
   def self.sin(value : Float32) : Float32
     sin(value.to_f64).to_f32
   end
 
+  # The sine of an integer or any other number, converted with `to_f64`,
+  # as a `Float64`.
   def self.sin(value : T) : Float64 forall T
     sin(value.to_f64)
   end
 
+  # The cosine of *value*, an angle in radians, correctly rounded for
+  # arguments of any size. An infinity or NaN answers NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.cos(0.0)      # => 1.0
+  # Math.cos(Math::PI) # => -1.0
+  # ```
   def self.cos(value : Float64) : Float64
     tu = IyiFloatText.bits_of(value)
     if tu.unsafe_shr(52_u64) & 0x7ff_u64 == 0x7ff_u64
@@ -1743,10 +1847,15 @@ pub struct Math
     cos_accurate(ax)
   end
 
+  # The cosine of a `Float32`, as a `Float32`: the `Float64` answer
+  # rounded, which is the correctly rounded single except where the two
+  # roundings meet a halfway point.
   def self.cos(value : Float32) : Float32
     cos(value.to_f64).to_f32
   end
 
+  # The cosine of an integer or any other number, converted with `to_f64`,
+  # as a `Float64`.
   def self.cos(value : T) : Float64 forall T
     cos(value.to_f64)
   end
@@ -3158,6 +3267,19 @@ pub struct Math
     tan_tod(u)
   end
 
+  # The tangent of *value*, an angle in radians, correctly rounded for
+  # arguments of any size.
+  #
+  # Odd, so the sign of a zero is kept; an infinity or NaN answers NaN. No
+  # double lies close enough to an odd multiple of π/2 for the answer to
+  # be infinite.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.tan(Math::PI / 4) # => 0.9999999999999999
+  # Math.tan(-0.0)         # => -0.0
+  # ```
   def self.tan(value : Float64) : Float64
     x = value
     bits = IyiFloatText.bits_of(x)
@@ -3176,22 +3298,48 @@ pub struct Math
     tan_accurate(x)
   end
 
+  # The tangent of a `Float32`, as a `Float32`: the `Float64` answer
+  # rounded, which is the correctly rounded single except where the two
+  # roundings meet a halfway point.
   def self.tan(value : Float32) : Float32
     tan(value.to_f64).to_f32
   end
 
+  # The tangent of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.tan(value : T) : Float64 forall T
     tan(value.to_f64)
   end
 
+  # The square root of *value*, correctly rounded.
+  #
+  # A negative *value* answers NaN, `-0.0` answers `-0.0` and infinity
+  # infinity. For the exact root of an integer see `isqrt`.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.sqrt(2.0)  # => 1.4142135623730951
+  # Math.sqrt(16)   # => 4.0
+  # Math.sqrt(-1.0) # => NaN
+  # ```
   def self.sqrt(value : Float64) : Float64
     LibLLVMMath.sqrt_f64(value)
   end
 
+  # The square root of a `Float32`, correctly rounded as a `Float32`.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.sqrt(2.0_f32) # => 1.4142135
+  # ```
   def self.sqrt(value : Float32) : Float32
     LibLLVMMath.sqrt_f32(value)
   end
 
+  # The square root of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.sqrt(value : T) : Float64 forall T
     sqrt(value.to_f64)
   end
@@ -3301,6 +3449,17 @@ pub struct Math
     IyiFloatText.from_bits(e.unsafe_to_u64.unsafe_shl(52_u64) &+ rm)
   end
 
+  # The cube root of *value*, correctly rounded.
+  #
+  # Defined for negative numbers too: `cbrt(-x)` is `-cbrt(x)`. Zeros,
+  # infinities and NaN answer themselves.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.cbrt(-27.0) # => -3.0
+  # Math.cbrt(2.0)   # => 1.2599210498948732
+  # ```
   def self.cbrt(value : Float64) : Float64
     x = value
     hx = IyiFloatText.bits_of(x)
@@ -3379,10 +3538,15 @@ pub struct Math
     IyiFloatText.from_bits(cvt3)
   end
 
+  # The cube root of a `Float32`, as a `Float32`: the `Float64` answer
+  # rounded, which is the correctly rounded single except where the two
+  # roundings meet a halfway point.
   def self.cbrt(value : Float32) : Float32
     cbrt(value.to_f64).to_f32
   end
 
+  # The cube root of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.cbrt(value : T) : Float64 forall T
     cbrt(value.to_f64)
   end
@@ -3499,6 +3663,21 @@ pub struct Math
     0x3c77893b4d91cd9d_u64, 0x3fefe7c1819e90d8_u64, 0x3c5305c14160cc89_u64, 0x3feff3c22b8f71f1_u64,
   ] of UInt64
 
+  # e raised to the power *value*, within 0.51 ulp, and the bits glibc
+  # answers.
+  #
+  # Above about 709.78 the answer overflows to infinity, and below about
+  # -745.13 it underflows to zero; `-infinity` answers 0.0 and NaN NaN. For
+  # `exp(x) - 1` near zero use `expm1`, which keeps the digits the
+  # subtraction would cancel.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.exp(1.0)        # => 2.718281828459045
+  # Math.exp(710.0)      # => Infinity
+  # Math.exp(-1.0 / 0.0) # => 0.0
+  # ```
   def self.exp(value : Float64) : Float64
     bits = IyiFloatText.bits_of(value)
     abstop = (bits.unsafe_shr(52_u64) & 0x7ff_u64).to_i64
@@ -3552,10 +3731,14 @@ pub struct Math
     2.2250738585072014e-308 * y
   end
 
+  # e raised to a `Float32`, as a `Float32`: the `Float64` answer rounded
+  # to a single.
   def self.exp(value : Float32) : Float32
     exp(value.to_f64).to_f32
   end
 
+  # e raised to an integer or any other number, converted with `to_f64`,
+  # as a `Float64`.
   def self.exp(value : T) : Float64 forall T
     exp(value.to_f64)
   end
@@ -3572,6 +3755,16 @@ pub struct Math
   private EXP2_C4    = 0.0096181319757210545
   private EXP2_C5    = 0.0013332074570119598
 
+  # 2 raised to the power *value*, within 0.52 ulp and exact when *value*
+  # is a whole number whose power is in range; the bits glibc answers.
+  # Overflow answers infinity and underflow zero.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.exp2(10.0) # => 1024.0
+  # Math.exp2(-1.0) # => 0.5
+  # ```
   def self.exp2(value : Float64) : Float64
     bits = IyiFloatText.bits_of(value)
     abstop = (bits.unsafe_shr(52_u64) & 0x7ff_u64).to_i64
@@ -3608,10 +3801,14 @@ pub struct Math
     scale + scale * tmp
   end
 
+  # 2 raised to a `Float32`, as a `Float32`: the `Float64` answer rounded
+  # to a single.
   def self.exp2(value : Float32) : Float32
     exp2(value.to_f64).to_f32
   end
 
+  # 2 raised to an integer or any other number, converted with `to_f64`,
+  # as a `Float64`.
   def self.exp2(value : T) : Float64 forall T
     exp2(value.to_f64)
   end
@@ -3642,6 +3839,16 @@ pub struct Math
   private EXPM1_Q4          =  4.00821782732936239552e-06
   private EXPM1_Q5          = -2.01099218183624371326e-07
 
+  # `exp(value) - 1`, without the cancellation the subtraction suffers
+  # near zero; the bits glibc answers. `-infinity` answers -1.0, and a
+  # large *value* overflows to infinity as `exp` does.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.expm1(1.0e-10)     # => 1.00000000005e-10
+  # Math.exp(1.0e-10) - 1.0 # => 1.000000082740371e-10
+  # ```
   def self.expm1(value : Float64) : Float64
     x = value
     hx = high_word(x) & 0xffffffff_i64
@@ -3719,10 +3926,14 @@ pub struct Math
     with_high_word(y, high_word(y) + (k.to_i64 << 20))
   end
 
+  # `exp(value) - 1` for a `Float32`, as a `Float32`: the `Float64`
+  # answer rounded to a single.
   def self.expm1(value : Float32) : Float32
     expm1(value.to_f64).to_f32
   end
 
+  # `exp(value) - 1` for an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.expm1(value : T) : Float64 forall T
     expm1(value.to_f64)
   end
@@ -3890,6 +4101,17 @@ pub struct Math
 
   ] of UInt64
 
+  # The natural logarithm of *value*, within 0.52 ulp, and the bits glibc
+  # answers. Zero answers `-Infinity`, a negative number NaN, and infinity
+  # infinity.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.log(Math::E) # => 1.0
+  # Math.log(0.0)     # => -Infinity
+  # Math.log(-1.0)    # => NaN
+  # ```
   def self.log(value : Float64) : Float64
     ix = IyiFloatText.bits_of(value)
     # 1 - 2^-4 <= x < 1 + 0x1.09p-4: the polynomial in x - 1.
@@ -3934,18 +4156,36 @@ pub struct Math
     lo + r2 * LOG_A0 + r * r2 * (LOG_A1 + r * LOG_A2 + r2 * (LOG_A3 + r * LOG_A4)) + hi
   end
 
+  # The natural logarithm of a `Float32`, as a `Float32`: the `Float64`
+  # answer rounded to a single.
   def self.log(value : Float32) : Float32
     log(value.to_f64).to_f32
   end
 
+  # The natural logarithm of an integer or any other number, converted
+  # with `to_f64`, as a `Float64`.
   def self.log(value : T) : Float64 forall T
     log(value.to_f64)
   end
 
+  # The logarithm of *value* in *base*: `log(value) / log(base)`, so two
+  # roundings and a division, and a power of the base can land a bit off
+  # its exponent. For base 2 or 10 use `log2` or `log10`, which are exact
+  # at powers.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.log(8.0, 2.0) # => 3.0
+  # Math.log(1000, 10) # => 2.9999999999999996
+  # Math.log10(1000.0) # => 3.0
+  # ```
   def self.log(value : Float64, base : Float64) : Float64
     log(value) / log(base)
   end
 
+  # The logarithm of *value* in *base*, both converted with `to_f64`, as a
+  # `Float64`.
   def self.log(value : T, base : U) : Float64 forall T, U
     log(value.to_f64, base.to_f64)
   end
@@ -4043,6 +4283,16 @@ pub struct Math
 
   ] of UInt64
 
+  # The base-2 logarithm of *value*, within 0.55 ulp and exact at powers of
+  # two; the bits glibc answers. Zero answers `-Infinity` and a negative
+  # number NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.log2(1024.0) # => 10.0
+  # Math.log2(10.0)   # => 3.321928094887362
+  # ```
   def self.log2(value : Float64) : Float64
     ix = IyiFloatText.bits_of(value)
     # 1 - 0x1.5b51p-5 <= x < 1 + 0x1.6ab2p-5: the polynomial in x - 1.
@@ -4091,10 +4341,14 @@ pub struct Math
     lo + r2 * p + hi
   end
 
+  # The base-2 logarithm of a `Float32`, as a `Float32`: the `Float64`
+  # answer rounded to a single.
   def self.log2(value : Float32) : Float32
     log2(value.to_f64).to_f32
   end
 
+  # The base-2 logarithm of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.log2(value : T) : Float64 forall T
     log2(value.to_f64)
   end
@@ -4118,6 +4372,15 @@ pub struct Math
   private LOG10_2HI    = 3.01029995663611771306e-01
   private LOG10_2LO    = 3.69423907715893078616e-13
 
+  # The base-10 logarithm of *value*, exact at powers of ten; the bits
+  # glibc answers. Zero answers `-Infinity` and a negative number NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.log10(1000.0) # => 3.0
+  # Math.log10(2.0)    # => 0.3010299956639812
+  # ```
   def self.log10(value : Float64) : Float64
     x = value
     hx = IyiFloatText.bits_of(x).unsafe_to_i64
@@ -4140,10 +4403,14 @@ pub struct Math
     z + y * LOG10_2HI
   end
 
+  # The base-10 logarithm of a `Float32`, as a `Float32`: the `Float64`
+  # answer rounded to a single.
   def self.log10(value : Float32) : Float32
     log10(value.to_f64).to_f32
   end
 
+  # The base-10 logarithm of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.log10(value : T) : Float64 forall T
     log10(value.to_f64)
   end
@@ -4164,6 +4431,17 @@ pub struct Math
   private LOG1P_LP6    =   1.531383769920937332e-01
   private LOG1P_LP7    =   1.479819860511658591e-01
 
+  # `log(1 + value)`, accurate for *value* near zero, where `1 + value`
+  # would round its digits away; the bits glibc answers. -1 answers
+  # `-Infinity` and anything below it NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.log1p(1.0e-10)     # => 9.999999999500001e-11
+  # Math.log(1.0 + 1.0e-10) # => 1.000000082690371e-10
+  # Math.log1p(-1.0)        # => -Infinity
+  # ```
   def self.log1p(value : Float64) : Float64
     x = value
     # The high word as a signed 32-bit number, as fdlibm reads it.
@@ -4245,10 +4523,14 @@ pub struct Math
     kd * LOG1P_LN2_HI - ((hfsq - (s * (hfsq + rr) + (kd * LOG1P_LN2_LO + c))) - f)
   end
 
+  # `log(1 + value)` for a `Float32`, as a `Float32`: the `Float64` answer
+  # rounded to a single.
   def self.log1p(value : Float32) : Float32
     log1p(value.to_f64).to_f32
   end
 
+  # `log(1 + value)` for an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.log1p(value : T) : Float64 forall T
     log1p(value.to_f64)
   end
@@ -4404,6 +4686,22 @@ pub struct Math
     0x3fe6c00000000000_u64, 0x3fd5d5bddf596000_u64, 0xbd0a0b2a08a465dc_u64,
   ] of UInt64
 
+  # *base* raised to the power *exp*, within 0.54 ulp, and the bits glibc
+  # answers.
+  #
+  # The special cases are C99's: anything to the power 0 is 1, NaN
+  # included, and 1 to any power is 1; a negative *base* takes only a whole
+  # *exp* and answers NaN for any other; zero to a negative power is an
+  # infinity. Overflow answers an infinity and underflow a zero.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.pow(2.0, 10.0)       # => 1024.0
+  # Math.pow(-2.0, 3.0)       # => -8.0
+  # Math.pow(-8.0, 1.0 / 3.0) # => NaN
+  # Math.pow(0.0 / 0.0, 0.0)  # => 1.0
+  # ```
   def self.pow(base : Float64, exp : Float64) : Float64
     ix = IyiFloatText.bits_of(base)
     iy = IyiFloatText.bits_of(exp)
@@ -4571,10 +4869,14 @@ pub struct Math
     2.2250738585072014e-308 * y
   end
 
+  # *base* raised to *exp* for two `Float32`s, as a `Float32`: the
+  # `Float64` answer rounded to a single.
   def self.pow(base : Float32, exp : Float32) : Float32
     pow(base.to_f64, exp.to_f64).to_f32
   end
 
+  # *base* raised to *exp* for any other pair of numbers, both converted
+  # with `to_f64`, as a `Float64`.
   def self.pow(base : T, exp : U) : Float64 forall T, U
     pow(base.to_f64, exp.to_f64)
   end
@@ -4583,14 +4885,28 @@ pub struct Math
   # taken as two Float64s, as the other library's untyped overload takes
   # it: `copysign(3, -1)` was an ambiguous call between the two float
   # overloads, as `max(2, 5)` was.
+
+  # The magnitude of *mag* with the sign of *sgn*, the sign bit of a zero
+  # or a NaN included.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.copysign(3.0, -0.0) # => -3.0
+  # Math.copysign(-2.5, 1.0) # => 2.5
+  # Math.copysign(3, -1)     # => -3.0
+  # ```
   def self.copysign(mag : Float64, sgn : Float64) : Float64
     LibLLVMMath.copysign_f64(mag, sgn)
   end
 
+  # The magnitude of *mag* with the sign of *sgn*, for two `Float32`s.
   def self.copysign(mag : Float32, sgn : Float32) : Float32
     LibLLVMMath.copysign_f32(mag, sgn)
   end
 
+  # The magnitude of *mag* with the sign of *sgn*, for any other pair of
+  # numbers, both converted with `to_f64`, as a `Float64`.
   def self.copysign(mag : T, sgn : U) : Float64 forall T, U
     copysign(mag.to_f64, sgn.to_f64)
   end
@@ -4606,6 +4922,17 @@ pub struct Math
   # conversion back. This was Dekker's product and two more additions,
   # which round each, and answered the neighbour of the fused result for
   # arguments that cancel.
+
+  # `a * b + c` rounded once, as IEEE 754 defines the fused multiply-add:
+  # the product is not rounded before the sum. The answer is the same on
+  # every machine, whether its processor has the instruction or not.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.fma(0.1, 10.0, -1.0) # => 5.551115123125783e-17
+  # 0.1 * 10.0 - 1.0          # => 0.0
+  # ```
   def self.fma(a : Float64, b : Float64, c : Float64) : Float64
     {% if flag?(:aarch64) %}
       LibLLVMMath.fma_f64(a, b, c)
@@ -4623,6 +4950,8 @@ pub struct Math
   # a single's halfway point or among the subnormals; then the sum's
   # rounding error, which is exact, sends it to the odd neighbour, which
   # the conversion to a single cannot then misround.
+
+  # `a * b + c` for three `Float32`s, rounded once to a `Float32`.
   def self.fma(a : Float32, b : Float32, c : Float32) : Float32
     {% if flag?(:aarch64) %}
       LibLLVMMath.fma_f32(a, b, c)
@@ -4634,6 +4963,8 @@ pub struct Math
     {% end %}
   end
 
+  # `a * b + c` for any other numbers, each converted with `to_f64`, rounded
+  # once to a `Float64`.
   def self.fma(a : T, b : U, c : V) : Float64 forall T, U, V
     fma(a.to_f64, b.to_f64, c.to_f64)
   end
@@ -4854,6 +5185,25 @@ pub struct Math
   # `n : Int32` a Float64, as it was; a pair neither of which casts to the
   # other's type, an Int64 and a UInt64 or a number and a String, is
   # refused at the call.
+
+  # The smaller of *a* and *b*.
+  #
+  # Both are taken as one type, the one of the two the other converts to:
+  # `Math.min(0, n)` with an `Int64` *n* is an `Int64`, `Math.min(2, 2.5)`
+  # a `Float64`, and a pair where neither converts, an `Int64` and a
+  # `UInt64` or a number and a `String`, does not compile. Two floats are
+  # ordered as IEEE 754's minimumNumber orders them: a number wins over
+  # NaN, and -0.0 is smaller than 0.0. Any other type is compared with `<`,
+  # and a tie answers *a*.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.min(2, 5)            # => 2
+  # Math.min(0.0, -0.0)       # => -0.0
+  # Math.min(0.0 / 0.0, 1.0)  # => 1.0
+  # Math.min("pear", "apple") # => "apple"
+  # ```
   def self.min(a : T, b : T) : T forall T
     {% if T == ::Float64 || T == ::Float32 %}
       ieee_min(a, b)
@@ -4862,6 +5212,18 @@ pub struct Math
     {% end %}
   end
 
+  # The larger of *a* and *b*, with the types and the float rules of
+  # `min`: a number wins over NaN, 0.0 is larger than -0.0, and any other
+  # type is compared with `<`, a tie answering *a*.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.max(2, 2.5)          # => 2.5
+  # Math.max(3_i64, 7)        # => 7
+  # Math.max(0.0 / 0.0, 1.0)  # => 1.0
+  # Math.max("apple", "pear") # => "pear"
+  # ```
   def self.max(a : T, b : T) : T forall T
     {% if T == ::Float64 || T == ::Float32 %}
       ieee_max(a, b)
@@ -5392,6 +5754,16 @@ pub struct Math
     ph + pl
   end
 
+  # The arctangent of *value*, in radians from -π/2 to π/2, correctly
+  # rounded. Odd, so the sign of a zero is kept; ±infinity answers ±π/2 and
+  # NaN NaN. For the angle of a point use `atan2`.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.atan(1.0)       # => 0.7853981633974483
+  # Math.atan(1.0 / 0.0) # => 1.5707963267948966
+  # ```
   def self.atan(value : Float64) : Float64
     x = value
     bits = IyiFloatText.bits_of(x)
@@ -5447,10 +5819,15 @@ pub struct Math
     atan_refine(x, ub)
   end
 
+  # The arctangent of a `Float32`, as a `Float32`: the `Float64` answer
+  # rounded, which is the correctly rounded single except where the two
+  # roundings meet a halfway point.
   def self.atan(value : Float32) : Float32
     atan(value.to_f64).to_f32
   end
 
+  # The arctangent of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.atan(value : T) : Float64 forall T
     atan(value.to_f64)
   end
@@ -5904,9 +6281,21 @@ pub struct Math
     0.0
   end
 
-  # The angle of (x, y), with the zeros' and infinities' signs read the
-  # way C's atan2 reads them: atan2(0.0, -0.0) is pi, atan2(-0.0, -1.0) is
-  # -pi, atan2(inf, inf) is pi/4.
+  # The angle of the point (*x*, *y*) from the positive x axis, in radians
+  # from -π to π, correctly rounded. *y* comes first, as in C.
+  #
+  # Zeros and infinities keep the meaning of their signs, as C's atan2
+  # reads them: atan2(0.0, -0.0) is π, atan2(-0.0, -1.0) is -π, and
+  # atan2(inf, inf) is π/4. NaN in either argument answers NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.atan2(1.0, -1.0)  # => 2.356194490192345
+  # Math.atan2(0.0, -0.0)  # => 3.141592653589793
+  # Math.atan2(-0.0, -1.0) # => -3.141592653589793
+  # Math.atan2(1, 1)       # => 0.7853981633974483
+  # ```
   def self.atan2(y : Float64, x : Float64) : Float64
     iy = IyiFloatText.bits_of(y)
     ix = IyiFloatText.bits_of(x)
@@ -5984,14 +6373,28 @@ pub struct Math
     atan2_accurate(y, x)
   end
 
+  # The angle of the point (*x*, *y*) for two `Float32`s, as a `Float32`:
+  # the `Float64` answer rounded, which is the correctly rounded single
+  # except where the two roundings meet a halfway point.
   def self.atan2(y : Float32, x : Float32) : Float32
     atan2(y.to_f64, x.to_f64).to_f32
   end
 
+  # The angle of the point (*x*, *y*) for any other pair of numbers, both
+  # converted with `to_f64`, as a `Float64`.
   def self.atan2(y : T, x : U) : Float64 forall T, U
     atan2(y.to_f64, x.to_f64)
   end
 
+  # The arcsine of *value*, in radians from -π/2 to π/2, correctly
+  # rounded. Outside -1 to 1, and for NaN, it answers NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.asin(1.0) # => 1.5707963267948966
+  # Math.asin(2.0) # => NaN
+  # ```
   def self.asin(value : Float64) : Float64
     x = value
     bits = IyiFloatText.bits_of(x)
@@ -6032,14 +6435,28 @@ pub struct Math
     lb
   end
 
+  # The arcsine of a `Float32`, as a `Float32`: the `Float64` answer
+  # rounded, which is the correctly rounded single except where the two
+  # roundings meet a halfway point.
   def self.asin(value : Float32) : Float32
     asin(value.to_f64).to_f32
   end
 
+  # The arcsine of an integer or any other number, converted with `to_f64`,
+  # as a `Float64`.
   def self.asin(value : T) : Float64 forall T
     asin(value.to_f64)
   end
 
+  # The arccosine of *value*, in radians from 0 to π, correctly rounded.
+  # Outside -1 to 1, and for NaN, it answers NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.acos(-1.0) # => 3.141592653589793
+  # Math.acos(1.0)  # => 0.0
+  # ```
   def self.acos(value : Float64) : Float64
     x = value
     bits = IyiFloatText.bits_of(x)
@@ -6090,10 +6507,15 @@ pub struct Math
     lb
   end
 
+  # The arccosine of a `Float32`, as a `Float32`: the `Float64` answer
+  # rounded, which is the correctly rounded single except where the two
+  # roundings meet a halfway point.
   def self.acos(value : Float32) : Float32
     acos(value.to_f64).to_f32
   end
 
+  # The arccosine of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.acos(value : T) : Float64 forall T
     acos(value.to_f64)
   end
@@ -6105,6 +6527,15 @@ pub struct Math
   # the high word: a series near zero and `half_exp` past 709 answered
   # differently in the last bit for 952 arguments of sinh in 100,000, 217
   # of cosh and 4,863 of tanh.
+
+  # The hyperbolic sine of *value*, the bits glibc answers. Odd, so the
+  # sign of a zero is kept; past about ±710.48 it overflows to ±infinity.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.sinh(1.0) # => 1.1752011936438014
+  # ```
   def self.sinh(value : Float64) : Float64
     ix = high_word(value) & 0x7fffffff_i64
     return value + value if ix >= 0x7ff00000_i64
@@ -6127,14 +6558,26 @@ pub struct Math
     value * 1.0e307
   end
 
+  # The hyperbolic sine of a `Float32`, as a `Float32`: the `Float64`
+  # answer rounded to a single.
   def self.sinh(value : Float32) : Float32
     sinh(value.to_f64).to_f32
   end
 
+  # The hyperbolic sine of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.sinh(value : T) : Float64 forall T
     sinh(value.to_f64)
   end
 
+  # The hyperbolic cosine of *value*, the bits glibc answers: 1 or more,
+  # and past about ±710.48 it overflows to infinity.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.cosh(0.0) # => 1.0
+  # ```
   def self.cosh(value : Float64) : Float64
     ix = high_word(value) & 0x7fffffff_i64
     v = value.abs
@@ -6159,14 +6602,27 @@ pub struct Math
     1.0e300 * 1.0e300
   end
 
+  # The hyperbolic cosine of a `Float32`, as a `Float32`: the `Float64`
+  # answer rounded to a single.
   def self.cosh(value : Float32) : Float32
     cosh(value.to_f64).to_f32
   end
 
+  # The hyperbolic cosine of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.cosh(value : T) : Float64 forall T
     cosh(value.to_f64)
   end
 
+  # The hyperbolic tangent of *value*, the bits glibc answers: from -1 to
+  # 1, ±infinity answering ±1.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.tanh(1.0)  # => 0.7615941559557649
+  # Math.tanh(20.0) # => 1.0
+  # ```
   def self.tanh(value : Float64) : Float64
     bits = IyiFloatText.bits_of(value)
     negative = bits.unsafe_shr(63_u64) != 0_u64
@@ -6191,10 +6647,14 @@ pub struct Math
     negative ? z * -1.0 : z
   end
 
+  # The hyperbolic tangent of a `Float32`, as a `Float32`: the `Float64`
+  # answer rounded to a single.
   def self.tanh(value : Float32) : Float32
     tanh(value.to_f64).to_f32
   end
 
+  # The hyperbolic tangent of an integer or any other number, converted
+  # with `to_f64`, as a `Float64`.
   def self.tanh(value : T) : Float64 forall T
     tanh(value.to_f64)
   end
@@ -6975,6 +7435,16 @@ pub struct Math
 
   # Correctly rounded (CORE-MATH, s_asinh.c): odd, asinh(+-0) = +-0,
   # +-inf and NaN come back as x + x.
+
+  # The inverse hyperbolic sine of *value*, correctly rounded. Odd; zeros,
+  # infinities and NaN answer themselves.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.asinh(1.0)  # => 0.881373587019543
+  # Math.asinh(-0.0) # => -0.0
+  # ```
   def self.asinh(value : Float64) : Float64
     x = value
     u = IyiFloatText.bits_of(x) & 0x7fffffffffffffff_u64
@@ -7071,16 +7541,32 @@ pub struct Math
     asinh_refine(x, ah, al, ASINH_INV_LOG2 * asinh_fabs(lb))
   end
 
+  # The inverse hyperbolic sine of a `Float32`, as a `Float32`: the
+  # `Float64` answer rounded, which is the correctly rounded single except
+  # where the two roundings meet a halfway point.
   def self.asinh(value : Float32) : Float32
     asinh(value.to_f64).to_f32
   end
 
+  # The inverse hyperbolic sine of an integer or any other number,
+  # converted with `to_f64`, as a `Float64`.
   def self.asinh(value : T) : Float64 forall T
     asinh(value.to_f64)
   end
 
   # Correctly rounded (CORE-MATH, e_acosh.c): NaN below 1 (and for NaN),
   # acosh(1) = 0, acosh(inf) = inf.
+
+  # The inverse hyperbolic cosine of *value*, correctly rounded, for
+  # *value* of 1 or more: 1.0 answers 0.0 and infinity infinity. Below 1,
+  # and for NaN, it answers NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.acosh(1.0) # => 0.0
+  # Math.acosh(0.5) # => NaN
+  # ```
   def self.acosh(value : Float64) : Float64
     x = value
     ix = IyiFloatText.bits_of(x)
@@ -7163,16 +7649,32 @@ pub struct Math
     acosh_refine(x, ASINH_INV_LOG2 * lb)
   end
 
+  # The inverse hyperbolic cosine of a `Float32`, as a `Float32`: the
+  # `Float64` answer rounded, which is the correctly rounded single except
+  # where the two roundings meet a halfway point.
   def self.acosh(value : Float32) : Float32
     acosh(value.to_f64).to_f32
   end
 
+  # The inverse hyperbolic cosine of an integer or any other number,
+  # converted with `to_f64`, as a `Float64`.
   def self.acosh(value : T) : Float64 forall T
     acosh(value.to_f64)
   end
 
   # Correctly rounded (CORE-MATH, e_atanh.c): odd, atanh(+-1) = +-inf, NaN
   # beyond 1 in magnitude (and for NaN).
+
+  # The inverse hyperbolic tangent of *value*, correctly rounded, for
+  # *value* from -1 to 1: ±1 answers ±infinity, and beyond them, as for
+  # NaN, it answers NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.atanh(0.5) # => 0.5493061443340549
+  # Math.atanh(1.0) # => Infinity
+  # ```
   def self.atanh(value : Float64) : Float64
     x = value
     aix = IyiFloatText.bits_of(x) & 0x7fffffffffffffff_u64
@@ -7242,14 +7744,30 @@ pub struct Math
     atanh_refine(x, th, tl, ATANH_INV_LOG2 * asinh_fabs(lh + ll))
   end
 
+  # The inverse hyperbolic tangent of a `Float32`, as a `Float32`: the
+  # `Float64` answer rounded, which is the correctly rounded single except
+  # where the two roundings meet a halfway point.
   def self.atanh(value : Float32) : Float32
     atanh(value.to_f64).to_f32
   end
 
+  # The inverse hyperbolic tangent of an integer or any other number,
+  # converted with `to_f64`, as a `Float64`.
   def self.atanh(value : T) : Float64 forall T
     atanh(value.to_f64)
   end
 
+  # The length of the vector (*x*, *y*): `sqrt(x * x + y * y)` correctly
+  # rounded, with no overflow or underflow in the squares. An infinity in
+  # either argument answers infinity, even beside a NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.hypot(3.0, 4.0)             # => 5.0
+  # Math.hypot(1.0e200, 1.0e200)     # => 1.414213562373095e+200
+  # Math.hypot(1.0 / 0.0, 0.0 / 0.0) # => Infinity
+  # ```
   def self.hypot(x : Float64, y : Float64) : Float64
     xu = IyiFloatText.bits_of(x)
     yu = IyiFloatText.bits_of(y)
@@ -7318,10 +7836,15 @@ pub struct Math
     IyiFloatText.from_bits(thd)
   end
 
+  # The length of the vector (*x*, *y*) for two `Float32`s, as a
+  # `Float32`: the `Float64` answer rounded, which is the correctly
+  # rounded single except where the two roundings meet a halfway point.
   def self.hypot(x : Float32, y : Float32) : Float32
     hypot(x.to_f64, y.to_f64).to_f32
   end
 
+  # The length of the vector (*x*, *y*) for any other pair of numbers, both
+  # converted with `to_f64`, as a `Float64`.
   def self.hypot(x : T, y : U) : Float64 forall T, U
     hypot(x.to_f64, y.to_f64)
   end
@@ -7333,6 +7856,19 @@ pub struct Math
   # value * 2^exponent, with one rounding: the exponent field is rewritten
   # outright, and a result that lands among the subnormals is scaled down
   # from a normal one in a single step.
+
+  # *value* times 2 to the power *exponent*, rounded once: exact unless the
+  # answer lands among the subnormals, an infinity when it is too large
+  # and a zero when too small. Zeros, infinities and NaN answer themselves.
+  # `frexp` takes a double apart; `scalbn` is this under C's other name.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.ldexp(0.75, 4)    # => 12.0
+  # Math.ldexp(1.0, -1074) # => 5.0e-324
+  # Math.ldexp(1.0, 2000)  # => Infinity
+  # ```
   def self.ldexp(value : Float64, exponent : Int32) : Float64
     return value if value == 0.0 || exponent == 0 || value != value || value == 2.0 * value
     m, e = frexp(value)
@@ -7351,6 +7887,19 @@ pub struct Math
   # value as m * 2^e with m in [0.5, 1) (or 0, NaN or an infinity as it
   # came, with 0), read from the bits: a subnormal is first scaled up by
   # 2^54 so that it has an exponent field of its own.
+
+  # *value* split into a fraction and a power of two: `{m, e}` with
+  # `m * 2^e == value`, and *m* from 0.5 up to but not including 1 in
+  # magnitude, with *value*'s sign. Zero, an infinity or NaN answers
+  # `{value, 0}`. `ldexp(m, e)` puts the two back together.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.frexp(12.0)  # => {0.75, 4}
+  # Math.frexp(-12.0) # => {-0.75, 4}
+  # Math.frexp(0.0)   # => {0.0, 0}
+  # ```
   def self.frexp(value : Float64) : {Float64, Int32}
     return {value, 0} if value == 0.0 || value != value || value == 2.0 * value
     bits = IyiFloatText.bits_of(value)
@@ -8805,6 +9354,16 @@ pub struct Math
 
   # The error function, correctly rounded: glibc 2.43's CORE-MATH erf
   # (s_erf.c). NaN answers NaN, ±inf answer ±1, and ±0 keep their sign.
+
+  # The error function of *value*, correctly rounded: odd, from -1 to 1,
+  # ±infinity answering ±1 and NaN NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.erf(1.0)  # => 0.8427007929497149
+  # Math.erf(-0.0) # => -0.0
+  # ```
   def self.erf(value : Float64) : Float64
     z = value.abs
     ux = IyiFloatText.bits_of(z)
@@ -8837,6 +9396,18 @@ pub struct Math
   # 1 - erf(value), correctly rounded: glibc 2.43's CORE-MATH erfc
   # (s_erfc.c). NaN answers NaN, -inf 2 and +inf 0; the answer underflows
   # to 0 from 0x1.b39dc41e48bfdp+4 (about 27.23) up.
+
+  # `1 - erf(value)`, correctly rounded and without the cancellation the
+  # subtraction suffers for a large *value*: from 0 to 2, `-infinity`
+  # answering 2, infinity 0 and NaN NaN. It underflows to 0 from about
+  # 27.23.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.erfc(1.0)  # => 0.15729920705028513
+  # Math.erfc(30.0) # => 0.0
+  # ```
   def self.erfc(value : Float64) : Float64
     t = IyiFloatText.bits_of(value)
     at = t & 0x7fffffffffffffff_u64
@@ -8866,36 +9437,55 @@ pub struct Math
     erf_erfc_accurate(value)
   end
 
-  # The single's: the double's answer rounded, which is the correctly
-  # rounded single but where rounding twice meets a halfway point.
+  # The error function of a `Float32`, as a `Float32`: the `Float64` answer
+  # rounded, which is the correctly rounded single except where the two
+  # roundings meet a halfway point.
   def self.erf(value : Float32) : Float32
     erf(value.to_f64).to_f32
   end
 
+  # The error function of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.erf(value : T) : Float64 forall T
     erf(value.to_f64)
   end
 
-  # The single's: the double's answer rounded, which is the correctly
-  # rounded single but where rounding twice meets a halfway point.
+  # `1 - erf(value)` for a `Float32`, as a `Float32`: the `Float64` answer
+  # rounded, which is the correctly rounded single except where the two
+  # roundings meet a halfway point.
   def self.erfc(value : Float32) : Float32
     erfc(value.to_f64).to_f32
   end
 
+  # `1 - erf(value)` for an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.erfc(value : T) : Float64 forall T
     erfc(value.to_f64)
   end
 
+  # The gamma function of *value*, the same as `tgamma`: for a positive
+  # whole number n, `gamma(n)` is the factorial of n - 1.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.gamma(5.0)  # => 24.0
+  # Math.gamma(0.5)  # => 1.772453850905516
+  # Math.gamma(-1.0) # => NaN
+  # ```
   def self.gamma(value : Float64) : Float64
     tgamma(value)
   end
 
-  # The single's: the double's answer rounded, which is the correctly
-  # rounded single but where rounding twice meets a halfway point.
+  # The gamma function of a `Float32`, as a `Float32`: the `Float64` answer
+  # rounded, which is the correctly rounded single except where the two
+  # roundings meet a halfway point.
   def self.gamma(value : Float32) : Float32
     gamma(value.to_f64).to_f32
   end
 
+  # The gamma function of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.gamma(value : T) : Float64 forall T
     gamma(value.to_f64)
   end
@@ -8903,16 +9493,31 @@ pub struct Math
   # log|gamma(value)|, correctly rounded (CORE-MATH, as glibc 2.43): the
   # poles at the non-positive whole numbers and both infinities answer
   # +infinity, NaN answers NaN.
+
+  # The natural logarithm of the absolute value of the gamma function,
+  # correctly rounded; it stays finite far past where `gamma` overflows.
+  # The poles at zero and the negative whole numbers, and both infinities,
+  # answer infinity; NaN answers NaN.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.lgamma(100.0) # => 359.1342053695754
+  # Math.lgamma(0.0)   # => Infinity
+  # ```
   def self.lgamma(value : Float64) : Float64
     lgamma_core(value)
   end
 
-  # The single's: the double's answer rounded, which is the correctly
-  # rounded single but where rounding twice meets a halfway point.
+  # `lgamma` of a `Float32`, as a `Float32`: the `Float64` answer rounded,
+  # which is the correctly rounded single except where the two roundings
+  # meet a halfway point.
   def self.lgamma(value : Float32) : Float32
     lgamma(value.to_f64).to_f32
   end
 
+  # `lgamma` of an integer or any other number, converted with `to_f64`, as
+  # a `Float64`.
   def self.lgamma(value : T) : Float64 forall T
     lgamma(value.to_f64)
   end
@@ -8921,16 +9526,32 @@ pub struct Math
   # +-infinity, the negative whole numbers and -infinity NaN; past
   # 171.62 the answer overflows to infinity, and below -184 it is a zero
   # carrying gamma's sign.
+
+  # The gamma function of *value*, correctly rounded.
+  #
+  # ±0 answers ±infinity, and the negative whole numbers and `-infinity`
+  # answer NaN. Past about 171.62 the answer overflows to infinity, and
+  # below -184 it is a zero with the sign gamma has there.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.tgamma(6)     # => 120.0
+  # Math.tgamma(200.0) # => Infinity
+  # ```
   def self.tgamma(value : Float64) : Float64
     tgamma_core(value)
   end
 
-  # The single's: the double's answer rounded, which is the correctly
-  # rounded single but where rounding twice meets a halfway point.
+  # The gamma function of a `Float32`, as a `Float32`: the `Float64` answer
+  # rounded, which is the correctly rounded single except where the two
+  # roundings meet a halfway point.
   def self.tgamma(value : Float32) : Float32
     tgamma(value.to_f64).to_f32
   end
 
+  # The gamma function of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.tgamma(value : T) : Float64 forall T
     tgamma(value.to_f64)
   end
@@ -11594,6 +12215,13 @@ pub struct Math
 
   # The Bessel function of the first kind of order 0, J0(*value*), as glibc
   # computes it.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.besselj0(0.0)               # => 1.0
+  # Math.besselj0(2.404825557695773) # => -5.553876295239997e-17
+  # ```
   def self.besselj0(value : Float64) : Float64
     ix = bessel_ix(value)
     return 1.0 / (value * value) if ix >= 0x7ff00000_i64
@@ -11637,6 +12265,12 @@ pub struct Math
 
   # The Bessel function of the first kind of order 1, J1(*value*), as glibc
   # computes it.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.besselj1(1.0) # => 0.4400505857449335
+  # ```
   def self.besselj1(value : Float64) : Float64
     ix = bessel_ix(value)
     return 1.0 / value if ix >= 0x7ff00000_i64
@@ -11682,6 +12316,14 @@ pub struct Math
 
   # The Bessel function of the second kind of order 0, Y0(*value*), as glibc
   # computes it: NaN for negative *value*, -infinity at zero.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.bessely0(1.0)  # => 0.08825696421567698
+  # Math.bessely0(0.0)  # => -Infinity
+  # Math.bessely0(-1.0) # => NaN
+  # ```
   def self.bessely0(value : Float64) : Float64
     return IyiFloatText.from_bits(0x7ff8000000000000_u64) if value < 0.0
     ix = bessel_ix(value)
@@ -11724,6 +12366,12 @@ pub struct Math
 
   # The Bessel function of the second kind of order 1, Y1(*value*), as glibc
   # computes it: NaN for negative *value*, -infinity at zero.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.bessely1(1.0) # => -0.7812128213002887
+  # ```
   def self.bessely1(value : Float64) : Float64
     return IyiFloatText.from_bits(0x7ff8000000000000_u64) if value < 0.0
     ix = bessel_ix(value)
@@ -11765,6 +12413,13 @@ pub struct Math
 
   # The Bessel function of the first kind of the given *order*,
   # Jn(*value*), as glibc computes it.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.besselj(2, 1.0) # => 0.11490348493190049
+  # Math.besselj(0, 0.0) # => 1.0
+  # ```
   def self.besselj(order : Int32, value : Float64) : Float64
     return value + value if value != value
     n = order
@@ -11829,6 +12484,12 @@ pub struct Math
   # The Bessel function of the second kind of the given *order*,
   # Yn(*value*), as glibc computes it: NaN for negative *value*, -infinity
   # at zero (+infinity for odd negative *order*).
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.bessely(2, 1.0) # => -1.6506826068162543
+  # ```
   def self.bessely(order : Int32, value : Float64) : Float64
     return value + value if value != value
     return IyiFloatText.from_bits(0x7ff8000000000000_u64) if value < 0.0
@@ -11883,6 +12544,21 @@ pub struct Math
   # widths (no `%` between them) failed to compile inside this method. A
   # pair of widths is refused at the call now, and a literal takes the
   # other argument's type.
+
+  # The greatest common divisor of *a* and *b*, never negative; `gcd(0, 0)`
+  # is 0.
+  #
+  # Both are integers of one type, and a literal takes the other's; two
+  # widths do not compile. Panics with an arithmetic overflow only where
+  # the answer does not fit the type: the most negative value with 0.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.gcd(12, 18)  # => 6
+  # Math.gcd(-12, 18) # => 6
+  # Math.gcd(0, 0)    # => 0
+  # ```
   def self.gcd(a : T, b : T) : T forall T
     {% raise "Math.gcd takes two integers of one type, not #{T}" unless T < ::Int %}
     zero = a - a
@@ -11897,6 +12573,17 @@ pub struct Math
     signed ? zero - x : x
   end
 
+  # The least common multiple of *a* and *b*, never negative, and 0 when
+  # either is 0. Both are integers of one type, as for `gcd`. Panics with
+  # an arithmetic overflow when the answer does not fit the type.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.lcm(4, 6)  # => 12
+  # Math.lcm(-4, 6) # => 12
+  # Math.lcm(0, 6)  # => 0
+  # ```
   def self.lcm(a : T, b : T) : T forall T
     {% raise "Math.lcm takes two integers of one type, not #{T}" unless T < ::Int %}
     return (a - a) if a == 0 || b == 0
@@ -11906,6 +12593,17 @@ pub struct Math
   # The largest r with r * r <= value, in the value's own type, by the
   # other library's bit-at-a-time method. A negative value panics, where
   # that library raises.
+
+  # The integer square root of *value*: the largest r with `r * r <= value`,
+  # in *value*'s own type. Exact at any size, where `Math.sqrt(n).to_i`
+  # can be off once n is past 2^53. Panics on a negative *value*.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.isqrt(17)            # => 4
+  # Math.isqrt(1_000_000_i64) # => 1000
+  # ```
   def self.isqrt(value : ::Int) : ::Int
     raise "Input must be non-negative integer" if value < 0
     return value if value < 2
@@ -11924,8 +12622,17 @@ pub struct Math
     res
   end
 
-  # The least power of two not below v, 1 for v <= 1, in v's type; one
-  # the type cannot hold panics "arithmetic overflow".
+  # The least power of two not below *v*, in *v*'s type; 1 for *v* of 1 or
+  # less. Panics with an arithmetic overflow when that power does not fit
+  # the type.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.pw2ceil(5)  # => 8
+  # Math.pw2ceil(64) # => 64
+  # Math.pw2ceil(0)  # => 1
+  # ```
   def self.pw2ceil(v : ::Int) : ::Int
     one = v - v + 1
     return one if v <= 1
@@ -11934,62 +12641,106 @@ pub struct Math
     power
   end
 
-  # The exponent of value as an integer, as C's ilogb and glibc answer it:
-  # a subnormal's true exponent, -2147483648 for zero and NaN, 2147483647
-  # for an infinity.
+  # The binary exponent of *value* as an integer: the e with 2^e <= |value|
+  # < 2^(e + 1), for a subnormal too. Zero and NaN answer -2147483648 and
+  # an infinity 2147483647, as C's ilogb does.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.ilogb(1024.0) # => 10
+  # Math.ilogb(0.1)    # => -4
+  # Math.ilogb(0.0)    # => -2147483648
+  # ```
   def self.ilogb(value : Float64) : Int32
     return -2147483648 if value == 0.0 || value != value
     return 2147483647 if value == 2.0 * value
     frexp(value)[1] - 1
   end
 
+  # The binary exponent of a `Float32` as an integer, as for a `Float64`.
   def self.ilogb(value : Float32) : Int32
     ilogb(value.to_f64)
   end
 
+  # The binary exponent of an integer or any other number, converted with
+  # `to_f64`, as an integer.
   def self.ilogb(value : T) : Int32 forall T
     ilogb(value.to_f64)
   end
 
-  # The exponent of value as a double: -inf for zero, +inf for an
-  # infinity, NaN for NaN, as C's logb.
+  # The binary exponent of *value* as a float: `ilogb`, except that zero
+  # answers `-Infinity`, an infinity `Infinity` and NaN NaN, as C's logb
+  # does.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.logb(1024.0) # => 10.0
+  # Math.logb(0.0)    # => -Infinity
+  # ```
   def self.logb(value : Float64) : Float64
     return -1.0 / 0.0 if value == 0.0
     return value * value if value != value || value == 2.0 * value
     ilogb(value).to_f64
   end
 
+  # The binary exponent of a `Float32` as a `Float32`.
   def self.logb(value : Float32) : Float32
     logb(value.to_f64).to_f32
   end
 
+  # The binary exponent of an integer or any other number, converted with
+  # `to_f64`, as a `Float64`.
   def self.logb(value : T) : Float64 forall T
     logb(value.to_f64)
   end
 
-  # value * 2^exp, rounded once: `ldexp` under C's other name.
+  # *value* times 2 to the power *exp*, rounded once: `ldexp` under C's
+  # other name.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.scalbn(3.0, 4) # => 48.0
+  # ```
   def self.scalbn(value : Float64, exp : Int32) : Float64
     ldexp(value, exp)
   end
 
+  # *value* times 2 to the power *exp* for a `Float32`, computed as a
+  # `Float64` and rounded to a single.
   def self.scalbn(value : Float32, exp : Int32) : Float32
     ldexp(value.to_f64, exp).to_f32
   end
 
+  # *value* times 2 to the power *exp* for any other numbers: *value*
+  # converted with `to_f64` and *exp* with `to_i32`.
   def self.scalbn(value : T, exp : U) : Float64 forall T, U
     ldexp(value.to_f64, exp.to_i32)
   end
 
-  # scalbn with an Int64 exponent: past the range an Int32 holds every
-  # answer is zero or an infinity already, so the exponent is clamped.
+  # `scalbn` with an `Int64` exponent. An exponent too large for an
+  # `Int32` already makes every answer a zero or an infinity, so it is
+  # clamped to one that fits.
+  #
+  # ```iyi
+  # import std/math::{Math}
+  #
+  # Math.scalbln(1.0, 5_000_000_000_i64) # => Infinity
+  # ```
   def self.scalbln(value : Float64, exp : Int64) : Float64
     ldexp(value, exp > 100000_i64 ? 100000 : (exp < -100000_i64 ? -100000 : exp.to_i32))
   end
 
+  # `scalbn` with an `Int64` exponent for a `Float32`, computed as a
+  # `Float64` and rounded to a single.
   def self.scalbln(value : Float32, exp : Int64) : Float32
     scalbln(value.to_f64, exp).to_f32
   end
 
+  # `scalbn` with an `Int64` exponent for any other numbers: *value*
+  # converted with `to_f64` and *exp* with `to_i64`.
   def self.scalbln(value : T, exp : U) : Float64 forall T, U
     scalbln(value.to_f64, exp.to_i64)
   end

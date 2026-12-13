@@ -1,5 +1,52 @@
-# `Indexable`: random access.
+# `Indexable`, the trait of collections read by position, and
+# `IndexableMutable`, of those also written by position; with the in-place
+# mutators they give the prelude's `Array`.
 #
+# ```iyi
+# import std/indexable
+#
+# a = [10, 20, 30, 40]
+# a.values_at(0, -1)        # => [10, 40]
+# a.fetch(9, 0)             # => 0
+# a.rindex { |x| x < 35 }   # => 2
+# a.bsearch { |x| x >= 25 } # => 30
+# a.each_slice(3)           # => [[10, 20, 30], [40]]
+# a.each_cons(3)            # => [[10, 20, 30], [20, 30, 40]]
+#
+# a.insert(1, 15)            # => [10, 15, 20, 30, 40]
+# a.delete_at(-1)            # => 40
+# a.rotated(1)               # => [15, 20, 30, 10]
+# a.swap(0, 1)               # => [15, 10, 20, 30]
+# a.delete_if { |x| x > 15 } # => [15, 10]
+# ```
+#
+# A type implements `Indexable` with two methods, `size` and
+# `unsafe_fetch`, and gets the rest:
+#
+# * `[]`, `[]?`, `fetch`, `first`, `last`, `values_at`, `dig`: elements by
+#   position, a negative index counting from the end;
+# * `index`, `rindex`, `bsearch`, `bsearch_index`: search;
+# * `each`, `each_index`, `reverse_each`, `each_slice`, `each_cons`: walks;
+# * `sample`, `equals?`, `join`, `to_a`, `hash`.
+#
+# `IndexableMutable` adds `unsafe_put`, and from it the in-place `update`,
+# `swap`, `fill`, `reverse_in_place` and `rotate_in_place`. Implementing
+# `Indexable` does not make a type `Enumerable`: say `impl Enumerable` as
+# well, with only `type Elem`, and its `each` comes from here. Array, Slice,
+# Deque and StaticArray are indexable.
+#
+# The prelude's `Array` also gets `insert`, `delete_at`, `delete_if`,
+# `keep_if`, `clear`, `compact_in_place` (which change the array),
+# `rotated` (a copy) and `cartesian`.
+#
+# Every index is checked and a bad one panics with "index 5 out of range
+# for 3 elements", naming the index as written; `first`, `last` and
+# `sample` of an empty collection panic. `[]?`, `first?`, `last?`, `dig?`
+# and `fetch` are the forms that answer nil or a default instead.
+
+@[Unsafe("its walks call `unsafe_fetch` and `unsafe_put` with an index each keeps in 0...size, the promise the two make their callers keep")]
+module std/indexable
+
 # Random-access sequence abstraction: the second load-bearing trait in
 # the standard library, sitting under Array, Slice, Deque, and other indexed
 # collections. It requires two methods:
@@ -34,28 +81,62 @@
 # `index 5 out of range for 3 elements`, naming the index as it was written;
 # `first`/`last` on an empty collection panic, `first?`/`last?` answer nil.
 
-@[Unsafe("its walks call `unsafe_fetch` and `unsafe_put` with an index each keeps in 0...size, the promise the two make their callers keep")]
-module std/indexable
-
 import std/enumerable::{Enumerable}
 import std/traits::{Comparable, Hashable}
 import std/random::{Random}
 
+# A collection whose elements are read by position, from 0 to `size - 1`.
+# Implement `size` and `unsafe_fetch`; everything else is supplied.
+#
+# ```iyi
+# import std/indexable::{Indexable}
+# import std/enumerable::{Enumerable}
+#
+# class Squares
+#   def size : Int32
+#     4
+#   end
+#
+#   def unsafe_fetch(index : Int32) : Int32
+#     index * index
+#   end
+# end
+#
+# impl Indexable for Squares
+#   type Elem = Int32
+# end
+#
+# impl Enumerable for Squares
+#   type Elem = Int32
+# end
+#
+# sq = Squares.new
+# sq[-1]               # => 9
+# sq.last              # => 9
+# sq.to_a              # => [0, 1, 4, 9]
+# sq.map { |x| x + 1 } # => [1, 2, 5, 10]
+# ```
 pub trait Indexable
   type Elem
 
+  # The number of elements. Every implementation provides it.
   abstract def size : Int32
 
+  # The element at *index*, which the caller guarantees is in `0...size`;
+  # the implementation need not check it. Every implementation provides it,
+  # and every other method here checks its index before calling it.
   @[Unsafe(call: "index is in 0...size")]
   abstract def unsafe_fetch(index : Int32) : Elem
 
   # ---- iteration -----------------------------------------------------------
 
-  # Default iteration yielding elements sequentially from 0 up to size - 1.
   # It answers `Enumerable`'s requirement for a type that also says `impl
   # Enumerable`, which is one more line than the ergonomics claim implies
   # (SPEC.md II.6) — the claim that this trait supplied it was false, and
   # `Array` went without `zip`, `take` and the rest until the line existed.
+
+  # Yields each element in order, from index 0. The `each` that an
+  # `impl Enumerable` beside this one uses.
   def each(& : Elem -> Nil) : Nil
     i = 0
     while i < size
@@ -64,12 +145,12 @@ pub trait Indexable
     end
   end
 
-  # Returns true when the collection contains no elements.
+  # Whether `size` is 0.
   def empty? : Bool
     size == 0
   end
 
-  # Yields each valid index from 0 up to size - 1.
+  # Yields each index, from 0 to `size - 1`.
   def each_index(& : Int32 -> Nil) : Nil
     i = 0
     while i < size
@@ -78,7 +159,15 @@ pub trait Indexable
     end
   end
 
-  # Yields elements in reverse order, from size - 1 down to 0.
+  # Yields each element, last first.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # out = [] of Int32
+  # [1, 2, 3].reverse_each { |x| out << x }
+  # out # => [3, 2, 1]
+  # ```
   def reverse_each(& : Elem -> Nil) : Nil
     i = size - 1
     while i >= 0
@@ -89,12 +178,14 @@ pub trait Indexable
 
   # ---- indexing ------------------------------------------------------------
 
-  # Returns the element at the given index. Negative indices count from the
-  # end, so `a[-1]` returns the last element. Raises when index is out of
-  # bounds, naming the index as it was written and the size there was:
+  # Naming the index as it was written and the size there was:
   # `index out of range` on its own told a caller with a computed index
   # nothing it did not already know. The wording is `Array`'s
   # (src/iyi/array.iyi), because one mistake gets one sentence.
+
+  # The element at *index*; a negative index counts from the end, so -1 is
+  # the last. Panics with "index 5 out of range for 3 elements" when there
+  # is no such element; `[]?` answers nil and `fetch` a default instead.
   def [](index : Int32) : Elem
     asked = index
     index = size + index if index < 0
@@ -102,15 +193,23 @@ pub trait Indexable
     unsafe_fetch(index)
   end
 
-  # Returns the element at the given index, or nil when index is out of bounds.
-  # Negative indices count from the end.
+  # The element at *index*, counting from the end when negative, or nil
+  # when there is no such element.
   def []?(index : Int32) : Elem?
     index = size + index if index < 0
     return nil if index < 0 || index >= size
     unsafe_fetch(index)
   end
 
-  # Returns the element at index. If out of bounds, returns the default value.
+  # The element at *index*, counting from the end when negative, or
+  # *default* when there is no such element.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 2].fetch(-1, 0) # => 2
+  # [1, 2].fetch(5, 0)  # => 0
+  # ```
   def fetch(index : Int32, default : Elem) : Elem
     index = size + index if index < 0
     if index < 0 || index >= size
@@ -120,8 +219,15 @@ pub trait Indexable
     end
   end
 
-  # Returns the element at index. If out of bounds, yields the original index
-  # to the given block and returns its result.
+  # The element at *index*, counting from the end when negative, or what
+  # the block answers for *index*, as written, when there is no such
+  # element.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 2].fetch(7) { |i| i * 10 } # => 70
+  # ```
   def fetch(index : Int32, & : Int32 -> Elem) : Elem
     orig = index
     index = size + index if index < 0
@@ -134,31 +240,40 @@ pub trait Indexable
 
   # ---- boundaries ----------------------------------------------------------
 
-  # Returns the first element. Raises when the collection is empty.
+  # The first element. Panics with "first of an empty collection" when
+  # there is none; `first?` answers nil.
   def first : Elem
     raise "first of an empty collection" if empty?
     unsafe_fetch(0)
   end
 
-  # Returns the first element, or nil when the collection is empty.
+  # The first element, or nil when the collection is empty.
   def first? : Elem?
     empty? ? nil : unsafe_fetch(0)
   end
 
-  # Returns the last element. Raises when the collection is empty.
+  # The last element. Panics with "last of an empty collection" when there
+  # is none; `last?` answers nil.
   def last : Elem
     raise "last of an empty collection" if empty?
     unsafe_fetch(size - 1)
   end
 
-  # Returns the last element, or nil when the collection is empty.
+  # The last element, or nil when the collection is empty.
   def last? : Elem?
     empty? ? nil : unsafe_fetch(size - 1)
   end
 
   # ---- search --------------------------------------------------------------
 
-  # Returns the first index where element equals value, or nil if not found.
+  # The first index whose element equals *value*, or nil. `O(n)`.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # ["a", "b", "a"].index("a") # => 0
+  # ["a"].index("z")           # => nil
+  # ```
   def index(value : Elem) : Int32?
     i = 0
     while i < size
@@ -168,7 +283,7 @@ pub trait Indexable
     nil
   end
 
-  # Returns the first index for which the block returns true, or nil.
+  # The first index whose element the block answers true for, or nil.
   def index(& : Elem -> Bool) : Int32?
     i = 0
     while i < size
@@ -178,7 +293,13 @@ pub trait Indexable
     nil
   end
 
-  # Returns the last index where element equals value, or nil if not found.
+  # The last index whose element equals *value*, or nil.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # ["a", "b", "a"].rindex("a") # => 2
+  # ```
   def rindex(value : Elem) : Int32?
     i = size - 1
     while i >= 0
@@ -188,7 +309,7 @@ pub trait Indexable
     nil
   end
 
-  # Returns the last index for which the block returns true, or nil.
+  # The last index whose element the block answers true for, or nil.
   def rindex(& : Elem -> Bool) : Int32?
     i = size - 1
     while i >= 0
@@ -198,15 +319,31 @@ pub trait Indexable
     nil
   end
 
-  # Binary search on a sorted collection. Returns the first element for which
-  # the block returns true, or nil if no element matches.
+  # The first element the block answers true for, found by binary search in
+  # `O(log n)`, or nil when there is none. The collection must be ordered so
+  # that the block answers false for a run of elements and then true for
+  # the rest; on other input the answer is some element, not necessarily
+  # the first. `bsearch_index` answers its index.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 3, 5, 7].bsearch { |x| x >= 4 } # => 5
+  # [1, 3, 5, 7].bsearch { |x| x > 9 }  # => nil
+  # ```
   def bsearch(& : Elem -> Bool) : Elem?
     idx = bsearch_index { |val| yield val }
     idx ? unsafe_fetch(idx) : nil
   end
 
-  # Binary search returning the index of the first element for which the block
-  # returns true, or nil.
+  # The index of the first element the block answers true for, found by
+  # binary search as `bsearch` finds it, or nil.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 3, 5, 7].bsearch_index { |x| x >= 4 } # => 2
+  # ```
   def bsearch_index(& : Elem -> Bool) : Int32?
     low = 0
     high = size
@@ -223,7 +360,14 @@ pub trait Indexable
 
   # ---- multi-element access ------------------------------------------------
 
-  # Returns an Array containing elements at the given indices.
+  # The elements at *indexes*, in the order given; negative indexes count
+  # from the end. Panics when one is out of range.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # ["a", "b", "c"].values_at(2, 0, 2) # => ["c", "a", "c"]
+  # ```
   def values_at(*indexes : Int32) : Array(Elem)
     result = Array(Elem).new(indexes.size)
     i = 0
@@ -234,7 +378,14 @@ pub trait Indexable
     result
   end
 
-  # Returns an Array containing elements at the given indices array.
+  # The elements at the indexes in *indexes*, as the form with separate
+  # arguments.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # ["a", "b", "c"].values_at([-1, 0]) # => ["c", "a"]
+  # ```
   def values_at(indexes : Array(Int32)) : Array(Elem)
     result = Array(Elem).new(indexes.size)
     i = 0
@@ -245,7 +396,16 @@ pub trait Indexable
     result
   end
 
-  # Yields slices of n elements each to the given block.
+  # Yields the elements in consecutive arrays of *n*; the last may be
+  # shorter. Panics when *n* is not positive. Each array is new.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # out = [] of Array(Int32)
+  # [1, 2, 3].each_slice(2) { |s| out << s }
+  # out # => [[1, 2], [3]]
+  # ```
   def each_slice(n : Int32, & : Array(Elem) -> Nil) : Nil
     raise "slice size must be positive" if n <= 0
     i = 0
@@ -261,14 +421,23 @@ pub trait Indexable
     end
   end
 
-  # Returns an Array of slices of n elements each.
+  # The elements in consecutive arrays of *n*, the last possibly shorter;
+  # an empty collection answers `[]`. Panics when *n* is not positive.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 2, 3, 4].each_slice(2) # => [[1, 2], [3, 4]]
+  # ```
   def each_slice(n : Int32) : Array(Array(Elem))
     slices = [] of Array(Elem)
     each_slice(n) { |s| slices << s }
     slices
   end
 
-  # Yields consecutive overlapping windows of n elements each.
+  # Yields every run of *n* consecutive elements, as a new array, starting at
+  # each index in turn; nothing when there are fewer than *n* elements.
+  # Panics when *n* is not positive.
   def each_cons(n : Int32, & : Array(Elem) -> Nil) : Nil
     raise "cons size must be positive" if n <= 0
     return if n > size
@@ -285,7 +454,15 @@ pub trait Indexable
     end
   end
 
-  # Returns an Array of consecutive overlapping windows of n elements each.
+  # Every run of *n* consecutive elements, starting at each index in turn;
+  # `[]` when there are fewer than *n*. Panics when *n* is not positive.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 2, 3].each_cons(2) # => [[1, 2], [2, 3]]
+  # [1, 2].each_cons(3)    # => []
+  # ```
   def each_cons(n : Int32) : Array(Array(Elem))
     result = [] of Array(Elem)
     each_cons(n) { |w| result << w }
@@ -301,12 +478,34 @@ pub trait Indexable
   # `[10, 20, 30, 40, 50].sample(3)` answered 20 without std/random and
   # three elements with it, a `Deque`'s answered 20 either way, and
   # `sample` answered the middle element on every run.
+
+  # One element chosen at random by *random*, or by a new generator when it
+  # is nil. Panics with "can't sample empty collection" when the collection
+  # is empty. Pass a seeded `Random` for a choice that repeats.
+  #
+  # ```iyi
+  # import std/indexable
+  # import std/random::{Random}
+  #
+  # [1, 2, 3].includes?([1, 2, 3].sample) # => true
+  # [7].sample(Random.new(1))             # => 7
+  # ```
   def sample(random : Random? = nil) : Elem
     raise "can't sample empty collection" if empty?
     rng = random || Random.new
     unsafe_fetch(rng.rand(size))
   end
 
+  # *n* elements at distinct positions, chosen at random by *random* (a new
+  # generator when nil) and in random order; all of them, shuffled, when
+  # there are fewer than *n*. Panics when *n* is negative.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 2, 3].sample(5).size # => 3
+  # [1, 2, 3].sample(0)      # => []
+  # ```
   def sample(n : Int32, random : Random? = nil) : Array(Elem)
     raise "sample of a negative count: #{n}" if n < 0
     picked = Array(Elem).new(n)
@@ -329,7 +528,15 @@ pub trait Indexable
     picked.shuffle_in_place(rng)
   end
 
-  # Returns a sample element using the index returned by the caller's block.
+  # The element at the index the block answers when given `size`: the
+  # caller chooses. Panics when the collection is empty or the index is out
+  # of range.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [5, 6, 7].sample { |n| n - 1 } # => 7
+  # ```
   def sample(& : Int32 -> Int32) : Elem
     raise "can't sample empty collection" if empty?
     idx = yield size
@@ -338,19 +545,19 @@ pub trait Indexable
 
   # ---- nested navigation ---------------------------------------------------
 
-  # Single-index navigation.
+  # The same as `[]`: the element at *index*, panicking when out of range.
   def dig(index : Int32) : Elem
     self[index]
   end
 
-  # Single-index nilable navigation.
+  # The same as `[]?`: the element at *index*, or nil.
   def dig?(index : Int32) : Elem?
     self[index]?
   end
 
   # ---- comparison and equality ---------------------------------------------
 
-  # Structural equality comparing collection size and element values.
+  # Whether *other* has the same size and equal elements in the same order.
   def equals?(other : self) : Bool
     return false unless size == other.size
     i = 0
@@ -361,7 +568,14 @@ pub trait Indexable
     true
   end
 
-  # Structural equality comparing elements with a custom predicate block.
+  # Whether *other* has the same size and the block answers true for every
+  # pair of elements at the same position.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # ["a", "B"].equals?(["A", "b"]) { |x, y| x.downcase == y.downcase } # => true
+  # ```
   def equals?(other : self, & : Elem, Elem -> Bool) : Bool
     return false unless size == other.size
     i = 0
@@ -374,11 +588,17 @@ pub trait Indexable
 
   # ---- conversion and formatting -------------------------------------------
 
-  # Joins element string representations with the specified separator.
-  #
   # Into one builder, as `Array#join` writes: adding each element to the
   # text so far copied that text once per element, and 20,000 elements
   # took 1.8 s where the same array's `join` took 1 ms.
+
+  # The elements' `to_s`, with *separator* between them.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 2, 3].join("-") # => "1-2-3"
+  # ```
   def join(separator : String = "") : String
     String.build do |io|
       i = 0
@@ -390,7 +610,7 @@ pub trait Indexable
     end
   end
 
-  # Copies elements into a newly allocated Array with pre-allocated capacity.
+  # A new `Array` with the elements in order.
   def to_a : Array(Elem)
     result = Array(Elem).new(size)
     i = 0
@@ -411,6 +631,10 @@ pub trait Indexable
   # array's and another indexable's hashes one function: `31 * h + e` gave
   # a grid of pairs a few hashes between many, and a table probing a slot
   # at a time merged their runs.
+
+  # A hash code from the size and the elements' hashes, in order; an element
+  # type without `hash` counts as 0. Equal sequences hash alike, and an
+  # `Array` hashes as any other indexable with the same elements.
   def hash : Int32
     value = 0x9E3779B97F4A7C15_u64 ^ size.to_i64.unsafe_to_u64
     i = 0
@@ -428,14 +652,40 @@ end
 # in-place operations follow. In-place variants are spelled `_in_place`;
 # the copies (`rotated`, `reversed`) live on the concrete type, since a
 # trait cannot build one without knowing how.
+
+# An `Indexable` whose elements can also be written by position.
+# Implement `unsafe_put` as well; `update`, `swap`, `fill`,
+# `reverse_in_place` and `rotate_in_place` follow, all changing the
+# collection itself. The copying forms (`rotated`, `reversed`) belong to
+# each concrete type.
+#
+# ```iyi
+# import std/indexable
+#
+# a = [1, 2, 3, 4]
+# a.reverse_in_place         # => [4, 3, 2, 1]
+# a.update(0) { |x| x * 10 } # => 40
+# a                          # => [40, 3, 2, 1]
+# ```
 pub trait IndexableMutable : Indexable
   type Elem
 
+  # Writes *value* at *index*, which the caller guarantees is in
+  # `0...size`, and answers it. Every implementation provides it.
   @[Unsafe(call: "index is in 0...size")]
   abstract def unsafe_put(index : Int32, value : Elem) : Elem
 
-  # Replaces the element at index with what the block answers for it,
-  # and answers the new value.
+  # Replaces the element at *index* with what the block answers for it, and
+  # answers the new value; a negative index counts from the end. Panics
+  # when there is no such element.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # a = [1, 2]
+  # a.update(-1) { |x| x + 5 } # => 7
+  # a                          # => [1, 7]
+  # ```
   def update(index : Int32, & : Elem -> Elem) : Elem
     asked = index
     index = size + index if index < 0
@@ -445,7 +695,15 @@ pub trait IndexableMutable : Indexable
     val
   end
 
-  # Swaps two elements in place.
+  # Swaps the elements at *index0* and *index1*, either counting from the
+  # end when negative, and answers the collection. Panics when either is
+  # out of range.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 2, 3].swap(0, -1) # => [3, 2, 1]
+  # ```
   def swap(index0 : Int32, index1 : Int32) : self
     asked0 = index0
     asked1 = index1
@@ -461,15 +719,23 @@ pub trait IndexableMutable : Indexable
     self
   end
 
-  # Reverses elements in place.
+  # Reverses the elements in place and answers the collection.
   def reverse_in_place : self
     reverse_between(0, size - 1)
     self
   end
 
-  # Rotates elements in place so that the element at position n comes
-  # first; a negative n rotates the other way. Three reversals, no
-  # scratch space.
+  # Rotates the elements in place so that the one at *n* comes first, and
+  # answers the collection; a negative *n* rotates the other way, and *n*
+  # wraps modulo the size. `O(n)`, no extra memory. `rotated` on an array
+  # answers a copy instead.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 2, 3, 4].rotate_in_place(1)  # => [2, 3, 4, 1]
+  # [1, 2, 3, 4].rotate_in_place(-1) # => [4, 1, 2, 3]
+  # ```
   def rotate_in_place(n : Int32 = 1) : self
     return self if size <= 1
     k = n % size
@@ -491,7 +757,7 @@ pub trait IndexableMutable : Indexable
     end
   end
 
-  # Every element becomes value.
+  # Sets every element to *value* and answers the collection.
   def fill(value : Elem) : self
     i = 0
     while i < size
@@ -501,9 +767,16 @@ pub trait IndexableMutable : Indexable
     self
   end
 
-  # The count elements from offset become value. A negative count is a
-  # mistake; a window that runs past the end is refused by naming the
-  # index that would have been written.
+  # Sets the *count* elements from *offset* to *value* and answers the
+  # collection; a negative *offset* counts from the end. Panics when *count*
+  # is negative or the run reaches past the end, naming the first index that
+  # would have been written.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 2, 3, 4].fill(0, -2, 2) # => [1, 2, 0, 0]
+  # ```
   def fill(value : Elem, offset : Int32, count : Int32) : self
     raise "negative count: #{count}" if count < 0
     asked = offset
@@ -524,7 +797,14 @@ pub trait IndexableMutable : Indexable
     self
   end
 
-  # Every element becomes what the block answers for its index.
+  # Sets each element to what the block answers for its index and answers
+  # the collection.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [0, 0, 0].fill { |i| i * i } # => [0, 1, 4]
+  # ```
   def fill(& : Int32 -> Elem) : self
     i = 0
     while i < size
@@ -540,17 +820,23 @@ end
 # Array(T) already provides `size : Int32`, `[]`, `[]?`, `each`, etc.
 # Providing `unsafe_fetch` maps directly to uncheck-indexed buffer access
 # through `to_unsafe[index]`, equipping Array with the full Indexable trait.
+
+# Every `Indexable` method for the prelude's `Array`.
 impl Indexable for Array(T) forall T
   type Elem = T
 
+  # The element at *index* without a bounds check.
   def unsafe_fetch(index : Int32) : T
     to_unsafe[index]
   end
 end
 
+# `update`, `swap`, `fill`, `reverse_in_place` and `rotate_in_place` for
+# the prelude's `Array`.
 impl IndexableMutable for Array(T) forall T
   type Elem = T
 
+  # Writes *value* at *index* without a bounds check, and answers it.
   def unsafe_put(index : Int32, value : T) : T
     to_unsafe[index] = value
   end
@@ -562,8 +848,18 @@ end
 # `reverse_in_place` and `rotate_in_place` come from `IndexableMutable`
 # above and are not repeated here.
 class ::Array(T)
-  # Inserts value at index, shifting what follows right. An index of
-  # `size` appends; `-1` also appends, as the position after the last.
+  # Inserts *value* so that it ends up at *index*, moving what follows one
+  # place right, and answers the array. `size` appends; a negative index
+  # counts positions from the end, so `-1` appends too. Panics when *index*
+  # is outside `-(size + 1)..size`. `O(n)`.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # a = [1, 3]
+  # a.insert(1, 2)  # => [1, 2, 3]
+  # a.insert(-1, 4) # => [1, 2, 3, 4]
+  # ```
   def insert(index : Int32, value : T) : Array(T)
     asked = index
     index = size + index + 1 if index < 0
@@ -579,7 +875,17 @@ class ::Array(T)
     self
   end
 
-  # Removes and answers the element at index, shifting what follows left.
+  # Removes and answers the element at *index*, counting from the end when
+  # negative, and moves what follows one place left. Panics when there is
+  # no such element. `O(n)`.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # a = [1, 2, 3]
+  # a.delete_at(0) # => 1
+  # a              # => [2, 3]
+  # ```
   def delete_at(index : Int32) : T
     asked = index
     index = size + index if index < 0
@@ -595,8 +901,18 @@ class ::Array(T)
     val
   end
 
-  # Removes every element the block answers true for, in place, keeping
-  # the order of the rest; one pass, no per-element shifting.
+  # Removes every element the block answers true for and answers the array;
+  # the rest keep their order. One pass, `O(n)`. `reject` from
+  # std/enumerable answers a new array instead; `keep_if` keeps the
+  # matches.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # a = [1, 2, 3, 4]
+  # a.delete_if { |x| x.even? } # => [1, 3]
+  # a                           # => [1, 3]
+  # ```
   def delete_if(& : T -> Bool) : Array(T)
     buffer = to_unsafe
     kept = 0
@@ -613,34 +929,69 @@ class ::Array(T)
     self
   end
 
-  # Keeps only the elements the block answers true for, in place.
+  # Keeps only the elements the block answers true for and answers the
+  # array. `select` answers a new array instead.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 2, 3, 4].keep_if { |x| x > 2 } # => [3, 4]
+  # ```
   def keep_if(& : T -> Bool) : Array(T)
     delete_if { |x| !(yield x) }
   end
 
-  # Forgets every element.
+  # Removes every element and answers the array.
   def clear : Array(T)
     unsafe_set_size(0)
     self
   end
 
-  # A copy rotated so that the element at position n comes first; the
+  # The
   # past participle names the copy, as `sorted` and `reversed` do, and
   # `rotate_in_place` is the one that moves this array.
+
+  # A copy rotated so that the element at *n* comes first, as
+  # `rotate_in_place` rotates; this array does not change.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # a = [1, 2, 3]
+  # a.rotated(-1) # => [3, 1, 2]
+  # a             # => [1, 2, 3]
+  # ```
   def rotated(n : Int32 = 1) : Array(T)
     copy = dup
     copy.rotate_in_place(n)
     copy
   end
 
-  # Removes the nils in place.
+  # Removes every nil in place and answers the array. The element type
+  # stays nilable; `compact` from std/enumerable answers a new array
+  # without nil in its type.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, nil, 2].compact_in_place # => [1, 2]
+  # ```
   def compact_in_place : Array(T)
     delete_if { |x| x.nil? }
   end
 
-  # Every pair with an element of the other array, this array's order
-  # first. Not `product`: on an `Enumerable`, `product` is the
+  # Not `product`: on an `Enumerable`, `product` is the
   # multiplicative fold, and one name means one thing.
+
+  # Every pair of an element of this array and one of *other*, this array's
+  # order first: `size * other.size` pairs. `each_cartesian` yields them
+  # without building the array.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # [1, 2].cartesian(["a", "b"]) # => [{1, "a"}, {1, "b"}, {2, "a"}, {2, "b"}]
+  # ```
   def cartesian(other : Array(U)) : Array(Tuple(T, U)) forall U
     result = Array(Tuple(T, U)).new(size * other.size)
     each do |a|
@@ -649,8 +1000,16 @@ class ::Array(T)
     result
   end
 
-  # The same pairs, handed to a block in the same order, with no array of
-  # them made - the other library's `each_cartesian`.
+  # Yields every pair of an element of this array and one of *other*, in
+  # `cartesian`'s order, without building an array of them.
+  #
+  # ```iyi
+  # import std/indexable
+  #
+  # out = [] of String
+  # [1, 2].each_cartesian(["a"]) { |x, y| out << "#{x}#{y}" }
+  # out # => ["1a", "2a"]
+  # ```
   def each_cartesian(other : Array(U), & : T, U -> _) : Nil forall U
     each do |a|
       other.each { |b| yield a, b }

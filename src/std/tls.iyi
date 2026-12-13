@@ -1,23 +1,124 @@
-# TLS 1.3 (RFC 8446), both ends, written in iyi from the RFCs: a client
-# whose server's certificate std/x509 checked and a server whose Ed25519,
-# P-256, P-384 or RSA key signs for it, over std/socket - each of which
-# speaks TLS 1.2 too when asked to.
+# A full handshake with this server, measured here (--release; Python's ssl
+# over loopback, the median of 100, its own side's work included), in
+# X25519MLKEM768, which Python's OpenSSL 3.5.5 offers first: 0.76 ms with
+# an Ed25519 key, 0.72 with P-256, 1.62 with RSA-2048 and 6.57 with
+# RSA-4096; pinned to X25519, 0.61, 0.60, 1.48 and 6.40. In the run that
+# added P-384 (the median of 200, in X25519): 1.24 ms with a P-384 key
+# (0.70 with P-256 in that run), and 1.94 with the key exchange in
+# secp384r1 too.
 #
-#     import std/tls::{TlsClient, TlsConfig, TlsError}
+# A full 1.2 handshake measured as the 1.3 ones above, in one run here
+# beside 1.3's under other load: 0.67 ms with an Ed25519 key (1.3: 0.74),
+# 0.71 with P-256 (0.81), 1.79 with RSA-2048 (1.88), 7.85 with RSA-4096
+# (7.76).
+
+# TLS 1.3 (RFC 8446) clients and servers, with TLS 1.2 (RFC 5246) at
+# either end when a config asks for it, written in iyi over std/socket.
 #
-#     conn = TlsClient.connect("example.com", 443).or_panic
-#     conn.write("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
-#     while (chunk = conn.read.or_panic) != ""
-#       print chunk
-#     end
-#     conn.close
+# A client: the server's certificate is checked for the host before
+# `connect` answers.
 #
-#     import std/tls::{TlsServer, TlsServerConfig}
+# ```iyi compile
+# import std/tls::{TlsClient, TlsError}
 #
-#     config = TlsServerConfig.from_pem(File.read("chain.pem"), File.read("key.pem")).or_panic
-#     config.alpn = ["h2", "http/1.1"]
-#     conn = TlsServer.over(listener.accept.as(IyiSocket), config).or_panic
-#     conn.read                                  # what the client sent
+# def fetch(host : String) : String | TlsError
+#   conn = TlsClient.connect(host, 443)!
+#   conn.write("GET / HTTP/1.1\r\nHost: #{host}\r\nConnection: close\r\n\r\n")!
+#   body = ""
+#   while (chunk = conn.read!) != ""
+#     body = body + chunk
+#   end
+#   conn.close
+#   body
+# end
+# ```
+#
+# A server, one connection:
+#
+# ```iyi compile
+# import std/tls::{TlsServer, TlsServerConfig, TlsError}
+# import std/socket::{IyiSocket}
+# import std/file::{File}
+#
+# def serve_one(listener : IyiSocket) : Nil | TlsError
+#   config = TlsServerConfig.from_pem(File.read("chain.pem"), File.read("key.pem"))!
+#   config.alpn = ["http/1.1"]
+#   accepted = listener.accept
+#   return nil unless accepted.is_a?(IyiSocket)
+#   conn = TlsServer.over(accepted, config)!
+#   request = conn.read! # what the client sent
+#   conn.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")!
+#   conn.close
+#   nil
+# end
+# ```
+#
+# Security at a glance - what holds unless a config changes it:
+#
+# * Versions: TLS 1.3 only. `TlsConfig#min_version` and
+#   `TlsServerConfig#min_version` set to `TlsVersion::TLS12` add TLS 1.2;
+#   nothing older is ever spoken (no 1.1, 1.0 or SSL).
+# * Cipher suites, TLS 1.3: TLS_AES_128_GCM_SHA256,
+#   TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256. TLS 1.2, when
+#   enabled: ECDHE_ECDSA and ECDHE_RSA, each with AES-128-GCM,
+#   AES-256-GCM or ChaCha20-Poly1305 - forward secret and AEAD only; no
+#   RSA key exchange, no CBC, no RC4, no static DH. Suites cannot be
+#   chosen.
+# * Key exchange: X25519MLKEM768 (post-quantum hybrid, TLS 1.3 only, on
+#   by default; `TlsConfig#post_quantum = false` turns it off), X25519,
+#   secp256r1, secp384r1. A server orders its own with
+#   `TlsServerConfig#groups`.
+# * A client verifies, always and with no switch to turn it off: the
+#   server's chain to `TlsConfig#roots` (the operating system's,
+#   std/system_roots, when nil) and against the platform's distrusted
+#   certificates, the host name (subjectAltName only), every
+#   certificate's dates at `TlsConfig#now` (the current time when nil),
+#   CA constraints, key usage, serverAuth, key sizes (RSA 2048 to 8192
+#   bits, no SHA-1), and the server's CertificateVerify signature and
+#   Finished. See std/x509 for the chain rules.
+# * Revocation: only an OCSP response the server staples is checked
+#   (std/ocsp): Revoked refuses the handshake, as does a staple that is
+#   unknown, stale or not the issuer's. A server that staples nothing is
+#   accepted, unless `TlsConfig#require_staple` is set or the leaf says
+#   "must staple". No CRL is read and no OCSP responder is asked.
+# * A server asks for no client certificate unless
+#   `TlsServerConfig#client_roots` is set; then it checks the client's
+#   chain for clientAuth and refuses a client that sends none while
+#   `client_required` (the default).
+# * Encrypted Client Hello (RFC 9849) when `TlsConfig#ech_configs` is set;
+#   otherwise a GREASE extension (`ech_grease`). OCSP stapling at both
+#   ends; resumption by tickets (`TlsSession`); 0-RTT early data only when
+#   both ends opt in.
+#
+# Not implemented: TLS 1.2 resumption and renegotiation (refused), TLS
+# 1.1 and older, PKCS #1 v1.5 signatures in TLS 1.3 CertificateVerify
+# (refused, as RFC 8446 requires), raw public keys, PSKs other than
+# tickets, certificate compression, record size limits, split-mode ECH,
+# CRLs and OCSP fetching, certificate pinning, and an option to skip
+# certificate verification.
+#
+# The names to reach for:
+#
+# * `TlsClient.connect`, `TlsClient.over`: a client connection;
+# * `TlsConfig`: what a client trusts and offers;
+# * `TlsServer.over`, `TlsServerConfig`, `TlsIdentity`: a server's
+#   connection, its settings and its certificate and key;
+# * `TlsServerConfig#frozen`: the config a multi-threaded server reads;
+# * `TlsConnection`: `read`, `write`, `close` and what was negotiated
+#   (`version`, `cipher_suite`, `named_group`, `alpn_protocol`,
+#   `peer_certificates`);
+# * `TlsSession`: tickets kept for resumption;
+# * `TlsError`: why a connection could not be made or went on.
+#
+# How it fails: every handshake, read and write answers a `TlsError`
+# value; the connection is then closed, after this side's alert, except
+# for a read that timed out or was cancelled (`TlsError#timed_out?`),
+# which may be tried again. `read` answers "" when the peer closed
+# cleanly. A few calls panic on a programming error: a `read` of fewer
+# than 1 byte, and `TlsServerConfig#frozen` on a config with an
+# `identity_source` (use the block form).
+#
+# The details, for those who need them:
 #
 # TLS 1.3 only, by default: a peer that speaks TLS 1.2 or earlier is
 # refused, as it is by every implementation that has dropped the older
@@ -40,8 +141,8 @@
 # (illegal_parameter) at either end, as is an X25519 half of small order;
 # the server refuses an encapsulation key that fails FIPS 203's modulus
 # check. The client sends the hybrid's share by default, beside X25519's,
-# one X25519 key in both, as OpenSSL 3.5, Chrome and Firefox do (SPEC.md's
-# decision #18 says why): the ClientHello grows by 1,222 bytes, from 197
+# one X25519 key in both, as OpenSSL 3.5, Chrome and Firefox do: the
+# ClientHello grows by 1,222 bytes, from 197
 # to 1,419 as OpenSSL 3.5's s_server read it for localhost, and the client
 # spends an ML-KEM key pair and a decapsulation (std/mlkem's header has
 # their times).
@@ -121,53 +222,45 @@
 #
 # The server. `TlsServerConfig.from_pem` takes the chain, leaf first, and
 # the leaf's private key: PKCS #8 (an Ed25519 key, RFC 8410 section 7, a
-# P-256 or P-384 one, or an RSA one), SEC 1 or PKCS #1; the key must be
-# the leaf's (a `TlsIdentity`, which a client presents the same way).
+# P-256 or P-384 one, or an RSA one), SEC 1 or PKCS #1; the key must be the
+# leaf's (a `TlsIdentity`, which a client presents the same way).
 # CertificateVerify is signed by the key's kind: ed25519,
 # ecdsa_secp256r1_sha256 or ecdsa_secp384r1_sha384 with std/curve25519,
-# std/p256 or std/p384, and for an RSA key rsa_pss_rsae_sha256, -384
-# or -512 - the first of those the client's signature_algorithms lists -
-# with std/rsa, whose CRT runs through std/big's `pow_mod_secret` on a
-# blinded message and is checked before it goes out. Each is constant-time:
-# the key does not leak through how long a handshake takes. PKCS #1 v1.5
-# is never signed with, as RFC 8446 section 4.2.3 says, and an RSA key
-# under 2048 bits is refused (std/rsa's floor). A full handshake with this
-# server, measured here (--release; Python's ssl over loopback, the median
-# of 100, its own side's work included), in X25519MLKEM768, which Python's
-# OpenSSL 3.5.5 offers first: 0.76 ms with an Ed25519 key, 0.72 with
-# P-256, 1.62 with RSA-2048 and 6.57 with RSA-4096; pinned to X25519,
-# 0.61, 0.60, 1.48 and 6.40. In the run that added P-384 (the median of
-# 200, in X25519): 1.24 ms with a P-384 key (0.70 with P-256 in that
-# run), and 1.94 with the key exchange in secp384r1 too. A client must take
-# the key's schemes: RFC 8446 section 9.1 makes ecdsa_secp256r1_sha256 and
-# rsa_pss_rsae_sha256 mandatory for every client; OpenSSL, Python, curl
-# and Node take those, ed25519 and ecdsa_secp384r1_sha384.
-# The client's suite order chooses the suite; the server's ALPN order
-# chooses the protocol, and a client that offers protocols and none of the
-# server's is refused (no_application_protocol, RFC 7301). X25519MLKEM768
-# is taken whenever the client lists it (above); otherwise a share in
-# X25519, secp256r1 or secp384r1, in that order of preference - the
-# elliptic curves' by std/p256's and std/p384's constant-time ECDH, the
-# point checked to be on the curve. A ClientHello with a share in none of
-# them is asked again (HelloRetryRequest, no cookie) for the first of
-# X25519, secp256r1 and secp384r1 among its groups, in that order.
-# Early data a server does not take - none unless asked for, below - is
-# passed over, up to sixteen of the largest records, as section 4.2.10
-# says.
-# An `identity_source` on the config, when set, is asked first, on each
-# ClientHello with signature_algorithms, for the identity to show: given
-# the server_name, the ALPN protocols the client offered and the
-# milliseconds left of the handshake's deadline, it answers an identity,
-# nil for the config's own choice, or an error that refuses the
-# handshake with the alert it names. std/autocert's manager is one,
-# answering certificates it gets from an ACME CA as they are asked for,
-# and tls-alpn-01's challenge certificate (RFC 8737) on the same listener.
-# With `client_roots` the server asks for a client's certificate, checks
-# its chain for clientAuth and its CertificateVerify, and refuses a client
-# that sends none (certificate_required) unless `client_required` is
-# false; `peer_certificates` is the chain. A handshake that fails sends the
-# client the alert its `TlsError` names - in the clear before the server's
-# keys, under them after.
+# std/p256 or std/p384, and for an RSA key rsa_pss_rsae_sha256, -384 or
+# -512 - the first of those the client's signature_algorithms lists - with
+# std/rsa, whose CRT runs through std/big's `pow_mod_secret` on a blinded
+# message and is checked before it goes out. Each is constant-time: the key
+# does not leak through how long a handshake takes. PKCS #1 v1.5 is never
+# signed with, as RFC 8446 section 4.2.3 says, and an RSA key under 2048
+# bits is refused (std/rsa's floor). A client must take the key's schemes:
+# RFC 8446 section 9.1 makes ecdsa_secp256r1_sha256 and rsa_pss_rsae_sha256
+# mandatory for every client; OpenSSL, Python, curl and Node take those,
+# ed25519 and ecdsa_secp384r1_sha384. The client's suite order chooses the
+# suite; the server's ALPN order chooses the protocol, and a client that
+# offers protocols and none of the server's is refused
+# (no_application_protocol, RFC 7301). X25519MLKEM768 is taken whenever the
+# client lists it (above); otherwise a share in X25519, secp256r1 or
+# secp384r1, in that order of preference - the elliptic curves' by
+# std/p256's and std/p384's constant-time ECDH, the point checked to be on
+# the curve. A ClientHello with a share in none of them is asked again
+# (HelloRetryRequest, no cookie) for the first of X25519, secp256r1 and
+# secp384r1 among its groups, in that order. Early data a server does not
+# take - none unless asked for, below - is passed over, up to sixteen of
+# the largest records, as section 4.2.10 says. An `identity_source` on the
+# config, when set, is asked first, on each ClientHello with
+# signature_algorithms, for the identity to show: given the server_name,
+# the ALPN protocols the client offered and the milliseconds left of the
+# handshake's deadline, it answers an identity, nil for the config's own
+# choice, or an error that refuses the handshake with the alert it names.
+# std/autocert's manager is one, answering certificates it gets from an
+# ACME CA as they are asked for, and tls-alpn-01's challenge certificate
+# (RFC 8737) on the same listener. With `client_roots` the server asks for
+# a client's certificate, checks its chain for clientAuth and its
+# CertificateVerify, and refuses a client that sends none
+# (certificate_required) unless `client_required` is false;
+# `peer_certificates` is the chain. A handshake that fails sends the client
+# the alert its `TlsError` names - in the clear before the server's keys,
+# under them after.
 #
 # Resumption (RFC 8446 section 2.2), both ends, by tickets. The server
 # sends `tickets` NewSessionTickets (two by default, eight at most) once
@@ -207,8 +300,8 @@
 # TLS 1.2 at the server, and only when asked: `config.min_version =
 # TlsVersion::TLS12` on a `TlsServerConfig`, for the clients that never
 # moved past 1.2. A client that offers 1.3 is answered in it either way;
-# one whose ClientHello offers 1.2 and not 1.3 - in supported_versions,
-# or by legacy_version with none - is answered in 1.2, held to what the
+# one whose ClientHello offers 1.2 and not 1.3 - in supported_versions, or
+# by legacy_version with none - is answered in 1.2, held to what the
 # client's 1.2 is held to. The extended master secret is required, the
 # refusal naming it. The key exchange is ECDHE alone, in the first of
 # X25519, secp256r1 and secp384r1 the client lists - X25519MLKEM768 is
@@ -216,58 +309,54 @@
 # 8422 section 4 leaves the curve to the server then). The suites are the
 # six above, by the client's order among those of the key's kind:
 # ECDHE_ECDSA for an Ed25519 key (RFC 8422), a P-256 or a P-384 one,
-# ECDHE_RSA for RSA. The ServerKeyExchange is signed over both randoms
-# and the parameters, under ed25519, ecdsa_secp256r1_sha256,
+# ECDHE_RSA for RSA. The ServerKeyExchange is signed over both randoms and
+# the parameters, under ed25519, ecdsa_secp256r1_sha256,
 # ecdsa_secp384r1_sha384, or for an RSA key RSA-PSS by the client's order
 # whenever it takes any and PKCS #1 v1.5 by its order only when it takes
 # none - which 1.2 permits there, and which the oldest clients need. An
 # ECDSA key needs its curve, secp256r1 or secp384r1, among the client's
-# groups when it names any (section 5.1.1). The random ends with RFC
-# 8446's downgrade sentinel, so a client that offered 1.3 and had it
-# taken out on the way refuses it; a client that says it is falling back
+# groups when it names any (section 5.1.1). The random ends with RFC 8446's
+# downgrade sentinel, so a client that offered 1.3 and had it taken out on
+# the way refuses it; a client that says it is falling back
 # (TLS_FALLBACK_SCSV, RFC 7507) is refused, inappropriate_fallback, since
-# this server speaks 1.3. renegotiation_info (RFC 5746) is answered to a client that signals
-# it by the extension or the SCSV, and refused when not empty; a
-# ClientHello after the handshake - a renegotiation - is answered with the
-# no_renegotiation warning, and the connection ends with it. No session
-# id and no ticket: no resumption. ALPN is answered in the ServerHello,
-# server_name chooses the identity as in 1.3, and with `client_roots` a
-# 1.2 CertificateRequest asks for ecdsa_sign or rsa_sign, the client's
-# CertificateVerify is checked over the handshake to its
+# this server speaks 1.3. renegotiation_info (RFC 5746) is answered to a
+# client that signals it by the extension or the SCSV, and refused when not
+# empty; a ClientHello after the handshake - a renegotiation - is answered
+# with the no_renegotiation warning, and the connection ends with it. No
+# session id and no ticket: no resumption. ALPN is answered in the
+# ServerHello, server_name chooses the identity as in 1.3, and with
+# `client_roots` a 1.2 CertificateRequest asks for ecdsa_sign or rsa_sign,
+# the client's CertificateVerify is checked over the handshake to its
 # ClientKeyExchange, PKCS #1 v1.5 taken there as 1.2 allows, and a client
 # that sends no certificate is refused with handshake_failure, 1.2's word
 # for it. The client's ChangeCipherSpec and Finished are read before this
-# side's go; the exporter is RFC 5705's, and there is no KeyUpdate. A full
-# 1.2 handshake measured as the 1.3 ones above, in one run here beside
-# 1.3's under other load: 0.67 ms with an Ed25519 key (1.3: 0.74), 0.71
-# with P-256 (0.81), 1.79 with RSA-2048 (1.88), 7.85 with RSA-4096 (7.76).
-# Early data (0-RTT, RFC 8446 sections 2.3, 4.2.10 and 8), opt-in at both
-# ends. A server whose `max_early_data` is set (0 unless set, at most 256
-# KiB) says so in its tickets, and takes a resumed ClientHello's early
-# data only for its first identity, under the ticket's own suite and
-# protocol, with no HelloRetryRequest, while the ticket age the client
-# gives is within 10 s of the server's own count since the ticket went,
-# and once: `TlsReplayGuard` records each ClientHello whose early data is
-# taken by its binder for two windows, and refuses one it holds, or any
-# when it is full (65,536 by default). Taken, the handshake answers once
-# the server's Finished is out: `TlsServer#read_early` reads the early
-# data - never `read`, so a program can tell what may be a replay - a
-# write goes at once (0.5-RTT), and `finish`, which `read` calls, reads
-# EndOfEarlyData and the client's Finished; past the ticket's allowance
-# is unexpected_message, a record that does not open bad_record_mac.
-# What the guard does not do is in its own comment: chiefly, a client
-# that sends a request again after a broken connection runs it twice, so
-# only what is safe twice may come early. Nor is early data that was
-# passed over gone: the client sends it again after the handshake, where
-# `read` reads it, and when it was passed over because a copy of its
-# ClientHello had been taken, the server has then had it twice;
-# `TlsServer#early_declined?` says a connection is one where that may be.
-# A client given `early_data:` sends it with the ClientHello when its
-# ticket allows that much, EndOfEarlyData after the server's flight when it
-# was taken, and
-# otherwise sends it after the handshake - unless the server chose
-# another protocol than the ticket's, for which section 4.2.10 forbids
-# that; `TlsClient#early_data` says which. std/http takes and sends none.
+# side's go; the exporter is RFC 5705's, and there is no KeyUpdate. Early
+# data (0-RTT, RFC 8446 sections 2.3, 4.2.10 and 8), opt-in at both ends. A
+# server whose `max_early_data` is set (0 unless set, at most 256 KiB) says
+# so in its tickets, and takes a resumed ClientHello's early data only for
+# its first identity, under the ticket's own suite and protocol, with no
+# HelloRetryRequest, while the ticket age the client gives is within 10 s
+# of the server's own count since the ticket went, and once:
+# `TlsReplayGuard` records each ClientHello whose early data is taken by
+# its binder for two windows, and refuses one it holds, or any when it is
+# full (65,536 by default). Taken, the handshake answers once the server's
+# Finished is out: `TlsServer#read_early` reads the early data - never
+# `read`, so a program can tell what may be a replay - a write goes at once
+# (0.5-RTT), and `finish`, which `read` calls, reads EndOfEarlyData and the
+# client's Finished; past the ticket's allowance is unexpected_message, a
+# record that does not open bad_record_mac. What the guard does not do is
+# in its own comment: chiefly, a client that sends a request again after a
+# broken connection runs it twice, so only what is safe twice may come
+# early. Nor is early data that was passed over gone: the client sends it
+# again after the handshake, where `read` reads it, and when it was passed
+# over because a copy of its ClientHello had been taken, the server has
+# then had it twice; `TlsServer#early_declined?` says a connection is one
+# where that may be. A client given `early_data:` sends it with the
+# ClientHello when its ticket allows that much, EndOfEarlyData after the
+# server's flight when it was taken, and otherwise sends it after the
+# handshake - unless the server chose another protocol than the ticket's,
+# for which section 4.2.10 forbids that; `TlsClient#early_data` says which.
+# std/http takes and sends none.
 #
 # OCSP stapling (RFC 6066's status_request; RFC 8446 section 4.4.2.1),
 # both ends. Every ClientHello asks for a staple - OCSP, no responder
@@ -353,12 +442,8 @@
 # inner marker off the network as section 7 has a shared-mode server do;
 # the optional check that the outer named the config's public_name
 # (section 7.1); padding beyond the name's (section 6.1.3's ALPN profiles,
-# and the server's record padding). Measured on loopback (--release, this
-# program's client and server on one thread, the median of 200 handshakes
-# each, the best of five runs, bench/std_tls_exercise.iyi's `ech-speed`):
-# 0.619 ms without ECH, 0.646 with GREASE, 0.730 with ECH taken - ECH
-# costs 0.11 ms a handshake, the HPKE seal and open and the inner built,
-# encoded and rebuilt. `TlsServerConfig#groups` orders the key exchange
+# and the server's record padding). ECH costs about 0.11 ms a handshake
+# on loopback. `TlsServerConfig#groups` orders the key exchange
 # groups a server takes, which is also how a server is made to ask again.
 # `TlsServerConfig#frozen` is the config a server whose handshakes run on
 # several threads at once reads (std/http's `Server.serve`):
@@ -400,6 +485,17 @@
 
 @[Unsafe("records and handshakes are parsed and built through raw byte pointers into their buffers, and server identities and frozen server configs are trusted as Share across threads")]
 module std/tls
+
+# The client sends the hybrid's share by default, beside X25519's, one
+# X25519 key in both, as OpenSSL 3.5, Chrome and Firefox do (SPEC.md's
+# decision #18 says why).
+#
+# ECH, measured on loopback (--release, this program's client and server
+# on one thread, the median of 200 handshakes each, the best of five
+# runs, bench/std_tls_exercise.iyi's `ech-speed`): 0.619 ms without ECH,
+# 0.646 with GREASE, 0.730 with ECH taken - ECH costs 0.11 ms a
+# handshake, the HPKE seal and open and the inner built, encoded and
+# rebuilt.
 
 import std/socket::{IyiSocket, SocketError}
 import std/x509::{Certificate, X509, X509Error, X509Purpose}
@@ -459,8 +555,20 @@ pub struct TlsAlert
 end
 
 # What a connection answers when it cannot be made or kept, or a read that
-# came back with nothing yet.
+# came back with nothing yet: a sentence starting `tls: `, the alert this
+# side sent for it, and whether the connection is still open.
+#
+# ```iyi
+# import std/tls::{TlsError, TlsAlert}
+#
+# e = TlsError.new("the server's certificate is not valid", TlsAlert::BAD_CERTIFICATE)
+# e.message    # => "tls: the server's certificate is not valid (bad_certificate)"
+# e.alert      # => 42
+# e.timed_out? # => false
+# ```
 pub struct TlsError
+  # The sentence: `tls: `, what happened, and the alert's name in
+  # parentheses when one was sent.
   getter message : String
   # The alert this refusal sends the peer (`TlsAlert`), or nil: none for a
   # failure of the socket, or for an alert the peer sent.
@@ -486,16 +594,20 @@ pub struct TlsError
     @timed_out
   end
 
+  # Whether a read was cancelled (its task was), not timed out; the
+  # connection is open, as after a timeout.
   def cancelled? : Bool
     @cancelled
   end
 
+  # The sentence, the same as `message`.
   def to_s : String
     @message
   end
 end
 
 impl Error for TlsError
+  # The sentence: `tls: `, what happened, and the alert's name.
   def message : String
     @message
   end
@@ -530,14 +642,28 @@ pub enum TlsEarlyData
   Withheld
 end
 
-# What a connection is checked against and offers.
-#
 # A configuration is set in place after it is shared - std/http's
 # `HTTP.tls_config` is - so with `-Dheap_partitions` each setter of a
 # field that holds pointers publishes what it is given (heap22 row 13):
 # a published configuration then never holds a unit's own chunk. What a
 # program pushes into one of its arrays in place is the compiler's to
 # hold to H1, as any write into a published graph is.
+
+# What a client connection is checked against and offers. A new one is
+# the safe default: TLS 1.3 only, the system's roots, the post-quantum
+# hybrid offered, a staple checked when sent but not required, GREASE
+# ECH, no ALPN, no client certificate.
+#
+# ```iyi
+# import std/tls::{TlsConfig, TlsVersion}
+#
+# config = TlsConfig.new
+# config.min_version  # => TLS13
+# config.post_quantum # => true
+# config.roots.nil?   # => true
+# config.alpn = ["h2", "http/1.1"]
+# config.min_version = TlsVersion::TLS12 # also speak TLS 1.2 to old servers
+# ```
 pub class TlsConfig
   # The roots a server's chain must reach; the system's when nil, read
   # once for the whole process and kept, since reading them is most of a
@@ -559,8 +685,8 @@ pub class TlsConfig
   property min_version : TlsVersion = TlsVersion::TLS13
   # Whether X25519MLKEM768 is offered, its share sent beside X25519's (the
   # module's header has what it costs). On by default, as OpenSSL 3.5,
-  # Chrome and Firefox have it; off, the ClientHello offers X25519 and
-  # secp256r1 alone.
+  # Chrome and Firefox have it; off, the ClientHello offers X25519,
+  # secp256r1 and secp384r1 alone.
   property post_quantum : Bool = true
   # Whether a server's certificate must come with a stapled OCSP response
   # (RFC 6066's status_request, asked for by every ClientHello): with it,
@@ -589,26 +715,34 @@ pub class TlsConfig
   def initialize
   end
 
+  # Sets `roots`: the certificates a server's chain must reach, replacing
+  # the system's; nil goes back to the system's.
   def roots=(roots : Array(Certificate)?) : Array(Certificate)?
     IyiCross.publish(roots)
     @roots = roots
   end
 
+  # Sets `alpn`, the protocols offered, most wanted first.
   def alpn=(alpn : Array(String)) : Array(String)
     IyiCross.publish(alpn)
     @alpn = alpn
   end
 
+  # Sets `now`, the time certificates are checked at; nil for the current
+  # time.
   def now=(now : Time?) : Time?
     IyiCross.publish(now)
     @now = now
   end
 
+  # Sets `identity`, the certificate shown to a server that asks.
   def identity=(identity : TlsIdentity?) : TlsIdentity?
     IyiCross.publish(identity)
     @identity = identity
   end
 
+  # Sets `ech_configs`, the ECHConfigList to encrypt the ClientHello
+  # under; nil for none.
   def ech_configs=(ech_configs : Array(UInt8)?) : Array(UInt8)?
     IyiCross.publish(ech_configs)
     @ech_configs = ech_configs
@@ -651,6 +785,9 @@ pub class TlsConfig
   @@system : SystemRoots? = nil
   SYSTEM_STATE = Atomic(Int32).new(0)
 
+  # The roots a server's chain is checked against: `roots`, or a copy of
+  # the system's, read once per process; an error when the system's
+  # cannot be read.
   def trusted_roots : Array(Certificate) | TlsError
     held = @roots
     return held if held
@@ -659,6 +796,8 @@ pub class TlsConfig
     system.certificates.dup
   end
 
+  # The system's store, read at the first call and kept once read; the
+  # sentence of the failure when it cannot be.
   protected def self.system : SystemRoots | String
     if SYSTEM_STATE.get == 2
       if kept = @@system
@@ -696,22 +835,36 @@ end
 
 # The key schedule of one connection (RFC 8446 section 7.1), over the
 # cipher suite's hash: SHA-384 for TLS_AES_256_GCM_SHA384, SHA-256 for the
-# other two.
+# other two. For checking an implementation against RFC 8448's traces;
+# a connection makes its own.
+#
+# ```iyi
+# import std/tls::{TlsKeySchedule}
+#
+# schedule = TlsKeySchedule.new(false)
+# hex = schedule.early_secret.map { |b| (b < 16 ? "0" : "") + b.to_s(16) }.join
+# hex # => "33ad0a1c607ec03b09e6cd9893680ce210adf300aa1f2660e1b22e10f170f92a"
+# ```
 pub class TlsKeySchedule
+  # The hash's output size: 32 for SHA-256, 48 for SHA-384.
   getter hash_size : Int32
 
+  # A schedule over SHA-384 when *sha384*, SHA-256 otherwise.
   def initialize(@sha384 : Bool)
     @hash_size = @sha384 ? 48 : 32
   end
 
+  # The transcript hash of *data*.
   def hash(data : Array(UInt8)) : Array(UInt8)
     @sha384 ? SHA384.hash_bytes(data) : SHA256.hash_bytes(data)
   end
 
+  # HKDF-Extract of *ikm* under *salt*.
   def extract(salt : Array(UInt8), ikm : Array(UInt8)) : Array(UInt8)
     @sha384 ? HKDF.extract(SHA384, salt, ikm) : HKDF.extract(SHA256, salt, ikm)
   end
 
+  # HMAC of *data* under *key*.
   def hmac(key : Array(UInt8), data : Array(UInt8)) : Array(UInt8)
     @sha384 ? HMAC.digest(SHA384, key, data) : HMAC.digest(SHA256, key, data)
   end
@@ -729,6 +882,7 @@ pub class TlsKeySchedule
     expand_label(secret, label, hash(transcript), @hash_size)
   end
 
+  # `hash_size` zero bytes: the salt and input where the RFC writes 0.
   def zeros : Array(UInt8)
     Array(UInt8).new(@hash_size, 0_u8)
   end
@@ -750,6 +904,7 @@ pub class TlsKeySchedule
     extract(derive_secret(early, "derived", [] of UInt8), shared)
   end
 
+  # The master secret that follows *handshake_secret*.
   def master_secret(handshake_secret : Array(UInt8)) : Array(UInt8)
     extract(derive_secret(handshake_secret, "derived", [] of UInt8), zeros)
   end
@@ -802,6 +957,7 @@ end
 # traffic secret, and the record sequence number its nonces are made of -
 # or TLS 1.2's, keyed from its key block.
 pub class TlsRecordCipher
+  # The sequence number of the next record, from 0.
   getter sequence : UInt64 = 0_u64
   @gcm : AesGcm?
   @chacha : ChaCha20Poly1305?
@@ -835,6 +991,7 @@ pub class TlsRecordCipher
     end
   end
 
+  # The write IV each record's nonce is made from.
   def key_iv : Array(UInt8)
     @iv
   end
@@ -1015,6 +1172,8 @@ end
 pub abstract class TlsConnection
   # The protocol chosen by ALPN, if one was.
   getter alpn_protocol : String? = nil
+  # The cipher suite agreed, by its IANA name: `"TLS_AES_128_GCM_SHA256"`,
+  # or a TLS 1.2 one such as `"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"`.
   getter cipher_suite : String = ""
   # The version negotiated: "TLSv1.3", or "TLSv1.2" where one end asked
   # for it and the other spoke nothing newer.
@@ -1031,6 +1190,8 @@ pub abstract class TlsConnection
   # 8446 section 4.4.2.1) and the status it gives - for a client, checked
   # (std/ocsp); for a server, the one it sent. Nil when none was.
   getter ocsp_response : OcspResponse? = nil
+  # The status the stapled response gives the leaf; nil when none was
+  # stapled. A client's is always `Good`: any other refuses the handshake.
   getter ocsp_status : OcspCertStatus? = nil
   # Whether the handshake resumed a session by a ticket's PSK (RFC 8446
   # section 2.2), with no certificate sent: `peer_certificates` are then the
@@ -1143,6 +1304,15 @@ pub abstract class TlsConnection
   HYBRID_CLIENT_SHARE = 1216
   HYBRID_SERVER_SHARE = 1120
 
+  # The name of key exchange group *group*, `"group n"` for one not
+  # spoken here.
+  #
+  # ```iyi
+  # import std/tls::{TlsConnection}
+  #
+  # TlsConnection.group_name(0x11ec) # => "X25519MLKEM768"
+  # TlsConnection.group_name(29)     # => "X25519"
+  # ```
   def self.group_name(group : Int32) : String
     case group
     when GROUP_X25519MLKEM768 then "X25519MLKEM768"
@@ -1172,6 +1342,8 @@ pub abstract class TlsConnection
     end
   end
 
+  # A connection over *socket*; *peer* and *place* name the other end in
+  # errors. `TlsClient` and `TlsServer` make them.
   def initialize(@socket : IyiSocket, @peer : String, @place : String)
   end
 
@@ -1401,20 +1573,22 @@ pub abstract class TlsConnection
     nil
   end
 
+  # A socket closed with bytes unread in it is reset rather than ended,
+  # and the reset takes from the peer what it had received and not yet
+  # read: closed at once on a request body it had not read, an HTTPS
+  # server lost its whole answer to Python's http.client in each of 50
+  # runs, and curl the end of it in each of 50 (bench/std_http_exercise.sh,
+  # "a close while the client still sends").
+
   # The connection ended: `close_write` - close_notify, then the sending
   # half shut - and what the peer still sends read and dropped, until its
   # close_notify or the socket's end, as long as it keeps coming
   # (`DRAIN_GAP_MS`), `DRAIN_MS` and `DRAIN_BYTES` at most; then the
-  # socket closed. A socket closed with bytes unread in it is reset rather
-  # than ended, and the reset takes from the
-  # peer what it had received and not yet read: closed at once on a
-  # request body it had not read, an HTTPS server lost its whole answer to
-  # Python's http.client in each of 50 runs, and curl the end of it in
-  # each of 50 (bench/std_http_exercise.sh, "a close while the client
-  # still sends"). Nothing is waited for once the peer's close_notify has
-  # been read: nothing comes after it. A socket already closed under the
-  # connection leaves only the close: no alert, and nothing read. `abort`
-  # is the close without any of this.
+  # socket closed, so the peer reads everything this side wrote. Nothing
+  # is waited for once the peer's close_notify has been read: nothing
+  # comes after it. A socket already closed under the connection leaves
+  # only the close: no alert, and nothing read. `abort` is the close
+  # without any of this.
   def close : Nil
     return if @closed
     close_write
@@ -1470,6 +1644,7 @@ pub abstract class TlsConnection
     @socket.read_timeout_ms = ms
   end
 
+  # How long a write of the connection may wait; nil for no bound.
   def write_timeout_ms=(ms : Int32?) : Int32?
     @socket.write_timeout_ms = ms
   end
@@ -1557,16 +1732,7 @@ pub abstract class TlsConnection
     TlsError.new("#{@peer} sent alert #{TlsBytes.alert_name(content[1])}")
   end
 
-  # The alert the error names (its last parenthesised word), sent before
-  # the socket closes, by either end (RFC 8446 section 6.2): under the keys
-  # this side writes with, or in the clear before there are any. None for
-  # an alert the peer sent, whose sentence names no alert of this side's.
-  # no_renegotiation goes as the warning it always is (RFC 5246 section
-  # 7.2.2); every other, fatal.
-  # Then either end shuts its sending half, so the peer reads the alert
-  # and then the end of the stream, and reads and drops what the peer
-  # sent or goes on sending until it closes, `LINGER_BYTES` and
-  # `LINGER_MS` at most. A close with bytes unread, or one that bytes
+  # A close with bytes unread, or one that bytes
   # still on their way reach, is a reset, and Windows throws away what a
   # reset connection received and had not read, the alert with it: a
   # client refused for its certificate read "reset", not why, and the
@@ -1580,6 +1746,17 @@ pub abstract class TlsConnection
   # OpenSSL's s_server 0.2 ms after it, on darwin - and one that goes on
   # sending and never closes holds a refusal for the second
   # (untrusted-hold: 1000 to 1001 ms on Linux, 1001 to 1005 on darwin).
+
+  # The alert the error names (its last parenthesised word), sent before
+  # the socket closes, by either end (RFC 8446 section 6.2): under the keys
+  # this side writes with, or in the clear before there are any. None for
+  # an alert the peer sent, whose sentence names no alert of this side's.
+  # no_renegotiation goes as the warning it always is (RFC 5246 section
+  # 7.2.2); every other, fatal.
+  # Then either end shuts its sending half, so the peer reads the alert
+  # and then the end of the stream, and reads and drops what the peer
+  # sent or goes on sending until it closes, `LINGER_BYTES` and
+  # `LINGER_MS` at most.
   protected def fail(error : TlsError) : TlsError
     @held = nil
     code = error.alert
@@ -2064,19 +2241,29 @@ pub class TlsClient < TlsConnection
   @[SafeReach("set before the first parallel task starts, then only read")]
   SIGNATURE_SCHEMES = [0x0403, 0x0503, 0x0603, 0x0807, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601]
 
+  # A client over *socket* for *host*, before its handshake; `connect`
+  # and `over` make one and run it.
   def initialize(socket : IyiSocket, @host : String, @config : TlsConfig, @session : TlsSession? = nil)
     super(socket, "the server", @host)
   end
+
+  # Before, `bücher.example.` went out as its UTF-8 bytes and its dot, and
+  # a server that holds names to the RFC refused it (OpenSSL's s_server
+  # with `-servername_fatal`: alert unrecognized_name).
 
   # *host* in the form RFC 6066 section 3 gives server_name: "the
   # fully qualified DNS hostname", ASCII, "without a trailing dot" - a
   # final dot dropped and a name in Unicode written as its A-labels by
   # IDNA, which is also the form `X509` matches a certificate's names in.
-  # Before, `bücher.example.` went out as its UTF-8 bytes and its dot, and
-  # a server that holds names to the RFC refused it (OpenSSL's s_server
-  # with `-servername_fatal`: alert unrecognized_name). An ASCII name keeps
-  # its case, as DNS ignores it. A name IDNA refuses, or nothing but a dot,
-  # is an error before anything is sent.
+  # An ASCII name keeps its case, as DNS ignores it. A name IDNA refuses,
+  # or nothing but a dot, is an error before anything is sent.
+  #
+  # ```iyi
+  # import std/tls::{TlsClient, TlsError}
+  #
+  # TlsClient.server_name_for("Bücher.example.")        # => "xn--bcher-kva.example"
+  # TlsClient.server_name_for(".").as(TlsError).message # => "tls: \".\" names no host"
+  # ```
   def self.server_name_for(host : String) : String | TlsError
     # By bytes: `[]` counts them and `size` counts characters, so
     # `host[0, host.size - 1]` cut the last letter of a Unicode name.
@@ -2088,6 +2275,7 @@ pub class TlsClient < TlsConnection
     ascii
   end
 
+  # False: this is the client's end.
   def server_side? : Bool
     false
   end
@@ -2123,12 +2311,15 @@ pub class TlsClient < TlsConnection
     client
   end
 
+  # The early data to send with the ClientHello.
   protected def early_bytes=(bytes : Array(UInt8)?) : Array(UInt8)?
     @early_bytes = bytes
   end
 
   # --- The handshake (section 4) ---
 
+  # Runs the handshake: nil when it is done and the server checked, else
+  # why not. `connect` and `over` call it.
   def handshake : TlsError?
     name = TlsClient.server_name_for(@host)
     return name if name.is_a?(TlsError)
@@ -3329,6 +3520,7 @@ pub class TlsMadeUnder
   @require_staple : Bool
   @ech_configs : Array(UInt8)?
 
+  # What *config* holds now.
   def initialize(@config : TlsConfig)
     @roots = @config.roots
     @identity = @config.identity
@@ -3338,6 +3530,7 @@ pub class TlsMadeUnder
     @ech_configs = (list = @config.ech_configs) ? list.dup : nil
   end
 
+  # Whether *config* is the same object and still holds what it held.
   def same?(config : TlsConfig) : Bool
     return false unless @config.object_id == config.object_id
     roots = config.roots
@@ -3442,20 +3635,34 @@ end
 # resumption's tickets carry the first one's), and the most early data it
 # allows (0 for none).
 pub class TlsHeldTicket
+  # The ticket's bytes, as the server sent them.
   getter ticket : Array(UInt8)
+  # The pre-shared key the ticket stands for.
   getter psk : Array(UInt8)
+  # The cipher suite it was issued under.
   getter suite : Int32
+  # When it arrived (monotonic ms).
   getter received_ms : Int64
+  # How long the server said it lives, in ms.
   getter lifetime_ms : Int64
+  # The value its age is obfuscated with (RFC 8446 section 4.6.1).
   getter age_add : Int64
+  # The host it was got for.
   getter host : String
+  # The port it was got on.
   getter port : Int32
+  # The configuration it was got under.
   getter under : TlsMadeUnder
+  # The protocol ALPN chose on its connection, if any.
   getter alpn : String?
+  # The server's chain as the full handshake checked it.
   getter peer_certificates : Array(Certificate)
+  # When that full handshake checked it (monotonic ms).
   getter authenticated_ms : Int64
+  # The most early data it allows, 0 for none.
   getter max_early_data : Int64
 
+  # A ticket held, from its parts.
   def initialize(@ticket : Array(UInt8), @psk : Array(UInt8), @suite : Int32, @received_ms : Int64, @lifetime_ms : Int64,
                  @age_add : Int64, @host : String, @port : Int32, @under : TlsMadeUnder, @alpn : String?,
                  @peer_certificates : Array(Certificate), @authenticated_ms : Int64, @max_early_data : Int64 = 0_i64)
@@ -3470,11 +3677,6 @@ struct TlsTime
   end
 end
 
-# A certificate chain, leaf first, and the key that signs for it -
-# Ed25519, ECDSA on P-256 or P-384 (std/p256, std/p384) or RSA (std/rsa),
-# each in constant time: what a server presents, and what a client
-# presents when a server asks.
-#
 # `Share` (SPEC.md III.4.4), trusted rather than derived: a server's
 # workers sign with one identity at once, and an `identity_source` that
 # runs on every worker answers identities it keeps. What the structural
@@ -3492,10 +3694,30 @@ end
 # a write every other thread read, and, under `-Dheap_partitions`, a
 # grown buffer in one unit's heap that the others then held (heap22 row
 # 16). The leaf's fields are std/x509's, and are lent as arrays still.
+
+# A certificate chain, leaf first, and the key that signs for it -
+# Ed25519, ECDSA on P-256 or P-384 (std/p256, std/p384) or RSA (std/rsa),
+# each in constant time: what a server presents, and what a client
+# presents when a server asks.
+#
+# Made from PEM (`from_pem`) or DER and a key (`from_der`); the key must
+# be the leaf certificate's. A server shows one per connection
+# (`TlsServerConfig`); a client shows one when `TlsConfig#identity` is set
+# and the server asks. Nothing in an identity changes after it is made
+# but its OCSP staple, so a server's threads may share one.
+#
+# ```iyi compile
+# import std/tls::{TlsIdentity}
+# import std/file::{File}
+#
+# identity = TlsIdentity.from_pem(File.read("chain.pem"), File.read("key.pem")).or_panic
+# identity.leaf.subject_name
+# ```
 @[Share]
 pub class TlsIdentity
   # The chain as sent, leaf first, each certificate's DER.
   @chain : Array(Array(UInt8))
+  # The leaf certificate, read.
   getter leaf : Certificate
   # The schemes CertificateVerify can be signed under, by the key's kind:
   # ed25519 (0x0807), ecdsa_secp256r1_sha256 (0x0403),
@@ -3526,6 +3748,8 @@ pub class TlsIdentity
   @[SafeReach("set before the first parallel task starts, then only read")]
   RSA_PKCS1 = [0x0401, 0x0501, 0x0601]
 
+  # An identity from parts already checked to agree; `from_pem` and
+  # `from_der` check them.
   def initialize(chain : Array(Array(UInt8)), @leaf : Certificate, schemes : Array(Int32), seed : Array(UInt8)?, @p256 : P256PrivateKey?, @p384 : P384PrivateKey?, @rsa : RsaPrivateKey?)
     @chain = chain.map(&.dup)
     @schemes = schemes.dup
@@ -3794,8 +4018,6 @@ end
 
 # What a server presents and asks: its identity, the protocols it speaks
 # by ALPN, the oldest version it speaks, and - for mutual TLS - the roots
-# a client's certificate must chain to.
-#
 # A config is written as a server runs - its properties are assigned, an
 # identity is added - and its `identity_source` is a `Proc`, which may
 # have captured anything; so it is not `Share` (SPEC.md III.4.4), and a
@@ -3806,7 +4028,28 @@ end
 # ticket keys and the replay guard, whose state is behind a `Mutex`, so
 # a ticket one worker seals another opens; and each identity's OCSP
 # staple (`staple`), which a fresh response replaces from any thread.
+
+# What a server presents and asks: its identity, the protocols it speaks
+# by ALPN, the oldest version it speaks, and - for mutual TLS - the roots
+# a client's certificate must chain to.
+#
+# Its defaults are the safe ones: TLS 1.3 only, no client certificate
+# asked, two resumption tickets of two hours each, no early data, every
+# key exchange group. A config is changed in place, on one thread; a
+# server whose handshakes run on several threads takes `frozen`.
+#
+# ```iyi compile
+# import std/tls::{TlsServerConfig, TlsVersion}
+# import std/x509::{Certificate}
+# import std/file::{File}
+#
+# config = TlsServerConfig.from_pem(File.read("chain.pem"), File.read("key.pem")).or_panic
+# config.alpn = ["h2", "http/1.1"]
+# config.min_version = TlsVersion::TLS12            # also serve TLS 1.2 clients
+# config.client_roots = Certificate.from_pem(File.read("clients-ca.pem")).or_panic # mutual TLS
+# ```
 pub class TlsServerConfig
+  # The identity shown to a client that names no host the `others` hold.
   getter identity : TlsIdentity
   # Protocols this server speaks by ALPN (RFC 7301), most wanted first; a
   # client that offers some and none of these is refused. None when empty.
@@ -3817,6 +4060,8 @@ pub class TlsServerConfig
   # that sends none is refused (certificate_required; in TLS 1.2,
   # handshake_failure) while `client_required`. Not asked when nil.
   property client_roots : Array(Certificate)? = nil
+  # Whether a client asked for a certificate must send one; when false, a
+  # client without one is let in and `peer_certificates` is empty.
   property client_required : Bool = true
   # The time a client's certificate is checked at; now when nil.
   property now : Time? = nil
@@ -3881,6 +4126,8 @@ pub class TlsServerConfig
   # otherwise; a client that sent a share in none of them it lists is asked
   # for the first it lists. A name this module has no group of is passed
   # over. TLS 1.2's groups are its own, as the module's header says.
+  # `config.groups = ["secp256r1"]` takes secp256r1 alone, asking a
+  # client that sent another share for one in it.
   property groups : Array(String) = ["X25519MLKEM768", "X25519", "secp256r1", "secp384r1"]
 
   # `groups`' code points, those this module has, once each.
@@ -3918,6 +4165,7 @@ pub class TlsServerConfig
     keys.empty? ? nil : TlsEchKey.config_list(keys)
   end
 
+  # A config showing *identity*, with every default.
   def initialize(@identity : TlsIdentity)
   end
 
@@ -3977,38 +4225,49 @@ pub class TlsServerConfig
     TlsServerConfig.new(identity)
   end
 
+  # A config showing *chain* (DER, leaf first) under an Ed25519 key given by its 32-byte *seed*, which must
+  # be the leaf's: `TlsIdentity.from_der`'s identity.
   def self.from_der(chain : Array(Array(UInt8)), seed : Array(UInt8)) : TlsServerConfig | TlsError
     identity = TlsIdentity.from_der(chain, seed)
     return identity if identity.is_a?(TlsError)
     TlsServerConfig.new(identity)
   end
 
+  # A config showing *chain* (DER, leaf first) under a P-256 *key*, which must
+  # be the leaf's: `TlsIdentity.from_der`'s identity.
   def self.from_der(chain : Array(Array(UInt8)), key : P256PrivateKey) : TlsServerConfig | TlsError
     identity = TlsIdentity.from_der(chain, key)
     return identity if identity.is_a?(TlsError)
     TlsServerConfig.new(identity)
   end
 
+  # A config showing *chain* (DER, leaf first) under a P-384 *key*, which must
+  # be the leaf's: `TlsIdentity.from_der`'s identity.
   def self.from_der(chain : Array(Array(UInt8)), key : P384PrivateKey) : TlsServerConfig | TlsError
     identity = TlsIdentity.from_der(chain, key)
     return identity if identity.is_a?(TlsError)
     TlsServerConfig.new(identity)
   end
 
+  # A config showing *chain* (DER, leaf first) under an RSA *key*, which must
+  # be the leaf's: `TlsIdentity.from_der`'s identity.
   def self.from_der(chain : Array(Array(UInt8)), key : RsaPrivateKey) : TlsServerConfig | TlsError
     identity = TlsIdentity.from_der(chain, key)
     return identity if identity.is_a?(TlsError)
     TlsServerConfig.new(identity)
   end
 
+  # `identity`'s chain, DER, leaf first: a copy.
   def chain : Array(Array(UInt8))
     @identity.chain
   end
 
+  # `identity`'s leaf certificate.
   def leaf : Certificate
     @identity.leaf
   end
 
+  # The signature schemes `identity`'s key signs under.
   def schemes : Array(Int32)
     @identity.schemes
   end
@@ -4040,6 +4299,7 @@ pub class TlsServerConfig
     copy
   end
 
+  # Shares *keys* and *guard* with the config they came from.
   protected def share_state(keys : TlsTicketKeys, guard : TlsReplayGuard) : Nil
     @ticket_keys = keys
     @replay_guard = guard
@@ -4054,15 +4314,18 @@ pub class TlsServerConfig
     TlsFrozenServerConfig.new(self, nil)
   end
 
-  # The same, with the block as its `identity_source`, asked with the
-  # host, the protocols and the milliseconds left as that is. The def is
-  # `@[Share]`, so the block is checked where it is written as a parallel
-  # task's is (SPEC.md III.4.4, III.4.13): every value it captures must be
-  # `Share` - identities, which are, a `Mutex` around a table of them, a
-  # `Channel` to the thread that keeps them - every captured local
-  # assigned once, and the constants and class variables it names
-  # `Share`. It is called on whichever worker the handshake runs on,
-  # several at once. `identity_source`, if set, is not asked.
+  # The def is `@[Share]`, so the block is checked where it is written as
+  # a parallel task's is (SPEC.md III.4.4, III.4.13).
+
+  # This config as it is now, frozen, with the block as its
+  # `identity_source`, asked with the host, the protocols and the
+  # milliseconds left as that is. The compiler checks the block as it
+  # checks a parallel task: every value it captures must be `Share` -
+  # identities, which are, a `Mutex` around a table of them, a `Channel`
+  # to the thread that keeps them - every captured local assigned once,
+  # and the constants and class variables it names `Share`. It is called
+  # on whichever worker the handshake runs on, several at once.
+  # `identity_source`, if set, is not asked.
   @[Share]
   def frozen(&source : String?, Array(String)?, Int32? -> TlsIdentity | TlsError | Nil) : TlsFrozenServerConfig
     TlsFrozenServerConfig.new(self, SharedProc({String?, Array(String)?, Int32?}, TlsIdentity | TlsError | Nil).of { |asked| source.call(asked[0], asked[1], asked[2]) })
@@ -4091,6 +4354,22 @@ end
 # identities, the protocols, the ECH keys - is the server's for its
 # life: another set is another frozen config, served by another
 # `Server.serve`.
+
+# A `TlsServerConfig` frozen (`TlsServerConfig#frozen`): what a server
+# whose connections run on several threads at once - std/http's
+# `Server.serve(tls:)` - reads on every worker. Its identities,
+# protocols and ECH keys are fixed for its life; its OCSP staples
+# (`staple`), its ticket key and what its identity source answers may
+# change while it serves. Hand it to `TlsServer.over` in place of the
+# config.
+#
+# ```iyi compile
+# import std/tls::{TlsServerConfig}
+# import std/file::{File}
+#
+# frozen = TlsServerConfig.from_pem(File.read("chain.pem"), File.read("key.pem")).or_panic.frozen
+# frozen.alpn.size
+# ```
 @[Share]
 pub class TlsFrozenServerConfig
   @settings : TlsServerConfig
@@ -4116,22 +4395,28 @@ pub class TlsFrozenServerConfig
     TlsServer.new(socket, @settings, @source)
   end
 
+  # The identity shown to a client that names no other host.
   def identity : TlsIdentity
     @settings.identity
   end
 
+  # The other identities, shown by server_name.
   def others : List(TlsIdentity)
     List.new(@settings.others)
   end
 
+  # The protocols spoken by ALPN, most wanted first.
   def alpn : List(String)
     List.new(@settings.alpn)
   end
 
+  # The ticket keys, shared with the config this was frozen from.
   def ticket_keys : TlsTicketKeys
     @settings.ticket_keys
   end
 
+  # The early-data replay guard, shared with the config this was frozen
+  # from.
   def replay_guard : TlsReplayGuard
     @settings.replay_guard
   end
@@ -4170,6 +4455,7 @@ end
 pub class TlsTicketKeys
   @ring : Mutex(TlsTicketKeyRing)
 
+  # A fresh random key, made at *now_ms* (monotonic).
   def initialize(now_ms : Int64 = TlsTime.now_ms)
     @ring = Mutex.new { TlsTicketKeyRing.new(now_ms) }
   end
@@ -4300,9 +4586,11 @@ end
 # a replay sent to another worker is refused there too.
 pub class TlsReplayGuard
   WINDOW_MS = 10000_i64
+  # The most binders held at once; when full, early data is refused.
   getter capacity : Int32
   @book : Mutex(TlsReplayBook)
 
+  # A guard holding at most *capacity* binders.
   def initialize(@capacity : Int32 = 65536)
     capacity = @capacity
     @book = Mutex.new { TlsReplayBook.new(capacity) }
@@ -4406,25 +4694,40 @@ end
 # certificates is far past `TlsServerConfig::MAX_TICKET`, which no ticket
 # is sent beyond - keep one byte.
 pub class TlsTicket
+  # The cipher suite it was issued under.
   getter suite : Int32
+  # When it was issued (monotonic ms).
   getter issued_ms : Int64
+  # Its lifetime, in ms.
   getter lifetime : Int64
+  # The value the client obfuscates its age with.
   getter age_add : Int64
+  # The pre-shared key it stands for.
   getter psk : Array(UInt8)
+  # The host the client named, if any.
   getter server_name : String?
+  # The protocol ALPN chose, if any.
   getter alpn : String?
+  # Which identity was shown: 0 the config's `identity`, n its `others`'
+  # n-th, counting from 1.
   getter identity : Int32
+  # The client's certificate chain, DER, empty when it showed none.
   getter chain : Array(Array(UInt8))
+  # When the full handshake checked the certificates (monotonic ms).
   getter authenticated_ms : Int64
+  # The most early data it allows, 0 for none.
   getter max_early_data : Int64
 
   VERSION = 2_u8
 
+  # A ticket's state, from its parts.
   def initialize(@suite : Int32, @issued_ms : Int64, @lifetime : Int64, @age_add : Int64, @psk : Array(UInt8),
                  @server_name : String?, @alpn : String?, @identity : Int32, @chain : Array(Array(UInt8)), @authenticated_ms : Int64,
                  @max_early_data : Int64 = 0_i64)
   end
 
+  # The state as the bytes `TlsTicketKeys#seal` seals; `decode` reads
+  # them back.
   def encode : Array(UInt8)
     name = TlsBytes.of(@server_name || "")
     protocol = TlsBytes.of(@alpn || "")
@@ -4670,11 +4973,14 @@ pub class TlsServer < TlsConnection
   # without its trailing dot (see where the ClientHello is read).
   MAX_HOST_NAME = 253
 
+  # A server over *socket* under *config*, before its handshake;
+  # `TlsServer.over` makes one and runs it.
   def initialize(socket : IyiSocket, @config : TlsServerConfig, @shared_source : SharedProc({String?, Array(String)?, Int32?}, TlsIdentity | TlsError | Nil)? = nil)
     super(socket, "the client", "the client")
     @identity = @config.identity
   end
 
+  # True: this is the server's end.
   def server_side? : Bool
     true
   end
@@ -4696,6 +5002,7 @@ pub class TlsServer < TlsConnection
     server
   end
 
+  # Whether early data may be taken on this connection.
   protected def takes_early=(takes : Bool) : Bool
     @takes_early = takes
   end
@@ -5978,16 +6285,24 @@ pub class TlsEchConfig
   # The whole ECHConfig - version, length and contents - as it came: what
   # the HPKE info is made of (section 6.1), and a list of them.
   getter raw : Array(UInt8)
+  # The byte a ClientHello names this config by (0 to 255).
   getter config_id : Int32
+  # The HPKE KEM's code point: 0x0020 for X25519 with HKDF-SHA256.
   getter kem_id : Int32
+  # The KEM public key a client encrypts to.
   getter public_key : Array(UInt8)
   # The HPKE KDF and AEAD a client may seal under, by their code points.
   getter suites : Array({Int32, Int32})
+  # The longest name the server serves, which clients pad to; 0 when not
+  # known.
   getter maximum_name_length : Int32
+  # The name the ClientHelloOuter carries in the clear, and the name the
+  # server's certificate must hold when it turns ECH down.
   getter public_name : String
   # Its extensions (section 4.2), each its type and data.
   getter extensions : Array({Int32, Array(UInt8)})
 
+  # A config from its parts, already read.
   def initialize(@raw : Array(UInt8), @config_id : Int32, @kem_id : Int32, @public_key : Array(UInt8), @suites : Array({Int32, Int32}),
                  @maximum_name_length : Int32, @public_name : String, @extensions : Array({Int32, Array(UInt8)}))
   end
@@ -6104,8 +6419,21 @@ end
 # holds several: the current one and the ones before it that clients may
 # still hold from DNS, each with a config_id of its own (section 4.1), so
 # that a ClientHello names the one to open it with.
+#
+# ```iyi
+# import std/tls::{TlsEchKey, TlsError}
+#
+# key = TlsEchKey.generate("public.example", config_id: 7).or_panic
+# key.config.public_name                        # => "public.example"
+# key.config.config_id                          # => 7
+# key.config.suites                             # => [{1, 1}, {1, 3}]
+# key.retry                                     # => true
+# TlsEchKey.generate("1.2.3.4").is_a?(TlsError) # => true
+# ```
 pub class TlsEchKey
+  # The ECHConfig published for this key.
   getter config : TlsEchConfig
+  # The HPKE private key that opens what clients seal to `config`.
   getter private_key : HpkePrivateKey
   # Whether the config goes in retry_configs, to a client whose encrypted
   # ClientHello this server turns down (section 7.1): true unless set; a
@@ -6113,6 +6441,8 @@ pub class TlsEchKey
   # set false, so that no client is told to retry with it.
   property retry : Bool = true
 
+  # A key from *config* and the *private_key* for its public key; nothing
+  # checks that the two match. `generate` and `from_bytes` make one.
   def initialize(@config : TlsEchConfig, @private_key : HpkePrivateKey)
   end
 

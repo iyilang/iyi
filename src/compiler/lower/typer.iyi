@@ -616,12 +616,17 @@ pub class LowerTyper
 
   # The hosted `llvm_c_type`: the type a C function's argument of *type* has. A proc is a
   # pointer to its function, a tuple is its struct, and a value passed by value travels behind
-  # a pointer, as the C ABI takes it. An extern's struct is not here (NEEDS.md row 4).
+  # a pointer, as the C ABI takes it. An extern (a lib's C struct or union) is its named
+  # struct, never behind a pointer (hosted llvm_typer.cr: `type.extern?` before
+  # `type.passed_by_value?`).
   def llvm_c_type(type : Type) : IrType
     if type.is_a?(ProcInstanceType) || type.is_a?(NilableProcType)
       return @table.ptr
     end
     if type.is_a?(TupleInstanceType)
+      return llvm_struct_type(type)
+    end
+    if TypeQueries.extern?(type)
       return llvm_struct_type(type)
     end
     if passed_by_value?(type)

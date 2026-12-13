@@ -1,3 +1,52 @@
+# Runs other programs: wait for one and read what it wrote, talk to one
+# while it runs, or replace this program with one. Nothing blocks the
+# thread: the program's other tasks run while a child does.
+#
+# ```iyi compile
+# import std/process::{Process, ProcessResult, ProcessError}
+#
+# result = Process.run("git", ["rev-parse", "HEAD"])
+# case result
+# when ProcessResult
+#   puts result.stdout if result.success?
+# when ProcessError
+#   puts result.message # "cannot run git: no such program"
+# end
+# ```
+#
+# * `Process.run`: start a program, give it input, wait, and answer a
+#   `ProcessResult` with its exit code, standard output and standard
+#   error;
+# * `Process.spawn`: start one and answer a `ChildProcess` at once, with
+#   pipes to its streams (`Redirect`), `wait`, `terminate` and `kill`;
+# * `Process.exec`: become another program;
+# * `Process.pid`, `Process.executable`: this program's own id and path.
+#
+# How it fails: a program that ran and failed is a result, not an error -
+# its exit code says so and `success?` reads it. A program that could not
+# be started (no such program, not allowed, no such directory) is a
+# `ProcessError` value. A cancelled task answers `Cancelled`, after the
+# child is ended: a task that stops leaves no program running. Misuse,
+# such as asking for a stream that was not a pipe, panics.
+#
+# Arguments reach the program one string each, and no shell reads them:
+# a space, a quote, a `$` or a `;` is that character in the argument. A
+# bare name is looked for on `PATH`, a name with a separator is a path.
+# `env:` changes the child's environment alone; this program's is
+# untouched.
+#
+# Platforms: Linux (x86_64, aarch64), macOS on arm64 and Windows x86_64;
+# on any other target importing the module is a compile error. On Windows
+# a bare name is also looked for as `NAME.exe` and `NAME.com`, a `.bat`
+# or `.cmd` is refused (run `cmd.exe` by name and quote for it), there
+# are no signals (`terminate` ends the child and what it started, and
+# `signal` panics), a crash is reported as its exception code in
+# `exit_code`, and `exec` runs the program and ends this one with its
+# exit code instead of replacing it.
+
+@[Unsafe("children are started, waited for and talked to through the platform's raw calls and buffers")]
+module std/process
+
 # Processes: run another program, and read what it said.
 #
 #     import std/process::{Process}
@@ -86,9 +135,6 @@
 # `Process.executable` is this program's own path, which is how a program
 # starts another copy of itself, and `Process.pid` its process id.
 
-@[Unsafe("children are started, waited for and talked to through the platform's raw calls and buffers")]
-module std/process
-
 # `::Bool` throughout: beside `import std/bool` a bare `Bool` here named
 # that module, `Std::Bool`, and a program importing both did not compile.
 
@@ -155,15 +201,33 @@ module std/process
 # exit code a shell would report for it, 128 plus the signal. On Windows
 # `signal` is always 0 and a crash is its exception code, `0xC0000005` for
 # an access violation, read as an Int32.
+#
+#
+# ```iyi
+# import std/process::{ProcessResult}
+#
+# done = ProcessResult.new(0, 0, "ok\n", "")
+# done.success?                                 # => true
+# ProcessResult.new(1, 0, "", "bad\n").success? # => false
+# ```
 pub struct ProcessResult
+  # The child's exit code; for a child ended by a signal on POSIX, 128
+  # plus the signal.
   getter exit_code : Int32
+  # The signal that ended the child, or 0; always 0 on Windows.
   getter signal : Int32
+  # Everything the child wrote to its standard output; empty when run with
+  # `capture: false`.
   getter stdout : String
+  # Everything the child wrote to its standard error; empty when run with
+  # `capture: false`.
   getter stderr : String
 
+  # A result from its fields, as given; `Process.run` makes these.
   def initialize(@exit_code : Int32, @signal : Int32, @stdout : String, @stderr : String)
   end
 
+  # Whether the child exited with code 0 and was not ended by a signal.
   def success? : ::Bool
     @signal == 0 && @exit_code == 0
   end
@@ -171,11 +235,28 @@ end
 
 # A program that could not be started, and the platform's error number for
 # why. `directory` is set when it was the directory it was to run in.
+#
+#
+# ```iyi
+# import std/process::{ProcessError}
+#
+# error = ProcessError.new("frobnicate", 2)
+# error.not_found? # => true
+# error.message    # => "cannot run frobnicate: no such program"
+# ```
 pub struct ProcessError
+  # The command that could not be started, as given.
   getter command : String
+  # The platform's error number: errno on Linux and macOS, a Windows error
+  # code on Windows; negative for a refusal of the library's own, such as
+  # a batch file on Windows.
   getter code : Int32
+  # The directory the child was to run in, when that directory was the
+  # trouble; nil otherwise.
   getter directory : String?
 
+  # An error for *command* with the platform's number *code*, and the
+  # *directory* to blame when it was the trouble.
   def initialize(@command : String, @code : Int32, @directory : String? = nil)
   end
 
@@ -188,10 +269,14 @@ pub struct ProcessError
     {% end %}
   end
 
+  # Whether permission was refused: the program, or the directory, may not
+  # be run or entered.
   def denied? : ::Bool
     {% if flag?(:win32) %} @code == 5 {% else %} @code == 13 {% end %}
   end
 
+  # Why, in words: "no such program", "permission denied", "no such
+  # directory", or `error <code>` for a number it has no words for.
   def reason : String
     if @directory
       return "no such directory" if not_found?
@@ -215,6 +300,14 @@ pub struct ProcessError
 end
 
 impl Error for ProcessError
+  # `cannot run <command>: <reason>`, with ` in <directory>` after the
+  # command when the directory was the trouble.
+  #
+  # ```iyi
+  # import std/process::{ProcessError}
+  #
+  # ProcessError.new("ls", 2, "/nope").message # => "cannot run ls in /nope: no such directory"
+  # ```
   def message : String
     if where = @directory
       "cannot run #{command} in #{where}: #{reason}"
@@ -239,13 +332,25 @@ end
 
 # How a child ended: `exit_code`, and on Linux and darwin the `signal`
 # that ended it, as `ProcessResult` says them.
+#
+#
+# ```iyi
+# import std/process::{ProcessStatus}
+#
+# ProcessStatus.new(0, 0).success?   # => true
+# ProcessStatus.new(137, 9).success? # => false
+# ```
 pub struct ProcessStatus
+  # The child's exit code, as `ProcessResult#exit_code`.
   getter exit_code : Int32
+  # The signal that ended the child, or 0; always 0 on Windows.
   getter signal : Int32
 
+  # A status from its fields, as given.
   def initialize(@exit_code : Int32, @signal : Int32)
   end
 
+  # Whether the child exited with code 0 and was not ended by a signal.
   def success? : ::Bool
     @signal == 0 && @exit_code == 0
   end
@@ -253,18 +358,24 @@ end
 
 # A write to a child that had closed its input - or ended.
 pub struct ChildInputClosed
+  # The process id of the child whose input was closed.
   getter pid : Int64
 
+  # The error for the child with process id *pid*.
   def initialize(@pid : Int64)
   end
 end
 
 impl Error for ChildInputClosed
+  # `process <pid> closed its input`.
   def message : String
     "process #{@pid} closed its input"
   end
 end
 
+# Runs other programs: `run` to wait for one and collect what it wrote,
+# `spawn` to talk to one while it runs, `exec` to become one. Also this
+# program's own `pid` and `executable`.
 pub struct Process
   # Runs *command* with *args* and answers once it has ended.
   #
@@ -281,6 +392,16 @@ pub struct Process
   # a `ProcessError` when it could not be started; and `Cancelled`, after
   # the child is ended, when the task running this is cancelled. Nothing
   # blocks the thread: the other tasks run while the child does.
+  #
+  #
+  # ```iyi compile
+  # import std/process::{Process, ProcessResult}
+  #
+  # result = Process.run("sort", input: "pear\napple\n")
+  # if result.is_a?(ProcessResult) && result.success?
+  #   puts result.stdout
+  # end
+  # ```
   def self.run(command : String, args : Array(String) = [] of String, input : String? = nil,
                chdir : String? = nil, capture : ::Bool = true,
                env : Hash(String, String) | Hash(String, String?) | Hash(String, Nil) | Nil = nil) : ProcessResult | ProcessError | Cancelled
@@ -309,6 +430,19 @@ pub struct Process
   # while waiting. A task cancelled in any of the handle's calls ends the
   # child before it answers `Cancelled`, as `run` does: a task that stops
   # leaves no program running.
+  #
+  #
+  # ```iyi compile
+  # import std/process::{Process, ChildProcess, Redirect}
+  #
+  # child = Process.spawn("sort", input: Redirect::Pipe, output: Redirect::Pipe)
+  # if child.is_a?(ChildProcess)
+  #   child.stdin.write("pear\napple\n")
+  #   child.stdin.close
+  #   puts child.stdout.read_all
+  #   child.wait
+  # end
+  # ```
   def self.spawn(command : String, args : Array(String) = [] of String,
                  input : Redirect = Redirect::Inherit, output : Redirect = Redirect::Inherit,
                  error : Redirect = Redirect::Inherit, chdir : String? = nil,
@@ -327,6 +461,13 @@ pub struct Process
 
   # This program's own executable, as a path; nil where the platform will
   # not say.
+  #
+  #
+  # ```iyi compile
+  # import std/process::{Process}
+  #
+  # puts Process.executable || "unknown"
+  # ```
   def self.executable : String?
     ProcessChild.executable
   end
@@ -348,6 +489,14 @@ pub struct Process
   #
   # *command*, *args*, *chdir* and *env* are `run`'s. What this program had
   # written to its own buffered streams is flushed first.
+  #
+  #
+  # ```iyi compile
+  # import std/process::{Process}
+  #
+  # failed = Process.exec("vim", ["notes.txt"])
+  # puts failed.message
+  # ```
   def self.exec(command : String, args : Array(String) = [] of String, chdir : String? = nil,
                 env : Hash(String, String) | Hash(String, String?) | Hash(String, Nil) | Nil = nil) : ProcessError
     prepared = ProcessChild.prepare("Process.exec", command, args, chdir, env)
@@ -359,12 +508,17 @@ pub struct Process
 end
 
 # A child started by `Process.spawn`, running beside this program.
+#
+# `Process.spawn` makes one; `wait` for it before it is dropped. Asking
+# for a stream that was not a `Redirect::Pipe` panics.
 pub class ChildProcess
   @child : ProcessChild
   @stdin : ChildInput?
   @stdout : ChildOutput?
   @stderr : ChildOutput?
 
+  # The handle for a started child, with the streams that are pipes;
+  # `Process.spawn` makes these.
   def initialize(@child : ProcessChild, input : ::Bool, output : ::Bool, error : ::Bool)
     @stdin = input ? ChildInput.new(@child) : nil
     @stdout = output ? ChildOutput.new(@child, true) : nil
@@ -445,6 +599,8 @@ end
 pub class ChildInput
   @child : ProcessChild
 
+  # The writing end of a child's input pipe; `ChildProcess#stdin` hands it
+  # out.
   def initialize(@child : ProcessChild)
   end
 
@@ -470,6 +626,8 @@ pub class ChildOutput
   @pending : String = ""
   @finished : ::Bool = false
 
+  # The reading end of a child's output pipe (*output* true) or error pipe
+  # (false); `ChildProcess#stdout` and `#stderr` hand them out.
   def initialize(@child : ProcessChild, @output : ::Bool)
   end
 

@@ -1,12 +1,12 @@
 module compiler/semantic/restrictions
 
 import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, Path, ProcNotation, Self, Splat, Union, Visibility}
-import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericInstanceType, NamedTupleInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 
 # The answer to "what does this argument's restriction name": a type, nil when
@@ -453,6 +453,9 @@ pub class ArgRestriction
     if node.is_a?(Generic) && FreeBindings.mentions?(node, free)
       return ArgRestriction.restrict_generic_parents(ts, scope, node.as(Generic), arg_type, owner, free, bound, self_type)
     end
+    if node.is_a?(ProcNotation) && FreeBindings.mentions?(node, free)
+      return ArgRestriction.restrict_proc(ts, scope, node.as(ProcNotation), arg_type, owner, free, bound, self_type)
+    end
     if FreeBindings.mentions?(node, free)
       return RestrictResult.no_match
     end
@@ -465,8 +468,40 @@ pub class ArgRestriction
     concrete_arg = ArgRestriction.unwrap_alias(ts, arg_type)
     return RestrictResult.failed(concrete_arg.as(LookupError).message) if concrete_arg.is_a?(LookupError)
     restricted = ts.restrict(concrete_arg.as(Type), allowed.as(Type))
+    restricted = ArgRestriction.restrict_instance(ts, concrete_arg.as(Type), allowed.as(Type)) if restricted.nil?
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
+  end
+
+  # Hosted ProcInstanceType#restrict(ProcNotation) (restrictions.cr 1649-1701): a proc argument matches a written proc
+  # type that names free variables when it takes as many arguments, each input restricts its argument type to itself,
+  # and the output restricts the return type to itself (a NoReturn return matches any output). The restrictions bind
+  # the free variables (`block : T -> R?` forall R given a Proc(Int32, String | Nil) binds R to String). A splat input,
+  # and a written proc with no output (hosted answers the proc made to return Void), are refused by name.
+  def self.restrict_proc(ts : TypeSystem, scope : ModuleType, node : ProcNotation, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
+    return RestrictResult.no_match unless arg_type.is_a?(ProcInstanceType)
+    proc_type = arg_type.as(ProcInstanceType)
+    inputs = node.inputs || [] of ASTNode
+    output = node.output
+    if output.nil? || inputs.any? { |input| input.is_a?(Splat) }
+      return RestrictResult.failed("not ported: a proc restriction #{node} that names a free variable, with a splat input or no output (hosted ProcInstanceType#restrict)")
+    end
+    return RestrictResult.no_match if inputs.size != proc_type.arg_types.size
+    i = 0
+    while i < inputs.size
+      input = ArgRestriction.restrict_argument(ts, scope, inputs[i], proc_type.arg_types[i], owner, free, bound, self_type)
+      return input if input.error
+      restricted = input.type
+      return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != proc_type.arg_types[i]
+      i += 1
+    end
+    unless proc_type.return_type.is_a?(NoReturnType)
+      result = ArgRestriction.restrict_argument(ts, scope, output.as(ASTNode), proc_type.return_type, owner, free, bound, self_type)
+      return result if result.error
+      restricted = result.type
+      return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != proc_type.return_type
+    end
+    RestrictResult.matched(arg_type)
   end
 
   # `H.class` against a metaclass argument (`SHA384`): the instance is restricted by `H`, which binds
@@ -547,6 +582,28 @@ pub class ArgRestriction
     end
     return RestrictResult.no_match if pieces.empty?
     RestrictResult.matched(TypeUnification.union_of(ts.program, TypeMerge.compact_types(ts.program, pieces)))
+  end
+
+  # Hosted GenericInstanceType#restrict(other : GenericInstanceType) (restrictions.cr:1285-1295, 1297-1335): an
+  # instance of the generic a restriction names as a type (`alias BU = Box(Int32 | String)`) matches when each of
+  # its type arguments restricts to itself, so a Box(String) takes BU. Tuples, named tuples and procs keep their
+  # own rules.
+  def self.restrict_instance(ts : TypeSystem, arg : Type, allowed : Type) : Type?
+    return nil unless arg.is_a?(GenericInstanceType) && allowed.is_a?(GenericInstanceType)
+    return nil if arg.is_a?(TupleInstanceType) || arg.is_a?(NamedTupleInstanceType) || arg.is_a?(ProcInstanceType)
+    mine = arg.as(GenericInstanceType)
+    other = allowed.as(GenericInstanceType)
+    return nil unless mine.generic_type.full_name == other.generic_type.full_name && mine.type_args.size == other.type_args.size
+    i = 0
+    while i < mine.type_args.size
+      own = mine.type_args[i]
+      unless own.full_name == other.type_args[i].full_name
+        restricted = ts.restrict(own, other.type_args[i])
+        return nil if restricted.nil? || restricted.full_name != own.full_name
+      end
+      i += 1
+    end
+    arg
   end
 
   # Binds *name* to *arg_type*, or refuses a second binding to a different type.
@@ -740,6 +797,20 @@ pub class FreeBindings
     if node.is_a?(Metaclass)
       return FreeBindings.mentions?(node.as(Metaclass).name, free)
     end
+    if node.is_a?(ProcNotation)
+      notation = node.as(ProcNotation)
+      if inputs = notation.inputs
+        i = 0
+        while i < inputs.size
+          return true if FreeBindings.mentions?(inputs[i], free)
+          i += 1
+        end
+      end
+      if output = notation.output
+        return FreeBindings.mentions?(output, free)
+      end
+      return false
+    end
     false
   end
 
@@ -778,11 +849,31 @@ pub class FreeBindings
       return true unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
       return FreeBindings.bind(node.as(Metaclass).name, TypeQueries.instance_type(arg_type), free, bound, ts)
     end
+    if node.is_a?(ProcNotation) && arg_type.is_a?(ProcInstanceType)
+      # Hosted ProcInstanceType#restrict(ProcNotation): each input against its argument type, and the output
+      # against the return type unless that is NoReturn.
+      notation = node.as(ProcNotation)
+      proc_type = arg_type.as(ProcInstanceType)
+      inputs = notation.inputs || [] of ASTNode
+      return true if inputs.size != proc_type.arg_types.size || inputs.any? { |input| input.is_a?(Splat) }
+      i = 0
+      while i < inputs.size
+        return false if !FreeBindings.bind(inputs[i], proc_type.arg_types[i], free, bound, ts)
+        i += 1
+      end
+      if output = notation.output
+        return FreeBindings.bind(output, proc_type.return_type, free, bound, ts) unless proc_type.return_type.is_a?(NoReturnType)
+      end
+      return true
+    end
     if node.is_a?(Generic)
       # Hosted binds a generic restriction's free variables while it restricts (restrictions.cr Type#restrict(Generic)):
       # the argument's own instance of the generic, else its parents in order, non-generic modules left out; a union's
       # members in order, the first that meets it fixing the variables; a virtual type's base, else its subclasses.
-      FreeBindings.bind_generic(node.as(Generic), arg_type, free, bound, ts, Set(UInt64).new)
+      # An instance of the generic the node names whose arguments bind a free variable to two types does not match.
+      if !FreeBindings.bind_generic(node.as(Generic), arg_type, free, bound, ts, Set(UInt64).new) && arg_type.is_a?(GenericInstanceType) && FreeBindings.names_generic?(node.as(Generic), arg_type.as(GenericInstanceType).generic_type)
+        return false
+      end
     end
     true
   end
@@ -894,11 +985,25 @@ pub class FreeBindings
           # The first member that meets the generic binds it, by the same walk as a single argument (`Named(T)?` takes
           # T from a Kid that includes Named(Int32)).
           generic_node = alternative.as(Generic)
+          conflict = false
+          met = false
           l = 0
           while l < left.size
-            l = left.size if FreeBindings.bind_generic(generic_node, left[l], free, bound, nil, Set(UInt64).new)
+            member = left[l]
+            if FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new)
+              met = true
+              l = left.size
+            elsif member.is_a?(GenericInstanceType) && FreeBindings.names_generic?(generic_node, member.as(GenericInstanceType).generic_type)
+              # A direct instance of the generic this alternative names failed to bind: hosted's
+              # restrict_union tries its members in order and omits a member that does not restrict
+              # (restrictions.cr Type#restrict(Union)), so a later member may still meet the generic.
+              # Only when no member meets it does a direct instance's failed bind refuse the union, as
+              # it refused before the parents walk (the direct-instance bind-or-false this replaced).
+              conflict = true
+            end
             l += 1
           end
+          return false if conflict && !met
         elsif left.size == 1
           return false if !FreeBindings.bind(alternative, left[0], free, bound)
         end

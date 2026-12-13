@@ -1,0 +1,28 @@
+# A class variable of a module, read through a class that includes the module: hosted gives the includer its own copy
+# (types.cr lookup_class_var?), which the port does not, so it refuses the program by name. Hosted runs it.
+module MN
+  @@n : Int32 = 10
+
+  def self.bump : Int32
+    @@n += 1
+  end
+
+  def peek : Int32
+    @@n
+  end
+
+  def poke : Int32
+    @@n += 100
+  end
+end
+
+class MNK
+  include MN
+end
+
+puts MN.bump
+k = MNK.new
+puts k.peek
+puts k.poke
+puts MN.bump
+puts k.peek

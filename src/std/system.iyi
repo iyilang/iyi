@@ -1,3 +1,30 @@
+# Facts about the machine the program runs on: its host name, how many CPUs
+# the program may use, and the size of a memory page.
+#
+# ```iyi compile
+# import std/system::{System}
+#
+# puts System.hostname   # "build-07"
+# puts System.cpu_count  # 8
+# puts System.page_size  # 4096
+# ```
+#
+# * `System.hostname`: the machine's name;
+# * `System.cpu_count`: the CPUs this process may run on, the number to
+#   size a pool of workers by;
+# * `System.page_size`: bytes in a memory page.
+#
+# None of them answers an error. A kernel that refuses calls every program
+# makes (a sandbox hiding both `sched_getaffinity` and `/sys`, or Linux
+# without `/proc`) makes them panic, naming what was refused.
+#
+# Works on Linux (x86_64, aarch64), macOS and Windows; importing it on any
+# other target is a compile error. Environment variables are std/env's,
+# the current user std/user's.
+
+@[Unsafe("the host's name, processor count and page size are asked of the platform through raw calls into buffers it allocates")]
+module std/system
+
 # System: what the machine this program runs on is called, how many CPUs
 # the program may run on, and how large a memory page is.
 #
@@ -56,9 +83,6 @@
 # stack's base) - and that is a panic naming what was refused, never a
 # made-up count.
 
-@[Unsafe("the host's name, processor count and page size are asked of the platform through raw calls into buffers it allocates")]
-module std/system
-
 {% unless (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32) %}
   {% raise "std/system asks the operating system for its hostname, CPU count and page size, and this target " \
            "has none to ask: Linux, darwin and Windows do." %}
@@ -82,11 +106,23 @@ module std/system
   end
 {% end %}
 
+# The namespace of the three questions; it holds no state of its own and
+# is not meant to be instantiated.
 pub struct System
   @@page_size = 0
 
   # The name of the machine, as the kernel holds it: `"build-07"`, or
   # `"host.example.org"` where it was set to a fully qualified name.
+  #
+  # On Linux it is `uname`'s node name, on macOS `gethostname`, on Windows
+  # the DNS host name (`GetComputerNameExW`). It is read on every call, so
+  # a rename while the program runs is seen.
+  #
+  # ```iyi compile
+  # import std/system::{System}
+  #
+  # puts "running on #{System.hostname}"
+  # ```
   @[Effect(:host)]
   def self.hostname : String
     {% if flag?(:linux) %}
@@ -125,7 +161,20 @@ pub struct System
   end
 
   # How many CPUs this process may run on: never more than the machine
-  # has, fewer when the process is held to some of them.
+  # has, fewer when the process is held to some of them (`taskset`, a
+  # cgroup cpuset, `start /affinity`). Always at least 1.
+  #
+  # On Linux it counts the process's affinity mask, falling back to the
+  # online CPUs when the kernel refuses that call. macOS has no affinity
+  # and answers the active CPUs. On Windows it counts the affinity mask, or
+  # every active processor when the process spans processor groups. Read
+  # on every call, as the mask can change while the program runs.
+  #
+  # ```iyi compile
+  # import std/system::{System}
+  #
+  # workers = System.cpu_count
+  # ```
   @[Effect(:process)]
   def self.cpu_count : Int32
     {% if flag?(:linux) %}
@@ -158,6 +207,14 @@ pub struct System
 
   # The size of a memory page in bytes: 4096 on most machines, 16384 on
   # Apple silicon and on some aarch64 Linux kernels, 65536 on others.
+  # Asked of the kernel once, then remembered. On Windows it is the page
+  # size, not the 64 KiB allocation granularity.
+  #
+  # ```iyi compile
+  # import std/system::{System}
+  #
+  # buffer_size = System.page_size * 4
+  # ```
   @[Effect(:host)]
   def self.page_size : Int32
     cached = @@page_size

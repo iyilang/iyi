@@ -13,7 +13,7 @@ import compiler/syntax/ast::{SymbolLiteral}
 import compiler/ir/function::{Linkage}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer}
-import compiler/lower/helpers::{build_string_constant}
+import compiler/lower/helpers::{build_string_constant, load_aligned}
 import compiler/semantic/top_level::{Type}
 
 # The hosted `define_symbol_table` and the table's initialiser: one string constant per symbol, in
@@ -47,4 +47,16 @@ pub def codegen_symbol(low : Lowerer, node : SymbolLiteral) : Nil
   raise "BUG: the analysed program has no type for a symbol literal (hosted codegen.cr: visit(SymbolLiteral))" if t.nil?
   ir = low.typer.llvm_type(t.as(Type))
   low.last = low.builder.const_int(ir, symbol_index(low, node.value).to_i64)
+end
+
+# The hosted `codegen_primitive_symbol_to_s` (primitives.cr 1230-1236): the symbol's index selects its string from the
+# program's symbol table, `gep [n x String], table, 0, index` and a load.
+pub def codegen_symbol_to_s(low : Lowerer, index : Value) : Nil
+  table = low.module.get_global?(":symbol_table")
+  raise "BUG: Symbol#to_s with no symbol table (hosted define_symbol_table)" if table.nil?
+  string = low.module.types.ptr(0)
+  table_type = low.module.types.array_of(string, low.analysed.program.symbols.size.to_i64)
+  zero = low.builder.const_int(low.module.types.int32, 0_i64)
+  string_ptr = low.builder.gep(table_type, table.as(Value), [zero, index] of Value)
+  low.last = load_aligned(low, string, string_ptr)
 end

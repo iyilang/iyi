@@ -1,45 +1,131 @@
-# NamedTuple methods the prelude does not carry: dynamic key access,
-# merge, clone, and conversion to Array/Hash.
+# Key lookup by a runtime name, merging, copying and conversion for the
+# prelude's `NamedTuple`.
+#
+# ```iyi
+# import std/named_tuple
+#
+# point = {x: 1, y: 2}
+# point[:x]                 # => 1
+# point["y"]                # => 2
+# point[:z]?                # => nil
+# point.merge({y: 5, z: 9}) # => {x: 1, y: 5, z: 9}
+# point.to_h                # => {x => 1, y => 2}
+# ```
+#
+# A named tuple's keys and their types are fixed when the program is
+# compiled; `point.x` is the usual way to read one. This module adds what a
+# key known only at run time needs:
+#
+# * `[]` and `[]?` by `Symbol` or `String`, `fetch` with a default or a
+#   block, `has_key?`;
+# * `each_key`, `each_with_index`;
+# * `merge` and `reverse_merge`, which answer a new named tuple;
+# * `clone`, `to_a`, `to_h`.
+#
+# `[]` with a key the tuple does not have panics; `[]?` and `fetch` are the
+# forms for a key that may be missing. A named tuple never changes: every
+# method here answers a new value. It also brings std/tuple.
 
 module std/named_tuple
 
 import std/tuple
 
 struct ::NamedTuple
-  # Creates a named tuple from keyword options.
+  # Creates a named tuple from keyword arguments, the same as the literal
+  # `{name: value}`.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # NamedTuple.new(a: 1, b: "two") # => {a: 1, b: "two"}
+  # ```
   def self.new(**options : **T)
     options
   end
 
-  # Returns the value for *key*, or panics if missing.
+  # The value under *key*, a symbol known only at run time. Panics when the
+  # tuple has no such key; `[]?` answers nil instead.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # key = :b
+  # {a: 1, b: 2}[key] # => 2
+  # ```
   def [](key : Symbol)
     fetch(key) { raise "Missing named tuple key: #{key.inspect}" }
   end
 
-  # Returns the value for string *key*, or panics if missing.
+  # The value under the key spelt *key*. Panics when the tuple has no such
+  # key; `[]?` answers nil instead.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1, b: 2}["a"] # => 1
+  # ```
   def [](key : String)
     fetch(key) { raise "Missing named tuple key: #{key.inspect}" }
   end
 
-  # Returns the value for *key*, or nil if missing.
+  # The value under *key*, or nil when the tuple has no such key.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1}[:a]? # => 1
+  # {a: 1}[:b]? # => nil
+  # ```
   def []?(key : Symbol)
     fetch(key, nil)
   end
 
+  # The value under the key spelt *key*, or nil when there is none.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1}["a"]? # => 1
+  # {a: 1}["b"]? # => nil
+  # ```
   def []?(key : String)
     fetch(key, nil)
   end
 
-  # Fetches value for *key*, returning *default_value* if missing.
+  # The value under *key*, or *default_value* when the tuple has no such
+  # key.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1}.fetch(:a, 0) # => 1
+  # {a: 1}.fetch(:b, 0) # => 0
+  # ```
   def fetch(key : Symbol, default_value)
     fetch(key) { default_value }
   end
 
+  # The value under the key spelt *key*, or *default_value* when there is
+  # none.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1}.fetch("b", 0) # => 0
+  # ```
   def fetch(key : String, default_value)
     fetch(key) { default_value }
   end
 
-  # Fetches value for *key*, or yields to block if missing.
+  # The value under *key*, or what the block answers for *key* when the
+  # tuple has no such key. Each lookup compares *key* with the keys in
+  # order: `O(keys)`.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1}.fetch(:b) { |k| k.to_s.size } # => 1
+  # ```
   def fetch(key : Symbol, &block)
     {% for k in T.keys %}
       return self[{{k.symbolize}}] if key == {{k.symbolize}}
@@ -47,6 +133,14 @@ struct ::NamedTuple
     yield key
   end
 
+  # The value under the key spelt *key*, or what the block answers for
+  # *key* when there is none.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1}.fetch("zz") { |k| k * 2 } # => "zzzz"
+  # ```
   def fetch(key : String, &block)
     {% for k in T.keys %}
       return self[{{k.symbolize}}] if key == {{k.stringify}}
@@ -54,7 +148,14 @@ struct ::NamedTuple
     yield key
   end
 
-  # Returns true if the named tuple has the given string key.
+  # Whether the tuple has a key spelt *key*.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1}.has_key?("a") # => true
+  # {a: 1}.has_key?("b") # => false
+  # ```
   def has_key?(key : String) : Bool
     {% for k in T.keys %}
       return true if key == {{k.stringify}}
@@ -62,14 +163,30 @@ struct ::NamedTuple
     false
   end
 
-  # Yields each key symbol in order.
+  # Yields each key, as a symbol, in the order the keys were written.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # keys = [] of Symbol
+  # {b: 1, a: 2}.each_key { |k| keys << k }
+  # keys # => [b, a]
+  # ```
   def each_key(& : Symbol -> Nil) : Nil
     {% for k in T.keys %}
       yield {{k.symbolize}}
     {% end %}
   end
 
-  # Yields each key, value, and integer index.
+  # Yields each key, its value and its position, counting from *offset*.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # seen = [] of String
+  # {a: 1, b: 2}.each_with_index(1) { |k, v, i| seen << "#{i}:#{k}=#{v}" }
+  # seen # => ["1:a=1", "2:b=2"]
+  # ```
   def each_with_index(offset : Int = 0, &) : Nil
     i = offset.to_i
     {% for k in T.keys %}
@@ -78,11 +195,26 @@ struct ::NamedTuple
     {% end %}
   end
 
-  # Merges another named tuple with self. Entries in *other* overwrite matching keys.
+  # A new named tuple with this one's entries and then *other*'s; where
+  # both have a key, *other*'s value wins and the key moves to *other*'s
+  # place. See `reverse_merge` for the other way round.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1, b: 2}.merge({b: "x", c: 3}) # => {a: 1, b: "x", c: 3}
+  # ```
   def merge(other : NamedTuple)
     merge(**other)
   end
 
+  # `merge` with the other tuple's entries written as keyword arguments.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1}.merge(b: 2) # => {a: 1, b: 2}
+  # ```
   def merge(**other : **U) forall U
     {% begin %}
       NamedTuple.new(
@@ -98,20 +230,47 @@ struct ::NamedTuple
     {% end %}
   end
 
-  # Merges self into other: self's values win on overlapping keys.
+  # A new named tuple with *other*'s entries and then this one's: where
+  # both have a key, this tuple's value wins. Useful for filling in
+  # defaults.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {b: 9}.reverse_merge({a: 1, b: 2}) # => {a: 1, b: 9}
+  # ```
   def reverse_merge(other : NamedTuple)
     other.merge(self)
   end
 
+  # `reverse_merge` with the other tuple's entries written as keyword
+  # arguments.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {b: 9}.reverse_merge(a: 1, b: 2) # => {a: 1, b: 9}
+  # ```
   def reverse_merge(**other)
     reverse_merge(other)
   end
 
-  # Deep clone of this named tuple, as far as the values allow: each value
-  # whose type has `clone` is cloned and any other is kept as it is.
   # Asking every value for `clone` refused `{a: 1, b: "x"}`: the prelude
   # gives `clone` to neither `Int32` nor `String`, so only a named tuple of
   # values that all had one compiled.
+
+  # A copy of this named tuple in which each value whose type has `clone`
+  # is cloned and any other value is kept as it is. An `Array` value has no
+  # `clone` and is shared between the two.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # t = {list: [1], n: 2}
+  # c = t.clone
+  # c[:list] << 3
+  # t # => {list: [1, 3], n: 2}
+  # ```
   def clone
     {% if T.keys.size == 0 %}
       NamedTuple.new
@@ -128,7 +287,13 @@ struct ::NamedTuple
     value.responds_to?(:clone) ? value.clone : value
   end
 
-  # Converts this named tuple into an Array of {Symbol, Value} pairs.
+  # The entries as an array of `{key, value}` pairs, in key order.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1, b: 2}.to_a # => [{a, 1}, {b, 2}]
+  # ```
   def to_a
     {% if T.keys.size == 0 %}
       [] of {Symbol, NoReturn}
@@ -141,7 +306,13 @@ struct ::NamedTuple
     {% end %}
   end
 
-  # Converts this named tuple into a Hash.
+  # The entries as a `Hash` from key symbol to value, in key order.
+  #
+  # ```iyi
+  # import std/named_tuple
+  #
+  # {a: 1, b: 2}.to_h # => {a => 1, b => 2}
+  # ```
   def to_h
     {% if T.keys.size == 0 %}
       {} of Symbol => NoReturn

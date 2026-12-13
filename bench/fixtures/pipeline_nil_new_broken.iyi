@@ -1,0 +1,2 @@
+# Broken: Nil has no `new` (hosted: "undefined method 'new' for Nil.class").
+puts Nil.new

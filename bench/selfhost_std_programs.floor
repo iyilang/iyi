@@ -175,6 +175,7 @@ bench/std_mime_exercise.iyi@linux-x86_64	passes
 bench/std_mldsa_exercise.iyi@linux-x86_64	passes
 bench/std_mlkem1024_exercise.iyi@linux-x86_64	passes
 bench/std_mlkem_exercise.iyi@linux-x86_64	passes
+bench/std_mtc_exercise.iyi@linux-x86_64	passes	without the generated signature and TLS peer inputs
 bench/std_mutex_exercise.iyi@linux-x86_64	passes
 bench/std_named_tuple_exercise.iyi@linux-x86_64	refused	iyi: panic: a restricted double splat parameter is not ported
 bench/std_netip_exercise.iyi@linux-x86_64	refused	iyi: panic: undefined method 'blocks' for Std::Netip::NetipBits
@@ -290,6 +291,7 @@ bench/std_mime_exercise.iyi@windows-x86_64	passes
 bench/std_mldsa_exercise.iyi@windows-x86_64	passes
 bench/std_mlkem1024_exercise.iyi@windows-x86_64	passes
 bench/std_mlkem_exercise.iyi@windows-x86_64	passes
+bench/std_mtc_exercise.iyi@windows-x86_64	passes	without the generated signature and TLS peer inputs
 bench/std_mutex_exercise.iyi@windows-x86_64	passes
 bench/std_named_tuple_exercise.iyi@windows-x86_64	refused	iyi: panic: a restricted double splat parameter is not ported
 bench/std_netip_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined method 'blocks' for Std::Netip::NetipBits

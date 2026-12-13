@@ -228,12 +228,12 @@ bench/std_xz_exercise.iyi@linux-x86_64	passes	without generated compression fixt
 bench/std_yaml_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#<<' is not ported
 bench/std_zip_exercise.iyi@linux-x86_64	refused	iyi: panic: undefined constant File::Info
 bench/std_zstd_exercise.iyi@linux-x86_64	passes	without generated compression fixtures
-bench/std_acme_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `retries`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
+bench/std_acme_exercise.iyi@windows-x86_64	passes
 bench/std_aead_exercise.iyi@windows-x86_64	passes
 bench/std_annotations_exercise.iyi@windows-x86_64	refused	iyi: panic: Flags is not an annotation
 bench/std_asn1_exercise.iyi@windows-x86_64	passes
 bench/std_atomic_exercise.iyi@windows-x86_64	passes
-bench/std_autocert_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path Generic) (hosted codegen.cr) is not ported yet
+bench/std_autocert_exercise.iyi@windows-x86_64	passes
 bench/std_base32_exercise.iyi@windows-x86_64	passes
 bench/std_base64_exercise.iyi@windows-x86_64	passes
 bench/std_benchmark_exercise.iyi@windows-x86_64	passes
@@ -244,7 +244,7 @@ bench/std_capsule_exercise.iyi@windows-x86_64	passes
 bench/std_colorize_exercise.iyi@windows-x86_64	passes
 bench/std_complex_exercise.iyi@windows-x86_64	passes
 bench/std_compress_exercise.iyi@windows-x86_64	passes	without generated compression fixtures
-bench/std_cookie_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
+bench/std_cookie_exercise.iyi@windows-x86_64	passes
 bench/std_crypto_exercise.iyi@windows-x86_64	passes
 bench/std_csv_exercise.iyi@windows-x86_64	passes
 bench/std_curve25519_exercise.iyi@windows-x86_64	passes
@@ -259,14 +259,14 @@ bench/std_env_exercise.iyi@windows-x86_64	passes
 bench/std_errno_exercise.iyi@windows-x86_64	passes
 bench/std_file_exercise.iyi@windows-x86_64	refused	Error: link: undefined symbol FlushFileBuffers, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
 bench/std_file_utils_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined constant File::Info
-bench/std_fileserver_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path Generic) (hosted codegen.cr) is not ported yet
+bench/std_fileserver_exercise.iyi@windows-x86_64	passes
 bench/std_float_exercise.iyi@windows-x86_64	refused	Error: native: .2A.Int32.23..2F..3C.Int128.3E..3A.Float64: SIToFP on an i128 is not lowered for x86_64
-bench/std_fuzz_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_fuzz_exercise.iyi:1268:14 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+bench/std_fuzz_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: constant HANDLER requires an unsupported aggregate initializer (hosted const.cr: create_initialize_const_function)
 bench/std_gc_exercise.iyi@windows-x86_64	passes
 bench/std_hpack_exercise.iyi@windows-x86_64	passes
 bench/std_hpke_exercise.iyi@windows-x86_64	passes
 bench/std_html_exercise.iyi@windows-x86_64	passes
-bench/std_http_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the cleaned block is not known: unsupported AST path conditionally retained expansion) (hosted codegen.cr) is not ported yet
+bench/std_http_exercise.iyi@windows-x86_64	passes
 bench/std_http_proxy_exercise.iyi@windows-x86_64	passes
 bench/std_idna_exercise.iyi@windows-x86_64	passes
 bench/std_indexable_exercise.iyi@windows-x86_64	passes
@@ -274,7 +274,7 @@ bench/std_ini_exercise.iyi@windows-x86_64	passes
 bench/std_int_exercise.iyi@windows-x86_64	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered for x86_64
 bench/std_io_exercise.iyi@windows-x86_64	passes
 bench/std_iterator_exercise.iyi@windows-x86_64	passes
-bench/std_json_exercise.iyi@windows-x86_64	refused	Error: derive serializable: its macro did not expand in this front end: macro method 'TypeNode#nilable?' is not ported
+bench/std_json_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union?' is not ported
 bench/std_kernel_exercise.iyi@windows-x86_64	passes
 bench/std_lazy_exercise.iyi@windows-x86_64	passes
 bench/std_levenshtein_exercise.iyi@windows-x86_64	passes
@@ -283,7 +283,7 @@ bench/std_mail_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: varia
 bench/std_math_exercise.iyi@windows-x86_64	refused	Error: undefined constant T
 bench/std_mime_exercise.iyi@windows-x86_64	passes
 bench/std_mlkem_exercise.iyi@windows-x86_64	passes
-bench/std_mutex_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `waiter_saw`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
+bench/std_mutex_exercise.iyi@windows-x86_64	passes
 bench/std_named_tuple_exercise.iyi@windows-x86_64	refused	iyi: panic: a restricted double splat parameter is not ported
 bench/std_netip_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined method 'blocks' for Std::Netip::NetipBits
 bench/std_number_exercise.iyi@windows-x86_64	passes
@@ -298,7 +298,7 @@ bench/std_parallel_exercise.iyi@windows-x86_64	passes
 bench/std_password_exercise.iyi@windows-x86_64	passes
 bench/std_path_exercise.iyi@windows-x86_64	passes
 bench/std_png_exercise.iyi@windows-x86_64	passes	without generated image fixtures
-bench/std_process_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `done`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
+bench/std_process_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: a call to the def stdout inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)
 bench/std_random_exercise.iyi@windows-x86_64	refused	iyi: panic: undefined method '-' for N
 bench/std_reference_storage_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: double splat arguments
 bench/std_regex_exercise.iyi@windows-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
@@ -309,7 +309,7 @@ bench/std_semantic_version_exercise.iyi@windows-x86_64	passes
 bench/std_set_exercise.iyi@windows-x86_64	passes
 bench/std_shared_proc_exercise.iyi@windows-x86_64	passes
 bench/std_shlex_exercise.iyi@windows-x86_64	passes	without the generated shell splitting corpus
-bench/std_signal_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of spawn is not ported (hosted cleanup_transformer.cr classify_spawn): the block captures `got`, which is assigned again; hosted check_thread_capture_assigned_once is not ported) (hosted codegen.cr) is not ported yet
+bench/std_signal_exercise.iyi@windows-x86_64	refused	Error: link: undefined symbol FreeConsole, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
 bench/std_slice_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Slice::Slice.new' with types Int32, Int32
 bench/std_smtp_exercise.iyi@windows-x86_64	passes
 bench/std_sse_exercise.iyi@windows-x86_64	passes
@@ -325,9 +325,9 @@ bench/std_text_exercise.iyi@windows-x86_64	passes
 bench/std_text_scale_exercise.iyi@windows-x86_64	passes
 bench/std_time_exercise.iyi@windows-x86_64	passes
 bench/std_tls_exercise.iyi@windows-x86_64	refused	iyi: panic: expected argument #1 to 'Array(UInt8)#+' to be Array(UInt8), not Tuple(Array(UInt8), String, String, String)
-bench/std_toml_exercise.iyi@windows-x86_64	refused	Error: undefined constant T
+bench/std_toml_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#<<' is not ported
 bench/std_tuple_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Tuple.new' with types Symbol, Symbol
-bench/std_udp_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(spawn classification of <path>/bench/std_udp_exercise.iyi:147:5 is not ported (hosted cleanup_transformer.cr classify_spawn)) (hosted codegen.cr) is not ported yet
+bench/std_udp_exercise.iyi@windows-x86_64	passes
 bench/std_unicode_exercise.iyi@windows-x86_64	passes
 bench/std_unit_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: super in a method of Std::Unit::Unit (hosted call.cr lookup_super_matches: only a non-generic class owner is ported)
 bench/std_uri_exercise.iyi@windows-x86_64	passes

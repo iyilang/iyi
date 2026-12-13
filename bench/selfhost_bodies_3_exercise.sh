@@ -287,7 +287,9 @@ bodies_visibility_private_property.iyi	private method 'w' called for VisPropHidd
 bodies_visibility_private_setter.iyi	private method 'z=' called for VisSetterHidden
 ROWS
 VISIBILITY_ALLOWED=bodies_visibility_allowed.iyi
-VISIBILITY_ALLOWED_OUTPUT="$(printf '%s\n' 18 4 6 7 8 7 7 9 10 1 2 11)"
+VISIBILITY_ALLOWED_OUTPUT="$(printf '%s\n' 18 4 6 7 8 7 7 9 10 11)"
+VISIBILITY_LATE_SUBCLASS=bodies_visibility_late_subclass.iyi
+VISIBILITY_LATE_SUBCLASS_OUTPUT="$(printf '%s\n' 2 1)"
 VISIBILITY_TOOL="$WORK/visibility_tool$EXE"
 # The host's own target, whose program this host runs; none where the port has no target the
 # host can run, which then checks the allowed fixture's IR instead.
@@ -339,13 +341,19 @@ visibility_refused() {
     return 1
   fi
   first="$(grep -m 1 '^iyi: panic: ' "$WORK/visibility.port.log")"
-  if [ -z "$first" ]; then
+  # A refusal deferred for a late-instance retry never raises, so no panic line is printed; the
+  # tool prints it as `bodies: <message>` (the form bodies_1's call_refusal_at_expected accepts).
+  deferred="$(grep -m 1 '^iyi-compile-native: bodies: ' "$WORK/visibility.port.log")"
+  deferred="${deferred#iyi-compile-native: bodies: }"
+  message="${first#iyi: panic: }"
+  [ -n "$first" ] || message="$deferred"
+  if [ -z "$message" ]; then
     echo "INVALID PROOF: $1 failed without a refusal" >&9
     cat "$WORK/visibility.port.log" >&9
     return 2
   fi
-  if [ "$first" != "iyi: panic: $2" ]; then
-    echo "decisive: the port refuses $1 with: ${first#iyi: panic: }"
+  if [ "$message" != "$2" ]; then
+    echo "decisive: the port refuses $1 with: $message"
     return 1
   fi
 }
@@ -368,6 +376,12 @@ visibility_allowed() {
     first="$(grep -m 1 '^iyi: panic: ' "$WORK/visibility.allowed.log")"
     if [ -n "$first" ]; then
       echo "decisive: the port refuses $fixture, which hosted builds: ${first#iyi: panic: }"
+      return 1
+    fi
+    # A deferred refusal (late-instance retry) prints no panic; the tool's `bodies:` line is it.
+    first="$(grep -m 1 '^iyi-compile-native: bodies: ' "$WORK/visibility.allowed.log")"
+    if [ -n "$first" ]; then
+      echo "decisive: the port refuses $fixture, which hosted builds: ${first#iyi-compile-native: bodies: }"
       return 1
     fi
     echo "INVALID PROOF: $fixture failed without a refusal" >&9
@@ -442,9 +456,18 @@ body_prove prove_mutation "a generic instance asks for protected access as its g
 body_prove prove_mutation "a dispatched call checks each arm's visibility" "$MAIN_VISITOR" \
   '    return nil unless check_visibility(node, arm.definition, caller)' \
   '    nil' -- visibility_at_expected bodies_visibility_private_dispatch.iyi || status=1
+# The late implementer lives in its own fixture and takes the trait branch of the recalculation: in
+# the allowed fixture another generic call's deferred refusal retries the whole compilation with
+# the late instance preseeded (LateInstances), so the call is typed with its arm from the start and
+# the recalculation this proof patches never fires. A virtual receiver's recalculation is no proof
+# either: its mutated refusal defers for the same retry, which preseeds and types the arm up front.
+visibility_late_subclass() {
+  visibility_tool || return $?
+  visibility_allowed "$VISIBILITY_LATE_SUBCLASS" "$VISIBILITY_LATE_SUBCLASS_OUTPUT"
+}
 body_prove prove_mutation "a recalculated call keeps the scope it was written in" "$MAIN_VISITOR" \
-  '          if recalculate_subclass_call(site.call, site.receiver, nil, site.caller, notices[site.call.object_id]?)' \
-  '          if recalculate_subclass_call(site.call, site.receiver, nil, caller_scope, notices[site.call.object_id]?)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+  '          if recalculate_subclass_call(site.call, receiver, trait_type, site.caller)' \
+  '          if recalculate_subclass_call(site.call, receiver, trait_type, caller_scope)' -- visibility_late_subclass || status=1
 body_prove prove_mutation "a block written outside a def is typed in its writer's scope" "$MAIN_VISITOR" \
   '      @scope = owner.scope' \
   '      @scope = owner.scope || @scope' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
@@ -652,6 +675,10 @@ typecheck_previous_def_names() {
   if [ "$rc" -ne 0 ]; then
     if grep -q '^iyi: panic: ' "$WORK/typecheck_previous.log"; then
       echo "decisive: the port refuses $fixture: $(grep -m 1 '^iyi: panic: ' "$WORK/typecheck_previous.log")"
+      return 1
+    fi
+    if grep -q '^iyi-compile-native: bodies: ' "$WORK/typecheck_previous.log"; then
+      echo "decisive: the port refuses $fixture: $(grep -m 1 '^iyi-compile-native: bodies: ' "$WORK/typecheck_previous.log")"
       return 1
     fi
     echo "INVALID PROOF: the port's IR for $fixture failed without a refusal" >&9

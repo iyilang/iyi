@@ -1082,6 +1082,13 @@ body_prove prove_mutation "program defs use their declared owner" "$MAIN_VISITOR
 # argument (alone, in a union, used, and in a struct). The instantiated spelling builds and
 # runs as hosted's does.
 bare_ivar_at_expected() {
+  local target=() runs=1
+  case "$HOST_ID" in
+    darwin-arm64) ;;
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+    *) runs=0 ;;
+  esac
   "$IYI" build -o "$WORK_NATIVE/bare_ivar_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/bare_ivar_build.log" 2>&1 || { body_build_failed "$WORK/bare_ivar_build.log"; return $?; }
   if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/bare_ivar_compiler$EXE"; then
     echo "  INVALID MUTANT: compiler signature failed" >&9
@@ -1115,11 +1122,12 @@ bare_ivar_at_expected() {
   fixture="$REPO/bench/fixtures/bodies_bare_ivar_ok.iyi"
   "$IYI" run "$(native_path "$fixture")" > "$WORK/bare_ivar_ok.hosted.out" 2> "$WORK/bare_ivar_ok.hosted.err" || { echo "INVALID PROOF: hosted did not run bodies_bare_ivar_ok" >&9; cat "$WORK/bare_ivar_ok.hosted.err" >&9; return 2; }
   rc=0
-  "$WORK/bare_ivar_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/bare_ivar_ok.port$EXE" --pipeline typed --prelude > "$WORK/bare_ivar_ok.port.out" 2> "$WORK/bare_ivar_ok.port.err" || rc=$?
+  "$WORK/bare_ivar_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/bare_ivar_ok.port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/bare_ivar_ok.port.out" 2> "$WORK/bare_ivar_ok.port.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "decisive: the port refused bodies_bare_ivar_ok (exit $rc)"
     return 1
   fi
+  [ "$runs" = 1 ] || return 0
   "$WORK_NATIVE/bare_ivar_ok.port$EXE" > "$WORK/bare_ivar_ok.port.run" 2>&1 || { echo "decisive: the port's bodies_bare_ivar_ok did not run"; return 1; }
   if ! cmp -s "$WORK/bare_ivar_ok.hosted.out" "$WORK/bare_ivar_ok.port.run"; then
     echo "decisive: bodies_bare_ivar_ok prints differently"

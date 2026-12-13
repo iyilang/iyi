@@ -1,3 +1,33 @@
+# `List(T)`, an immutable sequence that can be handed between tasks.
+#
+# ```iyi
+# import std/list::{List}
+#
+# list = List.new([1, 2, 3])
+# list[0]                     # => 1
+# list[-1]                    # => 3
+# list[5]?                    # => nil
+# list.appended(4)            # => List[1, 2, 3, 4]
+# list                        # => List[1, 2, 3]
+# list.map { |x| x * 10 }     # => [10, 20, 30]
+# list == List.new([1, 2, 3]) # => true
+# ```
+#
+# * `List(T)`: built from an array, which it copies; it is `Share`, so a
+#   task can pass one to another without a lock.
+# * `appended` and `concatenated`: a new list with more elements; nothing
+#   changes a list once it is built.
+# * `ListIterator(T)`: a lazy walk over a list, with every adaptor of
+#   std/iterator.
+#
+# The `Enumerable` methods (`map`, `select`, `sum`, `to_a` and the rest)
+# come with it and answer arrays. `[]` panics on an index out of range;
+# `[]?` answers nil. Each `appended` copies the whole list, `O(n)`: to
+# build a long list, fill an `Array` and make one `List` of it at the end.
+
+@[Unsafe("a list is trusted to cross tasks under @[Share] because what it holds is copied in at the boundary")]
+module std/list
+
 # `List`, the shareable immutable sequence — SPEC.md III.4.7.
 #
 #   ./bin/crystal run samples/iyi/immutable.iyi
@@ -12,9 +42,6 @@
 # It is also the second test of II.6's claim, after `Enumerable` itself: one
 # `each`, and the trait supplies the rest.
 
-@[Unsafe("a list is trusted to cross tasks under @[Share] because what it holds is copied in at the boundary")]
-module std/list
-
 import std/enumerable::{Enumerable}
 import std/iterator::{Iterator, Stop}
 
@@ -28,6 +55,19 @@ import std/iterator::{Iterator, Stop}
 # what it passed in could mutate the list from underneath a task holding it.
 # Rust says this with ownership and pays nothing; here it costs one copy at the
 # boundary, once, and it is the honest price of not having that machinery.
+
+# An immutable, shareable sequence of *T*. Its elements are copied in when
+# it is built, so changing the array it came from later does not change
+# the list.
+#
+# ```iyi
+# import std/list::{List}
+#
+# source = [1, 2]
+# list = List.new(source)
+# source << 3
+# list.size # => 2
+# ```
 @[Share]
 pub struct List(T)
   @items : Array(T)
@@ -35,6 +75,14 @@ pub struct List(T)
   # With `-Dheap_partitions` (heap22 row 21) the copy is made in the
   # shared heap and the elements are published, since any unit may hold
   # the list.
+
+  # A list of a copy of *items*, `O(n)`.
+  #
+  # ```iyi
+  # import std/list::{List}
+  #
+  # List.new(["a", "b"]) # => List["a", "b"]
+  # ```
   def initialize(items : Array(T))
     @items = IyiCross.shared { items.dup }
     {% if flag?(:heap_partitions) && T.has_inner_pointers? %}
@@ -46,21 +94,27 @@ pub struct List(T)
   # `concatenated` has just built. The copy above is for a caller's array,
   # which the caller still has; one made here has no other owner, and is
   # published whole (array, buffer and elements) instead.
+
+  # A list that takes *items* as its store without copying; the caller must
+  # hold no other reference to it.
   protected def self.owning(items : Array(T)) : List(T)
     list = List(T).new([] of T)
     list.adopt(items)
     list
   end
 
+  # Makes *items* the store, without a copy.
   protected def adopt(items : Array(T)) : Nil
     IyiCross.publish(items)
     @items = items
   end
 
+  # The number of elements.
   def size : Int32
     @items.size
   end
 
+  # Whether the list has no elements.
   def empty? : Bool
     @items.empty?
   end
@@ -81,6 +135,18 @@ pub struct List(T)
   # nothing in it about an array the caller never handed over — but a message
   # this type promises is this file's, not one inherited by accident from a
   # field nobody can see.
+
+  # The element at *index*; a negative index counts from the end, so -1 is
+  # the last. Panics with "index 5 out of range for 3 elements" when there
+  # is no such element; `[]?` answers nil instead.
+  #
+  # ```iyi
+  # import std/list::{List}
+  #
+  # list = List.new([10, 20, 30])
+  # list[1]  # => 20
+  # list[-3] # => 10
+  # ```
   def [](index : Int32) : T
     asked = index
     index = @items.size + index if index < 0
@@ -92,6 +158,18 @@ pub struct List(T)
   # element there, or nothing". Without it every caller probing a list past
   # its end rewrites the bounds rule above by hand against `size`, and two
   # copies of a rule is one too many.
+
+  # The element at *index*, counting from the end when negative, or nil
+  # when there is no such element.
+  #
+  # ```iyi
+  # import std/list::{List}
+  #
+  # list = List.new([10, 20])
+  # list[-1]? # => 20
+  # list[2]?  # => nil
+  # list[-3]? # => nil
+  # ```
   def []?(index : Int32) : T?
     index = @items.size + index if index < 0
     return nil if index < 0 || index >= @items.size
@@ -101,6 +179,8 @@ pub struct List(T)
   # `at` is the name this file had before `[]`, and samples/iyi/immutable.iyi
   # is written in it. It stays, spelled out, and delegates — so both names
   # exist but only one bounds rule does.
+
+  # The same as `[]`: the element at *index*, panicking when out of range.
   def at(index : Int32) : T
     self[index]
   end
@@ -115,6 +195,17 @@ pub struct List(T)
   # copied the list, grew the copy to twice its size and handed it to the
   # constructor, which copied it a third time: an append to a list of n
   # elements wrote 4n words where n + 1 is the whole of the work.
+
+  # A new list with *item* added at the end; this list is unchanged. Copies
+  # every element, `O(n)`.
+  #
+  # ```iyi
+  # import std/list::{List}
+  #
+  # a = List.new([1])
+  # a.appended(2) # => List[1, 2]
+  # a             # => List[1]
+  # ```
   def appended(item : T) : List(T)
     copy = Array(T).new(@items.size + 1)
     copy.concat(@items)
@@ -122,6 +213,14 @@ pub struct List(T)
     List(T).owning(copy)
   end
 
+  # A new list with this list's elements and then *other*'s; neither
+  # changes. `O(n + m)`.
+  #
+  # ```iyi
+  # import std/list::{List}
+  #
+  # List.new([1, 2]).concatenated(List.new([3])) # => List[1, 2, 3]
+  # ```
   def concatenated(other : List(T)) : List(T)
     copy = Array(T).new(@items.size + other.size)
     copy.concat(@items)
@@ -150,6 +249,16 @@ pub struct List(T)
   # Restricted to `List(T)`, so a list of another element type is unequal by
   # the prelude's default rather than a compile error — the reasoning
   # object.iyi:119-120 gives for restricting `Tuple#==` to its own shape.
+
+  # Whether *other* holds equal elements in the same order. A list of
+  # another element type is never equal.
+  #
+  # ```iyi
+  # import std/list::{List}
+  #
+  # List.new([1, 2]) == List.new([1, 2]) # => true
+  # List.new([1, 2]) == List.new([2, 1]) # => false
+  # ```
   def ==(other : List(T)) : Bool
     return false if @items.size != other.size
     i = 0
@@ -170,6 +279,9 @@ pub struct List(T)
   # The array's own hash, which is `Indexable#hash`'s mixing (the prelude's
   # `Array#hash`): one function, so a list and the array it was built from
   # land in the same slot.
+
+  # A hash code that agrees with `==`, so a list can be a `Hash` key. It is
+  # the same as the hash of an array with the same elements.
   def hash : Int32
     @items.hash
   end
@@ -184,6 +296,14 @@ pub struct List(T)
   # reasoning (std/slice.iyi:353-364): a list of strings reads back as
   # `List["pear", "fig"]`, telling a reader the elements are strings, where
   # printing them loses that with no way to get it back.
+
+  # The list written as `List[...]` with each element inspected.
+  #
+  # ```iyi
+  # import std/list::{List}
+  #
+  # List.new(["pear", "fig"]).to_s # => "List[\"pear\", \"fig\"]"
+  # ```
   def to_s : String
     items = [] of String
     @items.each { |value| items << value.inspect }
@@ -195,6 +315,8 @@ pub struct List(T)
   # `Object#inspect` so it is in this module's exported surface, which is
   # what a list nested in another collection is asked for — `List[List[1]]`
   # rather than a type name — and it is how `Slice` states it too.
+
+  # The same as `to_s`: `List[1, 2]`.
   def inspect : String
     to_s
   end
@@ -204,9 +326,12 @@ end
 # impl's own parameter, which is the associated type doing exactly what II.6
 # said it was for: the element type is an output of the impl, not something a
 # caller picks.
+
+# Every `Enumerable` method for a list. They answer arrays, not lists.
 impl Enumerable for List(T) forall T
   type Elem = T
 
+  # Yields each element in order.
   def each(& : T -> Nil) : Nil
     @items.each { |x| yield x }
   end
@@ -220,11 +345,24 @@ end
 # source by value, and this struct was copied into it, so
 # `it.first(2).to_a` and then `it.to_a` gave [1, 2] and [1, 2, 3, 4] where
 # an iterator over an array gives [1, 2] and [3, 4].
+
+# A lazy walk over a `List`, with every `Iterator` adaptor. Adaptors share
+# the walk: taking two elements and then the rest answers the rest.
+#
+# ```iyi
+# import std/list::{List, ListIterator}
+#
+# it = ListIterator.new(List.new([1, 2, 3, 4]))
+# it.first(2).to_a # => [1, 2]
+# it.to_a          # => [3, 4]
+# ```
 pub class ListIterator(T)
+  # An iterator at the start of *list*.
   def initialize(@list : List(T))
     @index = 0
   end
 
+  # The next element, or `Stop` after the last.
   def next : T | Stop
     return Stop.new if @index >= @list.size
     item = @list[@index]
@@ -233,6 +371,7 @@ pub class ListIterator(T)
   end
 end
 
+# Every `Iterator` adaptor for a list's iterator.
 impl Iterator for ListIterator(T) forall T
   type Elem = T
 end

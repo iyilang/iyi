@@ -1,7 +1,37 @@
-# Errno wraps and gives access to libc/platform errno values.
+# The operating system's error numbers (`errno`) as an enum, each with the
+# message the C library prints for it.
+#
+# ```iyi
+# import std/errno::{Errno}
+#
+# Errno::ENOENT.value   # => 2
+# Errno::ENOENT.message # => "No such file or directory"
+# Errno::EPERM.to_s     # => "EPERM"
+# ```
+#
+# * `Errno`: the enum; its members are the POSIX names (`ENOENT`,
+#   `EACCES`, `ECONNREFUSED`, ...);
+# * `Errno#message`: the human-readable text.
+#
+# The values below 35 are the same everywhere. From 35 up they follow the
+# platform: macOS has its own numbers (`EAGAIN` is 35 there), every other
+# target, Windows included, gets Linux's (`EAGAIN` is 11). On Windows no part
+# of the library produces an `Errno`: a failed call there carries the
+# Windows error code instead, so do not expect one of these values back.
+# `EWOULDBLOCK` is the same member as `EAGAIN`.
 
 module std/errno
 
+# An operating system error number, named as POSIX names it. The members
+# and their values are listed by `iyi doc`; which numbers they carry depends
+# on the platform, as the module overview says.
+#
+# ```iyi
+# import std/errno::{Errno}
+#
+# Errno::EEXIST == Errno::EEXIST                  # => true
+# Errno::EAGAIN.value == Errno::EWOULDBLOCK.value # => true
+# ```
 pub enum Errno
   NONE    =  0
   EPERM   =  1
@@ -164,6 +194,16 @@ pub enum Errno
     EREMOTE         =  66
   {% end %}
 
+  # The C library's English message for this error, as `strerror` gives it
+  # on BSD-derived systems: `ENOENT` is "No such file or directory". A
+  # value with no member answers "Unknown error".
+  #
+  # ```iyi
+  # import std/errno::{Errno}
+  #
+  # Errno::EACCES.message # => "Permission denied"
+  # Errno::NONE.message   # => "Success"
+  # ```
   def message : String
     case self
     when NONE            then "Success"

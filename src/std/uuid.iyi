@@ -1,3 +1,39 @@
+# Universally unique identifiers as RFC 9562 defines them: random version 4
+# UUIDs, time-ordered version 7 ones, and the 36-character text form.
+#
+# ```iyi
+# import std/uuid::{UUID}
+#
+# id = UUID.parse("550E8400-E29B-41D4-A716-446655440000")
+# id.to_s                                              # => "550e8400-e29b-41d4-a716-446655440000"
+# id.version                                           # => 4
+# id == UUID.parse("550e8400e29b41d4a716446655440000") # => true
+# UUID.v4.version                                      # => 4
+# UUID.v7.version                                      # => 7
+# ```
+#
+# * `UUID.v4`: 122 random bits, for a name nobody can guess.
+# * `UUID.v7`: the Unix time in milliseconds, then random bits, so that
+#   UUIDs made later sort later; the kind a database index wants as a key.
+# * `UUID.parse` and `to_s`: the text form, in and out.
+# * `UUID.new` and `bytes`: the sixteen bytes, in and out.
+#
+# Every random bit comes from `Random::Secure`, the operating system's
+# entropy. A `UUID` is a value: it compares and hashes by its bytes, so it
+# can be a `Hash` key, and nothing outside it can change its bytes.
+#
+# `parse` panics on text that is not a UUID, and `UUID.new` on an array that
+# is not sixteen bytes; there is no form that answers nil, so check text
+# that comes from outside the program before parsing it. The module makes
+# no version 1, 3, 5, 6 or 8 UUIDs, does not read the `{...}` or
+# `urn:uuid:` forms, and has no ordering operator: compare `to_s` or
+# `bytes` to sort.
+
+module std/uuid
+
+import std/random::{Random}
+import std/time::{Time}
+
 # UUIDs, RFC 9562 (which replaced RFC 4122), written in iyi.
 #
 # `UUID.v4` is 122 random bits with version 4 and the RFC variant bits;
@@ -12,11 +48,17 @@
 # back, or the 32 digits with no hyphens, and panics on a length, hyphen
 # or hex digit that is not one.
 
-module std/uuid
-
-import std/random::{Random}
-import std/time::{Time}
-
+# A 128-bit universally unique identifier, held as its sixteen bytes.
+#
+# Make one with `v4`, `v7`, `parse` or `new`; write it with `to_s`. Two
+# UUIDs are `==` when their bytes are, and hash alike then.
+#
+# ```iyi
+# import std/uuid::{UUID}
+#
+# seen = {UUID.parse("00000000-0000-0000-0000-000000000001") => "first"}
+# seen[UUID.parse("00000000000000000000000000000001")] # => "first"
+# ```
 pub struct UUID
   @bytes : Array(UInt8)
 
@@ -26,6 +68,22 @@ pub struct UUID
   # from it (`b[0] = 255_u8` after `UUID.new(b)` turned `00000000-...`
   # into `ff000000-...`), and `u.bytes[1] = 255_u8` changed a UUID that
   # was already a hash key, which its table then could not find.
+
+  # A UUID of the sixteen *bytes*, in the order the RFC lays them out, the
+  # most significant first.
+  #
+  # The UUID keeps a copy, so changing *bytes* afterwards does not change
+  # it. Panics unless there are exactly sixteen bytes. The version and
+  # variant bits are taken as given, not set or checked.
+  #
+  # ```iyi
+  # import std/uuid::{UUID}
+  #
+  # bytes = Array(UInt8).new(16) { |i| i.to_u8 }
+  # id = UUID.new(bytes)
+  # bytes[0] = 255_u8
+  # id.to_s # => "00010203-0405-0607-0809-0a0b0c0d0e0f"
+  # ```
   def initialize(bytes : Array(UInt8))
     raise "UUID: need 16 bytes, got #{bytes.size}" if bytes.size != 16
     @bytes = bytes.dup
@@ -42,6 +100,19 @@ pub struct UUID
   # the generator's 127 bits of state, and PCG makes no promise that its
   # outputs do not give that state away, where a version 4 UUID promises
   # 122 bits nobody can predict.
+
+  # A new random version 4 UUID: sixteen bytes from the operating system,
+  # six bits of them then set to say version 4 and the RFC variant,
+  # leaving 122 bits nobody can predict.
+  #
+  # ```iyi
+  # import std/uuid::{UUID}
+  #
+  # id = UUID.v4
+  # id.version    # => 4
+  # id.to_s.size  # => 36
+  # id == UUID.v4 # => false
+  # ```
   def self.v4 : UUID
     bytes = Random::Secure.random_bytes(16)
     bytes[6] = (bytes[6] & 0x0f_u8) | 0x40_u8
@@ -53,6 +124,9 @@ pub struct UUID
   @@v7_ms = 0_i64
   @@v7_counter = 0
 
+  # A new version 7 UUID: the current Unix time, so that UUIDs made later
+  # sort later.
+  #
   # RFC 9562 version 7: 48 bits of Unix milliseconds, big-endian, then the
   # version, 12 bits of `rand_a`, the variant and 62 random bits.
   #
@@ -66,6 +140,15 @@ pub struct UUID
   # therefore sorts after the one before it, as bytes and as text; the
   # 62 bits after the counter are random every time, so two processes in
   # one millisecond still do not collide.
+  #
+  # ```iyi
+  # import std/uuid::{UUID}
+  #
+  # first = UUID.v7
+  # second = UUID.v7
+  # first.version            # => 7
+  # first.to_s < second.to_s # => true
+  # ```
   def self.v7 : UUID
     bytes = Random::Secure.random_bytes(16)
     now = Time.utc.to_unix_ms
@@ -90,6 +173,20 @@ pub struct UUID
     new(owned: bytes)
   end
 
+  # Reads the UUID *text* writes: 32 hex digits, either with hyphens
+  # after the 8th, 12th, 16th and 20th, as `to_s` writes them, or with no
+  # hyphens at all. Upper and lower case digits are both read.
+  #
+  # Panics on any other text: a hyphen anywhere else, a character that is
+  # not a hex digit, too few or too many digits, braces or a `urn:uuid:`
+  # prefix. The version and variant are not checked.
+  #
+  # ```iyi
+  # import std/uuid::{UUID}
+  #
+  # UUID.parse("6BA7B810-9DAD-11D1-80B4-00C04FD430C8").to_s # => "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+  # UUID.parse("6ba7b8109dad11d180b400c04fd430c8").version  # => 1
+  # ```
   def self.parse(text : String) : UUID
     hex = compact(text)
     raise "UUID: not 32 hex digits: #{text}" if hex.size != 32
@@ -102,6 +199,14 @@ pub struct UUID
     new(owned: bytes)
   end
 
+  # The UUID in its 36-character text form: lower case hex digits in
+  # groups of 8, 4, 4, 4 and 12, joined by hyphens.
+  #
+  # ```iyi
+  # import std/uuid::{UUID}
+  #
+  # UUID.new(Array(UInt8).new(16) { 255_u8 }).to_s # => "ffffffff-ffff-ffff-ffff-ffffffffffff"
+  # ```
   def to_s : String
     dst = Array(UInt8).new(36, 45_u8)
     write_hex(dst, 0, 0, 4)
@@ -112,10 +217,19 @@ pub struct UUID
     String.new(dst)
   end
 
+  # A copy of the UUID's sixteen bytes, the most significant first.
+  # Changing the copy leaves the UUID as it was.
+  #
+  # ```iyi
+  # import std/uuid::{UUID}
+  #
+  # UUID.parse("00010203-0405-0607-0809-0a0b0c0d0e0f").bytes[15] # => 15
+  # ```
   def bytes : Array(UInt8)
     @bytes.dup
   end
 
+  # True when *other* has the same sixteen bytes.
   def ==(other : UUID) : Bool
     theirs = other.stored
     i = 0
@@ -126,6 +240,7 @@ pub struct UUID
     true
   end
 
+  # The UUID's own bytes, not a copy, for `==` to read another UUID's.
   protected def stored : Array(UInt8)
     @bytes
   end
@@ -134,10 +249,21 @@ pub struct UUID
   # Without it every UUID hashed to its type, so the all-zero and the all-f
   # UUIDs hashed alike and a table of 16,000 UUID keys took 2.0 s to fill
   # where the same UUIDs as strings took 5 ms.
+
+  # A hash code that agrees with `==`, so a UUID can be a `Hash` key or a
+  # `Set` member.
   def hash : Int32
     @bytes.hash
   end
 
+  # The version number, the top four bits of the seventh byte: 4 for `v4`,
+  # 7 for `v7`, and whatever a parsed or built UUID says.
+  #
+  # ```iyi
+  # import std/uuid::{UUID}
+  #
+  # UUID.parse("00000000-0000-0000-0000-000000000000").version # => 0
+  # ```
   def version : Int32
     (@bytes[6].to_i32 >> 4) & 15
   end

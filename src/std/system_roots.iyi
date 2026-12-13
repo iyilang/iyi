@@ -1,15 +1,33 @@
-# The root certificates the operating system trusts, read as std/x509
+# Loads the root certificates the operating system trusts, as std/x509
 # certificates: the `roots` a TLS client hands `X509.verify`.
 #
-#     import std/system_roots::{SystemRoots}
-#     import std/x509::{X509}
+# ```iyi compile
+# import std/system_roots::{SystemRoots}
+# import std/x509::{Certificate, X509, X509Error}
 #
-#     store = SystemRoots.load.or_panic        # certificates, unreadable, source,
-#                                              # restricted, distrusted
-#     X509.verify(leaf, intermediates, store.certificates, "example.com",
-#       distrusted: store.distrusted)
+# def check(leaf : Certificate, intermediates : Array(Certificate)) : Array(Certificate) | X509Error
+#   store = SystemRoots.load!
+#   X509.verify(leaf, intermediates, store.certificates, "example.com",
+#     distrusted: store.distrusted)
+# end
+# ```
 #
-# Each platform's own store, as Go's crypto/x509 reads it:
+# The names to reach for:
+#
+# * `SystemRoots.load`: the store, read now;
+# * `SystemRoots#certificates` and `#distrusted`: the two arrays
+#   `X509.verify` takes, as `roots` and `distrusted`;
+# * `SystemRootsCollector`: the de-duplicating set `load` fills, usable
+#   on its own to build a store from DER.
+#
+# How it fails: `load` answers an `X509Error` only when it found no
+# certificate at all, naming where it looked. Files it cannot read and
+# certificates std/x509 cannot parse are skipped and counted, never an
+# error. std/tls calls `load` itself, at the first handshake whose
+# `TlsConfig` has no `roots`, and keeps the store for the rest of the
+# process.
+#
+# Where the roots come from, as Go's crypto/x509 reads each platform:
 #
 # - Everywhere: `$SSL_CERT_FILE` and every file in each directory of
 #   `$SSL_CERT_DIR` when either is set - the variables OpenSSL reads, which
@@ -50,7 +68,8 @@
 #
 # These are the roots a TLS client trusts for a server's certificate, read
 # when `load` is called: a later change to the platform's store is seen by
-# the next `load`, not by a store already answered.
+# the next `load`, not by a store already answered. Nothing is cached:
+# each `load` reads the store again.
 #
 # `distrusted` is the DER of every certificate the platform says never to
 # trust, for `X509.verify` to refuse at any place in a chain: all of the
@@ -122,6 +141,15 @@ import std/file::{File}
   end
 {% end %}
 
+# One reading of the platform's trusted roots: the certificates, where
+# they came from, and what was left out.
+#
+# ```iyi compile
+# import std/system_roots::{SystemRoots}
+#
+# store = SystemRoots.load.or_panic
+# puts "#{store.certificates.size} roots from #{store.source}, #{store.unreadable} unreadable"
+# ```
 pub struct SystemRoots
   # The certificates, each once, in the order the store gave them.
   getter certificates : Array(Certificate)
@@ -147,11 +175,14 @@ pub struct SystemRoots
   @[SafeReach("set before the first parallel task starts, then only read")]
   DIRECTORIES = ["/etc/ssl/certs", "/etc/pki/tls/certs"]
 
+  # A store from its parts; `SystemRoots.load` is the way to get one.
   def initialize(@certificates : Array(Certificate), @unreadable : Int32, @source : String,
                  @restricted : Int32 = 0, @distrusted : Array(Array(UInt8)) = [] of Array(UInt8))
   end
 
-  # The operating system's trusted roots, or why there are none.
+  # Reads the operating system's trusted roots, or answers why there are
+  # none. `$SSL_CERT_FILE` and `$SSL_CERT_DIR`, when set, replace the
+  # platform's store entirely (see the module's header).
   def self.load : SystemRoots | X509Error
     collected = SystemRootsCollector.new
     file = ENV["SSL_CERT_FILE"]?
@@ -180,11 +211,36 @@ pub struct SystemRoots
   end
 end
 
-# Certificates gathered once each, by their DER.
+# Certificates gathered once each, by their DER: what `SystemRoots.load`
+# fills from the platform, and the rules it keeps - a certificate denied or
+# restricted is never kept, whatever order the calls come in.
+#
+# ```iyi
+# import std/system_roots::{SystemRootsCollector}
+# import std/x509::{X509, SigningKey}
+# import std/time::{Time}
+#
+# key = SigningKey.ed25519(Array(UInt8).new(32, 7_u8)).or_panic
+# der = X509.self_signed(key, ["root.test"], Time.utc(2026, 1, 1), Time.utc(2027, 1, 1)).or_panic
+# collected = SystemRootsCollector.new
+# collected.add(der)
+# collected.add(der)
+# collected.add([1_u8, 2_u8])
+# collected.certificates.size # => 1
+# collected.unreadable        # => 1
+# collected.deny(der)
+# collected.empty?          # => true
+# collected.distrusted.size # => 1
+# ```
 pub class SystemRootsCollector
+  # The certificates kept, in the order first added.
   getter certificates : Array(Certificate) = [] of Certificate
+  # How many entries could not be read: DER std/x509 refuses, or a file
+  # whose PEM is broken.
   getter unreadable : Int32 = 0
+  # How many distinct certificates `restrict` was called for.
   getter restricted : Int32 = 0
+  # The DER of every certificate `deny` was called for, each once.
   getter distrusted : Array(Array(UInt8)) = [] of Array(UInt8)
   @seen : Hash(String, Int32) = {} of String => Int32
   @denied : Hash(String, Bool) = {} of String => Bool
@@ -194,6 +250,7 @@ pub class SystemRootsCollector
   def initialize
   end
 
+  # Whether no certificate is kept.
   def empty? : Bool
     @certificates.empty?
   end
@@ -252,11 +309,15 @@ pub class SystemRootsCollector
     blocks.each { |der| add(der) }
   end
 
+  # Reads every file directly in the directory *path*, in name order, as
+  # `read_file` does; a path that is not a directory adds nothing.
   def read_directory(path : String) : Nil
     return unless File.directory?(path)
     Dir.children(path).sorted.each { |name| read_file(path + "/" + name) }
   end
 
+  # The store gathered, *where* naming its source, or an `X509Error`
+  # naming *where* when no certificate was kept.
   def answer(where : String) : SystemRoots | X509Error
     return X509Error.new("no root certificates in #{where}") if @certificates.empty?
     SystemRoots.new(@certificates, @unreadable, where, @restricted, @distrusted)

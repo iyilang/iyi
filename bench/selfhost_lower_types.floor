@@ -6,8 +6,7 @@ src/compiler/backend/llvm/emit.iyi 4
 src/compiler/backend/llvm/import.iyi 0
 src/compiler/backend/llvm/translate.iyi 2
 src/compiler/backend/native.iyi 3
-src/compiler/collector_growth.iyi 2
-src/compiler/command/daemon.iyi 4
+src/compiler/command/daemon.iyi 5
 src/compiler/command/driver.iyi 7
 src/compiler/command/execute.iyi 2
 src/compiler/command/test_runner.iyi 4
@@ -159,7 +158,7 @@ src/compiler/native/wasm/module.iyi 7
 src/compiler/platform/flags.iyi 2
 src/compiler/platform/linker.iyi 4
 src/compiler/platform/target.iyi 5
-src/compiler/semantic/abstract_def_checker.iyi 2
+src/compiler/semantic/abstract_def_checker.iyi 3
 src/compiler/semantic/call.iyi 4
 src/compiler/semantic/call_error.iyi 3
 src/compiler/semantic/call_nodes.iyi 3
@@ -184,8 +183,8 @@ src/compiler/semantic/recursive_struct_checker.iyi 2
 src/compiler/semantic/restrictions.iyi 4
 src/compiler/semantic/share.iyi 5
 src/compiler/semantic/share_reach.iyi 11
-src/compiler/semantic/spawn_placement.iyi 14
-src/compiler/semantic/top_level.iyi 55
+src/compiler/semantic/spawn_placement.iyi 16
+src/compiler/semantic/top_level.iyi 59
 src/compiler/semantic/type_node_host.iyi 2
 src/compiler/semantic/type_nodes.iyi 1
 src/compiler/semantic/typed.iyi 4

@@ -120,7 +120,11 @@ module Iyi::IyiMod
   # that reads this artifact while compiling one of those from changed
   # source has the source define each of them, and asks before LLVM runs
   # whether it did. A v64 artifact says nothing of it and is rebuilt.
-  FORMAT_VERSION = 65_u32
+  # v66: `Doc`, the module's overview: the comment above its `module` line,
+  # which `iyi doc` and `mod context` print under that line. Nothing else
+  # carried it, and a v65 artifact read here would show a module with no
+  # overview, so it is rebuilt.
+  FORMAT_VERSION = 66_u32
 
   FORMAT = IO::ByteFormat::LittleEndian
 
@@ -296,6 +300,12 @@ module Iyi::IyiMod
     # and this module's calls are machine code it does not analyse. Not in
     # a hash: it is about the producer's units, not the module's surface.
     Demands = 68
+
+    # iyi: the module's overview, as text (`Artifact#doc`). Read by the
+    # verbs that show a module to a reader - `iyi doc`, `mod context`, the
+    # API JSON - and by nothing that compiles, so in no hash. 69, beside
+    # `Demands`.
+    Doc = 69
   end
 
   # One piece of module state a function of the module may reach (SPEC.md
@@ -1390,6 +1400,17 @@ module Iyi::IyiMod
     getter body_positions : Hash(String, Array(SourcePosition))
     getter initialiser_positions : Array(SourcePosition)
 
+    # The module's overview: the comment written above its `module` line
+    # (`Compiler.module_doc_of`), empty when there is none. The parser has no
+    # node to hang it on - a blank line between it and the header detaches a
+    # doc comment, and std/set's is written that way - so it is read from the
+    # source the module was compiled from.
+    #
+    # Out of IV.3's hashes, as an item's doc comment is out of the interface
+    # hash: a consumer compiles nothing from it, and an edit to it must leave
+    # every dependent's artifact valid.
+    getter doc : String
+
     # The types this module's object code refers to a type id of, by name.
     #
     # A type id is an external reference — the number belongs to the program,
@@ -1715,7 +1736,7 @@ module Iyi::IyiMod
                    @inputs = [] of String, @symbol_literals = [] of String,
                    @declarations_only = false, @package_name = "", @unsafe = "",
                    @body_positions = {} of String => Array(SourcePosition),
-                   @initialiser_positions = [] of SourcePosition)
+                   @initialiser_positions = [] of SourcePosition, @doc = "")
     end
   end
 
@@ -1751,6 +1772,9 @@ module Iyi::IyiMod
     end
 
     sections << {Section::Exports, encode_exports(artifact)}
+
+    # Beside the declarations it introduces, for the verbs that read both.
+    sections << {Section::Doc, artifact.doc.to_slice} unless artifact.doc.empty?
 
     # After the declarations, for `iyi mod dump` and the next build of this
     # module, which compares its own verdicts with these.
@@ -2094,6 +2118,7 @@ module Iyi::IyiMod
       pins = [] of PinRecord
       reaches = nil
       demands = [] of Demand
+      doc = ""
       positions = {bodies: {} of String => Array(SourcePosition), initialiser: [] of SourcePosition}
 
       table.each do |(kind, length, sum)|
@@ -2137,6 +2162,7 @@ module Iyi::IyiMod
         when Section::Spawns          then spawns, pins = decode_spawns_and_pins(payload)
         when Section::Reaches         then reaches = decode_reaches(payload)
         when Section::Demands         then demands = decode_demands(payload)
+        when Section::Doc             then doc = String.new(payload)
         else
           # Written by a later compiler, or a section this one does not need.
           # Skipping is the point of the table.
@@ -2155,7 +2181,7 @@ module Iyi::IyiMod
         regexes, class_vars, match_types, symbols,
         top_level, top_level_funs, reopened, libs, layouts, inputs, symbol_literals,
         declarations_only: header[:declarations_only], package_name: header[:package_name], unsafe: header[:unsafe],
-        body_positions: positions[:bodies], initialiser_positions: positions[:initialiser])
+        body_positions: positions[:bodies], initialiser_positions: positions[:initialiser], doc: doc)
       artifact.spawns = spawns
       artifact.pins = pins
       artifact.reaches = reaches
@@ -2191,6 +2217,7 @@ module Iyi::IyiMod
     io.puts "compiler      #{artifact.compiler_version}"
     io.puts "target        #{artifact.target_triple}"
     io.puts "flags         #{artifact.flags.empty? ? "(none)" : artifact.flags.join(", ")}"
+    io.puts "doc           #{artifact.doc.lines.size} line(s)" unless artifact.doc.empty?
     if artifact.has_initialiser
       io.puts "initialiser   has code this file cannot carry — cannot be linked against"
     elsif artifact.initialiser.empty?
@@ -3325,8 +3352,21 @@ module Iyi::IyiMod
   # was absent under the `abstract def first_elem : Elem` that names it.
   # `pub LIMIT` and `pub macro twice` were not listed at all, and an alias
   # was followed by an `end` it does not have.
-  def self.surface(artifact : Artifact, io : IO, docs : Bool = true) : Nil
+  #
+  # The module's overview comes first, under its `module` line, as each
+  # item's doc comment comes above the item: the sentence a reader looks for
+  # before any name. With *summary*, its first paragraph alone, for the pack
+  # `mod context` grounds an edit with: the rest of an overview is examples
+  # and prose a person reads in `iyi doc`, and the kemal sample's whole
+  # overviews took its pack from 63% of the sources it replaces to 78%,
+  # past `bench/context_pack.py`'s 70%.
+  def self.surface(artifact : Artifact, io : IO, docs : Bool = true, summary : Bool = false) : Nil
     io << "module " << artifact.module_name << '\n'
+    if docs
+      doc = artifact.doc
+      doc = doc[0, doc.index("\n\n") || doc.size] if summary
+      write_doc io, doc, ""
+    end
 
     artifact.exports.functions.each do |signature|
       io << '\n'

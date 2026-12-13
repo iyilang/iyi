@@ -14,7 +14,7 @@ module BenchSelfhostIyimodExercise
   def self.test_constants
     print "testing format constants (MAGIC, FORMAT_VERSION, Section count)... "
     assert(IyiMod::MAGIC == "IYIMOD\0\0", "MAGIC matches")
-    assert(IyiMod::FORMAT_VERSION == 65_u32, "FORMAT_VERSION matches")
+    assert(IyiMod::FORMAT_VERSION == 66_u32, "FORMAT_VERSION matches")
     assert(Section::Header.value == 1_u16, "Header section id")
     assert(Section::Hashes.value == 2_u16, "Hashes section id")
     assert(Section::Imports.value == 3_u16, "Imports section id")
@@ -39,6 +39,8 @@ module BenchSelfhostIyimodExercise
     assert(Section::SourcePositions.value == 65_u16, "SourcePositions section id")
     assert(Section::Spawns.value == 66_u16, "Spawns section id")
     assert(Section::Reaches.value == 67_u16, "Reaches section id")
+    assert(Section::Demands.value == 68_u16, "Demands section id")
+    assert(Section::Doc.value == 69_u16, "Doc section id")
     assert(Section::Layouts.value == 64_u16, "Layouts section id")
     puts "ok"
   end
@@ -97,6 +99,7 @@ module BenchSelfhostIyimodExercise
     art.top_level_funs = ["fun top_fn : Int32; 1; end"]
     art.top_level = [Signature.new("top_def", "", [] of String, "", "Nil")]
     art.object_code = [ObjectUnit.new("Widget", "fake_object_code_bytes")]
+    art.doc = "The module.\n\nIts second paragraph."
 
     # Under TEST_SANDBOX when it is set: `/tmp` is not a directory on Windows,
     # where the runtime job sets the variable and runs this file bare.
@@ -139,6 +142,7 @@ module BenchSelfhostIyimodExercise
     assert(art_read.top_level.size == 1, "top level defs preserved")
     assert(art_read.object_code.size == 1, "object code preserved")
     assert(art_read.object_code[0].code == "fake_object_code_bytes", "object code bytes preserved")
+    assert(art_read.doc == "The module.\n\nIts second paragraph.", "module doc preserved")
 
     # Fast summary check
     summary = IyiMod.read_summary(tmp_path)
@@ -161,10 +165,12 @@ module BenchSelfhostIyimodExercise
     sig = Signature.new("scan", "", ["source : String"], "", "Array(Token) | BadCharacter", [] of String, false, "pub")
     tdecl = TypeDecl.new("Token", "struct", [] of String, [] of String, [] of String, [{"@kind", "String", ""}], [] of Signature, "pub")
     art.exports = Exports.new([sig], [tdecl], [] of ImplRecord)
+    art.doc = "Scans.\n\nTwice."
 
     dump_str = IyiMod.dump_to_s(art)
     assert(dump_str.includes?("module        calc/lexer"), "dump contains module")
     assert(dump_str.includes?("def scan(source : String) : Array(Token) | BadCharacter"), "dump contains def")
+    assert(dump_str.includes?("\ndoc           3 line(s)\n"), "dump counts the module doc's lines")
 
     decls_str = IyiMod.declarations_to_s(art)
     assert(decls_str.includes?("module calc/lexer"), "declarations contains module header")
@@ -172,10 +178,14 @@ module BenchSelfhostIyimodExercise
 
     surface_str = IyiMod.surface_to_s(art)
     assert(surface_str.includes?("pub def scan(source : String)"), "surface contains signature")
+    assert(surface_str.starts_with?("module calc/lexer\n# Scans.\n#\n# Twice.\n\npub "), "surface opens with the module doc")
+    assert(IyiMod.surface_to_s(art, false).starts_with?("module calc/lexer\n\npub "), "surface without docs has no module doc")
+    assert(IyiMod.surface_to_s(art, true, true).starts_with?("module calc/lexer\n# Scans.\n\npub "), "summary surface has the module doc's first paragraph")
 
     json_str = IyiMod.to_json(art)
     assert(json_str.includes?("\"module\":\"calc/lexer\""), "json contains module")
     assert(json_str.includes?("\"name\":\"scan\""), "json contains scan function")
+    assert(json_str.includes?("\"module\":\"calc/lexer\",\"doc\":\"Scans.\\n\\nTwice.\""), "json carries the module doc")
     puts "ok"
   end
 

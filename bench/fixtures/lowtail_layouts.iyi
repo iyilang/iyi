@@ -1,0 +1,25 @@
+# alignof, instance_sizeof and instance_alignof, which hosted typing folds to literals (main_visitor.cr
+# visit_size_or_align_of, visit_instance_size_or_align_of): the alignment differs from the size for the tuple and the
+# struct, and the instance size from the instance alignment for the class.
+class LtBox
+  @a = 1_i64
+  @b = 2_i8
+end
+
+struct LtPair
+  @x = 1_i64
+  @y = 1_i8
+end
+
+def lt_align_of(t : T.class) : Int32 forall T
+  alignof(T)
+end
+
+puts alignof(Int64)
+puts alignof(Int8)
+puts alignof({Int64, Int8})
+puts alignof(LtPair)
+puts lt_align_of(Int16)
+puts instance_sizeof(LtBox)
+puts instance_alignof(LtBox)
+puts LtBox.new.is_a?(LtBox) && LtPair.new.is_a?(LtPair)

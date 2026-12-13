@@ -1,0 +1,20 @@
+# previous_def in a def a dispatched call reached through a default-argument expansion that keeps its
+# body (a restricted default): the expansion's instance redefines nothing, so hosted asks the written
+# def (call.cr:702 untyped_def), whose previous def runs with the expansion's `b` (prints 50 and 1).
+class TcDispA
+  def p(a : Int32, b : Int32 = 3) : Int32
+    a + b
+  end
+
+  def p(a : Int32, b : Int32 = 4) : Int32
+    previous_def(a, b) * 10
+  end
+end
+
+class TcDispB
+  def p(a : Int32, b : Int32 = 5) : Int32
+    a
+  end
+end
+
+[TcDispA.new, TcDispB.new].each { |x| puts x.p(1) }

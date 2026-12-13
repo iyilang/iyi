@@ -1,3 +1,68 @@
+# Hybrid Public Key Encryption (RFC 9180): seal messages to a recipient's
+# public key, the scheme under TLS Encrypted Client Hello and Oblivious
+# HTTP.
+#
+# ```iyi
+# import std/hpke::{HpkeSuite, HpkeKem, HpkeKdf, HpkeAead, HpkePrivateKey}
+#
+# suite = HpkeSuite.new(HpkeKem::X25519Sha256, HpkeKdf::HkdfSha256, HpkeAead::ChaCha20Poly1305)
+# # In a program each of these 32 bytes comes from `Random::Secure`.
+# recipient = HpkePrivateKey.derive(suite.kem, Array(UInt8).new(32, 1_u8))
+#
+# # The sender knows only the public key.
+# sealed = suite.seal(recipient.public_key, "app v1", "", "hello", Array(UInt8).new(32, 2_u8))
+# enc, ciphertext = sealed.as({Array(UInt8), String})
+#
+# suite.open(recipient, enc, "app v1", "", ciphertext) # => "hello"
+# ```
+#
+# The names to reach for:
+#
+# * `HpkeSuite`: the KEM, KDF and AEAD both ends agree on, and the calls:
+#   single-shot `seal`/`open` for one message, `sender`/`recipient` for a
+#   context that seals many, `send_export`/`receive_export` for a shared
+#   secret only.
+# * `HpkeKem`: DHKEM over X25519, P-256 or P-384. `HpkeKdf`: HKDF over
+#   SHA-256, -384 or -512. `HpkeAead`: AES-128-GCM, AES-256-GCM,
+#   ChaCha20-Poly1305, or export-only.
+# * `HpkePrivateKey.derive` and `from_bytes`, `HpkePublicKey.from_bytes`:
+#   keys, serialised as RFC 9180 section 7.1 says.
+# * `HpkeSender`, `HpkeRecipient`: the two ends of a context.
+# * `HpkeError`: what bytes from outside answer when they are refused.
+#
+# X25519 with HKDF-SHA256 and ChaCha20-Poly1305 or AES-128-GCM is the
+# common suite. The *info* string binds the messages to their use: give
+# each application its own. All four of RFC 9180's modes are here: base;
+# psk (`psk:` and `psk_id:`), which binds a pre-shared key; auth
+# (`sender_key:` at the sender, `sender_public:` at the recipient), which
+# proves the sender held a key; and both.
+#
+# The caller brings every random byte: each encapsulation needs at least
+# Nsk (32, or 48 for P-384) fresh bytes from `Random::Secure`; the same
+# bytes twice give the same ephemeral key and leak the messages. Keys,
+# info, aad, psk and messages are a `String`, whose bytes are taken, or an
+# `Array(UInt8)`. Sealed and opened messages come back a `String`; keys,
+# encapsulations and exported secrets an `Array(UInt8)`.
+#
+# How it fails: an `HpkeError` for anything from outside that is refused,
+# an encapsulation or public key of the wrong length or off its curve, an
+# X25519 peer of small order, a ciphertext whose tag does not match (wrong
+# key, info, aad, psk, sender, or order), a context out of nonces, and a
+# suite whose code points are not here. A failed open changes nothing.
+# Panics, for the program's own mistakes: keys of one KEM used with
+# another, randomness or ikm shorter than Nsk, a psk under 32 bytes or
+# without its id, an export longer than 255 hashes, sealing in an
+# export-only suite.
+#
+# Constant time on secrets, through std/curve25519, std/p256, std/p384,
+# std/crypto and std/aead. Not here: DHKEM(P-521), DHKEM(X448), and the
+# post-quantum KEMs (whose code points were not settled when this was
+# written; std/mlkem has ML-KEM itself). Keys live in ordinary memory and
+# are not wiped.
+module std/hpke
+
+# Header notes from before the reference was written for callers:
+#
 # Hybrid Public Key Encryption (RFC 9180), written in iyi over std/curve25519,
 # std/p256, std/p384, std/crypto's HMAC and std/aead: what TLS Encrypted
 # Client Hello and Oblivious HTTP seal their messages with.
@@ -127,8 +192,6 @@
 # secrets and context keys live in the collected heap, and nothing wipes
 # them.
 
-module std/hpke
-
 import std/int
 import std/digest::{SHA256, SHA384, SHA512}
 import std/crypto::{HMAC, HKDF}
@@ -143,15 +206,18 @@ import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaError}
 pub struct HpkeError
   getter message : String
 
+  # An error carrying *message*, the sentence saying what is wrong.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for HpkeError
+  # The sentence saying what is wrong.
   def message : String
     @message
   end
@@ -271,6 +337,7 @@ pub enum HpkeKdf
     end
   end
 
+  # RFC 9180's name for it, as `"HKDF-SHA256"`.
   def name : String
     case self
     when HpkeKdf::HkdfSha256 then "HKDF-SHA256"
@@ -324,6 +391,7 @@ pub enum HpkeAead
     self == HpkeAead::ExportOnly ? 0 : 16
   end
 
+  # The name for it, as `"AES-128-GCM"`; `"Export-only"` for 0xFFFF.
   def name : String
     case self
     when HpkeAead::Aes128Gcm        then "AES-128-GCM"
@@ -336,16 +404,51 @@ end
 
 # A KEM, a KDF and an AEAD: what the two ends agree on before anything is
 # sealed, and what every function of sections 5 and 6 runs under.
+#
+# The vector is RFC 9180's appendix A.1: DHKEM(X25519, HKDF-SHA256),
+# HKDF-SHA256, AES-128-GCM, base mode, its first message.
+#
+# ```iyi
+# import std/hpke::{HpkeSuite, HpkeKem, HpkeKdf, HpkeAead, HpkePrivateKey}
+#
+# def unhex(s : String) : Array(UInt8)
+#   (0...s.bytesize // 2).map { |i| (nibble(s.byte_at(i * 2)) * 16 + nibble(s.byte_at(i * 2 + 1))).to_u8 }
+# end
+#
+# def nibble(c : UInt8) : Int32
+#   c <= 57 ? c.to_i32 - 48 : c.to_i32 - 87
+# end
+#
+# suite = HpkeSuite.new(HpkeKem::X25519Sha256, HpkeKdf::HkdfSha256, HpkeAead::Aes128Gcm)
+# suite.to_s # => "DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM"
+# key = HpkePrivateKey.derive(suite.kem, unhex("6db9df30aa07dd42ee5e8181afdb977e538f5e1fec8a06223f33f7013e525037"))
+# randomness = unhex("7268600d403fce431561aef583ee1613527cff655c1343f29812e66706df3234")
+# enc, ct = suite.seal(key.public_key, "Ode on a Grecian Urn", "Count-0", "Beauty is truth, truth beauty", randomness).as({Array(UInt8), String})
+# enc == unhex("37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431")                                      # => true
+# ct == String.new(unhex("f938558b5d72f1a23810b4be2ab4f84331acc02fc97babc53a52ae8218a355a96d8770ac83d07bea87e13c512a")) # => true
+# ```
 pub struct HpkeSuite
+  # The KEM.
   getter kem : HpkeKem
+  # The KDF.
   getter kdf : HpkeKdf
+  # The AEAD.
   getter aead : HpkeAead
 
+  # The suite of *kem*, *kdf* and *aead*; every combination is valid.
   def initialize(@kem : HpkeKem, @kdf : HpkeKdf, @aead : HpkeAead)
   end
 
-  # The suite named by its three code points, or an `HpkeError` naming the
-  # one this module does not have.
+  # The suite named by its three code points, as ECH and OHTTP key
+  # configurations carry them, or an `HpkeError` naming the one this
+  # module does not have.
+  #
+  # ```iyi
+  # import std/hpke::{HpkeSuite, HpkeError}
+  #
+  # HpkeSuite.from_ids(0x0020, 0x0001, 0x0003).to_s # => "DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20Poly1305"
+  # HpkeSuite.from_ids(0x0099, 0x0001, 0x0003).to_s # => "HPKE: no KEM 0x0099 here"
+  # ```
   def self.from_ids(kem_id : Int32, kdf_id : Int32, aead_id : Int32) : HpkeSuite | HpkeError
     kem = HpkeKem.from_value?(kem_id)
     return HpkeError.new("HPKE: no KEM 0x#{kem_id.to_s(16).rjust(4, '0')} here") if kem.nil?
@@ -356,6 +459,8 @@ pub struct HpkeSuite
     HpkeSuite.new(kem, kdf, aead)
   end
 
+  # The three names, as `"DHKEM(X25519, HKDF-SHA256), HKDF-SHA256,
+  # AES-128-GCM"`.
   def to_s : String
     "#{@kem.name}, #{@kdf.name}, #{@aead.name}"
   end
@@ -364,6 +469,20 @@ pub struct HpkeSuite
   # which of *psk* and *psk_id*, and *sender_key*, are given: the sender's
   # context, whose `enc` goes to the recipient. An `HpkeError` when the
   # encapsulation is refused (*recipient* is an X25519 key of small order).
+  #
+  # ```iyi
+  # import std/hpke::{HpkeSuite, HpkeKem, HpkeKdf, HpkeAead, HpkePrivateKey, HpkeSender, HpkeRecipient}
+  #
+  # suite = HpkeSuite.new(HpkeKem::X25519Sha256, HpkeKdf::HkdfSha256, HpkeAead::Aes128Gcm)
+  # key = HpkePrivateKey.derive(suite.kem, Array(UInt8).new(32, 9_u8))
+  # sender = suite.sender(key.public_key, "chat", Array(UInt8).new(32, 8_u8)).as(HpkeSender)
+  # first = sender.seal("one").as(String)
+  # second = sender.seal("two").as(String)
+  # recipient = suite.recipient(key, sender.enc, "chat").as(HpkeRecipient)
+  # recipient.open(first)                               # => "one"
+  # recipient.open(second)                              # => "two"
+  # recipient.export("k", 16) == sender.export("k", 16) # => true
+  # ```
   def sender(recipient : HpkePublicKey, info : String | Array(UInt8), randomness : String | Array(UInt8),
              psk : String | Array(UInt8) | Nil = nil, psk_id : String | Array(UInt8) | Nil = nil,
              sender_key : HpkePrivateKey | Nil = nil) : HpkeSender | HpkeError
@@ -387,7 +506,8 @@ pub struct HpkeSuite
   end
 
   # Single-shot Seal<MODE> (section 6.1): enc and *plaintext* sealed, the
-  # context's first message.
+  # context's first message; or an `HpkeError` as `sender` answers one.
+  # *randomness* must be fresh for every call.
   def seal(recipient : HpkePublicKey, info : String | Array(UInt8), aad : String | Array(UInt8), plaintext : String | Array(UInt8),
            randomness : String | Array(UInt8), psk : String | Array(UInt8) | Nil = nil, psk_id : String | Array(UInt8) | Nil = nil,
            sender_key : HpkePrivateKey | Nil = nil) : {Array(UInt8), String} | HpkeError
@@ -429,12 +549,25 @@ pub struct HpkeSuite
 end
 
 # A KEM's public key, serialised as section 7.1.1 has it.
+#
+# ```iyi
+# import std/hpke::{HpkeKem, HpkePublicKey, HpkePrivateKey, HpkeError}
+#
+# key = HpkePrivateKey.derive(HpkeKem::P256Sha256, Array(UInt8).new(32, 5_u8))
+# key.public_key.bytes.size # => 65
+# read = HpkePublicKey.from_bytes(HpkeKem::P256Sha256, key.public_key.bytes)
+# read.is_a?(HpkePublicKey)                                                                  # => true
+# HpkePublicKey.from_bytes(HpkeKem::P256Sha256, Array(UInt8).new(65, 4_u8)).is_a?(HpkeError) # => true
+# ```
 pub struct HpkePublicKey
+  # The KEM the key belongs to.
   getter kem : HpkeKem
   # SerializePublicKey: 32 bytes for X25519, the uncompressed point for
   # P-256 (65) and P-384 (97).
   getter bytes : Array(UInt8)
 
+  # A key of *bytes*, taken as they are and not checked: use `from_bytes`
+  # for bytes from outside.
   def initialize(@kem : HpkeKem, @bytes : Array(UInt8))
   end
 
@@ -455,12 +588,24 @@ pub struct HpkePublicKey
 end
 
 # A KEM's private key and the public key that goes with it.
+#
+# ```iyi
+# import std/hpke::{HpkeKem, HpkePrivateKey}
+#
+# key = HpkePrivateKey.derive(HpkeKem::X25519Sha256, Array(UInt8).new(32, 6_u8))
+# copy = HpkePrivateKey.from_bytes(HpkeKem::X25519Sha256, key.bytes).as(HpkePrivateKey)
+# copy.public_key.bytes == key.public_key.bytes # => true
+# ```
 pub struct HpkePrivateKey
+  # The KEM the key belongs to.
   getter kem : HpkeKem
+  # The public key, to publish.
   getter public_key : HpkePublicKey
   @secret : Array(UInt8)
   @curve : P256PrivateKey | P384PrivateKey | Nil
 
+  # A key from parts already worked out together; it checks nothing. Make
+  # a key with `derive` or `from_bytes`.
   def initialize(@kem : HpkeKem, @public_key : HpkePublicKey, @secret : Array(UInt8), @curve : P256PrivateKey | P384PrivateKey | Nil)
   end
 
@@ -552,6 +697,7 @@ pub class HpkeSender
   # The encapsulation the recipient sets its context up from.
   getter enc : Array(UInt8)
 
+  # A context from parts `HpkeSuite#sender` works out; use that.
   def initialize(@enc : Array(UInt8), @cipher : HpkeCipher)
   end
 
@@ -588,6 +734,7 @@ end
 # The recipient's context (section 5.2): messages opened at sequence 0, 1,
 # 2 and on, and secrets exported, the same ones the sender's exports.
 pub class HpkeRecipient
+  # A context from parts `HpkeSuite#recipient` works out; use that.
   def initialize(@cipher : HpkeCipher)
   end
 

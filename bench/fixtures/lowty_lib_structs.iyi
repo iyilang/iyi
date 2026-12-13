@@ -1,0 +1,35 @@
+# Extern structs (a lib's C struct, or one marked `@[Extern]`): a C function's argument of
+# an extern type is the named struct itself, never behind a pointer (hosted llvm_typer.cr
+# llvm_c_type: `type.extern?` before `type.passed_by_value?`), although a struct is passed
+# by value. A plain struct keeps the pointer answer, so the extern branch is what differs
+# here. `Span` holds a `Point` field, so an extern struct's embedded field is the named
+# struct too.
+@[Extern]
+struct Point
+  @x : Int32
+  @y : Int32
+
+  def initialize(@x, @y)
+  end
+end
+
+@[Extern]
+struct Span
+  @from : Point
+  @to : Point
+
+  def initialize(@from, @to)
+  end
+end
+
+struct Pair
+  @a : Int32
+  @b : Int32
+
+  def initialize(@a, @b)
+  end
+end
+
+# type: Point
+# type: Span
+# type: Pair

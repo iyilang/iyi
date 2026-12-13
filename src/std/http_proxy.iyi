@@ -1,3 +1,56 @@
+# Picks the proxy the environment names for a URL, for the *proxy* argument
+# of `HTTP.request`, `HTTP.open` and `HTTPClient.new`.
+#
+# ```iyi
+# import std/env::{ENV}
+# import std/http_proxy::{HTTPProxy}
+#
+# ENV.delete("REQUEST_METHOD")
+# ENV["http_proxy"] = "http://proxy.example:3128"
+# ENV["https_proxy"] = ""
+# ENV["HTTPS_PROXY"] = "http://ignored.example:3128"
+# ENV["no_proxy"] = ".internal.example"
+# HTTPProxy.from_env("http://example.com/")         # => "http://proxy.example:3128"
+# HTTPProxy.from_env("https://example.com/")        # => nil
+# HTTPProxy.from_env("http://db.internal.example/") # => nil
+# HTTPProxy.from_env("http://localhost:8080/")      # => nil
+# ```
+#
+# Handing the answer on:
+#
+# ```iyi compile
+# import std/http::{HTTP}
+# import std/http_proxy::{HTTPProxy}
+#
+# url = "http://example.com/"
+# response = HTTP.request("GET", url, proxy: HTTPProxy.from_env(url))
+# ```
+#
+# * `HTTPProxy.from_env(url)`: the proxy URL for *url*, or nil to go
+#   direct.
+#
+# It reads `http_proxy`, `https_proxy` and `no_proxy`, and the same names
+# in capitals, and hands them to `HTTP.proxy_for`, which holds the rules:
+# which variable a scheme takes; `no_proxy`'s domains, suffixes, `*`,
+# addresses, CIDR ranges and ports; and that `localhost` and a loopback
+# address never go through a proxy.
+#
+# Which name wins: the name in lower case, whenever it is set, even to
+# nothing. `http_proxy=` beside `HTTP_PROXY=http://p:3128` means no proxy.
+# A variable set to the empty string is no proxy.
+#
+# `HTTP_PROXY` under CGI (httpoxy, CVE-2016-1000110): a CGI server hands a
+# request's `Proxy:` header to its script as `HTTP_PROXY`, so where
+# `REQUEST_METHOD` is set the capitalised name is not read for `http://`
+# URLs, while `http_proxy` still is. On Windows a variable's name has no
+# case, so under CGI neither name is read for `http://` there.
+#
+# Nothing here fails: an unset or malformed environment means going direct
+# or the value as written. It does not read the Windows registry or macOS
+# system proxy settings.
+
+module std/http_proxy
+
 # The proxy the environment names for a URL: `HTTPProxy.from_env(url)`,
 # for `HTTP.open`'s and `HTTPClient.new`'s *proxy*.
 #
@@ -34,14 +87,37 @@
 #
 # What it reaches: std/http's reach, and the process environment.
 
-module std/http_proxy
-
 import std/env::{ENV}
 import std/http::{HTTP}
 
+# Namespace for reading proxy settings from the environment.
+#
+# ```iyi
+# import std/env::{ENV}
+# import std/http_proxy::{HTTPProxy}
+#
+# ENV.delete("REQUEST_METHOD")
+# ENV["http_proxy"] = "http://p.example:3128"
+# ENV["no_proxy"] = ""
+# HTTPProxy.from_env("http://example.com/") # => "http://p.example:3128"
+# ```
 pub struct HTTPProxy
   # The proxy *url* goes through under the environment, ready for `open`'s
   # *proxy*; nil when it goes direct.
+  #
+  # Reads the process environment on every call, as the module overview
+  # describes.
+  #
+  # ```iyi
+  # import std/env::{ENV}
+  # import std/http_proxy::{HTTPProxy}
+  #
+  # ENV.delete("REQUEST_METHOD")
+  # ENV["https_proxy"] = "http://secure.example:8443"
+  # ENV["no_proxy"] = "example.org"
+  # HTTPProxy.from_env("https://example.com/")     # => "http://secure.example:8443"
+  # HTTPProxy.from_env("https://www.example.org/") # => nil
+  # ```
   def self.from_env(url : String) : String?
     cgi = !ENV["REQUEST_METHOD"]?.nil?
     http = if cgi && HTTPProxy.folded?

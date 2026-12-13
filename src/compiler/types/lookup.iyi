@@ -2,6 +2,7 @@ module compiler/types/lookup
 
 import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NumberLiteral, Path, ProcNotation, Self, Splat, TypeOf, Underscore, Union}
 import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, SemanticProgram, Type, TypeParameterType}
+import compiler/semantic/top_level::{iyi_not_exported}
 import compiler/types/types::{NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/instances::{TypeInstances}
 import compiler/types/merge::{TypeMerge}
@@ -86,6 +87,12 @@ pub class TypeLookup
     if found.nil?
       hidden = find_path(lexical, path, true)
       if hidden
+        # Hosted Path#raise_undefined_constant (call_error.cr:51-63): a module unit's unmarked item is closed by
+        # R-2's wall, any other by `private`.
+        unit = hidden.as(Type).namespace
+        if unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
+          return LookupError.new(iyi_not_exported(unit.as(ModuleType), hidden.as(Type).to_s, path.names.last, scope))
+        end
         return LookupError.new("private constant #{hidden.as(Type).full_name} referenced")
       end
       return LookupError.new("undefined constant #{path.to_s}")

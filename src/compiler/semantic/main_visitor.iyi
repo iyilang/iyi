@@ -10183,7 +10183,7 @@ pub class MainVisitor < TypeNodeHost
       return "#{reason}\n\n#{overloads_str}"
     end
     raw_named = node.named_args
-    if (raw_named.nil? || raw_named.empty?) && !@double_splat_calls.includes?(node.object_id)
+    if (raw_named.nil? || raw_named.empty?)
       if wrong = CallError.wrong_number_for(method_disp, node.args.size, candidates, candidates.size)
         return "#{wrong}\n\n#{overloads_str}"
       end

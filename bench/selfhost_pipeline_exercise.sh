@@ -2235,6 +2235,8 @@ for pair in \
   "pipeline_named_no_overload_splat|no overload matches 'f' with types , a: Int32, b: String" \
   "pipeline_named_dsplat_covers|no overload matches 'f' with types , b: Int32" \
   "pipeline_super_dsplat_empty|no overload matches 'P#m' with type" \
+  "pipeline_super_dsplat_empty_pos|wrong number of arguments for 'P#m' (given 0, expected 2)" \
+  "pipeline_super_dsplat_one_pos|wrong number of arguments for 'P#m' (given 1, expected 2)" \
   "pipeline_dsplat_forall_mismatch|no overload matches 'f' with types Int32, a: Int32" \
   "pipeline_super_named_extra|no parameter named 'z'" \
   "pipeline_super_named_missing|missing argument: b" \
@@ -2298,6 +2300,11 @@ prove_mutation "an empty double splat forwarded by super takes the pinned path, 
   $'    if node.named_args || @double_splat_calls.includes?(node.object_id)\n      return super_named_target(node, scope.as(Type), candidates, lookup_in)' \
   $'    if node.named_args\n      return super_named_target(node, scope.as(Type), candidates, lookup_in)' -- \
   refuses_with_mutation_check pipeline_super_dsplat_empty "no overload matches 'P#m' with type" || status=1
+prove_mutation "an empty double splat forwarded by super into a positional-only parent takes the no-overload sentence" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if (raw_named.nil? || raw_named.empty?)' \
+  $'    if (raw_named.nil? || raw_named.empty?) && !@double_splat_calls.includes?(node.object_id)' -- \
+  refuses_with_mutation_check pipeline_super_dsplat_empty_pos "wrong number of arguments for 'P#m' (given 0, expected 2)" || status=1
 prove_mutation "a forall def's free variables are read as undefined constants in its error" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'if (free_names = d.free_vars) && FreeBindings.mentions?(r, free_names)' \

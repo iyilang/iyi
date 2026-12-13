@@ -890,9 +890,26 @@ emptied_branch_check() { target_fixture_check "$1" pipeline_emptied_branch_call 
 trait_late_check() { target_fixture_check "$1" pipeline_trait_late_implementer trait_late "${2:-}" "${3:-}"; }
 virtual_late_check() { target_fixture_check "$1" pipeline_virtual_late_subclass virtual_late "${2:-}" "${3:-}"; }
 virtual_twice_check() { target_fixture_check "$1" pipeline_virtual_late_twice virtual_twice "${2:-}" "${3:-}"; }
-virtual_twice_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/virtual_twice_tool" || return 2
-  virtual_twice_check "$WORK/virtual_twice_tool$EXE" "${1:-}" "${2:-}"
+# The twice-met dedup is proven in keep-going (probe/table) mode: there the late-instance retry does not run
+# (Compiler#compile retries only a non-keep-going refusal), so counting the twice-met class as two defs stands
+# as the dispatch-on-argument refusal instead of being recovered by a preseeded retry in normal mode. The
+# baseline tool types both fixtures clean in this mode (its table counts are §6's).
+twice_met_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/twice_met_tool" || return 2
+  local rc=0
+  rm -f "$WORK/twice_met$EXE"
+  "$WORK/twice_met_tool$EXE" "$REPO_NATIVE/bench/fixtures/$1.iyi" -o "$WORK_NATIVE/twice_met$EXE" --pipeline typed --prelude --probe-phase --keep-going \
+    > "$WORK/twice_met.log" 2>&1 || rc=$?
+  if [ "$rc" -eq 1 ] && grep -Fq -- "$2" "$WORK/twice_met.log"; then
+    echo "decisive: the twice-met class is refused as dispatch on an argument in keep-going mode"
+    return 1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    echo "decisive: the mutant typed $1 clean in keep-going mode, with no dispatch refusal"
+    return 0
+  fi
+  cat "$WORK/twice_met.log"
+  return 2
 }
 array_baseline=0
 virtual_baseline=0
@@ -978,8 +995,8 @@ if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_twice.iyi" > "$
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/virtual_twice.hosted" "$WORK/virtual_twice.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a class met twice dispatches once, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
   prove_mutation "a class met twice with the same def is dispatch on an argument" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        next if known.object_id == arm.definition.object_id' '        next if false && known.object_id == arm.definition.object_id' -- virtual_twice_mutation_check \
-    src/compiler/semantic/main_visitor.iyi '^not ported: the call tag dispatched on an argument on Base\+, whose subclass Box\(Int8\)\+ is made after the call was typed \(hosted semantic/call\.cr Call#on_new_subclass\)$' || status=1
+    '        next if known.object_id == arm.definition.object_id' '        next if false && known.object_id == arm.definition.object_id' -- twice_met_mutation_check pipeline_virtual_late_twice \
+    'the call tag dispatched on an argument on Base+, whose subclass Box(Int8)+ is made after the call was typed' || status=1
 else
   echo "  FAIL: a late subclass's call that meets one class twice"
   echo "  hosted:"; cat "$WORK/virtual_twice.hosted" "$WORK/virtual_twice.hosted.err"
@@ -1510,15 +1527,30 @@ generic_missed_ok=1
 for pair in 'pipeline_virtual_late_generic_twice|no' 'pipeline_virtual_generic_pick|no\nk' 'pipeline_virtual_generic_module_narrow|no\nk\ngb' 'pipeline_virtual_generic_union_virtual|no\nk\noth\noth2'; do
   fixture=${pair%%|*} hosted_out=${pair#*|}
   "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err" || true
-  if [ "$(cat "$WORK/$fixture.hosted")" != "$(printf "$hosted_out")" ]; then
-    echo "  FAIL: hosted no longer misses GD(Int32) in $fixture; revisit the refusal (NEEDS.md)"
-    cat "$WORK/$fixture.hosted" "$WORK/$fixture.hosted.err"
-    status=1 generic_missed_ok=0
-  elif port_refuses_with "$WORK/tool$EXE" "$fixture" "$GENERIC_MISSED_REFUSAL"; then
-    echo "  $fixture refused by name, where hosted's dispatch has no arm for GD(Int32)"
-  else
-    echo "  FAIL: $fixture is not refused by name: $GENERIC_MISSED_REFUSAL"
-    status=1 generic_missed_ok=0
+  # Hosted's dispatch has no arm for the missed value (GD(Int32)): on Linux it falls through and prints the
+  # remaining values; on darwin the unreachable arm traps, so stdout is the expected output up to the missed
+  # value and the run dies by trap. Either proves the miss (printing `gd` there would fail both forms).
+  hosted_got="$(cat "$WORK/$fixture.hosted")"
+  hosted_want="$(printf "$hosted_out")"
+  hosted_missed=0
+  if [ "$hosted_got" != "$hosted_want" ]; then
+    case "$hosted_want" in
+      "$hosted_got"$'\n'*)
+        [ -n "$hosted_got" ] && grep -Eq 'TRAP|killed by signal' "$WORK/$fixture.hosted.err" && hosted_missed=1 ;;
+    esac
+    if [ "$hosted_missed" -eq 0 ]; then
+      echo "  FAIL: hosted no longer misses GD(Int32) in $fixture; revisit the refusal (NEEDS.md)"
+      cat "$WORK/$fixture.hosted" "$WORK/$fixture.hosted.err"
+      status=1 generic_missed_ok=0
+    fi
+  fi
+  if [ "$hosted_got" = "$hosted_want" ] || [ "$hosted_missed" -eq 1 ]; then
+    if port_refuses_with "$WORK/tool$EXE" "$fixture" "$GENERIC_MISSED_REFUSAL"; then
+      echo "  $fixture refused by name, where hosted's dispatch has no arm for GD(Int32)"
+    else
+      echo "  FAIL: $fixture is not refused by name: $GENERIC_MISSED_REFUSAL"
+      status=1 generic_missed_ok=0
+    fi
   fi
 done
 if [ "$generic_missed_ok" -eq 1 ]; then
@@ -1583,21 +1615,42 @@ fi
 # Base, hosted dispatches it right (`gd`, `sub`) and the port runs it equal. The mutation counts SubGB, met twice
 # with one def, as dispatch on an argument (train7's refusal of the shape).
 generic_plain_check() { target_fixture_check "$1" pipeline_virtual_late_generic_plain generic_plain "${2:-}" "${3:-}"; }
-generic_plain_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/generic_plain_tool" || return 2
-  generic_plain_check "$WORK/generic_plain_tool$EXE" "${1:-}" "${2:-}"
-}
 if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_plain.iyi" > "$WORK/generic_plain.hosted" 2> "$WORK/generic_plain.hosted.err" &&
    [ "$(cat "$WORK/generic_plain.hosted")" = "$(printf 'gd\nsub')" ] && generic_plain_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_plain.hosted" "$WORK/generic_plain.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a plain late dispatch next to a generic sibling runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
   prove_mutation "a plain late dispatch that meets a class twice is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        next if known.object_id == arm.definition.object_id' '        next if false && known.object_id == arm.definition.object_id' -- generic_plain_mutation_check \
-    src/compiler/semantic/main_visitor.iyi "^not ported: the call tag dispatched on an argument on Base\\+, whose subclass .* is made after the call was typed" || status=1
+    '        next if known.object_id == arm.definition.object_id' '        next if false && known.object_id == arm.definition.object_id' -- twice_met_mutation_check pipeline_virtual_late_generic_plain \
+    'the call tag dispatched on an argument on Base+, whose subclass GD(Int32) is made after the call was typed' || status=1
 else
   echo "  FAIL: a plain late dispatch next to a generic sibling instance"
   echo "  hosted:"; cat "$WORK/generic_plain.hosted" "$WORK/generic_plain.hosted.err"
   [ -f "$WORK/generic_plain.run.out" ] && { echo "  native:"; cat "$WORK/generic_plain.run.out"; }
+  status=1
+fi
+# A call narrowed to a generic class whose instances are made after its definition probe typed it, a new instance of
+# the generic class after each (pipeline_virtual_late_generic_widen): hosted re-looks it up each time
+# (Call#on_new_subclass) and the port's retry with the instances made first runs it equal. The mutation drops the
+# preseeding, and the widened call is refused again by name.
+generic_widen_check() { target_fixture_check "$1" pipeline_virtual_late_generic_widen generic_widen "${2:-}" "${3:-}"; }
+generic_widen_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/generic_widen_tool" || return 2
+  generic_widen_check "$WORK/generic_widen_tool$EXE" "${1:-}" "${2:-}"
+}
+# The last line is Class.crystal_type_id: its value differs by host (312 on Linux, 294 on darwin), so only the
+# lines above it are pinned; the run-equal comparison below holds the native run to this host's own value.
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_widen.iyi" > "$WORK/generic_widen.hosted" 2> "$WORK/generic_widen.hosted.err" &&
+   [ "$(sed '$d' "$WORK/generic_widen.hosted")" = "$(printf 'no\nno\ngb\nGB(Int32)\nno\ngb\nGB(Int32)\ngd\nGD(String)\nno\ngb\nGB(Int32)\ngd\nGD(String)\ngb\nGB(Float64)')" ] &&
+   case "$(sed -n '$p' "$WORK/generic_widen.hosted")" in ''|*[!0-9]*) false ;; *) true ;; esac && generic_widen_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_widen.hosted" "$WORK/generic_widen.run.out"; }; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a call narrowed to a generic class widens over instances made after it was typed, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  prove_mutation "the generic instances a refused run found are not made before the bodies pass" "$REPO/src/compiler/lower/program.iyi" \
+    '  typed.visitor.preseed_late_instances(LateInstances.seed) unless LateInstances.seed.empty?' '  typed.visitor.preseed_late_instances([] of String) unless LateInstances.seed.empty?' -- generic_widen_mutation_check \
+    src/compiler/semantic/main_visitor.iyi "^not ported: the call class on .*changes type from GB\\(T\\)\\.class to Base\\+\\.class.*$" || status=1
+else
+  echo "  FAIL: a call narrowed to a generic class over instances made after it was typed"
+  echo "  hosted:"; cat "$WORK/generic_widen.hosted" "$WORK/generic_widen.hosted.err"
+  [ -f "$WORK/generic_widen.run.out" ] && { echo "  native:"; cat "$WORK/generic_widen.run.out"; }
   status=1
 fi
 prove_mutation "a typed block parameter the body never reads leaves its block untyped" \
@@ -3632,9 +3685,29 @@ if [ "$decl_baseline" -eq 1 ]; then
   # instance adds its arm; a metaclass id is stored into a union (`Int32 | Kid.class`). A restriction `Named(T)` with a
   # free T is met through a type's parents (restrictions.cr 1006-1013), T bound to the ancestor instance's argument.
   # (The merge of the narrowed value's classes into Base+.class is held by lower_core_1's function check.)
+  # Proven in keep-going mode, like the twice-met dedup above: in normal mode the merged receiver still
+  # dispatches `nm` right for every live value (the mutant exits 74, as the baseline does), but the probe
+  # that types the call over Base records undefined method 'nm' for Base, which keep-going stands as a refusal.
+  union_merge_mutation_check() {
+    build_tool "$TOOL_SRC" "$WORK/union_merge_tool" || return 2
+    local rc=0
+    rm -f "$WORK/union_merge$EXE"
+    "$WORK/union_merge_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_module_late_instance.iyi" -o "$WORK_NATIVE/union_merge$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+      --pipeline typed --probe-phase --keep-going > "$WORK/union_merge.log" 2>&1 || rc=$?
+    if [ "$rc" -eq 1 ] && grep -Fq "undefined method 'nm' for Base" "$WORK/union_merge.log"; then
+      echo "decisive: the merged receiver refuses nm in keep-going mode"
+      return 1
+    fi
+    if [ "$rc" -eq 0 ]; then
+      echo "decisive: the mutant typed pipeline_generic_module_late_instance clean in keep-going mode"
+      return 0
+    fi
+    cat "$WORK/union_merge.log"
+    return 2
+  }
   prove_mutation "a call on a narrowed union holding a generic class merges its members into Base+" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    TypeIntersect.union_or_nil(@program, members).as(Type)' '    @program.type_merge(members)' \
-    -- decl_mutation pipeline_generic_module_late_instance 74 || status=1
+    -- union_merge_mutation_check || status=1
   # A generic restriction's free variables bind as hosted's restrict walk binds them (restrictions.cr Type#restrict
   # (Generic), UnionType#restrict, VirtualType#restrict): parameters left to right, a union's first member that meets
   # it, the parents in order with non-generic modules left out, the written generic told by its full name; a virtual

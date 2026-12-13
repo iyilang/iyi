@@ -121,7 +121,7 @@ src/compiler/lower/preempt.iyi 75
 src/compiler/lower/primitives.iyi 160
 # file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
 src/compiler/lower/proc.iyi 50
-src/compiler/lower/program.iyi 117
+src/compiler/lower/program.iyi 119
 # file shrank: the file holds 18 nodes and every one matches; this row was 25 while the file held more
 src/compiler/lower/symbols.iyi 19
 src/compiler/lower/type_id.iyi 32
@@ -213,8 +213,10 @@ src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 70
 src/compiler/semantic/instance_vars.iyi 111
+src/compiler/semantic/late_instances.iyi 32
 src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
+# file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
 src/compiler/semantic/macro_bindings.iyi 23
 src/compiler/semantic/main_visitor.iyi 833
 src/compiler/semantic/match.iyi 81

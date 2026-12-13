@@ -216,8 +216,10 @@ src/compiler/semantic/definition_typing.iyi 27
 src/compiler/semantic/exhaustiveness.iyi 80
 src/compiler/semantic/inline_macros.iyi 43
 src/compiler/semantic/instance_vars.iyi 82
+src/compiler/semantic/late_instances.iyi 14
 src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
+# file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 10
 src/compiler/semantic/main_visitor.iyi 806
 src/compiler/semantic/match.iyi 66

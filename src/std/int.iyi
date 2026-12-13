@@ -7,7 +7,7 @@
 # import std/int
 #
 # x = 1_u16 + 2_u16  # => 3
-# -100_i8 + 200      # => 100
+# -100_i16 + 200_i16  # => 100
 # 100_i8 &+ 100_i8   # => -56
 # 300.to_u8?         # => nil
 # 300.unsafe_to_u8   # => 44
@@ -30,9 +30,10 @@
 #   `trailing_zeros_count`, `bit_length`, `bit`, `bits_set?`, `~`;
 # * `gcd`, `lcm`, `digits`, `<=>` against any integer, and `chr`.
 #
-# Mixed arithmetic is computed on the two exact values and answers the
-# receiver's type: `-100_i8 + 200` is the `Int8` 100. Comparisons between
-# types are exact too, signed against unsigned included.
+# Arithmetic between typed integers of different types is refused: convert
+# one operand explicitly first (`-100_i16 + 200_i16` is the `Int16` 100;
+# a bare literal that fits takes the other operand's type). Comparisons
+# between types are exact too, signed against unsigned included.
 #
 # **How it fails.** Arithmetic whose answer leaves the type panics with
 # "arithmetic overflow"; the `&+` family wraps instead, keeping the low
@@ -263,7 +264,7 @@ module std/int
             # import std/int
             #
             # 1_u16 + 2_u16    # => 3
-            # -100_i8 + 200    # => 100
+            # -100_i16 + 200_i16  # => 100
             # ```
             @[::Primitive(:binary)]
             @[Raises]

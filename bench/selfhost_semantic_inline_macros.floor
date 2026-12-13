@@ -204,7 +204,7 @@ src/compiler/platform/linker.iyi 28
 src/compiler/platform/target.iyi 48
 src/compiler/semantic/abstract_def_checker.iyi 36
 src/compiler/semantic/call.iyi 25
-src/compiler/semantic/call_error.iyi 18
+src/compiler/semantic/call_error.iyi 22
 src/compiler/semantic/call_nodes.iyi 4
 src/compiler/semantic/cleanup.iyi 7
 src/compiler/semantic/closured_hints.iyi 33

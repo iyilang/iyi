@@ -1,0 +1,7 @@
+def f(**o)
+  o
+end
+
+a = {a: 1}
+nt = true ? a : {b: 2}
+puts f(**nt)

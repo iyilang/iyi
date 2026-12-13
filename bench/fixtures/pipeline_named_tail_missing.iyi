@@ -1,0 +1,5 @@
+def f(*xs, k : Int32)
+  xs.size + k
+end
+
+puts f(1, 2)

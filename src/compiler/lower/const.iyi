@@ -25,7 +25,7 @@ import compiler/lower/globals::{ConstState}
 import compiler/lower/symbols::{symbol_index}
 import compiler/lower/cast::{assign, copy_value, to_lhs, type_id_value}
 import compiler/lower/typer::{passed_by_value?}
-import compiler/types/types::{TupleInstanceType}
+import compiler/types/types::{NamedTupleInstanceType, TupleInstanceType}
 import compiler/types/types::{IntegerType}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
 import compiler/semantic/top_level::{EnumType, LibFun, ModuleType, NoReturnType, SemanticProgram, Type}
@@ -567,6 +567,9 @@ pub def codegen_path(low : Lowerer, node : Path) : Nil
     end
     if typ.is_a?(TupleInstanceType)
       refuse_port("lower: a type tuple path requires allocating the tuple of type ids (hosted codegen.cr: visit(Path))")
+    end
+    if typ.is_a?(NamedTupleInstanceType)
+      refuse_port("lower: a named tuple type path is typed as the named tuple, not its metaclass (hosted codegen.cr: visit(Path))")
     end
     low.last = type_id_value(low, typ.as(Type))
     return

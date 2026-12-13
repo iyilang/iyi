@@ -1,0 +1,16 @@
+# `super(**o)` with no entries into a parent whose double splat is restricted: hosted's needs-one rule
+# (method_lookup.cr:441-445) refuses it, although the expansion leaves no named arguments (call.cr
+# lookup_super_matches types the signature the splat stood for).
+class P
+  def m(**o : Int32)
+    o
+  end
+end
+
+class Q < P
+  def m(**o)
+    super(**o)
+  end
+end
+
+puts Q.new.m.inspect

@@ -455,3 +455,12 @@ puts B(String).make
   its typed-body walk matches only 2. The refusal is loud (bodies_3 asserts it by name); the
   body-mode divergence is recorded here and in the floor comment so the fall is tracked, not
   silent. Closing it means porting default expansion for double-splat defs in `call_expansion`.
+### Double splat and named arguments (group R): what stays refused or differs
+
+`**opts`, `**nt` at a call, `**opts : T` and `**opts : **T`, parameters after a named splat, and `super` with named arguments are typed as hosted types them (bench/fixtures/pipeline_double_splat*.iyi, pipeline_named_super.iyi). What is left, by name:
+
+- `bench/std_reference_storage_exercise.iyi` forwards `*args, **opts` as hosted does, then stops at the `pre_initialize` primitive: "not ported: the pre_initialize primitive" (hosted main_visitor.cr `visit_pre_initialize`, codegen/primitives.cr `codegen_primitive_pre_initialize`).
+- `bench/std_named_tuple_exercise.iyi` types, then stops at `Symbol#to_s` (`symbol_to_s`, group P): its lowering is not on this line.
+- A named tuple type read as a value (`T.to_s` with `T` bound to `NamedTuple(a: Int32)`): the port used to type the path as the named tuple, not its metaclass, printing the bytes of a type id as its fields; it now lowers through the metaclass type id and prints `NamedTuple(a: Int32)` as hosted does (pipeline_named_tuple_type_path). A typing that ever produced the named tuple itself there is kept refused by name ("a named tuple type path is typed as the named tuple, not its metaclass" in codegen_path) rather than print those bytes; no tested shape reaches it. The free-variable, inherited and receiver reads in MainVisitor#visit(Path) now take type_node_metaclass(bound) as the module-instance reads do, so the typed pipeline types `T` bound to a named tuple (or tuple, or generic instance) as its metaclass there too.
+- A refusal's second line is not ported: hosted adds "Did you mean 'x'?" to "no parameter named 'c'" (call_error.cr:537-560). Every first line is.
+- Hosted refuses `@n = x` (and `@n = xs`, `@n = opts`) in an `initialize` whose parameter has no restriction or default, "can't infer the type of instance variable" (type_guess_visitor.cr:915-945); the port builds it (also on the train9 master). Found with the double splat probes, not caused by them.

@@ -698,6 +698,13 @@ pub class MainVisitor < TypeNodeHost
   property call_target_defs : NodeMap(Def)
   property call_dispatch_targets : NodeMap(Array(DispatchTarget))
   property call_arguments : NodeMap(Array(ASTNode))
+  # The calls with a double splat among their written arguments, for the text of a no-overload error.
+  @double_splat_calls : Set(UInt64) = Set(UInt64).new
+  # The named arguments a double splat stood for, which hosted's Call#named_args does not hold.
+  @double_splat_entries : Set(UInt64) = Set(UInt64).new
+  # How many arguments a call wrote when a splat or double splat is among them: hosted's `a_def.match(args)` counts each
+  # of those as one object (call_error.cr:1896-1909).
+  @written_arg_counts : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
   # The calls whose receiver can gain types, in typing order (recalculate_subclass_calls).
   property subclass_call_sites : Array(SubclassCallSite) = [] of SubclassCallSite
   property current_def : Def?
@@ -2426,6 +2433,9 @@ pub class MainVisitor < TypeNodeHost
           return false
         end
       end
+    end
+    if node.name == "pre_initialize"
+      return refuse(node, "not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)")
     end
     untyped(node, "primitive #{node.name} without a declared return type")
     false
@@ -5796,6 +5806,14 @@ pub class MainVisitor < TypeNodeHost
       end
       s
     end
+    # Hosted lists the double splat after the named parameters (call_error.cr a_def.double_splat).
+    if dsplat = d.double_splat
+      entry = "**#{dsplat.name}"
+      if r = dsplat.restriction
+        entry = "#{entry} : #{r.to_s}"
+      end
+      args_strs << entry
+    end
     method_name = format_method_display_name(rec_type, d.name)
     # Hosted lists a private top-level def under its file's scope, a metaclass named by the file: `/path/f.iyi.name`.
     if scope = @program.private_def_scope(d)
@@ -6487,8 +6505,15 @@ pub class MainVisitor < TypeNodeHost
     # types failed to match. The hosted error excludes overloads with a
     # different block arity before listing the expected sizes.
     named = call_node.named_args
+    compatible = candidates.select { |d| CallMatch.yields?(d) == !call_node.block.nil? }
+    # Hosted checks the names a call misses, adds or repeats before the number of arguments (call_error.cr:443-445).
+    if named.nil? || named.empty? || call_named_types(call_node)
+      if reason = CallError.named_arguments_message(compatible, args.size, call_named_types(call_node), written_named_types(call_node), @written_arg_counts[call_node.object_id]? || args.size)
+        refuse_call(call_node, reason)
+        return nil
+      end
+    end
     if named.nil? || named.empty?
-      compatible = candidates.select { |d| CallMatch.yields?(d) == !call_node.block.nil? }
       method_name = format_method_display_name(diagnostic_type, name)
       if wrong = CallError.wrong_number_for(method_name, args.size, compatible, candidates.size)
         refuse_call(call_node, wrong)
@@ -6515,6 +6540,46 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The types of the named arguments the call wrote, which hosted's Call#named_args holds: not a double splat's entries.
+  def written_named_types(call_node : Call) : Array(NamedArgumentType)?
+    named = call_node.named_args
+    return nil if named.nil?
+    collected = [] of NamedArgumentType
+    named.each do |arg|
+      next if @double_splat_entries.includes?(arg.object_id)
+      found = type_of?(arg.value)
+      return nil if found.nil?
+      collected << NamedArgumentType.new(arg.name, found.as(Type))
+    end
+    collected.empty? ? nil : collected
+  end
+
+  # The types of a call's named arguments, nil when one has none or the call has no named arguments.
+  def call_named_types(call_node : Call) : Array(NamedArgumentType)?
+    named = call_node.named_args
+    return nil if named.nil?
+    collected = [] of NamedArgumentType
+    named.each do |arg|
+      found = type_of?(arg.value)
+      return nil if found.nil?
+      collected << NamedArgumentType.new(arg.name, found.as(Type))
+    end
+    collected
+  end
+
+  # The first line of "no overload matches" (hosted no_overload_matches_message, call_error.cr:1003-1027): the written
+  # arguments' types, a double splat counting as a written argument whatever its entries, then the named ones.
+  def no_overload_head(call_node : Call, method_disp : String, arg_types_strs : Array(String)) : String
+    named_types = call_named_types(call_node)
+    named_list = named_types.nil? ? [] of NamedArgumentType : named_types
+    written = !arg_types_strs.empty? || @double_splat_calls.includes?(call_node.object_id)
+    return "no overload matches '#{method_disp}'" + named_list.map { |entry| ", #{entry.name}: #{entry.type.to_s}" }.join("") unless written
+    plural = (arg_types_strs.size > 1 || !named_list.empty?) ? "s" : ""
+    text = "no overload matches '#{method_disp}' with type#{plural} #{arg_types_strs.join(", ")}"
+    named_list.each { |entry| text = text + ", #{entry.name}: #{entry.type.to_s}" }
+    text
+  end
+
   def refuse_uncovered_with_defs(call_node : Call, rec_type : Type, name : String, args : Array(ASTNode), count_matches : Array(Def)) : Nil
     # Hosted call_error.cr:993-1005 formats types after argument typing. A
     # refused port child can lack one; retain the overload refusal and name the
@@ -6538,7 +6603,7 @@ pub class MainVisitor < TypeNodeHost
       method_disp = format_method_display_name(rec_type, name)
       overload_lines = count_matches.map { |d| " - #{format_overload_signature(rec_type, d)}" }
       plural = args.size > 1 ? "s" : ""
-      refuse_call(call_node, "no overload matches '#{method_disp}' with type#{plural} #{arg_types_strs.join(", ")}\n\nOverloads are:\n#{overload_lines.join("\n")}")
+      refuse_call(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\nOverloads are:\n#{overload_lines.join("\n")}")
       return nil
     end
     # Hosted compute_call_error_reason records every argument a def's restriction refuses, in def and argument
@@ -6553,11 +6618,26 @@ pub class MainVisitor < TypeNodeHost
     count_matches.each_with_index do |d, di|
       next if d.splat_index
       before = e_def.size
+      # A `forall` def's restrictions name its free variables, which no lookup resolves: bind them from the
+      # arguments in order, as hosted record_free does, and record the first later argument that disagrees.
+      free_bound = Hash(String, Type).new
       i = 0
       while i < args.size
         arg_t = type_of(args[i])
         param = d.args[i]
         if r = param.restriction
+          if (free_names = d.free_vars) && FreeBindings.mentions?(r, free_names)
+            unless FreeBindings.bind(r, arg_t, free_names, free_bound)
+              if expected = CallError.bound_name(r, free_bound)
+                e_def << di
+                e_index << i
+                e_expected << expected
+                e_extra << false
+              end
+            end
+            i = i + 1
+            next
+          end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
           whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
           unless arg_t.subtype_of?(exp_t) && whole
@@ -6635,8 +6715,7 @@ pub class MainVisitor < TypeNodeHost
       refuse_call(call_node, "expected argument ##{chosen + 1} to '#{method_disp}' to be #{expected_types_str}, not #{actual_type_str}\n\n#{overloads_str}")
     else
       arg_types_strs = args.map { |a| type_of(a).to_s }
-      plural = (args.size > 1) ? "s" : ""
-      refuse_call(call_node, "no overload matches '#{method_disp}' with type#{plural} #{arg_types_strs.join(", ")}\n\n#{overloads_str}")
+      refuse_call(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\n#{overloads_str}")
     end
   end
 
@@ -8706,17 +8785,23 @@ pub class MainVisitor < TypeNodeHost
     if new_expansion?(node, definition)
       target = expand_new_default_arguments(definition, node.args.size, named, @call_receivers.has_key?(node))
       @program.copy_def_owner(definition, target)
-    elsif named || definition.splat_index || (node.args.size < definition.args.size && DefaultArguments.supported?(definition, node.args, nil))
+    elsif named || definition.splat_index || definition.double_splat || (node.args.size < definition.args.size && DefaultArguments.supported?(definition, node.args, nil))
       splat_names = [] of String
-      if splat_index = definition.splat_index
-        count = node.args.size - splat_index
+      named_temps = [] of String
+      if definition.splat_index || definition.double_splat
         names = NormalizerProgram.new
-        while count > 0
-          splat_names << names.new_temp_var_name("$splat_")
-          count -= 1
+        if splat_index = definition.splat_index
+          count = node.args.size - splat_index
+          while count > 0
+            splat_names << names.new_temp_var_name("$splat_")
+            count -= 1
+          end
+        end
+        if named
+          named.each { |_| named_temps << names.new_temp_var_name("$named_") }
         end
       end
-      expanded = DefaultArguments.expand_for_call(definition, node.args.size, named, splat_names)
+      expanded = DefaultArguments.expand_for_call(definition, node.args.size, named, splat_names, named_temps)
       if expanded.is_a?(String)
         refuse_call(node, expanded)
         return nil
@@ -8753,16 +8838,28 @@ pub class MainVisitor < TypeNodeHost
     result
   end
 
-  def defaults_bind_splat(definition : Def, instantiated : Def, args : Array(ASTNode)) : Nil
-    if definition.splat_index && definition.free_vars
+  def defaults_bind_splat(definition : Def, instantiated : Def, args : Array(ASTNode), node : Call? = nil) : Nil
+    if (definition.splat_index || definition.double_splat) && definition.free_vars
       arg_types = [] of Type
       args.each do |arg|
         if arg_type = child_type(arg)
           arg_types << arg_type
         end
       end
+      # The named arguments, with the types the match gave them (hosted binds a double splat's free variables from them).
+      named_types : Array(NamedArgumentType)? = nil
+      if definition.double_splat && node
+        collected = [] of NamedArgumentType
+        if (written = node.named_args) && (matched = @matched_call_args[node]?)
+          written.each_with_index do |named, index|
+            at = args.size + index
+            collected << NamedArgumentType.new(named.name, matched[at]) if at < matched.size
+          end
+        end
+        named_types = collected
+      end
       if arg_types.size == args.size
-        if free_types = FreeBindings.of_def(definition, arg_types, type_node_system(@program))
+        if free_types = FreeBindings.of_def(definition, arg_types, type_node_system(@program), nil, named_types)
           target_def = instantiated
           @def_free_types[target_def] = free_types unless free_types.empty?
         end
@@ -8781,8 +8878,20 @@ pub class MainVisitor < TypeNodeHost
       return nil if arg_type.nil?
       arg_types << arg_type.as(Type)
     end
+    named_types : Array(NamedArgumentType)? = nil
+    if written = node.named_args
+      collected = [] of NamedArgumentType
+      written.each do |named|
+        named_type = child_type(named.value)
+        return nil if named_type.nil?
+        collected << NamedArgumentType.new(named.name, named_type.as(Type))
+      end
+      named_types = collected
+    elsif definition.double_splat
+      named_types = [] of NamedArgumentType
+    end
     ts = type_node_system(@program)
-    bound = FreeBindings.of_def(definition, arg_types, ts, generic.as(GenericClassType).type_vars)
+    bound = FreeBindings.of_def(definition, arg_types, ts, generic.as(GenericClassType).type_vars, named_types)
     return nil if bound.nil?
     # Hosted Type#restrict(Path) binds a type variable of an uninstantiated
     # generic from the block output (restrictions.cr:917-933, call.cr:1472-1493).
@@ -8869,20 +8978,60 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # A call-site splat (`f(*tuple)`): the hosted Splat takes its expression's type
-  # (main_visitor.cr:2177 `end_visit(Splat)`) and a tuple's element types are the call's
+  # A call-site splat (`f(*tuple)`) or double splat (`f(**named_tuple)`): the hosted Splat takes its expression's
+  # type (main_visitor.cr:2177 `end_visit(Splat)`) and a tuple's element types are the call's
   # argument types (call.cr:175-204 `lookup_matches_with_splat`). The call is resolved
   # with one `exp[i]` argument per element, the arguments hosted cleanup leaves
-  # (call.cr:1004-1022 `replace_splats`, cleanup_transformer.cr:799); `visit(Call)` puts
+  # (call.cr:1004-1022 `replace_splats`, cleanup_transformer.cr:799); a named tuple's entries are the call's
+  # named arguments, `exp[:name]`, before the written ones (call.cr:190-222). `visit(Call)` puts
   # the written arguments back, so the typed tree keeps the Splat, as hosted's does
   # before cleanup, and records the resolved ones for lowering in `call_arguments`.
   # False when the splat refuses the call.
   def expand_call_splats(node : Call) : Bool
-    return true unless node.args.any? { |arg| arg.is_a?(Splat) }
+    return true unless node.args.any? { |arg| arg.is_a?(Splat) || arg.is_a?(DoubleSplat) }
+    @written_arg_counts[node.object_id] = node.args.size
     expanded = [] of ASTNode
+    named_entries : Array(NamedArgument)? = nil
     node.args.each do |arg|
-      unless arg.is_a?(Splat)
+      unless arg.is_a?(Splat) || arg.is_a?(DoubleSplat)
         expanded << arg
+        next
+      end
+      if arg.is_a?(DoubleSplat)
+        @double_splat_calls.add(node.object_id)
+        exp = arg.as(DoubleSplat).exp
+        exp.accept(self)
+        splat_type = child_type(exp)
+        if splat_type.nil?
+          untyped(node, "the double splat argument was not typed")
+          return false
+        end
+        set_type(arg, splat_type.as(Type))
+        if splat_type.is_a?(NamedTupleInstanceType)
+          entries = named_entries
+          if entries.nil?
+            entries = [] of NamedArgument
+            named_entries = entries
+          end
+          splat_type.as(NamedTupleInstanceType).entries.each do |entry|
+            if entries.any? { |named| named.name == entry.name }
+              refuse_call(node, "duplicate key: #{entry.name}")
+              return false
+            end
+            sym = SymbolLiteral.new(entry.name)
+            set_type(sym, @program.symbol_type)
+            @program.add_symbol(entry.name)
+            synthesized = NamedArgument.new(entry.name, Call.new(exp, "[]", sym).at(arg)).at(arg).as(NamedArgument)
+            @double_splat_entries.add(synthesized.object_id)
+            entries << synthesized
+          end
+        elsif splat_type.is_a?(UnionType)
+          refuse_call(node, "double splatting a union #{splat_type.full_name} is not yet supported")
+          return false
+        else
+          refuse_call(node, "argument to double splat must be a named tuple, not #{splat_type.full_name}")
+          return false
+        end
         next
       end
       exp = arg.as(Splat).exp
@@ -8909,8 +9058,75 @@ pub class MainVisitor < TypeNodeHost
         return false
       end
     end
+    # Hosted call.cr:212-222: the written named arguments follow the double splat's entries, and a name given twice
+    # is refused.
+    if entries = named_entries
+      if written_named = node.named_args
+        written_named.each do |named|
+          if entries.any? { |other| other.name == named.name }
+            refuse_call(node, "duplicate key: #{named.name}")
+            return false
+          end
+          entries << named
+        end
+      end
+      node.named_args = entries.empty? ? nil : entries
+    end
     node.args = expanded
     true
+  end
+
+  # Hosted main_visitor.cr:1690-1710, call_needs_splat_expansion?: a splat or double splat whose expression is not a
+  # variable is evaluated once, before the call, so the call is typed as `temp = exp; call(*temp)`.
+  def call_needs_splat_expansion?(node : Call) : Bool
+    node.args.each do |arg|
+      exp : ASTNode
+      if arg.is_a?(Splat)
+        exp = arg.as(Splat).exp
+      elsif arg.is_a?(DoubleSplat)
+        exp = arg.as(DoubleSplat).exp
+      else
+        next
+      end
+      return true unless exp.is_a?(Var) || exp.is_a?(InstanceVar) || exp.is_a?(ClassVar) || exp.is_a?(Global)
+    end
+    false
+  end
+
+  # Hosted main_visitor.cr:1712-1750, replace_call_splats: each such expression is assigned to a temporary first,
+  # in argument order, and a copy of the call reads the temporaries.
+  def replace_call_splats(node : Call) : Bool
+    expanded = @expansions[node]?
+    if expanded.nil?
+      copy = node.clone.as(Call)
+      exps = [] of ASTNode
+      copy.args.each do |arg|
+        exp : ASTNode
+        if arg.is_a?(Splat)
+          exp = arg.as(Splat).exp
+        elsif arg.is_a?(DoubleSplat)
+          exp = arg.as(DoubleSplat).exp
+        else
+          next
+        end
+        next if exp.is_a?(Var) || exp.is_a?(InstanceVar) || exp.is_a?(ClassVar) || exp.is_a?(Global)
+        temp_name = @program.normalizer.new_temp_var_name(arg)
+        exps << Assign.new(Var.new(temp_name).at(arg), exp).at(arg)
+        if arg.is_a?(Splat)
+          arg.as(Splat).exp = Var.new(temp_name).at(arg)
+        else
+          arg.as(DoubleSplat).exp = Var.new(temp_name).at(arg)
+        end
+      end
+      exps << copy
+      expanded = Expressions.new(exps).at(copy)
+      @expansions[node] = expanded
+    end
+    expanded.as(ASTNode).accept(self)
+    if et = child_type(expanded.as(ASTNode))
+      set_type(node, et)
+    end
+    false
   end
 
   # The call being resolved, for `collect_scope_defs`: two imports supplying its name are
@@ -8920,10 +9136,12 @@ pub class MainVisitor < TypeNodeHost
     saved = @clash_call
     @clash_call = node
     written = node.args
+    written_named = node.named_args
     result = visit_call(node)
     unless node.args.object_id == written.object_id
       @call_arguments[node] = node.args if @call_arguments[node]?.nil?
       node.args = written
+      node.named_args = written_named
     end
     @clash_call = saved
     result
@@ -8937,6 +9155,7 @@ pub class MainVisitor < TypeNodeHost
     if expand_macro(node)
       return false
     end
+    return replace_call_splats(node) if call_needs_splat_expansion?(node)
     note_rebind_all if node.block || node.block_arg
 
     saved_call_ntf = @needs_type_filters
@@ -9132,7 +9351,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
-    infer_class_vars = node.named_args.nil? && node.block_arg.nil?
+    infer_class_vars = node.block_arg.nil?
     # A call on a virtual receiver whose subclasses include a generic class neither typed over its instances made
     # later nor raised over at the probe that types it first (an abstract base's generic subclass): note the generic
     # classes, so a refusal here defers and compile retries with their instances made first (LateInstances).
@@ -9248,7 +9467,7 @@ pub class MainVisitor < TypeNodeHost
       refuse(node, "not ported: a receiverless call in a with ... yield block that the scope answers only with autocast, written where self is #{rec_type.full_name} (hosted call.cr:155-165 asks the block's own scope first, without autocast)")
       return nil
     end
-    infer = node.named_args.nil? && node.block_arg.nil?
+    infer = node.block_arg.nil?
     own = lookup_call_arms(rec_type, rec_type, node.name, node.args, node, ArmWalk::Parents, infer, true, false)
     !own.cover_all?
   end
@@ -9257,7 +9476,7 @@ pub class MainVisitor < TypeNodeHost
   # partial match does not count: hosted's lookup then has no match and falls back (call.cr:294). A virtual scope's
   # subtypes count too (hosted `owner.lookup_matches` on the virtual type): the expansion then dispatches over them.
   def with_scope_covers?(node : Call, ws : Type, autocast : Bool) : Bool
-    infer = node.named_args.nil? && node.block_arg.nil?
+    infer = node.block_arg.nil?
     lookup_in = ws.is_a?(VirtualType) ? ws.as(VirtualType).base_type : ws
     found = lookup_call_arms(lookup_in, ws, node.name, node.args, node, ArmWalk::Parents, infer, false, autocast)
     return true if found.cover_all?
@@ -9661,7 +9880,7 @@ pub class MainVisitor < TypeNodeHost
         # Hosted semantic Def#clone_without_location keeps previous (semantic/ast.cr:246-247), which a default-argument
         # expansion does not have: enclosing_def in a proc literal reads it from the instance.
         instantiated_def.previous = target_def.previous
-        defaults_bind_splat(original_def, instantiated_def, supplied_args)
+        defaults_bind_splat(original_def, instantiated_def, supplied_args, node)
         @program.copy_def_owner(target_def, instantiated_def)
         if lookup = @super_lookups[node]?
           @super_owners[instantiated_def] = lookup
@@ -9983,7 +10202,7 @@ pub class MainVisitor < TypeNodeHost
     current = type_of?(node)
     return false if current.nil?
     existing = @call_dispatch_targets[node]? || [] of DispatchTarget
-    arms = receiver_dispatch_arms(node, receiver, node.named_args.nil? && node.block_arg.nil?)
+    arms = receiver_dispatch_arms(node, receiver, node.block_arg.nil?)
     return false if arms.nil?
     missing : Type? = nil
     arms.as(Array(Match)).each do |arm|
@@ -10092,10 +10311,12 @@ pub class MainVisitor < TypeNodeHost
     end
     scope = @scope || @program
     target_def = previous
-    match = previous_def_match(node, scope, previous)
+    match = signature_match(node, scope, previous)
     if match
       @matched_call_args[node] = match_bound_types(match)
-    elsif node.named_args
+    elsif node.named_args || @double_splat_calls.includes?(node.object_id)
+      # An empty double-splat expansion leaves `named_args` nil; the signature match above already refused the
+      # restricted-double-splat shape, so it must not fall through to the pinned lookup.
       refuse_call(node, "not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)")
       return false
     else
@@ -10122,9 +10343,9 @@ pub class MainVisitor < TypeNodeHost
     end
   end
 
-  # Hosted lookup_previous_def_matches (call.cr:1123-1130): the call's signature, named arguments included, matched
+  # Hosted lookup_previous_def_matches and lookup_super_matches (call.cr:1066-1141): the call's signature, named arguments included, matched
   # against the previous def alone, with that def's free variables. Nil when it does not match.
-  def previous_def_match(node : Call, scope : Type, previous : Def) : Match?
+  def signature_match(node : Call, scope : Type, previous : Def) : Match?
     arg_types = [] of Type
     node.args.each do |arg|
       found = child_type(arg)
@@ -10224,6 +10445,13 @@ pub class MainVisitor < TypeNodeHost
     if @literal_def && current.nil?
       return refuse_call(node, "not ported: super inside a proc literal written outside a def (hosted lookup_super_matches reads the owner of the literal's def)")
     end
+    if node.block || node.block_arg
+      return refuse_call(node, "not ported: super with a block (hosted call.cr lookup_super_matches, lookup_first_def with the block)")
+    end
+    # Hosted enclosing_def (call.cr:1071) is the written def, not the expansion typed for a call with named
+    # arguments (`f:k`).
+    current = @current_def
+    current = current.origin || current unless current.nil?
     return refuse_call(node, "can't use 'super' outside method") if current.nil?
     owner : Type? = @program.def_owner(current)
     if @literal_def
@@ -10321,6 +10549,12 @@ pub class MainVisitor < TypeNodeHost
     else
       collect_candidate_defs(lookup_in, name, candidates, Set(String).new)
     end
+    # A double splat that expands to no entries leaves `named_args` nil, but the call still carries the named
+    # signature the splat stood for: a restricted parent double splat needs an entry (method_lookup.cr:441-445),
+    # which only the signature match enforces.
+    if node.named_args || @double_splat_calls.includes?(node.object_id)
+      return super_named_target(node, scope.as(Type), candidates, lookup_in)
+    end
     dispatch_arg = false
     node.args.each do |arg|
       if arg_type = child_type(arg)
@@ -10344,6 +10578,63 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     lookup_method_matching(lookup_in, name, node.args, node, candidates)
+  end
+
+  # Hosted lookup_super_matches (call.cr:1066-1107) types the call's signature, named arguments included, over the
+  # overloads the parent holds. The one that accepts it is the target; several are an argument dispatch, which super
+  # does not port (hosted codegen/call.cr:473-475).
+  def super_named_target(node : Call, scope : Type, candidates : Array(Def), lookup_in : Type) : Def?
+    found : Match? = nil
+    found_owner : ModuleType? = nil
+    candidates.each do |definition|
+      next unless CallMatch.yields?(definition) == !node.block.nil?
+      match = signature_match(node, scope, definition)
+      next if match.nil?
+      # The nearest ancestor with a def that accepts the call answers it; two of its own overloads are an argument
+      # dispatch.
+      if found
+        this_owner = @program.def_owner(definition)
+        break if this_owner.nil? || found_owner.nil? || this_owner.object_id != found_owner.object_id
+        return refuse_call(node, "not ported: super with named arguments that several overloads accept (hosted codegen/call.cr:473-475)")
+      end
+      found = match
+      found_owner = @program.def_owner(definition)
+    end
+    if found.nil?
+      if candidates.empty?
+        return refuse_call(node, "not ported: super with named arguments the parent's overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)")
+      end
+      return refuse_call(node, super_no_match_message(node, candidates, lookup_in))
+    end
+    @matched_call_args[node] = match_bound_types(found.as(Match))
+    found.as(Match).definition
+  end
+
+  # Hosted raise_matches_not_found for a super no parent overload accepts (call.cr lookup_super_matches): the named
+  # reason when every candidate fails for one named cause, else the wrong number, else no overload matches, each
+  # with the parent overloads listed.
+  def super_no_match_message(node : Call, candidates : Array(Def), lookup_in : Type) : String
+    owner = @program.def_owner(candidates.first) || lookup_in
+    method_disp = format_method_display_name(owner, candidates.first.name)
+    overload_lines = candidates.map do |definition|
+      " - #{format_overload_signature(@program.def_owner(definition) || lookup_in, definition)}"
+    end
+    overloads_str = "Overloads are:\n#{overload_lines.join("\n")}"
+    objects = @written_arg_counts[node.object_id]? || node.args.size
+    if reason = CallError.named_arguments_message(candidates, node.args.size, call_named_types(node), written_named_types(node), objects)
+      return "#{reason}\n\n#{overloads_str}"
+    end
+    raw_named = node.named_args
+    if (raw_named.nil? || raw_named.empty?)
+      if wrong = CallError.wrong_number_for(method_disp, node.args.size, candidates, candidates.size)
+        return "#{wrong}\n\n#{overloads_str}"
+      end
+    end
+    arg_types_strs = [] of String
+    node.args.each do |arg|
+      arg_types_strs << (type_of?(arg) || arg).to_s
+    end
+    "#{no_overload_head(node, method_disp, arg_types_strs)}\n\n#{overloads_str}"
   end
 
   def instantiate_call_target(node : Call, rec_type : Type, instance_owner : Type, original_def : Def, trait_receiver : Bool) : Bool
@@ -10380,7 +10671,7 @@ pub class MainVisitor < TypeNodeHost
       else
         instantiated_def = target_def.clone
         instantiated_def.origin = original_def
-        defaults_bind_splat(original_def, instantiated_def, node.args)
+        defaults_bind_splat(original_def, instantiated_def, node.args, node)
         instantiated_def.previous = target_def.previous
         @program.copy_def_owner(target_def, instantiated_def)
         @program.forget_private_def_scope(instantiated_def) if program_instance

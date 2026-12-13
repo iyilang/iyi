@@ -970,16 +970,27 @@ end
 # Runtime IDs for scalar representations, including nullable and polymorphic pointers.
 def nonmixed_type_id_of_value(low : Lowerer, value : Value, rt : Type) : Value
   if rt.is_a?(NilableType)
-    is_null = low.builder.icmp(IntPredicate::EQ, value, low.builder.const_null_pointer)
-    nil_id = type_id_value(low, low.analysed.program.nil_type)
-    # Hosted type_id(type.not_nil_type) removes its indirection: `GB | Nil` answers GB's including union's id.
-    other_id = type_id_value(low, TypeIndirection.remove_indirection(rt.as(NilableType).not_nil_type))
-    return low.builder.select(is_null, nil_id, other_id)
+    inner = TypeIndirection.remove_indirection(rt.as(NilableType).not_nil_type)
+    # A union (or virtual) inside the nilable: its values carry different header ids, so the static
+    # type_id(inner) matches no dispatch arm (unreachable, rc=132: 2274-co-v2d, `pb(i).as?(GB)` widened
+    # over GB's instances). Read the header, as hosted's NilableReferenceUnionType branch does.
+    unless inner.is_a?(UnionType) || inner.is_a?(VirtualType)
+      is_null = low.builder.icmp(IntPredicate::EQ, value, low.builder.const_null_pointer)
+      nil_id = type_id_value(low, low.analysed.program.nil_type)
+      # Hosted type_id(type.not_nil_type) removes its indirection: `GB | Nil` answers GB's including union's id.
+      other_id = type_id_value(low, inner)
+      return low.builder.select(is_null, nil_id, other_id)
+    end
+    # Hosted's NilableType arm still asks type_id(not_nil_type), numbering the including union on demand
+    # before whatever is asked next (Class in pipeline_generic_match). Number it here too, then fall
+    # through to the header reading below; a virtual inner is refused by hosted's type_id and unreachable
+    # through union_of, so it takes no number.
+    low.type_ids.type_id(inner) if inner.is_a?(UnionType)
   end
   if rt.is_a?(ReferenceUnionType) || rt.is_a?(VirtualType)
     return object_type_id(low, value)
   end
-  if rt.is_a?(NilableReferenceUnionType)
+  if rt.is_a?(NilableReferenceUnionType) || rt.is_a?(NilableType)
     nil_block = low.new_block("nil")
     not_nil_block = low.new_block("not_nil")
     is_null = low.builder.icmp(IntPredicate::EQ, value, low.builder.const_null_pointer)

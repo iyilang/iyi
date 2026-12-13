@@ -359,7 +359,20 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   end
 
   if node.obj.nil? && node.super? && low.current_context.vars["self"]?.nil?
-    pending_visit_node("super with no instance self (hosted call.cr:30: a super call's owner is the scope)")
+    # A class method's super has no instance self either: hosted passes no self to a non-generic metaclass
+    # call, and the class-owner path below lowers it when the target def is a class method. Any other super
+    # without a self keeps the refusal.
+    ct = low.current_context.type
+    target = low.analysed.target_def?(node)
+    target_owner : Type? = nil
+    if target
+      target_owner = low.analysed.program.def_owner(target)
+    end
+    class_method_super = !ct.nil? && target_owner.is_a?(MetaclassType) &&
+                         ((ct.is_a?(NonGenericClassType) && !ct.as(NonGenericClassType).struct?) || (ct.is_a?(GenericClassType) && !ct.as(GenericClassType).struct?))
+    unless class_method_super
+      pending_visit_node("super with no instance self (hosted call.cr:30: a super call's owner is the scope)")
+    end
   end
   # This call is a struct receiver whose callee takes its address (struct_address): an inlined getter or `self` body
   # answers with the address hosted's inlined body leaves. Nothing this call lowers is that receiver.
@@ -727,8 +740,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   elsif context_type = low.current_context.type
     runtime_type = TypeIndirection.remove_indirection(context_type)
   end
-  if node.super? || node.previous_def?
-    pending_visit_node("super or previous_def dispatched over #{runtime_type.full_name}")
+  if node.previous_def?
+    pending_visit_node("previous_def dispatched over #{runtime_type.full_name}")
   end
   arguments = call_args(low, node)
   receiver_dynamic = runtime_type.is_a?(UnionType) || runtime_type.is_a?(VirtualType)
@@ -862,7 +875,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         unit_call = defining.is_a?(ModuleType) && defining.as(ModuleType).iyi_unit
       end
     end
-    unless unit_call || arm.receiver.is_a?(SemanticProgram)
+    # A super call always matches its object's type (hosted codegen_dispatch, call.cr:473-475): no comparison is made.
+    unless unit_call || arm.receiver.is_a?(SemanticProgram) || node.super?
       matches = match_type_id(low, runtime_type, arm.receiver, tid)
     end
     params = arm.arg_types || arg_types

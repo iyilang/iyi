@@ -417,3 +417,27 @@ compiling the program again (`ClosuredHints`, `Compiler#compile`). Still open:
   about 5-10% of the compile time of a program that needs no second run; skip defs with no captured variable assigned
   again.
 - A `{% puts %}` in the program prints once per run.
+
+### A generic class method's `super` is typed once, at the free variable (a hosted bug; the port matches it)
+
+`class B(T) < A(T)` with a class method that calls `super`, where A's class method mentions `T` in its body (here interpolating it): hosted types the super target once, during B(T)'s definition probe, with T free, and reuses that one instance for every B(Int32), B(String), ...
+
+```iyi
+class A(T)
+  def self.make
+    puts "A.make #{T}"
+    1
+  end
+end
+class B(T) < A(T)
+  def self.make
+    super + 1
+  end
+end
+puts B(Int32).make
+puts B(String).make
+```
+
+- Hosted prints `A.make T` twice: the shared free-T instance's interpolation reads the type variable's own name. The instance-method analogue (the same bodies as instance methods) prints `A Int32` / `A String` in both compilers, so the reuse is specific to a metaclass owner's super target keying.
+- The port currently matches hosted on this shape: at head `2fed51857` it prints `A.make T` twice as well, verified on this program and its variants in the super-generic review. The per-instance target instantiation (hosted types the target once at the free variable, not per instance) is a hosted keying detail, copied nowhere; no output is wrong and no divergence remains.
+- To fix in hosted first: key a super target reached from a metaclass owner by the call's instance (as an instance owner's super already is); the port would then need to follow. Until then this shape stays out of the built fixtures (no fixture asserts the hosted output).

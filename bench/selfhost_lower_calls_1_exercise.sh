@@ -102,13 +102,6 @@ super_refusal_checks() {
     return 1
   fi
   grep -Fq "there is no previous definition of 'size'" "$WORK/previous_def.err" || return 1
-
-  fixture="$REPO/bench/fixtures/lowcallwait_super_argument_dispatch.iyi"
-  if "$driver" emit "$(native_path "$fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/super_args.out" 2> "$WORK/super_args.err"; then
-    echo "  super argument dispatch: port unexpectedly accepted"
-    return 1
-  fi
-  grep -Fq 'not ported: super with an argument dispatch (hosted codegen/call.cr:473-475)' "$WORK/super_args.err" || return 1
 }
 if ! super_refusal_checks "$WORK/port$EXE"; then
   echo "  super refusal checks failed"
@@ -1261,7 +1254,7 @@ else
   prove_mutation "virtual receivers skip subtype groups" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if receiver.is_a?(VirtualType)' '    if false' -- lower_calls_check "^no overload matches 'Answer\\+#code' with type $" lowcall_block_cached_writes src/compiler/semantic/main_visitor.iyi || status=1
   prove_mutation "super uses dynamic scope instead of lexical owner" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    super_ancestors(owner_module, parents)' '    super_ancestors(self_base.as(ModuleType), parents)' -- super_check || status=1
+    '      super_ancestors(owner, parents)' '      super_ancestors(self_base, parents)' -- super_check || status=1
   prove_mutation "super recursion key loses defining owner" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      key = key + "^#{owner.full_name}"' '      key = "#{rec_type.full_name}##{target_def.name}(#{parts.join(",")})"' -- super_check || status=1
   prove_mutation "super symbol loses recorded owner" "$REPO/src/compiler/lower/fun.iyi" \
@@ -1274,8 +1267,37 @@ else
     '          node.has_parentheses = true' '          nil' -- super_check || status=1
   prove_mutation "super types its body with static self" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    instantiate_call_target(node, scope, scope, target_def, false)' '    instantiate_call_target(node, @program.def_owner(target_def).as(Type), @program.def_owner(target_def).as(Type), target_def, false)' -- super_check || status=1
-  prove_mutation "super permits argument dispatch" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      if arms.matches.size > 1' '      if false' -- super_check || status=1
+  # A super whose argument several of the parent's overloads answer dispatches over them (hosted codegen/call.cr:473-475):
+  # without the dispatch the one overload lookup_method_matching picks is refused for the union, as a plain call's would be.
+  prove_mutation "super with an argument dispatch is not a dispatch" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if arms.matches.size > 1' '      if false' -- lower_calls_check "^expected argument #1 to 'Base#m' to be Int32, not \\(Int32 \\| String\\)\$" lowcall_super_argument_dispatch src/compiler/semantic/main_visitor.iyi || status=1
+  # The dispatch arm is typed with the call's own self, whose def is the parent's: without it the def is typed for the
+  # ancestor it was found in.
+  prove_mutation "a super dispatch arm is typed with the ancestor, not the call's self" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if node.super?
+      ut = @scope.as(Type)' '    if false
+      ut = @scope.as(Type)' -- lower_calls_check || status=1
+  # A super arm needs no comparison of the receiver's type id with the arm's owner (hosted codegen_dispatch, call.cr:473-475).
+  prove_mutation "a super dispatch arm compares the receiver's type id" "$REPO/src/compiler/lower/call.iyi" \
+    ' || node.super?
+      matches = match_type_id' '
+      matches = match_type_id' -- lower_calls_check || status=1
+  # A def written in a generic class is walked from the scope's ancestors after the instance of that class
+  # (hosted call.cr:1095-1103), a module's after the module (1085-1094).
+  prove_mutation "a generic class's super is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    'owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType) ||' 'owner.is_a?(GenericModuleType) ||' -- lower_calls_check "^not ported: super in a method of (Leaf|Child) \\(hosted call\\.cr lookup_super_matches: only a class or module owner is ported\\)\$" "" src/compiler/semantic/main_visitor.iyi || status=1
+  prove_mutation "super in a generic class or module walks every ancestor of the scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        ancestors.each_with_index { |ancestor, i| parents << ancestor if i > at }' '        parents = ancestors' -- lower_calls_check || status=1
+  prove_mutation "super in a module walks from the module itself" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    'parents << ancestor if i > at' 'parents << ancestor if i >= at' -- lower_calls_check || status=1
+  prove_mutation "a generic module instance among the ancestors has no parents" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    parents = if owner.is_a?(GenericInstanceType)
+                owner.as(GenericInstanceType).parents' '    parents = if owner.is_a?(GenericClassInstanceType)
+                owner.as(GenericClassInstanceType).parents' -- lower_calls_check || status=1
+  prove_mutation "a generic module instance among the ancestors declares no defs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if ancestor.is_a?(GenericInstanceType)
+      generic = ancestor.as(GenericInstanceType).generic_type' '    if ancestor.is_a?(GenericClassInstanceType)
+      generic = ancestor.as(GenericClassInstanceType).generic_type' -- lower_calls_check "^not ported: super through the generic ancestor Inner\\(Int32\\) \\(hosted call\\.cr lookup_super_matches, lookup_first_def\\)\$" lowcall_super_module_owner src/compiler/semantic/main_visitor.iyi || status=1
   prove_mutation "an expansion call dispatches on self" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if node.expansion && node.obj.nil?' '    if false' -- super_check || status=1
   # The lowering no longer refuses previous_def (it is typed and lowered as a call); a super refused at lowering is

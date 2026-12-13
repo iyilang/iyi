@@ -788,6 +788,8 @@ pub class MainVisitor < TypeNodeHost
   # reached (that ancestor, call.cr:1697). Shared with a fun body's visitor.
   property super_lookups : NodeMap(Type) = NodeMap(Type).new
   property super_owners : NodeMap(Type) = NodeMap(Type).new
+  # The overloads a `super` with a dispatching argument matched, left by super_target_def for visit_super.
+  @super_arms : Array(Match)? = nil
   # Every finished instantiation by its key (see def_instance_key). Shared with a fun body's visitor.
   property def_instances : Hash(String, DefInstance)
   # Per-concrete-type initializers, shared by every visitor typing this program.
@@ -9580,6 +9582,10 @@ pub class MainVisitor < TypeNodeHost
     target_def = arm.definition
     original_def = target_def
     ut = arm.owner
+    # A `super` arm is typed with the call's own self; the ancestor it was found in is only the def's owner.
+    if node.super?
+      ut = @scope.as(Type)
+    end
     bound_types = match_bound_types(arm)
     @matched_call_args[node] = bound_types
     union_instance_owner : Type = ut
@@ -9589,6 +9595,10 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     dkey = def_instance_key(target_def, union_instance_owner, node)
+    # As instantiate_call_target keys the def a `super` reached.
+    if @super_lookups.has_key?(node) && (key = dkey)
+      dkey = "#{key}|super"
+    end
     expanded = call_expansion(node, target_def)
     if expanded.nil?
       @matched_call_args.delete(node)
@@ -9629,6 +9639,9 @@ pub class MainVisitor < TypeNodeHost
         instantiated_def.previous = target_def.previous
         defaults_bind_splat(original_def, instantiated_def, supplied_args)
         @program.copy_def_owner(target_def, instantiated_def)
+        if lookup = @super_lookups[node]?
+          @super_owners[instantiated_def] = lookup
+        end
       end
       @call_target_defs[node] = instantiated_def
       ret_t = type_method_body(instantiated_def, union_instance_owner, arguments, node.block, node, dkey, node)
@@ -10008,9 +10021,15 @@ pub class MainVisitor < TypeNodeHost
 
   # Hosted super starts at the lexical def owner, but retains the call's dynamic self.
   def visit_super(node : Call) : Bool
+    @super_arms = nil
     target_def = super_target_def(node)
     return false if target_def.nil?
     scope = @scope.as(Type)
+    # An argument that several of the parent's overloads answer dispatches over them (hosted codegen/call.cr:473-475).
+    if arms = @super_arms
+      @super_arms = nil
+      return dispatch_call(node, arms)
+    end
     instantiate_call_target(node, scope, scope, target_def, false)
   end
 
@@ -10123,8 +10142,8 @@ pub class MainVisitor < TypeNodeHost
   # The ancestors `super` searches, nearest first. A generic class instance among them (`class K < P(Int32)`) is
   # followed by its own parents, read at its arguments.
   def super_ancestors(owner : Type, result : Array(Type)) : Nil
-    parents = if owner.is_a?(GenericClassInstanceType)
-                owner.as(GenericClassInstanceType).parents
+    parents = if owner.is_a?(GenericInstanceType)
+                owner.as(GenericInstanceType).parents
               elsif owner.is_a?(ModuleType)
                 owner.as(ModuleType).parents
               else
@@ -10140,8 +10159,8 @@ pub class MainVisitor < TypeNodeHost
   # GenericClassInstanceType delegates its defs). Nil for any other ancestor that is not a module type.
   def super_declaring(ancestor : Type) : ModuleType?
     return ancestor.as(ModuleType) if ancestor.is_a?(ModuleType)
-    if ancestor.is_a?(GenericClassInstanceType)
-      generic = ancestor.as(GenericClassInstanceType).generic_type
+    if ancestor.is_a?(GenericInstanceType)
+      generic = ancestor.as(GenericInstanceType).generic_type
       return generic.as(ModuleType) if generic.is_a?(ModuleType)
     end
     nil
@@ -10158,12 +10177,21 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Whether *inst* is a class instance type a metaclass owner's `super` may walk from (a struct's, an enum's or
+  # a module's metaclass keeps the refusal by name in super_target_def).
+  def super_meta_instance?(inst : Type) : Bool
+    return !inst.as(NonGenericClassType).struct? if inst.is_a?(NonGenericClassType)
+    if inst.is_a?(GenericClassInstanceType)
+      generic = inst.as(GenericClassInstanceType).generic_type
+      return generic.is_a?(GenericClassType) && !generic.as(GenericClassType).struct?
+    end
+    return !inst.as(GenericClassType).struct? if inst.is_a?(GenericClassType)
+    false
+  end
+
   def super_target_def(node : Call) : Def?
     scope = @scope
     return refuse_call(node, "there's no superclass in this scope") if scope.nil? || scope.is_a?(SemanticProgram)
-    if node.block_arg
-      return refuse_call(node, "not ported: super with a block argument (hosted call.cr lookup_super_matches, lookup_first_def with the block)")
-    end
     # Hosted enclosing_def (call.cr:1143-1155), as visit_previous_def reads it. Outside a literal it is the written
     # def, whose owner is the type that defines it. Inside a proc literal or a captured block it is the def as typed,
     # whose owner (call.cr:621, 1697) is the receiver it was looked up on, or the ancestor a `super` found it in: for
@@ -10179,16 +10207,71 @@ pub class MainVisitor < TypeNodeHost
       owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
     end
     return refuse_call(node, "not ported: super in #{current.name}, whose defining type is not recorded") if owner.nil?
-    unless owner.is_a?(NonGenericClassType)
-      return refuse_call(node, "not ported: super in a method of #{owner.full_name} (hosted call.cr lookup_super_matches: only a non-generic class owner is ported)")
+    # A class method's owner is its metaclass, and a virtual metaclass reads through its base type's metaclass:
+    # the walk below is then the metaclass's own parents (B.class -> A.class -> ...), whose defs are the class
+    # methods (hosted lookup_super_matches' else arm). A module included in the class is not walked, as hosted's
+    # metaclass ancestors do not hold it.
+    if owner.is_a?(VirtualMetaclassType)
+      vbase = owner.as(VirtualMetaclassType).instance_type.base_type
+      if vbase.is_a?(ModuleType)
+        owner = vbase.as(ModuleType).metaclass
+      elsif vbase.is_a?(GenericClassInstanceType)
+        owner = vbase.as(GenericClassInstanceType).metaclass
+      end
     end
+    # Hosted lookup_super_matches (call.cr:1073-1118) reads `enclosing_def.owner`: the type that wrote the def, or in a
+    # literal the receiver or ancestor its typed def has. A class that wrote it walks its own ancestors, `class K(T)`
+    # included (the instance is the scope); a module, or a generic class, walks the scope's ancestors that come after it.
     self_base = scope.is_a?(VirtualType) ? scope.as(VirtualType).base_type : scope
-    unless self_base.is_a?(NonGenericClassType)
-      return refuse_call(node, "not ported: super with the self #{scope.full_name} (hosted call.cr lookup_super_matches: only a non-generic class self is ported)")
+    walk_scope = false
+    if owner.is_a?(NonGenericClassType) || owner.is_a?(GenericClassInstanceType)
+      walk_scope = false
+    elsif owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType) || (owner.is_a?(NonGenericModuleType) && !owner.is_a?(SemanticProgram) && !owner.is_a?(FileModule) && !owner.is_a?(LibType))
+      walk_scope = true
+    elsif owner.is_a?(MetaclassType) && super_meta_instance?(owner.as(MetaclassType).instance_type)
+      walk_scope = false
+    else
+      return refuse_call(node, "not ported: super in a method of #{owner.full_name} (hosted call.cr lookup_super_matches: only a class or module owner is ported)")
     end
-    owner_module = owner.as(ModuleType)
+    self_ok = false
+    if self_base.is_a?(VirtualMetaclassType)
+      self_ok = super_meta_instance?(self_base.as(VirtualMetaclassType).instance_type.base_type)
+    elsif self_base.is_a?(MetaclassType)
+      self_ok = super_meta_instance?(self_base.as(MetaclassType).instance_type)
+    else
+      self_ok = self_base.is_a?(NonGenericClassType) || self_base.is_a?(GenericClassInstanceType)
+    end
+    unless self_ok
+      return refuse_call(node, "not ported: super with the self #{scope.full_name} (hosted call.cr lookup_super_matches: only a class self is ported)")
+    end
     parents = [] of Type
-    super_ancestors(owner_module, parents)
+    if walk_scope
+      # `when NonGenericModuleType`, `GenericModuleType` and `GenericType` (call.cr:1085-1103): the scope's ancestors
+      # after the owner, or after the instance of the generic that wrote the def. A generic class that is not among
+      # the ancestors (the scope is its own instance) walks them all; a module that is not is hosted's `index!`.
+      ancestors = [] of Type
+      super_ancestors(self_base, ancestors)
+      at = -1
+      ancestors.each_with_index do |ancestor, i|
+        next if at >= 0
+        if ancestor.is_a?(GenericInstanceType)
+          at = i if ancestor.as(GenericInstanceType).generic_type.object_id == owner.object_id
+        elsif ancestor.object_id == owner.object_id
+          at = i
+        end
+      end
+      if at < 0
+        if owner.is_a?(GenericClassType)
+          parents = ancestors
+        else
+          return refuse_call(node, "not ported: super in a method of #{owner.full_name}, which is not an ancestor of #{scope.full_name} (hosted call.cr lookup_super_matches: index!)")
+        end
+      else
+        ancestors.each_with_index { |ancestor, i| parents << ancestor if i > at }
+      end
+    else
+      super_ancestors(owner, parents)
+    end
     return refuse_call(node, "there's no superclass in this scope") if parents.empty?
     lookup_in = parents.last
     parents.each do |parent|
@@ -10218,13 +10301,21 @@ pub class MainVisitor < TypeNodeHost
         dispatch_arg = true if expanded.is_a?(UnionType) || expanded.is_a?(VirtualType)
       end
     end
+    @super_lookups[node] = lookup_in
     if dispatch_arg
-      arms = lookup_call_arms(lookup_in, scope.as(Type), current.name, node.args, node, ArmWalk::Parents)
+      arms = lookup_call_arms(lookup_in, lookup_in, current.name, node.args, node, ArmWalk::Parents)
+      unless arms.cover_all?
+        if message = arms.error
+          return refuse_call(node, message)
+        end
+        refuse_uncovered(node, lookup_in, current.name, node.args)
+        return nil
+      end
       if arms.matches.size > 1
-        return refuse_call(node, "not ported: super with an argument dispatch (hosted codegen/call.cr:473-475)")
+        @super_arms = arms.matches
+        return arms.matches[0].definition
       end
     end
-    @super_lookups[node] = lookup_in
     lookup_method_matching(lookup_in, current.name, node.args, node, candidates)
   end
 

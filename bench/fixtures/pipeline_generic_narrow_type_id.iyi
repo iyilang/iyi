@@ -6,13 +6,17 @@
 # instead would print different ids than hosted's. Refused by name at the dispatch (2274-co-v2d).
 class Base
 end
+
 class GB(T) < Base
 end
+
 class GD(T) < GB(T)
 end
+
 def pb(i : Int32) : Base
   i == 0 ? Base.new : (i == 1 ? GB(Int32).new : GD(String).new)
 end
+
 3.times do |i|
   g = pb(i).as?(GB)
   puts g.crystal_type_id

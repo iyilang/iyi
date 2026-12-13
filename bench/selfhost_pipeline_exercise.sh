@@ -2191,9 +2191,11 @@ prove_mutation "a free StaticArray size refuses the call, not just its def" \
   '    MatchAttempt.new(nil, message, true)' '    MatchAttempt.new(nil, message, false)' -- \
   refuses_with_mutation_check pipeline_static_array_size_refused "$STATIC_SIZE_REFUSED" || status=1
 # The same refusal for the other spellings of the restriction: a global path, nested in a generic argument, a
-# union member, and through an alias. Each is built by hosted and refused by the port with the same sentence.
+# union member, through an alias, and nested past the old walk depth. Each is built by hosted and refused by
+# the port with the same sentence.
 for kin in pipeline_static_array_size_refused_global pipeline_static_array_size_refused_nested \
-           pipeline_static_array_size_refused_union pipeline_static_array_size_refused_alias; do
+           pipeline_static_array_size_refused_union pipeline_static_array_size_refused_alias \
+           pipeline_static_array_size_refused_deep; do
   if ! "$IYI" build -o "$WORK_NATIVE/$kin.hosted$EXE" \
        "$REPO_NATIVE/bench/fixtures/$kin.iyi" > "$WORK/$kin.hosted" 2>&1; then
     echo "  FAIL: hosted did not build $kin"
@@ -2210,6 +2212,13 @@ for kin in pipeline_static_array_size_refused_global pipeline_static_array_size_
     '    MatchAttempt.new(nil, message, true)' '    MatchAttempt.new(nil, message, false)' -- \
     refuses_with_mutation_check "$kin" "$STATIC_SIZE_REFUSED" || status=1
 done
+# The deep spelling's refusal comes from the walk reaching the StaticArray: lowering the written-nesting
+# budget back under the fixture's nesting (and reporting exhaustion as no-hit, the old silent shape) builds
+# the fixture and lets the Object overload answer, so the mutation is decisive for the depth, not just the guard.
+prove_mutation "a lowered nesting budget leaves a deeply nested free size to the Object overload" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    return "" if depth > 512 || alias_depth > 128' '    return nil if depth > 4 || alias_depth > 128' -- \
+  refuses_with_mutation_check pipeline_static_array_size_refused_deep "$STATIC_SIZE_REFUSED" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

@@ -995,6 +995,7 @@ bench/fixtures/pipeline_overload_equivalent.iyi
 bench/fixtures/pipeline_refusal_origin.iyi
 bench/fixtures/pipeline_static_array_size_refused.iyi
 bench/fixtures/pipeline_static_array_size_refused_alias.iyi
+bench/fixtures/pipeline_static_array_size_refused_deep.iyi
 bench/fixtures/pipeline_static_array_size_refused_global.iyi
 bench/fixtures/pipeline_static_array_size_refused_nested.iyi
 bench/fixtures/pipeline_static_array_size_refused_union.iyi

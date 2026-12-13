@@ -359,7 +359,7 @@ end
 - `TopLevelVisitor#derive_named_tuple_name` still prints unquoted NamedTuple keys (hosted quotes a key that needs it).
   Unreachable today: the parser rejects the type syntax that names such a key.
 
-### Two calls that reach a private type's path and still build (the port accepts what hosted refuses; open)
+### Two calls that reach a private type's path and still build (closed by small-groups-2: both refuse as hosted does)
 
 Hosted raises `private constant A::Inn referenced` as soon as a call's restriction evaluates a path to a private type
 (restrictions.cr 923-975), and it does not try the next overload. The port does the same (`CallMatch.restriction_failure`,
@@ -393,4 +393,8 @@ end
 - g12, a generic restriction against a subclass of one of its instances: `CallMatch.evaluates_restriction?` answers
   true for a `Generic` only when the argument is itself an instance of that generic, where hosted's restrict walks the
   argument's parents to the instance (`MyArr < Array(Int32)`) and evaluates the type arguments there. Fix: answer true
-  when the argument or one of its ancestors is an instance of the written generic.
+  when hosted's restrict reaches the path: it evaluates the written type arguments left to right at each instance it
+  walks to and stops at the first mismatch, and its walk skips non-generic module parents, so an instance reached only
+  through one is never restricted against (`CallMatch.restrict_sim`, `generic_candidates`, semantic/match.iyi;
+  `bench/fixtures/pipeline_private_generic_prefix_mismatch.iyi`,
+  `bench/fixtures/pipeline_private_generic_nongeneric_module.iyi` build as hosted builds them).

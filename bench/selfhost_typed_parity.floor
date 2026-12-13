@@ -241,7 +241,7 @@ src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342
 src/compiler/tools/bind.iyi 76
 src/compiler/tools/compile.iyi 15
-src/compiler/tools/compile_native.iyi 52
+src/compiler/tools/compile_native.iyi 54
 src/compiler/tools/format.iyi 9
 # file shrank: the duplicate visit(Metaclass) the train5 merge kept went (oracle 354 -> 353, one matched node); the 41 unmatched nodes are unchanged; this row was 313 while the file held more
 src/compiler/tools/formatter.iyi 314

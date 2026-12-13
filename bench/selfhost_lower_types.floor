@@ -6,6 +6,7 @@ src/compiler/backend/llvm/emit.iyi 4
 src/compiler/backend/llvm/import.iyi 0
 src/compiler/backend/llvm/translate.iyi 2
 src/compiler/backend/native.iyi 3
+src/compiler/collector_growth.iyi 2
 src/compiler/command/daemon.iyi 5
 src/compiler/command/driver.iyi 7
 src/compiler/command/execute.iyi 2

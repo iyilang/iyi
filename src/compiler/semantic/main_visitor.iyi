@@ -10298,9 +10298,12 @@ pub class MainVisitor < TypeNodeHost
     end
     return refuse_call(node, "there's no superclass in this scope") if parents.empty?
     lookup_in = parents.last
-    # Hosted enclosing_def is the typing visitor's untyped_def (call.cr:702, 1143-1155): the written def, so a
-    # default-argument expansion (`initialize:encoding`, from `Doc.new(encoding: x)`) looks up `initialize`.
-    name = (current.origin || current).name
+    # Hosted enclosing_def outside a literal is the typing visitor's untyped_def (call.cr:702, 1143-1155): the
+    # written def, so a default-argument expansion (`initialize:encoding`, from `Doc.new(encoding: x)`) looks
+    # up `initialize`. Inside a literal it is the def as typed (call.cr:621, 1143-1146), whose name keeps the
+    # expansion's suffix: a `super` in a proc of a def typed for a named-argument call looks up `m:k`, finds no
+    # parent def by that name, and is refused `undefined method 'm:k' for Object` as hosted is.
+    name = @literal_def ? current.name : (current.origin || current).name
     parents.each do |parent|
       declaring = super_declaring(parent)
       if declaring.nil?

@@ -1,0 +1,18 @@
+# The control for bodies_super_proc_named_expansion.iyi: the same proc-literal `super`, in a def with no
+# named argument, whose typed name is plain `m`, so the super reaches TcSupProcPlainA#m and prints 11 on
+# both compilers. (A def with a named argument is typed `m:k` however the call supplies it, hosted and
+# port alike, so the expansion fixture's control cannot keep the named argument.)
+class TcSupProcPlainA
+  def m(a : Int32) : Int32
+    a * 10 + 1
+  end
+end
+
+class TcSupProcPlainB < TcSupProcPlainA
+  def m(a : Int32) : Int32
+    f = -> { super(a) }
+    f.call
+  end
+end
+
+puts TcSupProcPlainB.new.m(1)

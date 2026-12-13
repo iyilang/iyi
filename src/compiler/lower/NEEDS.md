@@ -455,3 +455,31 @@ puts B(String).make
   its typed-body walk matches only 2. The refusal is loud (bodies_3 asserts it by name); the
   body-mode divergence is recorded here and in the floor comment so the fall is tracked, not
   silent. Closing it means porting default expansion for double-splat defs in `call_expansion`.
+
+### Panic frame line: `std_unit_exercise` (corpus classification note, benign)
+
+- `bench/std_unit_exercise.iyi`'s `Unit#panic` check raises `a task of a Unit panicked, as it was meant
+  to` in a spawned task; the program catches it as `Panicked` and runs to the same four stdout lines and
+  exit 0 on both compilers. The single stderr line that differs is the panic frame's source line:
+  hosted prints the raise's line (`std_unit_exercise.iyi:148`), the port prints line 113, the line of the
+  preceding sibling def `parks`.
+- Verdict (T11Sweep `2127-std-std_unit_exercise`, SILENT-STDERR): the same panic, the same message, the
+  same stdout and exit code; only the frame-line attribution differs. Classify panic-frame line-only
+  stderr diffs of this shape as benign in corpus sweeps; no code change is made for it here. A sweep
+  reading a different message, stdout or exit code for the same program is a real divergence, not this row.
+
+### Super in a proc literal of a named-argument expansion (`m:k`)
+
+- Hosted `enclosing_def` (call.cr:1143-1146) inside a proc literal is the fun_literal_context: the def as
+  typed (main_visitor.cr:1457). A def with a named argument `k` is typed under its expansion name `m:k`
+  (default_arguments.cr:116, however the call supplied `k`), so a `super` in its proc looks up `m:k`, no
+  parent declares it, and the walk falls to Object: `undefined method 'm:k' for Object`. Outside a literal
+  the enclosing def is the written def (untyped_def, call.cr:702), so a direct `super` in such an expansion
+  looks up `m` and runs.
+- The port's `super_target_def` read `(current.origin || current).name` unconditionally (6f0831178),
+  which unwrapped the literal case to the written def and accepted `f = -> { super(a) }` in a
+  named-argument call (T11Sweep `3151-cfr-p_s23_named_args_block`: head printed 2911/3211 where hosted and
+  base refuse). It now reads the typed def's name inside a literal and the origin name outside one, as
+  `visit_previous_def` already did. Fixtures `bodies_super_proc_named_expansion` (refused by both, bodies_3
+  TYPECHECK_ROWS) and `bodies_super_proc_named_plain` (the same proc super in a def without a named
+  argument: built by both, prints 11), with a decisive mutation proof on the name line.

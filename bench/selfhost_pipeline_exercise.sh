@@ -2786,7 +2786,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_std_tail "undefined constant File::Info" || status=1
   prove_mutation "super in a default-argument expansion looks up the written def's name" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    name = (current.origin || current).name' '    name = current.name' -- \
+    '    name = @literal_def ? current.name : (current.origin || current).name' '    name = current.name' -- \
     builds_mutation_check pipeline_std_tail "undefined method 'initialize:encoding'" || status=1
   prove_mutation "a receiverless call with no scope is on the current type's metaclass" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \

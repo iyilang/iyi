@@ -1,0 +1,20 @@
+# The while-loop twin of cond_reset: a conditional bare assignment outside `initialize`
+# builds and runs as hosted's does.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+class Holder
+  @b : Box(Int32)
+  def initialize(b0 : Box(Int32))
+    @b = b0
+  end
+  def reset(b : Box) : String
+    while false
+      @b = b
+    end
+    "ok"
+  end
+end
+puts Holder.new(Box(Int32).new).reset(Box(Int32).new)

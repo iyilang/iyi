@@ -24,6 +24,22 @@
   The artifact carries it in a section of its own (`.iyimod` format v66, so
   v65 artifacts are rebuilt) outside every hash, so editing an overview
   rebuilds no dependent.
+- **A call through a value typed by a plain or generic module dispatches over
+  the types that include it, in the self-hosted compiler as in the hosted
+  one.** `xs = [] of Speak; xs << Dog.new; xs.each { |s| puts s.say }` printed
+  the module's own word (`?`) where each includer answers with its own; it
+  now prints the includer's, for classes, structs, generic classes and
+  modules that include the module, late includers included. A bare generic
+  written as a variable's type or in a declared union is refused by name,
+  as the hosted compiler refuses it.
+
+- **A module diamond no longer makes the self-hosted compiler exponential.**
+  When each level of a chain of modules includes the level before it through
+  two paths, the ancestor, subtype, includer and instance-variable walks
+  re-asked per path and took minutes on a 24-level diamond; they now keep a
+  seen set (and merge instance variables once per walk), so the same diamond
+  builds in about a second, with the same answers as before. The hosted
+  compiler shares the exponential shape.
 
 - **`Int64` counts and answers parity, and `String#split` takes a string.**
   `3_i64.times { |i| ... }` yields `Int64`s and `odd?` and `even?` answer as

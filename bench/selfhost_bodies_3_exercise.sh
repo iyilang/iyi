@@ -462,8 +462,8 @@ visibility_late_subclass() {
   visibility_allowed "$VISIBILITY_LATE_SUBCLASS" "$VISIBILITY_LATE_SUBCLASS_OUTPUT"
 }
 body_prove prove_mutation "a recalculated call keeps the scope it was written in" "$MAIN_VISITOR" \
-  '          if recalculate_subclass_call(site.call, receiver, trait_type, site.caller)' \
-  '          if recalculate_subclass_call(site.call, receiver, trait_type, caller_scope)' -- visibility_late_subclass || status=1
+  '          if recalculate_subclass_call(site.call, receiver, module_type, site.caller)' \
+  '          if recalculate_subclass_call(site.call, receiver, module_type, caller_scope)' -- visibility_late_subclass || status=1
 body_prove prove_mutation "a block written outside a def is typed in its writer's scope" "$MAIN_VISITOR" \
   '      @scope = owner.scope' \
   '      @scope = owner.scope || @scope' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1

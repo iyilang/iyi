@@ -34,13 +34,13 @@ check_cover || exit 1
 status=0
 COVER="$REPO/src/compiler/semantic/cover.iyi"
 prove_mutation 'alias cover follows the aliased type' "$COVER" \
-  '      append(type.as(AliasType).process_value, result)' '      result << type' -- check_cover || status=1
+  '      append(type.as(AliasType).process_value, result, visited)' '      result << type' -- check_cover || status=1
 prove_mutation 'union cover includes each member' "$COVER" \
-  '      type.as(UnionType).union_types.each { |member| append(member, result) }' '      result << type' -- check_cover || status=1
+  '      type.as(UnionType).union_types.each { |member| append(member, result, visited) }' '      result << type' -- check_cover || status=1
 prove_mutation 'abstract virtual cover descends into subclasses' "$COVER" \
   '      if base.abstract?' '      if false' -- check_cover || status=1
 prove_mutation 'module cover expands its includers' "$COVER" \
-  '      type.as(NonGenericModuleType).including_types.each { |member| append(member, result) }' '      result << type' -- check_cover || status=1
+  '      type.as(NonGenericModuleType).including_types.each { |member| append(member, result, visited) }' '      result << type' -- check_cover || status=1
 prove_mutation 'trait cover expands its implementers' "$COVER" \
-  '      type.as(TraitType).including_types.each { |member| append(member, result) }' '      result << type' -- check_cover || status=1
+  '      type.as(TraitType).including_types.each { |member| append(member, result, visited) }' '      result << type' -- check_cover || status=1
 exit "$status"

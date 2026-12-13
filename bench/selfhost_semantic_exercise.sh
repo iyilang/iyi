@@ -1726,8 +1726,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # An included module is among the ancestors a path macro is found in (sem_err_included_path_macro,
 # pathmacro_included_in_def): looked up only through superclasses, `Host.mm` names no macro.
 prove_mutation "a path macro is not looked up in included modules" "$SEM" \
-  "        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)" \
-  "        found = parent.is_a?(ClassType) ? parent.as(ModuleType).lookup_path_macro_in_scope?(call) : nil" \
+  "        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call, seen)" \
+  "        found = parent.is_a?(ClassType) ? parent.as(ModuleType).lookup_path_macro_in_scope?(call, seen) : nil" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

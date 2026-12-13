@@ -1,0 +1,20 @@
+# The mirror orientation: concrete in the then branch, bare in the else branch. Hosted
+# infers the undeclared ivar's type from the concrete assignment and builds.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+class Holder
+  def initialize(b : Box, c : Box(Int32))
+    if true
+      @b = c
+    else
+      @b = b
+    end
+  end
+  def talk : String
+    "ok"
+  end
+end
+puts Holder.new(Box(Int32).new, Box(Int32).new).talk

@@ -8,28 +8,39 @@ import compiler/semantic/match::{CallSignature, Match}
 # positions participate in the cartesian product; unrestricted positions are
 # covered by every arm.
 pub class CallCover
+  # A module already expanded on this walk is not expanded again (visited), as in
+  # TypeIntersect.add_including_types: an includer graph with diamonds would
+  # otherwise append a shared module's includers once per path to it.
   def self.append(type : Type, result : Array(Type)) : Nil
+    append(type, result, [] of UInt64)
+  end
+
+  private def self.append(type : Type, result : Array(Type), visited : Array(UInt64)) : Nil
     if type.is_a?(AliasType)
-      append(type.as(AliasType).process_value, result)
+      append(type.as(AliasType).process_value, result, visited)
     elsif type.is_a?(VirtualMetaclassType)
-      append(type.as(VirtualMetaclassType).instance_type, result)
+      append(type.as(VirtualMetaclassType).instance_type, result, visited)
     elsif type.is_a?(UnionType)
-      type.as(UnionType).union_types.each { |member| append(member, result) }
+      type.as(UnionType).union_types.each { |member| append(member, result, visited) }
     elsif type.is_a?(VirtualType)
       base = type.as(VirtualType).base_type
       if base.abstract?
         if base.is_a?(ClassType)
-          base.as(ClassType).subclasses.each { |sub| append(TypeQueries.virtual_type(sub), result) }
+          base.as(ClassType).subclasses.each { |sub| append(TypeQueries.virtual_type(sub), result, visited) }
         elsif base.is_a?(GenericClassInstanceType)
-          base.as(GenericClassInstanceType).subclasses.each { |sub| append(TypeQueries.virtual_type(sub), result) }
+          base.as(GenericClassInstanceType).subclasses.each { |sub| append(TypeQueries.virtual_type(sub), result, visited) }
         end
       else
         result << base
       end
     elsif type.is_a?(NonGenericModuleType) && !type.as(NonGenericModuleType).including_types.empty?
-      type.as(NonGenericModuleType).including_types.each { |member| append(member, result) }
+      return nil if visited.includes?(type.object_id)
+      visited << type.object_id
+      type.as(NonGenericModuleType).including_types.each { |member| append(member, result, visited) }
     elsif type.is_a?(TraitType) && !type.as(TraitType).including_types.empty?
-      type.as(TraitType).including_types.each { |member| append(member, result) }
+      return nil if visited.includes?(type.object_id)
+      visited << type.object_id
+      type.as(TraitType).including_types.each { |member| append(member, result, visited) }
     else
       result << type
     end

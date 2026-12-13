@@ -1,0 +1,20 @@
+# An `@b : Box` initialize argument whose field the body declares `Box(Int32)` builds and
+# runs, as hosted's does.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  @b : Box(Int32)
+
+  def initialize(@b : Box)
+  end
+
+  def talk : String
+    @b.val
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

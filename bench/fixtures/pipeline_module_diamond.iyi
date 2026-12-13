@@ -1,0 +1,173 @@
+# A call through a value typed by an abstract module (`run(m : M0)`) over a diamond of modules: each
+# level includes both modules of the level below, and four leaves include the top pair. The ancestries
+# number ~29 types, but the paths through them number 2^12: a walk with no visited set (the abstract-def
+# subtype walk, the `new` ancestry walks, `has_def?`, the instance-variable tables) re-asks a shared
+# type once per path and takes minutes where this takes a second, in bodies and in lowering alike.
+# Hosted shares that shape (its own walks re-ask per path: 12 levels take it ~10 s, 14 over two minutes),
+# so the fixture stops at 12 levels, where hosted still answers and both compilers agree: each leaf
+# answers with its own word through the diamond.
+module M0
+  abstract def say : Int32
+end
+
+module A1
+  include M0
+end
+
+module B1
+  include M0
+end
+
+module A2
+  include A1
+  include B1
+end
+
+module B2
+  include A1
+  include B1
+end
+
+module A3
+  include A2
+  include B2
+end
+
+module B3
+  include A2
+  include B2
+end
+
+module A4
+  include A3
+  include B3
+end
+
+module B4
+  include A3
+  include B3
+end
+
+module A5
+  include A4
+  include B4
+end
+
+module B5
+  include A4
+  include B4
+end
+
+module A6
+  include A5
+  include B5
+end
+
+module B6
+  include A5
+  include B5
+end
+
+module A7
+  include A6
+  include B6
+end
+
+module B7
+  include A6
+  include B6
+end
+
+module A8
+  include A7
+  include B7
+end
+
+module B8
+  include A7
+  include B7
+end
+
+module A9
+  include A8
+  include B8
+end
+
+module B9
+  include A8
+  include B8
+end
+
+module A10
+  include A9
+  include B9
+end
+
+module B10
+  include A9
+  include B9
+end
+
+module A11
+  include A10
+  include B10
+end
+
+module B11
+  include A10
+  include B10
+end
+
+module A12
+  include A11
+  include B11
+end
+
+module B12
+  include A11
+  include B11
+end
+
+class Leaf1
+  include A12
+  include B12
+
+  def say : Int32
+    1
+  end
+end
+
+class Leaf2
+  include A12
+  include B12
+
+  def say : Int32
+    2
+  end
+end
+
+class Leaf3
+  include A12
+  include B12
+
+  def say : Int32
+    3
+  end
+end
+
+class Leaf4
+  include A12
+  include B12
+
+  def say : Int32
+    4
+  end
+end
+
+def run(m : M0)
+  m.say
+end
+
+raise "wrong module diamond dispatch" unless run(Leaf2.new) == 2
+raise "wrong module diamond dispatch" unless run(Leaf1.new) == 1
+puts run(Leaf2.new)

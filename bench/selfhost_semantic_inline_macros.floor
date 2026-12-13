@@ -126,7 +126,7 @@ src/compiler/lower/program.iyi 53
 # file shrank: the file holds 4 declarations and every one agrees; this row was 9 while the file held more
 src/compiler/lower/symbols.iyi 5
 src/compiler/lower/type_id.iyi 25
-src/compiler/lower/typer.iyi 44
+src/compiler/lower/typer.iyi 46
 src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 38
@@ -209,7 +209,7 @@ src/compiler/semantic/call_nodes.iyi 4
 src/compiler/semantic/cleanup.iyi 7
 src/compiler/semantic/closured_hints.iyi 33
 src/compiler/semantic/closures.iyi 142
-src/compiler/semantic/cover.iyi 6
+src/compiler/semantic/cover.iyi 7
 src/compiler/semantic/default_arguments.iyi 17
 src/compiler/semantic/definition_typing.iyi 27
 src/compiler/semantic/exhaustiveness.iyi 80
@@ -224,7 +224,7 @@ src/compiler/semantic/main_visitor.iyi 824
 src/compiler/semantic/match.iyi 72
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 32
-src/compiler/semantic/new.iyi 17
+src/compiler/semantic/new.iyi 20
 src/compiler/semantic/normalizer.iyi 64
 src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 56
@@ -265,11 +265,11 @@ src/compiler/tools/obj_macho.iyi 12
 src/compiler/tools/parse.iyi 5
 src/compiler/tools/typed_dump.iyi 22
 src/compiler/types.iyi 1
-src/compiler/types/filtering.iyi 6
+src/compiler/types/filtering.iyi 7
 src/compiler/types/filters.iyi 14
-src/compiler/types/indirection.iyi 7
-src/compiler/types/instances.iyi 13
-src/compiler/types/intersect.iyi 19
+src/compiler/types/indirection.iyi 8
+src/compiler/types/instances.iyi 15
+src/compiler/types/intersect.iyi 21
 src/compiler/types/lookup.iyi 36
 src/compiler/types/merge.iyi 24
 src/compiler/types/rendering.iyi 9

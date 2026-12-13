@@ -1,0 +1,22 @@
+# A bare assignment only in `else`, with an empty `when`: the declared field can be Nil on
+# the when path, so hosted refuses with "must be Box(Int32), not Nil".
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+class Holder
+  @b : Box(Int32)
+  def initialize(b : Box, c : Int32)
+    case c
+    when 1
+      "x"
+    else
+      @b = b
+    end
+  end
+  def talk : String
+    @b.val
+  end
+end
+puts Holder.new(Box(Int32).new, 1).talk

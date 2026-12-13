@@ -1232,7 +1232,7 @@ prove_mutation "a macro called on a type's path is not expanded" "$REPO/src/comp
   '    elsif obj.is_a?(Path)' '    elsif false' -- fixture_mutant_check lowconst_path_macro \
   src/compiler/semantic/main_visitor.iyi "^undefined method '(mac|inc)' for (Foo|Sub)\\.class\$" || status=1
 prove_mutation "a macro called on a type's path is not looked up in its ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)' '        found = nil' -- fixture_mutant_check lowconst_path_macro \
+  '        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call, seen)' '        found = nil' -- fixture_mutant_check lowconst_path_macro \
   src/compiler/semantic/main_visitor.iyi "^undefined method 'inc' for Sub\\.class\$" || status=1
 # The mutant expands Other.inc as Base's macro, which the probe of `def self.inc(n : Int32) : Int32` meets in the main
 # pass: hosted's "must be defined before this point" (semantic_visitor.cr:2117-2122).
@@ -1297,11 +1297,12 @@ prove_mutation "a cloned call forgets that its allocate names the generic class"
 # A receiverless macro in a class method and in a virtual scope (lowconst_scope_macro): from a metaclass the macros
 # looked up are the instance type's and its ancestors' (Admin.more reaches User's `mine` and Tagged's `tag`, a module
 # User includes, which the metaclass's own ancestors do not hold), and a virtual scope (User+, where `inst` is typed for
-# the subclasses too) is looked up as its base type.
+# the subclasses too) is looked up as its base type. The metaclass's own macros hold neither `mine` (User's macro, on
+# User's metaclass) nor `tag`, so the first mutant stops at `mine`, the call Admin.more makes first.
 prove_mutation "a class method's receiverless macro is looked up in the metaclass's own macros" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    found = instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)' \
   '    found = lookup_call_macro_in_scope?(call)' -- fixture_mutant_check lowconst_scope_macro \
-  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'tag' for Admin\\.class\$" || status=1
+  src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'mine' for Admin\\.class\$" || status=1
 prove_mutation "a virtual scope's receiverless macro is not looked up in its base type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      lookup_type = lookup_type.as(VirtualType).base_type if lookup_type.is_a?(VirtualType)' '      nil' -- fixture_mutant_check lowconst_scope_macro \
   src/compiler/semantic/main_visitor.iyi "^undefined local variable or method 'mine' for User\\+\$" || status=1

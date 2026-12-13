@@ -1,0 +1,22 @@
+# Case form of diff_string: bare in `when`, concrete String in `else`. Hosted infers the
+# ivar's type from the concrete assignment and refuses the bare value against it
+# ("must be String, not Box(Int32)").
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+class Holder
+  def initialize(b : Box, s : String, cn : Int32)
+    case cn
+    when 1
+      @b = b
+    else
+      @b = s
+    end
+  end
+  def talk : String
+    "ok"
+  end
+end
+puts Holder.new(Box(Int32).new, "str", 1).talk

@@ -42,6 +42,13 @@ bench/std_gc_exercise.iyi	passes
 bench/std_hpack_exercise.iyi	passes
 bench/std_hpke_exercise.iyi	passes
 bench/std_html_exercise.iyi	passes
+bench/std_http3_client_exercise.iyi	passes	without the generated test certificates
+bench/std_http3_exercise.iyi	passes	without the generated test certificates
+bench/std_http3_frame_exercise.iyi	passes
+bench/std_http3_lifecycle_exercise.iyi	passes	without the generated test certificates
+bench/std_http3_server_exercise.iyi	passes	without the generated test certificates
+bench/std_http3_session_exercise.iyi	passes
+bench/std_http3_shutdown_exercise.iyi	passes	without the generated test certificates
 bench/std_http_exercise.iyi	passes
 bench/std_http_proxy_exercise.iyi	passes
 bench/std_http_seams_exercise.iyi	passes

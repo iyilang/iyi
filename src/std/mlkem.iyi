@@ -1,3 +1,57 @@
+# ML-KEM-768 (FIPS 203), a post-quantum key-encapsulation mechanism: one
+# side publishes a key, the other sends a ciphertext that carries a fresh
+# 32-byte secret only the key's owner can recover.
+#
+# ```iyi
+# import std/mlkem::{MlKem768, MlKem768PrivateKey}
+#
+# # In a program: 64 and 32 bytes from `Random::Secure.random_bytes`.
+# alice = MlKem768PrivateKey.from_seed(Array(UInt8).new(64, 1_u8))
+# alice.encapsulation_key.size # => 1184
+#
+# sent = MlKem768.encapsulate(alice.encapsulation_key, Array(UInt8).new(32, 2_u8))
+# ciphertext, bob_secret = sent.as({Array(UInt8), Array(UInt8)})
+# ciphertext.size                             # => 1088
+# alice.decapsulate(ciphertext) == bob_secret # => true
+# ```
+#
+# The names to reach for:
+#
+# * `MlKem768PrivateKey.from_seed`: a key pair from 64 random bytes;
+#   `encapsulation_key` is the public half (1,184 bytes) to send.
+# * `MlKem768.encapsulate`: a 1,088-byte ciphertext and the 32-byte shared
+#   secret, for a peer's encapsulation key and 32 random bytes.
+# * `decapsulate`: the shared secret back from a ciphertext.
+# * `decapsulation_key` and `MlKem768PrivateKey.from_bytes`: the private
+#   key stored (2,400 bytes) and read back, checked.
+# * `MlKemError`: what a key or ciphertext from outside of the wrong size
+#   or shape answers.
+#
+# The caller brings every random byte: the 64-byte seed of a key pair and
+# the 32 bytes of each encapsulation, from `Random::Secure`. Never reuse
+# the 32 bytes of an encapsulation: they decide the secret. Keys,
+# ciphertexts and randomness are a `String`, whose bytes are taken, or an
+# `Array(UInt8)`; what comes back is an `Array(UInt8)`.
+#
+# How it fails: an encapsulation key that is not 1,184 bytes or fails FIPS
+# 203's modulus check, a decapsulation key that is not 2,400 bytes or fails
+# its hash check, and a ciphertext that is not 1,088 bytes are each an
+# `MlKemError`. A ciphertext of the right size always decapsulates: a
+# forged or damaged one gives a pseudorandom secret that does not match
+# the sender's (FIPS 203's implicit rejection), so the mismatch shows up
+# when the secret is used, as with a wrong key. A seed that is not 64
+# bytes or randomness that is not 32 panics.
+#
+# Constant time: nothing branches on a secret and no memory address
+# depends on one, decapsulation's choice between the real and the
+# rejection secret included. ML-KEM is new; in protocols it is usually
+# combined with X25519 (std/curve25519) so that the result is as strong
+# as the stronger of the two, as std/hpke and TLS's hybrid groups do.
+@[Unsafe("keys and ciphertexts are read through raw byte pointers by the lattice arithmetic, for speed")]
+module std/mlkem
+
+# Header notes from before the reference was written for callers:
+#
 # ML-KEM-768 (FIPS 203), the module-lattice key-encapsulation mechanism,
 # written in iyi.
 #
@@ -100,9 +154,6 @@
 # assembly showed before the mask went through the barrier, at the |t|
 # above. bench/std_mlkem_exercise.sh reads the assembly for it.
 
-@[Unsafe("keys and ciphertexts are read through raw byte pointers by the lattice arithmetic, for speed")]
-module std/mlkem
-
 import std/digest::{SHA3_256, SHA3_512, SHAKE128, SHAKE256, ValueBarrier}
 import std/lazy::{Lazy}
 
@@ -111,15 +162,18 @@ import std/lazy::{Lazy}
 pub struct MlKemError
   getter message : String
 
+  # An error carrying *message*, the sentence saying what is wrong.
   def initialize(@message : String)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for MlKemError
+  # The sentence saying what is wrong.
   def message : String
     @message
   end
@@ -136,7 +190,15 @@ pub struct MlKem768
   # The ciphertext for *encapsulation_key* and the 32-byte shared secret it
   # carries, FIPS 203 Algorithm 17 from the 32 random bytes *randomness*
   # (m), or an `MlKemError`: a key that is not 1,184 bytes or fails the
-  # modulus check of section 7.2.
+  # modulus check of section 7.2. Panics if *randomness* is not 32 bytes.
+  # The same key and randomness always give the same answer, so the
+  # randomness must be fresh for every call.
+  #
+  # ```iyi
+  # import std/mlkem::{MlKem768, MlKemError}
+  #
+  # MlKem768.encapsulate("short key", Array(UInt8).new(32, 0_u8)).is_a?(MlKemError) # => true
+  # ```
   def self.encapsulate(encapsulation_key : String | Array(UInt8), randomness : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | MlKemError
     mp, mn = MlKemBytes.of(randomness)
     raise "ML-KEM-768: the randomness of an encapsulation is 32 bytes, not #{mn}" unless mn == 32
@@ -166,11 +228,15 @@ pub struct MlKem768PrivateKey
   @h : Array(UInt8)
   @z : Array(UInt8)
 
+  # A key from parts already worked out together; it checks nothing. Make
+  # a key with `from_seed` or `from_bytes`.
   def initialize(@encapsulation_key : Array(UInt8), @s : Pointer(UInt32), @t : Pointer(UInt32), @a : Pointer(UInt32), @h : Array(UInt8), @z : Array(UInt8))
   end
 
   # The key pair of *seed*, d then z, 32 bytes each: FIPS 203 Algorithm 16
-  # (ML-KEM.KeyGen_internal) over Algorithm 13 (K-PKE.KeyGen).
+  # (ML-KEM.KeyGen_internal) over Algorithm 13 (K-PKE.KeyGen). The same
+  # seed always gives the same key, so the seed is as secret as the key.
+  # Panics if *seed* is not 64 bytes.
   def self.from_seed(seed : String | Array(UInt8)) : MlKem768PrivateKey
     sp, n = MlKemBytes.of(seed)
     raise "ML-KEM-768: a seed is 64 bytes (d, then z), not #{n}" unless n == 64
@@ -213,6 +279,15 @@ pub struct MlKem768PrivateKey
   # s, the encapsulation key, H of it, z), or an `MlKemError`: the wrong
   # size, or a stored H(ek) that is not the encapsulation key's hash (FIPS
   # 203 section 7.3).
+  #
+  # ```iyi
+  # import std/mlkem::{MlKem768PrivateKey, MlKemError}
+  #
+  # key = MlKem768PrivateKey.from_seed(Array(UInt8).new(64, 7_u8))
+  # copy = MlKem768PrivateKey.from_bytes(key.decapsulation_key).as(MlKem768PrivateKey)
+  # copy.encapsulation_key == key.encapsulation_key          # => true
+  # MlKem768PrivateKey.from_bytes("short").is_a?(MlKemError) # => true
+  # ```
   def self.from_bytes(bytes : String | Array(UInt8)) : MlKem768PrivateKey | MlKemError
     dk, n = MlKemBytes.of(bytes)
     return MlKemError.new("ML-KEM-768: a decapsulation key is 2400 bytes, not #{n}") unless n == MlKem768::DECAPSULATION_KEY_SIZE
@@ -249,17 +324,29 @@ pub struct MlKem768PrivateKey
     dk
   end
 
-  # The 32-byte shared secret *ciphertext* carries, FIPS 203 Algorithm 18,
-  # or an `MlKemError` for a ciphertext that is not 1,088 bytes. A
-  # ciphertext that does not re-encrypt to itself is answered with the
-  # implicit-rejection key J(z || c), chosen by a mask: the caller cannot
-  # tell the two apart, and neither can the time taken or the addresses
-  # read. Every byte of the answer is K-bar's xored with the mask's share
+  # Every byte of the answer is K-bar's xored with the mask's share
   # of K's difference from it, both loaded. The mask is 0xff or 0, and a
   # compiler that knows so may read only the key it keeps: a --release
   # build did, `cmovle` on the two arrays and one load through the winner,
   # which is the validity of the ciphertext in the address of a load. So
   # the mask is passed through `ValueBarrier` first.
+
+  # The 32-byte shared secret *ciphertext* carries, FIPS 203 Algorithm 18,
+  # or an `MlKemError` for a ciphertext that is not 1,088 bytes. A
+  # ciphertext that does not re-encrypt to itself is answered with the
+  # implicit-rejection key J(z || c), chosen by a mask: the caller cannot
+  # tell the two apart, and neither can the time taken or the addresses
+  # read.
+  #
+  # ```iyi
+  # import std/mlkem::{MlKem768, MlKem768PrivateKey}
+  #
+  # key = MlKem768PrivateKey.from_seed(Array(UInt8).new(64, 3_u8))
+  # ct, secret = MlKem768.encapsulate(key.encapsulation_key, Array(UInt8).new(32, 4_u8)).as({Array(UInt8), Array(UInt8)})
+  # key.decapsulate(ct) == secret # => true
+  # ct[0] = ct[0] ^ 1_u8
+  # key.decapsulate(ct) == secret # => false
+  # ```
   def decapsulate(ciphertext : String | Array(UInt8)) : Array(UInt8) | MlKemError
     c, n = MlKemBytes.of(ciphertext)
     return MlKemError.new("ML-KEM-768: a ciphertext is 1088 bytes, not #{n}") unless n == MlKem768::CIPHERTEXT_SIZE

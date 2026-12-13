@@ -1,0 +1,72 @@
+# Type names as hosted's Type#to_s spells them (types.cr to_s_with_options). A type variable read as a value is its
+# bound type's metaclass, devirtualized (main_visitor.cr visit(Path), check_type_in_type_args): `T.to_s` of a generic
+# instance, a tuple or a virtual type prints that type, and `T.new` makes one. A module's metaclass is `M:Module`
+# (MetaclassType#initialize), in a union and as a type argument. A named tuple key that is not a plain name is quoted
+# (Symbol.quote_for_named_argument). A def found on a virtual metaclass is named `*TnA+^Object::==` in the module. A
+# union of a virtual type in a type argument prints it devirtualized (`Array(TnK | Nil)`).
+# bench/selfhost_pipeline_exercise.sh requires the output hosted's build prints.
+module TnMod
+end
+
+class TnA
+end
+
+class TnB < TnA
+end
+
+class TnLeaf
+end
+
+class TnBase
+end
+
+class TnK < TnBase
+end
+
+class TnKk < TnK
+end
+
+class TnBox(T)
+  def initialize(@v : T)
+  end
+
+  def show : String
+    T.to_s
+  end
+end
+
+def tn_show(x : T) : String forall T
+  T.to_s
+end
+
+def tn_make(x : T) : T forall T
+  T.new
+end
+
+def tn_maybe(n : Int32) : TnBase?
+  return nil if n > 3
+  n > 1 ? TnK.new : TnKk.new
+end
+
+def tn_kind(i : Int32)
+  i == 0 ? TnA : TnB
+end
+
+puts tn_show(TnBox(Int32).new(1))
+puts tn_show([1, 2])
+puts tn_show({1, "a"})
+puts tn_show(1 > 0 ? TnB.new : TnA.new)
+puts tn_make([1]).size
+puts TnBox(Array(Int32)).new([1]).show
+k = 1 > 0 ? TnMod : TnLeaf
+puts k
+puts [k].class
+puts({k, 1}.class)
+puts [TnMod].class
+puts tn_kind(1) == TnA
+puts({"+": 1}.class)
+puts({"a b": 1, c: "s"}.class)
+puts [{"x-y": 2, "9z": 'c'}].class
+puts [tn_maybe(1)].class
+w = 1 == 1 ? TnK.new : (1 == 2 ? TnKk.new : 5)
+puts({w, 1}.class)

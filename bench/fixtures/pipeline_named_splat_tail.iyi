@@ -1,0 +1,23 @@
+# Parameters after a named splat take named arguments only: the positional arguments after the splat's prefix all go
+# to the splat, and a parameter after it is given by name or takes its default (hosted CallSignature#match).
+class Bare
+  def self.pick(*values : Int32, flag : Bool) : Int32
+    values.size + (flag ? 10 : 20)
+  end
+end
+
+def join(first : String, *rest, sep : String = ",", tail : Int32) : String
+  "#{first}#{sep}#{rest.size}#{tail}"
+end
+
+def count(*items, scale = 2) : Int32
+  items.size * scale
+end
+
+puts Bare.pick(4, flag: true)
+puts Bare.pick(4, 5, 6, flag: false)
+puts join("a", "b", "c", tail: 1)
+puts join("a", tail: 2, sep: "-")
+puts join("x", "y", sep: "+", tail: 3)
+puts count(1, "two", 3.0)
+puts count(1, scale: 5)

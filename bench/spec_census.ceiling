@@ -36,7 +36,7 @@ spec/compiler/iyi/tools/unreachable_spec.cr	2
 spec/compiler/iyi_derive_spec.cr	14
 spec/compiler/iyi_import_spec.cr	64
 spec/compiler/iyimod_section_bounds_spec.cr	2
-spec/compiler/iyimod_spec.cr	154
+spec/compiler/iyimod_spec.cr	157
 spec/compiler/lexer/lexer_spec.cr	1
 spec/compiler/macro/iyi_macro_provenance_spec.cr	5
 spec/compiler/macro/iyi_package_security_spec.cr	13

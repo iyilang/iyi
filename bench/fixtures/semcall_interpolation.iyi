@@ -14,7 +14,9 @@ end
 # error String.interpolation("a", 1, "b", true, 2)
 # call ProbeErr.pick("a")
 
-def boom(x : Int32, *ys, z : Int32) : Int32
+# The port refuses this def's restricted double splat by name before its arity; hosted finds it does not take one
+# argument, and the next def answers the call.
+def boom(x : Int32, y : Int32, **opts : **T) : Int32 forall T
   x
 end
 

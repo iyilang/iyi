@@ -1,0 +1,19 @@
+# A block parameter whose proc restriction takes an uninstantiated generic, `&blk : Box -> String`, in a def the body
+# only yields to. Hosted checks each input when it matches the call (call.cr match_block_arg,
+# MainVisitor.check_type_allowed_as_proc_argument) and refuses: "can't use Box as a Proc argument type yet, use a
+# more specific type". The port refuses it with the same sentence.
+class Box(T)
+end
+
+alias BI = Box(Int32)
+
+def f(a : Box, &blk : Box -> String) : String
+  "box:" + yield a
+end
+
+def f(a : BI, &blk : BI -> String) : String
+  "bi:" + yield a
+end
+
+puts f(Box(Int32).new) { |x| "x" }
+puts f(Box(String).new) { |x| "y" }

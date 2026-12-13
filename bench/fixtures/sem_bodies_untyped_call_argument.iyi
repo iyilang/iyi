@@ -10,7 +10,8 @@ class CensusDerived < CensusParent
   end
 
   def compute : Int32
-    fresh = super { |value| value }
+    blk = ->(value : Int32) { value }
+    fresh = super(&blk)
     self.consume(fresh)
     self.consume(value: fresh)
   end

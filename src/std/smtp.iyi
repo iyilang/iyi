@@ -1,3 +1,57 @@
+# Sends mail to an SMTP server (RFC 5321): connect with STARTTLS or TLS,
+# authenticate, and hand over what std/mail builds.
+#
+# ```iyi compile
+# import std/smtp::{SmtpClient, SmtpSecurity}
+# import std/mail::{Mail}
+#
+# msg = Mail::Message.new
+# msg.from = Mail::Address.new("ann@example.com", "Ann")
+# msg.to << Mail::Address.new("bob@example.org")
+# msg.subject = "Hello"
+# msg.date = Mail.date(1792224000_i64)
+# msg.text = "Hi Bob."
+#
+# smtp = SmtpClient.connect("mail.example.com", 587).or_panic # STARTTLS
+# smtp.auth("ann@example.com", "secret").or_panic
+# smtp.send(msg).or_panic
+# smtp.quit
+# ```
+#
+# The names to reach for:
+#
+# * `SmtpClient.connect`: a session, greeted and introduced with EHLO
+#   (HELO for an old server), under TLS as `SmtpSecurity` asks:
+#   `StartTls` (the default, port 587), `Tls` (port 465) or `Cleartext`.
+#   The server's certificate is checked against the host by std/tls.
+# * `SmtpClient#auth`: PLAIN, LOGIN or CRAM-MD5 (`SmtpAuth`), the first
+#   the server offers unless one is named. Without TLS the password is
+#   refused unless `cleartext_auth` is set.
+# * `SmtpClient#send`: a `Mail::Message` to its To, Cc and Bcc, Bcc left
+#   out of the text; or a sender, recipients and the message's bytes.
+# * `SmtpClient#quit`, `SmtpClient#close`.
+#
+# Sending uses SIZE, 8BITMIME and SMTPUTF8 where the server offers them,
+# and refuses before sending a message the server could not take. Every
+# recipient must be accepted: one refusal ends the transaction, so a
+# message goes to all its recipients or to none.
+#
+# How it fails: everything the network or the server does wrong is an
+# `SmtpError` value: a refused connection, a failed handshake, a server
+# that does not offer STARTTLS (or sends bytes after agreeing to it), a
+# reply with an unexpected code (its `code` and `reply` say which), a
+# reply that is malformed or too long, and a wait past `timeout_ms`
+# (five minutes by default; `timed_out?` says so). An error below SMTP
+# closes the connection. The caller's mistakes panic: a message with no
+# From, Date or recipients, an address with a line break or angle
+# bracket, a timeout below 1 ms.
+#
+# Not here: PIPELINING, CHUNKING and DSN; the message itself is built by
+# std/mail.
+
+@[Unsafe("commands and replies are checked by walking the bytes of their strings through a raw pointer")]
+module std/smtp
+
 # An SMTP client (RFC 5321) over std/socket and std/tls, written in iyi:
 # it hands a mail server what std/mail builds.
 #
@@ -67,9 +121,6 @@
 # bench/std_smtp_exercise.sh holds it to a server written in Python for
 # the purpose, over plain TCP, STARTTLS and TLS.
 
-@[Unsafe("commands and replies are checked by walking the bytes of their strings through a raw pointer")]
-module std/smtp
-
 import std/socket::{IyiSocket, SocketError}
 import std/tls::{TlsClient, TlsConfig, TlsError}
 import std/mail::{Mail}
@@ -80,13 +131,26 @@ import std/digest::{MD5}
 # What a session answered that it should not have, or could not do, as a
 # value. `code` is the reply's code, 0 when there was no reply to have
 # one; `reply` the reply's text, its lines joined with newlines.
+#
+# ```iyi
+# import std/smtp::{SmtpError}
+#
+# e = SmtpError.new("MAIL FROM:<a@b.org> was refused", 550, "no\nsuch user")
+# e.message                                      # => "SMTP: MAIL FROM:<a@b.org> was refused: 550 no / such user"
+# SmtpError.new("the connection closed").message # => "SMTP: the connection closed"
+# ```
 pub struct SmtpError
+  # What went wrong, in a sentence.
   getter reason : String
+  # The server's reply code, 0 when the failure was not a reply.
   getter code : Int32
+  # The reply's text, its lines joined with newlines; "" when none.
   getter reply : String
   @timed_out : Bool
   @cancelled : Bool
 
+  # An error saying *reason*, with the reply's *code* and *reply* text
+  # when a reply caused it.
   def initialize(@reason : String, @code : Int32 = 0, @reply : String = "", @timed_out : Bool = false, @cancelled : Bool = false)
   end
 
@@ -95,16 +159,20 @@ pub struct SmtpError
     @timed_out
   end
 
+  # Whether a connect, read or write was cancelled before it finished.
   def cancelled? : Bool
     @cancelled
   end
 
+  # The same as `message`.
   def to_s : String
     message
   end
 end
 
 impl Error for SmtpError
+  # `SMTP: ` and the reason, then the code and the reply's lines joined
+  # with ` / ` when there was a reply.
   def message : String
     return "SMTP: " + @reason if @code == 0
     "SMTP: #{@reason}: #{@code} #{@reply.gsub("\n", " / ")}"
@@ -121,6 +189,14 @@ pub enum SmtpSecurity
   Cleartext
 end
 
+# The AUTH mechanisms `SmtpClient#auth` speaks: PLAIN (RFC 4616), LOGIN,
+# and CRAM-MD5 (RFC 2195).
+#
+# ```iyi
+# import std/smtp::{SmtpClient, SmtpAuth}
+#
+# SmtpClient.mechanism_name(SmtpAuth::CramMd5) # => "CRAM-MD5"
+# ```
 pub enum SmtpAuth
   Plain
   Login
@@ -130,12 +206,16 @@ end
 # One reply: its code and its lines' text, the code and separator taken
 # off each.
 pub struct SmtpReply
+  # The three-digit reply code.
   getter code : Int32
+  # Each line's text, without its code and separator.
   getter lines : Array(String)
 
+  # A reply of *code* with *lines*.
   def initialize(@code : Int32, @lines : Array(String))
   end
 
+  # The lines joined with newlines.
   def text : String
     @lines.join("\n")
   end
@@ -164,6 +244,8 @@ pub class SmtpClient
   @held : String = ""
   @closed : Bool = false
 
+  # A client over *socket*, not yet greeted; `connect` makes one and
+  # does the greeting.
   def initialize(@socket : IyiSocket, @host : String, @helo : String, @timeout_ms : Int32)
     @greeting = SmtpReply.new(0, [] of String)
   end
@@ -195,6 +277,8 @@ pub class SmtpClient
     address.includes?(":") ? "[IPv6:#{address}]" : "[#{address}]"
   end
 
+  # Whether *text* holds a CR, an LF or a NUL, which would end a command
+  # early.
   def self.unsafe?(text : String) : Bool
     p = text.to_unsafe
     i = 0
@@ -205,6 +289,8 @@ pub class SmtpClient
     false
   end
 
+  # Greets the server, says EHLO, and starts TLS as *security* asks;
+  # `connect` calls it.
   protected def open(security : SmtpSecurity, config : TlsConfig) : SmtpError?
     if security == SmtpSecurity::Tls
       problem = secure(config)
@@ -265,6 +351,8 @@ pub class SmtpClient
     !@tls.nil?
   end
 
+  # Whether the connection has been closed, by `quit`, `close` or an
+  # error below SMTP.
   def closed? : Bool
     @closed
   end
@@ -318,6 +406,7 @@ pub class SmtpClient
     nil
   end
 
+  # The mechanism's name as AUTH writes it: `PLAIN`, `LOGIN`, `CRAM-MD5`.
   def self.mechanism_name(mechanism : SmtpAuth) : String
     case mechanism
     when SmtpAuth::Plain then "PLAIN"
@@ -407,6 +496,7 @@ pub class SmtpClient
     nil
   end
 
+  # Whether *text* is all ASCII.
   def self.ascii?(text : String) : Bool
     p = text.to_unsafe
     i = 0
@@ -513,6 +603,7 @@ pub class SmtpClient
     SmtpReply.new(code, lines)
   end
 
+  # Whether *b* is an ASCII digit.
   def self.digit?(b : UInt8) : Bool
     b >= 48_u8 && b <= 57_u8
   end

@@ -1,0 +1,185 @@
+# Overloads whose restrictions name an alias of a generic instance, compared as hosted compares a Path: by the type it
+# names (restrictions.cr Path#restriction_of?, then the Type#restriction_of? family), with the alias's target resolved
+# in the alias's own namespace. Each pair is written in both orders:
+# - a1/a2: an alias against a union that contains it (`BI?`, `BI | Nil`): Path#restriction_of?(Union) is true when the
+#   path is a restriction of any member, so the alias def comes first;
+# - b1/b2/b3: an alias of a generic subclass's instance against the parent's instance (V1(Int32) < VB(Int32)), through
+#   the subclass's parents, so the subclass def comes first;
+# - c1/c2/c3: an alias against the same instance spelled another way (`::Box(Int32)`, `M::Box(Int32)`): the types are
+#   equal, so the later def replaces the earlier;
+# - p1/p2: `M::BF = Box(Foo)` written in M names Box(M::Foo), not the top-level Box(Foo): two distinct overloads.
+# Each answer is folded as h * 5 + code. Hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k).
+@[Unsafe("calls C exit to report the tests")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Box(T)
+end
+
+abstract class VB(T)
+end
+
+class V1(T) < VB(T)
+end
+
+class V2(T) < VB(T)
+end
+
+class Foo
+end
+
+module M
+  class Foo
+  end
+
+  class Box(T)
+  end
+
+  alias BF = ::Box(Foo)
+  alias MB = Box(Int32)
+
+  def self.c3(x : MB) : Int32
+    1
+  end
+
+  def self.c3(x : M::Box(Int32)) : Int32
+    2
+  end
+
+  def self.c3(x) : Int32
+    3
+  end
+end
+
+alias BI = Box(Int32)
+alias V1I = V1(Int32)
+alias VI = VB(Int32)
+
+def a1(x : BI?) : Int32
+  1
+end
+
+def a1(x : BI) : Int32
+  2
+end
+
+def a1(x) : Int32
+  3
+end
+
+def a2(x : BI) : Int32
+  2
+end
+
+def a2(x : BI | Nil) : Int32
+  1
+end
+
+def a2(x) : Int32
+  3
+end
+
+def b1(x : VI) : Int32
+  1
+end
+
+def b1(x : V1I) : Int32
+  2
+end
+
+def b1(x) : Int32
+  3
+end
+
+def b2(x : V1I) : Int32
+  2
+end
+
+def b2(x : VI) : Int32
+  1
+end
+
+def b2(x) : Int32
+  3
+end
+
+def b3(x : VB(Int32)) : Int32
+  1
+end
+
+def b3(x : V1I) : Int32
+  2
+end
+
+def b3(x) : Int32
+  3
+end
+
+def c1(x : BI) : Int32
+  1
+end
+
+def c1(x : ::Box(Int32)) : Int32
+  2
+end
+
+def c1(x) : Int32
+  3
+end
+
+def c2(x : ::Box(Int32)) : Int32
+  2
+end
+
+def c2(x : BI) : Int32
+  1
+end
+
+def c2(x) : Int32
+  3
+end
+
+def p1(x : M::BF) : Int32
+  1
+end
+
+def p1(x : Box(Foo)) : Int32
+  2
+end
+
+def p1(x) : Int32
+  3
+end
+
+def p2(x : Box(Foo)) : Int32
+  2
+end
+
+def p2(x : M::BF) : Int32
+  1
+end
+
+def p2(x) : Int32
+  3
+end
+
+h = 0
+h = h &* 5 &+ a1(Box(Int32).new)
+h = h &* 5 &+ a1(nil)
+h = h &* 5 &+ a2(Box(Int32).new)
+h = h &* 5 &+ a2(nil)
+h = h &* 5 &+ b1(V1(Int32).new)
+h = h &* 5 &+ b1(V2(Int32).new)
+h = h &* 5 &+ b2(V1(Int32).new)
+h = h &* 5 &+ b2(V2(Int32).new)
+h = h &* 5 &+ b3(V1(Int32).new)
+h = h &* 5 &+ b3(V2(Int32).new)
+h = h &* 5 &+ c1(Box(Int32).new)
+h = h &* 5 &+ c2(Box(Int32).new)
+h = h &* 5 &+ M.c3(M::Box(Int32).new)
+h = h &* 5 &+ p1(Box(M::Foo).new)
+h = h &* 5 &+ p1(Box(Foo).new)
+h = h &* 5 &+ p2(Box(M::Foo).new)
+h = h &* 5 &+ p2(Box(Foo).new)
+LibC.exit(h & 255)

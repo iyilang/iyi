@@ -37,7 +37,7 @@ import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/typer::{primitive_kind, primitive_bytes, passed_by_value?, reference_union?}
 import compiler/lower/unions::{mixed_union_value_area}
-import compiler/semantic/top_level::{EnumType, GenericClassType, MetaclassType, NilType, Type, UnionType, VoidType}
+import compiler/semantic/top_level::{EnumType, GenericClassType, MetaclassType, NilType, Type, UnionMetaclassType, UnionType, VoidType}
 import compiler/syntax/ast::{ASTNode, Var}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/rendering::{TypeRenderer}
@@ -314,8 +314,18 @@ def specialize_mixed_union(type : Type) : Type
   type
 end
 
+# A union's metaclass stored or converted into another type (`@t : Class` holding `typeof(x)`): hosted refuses such
+# slots or keeps a GenericClassInstanceMetaclassType there; the port would store a bare type id the reader takes for
+# another layout. Refused by name; storing it in a slot of its own type is a plain copy.
+def refuse_union_metaclass_widening(from : Type, to : Type) : Nil
+  return unless from.is_a?(UnionMetaclassType)
+  return if from.full_name == to.full_name
+  pending_visit_node("store of the union metaclass #{from.full_name} in #{to.full_name} (hosted GenericClassInstanceMetaclassType, not ported)")
+end
+
 pub def assign(low : Lowerer, pointer : Value, target : Type, value_type : Type, value : Value) : Nil
   return if at_terminator?(low) || TypeQueries.no_return?(value_type)
+  refuse_union_metaclass_widening(value_type, target)
   begin_fn = low.module.get_function?("__iyi_write_barrier_begin")
   shade_fn = low.module.get_function?("__iyi_write_barrier")
   if low.analysed.program.types["IyiHeap"]?.nil? || !has_inner_pointers?(target) || stack_pointer?(pointer) || begin_fn.nil? || shade_fn.nil?
@@ -689,6 +699,7 @@ pub def upcast(low : Lowerer, value : Value, from : Type, to : Type) : Value
   f = specialize_mixed_union(TypeIndirection.remove_indirection(from))
   t = specialize_mixed_union(TypeIndirection.remove_indirection(to))
   return value if f.full_name == t.full_name
+  refuse_union_metaclass_widening(f, t)
   if t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType) || t.is_a?(VirtualType) || t.is_a?(ReferenceUnionType)
     return value
   end

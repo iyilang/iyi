@@ -419,42 +419,41 @@ else:
         else:
             print('  caught: a program listed as %s passes and needs a raise' % old)
 
-    # Remove one actual host row from a scratch copy. On a host with no rows
-    # yet, seed the copy from these results so the same check can run. A raise
-    # starts from the floor it is about to write, or no moved row could ever
-    # be raised: the old rows would fail the scratch check first.
-    missing_name = next((item for item in passing if item in previous), None)
-    scratch_source = next_floor if status and raise_mode == '1' else floor_path
-    lines = scratch_source.read_text(encoding='utf-8').splitlines(keepends=True)
-    if missing_name is None:
-        missing_name = passing[0]
-        state, note = results[missing_name]
-        lines.append(missing_name + suffix + '\t' + state + ('\t' + note if note else '') + '\n')
-    missing_key = missing_name + suffix
-    control_floor.write_text(''.join(lines), encoding='utf-8')
-    scratch_before, _ = read_floor(control_floor)
-    kept = [line for line in lines if line.split('\t', 1)[0] != missing_key]
+    # Scratch floor with no row of this host, checked against the one
+    # program it omits. Checking every program here would fail whenever any
+    # other row still needs a raise, although only the missing row is under
+    # test, so the scratch check stays independent of the floor's freshness
+    # (and of the subject program's own status: any measured result works).
+    missing_name = name
+    missing_result = results[missing_name]
+    lines = floor_path.read_text(encoding='utf-8').splitlines(keepends=True)
+    kept = []
+    for line in lines:
+        key = line.split('\t', 1)[0]
+        _, at, host = key.partition('@')
+        if line.startswith('#') or at + host != suffix:
+            kept.append(line)
     control_floor.write_text(''.join(kept), encoding='utf-8')
     scratch_rows, _ = read_floor(control_floor)
+    if missing_name in scratch_rows:
+        print('FAIL: the scratch floor still lists the omitted program')
+        status = False
     scratch_output = io.StringIO()
     with contextlib.redirect_stdout(scratch_output):
-        accepted = check_floor(control_floor, results, False, control_next)
-    missing_state, missing_note = results[missing_name]
+        accepted = check_floor(control_floor, {missing_name: missing_result}, False, control_next)
+    missing_state, missing_note = missing_result
+    missing_key = missing_name + suffix
     expected = 'UNLISTED: %s: %s%s' % (missing_name, missing_state, ': ' + missing_note if missing_note else '')
-    unlisted_before = sum(item not in scratch_before for item in results)
-    unlisted_after = sum(item not in scratch_rows for item in results)
-    if (len(lines) - len(kept) != 1 or unlisted_after != unlisted_before + 1 or
-            not accepted or expected not in scratch_output.getvalue().splitlines()):
+    if (not accepted or expected not in scratch_output.getvalue().splitlines()):
         print('FAIL: a scratch floor without one row was not accepted: ' + scratch_output.getvalue().strip())
         status = False
     else:
         print('  scratch floor check: exit 0')
-        print('  scratch totals: ' + totals(results, scratch_rows))
         print('    ' + expected)
         print('  caught: an unlisted program is reported without failing')
     scratch_output = io.StringIO()
     with contextlib.redirect_stdout(scratch_output):
-        accepted = check_floor(control_floor, results, True, control_next)
+        accepted = check_floor(control_floor, {missing_name: missing_result}, True, control_next)
     expected_row = missing_key + '\t' + missing_state + ('\t' + missing_note if missing_note else '')
     if not accepted or expected_row not in control_next.read_text(encoding='utf-8').splitlines():
         print('FAIL: a raise did not write the unlisted program: ' + scratch_output.getvalue().strip())

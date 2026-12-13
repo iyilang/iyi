@@ -1,0 +1,28 @@
+# A proc argument against written proc types that name a free variable: the overload whose arity and input types
+# the proc has exactly is the one called (hosted ProcInstanceType#restrict(ProcNotation)).
+class Base
+end
+
+class Sub < Base
+end
+
+def pick(block : Int32 -> R) : String forall R
+  "one"
+end
+
+def pick(block : Int32, Int32 -> R) : String forall R
+  "two"
+end
+
+def kind(block : Sub -> R) : String forall R
+  "sub"
+end
+
+def kind(block : Base -> R) : String forall R
+  "base"
+end
+
+puts pick(->(a : Int32, b : Int32) { a + b })
+puts pick(->(a : Int32) { a })
+puts kind(->(b : Base) { 1 })
+puts kind(->(b : Sub) { 2 })

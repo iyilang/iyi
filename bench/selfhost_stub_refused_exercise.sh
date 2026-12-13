@@ -8,7 +8,7 @@ REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
 IYI="$REPO/bin/iyi"
 FIXTURE="$REPO_NATIVE/bench/fixtures/stub_refused.iyi"
-REFUSAL='proc literal: a nested proc, def or class inside a proc literal (hosted closure)'
+REFUSAL='closure over self of StubExercise: only a class, a primitive or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)'
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 trap 'rm -rf "$WORK"' EXIT

@@ -35,14 +35,14 @@ import compiler/lower/closure::{allocate_closure, closure_self_type, setup_closu
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
 import compiler/lower/pending::{refuse_port}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, symbol_text, unique_global_name}
+import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, unique_global_name}
 import compiler/lower/instance_var::{self_by_pointer?}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/lower/preempt::{preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
 import compiler/types/merge::{TypeMerge}
-import compiler/types/rendering::{TypeRenderer}
+import compiler/types/rendering::{TypeRenderer, symbol_text}
 import compiler/semantic/top_level::{GenericClassType, GenericModuleType, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type, VoidType}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, PointerInstanceType, VirtualType, TypeQueries}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, PointerInstanceType, VirtualMetaclassType, VirtualType, TypeQueries}
 
 # The expanded name of a private top-level def's file (SemanticProgram#private_def_scope), nil for any other def.
 pub def private_scope_name(program : SemanticProgram, definition : Def) : String?
@@ -73,6 +73,11 @@ pub def mangled_name(name : String, self_type : Type?, arg_types : Array(Type), 
     if st = self_type
       if st.is_a?(MetaclassType)
         named_class = st.as(MetaclassType).instance_type
+        named_self = nil
+      elsif st.is_a?(VirtualMetaclassType)
+        # Hosted codegen/ast.cr mangled_name: a def on a metaclass owner (a class method, or Class's own `==`) is
+        # named by the receiver's instance type, `*Base+^Object::==` for `Base+.class`.
+        named_class = st.as(VirtualMetaclassType).instance_type
         named_self = nil
       end
     end

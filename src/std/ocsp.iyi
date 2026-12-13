@@ -1,13 +1,54 @@
-# OCSP responses read and checked (RFC 6960), and requests built, written
-# in iyi over std/asn1 and std/x509: what a TLS client asks of the
-# response a server staples beside its certificate.
+# Reads and checks OCSP responses (RFC 6960), the signed "this certificate
+# is not revoked" a TLS server staples beside its certificate, and builds
+# OCSP requests.
 #
-#     import std/ocsp::{OcspResponse, OcspCertStatus, OcspError, Ocsp}
+# ```iyi
+# import std/ocsp::{Ocsp, OcspResponse, OcspError, OcspCertId}
+# import std/x509::{Certificate, X509, SigningKey}
+# import std/time::{Time}
 #
-#     response = OcspResponse.parse(der).or_panic   # an OCSPResponse
-#     verdict = response.verify(leaf, issuer).or_panic
-#     verdict.status                                # Good, Revoked or Unknown
-#     request = Ocsp.request(leaf, issuer)          # an OCSPRequest's DER
+# key = SigningKey.ed25519(Array(UInt8).new(32, 7_u8)).or_panic
+# ca = Certificate.parse(X509.self_signed(key, ["ca.test"], Time.utc(2026, 1, 1),
+#   Time.utc(2027, 1, 1), serial: [9_u8]).or_panic).or_panic
+#
+# # The CertID that names a certificate to a responder, and a request for it:
+# id = OcspCertId.of(ca, ca)
+# id.serial                 # => [9]
+# id.matches?(ca, ca)       # => true
+# Ocsp.request(ca, ca).size # => 68
+#
+# # A responder that answered "try later" carries no response:
+# busy = OcspResponse.parse([0x30_u8, 0x03_u8, 0x0a_u8, 0x01_u8, 0x03_u8])
+# busy.as(OcspError).response_status # => 3
+# busy.as(OcspError).message         # => "ocsp: the responder answered tryLater (3), with no response"
+# ```
+#
+# Checking a stapled response, *leaf* and *issuer* the server's first two
+# certificates:
+#
+# ```iyi compile
+# import std/ocsp::{OcspResponse, OcspCertStatus, OcspError}
+# import std/x509::{Certificate}
+#
+# def revoked?(der : Array(UInt8), leaf : Certificate, issuer : Certificate) : Bool | OcspError
+#   verdict = OcspResponse.parse(der)!.verify(leaf, issuer)!
+#   verdict.status != OcspCertStatus::Good
+# end
+# ```
+#
+# The names to reach for:
+#
+# * `OcspResponse.parse` and `OcspResponse#verify`: read a response, then
+#   check it answers for a certificate and is signed and current;
+# * `OcspVerdict`: what `verify` answers, `status` first;
+# * `Ocsp.request`: an OCSPRequest's DER, to send to a responder yourself;
+# * `OcspCertId`: how a response names a certificate.
+#
+# How it fails: `parse` and `verify` answer an `OcspError` value saying
+# why; nothing here panics on a response's bytes. A response that is read
+# and verified may still say `Revoked` or `Unknown`: those are answers in
+# `OcspVerdict#status`, not errors, and the caller decides (std/tls
+# refuses both).
 #
 # `OcspResponse.parse` reads an OCSPResponse: its responseStatus, and for a
 # successful one the BasicOCSPResponse - ResponseData (version, the
@@ -84,24 +125,30 @@ import std/x509::{Certificate, X509, X509Error}
 import std/digest::{SHA1, SHA256, SHA384, SHA512}
 import std/time::{Time}
 
-# What reading or checking a response answers when it fails.
+# What reading or checking a response answers when it fails: a sentence
+# starting `ocsp: `, and the responder's status when it sent no response.
 pub struct OcspError
+  # The sentence, `ocsp: ` and why.
   getter message : String
   # The responseStatus of a responder that answered with no response: 1
   # malformedRequest, 2 internalError, 3 tryLater, 5 sigRequired, 6
   # unauthorized. Nil for every other refusal.
   getter response_status : Int32?
 
+  # Makes an error saying *message*, after `ocsp: `, with the responder's
+  # *response_status* when it answered with no response.
   def initialize(message : String, @response_status : Int32? = nil)
     @message = "ocsp: #{message}"
   end
 
+  # The sentence, the same as `message`.
   def to_s : String
     @message
   end
 end
 
 impl Error for OcspError
+  # The sentence, `ocsp: ` and why.
   def message : String
     @message
   end
@@ -113,35 +160,50 @@ pub enum OcspCertStatus
   Revoked
   Unknown
 
+  # The status in lower case, for a sentence: `"good"`, `"revoked"`,
+  # `"unknown"`.
   def word : String
     return "good" if self == OcspCertStatus::Good
     self == OcspCertStatus::Revoked ? "revoked" : "unknown"
   end
 end
 
-# The hashes a CertID is made under.
+# The hashes a CertID is made under: SHA-1, the default `Ocsp.request`
+# uses, or SHA-2.
+#
+# ```iyi
+# import std/ocsp::{OcspHash}
+#
+# OcspHash::SHA256.size                   # => 32
+# OcspHash.from_oid("1.3.14.3.2.26")      # => SHA1
+# OcspHash::SHA1.digest([] of UInt8).size # => 20
+# ```
 pub enum OcspHash
   SHA1
   SHA256
   SHA384
   SHA512
 
+  # The hash's OID, dotted.
   def oid : String
     return "1.3.14.3.2.26" if self == OcspHash::SHA1
     return "2.16.840.1.101.3.4.2.1" if self == OcspHash::SHA256
     self == OcspHash::SHA384 ? "2.16.840.1.101.3.4.2.2" : "2.16.840.1.101.3.4.2.3"
   end
 
+  # The digest's size in bytes: 20, 32, 48 or 64.
   def size : Int32
     return 20 if self == OcspHash::SHA1
     return 32 if self == OcspHash::SHA256
     self == OcspHash::SHA384 ? 48 : 64
   end
 
+  # The digest of *data* under this hash.
   def digest(data : Array(UInt8)) : Array(UInt8)
     OcspDigest.of(self, data)
   end
 
+  # The hash *oid* names, or nil for one that is none of the four.
   def self.from_oid(oid : String) : OcspHash?
     return OcspHash::SHA1 if oid == OcspHash::SHA1.oid
     return OcspHash::SHA256 if oid == OcspHash::SHA256.oid
@@ -155,11 +217,17 @@ end
 # of the issuer's name and key, and the certificate's serial number (its
 # two's-complement bytes, as `Certificate#serial` holds it).
 pub struct OcspCertId
+  # The hash the two hashes are made under.
   getter hash : OcspHash
+  # The hash of the certificate's issuer name, as its DER.
   getter issuer_name_hash : Array(UInt8)
+  # The hash of the issuer's public key bits.
   getter issuer_key_hash : Array(UInt8)
+  # The certificate's serial number, two's-complement bytes.
   getter serial : Array(UInt8)
 
+  # A CertID from its parts; `OcspCertId.of` computes them from two
+  # certificates.
   def initialize(@hash : OcspHash, @issuer_name_hash : Array(UInt8), @issuer_key_hash : Array(UInt8), @serial : Array(UInt8))
   end
 
@@ -188,13 +256,22 @@ end
 # when it was revoked and why (a CRLReason, nil when not given), and the
 # time the status is for.
 pub struct OcspSingleResponse
+  # Which certificate this is about.
   getter cert_id : OcspCertId
+  # What the responder says of it.
   getter status : OcspCertStatus
+  # When it was revoked; nil unless `status` is `Revoked`.
   getter revocation_time : Time?
+  # Why it was revoked, a CRLReason code (`Ocsp.reason_name` names it);
+  # nil when not given.
   getter revocation_reason : Int32?
+  # The time the status is known to be true at.
   getter this_update : Time
+  # The time newer information will be there by; nil when the responder
+  # left it out.
   getter next_update : Time?
 
+  # A SingleResponse from its parts; `OcspResponse.parse` makes them.
   def initialize(@cert_id : OcspCertId, @status : OcspCertStatus, @revocation_time : Time?, @revocation_reason : Int32?,
                  @this_update : Time, @next_update : Time?)
   end
@@ -204,15 +281,21 @@ end
 # SingleResponse that gave it, and the certificate that signed - the
 # issuer, or a delegated responder.
 pub struct OcspVerdict
+  # The leaf's status: `Good`, `Revoked` or `Unknown`.
   getter status : OcspCertStatus
+  # The SingleResponse that gave it, with its times and revocation reason.
   getter single : OcspSingleResponse
+  # The certificate whose key signed the response.
   getter signer : Certificate
+  # Whether `signer` is a delegated responder rather than the issuer.
   getter delegated : Bool
 
+  # A verdict from its parts; `OcspResponse#verify` makes them.
   def initialize(@status : OcspCertStatus, @single : OcspSingleResponse, @signer : Certificate, @delegated : Bool)
   end
 end
 
+# Requests, names and the bounds responses are held to.
 pub struct Ocsp
   # The clock skew a response's times are allowed, either way: OpenSSL's
   # `ocsp -validity_period` default.
@@ -230,6 +313,23 @@ pub struct Ocsp
   # An OCSPRequest (RFC 6960 section 4.1.1) for *leaf*, *issuer* its
   # issuer's certificate: one Request, unsigned, and a nonce extension
   # holding *nonce* when one is given.
+  #
+  # The answer is the DER to POST to a responder (as
+  # `application/ocsp-request`); sending it is the caller's. With a
+  # *nonce*, check the response's `nonce` against it yourself: `verify`
+  # does not.
+  #
+  # ```iyi
+  # import std/ocsp::{Ocsp, OcspHash}
+  # import std/x509::{Certificate, X509, SigningKey}
+  # import std/time::{Time}
+  #
+  # key = SigningKey.ed25519(Array(UInt8).new(32, 7_u8)).or_panic
+  # ca = Certificate.parse(X509.self_signed(key, ["ca.test"], Time.utc(2026, 1, 1),
+  #   Time.utc(2027, 1, 1), serial: [9_u8]).or_panic).or_panic
+  # Ocsp.request(ca, ca).size                                        # => 68
+  # Ocsp.request(ca, ca, OcspHash::SHA256, nonce: [1_u8, 2_u8]).size # => 119
+  # ```
   def self.request(leaf : Certificate, issuer : Certificate, hash : OcspHash = OcspHash::SHA1, nonce : Array(UInt8)? = nil) : Array(UInt8)
     list = OcspDer.sequence(OcspDer.sequence(OcspCertId.of(leaf, issuer, hash).der))
     if nonce
@@ -239,7 +339,15 @@ pub struct Ocsp
     OcspDer.sequence(OcspDer.sequence(list))
   end
 
-  # A responseStatus by the name RFC 6960 gives it.
+  # A responseStatus by the name RFC 6960 gives it, `"status n"` for one
+  # it does not name.
+  #
+  # ```iyi
+  # import std/ocsp::{Ocsp}
+  #
+  # Ocsp.status_name(3) # => "tryLater"
+  # Ocsp.status_name(9) # => "status 9"
+  # ```
   def self.status_name(status : Int64) : String
     case status
     when 0 then "successful"
@@ -252,7 +360,15 @@ pub struct Ocsp
     end
   end
 
-  # A CRLReason by the name RFC 5280 section 5.3.1 gives it.
+  # A CRLReason by the name RFC 5280 section 5.3.1 gives it, `"reason n"`
+  # for one it does not name.
+  #
+  # ```iyi
+  # import std/ocsp::{Ocsp}
+  #
+  # Ocsp.reason_name(1) # => "keyCompromise"
+  # Ocsp.reason_name(7) # => "reason 7"
+  # ```
   def self.reason_name(reason : Int32) : String
     case reason
     when  0 then "unspecified"
@@ -270,33 +386,47 @@ pub struct Ocsp
   end
 end
 
+# One OCSP response, read: the responder, when it was produced, a
+# SingleResponse per certificate it answers for, and its signature. Read
+# is not trusted: call `verify` before taking any status from it.
 pub struct OcspResponse
-  # The whole OCSPResponse as it was read, and the ResponseData the
-  # signature is over.
+  # The whole OCSPResponse as it was read.
   getter raw : Array(UInt8)
+  # The ResponseData, as written: what the signature is over.
   getter tbs : Array(UInt8)
+  # Always 1: v1 is the only version there is.
   getter version : Int32
   # The responderID: a Name's DER (byName), or the SHA-1 of the
   # responder's key (byKey); one of the two is nil.
   getter responder_name : Array(UInt8)?
+  # The SHA-1 of the responder's key bits (byKey), or nil when the
+  # responder is named (byName).
   getter responder_key_hash : Array(UInt8)?
+  # When the responder signed the response.
   getter produced_at : Time
+  # Every SingleResponse, in order; at least one.
   getter responses : Array(OcspSingleResponse)
   # The nonce extension's OCTET STRING, nil when absent.
   getter nonce : Array(UInt8)?
-  # The signature algorithm's OID, and the signature.
+  # The signature algorithm's OID.
   getter signature_algorithm : String
+  # The responder's signature, as the BIT STRING holds it.
   getter signature : Array(UInt8)
   # The certificates the response carries, for a delegated responder.
   getter certificates : Array(Certificate)
   @signature_parameters : DerValue?
 
+  # A response from parts already read; `OcspResponse.parse` is the way to
+  # get one.
   def initialize(@raw : Array(UInt8), @tbs : Array(UInt8), @version : Int32, @responder_name : Array(UInt8)?, @responder_key_hash : Array(UInt8)?,
                  @produced_at : Time, @responses : Array(OcspSingleResponse), @nonce : Array(UInt8)?, @signature_algorithm : String,
                  @signature_parameters : DerValue?, @signature : Array(UInt8), @certificates : Array(Certificate))
   end
 
-  # The OCSPResponse *der* holds (RFC 6960 section 4.2.1).
+  # Reads the OCSPResponse *der* holds (RFC 6960 section 4.2.1); see the
+  # module's header for what is refused. A responder that answered with no
+  # response is an `OcspError` whose `response_status` says why. Reading
+  # checks no signature: that is `verify`'s.
   def self.parse(der : Array(UInt8)) : OcspResponse | OcspError
     top = OcspAsn1.values(OcspAsn1.value(Der.parse(der))!.sequence)!
     return OcspError.new("an OCSPResponse of #{top.size} values, not 1 or 2") unless top.size == 1 || top.size == 2
@@ -442,6 +572,13 @@ pub struct OcspResponse
   # certificate, checked at *now* (see the module's header), a delegated
   # responder held to *distrusted* as `X509.verify` holds a chain; or why
   # it gives none that can be taken.
+  #
+  # *leaf*'s issuer name must be *issuer*'s subject. The signer must be
+  # *issuer* or a delegated responder it issued; the matching
+  # SingleResponse's thisUpdate and nextUpdate must hold *now* within
+  # *skew_seconds* (5 minutes by default) either way. A `Revoked` or
+  # `Unknown` status is answered in the verdict, not as an error. The
+  # nonce is not compared.
   def verify(leaf : Certificate, issuer : Certificate, now : Time = Time.utc, skew_seconds : Int32 = Ocsp::SKEW_SECONDS,
              distrusted : Array(Array(UInt8))? = nil) : OcspVerdict | OcspError
     unless leaf.issuer == issuer.subject

@@ -1,0 +1,15 @@
+# A 128-bit integer to a double or a single, rounded once (hosted: LLVM's uitofp/sitofp; native: the runtime's
+# __iyi_native_float* helpers), and the checked UInt128 to Float32, which raises past Float32::MAX (hosted
+# codegen_out_of_range): the last line panics. The zero added is one the optimiser cannot see.
+import std/int
+import std/float
+
+opaque_u = (Program.args.size > 100 ? Program.args.size : 0).to_u128
+opaque_i = (Program.args.size > 100 ? Program.args.size : 0).to_i128
+puts (18446744073709553665_u128 + opaque_u).to_f64
+puts (18446744073709553665_u128 + opaque_u).to_f32
+puts ((-18446744073709553665_i128) + opaque_i).to_f64
+puts ((-170141183460469231731687303715884105728_i128) + opaque_i).to_f32
+puts (7_u128 + opaque_u).to_f64
+puts (340282346638528859811704183484516925440_u128 + opaque_u).to_f32
+puts (340282346638528859811704183484516925441_u128 + opaque_u).to_f32

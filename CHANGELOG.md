@@ -15,6 +15,16 @@
 
 ### Added
 
+- **`iyi doc` and `iyi mod context` show a module's overview** (#316): the
+  comment above its `module` line, printed as comment lines right under
+  that line (the `mod context` text pack keeps its first paragraph) and
+  given whole as `doc` in the API JSON (`doc --json`, `mod context --json`,
+  `mod dump --json`). Blank lines between two comment groups are one
+  paragraph break, and an annotation line above the header is read past.
+  The artifact carries it in a section of its own (`.iyimod` format v66, so
+  v65 artifacts are rebuilt) outside every hash, so editing an overview
+  rebuilds no dependent.
+
 - **`Int64` counts and answers parity, and `String#split` takes a string.**
   `3_i64.times { |i| ... }` yields `Int64`s and `odd?` and `even?` answer as
   `Int32`'s do, on `UInt8` and `UInt64` too. `"a,b".split(",")` splits

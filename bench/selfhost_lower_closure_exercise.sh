@@ -191,40 +191,6 @@ check_refusal_mutant() {
   check_refusal "$1" "$2"
 }
 
-# An unsupported primitive must be refused. The mutant is caught only if it
-# produces an executable, rather than failing to compile for another reason.
-check_primitive_refusal_mutant() {
-  if ! build_compiler; then
-    echo 'INVALID: primitive mutant compiler failed to build'
-    cat "$WORK/build.log"
-    return 2
-  fi
-  rm -f "$WORK/primitive-mutant"
-  if ! "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/closure_self_refuse_primitive.iyi" -o "$WORK_NATIVE/primitive-mutant" --pipeline typed --prelude --emit ir > "$WORK/primitive-mutant.log" 2>&1; then
-    echo 'INVALID: primitive mutant did not emit IR'
-    cat "$WORK/primitive-mutant.log"
-    return 2
-  fi
-  [ -s "$WORK/primitive-mutant" ] || { echo 'INVALID: primitive mutant emitted no IR'; return 2; }
-  if ! "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/closure_self_refuse_primitive.iyi" -o "$WORK_NATIVE/primitive-native" --pipeline typed --prelude > "$WORK/primitive-native.log" 2>&1; then
-    echo 'INVALID: primitive mutant did not emit Mach-O'
-    cat "$WORK/primitive-native.log"
-    return 2
-  fi
-  if [ "$HOST_ID" = darwin-arm64 ]; then
-    if ! codesign -v --strict "$WORK/primitive-native"; then
-      echo 'INVALID: primitive mutant failed signature verification'
-      return 2
-    fi
-    "$WORK/primitive-native" > "$WORK/primitive-mutant.out" 2>&1 || {
-      echo 'INVALID: primitive mutant did not execute'
-      cat "$WORK/primitive-mutant.out"
-      return 2
-    }
-  fi
-  return 1
-}
-
 # Check the whole IR module as well as runtime values: allocation kind and the
 # null-context ABI are observable even when the immediate result is unchanged.
 check_self_ir() {
@@ -444,9 +410,6 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
 else
   echo 'proc_defer_panic: hosted cleanup exits 0 and typed AArch64 IR emitted'
 fi
-check_refusal closure_self_refuse_primitive 'closure over self of Int32: only a class or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)' || { cat "$WORK/refused.log"; exit 1; }
-check_refusal closure_self_refuse_nested 'proc literal: a nested proc, def or class inside a proc literal (hosted closure)' || { cat "$WORK/refused.log"; exit 1; }
-check_refusal closure_refuse_nested_in_defer 'proc literal: a nested proc, def or class inside a proc literal (hosted closure)' || { cat "$WORK/refused.log"; exit 1; }
 check_refusal union_dispatch_captured_refuse 'lower: visit(a dispatched call to a def with a &block parameter (hosted call.cr: codegen_call_with_block_as_fun_literal, closures)) (hosted codegen.cr) is not ported yet' || { cat "$WORK/refused.log"; exit 1; }
 if "$IYI" build --prelude empty -o "$WORK_NATIVE/invalid-dispatch$EXE" "$REPO_NATIVE/bench/fixtures/union_dispatch_invalid_refuse.iyi" > "$WORK/invalid-dispatch.log" 2>&1 ||
    ! grep -Fq "undefined method '&+' for Bool" "$WORK/invalid-dispatch.log"; then
@@ -476,7 +439,7 @@ prove_mutation 'break in a captured block is accepted' "$REPO/src/compiler/seman
 prove_mutation 'dispatched block call joins the first target result' "$REPO/src/compiler/lower/call.iyi" \
   '    arm_type = low.analysed.call_result(node, arm.return_type)' \
   '    arm_type = low.analysed.call_result(node, targets[0].return_type)' -- check_later_refusal lower_union_block_join '^lower: visit\(assign Int32 to \(Bool \| UInt8\): not a member ' || status=1
-echo 'unsupported primitive self and nested proc: refused without an output binary'
+echo 'refused closure forms: refused without an output binary (nested literals and a primitive self run in selfhost_pipeline)'
 prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.iyi" \
   'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1
 prove_mutation 'yielded block loses closure context' "$REPO/src/compiler/lower/block.iyi" \
@@ -558,9 +521,6 @@ prove_mutation 'capture-free proc receives a context' "$REPO/src/compiler/lower/
   'closure = !frame.nil? && frame.closure' 'closure = !frame.nil? && (frame.closure || (node.def.args.empty? && !source.closure_ptr.nil? && !closure_self_type(source).nil?))' -- check_self_ir_mutant closure_self_class_ir 10 || status=1
 prove_mutation 'unit call incorrectly captures self' "$REPO/src/compiler/semantic/closures.iyi" \
   'return false if owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit' 'nil' -- check_self_ir_mutant closure_self_unit_ir 10 || status=1
-prove_mutation 'primitive self is not refused' "$REPO/src/compiler/lower/closure.iyi" \
-  'refuse_port("closure over self of #{st.full_name}: only a class or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)")' \
-  'return st' -- check_primitive_refusal_mutant || status=1
 cat > "$WORK/recursive-estimate-probe.iyi" <<'IYI'
 import bench/lib/lower_gate::{analyse}
 import compiler/syntax/ast::{Call}

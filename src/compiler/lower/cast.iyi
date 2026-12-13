@@ -981,6 +981,11 @@ def nonmixed_type_id_of_value(low : Lowerer, value : Value, rt : Type) : Value
       other_id = type_id_value(low, inner)
       return low.builder.select(is_null, nil_id, other_id)
     end
+    # Hosted's NilableType arm still asks type_id(not_nil_type), numbering the including union on demand
+    # before whatever is asked next (Class in pipeline_generic_match). Number it here too, then fall
+    # through to the header reading below; a virtual inner is refused by hosted's type_id and unreachable
+    # through union_of, so it takes no number.
+    low.type_ids.type_id(inner) if inner.is_a?(UnionType)
   end
   if rt.is_a?(ReferenceUnionType) || rt.is_a?(VirtualType)
     return object_type_id(low, value)

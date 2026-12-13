@@ -3824,9 +3824,11 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a generic class with Nil is a nilable reference union" "$REPO/src/compiler/types/unification.iyi" \
     ' && !not_nil_t.is_a?(GenericClassType) && ' ' && ' \
     -- prelude_mutation pipeline_generic_match || status=1
+  # The id asked for a nilable generic class is its including union's (remove_indirection), numbering that
+  # union before Class; asked for the generic itself, the union takes no number and Class's id is one less.
   prove_mutation "a nilable generic class's id is its generic's" "$REPO/src/compiler/lower/cast.iyi" \
-    'type_id_value(low, TypeIndirection.remove_indirection(rt.as(NilableType).not_nil_type))' \
-    'type_id_value(low, rt.as(NilableType).not_nil_type)' \
+    'low.type_ids.type_id(inner) if inner.is_a?(UnionType)' \
+    'low.type_ids.type_id(rt.as(NilableType).not_nil_type) if inner.is_a?(UnionType)' \
     -- prelude_mutation pipeline_generic_match || status=1
   # A value narrowed to GB, alone or in a union, is looked up over GB's including types, and the call observes GB:
   # an instance made after `show` is typed adds its arm, so GM(String) prints its own `name`, not GN(T)'s.

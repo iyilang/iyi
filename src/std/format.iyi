@@ -1,40 +1,96 @@
-# Format strings for iyi.
+# printf-style formatting: `sprintf`, `printf`, `String.format` and
+# `String#%` turn a format string and arguments into text.
 #
-# Provides `sprintf`, `printf`, and `String.format` / `String#%` with
-# standard format specifiers:
+# ```iyi
+# import std/format::{sprintf}
 #
-#   `%[flags][width][.precision]specifier`
+# sprintf("%s has %d items", "cart", 3) # => "cart has 3 items"
+# sprintf("%-6s|%6.2f|", "tea", 2.5)    # => "tea   |  2.50|"
+# "%05d" % 42                           # => "00042"
+# "%x %o %b" % {255, 8, 5}              # => "ff 10 101"
+# String.format("%.1e", 12345.0)        # => "1.2e+04"
+# "%s and %s" % ["a", "b"]              # => "a and b"
+# ```
 #
-# Supported specifiers:
-#   %s - string (Object#to_s)
-#   %p - inspected value (Object#inspect)
-#   %c - character (Char or integer ASCII code)
-#   %d, %i - signed decimal integer
-#   %u - unsigned decimal integer
-#   %x - hexadecimal lowercase
-#   %X - hexadecimal uppercase
-#   %o - octal integer
-#   %b - binary integer
-#   %f - floating point in fixed-point decimal notation
-#   %e - floating point in scientific notation (lowercase e)
-#   %E - floating point in scientific notation (uppercase E)
-#   %g - the shorter of %f and %e, trailing zeros trimmed (C's rule)
-#   %G - the same, with an uppercase E
-#   %% - literal percent sign
+# * `sprintf(format, args...)`: the formatted string; also with the
+#   arguments as one array or tuple;
+# * `printf`: the same, printed to standard output;
+# * `String.format(format, args...)` and `format % args`: the same as
+#   `sprintf`, as methods (`import std/format` brings them).
 #
-# Flags:
-#   -  left-align within field (default right-align)
-#   +  always show sign (+ or -)
-#   (space) space before non-negative numbers if no sign
-#   0  pad with zeros instead of spaces (between sign/prefix and digits)
-#   #  alternate format (0x, 0X, 0o, 0b prefixes, trailing dot for float prec 0)
+# A specifier is
 #
-# Width: minimum field width; values wider than field are never truncated.
-# Precision:
-#   integers: minimum digits to appear (padded with leading zeros);
-#             precision 0 on value 0 produces zero digits.
-#   floats: fractional decimal places, exact and rounded half to even.
-#   strings: maximum characters to include (truncated if longer).
+# ```
+# %[flags][width][.precision]verb
+# ```
+#
+# and takes the next argument. The verbs:
+#
+# * `%s`: the argument's `to_s`; `%p`: its `inspect`;
+# * `%c`: a `Char`, the first character of anything else's `to_s`, or the
+#   character with an integer's code point;
+# * `%d` and `%i`: a signed decimal integer; `%u`: unsigned, a negative
+#   integer written as the bits of its own width (`%u` of -1 is
+#   `4294967295`);
+# * `%x`, `%X`: hexadecimal, lower and upper case; `%o`: octal; `%b`:
+#   binary. A negative value keeps its `-` (`%x` of -255 is `-ff`);
+# * `%f`: fixed-point; `%e`, `%E`: scientific, with a two-digit exponent
+#   at least; `%g`, `%G`: the shorter of the two by C's rule, trailing
+#   zeros dropped;
+# * `%%`: a percent sign, taking no argument.
+#
+# Integer verbs take any integer type, and a float, truncated towards
+# zero; float verbs take any number. Anything else under a numeric verb
+# panics (`%d` of `"abc"`).
+#
+# The flags, in any order:
+#
+# * `-`: left-align in the width (the default is right);
+# * `+`: write `+` before a non-negative number;
+# * a space: write a space there instead;
+# * `0`: pad numbers with zeros after the sign and prefix, not spaces;
+#   ignored with `-`;
+# * `#`: the alternate form: `0x`, `0X`, `0o`, `0b` before a non-zero
+#   integer; a float's point kept even with no digits after it; `%g`'s
+#   trailing zeros kept.
+#
+# The width is the least number of characters written; a longer value is
+# never cut. The precision is, for integers, the least number of digits
+# (precision 0 writes nothing for 0); for floats, the places after the
+# point (6 by default), rounded exactly, half to even; for `%g`, the
+# significant digits; for `%s` and `%p`, the most characters kept. Widths
+# and precisions count characters, not bytes.
+#
+# ```iyi
+# import std/format::{sprintf}
+#
+# sprintf("%+d|% d|%+d", 5, 5, -5)              # => "+5| 5|-5"
+# sprintf("%#x %#X %#o %#b", 255, 255, 8, 5)    # => "0xff 0XFF 0o10 0b101"
+# sprintf("%08.3f", -3.14159)                   # => "-003.142"
+# sprintf("%.3d|%.0d|", 7, 0)                   # => "007||"
+# sprintf("%u %d", -1, 3.9)                     # => "4294967295 3"
+# sprintf("%e|%E", 1234.5, 0.00012)             # => "1.234500e+03|1.200000E-04"
+# sprintf("%g %g %g", 100000.0, 1e6, 1e-5)      # => "100000 1e+06 1e-05"
+# sprintf("%.1f %.1f", 0.25, 0.35)              # => "0.2 0.3"
+# sprintf("%#.0f", 3.0)                         # => "3."
+# sprintf("%c%c", 'h', 105)                     # => "hi"
+# sprintf("%5s|%-5s|%.2s", "ab", "ab", "héllo") # => "   ab|ab   |hé"
+# sprintf("%p %s", "q", :sym)                   # => "\"q\" sym"
+# sprintf("100%%")                              # => "100%"
+# ```
+#
+# A malformed format string or a mismatch with the arguments is a mistake
+# in the program, and panics: a verb that is not one of the above, a `%`
+# at the end, too few or too many arguments, a numeric verb given a
+# value that is not a number, a width or precision past `Int32`. There is
+# no `?` form that answers an error.
+#
+# Not here: positional (`%1$s`) and named (`%{name}`) arguments, and `*`
+# widths. For writing a number alone, `Int#to_s(base)` and
+# `Float64#round` may be all a program needs.
+
+@[Unsafe("a number's digits are worked out in a scratch buffer it allocates and indexes itself")]
+module std/format
 
 # Where it lives:
 # Outside the prelude, for the reason `socket` is: nothing in `src/iyi/`
@@ -46,9 +102,6 @@
 # And against iyi's own prelude only: `String#%` is a name Crystal has, so
 # `import std/format` in a `--crystal` program is refused rather than
 # replacing the library's under the whole program (SPEC.md III.6).
-
-@[Unsafe("a number's digits are worked out in a scratch buffer it allocates and indexes itself")]
-module std/format
 
 # The prelude's own module, reopened: `bits_of` and the rest of the bit
 # arithmetic are `src/iyi/float.iyi`'s, which is where `Float64#to_s`
@@ -395,7 +448,13 @@ class ::IyiBig
   end
 end
 
+# The formatting engine `sprintf` drives, one specifier at a time. Each
+# function takes a specifier's parts already parsed: the flags (*minus*,
+# *plus*, *space*, *zero*, *hash*), the *width* (0 for none) and the
+# *precision* (-1 for none). A program calls `sprintf` instead.
 module ::IyiFormat
+  # *val* as an integer verb writes it in *base* (2, 8, 10 or 16), with
+  # upper-case digits when *uppercase*; *signed* false never writes a sign.
   def self.format_int64(val : Int64, base : Int32, uppercase : Bool, signed : Bool, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
     is_negative = val < 0_i64
 
@@ -471,6 +530,7 @@ module ::IyiFormat
     end
   end
 
+  # `format_int64` for an unsigned value.
   def self.format_uint64(val : UInt64, base : Int32, uppercase : Bool, signed : Bool, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
     sign = ""
     if signed
@@ -537,6 +597,7 @@ module ::IyiFormat
     end
   end
 
+  # *val* as `%f` writes it: fixed-point, *precision* places (6 when -1).
   def self.format_float64(val : Float64, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
     prec = precision < 0 ? 6 : precision
     bits = IyiFloatText.bits_of(val)
@@ -581,6 +642,7 @@ module ::IyiFormat
     end
   end
 
+  # *val* as `%e` writes it, or `%E` when *uppercase*.
   def self.format_float_exp(val : Float64, uppercase : Bool, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
     prec = precision < 0 ? 6 : precision
     bits = IyiFloatText.bits_of(val)
@@ -764,6 +826,9 @@ module ::IyiFormat
     code.to_i32.unsafe_chr
   end
 
+  # *val* under one specifier with verb *verb*: the text `sprintf` writes
+  # for it. Panics on an unknown verb or a numeric verb given a value that
+  # is not a number.
   def self.format_arg(val, verb : Char, minus : Bool, plus : Bool, space : Bool, zero : Bool, hash : Bool, width : Int32, precision : Int32) : String
     # The rest of the tower `std/int` and `std/float` make usable is
     # formatted as the prelude's own four are: `%d` of an `Int8`, `UInt32`
@@ -1048,6 +1113,17 @@ module ::IyiFormat
   end
 end
 
+# The arguments *args* formatted by *format_string*; the module overview
+# describes the specifiers. Panics on a malformed format string, or when
+# the specifiers and the arguments do not match in number or kind.
+#
+# ```iyi
+# import std/format::{sprintf}
+#
+# sprintf("%3d%%", 7)      # => "  7%"
+# sprintf("(%-4s)", "ab")  # => "(ab  )"
+# sprintf("%.3f", 2.0 / 3) # => "0.667"
+# ```
 pub def sprintf(format_string : String, *args : *T) : String forall T
   sprintf(format_string, args)
 end
@@ -1058,10 +1134,19 @@ end
 # `[["A"]]` where it prints `[A]`. Two overloads rather than one taking
 # `Array | Tuple`: a union with Array in it cannot be written into an
 # artifact ("can't use Array(T) in unions yet").
+
+# `sprintf` with the arguments as one array.
+#
+# ```iyi
+# import std/format::{sprintf}
+#
+# sprintf("%s-%s", ["a", "b"]) # => "a-b"
+# ```
 pub def sprintf(format_string : String, args : Array) : String
   format_list(format_string, args)
 end
 
+# `sprintf` with the arguments as one tuple.
 pub def sprintf(format_string : String, args : Tuple) : String
   format_list(format_string, args)
 end
@@ -1178,6 +1263,14 @@ private def format_list(format_string : String, args) : String
   result.to_s
 end
 
+# Prints `sprintf(format_string, *args)` to standard output, with no line
+# ending added.
+#
+# ```iyi
+# import std/format::{printf}
+#
+# printf("%d + %d = %d\n", 1, 2, 3)
+# ```
 pub def printf(format_string : String, *args : *T) : Nil forall T
   print sprintf(format_string, args)
 end
@@ -1187,6 +1280,7 @@ pub def printf(format_string : String, args : Array) : Nil
   print sprintf(format_string, args)
 end
 
+# The argument list as one tuple, as `sprintf` takes it.
 pub def printf(format_string : String, args : Tuple) : Nil
   print sprintf(format_string, args)
 end
@@ -1195,19 +1289,45 @@ end
 # `::String` is the prelude's type wherever this file is read, so a bare
 # `sprintf` in one of these bodies is a name `String` does not have -
 # `undefined method 'sprintf' for String.class`, which is R-2b saying so.
+
+# `sprintf` as methods of `String`: `String.format` and `%`.
 class ::String
+  # `sprintf(format_string, *args)`.
+  #
+  # ```iyi
+  # import std/format
+  #
+  # String.format("%s=%d", "x", 1) # => "x=1"
+  # ```
   def self.format(format_string : String, *args : *T) : String forall T
     Std::Format.sprintf(format_string, *args)
   end
 
+  # This string as a format, with the arguments in *args*.
+  #
+  # ```iyi
+  # import std/format
+  #
+  # "%d/%d" % {1, 2} # => "1/2"
+  # ```
   def %(args : Tuple) : String
     Std::Format.sprintf(self, *args)
   end
 
+  # This string as a format with one argument *arg*; an array is the
+  # argument list, as `sprintf(format, array)` takes it.
+  #
+  # ```iyi
+  # import std/format
+  #
+  # "%05.1f" % 3.14159   # => "003.1"
+  # "%s|%s" % ["a", "b"] # => "a|b"
+  # ```
   def %(arg) : String
     Std::Format.sprintf(self, arg)
   end
 
+  # This string as a format, with the arguments *args*.
   def %(*args : *T) : String forall T
     Std::Format.sprintf(self, *args)
   end

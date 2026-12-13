@@ -1,11 +1,26 @@
-# Shell-style words, read and written the way Python's `shlex` reads and
-# writes them in POSIX mode: `Shlex.split` is `shlex.split(s, comments)`,
-# `Shlex.quote` is `shlex.quote` and `Shlex.join` is `shlex.join`, rule
-# for rule, so a command line a program builds here is the one a Python
-# tool beside it would build, and the one `/bin/sh` reads back. It is a
-# reader of words, not a shell: there is no expansion of `$`, `~`, `*` or
-# backquotes, no operators (`;`, `|`, `&&` and `>` are letters of a word,
-# as in `shlex.split`), and nothing is run.
+# Shell-style words, split and quoted the way Python's `shlex` does in
+# POSIX mode: `Shlex.split` is `shlex.split(s, comments)`, `Shlex.quote` is
+# `shlex.quote` and `Shlex.join` is `shlex.join`, rule for rule, so a
+# command line a program builds here is the one a Python tool beside it
+# would build, and the one `/bin/sh` reads back.
+#
+# ```iyi
+# import std/shlex::{Shlex, ShlexError}
+#
+# Shlex.split("cp \"my file\" 'a b' c\\ d")    # => ["cp", "my file", "a b", "c d"]
+# Shlex.quote("it's")                          # => "'it'\"'\"'s'"
+# Shlex.join(["echo", "a b", ""])              # => "echo 'a b' ''"
+# Shlex.split("ls # all", comments: true)      # => ["ls"]
+# Shlex.split("say 'hi").as(ShlexError).offset # => 4
+# ```
+#
+# * `Shlex.split`: a command line to its words, or a `ShlexError`;
+# * `Shlex.quote`: one argument as a shell word;
+# * `Shlex.join`: arguments to a command line.
+#
+# It is a reader of words, not a shell: there is no expansion of `$`, `~`,
+# `*` or backquotes, no operators (`;`, `|`, `&&` and `>` are letters of a
+# word, as in `shlex.split`), and nothing is run.
 #
 # Splitting. Words are separated by runs of space, tab, carriage return
 # and line feed - those four, as Python's `shlex.whitespace` - and a word
@@ -55,19 +70,32 @@ module std/shlex
 
 # Why a text does not split: an unclosed quote or a final backslash.
 # `offset` is the byte where the quote or the backslash stands.
+#
+# ```iyi
+# import std/shlex::{Shlex, ShlexError}
+#
+# error = Shlex.split(%(a "b)).as(ShlexError)
+# error.offset  # => 2
+# error.message # => "shlex: no closing quotation: the \" at byte 2 is never closed"
+# ```
 pub struct ShlexError
+  # What is wrong, with the byte offset, as one sentence.
   getter message : String
+  # The byte where the unclosed quote or the final backslash stands.
   getter offset : Int32
 
+  # An error with *message* about the byte at *offset*.
   def initialize(@message : String, @offset : Int32)
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for ShlexError
+  # The message.
   def message : String
     @message
   end
@@ -76,7 +104,16 @@ end
 # POSIX shell words: `split`, `quote` and `join`, as Python's `shlex`.
 pub struct Shlex
   # The words of *text*, quotes and backslashes taken off as `sh` takes
-  # them; with *comments*, `#` to the end of the line is skipped.
+  # them; with *comments*, `#` to the end of the line is skipped. Answers
+  # a `ShlexError` for an unclosed quote or a backslash that ends the text.
+  #
+  # ```iyi
+  # import std/shlex::{Shlex}
+  #
+  # Shlex.split("  a  ''  b\"c\"d ")   # => ["a", "", "bcd"]
+  # Shlex.split("a;b | c")             # => ["a;b", "|", "c"]
+  # Shlex.split("x#y", comments: true) # => ["x"]
+  # ```
   def self.split(text : String, comments : ::Bool = false) : Array(String) | ShlexError
     raw = text.to_unsafe
     n = text.bytesize
@@ -144,6 +181,14 @@ pub struct Shlex
 
   # *arg* as one shell word: as it is when every byte is a letter, a
   # digit or one of `%+,-./:=@_`, `''` when empty, else single-quoted.
+  #
+  # ```iyi
+  # import std/shlex::{Shlex}
+  #
+  # Shlex.quote("a-b/c.txt") # => "a-b/c.txt"
+  # Shlex.quote("$HOME")     # => "'$HOME'"
+  # Shlex.quote("")          # => "''"
+  # ```
   def self.quote(arg : String) : String
     return "''" if arg.empty?
     raw = arg.to_unsafe
@@ -170,6 +215,14 @@ pub struct Shlex
 
   # The arguments quoted and joined with spaces: a command line that
   # `split` and `sh` read back as *args*.
+  #
+  # ```iyi
+  # import std/shlex::{Shlex}
+  #
+  # line = Shlex.join(["grep", "-e", "a b", "*.txt"])
+  # line              # => "grep -e 'a b' '*.txt'"
+  # Shlex.split(line) # => ["grep", "-e", "a b", "*.txt"]
+  # ```
   def self.join(args : Array(String)) : String
     args.map { |a| quote(a) }.join(" ")
   end

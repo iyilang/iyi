@@ -13,7 +13,8 @@ private def sample_artifact(imports = [] of String,
                             types = [] of Iyi::IyiMod::TypeDecl,
                             impls = [] of Iyi::IyiMod::ImplRecord,
                             object_code = [] of Iyi::IyiMod::ObjectUnit,
-                            layouts = [] of {String, Iyi::IyiMod::TypeLayout})
+                            layouts = [] of {String, Iyi::IyiMod::TypeLayout},
+                            doc = "")
   Iyi::IyiMod::Artifact.new(
     module_name: "app/greeter",
     source_path: "/src/app/greeter.iyi",
@@ -24,6 +25,7 @@ private def sample_artifact(imports = [] of String,
     exports: Iyi::IyiMod::Exports.new(exports, types, impls),
     object_code: object_code,
     layouts: layouts,
+    doc: doc,
   )
 end
 
@@ -380,9 +382,10 @@ describe Iyi::IyiMod do
           claim = IO::Memory.new
           claim.write_bytes 0x7FFF_FFFF_u32, Iyi::IyiMod::FORMAT
           Iyi::IyiMod::Section.each do |section|
-            # The header is the case above, and the initialiser is text
-            # from its first byte to its last, with no count in it.
-            next if section.header? || section.initialiser?
+            # The header is the case above, and the initialiser and the
+            # module's overview are text from their first byte to their
+            # last, with no count in them.
+            next if section.header? || section.initialiser? || section.doc?
             File.write path, iyimod_bytes(
               {Iyi::IyiMod::Section::Header, header_claiming(0_u32)}, {section, claim.to_slice})
             expect_raises(Iyi::IyiMod::Error, /a section counts 2147483647 of something/) do
@@ -427,6 +430,62 @@ describe Iyi::IyiMod do
       Iyi::IyiMod.write artifact, path
       Iyi::IyiMod.read(path).package_name.should eq "iyi_web"
       Iyi::IyiMod.read_summary(path).package_name.should eq "iyi_web"
+    end
+  end
+
+  # The module's overview (`Artifact#doc`): the comment above the `module`
+  # line, which no declaration carries, so it is read from the source.
+  describe "the module's overview" do
+    it "is every comment line above the module line" do
+      overview = ->(text : String) { Iyi::Compiler.module_doc_of(text) }
+
+      # Indentation inside a line is the author's, as in a doc comment.
+      overview.call("# Sets.\n#\n# * `|`: union;\n#   `&`: both.\n\nmodule std/set\n").should eq "Sets.\n\n* `|`: union;\n  `&`: both."
+      # None written: a comment under the header is an item's.
+      overview.call("module app/box\n\n# Doubles.\npub def twice\n").should eq ""
+      # Groups apart, the blank lines between two of them one paragraph
+      # break and the ones before and after none.
+      overview.call("\n\n# One.\n\n\n# Two.\n#Three.\n\n\nmodule m\n").should eq "One.\n\nTwo.\nThree."
+      # A `#` line is a break too, and one beside a blank line is the same
+      # break; at either end it is nothing.
+      overview.call("#\n# One.\n#\n\n# Two.\n#\n\nmodule m\n").should eq "One.\n\nTwo."
+      # The mark a header stands under is read past, wherever it is.
+      overview.call("# Raw.\n@[Unsafe(\"pointers\")]\nmodule m\n").should eq "Raw."
+      overview.call("# Raw.\n\n@[Unsafe(\"pointers\")]\n# Still.\nmodule m\n").should eq "Raw.\n\nStill."
+      # Whatever the line endings, and past a byte order mark.
+      overview.call("\uFEFF# One.\r\n#\r\n# Two.\r\n\r\nmodule m\r\n").should eq "One.\n\nTwo."
+      # A file whose first code is not a header has no overview.
+      overview.call("# Prints one.\nputs 1\n").should eq ""
+      overview.call("# Nothing else.\n").should eq ""
+    end
+
+    it "travels in the artifact and heads the surface and the API" do
+      greet = signature("greet", ["name : String"], "String")
+      api_doc = ->(artifact : Iyi::IyiMod::Artifact) do
+        JSON.parse(JSON.build { |json| Iyi::IyiMod.api_json(artifact, json) })["doc"]?
+      end
+      with_temporary_file do |path|
+        Iyi::IyiMod.write sample_artifact(exports: [greet], doc: "Greets.\n\nPolitely.\nTwice."), path
+        read = Iyi::IyiMod.read(path)
+        read.doc.should eq "Greets.\n\nPolitely.\nTwice."
+        String.build { |io| Iyi::IyiMod.surface read, io }
+          .should start_with "module app/greeter\n# Greets.\n#\n# Politely.\n# Twice.\n\npub def greet("
+        # The first paragraph alone, as the `mod context` pack prints it.
+        String.build { |io| Iyi::IyiMod.surface read, io, summary: true }
+          .should start_with "module app/greeter\n# Greets.\n\npub def greet("
+        # Docs off, as `mod context --budget` asks first, takes it with them.
+        String.build { |io| Iyi::IyiMod.surface read, io, docs: false, summary: true }
+          .should start_with "module app/greeter\n\npub def greet("
+        api_doc.call(read).should eq "Greets.\n\nPolitely.\nTwice."
+        String.build { |io| Iyi::IyiMod.dump read, io }.should contain "\ndoc           4 line(s)\n"
+
+        Iyi::IyiMod.write sample_artifact(exports: [greet]), path
+        read = Iyi::IyiMod.read(path)
+        read.doc.should eq ""
+        String.build { |io| Iyi::IyiMod.surface read, io }
+          .should start_with "module app/greeter\n\npub def greet("
+        api_doc.call(read).should be_nil
+      end
     end
   end
 
@@ -4397,6 +4456,46 @@ describe Iyi::IyiMod do
       after_signature = emit.call
 
       after_signature.interface.should_not eq after_body.interface
+    end
+  end
+
+  # The same property for the comment above the header: a consumer compiles
+  # nothing from a module's overview, so an edit to it moves the source hash
+  # alone, and the artifact carries the new text.
+  it "moves no hash but the source's for an edit to the module's overview" do
+    with_tempdir("iyimod_overview") do
+      Dir.mkdir_p "app"
+      File.write "main.iyi", <<-IYI
+        module main
+
+        import app/box
+
+        puts App::Box.twice(21)
+        IYI
+      source = Iyi::Compiler::Source.new(File.expand_path("main.iyi"), File.read("main.iyi"))
+
+      emit = ->(header : String) do
+        File.write "app/box.iyi", "#{header}module app/box\n\npub def twice(n : Int32) : Int32\n  n + n\nend\n"
+        compiler = create_spec_compiler
+        compiler.prelude = "iyi/prelude"
+        compiler.emit_iyimod = "mods"
+        compiler.no_codegen = true
+        compiler.compile source, "unused"
+        Iyi::IyiMod.read(File.join("mods", "app", "box.iyimod"))
+      end
+
+      bare = emit.call("")
+      documented = emit.call("# Boxes.\n\n# Doubles, twice.\n\n")
+      edited = emit.call("# Boxes, edited.\n")
+
+      bare.doc.should eq ""
+      documented.doc.should eq "Boxes.\n\nDoubles, twice."
+      edited.doc.should eq "Boxes, edited."
+      [documented, edited].each do |artifact|
+        artifact.hashes.interface.should eq bare.hashes.interface
+        artifact.hashes.implementation.should eq bare.hashes.implementation
+        artifact.hashes.source.should_not eq bare.hashes.source
+      end
     end
   end
 

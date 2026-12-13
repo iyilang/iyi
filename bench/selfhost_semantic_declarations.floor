@@ -29,7 +29,7 @@ samples/iyi/std_time.iyi 2
 samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 2
 samples/iyi/workers.iyi 10
-src/compiler/artifact/iyimod.iyi 472
+src/compiler/artifact/iyimod.iyi 474
 # file shrank: the file holds 7 declarations and every one agrees; this row was 19 while the file held more
 src/compiler/backend/backend.iyi 7
 src/compiler/backend/llvm/emit.iyi 0

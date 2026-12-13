@@ -193,10 +193,10 @@ fix_proof "a decoder SETTINGS the table never hears" fix_dec_settings \
   '    @dynamic_table.settings_max_size = limit
   end
 
-  def decode(' \
+  # The fields of the header block *payload*, in order, each with the' \
   '  end
 
-  def decode('
+  # The fields of the header block *payload*, in order, each with the'
 fix_proof "an encoder SETTINGS the table never hears" fix_enc_settings \
   "encoder takes a raised SETTINGS" "" \
   '    @dynamic_table.settings_max_size = limit

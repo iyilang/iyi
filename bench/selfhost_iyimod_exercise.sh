@@ -477,7 +477,7 @@ check_refusal() {
 
 check_refusal "truncated header" "$REFUSAL_NATIVE/short.iyimod" "too short to be a .iyimod"
 check_refusal "invalid magic bytes" "$REFUSAL_NATIVE/bad_magic.iyimod" "is not a .iyimod"
-check_refusal "mismatched format version" "$REFUSAL_NATIVE/bad_version.iyimod" "format v99, this compiler writes v65"
+check_refusal "mismatched format version" "$REFUSAL_NATIVE/bad_version.iyimod" "format v99, this compiler writes v66"
 check_refusal "damaged section payload" "$REFUSAL_NATIVE/corrupt_payload.iyimod" "Header section is damaged, its checksum does not match"
 check_refusal "truncated section payload" "$REFUSAL_NATIVE/truncated_payload.iyimod" "bytes follow the table"
 check_refusal "table count" "$REFUSAL_NATIVE/table_count.iyimod" "its table names 2147483647 sections and 0 bytes follow it, which is room for 0"
@@ -591,8 +591,8 @@ run_proof "altering magic bytes breaks container verification" \
   'MAGIC               = "BADMOD\0\0"'
 
 run_proof "altering format version allows or writes wrong version" \
-  'FORMAT_VERSION      = 65_u32' \
-  'FORMAT_VERSION      = 64_u32'
+  'FORMAT_VERSION      = 66_u32' \
+  'FORMAT_VERSION      = 65_u32'
 
 run_proof "bypassing section checksum verification accepts damaged payload" \
   'return if checksum(payload) == sum' \
@@ -615,7 +615,7 @@ check_oracle_refuses_written_version() {
   build_mutant || return 0
   "$WORK/mut-exercise$EXE" write "$CORPUS_NATIVE/calc/lexer.iyimod" "$WORK_NATIVE/mut_version.iyimod" > "$WORK/mut-run.log" 2>&1 || return 1
   verdict=$("$WORK/oracle$EXE" read "$WORK_NATIVE/mut_version.iyimod" 2>&1) || rc=$?
-  if [ "$rc" -ne 0 ] && printf '%s\n' "$verdict" | grep -qF "is .iyimod format v61, this compiler writes v65"; then
+  if [ "$rc" -ne 0 ] && printf '%s\n' "$verdict" | grep -qF "is .iyimod format v61, this compiler writes v66"; then
     return 1
   fi
   return 0
@@ -638,6 +638,22 @@ run_mutation "v63 pinned spawn bit" "$IYIMOD" \
 run_mutation "v64 reaches owning type" "$IYIMOD" \
   'w.write_string(record.owning)' 'w.write_string("")' \
   -- check_pin_format
+MUTATIONS_RUN=$((MUTATIONS_RUN + 2))
+
+# v66: the module's overview travels in its own section. std/list's artifact
+# has one, so a writer that drops the section, or a reader that drops what
+# it read, writes a file that is not the golden one.
+check_doc_format() {
+  build_mutant || return 0
+  "$WORK/mut-exercise$EXE" write "$CORPUS_NATIVE/std/list.iyimod" "$WORK_NATIVE/mut-doc.iyimod" > "$WORK/mut-run.log" 2>&1 || return 1
+  cmp -s "$CORPUS_DIR/std/list.iyimod" "$WORK/mut-doc.iyimod"
+}
+run_mutation "v66 module doc written" "$IYIMOD" \
+  'sections << {69_u16, artifact.doc} unless artifact.doc.empty?' 'sections << {69_u16, artifact.doc} unless true' \
+  -- check_doc_format
+run_mutation "v66 module doc read" "$IYIMOD" \
+  'when 69_u16 then doc = payload' 'when 69_u16 then doc = ""' \
+  -- check_doc_format
 MUTATIONS_RUN=$((MUTATIONS_RUN + 2))
 
 check_macro_type_projection() {

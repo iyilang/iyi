@@ -1,5 +1,28 @@
-# A value worked out the first time it is asked for, and kept.
+# A value worked out the first time it is asked for, and kept: the cache
+# behind std's decoded tables.
 #
+# ```iyi
+# import std/lazy::{Lazy}
+#
+# table = Lazy(Int32).new
+# table.get { 6 * 7 } # => 42
+# table.get { 0 }     # => 42
+# ```
+#
+# * `Lazy(T)`: the holder; `get` builds the value on the first call and
+#   answers the kept one after that.
+# * `LazyBuilds.count`: how many builds have run in the program.
+#
+# A `Lazy` usually lives in a class variable so the table is built at its
+# first use rather than when the program starts, as a constant would be.
+# Two tasks that both find it empty may both build; one result is kept and
+# each answers its own, so a builder must answer the same value every time
+# and change nothing else. Nothing here fails or panics, except what the
+# block itself does.
+
+@[Unsafe("the mark is read and claimed by atomic loads, stores and exchanges on the struct's own word")]
+module std/lazy
+
 #     import std/lazy::{Lazy}
 #
 #     @[UnsafeReach("built whole in the shared heap by its first reader (std/lazy) and kept once; then only read")]
@@ -40,15 +63,34 @@
 # identity, not by bytes, whether anything built a table before it ran
 # (`bench/std_lazy_tables_exercise.sh`).
 
-@[Unsafe("the mark is read and claimed by atomic loads, stores and exchanges on the struct's own word")]
-module std/lazy
-
+# A slot holding a value of type *T* that is built on first use.
+#
+# ```iyi
+# import std/lazy::{Lazy}
+#
+# squares = Lazy(Array(Int32)).new
+# squares.get { [1, 2, 3, 4].map { |i| i * i } } # => [1, 4, 9, 16]
+# ```
 pub struct Lazy(T)
   # 0 unkept, 1 claimed by a build that is storing, 2 kept. First, so the
   # word the atomics act on is the struct's own first word.
   @mark : Int32 = 0
   @value : T? = nil
 
+  # Answers the kept value, or runs the block, keeps its result and
+  # answers it.
+  #
+  # The block runs at most once per caller and outside any lock; if two
+  # tasks race, both run it and the first to finish is the one kept. The
+  # block must not answer nil: a nil result is never treated as kept.
+  #
+  # ```iyi
+  # import std/lazy::{Lazy}
+  #
+  # name = Lazy(String).new
+  # name.get { "first" }  # => "first"
+  # name.get { "second" } # => "first"
+  # ```
   def get(& : -> T) : T
     if IyiAtomic.load(pointerof(@mark), :acquire, false) == 2
       kept = @value
@@ -64,6 +106,7 @@ pub struct Lazy(T)
   end
 end
 
+# Counts the builds every `Lazy` in the program has run.
 pub struct LazyBuilds
   # How many builds have run, every `Lazy`'s, losers of a race included.
   def self.count : UInt64

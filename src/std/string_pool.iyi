@@ -1,18 +1,55 @@
 # Interned strings: the same bytes become the same String object.
 #
+# ```iyi
+# import std/string_pool::{StringPool}
+#
+# pool = StringPool.new
+# a = pool.get("key")
+# b = pool.get("ke" + "y")
+# a.object_id == b.object_id # => true
+# pool.size                  # => 1
+# pool.get?("other")         # => nil
+# ```
+#
+# A parser that sees the same names over and over (JSON keys, header
+# names, identifiers) can keep one copy of each: `get` answers the pooled
+# string for some bytes, adding a copy the first time. Pooled strings are
+# never removed; the pool and all it holds live as long as the pool does.
+#
+# * `StringPool.new`, then `get` (adds) or `get?` (only looks);
+# * `size` and `empty?`.
+#
+# A pool is not safe to share between tasks: give each its own, or guard
+# one with a `Mutex`. Nothing here fails: the pool grows as needed.
 
 @[Unsafe("strings are interned in a table it allocates and indexes itself, by hashing and comparing bytes read through raw pointers")]
 module std/string_pool
 
 import std/slice::{Bytes}
+# `Slice(UInt8)`, the byte slices `get` and `get?` take.
 pub alias Bytes = Std::Slice::Bytes
 
+# A set of strings in which each distinct byte sequence is held once.
+#
+# ```iyi
+# import std/string_pool::{StringPool}
+#
+# pool = StringPool.new
+# names = ["id", "name", "id"].map { |text| pool.get(text) }
+# names[0].object_id == names[2].object_id # => true
+# pool.size                                # => 2
+# ```
 pub class StringPool
+  # The number of distinct strings in the pool.
   getter size : Int32
+  # The number of slots in the table, a power of two of at least 8; it
+  # doubles when the pool becomes three-quarters full.
   getter capacity : Int32
   @hashes : Pointer(UInt64)
   @values : Pointer(String)
 
+  # An empty pool with room for at least *initial_capacity* slots, rounded
+  # up to a power of two of at least 8.
   def initialize(initial_capacity : Int32 = 8)
     cap = 8
     while cap < initial_capacity
@@ -30,26 +67,44 @@ pub class StringPool
     @size = 0
   end
 
+  # Whether the pool holds no strings.
   def empty? : Bool
     @size == 0
   end
 
+  # The pooled string with the bytes of *slice*, added first when there is
+  # none. The pool keeps its own copy, so *slice* may change afterwards.
   def get(slice : Bytes) : String
     get(slice.to_unsafe, slice.size)
   end
 
+  # The pooled string with the bytes of *slice*, or nil when there is none;
+  # never adds.
   def get?(slice : Bytes) : String?
     get?(slice.to_unsafe, slice.size)
   end
 
+  # The pooled string equal to *str*, added (as a copy) first when there is
+  # none. The answer is the same object for every equal *str*.
+  #
+  # ```iyi
+  # import std/string_pool::{StringPool}
+  #
+  # pool = StringPool.new
+  # first = pool.get("x")
+  # pool.get("x").object_id == first.object_id # => true
+  # ```
   def get(str : String) : String
     get(str.to_unsafe, str.bytesize)
   end
 
+  # The pooled string equal to *str*, or nil when there is none; never adds.
   def get?(str : String) : String?
     get?(str.to_unsafe, str.bytesize)
   end
 
+  # The pooled string with the *len* bytes at *str*, added first when there
+  # is none. The bytes are copied; *str* must point at *len* readable bytes.
   def get(str : Pointer(UInt8), len : Int32) : String
     h = compute_hash(str, len)
     if existing = find_entry(h, str, len)
@@ -69,11 +124,14 @@ pub class StringPool
     entry
   end
 
+  # The pooled string with the *len* bytes at *str*, or nil; never adds.
   def get?(str : Pointer(UInt8), len : Int32) : String?
     h = compute_hash(str, len)
     find_entry(h, str, len)
   end
 
+  # Doubles the table and reinserts every string. `get` calls it when the
+  # pool is three-quarters full; calling it yourself only spends memory.
   def rehash : Nil
     old_cap = @capacity
     old_hashes = @hashes

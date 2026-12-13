@@ -1,3 +1,50 @@
+# Encrypted DNS: DNS over TLS (RFC 7858) and DNS over HTTPS (RFC 8484), for
+# a `Resolver` to ask instead of plaintext servers on UDP port 53.
+#
+# ```iyi compile
+# import std/secure_dns::{DnsOverHttps, DnsOverTls}
+# import std/socket::{DnsUpstream, IyiSocket, Resolver}
+#
+# dot = DnsOverTls.new("one.one.one.one", "1.1.1.1")
+# doh = DnsOverHttps.new("https://dns.google/dns-query", "8.8.8.8")
+# resolver = Resolver.encrypted([dot, doh] of DnsUpstream)
+# addresses = resolver.resolve("example.com") # Array(IPAddress) | DnsError | Cancelled
+# socket = IyiSocket.connect("example.com", 443, resolver)
+# ```
+#
+# * `DnsOverTls`: one server reached at an address you give, its
+#   certificate checked for the name you give; port 853. Keeps one
+#   connection open between lookups and pipelines queries over it.
+# * `DnsOverHttps`: one `https://` URL, by POST (default) or GET, over
+#   std/http's client (HTTP/2 when the server offers it).
+# * `Resolver.encrypted(upstreams)` (std/socket): the machine's resolver,
+#   hosts file and search list included, asking these instead of its
+#   name servers.
+#
+# Privacy: the server's certificate must chain to the configuration's
+# roots (the system's by default) and name the server. Neither transport
+# looks anything up in the clear to reach its server when it is given an
+# address; `DnsOverHttps` without one asks the system resolver for the
+# URL's host, once. Queries are padded to a multiple of 128 bytes
+# (RFC 8467) so their length does not give the name away. By default a
+# lookup that cannot be private fails: the plaintext servers are asked
+# only if the resolver was built with `plaintext_fallback: true`.
+#
+# How it fails: a lookup answers a `DnsError` (or `Cancelled`) as any
+# `Resolver` lookup does: `TIMED_OUT` when the server did not answer in
+# the resolver's timeout, `UNREACHABLE` when the connection or the TLS
+# handshake failed (a bad certificate included), `REFUSED` for an HTTP
+# status other than 200, `MALFORMED` for an answer that is not a DNS
+# message of the right type, size or ID. The constructors panic on the
+# program's own mistakes: a name or address that is not one, a port
+# outside 1 to 65535, an `http://` URL, a method other than POST or GET.
+#
+# Each upstream holds a connection: use one resolver with upstreams from
+# one task at a time. Nothing here caches answers; every lookup asks.
+
+@[Unsafe("answers are parsed by walking the bytes of the messages through a raw pointer")]
+module std/secure_dns
+
 # Encrypted DNS: DNS over TLS (RFC 7858) and DNS over HTTPS (RFC 8484),
 # the `DnsUpstream`s a `Resolver` asks instead of its plaintext servers.
 #
@@ -77,9 +124,6 @@
 # because TLS checks the certificate either way. A URL with an address for
 # its host asks nothing.
 
-@[Unsafe("answers are parsed by walking the bytes of the messages through a raw pointer")]
-module std/secure_dns
-
 import std/dns::{DnsError, DnsMessage, DnsName}
 import std/socket::{DnsUpstream, IPv4Address, IPv6Address, IyiSocket, Resolver, SocketError}
 import std/tls::{TlsClient, TlsConfig, TlsError, TlsSession}
@@ -89,7 +133,25 @@ import std/base64::{Base64}
 import std/slice::{Bytes}
 
 # DNS over TLS to one server: see the module's header.
+#
+# The server is named by *name* (what its certificate must carry) and
+# reached at *address*, so nothing is looked up to find it. One
+# connection is kept while it is used and closed after `idle_ms` with
+# nothing asked; a server that closed it in between is asked again on a
+# new one. TLS sessions are resumed when the server offers tickets.
+#
+# ```iyi compile
+# import std/secure_dns::{DnsOverTls}
+# import std/socket::{Resolver}
+#
+# dot = DnsOverTls.new("dns.quad9.net", "2620:fe::fe", idle_ms: 30000)
+# resolver = Resolver.encrypted(dot)
+# resolver.resolve("example.com")
+# dot.connections_made # how many TLS connections it has opened so far
+# dot.close
+# ```
 pub class DnsOverTls
+  # The DNS over TLS port, 853.
   PORT = 853
   # How long a connection is kept with nothing asked over it. A guess at
   # what a burst of lookups needs, not a measured figure; a program that
@@ -100,8 +162,12 @@ pub class DnsOverTls
   getter name : String
   # The address connected to, IPv4 or IPv6.
   getter address : String
+  # The port connected to, 853 unless given.
   getter port : Int32
+  # How long, in milliseconds, the connection is kept with nothing asked.
   getter idle_ms : Int32
+  # The TLS configuration: the roots the server must chain to and the
+  # versions spoken.
   getter config : TlsConfig
   # Connections this upstream has opened: what a program reads to see its
   # connection kept.
@@ -118,6 +184,9 @@ pub class DnsOverTls
   # by default) and the versions spoken. A name that is not a host name,
   # or an address that is not one, is the program's mistake and refused
   # here.
+  #
+  # Panics, too, for a port outside 1 to 65535 or a negative *idle_ms*.
+  # Connects to nothing yet: the first exchange does.
   def initialize(@name : String, @address : String, @port : Int32 = PORT, config : TlsConfig? = nil, @idle_ms : Int32 = IDLE_MS)
     why = DnsName.why(@name)
     raise "DNS over TLS: #{@name.inspect} is not a name to check the server by: #{why}" if why.is_a?(String)
@@ -128,14 +197,26 @@ pub class DnsOverTls
     @config = config || TlsConfig.new
   end
 
+  # How a `DnsError` names this server: `dns.example (192.0.2.53:853) over
+  # TLS`.
   def label : String
     "#{@name} (#{IyiSocket.endpoint(@address, @port)}) over TLS"
   end
 
+  # False: queries over TLS keep their random IDs.
   def zero_id? : Bool
     false
   end
 
+  # Sends every one of *queries* (whole DNS messages) in one write and
+  # answers their answers in the same order, matched by ID. *timeout_ms*
+  # bounds the connect, the handshake and each read. A `Resolver` calls
+  # this; a program rarely does.
+  #
+  # Answers a `DnsError`: `TIMED_OUT`, `UNREACHABLE` when the connection
+  # could not be made or ended before every answer came, `MALFORMED` for an
+  # answer cut short or with an ID no query has. Any failure closes the
+  # connection.
   def exchange(queries : Array(Bytes), timeout_ms : Int32) : Array(Bytes) | DnsError | Cancelled
     got = nil.as(Array(Bytes) | DnsError | Cancelled | Nil)
     if kept = live
@@ -152,6 +233,7 @@ pub class DnsOverTls
     got
   end
 
+  # Closes the kept connection, if any; the next exchange opens a new one.
   def close : Nil
     if held = @tls
       @tls = nil
@@ -313,12 +395,27 @@ impl DnsUpstream for DnsOverTls
 end
 
 # DNS over HTTPS to one URL: see the module's header.
+#
+# One HTTP request per question: POST with the message as the body, or GET
+# with it in the `dns` parameter. The query's ID is 0. Only a `200` of
+# `application/dns-message`, at most `MAX_ANSWER` bytes, is an answer.
+#
+# ```iyi compile
+# import std/secure_dns::{DnsOverHttps}
+# import std/socket::{Resolver}
+#
+# doh = DnsOverHttps.new("https://cloudflare-dns.com/dns-query", method: "GET")
+# resolver = Resolver.encrypted(doh)
+# resolver.resolve("example.com")
+# ```
 pub class DnsOverHttps
+  # The media type of a DNS message over HTTP.
   MEDIA = "application/dns-message"
   # RFC 8484 6: the body is a DNS message, and none is longer than what
   # a stream's two bytes of length can say.
   MAX_ANSWER = 65535
 
+  # The URL asked, as given.
   getter url : String
   # "POST" or "GET".
   getter method : String
@@ -329,7 +426,12 @@ pub class DnsOverHttps
   # extra steps, and is refused. *address*, when given, is where the URL's
   # host is, and nothing is asked to find it. *config* holds the roots the
   # server must chain to and the ALPN offered: by default the system's
-  # roots, and `h2` before `http/1.1`.
+  # roots, and `h2` before `http/1.1`. Without *address*, the URL's host,
+  # when it is a name, is found by the system's resolver.
+  #
+  # Panics for a URL that does not parse, is not `https://` or names no
+  # host, an *address* that is not one, or a *method* other than `"POST"`
+  # or `"GET"`.
   def initialize(@url : String, address : String? = nil, config : TlsConfig? = nil, @method : String = "POST")
     uri = URI.parse?(@url)
     raise "DNS over HTTPS: #{@url.inspect} is not a URL" unless uri
@@ -352,10 +454,14 @@ pub class DnsOverHttps
     @client = HTTPClient.new(idle: 1, tls: tls, resolver: pinned)
   end
 
+  # How a `DnsError` names this server: `https://dns.example/dns-query over
+  # HTTPS`.
   def label : String
     "#{@url} over HTTPS"
   end
 
+  # True: RFC 8484 asks for queries with the ID 0, so an HTTP cache sees one
+  # request for one question. The answer must still carry the query's ID.
   def zero_id? : Bool
     true
   end
@@ -366,10 +472,20 @@ pub class DnsOverHttps
     @client.connections_made
   end
 
+  # Requests sent over a connection the HTTP client had kept.
   def connections_reused : Int32
     @client.connections_reused
   end
 
+  # Asks each of *queries* (whole DNS messages) in its own request, in order,
+  # and answers their answers in that order; the first failure ends it.
+  # *timeout_ms* bounds each request. A `Resolver` calls this; a program
+  # rarely does.
+  #
+  # Answers a `DnsError`: `TIMED_OUT`, `UNREACHABLE` when the connection
+  # failed, `REFUSED` for an HTTP status other than 200, `MALFORMED` for a
+  # `Content-Type` other than `application/dns-message` or a body past
+  # `MAX_ANSWER` bytes. Redirects are not followed.
   def exchange(queries : Array(Bytes), timeout_ms : Int32) : Array(Bytes) | DnsError | Cancelled
     answers = [] of Bytes
     queries.each do |query|
@@ -380,12 +496,20 @@ pub class DnsOverHttps
     answers
   end
 
+  # Closes the HTTP client's kept connections.
   def close : Nil
     @client.close
   end
 
   # RFC 8484 4.1's `dns` parameter: base64url (RFC 4648 5) "with padding
   # characters removed".
+  #
+  # ```iyi
+  # import std/secure_dns::{DnsOverHttps}
+  #
+  # DnsOverHttps.base64url("\xFB\xFF") # => "-_8"
+  # DnsOverHttps.base64url("ab")       # => "YWI"
+  # ```
   def self.base64url(message : String) : String
     text = Base64.urlsafe_encode(message)
     size = text.bytesize
@@ -423,6 +547,10 @@ pub class DnsOverHttps
   # `MAX_ANSWER` bytes. RFC 8484 4.2.1 calls any 2xx a success, but no
   # other 2xx carries an answer to a query: 204 has no body and 206 a part
   # of one.
+  #
+  # Answers a `DnsError` naming *label*: `REFUSED` for another status,
+  # `MALFORMED` for another type or an oversized body, `UNREACHABLE` when
+  # reading the body failed.
   def self.answer(response : Response, label : String) : Bytes | DnsError | Cancelled
     return DnsError.new(DnsError::REFUSED, "", label, "HTTP #{response.status} #{response.reason}") unless response.status == 200
     said = response.header("Content-Type") || ""

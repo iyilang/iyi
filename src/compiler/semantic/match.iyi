@@ -2,10 +2,10 @@ module compiler/semantic/match
 
 import compiler/syntax/ast::{ASTNode, Call, Def, Generic, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{GenericClassType, MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type}
+import compiler/semantic/top_level::{AliasType, GenericClassType, MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/lookup::{LookupError}
+import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/types::{GenericInstanceType, NamedArgumentType}
 
 # The name, argument types, named arguments and block of a call: the hosted
@@ -125,6 +125,66 @@ pub class CallMatch
     generic
   end
 
+  # The free variable a restriction binds at a StaticArray's size, if any: the size argument of a StaticArray
+  # generic (see `static_array?`) written as a path naming one of *free_names*. Walks generic type arguments,
+  # union members and splats; a path naming an alias is walked through the alias's value.
+  def self.free_size_var(ts : TypeSystem, scope : ModuleType, node : ASTNode, free_names : Array(String), depth : Int32) : String?
+    return nil if depth > 8
+    if node.is_a?(Splat)
+      return CallMatch.free_size_var(ts, scope, node.as(Splat).exp, free_names, depth + 1)
+    end
+    if node.is_a?(Union)
+      node.as(Union).types.each do |member|
+        if hit = CallMatch.free_size_var(ts, scope, member, free_names, depth + 1)
+          return hit
+        end
+      end
+      return nil
+    end
+    if node.is_a?(Path)
+      path = node.as(Path)
+      lookup = TypeLookup.new(ts.instances)
+      if found = lookup.find_path(lookup.instance_scope(scope), path, true)
+        if found.is_a?(AliasType)
+          return CallMatch.free_size_var(ts, scope, found.as(AliasType).value, free_names, depth + 1)
+        end
+      end
+      return nil
+    end
+    return nil unless node.is_a?(Generic)
+    generic = node.as(Generic)
+    if generic.type_vars.size == 2
+      size_node = generic.type_vars[1]
+      if size_node.is_a?(Path)
+        size_path = size_node.as(Path)
+        if size_path.names.size == 1 && free_names.includes?(size_path.names[0]) && CallMatch.static_array?(ts, scope, generic.name)
+          return size_path.names[0]
+        end
+      end
+    end
+    generic.type_vars.each do |type_var|
+      if hit = CallMatch.free_size_var(ts, scope, type_var, free_names, depth + 1)
+        return hit
+      end
+    end
+    nil
+  end
+
+  # Whether a generic's name is the StaticArray generic: the bare or global spelling, or a name (an alias chain
+  # included) that resolves in *scope* to it.
+  def self.static_array?(ts : TypeSystem, scope : ModuleType, name : ASTNode) : Bool
+    if name.is_a?(Path)
+      path = name.as(Path)
+      if path.names.size == 1 && path.names[0] == "StaticArray"
+        return true
+      end
+    end
+    found = TypeLookup.new(ts.instances).lookup(scope, name)
+    return false if found.is_a?(LookupError)
+    resolved = found.as(Type)
+    resolved.is_a?(GenericClassType) && resolved.full_name == "StaticArray"
+  end
+
   def self.yields?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
     finder = YieldFinder.new
@@ -141,13 +201,12 @@ pub class CallMatch
     end
     # Hosted binds a free variable at a StaticArray's size to the number (`def ==(other : StaticArray(U, M)) forall U,
     # M`); the port's bindings hold types only, so such a def is refused (hard) rather than left unmatched for another.
-    free_names.each do |free_name|
+    # The walk covers every spelling of that restriction — bare, `::StaticArray`, nested in a generic's arguments
+    # or a union, splatted, or through an alias — so no later overload can silently answer instead.
+    if free_names.size > 0
       definition.args.each do |param|
-        if (r = param.restriction).is_a?(Generic) && r.as(Generic).type_vars.size == 2 && r.as(Generic).name.to_s == "StaticArray"
-          size_node = r.as(Generic).type_vars[1]
-          if size_node.is_a?(Path) && size_node.as(Path).names == [free_name]
-            return MatchAttempt.refused("not ported: a free variable for the size of StaticArray (hosted binds #{free_name} to a number)")
-          end
+        if (r = param.restriction) && (hit = CallMatch.free_size_var(ts, defining, r.as(ASTNode), free_names, 0))
+          return MatchAttempt.refused("not ported: a free variable for the size of StaticArray (hosted binds #{hit} to a number)")
         end
       end
     end

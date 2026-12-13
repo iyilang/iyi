@@ -2190,6 +2190,26 @@ prove_mutation "a free StaticArray size refuses the call, not just its def" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '    MatchAttempt.new(nil, message, true)' '    MatchAttempt.new(nil, message, false)' -- \
   refuses_with_mutation_check pipeline_static_array_size_refused "$STATIC_SIZE_REFUSED" || status=1
+# The same refusal for the other spellings of the restriction: a global path, nested in a generic argument, a
+# union member, and through an alias. Each is built by hosted and refused by the port with the same sentence.
+for kin in pipeline_static_array_size_refused_global pipeline_static_array_size_refused_nested \
+           pipeline_static_array_size_refused_union pipeline_static_array_size_refused_alias; do
+  if ! "$IYI" build -o "$WORK_NATIVE/$kin.hosted$EXE" \
+       "$REPO_NATIVE/bench/fixtures/$kin.iyi" > "$WORK/$kin.hosted" 2>&1; then
+    echo "  FAIL: hosted did not build $kin"
+    cat "$WORK/$kin.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$kin" "$STATIC_SIZE_REFUSED"; then
+    echo "  $kin built by hosted, refused by native: $STATIC_SIZE_REFUSED"
+  else
+    echo "  FAIL: the port did not refuse $kin"
+    status=1
+  fi
+  prove_mutation "a free StaticArray size refuses $kin, not just its def" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '    MatchAttempt.new(nil, message, true)' '    MatchAttempt.new(nil, message, false)' -- \
+    refuses_with_mutation_check "$kin" "$STATIC_SIZE_REFUSED" || status=1
+done
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

@@ -1,14 +1,35 @@
-# Merkle Tree Certificates, draft-ietf-plants-merkle-tree-certs-09
-# (2 December 2026), and draft-ietf-tls-trust-anchor-ids-08.
+# Verifies Merkle Tree Certificates (`draft-ietf-plants-merkle-tree-certs-09`,
+# 2 December 2026) and parses trust anchor identifiers
+# (`draft-ietf-tls-trust-anchor-ids-08`).
 #
-#     import std/mtc::{MtcAuthority, MtcCertificate, MtcPolicy, MtcError}
+# ```iyi
+# import std/mtc::{MtcId, MtcMerkle, MtcProof}
 #
-# `MtcAuthority.parse` reads a CA's SHA-256 MTC extension, cosigner key
-# and serial bounds. `MtcCertificate.parse` reads an MTCProof and
-# reconstructs its log entry hash. `MtcPolicy.verify` evaluates the
-# SHA-256 inclusion proof and checks either a predistributed trusted
-# subtree or the CA signature and configured cosigner quorums. It checks
-# configured serial bounds and revoked ranges before either path.
+# ca = MtcId.parse([0x81_u8, 0xfd_u8, 0x59_u8, 1_u8]).or_panic
+# ca.text # => "32473.1"
+#
+# leaf = MtcMerkle.leaf_hash([2_u8])
+# proof = MtcProof.parse([0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
+#                         0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 1_u8, 0_u8, 0_u8,
+#                         0_u8, 0_u8, 0_u8]).or_panic
+# MtcMerkle.evaluate(0_u64, proof.start, proof.end_index, leaf, proof.inclusion_proof).or_panic == leaf # => true
+# ```
+#
+# The names to reach for:
+#
+# * `MtcAuthority.parse`: reads a CA's SHA-256 MTC extension, cosigner key
+#   and serial bounds;
+# * `MtcCertificate.parse`: reads an `MtcProof` and reconstructs its log
+#   entry hash;
+# * `MtcPolicy.from_authority` and `MtcPolicy#verify`: evaluates the
+#   SHA-256 inclusion proof and checks either a predistributed trusted
+#   subtree or the CA signature and configured cosigner quorums, after
+#   checking configured serial bounds and revoked ranges;
+# * `MtcId`, `MtcMerkle`, `MtcProof`, `MtcCosigner`, `MtcQuorum`,
+#   `MtcTrustedSubtree`, `MtcRevokedRange`, `MtcSignedSubtree`:
+#   identifiers, Merkle primitives and policy inputs;
+# * `MtcError`: returned by parsers and verifiers on malformed input or
+#   failed checks.
 #
 # Cosignatures use ML-DSA-44/65/87, Ed25519, ECDSA with SHA-256/384/512,
 # RSA PKCS #1 v1.5 with SHA-256/384/512, or RSA-PSS with a hash-sized
@@ -16,9 +37,14 @@
 # which can instead be explicitly configured. Identifiers use DER
 # RELATIVE-OID content octets, bounded to 32 bytes and UInt64 components.
 #
-# This module verifies the MTC signature procedure, not the whole
-# certificate. The caller must trust the CA and landmark source. std/x509
-# accepts explicitly bound policies while retaining its path checks;
+# How it fails: parsing and verification methods answer an `MtcError` value
+# for malformed input and for failed checks; its `message` starts with
+# `mtc: `. Boolean predicates such as `MtcCosigner#valid_signature?` answer
+# `false` instead.
+#
+# What it does not do: this module verifies the MTC signature procedure, not
+# the whole certificate. The caller must trust the CA and landmark source.
+# std/x509 accepts explicitly bound policies while retaining its path checks;
 # std/tls offers trust anchors for configured policies. Landmark updates
 # remain the caller's responsibility.
 
@@ -31,18 +57,32 @@ import std/ecdsa::{EcdsaError, EcdsaHash, EcdsaPublicKey}
 import std/mldsa::{MlDsaError, MlDsaParams, MlDsaPublicKey}
 import std/rsa::{RsaError, RsaHash, RsaPublicKey}
 
+# An error returned when parsing or verifying Merkle Tree Certificate data.
+#
+# ```iyi
+# import std/mtc::{MtcError}
+#
+# err = MtcError.new("mtc: invalid input")
+# err.message # => "mtc: invalid input"
+# err.to_s    # => "mtc: invalid input"
+# ```
 pub struct MtcError
+  # The error message.
   getter message : String
 
+  # Creates an `MtcError` holding *message* verbatim.
   def initialize(@message : String)
   end
 
+  # Returns the error message, the same as `message`.
   def to_s : String
     @message
   end
 end
 
 impl Error for MtcError
+  # Returns the error message, prefixed with `mtc: ` for errors produced by
+  # this module.
   def message : String
     @message
   end
@@ -52,8 +92,10 @@ end
 # is bounded to UInt64 and the entire binary representation to 32 bytes.
 pub class MtcId
   @bytes : Array(UInt8)
+  # The dotted-decimal string representation of this trust anchor ID.
   getter text : String
 
+  # Returns a fresh copy of the DER `RELATIVE-OID` content bytes.
   def bytes : Array(UInt8)
     @bytes.dup
   end
@@ -61,6 +103,20 @@ pub class MtcId
   private def initialize(@bytes : Array(UInt8), @text : String)
   end
 
+  # Parses DER `RELATIVE-OID` content octets *bytes* into an `MtcId`.
+  #
+  # Expects 1 to 32 content bytes without a tag or length prefix. Returns an
+  # `MtcError` if *bytes* is empty or longer than 32 bytes, has a
+  # non-canonical leading `0x80` continuation octet, overflows `UInt64` in any
+  # component, or ends with an unterminated component.
+  #
+  # ```iyi
+  # import std/mtc::{MtcError, MtcId}
+  #
+  # id = MtcId.parse([0x81_u8, 0xfd_u8, 0x59_u8, 1_u8]).or_panic
+  # id.text                                      # => "32473.1"
+  # MtcId.parse([0x80_u8, 1_u8]).is_a?(MtcError) # => true
+  # ```
   def self.parse(bytes : Array(UInt8)) : MtcId | MtcError
     return MtcError.new("mtc: trust anchor ID must contain 1 to 32 bytes") if bytes.empty? || bytes.size > 32
     parts = [] of String
@@ -82,7 +138,8 @@ pub class MtcId
     new(bytes.dup, parts.join("."))
   end
 
-  # Append an OID component, refusing an ID that would exceed 32 bytes.
+  # Appends *component* as a child `RELATIVE-OID` component, returning an
+  # `MtcError` if the encoded ID would exceed 32 bytes.
   def child(component : UInt64) : MtcId | MtcError
     digits = [] of UInt8
     n = component
@@ -101,6 +158,7 @@ pub class MtcId
     MtcId.parse(encoded)
   end
 
+  # Returns `true` if this ID and *other* represent the same trust anchor ID.
   def ==(other : MtcId) : Bool
     @text == other.text
   end
@@ -137,26 +195,58 @@ class MtcReader
   end
 end
 
+# A cosigner ID and raw signature bytes decoded from an `MtcProof`.
 pub struct MtcCosignature
+  # The cosigner's trust anchor ID.
   getter id : MtcId
+  # The raw signature bytes carried for this cosigner.
   getter signature : Array(UInt8)
 
+  # Creates a cosignature pairing *id* with *signature*.
   def initialize(@id : MtcId, @signature : Array(UInt8))
   end
 end
 
 # The TLS-presentation structure carried as an X.509 signatureValue.
 pub class MtcProof
+  # The raw serialised entry-extensions vector body, without its 2-byte outer
+  # length prefix.
   getter extensions : Array(UInt8)
+  # The inclusive 48-bit starting entry index of the cosigned subtree.
   getter start : UInt64
+  # The exclusive 48-bit ending entry index of the cosigned subtree.
   getter end_index : UInt64
+  # The raw inclusion-proof bytes. `MtcMerkle.evaluate` checks their length
+  # and reads them as concatenated 32-byte SHA-256 sibling hashes.
   getter inclusion_proof : Array(UInt8)
+  # The parsed cosignatures in wire order (strictly increasing by cosigner ID).
   getter signatures : Array(MtcCosignature)
 
   private def initialize(@extensions : Array(UInt8), @start : UInt64, @end_index : UInt64,
                          @inclusion_proof : Array(UInt8), @signatures : Array(MtcCosignature))
   end
 
+  # Parses a TLS-presentation `MTCProof` from *bytes*.
+  #
+  # Validates that entry extensions have strictly increasing 2-byte types and
+  # complete payloads, reads the 48-bit `start` and `end_index` bounds and raw
+  # `inclusion_proof` bytes, and parses `signatures` with valid `MtcId` values
+  # in strictly increasing length-then-byte order. Returns an `MtcError` if
+  # *bytes* is truncated, has trailing bytes, or violates extension or
+  # cosigner ordering; does not verify subtree bounds, inclusion hashes, or
+  # signatures.
+  #
+  # ```iyi
+  # import std/mtc::{MtcError, MtcProof}
+  #
+  # raw = [0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 0_u8,
+  #        0_u8, 0_u8, 0_u8, 0_u8, 0_u8, 1_u8, 0_u8, 0_u8,
+  #        0_u8, 0_u8, 0_u8]
+  # proof = MtcProof.parse(raw).or_panic
+  # proof.start                                  # => 0
+  # proof.end_index                              # => 1
+  # MtcProof.parse(raw + [0_u8]).is_a?(MtcError) # => true
+  # ```
   def self.parse(bytes : Array(UInt8)) : MtcProof | MtcError
     reader = MtcReader.new(bytes)
     ext_size = reader.uint(2)
@@ -220,19 +310,31 @@ end
 # RFC 9162's SHA-256 Merkle Tree Hash and the subtree procedure in
 # sections 4.1 and 4.3.2 of the draft.
 pub struct MtcMerkle
+  # Returns the 32-byte SHA-256 hash of an empty Merkle tree.
   def self.empty_hash : Array(UInt8)
     SHA256.hash_bytes([] of UInt8)
   end
 
+  # Returns the 32-byte SHA-256 Merkle leaf hash for *entry* (`SHA-256(0x00 || entry)`).
   def self.leaf_hash(entry : Array(UInt8)) : Array(UInt8)
     SHA256.new.update([0_u8]).update(entry).final
   end
 
+  # Returns the 32-byte SHA-256 interior node hash `SHA-256(0x01 || left || right)`.
+  #
+  # Returns an `MtcError` if either *left* or *right* is not 32 bytes.
   def self.node_hash(left : Array(UInt8), right : Array(UInt8)) : Array(UInt8) | MtcError
     return MtcError.new("mtc: a SHA-256 tree node must be 32 bytes") unless left.size == 32 && right.size == 32
     SHA256.new.update([1_u8]).update(left).update(right).final
   end
 
+  # Returns `true` when the range from *start* up to, not including,
+  # *end_index* is an aligned Merkle subtree.
+  #
+  # Checks that *start* is at most *end_index* and that *start* is a multiple
+  # of the smallest power of two at least as large as *end_index* minus
+  # *start* (or of 1 when the two are equal). A subtree larger than `2^63`
+  # must start at 0.
   def self.valid_subtree?(start : UInt64, end_index : UInt64) : Bool
     return false if start > end_index
     size = end_index - start
@@ -244,6 +346,24 @@ pub struct MtcMerkle
     (start & (ceiling - 1_u64)) == 0_u64
   end
 
+  # Evaluates a SHA-256 Merkle inclusion *proof* for *entry_hash* at *index*
+  # within the subtree from *start* up to, not including, *end_index*,
+  # returning the 32-byte subtree root hash.
+  #
+  # Expects *entry_hash* to be a 32-byte leaf hash (such as from `leaf_hash`
+  # or `MtcCertificate#entry_hash`), *proof* to hold concatenated 32-byte
+  # sibling hashes, `valid_subtree?(start, end_index)` to hold, and
+  # *start* <= *index* < *end_index*. Returns an `MtcError` if the subtree
+  # range, *index*, or hash length is invalid, or if *proof* is too short or
+  # too long.
+  #
+  # ```iyi
+  # import std/mtc::{MtcError, MtcMerkle}
+  #
+  # leaf = MtcMerkle.leaf_hash([2_u8])
+  # MtcMerkle.evaluate(0_u64, 0_u64, 1_u64, leaf, [] of UInt8).or_panic == leaf # => true
+  # MtcMerkle.evaluate(1_u64, 0_u64, 1_u64, leaf, [] of UInt8).is_a?(MtcError)  # => true
+  # ```
   def self.evaluate(index : UInt64, start : UInt64, end_index : UInt64,
                     entry_hash : Array(UInt8), proof : Array(UInt8)) : Array(UInt8) | MtcError
     return MtcError.new("mtc: invalid subtree or entry index") unless valid_subtree?(start, end_index) && index >= start && index < end_index
@@ -299,17 +419,36 @@ end
 # The MTC-specific fields and the reconstructed issuance-log leaf hash.
 # This reads the signed structure but does not replace an X.509 validator.
 pub class MtcCertificate
+  # The issuing CA's trust anchor ID decoded from the certificate's `issuer`.
   getter ca_id : MtcId
+  # The 64-bit unsigned certificate serial number (`(log_number << 48) | index`).
   getter serial : UInt64
+  # The nonzero 16-bit issuance log identifier from the upper 16 bits of `serial`.
   getter log_number : UInt64
+  # The 48-bit entry index from the lower 48 bits of `serial`.
   getter index : UInt64
+  # The parsed `MtcProof` decoded from the certificate's `signatureValue`.
   getter proof : MtcProof
+  # The 32-byte SHA-256 Merkle leaf hash of the reconstructed `MTCLogEntry`.
   getter entry_hash : Array(UInt8)
 
   private def initialize(@ca_id : MtcId, @serial : UInt64, @log_number : UInt64,
                          @index : UInt64, @proof : MtcProof, @entry_hash : Array(UInt8))
   end
 
+  # Parses a DER-encoded X.509 MTC certificate *der* into an `MtcCertificate`.
+  #
+  # Checks that the outer `Certificate` has three fields, the inner and outer
+  # signature algorithms match byte for byte and name `id-alg-mtcProof`
+  # (`1.3.6.1.5.5.7.6.67`) with no parameters, `signatureValue` parses as an
+  # `MtcProof`, the serial fits in 64 bits with a nonzero `log_number`,
+  # `issuer` decodes to a trust anchor ID, `validity` and `subject` are
+  # readable DER sequences, and `subjectPublicKeyInfo` is a sequence of an
+  # algorithm sequence and a byte-aligned BIT STRING (the contents of
+  # those three are not validated). Reconstructs `entry_hash`
+  # from the `TBSCertificate` fields and `proof.extensions`, returning an
+  # `MtcError` if any check fails or the log entry exceeds 65535 bytes. Does
+  # not check signatures, certificate version, or X.509 path constraints.
   def self.parse(der : Array(UInt8)) : MtcCertificate | MtcError
     outer = MtcAsn1.values(MtcAsn1.value(Der.parse(der))!.sequence)!
     return MtcError.new("mtc: Certificate must contain three fields") unless outer.size == 3
@@ -343,6 +482,12 @@ pub class MtcCertificate
     new(ca_id, serial, log_number, index, proof, entry_hash)
   end
 
+  # Extracts a trust anchor `MtcId` from a DER X.509 `Name` in *name*.
+  #
+  # Expects a single-RDN `Name` with one attribute whose OID is
+  # `1.3.6.1.5.5.7.25.3` and whose value is a primitive `RELATIVE-OID`, parsed
+  # with `MtcId.parse`. Returns an `MtcError` if *name* has any other shape or
+  # carries an invalid trust anchor ID.
   def self.name_id(name : DerValue) : MtcId | MtcError
     rdns = MtcAsn1.values(name.sequence)!
     return MtcError.new("mtc: CA name must have one RDN") unless rdns.size == 1
@@ -388,6 +533,8 @@ pub class MtcCertificate
   end
 end
 
+# The signature algorithms supported for MTC CA and cosigner verification.
+#
 # Signature parameters are configured with each cosigner, not selected by
 # an untrusted certificate. RSA-PSS uses the hash-size salt length.
 pub enum MtcSignatureAlgorithm
@@ -406,15 +553,46 @@ pub enum MtcSignatureAlgorithm
   RsaPssSha512
 end
 
+# A configured CA or cosigner identity with its signature algorithm and public key.
 pub struct MtcCosigner
+  # The cosigner's trust anchor ID.
   getter id : MtcId
+  # The signature algorithm used when verifying this cosigner's signatures.
   getter algorithm : MtcSignatureAlgorithm
+  # The cosigner's public verification key.
   getter key : MlDsaPublicKey | Ed25519PublicKey | EcdsaPublicKey | RsaPublicKey
 
+  # Creates a cosigner with trust anchor *id*, signature *algorithm*, and
+  # public *key*.
+  #
+  # Does not check that *key*'s type or parameter set matches *algorithm*;
+  # mismatched pairs return `false` from `valid_signature?`.
   def initialize(@id : MtcId, @algorithm : MtcSignatureAlgorithm,
                  @key : MlDsaPublicKey | Ed25519PublicKey | EcdsaPublicKey | RsaPublicKey)
   end
 
+  # Returns `true` if *signature* verifies *message* under this cosigner's
+  # `algorithm` and `key`.
+  #
+  # Returns `false` if *key* is not the kind of key `algorithm` names or if
+  # verification fails. For ML-DSA the key's parameter-set name must be the
+  # algorithm's; its other parameters are not compared, and verification
+  # uses them as they are. RSA-PSS uses a hash-sized salt length (32, 48, or
+  # 64 bytes).
+  #
+  # ```iyi
+  # import std/curve25519::{Ed25519, Ed25519PublicKey}
+  # import std/mtc::{MtcCosigner, MtcId, MtcSignatureAlgorithm}
+  #
+  # seed = Array(UInt8).new(32, 3_u8)
+  # key = Ed25519PublicKey.from_bytes(Ed25519.public_key(seed)).or_panic
+  # id = MtcId.parse([0x81_u8, 0xfd_u8, 0x59_u8, 1_u8]).or_panic
+  # cosigner = MtcCosigner.new(id, MtcSignatureAlgorithm::Ed25519, key)
+  # sig = Ed25519.sign(seed, [1_u8, 2_u8])
+  # sig_bytes = Array(UInt8).new(sig.bytesize) { |i| sig.byte_at(i) }
+  # cosigner.valid_signature?([1_u8, 2_u8], sig_bytes) # => true
+  # cosigner.valid_signature?([1_u8, 3_u8], sig_bytes) # => false
+  # ```
   def valid_signature?(message : Array(UInt8), signature : Array(UInt8)) : Bool
     key = @key
     case @algorithm
@@ -450,9 +628,16 @@ end
 
 # A quorum of distinct known cosigner IDs, in addition to the CA signature.
 pub struct MtcQuorum
+  # The minimum number of distinct cosignatures from `members` required.
   getter threshold : Int32
+  # The trust anchor IDs of cosigners eligible to satisfy `threshold`.
   getter members : Array(MtcId)
 
+  # Creates a quorum requiring at least *threshold* valid cosignatures from
+  # *members*.
+  #
+  # The bounds on *threshold*, the uniqueness of *members* and their being
+  # configured cosigners are checked by `MtcPolicy#verify`.
   def initialize(@threshold : Int32, @members : Array(MtcId))
   end
 end
@@ -460,27 +645,59 @@ end
 # A predistributed subtree. Its source must establish the required
 # cosigner consistency and freshness before adding it to a policy.
 pub struct MtcTrustedSubtree
+  # The nonzero 16-bit issuance log number (`1..65535`) of this subtree.
   getter log_number : UInt64
+  # The inclusive 48-bit starting entry index of this subtree.
   getter start : UInt64
+  # The exclusive 48-bit ending entry index of this subtree.
   getter end_index : UInt64
+  # The expected 32-byte SHA-256 Merkle root hash of the subtree.
   getter hash : Array(UInt8)
 
+  # Creates a trusted subtree for log *log_number* covering entry indices
+  # *start* up to, not including, *end_index* with expected root *hash*.
+  #
+  # Range, log-number, and 32-byte hash checks are enforced by
+  # `MtcPolicy#verify`.
   def initialize(@log_number : UInt64, @start : UInt64, @end_index : UInt64, @hash : Array(UInt8))
   end
 end
 
 # An inclusive range of revoked serial numbers.
 pub struct MtcRevokedRange
+  # The first revoked serial number in the range (inclusive).
   getter first : UInt64
+  # The last revoked serial number in the range (inclusive).
   getter last : UInt64
 
+  # Creates an inclusive revoked serial range from *first* through *last*.
+  #
+  # `MtcPolicy#verify` answers an `MtcError` if *first* is greater than *last*.
   def initialize(@first : UInt64, @last : UInt64)
   end
 end
 
+# Formats the signed subtree message verified against MTC cosigner signatures.
 pub struct MtcSignedSubtree
-  # The timestamp in a certificate cosignature is zero. Checkpoints with a
-  # nonzero timestamp are outside this API.
+  # Returns the `subtree/v1` cosignature payload for *cosigner_id* over
+  # *log_id* and the subtree from *start* up to, not including, *end_index*
+  # with 32-byte root *hash*.
+  #
+  # Encodes *cosigner_id* and *log_id* as `oid/1.3.6.1.4.1.<text>`. The
+  # timestamp in a certificate cosignature is zero. Checkpoints with a
+  # nonzero timestamp are outside this API. Returns an `MtcError` if the
+  # subtree range is invalid, *hash* is not 32 bytes, or either formatted
+  # identifier exceeds 255 bytes.
+  #
+  # ```iyi
+  # import std/mtc::{MtcId, MtcMerkle, MtcSignedSubtree}
+  #
+  # ca = MtcId.parse([0x81_u8, 0xfd_u8, 0x59_u8, 1_u8]).or_panic
+  # log_id = ca.child(0_u64).or_panic.child(1_u64).or_panic
+  # root = MtcMerkle.leaf_hash([2_u8])
+  # payload = MtcSignedSubtree.message(ca, log_id, 0_u64, 1_u64, root).or_panic
+  # payload.size # => 120
+  # ```
   def self.message(cosigner_id : MtcId, log_id : MtcId, start : UInt64,
                    end_index : UInt64, hash : Array(UInt8)) : Array(UInt8) | MtcError
     return MtcError.new("mtc: invalid signed subtree") unless MtcMerkle.valid_subtree?(start, end_index) && hash.size == 32
@@ -527,6 +744,18 @@ pub class MtcPolicy
   @subtrees : Array(MtcTrustedSubtree)
   @revoked : Array(MtcRevokedRange)
 
+  # Creates an unbound `MtcPolicy` for *ca*, additional *cosigners*, quorum
+  # *requirements*, predistributed *subtrees*, *revoked* serial ranges, and
+  # inclusive serial bounds *min_serial* through *max_serial*.
+  #
+  # Copies the *cosigners* list, the *requirements* (and each quorum's member
+  # list), the *subtrees* (and each subtree's hash) and the *revoked* list,
+  # so later changes to those arrays do not alter the policy. A cosigner's
+  # key is not copied: keep its backing data unchanged while the policy is in
+  # use. Configuration invariants are checked by `verify`.
+  # Because this policy is not bound to a CA certificate DER (`bound? == false`),
+  # `std/x509` refuses it; use `from_authority` when binding to an X.509 CA
+  # certificate.
   def initialize(@ca : MtcCosigner, cosigners : Array(MtcCosigner), requirements : Array(MtcQuorum),
                  subtrees : Array(MtcTrustedSubtree), revoked : Array(MtcRevokedRange),
                  @min_serial : UInt64, @max_serial : UInt64)
@@ -546,9 +775,16 @@ pub class MtcPolicy
     @revoked = revoked.dup
   end
 
-  # A policy used by X.509 must be bound to this exact CA certificate.
   # Re-read its private copy so no modified public key can change the
   # certificate-to-key binding after the authority was parsed.
+
+  # Returns an `MtcPolicy` bound to *authority*'s exact CA certificate DER.
+  #
+  # A policy used by `std/x509` must be bound to this exact CA certificate.
+  # Re-parses a copy of *authority*'s DER to read its CA cosigner and serial
+  # bounds, and copies *cosigners*, *requirements*, *subtrees* and *revoked*
+  # as in `new`. Returns an `MtcError` if the CA certificate DER fails to
+  # parse.
   def self.from_authority(authority : MtcAuthority, cosigners : Array(MtcCosigner), requirements : Array(MtcQuorum),
                           subtrees : Array(MtcTrustedSubtree), revoked : Array(MtcRevokedRange)) : MtcPolicy | MtcError
     source = authority.der
@@ -556,25 +792,48 @@ pub class MtcPolicy
     new(parsed.ca, cosigners, requirements, subtrees, revoked, parsed.min_serial, parsed.max_serial, source)
   end
 
+  # Returns `true` if this policy was bound to a CA certificate via
+  # `from_authority`.
   def bound? : Bool
     !@authority_der.nil?
   end
 
+  # Returns `true` if this policy is bound and its stored CA certificate DER
+  # equals *der* byte for byte.
   def issued_by?(der : Array(UInt8)) : Bool
     held = @authority_der
     !held.nil? && held == der
   end
 
+  # Returns `true` if both this policy and *other* are bound to the same CA
+  # certificate DER bytes.
+  #
   # Duplicate bindings make a caller's policy choice ambiguous.
   def same_authority?(other : MtcPolicy) : Bool
     held = @authority_der
     !held.nil? && other.issued_by?(held)
   end
 
+  # Returns the trust anchor ID of the configured CA cosigner.
   def ca_id : MtcId
     @ca.id
   end
 
+  # Verifies *certificate* against this policy, returning `nil` on success or
+  # an `MtcError` on failure.
+  #
+  # Checks that *certificate*'s `ca_id` matches `ca_id`, that the configured
+  # serial bounds (`1 << 48 <= min_serial <= max_serial`), *certificate*'s
+  # `serial`, revoked ranges, cosigner uniqueness, and quorum configurations
+  # are valid, and evaluates the SHA-256 Merkle inclusion proof. Validates all
+  # configured trusted subtrees: every one that matches `log_number`, `start`
+  # and `end_index` must hold a hash equal to the evaluated subtree root,
+  # and when at least one matches, verification succeeds without checking
+  # cosignatures. Otherwise, verifies cosignatures against the CA and
+  # configured cosigners using log ID
+  # `ca_id.child(0).child(certificate.log_number)`, requiring a valid CA
+  # cosignature and each quorum's threshold of distinct matching member
+  # cosignatures. Leaves this policy and *certificate* unchanged.
   def verify(certificate : MtcCertificate) : Nil | MtcError
     return MtcError.new("mtc: certificate issuer differs from configured CA") unless certificate.ca_id == @ca.id
     return MtcError.new("mtc: invalid configured serial bounds") if @min_serial < (1_u64 << 48) || @min_serial > @max_serial
@@ -639,17 +898,38 @@ end
 # the certificate does not make it trusted; the caller supplies trust and
 # continues to check the rest of the X.509 certificate and path.
 pub class MtcAuthority
+  # The CA cosigner identity, algorithm and public key read from the certificate.
   getter ca : MtcCosigner
+  # The inclusive minimum serial number permitted by the CA's MTC extension.
   getter min_serial : UInt64
+  # The inclusive maximum serial number permitted by the CA's MTC extension.
   getter max_serial : UInt64
 
   private def initialize(@ca : MtcCosigner, @min_serial : UInt64, @max_serial : UInt64, @der : Array(UInt8))
   end
 
+  # Returns a fresh copy of the CA certificate DER bytes.
   def der : Array(UInt8)
     @der.dup
   end
 
+  # Parses MTC CA parameters from a DER-encoded X.509 v3 CA certificate *der*.
+  #
+  # Requires an outer sequence of three fields and a `TBSCertificate` with
+  # explicit version v3 (its serial is not inspected), whose `subject`
+  # encodes a trust anchor ID, whose `basicConstraints` (`2.5.29.19`) sets
+  # `cA = true`,
+  # whose `keyUsage` (`2.5.29.15`) sets `keyCertSign`, and that carries a
+  # critical SHA-256 MTC extension (`1.3.6.1.5.5.7.1.38`) with no duplicate
+  # extension OIDs. Reads the cosigner algorithm (ML-DSA-44/65/87, Ed25519,
+  # ECDSA with SHA-256/384/512, or RSA PKCS #1 v1.5 with SHA-256/384/512 and
+  # absent or `NULL` parameters; RSA-PSS is refused), serial bounds
+  # (`1 << 48 <= min_serial <= max_serial`), and `subjectPublicKeyInfo` key
+  # (checking the SPKI algorithm OID for ML-DSA and Ed25519, and delegating
+  # ECDSA and RSA SPKIs without matching the ECDSA curve to the hash).
+  # Returns an `MtcError` if any check fails; does not check the CA
+  # certificate's validity window, issuer, or signature, and stores a copy of
+  # *der*.
   def self.parse(der : Array(UInt8)) : MtcAuthority | MtcError
     certificate = MtcAsn1.values(MtcAsn1.value(Der.parse(der))!.sequence)!
     return MtcError.new("mtc: CA Certificate must contain three fields") unless certificate.size == 3

@@ -2887,6 +2887,26 @@ prove_mutation "a lowered nesting budget leaves a deeply nested free size to the
   "$REPO/src/compiler/semantic/match.iyi" \
   '    return "" if depth > 512 || alias_depth > 128' '    return nil if depth > 4 || alias_depth > 128' -- \
   refuses_with_mutation_check pipeline_static_array_size_refused_deep "$STATIC_SIZE_REFUSED" || status=1
+
+# `pb(i).as?(GB)` (2274-co-v2d): hosted answers a NilableType's static not-nil id and skips the following
+# `class` puts for non-nil values; the port's dispatch over the including union matched no arm for that id
+# (unreachable, rc=132, silent). Refused by name at the primitive instead of diverging silently.
+NARROW_TYPE_ID_REFUSAL="whose not-nil type is a generic class or union (hosted codegen/type_id.cr NilableType answers its static id; the port's dispatch over its including types diverges, 2274-co-v2d)"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_generic_narrow_type_id.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_narrow_type_id.iyi" > "$WORK/pipeline_generic_narrow_type_id.hosted.log" 2>&1; then
+  echo "  FAIL: hosted does not build pipeline_generic_narrow_type_id"
+  cat "$WORK/pipeline_generic_narrow_type_id.hosted.log"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_generic_narrow_type_id "$NARROW_TYPE_ID_REFUSAL"; then
+  echo "  pipeline_generic_narrow_type_id refused by name, where hosted builds it"
+else
+  echo "  FAIL: pipeline_generic_narrow_type_id is not refused by name: $NARROW_TYPE_ID_REFUSAL"
+  status=1
+fi
+prove_mutation "crystal_type_id on a nilable generic class is a silent divergence, not a refusal by name" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    if inner.is_a?(GenericClassType) || inner.is_a?(UnionType)' '    if false' -- \
+  refuses_with_mutation_check pipeline_generic_narrow_type_id "$NARROW_TYPE_ID_REFUSAL" || status=1
+
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
 # one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence
@@ -4108,9 +4128,11 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a generic class with Nil is a nilable reference union" "$REPO/src/compiler/types/unification.iyi" \
     ' && !not_nil_t.is_a?(GenericClassType) && ' ' && ' \
     -- prelude_mutation pipeline_generic_match || status=1
+  # The id asked for a nilable generic class is its including union's (remove_indirection), numbering that
+  # union before Class; asked for the generic itself, the union takes no number and Class's id is one less.
   prove_mutation "a nilable generic class's id is its generic's" "$REPO/src/compiler/lower/cast.iyi" \
-    'type_id_value(low, TypeIndirection.remove_indirection(rt.as(NilableType).not_nil_type))' \
-    'type_id_value(low, rt.as(NilableType).not_nil_type)' \
+    'low.type_ids.type_id(inner) if inner.is_a?(UnionType)' \
+    'low.type_ids.type_id(rt.as(NilableType).not_nil_type) if inner.is_a?(UnionType)' \
     -- prelude_mutation pipeline_generic_match || status=1
   # A value narrowed to GB, alone or in a union, is looked up over GB's including types, and the call observes GB:
   # an instance made after `show` is typed adds its arm, so GM(String) prints its own `name`, not GN(T)'s.

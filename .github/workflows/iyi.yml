@@ -271,7 +271,11 @@ jobs:
     permissions: {contents: read, id-token: write}
     container:
       image: crystallang/crystal:1.21.0-build
+      # The random container ID in HOSTNAME changes on every runner.
+      options: --hostname iyi-format
     name: "Every tracked .cr and .iyi file is formatted"
+    env:
+      STOOP_FULL: ${{ github.event_name == 'schedule' && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -280,16 +284,31 @@ jobs:
         with:
           name: crystal
           path: .build
-      - run: chmod +x .build/crystal
+      - run: |
+          chmod +x .build/crystal
+          # Stoop drops GIT_CONFIG_* when reading the index. The container user does not own the checkout.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          sh scripts/crystal-upstream.sh
+          # Stoop uses curl to attest the cache before saving it and verify it on restore.
+          if ! command -v curl >/dev/null; then
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends curl ca-certificates
+          fi
+          # Resolve the installed library path before tracing the formatter or build.
+          ./bin/crystal --version
       - uses: jwaldrip/stoop@18675ba8d5c6f29be23dd136a32773e4dba2e777 # v0.13.1
         with:
           scope: format
       - run: make format check=1
         shell: stoop sh {0}
         env:
+          # Check mode writes no files. Make echoes safe.directory, which stoop refuses to save as a log.
+          STOOP_NO_OUTPUTS: "1"
+          # Setup checked the locked files. Do not rewrite its checkout-specific Git index under stoop.
+          IYI_CRYSTAL_UPSTREAM: "off"
           # The downloaded compiler and git's file list are outside the source trace.
           STOOP_PROBE: |
-            git hash-object .build/crystal
+            git hash-object .build/crystal crystal-upstream.lock
             git ls-files -z --cached --others --exclude-standard '*.cr' '*.iyi' | git hash-object --stdin
 
   iyi-tests:
@@ -300,7 +319,11 @@ jobs:
     permissions: {contents: read, id-token: write}
     container:
       image: crystallang/crystal:1.21.0-build
+      # The random container ID in HOSTNAME changes on every runner.
+      options: --hostname iyi-tests
     name: "iyi's own tests, on the hosted compiler"
+    env:
+      STOOP_FULL: ${{ github.event_name == 'schedule' && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -309,22 +332,37 @@ jobs:
         with:
           name: crystal
           path: .build
-      - run: chmod +x .build/crystal
+      - run: |
+          chmod +x .build/crystal
+          # Stoop drops GIT_CONFIG_* when reading the index. The container user does not own the checkout.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          sh scripts/crystal-upstream.sh
+          # Stoop uses curl to attest the cache before saving it and verify it on restore.
+          if ! command -v curl >/dev/null; then
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends curl ca-certificates
+          fi
+          # Resolve the installed library path before tracing the formatter or build.
+          ./bin/crystal --version
       - uses: jwaldrip/stoop@18675ba8d5c6f29be23dd136a32773e4dba2e777 # v0.13.1
         with:
           scope: iyi-tests
       - run: make -o .build/crystal iyi
         shell: stoop sh {0}
         env:
+          # Setup checked the locked files. Do not rewrite its checkout-specific Git index under stoop.
+          IYI_CRYSTAL_UPSTREAM: "off"
           # The build embeds the commit and its timestamp and uses the downloaded compiler.
           STOOP_PROBE: |
             git rev-parse HEAD
-            git hash-object .build/crystal
+            git hash-object .build/crystal crystal-upstream.lock
       - run: python3 bench/test_ledger.py
         shell: stoop sh {0}
       - run: ./bin/iyi test test/
         shell: stoop sh {0}
         env:
+          # Keep test builds out of the compiler build's cache.
+          IYI_CACHE_DIR: ${{ runner.temp }}/iyi-test-cache
           # The compiler that executes the tests is an untracked build output.
           STOOP_PROBE: git hash-object .build/iyi
 

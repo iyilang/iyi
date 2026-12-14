@@ -1,0 +1,3 @@
+# A literal left of a union of two integer types has no one type to take (#320).
+z = 1 || 2_i64
+puts 2 * z

@@ -12,7 +12,8 @@ import compiler/ir/types::{IrType, TypeTable}
 # The body of a mixed union's struct: the i32 type id, then the value area as an
 # array of integers `max_alignment` bytes wide, enough to hold `max_size` bytes.
 pub def mixed_union_body(table : TypeTable, max_size : Int64, max_alignment : Int32) : Array(IrType)
-  value_size = (max_size + max_alignment - 1) // max_alignment
+  alignment = max_alignment.to_i64
+  value_size = (max_size + alignment - 1) // alignment
   value_size = 1_i64 if value_size < 1
   value_type = table.array_of(table.int(max_alignment * 8), value_size)
   [table.int32, value_type]

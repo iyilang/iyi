@@ -48,7 +48,7 @@
 # total = HTTP.open("GET", "https://example.com/big.iso") do |response|
 #   size = 0_i64
 #   while (piece = response.body_io.read) && piece.is_a?(String) && piece.bytesize > 0
-#     size = size + piece.bytesize
+#     size = size + piece.bytesize.to_i64
 #   end
 #   size
 # end
@@ -59,7 +59,7 @@
 #   if request.path == "/upload"
 #     seen = 0_i64
 #     while (piece = request.body_io.read) && piece.is_a?(String) && piece.bytesize > 0
-#       seen = seen + piece.bytesize
+#       seen = seen + piece.bytesize.to_i64
 #     end
 #     Response.new(200, "#{seen} bytes\n")
 #   else

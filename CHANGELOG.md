@@ -1131,6 +1131,40 @@
 
 ### Changed
 
+- **Integers of two different types no longer take the left one's type:
+  `2 * big` is an `Int64` when `big` is one (#320).** Arithmetic and bitwise
+  operators (`+ - * / // % ** &+ &- &* & | ^` and their compound
+  assignments) used Crystal's rule, so `2 * big` was an `Int32` that compiled
+  and then panicked with "arithmetic overflow" while `big * 2` was fine. In
+  an iyi file a literal written without a suffix now takes the other
+  operand's type on either side, and a literal that type does not hold is a
+  compile error quoting it as written (`0x1ff doesn't fit in an UInt8`). A
+  tree of such literals does the same, as a Go constant expression does:
+  `60 * 60 * secs`, `24 * 60 * 60 * n` and `(2) * secs` take the type of
+  `secs` or `n`, folded in it at compile time, so a step past it is refused
+  naming the value ("`200 * 2` is 400, which doesn't fit in an UInt8"), and
+  `60 * 60` alone stays an `Int32`. Two typed operands of different types, a
+  suffixed literal included (`9_i64 * rounds`), are a compile error that
+  names both conversions, a suffixed literal's as another suffix (`9_i32 *
+  rounds`), a tree's by suffixing its literals (`2_i64 ** 40 * x`). A tree
+  takes the other operand's type even when that type settles later, as a
+  recursive call's does (`2 * 1 * g(n - 1)`). A union is checked member by
+  member: a literal right of it fits every integer member, a tree right of it
+  takes its one integer type (`z * (100000 * 100000)` computes in `Int64`), and
+  a literal left of it takes its one integer type (`2 * z` with `z : Float64 |
+  Int64`) or is refused when it has two. A macro call or `{{ }}` operand is not
+  a literal, even when it expands to one, and is refused as a typed operand. The
+  rule asks where a body was written, so a body read from an `.iyimod`
+  follows it too. Shifts, comparisons, integer-float mixing, `.cr` files and
+  `--prelude empty` programs are unchanged. The printer writes a literal back
+  the way it was written (`2_i32` keeps its suffix, `3000000000` gains none),
+  which is how a body travels in an artifact. Migration: convert one operand
+  where the compiler asks, as its message spells (`total + n.to_i64`); a
+  constant written as a tree of literals needs nothing. The left operand's
+  type used to be the result's, so swapping the operands changed the type;
+  the repository needed 70 such lines, and the rule fixed
+  `samples/iyi/cores.iyi`'s `collatz_steps` and `std/debug`'s 64-bit DWARF
+  unit check (SPEC.md, "0.1.0", item 3). Reported by @Lillevang.
 - **`"42".to_i64` without `import std/text` names the import.** The error
   said "Did you mean 'to_i'?", a different method answering a different
   type that `iyi fix` would have written in, and the `import std/text`
@@ -1226,6 +1260,32 @@
   host) catches a copy that skips the live-in rows and one that drops bit
   63, and `native_regalloc/live_in_backward.ir` runs wrong on macOS arm64
   without the live-in rows.
+
+- **The shared linear register allocator solves a function's liveness
+  once.** A function with a copy to merge had it solved twice: once to
+  find the copies that do not interfere, and once more by the scan after
+  they were merged. The scan now takes the first solve's rows. A merge
+  changes only the columns of the registers it touched (a merged source,
+  a merged destination, a register whose `x = x` copy was dropped), so
+  those are cleared and worked out again from the rewritten blocks, and
+  every other column is kept. When the dropped copy was a block's last
+  instruction and the block's fall-through changes with it, the scan
+  solves from nothing as before. The solve itself evaluates a block again
+  only when a successor's live-in set has changed since the block was
+  last evaluated. The allocator decides nothing differently: the
+  compiler's own source compiled to the same bytes before and after the
+  change, by the LLVM-built compiler and by the self-built one. On macOS
+  arm64 that compile took 2.5 % fewer instructions on the compile thread
+  when the LLVM-built compiler did it (115.32 to 112.49 billion, the native
+  phase 38.48 to 35.76) and 4.2 % fewer when the self-built one did
+  (594.73 to 569.69 billion, the native phase 180.36 to 155.65).
+  `IYI_NATIVE_LIVENESS=solve` keeps the second solve as the reference.
+  `bench/native_regalloc_exercise.sh` emits each of its 72 fixtures under
+  both settings and requires the same object, and catches five broken
+  copies: a merged source's column left as it was, a definition that does
+  not stop the propagation, rows carried across a changed fall-through,
+  and a block not evaluated again after its successor, or after itself,
+  changed.
 
 - **Whether a type holds a `Pointer` no longer depends on which type the
   unsafe check asks about first, and a spawn's reach of unsafe code is

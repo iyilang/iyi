@@ -3394,7 +3394,7 @@ prove_broken "taken early records that do not open passed over" "FAIL early-bad-
 prove_broken "early data taken inside a split EndOfEarlyData" "FAIL early-split-eoed " \
   '        cut = cut_message(type)
         return cut if cut
-        @early_read = @early_read + content.size' '        @early_read = @early_read + content.size' server
+        @early_read = @early_read + content.size.to_i64' '        @early_read = @early_read + content.size.to_i64' server
 prove_broken "close_notify taken inside a split EndOfEarlyData" "FAIL early-split-close " \
   '        return answer if answer
         cut = cut_message(type)

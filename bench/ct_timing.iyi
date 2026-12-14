@@ -285,7 +285,7 @@ if args.empty?
   raise "welch: [7, 7] against [7, 9] is #{t}, where Python's statistics make -1.0" unless near(t, -1.0)
   t = welch([5_i64, 6_i64, 7_i64], [0, 0, 1], 10_i64)
   raise "welch: a class of one sample answers 0, not #{t}" unless t == 0.0
-  times = Array(Int64).new(1000) { |i| i < 500 ? 100_i64 + (i * 37) % 11 : 101_i64 + ((i - 500) * 53) % 13 }
+  times = Array(Int64).new(1000) { |i| i < 500 ? 100_i64 + ((i * 37) % 11).to_i64 : 101_i64 + (((i - 500) * 53) % 13).to_i64 }
   classes = Array(Int32).new(1000) { |i| i < 500 ? 0 : 1 }
   t = welch(times, classes, 200_i64)
   raise "welch: two shifted sequences of 500 give #{t}, where Python's statistics make -8.989272971434428" unless near(t, -8.989272971434428)

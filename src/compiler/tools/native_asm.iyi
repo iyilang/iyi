@@ -621,7 +621,7 @@ module NativeAsmTool
     symtab = -1
     i = 0
     while i < shnum
-      base = shoff + i * shentsize
+      base = shoff + i.to_i64 * shentsize
       name_at = shstr_off + le(data, base, 4)
       if c_string(data, name_at) == ".text"
         text = i
@@ -634,10 +634,10 @@ module NativeAsmTool
     if text < 0 || symtab < 0
       raise "#{path}: no .text or .symtab"
     end
-    text_base = shoff + text * shentsize
+    text_base = shoff + text.to_i64 * shentsize
     text_off = le(data, text_base + 24_i64, 8)
     text_size = le(data, text_base + 32_i64, 8)
-    sym_base = shoff + symtab * shentsize
+    sym_base = shoff + symtab.to_i64 * shentsize
     sym_off = le(data, sym_base + 24_i64, 8)
     sym_size = le(data, sym_base + 32_i64, 8)
     strtab = le(data, sym_base + 40_i64, 4)
@@ -663,7 +663,7 @@ module NativeAsmTool
     rela = -1
     i = 0
     while i < shnum
-      base = shoff + i * shentsize
+      base = shoff + i.to_i64 * shentsize
       if le(data, base + 4_i64, 4) == 4_i64 && le(data, base + 44_i64, 4) == text.to_i64
         rela = i
       end
@@ -674,7 +674,7 @@ module NativeAsmTool
     rel_info = [] of Int64
     rel_addend = [] of Int64
     if rela >= 0
-      rela_base = shoff + rela * shentsize
+      rela_base = shoff + rela.to_i64 * shentsize
       rela_off = le(data, rela_base + 24_i64, 8)
       rela_size = le(data, rela_base + 32_i64, 8)
       n = rela_size // 24_i64

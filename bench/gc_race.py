@@ -126,7 +126,7 @@ while depth <= max_depth
   check = 0_i64
   i = 0
   while i < iterations
-    check = check + make(depth).check
+    check = check + make(depth).check.to_i64
     i = i + 1
   end
   puts "#{iterations}\\t trees of depth #{depth}\\t check: #{check}"

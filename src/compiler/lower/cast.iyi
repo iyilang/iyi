@@ -90,7 +90,7 @@ def clear_hole_range(low : Lowerer, pointer : Value, from : Int64, to : Int64, a
   return if from >= to
   if to - from > 32_i64
     at_alignment = 1_i32
-    while at_alignment < alignment && from % (at_alignment * 2) == 0
+    while at_alignment < alignment && from % (at_alignment * 2).to_i64 == 0
       at_alignment *= 2
     end
     offset = low.builder.const_int(low.module.types.int64, from)

@@ -1,0 +1,45 @@
+# A proc literal in a generic class's method calls, with no receiver, a class method of the same instance
+# (hosted call.cr:85-95 passes the generic metaclass as self, synthesized from the literal's context): its sibling, its
+# own previous def, with and without a captured local, and from a literal inside a literal.
+class TcPgcm(T)
+  def self.zero : Int32
+    0
+  end
+
+  def self.base(a : T) : Array(T)
+    [a]
+  end
+
+  def self.mk(a : T) : Array(T)
+    [a]
+  end
+
+  def self.mk(a : T) : Array(T)
+    f = -> { previous_def(a) }
+    r = f.call
+    2.times { r.concat(previous_def(a)) }
+    r
+  end
+
+  def self.sibling(a : T) : Array(T)
+    f = -> { base(a) }
+    f.call
+  end
+
+  def self.free : Int32
+    f = -> { zero }
+    f.call + 1
+  end
+
+  def self.nested(a : T) : Array(T)
+    f = -> { g = -> { base(a) }; g.call }
+    f.call
+  end
+end
+
+puts TcPgcm(Int32).mk(1)
+puts TcPgcm(String).mk("s")
+puts TcPgcm(Int32).sibling(2)
+puts TcPgcm(String).sibling("t")
+puts TcPgcm(Int32).free
+puts TcPgcm(String).nested("u")

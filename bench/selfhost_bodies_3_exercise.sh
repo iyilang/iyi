@@ -882,15 +882,12 @@ body_prove prove_mutation "previous_def in a proc literal of a def previous_def 
   "    # reuses the function of that name already in the module, as hosted's target_def_fun does." \
   "$(printf '%s\n%s\n%s\n%s' "    # reuses the function of that name already in the module, as hosted's target_def_fun does." '    if !literal.nil?' '      refuse_call(node, "not ported: previous_def inside a proc literal or captured block of a def that previous_def reached")' '      return false
     end')" -- typecheck_at_expected bodies_previous_def_literal_other_type.iyi || status=1
-body_prove prove_mutation "a def previous_def reached from a proc literal has the literal's def as its next, so the literal's target is the def holding it" "$MAIN_VISITOR" \
+body_prove prove_mutation "the def a proc literal's previous_def reaches has the literal's def as its next, whatever the symbols of the others are" "$MAIN_VISITOR" \
   '      next_def = literal' \
-  '      next_def = nil' -- typecheck_at_expected bodies_previous_def_overflow_literal.iyi || status=1
-body_prove prove_mutation "a def previous_def reached from a captured block has the literal's def as its next" "$MAIN_VISITOR" \
-  '      next_def = literal' \
-  '      next_def = nil' -- typecheck_at_expected bodies_previous_def_overflow_captured.iyi || status=1
-body_prove prove_mutation "a def of one symbol is one function: a call to it while it is lowered reaches the function in progress" "$REPO/src/compiler/lower/fun.iyi" \
-  '    return existing.as(Function) if fun_emission_done?(low.module, name) || low.emitting[name]?' \
-  '    return existing.as(Function) if fun_emission_done?(low.module, name)' -- typecheck_at_expected bodies_previous_def_overflow_depth2.iyi || status=1
+  '      next_def = nil' -- typecheck_previous_def_names bodies_previous_def_literal_other_type.iyi || status=1
+body_prove prove_mutation "the defs previous_def reaches in the proc literal fixtures are named with one ' per later def" "$REPO/src/compiler/lower/fun.iyi" \
+  "    next_depth.times { text << \"'\" }" \
+  '    nil' -- typecheck_previous_def_names_reached || status=1
 body_prove prove_mutation "a proc literal in a generic class's method carries the instance's metaclass for its receiverless calls" "$REPO/src/compiler/lower/proc.iyi" \
   '  if frame.is_a?(GenericClassInstanceMetaclassType) && carried.nil?' \
   '  if false' -- typecheck_at_expected bodies_proc_generic_class_method.iyi || status=1

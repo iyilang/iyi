@@ -1393,6 +1393,54 @@ prove_mutation "a declared class variable takes its ancestor's wider type" "$REP
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# sem_err_ivar_uninitialized_{struct,generic,superclass}: an explicit `@x : T` whose T is not nilable, in a class
+# no `initialize` of its own or of an ancestor assigns and nothing in a body does, is refused as hosted's
+# declare_meta_type_var (check_nilable), "was not initialized directly in all of the 'initialize' methods".
+prove_mutation "an explicit instance variable no initialize assigns is accepted" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      check_explicit_initialized(og, declared_explicit)" \
+  "      nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_ivar_uninitialized_module: a module's declaration is checked in each class that includes it.
+prove_mutation "a module's explicit instance variable is not checked in the classes that include it" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  check_module_explicit_initialized(owners, pending_by_owner)" \
+  "  nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the uninitialized instance variable refusal words hosted's sentence otherwise" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "rendering it nilable. Indirect initialization is not supported." \
+  "rendering it nilable." \
+  -- check_err_text_diverge sem_err_ivar_uninitialized_struct || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_ivar_explicit_initialized: what hosted's nilable_instance_var? lets through.
+UNINITIALIZED_IVAR_REFUSAL="^instance variable '@[a-z]+' of [A-Za-z]+ was not initialized directly in all of the 'initialize' methods, rendering it nilable\. Indirect initialization is not supported\.\$"
+prove_mutation "an explicit instance variable of a nilable type is refused as uninitialized" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    next if var.type.nilable?" \
+  "    next if false" \
+  -- check_decl_outputs_diverge src/compiler/semantic/instance_vars.iyi "$UNINITIALIZED_IVAR_REFUSAL" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an initialize of an included module is not seen by the class that includes it" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "        return inherited.init_infos" \
+  "        return nil" \
+  -- check_decl_outputs_diverge src/compiler/semantic/instance_vars.iyi "$UNINITIALIZED_IVAR_REFUSAL" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a generic module an ancestor is included as is not read as its generic" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    if holder.is_a?(GenericInstanceType)" \
+  "    if false && holder.is_a?(GenericInstanceType)" \
+  -- check_decl_outputs_diverge src/compiler/semantic/instance_vars.iyi "$UNINITIALIZED_IVAR_REFUSAL" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a value an included module's body gives the variable does not initialize it" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    ancestor_holders(t.as(ModuleType), [] of ModuleType).each do |holder|" \
+  "    ([] of ModuleType).each do |holder|" \
+  -- check_decl_outputs_diverge src/compiler/semantic/instance_vars.iyi "$UNINITIALIZED_IVAR_REFUSAL" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "recursive struct check cycle detection is bypassed" "$SEM_REC" \
   "if target.full_name == current.full_name" \
   "if false && target.full_name == current.full_name" \

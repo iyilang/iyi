@@ -1,0 +1,60 @@
+class Plain
+  @x : Int32?
+end
+
+class Defaulted
+  @n : Int32 = 0
+end
+
+class BodyAssigned
+  @s : String
+  @s = "a"
+end
+
+module Seeded
+  def initialize
+    @id = 1
+  end
+end
+
+class FromModule
+  include Seeded
+  @id : Int32
+end
+
+module Shared
+  @count = 0
+end
+
+class OutsideInModule
+  include Shared
+  @count : Int32
+end
+
+class Base
+  def initialize
+    @a = 1
+  end
+end
+
+class Sub < Base
+  @a : Int32
+end
+
+class Pair(A, B)
+  @left : A?
+
+  def initialize(@right : B)
+  end
+end
+
+module Counter(T)
+  def initialize
+    @ticks = 1
+  end
+end
+
+class FromGenericModule
+  include Counter(Int32)
+  @ticks : Int32
+end

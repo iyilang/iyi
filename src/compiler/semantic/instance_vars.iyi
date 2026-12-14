@@ -5,7 +5,7 @@ import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, Ch
 import compiler/syntax/ast::{AlignOf, And, Case, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, NilableCast, OffsetOf, Or, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeBody}
+import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody}
 import compiler/semantic/top_level::{InstanceVarInitializer, MetaclassType, PendingIvar, UnionType}
 import compiler/semantic/call_error::{CallError}
 import compiler/syntax/ast::{VisibilityModifier}
@@ -14,7 +14,7 @@ import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/match::{CallSignature, Match}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/types/lookup::{LookupError}
-import compiler/types/types::{NamedArgumentType, TypeQueries}
+import compiler/types/types::{GenericInstanceType, NamedArgumentType, TypeQueries}
 
 # Instance variables typed only by assignment, as the hosted front end declares
 # them in its type declaration processor (`type_guess_visitor.cr` guesses each
@@ -682,20 +682,42 @@ def class_depth(t : Type) : Int32
   0
 end
 
-# The initialize infos `t` uses: its own, or the nearest superclass's.
+# The initialize infos `t` uses: its own, or those of the first ancestor that has any (hosted
+# find_initialize_infos walks `ancestors`: the included modules, then the superclass).
 def initialize_infos_for(owners : OwnerTable, t : Type) : Array(InitializeInfo)?
   if found = owner_for(owners, t)
     return found.init_infos unless found.init_infos.empty?
   end
-  if t.is_a?(ClassType)
-    if sc = t.as(ClassType).superclass
-      return initialize_infos_for(owners, sc)
+  if t.is_a?(ModuleType)
+    ancestor_holders(t.as(ModuleType), [] of ModuleType).each do |ancestor|
+      inherited = owner_for(owners, ancestor)
+      if inherited && !inherited.init_infos.empty?
+        return inherited.init_infos
+      end
     end
   end
   nil
 end
 
-# The names assigned outside any def in `t` and in every superclass.
+# Hosted Type#ancestors as the types whose bodies are in the program: each parent (the included modules, latest
+# first, then the superclass) followed by its own ancestors, each once. A generic instance parent (`< Base(Int32)`,
+# `include Mixin(Int32)`) is the generic's body.
+def ancestor_holders(type : ModuleType, found : Array(ModuleType)) : Array(ModuleType)
+  type.parents.each do |parent|
+    holder = parent
+    if holder.is_a?(GenericInstanceType)
+      holder = holder.as(GenericInstanceType).generic_type
+    end
+    next unless holder.is_a?(ModuleType)
+    next if found.includes?(holder)
+    found << holder.as(ModuleType)
+    ancestor_holders(holder.as(ModuleType), found)
+  end
+  found
+end
+
+# The names assigned outside any def in `t` and in every ancestor (hosted initialized_outside?: the included
+# modules and the superclasses).
 def outside_names(owners : OwnerTable, t : Type) : Array(String)
   names = [] of String
   if found = owner_for(owners, t)
@@ -703,10 +725,12 @@ def outside_names(owners : OwnerTable, t : Type) : Array(String)
       names << name unless names.includes?(name)
     end
   end
-  if t.is_a?(ClassType)
-    if sc = t.as(ClassType).superclass
-      outside_names(owners, sc).each do |name|
-        names << name unless names.includes?(name)
+  if t.is_a?(ModuleType)
+    ancestor_holders(t.as(ModuleType), [] of ModuleType).each do |holder|
+      if found = owner_for(owners, holder)
+        found.outside.each do |name|
+          names << name unless names.includes?(name)
+        end
       end
     end
   end
@@ -936,6 +960,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     owners.each do |og|
       next unless class_depth(og.owner) == depth
       owned = pending_by_owner[og.owner.full_name]? || [] of PendingIvar
+      declared_explicit = [] of MetaTypeVar
       [true, false].each do |explicit_pass|
         owned.each do |pi|
           next unless pi.explicit == explicit_pass
@@ -958,10 +983,12 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
           mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer)
           mv.owner = pi.owner
           pi.owner.instance_vars[pi.name] = mv
+          declared_explicit << mv if pi.explicit
           program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, program.current_imports)
         end
       end
       compute_nonnil(owners, og)
+      check_explicit_initialized(og, declared_explicit)
       if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
         declare_guessed(program, owners, og)
       end
@@ -969,8 +996,61 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     depth = depth + 1
   end
   program.current_imports = saved_imports
+  check_module_explicit_initialized(owners, pending_by_owner)
   program.pending_ivars.clear
   nil
+end
+
+# Hosted declare_meta_type_var (type_declaration_processor.cr:229-236): an explicit `@x : T` of a class, whose T
+# does not include Nil, is refused when no `initialize` of the class (or of its ancestors) assigns it and nothing
+# outside a def does (`nilable_instance_var?`): `@x : Int32` alone gives the allocation no value. A generic class
+# is checked as declared, not per instance; a module's own declaration is not (hosted `check_nilable: !owner.module?`).
+def check_explicit_initialized(og : OwnerGuesses, declared : Array(MetaTypeVar)) : Nil
+  return nil unless og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
+  declared.each do |var|
+    next if var.type.nilable?
+    next if nonnil_includes?(og, var.name)
+    raise_not_initialized_directly(og.owner, var.name)
+  end
+  nil
+end
+
+# The same check for the explicit declarations of the modules a class includes (directly, or through modules that
+# include them): hosted transfers each to the including type (process_owner_instance_var_declaration), which gets
+# its own copy and its own check, so the class that does not assign it is the one named.
+def check_module_explicit_initialized(owners : OwnerTable, pending_by_owner : Hash(String, Array(PendingIvar))) : Nil
+  owners.each do |og|
+    next unless og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
+    included_modules(og.owner, [] of ModuleType).each do |mod|
+      owned = pending_by_owner[mod.full_name]? || [] of PendingIvar
+      owned.each do |pi|
+        next unless pi.explicit
+        declared = mod.instance_vars[pi.name]?
+        next if declared.nil?
+        next if declared.type.nilable?
+        next if og.owner.instance_vars[pi.name]?
+        next if nonnil_includes?(og, pi.name)
+        raise_not_initialized_directly(og.owner, pi.name)
+      end
+    end
+  end
+  nil
+end
+
+# The modules *type* includes, and those they include in turn; a superclass's are its own.
+def included_modules(type : ModuleType, found : Array(ModuleType)) : Array(ModuleType)
+  type.parents.each do |parent|
+    next unless parent.is_a?(NonGenericModuleType)
+    mod = parent.as(ModuleType)
+    next if found.includes?(mod)
+    found << mod
+    included_modules(mod, found)
+  end
+  found
+end
+
+def raise_not_initialized_directly(owner : ModuleType, name : String) : Nil
+  raise "instance variable '#{name}' of #{owner} was not initialized directly in all of the 'initialize' methods, rendering it nilable. Indirect initialization is not supported."
 end
 
 # Hosted check_class_var_errors's loop over `owner.ancestors`: *var* (*owner*'s class variable *name*) takes an

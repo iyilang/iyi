@@ -6,13 +6,13 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerContext, LowerVar}
 import compiler/lower/helpers::{abi_name, load_aligned}
 import compiler/lower/cast::{assign}
-import compiler/types/types::{GenericClassInstanceType, PointerInstanceType, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, PointerInstanceType, ProcInstanceType, VirtualType}
 import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/lower/instance_var::{owner_struct?, self_by_pointer?}
 import compiler/lower/typer::{primitive_kind}
 import compiler/lower/pending::{refuse_port}
 import compiler/semantic/closures::{ClosureFrame}
-import compiler/semantic/top_level::{ClassType, MetaclassType, Type}
+import compiler/semantic/top_level::{ClassType, EnumType, MetaclassType, NilType, Type}
 
 # The hosted malloc_closure stores captured locals, parent and self in a
 # collector-managed context. Struct self is copied into the context at entry.
@@ -46,6 +46,12 @@ def captured_self_type(low : Lowerer, context : LowerContext) : Type
   # A primitive self is a value (hosted PrimitiveType#passed_by_value? is false): malloc_closure stores it and
   # setup_closure_vars loads it (codegen.cr:2732-2737, fun.cr:945-946).
   return st if primitive_kind(st) != "" && !low.typer.passed_indirectly?(st)
+  # An enum, Nil and a Proc are not passed by value either (hosted types.cr passed_by_value?: only a struct class, a tuple,
+  # a named tuple and a mixed union are): malloc_closure stores the value of llvm_self in the slot and setup_closure_vars
+  # loads it back, as for a primitive.
+  if (st.is_a?(EnumType) || st.is_a?(NilType) || st.is_a?(ProcInstanceType)) && !low.typer.passed_indirectly?(st)
+    return st
+  end
   refuse_port("closure over self of #{st.full_name}: only a class, a primitive or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)")
 end
 

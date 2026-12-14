@@ -2718,6 +2718,29 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/lower/closure.iyi" \
     '  return st if primitive_kind(st) != "" && !low.typer.passed_indirectly?(st)' '  nil' -- \
     builds_mutation_check pipeline_nested_proc "closure over self of Int32" || status=1
+  # An enum, Nil and a Proc are not passed by value in hosted either, so a closure over their self stores and loads the
+  # value as for a primitive (hosted malloc_closure, codegen.cr:2661-2668; setup_closure_vars, fun.cr:945-946):
+  # pipeline_closure_self_enum (an enum and a flags enum, one literal inside another), _nil and _proc run as hosted's.
+  for cs in pipeline_closure_self_enum pipeline_closure_self_nil pipeline_closure_self_proc; do
+    if closure_run_check "$WORK/tool$EXE" "$cs"; then
+      echo "  $cs runs as hosted's: $(tr '\n' ' ' < "$WORK/$cs.runcheck.typed.out" | cut -c1-120)"
+    else
+      echo "  FAIL: $cs does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a closure over an enum's self stores its value" \
+    "$REPO/src/compiler/lower/closure.iyi" \
+    '  if (st.is_a?(EnumType) || st.is_a?(NilType)' '  if (false || st.is_a?(NilType)' -- \
+    builds_mutation_check pipeline_closure_self_enum "closure over self of Color" || status=1
+  prove_mutation "a closure over Nil's self stores its value" \
+    "$REPO/src/compiler/lower/closure.iyi" \
+    '|| st.is_a?(NilType) ||' '|| false ||' -- \
+    builds_mutation_check pipeline_closure_self_nil "closure over self of Nil" || status=1
+  prove_mutation "a closure over a proc's self stores its value" \
+    "$REPO/src/compiler/lower/closure.iyi" \
+    '|| st.is_a?(ProcInstanceType))' '|| false)' -- \
+    builds_mutation_check pipeline_closure_self_proc "closure over self of Proc(Int32)" || status=1
   # Without the parent the inner literal reaches no context holding the program's `x`.
   prove_mutation "a literal with locals of its own keeps its outer literal's context as parent" \
     "$REPO/src/compiler/lower/fun.iyi" \

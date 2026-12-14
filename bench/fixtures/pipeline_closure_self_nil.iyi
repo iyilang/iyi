@@ -1,0 +1,6 @@
+struct Nil
+  def cfr_later : Proc(String)
+    -> { self.inspect + "?" }
+  end
+end
+puts nil.cfr_later.call

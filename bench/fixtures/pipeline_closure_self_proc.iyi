@@ -1,0 +1,9 @@
+struct Proc
+  def cfr_twice : Proc(Int32)
+    -> { self.call + self.call }
+  end
+end
+n = 0
+f = -> { n += 1; n }
+puts f.cfr_twice.call
+puts n

@@ -4,11 +4,12 @@ macro assign_parts(a, b, *rest)
   puts({{ a.class_name }})
   puts({{ b.target.stringify }})
   puts({{ b.value.stringify }})
-  {% for name in rest %}
-    {% if name.is_a?(Assign) %}
-      {% name = name.target %}
+  {% for item in rest %}
+    {% if item.is_a?(Assign) %}
+      puts({{ item.target.id.stringify }})
+    {% else %}
+      puts({{ item.id.stringify }})
     {% end %}
-    puts({{ name.id.stringify }})
   {% end %}
 end
 

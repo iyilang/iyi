@@ -306,7 +306,7 @@ class Iyi::Command
       next if prefix.starts_with?('@')
       inner =
         if path == prefix
-          Mod::ModFile.split_major(prefix)[0].rpartition('/')[2]
+          Mod::ModFile.root_module(prefix)
         elsif path.starts_with?("#{prefix}/")
           path[(prefix.size + 1)..]
         else
@@ -457,7 +457,7 @@ class Iyi::Command
       inner =
         if written == prefix
           # A `/vN` suffix is a major version, not the package's name.
-          Mod::ModFile.split_major(prefix)[0].rpartition('/')[2]
+          Mod::ModFile.root_module(prefix)
         elsif written.starts_with?("#{prefix}/")
           written[(prefix.size + 1)..]
         else

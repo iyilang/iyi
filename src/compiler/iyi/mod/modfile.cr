@@ -198,6 +198,15 @@ module Iyi::Mod
       name
     end
 
+    # The module a package's bare path names: `package_name`, the file `iyi
+    # init` writes, or when that is no module name the last segment as it is
+    # written, which the resolver then refuses by name. Every place that
+    # reads an import of a package's own path asks here, so `iyi-web` is
+    # `iyi_web` for the build, `iyi doc` and `iyi mod context` alike (#328).
+    def self.root_module(path : String) : String
+      package_name(path) || split_major(path)[0].rpartition('/')[2]
+    end
+
     def self.split_major(path : String) : {String, Int32?}
       repository, slash, last = path.rpartition('/')
       return {path, nil} if slash.empty? || last.size < 2 || last[0] != 'v'

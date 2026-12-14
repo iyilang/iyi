@@ -162,6 +162,14 @@ describe "ASTNode#to_s" do
   expect_to_s "1_f64", "1_f64"
   expect_to_s "1.0", "1.0"
   expect_to_s "1e10_f64", "1e10"
+  # iyi: an integer reads back as it was written: whether a suffix was there
+  # is a rule in an iyi file, and a body travels in an artifact as this text.
+  expect_to_s "2_i32", "2_i32"
+  expect_to_s "2", "2"
+  expect_to_s "1_i64", "1_i64"
+  expect_to_s "3000000000", "3000000000"
+  expect_to_s "3000000000_i64", "3000000000_i64"
+  expect_to_s "18446744073709551615_u64", "18446744073709551615_u64"
   expect_to_s "!a"
   expect_to_s "!(1 < 2)"
   expect_to_s "!a.b && true"

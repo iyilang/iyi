@@ -351,7 +351,7 @@ class Mutator
     choice = case below(10)
              when 0 then value + 1
              when 1 then value - 1
-             when 2 then value + below(64) - 32
+             when 2 then value + below(64).to_i64 - 32
              when 3 then 0_i64
              when 4 then max
              when 5 then rest

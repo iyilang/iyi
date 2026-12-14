@@ -1607,8 +1607,17 @@ module Iyi
       block_arg = node.block_arg
       named_args = node.named_args
 
+      # iyi: a tree of unsuffixed literals takes the other operand's type, so
+      # that operand is typed first (Call#iyi_literal_tree_operand).
+      literal_tree = node.iyi_literal_tree_operand
+      tree_receiver = !literal_tree.nil? && literal_tree.same?(obj)
+
       ignoring_type_filters do
         if obj
+          if tree_receiver
+            args.first.accept(self)
+            node.iyi_type_literal_tree(obj, args.first.type?)
+          end
           obj.accept(self)
 
           check_lib_call node, obj.type?
@@ -1620,9 +1629,11 @@ module Iyi
           if check_slice_literal_call(node, obj.type?)
             return false
           end
+
+          node.iyi_type_literal_tree(args.first, obj.type?) if literal_tree && !tree_receiver
         end
 
-        args.each &.accept(self)
+        args.each_with_index { |arg, index| arg.accept(self) unless tree_receiver && index == 0 }
         block_arg.try &.accept self
         named_args.try &.each &.value.accept self
       end

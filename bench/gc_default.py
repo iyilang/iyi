@@ -54,7 +54,7 @@ PROGRAMS = {
       total = 0_i64
       i = 0
       while i < 60_000_000
-        total = total + (i % 7)
+        total = total + (i % 7).to_i64
         i = i + 1
       end
       puts total
@@ -69,7 +69,7 @@ PROGRAMS = {
       sum = 0_i64
       index = 0
       while index < items.size
-        sum = sum + items[index]
+        sum = sum + items[index].to_i64
         index = index + 1
       end
       puts sum

@@ -61,8 +61,8 @@ group do |g|
   WORKERS.times do
     handles << g.spawn(unit: :new) do
       total = 0_i64
-      Table.rows.each { |v| total += v }
-      total + Table.other.size
+      Table.rows.each { |v| total += v.to_i64 }
+      total + Table.other.size.to_i64
     end
   end
   handles.each do |handle|
@@ -71,7 +71,7 @@ group do |g|
   end
 end
 want = 0_i64
-256.times { |i| want += i * 3 }
+256.times { |i| want += (i * 3).to_i64 }
 want += 5
 assert_true sums.all? { |s| s == want }, "every unit read the whole table (#{sums})"
 kept = Table.rows

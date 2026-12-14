@@ -588,7 +588,7 @@ pub class Encoder
       word_value = 0_i64
       i = 0
       while i < 4
-        word_value = word_value | (@bytes[(f.word_at + i).to_i32].to_i64 << (i * 8))
+        word_value = word_value | (@bytes[(f.word_at + i.to_i64).to_i32].to_i64 << (i * 8))
         i = i + 1
       end
       if f.bits == 26
@@ -600,7 +600,7 @@ pub class Encoder
       end
       i = 0
       while i < 4
-        @bytes[(f.word_at + i).to_i32] = ((word_value >> (i * 8)) & 255_i64).to_u8
+        @bytes[(f.word_at + i.to_i64).to_i32] = ((word_value >> (i * 8)) & 255_i64).to_u8
         i = i + 1
       end
     end

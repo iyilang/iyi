@@ -266,7 +266,7 @@ class IyiIO
         end
         newline = j < @read_limit
         take = newline ? j - @read_pos + 1 : avail
-        wanted = line_len.to_i64 + take
+        wanted = line_len.to_i64 + take.to_i64
         raise "a line is past the 2147483647 bytes a string holds" if wanted > 2147483647
         if wanted > line_cap
           while wanted > line_cap

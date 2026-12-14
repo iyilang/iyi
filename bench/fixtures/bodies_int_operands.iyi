@@ -1,0 +1,65 @@
+# The integer operand rule (SPEC.md, "0.1.0", item 3), typed by declared locals: each right side is refused as
+# integer operands of different types unless it is the declared type (#320).
+import std/int
+
+x64 = 3_000_000_000_i64
+x8 = 1_i8
+# A tree of unsuffixed literals takes the other operand's type, on either side.
+hours : Int64 = 60 * 60 * x64
+hours_right : Int64 = x64 * (60 * 60)
+micros : Int64 = 24 * 60 * 60 * 1000 * 1000 * x64
+negative : Int64 = -(24 * 60) * x64
+paren : Int64 = (2) * x64
+small : Int8 = x8 + 2 * 3
+# Alone, a tree keeps its own type.
+alone : Int32 = 60 * 60
+# A value past Int64 fits a UInt128.
+wide = 5_u128
+mask : UInt128 = wide & 18446744073709551615
+# A literal left of a union takes its one integer type.
+z = 1.5 || 2_i64
+left : Float64 | Int64 = 2 * z
+right : Float64 | Int64 = z * 2
+# A tree right of a union takes its one integer type.
+tree_right : Float64 | Int64 = z * (100000 * 100000)
+# A tree takes a type that settles later: a variable a loop widens, a recursive call's.
+widened = 1.5
+looped = 0.0
+round = 0
+while round < 2
+  looped = 2 * 3 * widened
+  widened = 3_000_000_000_i64
+  round += 1
+end
+looped_type : Float64 | Int64 = looped
+# A tree with a tree on its right, retyped late: both halves take the type.
+widened_both = 1.5
+both = 0.0
+nested = 0.0
+round = 0
+while round < 2
+  both = (1 + 2) * (3 + 4) * widened_both
+  nested = widened_both + (1 + 2 - (3 * 4))
+  widened_both = 3_000_000_000_i64
+  round += 1
+end
+both_type : Float64 | Int64 = both
+nested_type : Float64 | Int64 = nested
+
+def doubled(n : Int64) : Int64
+  n <= 1 ? 1_i64 : 2 * 1 * doubled(n - 1)
+end
+
+recursive : Int64 = doubled(5_i64)
+
+def doubled_halves(n : Int64) : Int64
+  n <= 1 ? 1_i64 : (1 + 1) * (1 + 0) * doubled_halves(n - 1)
+end
+
+def doubled_parens(n : Int64) : Int64
+  n <= 1 ? 1_i64 : (1) * (2) * doubled_parens(n - 1)
+end
+
+recursive_halves : Int64 = doubled_halves(5_i64)
+recursive_parens : Int64 = doubled_parens(4_i64)
+puts hours, hours_right, micros, negative, paren, small, alone, mask, left, right, tree_right, looped_type, both_type, nested_type, recursive, recursive_halves, recursive_parens

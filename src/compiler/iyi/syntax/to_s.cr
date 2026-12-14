@@ -83,10 +83,14 @@ module Iyi
       false
     end
 
+    # iyi: an integer's suffix is written where one was, and where the lexer
+    # would not give the value its kind without one, so the text reads back as
+    # the same literal: `2_i32` keeps its suffix and `3000000000` gains none.
+    # Whether a suffix was written is a rule of its own in an iyi file
+    # (Call#iyi_check_integer_operands), and a body travels in an artifact as
+    # this text.
     def needs_suffix?(node : NumberLiteral)
       case node.kind
-      when .i32?
-        false
       when .f64?
         # If there's no '.' nor 'e', for example in `1_f64`,
         # we need to include it (#3315)
@@ -95,8 +99,10 @@ module Iyi
         end
 
         true
-      else
+      when .f32?
         true
+      else
+        node.suffixed? || NumberLiteral.unsuffixed_integer_kind(node.value) != node.kind
       end
     end
 

@@ -601,12 +601,31 @@ end
 pub class NumberLiteral < ASTNode
   property value : String
   property kind : NumberKind
+  # Written with a suffix (hosted NumberLiteral#suffixed?): one written without takes the other operand's integer type
+  # in an iyi file, and the kind cannot say which it was (`2` and `2_i32` are both `i32`).
+  property suffixed : Bool
+  # Hosted NumberLiteral#written: the literal as written, where its value reads otherwise (`0xffffffff`, `1_000`).
+  property written : String?
 
-  def initialize(@value : String, @kind : NumberKind = NumberKind::I32)
+  def initialize(@value : String, @kind : NumberKind = NumberKind::I32, @suffixed : Bool = false, @written : String? = nil)
   end
 
   def clone_without_location : self
-    NumberLiteral.new(@value, @kind)
+    NumberLiteral.new(@value, @kind, @suffixed, @written)
+  end
+
+  # Hosted NumberLiteral.unsuffixed_integer_kind: the kind the lexer gives *value* written with no suffix, nil when a
+  # suffix is the only way to write it.
+  def self.unsuffixed_integer_kind(value : String) : NumberKind?
+    if value.to_i?
+      NumberKind::I32
+    elsif value.to_i64?
+      NumberKind::I64
+    elsif value.to_u64?
+      NumberKind::U64
+    else
+      nil
+    end
   end
 
   # Hosted ast.cr NumberLiteral#== and #hash: literals of one kind are equal by value, an
@@ -653,11 +672,14 @@ pub class NumberLiteral < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << @value
-    # Hosted syntax/to_s.cr:75-100 preserves non-default numeric kinds.
-    if @kind != NumberKind::I32
-      if @kind != NumberKind::F64 || (!@value.includes?(".") && !@value.includes?("e"))
-        sb << "_" << @kind.to_s
-      end
+    # Hosted syntax/to_s.cr needs_suffix?: a float's suffix where its text does not say float, an integer's where one
+    # was written or where the lexer would not give the value its kind without one.
+    if @kind == NumberKind::F64
+      sb << "_f64" unless @value.includes?(".") || @value.includes?("e")
+    elsif @kind == NumberKind::F32
+      sb << "_f32"
+    elsif @suffixed || NumberLiteral.unsuffixed_integer_kind(@value) != @kind
+      sb << "_" << @kind.to_s
     end
   end
 end

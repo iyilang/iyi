@@ -5310,6 +5310,16 @@ pub class MainVisitor < TypeNodeHost
         @untyped_locals[name] = "not ported: block parameter '#{name}' takes no value (its block parameter's restriction has fewer inputs), and hosted leaves what reads it untyped"
       end
     end
+    # A value the unreachable code yields has no type (it reads a narrowed-out variable): hosted binds nothing to the
+    # parameter, so what reads it is left untyped, not refused as read before assignment.
+    if @dead_depth > 0
+      blk.args.each_with_index do |arg, index|
+        next unless index < yielded.size && yielded[index].nil?
+        @untyped_locals = @untyped_locals.dup
+        @untyped_locals[arg.name] = narrowed_out_reason(arg.name)
+        @vars.delete(arg.name)
+      end
+    end
 
     callee_imports = @program.current_imports
     callee_import_defs = @program.current_import_defs

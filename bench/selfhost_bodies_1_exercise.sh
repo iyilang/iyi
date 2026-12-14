@@ -537,7 +537,7 @@ dead_untyped_literals_at_expected() {
     echo "  INVALID MUTANT: compiler signature failed" >&9
     return 2
   fi
-  local fixture="$REPO/bench/fixtures/bodies_dead_untyped_literals.iyi"
+  local fixture="$REPO/bench/fixtures/${1:-bodies_dead_untyped_literals}.iyi"
   if ! ( cd "$WORK" && "$IYI" build --no-debug -o "$WORK_NATIVE/dead_literals_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_literals.hosted.err" 2>&1 ||
      ! "$WORK/dead_literals_hosted$EXE" > "$WORK/dead_literals.hosted.out" 2>&1 || [ ! -s "$WORK/dead_literals.hosted.out" ]; then
     echo "INVALID PROOF: hosted did not build and run the dead-literals fixture" >&9
@@ -736,6 +736,15 @@ body_prove prove_mutation "an if in a narrowed-out branch with an untyped then s
 body_prove prove_mutation "an if in a narrowed-out branch with an untyped else side takes its then side's type" "$MAIN_VISITOR" \
   "    elsif then_type && (else_unreachable || else_dead || speculative || @dead_depth > 0)" \
   "    elsif then_type && (else_unreachable || else_dead || speculative)" -- dead_refusal_at_expected || status=1
+# A yield in a narrowed-out branch of a value with no type binds nothing to the block's parameter, so reading it is
+# untyped and not refused (bodies_dead_yield_param, outside a loop and inside one).
+body_prove prove_mutation "a block parameter a narrowed-out yield gives no value is untyped, not read before assignment" "$MAIN_VISITOR" \
+  "    if @dead_depth > 0
+      blk.args.each_with_index do |arg, index|
+        next unless index < yielded.size && yielded[index].nil?" \
+  "    if false
+      blk.args.each_with_index do |arg, index|
+        next unless index < yielded.size && yielded[index].nil?" -- dead_untyped_literals_at_expected bodies_dead_yield_param || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1

@@ -41,6 +41,7 @@ src/compiler/backend/native.iyi 4
 src/compiler/codegen/codegen.iyi 309
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
+src/compiler/command/daemon.iyi@windows 96
 src/compiler/command/driver.iyi 263
 src/compiler/command/execute.iyi 15
 src/compiler/command/test_runner.iyi 24
@@ -178,7 +179,7 @@ src/compiler/native/lower.iyi 44
 src/compiler/native/mir.iyi 234
 src/compiler/native/mir.iyi@darwin 318
 src/compiler/native/mir.iyi@linux 318
-src/compiler/native/mir.iyi@windows 259
+src/compiler/native/mir.iyi@windows 318
 src/compiler/native/mir_clean.iyi 4
 src/compiler/native/mir_const.iyi 7
 src/compiler/native/obj/coff.iyi 158
@@ -312,6 +313,7 @@ src/iyi/string.iyi 76
 src/iyi/testing.iyi 18
 src/iyi/thread.iyi 93
 src/iyi/thread.iyi@linux 111
+src/iyi/thread.iyi@windows 88
 src/std/acme.iyi 146
 src/std/aead.iyi 104
 src/std/annotations.iyi 7
@@ -337,7 +339,7 @@ src/std/csv.iyi 72
 src/std/curve25519.iyi 123
 src/std/debug.iyi 21
 src/std/debug.iyi@linux 42
-src/std/debug.iyi@windows 49
+src/std/debug.iyi@windows 50
 src/std/deque.iyi 40
 src/std/derives.iyi 8
 src/std/digest.iyi 191
@@ -354,7 +356,7 @@ src/std/env.iyi 44
 src/std/errno.iyi 38
 src/std/file.iyi 223
 src/std/file.iyi@darwin 225
-src/std/file.iyi@windows 231
+src/std/file.iyi@windows 238
 src/std/file_utils.iyi 22
 src/std/fileserver.iyi 9
 src/std/float.iyi 323
@@ -422,6 +424,7 @@ src/std/shared_proc.iyi 7
 src/std/shlex.iyi 19
 src/std/signal.iyi 31
 src/std/signal.iyi@linux 27
+src/std/signal.iyi@windows 26
 src/std/slice.iyi 59
 src/std/smtp.iyi 59
 src/std/socket.iyi 240
@@ -435,12 +438,14 @@ src/std/string_scanner.iyi 36
 src/std/symbol.iyi 17
 src/std/system.iyi 14
 src/std/system.iyi@linux 17
+src/std/system.iyi@windows 13
 src/std/system_roots.iyi 28
 src/std/system_roots.iyi@darwin 57
 src/std/system_roots.iyi@windows 49
 src/std/tar.iyi 115
 src/std/term.iyi 63
 src/std/term.iyi@darwin 65
+src/std/term.iyi@windows 42
 src/std/text.iyi 102
 src/std/time.iyi 360
 src/std/time.iyi@darwin 362

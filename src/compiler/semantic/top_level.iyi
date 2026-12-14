@@ -5235,7 +5235,7 @@ pub class SemanticProgram < NonGenericModuleType
         node = TypeNode.new(found.as(ModuleType).macro_scope_name)
         facts = found.as(ModuleType).macro_name_facts
         # Its methods are the ones it holds when the macro asks (hosted TypeNode#methods).
-        facts.methods_lookup = ->() : Array(Def) { found.as(ModuleType).macro_methods }
+        facts.methods_lookup = -> : Array(Def) { found.as(ModuleType).macro_methods }
         node.facts = facts
         node
       elsif found.is_a?(NoReturnType) || found.is_a?(VoidType)

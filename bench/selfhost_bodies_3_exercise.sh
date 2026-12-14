@@ -107,7 +107,7 @@ untyped_call_arguments_safe() {
   grep -Fq '[phase] bodies: pass' "$WORK/untyped_call.log" || return 1
   grep -Eq '^table: sem_bodies_untyped_call_argument refusal 4 owner=.* reason=an argument was not typed: fresh ' "$WORK/untyped_call.log" || return 1
   awk -F '\t' '
-    $1 == "lowering" && $2 == "CensusDerived+#compute" && $4 ~ /^(body typing|depends on )/ { derived = 1 }
+    $1 == "lowering" && $2 == "CensusDerived#compute" && $4 ~ /^(body typing|depends on )/ { derived = 1 }
     $1 == "lowering" && $2 == "CensusLeaf#compute" && $4 ~ /^(body typing|depends on )/ { leaf = 1 }
     END { exit !(derived && leaf) }
   ' "$WORK/untyped_call.refusals"

@@ -1744,7 +1744,7 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
     "$IYI" build -o "$WORK_NATIVE/port-named-new$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/named-new.build.log" 2>&1 || { cat "$WORK/named-new.build.log"; return 2; }
     "$WORK/port-named-new$EXE" lower "$REPO_NATIVE/bench/fixtures/lowcross_extern_named_new.iyi" "$WORK_NATIVE/lowcross_extern_named_new_win64.oracle.ll" > "$WORK/named-new.out" 2> "$WORK/named-new.err" || result=$?
     [ "$result" -eq 0 ] && return 0
-    if expected_refusal "$result" "$WORK/named-new.err" src/compiler/semantic/main_visitor.iyi "^no overload matches 'LibNet::Buf\\.new' with type"; then
+    if expected_refusal "$result" "$WORK/named-new.err" src/compiler/semantic/main_visitor.iyi "^no parameters named 'len', 'buf'"; then
       echo "decisive: lowcross_extern_named_new: $(refusal_note "$result" "$WORK/named-new.err")"
       return 1
     fi

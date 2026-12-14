@@ -10970,9 +10970,6 @@ pub class MainVisitor < TypeNodeHost
     if @literal_def && current.nil?
       return refuse_call(node, "not ported: super inside a proc literal written outside a def (hosted lookup_super_matches reads the owner of the literal's def)")
     end
-    if node.block || node.block_arg
-      return refuse_call(node, "not ported: super with a block (hosted call.cr lookup_super_matches, lookup_first_def with the block)")
-    end
     # Hosted enclosing_def (call.cr:1071) is the written def, not the expansion typed for a call with named
     # arguments (`f:k`), outside a literal; inside one it stays the def as typed (`m:k`).
     current = @current_def unless @literal_def

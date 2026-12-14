@@ -27,3 +27,8 @@ class Pair(A, B)
   def initialize(@right : B)
   end
 end
+
+# A module's own declaration is not checked, nor is a module no class includes.
+module Unused
+  @x : Int32
+end

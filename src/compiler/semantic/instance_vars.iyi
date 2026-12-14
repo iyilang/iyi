@@ -2,7 +2,7 @@ module compiler/semantic/instance_vars
 
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, CharLiteral, Call, Cast, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, NilLiteral, Nop, Not, NumberLiteral, Path, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, Var}
-import compiler/syntax/ast::{AlignOf, And, Case, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, NilableCast, OffsetOf, Or, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
+import compiler/syntax/ast::{AlignOf, And, Case, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody}
@@ -44,9 +44,12 @@ end
 # The variables one `initialize` assigns (in any branch of its body).
 pub class InitializeInfo
   getter ivars : Array(String)
+  # Hosted `Def#macro_def?`: the def's body reads `@type` in a macro expression.
+  property macro_def : Bool
 
   def initialize
     @ivars = [] of String
+    @macro_def = false
   end
 end
 
@@ -66,6 +69,8 @@ pub class OwnerGuesses
   getter init_infos : Array(InitializeInfo)
   getter outside : Array(String)
   property nonnil : Array(String)?
+  # Hosted `@has_macro_def`: every initialize the owner uses is a macro def, which is assumed to assign everything.
+  property macro_def : Bool
 
   def initialize(@owner : ModuleType)
     @guesses = Hash(String, GuessedIvar).new
@@ -77,6 +82,7 @@ pub class OwnerGuesses
     @init_infos = [] of InitializeInfo
     @outside = [] of String
     @nonnil = nil
+    @macro_def = false
   end
 end
 
@@ -149,6 +155,7 @@ class GuessVisitor < Visitor
     @initialize_info = nil
     if node.name == "initialize" && !@class_method
       info = InitializeInfo.new
+      info.macro_def = node.macro_def
       @og.init_infos << info
       @initialize_info = info
     end
@@ -159,6 +166,36 @@ class GuessVisitor < Visitor
     @args = saved_args
     @outside_def = saved_outside
     @class_method = saved_class_method
+    false
+  end
+
+  # Hosted process_multi_assign: `@x, @y = 1, 2` is one assignment per pair when there are as many values as
+  # targets; otherwise each instance variable target is only noted as assigned by the initialize it is in.
+  def visit(node : MultiAssign) : Bool
+    node.targets.each do |target|
+      @args.delete(target.as(Var).name) if target.is_a?(Var)
+    end
+    if node.targets.size == node.values.size
+      i = 0
+      while i < node.targets.size
+        target = node.targets[i]
+        if target.is_a?(InstanceVar) && !@class_method
+          assign_instance_var(target.as(InstanceVar), node.values[i])
+        elsif target.is_a?(ClassVar)
+          assign_class_var(target.as(ClassVar), node.values[i])
+        end
+        i = i + 1
+      end
+    else
+      node.targets.each do |target|
+        if target.is_a?(InstanceVar) && !@class_method
+          if info = @initialize_info
+            info.ivars << target.as(InstanceVar).name unless info.ivars.includes?(target.as(InstanceVar).name)
+          end
+        end
+      end
+    end
+    node.values.each { |value| value.accept(self) }
     false
   end
 
@@ -737,14 +774,22 @@ def outside_names(owners : OwnerTable, t : Type) : Array(String)
   names
 end
 
-# The non-nilable variables of an owner: those its initializers assign (and any
-# its superclass has), and those assigned in the class body.
-def compute_nonnil(owners : OwnerTable, og : OwnerGuesses) : Nil
+# The non-nilable variables of an owner (hosted compute_non_nilable_instance_vars): those the initializers it uses
+# assign, the ones it declares, and those the first of its ancestors has (an included module, latest first, else the
+# superclass: `owner.ancestors.first`), and those assigned in the body of it or of any ancestor. *declared* are the
+# names its bodies declare (an explicit `@x : T` or an initialize argument). An owner whose initializers are all
+# macro defs is assumed to assign everything (`@has_macro_def`).
+def compute_nonnil(owners : OwnerTable, og : OwnerGuesses, declared : Array(String)) : Nil
   names = [] of String
   outside = outside_names(owners, og.owner)
   infos = initialize_infos_for(owners, og.owner)
+  og.macro_def = false
   if infos
+    og.macro_def = infos.all? { |info| info.macro_def }
     og.owner.instance_vars.keys.each do |name|
+      names << name unless names.includes?(name)
+    end
+    declared.each do |name|
       names << name unless names.includes?(name)
     end
     infos.each do |info|
@@ -752,13 +797,12 @@ def compute_nonnil(owners : OwnerTable, og : OwnerGuesses) : Nil
         names << name unless names.includes?(name)
       end
     end
-    if og.owner.is_a?(ClassType)
-      if sc = og.owner.as(ClassType).superclass
-        if ancestor = owner_for(owners, sc)
-          if inherited = ancestor.nonnil
-            inherited.each do |name|
-              names << name unless names.includes?(name)
-            end
+    holders = ancestor_holders(og.owner, [] of ModuleType)
+    if holders.size > 0
+      if ancestor = owner_for(owners, holders[0])
+        if inherited = ancestor.nonnil
+          inherited.each do |name|
+            names << name unless names.includes?(name)
           end
         end
       end
@@ -773,6 +817,52 @@ def compute_nonnil(owners : OwnerTable, og : OwnerGuesses) : Nil
     og.nonnil = nil
   end
   nil
+end
+
+# Hosted sort_types_by_depth: modules first, then by depth, then by name. Each owner's non-nilable set is computed
+# in that order, from the first ancestor's if that is computed already.
+def owner_rank(owner : ModuleType) : Int32
+  owner.is_a?(ClassType) ? 1 : 0
+end
+
+def hosted_owner_order(owners : OwnerTable) : Array(OwnerGuesses)
+  list = [] of OwnerGuesses
+  owners.each { |og| list << og }
+  list.sorted do |a, b|
+    a_rank = owner_rank(a.owner)
+    b_rank = owner_rank(b.owner)
+    if a_rank != b_rank
+      a_rank < b_rank ? -1 : 1
+    else
+      a_depth = class_depth(a.owner)
+      b_depth = class_depth(b.owner)
+      if a_depth != b_depth
+        a_depth < b_depth ? -1 : 1
+      else
+        a_name = a.owner.to_s
+        b_name = b.owner.to_s
+        a_name < b_name ? -1 : (b_name < a_name ? 1 : 0)
+      end
+    end
+  end
+end
+
+def compute_all_nonnil(owners : OwnerTable, pending_by_owner : Hash(String, Array(PendingIvar))) : Nil
+  hosted_owner_order(owners).each do |og|
+    declared = [] of String
+    (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
+      declared << pi.name unless declared.includes?(pi.name)
+    end
+    compute_nonnil(owners, og, declared)
+  end
+  nil
+end
+
+# Hosted nilable_instance_var?: no initialize assigns the variable and no body does, and the owner's initializers
+# are not all macro defs.
+def nilable_ivar?(og : OwnerGuesses, name : String) : Bool
+  return false if og.macro_def
+  !nonnil_includes?(og, name)
 end
 
 def nonnil_includes?(og : OwnerGuesses, name : String) : Bool
@@ -825,7 +915,7 @@ def declare_guessed(program : SemanticProgram, owners : OwnerTable, og : OwnerGu
     next if og.owner.lookup_instance_var?(name)
 
     type = guess.type
-    unless nonnil_includes?(og, name)
+    if nilable_ivar?(og, name)
       type = program.nilable_type(type)
     end
     next if type.nil_type?
@@ -933,21 +1023,8 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       program.uninferable_class_vars.add("#{og.owner.full_name} #{name}")
     end
   end
-  # Hosted check_class_var_errors (type_declaration_processor.cr:783-806): the declared class variables, then the
-  # guessed ones, are checked against each ancestor that has the variable. An imported file's declared class
-  # variables are declared later (resolve_deferred_class_vars, where MainVisitor checks them); a guess one of them
-  # replaces is not checked.
-  program.declared_cvars.each do |dc|
-    if var = dc.owner.class_vars[dc.name]?
-      check_class_var_ancestors(dc.owner, dc.name, var, true)
-    end
-  end
-  owners.each do |og|
-    og.class_guesses.each do |name, var|
-      next if program.deferred_cvars.any? { |dc| dc.name == name && dc.owner.object_id == og.owner.object_id }
-      check_class_var_ancestors(og.owner, name, var, false)
-    end
-  end
+  # Every owner's non-nilable names, as hosted computes them before it declares anything.
+  compute_all_nonnil(owners, pending_by_owner)
 
   max_depth = 0
   owners.each do |og|
@@ -960,7 +1037,6 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     owners.each do |og|
       next unless class_depth(og.owner) == depth
       owned = pending_by_owner[og.owner.full_name]? || [] of PendingIvar
-      declared_explicit = [] of MetaTypeVar
       [true, false].each do |explicit_pass|
         owned.each do |pi|
           next unless pi.explicit == explicit_pass
@@ -983,12 +1059,9 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
           mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer)
           mv.owner = pi.owner
           pi.owner.instance_vars[pi.name] = mv
-          declared_explicit << mv if pi.explicit
           program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, program.current_imports)
         end
       end
-      compute_nonnil(owners, og)
-      check_explicit_initialized(og, declared_explicit)
       if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
         declare_guessed(program, owners, og)
       end
@@ -996,57 +1069,77 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     depth = depth + 1
   end
   program.current_imports = saved_imports
-  check_module_explicit_initialized(owners, pending_by_owner)
+  # Hosted process_instance_vars_declarations comes before check_class_var_errors, so a refusal here is the first.
+  check_uninitialized_explicit(owners, pending_by_owner)
+  check_class_var_conflicts(program, owners)
   program.pending_ivars.clear
+  nil
+end
+
+def check_class_var_conflicts(program : SemanticProgram, owners : OwnerTable) : Nil
+  # Hosted check_class_var_errors (type_declaration_processor.cr:783-806): the declared class variables, then the
+  # guessed ones, are checked against each ancestor that has the variable. An imported file's declared class
+  # variables are declared later (resolve_deferred_class_vars, where MainVisitor checks them); a guess one of them
+  # replaces is not checked.
+  program.declared_cvars.each do |dc|
+    if var = dc.owner.class_vars[dc.name]?
+      check_class_var_ancestors(dc.owner, dc.name, var, true)
+    end
+  end
+  owners.each do |og|
+    og.class_guesses.each do |name, var|
+      next if program.deferred_cvars.any? { |dc| dc.name == name && dc.owner.object_id == og.owner.object_id }
+      check_class_var_ancestors(og.owner, name, var, false)
+    end
+  end
+
   nil
 end
 
 # Hosted declare_meta_type_var (type_declaration_processor.cr:229-236): an explicit `@x : T` of a class, whose T
 # does not include Nil, is refused when no `initialize` of the class (or of its ancestors) assigns it and nothing
-# outside a def does (`nilable_instance_var?`): `@x : Int32` alone gives the allocation no value. A generic class
-# is checked as declared, not per instance; a module's own declaration is not (hosted `check_nilable: !owner.module?`).
-def check_explicit_initialized(og : OwnerGuesses, declared : Array(MetaTypeVar)) : Nil
-  return nil unless og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
-  declared.each do |var|
-    next if var.type.nilable?
-    next if nonnil_includes?(og, var.name)
-    raise_not_initialized_directly(og.owner, var.name)
-  end
-  nil
-end
-
-# The same check for the explicit declarations of the modules a class includes (directly, or through modules that
-# include them): hosted transfers each to the including type (process_owner_instance_var_declaration), which gets
-# its own copy and its own check, so the class that does not assign it is the one named.
-def check_module_explicit_initialized(owners : OwnerTable, pending_by_owner : Hash(String, Array(PendingIvar))) : Nil
-  owners.each do |og|
-    next unless og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
-    included_modules(og.owner, [] of ModuleType).each do |mod|
-      owned = pending_by_owner[mod.full_name]? || [] of PendingIvar
-      owned.each do |pi|
-        next unless pi.explicit
-        declared = mod.instance_vars[pi.name]?
-        next if declared.nil?
-        next if declared.type.nilable?
-        next if og.owner.instance_vars[pi.name]?
-        next if nonnil_includes?(og, pi.name)
-        raise_not_initialized_directly(og.owner, pi.name)
-      end
+# outside a def does (`nilable_instance_var?`): `@x : Int32` alone gives the allocation no value. Hosted declares
+# the owners in sort_types_by_depth order (modules first), so the first refusal in that order is the one reported.
+def check_uninitialized_explicit(owners : OwnerTable, pending_by_owner : Hash(String, Array(PendingIvar))) : Nil
+  hosted_owner_order(owners).each do |og|
+    (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
+      next unless pi.explicit
+      declared = og.owner.instance_vars[pi.name]?
+      next if declared.nil?
+      check_declared_initialized(owners, og, pi.name, declared.type)
     end
   end
   nil
 end
 
-# The modules *type* includes, and those they include in turn; a superclass's are its own.
-def included_modules(type : ModuleType, found : Array(ModuleType)) : Array(ModuleType)
-  type.parents.each do |parent|
-    next unless parent.is_a?(NonGenericModuleType)
-    mod = parent.as(ModuleType)
-    next if found.includes?(mod)
-    found << mod
-    included_modules(mod, found)
+# One declaration of *name* held by *og*, the owner that wrote it or a copy hosted transfers to it. A class is
+# checked, a generic class as declared, not per instance. A module is not (hosted `check_nilable: !owner.module?`):
+# it hands the declaration to each type that includes it (process_owner_instance_var_declaration), the one that
+# does not assign it being the one named. A non-generic includer takes the type with the include's arguments in.
+def check_declared_initialized(owners : OwnerTable, og : OwnerGuesses, name : String, type : Type) : Nil
+  class_like = og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
+  if class_like
+    return nil if type.nilable?
+    raise_not_initialized_directly(og.owner, name) if nilable_ivar?(og, name)
+    return nil
   end
-  found
+  owners.each do |including|
+    including.owner.parents.each do |parent|
+      holder = parent
+      instance : GenericInstanceType? = nil
+      if parent.is_a?(GenericInstanceType)
+        instance = parent.as(GenericInstanceType)
+        holder = instance.generic_type
+      end
+      next unless holder.object_id == og.owner.object_id
+      copy = type
+      if instance && (including.owner.is_a?(NonGenericClassType) || including.owner.is_a?(NonGenericModuleType))
+        copy = TypeQueries.replace_type_parameters(type, instance.type_vars)
+      end
+      check_declared_initialized(owners, including, name, copy)
+    end
+  end
+  nil
 end
 
 def raise_not_initialized_directly(owner : ModuleType, name : String) : Nil

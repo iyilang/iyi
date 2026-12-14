@@ -45,3 +45,91 @@ class Ticker
 
   @ticks : Int32
 end
+
+# A class whose own initialize calls super gets the variable from the module's: hosted merges the non-nilable names
+# of `ancestors.first`, the last module included.
+module Boxed
+  @x : Int32
+
+  def initialize
+    @x = 1
+  end
+end
+
+class Boxes
+  include Boxed
+
+  def initialize
+    super
+  end
+end
+
+class BoxesWithArgs
+  include Boxed
+
+  def initialize(@extra : Int32)
+    super()
+  end
+end
+
+# A module's own variable of a nilable type needs no initialize in its includers.
+module Maybe
+  @m : Int32?
+end
+
+class UsesMaybe
+  include Maybe
+end
+
+# A generic module's variable takes the type the include gives it: Int32? holds nil.
+module Slot(T)
+  @slot : T
+end
+
+class IntSlot
+  include Slot(Int32?)
+end
+
+# A body that is one inline macro site is a body like any other.
+class SoleIf
+  {% if flag?(:linux) %}
+    @fd : Int32
+
+    def initialize(@fd : Int32)
+    end
+  {% else %}
+    @fd : Int64
+
+    def initialize(@fd : Int64)
+    end
+  {% end %}
+end
+
+class SoleFor
+  {% for name in %w(a b) %}
+    @{{ name.id }} : Int32 = 0
+  {% end %}
+end
+
+module SoleModuleFor
+  {% for name in %w(c d) %}
+    @{{ name.id }} : Int32 = 0
+  {% end %}
+end
+
+class IncludesSole
+  include SoleModuleFor
+end
+
+# An initialize whose body is a macro def is assumed to assign everything.
+module Declared
+  @w : Int32
+end
+
+class MacroInit
+  include Declared
+
+  def initialize
+    {% for iv in @type.instance_vars %}{% end %}
+  end
+end

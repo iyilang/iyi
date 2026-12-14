@@ -2042,6 +2042,19 @@ closure_run_mutation_check() {
   cat "$WORK/$1.runcheck.mutant.err" >&2
   return "$rc"
 }
+# closure_run_env_mutation_check FIXTURE: as closure_run_mutation_check for a mutant that refuses the fixture's `env`
+# call by name (`cannot determine the package of this compile-time macro`), which is what shows the fix is read.
+closure_run_env_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q 'cannot determine the package of this compile-time macro' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 'cannot determine the package' "$WORK/$1.runcheck.log")"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
 # closure_panic_check TOOL: 0 when TOOL builds pipeline_closure_defer_panic for a target this host runs and it exits as
 # hosted's build does, with the same stdout (a panic's report names the executable and its addresses, so stderr is not
 # compared), 1 when it exits otherwise, 2 when either compiler fails.
@@ -2187,6 +2200,24 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_macro_annotations || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_annotations's run check needs a host that runs the programs it builds"
+fi
+
+# `env` in a macro written in the compiling package (pipeline_macro_env; hosted macros/methods.cr:174-243): nil for a
+# variable nobody set. The compile's confinement (root file's package, the search path's library roots) is what lets
+# the engine answer it.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_env; then
+    echo "  pipeline_macro_env runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_env.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_macro_env does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a compile sets no macro confinement" "$REPO/src/compiler/compiler.iyi" \
+    '    MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)' \
+    '    MacroConfinement.current = nil' -- \
+    closure_run_env_mutation_check pipeline_macro_env || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_env's run check needs a host that runs the programs it builds"
 fi
 
 # A `defer` whose cleanup writes a local the scope reads (hosted MetaVar#iyi_defer_only?, main_visitor.cr 4183): a

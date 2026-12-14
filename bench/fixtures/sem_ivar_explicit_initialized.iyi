@@ -11,26 +11,6 @@ class BodyAssigned
   @s = "a"
 end
 
-module Seeded
-  @id : Int32
-
-  def initialize
-    @id = 1
-  end
-end
-
-class FromModule
-  include Seeded
-end
-
-module Shared
-  @count : Int32 = 0
-end
-
-class OutsideInModule
-  include Shared
-end
-
 class Base
   def initialize
     @a = 1

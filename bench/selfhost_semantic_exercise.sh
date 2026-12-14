@@ -533,6 +533,18 @@ for err_fixture in "$REPO"/bench/fixtures/sem_err_*.iyi; do
 done
 echo "  Parity summary: $matched_err_count/$total_err_count error fixtures rejected with identical errors"
 
+# An `initialize`, or a value in the body, of an included module (also a generic one's instance) initializes the
+# variable a class declares: hosted accepts ivarinit_valid_ancestors.iyi, so the port must.
+ivarinit_hosted_err=$("$WORK/dump_hosted$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_ancestors.iyi" --expr 2>&1 | grep "^ERROR:" | head -1)
+"$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_ancestors.iyi" --expr > "$WORK/ivarinit_valid.out" 2>&1
+ivarinit_port_rc=$?
+if [ -z "$ivarinit_hosted_err" ] && [ "$ivarinit_port_rc" -eq 0 ]; then
+  echo "  bench/fixtures/ivarinit_valid_ancestors.iyi: accepted, as hosted accepts it"
+else
+  echo "  bench/fixtures/ivarinit_valid_ancestors.iyi: NOT ACCEPTED AS HOSTED ACCEPTS IT (hosted: ${ivarinit_hosted_err:-accepts}; port exit $ivarinit_port_rc: $(grep 'iyi: panic:' "$WORK/ivarinit_valid.out" | head -1))"
+  status=1
+fi
+
 # Hosted check_automatic_cast turns a symbol written to a local of an enum type into the member; the port does not,
 # and refuses by name rather than with the mismatch text hosted never gives.
 SYMBOL_ENUM_REFUSAL="a symbol literal written to a local of type Color is autocast to its enum member by hosted check_automatic_cast, not ported"
@@ -681,6 +693,25 @@ check_err_text_diverge() {
   [ "$actual" = "$expected" ] && return 0
   echo "decisive: ${1%.iyi}: refused with \"${actual:-nothing (accepted)}\", expected \"$expected\""
   return 1
+}
+
+# ivarinit_valid_ancestors.iyi is valid for hosted, so a mutant that refuses it with the uninitialized-variable
+# sentence is caught (returns 1).
+check_ivarinit_valid_refused() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-valid$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local actual
+  "$WORK/mut-valid$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_ancestors.iyi" --expr > "$WORK/mut-valid.out" 2>&1
+  actual=$(grep "iyi: panic:" "$WORK/mut-valid.out" | head -1 | sed 's/.*iyi: panic: //')
+  case "$actual" in
+    "instance variable '@"*"' of "*" was not initialized directly in all of the 'initialize' methods, rendering it nilable. Indirect initialization is not supported.")
+      echo "decisive: ivarinit_valid_ancestors: refused with \"$actual\", which hosted accepts"
+      return 1
+      ;;
+  esac
+  return 0
 }
 
 check_declaration_order_diverge() {
@@ -1423,23 +1454,24 @@ prove_mutation "an explicit instance variable of a nilable type is refused as un
   -- check_decl_outputs_diverge src/compiler/semantic/instance_vars.iyi "$UNINITIALIZED_IVAR_REFUSAL" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# ivarinit_valid_ancestors: the ancestors hosted reaches, an included module (a generic one's instance too) before the
+# superclass, give a class its `initialize` and its body values.
 prove_mutation "an initialize of an included module is not seen by the class that includes it" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   "        return inherited.init_infos" \
   "        return nil" \
-  -- check_decl_outputs_diverge src/compiler/semantic/instance_vars.iyi "$UNINITIALIZED_IVAR_REFUSAL" || status=1
+  -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# sem_expr_ivar_generic_module_initialize: the `initialize` an included generic module's instance brings is its generic's.
 prove_mutation "a generic module an ancestor is included as is not read as its generic" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   "    if holder.is_a?(GenericInstanceType)" \
   "    if false && holder.is_a?(GenericInstanceType)" \
-  -- check_expr_outputs_diverge || status=1
+  -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a value an included module's body gives the variable does not initialize it" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   "    ancestor_holders(t.as(ModuleType), [] of ModuleType).each do |holder|" \
   "    ([] of ModuleType).each do |holder|" \
-  -- check_decl_outputs_diverge src/compiler/semantic/instance_vars.iyi "$UNINITIALIZED_IVAR_REFUSAL" || status=1
+  -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "recursive struct check cycle detection is bypassed" "$SEM_REC" \

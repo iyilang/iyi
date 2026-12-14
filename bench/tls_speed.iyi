@@ -59,7 +59,7 @@ elsif mode == "pull"
     got = conn.read
     raise got.message if got.is_a?(TlsError)
     break if got.empty?
-    total = total + got.bytesize
+    total = total + got.bytesize.to_i64
   end
   puts "pull #{conn.cipher_suite} #{rate(total, start)}"
 elsif mode == "push"

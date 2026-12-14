@@ -348,9 +348,9 @@ macro_annotations_at_floor() {
   matched=$(comm -12 "$WORK/eo.txt" "$WORK/ep.txt" | wc -l | tr -d ' ')
   [ "$matched" -ge 12 ]
 }
-body_prove prove_mutation "enum annotations are not supplied to macro sites" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-  "facts.annotations_known = true" \
-  "facts.annotations_known = false" -- macro_annotations_at_floor || status=1
+body_prove prove_mutation "annotations are not supplied to macro sites" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "    facts.annotation_of = ->(other : UInt64) : Array(Annotation)? { mine.macro_annotations(@@described[other.to_i32 - 1]) }" \
+  "    facts.annotation_of = nil" -- macro_annotations_at_floor || status=1
 macro_value_at_floor() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return 2; }
   fixture="$REPO/bench/fixtures/sem_bodies_macro_value.iyi"

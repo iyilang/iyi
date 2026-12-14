@@ -1,0 +1,32 @@
+# A call whose receiver has no type (it reads the narrowed-out `t`) still types its arguments: hosted binds them
+# whatever the receiver is, so `1.nope` there is its error.
+abstract class DrraTy
+end
+
+class DrraMod < DrraTy
+  def v : Int32
+    1
+  end
+end
+
+class DrraMod2 < DrraMod
+end
+
+class DrraUnres < DrraTy
+  def v : Int32
+    9
+  end
+end
+
+def drra_pick(n : Int32) : DrraMod
+  n > 5 ? DrraMod2.new : DrraMod.new
+end
+
+def drra_f(t : DrraTy)
+  if t.is_a?(DrraUnres)
+    t.v + 1.nope
+  end
+  5
+end
+
+puts drra_f(drra_pick(3))

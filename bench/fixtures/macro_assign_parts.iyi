@@ -1,14 +1,10 @@
-macro assign_parts(a)
+macro assign_parts(a, b, *rest)
   puts({{ a.target.stringify }})
   puts({{ a.value.stringify }})
   puts({{ a.class_name }})
-end
-
-assign_parts(first = 1 + 2)
-assign_parts(@second = "s")
-
-macro names_of(*names)
-  {% for name in names %}
+  puts({{ b.target.stringify }})
+  puts({{ b.value.stringify }})
+  {% for name in rest %}
     {% if name.is_a?(Assign) %}
       {% name = name.target %}
     {% end %}
@@ -16,4 +12,4 @@ macro names_of(*names)
   {% end %}
 end
 
-names_of plain, with_default = 3, other
+assign_parts first = 1 + 2, @second = "s", plain, with_default = 3, other

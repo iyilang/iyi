@@ -601,7 +601,7 @@ bodies_super_class_method_generic.iyi	42
 bodies_super_class_method_dispatch.iyi	2\n4
 bodies_super_proc_named_plain.iyi	11
 bodies_previous_def_literal_other_type.iyi	three(two(ones))
-bodies_proc_generic_class_method.iyi	[1, 1, 1]\n["s", "s", "s"]\n[2]\n["t"]\n1\n["u"]
+bodies_proc_generic_class_method.iyi	[1, 1, 1]\n["s", "s", "s"]\n[2]\n["t"]\n1\n["u"]\n3\nq\n9\n5
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's

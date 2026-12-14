@@ -2749,6 +2749,47 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
 else
   host_limited "selfhost_pipeline: pipeline_nested_proc's run checks need a host that runs the programs it builds"
 fi
+# lower_decl_has_constant calls LibTop.__crystal_main, which the default prelude's program (`__iyi_main`) does not
+# define: the program is written for `--prelude empty`, and hosted's build of it under the iyi prelude crashes when
+# run. The port links libc for it and the linker refuses; the refusal names the undefined symbol (not the GNU-stack
+# warning ld prints first, which it once named instead), and the sentence names that symbol as the C name beyond
+# the subset, not the runtime's first undefined name, pthread_attr_init, which the subset defines.
+if [ "$CAN_RUN_ELF" -eq 1 ]; then
+  # port_link_refuses TOOL FIXTURE TEXT: 0 when TOOL, building FIXTURE for this host (no --probe-phase: the probe stops
+  # before the link), refuses it with TEXT; 1 when it builds it or refuses it otherwise.
+  port_link_refuses() {
+    local rc=0
+    rm -f "$WORK/$2.link$EXE"
+    "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/$2.link$EXE" --pipeline typed --prelude --target "$OWN_TARGET" \
+      > "$WORK/$2.link.log" 2>&1 || rc=$?
+    [ "$rc" -eq 1 ] && [ ! -e "$WORK/$2.link$EXE" ] && grep -Fq -- "$3" "$WORK/$2.link.log" && return 0
+    echo "decisive: $2 is not refused with: $3"
+    return 1
+  }
+  port_link_mutation_check() {
+    build_tool "$TOOL_SRC" "$WORK/port_link_tool" || return 2
+    port_link_refuses "$WORK/port_link_tool$EXE" "$@"
+  }
+  LINK_UNDEFINED="undefined reference to \`__crystal_main'"
+  LINK_CALLS="the program calls __crystal_main, which is not in the C subset"
+  for text in "$LINK_UNDEFINED" "$LINK_CALLS"; do
+    if port_link_refuses "$WORK/tool$EXE" lower_decl_has_constant "$text"; then
+      echo "  lower_decl_has_constant: the libc link refusal says: $text"
+    else
+      echo "  FAIL: lower_decl_has_constant is not refused with: $text"
+      cat "$WORK/lower_decl_has_constant.link.log"
+      status=1
+    fi
+  done
+  prove_mutation "a failed libc link names the linker's first line, a warning, not its error" \
+    "$REPO/src/compiler/native/link/libc_link.iyi" \
+    '    if line.includes?("undefined reference") ||' '    if false ||' -- \
+    port_link_mutation_check lower_decl_has_constant "$LINK_UNDEFINED" || status=1
+  prove_mutation "the name that sends a program to libc is the first undefined name, the runtime's pthread_attr_init" \
+    "$REPO/src/compiler/native/driver.iyi" \
+    '  names.each { |name| return name unless members.has_key?(name) }' '  names.each { |name| return name }' -- \
+    port_link_mutation_check lower_decl_has_constant "$LINK_CALLS" || status=1
+fi
 # A captured block whose output names a free variable no argument binds inside a nilable or generic output
 # (pipeline_block_free_nilable: `&block : Int32 -> R?` forall R, as std Mutex#wait_for and Iterator#compact_map
 # write it) binds it from the block's type, as hosted does (call.cr 1345-1356). Parameters after a named splat take

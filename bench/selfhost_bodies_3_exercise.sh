@@ -534,6 +534,7 @@ bodies_with_yield_undefined.iyi	undefined local variable or method 'w' for TcWyI
 bodies_with_yield_union.iyi	undefined local variable or method 'v' for (TcWyUa | TcWyUb) (with ... yield) and top-level (current scope)
 bodies_with_yield_protected.iyi	protected method 'prot' called for TcWyProt
 bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
+bodies_super_proc_named_expansion.iyi	undefined method 'm:k' for Object
 ROWS
 TYPECHECK_ALLOWED=bodies_type_checks_allowed.iyi
 TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 203 307 393 6 s 1005 11 267)"
@@ -565,6 +566,7 @@ bodies_super_block_arg.iyi	42\n13\n3\n33\n4\na!
 bodies_super_class_method.iyi	2
 bodies_super_class_method_generic.iyi	42
 bodies_super_class_method_dispatch.iyi	2\n4
+bodies_super_proc_named_plain.iyi	11
 ROWS
 
 echo
@@ -821,6 +823,9 @@ body_prove prove_mutation "a def previous_def reached is its own function" "$MAI
 body_prove prove_mutation "a def previous_def reached from a proc literal or captured block has the literal's def as its next" "$MAIN_VISITOR" \
   '      next_def = literal' \
   '      next_def = nil' -- typecheck_previous_def_names "$TYPECHECK_NAMES_LITERALS" || status=1
+body_prove prove_mutation "super in a proc literal looks up its typed def's name, not the written def's (a named-argument expansion is 'm:k')" "$MAIN_VISITOR" \
+  '    name = current.name' \
+  '    name = (current.origin || current).name' -- typecheck_at_expected bodies_super_proc_named_expansion.iyi || status=1
 body_prove prove_mutation "super in a proc literal or captured block walks from the owner of its def as typed" "$MAIN_VISITOR" \
   '      owner = @super_owners[current]? || scope' \
   '      owner = @super_owners[current]? || @program.def_owner(current)' -- typecheck_at_expected bodies_super_literal_inherited.iyi || status=1

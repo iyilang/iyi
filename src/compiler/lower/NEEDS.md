@@ -466,3 +466,31 @@ puts B(String).make
 - A named tuple type read as a value (`T.to_s` with `T` bound to `NamedTuple(a: Int32)`): the port used to type the path as the named tuple, not its metaclass, printing the bytes of a type id as its fields; it now lowers through the metaclass type id and prints `NamedTuple(a: Int32)` as hosted does (pipeline_named_tuple_type_path). A typing that ever produced the named tuple itself there is kept refused by name ("a named tuple type path is typed as the named tuple, not its metaclass" in codegen_path) rather than print those bytes; no tested shape reaches it. The free-variable, inherited and receiver reads in MainVisitor#visit(Path) now take type_node_metaclass(bound) as the module-instance reads do, so the typed pipeline types `T` bound to a named tuple (or tuple, or generic instance) as its metaclass there too.
 - A refusal's second line is not ported: hosted adds "Did you mean 'x'?" to "no parameter named 'c'" (call_error.cr:537-560). Every first line is.
 - Hosted refuses `@n = x` (and `@n = xs`, `@n = opts`) in an `initialize` whose parameter has no restriction or default, "can't infer the type of instance variable" (type_guess_visitor.cr:915-945); the port builds it (also on the train9 master). Found with the double splat probes, not caused by them.
+
+### Panic frame line: `std_unit_exercise` (corpus classification note, benign)
+
+- `bench/std_unit_exercise.iyi`'s `Unit#panic` check raises `a task of a Unit panicked, as it was meant
+  to` in a spawned task; the program catches it as `Panicked` and runs to the same four stdout lines and
+  exit 0 on both compilers. The single stderr line that differs is the panic frame's source line:
+  hosted prints the raise's line (`std_unit_exercise.iyi:148`), the port prints line 113, the line of the
+  preceding sibling def `parks`.
+- Verdict (T11Sweep `2127-std-std_unit_exercise`, SILENT-STDERR): the same panic, the same message, the
+  same stdout and exit code; only the frame-line attribution differs. Classify panic-frame line-only
+  stderr diffs of this shape as benign in corpus sweeps; no code change is made for it here. A sweep
+  reading a different message, stdout or exit code for the same program is a real divergence, not this row.
+
+### Super in a proc literal of a named-argument expansion (`m:k`)
+
+- Hosted `enclosing_def` (call.cr:1143-1146) inside a proc literal is the fun_literal_context: the def as
+  typed (main_visitor.cr:1457). A def with a named argument `k` is typed under its expansion name `m:k`
+  (default_arguments.cr:116, however the call supplied `k`), so a `super` in its proc looks up `m:k`, no
+  parent declares it, and the walk falls to Object: `undefined method 'm:k' for Object`. Outside a literal
+  the enclosing def is the written def (untyped_def, call.cr:702), so a direct `super` in such an expansion
+  looks up `m` and runs.
+- The port's `super_target_def` read `(current.origin || current).name` unconditionally (6f0831178),
+  which unwrapped the literal case to the written def and accepted `f = -> { super(a) }` in a
+  named-argument call (T11Sweep `3151-cfr-p_s23_named_args_block`: head printed 2911/3211 where hosted and
+  base refuse). It now reads the typed def's name inside a literal and the origin name outside one, as
+  `visit_previous_def` already did. Fixtures `bodies_super_proc_named_expansion` (refused by both, bodies_3
+  TYPECHECK_ROWS) and `bodies_super_proc_named_plain` (the same proc super in a def without a named
+  argument: built by both, prints 11), with a decisive mutation proof on the name line.

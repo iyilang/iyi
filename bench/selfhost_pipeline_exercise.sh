@@ -2991,7 +2991,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_named_super "super with named arguments that several overloads accept" || status=1
   prove_mutation "a super in a def expanded for named arguments reads the expansion's name" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    current = current.origin || current unless current.nil?' \
+    $'    current = current.origin || current unless current.nil? || @literal_def' \
     $'    nil' -- \
     builds_mutation_check pipeline_named_super "super with named arguments the parent's overloads do not match" || status=1
 else
@@ -3075,8 +3075,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_std_tail "undefined constant File::Info" || status=1
   prove_mutation "super in a default-argument expansion looks up the written def's name" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    name = (current.origin || current).name' '    name = current.name' -- \
-    builds_mutation_check pipeline_std_tail "undefined method 'initialize:encoding'" || status=1
+    $'    current = current.origin || current unless current.nil? || @literal_def' \
+    $'    nil' -- \
+    builds_mutation_check pipeline_std_tail "super with named arguments the parent's overloads do not match" || status=1
   prove_mutation "a receiverless call with no scope is on the current type's metaclass" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      rec_type = @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)' \

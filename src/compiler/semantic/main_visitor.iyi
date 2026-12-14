@@ -10974,9 +10974,9 @@ pub class MainVisitor < TypeNodeHost
       return refuse_call(node, "not ported: super with a block (hosted call.cr lookup_super_matches, lookup_first_def with the block)")
     end
     # Hosted enclosing_def (call.cr:1071) is the written def, not the expansion typed for a call with named
-    # arguments (`f:k`).
-    current = @current_def
-    current = current.origin || current unless current.nil?
+    # arguments (`f:k`), outside a literal; inside one it stays the def as typed (`m:k`).
+    current = @current_def unless @literal_def
+    current = current.origin || current unless current.nil? || @literal_def
     return refuse_call(node, "can't use 'super' outside method") if current.nil?
     owner : Type? = @program.def_owner(current)
     if @literal_def
@@ -11053,7 +11053,11 @@ pub class MainVisitor < TypeNodeHost
     lookup_in = parents.last
     # Hosted enclosing_def is the typing visitor's untyped_def (call.cr:702, 1143-1155): the written def, so a
     # default-argument expansion (`initialize:encoding`, from `Doc.new(encoding: x)`) looks up `initialize`.
-    name = (current.origin || current).name
+    # Inside a literal it is the def as typed (call.cr:621, 1143-1146), whose name keeps the expansion's suffix:
+    # a `super` in a proc of a def typed for a named-argument call looks up `m:k`, finds no parent def by that
+    # name, and is refused `undefined method 'm:k' for Object` as hosted is. `current` above already reads so:
+    # collapsed to the written def outside a literal, the typed def inside one.
+    name = current.name
     parents.each do |parent|
       declaring = super_declaring(parent)
       if declaring.nil?

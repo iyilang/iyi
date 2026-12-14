@@ -5,8 +5,10 @@ class Box(T)
     "bval"
   end
 end
+
 class Holder
   @b : Box(Int32)
+
   def initialize(b : Box, c : Int32)
     case c
     when 1
@@ -17,8 +19,10 @@ class Holder
       @b = Box(Int32).new
     end
   end
+
   def talk : String
     @b.val
   end
 end
+
 puts Holder.new(Box(Int32).new, 1).talk

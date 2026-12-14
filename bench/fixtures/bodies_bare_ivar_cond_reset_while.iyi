@@ -5,11 +5,14 @@ class Box(T)
     "bval"
   end
 end
+
 class Holder
   @b : Box(Int32)
+
   def initialize(b0 : Box(Int32))
     @b = b0
   end
+
   def reset(b : Box) : String
     while false
       @b = b
@@ -17,4 +20,5 @@ class Holder
     "ok"
   end
 end
+
 puts Holder.new(Box(Int32).new).reset(Box(Int32).new)

@@ -7518,7 +7518,7 @@ pub class MainVisitor < TypeNodeHost
         if (declared = lookup_declared?(rn, rec_type))
           dt = declared.as(Type)
           return dt.is_a?(GenericClassType) || dt.is_a?(GenericModuleType) ||
-                 ((dt.is_a?(GenericModuleInstanceType) || dt.is_a?(GenericClassInstanceType)) && TypeQueries.unbound?(dt))
+            ((dt.is_a?(GenericModuleInstanceType) || dt.is_a?(GenericClassInstanceType)) && TypeQueries.unbound?(dt))
         end
       end
       return false
@@ -8374,9 +8374,9 @@ pub class MainVisitor < TypeNodeHost
                 end
               end
             elsif conditional_assign && declared_var && !assigned_name.starts_with?("@@") && target_def.name == "initialize" &&
-                    declared_var.initializer.nil? &&
-                    !(target_def.body && ivar_assigned_definite?(target_def.body.as(ASTNode), assigned_name) &&
-                      ivar_concrete_assign?(target_def.body.as(ASTNode), assigned_name, param.name, target_def, rec_type))
+                  declared_var.initializer.nil? &&
+                  !(target_def.body && ivar_assigned_definite?(target_def.body.as(ASTNode), assigned_name) &&
+                  ivar_concrete_assign?(target_def.body.as(ASTNode), assigned_name, param.name, target_def, rec_type))
               if (declared_type = declared_var.var_type) && declared_type != @program.nil_type &&
                  !(declared_type.is_a?(UnionType) && declared_type.as(UnionType).union_types.any? { |member| member == @program.nil_type })
                 refuse(param, "instance variable '#{assigned_name}' of #{owner_type.full_name} must be #{declared_type.to_s}, not Nil")

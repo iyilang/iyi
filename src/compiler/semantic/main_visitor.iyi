@@ -790,8 +790,6 @@ pub class MainVisitor < TypeNodeHost
   # Every instantiation whose body typing started with all its parameters typed,
   # in order (see TypedInstance). Shared with a fun body's visitor.
   property typed_instances : Array(TypedInstance)
-  # The previous_def calls whose target's body is being typed, outermost first. Shared with a fun body's visitor.
-  property previous_def_sites : Array(Call) = [] of Call
   # The ancestor each `super` call looked its target up in, and the owner hosted gives each def instance a `super`
   # reached (that ancestor, call.cr:1697). Shared with a fun body's visitor.
   property super_lookups : NodeMap(Type) = NodeMap(Type).new
@@ -11296,11 +11294,8 @@ pub class MainVisitor < TypeNodeHost
     end
     # A literal's previous_def target is named with one `'` (its next is the literal's def), and so is a def previous_def
     # reached from a later def: when the literal is written in such a def, hosted gives both instances one symbol
-    # (codegen/ast.cr:36-40) and the call runs the enclosing def's function again, until the stack runs out.
-    if !literal.nil? && previous_def_target?(enclosing)
-      refuse_call(node, "not ported: previous_def inside a proc literal or captured block of a def that previous_def reached (hosted gives its target the symbol of that def, codegen/ast.cr:36-40)")
-      return false
-    end
+    # (codegen/ast.cr:36-40) and the call runs the enclosing def's function again, until the stack runs out. Lowering
+    # reuses the function of that name already in the module, as hosted's target_def_fun does.
     scope = @scope || @program
     target_def = previous
     match = signature_match(node, scope, previous)
@@ -11317,22 +11312,12 @@ pub class MainVisitor < TypeNodeHost
       return false if found.nil?
       target_def = found
     end
-    @previous_def_sites << node
     typed = instantiate_call_target(node, scope, scope, target_def, false)
-    @previous_def_sites.pop
     @matched_call_args.delete(node) if match
     if instance = @call_target_defs[node]?
       instance.next = next_def
     end
     typed
-  end
-
-  # Whether *instance* is the def a previous_def call in flight reached (MainVisitor#previous_def_sites).
-  def previous_def_target?(instance : Def) : Bool
-    @previous_def_sites.any? do |site|
-      found = @call_target_defs[site]?
-      !found.nil? && found.object_id == instance.object_id
-    end
   end
 
   # Hosted lookup_previous_def_matches and lookup_super_matches (call.cr:1066-1141): the call's signature, named arguments included, matched
@@ -12209,7 +12194,6 @@ pub class MainVisitor < TypeNodeHost
     inner.refusals = @refusals
     inner.refusal_stream = @refusal_stream
     inner.typed_instances = @typed_instances
-    inner.previous_def_sites = @previous_def_sites
     inner.super_lookups = @super_lookups
     inner.super_owners = @super_owners
     inner.def_instances = @def_instances

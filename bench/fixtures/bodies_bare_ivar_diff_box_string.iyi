@@ -6,6 +6,7 @@ class Box(T)
     "bval"
   end
 end
+
 class Holder
   def initialize(b : Box, c : Box(String))
     if true
@@ -14,8 +15,10 @@ class Holder
       @b = c
     end
   end
+
   def talk : String
     "ok"
   end
 end
+
 puts Holder.new(Box(Int32).new, Box(String).new).talk

@@ -5,15 +5,19 @@ class Box(T)
     "bval"
   end
 end
+
 class Holder
   @b : Box(Int32) = Box(Int32).new
+
   def initialize(b : Box)
     if true
       @b = b
     end
   end
+
   def talk : String
     @b.val
   end
 end
+
 puts Holder.new(Box(Int32).new).talk

@@ -114,6 +114,9 @@ module TypedDump
     prog = SemanticProgram.new
     prog.normalizer.macro_flags = macro_flags
     prog.iyi_prelude = iyi_defer
+    # The oracle builds with iyi's prelude, whose integer operand rule applies to the file: the rule alone, not the
+    # prelude flag's defer, select and ensure handling.
+    prog.integer_rule = true if with_prelude
     node = prog.normalizer.normalize(parser.parse)
     prog.total_mode = true
     prog.search_path = roots

@@ -1,0 +1,3 @@
+# A suffixed literal is converted by its suffix (#320).
+rounds = 3
+puts 9_i64 * rounds

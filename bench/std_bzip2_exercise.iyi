@@ -622,7 +622,7 @@ if args.size > 1 && args[0] == "data"
     else
       break if piece.bytesize == 0
       crc = CRC32.update(crc, piece.to_unsafe, piece.bytesize)
-      total = total + piece.bytesize
+      total = total + piece.bytesize.to_i64
       reads = reads + 1
       if reads % 64 == 0
         GC.collect

@@ -86,7 +86,7 @@ pub def code_signature(image : Bytes, code_limit : Int64, identifier : String, e
 
   i = 0
   while i < ident_len
-    blob[(cd + CodeSig::CD_HEADER + i).to_i32] = identifier.byte_at(i.to_i32)
+    blob[(cd + CodeSig::CD_HEADER + i.to_i64).to_i32] = identifier.byte_at(i.to_i32)
     i = i + 1
   end
 

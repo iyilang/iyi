@@ -569,7 +569,7 @@ def resolve_local_jumps(enc : AsmEncoding) : Nil
     delta = target - (j.field + 4_i64)
     i = 0
     while i < 4
-      enc.bytes[(j.field + i).to_i32] = ((delta >> (i * 8)) & 255_i64).to_u8
+      enc.bytes[(j.field + i.to_i64).to_i32] = ((delta >> (i * 8)) & 255_i64).to_u8
       i = i + 1
     end
   end

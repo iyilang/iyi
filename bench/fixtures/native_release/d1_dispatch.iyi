@@ -249,14 +249,14 @@ while round < 12
   while index < entries.size
     result = entries[index].value
     puts "case=#{index} value=#{result}" if round == 0
-    sum = sum + result
+    sum = sum + result.to_i64
     index = index + 1
   end
   index = 0
   while index < nodes.size
     result = d1_classify(nodes[index])
     puts "node=#{index} value=#{result}" if round == 0
-    sum = sum + result
+    sum = sum + result.to_i64
     index = index + 1
   end
   round = round + 1

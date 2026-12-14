@@ -354,14 +354,13 @@ visibility_refused() {
   fi
 }
 
-# visibility_allowed [fixture output]: the port builds the allowed fixture (VISIBILITY_ALLOWED by
-# default) and its program prints hosted's output.
-visibility_allowed() {
-  local fixture="${1:-$VISIBILITY_ALLOWED}" expected="${2:-$VISIBILITY_ALLOWED_OUTPUT}"
-  local rc=0 first output out="$WORK/visibility_allowed$EXE"
+# visibility_build <fixture> <out>: the port builds a fixture hosted builds, to <out> (its IR where the port has no
+# target this host runs). Returns 1 with the decisive line when the port refuses it, 2 when it failed without a
+# refusal.
+visibility_build() {
+  local fixture="$1" out="$2" rc=0 first
   if [ "$VISIBILITY_RUNS" = 0 ]; then
-    host_limited "the port has no target $HOST_ID runs; inspecting the allowed fixture's IR instead"
-    out="$WORK/visibility_allowed.ll"
+    host_limited "the port has no target $HOST_ID runs; inspecting the fixture's IR instead"
     "$VISIBILITY_TOOL" "$(native_path "$VISIBILITY_FIXTURES/$fixture")" -o "$(native_path "$out")" \
       --pipeline typed --prelude --probe-phase --emit ir > "$WORK/visibility.allowed.log" 2>&1 || rc=$?
   else
@@ -384,6 +383,15 @@ visibility_allowed() {
     cat "$WORK/visibility.allowed.log" >&9
     return 2
   fi
+}
+
+# visibility_allowed [fixture output]: the port builds the allowed fixture (VISIBILITY_ALLOWED by
+# default) and its program prints hosted's output.
+visibility_allowed() {
+  local fixture="${1:-$VISIBILITY_ALLOWED}" expected="${2:-$VISIBILITY_ALLOWED_OUTPUT}"
+  local rc=0 output out="$WORK/visibility_allowed$EXE"
+  [ "$VISIBILITY_RUNS" = 0 ] && out="$WORK/visibility_allowed.ll"
+  visibility_build "$fixture" "$out" || return $?
   if [ "$VISIBILITY_RUNS" = 0 ]; then
     [ -s "$out" ] && grep -Fq '[phase] verify: pass' "$WORK/visibility.allowed.log"
     return $?
@@ -391,6 +399,33 @@ visibility_allowed() {
   output="$("$out" 2> "$WORK/visibility.allowed.err")" || { cat "$WORK/visibility.allowed.err" >&9; return 2; }
   if [ "$output" != "$expected" ]; then
     echo "decisive: the port's $fixture prints $(printf '%s' "$output" | tr '\n' ' '), hosted's $(printf '%s' "$expected" | tr '\n' ' ')"
+    return 1
+  fi
+}
+
+# overflow_outcome <program> <file>: what a program that runs out of its stack leaves, written to <file>: its stdout,
+# its exit status, and the first line of its stderr.
+overflow_outcome() {
+  local rc=0
+  "$1" > "$2.out" 2> "$2.err" < /dev/null || rc=$?
+  { cat "$2.out"; echo "rc=$rc"; head -n 1 "$2.err"; } > "$2"
+}
+
+# visibility_overflows <fixture>: the port builds a fixture whose program runs out of its stack under hosted, and its
+# program ends as hosted's did: the same output, exit status and panic.
+visibility_overflows() {
+  local fixture="$1" out="$WORK/visibility_overflow$EXE"
+  local hosted="$WORK/typecheck_overflow.$(printf '%s' "$fixture" | tr '/' '_').hosted"
+  if [ "$VISIBILITY_RUNS" = 0 ]; then
+    out="$WORK/visibility_overflow.ll"
+    visibility_build "$fixture" "$out" || return $?
+    [ -s "$out" ] && grep -Fq '[phase] verify: pass' "$WORK/visibility.allowed.log"
+    return $?
+  fi
+  visibility_build "$fixture" "$out" || return $?
+  overflow_outcome "$out" "$WORK/typecheck_overflow.port"
+  if ! cmp -s "$hosted" "$WORK/typecheck_overflow.port"; then
+    echo "decisive: the port's $fixture ends $(tr '\n' ' ' < "$WORK/typecheck_overflow.port"), hosted's $(tr '\n' ' ' < "$hosted")"
     return 1
   fi
 }
@@ -496,9 +531,8 @@ body_prove prove_mutation_all "a call a macro writes takes its call's visibility
 # (call.cr:1226-1230), a bare undefined name, and previous_def (call.cr:1113-1141). Each refusal
 # fixture is refused by hosted and by the port with hosted's message; the allowed fixture builds
 # with both and the port's program prints what hosted's prints. Each fixture of the named rows
-# is refused by the port by name, where hosted runs it to the output given, builds it (`-`: its
-# program overflows its stack) or refuses it (`!`). The port's compiler is the visibility
-# section's build.
+# is refused by the port by name, where hosted runs it to the output given or refuses it (`!`). The port's
+# compiler is the visibility section's build.
 TYPECHECK_ROWS="$WORK/typecheck_rows.tsv"
 cat > "$TYPECHECK_ROWS" <<'ROWS'
 bodies_private_type_path.iyi	private constant TcHidden::Inn referenced
@@ -545,7 +579,6 @@ bodies_with_yield_macro.iyi	7	not ported: a macro call in a with ... yield block
 bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope, and casts each later yield's scope to it)
 bodies_with_yield_autocast_virtual.iyi	scope-i64	not ported: a receiverless call in a with ... yield block that the scope answers only with autocast, written where self is TcWyAcBase+ (hosted call.cr:155-165 asks the block's own scope first, without autocast)
 bodies_previous_def_named_mismatch.iyi	!	not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)
-bodies_previous_def_literal_reached.iyi	-	not ported: previous_def inside a proc literal or captured block of a def that previous_def reached (hosted gives its target the symbol of that def, codegen/ast.cr:36-40)
 ROWS
 # Fixtures hosted runs to the output given (`\n` between lines) and the port builds to the same output: previous_def
 # and super in blocks, captured blocks and proc literals (call.cr:1143-1155 enclosing_def), super with a block
@@ -567,6 +600,22 @@ bodies_super_class_method.iyi	2
 bodies_super_class_method_generic.iyi	42
 bodies_super_class_method_dispatch.iyi	2\n4
 bodies_super_proc_named_plain.iyi	11
+bodies_previous_def_literal_other_type.iyi	three(two(ones))
+bodies_proc_generic_class_method.iyi	[1, 1, 1]\n["s", "s", "s"]\n[2]\n["t"]\n1\n["u"]
+ROWS
+# Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
+# in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's
+# target, one `'`, the symbol of the def holding it, so the literal calls that def again). The port builds each one
+# and its program ends as hosted's does.
+TYPECHECK_OVERFLOWS="$WORK/typecheck_overflows.txt"
+cat > "$TYPECHECK_OVERFLOWS" <<'ROWS'
+bodies_previous_def_literal_reached.iyi
+bodies_previous_def_overflow_literal.iyi
+bodies_previous_def_overflow_captured.iyi
+bodies_previous_def_overflow_block_in_literal.iyi
+bodies_previous_def_overflow_depth2.iyi
+bodies_previous_def_overflow_twice.iyi
+bodies_previous_def_overflow_block_reached.iyi
 ROWS
 
 echo
@@ -587,7 +636,6 @@ if ! hosted_output="$("$IYI" run "$(native_path "$VISIBILITY_FIXTURES/$TYPECHECK
 fi
 while IFS=$'\t' read -r rel expected message; do
   case "$expected" in
-    -) "$IYI" build --no-codegen "$(native_path "$VISIBILITY_FIXTURES/$rel")" > "$WORK/typecheck.hosted.err" 2>&1 ;;
     !) ! "$IYI" build --no-codegen "$(native_path "$VISIBILITY_FIXTURES/$rel")" > "$WORK/typecheck.hosted.err" 2>&1 ;;
     *) hosted_output="$("$IYI" run "$(native_path "$VISIBILITY_FIXTURES/$rel")" 2> "$WORK/typecheck.hosted.err")" &&
          [ "$hosted_output" = "$expected" ] ;;
@@ -605,6 +653,22 @@ while IFS=$'\t' read -r rel expected; do
     status=1
   fi
 done < "$TYPECHECK_BUILT"
+while IFS= read -r rel; do
+  hosted_exe="$WORK/typecheck_overflow_hosted$EXE"
+  hosted_out="$WORK/typecheck_overflow.$(printf '%s' "$rel" | tr '/' '_').hosted"
+  if "$IYI" build -o "$(native_path "$hosted_exe")" "$(native_path "$VISIBILITY_FIXTURES/$rel")" > "$WORK/typecheck.hosted.err" 2>&1; then
+    overflow_outcome "$hosted_exe" "$hosted_out"
+    if [ "$(sed -n 1p "$hosted_out")" != 0 ] || ! sed -n 3p "$hosted_out" | grep -q '^iyi: panic: stack overflow'; then
+      echo "  FAIL: hosted's $rel did not end in the stack overflow panic after printing 0"
+      cat "$hosted_out"
+      status=1
+    fi
+  else
+    echo "  FAIL: hosted did not build $rel"
+    cat "$WORK/typecheck.hosted.err"
+    status=1
+  fi
+done < "$TYPECHECK_OVERFLOWS"
 # The functions of the defs previous_def reaches: one ' after the name per later def (codegen/ast.cr:36-40), as
 # hosted's IR defines them for the allowed fixture, and for the literals fixture, where the def a proc literal or
 # captured block reaches counts the literal's def as its later def. An MSVC target escapes a symbol's punctuation as
@@ -615,7 +679,9 @@ previous_def_names() {
     $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; print "\"$n\"\n" if $n =~ /\x27/' "$1" | LC_ALL=C sort -u
 }
 TYPECHECK_NAMES_LITERALS=bodies_previous_def_literals.iyi
-for names_fixture in "$TYPECHECK_ALLOWED" "$TYPECHECK_NAMES_LITERALS"; do
+# The fixtures whose literal reaches a def of its own symbol, and the one whose literal's target has a symbol apart.
+TYPECHECK_NAMES_REACHED="bodies_previous_def_literal_other_type.iyi $(tr '\n' ' ' < "$TYPECHECK_OVERFLOWS")"
+for names_fixture in "$TYPECHECK_ALLOWED" "$TYPECHECK_NAMES_LITERALS" $TYPECHECK_NAMES_REACHED; do
   if "$IYI" build --emit llvm-ir --no-debug -o "$(native_path "$WORK/typecheck_hosted")" \
        "$(native_path "$VISIBILITY_FIXTURES/$names_fixture")" > "$WORK/typecheck.hosted.log" 2>&1 &&
      previous_def_names "$WORK/typecheck_hosted.ll" > "$WORK/typecheck_previous.$names_fixture.hosted" &&
@@ -650,6 +716,12 @@ typecheck_at_expected() {
     [[ "$rel" == $only ]] || continue
     visibility_allowed "$rel" "$(printf '%b' "$expected")" || return $?
   done < "$TYPECHECK_BUILT"
+  while IFS= read -r rel; do
+    [[ "$rel" == $only ]] || continue
+    rc=0
+    visibility_overflows "$rel" || rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+  done < "$TYPECHECK_OVERFLOWS"
   if [[ "$TYPECHECK_ALLOWED" == $only ]]; then
     visibility_allowed "$TYPECHECK_ALLOWED" "$TYPECHECK_ALLOWED_OUTPUT" || return $?
   fi
@@ -689,8 +761,15 @@ typecheck_previous_def_names() {
     return 1
   fi
 }
-if typecheck_at_expected && typecheck_previous_def_names && typecheck_previous_def_names "$TYPECHECK_NAMES_LITERALS"; then
-  echo "  the port refuses $(wc -l < "$TYPECHECK_ROWS" | tr -d ' ') fixtures with hosted's text, refuses $(wc -l < "$TYPECHECK_NAMED" | tr -d ' ') by name, runs $TYPECHECK_ALLOWED and $(wc -l < "$TYPECHECK_BUILT" | tr -d ' ') more as hosted does and names its previous_def functions as hosted"
+# typecheck_previous_def_names_reached: the same for every fixture of TYPECHECK_NAMES_REACHED.
+typecheck_previous_def_names_reached() {
+  local fixture
+  for fixture in $TYPECHECK_NAMES_REACHED; do
+    typecheck_previous_def_names "$fixture" || return $?
+  done
+}
+if typecheck_at_expected && typecheck_previous_def_names && typecheck_previous_def_names "$TYPECHECK_NAMES_LITERALS" && typecheck_previous_def_names_reached; then
+  echo "  the port refuses $(wc -l < "$TYPECHECK_ROWS" | tr -d ' ') fixtures with hosted's text, refuses $(wc -l < "$TYPECHECK_NAMED" | tr -d ' ') by name, runs $TYPECHECK_ALLOWED and $(wc -l < "$TYPECHECK_BUILT" | tr -d ' ') more as hosted does, builds $(wc -l < "$TYPECHECK_OVERFLOWS" | tr -d ' ') programs that run out of stack as hosted's do and names its previous_def functions as hosted"
 else
   echo "  FAIL: the port's type checks differ from hosted's"
   status=1
@@ -799,9 +878,22 @@ body_prove prove_mutation "a captured block is typed through the def it is writt
 body_prove prove_mutation_all "a def instance keeps the previous of the def it was cloned from, which an expansion lacks" "$MAIN_VISITOR" \
   '        instantiated_def.previous = target_def.previous' \
   '        instantiated_def.previous = original_def.previous' -- typecheck_at_expected bodies_previous_def_expansion_proc.iyi || status=1
-body_prove prove_mutation "previous_def in a literal of a def previous_def reached is refused by name" "$MAIN_VISITOR" \
-  '    if !literal.nil? && previous_def_target?(enclosing)' \
-  '    if false' -- typecheck_at_expected bodies_previous_def_literal_reached.iyi || status=1
+body_prove prove_mutation "previous_def in a proc literal of a def previous_def reached is typed, not refused (its target has a symbol of its own)" "$MAIN_VISITOR" \
+  "    # reuses the function of that name already in the module, as hosted's target_def_fun does." \
+  "$(printf '%s\n%s\n%s\n%s' "    # reuses the function of that name already in the module, as hosted's target_def_fun does." '    if !literal.nil?' '      refuse_call(node, "not ported: previous_def inside a proc literal or captured block of a def that previous_def reached")' '      return false
+    end')" -- typecheck_at_expected bodies_previous_def_literal_other_type.iyi || status=1
+body_prove prove_mutation "a def previous_def reached from a proc literal has the literal's def as its next, so the literal's target is the def holding it" "$MAIN_VISITOR" \
+  '      next_def = literal' \
+  '      next_def = nil' -- typecheck_at_expected bodies_previous_def_overflow_literal.iyi || status=1
+body_prove prove_mutation "a def previous_def reached from a captured block has the literal's def as its next" "$MAIN_VISITOR" \
+  '      next_def = literal' \
+  '      next_def = nil' -- typecheck_at_expected bodies_previous_def_overflow_captured.iyi || status=1
+body_prove prove_mutation "a def of one symbol is one function: a call to it while it is lowered reaches the function in progress" "$REPO/src/compiler/lower/fun.iyi" \
+  '    return existing.as(Function) if fun_emission_done?(low.module, name) || low.emitting[name]?' \
+  '    return existing.as(Function) if fun_emission_done?(low.module, name)' -- typecheck_at_expected bodies_previous_def_overflow_depth2.iyi || status=1
+body_prove prove_mutation "a proc literal in a generic class's method carries the instance's metaclass for its receiverless calls" "$REPO/src/compiler/lower/proc.iyi" \
+  '  if frame.is_a?(GenericClassInstanceMetaclassType) && carried.nil?' \
+  '  if false' -- typecheck_at_expected bodies_proc_generic_class_method.iyi || status=1
 body_prove prove_mutation "super with a block looks for an ancestor def that yields" "$MAIN_VISITOR" \
   '        return true if CallMatch.yields?(definition) == block' \
   '        return true unless CallMatch.yields?(definition)' -- typecheck_at_expected bodies_previous_def_literals.iyi || status=1

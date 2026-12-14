@@ -1506,8 +1506,8 @@ if nil_flow_check lower_or_nil_left; then
   if nil_left_type_check; then
     : > "$WORK/nil-left.baseline"
     prove_mutation "a nil-left alternative loses its live branch type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-      '    elsif else_type && (then_unreachable || then_dead || speculative)' \
-      '    elsif else_type && (then_unreachable || speculative)' -- nil_left_type_check || status=1
+      '    elsif else_type && (then_unreachable || then_dead || speculative || @dead_depth > 0)' \
+      '    elsif else_type && (then_unreachable || speculative || @dead_depth > 0)' -- nil_left_type_check || status=1
   else
     echo 'FAIL: nil-left semantic baseline did not retain Int32'
     status=1

@@ -218,7 +218,7 @@ src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 781
+src/compiler/semantic/main_visitor.iyi 810
 src/compiler/semantic/match.iyi 73
 # file shrank: the file holds 64 declarations and every one agrees; this row was 67 while the file held more
 src/compiler/semantic/math_interpreter.iyi 74
@@ -231,7 +231,7 @@ src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 264
-src/compiler/semantic/top_level.iyi 1035
+src/compiler/semantic/top_level.iyi 1036
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197

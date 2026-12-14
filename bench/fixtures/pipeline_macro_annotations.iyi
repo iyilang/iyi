@@ -1,0 +1,109 @@
+# Hosted TypeNode#union?, TypeNode#annotation, Def#annotation and MetaMacroVar#annotation (macros/methods.cr:2399,
+# 1593, 2023, 2453) read the types themselves: a def's free variable says whether it is a union, a class, an enum, a
+# lib and a def say which annotations they were written with, and an instance variable says what was written before
+# its declaration. The port refused each of these by name (std_json, std_annotations).
+@[Unsafe("it declares a C library, LibThing, to read its @[Link] annotation back")]
+module bench/pipeline_macro_annotations
+
+import std/annotations::{Deprecated, Experimental, Link}
+
+@[Experimental("kind-a")]
+class A
+  @[Experimental("renamed")]
+  @name : String = "n"
+  @plain : Int32 = 1
+  @[Deprecated]
+  @[Experimental("both")]
+  @both : Bool = true
+
+  @[Experimental("on-def")]
+  def tagged : Int32
+    1
+  end
+
+  def untagged : Int32
+    2
+  end
+
+  def report : Nil
+    {% for ivar in @type.instance_vars %}
+      {% note = ivar.annotation(Experimental) %}
+      {% if note %}
+        puts({{ "#{ivar.name} has #{note.args.size} args and #{note.named_args.size} named" }})
+      {% else %}
+        puts({{ "#{ivar.name} has none" }})
+      {% end %}
+      puts({{ ivar.annotation(Deprecated) ? "#{ivar.name} marked" : "#{ivar.name} unmarked" }})
+    {% end %}
+    puts({{ @type.instance_vars.first.annotation(Experimental)[0] }})
+  end
+end
+
+@[Experimental]
+enum Colour
+  Red
+  Green
+end
+
+@[Link("c", ldflags: "-lc")]
+lib LibThing
+  fun getpid : Int32
+end
+
+def shape(x : T) : String forall T
+  {% if T.union? %}
+    "union"
+  {% else %}
+    "single"
+  {% end %}
+end
+
+def pick(flag : Bool) : Int32 | String
+  flag ? 1 : "a"
+end
+
+def maybe(flag : Bool) : Int32?
+  flag ? 1 : nil
+end
+
+puts shape(1)
+puts shape(pick(true))
+puts shape(maybe(false))
+puts shape([1, 2])
+puts shape(Colour::Red)
+
+puts({{ A.annotation(Experimental) ? "A tagged" : "A untagged" }})
+puts({{ A.annotation(Experimental)[0] }})
+puts({{ A.annotation(Deprecated) ? "A marked" : "A not marked" }})
+puts({{ A.methods.find { |m| m.name == "tagged" }.annotation(Experimental)[0] }})
+puts({{ A.methods.find { |m| m.name == "untagged" }.annotation(Experimental) ? "tagged" : "not tagged" }})
+puts({{ Colour.annotation(Experimental) ? "Colour tagged" : "Colour untagged" }})
+puts({{ LibThing.annotation(Link)[:ldflags] }})
+puts({{ LibThing.annotation(Experimental) ? "lib tagged" : "lib untagged" }})
+A.new.report
+
+# Annotation types the program declares itself, at the top and in a module (the port declared neither: std/json's
+# `JSON::Field` and every `annotation X` of a program were undefined constants).
+annotation Tag
+end
+
+module Lab
+  annotation Note
+  end
+end
+
+@[Tag("b-class")]
+class B
+  @[Lab::Note(key: "k", flag: true)]
+  @value : Int32 = 0
+
+  def report : Nil
+    puts({{ @type.instance_vars.first.annotation(Lab::Note)[:key] }})
+    puts({{ @type.instance_vars.first.annotation(Lab::Note).named_args.keys.stringify }})
+    puts({{ @type.instance_vars.first.has_default_value? }})
+  end
+end
+
+puts({{ B.annotation(Tag)[0] }})
+puts({{ B.annotation(Tag) ? "B tagged" : "B untagged" }})
+B.new.report

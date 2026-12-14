@@ -1,0 +1,19 @@
+macro assign_parts(a)
+  puts({{ a.target.stringify }})
+  puts({{ a.value.stringify }})
+  puts({{ a.class_name }})
+end
+
+assign_parts(first = 1 + 2)
+assign_parts(@second = "s")
+
+macro names_of(*names)
+  {% for name in names %}
+    {% if name.is_a?(Assign) %}
+      {% name = name.target %}
+    {% end %}
+    puts({{ name.id.stringify }})
+  {% end %}
+end
+
+names_of plain, with_default = 3, other

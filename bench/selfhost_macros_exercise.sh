@@ -1872,8 +1872,37 @@ prove_mutation "type constants lose their declared names" "$METHODS" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "instance variables lose their names" "$METHODS" \
-  "MetaMacroVar.new(variable.name, variable.type_name)" \
-  "MetaMacroVar.new(\"wrong\", variable.type_name)" \
+  "MetaMacroVar.new(variable.name, variable.type_name, variable.annotations)" \
+  "MetaMacroVar.new(\"wrong\", variable.type_name, variable.annotations)" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# Assign#target and #value (macro_assign_parts.iyi; hosted macros/methods.cr:2988-2999) answer the written
+# target and value. Answering the value for the target prints `1 + 2` where hosted prints `first`.
+prove_mutation "Assign#target answers the value" "$METHODS" \
+  "        return assign.target" \
+  "        return assign.value" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# ArrayLiteral#<< and #push add to the literal itself (macro_array_push.iyi; hosted methods.cr:3671-3676), so an alias
+# and a macro variable see the element. Adding to a copy leaves `a` empty and `seen` empty.
+prove_mutation "ArrayLiteral#<< adds to a copy" "$METHODS" \
+  "        arr.elements << args[0]" \
+  "        arr.elements.dup << args[0]" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "TupleLiteral#<< adds to a copy" "$METHODS" \
+  "        tup.elements << args[0]" \
+  "        tup.elements.dup << args[0]" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A string range with an open end is a Nop, not a nil (macro_string_open_range.iyi; hosted interpret_to_nilable_range,
+# methods.cr:1727-1749): reading the Nop as a number ends `"@abc"[1..]` at the first character.
+prove_mutation "StringLiteral#[] reads an open end as a number" "$METHODS" \
+  "          open_end = range.to.is_a?(NilLiteral) || range.to.is_a?(Nop)" \
+  "          open_end = range.to.is_a?(NilLiteral)" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

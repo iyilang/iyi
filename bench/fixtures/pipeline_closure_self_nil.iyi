@@ -3,4 +3,5 @@ struct Nil
     -> { self.inspect + "?" }
   end
 end
+
 puts nil.cfr_later.call

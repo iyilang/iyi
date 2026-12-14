@@ -93,7 +93,8 @@ struct Iyi::MathInterpreter
     else
       interpret_call_macro(node)
     end
-  rescue ex : OverflowError | DivisionByZeroError
+  rescue ex : OverflowError | DivisionByZeroError | ArgumentError
+    # iyi: `tdiv` raises ArgumentError for `MIN // -1`, an overflow.
     node.raise ex.message
   end
 

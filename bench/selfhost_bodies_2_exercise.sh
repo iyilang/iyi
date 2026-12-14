@@ -89,17 +89,29 @@ body_prove prove_mutation "written class types are virtualized" "$MAIN_VISITOR" 
   "      return TypeQueries.virtual_type(quiet)" \
   "      return quiet" -- type_lookup_at_expected || status=1
 body_prove prove_mutation "a call types its receiver before its arguments" "$MAIN_VISITOR" \
-  "    rec_type : Type
-    if obj = node.obj
+  "    if obj = node.obj
+      if tree_receiver
+        node.args[0].accept(self)
+        unless type_literal_tree(node, obj, child_type(node.args[0]))
+          @needs_type_filters = saved_call_ntf
+          @type_filters = nil
+          return false
+        end
+      end
       obj.accept(self)
       if ot = child_type(obj)
         rec_type = ot
+        if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
+          @needs_type_filters = saved_call_ntf
+          @type_filters = nil
+          return false
+        end
       else
         # Total analysis still records independent argument nodes when the
         # receiver cannot be typed. The call itself remains unresolved.
         if @total || @speculation.depth > 0
-          node.args.each do |arg|
-            arg.accept(self)
+          node.args.each_with_index do |arg, index|
+            arg.accept(self) unless tree_receiver && index == 0
           end
           if named = node.named_args
             named.each do |arg|
@@ -120,23 +132,35 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       return lib_struct_named_new(node)
     end
     return false unless expand_call_splats(node)
-    node.args.each do |arg|
-      arg.accept(self)
+    node.args.each_with_index do |arg, index|
+      arg.accept(self) unless tree_receiver && index == 0
     end" \
-  "    node.args.each do |arg|
-      arg.accept(self)
+  "    node.args.each_with_index do |arg, index|
+      arg.accept(self) unless tree_receiver && index == 0
     end
-    rec_type : Type
     if obj = node.obj
+      if tree_receiver
+        node.args[0].accept(self)
+        unless type_literal_tree(node, obj, child_type(node.args[0]))
+          @needs_type_filters = saved_call_ntf
+          @type_filters = nil
+          return false
+        end
+      end
       obj.accept(self)
       if ot = child_type(obj)
         rec_type = ot
+        if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
+          @needs_type_filters = saved_call_ntf
+          @type_filters = nil
+          return false
+        end
       else
         # Total analysis still records independent argument nodes when the
         # receiver cannot be typed. The call itself remains unresolved.
         if @total || @speculation.depth > 0
-          node.args.each do |arg|
-            arg.accept(self)
+          node.args.each_with_index do |arg, index|
+            arg.accept(self) unless tree_receiver && index == 0
           end
           if named = node.named_args
             named.each do |arg|

@@ -707,7 +707,7 @@
           fail("now: a task claiming places answered #{answer.is_a?(Panicked) ? answer.text : answer}") unless answer == 0
         end
       end
-      fail("now: #{served.count} of #{9 * rounds} places claimed and freed") unless served.count == 9_i64 * rounds
+      fail("now: #{served.count} of #{9 * rounds} places claimed and freed") unless served.count == 9_i64 * rounds.to_i64
       fail("now: a place is still held after every claim was freed") if places.receive_ready?
 
       producers = 6
@@ -1497,7 +1497,7 @@
               end
             end
           end
-          fail("wakes: #{ended.count} of #{tasks * rounds} tasks cancelled as they parked answered Cancelled") unless ended.count == tasks.to_i64 * rounds
+          fail("wakes: #{ended.count} of #{tasks * rounds} tasks cancelled as they parked answered Cancelled") unless ended.count == tasks.to_i64 * rounds.to_i64
         {% end %}
       end
     end

@@ -1429,10 +1429,11 @@ prove_mutation "an initialize of an included module is not seen by the class tha
   -- check_decl_outputs_diverge src/compiler/semantic/instance_vars.iyi "$UNINITIALIZED_IVAR_REFUSAL" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# sem_expr_ivar_generic_module_initialize: the `initialize` an included generic module's instance brings is its generic's.
 prove_mutation "a generic module an ancestor is included as is not read as its generic" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   "    if holder.is_a?(GenericInstanceType)" \
   "    if false && holder.is_a?(GenericInstanceType)" \
-  -- check_decl_outputs_diverge src/compiler/semantic/instance_vars.iyi "$UNINITIALIZED_IVAR_REFUSAL" || status=1
+  -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a value an included module's body gives the variable does not initialize it" "$REPO/src/compiler/semantic/instance_vars.iyi" \

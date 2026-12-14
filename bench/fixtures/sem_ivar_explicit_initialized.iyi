@@ -12,6 +12,8 @@ class BodyAssigned
 end
 
 module Seeded
+  @id : Int32
+
   def initialize
     @id = 1
   end
@@ -19,16 +21,14 @@ end
 
 class FromModule
   include Seeded
-  @id : Int32
 end
 
 module Shared
-  @count = 0
+  @count : Int32 = 0
 end
 
 class OutsideInModule
   include Shared
-  @count : Int32
 end
 
 class Base
@@ -46,15 +46,4 @@ class Pair(A, B)
 
   def initialize(@right : B)
   end
-end
-
-module Counter(T)
-  def initialize
-    @ticks = 1
-  end
-end
-
-class FromGenericModule
-  include Counter(Int32)
-  @ticks : Int32
 end

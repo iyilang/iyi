@@ -6409,7 +6409,9 @@ pub class TopLevelVisitor < Visitor
   # The annotation type a written annotation names, nil when the path names none the declarations know.
   def annotation_type_of?(ann : Annotation) : AnnotationType?
     found = @program.lookup_type_path?(ann.path, @current_type)
-    found = @program.remove_alias(found) if found.is_a?(AliasType)
+    if found.is_a?(AliasType)
+      found = @program.remove_alias(found)
+    end
     return found.as(AnnotationType) if found.is_a?(AnnotationType)
     nil
   end

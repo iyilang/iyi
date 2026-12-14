@@ -2042,6 +2042,21 @@ closure_run_mutation_check() {
   cat "$WORK/$1.runcheck.mutant.err" >&2
   return "$rc"
 }
+# closure_run_refusal_check FIXTURE: as closure_run_mutation_check for a mutant that makes the typed pipeline refuse the
+# fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
+# refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
+closure_run_refusal_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
+     ! grep -q 'BUG:' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 -E '^(iyi: panic: |Error: )' "$WORK/$1.runcheck.log")"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
 # closure_run_env_mutation_check FIXTURE: as closure_run_mutation_check for a mutant that refuses the fixture's `env`
 # call by name (`cannot determine the package of this compile-time macro`), which is what shows the fix is read.
 closure_run_env_mutation_check() {
@@ -2173,31 +2188,31 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "TypeNode#union? is answered false" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    facts.is_union = mine.macro_union?' '    facts.is_union = false' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
+    closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "TypeNode#annotation finds no annotation" "$REPO/src/compiler/macros/methods.iyi" \
     '              return carried.last? || NilLiteral.new' '              return NilLiteral.new' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
+    closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a def keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    node.annotations = resolve_annotation_keys(@pending_annotations) unless @pending_annotations.empty?' \
     '    node.annotations = nil' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
+    closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an instance variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations)) unless annotations.empty?' \
     '      nil' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
+    closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a lib keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        lib_type.add_annotation(kind, ann)' '        nil' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
+    closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an annotation imported through an alias is no annotation type" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        found = target if target.is_a?(AnnotationType)' '        nil' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
+    closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an annotation the program declares makes no type" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      scope.add_type(name, kind)' '      nil' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
+    closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an instance variable has no default value" "$REPO/src/compiler/macros/methods.iyi" \
     '      return BoolLiteral.new(!initial.nil?) if method == "has_default_value?"' \
     '      return BoolLiteral.new(false) if method == "has_default_value?"' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
+    closure_run_refusal_check pipeline_macro_annotations || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_annotations's run check needs a host that runs the programs it builds"
 fi

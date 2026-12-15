@@ -278,6 +278,10 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'iyi') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     # The stale acceptance suite shares this job; the four-target effect
     # census runs separately so its result remains a fast-tier gate.
     timeout-minutes: 90
@@ -290,6 +294,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: iyi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
@@ -311,6 +318,7 @@ jobs:
       # `lib/` one directory down, past the formatter's top-level `-e lib`,
       # and `make format` then failed on code nobody here wrote.
       - name: Formatted
+        shell: stoop sh {0}
         run: make format check=1
 
       # A gate nothing runs passes on the machine that wrote it. Three did
@@ -320,6 +328,7 @@ jobs:
       # sentence it asserts is Windows' own. This is that lesson as a
       # check, and it needs no compiler, which is why it is here.
       - name: Every gate is reached by something that runs it
+        shell: stoop sh {0}
         run: python3 bench/gates_reachable.py
 
       # Which language a source is in is the one thing the lexer cannot read
@@ -328,9 +337,11 @@ jobs:
       # release — stdin, the token scanner, macro expansions and a macro
       # body's formatter — so the seam is checked rather than remembered.
       - name: Every parse names the language it reads
+        shell: stoop sh {0}
         run: python3 bench/language_is_named.py
 
       - name: iyi's own specs
+        shell: stoop sh {0}
         run: |
           for part in 0 1 2 3; do
             SPEC_SPLIT="$part%4" ./bin/crystal spec \
@@ -346,6 +357,7 @@ jobs:
       # it was added: a spec still asking for a command this fork removed, and
       # `mod` refusing the prefixes every other command accepts.
       - name: The commands, and the daemon
+        shell: stoop sh {0}
         run: |
           IYI_PATH="lib:$(pwd)/src"
           export IYI_PATH
@@ -361,10 +373,12 @@ jobs:
       # compiles, runs and shows the `# =>` value it claims. The self-test
       # first, because a gate that cannot fail proves nothing.
       - name: The standard library's documentation
+        shell: stoop sh {0}
         run: |
           python3 bench/std_docs.py --self-test
           python3 bench/std_docs.py
       - name: iyi's own tests, in iyi
+        shell: stoop sh {0}
         run: |
           python3 bench/test_ledger.py
           ./bin/iyi test test/
@@ -377,6 +391,7 @@ jobs:
           # Name every failing row in one run, and fail at the end: a row that
           # fails on one platform should not hide the rows after it.
           STALE_TESTS_KEEP_GOING: "1"
+        shell: stoop sh {0}
         run: |
           status=0
           bash bench/stale_tests.sh || status=1
@@ -390,6 +405,7 @@ jobs:
       # reference: std/digest's SHA-256 to Python's hashlib, the IR
       # normalizer to three cases it must tell apart.
       - name: Stale receipt digest, RG8 oracle, and evidence self-tests
+        shell: stoop sh {0}
         run: |
           bash bench/stale_sha256.sh
           bash bench/stale_ir_normalize_selftest.sh

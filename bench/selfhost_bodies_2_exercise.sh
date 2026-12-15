@@ -109,7 +109,9 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       else
         # Total analysis still records independent argument nodes when the
         # receiver cannot be typed. The call itself remains unresolved.
-        if @total || @speculation.depth > 0
+        # So does an unreachable branch (hosted binds the arguments whatever the receiver is,
+        # so \`t.v + 1.nope\` refuses \`1.nope\` though \`t\` was narrowed away).
+        if @total || @speculation.depth > 0 || @dead_depth > 0
           node.args.each_with_index do |arg, index|
             arg.accept(self) unless tree_receiver && index == 0
           end
@@ -160,7 +162,9 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       else
         # Total analysis still records independent argument nodes when the
         # receiver cannot be typed. The call itself remains unresolved.
-        if @total || @speculation.depth > 0
+        # So does an unreachable branch (hosted binds the arguments whatever the receiver is,
+        # so \`t.v + 1.nope\` refuses \`1.nope\` though \`t\` was narrowed away).
+        if @total || @speculation.depth > 0 || @dead_depth > 0
           node.args.each_with_index do |arg, index|
             arg.accept(self) unless tree_receiver && index == 0
           end

@@ -752,6 +752,10 @@ pub class MainVisitor < TypeNodeHost
   # call that bound nothing) surfaces what it met when the branch ends.
   @dead_refusal_nodes = [] of ASTNode
   @dead_refusal_messages = [] of String
+  # How many levels of `@speculation.depth` are `while` passes: a loop's passes keep the refusals a dead branch meets
+  # (hosted raises the first one any pass meets, as a live loop's `earlier_refusals` do); any other speculation drops
+  # them as its own.
+  @loop_speculation : Int32 = 0
   # The count of `@dead_refusal_nodes` when the def body being typed went dead after a yield or call that bound
   # nothing (-1 while it has not): what it meets from there on is surfaced when the body ends.
   @flow_dead_mark : Int32 = -1
@@ -1122,8 +1126,8 @@ pub class MainVisitor < TypeNodeHost
   def refuse(node : ASTNode, message : String) : Bool
     if @dead_depth > 0
       @untyped_reasons[node] = message
-      # A speculative pass's refusals are its own to drop.
-      if @speculation.depth == 0
+      # A speculative pass's refusals are its own to drop, but a loop's: the pass that settles keeps them.
+      if @speculation.depth == @loop_speculation
         @dead_refusal_nodes << node
         @dead_refusal_messages << message
       end
@@ -4690,9 +4694,9 @@ pub class MainVisitor < TypeNodeHost
     if then_type && else_type
       merged = merge_flow(then_type, else_type)
       set_type(node, merged)
-    elsif then_type && (else_unreachable || else_dead || speculative)
+    elsif then_type && (else_unreachable || else_dead || speculative || @dead_depth > 0)
       set_type(node, then_type)
-    elsif else_type && (then_unreachable || then_dead || speculative)
+    elsif else_type && (then_unreachable || then_dead || speculative || @dead_depth > 0)
       set_type(node, else_type)
     end
     false
@@ -4852,6 +4856,7 @@ pub class MainVisitor < TypeNodeHost
       refusal_mark = @refusals.size
       entry_mark = @speculation.entries.size
       @speculation.depth = @speculation.depth + 1
+      @loop_speculation = @loop_speculation + 1
       pass_start_vars = @vars.dup
       @type_filters = nil
       @needs_type_filters = @needs_type_filters + 1
@@ -4875,6 +4880,7 @@ pub class MainVisitor < TypeNodeHost
       break_vars_list = @while_break_vars.pop
       next_states = @while_next_vars.pop
       @speculation.depth = @speculation.depth - 1
+      @loop_speculation = @loop_speculation - 1
 
       changed = false
       next_vars = Hash(String, Type).new
@@ -5303,6 +5309,16 @@ pub class MainVisitor < TypeNodeHost
         # Hosted binds no value to it (call.cr 1320-1325), so what reads it is left untyped and never refused;
         # the port cannot leave a read untyped outside dead code, so a read of it is refused by name.
         @untyped_locals[name] = "not ported: block parameter '#{name}' takes no value (its block parameter's restriction has fewer inputs), and hosted leaves what reads it untyped"
+      end
+    end
+    # A value the unreachable code yields has no type (it reads a narrowed-out variable): hosted binds nothing to the
+    # parameter, so what reads it is left untyped, not refused as read before assignment.
+    if @dead_depth > 0
+      blk.args.each_with_index do |arg, index|
+        next unless index < yielded.size && yielded[index].nil?
+        @untyped_locals = @untyped_locals.dup
+        @untyped_locals[arg.name] = narrowed_out_reason(arg.name)
+        @vars.delete(arg.name)
       end
     end
 
@@ -10149,7 +10165,9 @@ pub class MainVisitor < TypeNodeHost
       else
         # Total analysis still records independent argument nodes when the
         # receiver cannot be typed. The call itself remains unresolved.
-        if @total || @speculation.depth > 0
+        # So does an unreachable branch (hosted binds the arguments whatever the receiver is,
+        # so `t.v + 1.nope` refuses `1.nope` though `t` was narrowed away).
+        if @total || @speculation.depth > 0 || @dead_depth > 0
           node.args.each_with_index do |arg, index|
             arg.accept(self) unless tree_receiver && index == 0
           end

@@ -1,0 +1,32 @@
+# A generic callee whose argument was narrowed away in its own `is_a?` branch: `x.size` has no type, the `+` after
+# it has no receiver type, and its typed argument `1.nope2` is still hosted's error.
+abstract class DrgcTy
+end
+
+class DrgcMod < DrgcTy
+  def v : Int32
+    1
+  end
+end
+
+class DrgcMod2 < DrgcMod
+end
+
+class DrgcUnres < DrgcTy
+  def v : Int32
+    9
+  end
+end
+
+def drgc_pick(n : Int32) : DrgcMod
+  n > 5 ? DrgcMod2.new : DrgcMod.new
+end
+
+def drgc_c(x)
+  if x.is_a?(String)
+    x.size + 1.nope2
+  end
+  x
+end
+
+puts drgc_c(4)

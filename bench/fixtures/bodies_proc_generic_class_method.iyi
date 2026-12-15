@@ -1,0 +1,85 @@
+# A proc literal in a generic class's method calls, with no receiver, a class method of the same instance
+# (hosted call.cr:85-95 passes the generic metaclass as self, synthesized from the literal's context): its sibling, its
+# own previous def, with and without a captured local, and from a literal inside a literal.
+class TcPgcm(T)
+  def self.zero : Int32
+    0
+  end
+
+  def self.base(a : T) : Array(T)
+    [a]
+  end
+
+  def self.mk(a : T) : Array(T)
+    [a]
+  end
+
+  def self.mk(a : T) : Array(T)
+    f = -> { previous_def(a) }
+    r = f.call
+    2.times { r.concat(previous_def(a)) }
+    r
+  end
+
+  def self.sibling(a : T) : Array(T)
+    f = -> { base(a) }
+    f.call
+  end
+
+  def self.free : Int32
+    f = -> { zero }
+    f.call + 1
+  end
+
+  def self.nested(a : T) : Array(T)
+    f = -> { g = -> { base(a) }; g.call }
+    f.call
+  end
+end
+
+puts TcPgcm(Int32).mk(1)
+puts TcPgcm(String).mk("s")
+puts TcPgcm(Int32).sibling(2)
+puts TcPgcm(String).sibling("t")
+puts TcPgcm(Int32).free
+puts TcPgcm(String).nested("u")
+
+# The literal makes an instance with the receiverless `new`, escapes its method and runs later, sits in a block of
+# the method, and is written in a subclass's class method that calls an inherited one.
+class TcPgcmBox(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def self.helper(a : T) : T
+    a
+  end
+
+  def self.build(a : T) : TcPgcmBox(T)
+    f = -> { new(a) }
+    f.call
+  end
+
+  def self.maker(a : T) : -> T
+    -> { helper(a) }
+  end
+
+  def self.viablock(a : T) : T
+    r = a
+    [1].each { g = -> { r = helper(a) }; g.call }
+    r
+  end
+end
+
+class TcPgcmKid(T) < TcPgcmBox(T)
+  def self.build2(a : T) : TcPgcmBox(T)
+    f = -> { build(a) }
+    f.call
+  end
+end
+
+puts TcPgcmBox(Int32).build(3).v
+puts TcPgcmBox(String).maker("q").call
+puts TcPgcmBox(Int32).viablock(9)
+puts TcPgcmKid(Int32).build2(5).v

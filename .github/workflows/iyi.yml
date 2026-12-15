@@ -6411,11 +6411,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The slowest Windows shard of a run took 125 to 143 minutes in the nine runs
+  # I timed since 2026-12-11 (runs 48870846851, 48952534423, 49072892453,
+  # 49141523235, 49141530297, 49169926302, 49170145575, 49238536052 and
+  # 49474354729). Shard 1 of run 49474358528 was cancelled at
+  # the old limit of 150 with its gates still running (job 152324235948), while
+  # shard 1 of run 49474354729 finished in 131. The limit is 210, about one and
+  # a half times the slowest shard timed.
   selfhost-windows:
     needs: [plan, selfhost-ir-oracle]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-windows') }}
     runs-on: windows-2025
-    timeout-minutes: 150
+    timeout-minutes: 210
     strategy:
       fail-fast: false
       matrix:

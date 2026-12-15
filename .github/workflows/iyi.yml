@@ -239,6 +239,10 @@ jobs:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'build') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 30
     container:
       image: crystallang/crystal:1.21.0-build
@@ -248,7 +252,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: build
+
       - name: Build
+        # Later jobs download this binary from the build artifact.
+        shell: stoop sh --restore .build/crystal {0}
         run: make crystal
 
       # v5 because it is current, and not because it silences the annotation
@@ -484,7 +494,8 @@ jobs:
           path: .build
       - run: chmod +x .build/crystal
       - name: Build `iyi`
-        shell: stoop sh {0}
+        # The next step executes the compiler built here.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
       - name: Effect classification (RG3)
         env:

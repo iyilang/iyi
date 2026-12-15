@@ -752,8 +752,9 @@ pub class MainVisitor < TypeNodeHost
   # call that bound nothing) surfaces what it met when the branch ends.
   @dead_refusal_nodes = [] of ASTNode
   @dead_refusal_messages = [] of String
-  # How many levels of `@speculation.depth` are `while` passes: a pass typed twice meets a dead branch's refusals twice
-  # and keeps the settled pass's (visit(While)); any other speculation drops them as its own.
+  # How many levels of `@speculation.depth` are `while` passes: a loop's passes keep the refusals a dead branch meets
+  # (hosted raises the first one any pass meets, as a live loop's `earlier_refusals` do); any other speculation drops
+  # them as its own.
   @loop_speculation : Int32 = 0
   # The count of `@dead_refusal_nodes` when the def body being typed went dead after a yield or call that bound
   # nothing (-1 while it has not): what it meets from there on is surfaced when the body ends.
@@ -4176,7 +4177,9 @@ pub class MainVisitor < TypeNodeHost
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           undo_settle_writes(pass.undo_mark)
           # What the thrown-away pass met while unreachable is met again by the next pass.
-          drop_dead_refusals(settle_dead_mark)
+          while @dead_refusal_nodes.size > settle_dead_mark
+            @dead_refusal_nodes.pop
+          end
           @vars = pass.vars.dup
           @untyped_locals = pass.untyped.dup
           @unreachable = pass.unreachable
@@ -4852,7 +4855,6 @@ pub class MainVisitor < TypeNodeHost
       pass = pass + 1
       refusal_mark = @refusals.size
       entry_mark = @speculation.entries.size
-      dead_refusal_mark = @dead_refusal_nodes.size
       @speculation.depth = @speculation.depth + 1
       @loop_speculation = @loop_speculation + 1
       pass_start_vars = @vars.dup
@@ -4937,7 +4939,6 @@ pub class MainVisitor < TypeNodeHost
         i = i + 1
       end
       discard_loop_pass(entry_mark, refusal_mark)
-      drop_dead_refusals(dead_refusal_mark)
       @vars = next_vars
       @untyped_locals = before_cond_untyped.dup
     end

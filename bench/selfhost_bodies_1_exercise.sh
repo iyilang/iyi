@@ -497,7 +497,7 @@ dead_refusal_at_expected() {
   fi
   local name message fixture rc
   for name in after_yield after_call block captured output proc if else tail literal infer while while_cond recv_arg \
-    recv_call_arg generic_callee or or_right; do
+    recv_call_arg generic_callee or or_right while_widen; do
     case "$name" in
       generic_callee) message="undefined method 'nope2' for Int32" ;;
       output) message="expected block to return Int32, not String" ;;
@@ -727,6 +727,12 @@ body_prove prove_mutation "a narrowed-out branch's typeof has the type of its ty
 body_prove prove_mutation "a loop's settled pass keeps what its narrowed-out branch refused" "$MAIN_VISITOR" \
   "      if @speculation.depth == @loop_speculation" \
   "      if @speculation.depth == 0" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a loop in a narrowed-out branch keeps what each of its passes refused, the first first" "$MAIN_VISITOR" \
+  "      discard_loop_pass(entry_mark, refusal_mark)
+      @vars = next_vars" \
+  "      discard_loop_pass(entry_mark, refusal_mark)
+      drop_dead_refusals(0)
+      @vars = next_vars" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a call on an untyped receiver in a narrowed-out branch still types its arguments" "$MAIN_VISITOR" \
   "        if @total || @speculation.depth > 0 || @dead_depth > 0" \
   "        if @total || @speculation.depth > 0" -- dead_refusal_at_expected || status=1

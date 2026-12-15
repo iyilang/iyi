@@ -5,9 +5,9 @@ import std/regex::{Regex}
 
 def rx_kind(text : String) : String
   case text
-  when /^\d+$/ then "num"
+  when /^\d+$/     then "num"
   when /^[a-z]+$/i then "word"
-  else "other"
+  else                  "other"
   end
 end
 

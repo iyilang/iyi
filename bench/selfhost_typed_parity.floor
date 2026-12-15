@@ -113,7 +113,8 @@ src/compiler/lower/instance_var.iyi 44
 src/compiler/lower/layouts.iyi 31
 src/compiler/lower/locals.iyi 31
 # file shrank: the file holds 193 nodes and every one matches; this row was 194 while the file held more
-src/compiler/lower/lower.iyi 202
+# file shrank: the file holds 200 nodes and every one matches; this row was 202 while the file held more
+src/compiler/lower/lower.iyi 200
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 33
 src/compiler/lower/preempt.iyi 75

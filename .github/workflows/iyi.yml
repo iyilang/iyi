@@ -1984,6 +1984,13 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'samples') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
+    defaults:
+      run:
+        shell: stoop sh {0}
     # Measured: 43 and 44 minutes on master's runs of 2026-09-29, 38 and a
     # cancellation at 45 on the next branch's - a budget the job had grown
     # into, so a slow runner ended it in whatever step it had reached. At 60
@@ -2011,22 +2018,29 @@ jobs:
     timeout-minutes: 75
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Samples, from source and from artifacts"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: samples
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+        shell: bash
 
       # Built here so that what runs the samples is the binary a person
       # downloads, not the compiler under its Crystal name. The daemon's
       # server binary comes with it: `daemon start` execs it, so the
       # protocol gate below has nothing to start without it.
       - name: Build `iyi` and its daemon
+        # Later sample checks execute both binaries.
+        shell: stoop sh --restore .build/iyi --restore .build/iyi-daemon {0}
         run: make -o .build/crystal iyi iyi-daemon
 
       # Each sample documents a part of the design, so a sample that stops
@@ -2220,6 +2234,9 @@ jobs:
       # And the registry's price, measured so it cannot quietly grow:
       # the same loop with and without a defer, release mode, budgeted.
       - name: A defer costs nanoseconds, and stays priced
+        env:
+          # The timing measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: bash bench/defer_cost.sh
 
       # `Float64#to_s` is the shortest decimal that reads back, in
@@ -2379,26 +2396,41 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'samples-surfaces') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
+    defaults:
+      run:
+        shell: stoop sh {0}
     timeout-minutes: 75
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Rebuilds, packages, the editor and agent surfaces, bound shards and the floors"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: samples-surfaces
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+        shell: bash
 
       # The binary a person downloads, as in the samples job. Not the
       # daemon's server: the gates that start a daemon are the samples
       # job's.
       - name: Build `iyi`
+        # Later checks execute both built programs.
+        shell: stoop sh --restore .build/iyi --restore .build/iyi-fetch {0}
         run: make -o .build/crystal iyi iyi-fetch
       - name: OpenSSL for local fetch gate certificates
+        shell: bash
         run: openssl version
       - name: The HTTPS fetch helper
         run: bash bench/fetch_helper.sh
@@ -2406,6 +2438,9 @@ jobs:
       # The rebuild loop, held: cheap on both arms, and the artifact
       # read inside its band — the corrected prediction is in SPEC.md.
       - name: The edit-rebuild loop stays cheap
+        env:
+          # The timing measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: python3 bench/rebuild_speed.py
 
       # A rebuild with nothing changed compiles nothing, `_main` included:
@@ -2419,6 +2454,9 @@ jobs:
       # another: the front end grew with the square of the defs. Held as a
       # ratio, 4,000 defs against 500, so the machine's speed is not in it.
       - name: Typing a def at its definition costs that def
+        env:
+          # The timing measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: python3 bench/definition_typing_scale.py
 
       # `iyi migrate`: a Crystal project written out as iyi modules, on a
@@ -2445,6 +2483,9 @@ jobs:
       # ends of the spectrum — a module that is all generics, one that
       # has none — are pinned to the shape the rule gives them.
       - name: Generics crossing a boundary cost what the SPEC says
+        env:
+          # The timing measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: python3 bench/generic_boundary.py
 
       # III.7 step 1: iyi.mod, minimal version selection, a git fetcher —
@@ -2471,6 +2512,9 @@ jobs:
       # the sources it replaces, and must carry no body. The rounds arm
       # needs a model and runs by hand: --agent 'claude -p'.
       - name: The context pack pays for itself
+        env:
+          # The cost measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: python3 bench/context_pack.py
 
       # AI_FIRST.md §2 #4: `iyi test`, the verify loop with no framework. A
@@ -2529,6 +2573,9 @@ jobs:
       # And the speed half of the same claim: percentiles per verb over
       # the sample corpus, a p95 over budget names its verb and fails.
       - name: The language server answers inside the budget
+        env:
+          # The latency measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: python3 bench/lsp_latency.py
 
       # The first screenshots found partially colored words (a reused
@@ -2556,6 +2603,9 @@ jobs:
       # worker outright, because "a crash is one bad answer" is the
       # other half of what the split bought.
       - name: An hour of editing costs what is open, not how long
+        env:
+          # The memory measurement must run on the current runner.
+          STOOP_FULL: "1"
         run: python3 bench/lsp_memory.py
 
       # The same question asked of the other kind of artifact: one whose object
@@ -2909,6 +2959,9 @@ jobs:
       # needs no shard but one.
       - name: std/tls's throughput, against its cipher's
         if: matrix.shard == 4
+        env:
+          # Throughput is measured against the current runner's OpenSSL.
+          STOOP_FULL: "1"
         shell: stoop sh {0}
         run: bash bench/tls_speed.sh
 
@@ -2970,6 +3023,9 @@ jobs:
           bash bench/heap_lend.sh
           bash bench/heap_drain.sh
       - name: A partition's cost, its rows
+        env:
+          # The cost measurement must run on the current runner.
+          STOOP_FULL: "1"
         shell: stoop sh {0}
         run: bash bench/heap_local_cost.sh 1000 2 8 40
       - name: The crossings, fuzzed
@@ -2982,19 +3038,31 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'targets') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
+    defaults:
+      run:
+        shell: stoop sh {0}
     timeout-minutes: 30
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The platforms the library still carries"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: targets
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+        shell: bash
 
       # Cross-compiling type-checks that platform's `src/lib_c` and
       # `src/crystal/system` without needing the platform. It emits an object
@@ -3028,6 +3096,8 @@ jobs:
       # nothing and looks like a pass, which is exactly how two defects here
       # survived their first audit.
       - name: Build `iyi` for the per-target audit
+        # The following audit executes this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
 
       - name: What an iyi program asks each platform for
@@ -3075,25 +3145,41 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'cross-objects') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
+    defaults:
+      run:
+        shell: stoop sh {0}
     timeout-minutes: 45
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Objects for other targets"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: cross-objects
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+        shell: bash
       - name: Build `iyi`
+        # The cross-compilation step executes this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
 
       # What the program prints here is what it has to print there. Taken from
       # a native run rather than written down, so the two cannot drift.
       - name: Cross-compile hello for musl, aarch64, Windows and wasm
+        # The following upload publishes this directory.
+        shell: stoop sh --restore cross {0}
         run: |
           mkdir -p cross
           ./bin/iyi run samples/iyi/hello.iyi > cross/expected.txt
@@ -3214,6 +3300,8 @@ jobs:
           name: cross-objects
           path: cross/
 
+  # Docker runs commands outside stoop's trace and downloads unpinned packages;
+  # this cross-run check stays plain and executes every time.
   cross-run:
     needs: [plan, cross-objects]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'cross-run') }}

@@ -1,0 +1,12 @@
+# The declarations of instance variables come before the class variable check: both refuse, the instance variable first.
+class Base
+  @@v = 1
+end
+
+class Sub < Base
+  @@v = "s"
+end
+
+class Foo
+  @x : Int32
+end

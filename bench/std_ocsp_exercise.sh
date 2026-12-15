@@ -614,7 +614,9 @@ prove_copy() { # prove_copy <n> <dir> <label> <phrase>
   export IYI_CACHE_DIR="$W/cache"
   if ! IYI_PATH="$W/patched${PSEP}$REPO/src${PSEP}$REPO/samples/iyi" "$IYI" build -o "$W/x" \
        "$REPO/bench/std_ocsp_exercise.iyi" >"$W/build.log" 2>&1; then
-    printf '  the %s copy did not build:\n%s\n' "$label" "$(tail -3 "$W/build.log" | sed 's/^/    /')" >"$WORK/mutres/$n"
+    printf '  the %s copy did not build:\n%s\n' "$label" "$(
+      { head -n 5 "$W/build.log"; tail -n +6 "$W/build.log" | tail -n 3; } | sed 's/^/    /'
+    )" >"$WORK/mutres/$n"
     touch "$WORK/mutres/failed"
     return
   fi

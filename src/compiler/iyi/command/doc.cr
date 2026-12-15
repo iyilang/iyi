@@ -224,7 +224,7 @@ class Iyi::Command
         next if prefix.starts_with?('@')
         inner =
           if expanded == prefix
-            Mod::ModFile.split_major(prefix)[0].rpartition('/')[2]
+            Mod::ModFile.root_module(prefix)
           elsif expanded.starts_with?("#{prefix}/")
             expanded[(prefix.size + 1)..]
           else

@@ -2,4 +2,3 @@
 # gate that fails on its host is reported with its gap and does not fail the run, and a listed gate that exits 0 fails
 # it until its row is removed. Only gates #219 added are listed; none ever went green on that host in CI, and no gate
 # master runs there may be listed. src/compiler/lower/NEEDS.md ("Self-host gates on Windows") has each gap in full.
-windows-x86_64 selfhost_semantic_inline_macros_exercise five files measure under their plain rows on Windows, whose platform arms are other code (tssh: command/daemon.iyi 96 of 133, iyi/thread.iyi 88 of 93, std/signal.iyi 26 of 31, std/system.iyi 13 of 14, std/term.iyi 42 of 63); a row only rises, so the plain rows stay

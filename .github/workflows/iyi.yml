@@ -1943,6 +1943,10 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'lsp-positions') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -1950,22 +1954,30 @@ jobs:
         shard: [1, 2, 3, 4, 5]
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Every cursor question, everywhere in the library, shard ${{ matrix.shard }} of 5"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: lsp-positions
+          matrix: ${{ toJSON(matrix) }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build `iyi` and its daemon
+        # The cursor check executes both generated binaries.
+        shell: stoop sh --restore .build/iyi --restore .build/iyi-daemon {0}
         run: make -o .build/crystal iyi iyi-daemon
       # Unbuffered, so a shard that stops says where it was.
       - name: Every cursor question, everywhere in the library
         env:
           PYTHONUNBUFFERED: "1"
+        shell: stoop sh {0}
         run: python3 bench/lsp_positions.py 200 --shard ${{ matrix.shard }}/5
 
   samples:
@@ -5584,12 +5596,19 @@ jobs:
     needs: [plan, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'npm-recipe') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 30
     name: "An iyi program installed from npm tarballs"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: npm-recipe
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: iyi-linux-x86_64
@@ -5598,6 +5617,7 @@ jobs:
         with:
           node-version: 26
       - name: Build, pack and install offline
+        shell: stoop sh {0}
         run: |
           mkdir -p room && tar -xzf dist/*.tar.gz -C room
           IYI="$PWD/room/bin/iyi" bash bench/npm_recipe_exercise.sh
@@ -6728,6 +6748,10 @@ jobs:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'vscode') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 10
     name: "The VS Code client packages, and a tag publishes it"
     # The two registry tokens are in no `env` the whole job reads: each is
@@ -6742,6 +6766,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: vscode
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -6749,6 +6776,8 @@ jobs:
 
       - name: Package the extension
         working-directory: editors/vscode
+        # npm ci downloads dependencies and installs tools used by publishing.
+        shell: stoop sh {0}
         run: |
           npm ci --ignore-scripts
           npx --no-install vsce package
@@ -6758,6 +6787,7 @@ jobs:
       - name: The tag names the version the manifest carries
         if: startsWith(github.ref, 'refs/tags/editor-v')
         working-directory: editors/vscode
+        shell: stoop sh {0}
         run: |
           manifest=$(node -p "require('./package.json').version")
           tag="${GITHUB_REF_NAME#editor-v}"
@@ -6771,6 +6801,7 @@ jobs:
       # `if` cannot read the `secrets` context, so the step asks its own
       # environment: a registry whose token is not set yet is skipped
       # instead of failing the tag that publishes to the other one.
+      # Publishing must run for its external side effect.
       - name: Publish to the Visual Studio Marketplace
         if: startsWith(github.ref, 'refs/tags/editor-v')
         working-directory: editors/vscode
@@ -6787,6 +6818,7 @@ jobs:
       # The same file, to the registry every VS Code fork reads. `ovsx`
       # takes the token from OVSX_PAT, and the namespace must exist first:
       # `npx ovsx create-namespace iyilang`, once.
+      # Publishing must run for its external side effect.
       - name: Publish to Open VSX
         if: startsWith(github.ref, 'refs/tags/editor-v')
         working-directory: editors/vscode

@@ -1,0 +1,24 @@
+# Assigned on both branches, the declared field is definitely set: hosted builds and runs it.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  @b : Box(Int32)
+
+  def initialize(b : Box, c : Box(Int32))
+    if true
+      @b = b
+    else
+      @b = c
+    end
+  end
+
+  def talk : String
+    @b.val
+  end
+end
+
+puts Holder.new(Box(Int32).new, Box(Int32).new).talk

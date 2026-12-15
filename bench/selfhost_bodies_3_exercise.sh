@@ -107,7 +107,7 @@ untyped_call_arguments_safe() {
   grep -Fq '[phase] bodies: pass' "$WORK/untyped_call.log" || return 1
   grep -Eq '^table: sem_bodies_untyped_call_argument refusal 4 owner=.* reason=an argument was not typed: fresh ' "$WORK/untyped_call.log" || return 1
   awk -F '\t' '
-    $1 == "lowering" && $2 == "CensusDerived+#compute" && $4 ~ /^(body typing|depends on )/ { derived = 1 }
+    $1 == "lowering" && $2 == "CensusDerived#compute" && $4 ~ /^(body typing|depends on )/ { derived = 1 }
     $1 == "lowering" && $2 == "CensusLeaf#compute" && $4 ~ /^(body typing|depends on )/ { leaf = 1 }
     END { exit !(derived && leaf) }
   ' "$WORK/untyped_call.refusals"
@@ -200,24 +200,20 @@ body_prove prove_mutation "a tuple restriction permits an empty splat" "$MAIN_VI
   "if !restriction.is_a?(Splat) && !(default_index >= 0 && default_index < splat_index)" \
   "if !(default_index >= 0 && default_index < splat_index)" -- bare_splat_bounds || status=1
 body_prove prove_mutation "a named argument survives splat expansion" "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  "        matching = rec_def.args[param_index(rec_def, named.name)]
-        new_args << Arg.new(matching.name, nil, copy_node(matching.restriction), named.name)" \
-  "        matching = rec_def.args[param_index(rec_def, named.name)]
-        nil" -- bare_splat_bounds || status=1
+  "          new_args << Arg.new(matching.name, nil, copy_node(matching.restriction), named.name)" \
+  "          nil" -- bare_splat_bounds || status=1
 body_prove prove_mutation "a splat expansion retains its call-site name" "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  '        new_name = "#{new_name}:#{named.name}"
-        matching = rec_def.args[param_index(rec_def, named.name)]' \
-  '        new_name = rec_def.name
-        matching = rec_def.args[param_index(rec_def, named.name)]' -- bare_splat_bounds || status=1
+  '        new_name = "#{new_name}:#{named.name}"' \
+  '        new_name = rec_def.name' -- bare_splat_bounds || status=1
 body_prove prove_mutation "a bare splat rejects excess positionals" "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  "    if rec_def.args[index].name.empty? && given > index" \
+  "    if index && rec_def.args[index.as(Int32)].name.empty? && given > splat_at" \
   "    if false" -- bare_splat_bounds || status=1
 body_prove prove_mutation "invalid or duplicate names are rejected" "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  "        if named_index < before || named_index == index || seen.includes?(named.name)" \
+  "        if named_index < before || named_index == splat_at || seen.includes?(named.name)" \
   "        if false" -- bare_splat_bounds || status=1
 body_prove prove_mutation "a supplied named parameter is not defaulted" "$REPO/src/compiler/semantic/default_arguments.iyi" \
-  "      if k != index && !named_given?(named_args, rec_def.args[k].external_name)" \
-  "      if k != index" -- bare_splat_bounds || status=1
+  "      if k != splat_at && !named_given?(named_args, rec_def.args[k].external_name)" \
+  "      if k != splat_at" -- bare_splat_bounds || status=1
 restriction_scope_at_floor() {
   if ! "$IYI" build -o "$WORK_NATIVE/scope_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/scope_tool_build.log" 2>&1; then
     body_build_failed "$WORK/scope_tool_build.log"
@@ -287,7 +283,9 @@ bodies_visibility_private_property.iyi	private method 'w' called for VisPropHidd
 bodies_visibility_private_setter.iyi	private method 'z=' called for VisSetterHidden
 ROWS
 VISIBILITY_ALLOWED=bodies_visibility_allowed.iyi
-VISIBILITY_ALLOWED_OUTPUT="$(printf '%s\n' 18 4 6 7 8 7 7 9 10 1 2 11)"
+VISIBILITY_ALLOWED_OUTPUT="$(printf '%s\n' 18 4 6 7 8 7 7 9 10 11)"
+VISIBILITY_LATE_SUBCLASS=bodies_visibility_late_subclass.iyi
+VISIBILITY_LATE_SUBCLASS_OUTPUT="$(printf '%s\n' 2 1)"
 VISIBILITY_TOOL="$WORK/visibility_tool$EXE"
 # The host's own target, whose program this host runs; none where the port has no target the
 # host can run, which then checks the allowed fixture's IR instead.
@@ -339,13 +337,19 @@ visibility_refused() {
     return 1
   fi
   first="$(grep -m 1 '^iyi: panic: ' "$WORK/visibility.port.log")"
-  if [ -z "$first" ]; then
+  # A refusal deferred for a late-instance retry never raises, so no panic line is printed; the
+  # tool prints it as `bodies: <message>` (the form bodies_1's call_refusal_at_expected accepts).
+  deferred="$(grep -m 1 '^iyi-compile-native: bodies: ' "$WORK/visibility.port.log")"
+  deferred="${deferred#iyi-compile-native: bodies: }"
+  message="${first#iyi: panic: }"
+  [ -n "$first" ] || message="$deferred"
+  if [ -z "$message" ]; then
     echo "INVALID PROOF: $1 failed without a refusal" >&9
     cat "$WORK/visibility.port.log" >&9
     return 2
   fi
-  if [ "$first" != "iyi: panic: $2" ]; then
-    echo "decisive: the port refuses $1 with: ${first#iyi: panic: }"
+  if [ "$message" != "$2" ]; then
+    echo "decisive: the port refuses $1 with: $message"
     return 1
   fi
 }
@@ -368,6 +372,12 @@ visibility_allowed() {
     first="$(grep -m 1 '^iyi: panic: ' "$WORK/visibility.allowed.log")"
     if [ -n "$first" ]; then
       echo "decisive: the port refuses $fixture, which hosted builds: ${first#iyi: panic: }"
+      return 1
+    fi
+    # A deferred refusal (late-instance retry) prints no panic; the tool's `bodies:` line is it.
+    first="$(grep -m 1 '^iyi-compile-native: bodies: ' "$WORK/visibility.allowed.log")"
+    if [ -n "$first" ]; then
+      echo "decisive: the port refuses $fixture, which hosted builds: ${first#iyi-compile-native: bodies: }"
       return 1
     fi
     echo "INVALID PROOF: $fixture failed without a refusal" >&9
@@ -442,9 +452,18 @@ body_prove prove_mutation "a generic instance asks for protected access as its g
 body_prove prove_mutation "a dispatched call checks each arm's visibility" "$MAIN_VISITOR" \
   '    return nil unless check_visibility(node, arm.definition, caller)' \
   '    nil' -- visibility_at_expected bodies_visibility_private_dispatch.iyi || status=1
+# The late implementer lives in its own fixture and takes the trait branch of the recalculation: in
+# the allowed fixture another generic call's deferred refusal retries the whole compilation with
+# the late instance preseeded (LateInstances), so the call is typed with its arm from the start and
+# the recalculation this proof patches never fires. A virtual receiver's recalculation is no proof
+# either: its mutated refusal defers for the same retry, which preseeds and types the arm up front.
+visibility_late_subclass() {
+  visibility_tool || return $?
+  visibility_allowed "$VISIBILITY_LATE_SUBCLASS" "$VISIBILITY_LATE_SUBCLASS_OUTPUT"
+}
 body_prove prove_mutation "a recalculated call keeps the scope it was written in" "$MAIN_VISITOR" \
-  '          if recalculate_subclass_call(site.call, site.receiver, nil, site.caller, notices[site.call.object_id]?)' \
-  '          if recalculate_subclass_call(site.call, site.receiver, nil, caller_scope, notices[site.call.object_id]?)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+  '          if recalculate_subclass_call(site.call, receiver, module_type, site.caller)' \
+  '          if recalculate_subclass_call(site.call, receiver, module_type, caller_scope)' -- visibility_late_subclass || status=1
 body_prove prove_mutation "a block written outside a def is typed in its writer's scope" "$MAIN_VISITOR" \
   '      @scope = owner.scope' \
   '      @scope = owner.scope || @scope' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
@@ -514,6 +533,8 @@ bodies_previous_def_expansion_proc.iyi	there is no previous definition of 'p'
 bodies_with_yield_undefined.iyi	undefined local variable or method 'w' for TcWyInner (with ... yield) and top-level (current scope)
 bodies_with_yield_union.iyi	undefined local variable or method 'v' for (TcWyUa | TcWyUb) (with ... yield) and top-level (current scope)
 bodies_with_yield_protected.iyi	protected method 'prot' called for TcWyProt
+bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
+bodies_super_proc_named_expansion.iyi	undefined method 'm:k' for Object
 ROWS
 TYPECHECK_ALLOWED=bodies_type_checks_allowed.iyi
 TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 203 307 393 6 s 1005 11 267)"
@@ -538,6 +559,14 @@ bodies_previous_def_forwards.iyi	101
 bodies_previous_def_literals.iyi	62\n4x!\n12\n307\n27\n14\n15\n40\n1/z.\n21\n101
 bodies_previous_def_dispatch_expansion.iyi	50\n1
 bodies_super_literal_inherited.iyi	1011\n2021\n30\n60\n1111\n2121\n1011\n2021\n1011\n2021\n1111\n2121\n30\n35\n1016\n1011
+bodies_super_generic_owner.iyi	base init\nmid init\nleaf foo\nmid foo\nbase foo 3 Int32\nmid foo\nbase foo 3 Int32\n3\nbase init\nmid init\nleaf foo\nmid foo\nbase foo t String\nmid foo\nbase foo t String\nt\nbase init\nmid init\nmid foo\nbase foo 6 Int32\n6\nbase init\nmid init\n5\nbase init\nmid init\n8\n8\nbase init\nmid init\n13\nbase init\nmid init\n2 9|2 5\nbase init\nmid init\n2 3|2 5\nbase init\nmid init\n2 6 cc2 6 cc\nbase init\nswap String Int32\nbase foo 4 Int32\n4\nbase init\nbase foo 10 Int32\n10\nimpl abs 0\ngennon\ngennon
+bodies_super_dispatch.iyi	int 1 SgBase\nchild int 1 SgChild\nchild str a SgGrand\nnone\nsome 3\nk1\nk2\n2\n21\nis 1 x\nsi y 2\nii 3 4\nss a b\n8\n6\ngchild int Char\ngchild str Bool\nchild str a SgChild\nchild str a SgGrand
+bodies_super_module_owner.iyi	person outer greeter bob\nloud plain\nkid2 loud plain\nshout Int32 base 1\nshout String base s\nbox greeter 3\nouter greeter 4
+bodies_super_block_arg.iyi	42\n13\n3\n33\n4\na!
+bodies_super_class_method.iyi	2
+bodies_super_class_method_generic.iyi	42
+bodies_super_class_method_dispatch.iyi	2\n4
+bodies_super_proc_named_plain.iyi	11
 ROWS
 
 echo
@@ -646,6 +675,10 @@ typecheck_previous_def_names() {
       echo "decisive: the port refuses $fixture: $(grep -m 1 '^iyi: panic: ' "$WORK/typecheck_previous.log")"
       return 1
     fi
+    if grep -q '^iyi-compile-native: bodies: ' "$WORK/typecheck_previous.log"; then
+      echo "decisive: the port refuses $fixture: $(grep -m 1 '^iyi-compile-native: bodies: ' "$WORK/typecheck_previous.log")"
+      return 1
+    fi
     echo "INVALID PROOF: the port's IR for $fixture failed without a refusal" >&9
     cat "$WORK/typecheck_previous.log" >&9
     return 2
@@ -740,13 +773,13 @@ body_prove prove_mutation "a dispatched call's def instance keeps its written de
   "$(printf '%s\n' '        # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).' '        instantiated_def.origin = original_def')" \
   '        nil' -- typecheck_at_expected bodies_previous_def_dispatch_expansion.iyi || status=1
 body_prove prove_mutation "a call's def instance keeps its written def" "$MAIN_VISITOR" \
-  "$(printf '%s\n' '        instantiated_def.origin = original_def' '        defaults_bind_splat(original_def, instantiated_def, node.args)')" \
-  '        defaults_bind_splat(original_def, instantiated_def, node.args)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+  "$(printf '%s\n' '        instantiated_def.origin = original_def' '        defaults_bind_splat(original_def, instantiated_def, node.args, node)')" \
+  '        defaults_bind_splat(original_def, instantiated_def, node.args, node)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def in a default-argument expansion asks the written def" "$MAIN_VISITOR" \
   '      enclosing = current.origin || current' \
   '      enclosing = current' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def matches the previous def with its named arguments and free variables" "$MAIN_VISITOR" \
-  '    match = previous_def_match(node, scope, previous)' \
+  '    match = signature_match(node, scope, previous)' \
   '    match = nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def in a def that redefined nothing is refused" "$MAIN_VISITOR" \
   '    previous = enclosing.previous' \
@@ -772,6 +805,15 @@ body_prove prove_mutation "previous_def in a literal of a def previous_def reach
 body_prove prove_mutation "super with a block looks for an ancestor def that yields" "$MAIN_VISITOR" \
   '        return true if CallMatch.yields?(definition) == block' \
   '        return true unless CallMatch.yields?(definition)' -- typecheck_at_expected bodies_previous_def_literals.iyi || status=1
+body_prove prove_mutation "a super whose union argument the parent's overloads do not all answer is refused" "$MAIN_VISITOR" \
+  '      unless arms.cover_all?' \
+  '      unless true' -- typecheck_at_expected bodies_super_dispatch_uncovered.iyi || status=1
+body_prove prove_mutation "super in a class method walks the metaclass parents" "$MAIN_VISITOR" \
+  '    elsif owner.is_a?(MetaclassType) && super_meta_instance?(owner.as(MetaclassType).instance_type)' \
+  '    elsif false' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
+body_prove prove_mutation "a class method's super needs no instance self" "$REPO/src/compiler/lower/call.iyi" \
+  '    class_method_super = !ct.nil? && target_owner.is_a?(MetaclassType) &&' \
+  '    class_method_super = false && target_owner.is_a?(MetaclassType) &&' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
 body_prove prove_mutation "previous_def with named arguments the previous def does not match is refused by name" "$MAIN_VISITOR" \
   '    elsif node.named_args' \
   '    elsif false' -- typecheck_at_expected bodies_previous_def_named_mismatch.iyi || status=1
@@ -781,16 +823,19 @@ body_prove prove_mutation "a def previous_def reached is its own function" "$MAI
 body_prove prove_mutation "a def previous_def reached from a proc literal or captured block has the literal's def as its next" "$MAIN_VISITOR" \
   '      next_def = literal' \
   '      next_def = nil' -- typecheck_previous_def_names "$TYPECHECK_NAMES_LITERALS" || status=1
+body_prove prove_mutation "super in a proc literal looks up its typed def's name, not the written def's (a named-argument expansion is 'm:k')" "$MAIN_VISITOR" \
+  '    name = current.name' \
+  '    name = (current.origin || current).name' -- typecheck_at_expected bodies_super_proc_named_expansion.iyi || status=1
 body_prove prove_mutation "super in a proc literal or captured block walks from the owner of its def as typed" "$MAIN_VISITOR" \
   '      owner = @super_owners[current]? || scope' \
   '      owner = @super_owners[current]? || @program.def_owner(current)' -- typecheck_at_expected bodies_super_literal_inherited.iyi || status=1
-body_prove prove_mutation "a def a super reached has the ancestor super found it in as its owner" "$MAIN_VISITOR" \
+body_prove prove_mutation_all "a def a super reached has the ancestor super found it in as its owner" "$MAIN_VISITOR" \
   '          @super_owners[instantiated_def] = lookup' \
   '          nil' -- typecheck_at_expected bodies_super_literal_inherited.iyi || status=1
 body_prove prove_mutation "super in a proc literal of a def typed for a virtual self walks from its base type" "$MAIN_VISITOR" \
   '      owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)' \
   '      nil' -- typecheck_at_expected bodies_super_literal_inherited.iyi || status=1
-body_prove prove_mutation "a def a super reached is an instance apart from the plain call's for the same self" "$MAIN_VISITOR" \
+body_prove prove_mutation_all "a def a super reached is an instance apart from the plain call's for the same self" "$MAIN_VISITOR" \
   '      dkey = "#{key}|super"' \
   '      dkey = key' -- typecheck_at_expected bodies_super_literal_inherited.iyi || status=1
 body_prove prove_mutation "a def previous_def reached is named with one ' per later def" "$REPO/src/compiler/lower/fun.iyi" \

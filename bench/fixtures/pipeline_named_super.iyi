@@ -1,0 +1,61 @@
+# `super` with named arguments, written or made from the def's own parameters (hosted call.cr 1066-1107,
+# normalizer.cr 425-455): the target is the written def of the ancestor that accepts them, also when the call was
+# expanded for named arguments (`f:k`).
+class A
+  def f(a : Int32, k : Int32) : Int32
+    a * 10 + k
+  end
+
+  def g(*xs, k : Int32) : Int32
+    xs.size * 100 + k
+  end
+
+  def h(x : Int32, **opts) : Array(String)
+    ["A", x.to_s, opts.inspect]
+  end
+
+  def initialize(@a : Int32 = 0, @b : Int32 = 0)
+  end
+
+  def sum
+    @a + @b
+  end
+end
+
+class B < A
+  def f(a : Int32, k : Int32) : Int32
+    super(a, k: k) + 1000
+  end
+
+  def g(*xs, k : Int32) : Int32
+    super(*xs, k: k) + 1000
+  end
+
+  def h(x : Int32, **opts) : Array(String)
+    super(x + 1, **opts)
+  end
+
+  def initialize(**opts)
+    super(**opts)
+  end
+end
+
+class C < B
+  def g(*xs, k : Int32) : Int32
+    super + 1
+  end
+
+  def h(x : Int32, **opts) : Array(String)
+    super
+  end
+end
+
+puts B.new.f(1, k: 2)
+puts B.new.f(1, 2)
+puts B.new.g(1, 2, k: 3)
+puts C.new.g(1, k: 3)
+puts B.new.h(1, a: 2).inspect
+puts C.new.h(1, z: 3).inspect
+puts B.new(a: 5, b: 6).sum
+puts B.new(b: 6).sum
+puts C.new(a: 1).sum

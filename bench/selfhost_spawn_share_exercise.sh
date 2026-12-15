@@ -96,7 +96,7 @@ for number, (expected, gap) in sites.items():
         raise SystemExit(f'FAIL {source.name}:{number}: hosted did not run in parallel: {host!r}')
     # A plain spawn hosted runs in parallel is pooled, one asking for `unit: :new` too; one hosted keeps is kept
     # as written. A verdict the port cannot reach exactly is unproven, a refusal, and only where `gap:` says so.
-    wanted = 'unproven' if gap else {'own': 'pooled', 'parallel': 'pooled', 'stays': 'as-written'}.get(expected)
+    wanted = 'unproven' if gap else {'own': 'pooled', 'parallel': 'pooled', 'stays': 'as-written', 'unit': 'as-written'}.get(expected)
     if wanted is None:
         raise SystemExit(f'FAIL {source.name}:{number}: hosted={expected} has no native placement; mark the site with `; gap: why`')
     for placement, reason in native:
@@ -606,8 +606,8 @@ PY
 prove_mutation 'any group method whose name starts with spawn is a spawn' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '  name == "spawn" || name.starts_with?("spawn:")' '  name.starts_with?("spawn")' -- check_names_mutation names-prefix parallel stays own unit none || exit 1
 prove_mutation 'a spawn with named parts is not a spawn' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '  name == "spawn" || name.starts_with?("spawn:")' '  name == "spawn"' -- check_names_mutation names-plain parallel unit || exit 1
+  '  name == "spawn" || name.starts_with?("spawn:")' '  name == "spawn"' -- check_names_mutation names-plain parallel || exit 1
 prove_mutation 'a plain spawn is not a spawn' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '  name == "spawn" || name.starts_with?("spawn:")' '  name.starts_with?("spawn:")' -- check_names_mutation names-named stays own || exit 1
+  '  name == "spawn" || name.starts_with?("spawn:")' '  name.starts_with?("spawn:")' -- check_names_mutation names-named stays own unit || exit 1
 check_fixture "$process" "$REPO/src/std/process.iyi" process || exit 1
 printf '%s\n' 'spawn Share placement: hosted/native comparisons and mutation passed'

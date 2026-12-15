@@ -1,0 +1,25 @@
+# A field declared `Box(Int32) | Nil` takes a `Box | Nil` parameter assignment, as hosted's
+# does.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  @b : Box(Int32) | Nil
+
+  def initialize(b : Box | Nil)
+    @b = b
+  end
+
+  def talk : String
+    if v = @b
+      v.val
+    else
+      "nilx"
+    end
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

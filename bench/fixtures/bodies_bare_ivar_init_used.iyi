@@ -1,0 +1,18 @@
+# A used `@b : Box` initialize argument refuses as the unused one does: hosted can't infer
+# the type of instance variable '@b' rather than dispatch `@b.val` on the bare generic.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  def initialize(@b : Box)
+  end
+
+  def talk : String
+    @b.val
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

@@ -651,6 +651,23 @@ pub class MacroMethods
         end
         return MacroId.new(name)
       end
+      # Hosted `TypeNode#keys` (methods.cr:2474-2482): the names of a named tuple's entries, as MacroIds.
+      # Any other type is refused. A key printed quoted (a name that is not an identifier) is left to hosted.
+      if method == "keys"
+        if tn.sized && tn.name.starts_with?("NamedTuple(")
+          keys = [] of ASTNode
+          tn.type_args.each do |entry|
+            separator = entry.index(":")
+            return refuse("TypeNode#keys on #{tn.name}: the port reads no key printed as #{entry}") if separator.nil? || entry.starts_with?("\"")
+            keys << MacroId.new(entry[0, separator.as(Int32)])
+          end
+          return ArrayLiteral.new(keys)
+        end
+        shown = StringBuilder.new
+        tn.to_s(shown)
+        refuse("undefined method 'keys' for TypeNode of type #{shown.to_s} (must be a named tuple type)")
+        return nil
+      end
       # Hosted `TypeNode#size`: the type argument count of a tuple or named
       # tuple instance. Any other type, a union included, is refused.
       if method == "size"

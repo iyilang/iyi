@@ -1,0 +1,7 @@
+# A `forall` def whose double splat collects (`**T`) against a positional binding of the same variable:
+# the call matches nothing, and hosted says so (call_error.cr record_free), not "undefined constant T".
+def f(x : T, **opts : **T) forall T
+  {x, opts}
+end
+
+puts f(1, a: 2).inspect

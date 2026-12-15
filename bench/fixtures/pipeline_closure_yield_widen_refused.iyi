@@ -1,0 +1,20 @@
+# Hosted builds this and prints `s` and `Array(Float64 | Int32)`: the block reads `v2` and then assigns it 2.5, and
+# hosted's binding widens that read. The port types the block's body once per yield, so the read keeps Int32. Without
+# a closure the port prints that narrower type (NEEDS.md); a program it types again for a closured variable (`v0`
+# here) is refused by name, as it was before.
+def m(&)
+  yield 1
+end
+
+def run
+  v0 = "s"
+  p0 = -> { v0 = true }
+  puts v0.to_s
+  v2 = 1
+  m { |_i|
+    puts [v2].class
+    v2 = 2.5
+  }
+end
+
+run

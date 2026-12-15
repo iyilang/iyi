@@ -1,0 +1,29 @@
+# A bare generic module as a field's declared type refuses with hosted's "can't use Greet(T)
+# as the type of an instance variable yet".
+module Greet(T)
+  def greeting : String
+    "g?"
+  end
+end
+
+class Dog
+  include Greet(Int32)
+
+  def greeting : String
+    "woof"
+  end
+end
+
+class Holder
+  @g : Greet
+
+  def initialize(g : Greet(Int32))
+    @g = g
+  end
+
+  def talk : String
+    "ok"
+  end
+end
+
+puts Holder.new(Dog.new).talk

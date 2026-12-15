@@ -1,0 +1,19 @@
+# A `super` in a proc literal looks up the enclosing def as typed (hosted call.cr:1143-1146 reads the
+# fun_literal_context, main_visitor.cr:1457 sets it to the typed def). This def is typed for a call with the
+# named argument `k`, so its typed name keeps the expansion suffix `m:k` (default_arguments.cr:116); no parent
+# declares `m:k`, the walk falls to Object, and both compilers refuse `undefined method 'm:k' for Object`.
+# The same body called without a named argument is bodies_super_proc_named_plain.iyi, which runs.
+class TcSupProcNamedA
+  def m(a : Int32, *, k : Int32 = 1) : Int32
+    a * 10 + k
+  end
+end
+
+class TcSupProcNamedB < TcSupProcNamedA
+  def m(a : Int32, *, k : Int32 = 2) : Int32
+    f = -> { super(a) }
+    f.call
+  end
+end
+
+puts TcSupProcNamedB.new.m(1, k: 5)

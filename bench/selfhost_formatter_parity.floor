@@ -354,6 +354,7 @@ bench/fixtures/lowcall_struct_new.iyi
 bench/fixtures/lowcall_struct_self.iyi
 bench/fixtures/lowcall_struct_value.iyi
 bench/fixtures/lowcall_super.iyi
+bench/fixtures/lowcall_super_argument_dispatch.iyi
 bench/fixtures/lowcall_types.iyi
 bench/fixtures/lowcall_union_restriction_overload.iyi
 bench/fixtures/lowcall_untyped_dead_locals.iyi
@@ -376,7 +377,6 @@ bench/fixtures/lowcallwait_intrinsic_unknown.iyi
 bench/fixtures/lowcallwait_intrinsic_varargs.iyi
 bench/fixtures/lowcallwait_macro_type_hooks.iyi
 bench/fixtures/lowcallwait_previous_def_refused.iyi
-bench/fixtures/lowcallwait_super_argument_dispatch.iyi
 bench/fixtures/lowcallwait_super_forwarded_default.iyi
 bench/fixtures/lowcallwait_super_missing.iyi
 bench/fixtures/lowcallwait_uninferred_generic_new.iyi
@@ -997,6 +997,7 @@ bench/fixtures/pipeline_link_msvc_library.iyi
 bench/fixtures/pipeline_link_pointerof_var.iyi
 bench/fixtures/pipeline_link_private.iyi
 bench/fixtures/pipeline_link_unused.iyi
+bench/fixtures/pipeline_macro_site_file.iyi
 bench/fixtures/pipeline_named_splat_tail.iyi
 bench/fixtures/pipeline_overload_equivalent.iyi
 bench/fixtures/pipeline_private_default_refused.iyi
@@ -1004,6 +1005,12 @@ bench/fixtures/pipeline_private_restriction_refused.iyi
 bench/fixtures/pipeline_private_restriction_unprobed.iyi
 bench/fixtures/pipeline_proc_free_arms.iyi
 bench/fixtures/pipeline_refusal_origin.iyi
+bench/fixtures/pipeline_static_array_size_refused.iyi
+bench/fixtures/pipeline_static_array_size_refused_alias.iyi
+bench/fixtures/pipeline_static_array_size_refused_deep.iyi
+bench/fixtures/pipeline_static_array_size_refused_global.iyi
+bench/fixtures/pipeline_static_array_size_refused_nested.iyi
+bench/fixtures/pipeline_static_array_size_refused_union.iyi
 bench/fixtures/pipeline_streamed_refusal.iyi
 bench/fixtures/pipeline_top_level_constant.iyi
 bench/fixtures/pipeline_trait_late_implementer.iyi

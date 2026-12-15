@@ -2684,20 +2684,30 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'std') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 90
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The native standard library and its module exercises"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: std
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build iyi binary
+        # Later steps execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
       # The foundation's own sections; the modules' exercises are the
       # std-siblings shards below, side by side, and every exercise read
@@ -2706,11 +2716,13 @@ jobs:
         env:
           STD_SIBLINGS: "0"
           STD_PLATFORMS: "0"
+        shell: stoop sh {0}
         run: bash bench/std_exercise.sh
       # crystal-metric's port: twenty-six benchmarks that check their own
       # answers against the Crystal program's, over one program that uses
       # the library together; four broken modules prove it can fail.
       - name: crystal-metric's port answers as Crystal does
+        shell: stoop sh {0}
         run: bash bench/metric_port.sh
 
   # Every std exercise read from its own artifacts for darwin, Windows,
@@ -2722,22 +2734,33 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'std-platforms') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Every std exercise from its artifacts, for the platforms this runner is not"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: std-platforms
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build iyi binary
+        # The following platform check executes this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
       - name: Every std exercise, read for darwin, Windows, aarch64 and musl
+        shell: stoop sh {0}
         run: bash bench/std_platforms.sh
 
   # Every module's own exercise, in four shards (bench/std_siblings.sh).

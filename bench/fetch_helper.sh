@@ -58,8 +58,8 @@ DIR="$WORK/o"
 OUT="$DIR/out"
 count=0
 plain_hits() { "$PY" -c 'import http.client,sys; c=http.client.HTTPConnection("127.0.0.1",int(sys.argv[1])); c.request("GET","/hits"); print(c.getresponse().read().decode())' "$PLAIN"; }
-# The TLS server's request count, as plain_hits counts the plain server's.
-good_hits() { "$PY" -c 'import http.client,ssl,sys; c=http.client.HTTPSConnection("127.0.0.1",int(sys.argv[1]),context=ssl.create_default_context(cafile=sys.argv[2])); c.request("GET","/hits"); print(c.getresponse().read().decode())' "$GOOD" "$WORK/root.pem"; }
+# Control requests to the TLS fixture do not count as helper requests.
+good_get() { "$PY" -c 'import http.client,ssl,sys; c=http.client.HTTPSConnection("127.0.0.1",int(sys.argv[1]),timeout=8,context=ssl.create_default_context(cafile=sys.argv[2])); c.request("GET",sys.argv[3]); print(c.getresponse().read().decode())' "$GOOD" "$WORK/root.pem" "$1"; }
 
 # The helper run with "$@", its stdout and stderr in WORK; its status in RC,
 # 124 when it ran past LIMIT seconds and was killed.
@@ -148,10 +148,10 @@ planted() {
   [ "$route" = ok ] || want=1
   fresh_dir
   local before waited=0
-  before="$(good_hits)"
+  before="$(good_get /hits)"
   "$HELPER" --contract 1 --output "$OUT" --max-bytes 1000 --idle-timeout-ms 3000 --deadline-ms 5000 --user-agent gate -- "$BASE/slow/$route" >"$WORK/stdout" 2>"$WORK/stderr" &
   pid=$!
-  while [ "$(good_hits)" = "$before" ] && kill -0 "$pid" 2>/dev/null; do
+  while [ "$(good_get /hits)" = "$before" ] && kill -0 "$pid" 2>/dev/null; do
     waited=$((waited + 1))
     [ "$waited" -le 200 ] || { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "FAIL: the helper's request for /slow/$route never reached the server"; return 2; }
     sleep 0.05
@@ -171,19 +171,40 @@ planted() {
   [ "$rc" = "$want" ] && [ "$(ls -A "$DIR")" = "$(basename "$target")" ] && one_line || { echo "FAIL: exit $rc (want $want), left $(ls -A "$DIR" | tr '\n' ' ')"; cat "$WORK/stderr"; return 2; }
 }
 
-# The output path taken while the helper runs: the body is in OUT.partial,
-# never in OUT, until it is whole. 1 when OUT is seen before the end.
+# Wait for the helper to open a file, not for a second since launch. The
+# server withholds the second half until after the observation or kill.
+# Only an early OUT is decisive (1); a missed observation is invalid (2).
 partial_hidden() {
-  local pid seen=0 rc=0
+  local action="${1:-finish}" pid seen=none waited=0 rc=0 release
   fresh_dir
-  "$HELPER" --contract 1 --output "$OUT" --max-bytes 1000 --idle-timeout-ms 1000 --deadline-ms 10000 --user-agent gate -- "$BASE/drip/200/10" >"$WORK/stdout" 2>"$WORK/stderr" &
+  "$HELPER" --contract 1 --output "$OUT" --max-bytes 1000 --idle-timeout-ms 8000 --deadline-ms 10000 --user-agent gate -- "$BASE/held" >"$WORK/stdout" 2>"$WORK/stderr" &
   pid=$!
-  sleep 1
-  [ -e "$OUT" ] && seen=1
-  [ -f "$OUT.partial" ] || seen=$((seen + 2))
-  wait "$pid" || rc=$?
-  if [ "$seen" -eq 1 ] || [ "$seen" -eq 3 ]; then echo "decisive: $OUT was there a second into a two-second download"; return 1; fi
-  [ "$seen" -eq 0 ] || { echo "FAIL: no $OUT.partial a second into the download: $(ls -A "$DIR" | tr '\n' ' ')"; return 2; }
+  while [ "$waited" -lt 200 ] && kill -0 "$pid" 2>/dev/null; do
+    if [ -e "$OUT" ]; then seen=out; break; fi
+    if [ -f "$OUT.partial" ]; then seen=partial; break; fi
+    sleep 0.05
+    waited=$((waited + 1))
+  done
+  if [ "$seen" = none ]; then
+    kill "$pid" 2>/dev/null || :
+    wait "$pid" 2>/dev/null || :
+    echo 'FAIL: the helper opened neither file during the held download'
+    cat "$WORK/stderr"
+    return 2
+  fi
+  if [ "$action" = kill ]; then
+    kill -9 "$pid" 2>/dev/null || :
+    wait "$pid" 2>/dev/null || rc=$?
+  fi
+  release="$(good_get /release)" || release=unreachable
+  if [ "$action" = finish ]; then wait "$pid" || rc=$?; fi
+  [ "$release" = released ] || { echo "FAIL: held download: $release"; return 2; }
+  if [ "$seen" = out ]; then echo "decisive: $OUT existed before the server released the rest of the body"; return 1; fi
+  if [ "$action" = kill ]; then
+    [ "$rc" -eq 137 ] && [ -f "$OUT.partial" ] && [ "$(ls -A "$DIR")" = out.partial ] ||
+      { echo "FAIL: interrupted download (exit $rc) did not leave only OUT.partial"; return 2; }
+    return 0
+  fi
   [ "$rc" -eq 0 ] && [ "$(cat "$OUT")" = xxxxxxxxxx ] && [ "$(ls -A "$DIR")" = out ] || { echo "FAIL: the download did not end as OUT alone (exit $rc)"; cat "$WORK/stderr"; return 2; }
   local mode
   mode="$("$PY" -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$OUT")"
@@ -337,16 +358,9 @@ run_cases() {
       count=$((count + 1))
     done
   done
-  partial_hidden || { echo 'FAIL the output was visible before it was whole' >&2; return 1; }
+  partial_hidden || return 1
   count=$((count + 1))
-  # A helper killed partway leaves no OUT, only the partial file the caller
-  # removes with its directory.
-  fresh_dir
-  "$HELPER" --contract 1 --output "$OUT" --max-bytes 1000 --idle-timeout-ms 1000 --deadline-ms 10000 --user-agent gate -- "$BASE/drip/200/10" >"$WORK/stdout" 2>"$WORK/stderr" &
-  pid=$!
-  sleep 1
-  kill -9 "$pid"; wait "$pid" 2>/dev/null || :
-  [ ! -e "$OUT" ] || { echo 'FAIL a killed helper left its output' >&2; return 1; }
+  partial_hidden kill || return 1
   count=$((count + 1))
 }
 run_cases
@@ -403,7 +417,8 @@ replaced() {
 }
 atomic_broken() {
   mutant || return 2
-  partial_hidden
+  # Delay the head past the old one-second sample (master run 49078642376).
+  BASE="$BASE/slow" partial_hidden
 }
 FETCH="$ROOT/tools/iyi-fetch/fetch.iyi"
 TLS="$ROOT/src/std/tls.iyi"

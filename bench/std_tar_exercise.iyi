@@ -45,6 +45,23 @@ def as_stored(target : String) : String
   {% end %}
 end
 
+# Whether `File.readlink(path)` answers the stored target `body`. On
+# Windows, `CreateSymbolicLinkW` absolutizes a long relative target
+# against the process cwd in a deep cwd (the std gate's), so readlink
+# answers an absolute path ending with the stored target instead of
+# the stored target itself; short targets and shallow cwds stay
+# relative. Both compilers pass the relative target through and meet
+# the same OS behaviour, so the suffix form is accepted on win32 only.
+def link_is?(path : String, body : String) : Bool
+  got = File.readlink(path)
+  stored = as_stored(body)
+  {% if flag?(:win32) %}
+    got == stored || got.ends_with?("\\" + stored)
+  {% else %}
+    got == stored
+  {% end %}
+end
+
 # Zeros, as many as asked, from one buffer: a source for an entry past
 # 8 GiB that costs no memory and no time to make.
 class ZeroSource < IyiIO
@@ -672,7 +689,7 @@ specs.each do |s|
       assert_true File.info(path).permissions.to_i & 0o777 == s.mode, "extract: #{s.name}'s mode"
     {% end %}
   when "symlink"
-    assert_true File.symlink?(path) && File.readlink(path) == as_stored(s.body), "extract: the symbolic link #{s.name}"
+    assert_true File.symlink?(path) && link_is?(path, s.body), "extract: the symbolic link #{s.name}"
   when "hardlink"
     assert_true File.info(path).same_file?(File.info(good + "/" + s.body)), "extract: the hard link #{s.name} is #{s.body}"
   end

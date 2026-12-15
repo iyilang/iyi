@@ -1,0 +1,19 @@
+# An `initialize(@b : Box)` argument declares the ivar by guess from its restriction; a bare
+# generic names no storable type, so hosted refuses with "can't infer the type of instance
+# variable '@b' of Holder".
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  def initialize(@b : Box)
+  end
+
+  def talk : String
+    "ok"
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

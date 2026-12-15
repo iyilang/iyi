@@ -213,6 +213,18 @@ end
 # that has any. A generic instance parent (`< Base(T)`, `include Mod(T)`) reads its generic type's
 # metaclass defs. The type's own list is copied: the caller adds to it while it reads the result.
 def ancestry_news(type : ModuleType) : Array(Def)
+  ancestry_news(type, Set(UInt64).new)
+end
+
+# An ancestor already searched on this walk is not searched again (seen): the
+# ancestry is a DAG with diamonds, so a shared ancestor (a module included
+# through two others) was otherwise re-searched once per path to it — exponential
+# in the diamond depth, and this walk is asked for every type the pass gives a
+# `new`. The first new found does not depend on the path, so the first search
+# decides it, as the hosted walk's first search does.
+private def ancestry_news(type : ModuleType, seen : Set(UInt64)) : Array(Def)
+  return [] of Def if seen.includes?(type.object_id)
+  seen.add(type.object_id)
   if news = type.metaclass.defs["new"]?
     return news.dup unless news.empty?
   end
@@ -220,7 +232,7 @@ def ancestry_news(type : ModuleType) : Array(Def)
     parent = listed
     parent = listed.as(GenericInstanceType).generic_type if listed.is_a?(GenericInstanceType)
     next unless parent.is_a?(ModuleType)
-    found = ancestry_news(parent.as(ModuleType))
+    found = ancestry_news(parent.as(ModuleType), seen)
     return found unless found.empty?
   end
   [] of Def
@@ -231,12 +243,19 @@ end
 # holds such a superclass as the generic class itself (lookup_generic_superclass), which is never a parent
 # otherwise. An included `Mod(T)` is a module instance and does not count.
 def generic_class_instance_ancestor?(parents : Array(Type)) : Bool
+  generic_class_instance_ancestor?(parents, Set(UInt64).new)
+end
+
+# As ancestry_news: a type already searched on this walk is not searched again.
+private def generic_class_instance_ancestor?(parents : Array(Type), seen : Set(UInt64)) : Bool
   parents.each do |parent|
     return true if parent.is_a?(GenericClassInstanceType) || parent.is_a?(GenericClassType)
+    next if seen.includes?(parent.object_id)
+    seen.add(parent.object_id)
     if parent.is_a?(ModuleType)
-      return true if generic_class_instance_ancestor?(parent.as(ModuleType).parents)
+      return true if generic_class_instance_ancestor?(parent.as(ModuleType).parents, seen)
     elsif parent.is_a?(GenericInstanceType)
-      return true if generic_class_instance_ancestor?(parent.as(GenericInstanceType).parents)
+      return true if generic_class_instance_ancestor?(parent.as(GenericInstanceType).parents, seen)
     end
   end
   false
@@ -275,6 +294,15 @@ end
 # defines them, not from every ancestor with an initializer. A generic instance
 # parent reads its generic type's defs (hosted delegates `defs` to generic_type).
 pub def first_initializer_defs(type : ModuleType) : Array(Def)
+  first_initializer_defs(type, Set(UInt64).new)
+end
+
+# As ancestry_news: an ancestor already searched on this walk is not searched
+# again. The first ancestor with initializers does not depend on the path to
+# it, so the first search decides it, as the hosted walk's first search does.
+private def first_initializer_defs(type : ModuleType, seen : Set(UInt64)) : Array(Def)
+  return [] of Def if seen.includes?(type.object_id)
+  seen.add(type.object_id)
   if own = type.defs["initialize"]?
     return own unless own.empty?
   end
@@ -282,7 +310,7 @@ pub def first_initializer_defs(type : ModuleType) : Array(Def)
     ancestor = listed
     ancestor = listed.as(GenericInstanceType).generic_type if listed.is_a?(GenericInstanceType)
     next unless ancestor.is_a?(ModuleType)
-    found = first_initializer_defs(ancestor.as(ModuleType))
+    found = first_initializer_defs(ancestor.as(ModuleType), seen)
     return found unless found.empty?
   end
   [] of Def

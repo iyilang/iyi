@@ -1,17 +1,23 @@
-class CensusParent
-  def compute(&) : Int32
-    yield 7
+# A local assigned only in a branch the narrowing empties (`unless node.is_a?(Leaf)`
+# on a `Leaf`): hosted still declares it and types the later read `Nil`, so the
+# program builds; the port leaves the read untyped, and with it `fresh` at both
+# consume sites, positional and named (CALLS_PARITY item 9).
+class Leaf
+  def val : Int32
+    7
   end
 end
 
-class CensusDerived < CensusParent
-  def consume(value : Int32) : Int32
+class CensusDerived
+  def consume(value)
     value
   end
 
-  def compute : Int32
-    blk = ->(value : Int32) { value }
-    fresh = super(&blk)
+  def compute(node : Leaf)
+    unless node.is_a?(Leaf)
+      found = node.val
+    end
+    fresh = found
     self.consume(fresh)
     self.consume(value: fresh)
   end
@@ -20,4 +26,5 @@ end
 class CensusLeaf < CensusDerived
 end
 
-CensusLeaf.new.compute
+CensusDerived.new.compute(Leaf.new)
+CensusLeaf.new.compute(Leaf.new)

@@ -1,0 +1,18 @@
+# `super` with a named argument no parent parameter takes: hosted's raise_matches_not_found names it
+# (call.cr lookup_super_matches, call_error.cr check_extra_named_arguments).
+class P
+  def initialize(@a : Int32)
+  end
+
+  def a
+    @a
+  end
+end
+
+class Q < P
+  def initialize(a, **o)
+    super(a, **o)
+  end
+end
+
+puts Q.new(1, z: 2).a

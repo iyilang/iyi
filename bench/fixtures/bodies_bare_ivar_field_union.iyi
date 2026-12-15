@@ -1,0 +1,21 @@
+# A bare generic class as a union member of a field's declared type refuses with hosted's
+# "can't use Box(T) in unions yet".
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  @b : Box | Nil
+
+  def initialize(b : Box(Int32))
+    @b = b
+  end
+
+  def talk : String
+    "ok"
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

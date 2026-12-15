@@ -92,7 +92,7 @@ class Iyi::Command
   # when the import is not the package's.
   private def get_impact_inner(path : String, imported : String) : String?
     if imported == path
-      Mod::ModFile.split_major(path)[0].rpartition('/')[2]
+      Mod::ModFile.root_module(path)
     elsif imported.starts_with?("#{path}/")
       imported[(path.size + 1)..]
     end

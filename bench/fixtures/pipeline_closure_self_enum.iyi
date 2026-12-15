@@ -11,6 +11,7 @@ enum Color
     -> { -> { green? } }
   end
 end
+
 puts Color::Green.later.call
 puts Color::Blue.later.call
 puts Color::Green.nested.call.call
@@ -26,6 +27,7 @@ enum Perm
     -> { includes?(o) }
   end
 end
+
 f = (Perm::R | Perm::X).has(Perm::X)
 g = (Perm::R | Perm::X).has(Perm::W)
 puts f.call

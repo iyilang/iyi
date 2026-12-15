@@ -3705,7 +3705,13 @@ jobs:
     runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
-    timeout-minutes: 105
+    # Each sibling has 60 minutes here (SIBLING_MINUTES below), where
+    # bench/std_siblings.sh gives 35. On macos-15 std_tls_exercise took 17 to
+    # 30 minutes in four runs, and run 49626701393 stopped it at the 35, a
+    # second after it began printing the results of its broken copies (job
+    # 152836686158). A shard took 40 to 72 minutes when it passed, so the
+    # job's limit is 150.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -3783,6 +3789,8 @@ jobs:
           go-version: stable
           cache: false
       - name: The module exercises of this shard, on darwin
+        env:
+          SIBLING_MINUTES: "60"
         run: bash bench/std_siblings.sh ${{ matrix.shard }} 4
 
   # The standard library's own gates, on the platform the darwin tarball

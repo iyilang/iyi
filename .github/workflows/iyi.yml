@@ -1717,6 +1717,10 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'compiler-specs') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
@@ -1725,6 +1729,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: compiler-specs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
@@ -1732,11 +1739,13 @@ jobs:
       - run: chmod +x .build/crystal
 
       - name: Sumdb vectors, on Linux
+        shell: stoop sh {0}
         run: ./bin/crystal spec -Dwithout_openssl -Dwithout_zlib -Dwithout_iconv spec/compiler/mod_sumdb_spec.cr
 
       # `-o .build/crystal` is make's "take this as up to date": the compiler
       # came from the job above and its timestamp is younger than the checkout.
       - name: Compiler specs
+        shell: stoop sh {0}
         run: |
           # Filter after randomization, so all parts must use the same seed.
           SPEC_SPLIT="0%4" make -o .build/crystal compiler_spec order="$GITHUB_RUN_ID"
@@ -1748,6 +1757,10 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stdlib-specs') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
@@ -1756,6 +1769,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: stdlib-specs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
@@ -1763,9 +1779,11 @@ jobs:
       - run: chmod +x .build/crystal
 
       - name: Primitives specs
+        shell: stoop sh {0}
         run: make -o .build/crystal primitives_spec
 
       - name: Standard library specs
+        shell: stoop sh {0}
         run: make -o .build/crystal std_spec threads=1
         env:
           CRYSTAL_WORKERS: 1

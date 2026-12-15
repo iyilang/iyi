@@ -1900,23 +1900,6 @@ else
   echo "  FAIL: the port did not refuse pipeline_closure_widen_refused"
   status=1
 fi
-# A `defer` cleanup's read is typed from the variable at the `defer` and the writes after it, not from every
-# assignment; pipeline_closure_defer_flow_refused overwrites a type before the `defer`, which the union would add, so
-# the port refuses it by name.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_flow_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_flow_refused.iyi" > "$WORK/closure_defer_flow.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_defer_flow_refused"
-  cat "$WORK/closure_defer_flow.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_flow_refused "$CLOSURE_ANY"; then
-  echo "  pipeline_closure_defer_flow_refused built by hosted, refused by native: $CLOSURE_ANY"
-else
-  echo "  FAIL: the port did not refuse pipeline_closure_defer_flow_refused"
-  status=1
-fi
-prove_mutation "a defer cleanup's read of a mutably closured variable is typed with every assignment" \
-  "$REPO/src/compiler/semantic/closures.iyi" '    return if binding.cleanup_read' '    return if false' -- \
-  refuses_with_mutation_check pipeline_closure_defer_flow_refused "$CLOSURE_ANY" || status=1
 # A yielded block that assigns from a variable it widens later in its body: the port types the body once per yield, so
 # the earlier read keeps the narrower type; pipeline_closure_block_stale_refused's `v0` stays refused by name.
 if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_block_stale_refused.hosted$EXE" \
@@ -2042,11 +2025,11 @@ closure_run_mutation_check() {
   cat "$WORK/$1.runcheck.mutant.err" >&2
   return "$rc"
 }
-# closure_panic_check TOOL: 0 when TOOL builds pipeline_closure_defer_panic for a target this host runs and it exits as
-# hosted's build does, with the same stdout (a panic's report names the executable and its addresses, so stderr is not
-# compared), 1 when it exits otherwise, 2 when either compiler fails.
+# closure_panic_check TOOL [STEM]: 0 when TOOL builds bench/fixtures/STEM.iyi (default pipeline_closure_defer_panic) for a
+# target this host runs and it exits as hosted's build does, with the same stdout (a panic's report names the executable
+# and its addresses, so stderr is not compared), 1 when it exits otherwise, 2 when either compiler fails.
 closure_panic_check() {
-  local stem=pipeline_closure_defer_panic out="$WORK/closure_panic$EXE" rc=0 target=() tkind tstat
+  local stem=${2:-pipeline_closure_defer_panic} out="$WORK/closure_panic$EXE" rc=0 target=() tkind tstat
   [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
   rm -f "$out"
   "$1" "$REPO_NATIVE/bench/fixtures/$stem.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
@@ -2056,8 +2039,8 @@ closure_panic_check() {
     cat "$WORK/closure_panic.log" >&2
     return 2
   fi
-  if [ ! -x "$WORK/closure_panic.hosted$EXE" ] &&
-     ! "$IYI" build -o "$WORK_NATIVE/closure_panic.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
+  rm -f "$WORK/closure_panic.hosted$EXE"
+  if ! "$IYI" build -o "$WORK_NATIVE/closure_panic.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" \
        > "$WORK/closure_panic.hosted.log" 2>&1; then
     echo "  INVALID: the hosted compiler does not build $stem" >&2
     cat "$WORK/closure_panic.hosted.log" >&2
@@ -2221,6 +2204,98 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
 else
   host_limited "selfhost_pipeline: pipeline_closure_defer's run checks need a host that runs the programs it builds"
+fi
+
+# A `defer` cleanup's proc reads a variable the scope assigns again, which has no declared type (hosted check_mutably_closured,
+# iyi_defer_read?): the proc's reads take every type the variable is assigned, the scope's reads and the inline run of the
+# cleanup as the scope is left keep the flow's type, and a read of the cleanup's own narrowing is typed from the variable.
+# The two runs of a cleanup share their position, so the hints name the proc's reads apart (ClosuredHints.cleanup_key). The port
+# refused each shape of pipeline_closure_defer_union (and r01, n17 of the corpus) by name; it builds it, and the run check
+# compares its output with hosted's. pipeline_closure_defer_union_panic panics, so the procs run, and prints what they read.
+if port_builds_fixture "$WORK/tool$EXE" pipeline_closure_defer_union "not ported: variable"; then
+  echo "  pipeline_closure_defer_union built by native"
+else
+  echo "  FAIL: the port did not build pipeline_closure_defer_union"
+  status=1
+fi
+prove_mutation "a defer cleanup proc's reads are hinted by the key of the scope's inline copy" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    cleanup_read?(binding) ? ClosuredHints.cleanup_key(key.as(String)) : key' '    key' -- \
+  builds_mutation_check pipeline_closure_defer_union "not ported: variable" || status=1
+prove_mutation "a read in a defer cleanup's proc is typed with the key of the scope's inline copy" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if (literal = @literal_def) && literal.iyi_defer?' '      if (literal = @literal_def) && false' -- \
+  builds_mutation_check pipeline_closure_defer_union "$CLOSURE_ANY" || status=1
+prove_mutation "a cleanup's narrowed read is taken for one of the proc's reads that must have the union" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '        next if first.full_name == whole && (frame.narrowed.includes?(name) || frame.cleanup_written.includes?(name))' '        next if false' -- \
+  builds_mutation_check pipeline_closure_defer_union "$CLOSURE_ANY" || status=1
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_union; then
+    echo "  pipeline_closure_defer_union runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_union.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_defer_union does not run as hosted's"
+    status=1
+  fi
+  if closure_panic_check "$WORK/tool$EXE" pipeline_closure_defer_union_panic; then
+    echo "  pipeline_closure_defer_union_panic exits as hosted's: $CLOSURE_PANIC"
+  else
+    echo "  FAIL: pipeline_closure_defer_union_panic does not exit as hosted's"
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: pipeline_closure_defer_union's run checks need a host that runs the programs it builds"
+fi
+
+# A cleanup that narrows a variable no write follows its capture of: hosted narrows it from the MetaVar's type, every value
+# assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow_refused prints), the port from what the flow holds at
+# the `defer`, so it refuses by name.
+CLOSURE_NARROW="is narrowed in a defer cleanup, which hosted narrows from every type assigned to it"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_narrow_refused.iyi" > "$WORK/closure_defer_narrow.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_defer_narrow_refused"
+  cat "$WORK/closure_defer_narrow.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_narrow_refused "$CLOSURE_NARROW"; then
+  echo "  pipeline_closure_defer_narrow_refused built by hosted, refused by native: $CLOSURE_NARROW"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_defer_narrow_refused"
+  status=1
+fi
+prove_mutation "a defer cleanup's narrowing of a variable is typed from the flow at the defer" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '          if off = binding.narrowing_cleanup_off(whole)' '          if false' -- \
+  refuses_with_mutation_check pipeline_closure_defer_narrow_refused "$CLOSURE_NARROW" || status=1
+
+# A macro a def calls writes a declared local after it was read (sem_local_declared_macro_write refuses it in the typing
+# driver, which types once): hosted types the reads the declaration reaches with every value written to the local, the
+# macro's included. The port meets that write only while typing, notes the declaration (ClosuredHints#declared), and the
+# program is compiled again with the statements settled from it (declared_settle_index).
+DECLARED_MACRO_UNSEEN="local 'c' is read as Int32 before a write the port met only while typing widens it"
+if port_builds_fixture "$WORK/tool$EXE" pipeline_declared_macro_write "$DECLARED_MACRO_UNSEEN"; then
+  echo "  pipeline_declared_macro_write built by native"
+else
+  echo "  FAIL: the port did not build pipeline_declared_macro_write"
+  status=1
+fi
+prove_mutation "a declaration a macro's write widened is settled from when the program is typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      found = j if scan.unforeseen || scan.declared.any? { |name| written.includes?(name) }' \
+  '      found = j if scan.declared.any? { |name| written.includes?(name) }' -- \
+  builds_mutation_check pipeline_declared_macro_write "$DECLARED_MACRO_UNSEEN" || status=1
+prove_mutation "a declaration a write met only while typing widens is noted for the next typing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            ClosuredHints.found.declared[key] = true' '            nil' -- \
+  builds_mutation_check pipeline_declared_macro_write "$DECLARED_MACRO_UNSEEN" || status=1
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_declared_macro_write; then
+    echo "  pipeline_declared_macro_write runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_declared_macro_write.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_declared_macro_write does not run as hosted's"
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: pipeline_declared_macro_write's run check needs a host that runs the programs it builds"
 fi
 
 # A yield used as an if/unless/while condition narrows none of the values it yields: hosted main_visitor.cr

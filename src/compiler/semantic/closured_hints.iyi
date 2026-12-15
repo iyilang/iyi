@@ -51,6 +51,8 @@ pub class ClosuredHints
   # the closure analysis Compiler#closured_retry? runs before lowering looks at those only.
   @@closure_defs = NodeMap(Bool).new
   @@closure_top = false
+  # Compiler#compile types the program again when a typing notes something new, so a refusal that notes it is not raised.
+  @@retries = false
 
   # Read position -> the variable's group (its owner's position and name).
   getter reads : Hash(String, String)
@@ -61,8 +63,12 @@ pub class ClosuredHints
   # Typing state of one run.
   getter metas : Hash(String, ClosuredMeta)
   getter read_log : Array(Tuple(ClosuredMeta, Int32))
+  # Declarations (by their variable's position) a write the port met only while typing, a macro's, widened past the
+  # reads their declaration reached: the next typing settles the statements from them (MainVisitor#declared_settle_index).
+  getter declared : Hash(String, Bool)
 
   def initialize
+    @declared = Hash(String, Bool).new
     @reads = Hash(String, String).new
     @assigns = Hash(String, String).new
     @bound_assigns = Hash(String, Bool).new
@@ -80,8 +86,17 @@ pub class ClosuredHints
     @@found
   end
 
+  def self.retries? : Bool
+    @@retries
+  end
+
+  def self.retries=(value : Bool) : Nil
+    @@retries = value
+  end
+
   # A compilation starts with no hints.
   def self.reset : Nil
+    @@retries = false
     @@active = ClosuredHints.new
     @@found = ClosuredHints.new
     @@closure_defs = NodeMap(Bool).new
@@ -117,6 +132,7 @@ pub class ClosuredHints
     active = @@active
     return true if found.reads.any? { |key, group| active.reads[key]? != group }
     return true if found.assigns.any? { |key, group| active.assigns[key]? != group }
+    return true if found.declared.any? { |key, _| !active.declared.has_key?(key) }
     found.bound_assigns.any? { |key, _| !active.bound_assigns.has_key?(key) }
   end
 
@@ -137,6 +153,7 @@ pub class ClosuredHints
     other.reads.each { |key, group| @reads[key] = group }
     other.assigns.each { |key, group| @assigns[key] = group }
     other.bound_assigns.each_key { |key| @bound_assigns[key] = true }
+    other.declared.each_key { |key| @declared[key] = true }
   end
 
   def empty? : Bool
@@ -150,6 +167,13 @@ pub class ClosuredHints
       return "#{where.filename}:#{where.line_number}:#{where.column_number}:#{name}"
     end
     nil
+  end
+
+  # The key of a read inside a `defer` cleanup's proc of a variable from outside it. The cleanup's text is typed twice,
+  # as the proc the runtime holds and as the scope's own inline run (Normalizer#apply_defers), at one position: hosted
+  # binds only the proc's reads to the variable's MetaVar, so the proc's entries are told apart.
+  def self.cleanup_key(key : String) : String
+    "#{key}~cleanup"
   end
 
   def meta(group : String) : ClosuredMeta

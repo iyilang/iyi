@@ -1,5 +1,5 @@
-# 35 declared locals each widened by the next one's write: hosted accepts; the port, which types the statements
-# again once per widening, refuses by name after 32 passes.
+# 35 declared locals each widened by the next one's write: hosted binds them all at once. The port types the statements
+# again once per widening, a pass per link of the chain, and settles after 36 passes, not 32.
 a1 : Int32 | String = 1
 a2 : Int32 | String = 1
 a3 : Int32 | String = 1

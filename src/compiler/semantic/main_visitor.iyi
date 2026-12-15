@@ -309,6 +309,8 @@ end
 pub class DeclaredWrites < Visitor
   getter declared : Array(String) = [] of String
   getter written : Set(String) = Set(String).new
+  # A declaration with a value a macro's write widened in an earlier typing (ClosuredHints#declared).
+  getter unforeseen : Bool = false
 
   def visit_any(node : ASTNode) : Bool
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
@@ -317,7 +319,12 @@ pub class DeclaredWrites < Visitor
       return false
     elsif node.is_a?(TypeDeclaration)
       decl = node.as(TypeDeclaration)
-      @declared << decl.var.as(Var).name if decl.var.is_a?(Var) && decl.value
+      if decl.var.is_a?(Var) && decl.value
+        @declared << decl.var.as(Var).name
+        if key = ClosuredHints.key(decl.var, decl.var.as(Var).name)
+          @unforeseen = true if ClosuredHints.active.declared.has_key?(key)
+        end
+      end
     elsif node.is_a?(Assign)
       add_target(node.as(Assign).target)
     elsif node.is_a?(OpAssign)
@@ -687,6 +694,9 @@ end
 # and not the file. A node with no type is never printed as typed, so it never
 # counts as matched.
 pub class MainVisitor < TypeNodeHost
+  # The passes a statement list settles its declared locals in before more of them (declared_settle_limit).
+  SETTLE_PASSES = 32
+
   property program : SemanticProgram
   property current_type : ModuleType
   property scope : Type?
@@ -950,6 +960,10 @@ pub class MainVisitor < TypeNodeHost
   # statement list from which a later write can widen one of its declarations (declared_settle_index, -1 for none).
   getter declared_log : Array(DeclaredLocal)
   getter declared_settle_from : NodeMap(Int32)
+  # The passes a list may settle in: SETTLE_PASSES, and one more for each local it declares with a value, since a pass
+  # widens at least one of them (a chain of declared locals each widened by the next one's write takes a pass per link,
+  # where hosted binds them all at once).
+  getter declared_settle_limit : NodeMap(Int32) = NodeMap(Int32).new
   # The same for the first statement holding a read or assignment the closured hints name (closured_settle_index).
   getter closured_settle_from : NodeMap(Int32) = NodeMap(Int32).new
   property def_nil_resets : NodeMap(Set(String))
@@ -3212,6 +3226,13 @@ pub class MainVisitor < TypeNodeHost
     hints = ClosuredHints.active
     return nil if hints.empty?
     if key = ClosuredHints.key(node, node.name)
+      # A read inside a `defer` cleanup's proc is hinted by its own key, the scope's inline copy of the cleanup by the
+      # plain one (ClosuredHints.cleanup_key).
+      if (literal = @literal_def) && literal.iyi_defer?
+        if found = hints.read_type(ClosuredHints.cleanup_key(key), flow, @program)
+          return found
+        end
+      end
       return hints.read_type(key, flow, @program)
     end
     nil
@@ -4166,7 +4187,7 @@ pub class MainVisitor < TypeNodeHost
         # A pass that settled but took an instance its clone was last typed for with another entry of its block's flow
         # (held_variant) left the clone that typing's node types: it is typed again, each call typing a clone of its own.
         retype_stale = !widened && !closured_widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark
-        if ((widened || closured_widened) && !settled_refusal && pass.passes < 32) || retype_stale
+        if ((widened || closured_widened) && !settled_refusal && pass.passes < (@declared_settle_limit[node]? || SETTLE_PASSES)) || retype_stale
           # The pass is thrown away with what it added to storage, returns, breaks and nexts. The instances it typed
           # are kept, so a callee is typed once: the next pass's call reuses one typed with a block when the block's
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
@@ -4210,9 +4231,9 @@ pub class MainVisitor < TypeNodeHost
           @speculation.settle_keys.clear
         end
         if widened && !settled_refusal
-          refuse(widened.node, "the types of the locals declared from here did not settle after 32 passes")
+          refuse(widened.node, "the types of the locals declared from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
         elsif closured_widened
-          refuse(node, "the types of the mutably closured locals read from here did not settle after 32 passes")
+          refuse(node, "the types of the mutably closured locals read from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
         elsif @speculation.depth == 0
           if !@total && @refusals.size > pass.refusal_mark
             reason = @refusals[pass.refusal_mark].reason
@@ -4234,7 +4255,26 @@ pub class MainVisitor < TypeNodeHost
         unforeseen_to = settled.log_mark
       end
       if unforeseen = declared_widened(log_mark, unforeseen_to)
-        refuse(unforeseen.node, "local '#{unforeseen.node.as(TypeDeclaration).var.as(Var).name}' is read as #{unforeseen.flow.as(Type).full_name} before a write the port met only while typing widens it to #{unforeseen.assigned.as(Type).full_name} (hosted types the reads its declaration reaches with every value written to it), not ported")
+        # The next typing settles the statements from this declaration (declared_settle_index), as for a write the
+        # list's text shows; a declaration it already settled from, widened still, stays refused.
+        unforeseen_var = unforeseen.node.as(TypeDeclaration).var.as(Var)
+        noted = false
+        if key = ClosuredHints.key(unforeseen_var, unforeseen_var.name)
+          unless ClosuredHints.active.declared.has_key?(key)
+            ClosuredHints.found.declared[key] = true
+            noted = true
+          end
+        end
+        message = "local '#{unforeseen_var.name}' is read as #{unforeseen.flow.as(Type).full_name} before a write the port met only while typing widens it to #{unforeseen.assigned.as(Type).full_name} (hosted types the reads its declaration reaches with every value written to it), not ported"
+        if noted && ClosuredHints.retries? && @speculation.depth == 0 && @dead_depth == 0
+          # Not raised: the program is typed again with this declaration settled (Compiler#compile), and the
+          # first typing's refusal is what stands only when that does not help.
+          record_refusal(unforeseen.node, message)
+          @deferred_refusal = message if @deferred_refusal.nil?
+          @untyped_reasons[unforeseen.node] = message
+        else
+          refuse(unforeseen.node, message)
+        end
       end
       if dead_here
         @dead_depth = @dead_depth - 1
@@ -4281,16 +4321,19 @@ pub class MainVisitor < TypeNodeHost
       return cached
     end
     found = -1
+    declared = 0
     written = Set(String).new
     j = node.expressions.size - 1
     while j >= 0
       scan = DeclaredWrites.new
       node.expressions[j].accept(scan)
+      declared += scan.declared.size
       scan.written.each { |name| written.add(name) }
-      found = j if scan.declared.any? { |name| written.includes?(name) }
+      found = j if scan.unforeseen || scan.declared.any? { |name| written.includes?(name) }
       j = j - 1
     end
     @declared_settle_from[node] = found
+    @declared_settle_limit[node] = SETTLE_PASSES + declared
     found
   end
 
@@ -12769,7 +12812,7 @@ class ClosuredHintScan < Visitor
     if node.is_a?(Var)
       name = node.as(Var).name
       if key = ClosuredHints.key(node, name)
-        @found = true if @hints.reads.has_key?(key) || @hints.assigns.has_key?(key)
+        @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key)) || @hints.assigns.has_key?(key)
       end
     end
     true

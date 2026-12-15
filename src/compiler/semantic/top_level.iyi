@@ -3392,6 +3392,10 @@ pub class DeriveType
     return nil unless kind.is_a?(AnnotationType)
     mine = made_type
     return [] of Annotation if mine.nil?
+    # A generic instance carries its generic's annotations (hosted GenericInstanceType delegates them).
+    if generic = mine.generic_base
+      mine = generic
+    end
     if carried = mine.as(Type).annotations
       if values = carried[kind.as(AnnotationType)]?
         return values
@@ -3580,6 +3584,11 @@ pub class SemanticProgram < NonGenericModuleType
       end
     end
     [] of Annotation
+  end
+
+  # What record_ivar_annotations kept for *owner*'s own variable *name* (empty when none).
+  def ivar_annotations_of_type(owner : Type, name : String) : Array(Annotation)
+    @ivar_annotations["#{owner.object_id} #{name}"]? || ([] of Annotation)
   end
 
   # The explicit instance variables the top-level passes declared, for `resolve_declared_types`.
@@ -6571,6 +6580,13 @@ pub class TopLevelVisitor < Visitor
     if vis = node.visibility
       type.visibility = vis
     end
+    # Hosted visit(ModuleDef) takes the annotations written before the module (process_annotations), as a class does.
+    @pending_annotations.each do |ann|
+      if kind = annotation_type_of?(ann)
+        type.add_annotation(kind, ann)
+      end
+    end
+    @pending_annotations = [] of Annotation
 
     old_type = @current_type
     @current_type = type
@@ -8400,6 +8416,13 @@ pub class TopLevelVisitor < Visitor
       if loc = node.location
         kind.add_location(loc)
       end
+      if vis = node.visibility
+        kind.visibility = vis
+      end
+      record_export(scope, name, node.visibility)
+      if iyi_unexported?(scope, node.visibility)
+        kind.visibility = Visibility::Private
+      end
       scope.add_type(name, kind)
     end
     false
@@ -8825,6 +8848,9 @@ pub class TopLevelVisitor < Visitor
     end
     # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
     # read here, for the macro calls in it.
+    if node.target.is_a?(InstanceVar) && !@pending_annotations.empty?
+      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations))
+    end
     declare_local(node.target)
     accept_nested(node.value) unless node.target.is_a?(Path)
     if node.target.is_a?(Path)

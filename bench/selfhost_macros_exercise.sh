@@ -1872,8 +1872,8 @@ prove_mutation "type constants lose their declared names" "$METHODS" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "instance variables lose their names" "$METHODS" \
-  "MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value)" \
-  "MetaMacroVar.new(\"wrong\", variable.type_name, variable.annotations, variable.default_value)" \
+  "MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value, variable.certain)" \
+  "MetaMacroVar.new(\"wrong\", variable.type_name, variable.annotations, variable.default_value, variable.certain)" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

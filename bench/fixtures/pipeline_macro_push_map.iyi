@@ -1,0 +1,8 @@
+# Hosted's `map` walks a snapshot and the port reads the array live, so a `<<` inside its block is refused by name.
+macro grow
+  {% items = [1, 2] %}
+  {% mapped = items.map { |x| items << x + 10 if items.size < 6; x } %}
+  puts({{ items.stringify }}, {{ mapped.stringify }})
+end
+
+grow

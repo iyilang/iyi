@@ -1,5 +1,6 @@
 module compiler/macros/methods
 
+import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/parser::{Parser}
@@ -14,6 +15,23 @@ pub class MacroMethods
   # A hosted method refusal (`undefined method 'size' ...`), read once by the
   # interpreter. Nil when the method is simply not ported.
   @@method_error : String? = nil
+  # Where the macro site being expanded is written, set only for a site in top-level code (not a def body), whose
+  # `{{ }}` hosted expands in source order: a type's defs or annotations written after it are not yet there for
+  # hosted (see declared_after_site?). Nil for every other expansion.
+  @@site : Location? = nil
+
+  def self.site=(value : Location?) : Location?
+    @@site = value
+  end
+
+  # Whether a declaration at *at* comes after the site in the same file (or has no place), so hosted, which reads the
+  # type where the site stands, would not have seen it.
+  def self.declared_after_site?(at : Location?) : Bool
+    site = @@site
+    return false if site.nil?
+    return true if at.nil?
+    at.filename == site.filename && at.expanded_line > site.expanded_line
+  end
 
   def self.refuse(message : String) : Nil
     @@method_error = message
@@ -566,6 +584,10 @@ pub class MacroMethods
 
     # Hosted MetaMacroVar#interpret `annotation` (methods.cr:1593-1596): the annotations written before the
     # variable's declaration.
+    if rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain && (method == "annotation" || method == "default_value" || method == "has_default_value?")
+      return refuse("MetaMacroVar##{method} on #{rec.as(MetaMacroVar).name}: a variable of a generic instance, or one a module or a generic ancestor also declares, is not ported")
+    end
+
     if rec.is_a?(MetaMacroVar) && method == "annotation"
       return keyed_annotation(rec.as(MetaMacroVar).annotations, "MetaMacroVar", method, args, named_args, block)
     end
@@ -618,6 +640,11 @@ pub class MacroMethods
         if (known = tn.facts) && (query = known.annotation_of) && args[0].is_a?(TypeNode)
           if (wanted_type = args[0].as(TypeNode).facts) && wanted_type.type_key != 0_u64
             if carried = query.call(wanted_type.type_key)
+              carried.each do |written|
+                if declared_after_site?(written.location)
+                  return refuse("TypeNode#annotation on #{tn.name}: an annotation is written after this top-level site, which hosted expands before it and the port after (not ported)")
+                end
+              end
               return carried.last? || NilLiteral.new
             end
           end
@@ -656,7 +683,12 @@ pub class MacroMethods
         end
         if (lookup = facts.methods_lookup) && method == "methods" && args.empty?
           methods = [] of ASTNode
-          lookup.call.each { |item| methods << item }
+          lookup.call.each do |item|
+            if declared_after_site?(item.location)
+              return refuse("TypeNode#methods on #{tn.name}: a def is written after this top-level site, which hosted expands before it and the port after (not ported)")
+            end
+            methods << item
+          end
           return ArrayLiteral.new(methods)
         end
         if facts.constants_known && method == "constants" && args.empty?
@@ -682,7 +714,7 @@ pub class MacroMethods
         if facts.instance_vars_known && method == "instance_vars" && args.empty?
           variables = [] of ASTNode
           facts.instance_vars.each do |variable|
-            variables << MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value)
+            variables << MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value, variable.certain)
           end
           return ArrayLiteral.new(variables)
         end
@@ -1237,6 +1269,10 @@ pub class MacroMethods
         return nil unless plain_args?("Annotation", method, args, named_args, block, 1, 1)
         written_arg = args[0]
         if written_arg.is_a?(NumberLiteral)
+          number = written_arg.as(NumberLiteral)
+          if float_kind?(number.kind) || number.value.size > 9
+            return refuse("Annotation#[] with the index #{number.value}: only a small integer index is ported (hosted truncates a float and fails on a huge one differently)")
+          end
           written_index = eval_int(written_arg).to_i32
           written_index = written.args.size + written_index if written_index < 0
           return written.args[written_index] if written_index >= 0 && written_index < written.args.size

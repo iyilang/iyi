@@ -2057,6 +2057,31 @@ closure_run_refusal_check() {
   cat "$WORK/$1.runcheck.mutant.err" >&2
   return "$rc"
 }
+# refused_with TOOL FIXTURE WORDS: 0 when TOOL refuses the fixture (no executable, no BUG:) with WORDS in its output while
+# the hosted compiler builds it, 1 when it builds it or refuses otherwise, 2 when hosted does not build it.
+refused_with() {
+  local tool="$1" fixture="$2" words="$3" out="$WORK/$2.rw$EXE" rc=0 target=()
+  [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
+  rm -f "$out"
+  if [ ! -x "$WORK/$fixture.rw.hosted$EXE" ] &&
+     ! "$IYI" build -o "$WORK_NATIVE/$fixture.rw.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.rw.hosted.log" 2>&1; then
+    echo "  INVALID: the hosted compiler does not build $fixture" >&2
+    return 2
+  fi
+  "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$(native_path "$out")" --pipeline typed --prelude \
+    ${target[@]+"${target[@]}"} > "$WORK/$fixture.rw.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] && [ ! -f "$out" ] && ! grep -q 'BUG:' "$WORK/$fixture.rw.log" && grep -Fq -- "$words" "$WORK/$fixture.rw.log"; then
+    return 0
+  fi
+  echo "  $fixture: not refused with: $words" >&2
+  head -4 "$WORK/$fixture.rw.log" >&2
+  return 1
+}
+# refused_mutation FIXTURE WORDS: refused_with for a tool built from the mutated tree.
+refused_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/refused_tool" || return 2
+  refused_with "$WORK/refused_tool$EXE" "$1" "$2"
+}
 # closure_run_env_mutation_check FIXTURE: as closure_run_mutation_check for a mutant that refuses the fixture's `env`
 # call by name (`cannot determine the package of this compile-time macro`), which is what shows the fix is read.
 closure_run_env_mutation_check() {
@@ -2206,6 +2231,22 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "an annotation imported through an alias is no annotation type" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        found = target if target.is_a?(AnnotationType)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
+  prove_mutation "a variable's default value is read from its own class only" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'found = entry.value if entry.name == name && entry.owner.object_id == link.object_id' \
+    'found = entry.value if entry.name == name && entry.owner.object_id == owner.object_id' -- \
+    closure_run_mutation_check pipeline_macro_annotations || status=1
+  prove_mutation "a module keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        type.add_annotation(kind, ann)' '        nil' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
+  prove_mutation "a generic instance does not delegate its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      mine = generic' '      nil' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
+  prove_mutation "an assigned variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations))' '      nil' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
+  prove_mutation "an empty named tuple prints as braces" "$REPO/src/compiler/syntax/ast.iyi" \
+    '      sb << "::NamedTuple.new"' '      sb << "{}"' -- \
+    closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "an annotation the program declares makes no type" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      scope.add_type(name, kind)' '      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
@@ -2229,9 +2270,51 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a skip_file keeps the statements after its call" "$REPO/src/compiler/semantic/top_level.iyi" \
     '          node.expressions = node.expressions[0, i]' '          nil' -- \
-    closure_run_mutation_check pipeline_macro_call_skip || status=1
+    closure_run_refusal_check pipeline_macro_call_skip || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_call_skip's run check needs a host that runs the programs it builds"
+fi
+
+# What the port cannot match to hosted is refused by name, never run differently (pipeline_macro_push_*, _methods_later,
+# _ivar_generic; hosted builds each): `<<` on an array a `for` or `map` is walking (hosted's `for` visits what is appended,
+# its `map` does not), on a constant's array (hosted runs a top-level site in source order), `methods` of a type with a
+# def after the site, and a generic instance's variable defaults and annotations.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  RW_ROWS=(
+    "pipeline_macro_push_for|on a collection a loop or block is walking"
+    "pipeline_macro_push_map|on a collection a loop or block is walking"
+    "pipeline_macro_push_const|on the value of a constant"
+    "pipeline_macro_methods_later|a def is written after this top-level site"
+    "pipeline_macro_ivar_generic|a variable of a generic instance"
+  )
+  rw_ok=1
+  for row in "${RW_ROWS[@]}"; do
+    if refused_with "$WORK/tool$EXE" "${row%%|*}" "${row#*|}"; then
+      echo "  ${row%%|*} is refused by name"
+    else
+      echo "  FAIL: ${row%%|*} is not refused by name"
+      rw_ok=0; status=1
+    fi
+  done
+  if [ "$rw_ok" -eq 1 ]; then
+    prove_mutation "a loop's array may take a push" "$REPO/src/compiler/macros/interpreter.iyi" \
+      '    if @iterating.has_key?(receiver.object_id)' '    if false' -- \
+      refused_mutation pipeline_macro_push_for "on a collection a loop or block is walking" || status=1
+    prove_mutation "a walk marks no array" "$REPO/src/compiler/macros/interpreter.iyi" \
+      '      @iterating[node.object_id] = (@iterating[node.object_id]? || 0) + 1' '      nil' -- \
+      refused_mutation pipeline_macro_push_map "on a collection a loop or block is walking" || status=1
+    prove_mutation "a constant's array is not shared" "$REPO/src/compiler/macros/interpreter.iyi" \
+      '          mark_shared(constant)' '          nil' -- \
+      refused_mutation pipeline_macro_push_const "on the value of a constant" || status=1
+    prove_mutation "a def after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
+      '            if declared_after_site?(item.location)' '            if false' -- \
+      refused_mutation pipeline_macro_methods_later "a def is written after this top-level site" || status=1
+    prove_mutation "an uncertain variable answers its default value" "$REPO/src/compiler/macros/methods.iyi" \
+      'rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain &&' 'rec.is_a?(MetaMacroVar) && false &&' -- \
+      refused_mutation pipeline_macro_ivar_generic "a variable of a generic instance" || status=1
+  fi
+else
+  host_limited "selfhost_pipeline: the macro refusals' checks need a host that runs the programs they build"
 fi
 
 # `env` in a macro written in the compiling package (pipeline_macro_env; hosted macros/methods.cr:174-243): nil for a

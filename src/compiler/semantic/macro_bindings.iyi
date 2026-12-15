@@ -2,9 +2,9 @@ module compiler/semantic/macro_bindings
 
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroTypeFacts}
-import compiler/semantic/top_level::{EnumType, GenericClassType, GenericModuleType, MacroTypeKeys, MetaclassType, ModuleType, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, EnumType, MetaTypeVar, GenericClassType, GenericModuleType, MacroTypeKeys, MetaclassType, ModuleType, Type, UnionType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, TupleInstanceType, TypeQueries}
-import compiler/syntax/ast::{Def}
+import compiler/syntax/ast::{ASTNode, Annotation, Def}
 
 # The type parameters an inline macro site sees in the def being typed, as the
 # macro engine names them (interpreter.iyi MacroFreeBinding). Hosted
@@ -14,6 +14,14 @@ import compiler/syntax/ast::{Def}
 # `T` of a union) is a literal of type nodes when it is bound to a tuple, a named
 # tuple or a union (hosted produce_tuple, 571-601); every other binding is the
 # type's node.
+pub class IvarInitial
+  getter value : ASTNode?
+  getter certain : Bool
+
+  def initialize(@value : ASTNode?, @certain : Bool)
+  end
+end
+
 pub class MacroBindings
   # Hosted methods.cr:2508-2526 and 2618-2640: instance variables and
   # enum constants keep the order in which the owning type records them.
@@ -45,8 +53,9 @@ pub class MacroBindings
       collect_ancestors(owner.as(ModuleType), facts)
       facts.instance_vars_known = true
       owner.as(ModuleType).all_instance_vars.each do |name, var|
+        initial = initializer_of(owner, name, var)
         var_type = var.type?
-        facts.instance_vars << MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.to_s : nil, owner.program.ivar_annotations_of(var, name, nil), var.initializer)
+        facts.instance_vars << MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.to_s : nil, written_annotations(owner, var, name), initial.value, initial.certain)
       end
     elsif owner.is_a?(GenericClassInstanceType)
       generic = owner.as(GenericClassInstanceType)
@@ -66,10 +75,68 @@ pub class MacroBindings
       facts.instance_vars_known = true
       owner.as(GenericClassInstanceType).all_instance_vars.each do |name, var|
         var_type = var.type?
-        facts.instance_vars << MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.to_s : nil, owner.program.ivar_annotations_of(var, name, generic.generic_type), var.initializer)
+        facts.instance_vars << MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.to_s : nil, owner.program.ivar_annotations_of(var, name, generic.generic_type), nil, false)
       end
     end
     facts
+  end
+
+  # What hosted `get_instance_var_initializer(name)` answers for a variable of *owner* (the type `@type` names): the
+  # last value written for it in the most derived class of the superclass chain that writes one, typed
+  # (`@x : T = v`) or not (`@x = v`). *certain* is false when the port cannot tell: a generic instance in the chain,
+  # a variable declared by a generic type, or a value a module or another parent also writes.
+  def self.initializer_of(owner : Type, name : String, var : MetaTypeVar) : IvarInitial
+    program = owner.program
+    chain = [] of Type
+    current : Type? = owner
+    while step = current
+      chain << step
+      if step.is_a?(ClassType)
+        current = step.as(ClassType).superclass
+      else
+        current = nil
+      end
+    end
+    found : ASTNode? = nil
+    certain = true
+    declared = var.owner
+    if declared.is_a?(GenericClassInstanceType) || declared.is_a?(GenericClassType)
+      certain = false
+    end
+    entries = program.instance_var_initializers
+    chain.each do |link|
+      certain = false if link.is_a?(GenericClassInstanceType) || link.is_a?(GenericClassType)
+      if found.nil?
+        entries.each do |entry|
+          found = entry.value if entry.name == name && entry.owner.object_id == link.object_id
+        end
+      end
+      # A module the class includes that also writes a value: hosted's order among them is not ported.
+      if link.is_a?(ModuleType)
+        link.as(ModuleType).parents.each do |parent|
+          next if chain.any? { |other| other.object_id == parent.object_id }
+          entries.each do |entry|
+            certain = false if entry.name == name && entry.owner.object_id == parent.object_id
+          end
+        end
+      end
+    end
+    IvarInitial.new(found, certain)
+  end
+
+  # The annotations written before a variable's declaration: where its own type recorded them, else (a variable the
+  # port guessed from an assignment has no owner) where the most derived class of *owner*'s chain that wrote it did.
+  def self.written_annotations(owner : Type, var : MetaTypeVar, name : String) : Array(Annotation)
+    program = owner.program
+    found = program.ivar_annotations_of(var, name, nil)
+    return found unless found.empty?
+    current : Type? = owner
+    while step = current
+      found = program.ivar_annotations_of_type(step, name)
+      return found unless found.empty?
+      current = step.is_a?(ClassType) ? step.as(ClassType).superclass : nil
+    end
+    found
   end
 
   def self.collect_methods(owner : ModuleType, methods : Array(Def)) : Nil

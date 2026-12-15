@@ -107,3 +107,41 @@ end
 puts({{ B.annotation(Tag)[0] }})
 puts({{ B.annotation(Tag) ? "B tagged" : "B untagged" }})
 B.new.report
+
+# A variable's default value is the most derived class's (`@y = 20` over the parent's `@y : Int32 = 2`), a variable
+# written without a type has one and its annotations too, a module and a generic class carry their annotations (a
+# generic instance delegates to its generic).
+class Pa
+  @x : Int32 = 1
+  @y : Int32 = 2
+end
+
+class Ch < Pa
+  @y = 20
+  @g = 7
+  @[Experimental("h-note")]
+  @h = 8
+
+  def facts : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ "#{v.name} #{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+    puts({{ @type.instance_vars.find { |v| v.name.stringify == "h" }.annotation(Experimental)[0] }})
+  end
+end
+
+@[Experimental("module-note")]
+module Md
+end
+
+@[Experimental("generic-note")]
+class Hg(T)
+  def note : Nil
+    puts({{ @type.annotation(Experimental)[0] }})
+  end
+end
+
+Ch.new.facts
+puts({{ Md.annotation(Experimental)[0] }})
+Hg(Int32).new.note
+puts({{ A.annotation(Experimental).named_args.stringify }})

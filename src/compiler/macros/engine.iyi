@@ -163,10 +163,11 @@ pub class MacroEngine
   # variables of the def the site is written in (hosted macros.cr 143-147:
   # expand_macro(node, scope, path_lookup, free_vars, a_def)). None at the top
   # level and in a type body. `top_level_names` answers `@top_level.has_constant?`.
-  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil) : MacroReport
+  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil, top_site : Bool = false) : MacroReport
     interp = MacroInterpreter.new(nil, flags, scope_name, host_flags_now, path_lookup)
     interp.confinement = @confinement
     interp.macro_file = MacroEngine.file_of(site.location)
+    interp.top_site = top_site
     interp.type_facts = facts
     interp.top_level_names = top_level_names
     if bound = bindings
@@ -228,9 +229,9 @@ pub class MacroEngine
       site_line = loc.expanded_line
       site_column = loc.column_number
     end
-    # Hosted ends the body that holds the call at a `skip_file` in its expansion: top_level_visitor.cr
-    # visit(Expressions) drops the call's statement and every statement after it. The port does not, so the call is
-    # refused by name rather than expanded to what it wrote before the skip with the rest of the body kept.
+    # Hosted ends the body that holds the call at a `skip_file` in its expansion (top_level_visitor.cr
+    # visit(Expressions)). The declarations pass does that for a call written as a statement (the failure's `skipped`);
+    # a caller that cannot end the body refuses the call with this sentence.
     if rep.skipped
       skip = MacroFailure.new("can't expand the call of macro '#{a_macro.name}' at #{file}:#{site_line}:#{site_column}: its expansion runs skip_file, which ends the body that holds the call in hosted, and the port does not end a body at a macro call", site_line, site_column)
       skip.skipped = true

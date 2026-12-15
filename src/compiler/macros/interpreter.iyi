@@ -76,6 +76,8 @@ pub class MacroInterpreter
   # The file the expanding macro was written in: its definition's file, or for
   # top-level macro code the file itself. "" when the file is unknown.
   property macro_file : String = ""
+  # A site in top-level code, not a def body (see MacroMethods.site).
+  property top_site : Bool = false
   @path_lookup : Proc(Path, ASTNode?)?
   property host_flags : Array(String)? = nil
 
@@ -99,6 +101,8 @@ pub class MacroInterpreter
     end
     @free_bindings = Hash(String, MacroFreeBinding).new
     @unread_ends = Set(UInt64).new
+    @iterating = Hash(UInt64, Int32).new
+    @shared = Set(UInt64).new
   end
 
   def host_flags_now : Array(String)
@@ -161,6 +165,59 @@ pub class MacroInterpreter
   # number with a number, a string or identifier with either; anything else "can't compare"). The order is
   # Crystal's stable Slice.merge_sort! (sort_merge below), comparison for comparison, so a pair that cannot
   # be compared is the one hosted names.
+  # The array and tuple literals a `for`, `map`, `any?`, `find` or `sort_by` is walking now. Hosted's `for` visits
+  # what the body appends and its `map` walks a snapshot, and the port does the opposite, so `<<` and `push` on a
+  # literal under a walk are refused by name (refuse_push).
+  def begin_walk(node : ASTNode) : Nil
+    if node.is_a?(ArrayLiteral) || node.is_a?(TupleLiteral)
+      @iterating[node.object_id] = (@iterating[node.object_id]? || 0) + 1
+    end
+    nil
+  end
+
+  def end_walk(node : ASTNode) : Nil
+    if node.is_a?(ArrayLiteral) || node.is_a?(TupleLiteral)
+      left = (@iterating[node.object_id]? || 1) - 1
+      if left <= 0
+        @iterating.delete(node.object_id)
+      else
+        @iterating[node.object_id] = left
+      end
+    end
+    nil
+  end
+
+  # A constant's array or tuple literal (and the ones inside it): hosted runs a `<<` on it where the site is reached,
+  # in source order, and the port expands a top-level expression's `{{ }}` after the later top-level sites.
+  def mark_shared(node : ASTNode) : Nil
+    if node.is_a?(ArrayLiteral)
+      return nil if @shared.includes?(node.object_id)
+      @shared.add(node.object_id)
+      node.as(ArrayLiteral).elements.each { |element| mark_shared(element) }
+    elsif node.is_a?(TupleLiteral)
+      return nil if @shared.includes?(node.object_id)
+      @shared.add(node.object_id)
+      node.as(TupleLiteral).elements.each { |element| mark_shared(element) }
+    end
+    nil
+  end
+
+  # Whether `<<` or `push` on *receiver* is one the port cannot match to hosted; the refusal is recorded at *call*.
+  def refuse_push(receiver : ASTNode, call : Call) : Bool
+    return false unless call.name == "<<" || call.name == "push"
+    return false unless receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral)
+    class_name = MacroMethods.node_class_name(receiver)
+    if @iterating.has_key?(receiver.object_id)
+      fail_at(call, "macro method '#{class_name}##{call.name}' on a collection a loop or block is walking is not ported: hosted's `for` visits what is appended and its `map` does not")
+      return true
+    end
+    if @shared.includes?(receiver.object_id)
+      fail_at(call, "macro method '#{class_name}##{call.name}' on the value of a constant is not ported: hosted runs it where the site is reached, in source order")
+      return true
+    end
+    false
+  end
+
   def sort_by_call(receiver : ASTNode, call : Call) : ASTNode
     class_name = MacroMethods.node_class_name(receiver)
     # Hosted evaluates the arguments before it checks them (interpreter.cr visit(Call)).
@@ -943,6 +1000,11 @@ pub class MacroInterpreter
         @skipped = true
         return Nop.new
       end
+      # `env` with no argument is a call of the macro method with none (hosted interpret_check_args_toplevel).
+      if v.name == "env"
+        fail_at(v, "wrong number of arguments for macro '::env' (given 0, expected 1)")
+        return Nop.new
+      end
       fail_at(v, "undefined macro variable '#{v.name}'")
       return Nop.new
     end
@@ -963,6 +1025,7 @@ pub class MacroInterpreter
       end
       if lookup = @path_lookup
         if constant = lookup.call(path)
+          mark_shared(constant)
           return constant
         end
       end
@@ -1092,18 +1155,28 @@ pub class MacroInterpreter
         return Nop.new
       end
       if cl.name == "find" && receiver.is_a?(ArrayLiteral) && cl.block
-        return find_in_array(receiver.as(ArrayLiteral), cl.block.as(Block))
+        begin_walk(receiver)
+        found = find_in_array(receiver.as(ArrayLiteral), cl.block.as(Block))
+        end_walk(receiver)
+        return found
       end
       if (cl.name == "map" || cl.name == "any?") && cl.args.empty? && cl.named_args.nil?
         if block = cl.block
           if receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral) || (cl.name == "map" && receiver.is_a?(RangeLiteral))
-            return collection_call(receiver, cl, block)
+            begin_walk(receiver)
+            walked = collection_call(receiver, cl, block)
+            end_walk(receiver)
+            return walked
           end
         end
       end
       if cl.name == "sort_by" && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral))
-        return sort_by_call(receiver, cl)
+        begin_walk(receiver)
+        sorted = sort_by_call(receiver, cl)
+        end_walk(receiver)
+        return sorted
       end
+      return Nop.new if refuse_push(receiver, cl)
       eval_args = cl.args.map { |a| evaluate(a) }
       eval_named : Hash(String, ASTNode)? = nil
       if named = cl.named_args
@@ -1113,7 +1186,10 @@ pub class MacroInterpreter
         end
         eval_named = values
       end
-      if value = MacroMethods.interpret_method(@flags, receiver, cl.name, eval_args, eval_named, cl.block)
+      MacroMethods.site = @top_site ? cl.location : nil
+      value = MacroMethods.interpret_method(@flags, receiver, cl.name, eval_args, eval_named, cl.block)
+      MacroMethods.site = nil
+      if value
         return value
       end
       if err = MacroMethods.take_error
@@ -1394,7 +1470,13 @@ pub class MacroInterpreter
     if halted?
       return Nop.new
     end
+    begin_walk(exp_val)
+    walked = interpret_for_over(mf, exp_val)
+    end_walk(exp_val)
+    walked
+  end
 
+  def interpret_for_over(mf : MacroFor, exp_val : ASTNode) : ASTNode
     firsts = [] of ASTNode
     seconds = [] of ASTNode
     thirds = [] of ASTNode

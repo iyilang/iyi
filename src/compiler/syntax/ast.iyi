@@ -1042,6 +1042,11 @@ pub class NamedTupleLiteral < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    # Hosted's printer writes an empty named tuple literal as a call (ToSVisitor visit(NamedTupleLiteral)).
+    if @entries.empty?
+      sb << "::NamedTuple.new"
+      return
+    end
     sb << "{"
     i = 0
     while i < @entries.size

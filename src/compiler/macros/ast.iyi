@@ -50,8 +50,9 @@ pub class MetaMacroVar < ASTNode
   getter type_name : String?
   getter annotations : Array(Annotation)
   getter default_value : ASTNode?
+  getter certain : Bool
 
-  def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil)
+  def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil, @certain : Bool = true)
   end
 
   def to_macro_id : String
@@ -63,7 +64,7 @@ pub class MetaMacroVar < ASTNode
   end
 
   def clone_without_location : self
-    MetaMacroVar.new(@name, @type_name, @annotations, @default_value)
+    MetaMacroVar.new(@name, @type_name, @annotations, @default_value, @certain)
   end
 end
 

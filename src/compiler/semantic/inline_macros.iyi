@@ -111,7 +111,7 @@ end
 # writes reads the def's locals, and normalized in that def (macros.cr:197 `current_def:`), so a bare
 # `super` or `previous_def` it writes passes the def's parameters on.
 pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, in_def : Def? = nil) : ASTNode?
-  report = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags).site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names)
+  report = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags).site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names, in_def.nil?)
   first = report.sites.first
   kind = first.kind
   line = first.line

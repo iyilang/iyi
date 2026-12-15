@@ -130,6 +130,19 @@ pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), w
   answer
 end
 
+# The line of a failed link's output that says why: the linker's first error (an undefined or a multiply defined
+# symbol, a library it cannot find, or the driver's own `error:`), not a warning that precedes it (GNU ld warns of an
+# object with no `.note.GNU-stack` section before every error). The first line when none names an error.
+def link_failure_line(detail : String) : String
+  lines = detail.split('\n')
+  lines.each do |line|
+    if line.includes?("undefined reference") || line.includes?("multiple definition") || line.includes?("cannot find") || line.includes?("error:")
+      return line.strip
+    end
+  end
+  lines.empty? ? "" : lines[0]
+end
+
 def libc_link_answer(cc : String, ran : ProcessResult | ProcessError | Cancelled, output : String, why : String) : LinkedImage | String
   if ran.is_a?(ProcessError)
     return "#{why}, so it links libc with the C compiler #{cc}, which could not be started (set CC to one)"
@@ -141,9 +154,7 @@ def libc_link_answer(cc : String, ran : ProcessResult | ProcessError | Cancelled
   unless result.success?
     detail = result.stderr.strip
     detail = result.stdout.strip if detail.empty?
-    lines = detail.split('\n')
-    first = lines.empty? ? "" : lines[0]
-    return "#{why}, so it links libc with #{cc}, which failed (exit #{result.exit_code}): #{first}"
+    return "#{why}, so it links libc with #{cc}, which failed (exit #{result.exit_code}): #{link_failure_line(detail)}"
   end
   text = File.read(output)
   bytes = Slice(UInt8).new(text.bytesize)

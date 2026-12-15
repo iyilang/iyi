@@ -11,7 +11,7 @@ import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
-import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionMetaclassType, UnionType, UnresolvedType}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType, UnresolvedType}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{LibFun, LibType}
@@ -2201,12 +2201,6 @@ pub class MainVisitor < TypeNodeHost
     owner.parents.any? { |parent| type_has_def?(parent, name, seen) }
   end
 
-  # Whether *type* is a union's metaclass or a union holding one.
-  def union_metaclass_in?(type : Type) : Bool
-    return true if type.is_a?(UnionMetaclassType)
-    type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) }
-  end
-
   # iyi: `x.is_a?(T)` and `x.nil?` are Bool and record a SimpleTypeFilter
   # when the enclosing condition requests type filters (hosted main_visitor.cr 2251-2284).
   def visit(node : IsA) : Bool
@@ -2222,13 +2216,6 @@ pub class MainVisitor < TypeNodeHost
     node.const.accept(self)
     @needs_type_filters = saved_ntf
     @in_type_args = @in_type_args - 1
-    # Hosted's union metaclass is a GenericClassInstanceMetaclassType, not a Class: `typeof(x).is_a?(Class)` and
-    # `when Class` are false there, where the port's metaclass is a Class. That test is refused by name; the others
-    # (`Int32.class`, `Union.class`, `Object`) answer as hosted's.
-    if (tested = type_of?(node.obj)) && union_metaclass_in?(tested.as(Type)) &&
-       (target = child_type(node.const)) && TypeQueries.class_itself?(target.as(Type))
-      return refuse(node, "is_a?(Class) on a union's metaclass #{tested.as(Type).full_name} is not ported (hosted GenericClassInstanceMetaclassType is not a Class)")
-    end
     set_type(node, @program.bool_type)
     @type_filters = nil
     if node.const.is_a?(Path)
@@ -3709,16 +3696,13 @@ pub class MainVisitor < TypeNodeHost
   # A type variable read where a type is named: inside a type argument the bound type itself; in an expression
   # (`T.new`, `T.to_s`, `T == x.class`) its metaclass, devirtualized, as hosted visit(Path) types every type there
   # (`check_type_in_type_args(type).devirtualize`, main_visitor.cr:249-261, 4131-4137): `T` bound to `Array(Int32)`
-  # is `Array(Int32).class`, and to `A+` it is `A.class`. A union's metaclass (hosted a
-  # GenericClassInstanceMetaclassType over the union) is not ported, so reading such a variable as a value is refused
-  # by name (lower/NEEDS.md). A bound type with no metaclass is refused when *strict*, else typed as itself.
+  # is `Array(Int32).class`, and to `A+` it is `A.class`; to a union it is the union's metaclass (hosted
+  # GenericClassInstanceMetaclassType over the union, UnionMetaclassType here). A bound type with no metaclass is
+  # refused when *strict*, else typed as itself.
   def type_var_read(node : Path, bound : Type, strict : Bool) : Bool
     if @in_type_args > 0
       set_type(node, bound)
       return false
-    end
-    if bound.is_a?(UnionType)
-      return refuse(node, "not ported: the type variable #{node} bound to the union #{bound.full_name} read as a value (hosted types it as the union's metaclass, a GenericClassInstanceMetaclassType over the union; see lower/NEEDS.md)")
     end
     meta = bound.is_a?(VirtualMetaclassType) ? bound.as(VirtualMetaclassType).metaclass.as(Type) : type_node_metaclass(bound)
     if meta

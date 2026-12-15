@@ -1252,7 +1252,7 @@ if ! super_check; then
   status=1
 else
   prove_mutation "virtual receivers skip subtype groups" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if receiver.is_a?(VirtualType)' '    if false' -- lower_calls_check "^no overload matches 'Answer\\+#code' with type $" lowcall_block_cached_writes src/compiler/semantic/main_visitor.iyi || status=1
+    '    if receiver.is_a?(VirtualType)' '    if false' -- lower_calls_check "^no overload matches 'Answer\\+#code'$" lowcall_block_cached_writes src/compiler/semantic/main_visitor.iyi || status=1
   prove_mutation "super uses dynamic scope instead of lexical owner" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      super_ancestors(owner, parents)' '      super_ancestors(self_base, parents)' -- super_check || status=1
   prove_mutation "super recursion key loses defining owner" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -1272,11 +1272,12 @@ else
   prove_mutation "super with an argument dispatch is not a dispatch" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if arms.matches.size > 1' '      if false' -- lower_calls_check "^expected argument #1 to 'Base#m' to be Int32, not \\(Int32 \\| String\\)\$" lowcall_super_argument_dispatch src/compiler/semantic/main_visitor.iyi || status=1
   # The dispatch arm is typed with the call's own self, whose def is the parent's: without it the def is typed for the
-  # ancestor it was found in.
+  # ancestor it was found in. The mutant sets that ancestor in the branch. Switching the branch off proves nothing:
+  # the arms are looked up with the call's self as their owner already (lookup_call_arms in the super lookup).
   prove_mutation "a super dispatch arm is typed with the ancestor, not the call's self" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if node.super?
-      ut = @scope.as(Type)' '    if false
-      ut = @scope.as(Type)' -- lower_calls_check || status=1
+      ut = @scope.as(Type)' '    if node.super?
+      ut = @super_lookups[node]' -- lower_calls_check || status=1
   # A super arm needs no comparison of the receiver's type id with the arm's owner (hosted codegen_dispatch, call.cr:473-475).
   prove_mutation "a super dispatch arm compares the receiver's type id" "$REPO/src/compiler/lower/call.iyi" \
     ' || node.super?

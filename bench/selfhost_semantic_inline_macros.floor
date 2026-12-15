@@ -41,6 +41,7 @@ src/compiler/backend/native.iyi 4
 src/compiler/codegen/codegen.iyi 309
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
+src/compiler/command/daemon.iyi@windows 96
 src/compiler/command/driver.iyi 263
 src/compiler/command/execute.iyi 15
 src/compiler/command/test_runner.iyi 24
@@ -129,17 +130,17 @@ src/compiler/lower/type_id.iyi 25
 src/compiler/lower/typer.iyi 46
 src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
-src/compiler/macros/ast.iyi 40
-src/compiler/macros/confinement.iyi 28
+src/compiler/macros/ast.iyi 38
+src/compiler/macros/confinement.iyi 25
 src/compiler/macros/engine.iyi 45
 src/compiler/macros/interpreter.iyi 114
 src/compiler/macros/interpreter.iyi@windows 115
 src/compiler/macros/macro_parser.iyi 31
-src/compiler/macros/methods.iyi 33
+src/compiler/macros/methods.iyi 32
 src/compiler/macros/site_scan.iyi 49
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
-src/compiler/macros/type_facts.iyi 49
+src/compiler/macros/type_facts.iyi 43
 src/compiler/native/aarch64/abi.iyi 2
 src/compiler/native/aarch64/asm.iyi 69
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
@@ -178,7 +179,7 @@ src/compiler/native/lower.iyi 44
 src/compiler/native/mir.iyi 234
 src/compiler/native/mir.iyi@darwin 318
 src/compiler/native/mir.iyi@linux 318
-src/compiler/native/mir.iyi@windows 259
+src/compiler/native/mir.iyi@windows 318
 src/compiler/native/mir_clean.iyi 4
 src/compiler/native/mir_const.iyi 7
 src/compiler/native/obj/coff.iyi 158
@@ -221,7 +222,8 @@ src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 10
 src/compiler/semantic/main_visitor.iyi 869
-src/compiler/semantic/match.iyi 72
+# file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
+src/compiler/semantic/match.iyi 69
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 32
@@ -233,13 +235,13 @@ src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 214
-src/compiler/semantic/top_level.iyi 1048
+src/compiler/semantic/top_level.iyi 1038
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 61
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1604
+src/compiler/syntax/ast.iyi 1600
 src/compiler/syntax/lexer.iyi 166
 src/compiler/syntax/parser.iyi 382
 src/compiler/syntax/token.iyi 289
@@ -311,6 +313,7 @@ src/iyi/string.iyi 76
 src/iyi/testing.iyi 18
 src/iyi/thread.iyi 93
 src/iyi/thread.iyi@linux 111
+src/iyi/thread.iyi@windows 88
 src/std/acme.iyi 146
 src/std/aead.iyi 104
 src/std/annotations.iyi 7
@@ -336,7 +339,7 @@ src/std/csv.iyi 72
 src/std/curve25519.iyi 123
 src/std/debug.iyi 21
 src/std/debug.iyi@linux 42
-src/std/debug.iyi@windows 49
+src/std/debug.iyi@windows 50
 src/std/deque.iyi 40
 src/std/derives.iyi 8
 src/std/digest.iyi 191
@@ -353,7 +356,7 @@ src/std/env.iyi 44
 src/std/errno.iyi 38
 src/std/file.iyi 223
 src/std/file.iyi@darwin 225
-src/std/file.iyi@windows 231
+src/std/file.iyi@windows 238
 src/std/file_utils.iyi 22
 src/std/fileserver.iyi 9
 src/std/float.iyi 323
@@ -372,7 +375,7 @@ src/std/ini.iyi 14
 src/std/int.iyi 2156
 src/std/io.iyi 147
 src/std/iterator.iyi 143
-src/std/json.iyi 298
+src/std/json.iyi 297
 src/std/kernel.iyi 10
 src/std/lazy.iyi 15
 src/std/levenshtein.iyi 21
@@ -421,6 +424,7 @@ src/std/shared_proc.iyi 7
 src/std/shlex.iyi 19
 src/std/signal.iyi 31
 src/std/signal.iyi@linux 27
+src/std/signal.iyi@windows 26
 src/std/slice.iyi 59
 src/std/smtp.iyi 59
 src/std/socket.iyi 240
@@ -434,12 +438,14 @@ src/std/string_scanner.iyi 36
 src/std/symbol.iyi 17
 src/std/system.iyi 14
 src/std/system.iyi@linux 17
+src/std/system.iyi@windows 13
 src/std/system_roots.iyi 28
 src/std/system_roots.iyi@darwin 57
 src/std/system_roots.iyi@windows 49
 src/std/tar.iyi 115
 src/std/term.iyi 63
 src/std/term.iyi@darwin 65
+src/std/term.iyi@windows 42
 src/std/text.iyi 102
 src/std/time.iyi 360
 src/std/time.iyi@darwin 362

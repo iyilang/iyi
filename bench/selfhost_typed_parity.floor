@@ -211,13 +211,13 @@ src/compiler/semantic/default_arguments.iyi 24
 src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 70
-src/compiler/semantic/instance_vars.iyi 111
+src/compiler/semantic/instance_vars.iyi 112
 src/compiler/semantic/late_instances.iyi 32
 src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
 # file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
 src/compiler/semantic/macro_bindings.iyi 23
-src/compiler/semantic/main_visitor.iyi 919
+src/compiler/semantic/main_visitor.iyi 924
 src/compiler/semantic/match.iyi 88
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45
@@ -237,7 +237,7 @@ src/compiler/semantic/unsafe_check.iyi 80
 src/compiler/stage1.iyi 8
 src/compiler/syntax/ast.iyi 1300
 src/compiler/syntax/lexer.iyi 204
-src/compiler/syntax/parser.iyi 351
+src/compiler/syntax/parser.iyi 355
 src/compiler/syntax/token.iyi 81
 src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342
@@ -246,7 +246,7 @@ src/compiler/tools/compile.iyi 15
 src/compiler/tools/compile_native.iyi 52
 src/compiler/tools/format.iyi 9
 # file shrank: the duplicate visit(Metaclass) the train5 merge kept went (oracle 354 -> 353, one matched node); the 41 unmatched nodes are unchanged; this row was 313 while the file held more
-src/compiler/tools/formatter.iyi 314
+src/compiler/tools/formatter.iyi 315
 src/compiler/tools/ir.iyi 67
 src/compiler/tools/ir_core.iyi 49
 src/compiler/tools/ir_opt.iyi 30

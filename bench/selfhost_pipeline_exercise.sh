@@ -2055,6 +2055,20 @@ closure_panic_check() {
   echo "  $stem: $CLOSURE_PANIC"
   return 1
 }
+# closure_panic_mutation_check STEM: as closure_panic_check with a tool built from the mutated tree; a mutant whose typed
+# pipeline refuses STEM as not ported diverges too.
+closure_panic_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_panic_tool" || return 2
+  local rc=0
+  closure_panic_check "$WORK/closure_panic_tool$EXE" "$1" 2> "$WORK/$1.panic.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.panic.mutant.err" &&
+     grep -q 'not ported' "$WORK/closure_panic.log"; then
+    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 'not ported' "$WORK/closure_panic.log")"
+    return 1
+  fi
+  cat "$WORK/$1.panic.mutant.err" >&2
+  return "$rc"
+}
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_closure_widen; then
     echo "  pipeline_closure_widen runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_widen.runcheck.typed.out")"
@@ -2221,7 +2235,7 @@ fi
 prove_mutation "a defer cleanup proc's reads are hinted by the key of the scope's inline copy" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '    cleanup_read?(binding) ? ClosuredHints.cleanup_key(key.as(String)) : key' '    key' -- \
-  builds_mutation_check pipeline_closure_defer_union "not ported: variable" || status=1
+  closure_run_mutation_check pipeline_closure_defer_union || status=1
 prove_mutation "a read in a defer cleanup's proc is typed with the key of the scope's inline copy" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if (literal = @literal_def) && literal.iyi_defer?' '      if (literal = @literal_def) && false' -- \
@@ -2230,6 +2244,16 @@ prove_mutation "a cleanup's narrowed read is taken for one of the proc's reads t
   "$REPO/src/compiler/semantic/closures.iyi" \
   '        next if first.full_name == whole && (frame.narrowed.includes?(name) || frame.cleanup_written.includes?(name))' '        next if false' -- \
   builds_mutation_check pipeline_closure_defer_union "$CLOSURE_ANY" || status=1
+prove_mutation "a cleanup's reads of a variable it narrows are all bound to the union" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      return false if reader.narrowed.includes?(name) && !binding.first_cleanup_read?(reader)' \
+  '      binding.first_cleanup_read?(reader) if false' -- \
+  builds_mutation_check pipeline_closure_defer_union "expected argument #1 to 'String#+' to be String, not Int32" || status=1
+prove_mutation "a cleanup's reads after its own write are union reads" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      return false if reader.cleanup_written.includes?(name)' '      nil' \
+  '    return if cleanup && reader.cleanup_written.includes?(@variable.name)' '    nil' -- \
+  closure_panic_mutation_check pipeline_closure_defer_union_panic || status=1
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_union; then
     echo "  pipeline_closure_defer_union runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_union.runcheck.typed.out")"
@@ -2264,7 +2288,7 @@ else
 fi
 prove_mutation "a defer cleanup's narrowing of a variable is typed from the flow at the defer" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '          if off = binding.narrowing_cleanup_off(whole)' '          if false' -- \
+  '          if off = binding.narrowing_cleanup_off(whole)' '          if (off = binding.narrowing_cleanup_off(whole)) && false' -- \
   refuses_with_mutation_check pipeline_closure_defer_narrow_refused "$CLOSURE_NARROW" || status=1
 
 # A macro a def calls writes a declared local after it was read (sem_local_declared_macro_write refuses it in the typing

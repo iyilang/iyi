@@ -57,9 +57,19 @@ def own_write
   w = 2.5
 end
 
+# The variable the cleanup narrows is a type short at the `defer`: hosted narrows it from every type assigned, the
+# branch read `n + 1` is an Int32 of the union, and only the cleanup's first read is bound to the union.
+def narrow_first
+  n = 1
+  defer puts(n.is_a?(Int32) ? n + 1 : 0)
+  n = "s"
+  puts n
+end
+
 plain
 flow_after
 flow_block
 narrowed
 two_readers
 own_write
+narrow_first

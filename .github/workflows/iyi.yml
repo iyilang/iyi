@@ -246,6 +246,7 @@ jobs:
     timeout-minutes: 30
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Build the compiler"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -289,6 +290,7 @@ jobs:
       image: crystallang/crystal:1.21.0-build
     env:
       STALE_TARGET: x86_64-linux-gnu
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The rules, the artifact and the import path"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -495,6 +497,7 @@ jobs:
       matrix:
         target: [x86_64-linux-gnu, aarch64-linux-gnu, aarch64-darwin, x86_64-windows-msvc]
         observe: ["0", "1"]
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "RG3 ${{ matrix.target }}, observe ${{ matrix.observe }}"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -540,6 +543,7 @@ jobs:
     timeout-minutes: 120
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The stale key: link, reach, RG4, RG8 and RG9"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -965,6 +969,10 @@ jobs:
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin-gates') }}
     # The stale jobs share the debug runner chosen by plan.
     runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 180
     name: "Stale key and equivalence gates, on macOS"
     defaults:
@@ -976,6 +984,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: stale-darwin-gates
       - name: Install the bootstrap toolchain
         run: |
           sw_vers
@@ -1016,12 +1027,16 @@ jobs:
           make crystal iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
           echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
       - name: Link once, RG4, the reach walk, the key's phases, RG8 and RG9
+        shell: stoop sh {0}
         run: bash bench/stale_callpath.sh all
       - name: Suite speed under the audit, 20 tests
+        shell: stoop sh {0}
         run: python3 bench/stale_suite_speed.py --tests 20 --iterations 0,0 --audit
       - name: Two processes record into one store
+        shell: stoop sh {0}
         run: bash bench/stale_store_concurrency.sh
       - name: RG2, RG2a, RG2r and RG5, with no program excluded
+        shell: stoop sh {0}
         run: |
           bash bench/stale_equivalence.sh all | tee stale-equivalence.log
           if grep -E '^RG2a?: .* [1-9][0-9]* still excluded' stale-equivalence.log; then
@@ -1751,6 +1766,7 @@ jobs:
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Crystal's compiler specs"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1791,6 +1807,7 @@ jobs:
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Crystal's standard library specs"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

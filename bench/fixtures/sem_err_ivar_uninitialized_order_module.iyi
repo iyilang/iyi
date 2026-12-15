@@ -1,0 +1,12 @@
+# Modules first: the copy a module hands to the class that includes it is checked before any class's own.
+module Late
+  @m : Int32
+end
+
+class Alpha
+  @a : Int32
+end
+
+class Zeta
+  include Late
+end

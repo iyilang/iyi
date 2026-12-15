@@ -1,0 +1,8 @@
+# The class that includes a generic module's instance is named, with the include's arguments in the type.
+module Slot(T)
+  @slot : T
+end
+
+class IntSlot
+  include Slot(Int32)
+end

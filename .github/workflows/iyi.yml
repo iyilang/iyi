@@ -2785,6 +2785,10 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'std-siblings') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 90
     container:
       image: crystallang/crystal:1.21.0-build
@@ -2792,17 +2796,24 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The standard library's module exercises, shard ${{ matrix.shard }} of 4"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: std-siblings
+          matrix: ${{ toJSON(matrix) }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build iyi binary
+        # Later steps execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
       # The crypto modules' gates hold them to OpenSSL through Python's
       # cryptography - signatures, chains, a TLS server - and skip that
@@ -2833,12 +2844,14 @@ jobs:
           go-version: stable
           cache: false
       - name: The module exercises of this shard
+        shell: stoop sh {0}
         run: bash bench/std_siblings.sh ${{ matrix.shard }} 4
       # std/tls's reads and writes against OpenSSL, each set against its
       # cipher's own rate on the same machine (bench/tls_speed.sh): a share
       # needs no shard but one.
       - name: std/tls's throughput, against its cipher's
         if: matrix.shard == 4
+        shell: stoop sh {0}
         run: bash bench/tls_speed.sh
 
   # heap22's gates (`-Dheap_partitions`, SPEC.md III.4.19), on each of its
@@ -2854,42 +2867,57 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'heap22') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "heap22's partitions, their gates"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: heap22
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build iyi binary
+        # The partition checks execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make -o .build/crystal iyi
       - name: The partitions' plumbing, without the flag and with it
+        shell: stoop sh {0}
         run: |
           bash bench/heap_partition.sh
           IYI_OPTS=-Dheap_partitions bash bench/heap_partition.sh
       - name: Local collections, crossings and the verifier
+        shell: stoop sh {0}
         run: |
           bash bench/heap_local.sh
           bash bench/heap_crossings.sh
           FLAGS= bash bench/heap_crossings.sh
           bash bench/heap_verify.sh
       - name: The compiler's side, the lend protocol and the runs given back
+        shell: stoop sh {0}
         run: |
           bash bench/heap_codegen.sh
           FLAGS= bash bench/heap_codegen.sh
           bash bench/heap_lend.sh
           bash bench/heap_drain.sh
       - name: A partition's cost, its rows
+        shell: stoop sh {0}
         run: bash bench/heap_local_cost.sh 1000 2 8 40
       - name: The crossings, fuzzed
         env:
           FUZZ_HEAVY: "0"
+        shell: stoop sh {0}
         run: python3 bench/heap_verify_fuzz.py run --programs 3 --seeds 2 --workers 1,4 --tmp "$RUNNER_TEMP/fuzz"
 
   targets:

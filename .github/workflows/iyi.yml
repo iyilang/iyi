@@ -253,7 +253,9 @@ jobs:
     runs-on: ubuntu-24.04
     # The stale acceptance suite shares this job; the four-target effect
     # census runs separately so its result remains a fast-tier gate.
-    timeout-minutes: 90
+    # It took 44 to 69 minutes in the seven runs I timed (the runs from
+    # 49238536052 to 49474372518). The limit is 150, over twice the longest.
+    timeout-minutes: 150
     container:
       image: crystallang/crystal:1.21.0-build
     env:
@@ -569,7 +571,13 @@ jobs:
     needs: [plan, iyi]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-fresh') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Its census step (bench/stale_census.sh) prints nothing until it ends and
+    # took 26 to 45 minutes in the runs I timed, 38 on #304's run 49474372518.
+    # The job took 35 to 58 minutes in seven runs, and on run 49530022116 the
+    # census was still running when the job was cancelled at its old limit of
+    # 60 (job 152520353501). The census times every bench/std_*_exercise.iyi,
+    # 131 programs on this branch against 113 on master. The limit is 120.
+    timeout-minutes: 120
     permissions:
       actions: read
     container:
@@ -2612,13 +2620,15 @@ jobs:
   # Every std exercise read from its own artifacts for darwin, Windows,
   # aarch64 and musl (bench/std_platforms.sh), beside the foundation: a
   # section of it took 2,175 to 2,222 s of the std job's 4,520 to 4,626
-  # (the four jobs named above it). Sixty minutes, over half again the
-  # longest of those with this job's own build.
+  # (the four jobs named above it). Sixty minutes was over half again the
+  # longest of those with this job's own build. It took 24 to 50 minutes in
+  # the seven runs I timed (the runs from 49238536052 to 49474372518), so the
+  # limit is 120.
   std-platforms:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'std-platforms') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     container:
       image: crystallang/crystal:1.21.0-build
     name: "Every std exercise from its artifacts, for the platforms this runner is not"
@@ -6411,13 +6421,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The slowest Windows shard of a run took 125 to 143 minutes in the nine runs
-  # I timed since 2026-12-11 (runs 48870846851, 48952534423, 49072892453,
-  # 49141523235, 49141530297, 49169926302, 49170145575, 49238536052 and
-  # 49474354729). Shard 1 of run 49474358528 was cancelled at
-  # the old limit of 150 with its gates still running (job 152324235948), while
-  # shard 1 of run 49474354729 finished in 131. The limit is 210, about one and
-  # a half times the slowest shard timed.
+  # In ten runs (48870846851, 48952534423, 49072892453, 49141523235,
+  # 49141530297, 49170145575, 49238536052, 49474354729, 49474372518 and
+  # 49474358528) the slowest finished shard of a run took 128 to 147 minutes.
+  # Two shards were cut off at the old limit of 150 with their gates still
+  # running: job 152322327879 of run 49474372518 and job 152324235948 of run
+  # 49474358528. The limit is 210, 1.4 times the slowest finished shard.
   selfhost-windows:
     needs: [plan, selfhost-ir-oracle]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-windows') }}

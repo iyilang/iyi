@@ -895,9 +895,6 @@ bench/fixtures/lower_macro_proc_pasted.iyi@windows-x86_64 declarations
 bench/fixtures/lower_macro_redefined.iyi run-equal
 bench/fixtures/lower_macro_redefined.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_macro_redefined.iyi@windows-x86_64 run-equal
-bench/fixtures/lower_macro_site_call_skip.iyi parse
-bench/fixtures/lower_macro_site_call_skip.iyi@linux-x86_64 parse
-bench/fixtures/lower_macro_site_call_skip.iyi@windows-x86_64 parse
 bench/fixtures/lower_macro_site_expression_import.iyi run-equal
 bench/fixtures/lower_macro_site_expression_import.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_macro_site_expression_import.iyi@windows-x86_64 run-equal

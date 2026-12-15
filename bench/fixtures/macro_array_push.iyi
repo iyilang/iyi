@@ -1,0 +1,22 @@
+macro array_push
+  {% a = [] of StringLiteral %}
+  {% a << "x" %}
+  {% a.push("y") %}
+  {% b = a %}
+  {% b << "z" %}
+  puts({{ a.stringify }})
+  puts({{ a.size }})
+  {% t = {1, 2} %}
+  {% t << 3 %}
+  {% t.push(4) %}
+  puts({{ t.stringify }})
+  {% seen = [] of StringLiteral %}
+  {% for key in ["p", "q", "p", "r", "q"] %}
+    {% unless seen.includes?(key) %}
+      {% seen << key %}
+    {% end %}
+  {% end %}
+  puts({{ seen.stringify }})
+end
+
+array_push

@@ -1,6 +1,6 @@
 module compiler/macros/methods
 
-import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
+import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/parser::{Parser}
 import compiler/platform/flags::{PlatformFlags}
@@ -446,6 +446,27 @@ pub class MacroMethods
     true
   end
 
+  # Hosted fetch_annotation (methods.cr:3907-3921) over the annotations a def or an instance variable was
+  # written with (each resolved to its type's key, Annotation#type_key): the last one of the argument's
+  # annotation type, nil when there is none. An argument that is not an annotation type the caller keyed is
+  # left unanswered (nil), so the site is refused by name.
+  def self.keyed_annotation(carried : Array(Annotation)?, class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
+    return nil unless plain_args?(class_name, method, args, named_args, block, 1, 1)
+    return nil unless args[0].is_a?(TypeNode)
+    wanted = args[0].as(TypeNode).facts
+    return nil if wanted.nil?
+    return nil unless wanted.as(MacroTypeFacts).is_annotation_type == true
+    key = wanted.as(MacroTypeFacts).type_key
+    found : Annotation? = nil
+    if list = carried
+      list.each do |written|
+        found = written if written.type_key == key
+      end
+    end
+    return found.as(Annotation) unless found.nil?
+    NilLiteral.new
+  end
+
   # Whether type *a* implements type *b* (hosted `a.devirtualize.implements?(b.devirtualize)`): asked of
   # the type when the caller keyed both nodes. Of two nodes no caller keyed (the engine's own built-in
   # type names), the same name implements itself. Nil otherwise: a node the semantic layer did not make
@@ -543,6 +564,21 @@ pub class MacroMethods
       end
     end
 
+    # Hosted MetaMacroVar#interpret `annotation` (methods.cr:1593-1596): the annotations written before the
+    # variable's declaration.
+    if rec.is_a?(MetaMacroVar) && method == "annotation"
+      return keyed_annotation(rec.as(MetaMacroVar).annotations, "MetaMacroVar", method, args, named_args, block)
+    end
+
+    # Hosted MetaMacroVar#interpret `default_value` and `has_default_value?` (methods.cr:1754-1759).
+    if rec.is_a?(MetaMacroVar) && (method == "default_value" || method == "has_default_value?")
+      return nil unless plain_args?("MetaMacroVar", method, args, named_args, block, 0, 0)
+      initial = rec.as(MetaMacroVar).default_value
+      return BoolLiteral.new(!initial.nil?) if method == "has_default_value?"
+      return initial.as(ASTNode) unless initial.nil?
+      return NilLiteral.new
+    end
+
     if rec.is_a?(TypeNode)
       tn = rec.as(TypeNode)
       # Hosted TypeNode#interpret `<`, `<=`, `>`, `>=` (methods.cr:2536-2556): whether one type implements
@@ -563,6 +599,30 @@ pub class MacroMethods
           return BoolLiteral.new(false)
         end
         return BoolLiteral.new(answer.as(Bool))
+      end
+      # Hosted TypeNode#union? (methods.cr:2399-2400): whether the type is a union, as the caller that keyed
+      # the node worked it out.
+      if method == "union?"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+        if known = tn.facts
+          union = known.is_union
+          return BoolLiteral.new(union.as(Bool)) unless union.nil?
+        end
+        return nil
+      end
+      # Hosted TypeNode#annotation (methods.cr:2453-2456, fetch_annotation 3907-3921): the last annotation of
+      # the argument's annotation type the type carries, nil when it carries none. An argument that is not
+      # an annotation type the caller keyed is left unanswered, so the site is refused by name.
+      if method == "annotation"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 1, 1)
+        if (known = tn.facts) && (query = known.annotation_of) && args[0].is_a?(TypeNode)
+          if (wanted_type = args[0].as(TypeNode).facts) && wanted_type.type_key != 0_u64
+            if carried = query.call(wanted_type.type_key)
+              return carried.last? || NilLiteral.new
+            end
+          end
+        end
+        return nil
       end
       # Hosted TypeNode#nilable? (methods.cr:2407-2408): Nil, or a type Nil implements, as the caller that
       # keyed the node worked it out.
@@ -594,9 +654,10 @@ pub class MacroMethods
           facts.methods.each { |item| methods << item }
           return ArrayLiteral.new(methods)
         end
-        if facts.annotations_known && method == "annotation" && args.size == 1 && args[0].is_a?(TypeNode)
-          annotation_name = args[0].as(TypeNode).name
-          return facts.annotations[annotation_name]? || NilLiteral.new
+        if (lookup = facts.methods_lookup) && method == "methods" && args.empty?
+          methods = [] of ASTNode
+          lookup.call.each { |item| methods << item }
+          return ArrayLiteral.new(methods)
         end
         if facts.constants_known && method == "constants" && args.empty?
           names = [] of ASTNode
@@ -621,7 +682,7 @@ pub class MacroMethods
         if facts.instance_vars_known && method == "instance_vars" && args.empty?
           variables = [] of ASTNode
           facts.instance_vars.each do |variable|
-            variables << MetaMacroVar.new(variable.name, variable.type_name)
+            variables << MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value)
           end
           return ArrayLiteral.new(variables)
         end
@@ -810,12 +871,16 @@ pub class MacroMethods
           end
           range = args[0].as(RangeLiteral)
           length = str.value.size
-          first = range.from.is_a?(NilLiteral) ? 0 : eval_int(range.from).to_i32
-          last = range.to.is_a?(NilLiteral) ? length - 1 : eval_int(range.to).to_i32
+          # An open end is a Nop (`"abc"[1..]`, the parser's) or a nil, which hosted interpret_to_nilable_range
+          # (methods.cr:1727-1749) reads as no bound.
+          open_begin = range.from.is_a?(NilLiteral) || range.from.is_a?(Nop)
+          open_end = range.to.is_a?(NilLiteral) || range.to.is_a?(Nop)
+          first = open_begin ? 0 : eval_int(range.from).to_i32
+          last = open_end ? length - 1 : eval_int(range.to).to_i32
           first = length + first if first < 0
           last = length + last if last < 0
           return refuse("Index out of bounds") if first < 0 || first > length
-          last = last - 1 if range.exclusive && !range.to.is_a?(NilLiteral)
+          last = last - 1 if range.exclusive && !open_end
           result = ::String::Builder.new(str.value.bytesize)
           index = 0
           str.value.each_char do |char|
@@ -926,6 +991,12 @@ pub class MacroMethods
           other_arr.elements.each { |e| new_elems << e }
           return ArrayLiteral.new(new_elems)
         end
+      when "<<", "push"
+        # Hosted interpret_array_or_tuple_method (methods.cr:3671-3676): the element is added to the
+        # literal itself, which is answered, so a macro variable holding it sees the new element.
+        return nil unless plain_args?("ArrayLiteral", method, args, named_args, block, 1, 1)
+        arr.elements << args[0]
+        return arr
       when "includes?"
         if args.size == 1
           return BoolLiteral.new(tuple_includes?(arr.elements, args[0]))
@@ -979,6 +1050,10 @@ pub class MacroMethods
             return NilLiteral.new
           end
         end
+      when "<<", "push"
+        return nil unless plain_args?("TupleLiteral", method, args, named_args, block, 1, 1)
+        tup.elements << args[0]
+        return tup
       when "includes?"
         if args.size == 1
           return BoolLiteral.new(tuple_includes?(tup.elements, args[0]))
@@ -1091,6 +1166,8 @@ pub class MacroMethods
         end
       when "body"
         return def_node.body
+      when "annotation"
+        return keyed_annotation(def_node.annotations, "Def", method, args, named_args, block)
       end
       return nil
     end
@@ -1119,6 +1196,62 @@ pub class MacroMethods
         return rng.to
       when "excludes_end?"
         return BoolLiteral.new(rng.exclusive)
+      end
+      return nil
+    end
+
+    # Hosted Assign#interpret (methods.cr:2988-2999).
+    if rec.is_a?(Assign)
+      assign = rec.as(Assign)
+      if method == "target"
+        return nil unless plain_args?("Assign", method, args, named_args, block, 0, 0)
+        return assign.target
+      elsif method == "value"
+        return nil unless plain_args?("Assign", method, args, named_args, block, 0, 0)
+        return assign.value
+      end
+      return nil
+    end
+
+    # Hosted Annotation#interpret (methods.cr:3198-3233): `name`, the positional and named arguments, and
+    # `[]` reading one of them.
+    if rec.is_a?(Annotation)
+      written = rec.as(Annotation)
+      case method
+      when "name"
+        return nil unless plain_args?("Annotation", method, args, named_args, block, 0, 0)
+        return written.path
+      when "args"
+        return nil unless plain_args?("Annotation", method, args, named_args, block, 0, 0)
+        positional = [] of ASTNode
+        written.args.each { |arg| positional << arg }
+        return TupleLiteral.new(positional)
+      when "named_args"
+        return nil unless plain_args?("Annotation", method, args, named_args, block, 0, 0)
+        annotation_entries = [] of NamedTupleLiteral::Entry
+        if written_named = written.named_args
+          written_named.each { |arg| annotation_entries << NamedTupleLiteral::Entry.new(arg.name, arg.value) }
+        end
+        return NamedTupleLiteral.new(annotation_entries)
+      when "[]"
+        return nil unless plain_args?("Annotation", method, args, named_args, block, 1, 1)
+        written_arg = args[0]
+        if written_arg.is_a?(NumberLiteral)
+          written_index = eval_int(written_arg).to_i32
+          written_index = written.args.size + written_index if written_index < 0
+          return written.args[written_index] if written_index >= 0 && written_index < written.args.size
+          return NilLiteral.new
+        end
+        unless written_arg.is_a?(SymbolLiteral) || written_arg.is_a?(StringLiteral) || written_arg.is_a?(MacroId)
+          return refuse("argument to [] must be a number, symbol or string, not #{node_class_name(written_arg)}:\n\n#{node_stringify(written_arg)}")
+        end
+        wanted_key = to_macro_id(written_arg)
+        if written_named = written.named_args
+          written_named.each do |arg|
+            return arg.value if arg.name == wanted_key
+          end
+        end
+        return NilLiteral.new
       end
       return nil
     end

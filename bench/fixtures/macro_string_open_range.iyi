@@ -1,0 +1,12 @@
+macro open_ranges
+  puts({{ "@abc"[1..].stringify }})
+  puts({{ "@abc"[1...].stringify }})
+  puts({{ "@abc"[..1].stringify }})
+  puts({{ "@abc"[...2].stringify }})
+  puts({{ "@abc"[..].stringify }})
+  puts({{ "@abc"[1..-2].stringify }})
+  puts({{ "@abc"[-2..].stringify }})
+  puts({{ "@abc"[4..].stringify }})
+end
+
+open_ranges

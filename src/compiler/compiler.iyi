@@ -21,6 +21,7 @@ import compiler/exception_handlers::{refuse_exception_handlers}
 import compiler/loader::{Loader, ModuleInfo, IyiPath}
 import compiler/syntax/token::{NumberKind}
 import compiler/macros/interpreter::{MacroInterpreter}
+import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
@@ -191,6 +192,8 @@ pub class Compiler
     defines = @config.release ? ["release"] : [] of String
     @config.flags.each { |flag| defines << flag }
     flags = MacroTargetFlags.for_triple(triple, defines)
+    # The macros of this compile read `env` and files under the root file's package (hosted iyi_macro_root).
+    MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)
     @loader.macro_engine = MacroEngine.new(flags)
     typed_start("parse")
     parsed = group do |g|

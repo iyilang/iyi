@@ -2042,6 +2042,34 @@ closure_run_mutation_check() {
   cat "$WORK/$1.runcheck.mutant.err" >&2
   return "$rc"
 }
+# closure_run_refusal_check FIXTURE: as closure_run_mutation_check for a mutant that makes the typed pipeline refuse the
+# fixture with any sentence (a macro method answering nil where the answer was a node, an undefined constant): the
+# refusal is the difference the proof looks for. A crash (BUG:) is not a refusal.
+closure_run_refusal_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
+     ! grep -q 'BUG:' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 -E '^(iyi: panic: |Error: )' "$WORK/$1.runcheck.log")"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
+# closure_run_env_mutation_check FIXTURE: as closure_run_mutation_check for a mutant that refuses the fixture's `env`
+# call by name (`cannot determine the package of this compile-time macro`), which is what shows the fix is read.
+closure_run_env_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q 'cannot determine the package of this compile-time macro' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 'cannot determine the package' "$WORK/$1.runcheck.log")"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
 # closure_panic_check TOOL: 0 when TOOL builds pipeline_closure_defer_panic for a target this host runs and it exits as
 # hosted's build does, with the same stdout (a panic's report names the executable and its addresses, so stderr is not
 # compared), 1 when it exits otherwise, 2 when either compiler fails.
@@ -2146,6 +2174,82 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_macro_typenode || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_typenode's run check needs a host that runs the programs it builds"
+fi
+
+# TypeNode#union?, TypeNode#annotation (a class, an enum, a lib), Def#annotation and MetaMacroVar#annotation
+# (pipeline_macro_annotations; hosted macros/methods.cr:2399, 2453, 2023, 1593): each answers from the type, def or
+# instance variable the annotations were written on. The port refused each by name (std_json, std_annotations).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_annotations; then
+    echo "  pipeline_macro_annotations runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_annotations.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_macro_annotations does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "TypeNode#union? is answered false" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    facts.is_union = mine.macro_union?' '    facts.is_union = false' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
+  prove_mutation "TypeNode#annotation finds no annotation" "$REPO/src/compiler/macros/methods.iyi" \
+    '              return carried.last? || NilLiteral.new' '              return NilLiteral.new' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
+  prove_mutation "a def keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    node.annotations = resolve_annotation_keys(@pending_annotations) unless @pending_annotations.empty?' \
+    '    node.annotations = nil' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
+  prove_mutation "an instance variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations)) unless annotations.empty?' \
+    '      nil' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
+  prove_mutation "a lib keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        lib_type.add_annotation(kind, ann)' '        nil' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
+  prove_mutation "an annotation imported through an alias is no annotation type" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        found = target if target.is_a?(AnnotationType)' '        nil' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
+  prove_mutation "an annotation the program declares makes no type" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      scope.add_type(name, kind)' '      nil' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
+  prove_mutation "an instance variable has no default value" "$REPO/src/compiler/macros/methods.iyi" \
+    '      return BoolLiteral.new(!initial.nil?) if method == "has_default_value?"' \
+    '      return BoolLiteral.new(false) if method == "has_default_value?"' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_annotations's run check needs a host that runs the programs it builds"
+fi
+
+# A `skip_file` in a macro call's expansion ends the body that holds the call (pipeline_macro_call_skip; hosted
+# top_level_visitor.cr visit(Expressions) deletes the call and every statement after it): a class body loses what follows
+# the call, the file loses what follows the last one. The port refused every such call by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_call_skip; then
+    echo "  pipeline_macro_call_skip runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_call_skip.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_macro_call_skip does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a skip_file keeps the statements after its call" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '          node.expressions = node.expressions[0, i]' '          nil' -- \
+    closure_run_mutation_check pipeline_macro_call_skip || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_call_skip's run check needs a host that runs the programs it builds"
+fi
+
+# `env` in a macro written in the compiling package (pipeline_macro_env; hosted macros/methods.cr:174-243): nil for a
+# variable nobody set. The compile's confinement (root file's package, the search path's library roots) is what lets
+# the engine answer it.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_env; then
+    echo "  pipeline_macro_env runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_env.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_macro_env does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a compile sets no macro confinement" "$REPO/src/compiler/compiler.iyi" \
+    '    MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)' \
+    '    MacroConfinement.current = nil' -- \
+    closure_run_env_mutation_check pipeline_macro_env || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_env's run check needs a host that runs the programs it builds"
 fi
 
 # A `defer` whose cleanup writes a local the scope reads (hosted MetaVar#iyi_defer_only?, main_visitor.cr 4183): a
@@ -4930,8 +5034,8 @@ if [ "$macro_local_baseline" -eq 1 ]; then
     '    parser = Parser.new(rep.output, file, nil, scopes)' '    parser = Parser.new(rep.output, file)' \
     -- macro_local_run_mutation pipeline_macro_local_macro_reads || status=1
   prove_mutation "a top-level macro's expansion is parsed without the top-level locals" "$TOP_LEVEL_SRC" \
-    '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals)' \
-    '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)' \
+    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals)' \
+    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)' \
     -- macro_local_run_mutation pipeline_macro_local_macro_reads || status=1
   prove_mutation "a top-level block's parameters are not locals of its body" "$TOP_LEVEL_SRC" \
     '      block.args.each { |arg| declare_local(arg) }' '      nil' \
@@ -5163,13 +5267,12 @@ fi
 
 echo "== 4m. A macro site or call the declarations pass cannot expand is refused by name"
 # Each row: fixture|what hosted's refusal says (empty: hosted builds it)|what the tool's refusal says. A top-level
-# `{% raise %}` is refused with hosted's message (compiler.iyi, before the top-level code is extracted). A skip_file in
-# a macro call's expansion (engine.iyi expand_or_failure) and a skip_file the loader could not decide with files
-# loaded below it (inline_macros.iyi splice_inline_sites) are refused by name where hosted ends the body there.
+# `{% raise %}` is refused with hosted's message (compiler.iyi, before the top-level code is extracted). A skip_file the
+# loader could not decide with files loaded below it (inline_macros.iyi splice_inline_sites) is refused by name where
+# hosted ends the body there. A skip_file in a macro call written as a statement ends its body as hosted does (4m-b).
 macro_refusal_rows() {
   printf '%s\n' \
     "pipeline_macro_raise_site|boom|can't expand the top-level " \
-    "lower_macro_site_call_skip||its expansion runs skip_file, which ends the body that holds the call in hosted" \
     "lower_macro_site_skip_const||the loader could not expand it (undefined constant K) and loaded the files"
 }
 # The tool's refusal of each row; the raise row's output must also carry hosted's message. 1 when a fixture is built
@@ -6367,8 +6470,8 @@ prove_mutation "a top-level site reads no path" "$REPO/src/compiler/semantic/top
   '@current_type.macro_name_facts, false, lookup, self)' \
   '@current_type.macro_name_facts, false, nil, self)' -- type_path_mutation_check || status=1
 prove_mutation "a macro expanded by the declarations pass reads no path" "$REPO/src/compiler/semantic/top_level.iyi" \
-  'expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, ' \
-  'expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, nil, ' -- type_path_mutation_check || status=1
+  'expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, ' \
+  'expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, ' -- type_path_mutation_check || status=1
 prove_mutation "a macro expanded by the body typer reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, ' \
   'engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, ' -- type_path_mutation_check || status=1

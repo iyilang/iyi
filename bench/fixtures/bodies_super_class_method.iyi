@@ -1,0 +1,15 @@
+# `super` in a class method: the owner is the metaclass, and hosted walks the metaclass's ancestors
+# (lookup_super_matches' else arm: B.class -> A.class), whose defs are the class methods.
+class SgBase
+  def self.make : Int32
+    1
+  end
+end
+
+class SgChild < SgBase
+  def self.make : Int32
+    super + 1
+  end
+end
+
+puts SgChild.make

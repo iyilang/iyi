@@ -1,0 +1,21 @@
+# A bare generic parameter assigned to an undeclared ivar inside an `if` refuses as the
+# top-level assignment does: hosted can't infer the type of instance variable '@b'.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  def initialize(b : Box)
+    if true
+      @b = b
+    end
+  end
+
+  def talk : String
+    "ok"
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

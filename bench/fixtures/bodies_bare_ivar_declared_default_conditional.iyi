@@ -1,0 +1,23 @@
+# A class-body default initializes the declared field, so a conditional bare assignment
+# in `initialize` builds and runs as hosted's does.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  @b : Box(Int32) = Box(Int32).new
+
+  def initialize(b : Box)
+    if true
+      @b = b
+    end
+  end
+
+  def talk : String
+    @b.val
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

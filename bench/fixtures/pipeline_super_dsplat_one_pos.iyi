@@ -1,0 +1,15 @@
+# `super(a, **o)` with no entries into a positional-only parent: the expansion leaves no named arguments,
+# so hosted gives the wrong-number sentence (call.cr lookup_super_matches, call_error.cr wrong_number_for).
+class P
+  def m(a : Int32, b : Int32)
+    a + b
+  end
+end
+
+class Q < P
+  def m(a, **o)
+    super(a, **o)
+  end
+end
+
+puts Q.new.m(1)

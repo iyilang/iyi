@@ -1,0 +1,24 @@
+# A conditional bare assignment in a non-`initialize` method: the field can be Nil on the
+# other path, but only `initialize` must set it, so hosted builds and runs it.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  @b : Box(Int32)
+
+  def initialize(b0 : Box(Int32))
+    @b = b0
+  end
+
+  def reset(b : Box) : String
+    if true
+      @b = b
+    end
+    "ok"
+  end
+end
+
+puts Holder.new(Box(Int32).new).reset(Box(Int32).new)

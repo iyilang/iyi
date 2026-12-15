@@ -1,0 +1,24 @@
+# A definite concrete assignment after a conditional bare one leaves the declared field
+# set on every path: hosted builds and runs it.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  @b : Box(Int32)
+
+  def initialize(b : Box, c : Box(Int32))
+    if true
+      @b = b
+    end
+    @b = c
+  end
+
+  def talk : String
+    @b.val
+  end
+end
+
+puts Holder.new(Box(Int32).new, Box(Int32).new).talk

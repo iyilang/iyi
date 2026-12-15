@@ -1,0 +1,18 @@
+# The same assignment behind a modifier `if` refuses as hosted's does.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  def initialize(b : Box)
+    @b = b if true
+  end
+
+  def talk : String
+    "ok"
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

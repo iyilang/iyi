@@ -1,0 +1,6 @@
+def f(**o)
+  o
+end
+
+x = 5
+puts f(**x)

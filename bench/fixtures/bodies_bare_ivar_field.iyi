@@ -1,0 +1,21 @@
+# A bare generic class as a field's declared type refuses, as for a local: hosted refuses
+# `@b : Box` with "can't declare variable of generic non-instantiated type Box(T)".
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  @b : Box
+
+  def initialize(b : Box(Int32))
+    @b = b
+  end
+
+  def talk : String
+    "ok"
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

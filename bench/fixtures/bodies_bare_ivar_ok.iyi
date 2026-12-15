@@ -1,0 +1,20 @@
+# The instantiated spellings stay allowed: a field and an initialize argument declared
+# `Box(Int32)` build and run, as hosted's do.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  @b : Box(Int32)
+
+  def initialize(@b : Box(Int32))
+  end
+
+  def talk : String
+    @b.val
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

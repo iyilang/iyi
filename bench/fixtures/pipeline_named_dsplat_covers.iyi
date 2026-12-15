@@ -1,0 +1,5 @@
+def f(a, **o)
+  a
+end
+
+puts f(**{b: 1})

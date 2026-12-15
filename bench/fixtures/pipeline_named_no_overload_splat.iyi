@@ -1,0 +1,6 @@
+def f(**opts : Int32)
+  opts
+end
+
+nt = {a: 1, b: "s"}
+puts f(**nt)

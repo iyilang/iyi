@@ -1,0 +1,5 @@
+def f(a, b = 1)
+  a + b
+end
+
+puts f(1, c: 2)

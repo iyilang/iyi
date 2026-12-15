@@ -1,0 +1,17 @@
+# A restricted splat whose element restriction is a private type's path, called with elements another overload would
+# take: hosted evaluates the path for each element and raises (restrictions.cr 923-975); the port refuses with
+# hosted's sentence (SmallGroupsReview g21).
+class Shelf
+  private class Inn
+  end
+end
+
+def pick(*xs : Shelf::Inn) : String
+  "P"
+end
+
+def pick(*xs) : String
+  "U"
+end
+
+puts pick(1, 2)

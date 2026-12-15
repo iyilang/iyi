@@ -1,0 +1,18 @@
+# A parenthesized value is the same assignment: `@b = (b)` refuses as `@b = b` does.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  def initialize(b : Box)
+    @b = (b)
+  end
+
+  def talk : String
+    @b.val
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

@@ -1,0 +1,20 @@
+# Hosted builds this and prints `Array(Int32 | String)` and `Array(Float64 | String)`: a `defer` cleanup's read of a
+# variable is typed from the variable as it stands at the `defer` and the writes after it, so a type overwritten before
+# the `defer` (2.5 in `flow_after`, 1 in `flow_block`) is left out. The union of every assignment would add it; the
+# port refuses these by name rather than type the cleanup's read with it.
+def flow_after
+  v0 = 2.5
+  v0 = 1
+  defer puts [v0].class
+  v0 = "s"
+end
+
+def flow_block
+  v0 = 1
+  v0 = 2.5
+  [1].each { |_i| v0 = "s" }
+  defer puts [v0].class
+end
+
+flow_after
+flow_block

@@ -1,0 +1,17 @@
+# Hosted builds this and prints `true`: `forall M` binds the size of the StaticArray inside the Array, a number
+# (restrictions.cr), so the Array overload is taken. The port's bindings hold types only, so it refuses the def
+# by name rather than leave it unmatched and answer `false` through `ss?(other : Object)`. This is
+# pipeline_static_array_size_refused's kin, with the StaticArray nested in a generic argument.
+import std/static_array
+
+struct ::StaticArray(T, N)
+  def ss?(other : Array(StaticArray(U, M))) : Bool forall U, M
+    true
+  end
+
+  def ss?(other : Object) : Bool
+    false
+  end
+end
+
+puts StaticArray(Int32, 2).new(0).ss?([StaticArray(Int32, 2).new(0)])

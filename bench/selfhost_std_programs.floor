@@ -52,15 +52,15 @@ bench/std_json_exercise.iyi	refused	iyi: panic: macro control expansion: macro m
 bench/std_kernel_exercise.iyi	passes
 bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
-bench/std_log_exercise.iyi	refused	iyi: panic: read before assignment to local variable 'data'
+bench/std_log_exercise.iyi	passes
 bench/std_mail_exercise.iyi	passes
-bench/std_math_exercise.iyi	refused	Error: undefined constant T
+bench/std_math_exercise.iyi	refused	iyi: panic: expected argument #2 to 'Std::Math::Math.gcd' to be Int32, not Int64
 bench/std_mime_exercise.iyi	passes
 bench/std_mldsa_exercise.iyi	passes
 bench/std_mlkem1024_exercise.iyi	passes
 bench/std_mlkem_exercise.iyi	passes
 bench/std_mutex_exercise.iyi	passes
-bench/std_named_tuple_exercise.iyi	refused	iyi: panic: a restricted double splat parameter is not ported
+bench/std_named_tuple_exercise.iyi	passes
 bench/std_netip_exercise.iyi	passes
 bench/std_number_exercise.iyi	passes
 bench/std_number_format_exercise.iyi	passes
@@ -76,7 +76,7 @@ bench/std_path_exercise.iyi	passes
 bench/std_png_exercise.iyi	passes	without generated image fixtures
 bench/std_process_exercise.iyi	passes
 bench/std_random_exercise.iyi	passes
-bench/std_reference_storage_exercise.iyi	refused	iyi: panic: not ported: double splat arguments
+bench/std_reference_storage_exercise.iyi	refused	iyi: panic: not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)
 bench/std_regex_exercise.iyi	refused	iyi: panic: unsupported node: RegexLiteral
 bench/std_router_exercise.iyi	passes
 bench/std_rsa_exercise.iyi	passes
@@ -102,7 +102,7 @@ bench/std_text_scale_exercise.iyi	passes
 bench/std_time_exercise.iyi	passes
 bench/std_tls_exercise.iyi	passes
 bench/std_toml_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#<<' is not ported
-bench/std_tuple_exercise.iyi	refused	iyi: panic: no overload matches 'Tuple.new' with types Symbol, Symbol
+bench/std_tuple_exercise.iyi	refused	iyi: panic: named type arguments are not typed yet
 bench/std_udp_exercise.iyi	passes
 bench/std_unicode_exercise.iyi	passes
 bench/std_unit_exercise.iyi	passes

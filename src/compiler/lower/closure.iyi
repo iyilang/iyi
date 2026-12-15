@@ -4,7 +4,7 @@ import compiler/ir/inst::{CallConv, Op}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerContext, LowerVar}
-import compiler/lower/helpers::{abi_name, load_aligned}
+import compiler/lower/helpers::{abi_name, load_aligned, store_aligned}
 import compiler/lower/cast::{assign}
 import compiler/types/types::{GenericClassInstanceType, PointerInstanceType, ProcInstanceType, VirtualType}
 import compiler/lower/layouts::{has_inner_pointers?}
@@ -121,7 +121,13 @@ pub def allocate_closure(low : Lowerer, frame : ClosureFrame, parent : LowerCont
     index = low.builder.const_int(low.module.types.int32, self_index.to_i64).as(Value)
     slot = low.builder.inbounds_gep(layout, ptr, [zero, index] of Value, "self")
     self_var = context.vars["self"].as(LowerVar)
-    assign(low, slot, st, self_var.type, self_var.pointer)
+    if st.nil_type?
+      # Hosted store_value stores the (zero-size) Nil self; assign skips a Nil store, so the module would lack
+      # `store %Nil %self` (cast.iyi assign_unbarriered).
+      store_aligned(low, self_var.pointer, slot)
+    else
+      assign(low, slot, st, self_var.type, self_var.pointer)
+    end
   end
 end
 

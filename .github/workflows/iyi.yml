@@ -457,6 +457,10 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-rg3') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 90
     container:
       image: crystallang/crystal:1.21.0-build
@@ -470,18 +474,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: stale-rg3
+          matrix: ${{ toJSON(matrix) }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
       - name: Build `iyi`
+        shell: stoop sh {0}
         run: make -o .build/crystal iyi
       - name: Effect classification (RG3)
         env:
           IYI: ${{ github.workspace }}/.build/iyi
           RG3_TARGET: ${{ matrix.target }}
           RG3_OBSERVE: ${{ matrix.observe }}
+        shell: stoop sh {0}
         run: bash bench/stale_effects.sh check
 
   # The stale key's own gates, which no job ran: `bench/gates_reachable.py`
@@ -496,6 +506,10 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-callpath') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 120
     container:
       image: crystallang/crystal:1.21.0-build
@@ -504,6 +518,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: stale-callpath
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
@@ -515,15 +532,18 @@ jobs:
           echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
 
       - name: Link once, RG4, the reach walk, the key's phases, RG8 and RG9
+        shell: stoop sh {0}
         run: bash bench/stale_callpath.sh all
 
       # The suite's cached runs under the audit: every fast serve must agree with the compiler (RG10).
       - name: Suite speed under the audit, 20 tests
+        shell: stoop sh {0}
         run: python3 bench/stale_suite_speed.py --tests 20 --iterations 0,0 --audit
 
       # Row 21: two processes record a thousand receipts each into one
       # store, and every record parses with the sequence at two thousand.
       - name: Two processes record into one store
+        shell: stoop sh {0}
         run: bash bench/stale_store_concurrency.sh
 
   # What observing a program changes about it, which has to be nothing.

@@ -5,7 +5,7 @@ lib LibC
   fun exit(status : Int32) : NoReturn
 end
 
-struct Nil
+struct ::Nil
   def later : Proc(Int32)
     -> { self.nil? ? 7 : 0 }
   end

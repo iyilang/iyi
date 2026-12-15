@@ -466,9 +466,15 @@ prove_mutation "a generic restriction with bound arguments is a class instance, 
   '          return ts.instantiate_generic(base_type.as(GenericClassType), args)' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "restore the early return" "$LOOKUP_FILE" \
+# The lookup keeps the first attempt's error (method_lookup.iyi) and reports it
+# when no def matches; semcall_first_error.iyi has two defs that each fail with
+# their own "undefined constant". (An early return on the first error was the
+# old mutant here, caught by semcall_interpolation's boom defs while a
+# post-splat parameter still failed with "not ported"; that shape is ported
+# now and matches hosted as no-match, so it can no longer tell them apart.)
+prove_mutation "a later def's error replaces the first def's error" "$LOOKUP_FILE" \
   '        first_error = err if first_error.nil?' \
-  '        return Matches.new(matches_array, false, err)' \
+  '        first_error = err' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a splat free variable is not bound to the splat tuple" "$RESTRICT_FILE" \

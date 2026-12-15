@@ -359,7 +359,20 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   end
 
   if node.obj.nil? && node.super? && low.current_context.vars["self"]?.nil?
-    pending_visit_node("super with no instance self (hosted call.cr:30: a super call's owner is the scope)")
+    # A class method's super has no instance self either: hosted passes no self to a non-generic metaclass
+    # call, and the class-owner path below lowers it when the target def is a class method. Any other super
+    # without a self keeps the refusal.
+    ct = low.current_context.type
+    target = low.analysed.target_def?(node)
+    target_owner : Type? = nil
+    if target
+      target_owner = low.analysed.program.def_owner(target)
+    end
+    class_method_super = !ct.nil? && target_owner.is_a?(MetaclassType) &&
+                         ((ct.is_a?(NonGenericClassType) && !ct.as(NonGenericClassType).struct?) || (ct.is_a?(GenericClassType) && !ct.as(GenericClassType).struct?))
+    unless class_method_super
+      pending_visit_node("super with no instance self (hosted call.cr:30: a super call's owner is the scope)")
+    end
   end
   # This call is a struct receiver whose callee takes its address (struct_address): an inlined getter or `self` body
   # answers with the address hosted's inlined body leaves. Nothing this call lowers is that receiver.
@@ -624,8 +637,8 @@ def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, disp
   end
   return if receiver_type.nil?
   rt = receiver_type.as(Type)
-  trait_type : TraitType? = nil
-  trait_type = rt.as(TraitType) if rt.is_a?(TraitType) && !rt.is_a?(GenericTraitType)
+  trait_type : Type? = nil
+  trait_type = rt if TypeIndirection.includer_dispatch?(rt)
   layout = TypeIndirection.remove_indirection(rt)
   return if !trait_type.nil? && layout.object_id == rt.object_id
   members = layout.is_a?(UnionType) ? layout.as(UnionType).union_types : [layout]
@@ -642,7 +655,7 @@ def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, disp
         targets.each { |target| covered = true if target.receiver.object_id == member.object_id }
       end
       unless covered
-        pending_visit_node("a call to #{node.name} through #{described.full_name} whose targets miss its implementer #{member.full_name} (hosted semantic/call.cr Call#on_new_subclass)")
+        pending_visit_node("a call to #{node.name} through #{described.full_name} whose targets miss its #{described.is_a?(TraitType) ? "implementer" : "includer"} #{member.full_name} (hosted semantic/call.cr Call#on_new_subclass)")
       end
     end
   end
@@ -663,7 +676,7 @@ def check_virtual_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Ca
     next if concrete.abstract? && (!metaclass || TypeQueries.subclasses(concrete).empty?)
     next if dispatch_owned_by?(targets, virtual_arm_owner(low, node, concrete, base, metaclass, targets))
     shown = metaclass ? "#{concrete.full_name}.class" : concrete.full_name
-    relation = described.is_a?(TraitType) ? "through #{described.full_name} whose targets miss its implementer" : "on #{described.full_name} whose targets miss its subclass"
+    relation = TypeIndirection.includer_dispatch?(described) ? "through #{described.full_name} whose targets miss its #{described.is_a?(TraitType) ? "implementer" : "includer"}" : "on #{described.full_name} whose targets miss its subclass"
     pending_visit_node("a call to #{node.name} #{relation} #{shown} (hosted semantic/call.cr Call#on_new_subclass)")
   end
   nil
@@ -727,8 +740,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   elsif context_type = low.current_context.type
     runtime_type = TypeIndirection.remove_indirection(context_type)
   end
-  if node.super? || node.previous_def?
-    pending_visit_node("super or previous_def dispatched over #{runtime_type.full_name}")
+  if node.previous_def?
+    pending_visit_node("previous_def dispatched over #{runtime_type.full_name}")
   end
   # `x.crystal_type_id` / `x.class` on a nilable whose not-nil type is a generic class or a union
   # (`pb(i).as?(GB)`, 2274-co-v2d): hosted answers the static id of the not-nil type for every non-nil
@@ -872,7 +885,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         unit_call = defining.is_a?(ModuleType) && defining.as(ModuleType).iyi_unit
       end
     end
-    unless unit_call || arm.receiver.is_a?(SemanticProgram)
+    # A super call always matches its object's type (hosted codegen_dispatch, call.cr:473-475): no comparison is made.
+    unless unit_call || arm.receiver.is_a?(SemanticProgram) || node.super?
       matches = match_type_id(low, runtime_type, arm.receiver, tid)
     end
     params = arm.arg_types || arg_types
@@ -1017,7 +1031,7 @@ def dispatch_receiver_storage(low : Lowerer, obj : ASTNode, runtime_type : Type)
   return nil if slot.nil?
   lv = slot.as(LowerVar)
   return nil if lv.already_loaded
-  return nil if TypeIndirection.trait_value_type(lv.type).full_name != runtime_type.full_name
+  return nil if TypeIndirection.includers_value_type(lv.type).full_name != runtime_type.full_name
   lv.pointer
 end
 
@@ -2166,7 +2180,7 @@ def struct_storage(low : Lowerer, o : ASTNode, st : Type) : Value?
   return nil if var.nil?
   lv = var.as(LowerVar)
   return nil if lv.already_loaded
-  return nil if TypeIndirection.trait_value_type(lv.type).full_name != st.full_name
+  return nil if TypeIndirection.includers_value_type(lv.type).full_name != st.full_name
   lv.pointer
 end
 

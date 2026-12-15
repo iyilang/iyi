@@ -1,0 +1,23 @@
+# An undeclared ivar assigned on every branch, bare on one and concrete on the other: the
+# type is inferred from the concrete assignment, so hosted builds and runs it.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  def initialize(b : Box, c : Box(Int32))
+    if true
+      @b = b
+    else
+      @b = c
+    end
+  end
+
+  def talk : String
+    "ok"
+  end
+end
+
+puts Holder.new(Box(Int32).new, Box(Int32).new).talk

@@ -1,0 +1,15 @@
+# `super` with a named argument the parent's restricted double splat refuses: hosted's no-overload
+# sentence, with the parent overload listed including its double splat (call_error.cr).
+class P
+  def m(a : Int32, **o : Int32)
+    {a, o}
+  end
+end
+
+class Q < P
+  def m(a, **o)
+    super(a, **o)
+  end
+end
+
+puts Q.new.m(1, z: "s").inspect

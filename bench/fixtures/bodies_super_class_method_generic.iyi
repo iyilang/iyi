@@ -1,0 +1,15 @@
+# `super` in a class method of a non-generic child of a generic parent: the metaclass walk meets the generic
+# parent's metaclass (A(Int32).class), whose class methods are the generic's, typed at Int32.
+class SgGenBase(T)
+  def self.make(x : T) : T
+    x
+  end
+end
+
+class SgGenChild < SgGenBase(Int32)
+  def self.make(x : Int32) : Int32
+    super(x) + 1
+  end
+end
+
+puts SgGenChild.make(41)

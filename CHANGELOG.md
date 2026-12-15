@@ -50,6 +50,22 @@
   The artifact carries it in a section of its own (`.iyimod` format v66, so
   v65 artifacts are rebuilt) outside every hash, so editing an overview
   rebuilds no dependent.
+- **A call through a value typed by a plain or generic module dispatches over
+  the types that include it, in the self-hosted compiler as in the hosted
+  one.** `xs = [] of Speak; xs << Dog.new; xs.each { |s| puts s.say }` printed
+  the module's own word (`?`) where each includer answers with its own; it
+  now prints the includer's, for classes, structs, generic classes and
+  modules that include the module, late includers included. A bare generic
+  written as a variable's type or in a declared union is refused by name,
+  as the hosted compiler refuses it.
+
+- **A module diamond no longer makes the self-hosted compiler exponential.**
+  When each level of a chain of modules includes the level before it through
+  two paths, the ancestor, subtype, includer and instance-variable walks
+  re-asked per path and took minutes on a 24-level diamond; they now keep a
+  seen set (and merge instance variables once per walk), so the same diamond
+  builds in about a second, with the same answers as before. The hosted
+  compiler shares the exponential shape.
 
 - **`Int64` counts and answers parity, and `String#split` takes a string.**
   `3_i64.times { |i| ... }` yields `Int64`s and `odd?` and `even?` answer as
@@ -2369,6 +2385,20 @@
   which both formatters leave as written.
 
 ### Fixed
+
+- **A package whose last path segment has a `-` can have its root module
+  imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,
+  the CHANGELOG has said since 0.15.1 that a consumer's `import` reads that
+  file, and the package's namespace is named the same way; the import
+  resolver alone kept the `-` and looked for `iyi-web.iyi`, which no module
+  can be named, so neither `import web::*` (a short name) nor
+  `import github.com/me/iyi-web::*` built, and the names half of the import
+  looked for a type called `Iyi-web`. Both now name the root module through
+  `ModFile.root_module` - `package_name`, as `init` does - and so do
+  `iyi doc` and `iyi mod context`, which could not find such a package's
+  root either; a last segment that names no module keeps today's refusal.
+  `bench/init_project.sh` imports the package `init` writes by both
+  spellings, bare and bringing a name in.
 
 - **A constant after an `of` literal is the next argument.**
   `total({} of String => Int32, ZERO)` read `ZERO` as a second value type

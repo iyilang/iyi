@@ -112,6 +112,8 @@ env:
 # `lsp_session.py` step. A hundred-odd such opens in `bench/` read the
 # same on every runner this way.
   PYTHONUTF8: "1"
+  # Scheduled runs execute every check, even when stoop has a matching pass.
+  STOOP_FULL: ${{ github.event_name == 'schedule' && '1' || '0' }}
 
 permissions: {}
 
@@ -162,18 +164,28 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     name: "The name, and the numbers the docs state"
+    permissions:
+      contents: read
+      # The stoop action attests the cache it records. No cloud trust for this repo was found.
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: docs
+
       - name: Put crystal-upstream files in place
         run: sh scripts/crystal-upstream.sh
 
       - name: Check crystal-upstream lock
+        shell: stoop sh {0}
         run: if [ -f crystal-upstream.lock ]; then sh scripts/crystal-upstream.sh check; fi
 
       - name: Exercise crystal-upstream
+        shell: stoop sh {0}
         run: bash bench/crystal_upstream_exercise.sh
 
       # iyi is a permanent fork, so Crystal's name standing in for iyi's is a
@@ -183,12 +195,14 @@ jobs:
       # because the first draft was `grep -P` and the grep a script resolves
       # has no `-P`, so every allowlist test errored and the gate failed open.
       - name: iyi owns its name
+        shell: stoop sh {0}
         run: python3 bench/identity_floor.py
 
       # The docs quote sizes as facts a reader can check. Three times a number
       # has gone stale unnoticed, the last one repeated in eleven places, so it
       # is measured here rather than trusted.
       - name: The numbers the docs state
+        shell: stoop sh {0}
         run: python3 bench/doc_numbers.py --list
 
       # And the numbers the docs quote from an instrument rather than from the
@@ -200,9 +214,11 @@ jobs:
       # produces. It found a table whose columns named a flag the script had
       # stopped passing, which is a measurement no reader could repeat.
       - name: The numbers the docs quote from a measurement
+        shell: stoop sh {0}
         run: python3 bench/measured_numbers.py
 
       - name: Count iyi-authored specs
+        shell: stoop sh {0}
         run: |
           pin="$(python3 bench/spec_census.py --pin)"
           if ! git cat-file -e "$pin^{commit}" 2>/dev/null; then
@@ -216,6 +232,7 @@ jobs:
       # sat in, and ran no module exercise a script finds by a glob. Here,
       # because it reads only the tree and every tier runs this job.
       - name: The planner picks the jobs that run a change
+        shell: stoop sh {0}
         run: python3 bench/ci_plan_exercise.py
 
   build:

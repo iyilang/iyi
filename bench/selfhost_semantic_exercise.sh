@@ -1534,8 +1534,8 @@ prove_mutation "an owner whose initializers are macro defs is not assumed to ass
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation_all "the body of a class or module that is one inline macro site loses its expansion" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "      node.body = Expressions.new([node.body] of ASTNode)" \
-  "      node.body = node.body" \
+  "      body = Expressions.new([body] of ASTNode)" \
+  "      body = body" \
   -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

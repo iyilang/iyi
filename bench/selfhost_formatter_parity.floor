@@ -107,6 +107,7 @@ bench/fixtures/closure_gc_marking.iyi
 bench/fixtures/closure_gc_marking_self.iyi
 bench/fixtures/closure_refuse_nested_in_defer.iyi
 bench/fixtures/closure_self_class_ir.iyi
+bench/fixtures/closure_self_nil_ir.iyi
 bench/fixtures/closure_self_refuse_nested.iyi
 bench/fixtures/closure_self_refuse_primitive.iyi
 bench/fixtures/closure_self_unit_ir.iyi

@@ -1138,6 +1138,7 @@ pub class RegexLiteral < ASTNode
     sb << "/"
     sb << "i" if @options.includes?(RegexOptions::IGNORE_CASE)
     sb << "m" if @options.includes?(RegexOptions::MULTILINE)
+    sb << "x" if @options.includes?(RegexOptions::EXTENDED)
   end
 end
 

@@ -1,0 +1,32 @@
+# The same with the untyped operand on the right: `a || t.v` takes the left side's type.
+abstract class DrrrTy
+end
+
+class DrrrMod < DrrrTy
+  def v : Int32
+    1
+  end
+end
+
+class DrrrMod2 < DrrrMod
+end
+
+class DrrrUnres < DrrrTy
+  def v : Int32
+    9
+  end
+end
+
+def drrr_pick(n : Int32) : DrrrMod
+  n > 5 ? DrrrMod2.new : DrrrMod.new
+end
+
+def drrr_f(t : DrrrTy, a : Int32?)
+  if t.is_a?(DrrrUnres)
+    x = a || t.v
+    x.nope
+  end
+  5
+end
+
+puts drrr_f(drrr_pick(3), 2)

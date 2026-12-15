@@ -1,0 +1,20 @@
+# previous_def in a proc literal of a def that previous_def reached, whose target has another symbol: the literal passes
+# a String where the later def takes the union, so its target is `p'<String>` and the reached def `p'<Int32 | String>`
+# (codegen/ast.cr:36-40 names the argument types too). Both are their own function and the program prints
+# three(two(ones)) as hosted does, where the port refused every such literal.
+class TcLitOther
+  def p(a : Int32 | String) : String
+    "one#{a}"
+  end
+
+  def p(a : Int32 | String) : String
+    f = -> { previous_def("s") }
+    "two(" + f.call + ")"
+  end
+
+  def p(a : Int32 | String) : String
+    "three(" + previous_def(a) + ")"
+  end
+end
+
+puts TcLitOther.new.p(1)

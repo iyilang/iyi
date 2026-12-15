@@ -11,8 +11,18 @@ pub struct Location
   # For a location a macro's expansion wrote, the line of the outermost site that expanded it, in the file the
   # filename names (0 when it is not known). Hosted Location#expanded_location answers that site for a VirtualFile.
   getter site_line : Int32
+  # For a location in the text of an inline macro (`{% if %}`, `{% for %}`), the line that text was written on in
+  # its file (hosted VirtualFile#line_origins); 0 for any other location.
+  getter origin_line : Int32
 
-  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false, @site_line : Int32 = 0)
+  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false, @site_line : Int32 = 0, @origin_line : Int32 = 0)
+  end
+
+  # The line `__LINE__` and `__END_LINE__` name here (hosted MagicConstant.expand_line): the line an inline macro's
+  # text was written on, else the line of the site that expanded it, else the line written.
+  def magic_line : Int32
+    return @origin_line if @origin_line > 0
+    expanded_line
   end
 
   # The line hosted `expanded_location` reads: a macro expansion's site, otherwise the line written.
@@ -77,6 +87,9 @@ pub class LocMark
   PUSH = 0
   SET  = 1
   POP  = 2
+  # A literal of an inline macro starts here, on *location*'s line (hosted LocOriginPragma). It moves no place:
+  # `LocMark.line_origins` reads it.
+  ORIGIN = 3
 
   getter pos : Int32
   getter kind : Int32
@@ -95,5 +108,50 @@ pub class LocMark
 
   def self.pop(pos : Int32) : LocMark
     LocMark.new(pos, POP)
+  end
+
+  def self.origin(pos : Int32, line : Int32) : LocMark
+    LocMark.new(pos, ORIGIN, Location.new("", line))
+  end
+
+  # Hosted Macros#line_origins_of: the line of an expansion's *source* at each ORIGIN mark is the line its text was
+  # written on, and each line after it the next, until the next mark. nil when no mark is one.
+  def self.line_origins(source : String, marks : Array(LocMark)) : Hash(Int32, Int32)?
+    positions = [] of Int32
+    lines = [] of Int32
+    marks.each do |mark|
+      if mark.kind == ORIGIN
+        positions << mark.pos
+        lines << mark.location.line_number
+      end
+    end
+    return nil if positions.empty?
+    starts = [0]
+    at = 0
+    while at < source.bytesize
+      starts << at + 1 if source.byte_at(at) == 10_u8
+      at = at + 1
+    end
+    origins = {} of Int32 => Int32
+    positions.each_with_index do |position, index|
+      first = LocMark.lines_started_by(starts, position)
+      last = starts.size
+      if index + 1 < positions.size
+        last = LocMark.lines_started_by(starts, positions[index + 1]) - 1
+      end
+      line = first
+      while line <= last
+        origins[line] = lines[index] + line - first
+        line = line + 1
+      end
+    end
+    origins
+  end
+
+  # How many lines start at or before byte *position*: the 1-based line that holds it.
+  def self.lines_started_by(starts : Array(Int32), position : Int32) : Int32
+    count = 0
+    starts.each { |start| count = count + 1 if start <= position }
+    count
   end
 end

@@ -35,6 +35,23 @@ else
   host_limited 'default values: native executable linking and execution require Darwin arm64; IR and hosted checks still run'
 fi
 
+# An inline macro's text knows the line it was written on (hosted VirtualFile#line_origins): `__LINE__` and the
+# call-site defaults inside `{% if %}` and `{% for %}` name the fixture's own lines, not the expansion's.
+fixture="$REPO_NATIVE/bench/fixtures/bodies_magic_inline.iyi"
+"$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/inline.ir" --pipeline typed --emit ir
+for call in 'magic_line<Int32>:Int32"(i32 15)' 'magic_end<Int32>:Int32"(i32 17)' 'magic_line<Int32>:Int32"(i32 25)' 'magic_line<Int32>:Int32"(i32 28)' 'putchar(i32 26)' 'putchar(i32 32)'; do
+  grep -F "$call" "$WORK/inline.ir" > /dev/null || { echo "inline macro magic: no call with $call in the IR"; exit 1; }
+done
+if [ "$(grep -cF 'magic_line<Int32>:Int32"(i32 20)' "$WORK/inline.ir")" != 2 ]; then
+  echo 'inline macro magic: the {% for %} body is not written at line 20 twice'
+  exit 1
+fi
+"$IYI" build --prelude empty -o "$WORK_NATIVE/inline.hosted$EXE" "$fixture"
+"$WORK/inline.hosted$EXE" > "$WORK/inline.hosted.out"
+printf '\017\021\024\024\031\032\034\040' > "$WORK/inline.expected"
+cmp "$WORK/inline.expected" "$WORK/inline.hosted.out"
+echo 'inline macro magic lines match hosted'
+
 caller="$REPO/bench/fixtures/bodies_magic_cross.iyi"
 helper="$REPO/bench/fixtures/magic_site/helper.iyi"
 expect_line() {

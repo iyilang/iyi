@@ -497,6 +497,7 @@ bench/fixtures/lowcall_untyped_dead_locals.iyi run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_virtual_struct_self.iyi run-equal
+bench/fixtures/lowcall_virtual_struct_self.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_while_next_flow.iyi run-equal
 bench/fixtures/lowcall_while_next_flow.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_while_next_flow.iyi@windows-x86_64 run-equal

@@ -366,6 +366,7 @@ jobs:
           IYI_PATH="lib:$(pwd)/src"
           export IYI_PATH
           make -o .build/crystal cli_spec
+      # The build also exports IYI to later steps through GITHUB_ENV.
       - name: Build the receipt producer compiler
         run: |
           make -o .build/crystal iyi
@@ -559,6 +560,7 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+      # The build also exports IYI to later steps through GITHUB_ENV.
       - name: Build `iyi`
         run: |
           make -o .build/crystal iyi
@@ -617,6 +619,7 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
+      # The build also exports IYI to later steps through GITHUB_ENV.
       - name: Build `iyi`
         run: |
           make -o .build/crystal iyi
@@ -902,6 +905,7 @@ jobs:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
+      # The build also exports LLVM_CONFIG and IYI through GITHUB_ENV.
       - name: Build the compiler and `iyi`
         run: |
           echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
@@ -1062,6 +1066,7 @@ jobs:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
+      # The build also exports LLVM_CONFIG and IYI through GITHUB_ENV.
       - name: Build the compiler and `iyi`
         run: |
           echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
@@ -1158,6 +1163,7 @@ jobs:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
+      # The compiler build exports LLVM_CONFIG through GITHUB_ENV.
       - name: Build the fork's compiler
         run: |
           echo "LLVM_CONFIG=$LLVM_STATIC/bin/llvm-config" >> "$GITHUB_ENV"
@@ -3686,6 +3692,7 @@ jobs:
         with:
           name: iyi-release-darwin-arm64
           path: .build
+      # This check also sets executable bits and timestamps for later steps.
       - name: The compiler is the one make would have built
         shell: bash
         run: |
@@ -6146,9 +6153,17 @@ jobs:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'binary') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
+    defaults:
+      run:
+        shell: stoop sh {0}
     timeout-minutes: 180
     container:
       image: ubuntu:20.04
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The iyi binary and its tarball"
     # The gates below build `--crystal` programs out of the tarball, and
     # Crystal's library links `-lgc`: 20.04's libgc-dev is bdwgc 7.6, which
@@ -6157,6 +6172,8 @@ jobs:
     # `/usr/lib/crystal`, as the 24.04 image's libgc-dev answered it before.
     env:
       LIBRARY_PATH: /usr/lib/crystal
+      # Tarball consumers use an unpacked compiler and toolchain outside the checkout.
+      STOOP_FULL: "1"
     steps:
       # Before the checkout, so it is a git checkout: without git on the
       # PATH `actions/checkout` downloads a snapshot, and the Makefile reads
@@ -6170,6 +6187,7 @@ jobs:
       # before it is unpacked over `/usr`: the compiler it holds builds the
       # one the tarball ships.
       - name: The floor's toolchain and Crystal's bootstrap
+        shell: bash
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
@@ -6197,7 +6215,11 @@ jobs:
       # refuses. The global config is where a git this old reads
       # `safe.directory`.
       - name: Let the floor's git read the checkout
+        shell: bash
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: binary
 
       # The tarball's LLVM is the static minimal one, built by
       # `scripts/build-static-llvm.sh` — Crystal's own recipe (0.6.0's
@@ -6229,6 +6251,8 @@ jobs:
       # cmake also wants python3, which the bare image does not have. The
       # SHA-256 is the one Kitware's `cmake-3.31.9-SHA-256.txt` lists.
       - name: Build the static LLVM (cache miss)
+        # This setup populates the shared LLVM cache.
+        shell: bash
         if: steps.llvm-cache.outputs.cache-hit != 'true'
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 > /dev/null
@@ -6374,12 +6398,19 @@ jobs:
     needs: [plan, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'clean-room') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 20
     name: "The tarball, on a machine with nothing on it"
     steps:
       # Checkout first: it clears the workspace, so an artifact
       # downloaded before it is an artifact deleted by it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: clean-room
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: iyi-linux-x86_64
@@ -6390,6 +6421,8 @@ jobs:
       # Milliseconds, and it names the offender — where the docker run
       # below only says "cannot open shared object file".
       - name: The tarball names nothing it does not carry
+        # The following clean-room check consumes the extracted tarball.
+        shell: stoop sh --restore room {0}
         run: |
           mkdir -p room && tar -xzf dist/*.tar.gz -C room
           bash scripts/bundle-runtime-libs.sh room --verify-only
@@ -6406,6 +6439,7 @@ jobs:
           path: ~/focal-gcc
           key: focal-gcc-1
 
+      # Docker runs outside stoop's trace and this step fills the shared package cache.
       - name: Unpack it in a bare image and build a program there
         run: |
           mkdir -p "$HOME/focal-gcc/archives" "$HOME/focal-gcc/lists"
@@ -6444,6 +6478,7 @@ jobs:
       # installer that verifies is only worth having if this step can
       # fail.
       - name: install.sh installs the tarball, and refuses a wrong checksum
+        shell: stoop sh {0}
         run: |
           (cd dist && sha256sum *.tar.gz > SHA256SUMS)
           set -- dist/*.tar.gz
@@ -6475,6 +6510,7 @@ jobs:
       # plants that shape, installs again, and asks for the file to be
       # gone and the build to work.
       - name: Installing over an install leaves one install
+        shell: stoop sh {0}
         run: bash bench/install_upgrade.sh "$PWD/dist"
 
   # A release is a tag, and nothing else is manual: push `v*` and this
@@ -6511,12 +6547,16 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: release
       # The archives are named by src/IYI_VERSION and the installers ask a
       # release `v<version>` for `iyi-<version>-...` by name: a tag that
       # is not `v` and that version would publish a release whose archives
       # no installer can find, and as the latest it is every default
       # install. Checked here, before anything is published.
       - name: The tag is the version the archives were built as
+        shell: stoop sh {0}
         run: |
           version="$(cat src/IYI_VERSION)"
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
@@ -6543,6 +6583,7 @@ jobs:
       # install.ps1 both refuse one that does not match them: what comes out
       # of an archive reaches the linker. One SHA256SUMS for every platform's
       # file, which is the file both installers read a line out of.
+      # Every release must generate its own checksum file for attestation.
       - name: Write SHA256SUMS for the proven archives
         run: (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS && cat SHA256SUMS)
       # SHA256SUMS is written by this job and published from the same place
@@ -6559,6 +6600,7 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/SHA256SUMS
+      # Publishing must run for its external side effect.
       - name: Create the release from the proven archives
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6847,6 +6889,7 @@ jobs:
         with:
           name: iyi-release-darwin-arm64
           path: .build
+      # This check also sets executable bits and timestamps for later steps.
       - name: The compiler is the one make would have built
         shell: bash
         run: |
@@ -6970,6 +7013,10 @@ jobs:
     needs: [plan, selfhost]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-linux-arm64') }}
     runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 5
     env:
       SELFHOST_HOST: linux-arm64
@@ -6978,11 +7025,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: selfhost-linux-arm64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: selfhost-elf-aarch64
           path: ${{ runner.temp }}/selfhost-elf
       - name: Execute the same-head image on the target kernel
+        env:
+          # The downloaded executable lives outside the checkout and must run here.
+          STOOP_FULL: "1"
+        shell: stoop sh {0}
         run: |
           bash bench/native_elf_run.sh \
             "$RUNNER_TEMP/selfhost-elf/elf-aarch64" \

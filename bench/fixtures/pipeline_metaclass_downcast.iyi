@@ -1,0 +1,36 @@
+# A virtual metaclass narrowed to a class's metaclass (`Base+.class` read as `Foo.class` after `is_a?` or `when`):
+# hosted downcast_distinct from any metaclass type is the value itself (cast.cr:328).
+class Base
+end
+
+class Foo < Base
+end
+
+class Bar < Base
+end
+
+def f(x : Foo.class)
+  x.to_s
+end
+
+def g(x : Base.class)
+  x.to_s
+end
+
+b = 1 > 0 ? Foo : Bar
+puts g(b)
+v = b.is_a?(Foo.class) ? b : Foo
+puts f(v)
+case b
+when Foo.class
+  puts f(b)
+else
+  puts "no"
+end
+c = 1 > 5 ? Foo : Bar
+case c
+when Foo.class
+  puts f(c)
+else
+  puts "no #{c}"
+end

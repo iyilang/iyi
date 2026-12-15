@@ -1,0 +1,43 @@
+# The metaclass of a generic module instance (`Mo(Int32).class`, hosted GenericModuleInstanceMetaclassType) is passed as
+# self like a generic class instance's: `Mo(Int32) == Mo(Int32)` is false on hosted (the callee reads the module
+# metaclass's id and the argument's `Class` id), `Box(Int32).is_a?(Mo(Int32).class)` is false (two generic metaclasses
+# meet by their parents, not by their instances), and a class method of the generic module is called on it.
+module Mo(T)
+  def self.hello
+    "hello #{T}"
+  end
+
+  def self.same?(other)
+    other == self
+  end
+end
+
+class Box(T)
+  include Mo(T)
+
+  def initialize(@v : T)
+  end
+end
+
+puts Mo(Int32) == Mo(Int32)
+puts Mo(Int32) == Mo(String)
+puts Box(Int32).is_a?(Mo(Int32).class)
+b = Box.new(1)
+puts b.is_a?(Mo(Int32))
+puts b.is_a?(Mo)
+puts b.class.is_a?(Mo(Int32).class)
+puts Mo(Int32).crystal_type_id
+puts Box(Int32).crystal_type_id
+puts Mo(Int32).to_s
+puts Mo(Int32).class.to_s
+puts Mo(Int32).hello
+puts Mo(String).hello
+puts Mo(Int32).same?(Mo(Int32))
+puts Mo(Int32) === Box(Int32).new(1)
+puts Mo(Int32) === 3
+x = Mo(Int32)
+puts x
+puts x.hello
+puts typeof(Mo(Int32))
+puts Mo(Int32).class.class
+puts Mo(Int32).hash == Mo(Int32).hash

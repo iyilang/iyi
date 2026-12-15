@@ -594,14 +594,22 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-equivalence') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 60
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "What observing a program changes: RG2, RG2a, RG2r and RG5"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: stale-equivalence
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: crystal
@@ -616,7 +624,7 @@ jobs:
       # and pass; the rule is none excluded (STALE_TESTS_DESIGN, RG2), so
       # an exclusion fails here.
       - name: RG2, RG2a, RG2r and RG5, with no program excluded
-        shell: bash
+        shell: stoop sh {0}
         run: |
           bash bench/stale_equivalence.sh all | tee stale-equivalence.log
           if grep -E '^RG2a?: .* [1-9][0-9]* still excluded' stale-equivalence.log; then

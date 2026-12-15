@@ -5806,6 +5806,13 @@ jobs:
     needs: [plan, cross-objects, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'wasi-run') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
+    defaults:
+      run:
+        shell: stoop sh {0}
     timeout-minutes: 30
     name: "An iyi program, run on wasm32-wasi"
     steps:
@@ -5816,6 +5823,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: wasi-run
       # The artifact can be finalized before it is visible to a consumer
       # (run 45658043211: "Artifact not found" 4 s after it was created):
       # retry the download once, and still fail the job if it is unavailable.
@@ -5853,11 +5863,13 @@ jobs:
           path: ~/wasm-toolchain
           key: wasm-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-wasm-toolchain.sh') }}
       - name: Install wasi-sdk and wasmtime (cache miss)
+        shell: bash
         if: steps.wasm-cache.outputs.cache-hit != 'true'
         run: bash scripts/install-wasm-toolchain.sh "$HOME/wasm-toolchain"
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Put the toolchain where the steps below look
+        shell: bash
         run: |
           sudo ln -sfn "$HOME/wasm-toolchain/wasi-sdk" /opt/wasi-sdk
           mkdir -p "$HOME/.wasmtime"
@@ -5964,12 +5976,22 @@ jobs:
     needs: [plan, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'wasm-freestanding') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
+    defaults:
+      run:
+        shell: stoop sh {0}
     timeout-minutes: 30
     name: "Freestanding wasm in Node and headless Chrome"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: wasm-freestanding
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: iyi-linux-x86_64
@@ -5981,11 +6003,13 @@ jobs:
           path: ~/wasm-toolchain
           key: wasm-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-wasm-toolchain.sh') }}
       - name: Install wasi-sdk and wasmtime (cache miss)
+        shell: bash
         if: steps.wasm-cache.outputs.cache-hit != 'true'
         run: bash scripts/install-wasm-toolchain.sh "$HOME/wasm-toolchain"
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Put the toolchain where the driver looks
+        shell: bash
         run: |
           sudo ln -sfn "$HOME/wasm-toolchain/wasi-sdk" /opt/wasi-sdk
           mkdir -p "$HOME/.wasmtime"
@@ -6003,6 +6027,7 @@ jobs:
           export IYI_CHROME
           bash bench/wasm_freestanding_exercise.sh
       - name: Install compatibility collector
+        shell: bash
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libgc-dev
@@ -6052,6 +6077,13 @@ jobs:
     needs: [plan, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'wasm32-collector') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
+    defaults:
+      run:
+        shell: stoop sh {0}
     timeout-minutes: 30
     name: "The collector on wasm32-wasi"
     steps:
@@ -6060,6 +6092,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: wasm32-collector
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: iyi-linux-x86_64
@@ -6073,11 +6108,13 @@ jobs:
           path: ~/wasm-toolchain
           key: wasm-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-wasm-toolchain.sh') }}
       - name: Install wasi-sdk and wasmtime (cache miss)
+        shell: bash
         if: steps.wasm-cache.outputs.cache-hit != 'true'
         run: bash scripts/install-wasm-toolchain.sh "$HOME/wasm-toolchain"
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Put the toolchain where the driver looks
+        shell: bash
         run: |
           sudo ln -sfn "$HOME/wasm-toolchain/wasi-sdk" /opt/wasi-sdk
           mkdir -p "$HOME/.wasmtime"
@@ -6547,16 +6584,24 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-ir-oracle') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 30
     env:
       SELFHOST_HOST: linux-x86_64
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The same-head Linux LLVM references"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: selfhost-ir-oracle
       - name: Put crystal-upstream files in place
         shell: bash
         run: sh scripts/crystal-upstream.sh
@@ -6581,11 +6626,16 @@ jobs:
           fi
 
       - name: Build `iyi` and its daemon
+        # The next gate executes both generated binaries.
+        shell: stoop sh --restore .build/iyi --restore .build/iyi-daemon {0}
         run: make -o .build/crystal iyi iyi-daemon
 
       - name: The native IR gate and its Linux LLVM references
         env:
           IR_ORACLE_EXPORT_DIR: ${{ runner.temp }}/selfhost-ir-oracle
+          # The following upload needs the current run's external output.
+          STOOP_FULL: "1"
+        shell: stoop sh {0}
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
           LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/native_ir_exercise.sh
@@ -6621,6 +6671,10 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost') }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -6630,11 +6684,16 @@ jobs:
       SELFHOST_HOST: linux-x86_64
     container:
       image: crystallang/crystal:1.21.0-build
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "The self-host gates, on Linux, shard ${{ matrix.shard }} of 9"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: selfhost
+          matrix: ${{ toJSON(matrix) }}
       - name: Put crystal-upstream files in place
         shell: bash
         run: sh scripts/crystal-upstream.sh
@@ -6661,6 +6720,8 @@ jobs:
           fi
 
       - name: Build `iyi` and its daemon
+        # The next gate executes both generated binaries.
+        shell: stoop sh --restore .build/iyi --restore .build/iyi-daemon {0}
         run: make -o .build/crystal iyi iyi-daemon
 
       # Each shard runs its share of the self-host gates with separate logs.
@@ -6675,6 +6736,9 @@ jobs:
           # to 1, runs them one after another again.
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES || '2' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
+          # Subsequent uploads need this run's artifacts and logs outside the checkout.
+          STOOP_FULL: "1"
+        shell: stoop sh {0}
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
           LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/9
@@ -6706,6 +6770,10 @@ jobs:
 
   selfhost-darwin:
     needs: [plan, darwin-build]
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-darwin') }}
     # The project's Mac runners, or GitHub's macos-15 for a fork's pull
     # request (the darwin job's comment says why).
@@ -6723,6 +6791,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: selfhost-darwin
+          matrix: ${{ toJSON(matrix) }}
 
       - name: Install the bootstrap toolchain
         shell: bash
@@ -6801,6 +6873,9 @@ jobs:
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES_DARWIN || '1' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
           LC_ALL: C
+          # The next step uploads logs written outside the checkout.
+          STOOP_FULL: "1"
+        shell: stoop sh {0}
         run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/9
 
       - name: Preserve complete compiler component logs

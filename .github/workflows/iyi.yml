@@ -904,7 +904,9 @@ jobs:
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin-gates') }}
     # The stale jobs share the debug runner chosen by plan.
     runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
-    timeout-minutes: 180
+    # It took 91 to 127 minutes in the nine runs that finished. The limit is
+    # 240.
+    timeout-minutes: 240
     name: "Stale key and equivalence gates, on macOS"
     defaults:
       run:
@@ -3242,8 +3244,9 @@ jobs:
     # was measured at 2m20s. A hundred and twenty since: the three runs
     # that finished before it took 77, 83 and 83 minutes, and two were
     # cancelled at ninety in their last steps (the test verb, then
-    # `daemon_protocol.py`), the gates they had run all green.
-    timeout-minutes: 120
+    # `daemon_protocol.py`), the gates they had run all green. On macos-15 the
+    # two runs that finished took 85 and 93 minutes, so the limit is 180.
+    timeout-minutes: 180
     name: "An iyi program, run on darwin arm64"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -6316,7 +6319,13 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
       SELFHOST_HOST: darwin-arm64
-    timeout-minutes: 120
+    # On a fork's pull request this is GitHub's macos-15, and its shard 1 was
+    # cut off at the old limit of 120 minutes with two of its nine gates left
+    # (job 152448546150 of run 49474354729). Seven gates took 107 minutes, the
+    # pipeline gate 4,803 s where bench/selfhost_gates.weights has 2,427 for a
+    # median runner. The six other shards that had finished took 53 to 87
+    # minutes. The limit is 240, as on Linux, where shard 1 takes 143.
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:

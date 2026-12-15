@@ -2408,7 +2408,21 @@ pub class MainVisitor < TypeNodeHost
         # instance type, or NoReturn for an abstract virtual base.
         if node.name == "allocate" && sc.is_a?(VirtualMetaclassType)
           instance = sc.as(VirtualMetaclassType).instance_type
-          set_type(node, instance.abstract? ? @program.no_return_type : instance)
+          if instance.abstract?
+            # Hosted visit_allocate (main_visitor.cr:2958-2990): an abstract virtual base can be asked for an instance
+            # through a metaclass value, a runtime error. The primitive's `extra` is the typed call to `raise` that the
+            # cleanup puts in its place (cleanup_transformer.cr:2759-2765); the lowering emits it as the def's body.
+            base_type = instance.is_a?(VirtualType) ? instance.as(VirtualType).base_type : instance
+            message = StringLiteral.new("Can't instantiate abstract #{base_type.type_desc} #{base_type.full_name}").at(node)
+            extra = Call.new(nil, "raise", [message] of ASTNode, global: true).at(node)
+            inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+            inner.current_type = @program
+            extra.accept(inner)
+            node.extra = extra
+            set_type(node, @program.no_return_type)
+          else
+            set_type(node, instance)
+          end
           return false
         end
         if sc.is_a?(MetaclassType)

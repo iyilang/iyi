@@ -978,6 +978,11 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     end
     pending_visit_node("pointerof of a #{node_class_name(exp)} (hosted codegen.cr: visit(PointerOf), only a local variable is ported)")
   end
+  if node.is_a?(Primitive) && !node.as(Primitive).extra.nil?
+    # A primitive with an `extra` stands for it (hosted cleanup_transformer.cr:2759-2765): the def's body is that node.
+    codegen_node(low, node.as(Primitive).extra.as(ASTNode))
+    return
+  end
   if node.is_a?(Primitive)
     # A `@[Primitive(:name)]` def's body. The hosted codegen never visits it: a call lowers the primitive at its
     # own site (primitives.iyi). A def with this body that the probe lowers alone is refused here by name, where

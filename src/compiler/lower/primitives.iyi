@@ -76,10 +76,13 @@ pub class IntShape
   end
 end
 
-# The name in a Primitive node or a built-in argument constant, or nil for other nodes.
+# The name in a Primitive node or a built-in argument constant, or nil for other nodes. A primitive that has an
+# `extra` is no primitive any more: the hosted cleanup replaced it by that node (cleanup_transformer.cr:2759-2765),
+# so its def is an ordinary one whose body is the extra.
 pub def primitive_name(body : ASTNode) : String?
   # Built-in argument constants still carry their name as MacroLiteral text.
   if body.is_a?(Primitive)
+    return nil unless body.as(Primitive).extra.nil?
     return body.as(Primitive).name
   end
   return nil unless body.is_a?(MacroLiteral)
@@ -195,6 +198,16 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
   if name == "enum_value"
     # Hosted primitives.cr 68-69 returns call_args[0], the enum's underlying value.
     low.last = values[0]
+    return
+  end
+  if name == "allocate"
+    # Hosted codegen_primitive_allocate: the receiver is the metaclass whose instance is allocated; its id is not
+    # an operand. An abstract virtual base never gets here (its primitive carries the raising `extra`).
+    unless t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)
+      pending_visit_node("primitive allocate on #{t1.full_name}, which is not a metaclass (hosted codegen_primitive_allocate)")
+    end
+    inst = t1.is_a?(MetaclassType) ? t1.as(MetaclassType).instance_type : t1.as(VirtualMetaclassType).instance_type
+    low.last = allocated_value(low, inst)
     return
   end
   if name == "struct_or_union_set"
@@ -1828,6 +1841,19 @@ def pow2_f64(k : Int32) : Float64
   value
 end
 
+# The value the `allocate` primitive leaves for the instance type *inst* (a metaclass is unwrapped): a class's is the
+# pointer itself (hosted allocate of a reference type); a struct's is the value loaded from the zeroed instance, unless
+# it is passed indirectly: then it is copied from the instance's memory (hosted store_value).
+pub def allocated_value(low : Lowerer, inst : Type) : Value?
+  ptr = primitive_allocate(low, inst)
+  return nil if block_ended?(low)
+  allocated_type = inst.is_a?(MetaclassType) ? inst.as(MetaclassType).instance_type : inst
+  if passed_by_value?(allocated_type) && !low.typer.passed_indirectly?(allocated_type)
+    return load_aligned(low, low.typer.llvm_type(allocated_type), ptr, "")
+  end
+  ptr
+end
+
 # Allocate and clear the instance, then run its declared defaults before
 # initialize. The arena and malloc paths retain their respective id layouts.
 pub def primitive_allocate(low : Lowerer, t : Type) : Value
@@ -1838,8 +1864,12 @@ pub def primitive_allocate(low : Lowerer, t : Type) : Value
     inst = t.as(MetaclassType).instance_type
   end
   if inst.is_a?(VirtualType)
-    pending_visit_node("allocate of a virtual type (hosted codegen_primitive_allocate, upcast of the instance)")
-    return low.builder.const_undef(low.typer.llvm_type(inst))
+    # Hosted codegen_primitive_allocate: the base type is allocated and upcast to the virtual type.
+    base = inst.as(VirtualType).base_type
+    if passed_by_value?(base)
+      pending_visit_node("allocate of the virtual struct #{inst.full_name} (hosted codegen_primitive_allocate, upcast of the instance)")
+    end
+    return upcast(low, primitive_allocate(low, base), base, inst)
   end
   unless passed_by_value?(inst)
     return allocate_class(low, inst)

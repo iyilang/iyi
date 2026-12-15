@@ -1,0 +1,69 @@
+# `new` called through a metaclass value that is a virtual metaclass (`Base+.class`) allocates in an arm per class: hosted's
+# `allocate` primitive runs in each arm (codegen_primitive_allocate), on the arm's own metaclass, a generic instance's
+# included. The abstract `Base`'s own arm is a call of the raise the cleanup puts in place of its primitive, which none of
+# the kinds below reaches (pipeline_allocate_abstract does). `Open` and `Hold` are concrete: their own arm allocates the
+# class and upcasts it to its virtual type.
+abstract class Base
+  def tag : String
+    "?"
+  end
+end
+
+class Gen(T) < Base
+  def tag : String
+    "gen"
+  end
+end
+
+class A < Base
+  @n : Int32 = 7
+
+  def tag : String
+    "a#{@n}"
+  end
+end
+
+class Hold
+  def initialize(@n : Int32)
+  end
+
+  def tag : String
+    "hold#{@n}"
+  end
+end
+
+class HoldMore < Hold
+  def tag : String
+    "more#{@n}"
+  end
+end
+
+class Open
+  def tag : String
+    "open"
+  end
+end
+
+class Wide < Open
+  @n : Int32 = 3
+
+  def tag : String
+    "wide#{@n}"
+  end
+end
+
+ks = [Gen(Int32), A]
+ks << Gen(String)
+ks.each { |k| puts k.new.tag }
+
+n = Program.args.size
+k = n == 0 ? Gen(Int32) : A
+puts k.new.tag
+k2 = n == 1 ? Gen(Int32) : A
+puts k2.new.tag
+
+os = [Wide, Open]
+os.each { |o| puts o.new.tag }
+
+hs = [HoldMore, Hold]
+hs.each { |c| puts c.new(5).tag }

@@ -3757,9 +3757,11 @@ fi
 # `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro expansion, a yielding block call or a getter
 # dispatched over a union of owners (pipeline_receiver_address), and the same through a with-yield scope or a macro
 # call (pipeline_with_receiver_address). Each prints what hosted's prints; its header says why.
+# `new` called on a virtual metaclass value allocates in an arm per class (pipeline_allocate_virtual: a generic
+# instance's metaclass and a concrete base's own arm included).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_allocate_virtual"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -3791,6 +3793,7 @@ prelude_mutation() {
   prelude_run "$WORK/prelude_tool$EXE" "$1"
 }
 prelude_runs_baseline=0
+allocate_abstract_baseline=0
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prelude_runs_baseline=1
   for fixture in $PRELUDE_RUNS; do
@@ -3810,6 +3813,15 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1; prelude_runs_baseline=0
     fi
   done
+  # The abstract base's own arm of `new` on a virtual metaclass is the raise hosted's cleanup puts in place of the
+  # `allocate` primitive: the program prints `a` and panics as hosted's does (status, stdout and stderr).
+  allocate_abstract_baseline=1
+  if closure_run_check "$WORK/tool$EXE" pipeline_allocate_abstract; then
+    echo "  pipeline_allocate_abstract runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_allocate_abstract.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_allocate_abstract does not run as hosted's"
+    status=1; allocate_abstract_baseline=0
+  fi
 fi
 
 # R-3 (SPEC.md): a `.iyi` file may not replace a method or a macro another file or the prelude wrote. Each refusal
@@ -4400,6 +4412,27 @@ if [ "$prelude_class_baseline" -eq 1 ]; then
     -- prelude_class_mutation || status=1
 fi
 if [ "$prelude_runs_baseline" -eq 1 ]; then
+  # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.
+  prove_mutation "the allocate primitive of a dispatch arm is not ported" "$REPO/src/compiler/lower/primitives.iyi" \
+    '  if name == "allocate"' '  if name == "allocate_not_ported"' \
+    -- prelude_mutation pipeline_allocate_virtual || status=1
+  # A concrete base's own arm allocates the base and upcasts it to its virtual type; without the allocation the arm
+  # holds an undefined pointer and `Open.new.tag` crashes.
+  prove_mutation "a virtual type is allocated as an undefined value" "$REPO/src/compiler/lower/primitives.iyi" \
+    '    return upcast(low, primitive_allocate(low, base), base, inst)' \
+    '    return low.builder.const_undef(low.typer.llvm_type(inst))' \
+    -- prelude_mutation pipeline_allocate_virtual || status=1
+  if [ "$allocate_abstract_baseline" -eq 1 ]; then
+    # An abstract base's primitive with its `extra` is no primitive: its def's body is the raise. Read as the primitive
+    # it allocates the abstract class instead of panicking.
+    prove_mutation "a primitive that has an extra is still a primitive" "$REPO/src/compiler/lower/primitives.iyi" \
+      '    return nil unless body.as(Primitive).extra.nil?' '    return body.as(Primitive).name unless body.as(Primitive).extra.nil?' \
+      -- closure_run_mutation_check pipeline_allocate_abstract || status=1
+    # Typed without its `extra`, the abstract arm has no body to lower.
+    prove_mutation "an abstract virtual allocation has no raise" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      '            node.extra = extra' '            node.extra = nil' \
+      -- closure_run_mutation_check pipeline_allocate_abstract || status=1
+  fi
   # Class is Object's metaclass with Value as its superclass; made Value's metaclass, a generic instance's class
   # does not meet it and `Box(Int32) == Box(Int32)` takes Object#== (false).
   prove_mutation "Class is Value's metaclass" "$TOP_LEVEL_SRC" \

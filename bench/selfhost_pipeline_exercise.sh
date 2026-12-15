@@ -2217,6 +2217,23 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_annotations's run check needs a host that runs the programs it builds"
 fi
 
+# A `skip_file` in a macro call's expansion ends the body that holds the call (pipeline_macro_call_skip; hosted
+# top_level_visitor.cr visit(Expressions) deletes the call and every statement after it): a class body loses what follows
+# the call, the file loses what follows the last one. The port refused every such call by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_call_skip; then
+    echo "  pipeline_macro_call_skip runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_call_skip.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_macro_call_skip does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a skip_file keeps the statements after its call" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '          node.expressions = node.expressions[0, i]' '          nil' -- \
+    closure_run_mutation_check pipeline_macro_call_skip || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_call_skip's run check needs a host that runs the programs it builds"
+fi
+
 # `env` in a macro written in the compiling package (pipeline_macro_env; hosted macros/methods.cr:174-243): nil for a
 # variable nobody set. The compile's confinement (root file's package, the search path's library roots) is what lets
 # the engine answer it.
@@ -4935,8 +4952,8 @@ if [ "$macro_local_baseline" -eq 1 ]; then
     '    parser = Parser.new(rep.output, file, nil, scopes)' '    parser = Parser.new(rep.output, file)' \
     -- macro_local_run_mutation pipeline_macro_local_macro_reads || status=1
   prove_mutation "a top-level macro's expansion is parsed without the top-level locals" "$TOP_LEVEL_SRC" \
-    '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals)' \
-    '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)' \
+    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals)' \
+    '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)' \
     -- macro_local_run_mutation pipeline_macro_local_macro_reads || status=1
   prove_mutation "a top-level block's parameters are not locals of its body" "$TOP_LEVEL_SRC" \
     '      block.args.each { |arg| declare_local(arg) }' '      nil' \
@@ -5168,13 +5185,12 @@ fi
 
 echo "== 4m. A macro site or call the declarations pass cannot expand is refused by name"
 # Each row: fixture|what hosted's refusal says (empty: hosted builds it)|what the tool's refusal says. A top-level
-# `{% raise %}` is refused with hosted's message (compiler.iyi, before the top-level code is extracted). A skip_file in
-# a macro call's expansion (engine.iyi expand_or_failure) and a skip_file the loader could not decide with files
-# loaded below it (inline_macros.iyi splice_inline_sites) are refused by name where hosted ends the body there.
+# `{% raise %}` is refused with hosted's message (compiler.iyi, before the top-level code is extracted). A skip_file the
+# loader could not decide with files loaded below it (inline_macros.iyi splice_inline_sites) is refused by name where
+# hosted ends the body there. A skip_file in a macro call written as a statement ends its body as hosted does (4m-b).
 macro_refusal_rows() {
   printf '%s\n' \
     "pipeline_macro_raise_site|boom|can't expand the top-level " \
-    "lower_macro_site_call_skip||its expansion runs skip_file, which ends the body that holds the call in hosted" \
     "lower_macro_site_skip_const||the loader could not expand it (undefined constant K) and loaded the files"
 }
 # The tool's refusal of each row; the raise row's output must also carry hosted's message. 1 when a fixture is built
@@ -6372,8 +6388,8 @@ prove_mutation "a top-level site reads no path" "$REPO/src/compiler/semantic/top
   '@current_type.macro_name_facts, false, lookup, self)' \
   '@current_type.macro_name_facts, false, nil, self)' -- type_path_mutation_check || status=1
 prove_mutation "a macro expanded by the declarations pass reads no path" "$REPO/src/compiler/semantic/top_level.iyi" \
-  'expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, ' \
-  'expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, nil, ' -- type_path_mutation_check || status=1
+  'expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, ' \
+  'expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, ' -- type_path_mutation_check || status=1
 prove_mutation "a macro expanded by the body typer reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, ' \
   'engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, ' -- type_path_mutation_check || status=1

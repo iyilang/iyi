@@ -1,0 +1,29 @@
+# A `skip_file` in a macro call's expansion ends the body that holds the call (hosted top_level_visitor.cr
+# visit(Expressions) rescues SkipMacroException and deletes the call's statement and every one after it in that
+# body). Nothing the expansion wrote before the skip is read. The class body loses `two`; the file loses what follows
+# the last call.
+macro sk
+  puts "never"
+  {% skip_file %}
+  def after : Int32
+    9
+  end
+end
+
+class K
+  def one : Int32
+    1
+  end
+
+  sk
+
+  def two : Int32
+    2
+  end
+end
+
+puts K.new.one
+puts({{ K.methods.map(&.name).stringify }})
+puts "tail"
+sk
+puts "dropped"

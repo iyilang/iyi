@@ -21,6 +21,9 @@ pub class MacroFailure
   property message : String
   property line : Int32
   property column : Int32
+  # True when the expansion ran `skip_file` (hosted SkipMacroException) rather than failing: the call and the
+  # rest of the body that holds it are dropped, and the message says why a caller that cannot do that refuses.
+  property skipped : Bool = false
 
   def initialize(@message : String, @line : Int32, @column : Int32)
   end

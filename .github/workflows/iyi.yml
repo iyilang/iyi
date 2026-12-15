@@ -7092,6 +7092,9 @@ jobs:
 
       - name: Package the extension
         working-directory: editors/vscode
+        env:
+          # Publishing uses the tools installed by npm ci in this run.
+          STOOP_FULL: "1"
         # npm ci downloads dependencies and installs tools used by publishing.
         shell: stoop sh {0}
         run: |

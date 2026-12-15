@@ -124,6 +124,7 @@ concurrency:
 jobs:
   # Which jobs this run answers for: scripts/ci_plan.py. Every other job
   # needs it and runs when its id is in the list; `result` reads them all.
+  # The planner produces job-selection output rather than running a check.
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -645,16 +646,25 @@ jobs:
     timeout-minutes: 60
     permissions:
       actions: read
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     container:
       image: crystallang/crystal:1.21.0-build
     env:
       STALE_TARGET: x86_64-linux-gnu
+      # This job checks fresh-run receipt behavior and must execute each time.
+      STOOP_FULL: "1"
+    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
     name: "Fresh runner receipt audit"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: stale-fresh
 
       # v8: these two were uploaded with `archive: false`, which v5 cannot
       # download (it reads every artifact as a zip and failed after 5 retries).
@@ -682,7 +692,7 @@ jobs:
           path: stale-index
 
       - name: "Producer receipts on a fresh runner: hit on an equal profile, refused on another"
-        shell: bash
+        shell: stoop sh {0}
         run: |
           mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
           bash bench/stale_ci.sh pinned-iyi test --cached --json \
@@ -699,7 +709,7 @@ jobs:
         id: shadow_audit
         env:
           IYI_CI_PRODUCER: "1"
-        shell: bash
+        shell: stoop sh {0}
         run: |
           # A runner image may set PGPASSWORD (windows-2025 does, for its
           # preinstalled PostgreSQL). It is the image's, not a credential this
@@ -722,7 +732,7 @@ jobs:
             --fresh-snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
 
       - name: "The runner's own receipts hit on an emptied store"
-        shell: bash
+        shell: stoop sh {0}
         run: |
           cache_dir="$("$IYI" env IYI_CACHE_DIR | tr -d '\r')"
           if [ -z "$cache_dir" ]; then
@@ -739,15 +749,19 @@ jobs:
             --snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
 
       - name: Planted hidden-read shadow-audit proof
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh test-planted-hidden-read
       - name: Master snapshot path and Actions API proof
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh test-master-path
 
 
       - name: RG1 and RG7 with the producer compiler
+        shell: stoop sh {0}
         run: bash bench/stale_reproducible.sh
 
       - name: RG9 CallPathFp on the fresh runner
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh rg9
 
       # C3 gives the compiler a single credential-scoped route to master.
@@ -761,12 +775,14 @@ jobs:
             --target "$STALE_TARGET"
 
       - name: Master snapshot git-diff self-check
+        shell: stoop sh {0}
         run: |
           bash bench/stale_ci.sh master-self-check \
             --snapshot "stale-index/master-${STALE_TARGET}.json" \
             --out-json stale-index/master-cached.json
 
       - name: Census and overhead measurements
+        shell: stoop sh {0}
         run: bash bench/stale_census.sh
 
       # After required successful audits, publish canonical master snapshot once.
@@ -810,6 +826,10 @@ jobs:
     # The stale jobs share the debug runner, including the producer and the
     # fresh runner that consumes its compiler.
     runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     timeout-minutes: 120
     name: "Stale acceptance and receipt producer, on macOS"
     defaults:
@@ -822,6 +842,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: stale-darwin
       - name: Install the bootstrap toolchain
         run: |
           sw_vers
@@ -881,12 +904,14 @@ jobs:
           make crystal iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
           echo "IYI=$PWD/.build/iyi" >> "$GITHUB_ENV"
       - name: Stale compiler specs
+        shell: stoop sh {0}
         run: ./bin/crystal spec spec/compiler/stale
       - name: Stale test acceptance suite
         env:
           # Name every failing row in one run, and fail at the end: a row that
           # fails on one platform should not hide the rows after it.
           STALE_TESTS_KEEP_GOING: "1"
+        shell: stoop sh {0}
         run: |
           status=0
           bash bench/stale_tests.sh || status=1
@@ -895,6 +920,7 @@ jobs:
           bash bench/stale_chmod_failure.sh || status=1
           exit "$status"
       - name: Stale receipt digest, RG8 oracle, and evidence self-tests
+        shell: stoop sh {0}
         run: |
           bash bench/stale_sha256.sh
           bash bench/stale_ir_normalize_selftest.sh
@@ -1061,17 +1087,25 @@ jobs:
     name: "Fresh runner receipt audit, on macOS"
     permissions:
       actions: read
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     defaults:
       run:
         shell: bash
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
       STALE_TARGET: aarch64-darwin
+      # This job checks fresh-run receipt behavior and must execute each time.
+      STOOP_FULL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: stale-darwin-fresh
       - name: Install the bootstrap toolchain
         run: |
           sw_vers
@@ -1148,6 +1182,7 @@ jobs:
           echo "IYI=$STALE_DIR/ws/.build/iyi" >> "$GITHUB_ENV"
       - name: "Producer receipts on a fresh runner: hit on an equal profile, refused on another"
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: |
           mapfile -t tests < <(find samples/iyi -maxdepth 1 -type f -name '*.iyi' -print | sort)
           bash bench/stale_ci.sh pinned-iyi test --cached --json \
@@ -1161,6 +1196,7 @@ jobs:
         working-directory: ${{ env.STALE_WS }}
         env:
           IYI_CI_PRODUCER: "1"
+        shell: stoop sh {0}
         run: |
           # A runner image may set PGPASSWORD (windows-2025 does, for its
           # preinstalled PostgreSQL). It is the image's, not a credential this
@@ -1183,6 +1219,7 @@ jobs:
             --fresh-snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
       - name: "The runner's own receipts hit on an emptied store"
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: |
           cache_dir="$("$IYI" env IYI_CACHE_DIR | tr -d '\r')"
           if [ -z "$cache_dir" ]; then
@@ -1199,15 +1236,19 @@ jobs:
             --snapshot "stale-index/audit-${GITHUB_RUN_ID}-${STALE_TARGET}.json"
       - name: Planted hidden-read shadow-audit proof
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh test-planted-hidden-read
       - name: Master snapshot path and Actions API proof
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh test-master-path
       - name: RG1 and RG7 with the producer compiler
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: bash bench/stale_reproducible.sh
       - name: RG9 CallPathFp on the fresh runner
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: bash bench/stale_ci.sh rg9
       - name: Download master snapshot for git-diff audit
         working-directory: ${{ env.STALE_WS }}
@@ -1219,12 +1260,14 @@ jobs:
             --target "$STALE_TARGET"
       - name: Master snapshot git-diff self-check
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: |
           bash bench/stale_ci.sh master-self-check \
             --snapshot "stale-index/master-${STALE_TARGET}.json" \
             --out-json stale-index/master-cached.json
       - name: Census and overhead measurements
         working-directory: ${{ env.STALE_WS }}
+        shell: stoop sh {0}
         run: bash bench/stale_census.sh
       - name: Prepare audited master receipt snapshot
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -1259,6 +1302,7 @@ jobs:
         if: always()
         run: if [ -n "${STALE_DIR:-}" ]; then rm -rf "$STALE_DIR"; fi
 
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   stale-windows:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-windows') }}
@@ -1483,6 +1527,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   stale-windows-gates:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-windows-gates') }}
@@ -1572,6 +1617,7 @@ jobs:
             exit 1
           fi
 
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   stale-windows-fresh:
     needs: [plan, stale-windows]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-windows-fresh') }}
@@ -4082,6 +4128,7 @@ jobs:
   # twenty right and nothing else. Thirty-six in a row did — 720 runs, 36
   # million self-checks, no wrong output and no crash — and the watch is a
   # gate now: a wrong output or a crash fails the build by its tally.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-probe:
     needs: [plan, cross-objects]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-probe') }}
@@ -4157,6 +4204,7 @@ jobs:
           exit 0
 
   # The GC Stage 10 Windows collector exercise on a real windows-2022 runner.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-collector:
     needs: [plan, cross-objects]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-collector') }}
@@ -4212,6 +4260,7 @@ jobs:
           }
 
   # The concurrency runtime exercise on a real windows-2022 runner.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-runtime:
     needs: [plan, cross-objects]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-runtime') }}
@@ -4299,6 +4348,7 @@ jobs:
   # it, each building the compiler for itself (2.5 minutes of 30 to 36).
   # Seventy-five minutes each: the steps left here took 33 in run
   # 42144468184, the release build at its end 9 of them.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-native:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-native') }}
@@ -4651,6 +4701,7 @@ jobs:
   # The runtime's exercises and the gates that carry Windows code, out of
   # `windows-native` so that they run beside it: 10, 4 and 20 minutes of
   # that job's 105 in run 42144468184. The same setup as `windows-native`.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-native-gates:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-native-gates') }}
@@ -4850,6 +4901,7 @@ jobs:
   # Linux (its comment says why they are here). The same setup as
   # `windows-native-gates`, whose 52 minutes of 75 in run 43610237136 leave
   # no room for them.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-heap22:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-heap22') }}
@@ -4920,6 +4972,7 @@ jobs:
 
   # The editor and agent surfaces, out of `windows-native` for the same
   # reason: 28 of its 105 minutes in run 42144468184, the longest step.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-native-surfaces:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-native-surfaces') }}
@@ -4994,6 +5047,7 @@ jobs:
   # in windows-std-siblings, and every exercise read for other platforms is
   # windows-std-platforms. Keep the existing timeout until the new schedule
   # has been measured across completed runs.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-std:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-std') }}
@@ -5051,6 +5105,7 @@ jobs:
   # and 2,794 on a slow one (jobs 127915909866, 128265739456), with the
   # build 111 and 180. Ninety minutes, under twice the slow one's 50.
   # On windows-2025, where those were measured.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-std-platforms:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-std-platforms') }}
@@ -5134,6 +5189,7 @@ jobs:
   # program also ends any process whose stale parent pid the program holds
   # - the runner's agent among them (bench/end_process.sh, which the stops
   # go through now).
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-std-siblings:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-std-siblings') }}
@@ -5208,6 +5264,7 @@ jobs:
   # a Windows machine before it came here; the two python gates that could
   # not start there ran `bin/iyi`, a shell script, or named a module by
   # its Windows path, and take the exe and a `/` now.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-gates:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-gates') }}
@@ -5440,6 +5497,7 @@ jobs:
   # `Crystal::System` while it was `Crystal::Loader` and to nothing once
   # it was `Iyi::Loader`. A job of its own because a codegen example is a
   # program built and run, and there are fourteen thousand.
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   windows-compiler-specs:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-compiler-specs') }}
@@ -6195,6 +6253,7 @@ jobs:
   # `windows-native` is here for the same reason and one more: it is the
   # only job that builds the compiler on Windows, so a tag cut while it is
   # red would ship a claim nobody on that platform can reproduce.
+  # Release publishes artifacts and must run for its external side effect.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [binary, darwin, darwin-std, darwin-std-siblings, clean-room, iyi, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
@@ -6546,6 +6605,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Windows has no released stoop binary; see jwaldrip/stoop#320.
   selfhost-windows:
     needs: [plan, selfhost-ir-oracle]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-windows') }}
@@ -6748,6 +6808,7 @@ jobs:
   # One check requires every selected job to succeed. Only jobs the plan
   # left out may be skipped. The planner must succeed and supply its job
   # list; scripts/ci_plan.py also checks that needs includes every job.
+  # This step aggregates upstream job results rather than running a check.
   result:
     needs: [plan, docs, build, iyi, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
             stale-darwin, stale-darwin-gates, stale-darwin-fresh, stale-windows, stale-windows-gates, stale-windows-fresh, compiler-specs, stdlib-specs, lsp-positions, samples, samples-surfaces, std,

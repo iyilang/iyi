@@ -1,0 +1,8 @@
+# Hosted declares owners of one depth in the order of their names, not of the file.
+class Zed
+  @a : Int32
+end
+
+class Abe
+  @b : Int32
+end

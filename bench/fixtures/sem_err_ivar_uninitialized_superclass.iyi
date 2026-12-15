@@ -1,0 +1,10 @@
+# The `initialize` of a subclass does not make the superclass's declared variable assigned: Base has none.
+class Base
+  @id : Int32
+end
+
+class Sub < Base
+  def initialize
+    @id = 1
+  end
+end

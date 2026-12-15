@@ -130,17 +130,17 @@ src/compiler/lower/type_id.iyi 25
 src/compiler/lower/typer.iyi 46
 src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
-src/compiler/macros/ast.iyi 38
-src/compiler/macros/confinement.iyi 25
+src/compiler/macros/ast.iyi 40
+src/compiler/macros/confinement.iyi 28
 src/compiler/macros/engine.iyi 45
-src/compiler/macros/interpreter.iyi 114
+src/compiler/macros/interpreter.iyi 116
 src/compiler/macros/interpreter.iyi@windows 115
 src/compiler/macros/macro_parser.iyi 31
-src/compiler/macros/methods.iyi 32
+src/compiler/macros/methods.iyi 33
 src/compiler/macros/site_scan.iyi 49
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
-src/compiler/macros/type_facts.iyi 43
+src/compiler/macros/type_facts.iyi 49
 src/compiler/native/aarch64/abi.iyi 2
 src/compiler/native/aarch64/asm.iyi 69
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
@@ -235,13 +235,13 @@ src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 214
-src/compiler/semantic/top_level.iyi 1038
+src/compiler/semantic/top_level.iyi 1049
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 61
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1600
+src/compiler/syntax/ast.iyi 1604
 src/compiler/syntax/lexer.iyi 166
 src/compiler/syntax/parser.iyi 382
 src/compiler/syntax/token.iyi 289
@@ -375,7 +375,7 @@ src/std/ini.iyi 14
 src/std/int.iyi 2156
 src/std/io.iyi 147
 src/std/iterator.iyi 143
-src/std/json.iyi 297
+src/std/json.iyi 298
 src/std/kernel.iyi 10
 src/std/lazy.iyi 15
 src/std/levenshtein.iyi 21

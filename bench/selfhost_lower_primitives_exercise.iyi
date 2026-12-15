@@ -63,7 +63,7 @@ end
 # variable is a pointer, finds the instantiation, and requires the pointerful answer without
 # that cast. A mutation that drops the generic class's variables answers false.
 def check_generic_pointerful : Nil
-  source = "class Hold(T)\n  @buf : Pointer(Int32)\nend\n"
+  source = "class Hold(T)\n  @buf : Pointer(Int32)\n\n  def initialize(@buf)\n  end\nend\n"
   analysis = analyse(source, "generic_pointerful.iyi", false)
   prog = analysis.visitor.program
   found = prog.lookup_type("Hold")

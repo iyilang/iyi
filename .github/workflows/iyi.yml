@@ -179,6 +179,7 @@ jobs:
           scope: docs
 
       - name: Put crystal-upstream files in place
+        shell: bash
         run: sh scripts/crystal-upstream.sh
 
       - name: Check crystal-upstream lock
@@ -846,6 +847,7 @@ jobs:
         with:
           scope: stale-darwin
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           sw_vers
           xcodebuild -version
@@ -882,6 +884,7 @@ jobs:
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -894,6 +897,7 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
@@ -1022,6 +1026,7 @@ jobs:
         with:
           scope: stale-darwin-gates
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           sw_vers
           xcodebuild -version
@@ -1039,6 +1044,7 @@ jobs:
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -1051,6 +1057,7 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
@@ -1107,6 +1114,7 @@ jobs:
         with:
           scope: stale-darwin-fresh
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           sw_vers
           xcodebuild -version
@@ -1132,6 +1140,7 @@ jobs:
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -1144,6 +1153,7 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
@@ -3420,6 +3430,10 @@ jobs:
   # the siblings shards and the stale jobs) still build their own.
   darwin-build:
     needs: plan
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-build') }}
     # The project's Mac runners, or GitHub's macos-15 for a fork's pull
     # request (the darwin job's comment says why).
@@ -3435,7 +3449,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: darwin-build
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           sw_vers
           sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
@@ -3457,6 +3475,7 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
@@ -3464,6 +3483,8 @@ jobs:
       # What `iyi-tarball` builds before it packages: both binaries in
       # release mode, and the guard that refuses an unoptimised one.
       - name: Build `iyi`, its daemon and fetch helper in release mode
+        # The following artifact upload needs all three generated binaries.
+        shell: stoop sh --restore .build/iyi --restore .build/iyi-daemon --restore .build/iyi-fetch {0}
         run: make iyi iyi-daemon iyi-fetch check_iyi_is_release release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -3491,6 +3512,13 @@ jobs:
   # unpacking it somewhere else could have caught that.
   darwin:
     needs: [plan, darwin-build]
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
+    defaults:
+      run:
+        shell: stoop sh {0}
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin') }}
     # macos-15, pinned. GitHub retires macos-14 on 2026-11-02, and its
     # scheduled brownouts cancelled every darwin job of two master runs
@@ -3550,8 +3578,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: darwin
 
       - name: Put crystal-upstream files in place
+        shell: bash
         run: sh scripts/crystal-upstream.sh
 
       # Crystal's compiler to bootstrap, coreutils for the gates' `timeout`,
@@ -3566,6 +3598,7 @@ jobs:
       # What the runner is, in every log: the jobs' times and the gates'
       # numbers are this machine's.
       - name: Install the bootstrap toolchain
+        shell: bash
         id: tools
         run: |
           sw_vers
@@ -3599,6 +3632,7 @@ jobs:
       # bench/stale_evidence.py on `str | None`, which needs 3.10 (job
       # 141399288248). The Linux jobs that run the oracles set up 3.14 too.
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -3635,6 +3669,7 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
@@ -3652,6 +3687,7 @@ jobs:
           name: iyi-release-darwin-arm64
           path: .build
       - name: The compiler is the one make would have built
+        shell: bash
         run: |
           chmod +x .build/iyi .build/iyi-daemon .build/iyi-fetch
           touch .build/iyi .build/iyi-daemon .build/iyi-fetch
@@ -3665,6 +3701,9 @@ jobs:
       # libLLVM, and `otool -L` must name nothing outside the package but
       # `/usr/lib` and `/System`.
       - name: The tarball, from that compiler
+        env:
+          # Later checks and the release staging need this run's tarball.
+          STOOP_FULL: "1"
         run: make iyi-tarball LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
 
       - name: Manifest and tree checksum specs
@@ -3698,6 +3737,7 @@ jobs:
         if: fromJSON(steps.tools.outputs.cores) >= 4
         run: bash bench/parallel_exercise.sh
       - name: "EXCLUDED: tasks across cores (III.4.13) needs four cores"
+        shell: bash
         if: fromJSON(steps.tools.outputs.cores) < 4
         run: |
           echo "EXCLUDED: bench/parallel_exercise.sh needs 4 cores and this runner has ${{ steps.tools.outputs.cores }}"
@@ -3815,6 +3855,9 @@ jobs:
       # Budgeted, unlike the pauses above: the budget is generous by design
       # and a defer that blew it on a shared runner would be a finding.
       - name: A defer costs nanoseconds, and stays priced
+        env:
+          # Timing must be measured on the current runner.
+          STOOP_FULL: "1"
         run: bash bench/defer_cost.sh
 
       - name: The language server session (III.8)
@@ -3834,6 +3877,7 @@ jobs:
           bash bench/packages_proxy.sh
 
       - name: OpenSSL for local fetch gate certificates (macOS)
+        shell: bash
         run: openssl version
       - name: The HTTPS fetch helper (macOS)
         run: bash bench/fetch_helper.sh
@@ -3969,6 +4013,7 @@ jobs:
       # records: a wildcard under a hidden directory uploads nothing,
       # quietly. `error` makes the next one loud.
       - name: Stage the tarball for the release job
+        shell: bash
         run: mkdir -p dist && cp .build/iyi-*-darwin-*.tar.gz dist/
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -3986,6 +4031,10 @@ jobs:
   # at seventy-five, std/http alone 27 minutes of it and std/big 14.
   darwin-std-siblings:
     needs: plan
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-std-siblings') }}
     # The debug runner chosen by plan. On GitHub's macos-15 for the
     # repository's own runs (2026-11-17/18) master's push run 44280407780
@@ -4003,7 +4052,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: darwin-std-siblings
+          matrix: ${{ toJSON(matrix) }}
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -4019,11 +4073,14 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`
+        # The following checks execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       # Python 3.14, as on Linux: the oracles' modules answer as 3.14's do.
       # actions/setup-python failed on Namespace's image (a chmod in its tool
@@ -4031,6 +4088,7 @@ jobs:
       # of the job's own (brew's Python refuses a pip install outside one),
       # which is the same step on GitHub's image and on the project's Macs.
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -4071,6 +4129,7 @@ jobs:
           go-version: stable
           cache: false
       - name: The module exercises of this shard, on darwin
+        shell: stoop sh {0}
         run: bash bench/std_siblings.sh ${{ matrix.shard }} 4
 
   # The standard library's own gates, on the platform the darwin tarball
@@ -4104,6 +4163,10 @@ jobs:
   # above started at 02:40:54, three seconds after shard 1 ended.
   darwin-std:
     needs: plan
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-std') }}
     # The debug runner chosen by plan.
     runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
@@ -4115,7 +4178,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: darwin-std
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -4125,6 +4192,7 @@ jobs:
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -4137,15 +4205,19 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`
+        # The following checks execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - name: The native standard library's foundation
         env:
           STD_SIBLINGS: "0"
+        shell: stoop sh {0}
         run: bash bench/std_exercise.sh
 
   # heap22's gates on darwin arm64, as the `heap22` job runs them on Linux
@@ -4154,6 +4226,10 @@ jobs:
   # run 43610237136 leave no room for them, and darwin-std's runs reach 75.
   darwin-heap22:
     needs: plan
+    permissions:
+      contents: read
+      # Attest stoop's cache; no cloud trust for this repository was found.
+      id-token: write
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-heap22') }}
     # The debug runner chosen by plan.
     runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
@@ -4165,7 +4241,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: darwin-heap22
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           for f in crystal coreutils pkgconf; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -4175,6 +4255,7 @@ jobs:
           echo "$(brew --prefix)/opt/coreutils/libexec/gnubin" >> "$GITHUB_PATH"
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -4187,33 +4268,44 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
       - name: Build `iyi`
+        # The following checks execute this compiler.
+        shell: stoop sh --restore .build/iyi {0}
         run: make iyi LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - name: The partitions' plumbing, without the flag and with it
+        shell: stoop sh {0}
         run: |
           bash bench/heap_partition.sh
           IYI_OPTS=-Dheap_partitions bash bench/heap_partition.sh
       - name: Local collections, crossings and the verifier
+        shell: stoop sh {0}
         run: |
           bash bench/heap_local.sh
           bash bench/heap_crossings.sh
           FLAGS= bash bench/heap_crossings.sh
           bash bench/heap_verify.sh
       - name: The compiler's side, the lend protocol and the runs given back
+        shell: stoop sh {0}
         run: |
           bash bench/heap_codegen.sh
           FLAGS= bash bench/heap_codegen.sh
           bash bench/heap_lend.sh
           bash bench/heap_drain.sh
       - name: A partition's cost, its rows
+        env:
+          # The measurement must run on the current runner.
+          STOOP_FULL: "1"
+        shell: stoop sh {0}
         run: bash bench/heap_local_cost.sh 1000 2 8 40
       - name: The crossings, fuzzed
         env:
           FUZZ_HEAVY: "0"
+        shell: stoop sh {0}
         run: python3 bench/heap_verify_fuzz.py run --programs 3 --seeds 2 --workers 1,4 --tmp "$RUNNER_TEMP/fuzz"
 
   # A Windows binary, run twenty times, and every run held to the right
@@ -6217,6 +6309,7 @@ jobs:
       # asset that silently does not exist is the failure mode worth
       # spending a step on.
       - name: Stage the tarball for the release job
+        shell: bash
         run: mkdir -p dist && cp .build/iyi-*-linux-*.tar.gz dist/
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -6465,6 +6558,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Put crystal-upstream files in place
+        shell: bash
         run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -6542,6 +6636,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Put crystal-upstream files in place
+        shell: bash
         run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -6630,6 +6725,7 @@ jobs:
           persist-credentials: false
 
       - name: Install the bootstrap toolchain
+        shell: bash
         run: |
           sw_vers
           xcodebuild -version
@@ -6651,6 +6747,7 @@ jobs:
 
       # The job's own Python 3.14 (the darwin job's comment says why).
       - name: Python 3.14, in the job's own virtual environment
+        shell: bash
         run: |
           brew list --versions python@3.14 >/dev/null || brew install python@3.14
           "$(brew --prefix python@3.14)/bin/python3.14" -m venv "$RUNNER_TEMP/py"
@@ -6664,6 +6761,7 @@ jobs:
           path: ~/llvm-static
           key: llvm-static-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/build-static-llvm.sh') }}
       - name: The static LLVM, from the cache or this machine's own copy
+        shell: bash
         env:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
@@ -6678,6 +6776,7 @@ jobs:
           name: iyi-release-darwin-arm64
           path: .build
       - name: The compiler is the one make would have built
+        shell: bash
         run: |
           chmod +x .build/iyi .build/iyi-daemon
           touch .build/iyi .build/iyi-daemon

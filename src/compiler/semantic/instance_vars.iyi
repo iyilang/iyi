@@ -819,30 +819,21 @@ def compute_nonnil(owners : OwnerTable, og : OwnerGuesses, declared : Array(Stri
   nil
 end
 
-# Hosted sort_types_by_depth: modules first, then by depth, then by name. Each owner's non-nilable set is computed
-# in that order, from the first ancestor's if that is computed already.
-def owner_rank(owner : ModuleType) : Int32
-  owner.is_a?(ClassType) ? 1 : 0
-end
-
+# Hosted sort_types_by_depth: modules first, then by depth, then by name. A module has depth 0 here as in hosted and
+# a class one more than its superclass's, so by depth the modules come first. Each owner's non-nilable set is
+# computed in that order, from the first ancestor's if that is computed already.
 def hosted_owner_order(owners : OwnerTable) : Array(OwnerGuesses)
   list = [] of OwnerGuesses
   owners.each { |og| list << og }
   list.sorted do |a, b|
-    a_rank = owner_rank(a.owner)
-    b_rank = owner_rank(b.owner)
-    if a_rank != b_rank
-      a_rank < b_rank ? -1 : 1
+    a_depth = class_depth(a.owner)
+    b_depth = class_depth(b.owner)
+    if a_depth != b_depth
+      a_depth < b_depth ? -1 : 1
     else
-      a_depth = class_depth(a.owner)
-      b_depth = class_depth(b.owner)
-      if a_depth != b_depth
-        a_depth < b_depth ? -1 : 1
-      else
-        a_name = a.owner.to_s
-        b_name = b.owner.to_s
-        a_name < b_name ? -1 : (b_name < a_name ? 1 : 0)
-      end
+      a_name = a.owner.to_s
+      b_name = b.owner.to_s
+      a_name < b_name ? -1 : (b_name < a_name ? 1 : 0)
     end
   end
 end

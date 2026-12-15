@@ -1463,14 +1463,14 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The refusals are made in the order hosted reaches them: modules first, then by depth, then by name, and before the
 # class variable check.
 prove_mutation "owners of one depth are declared in the order of the file, not of their names" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "        a_name < b_name ? -1 : (b_name < a_name ? 1 : 0)" \
+  "      a_name < b_name ? -1 : (b_name < a_name ? 1 : 0)" \
   "        0" \
   -- check_err_text_diverge sem_err_ivar_uninitialized_order_name || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module's copy is declared with the classes, not before them" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "  owner.is_a?(ClassType) ? 1 : 0" \
-  "  1" \
+  "    if a_depth != b_depth" \
+  "    if false" \
   -- check_err_text_diverge sem_err_ivar_uninitialized_order_module || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1492,7 +1492,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a module's own declaration is refused as uninitialized" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   "  class_like = og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)" \
   "  class_like = true" \
-  -- check_decl_outputs_diverge src/compiler/semantic/instance_vars.iyi "$UNINITIALIZED_IVAR_REFUSAL" || status=1
+  -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # ivarinit_valid_ancestors: the ancestors hosted reaches, an included module (a generic one's instance too) before the
@@ -1535,7 +1535,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation_all "the body of a class or module that is one inline macro site loses its expansion" "$REPO/src/compiler/semantic/top_level.iyi" \
   "      body = Expressions.new([body] of ASTNode)" \
-  "      body = body" \
+  "      nil" \
   -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

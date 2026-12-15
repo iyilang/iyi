@@ -1,7 +1,7 @@
 # Hosted accepts each: the variable is assigned by an `initialize` or a value in the body of an included module,
-# which hosted's `ancestors` reach. Not a sem_ fixture: the port does not declare a module's guessed variables or
-# copy a module's declared ones into each class that includes it, so the declaration dumps of these differ, a
-# difference this fixture is not about.
+# which hosted's `ancestors` reach. Not a sem_ fixture: the port does not declare a module's guessed variables, dump
+# a module's declared ones or copy them into each class that includes it, so the declaration dumps of these differ,
+# a difference this fixture is not about.
 module Seeded
   @id : Int32
 
@@ -132,4 +132,9 @@ class MacroInit
   def initialize
     {% for iv in @type.instance_vars %}{% end %}
   end
+end
+
+# A module's own declaration is not checked, nor is a module no class includes.
+module Unused
+  @x : Int32
 end

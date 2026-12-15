@@ -1,0 +1,61 @@
+@[Unsafe("declares the external process exit")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract struct Shape
+  @tag : Int32 = 3
+
+  abstract def area : Int32
+
+  def twice : Int32
+    area &* 2
+  end
+
+  def tag : Int32
+    @tag
+  end
+
+  def bump : Int32
+    @tag = @tag &+ 1
+    @tag
+  end
+
+  def me : Shape
+    self
+  end
+
+  def plus(other : Shape) : Int32
+    area &+ other.area
+  end
+end
+
+struct Square < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side &* @side
+  end
+end
+
+struct Box < Shape
+  def initialize(@w : Int32, @h : Int32, @d : Int32)
+  end
+
+  def area : Int32
+    @w &* @h &* @d
+  end
+end
+
+# A method of the abstract struct called on a virtual struct: self is the address of the union of its concrete structs
+# (hosted fun.cr: a self passed by value is a pointer), and its field is read from the union's value area.
+def check(flag : Bool) : Int32
+  shape = flag ? Square.new(3) : Box.new(1, 2, 3)
+  other = flag ? Box.new(2, 2, 2) : Square.new(5)
+  total = shape.twice &+ shape.plus(other) &+ shape.me.area
+  total = total &+ shape.tag &+ shape.bump &+ shape.bump &+ shape.tag
+  total &+ shape.me.twice
+end
+
+LibC.exit(check(true) &+ check(false))

@@ -501,6 +501,12 @@ cast_fixture=virtual_store
 new_cast_check || { echo "  baseline: virtual assignment differs"; status=1; }
 prove_mutation "virtual target assignment is refused" "$REPO/src/compiler/lower/cast.iyi" \
   '  if target.is_a?(VirtualType) || target.is_a?(VirtualMetaclassType)' '  if false' -- cast_refusal_check virtual_store 'lower: visit(assign Leaf to Node+ (hosted assign_distinct, not ported)) (hosted codegen.cr) is not ported yet' || status=1
+cast_fixture=virtual_struct_union
+new_cast_check || { echo "  baseline: virtual struct union stores differ"; status=1; }
+prove_mutation "a struct under a virtual struct union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
+  '  return false unless member.is_a?(VirtualType) && member.struct?' '  return false' -- cast_refusal_check virtual_struct_union 'lower: visit(assign Square to (Shape+ | Nil): not a member (hosted cast.cr, compatible type)) (hosted codegen.cr) is not ported yet' || status=1
+prove_mutation "a virtual struct inside a union is refused under its base" "$REPO/src/compiler/lower/cast.iyi" \
+  '  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type' '  value = value_type' -- cast_refusal_check virtual_struct_union 'lower: visit(assign (Round+ | Nil) to (Shape+ | Nil): Round+ is not a member (hosted assign_distinct, cast of compatible members)) (hosted codegen.cr) is not ported yet' || status=1
 cast_fixture=nilable_mixed
 new_cast_check || { echo "  baseline: nilable union assignment differs"; status=1; }
 prove_mutation "nullable union stores a constant type id" "$REPO/src/compiler/lower/cast.iyi" \

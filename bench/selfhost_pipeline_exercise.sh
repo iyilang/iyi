@@ -3820,10 +3820,12 @@ fi
 # virtual struct field (pipeline_union_storage_dispatch) and mutating calls on a struct field read through parentheses,
 # `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro expansion, a yielding block call or a getter
 # dispatched over a union of owners (pipeline_receiver_address), and the same through a with-yield scope or a macro
-# call (pipeline_with_receiver_address). Each prints what hosted's prints; its header says why.
+# call (pipeline_with_receiver_address), and structs stored into a union that holds a virtual struct, with methods and
+# fields of the abstract struct used through a virtual struct (pipeline_virtual_struct_union). Each prints what hosted's
+# prints; its header says why.
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4606,6 +4608,22 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      receiver = lower_receiver(low, node, passed_by_value?(runtime_type))' \
     '      receiver = lower_receiver(low, node)' \
     -- prelude_mutation pipeline_union_storage_dispatch || status=1
+  # A struct, a union of structs or a virtual struct stored in a union that holds `SB+` is one of its members, as hosted
+  # stores it (the struct's own type id and bytes); a method of the abstract struct takes the union's address as its
+  # self and reads its fields from the union's value area. Refused as a non-member, or taking the union by value, or
+  # reading a field at the type id word, the port refuses or prints what hosted does not.
+  prove_mutation "a struct under a virtual struct union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
+    '  return false unless member.is_a?(VirtualType) && member.struct?' '  return false' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
+  prove_mutation "a virtual struct inside a union is refused under its base" "$REPO/src/compiler/lower/cast.iyi" \
+    '  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type' '  value = value_type' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
+  prove_mutation "a virtual struct's method takes its self by value" "$REPO/src/compiler/lower/instance_var.iyi" \
+    '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType) || s.is_a?(VirtualType)' '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType)' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
+  prove_mutation "a virtual struct's field is read at the union's type id" "$REPO/src/compiler/lower/instance_var.iyi" \
+    '      if actual.is_a?(UnionType)' '      if false' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
   # A struct field read through parentheses, `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro
   # expansion, a yielding block call (its `return` and `next` too) or a getter dispatched over a union of owners is the
   # receiver's storage, as hosted passes the address through: each `bump` changes the field. Lowered as a value, the

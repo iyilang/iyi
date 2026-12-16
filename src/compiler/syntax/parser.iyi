@@ -167,7 +167,7 @@ pub class Parser < Lexer
   end
 
   def token_end_location : Location
-    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line)
+    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line, origin_line_here)
   end
 
   def set_slash_is_regex(val : Bool) : Nil
@@ -1228,7 +1228,7 @@ pub class Parser < Lexer
       node_and_next_token(Underscore.new.at(location))
     when TokenKind::MAGIC_LINE
       loc = @token.location
-      node_and_next_token(NumberLiteral.new(loc.line_number.to_s, NumberKind::I32).at(loc))
+      node_and_next_token(NumberLiteral.new(loc.magic_line.to_s, NumberKind::I32).at(loc))
     when TokenKind::MAGIC_END_LINE
       syntax_error("__END_LINE__ can only be used in default parameter value", @token.location)
     when TokenKind::MAGIC_FILE
@@ -3182,6 +3182,7 @@ pub class Parser < Lexer
     t.filename = tok.filename
     t.macro_expansion = tok.macro_expansion
     t.macro_site_line = tok.macro_site_line
+    t.origin_line = tok.origin_line
     t.delimiter_state = tok.delimiter_state
     t.macro_state = tok.macro_state
     t.passed_backslash_newline = tok.passed_backslash_newline

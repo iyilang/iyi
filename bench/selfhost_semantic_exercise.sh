@@ -706,7 +706,8 @@ check_ivarinit_valid_refused() {
   "$WORK/mut-valid$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_ancestors.iyi" --expr > "$WORK/mut-valid.out" 2>&1
   actual=$(grep "iyi: panic:" "$WORK/mut-valid.out" | head -1 | sed 's/.*iyi: panic: //')
   case "$actual" in
-    "instance variable '@"*"' of "*" was not initialized directly in all of the 'initialize' methods, rendering it nilable. Indirect initialization is not supported.")
+    "instance variable '@"*"' of "*" was not initialized directly in all of the 'initialize' methods, rendering it nilable. Indirect initialization is not supported."|\
+    "instance variable '@"*"' of "*" is already declared as "*|"can't declare instance variables in "*" because "*" extends it")
       echo "decisive: ivarinit_valid_ancestors: refused with \"$actual\", which hosted accepts"
       return 1
       ;;
@@ -1479,6 +1480,102 @@ prove_mutation "the class variable check comes before the declarations of instan
   "  check_class_var_conflicts(program, owners)
   compute_all_nonnil(owners, pending_by_owner)" \
   -- check_err_text_diverge sem_err_ivar_uninitialized_before_cvar || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_ivar_redeclared_*: a class's own declaration replaces the copy it has of an included module's (hosted
+# process_owner_instance_var_declaration), so it is checked as the class's own; one a superclass holds is accepted only
+# with the same type, and the nearest superclass that holds it is named. sem_err_ivar_extended_*: a module a class extends
+# (or that a module it extends includes) declares nothing.
+prove_mutation "a class's explicit declaration over an included module's is not declared" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "            next unless explicit_pass && own_class" \
+  "            next" \
+  -- check_err_text_diverge sem_err_ivar_redeclared_module_nilable || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a class's declaration over a module's, included through another module, is compared as a superclass's" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    vars = parent.is_a?(ModuleType) ? parent.as(ModuleType).all_instance_vars : parent.all_instance_vars?" \
+  "    vars = parent.is_a?(ModuleType) ? parent.as(ModuleType).instance_vars : parent.all_instance_vars?" \
+  -- check_err_text_diverge sem_err_ivar_redeclared_module_transitive || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a class's declaration over a generic module's instance is compared as a superclass's" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    vars = parent.is_a?(ModuleType) ? parent.as(ModuleType).all_instance_vars : parent.all_instance_vars?" \
+  "    vars = parent.is_a?(ModuleType) ? parent.as(ModuleType).all_instance_vars : nil" \
+  -- check_err_text_diverge sem_err_ivar_redeclared_generic_module || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a subclass may redeclare a superclass's variable with another type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  return nil if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
+  "  return nil" \
+  -- check_err_text_diverge sem_err_ivar_redeclared_superclass || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a subclass may not redeclare a superclass's variable with the same type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  return nil if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
+  "  nil" \
+  -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the superclass a redeclaration is refused against is the nearest that holds the variable" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    break if holds.instance_vars.has_key?(name) || includes_declaration?(holds, name)" \
+  "    break if false" \
+  -- check_err_text_diverge sem_err_ivar_redeclared_superclass || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a superclass holds the variable its included modules declare" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    break if holds.instance_vars.has_key?(name) || includes_declaration?(holds, name)" \
+  "    break if holds.instance_vars.has_key?(name)" \
+  -- check_err_text_diverge sem_err_ivar_redeclared_superclass_module || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module a class extends may declare instance variables" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      return candidate if holds_parent?(meta.as(ModuleType), mod)" \
+  "      nil" \
+  -- check_err_text_diverge sem_err_ivar_extended_module || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module included by a module a class extends may declare instance variables" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      if found = extending_type(owners, candidate, seen)" \
+  "      if found = (false ? extending_type(owners, candidate, seen) : nil)" \
+  -- check_err_text_diverge sem_err_ivar_extended_module_transitive || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module a class only includes is refused as extended" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      return candidate if holds_parent?(meta.as(ModuleType), mod)" \
+  "      return candidate if holds_parent?(candidate, mod)" \
+  -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A superclass that holds the name through a module the subclass includes too; a module's copy against what the
+# superclass holds; an instance of a generic superclass.
+prove_mutation "a subclass's declaration is a copy replacement when a superclass holds the module's variable too" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "            inherited = found if !includes_declaration?(og.owner, pi.name) || superclass_holds?(og.owner, pi.name)" \
+  "            inherited = found unless includes_declaration?(og.owner, pi.name)" \
+  -- check_err_text_diverge sem_err_ivar_redeclared_superclass_included || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module's copy is not compared with what a superclass declares" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)" \
+  "      nil" \
+  -- check_err_text_diverge sem_err_ivar_module_copy_superclass || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module's copy is not compared with what a superclass guesses" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)" \
+  "      nil" \
+  -- check_err_text_diverge sem_err_ivar_module_copy_guessed || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an instance of a generic superclass holds no variable" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  return nil unless above.is_a?(GenericInstanceType)" \
+  "  return nil" \
+  -- check_err_text_diverge sem_err_ivar_redeclared_generic_superclass || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a generic superclass's variable is read at the generic's own parameters" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  MetaTypeVar.new(name, TypeQueries.replace_type_parameters(held.type, instance.type_vars), nil)" \
+  "  MetaTypeVar.new(name, held.type, nil)" \
+  -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # sem_ivar_explicit_initialized: what hosted's nilable_instance_var? lets through.

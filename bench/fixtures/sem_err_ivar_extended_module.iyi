@@ -1,0 +1,8 @@
+# A module a class extends cannot declare instance variables: it is the class's metaclass that gets them.
+module Slot
+  @value : Int32?
+end
+
+class Cell
+  extend Slot
+end

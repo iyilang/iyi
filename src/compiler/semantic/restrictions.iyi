@@ -1,7 +1,7 @@
 module compiler/semantic/restrictions
 
 import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, Path, ProcNotation, Self, Splat, Union, Visibility}
-import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
@@ -458,6 +458,9 @@ pub class ArgRestriction
     if node.is_a?(Splat)
       return ArgRestriction.restrict_argument(ts, scope, node.as(Splat).exp, arg_type, owner, free, bound, self_type)
     end
+    if arg_type.is_a?(UnionMetaclassType)
+      return ArgRestriction.restrict_union_metaclass(ts, scope, node, arg_type.as(UnionMetaclassType), owner, free, bound, self_type)
+    end
     if node.is_a?(Path)
       names = node.as(Path).names
       if names.size == 1 && FreeBindings.free?(names[0], free)
@@ -551,6 +554,49 @@ pub class ArgRestriction
     restricted = inner.type
     return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != instance
     RestrictResult.matched(arg_type)
+  end
+
+  # A union's metaclass (`typeof(x)` of a union) against a written restriction. Hosted's is a
+  # GenericClassInstanceMetaclassType over the union, no MetaclassType (restrictions.cr 1620-1632): a written
+  # metaclass `X.class` takes it when its members each restrict to themselves by `X`, a union of alternatives when one
+  # of them takes it, a bare free variable binds to the metaclass itself, and a path takes it when the metaclass
+  # implements the type it names: `Class`, `Value` and `Object` (its parents' chain Union.class, Class, Value,
+  # Object). Any other written form is refused by name.
+  def self.restrict_union_metaclass(ts : TypeSystem, scope : ModuleType, node : ASTNode, arg_type : UnionMetaclassType, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
+    if node.is_a?(Metaclass)
+      return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)
+    end
+    if node.is_a?(Union)
+      taken = false
+      node.as(Union).types.each do |alternative|
+        trial = bound.dup
+        attempt = ArgRestriction.restrict_union_metaclass(ts, scope, alternative, arg_type, owner, free, trial, self_type)
+        return attempt if attempt.error
+        if attempt.type
+          trial.each { |name, bound_type| bound[name] = bound_type }
+          taken = true
+        end
+      end
+      return taken ? RestrictResult.matched(arg_type) : RestrictResult.no_match
+    end
+    if node.is_a?(Path)
+      names = node.as(Path).names
+      if names.size == 1 && FreeBindings.free?(names[0], free)
+        return ArgRestriction.bind_free_name(names[0], arg_type, bound)
+      end
+      found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
+      return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
+      allowed = ArgRestriction.unwrap_alias(ts, found.as(Type))
+      return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
+      name = allowed.as(Type).full_name
+      return RestrictResult.matched(arg_type) if allowed.as(Type) == arg_type || name == "Class" || name == "Value" || name == "Object"
+      return RestrictResult.no_match unless allowed.is_a?(UnionType)
+      return RestrictResult.matched(arg_type) if allowed.as(UnionType).union_types.any? { |member| (n = member.full_name) == "Class" || n == "Value" || n == "Object" }
+      return RestrictResult.no_match
+    end
+    # A generic written type (`Array(T)`, `Enumerable(T)`) is implemented by none of the metaclass's parents.
+    return RestrictResult.no_match if node.is_a?(Generic)
+    RestrictResult.failed("a union's metaclass #{arg_type.full_name} against the restriction #{node} is not ported (hosted GenericClassInstanceMetaclassType#restrict)")
   end
 
   # A union restriction (`Array(T)?`, `T | Nil`) takes an argument when each member of the argument is taken by some

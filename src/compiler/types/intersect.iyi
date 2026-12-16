@@ -1,6 +1,6 @@
 module compiler/types/intersect
 
-import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NilType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, UnionType, VoidType}
+import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NilType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, UnionMetaclassType, UnionType, VoidType}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, GenericInstanceType, NamedTupleInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/unification::{TypeUnification}
@@ -82,7 +82,19 @@ pub class TypeIntersect
       return base_descendent(t1, t2)
     end
 
-    if generic_metaclass?(t1) && (t2.is_a?(MetaclassType) || t2.is_a?(VirtualMetaclassType))
+    # Hosted's union metaclass (a GenericClassInstanceMetaclassType over the union) meets a plain metaclass only
+    # through its generic type's own (`Union.class`), and `Class` is none of them, so `typeof(x).is_a?(Class)` is
+    # false there (type_intersect.cr 113-123).
+    if t1.is_a?(UnionMetaclassType) && TypeQueries.class_itself?(t2)
+      return nil
+    end
+    if t2.is_a?(UnionMetaclassType) && TypeQueries.class_itself?(t1)
+      return nil
+    end
+    # Hosted's generic instance metaclasses are no MetaclassType, so two of them meet by the base rule (`implements?`
+    # through the parents), not by the instance types: `Box(Int32).class` does not meet `Mo(Int32).class` though
+    # Box(Int32) includes Mo(Int32).
+    if generic_metaclass?(t1) && !generic_metaclass?(t2) && (t2.is_a?(MetaclassType) || t2.is_a?(VirtualMetaclassType))
       gm = generic_metaclass_of_type(t1)
       if gm.nil? == false
         return t1 if gm == t2
@@ -93,6 +105,9 @@ pub class TypeIntersect
       restricted = common_descendent(program, inst1, TypeQueries.instance_type(t2))
       return t1 unless restricted.nil?
       return nil
+    end
+    if generic_metaclass?(t1) && generic_metaclass?(t2)
+      return base_descendent(t1, t2)
     end
     if (t1.is_a?(MetaclassType) || t1.is_a?(VirtualMetaclassType)) && generic_metaclass?(t2)
       return common_descendent(program, t2, t1)

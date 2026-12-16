@@ -113,7 +113,8 @@ src/compiler/lower/instance_var.iyi 44
 src/compiler/lower/layouts.iyi 31
 src/compiler/lower/locals.iyi 31
 # file shrank: the file holds 193 nodes and every one matches; this row was 194 while the file held more
-src/compiler/lower/lower.iyi 202
+# file shrank: the file holds 200 nodes and every one matches; this row was 202 while the file held more
+src/compiler/lower/lower.iyi 200
 src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 33
 src/compiler/lower/preempt.iyi 75
@@ -224,7 +225,7 @@ src/compiler/semantic/method_lookup.iyi 45
 src/compiler/semantic/new.iyi 37
 src/compiler/semantic/normalizer.iyi 81
 src/compiler/semantic/recursive_struct_checker.iyi 14
-src/compiler/semantic/restrictions.iyi 75
+src/compiler/semantic/restrictions.iyi 76
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 240
@@ -271,10 +272,10 @@ src/compiler/types/intersect.iyi 33
 src/compiler/types/lookup.iyi 52
 src/compiler/types/merge.iyi 38
 src/compiler/types/rendering.iyi 23
-src/compiler/types/restrictions.iyi 22
+src/compiler/types/restrictions.iyi 23
 src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 58
-src/compiler/types/types.iyi 293
+src/compiler/types/types.iyi 295
 src/compiler/types/unification.iyi 20
 src/iyi/array.iyi 118
 src/iyi/atomic.iyi 10

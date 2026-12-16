@@ -1,4 +1,17 @@
-# `is_a?` on a union's metaclass: hosted's is a GenericClassInstanceMetaclassType, and `typeof(x).is_a?(Class)` and
-# `when Class` are false there, where the port's metaclass would answer true. The port refuses it by name.
+# `is_a?` on a union's metaclass: hosted's is a GenericClassInstanceMetaclassType, which never meets `Class`, so
+# `typeof(x).is_a?(Class)` and `when Class` are false there (type_intersect.cr 113-123), while `Union.class` and
+# `Object` hold. The port answers as hosted's.
 x = 1 > 0 ? 1 : "a"
 puts typeof(x).is_a?(Class)
+puts typeof(x).is_a?(Union.class)
+puts typeof(x).is_a?(Object)
+m = typeof(x)
+case m
+when Class then puts "class"
+else            puts "not a class"
+end
+if m.is_a?(Class)
+  puts "yes"
+else
+  puts m
+end

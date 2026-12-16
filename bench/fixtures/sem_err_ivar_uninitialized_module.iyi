@@ -1,0 +1,13 @@
+# A module's own declaration is not checked: each class that includes it gets a copy, and the copy is, so the class
+# whose `initialize` does not assign it is the one named.
+module Counted
+  @count : Int32
+end
+
+class Tally
+  include Counted
+
+  def initialize
+    @label = "tally"
+  end
+end

@@ -1,0 +1,34 @@
+# A `while` with a typed condition in a narrowed-out `if` branch is typed all the same: `1.nope` in its body is
+# hosted's error.
+abstract class DrwcTy
+end
+
+class DrwcMod < DrwcTy
+  def v : Int32
+    1
+  end
+end
+
+class DrwcMod2 < DrwcMod
+end
+
+class DrwcUnres < DrwcTy
+  def v : Int32
+    9
+  end
+end
+
+def drwc_pick(n : Int32) : DrwcMod
+  n > 5 ? DrwcMod2.new : DrwcMod.new
+end
+
+def drwc_f(t : DrwcTy)
+  if t.is_a?(DrwcUnres)
+    while 1 > 2
+      1.nope
+    end
+  end
+  5
+end
+
+puts drwc_f(drwc_pick(3))

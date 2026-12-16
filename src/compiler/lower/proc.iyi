@@ -18,7 +18,7 @@ import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, 
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
-import compiler/types/types::{ProcInstanceType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, ProcInstanceType}
 import compiler/foundation/working_dir::{hosted_working_dir, relative_to}
 import compiler/types/rendering::{TypeRenderer, symbol_text}
 
@@ -195,6 +195,12 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
   frame = low.current_context.type
   if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?
     class_owner = frame
+  end
+  # A generic class's method runs on its instance's metaclass, which is passed as self: the literal has no self of its
+  # own to carry (a metaclass is never closed over), so its receiverless calls synthesize the metaclass's type id from
+  # its context (call.iyi receiverless_class_metaclass; hosted llvm_self, codegen.cr:2491-2496), as the def's do.
+  if frame.is_a?(GenericClassInstanceMetaclassType) && carried.nil?
+    class_owner = frame.as(GenericClassInstanceMetaclassType).generic_instance_type
   end
   scan.receiverless_calls.each do |call|
     if target = low.analysed.target_def?(call)

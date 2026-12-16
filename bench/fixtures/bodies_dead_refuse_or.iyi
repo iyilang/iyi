@@ -1,0 +1,33 @@
+# `t.v || 1` in a narrowed-out branch takes the type of the right side (the left has none and adds nothing), so
+# `x.nope` is typed and refused as hosted refuses it.
+abstract class DrorTy
+end
+
+class DrorMod < DrorTy
+  def v : Int32
+    1
+  end
+end
+
+class DrorMod2 < DrorMod
+end
+
+class DrorUnres < DrorTy
+  def v : Int32
+    9
+  end
+end
+
+def dror_pick(n : Int32) : DrorMod
+  n > 5 ? DrorMod2.new : DrorMod.new
+end
+
+def dror_f(t : DrorTy)
+  if t.is_a?(DrorUnres)
+    x = t.v || 1
+    x.nope
+  end
+  5
+end
+
+puts dror_f(dror_pick(3))

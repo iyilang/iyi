@@ -1,0 +1,33 @@
+# The same through a local: `x` is the narrowed-out `t.v`, so `x.foo(2.nope)` has no receiver type, and its
+# argument is still typed and refused as hosted refuses it.
+abstract class DrrcTy
+end
+
+class DrrcMod < DrrcTy
+  def v : Int32
+    1
+  end
+end
+
+class DrrcMod2 < DrrcMod
+end
+
+class DrrcUnres < DrrcTy
+  def v : Int32
+    9
+  end
+end
+
+def drrc_pick(n : Int32) : DrrcMod
+  n > 5 ? DrrcMod2.new : DrrcMod.new
+end
+
+def drrc_f(t : DrrcTy)
+  if t.is_a?(DrrcUnres)
+    x = t.v
+    x.foo(2.nope)
+  end
+  5
+end
+
+puts drrc_f(drrc_pick(3))

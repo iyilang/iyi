@@ -1,0 +1,29 @@
+class Plain
+  @x : Int32?
+end
+
+class Defaulted
+  @n : Int32 = 0
+end
+
+class BodyAssigned
+  @s : String
+  @s = "a"
+end
+
+class Base
+  def initialize
+    @a = 1
+  end
+end
+
+class Sub < Base
+  @a : Int32
+end
+
+class Pair(A, B)
+  @left : A?
+
+  def initialize(@right : B)
+  end
+end

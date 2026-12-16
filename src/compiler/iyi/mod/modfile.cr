@@ -53,18 +53,20 @@ module Iyi::Mod
 
   class ModFile
     getter path : String
+    getter kind : String
     getter requirements : Array(Requirement)
     # Module path to the directory it builds from, as written.
     getter replacements : Hash(String, String)
 
     def initialize(@path : String, @requirements : Array(Requirement),
-                   @replacements = {} of String => String)
+                   @replacements = {} of String => String, @kind = "package")
     end
 
     # Parses manifest text. *source* names the file in errors, because a
     # manifest three dependencies deep is not the one the person is editing.
     def self.parse(text : String, source : String) : ModFile
       module_path = nil
+      kind = nil
       requirements = [] of Requirement
       replacements = {} of String => String
 
@@ -87,6 +89,17 @@ module Iyi::Mod
             raise ModError.new("#{source}:#{line_number}: a manifest declares one module, and this one already did")
           end
           module_path = check_path(fields[1], source, line_number)
+        when "kind"
+          unless fields.size == 2 && fields[1].in?("package", "application")
+            raise ModError.new("#{source}:#{line_number}: `kind` takes exactly one value, `package` or `application`")
+          end
+          if kind
+            raise ModError.new("#{source}:#{line_number}: a manifest declares `kind` at most once")
+          end
+          unless module_path && requirements.empty?
+            raise ModError.new("#{source}:#{line_number}: `kind` follows `module` and precedes `require`")
+          end
+          kind = fields[1]
         when "require"
           usage = "`require` takes a path and a version, as `require <path> v1.2.3`, a short name after `as` " \
                   "if it wants one, and what the package may reach after `reaches` - `reaches std/file, C`"
@@ -147,7 +160,7 @@ module Iyi::Mod
           end
           replacements[path] = check_directory(target, source, line_number)
         else
-          raise ModError.new("#{source}:#{line_number}: `#{fields.first}` is not a directive; `module`, `require` and `replace` are the three")
+          raise ModError.new("#{source}:#{line_number}: `#{fields.first}` is not a directive; use `module`, `kind`, `require` or `replace`")
         end
       end
 
@@ -155,7 +168,7 @@ module Iyi::Mod
         raise ModError.new("#{source}: no `module` line; a manifest starts by saying whose it is")
       end
 
-      new(module_path, requirements, replacements)
+      new(module_path, requirements, replacements, kind || "package")
     end
 
     # Checks *path* by the manifest's own grammar, for a path that arrives

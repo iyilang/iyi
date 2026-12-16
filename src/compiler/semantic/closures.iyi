@@ -165,6 +165,8 @@ pub class ClosureFrame
   getter parent : ClosureFrame?
   getter closured : Array(ClosureVar)
   property closure : Bool = false
+  # This def is typed for more than one argument list (the facts' shared defs), which share one ClosuredHints union.
+  property shared : Bool = false
   property self_closured : Bool = false
   getter depth : Int32
   # For a `defer` cleanup: the names its conditions mention (NarrowScan), which it may narrow.
@@ -269,6 +271,9 @@ pub class ClosureFrame
             @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup, which hosted narrows from every type assigned to it, #{whole}; the port narrowed it from #{off.full_name} (hosted filter_vars, iyi_defer_read?)"
           end
         end
+      end
+      if @refusal.nil? && @shared && !binding.hinted.empty?
+        @refusal = "not ported: variable '#{name}' is closured and assigned again in a def typed for more than one argument list, whose hosted union is its own per instance; the port's hinted union is shared by them (hosted check_mutably_closured)"
       end
       if @refusal.nil? && !binding.hinted.empty? && !hints_hold?(binding)
         @refusal = "not ported: variable '#{name}' was typed as the union of its assignments at a read or assignment hosted does not bind to its closured MetaVar (hosted check_mutably_closured)"
@@ -952,16 +957,27 @@ pub class ClosureFacts
   # variable and then widens it (ClosureWalk#mark_stale_writes): together they refuse (refusal).
   property hinted : Bool = false
   property stale : String? = nil
+  # The written defs (Def#origin) typed for more than one argument list.
+  getter shared_origins : Set(UInt64) = Set(UInt64).new
 
   def initialize(@visitor : MainVisitor)
     @frames = NodeMap(ClosureFrame).new
     @ordered = [] of ClosureFrame
     @expansion_depth = 0
+    seen = Set(UInt64).new
+    @visitor.typed_instances.each do |instance|
+      origin = (instance.definition.origin || instance.definition).node_id
+      @shared_origins.add(origin) if seen.includes?(origin)
+      seen.add(origin)
+    end
   end
 
   def add_frame(kind : FrameKind, node : ASTNode, parent : ClosureFrame?) : ClosureFrame
     frame = ClosureFrame.new(kind, node, parent)
     frame.generated = @expansion_depth > 0
+    if inherited = parent
+      frame.shared = inherited.shared
+    end
     @frames[node] = frame
     @ordered << frame
     frame
@@ -980,6 +996,7 @@ pub class ClosureFacts
       return frame
     end
     frame = add_frame(FrameKind::Def, def_node, nil)
+    frame.shared = @shared_origins.includes?((def_node.origin || def_node).node_id)
     unless @visitor.program.def_owner(def_node).is_a?(SemanticProgram)
       frame.self_type = self_type
     end

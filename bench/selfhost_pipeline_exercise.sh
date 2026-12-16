@@ -2306,7 +2306,7 @@ prove_mutation "a block's writes before its last are not the cleanup's" \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
 prove_mutation "a block a cleanup runs writes the variable of the flow after the handler" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return if inside_ensure || type == in_flow' '    return if type == in_flow' -- \
+  '    writes.each_with_index { |written, index| written.add(name) unless inside_ensure && index == writes.size - 1 }' '    writes.each { |written| written.add(name) }' -- \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
 # A cleanup that narrows a variable no write follows its capture of: hosted narrows it from the MetaVar's type, every value
 # assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow_refused prints), the port from what the flow holds at

@@ -7247,9 +7247,10 @@ pub class MainVisitor < TypeNodeHost
   # A write a block makes is seen from the ensure of the handler the call stands in (a `defer`'s inline cleanup), as the
   # caller's own assignment is (handler_assign): `vars` and `writes` are that handler's, the caller's.
   def handler_block_write(vars : Array(Hash(String, Type)), writes : Array(Set(String)), name : String, type : Type, in_flow : Type, inside_ensure : Bool) : Nil
-    # Not a write made while a cleanup is typed: hosted keeps the body's variable after the handler.
-    return if inside_ensure || type == in_flow
-    writes.each { |written| written.add(name) }
+    return if type == in_flow
+    # A write made while a cleanup is typed is the enclosing handler's (its body holds the cleanup's handler); the
+    # flow after the cleanup's own handler keeps the body's variable, as hosted does.
+    writes.each_with_index { |written, index| written.add(name) unless inside_ensure && index == writes.size - 1 }
     unless vars.empty?
       handler = vars.last
       note_settle_entry(handler, name)

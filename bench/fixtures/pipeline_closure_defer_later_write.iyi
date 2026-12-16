@@ -90,6 +90,13 @@ def block_in_cleanup
   puts typeof(v11)
 end
 
+# The cleanup of an inner `defer` writes through a block a variable an outer `defer`'s cleanup reads.
+def block_in_outer_cleanup
+  v12 = [1]
+  defer puts typeof(v12)
+  defer [1].each { |_i| v12 = 2.5 }
+end
+
 block_each
 block_times
 block_char
@@ -102,3 +109,4 @@ block_two_writes(true)
 block_two_writes(false)
 block_nil_then_int
 block_in_cleanup
+block_in_outer_cleanup

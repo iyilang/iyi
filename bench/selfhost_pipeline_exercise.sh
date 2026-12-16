@@ -4518,6 +4518,23 @@ fi
 prove_mutation "an overload comparison that rests on a recursive alias is answered" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if recursive = cycle_in(a) || cycle_in(b)' '    if (recursive = cycle_in(a) || cycle_in(b)) && false' -- \
   refuses_with_mutation_check pipeline_alias_recursive_overload_refused "$ALIAS_CYCLE_REFUSED" || status=1
+# `ReferenceStorage(T)` is laid out as the size of an instance of T in hosted; the port's empty struct would be a value of no
+# bytes under a silently wrong object, so its layout is refused by name.
+REFSTORE_REFUSED="the size of the instance) is not ported yet"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_reference_storage_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_reference_storage_refused.iyi" > "$WORK/refstore_refused.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_reference_storage_refused"
+  cat "$WORK/refstore_refused.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_reference_storage_refused "$REFSTORE_REFUSED"; then
+  echo "  pipeline_reference_storage_refused built by hosted, refused by native: $REFSTORE_REFUSED"
+else
+  echo "  FAIL: the port did not refuse pipeline_reference_storage_refused"
+  status=1
+fi
+prove_mutation "a ReferenceStorage value is laid out as the empty struct it is declared as" "$REPO/src/compiler/lower/typer.iyi" \
+  '.generic_type.full_name == "Std::ReferenceStorage::ReferenceStorage"' '.generic_type.full_name == "Std::ReferenceStorage::ReferenceStorageNot"' -- \
+  refuses_with_mutation_check pipeline_reference_storage_refused "$REFSTORE_REFUSED" || status=1
 # `&blk : Box -> String`: hosted refuses an uninstantiated generic as a block parameter's input (call.cr
 # match_block_arg), and the port refuses it with the same sentence.
 BLOCK_GENERIC_REFUSED="can't use Box as a Proc argument type yet, use a more specific type"
@@ -4581,8 +4598,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # A bare `*` is no splat for the inference of a generic class's type variables: without it `Box.new(7)` of an
   # `initialize(@value : T, *, @label = "box")` is "no overload matches".
   prove_mutation "a def with a bare * infers no type variables" "$REPO/src/compiler/semantic/match.iyi" \
-    '    return nil unless splat.nil? || tuple || definition.args[splat.as(Int32)].name.empty?' \
-    '    return nil unless splat.nil? || tuple' \
+    '    return nil unless named_only.nil? || tuple || definition.args[named_only.as(Int32)].name.empty?' \
+    '    return nil unless named_only.nil? || tuple' \
     -- prelude_mutation pipeline_generic_new_named_only || status=1
   # `pre_initialize` clears the memory it is given and runs the declared defaults of the class and its superclasses.
   prove_mutation "pre_initialize leaves the memory as it was" "$REPO/src/compiler/lower/primitives.iyi" \
@@ -4608,10 +4625,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "an enum's class variable assignment is converted as a member" "$REPO/src/compiler/compiler.iyi" \
     '        if m.is_a?(Assign) && m.as(Assign).target.is_a?(ClassVar)' '        if false && m.is_a?(Assign) && m.as(Assign).target.is_a?(ClassVar)' \
     -- prelude_mutation pipeline_enum_class_var || status=1
-  # The nesting of instantiations the port refuses is bounded above what hosted's stack takes (near 900 defs); at its old
+  # The nesting of instantiations the port refuses is bounded at 512 (a runaway recursion costs more than the square of it; hosted's stack takes near 900 defs); at its old
   # 256 the chain of 300 is refused with "instantiation depth exceeded".
   prove_mutation "an instantiation 256 deep is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if @typing_stack.size >= 1024' '    if @typing_stack.size >= 256' \
+    '    if @typing_stack.size >= 512' '    if @typing_stack.size >= 256' \
     -- prelude_mutation pipeline_instantiation_depth_chain || status=1
   # A bare free variable bound by literals the numeric autocast casts: without the retry the second pass of the lookup
   # keeps the variable bound to the first argument's type and `g(4, wide)` is refused.

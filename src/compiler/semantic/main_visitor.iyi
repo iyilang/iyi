@@ -781,6 +781,8 @@ pub class MainVisitor < TypeNodeHost
   # name, argument types). A key typed again is a recursive call: it takes the
   # declared return type, or is refused. Shared with a fun body's visitor.
   property typing_stack : Array(String)
+  # The keys on typing_stack with how many times each is there: the membership test of a recursive spelling is O(1).
+  property typing_keys : Hash(String, Int32) = Hash(String, Int32).new
   # Every refusal recorded, in order (see Refusal). Shared with a fun body's visitor.
   property refusals : Array(Refusal)
   # Optional live event stream for a probe that may be interrupted.
@@ -1009,6 +1011,7 @@ pub class MainVisitor < TypeNodeHost
     @current_block_context_vars = nil
     @current_yield_nodes = nil
     @typing_stack = [] of String
+    @typing_keys = Hash(String, Int32).new
     @refusals = [] of Refusal
     @typed_instances = [] of TypedInstance
     @def_instances = Hash(String, DefInstance).new
@@ -8273,9 +8276,10 @@ pub class MainVisitor < TypeNodeHost
 
     # Recursive spellings share the active definition and its current estimate.
     # The depth bounds instantiations whose argument types keep growing. Hosted has none: its stack ends a compile near
-    # 900 nested defs, so the bound stays above that (pipeline_instantiation_depth_chain).
+    # 900 nested defs. The bound is 512: a runaway recursion costs more than the square of it (1024: 72 s where 256 took 1 s),
+    # and a chain of 300 (pipeline_instantiation_depth_chain) builds.
     key = instance_key(rec_type, target_def, args, block, call_node)
-    if @typing_stack.includes?(key)
+    if @typing_keys.has_key?(key)
       active : RecursiveFrame? = nil
       @speculation.recursive_frames.each do |frame|
         if frame.stack_key == key
@@ -8299,7 +8303,7 @@ pub class MainVisitor < TypeNodeHost
       end
       return frame.estimating ? frame.estimate : nil
     end
-    if @typing_stack.size >= 1024
+    if @typing_stack.size >= 512
       return refuse_recursion(site, target_def, "instantiation depth exceeded at '#{target_def.name}'")
     end
 
@@ -8624,6 +8628,7 @@ pub class MainVisitor < TypeNodeHost
     @current_call_block = block
 
     @typing_stack << key
+    @typing_keys[key] = (@typing_keys[key]? || 0) + 1
     if params_typed
       self_t : Type? = nil
       unless rec_type.is_a?(SemanticProgram)
@@ -8921,7 +8926,13 @@ pub class MainVisitor < TypeNodeHost
     @jump_block = saved_jump_block
     @jump_proc = saved_jump_proc
     @jump_whiles = saved_jump_whiles
-    @typing_stack.pop
+    popped = @typing_stack.pop
+    left = @typing_keys[popped] - 1
+    if left == 0
+      @typing_keys.delete(popped)
+    else
+      @typing_keys[popped] = left
+    end
     if error = recursive_error
       return refuse_recursion(site, target_def, error)
     end
@@ -12362,6 +12373,7 @@ pub class MainVisitor < TypeNodeHost
     inner.settle_depth = @settle_depth
     inner.own_settle_depth = @own_settle_depth
     inner.typing_stack = @typing_stack
+    inner.typing_keys = @typing_keys
     inner.inert_ledger = @inert_ledger
     inner.inert_depth = @inert_depth
     inner.refusals = @refusals

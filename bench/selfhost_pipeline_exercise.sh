@@ -1512,9 +1512,6 @@ prove_mutation "a visibility modifier applies to anything" "$REPO/src/compiler/s
 prove_mutation "an annotation its module does not export is reached by a qualified name" "$REPO/src/compiler/semantic/top_level.iyi" \
   '        kind.visibility = Visibility::Private' '        nil' -- \
   after_typing_mutation_check pipeline_macro_annotation_hidden 'does not export' || status=1
-prove_mutation "a bare env is an undefined macro variable" "$REPO/src/compiler/macros/interpreter.iyi" \
-  '      if v.name == "env"' '      if false' -- \
-  after_typing_mutation_check pipeline_macro_env_broken "wrong number of arguments for macro '::env' (given 0, expected 1)" || status=1
 prove_mutation "a selective import reaches a name its module does not export" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if unexported.empty?' '    return' -- \
   after_typing_mutation_check pipeline_check_import_unexported 'PipelineCheckExports::Lib does not export `Inner`, `Util`.' || status=1
@@ -2090,6 +2087,17 @@ refused_mutation() {
   build_tool "$TOOL_SRC" "$WORK/refused_tool" || return 2
   refused_with "$WORK/refused_tool$EXE" "$1" "$2"
 }
+# refusal_words_mutation FIXTURE WORDS: 1 when a tool built from the mutated tree no longer refuses FIXTURE with WORDS (it
+# builds it or says something else), 0 when it still does, 2 when the tool does not build.
+refusal_words_mutation() {
+  local target=()
+  [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
+  build_tool "$TOOL_SRC" "$WORK/words_tool" || return 2
+  "$WORK/words_tool$EXE" "$REPO_NATIVE/bench/fixtures/$1.iyi" -o "$WORK_NATIVE/$1.words$EXE" --pipeline typed --prelude \
+    ${target[@]+"${target[@]}"} > "$WORK/$1.words.log" 2>&1
+  grep -Fq -- "$2" "$WORK/$1.words.log" && return 0
+  return 1
+}
 # closure_run_env_mutation_check FIXTURE: as closure_run_mutation_check for a mutant that refuses the fixture's `env`
 # call by name (`cannot determine the package of this compile-time macro`), which is what shows the fix is read.
 closure_run_env_mutation_check() {
@@ -2371,6 +2379,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)' \
     '    MacroConfinement.current = nil' -- \
     closure_run_env_mutation_check pipeline_macro_env || status=1
+  prove_mutation "a bare env is an undefined macro variable" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '      if v.name == "env"' '      if false' -- \
+    refusal_words_mutation pipeline_macro_env_broken "wrong number of arguments for macro '::env' (given 0, expected 1)" || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_env's run check needs a host that runs the programs it builds"
 fi

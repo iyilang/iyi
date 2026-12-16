@@ -3904,10 +3904,11 @@ fi
 # fields of the abstract struct used through a virtual struct (pipeline_virtual_struct_union). Each prints what hosted's
 # prints; its header says why.
 # `new` called on a virtual metaclass value allocates in an arm per class (pipeline_allocate_virtual: a generic
-# instance's metaclass and a concrete base's own arm included).
+# instance's metaclass and a concrete base's own arm included), and a bare free variable on numeric arguments that
+# meet the numeric autocast (pipeline_autocast_free_var: `g(4, wide)` is Int64, `g(4, 6_i64)` Int32).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4558,6 +4559,21 @@ if [ "$prelude_class_baseline" -eq 1 ]; then
     -- prelude_class_mutation || status=1
 fi
 if [ "$prelude_runs_baseline" -eq 1 ]; then
+  # A bare free variable bound by literals the numeric autocast casts: without the retry the second pass of the lookup
+  # keeps the variable bound to the first argument's type and `g(4, wide)` is refused.
+  prove_mutation "a free variable's numeric autocast is not retried" "$REPO/src/compiler/semantic/match.iyi" \
+    '      if maybe_bound.nil? && (nodes = signature.autocast_nodes)' '      if false && (nodes = signature.autocast_nodes)' \
+    -- prelude_mutation pipeline_autocast_free_var || status=1
+  # The variable takes the first argument's type unless a later argument does not fit it and the first fits that one.
+  prove_mutation "a free variable never widens to a later argument's type" "$REPO/src/compiler/semantic/match.iyi" \
+    '          chosen = x_type' '          chosen = origin_type' \
+    -- prelude_mutation pipeline_autocast_free_var || status=1
+  # Two calls with the same argument types and different matched types are two instances: keyed by the argument
+  # types alone, `g(4, 6_i64)` after `g(4, wide)` reads the Int64 instance.
+  prove_mutation "an instance is keyed by the argument types before the numeric cast" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if cast.full_name != name && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' \
+    '      if false && cast.full_name != name && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' \
+    -- prelude_mutation pipeline_autocast_free_var || status=1
   # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.
   prove_mutation "the allocate primitive of a dispatch arm is not ported" "$REPO/src/compiler/lower/primitives.iyi" \
     '  if name == "allocate"' '  if name == "allocate_not_ported"' \

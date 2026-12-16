@@ -6937,13 +6937,27 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The name an argument of type *type* has in an instance key. A numeric argument the match cast to another width
+  # (hosted's NumberAutocastType) is typed as that width in the instance: `g(4, wide)` and `g(4, 6_i64)` of
+  # `g(a : T, b : T)` have the same argument types and different instances (Int64 and Int32).
+  def keyed_arg_name(type : Type, call_node : Call?, index : Int32) : String
+    name = type.full_name
+    if call_node && (matched = @matched_call_args[call_node]?) && index < matched.size
+      cast = matched[index]
+      if cast.full_name != name && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)
+        return name + ">" + cast.full_name
+      end
+    end
+    name
+  end
+
   # Written blocks and blocks run by yielding defs keep their node identity.
   # A captured forwarded proc is identified by its component types instead.
   def instance_key(rec_type : Type, target_def : Def, args : Array(ASTNode), block : Block?, call_node : Call?) : String
     parts = [] of String
-    args.each do |a|
+    args.each_with_index do |a, index|
       if at = child_type(a)
-        parts << at.full_name
+        parts << keyed_arg_name(at, call_node, index)
       else
         parts << "?"
       end
@@ -7012,7 +7026,7 @@ pub class MainVisitor < TypeNodeHost
     while i < call_node.args.size
       at = child_type(call_node.args[i])
       return nil if at.nil?
-      parts << at.full_name
+      parts << keyed_arg_name(at.as(Type), call_node, i)
       i = i + 1
     end
     key_owner = rec_type

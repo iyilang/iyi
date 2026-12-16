@@ -133,6 +133,66 @@ pub class CallMatch
     generic
   end
 
+  # What hosted gives a bare free variable (`a : T, b : T`) whose arguments all meet the numeric autocast (any integer
+  # or float typed argument, restrictions.cr NumberAutocastType): it binds the variable to the AutocastType of the
+  # first, and each later argument restricts that to its own type. The first's type stays unless a later argument does
+  # not fit it and the first fits the later argument's type, which then is the variable's (`Math.gcd(4, wide)` and
+  # `Math.gcd(i, u)` are Int64 and Int32 as `Math.gcd(wide, 4)` and `Math.gcd(u, i)`; `Math.gcd(4, 6_i64)` stays
+  # Int32, the second literal fitting it). Every argument must then fit the chosen type. Marks those arguments in
+  # *skipped* (FreeBindings.of_def leaves them unbound) and answers the names with their types; nil when no variable
+  # qualifies or one of them has no type every argument fits.
+  def self.autocast_free_types(definition : Def, arg_types : Array(Type), nodes : Array(ASTNode), free : Array(String), splat : Int32?, skipped : Array(Bool)) : Hash(String, Type)?
+    prefix = splat ? splat.as(Int32) : definition.args.size
+    limit = arg_types.size < prefix ? arg_types.size : prefix
+    names = [] of String
+    k = 0
+    while k < limit
+      written = definition.args[k].restriction
+      name = written ? FreeBindings.bare_free_name(written.as(ASTNode), free) : nil
+      names << (name || "")
+      skipped << false
+      k += 1
+    end
+    result = Hash(String, Type).new
+    names.each do |name|
+      next if name.empty? || result.has_key?(name)
+      indexes = [] of Int32
+      qualifies = true
+      k = 0
+      while k < names.size
+        if names[k] == name
+          indexes << k
+          type = arg_types[k]
+          qualifies = false unless k < nodes.size && NumericAutocast.numeric?(type)
+        end
+        k += 1
+      end
+      next unless qualifies
+      first = indexes[0]
+      origin_type = arg_types[first]
+      chosen = origin_type
+      n = 1
+      while n < indexes.size
+        x = indexes[n]
+        x_type = arg_types[x]
+        fits_origin = x_type.full_name == origin_type.full_name || NumericAutocast.accepts?(nodes[x], x_type, origin_type)
+        origin_fits = NumericAutocast.accepts?(nodes[first], origin_type, x_type)
+        return nil unless fits_origin || origin_fits
+        unless x_type.full_name == chosen.full_name || NumericAutocast.accepts?(nodes[x], x_type, chosen)
+          chosen = x_type
+        end
+        n += 1
+      end
+      indexes.each do |j|
+        j_type = arg_types[j]
+        return nil unless j_type.full_name == chosen.full_name || NumericAutocast.accepts?(nodes[j], j_type, chosen)
+      end
+      indexes.each { |j| skipped[j] = true }
+      result[name] = chosen
+    end
+    result.empty? ? nil : result
+  end
+
   # A union's metaclass (`typeof(x)` of a union), alone or held by a union, passed where a restriction is written.
   # Hosted's is a GenericClassInstanceMetaclassType, not a metaclass. A restriction that is no written metaclass
   # (`Class`, `Object`, a free variable, `Int32`, `Class | Nil`) restricts it member by member through
@@ -322,6 +382,19 @@ pub class CallMatch
     end
     if match_free.size > 0
       maybe_bound = FreeBindings.of_def(definition, signature.arg_types, ts, class_vars)
+      autocast_bound : Hash(String, Type)? = nil
+      if maybe_bound.nil? && (nodes = signature.autocast_nodes)
+        skipped = [] of Bool
+        autocast_bound = CallMatch.autocast_free_types(definition, signature.arg_types, nodes, match_free, splat, skipped)
+        maybe_bound = FreeBindings.of_def(definition, signature.arg_types, ts, class_vars, nil, skipped) unless autocast_bound.nil?
+        if bound_now = maybe_bound
+          autocast_bound.as(Hash(String, Type)).each do |name, type|
+            existing = bound_now[name]?
+            return MatchAttempt.none if existing && existing.full_name != type.full_name
+            bound_now[name] = type
+          end
+        end
+      end
       return MatchAttempt.none if maybe_bound.nil?
       bound = maybe_bound.as(Hash(String, Type))
       unbound = [] of String
@@ -384,11 +457,24 @@ pub class CallMatch
           return MatchAttempt.refused(answer.error.to_s) if answer.error.to_s.starts_with?("a union's metaclass ")
           return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, written.as(ASTNode), arg_type)
         end
-        return MatchAttempt.none if answer.type.nil?
-        matched << answer.type.as(Type)
-        exact = false if answer.type.as(Type) != arg_type
+        answered = answer.type
+        if answered.nil?
+          # A literal (or a typed integer that fits) meets the type another argument bound a bare free variable to
+          # (`Math.gcd(4, wide)`: hosted restricts its AutocastType against the variable's binding).
+          nodes = signature.autocast_nodes
+          if nodes && i < nodes.size
+            free_name = FreeBindings.bare_free_name(written.as(ASTNode), match_free)
+            bound_type = free_name ? bound[free_name]? : nil
+            if bound_type && NumericAutocast.accepts?(nodes[i], arg_type, bound_type)
+              answered = bound_type
+            end
+          end
+        end
+        return MatchAttempt.none if answered.nil?
+        matched << answered.as(Type)
+        exact = false if answered.as(Type) != arg_type
         mandatory[i] = true
-        declared << answer.type.as(Type)
+        declared << answered.as(Type)
         i += 1
         next
       end
@@ -853,6 +939,12 @@ pub class NumericAutocast
       return NumericAutocast.range_subset?(type, target)
     end
     false
+  end
+
+  # An integer or float type: hosted wraps any argument of one in a NumberAutocastType (bindings.cr type(with_autocast)).
+  def self.numeric?(type : Type) : Bool
+    return true if NumericAutocast.integer_bits(type) > 0
+    type.full_name == "Float32" || type.full_name == "Float64"
   end
 
   def self.integer_bits(type : Type) : Int32

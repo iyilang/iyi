@@ -2288,7 +2288,7 @@ else
 fi
 prove_mutation "a block's write is not seen from the ensure of the handler its call stands in" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '            unless old_handler_vars.empty?' '            if false' -- \
+  '    unless vars.empty?' '    if false' -- \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
 # A cleanup that narrows a variable no write follows its capture of: hosted narrows it from the MetaVar's type, every value
 # assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow_refused prints), the port from what the flow holds at

@@ -1,0 +1,27 @@
+# An enum body may hold class variable assignments (hosted parse_enum_body_expressions). At the top level of a program one
+# whose value is a literal has nothing to run where the enum is written; the enum, its members and its methods are as
+# any other. (The unit assembly turned such an assignment into a constant named `@@counter`, which the lowering refused.)
+puts "before"
+
+enum ConfigOption
+  Default
+  Verbose
+  @@counter = 0
+  @@label = "config"
+
+  def verbose? : Bool
+    self == Verbose
+  end
+end
+
+enum Level : UInt8
+  Low = 1
+  High = 9
+  @@seen = false
+end
+
+puts ConfigOption::Default
+puts ConfigOption::Verbose.verbose?
+puts ConfigOption::Default.verbose?
+puts Level::High.value
+puts ConfigOption.names.size

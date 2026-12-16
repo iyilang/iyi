@@ -3909,10 +3909,11 @@ fi
 # each typing the next (pipeline_instantiation_depth_chain: hosted has no limit on the nesting short of its stack), and
 # `NamedTuple(x: Int32)` written as a type in an expression (pipeline_named_tuple_type), and an Array(NoReturn)'s block
 # methods (pipeline_noreturn_yield), and a generic class's `new` with named-only parameters after a bare `*`
-# (pipeline_generic_new_named_only), and objects built in memory the caller owns (pipeline_pre_initialize).
+# (pipeline_generic_new_named_only), objects built in memory the caller owns (pipeline_pre_initialize), and a top-level
+# enum with class variable assignments in its body (pipeline_enum_class_var).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4602,6 +4603,11 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     set_type(node, instance)' '    end
     set_type(node, instance)' \
     -- prelude_mutation pipeline_pre_initialize || status=1
+  # A literal class variable of a top-level enum is left to the declarations pass; read as a member the unit assembly
+  # makes a constant of it and the lowering refuses "an assignment to a path that names a type or a module".
+  prove_mutation "an enum's class variable assignment is converted as a member" "$REPO/src/compiler/compiler.iyi" \
+    '        if m.is_a?(Assign) && m.as(Assign).target.is_a?(ClassVar)' '        if false && m.is_a?(Assign) && m.as(Assign).target.is_a?(ClassVar)' \
+    -- prelude_mutation pipeline_enum_class_var || status=1
   # The nesting of instantiations the port refuses is bounded above what hosted's stack takes (near 900 defs); at its old
   # 256 the chain of 300 is refused with "instantiation depth exceeded".
   prove_mutation "an instantiation 256 deep is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \

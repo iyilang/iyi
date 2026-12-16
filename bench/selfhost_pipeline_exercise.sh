@@ -2310,6 +2310,26 @@ prove_mutation "a defer cleanup's narrowing of a variable is typed from the flow
   '          if off = binding.narrowing_cleanup_off(whole)' '          if (off = binding.narrowing_cleanup_off(whole)) && false' -- \
   refuses_with_mutation_check pipeline_closure_defer_narrow_refused "$CLOSURE_NARROW" || status=1
 
+# A cleanup narrows a variable an ordinary proc literal writes after the `defer`: hosted refuses it (undefined method 'size'
+# for Float64, from the type of every value assigned), the port narrowed its flow's type to nothing and built it, so it
+# refuses by name.
+CLOSURE_NARROW_PROC="is narrowed in a defer cleanup and captured by a proc literal"
+if "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_proc_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_narrow_proc_refused.iyi" > "$WORK/closure_defer_narrow_proc.hosted" 2>&1 ||
+   ! grep -Fq -- "undefined method 'size' for Float64" "$WORK/closure_defer_narrow_proc.hosted"; then
+  echo "  FAIL: hosted did not refuse pipeline_closure_defer_narrow_proc_refused with undefined method 'size'"
+  status=1
+elif port_refuses_fixture "$WORK/tool$EXE" pipeline_closure_defer_narrow_proc_refused "$CLOSURE_NARROW_PROC"; then
+  echo "  pipeline_closure_defer_narrow_proc_refused refused by hosted and native: $CLOSURE_NARROW_PROC"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_defer_narrow_proc_refused"
+  status=1
+fi
+prove_mutation "a cleanup's narrowing of a variable an ordinary proc writes is typed from the flow" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil?' '          if false' -- \
+  refuses_with_mutation_check pipeline_closure_defer_narrow_proc_refused "$CLOSURE_NARROW_PROC" || status=1
+
 # A macro a def calls writes a declared local after it was read (sem_local_declared_macro_write refuses it in the typing
 # driver, which types once): hosted types the reads the declaration reaches with every value written to the local, the
 # macro's included. The port meets that write only while typing, notes the declaration (ClosuredHints#declared), and the

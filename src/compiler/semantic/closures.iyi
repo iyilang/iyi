@@ -120,6 +120,12 @@ pub class ClosureBinding
     end
   end
 
+  # A `defer` cleanup that reads the variable narrows it (its conditions name it).
+  def narrowed_in_cleanup? : Bool
+    name = @variable.name
+    @cleanup_reads.any? { |entry| entry[0].narrowed.includes?(name) }
+  end
+
   # The type the first read in a cleanup that narrows the variable was given, when it is not `whole`, the union of all
   # the values assigned: hosted narrows the cleanup's entries from the MetaVar, whatever the flow held at the `defer`.
   def narrowing_cleanup_off(whole : String) : Type?
@@ -247,6 +253,9 @@ pub class ClosureFrame
           odd = binding.odd_cleanup_read(whole)
           if odd.nil? && binding.ordinary
             odd = binding.read_types.find { |type| type.full_name != whole }
+          end
+          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil?
+            @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var of every type assigned to it (#{whole}) in ways the port does not follow (hosted filter_vars, iyi_defer_read?)"
           end
           if odd
             record_hints(binding, whole)

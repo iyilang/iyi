@@ -2375,8 +2375,24 @@ else
 fi
 prove_mutation "a hinted variable of a def typed for several argument lists takes the shared union" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '      if @refusal.nil? && @shared && !binding.hinted.empty?' '      if false' -- \
+  '      if @refusal.nil? && @shared && !binding.hinted.empty? && shared_union_differs?(binding, program)' '      if false' -- \
   refuses_with_mutation_check pipeline_closure_defer_shared_refused "$CLOSURE_SHARED" || status=1
+# Instances that assign the variable the same types share one union that is each one's: the program builds and runs as
+# hosted's (the instances of std_websocket_exercise's `upgrade` are such).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_shared_same; then
+    echo "  pipeline_closure_defer_shared_same runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_shared_same.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_defer_shared_same does not run as hosted's"
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: pipeline_closure_defer_shared_same's run check needs a host that runs the programs it builds"
+fi
+prove_mutation "instances that assign a hinted variable the same types are refused as different ones" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      return known != mine' '      return true' -- \
+  builds_mutation_check pipeline_closure_defer_shared_same "$CLOSURE_SHARED" || status=1
 
 # A `defer` cleanup writes a variable of the scope after an `if`, a `while` or a `typeof` (the expansion of an array or hash
 # literal with elements and no `of`) of the same cleanup: hosted carries the cleanup's writes into the flow after the `defer`

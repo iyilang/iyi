@@ -66,6 +66,9 @@ pub class ClosuredHints
   # Declarations (by their variable's position) a write the port met only while typing, a macro's, widened past the
   # reads their declaration reached: the next typing settles the statements from them (MainVisitor#declared_settle_index).
   getter declared : Hash(String, Bool)
+  # The union of the values each instance of a def typed for more than one argument list assigns a hinted variable, by the
+  # variable's group (ClosureFrame#shared_union_differs?).
+  getter shared_unions : Hash(String, String) = Hash(String, String).new
 
   def initialize
     @declared = Hash(String, Bool).new

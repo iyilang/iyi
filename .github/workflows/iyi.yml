@@ -6239,14 +6239,18 @@ jobs:
   # master's runs 48870846851 and 48952534423, 167 on a pull request's run
   # (job 151168062527), and it was cut off at 180 on master's run 49072892453
   # (job 150950822239) and on another pull request's run (job 151168244868).
-  # No other Linux shard took over 90 minutes in those pull-request runs. The
-  # limit is 240 until that gate is split or its weight is measured again.
+  # No other Linux shard took over 90 minutes in those pull-request runs. Run
+  # 49626689984's shard 1 was cut off at 240 (job 152838117413) half a minute
+  # after the pipeline gate's log reached ALL CHECKS PASSED. The runs before it
+  # took 143, 143 and 144 minutes, and the longest finished shard I timed took
+  # 195. The limit is 330 until that gate is split or its weight is measured
+  # again.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
@@ -6342,8 +6346,9 @@ jobs:
     # (job 152448546150 of run 49474354729). Seven gates took 107 minutes, the
     # pipeline gate 4,803 s where bench/selfhost_gates.weights has 2,427 for a
     # median runner. The six other shards that had finished took 53 to 87
-    # minutes. The limit is 240, as on Linux, where shard 1 takes 143.
-    timeout-minutes: 240
+    # minutes. Linux's shard 1, which holds the same gates, took 143 to 236, so
+    # the limit is 300.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -6438,17 +6443,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # In ten runs (48870846851, 48952534423, 49072892453, 49141523235,
-  # 49141530297, 49170145575, 49238536052, 49474354729, 49474372518 and
-  # 49474358528) the slowest finished shard of a run took 128 to 147 minutes.
-  # Two shards were cut off at the old limit of 150 with their gates still
-  # running: job 152322327879 of run 49474372518 and job 152324235948 of run
-  # 49474358528. The limit is 210, 1.4 times the slowest finished shard.
+  # In twelve runs (48870846851 to 49551947125) the slowest finished shard of
+  # a run took 128 to 169 minutes. Two shards were cut off at the old limit of
+  # 150 with their gates still running: job 152322327879 of run 49474372518 and
+  # job 152324235948 of run 49474358528. The limit is 300, 1.8 times the
+  # slowest finished shard.
   selfhost-windows:
     needs: [plan, selfhost-ir-oracle]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-windows') }}
     runs-on: windows-2025
-    timeout-minutes: 210
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:

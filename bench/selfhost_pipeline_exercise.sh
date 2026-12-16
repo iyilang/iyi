@@ -3905,10 +3905,11 @@ fi
 # prints; its header says why.
 # `new` called on a virtual metaclass value allocates in an arm per class (pipeline_allocate_virtual: a generic
 # instance's metaclass and a concrete base's own arm included), and a bare free variable on numeric arguments that
-# meet the numeric autocast (pipeline_autocast_free_var: `g(4, wide)` is Int64, `g(4, 6_i64)` Int32).
+# meet the numeric autocast (pipeline_autocast_free_var: `g(4, wide)` is Int64, `g(4, 6_i64)` Int32), and a chain of 300 defs
+# each typing the next (pipeline_instantiation_depth_chain: hosted has no limit on the nesting short of its stack).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4559,6 +4560,11 @@ if [ "$prelude_class_baseline" -eq 1 ]; then
     -- prelude_class_mutation || status=1
 fi
 if [ "$prelude_runs_baseline" -eq 1 ]; then
+  # The nesting of instantiations the port refuses is bounded above what hosted's stack takes (near 900 defs); at its old
+  # 256 the chain of 300 is refused with "instantiation depth exceeded".
+  prove_mutation "an instantiation 256 deep is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if @typing_stack.size >= 1024' '    if @typing_stack.size >= 256' \
+    -- prelude_mutation pipeline_instantiation_depth_chain || status=1
   # A bare free variable bound by literals the numeric autocast casts: without the retry the second pass of the lookup
   # keeps the variable bound to the first argument's type and `g(4, wide)` is refused.
   prove_mutation "a free variable's numeric autocast is not retried" "$REPO/src/compiler/semantic/match.iyi" \

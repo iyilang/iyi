@@ -8222,7 +8222,8 @@ pub class MainVisitor < TypeNodeHost
     end
 
     # Recursive spellings share the active definition and its current estimate.
-    # The depth bounds instantiations whose argument types keep growing.
+    # The depth bounds instantiations whose argument types keep growing. Hosted has none: its stack ends a compile near
+    # 900 nested defs, so the bound stays above that (pipeline_instantiation_depth_chain).
     key = instance_key(rec_type, target_def, args, block, call_node)
     if @typing_stack.includes?(key)
       active : RecursiveFrame? = nil
@@ -8248,7 +8249,7 @@ pub class MainVisitor < TypeNodeHost
       end
       return frame.estimating ? frame.estimate : nil
     end
-    if @typing_stack.size >= 256
+    if @typing_stack.size >= 1024
       return refuse_recursion(site, target_def, "instantiation depth exceeded at '#{target_def.name}'")
     end
 

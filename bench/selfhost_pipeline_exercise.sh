@@ -2185,9 +2185,25 @@ prove_mutation "a defer cleanup closes over a variable as an ordinary proc does"
   'binding.ordinary = true if part.kind == FrameKind::Proc && !cleanup?(part)' \
   'binding.ordinary = true if part.kind == FrameKind::Proc' -- \
   builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
-# (A cleanup's read of a declared local at the scope's type, and its own narrowing checked as the scope's type, are no
-# longer refusals the port needs a mutation for: the hints type those reads with the union, so both mutants build and
-# print as hosted's does.)
+# A declared local a proc writes, narrowed in one cleanup and read in another: hosted builds it, and so does the port (a
+# cleanup's reads of a declared local are the meta var's, bound_cleanup_read?); a mutant that types them from the flow
+# refuses it as an undeclared narrowed local.
+CLOSURE_DECLARED_NARROW="is narrowed in a defer cleanup and captured by a proc literal"
+if port_builds_fixture "$WORK/tool$EXE" pipeline_closure_defer_declared_narrow "$CLOSURE_DECLARED_NARROW"; then
+  echo "  pipeline_closure_defer_declared_narrow built by native"
+else
+  echo "  FAIL: the port did not build pipeline_closure_defer_declared_narrow"
+  status=1
+fi
+prove_mutation "a defer cleanup reads a declared local at the scope's type where it stands" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if (uses = later_proc_uses(node, v.name, statements, statement_index)) && uses.mutably' \
+  '        if (uses = later_proc_uses(node, v.name, statements, statement_index)) && false' -- \
+  builds_mutation_check pipeline_closure_defer_declared_narrow "$CLOSURE_DECLARED_NARROW" || status=1
+prove_mutation "a defer cleanup's own narrowing of a local is checked as the scope's type" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      return reads.includes?(name)' '      return false' -- \
+  builds_mutation_check pipeline_closure_defer_declared_narrow "$CLOSURE_DECLARED_NARROW" || status=1
 prove_mutation "a proc literal's body may declare a name its scope binds" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if (target = node.var).is_a?(Var) && local_already_declared?(target.as(Var).name, node)' \
@@ -2283,6 +2299,14 @@ fi
 prove_mutation "a block's write is not seen from the ensure of the handler its call stands in" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    unless vars.empty?' '    if false' -- \
+  closure_run_mutation_check pipeline_closure_defer_later_write || status=1
+prove_mutation "a block's writes before its last are not the cleanup's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            written = @program.type_merge(new_v, all)' '            written = new_v' -- \
+  closure_run_mutation_check pipeline_closure_defer_later_write || status=1
+prove_mutation "a block a cleanup runs writes the variable of the flow after the handler" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return if inside_ensure || type == in_flow' '    return if type == in_flow' -- \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
 # A cleanup that narrows a variable no write follows its capture of: hosted narrows it from the MetaVar's type, every value
 # assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow_refused prints), the port from what the flow holds at

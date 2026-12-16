@@ -1,0 +1,13 @@
+# A declared local an ordinary proc literal writes, narrowed in a `defer` cleanup and read in another: hosted builds it.
+# The cleanup's reads of a declared local are typed from the meta var the declaration binds (bound_cleanup_read?), so
+# the narrowing the port refuses for an undeclared local does not apply to them.
+def f(flag : Bool)
+  d : Int32 | Symbol | Bool = true
+  defer puts(d.nil? ? 0 : 1)
+  pr1 = -> { d = 3 }
+  pr1.call
+  defer puts d.inspect
+end
+
+f(true)
+f(false)

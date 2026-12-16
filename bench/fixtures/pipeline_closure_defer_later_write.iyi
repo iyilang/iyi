@@ -64,6 +64,32 @@ def block_before_and_after
   [1].each { |_i| v8 = nil }
 end
 
+# A block that writes the variable more than once, or leaves before its last write: every write is the cleanup's.
+def block_two_writes(flag : Bool)
+  v9 = 'c'
+  defer puts v9.to_s
+  [1].each do |_i|
+    v9 = 2.5
+    return if flag
+    v9 = 'd'
+  end
+end
+
+def block_nil_then_int
+  v10 = 2.5
+  defer puts [v10].class
+  [1].each { |_i| v10 = nil; v10 = 3 }
+end
+
+# A block a cleanup runs writes a variable of the scope the cleanup is in: the scope after the `defer` keeps its own.
+def block_in_cleanup
+  v11 = 1.5
+  [1].each do |_i|
+    defer [2].each { |_j| v11 = nil }
+  end
+  puts typeof(v11)
+end
+
 block_each
 block_times
 block_char
@@ -72,3 +98,7 @@ block_nested_defer
 loop_after
 proc_after
 block_before_and_after
+block_two_writes(true)
+block_two_writes(false)
+block_nil_then_int
+block_in_cleanup

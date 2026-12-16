@@ -171,8 +171,11 @@ pub class BlockFlow
   getter entry : Hash(String, Type)
   getter delta : Hash(String, Type)
   getter yield_entry : Array(Type?)?
+  # The union of every value the block assigns each outer local, as typed (BlockWrites), which the handler a `defer`
+  # stands in records (MainVisitor#handler_block_write).
+  getter writes : Hash(String, Type)
 
-  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type), @yield_entry : Array(Type?)? = nil)
+  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type), @yield_entry : Array(Type?)? = nil, @writes : Hash(String, Type) = Hash(String, Type).new)
   end
 end
 
@@ -297,6 +300,36 @@ pub class BlockNames < Visitor
       if macro_expansion = call.expanded
         macro_expansion.accept(self)
         return false
+      end
+    end
+    true
+  end
+end
+
+# The union of the types every assignment in a block's body gave each local it writes, in the order typed last (hosted
+# binds every assignment of a block into the handler variables of the `defer` it stands in, not only the type the block
+# ends with). Not the procs, defs and types written in it.
+pub class BlockWrites < Visitor
+  getter types : Hash(String, Type)
+
+  def initialize(@visitor : MainVisitor)
+    @types = Hash(String, Type).new
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef) || node.is_a?(ProcLiteral)
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Assign) && (target = node.as(Assign).target).is_a?(Var)
+      if type = @visitor.type_of?(target)
+        name = target.as(Var).name
+        if held = @types[name]?
+          @types[name] = @visitor.program.type_merge(held, type)
+        else
+          @types[name] = type
+        end
       end
     end
     true
@@ -7200,10 +7233,12 @@ pub class MainVisitor < TypeNodeHost
   def replay_block_flow(flow : BlockFlow) : Nil
     flow.delta.each do |name, written|
       if now = @vars[name]?
-        if now != written
-          @vars[name] = @program.type_merge(now, written)
-          handler_block_write(@handler_vars, @handler_writes, name, written)
-        end
+        @vars[name] = @program.type_merge(now, written) if now != written
+      end
+    end
+    flow.writes.each do |name, written|
+      if now = @vars[name]?
+        handler_block_write(@handler_vars, @handler_writes, name, written, now, @handler_inside_ensure)
       end
     end
     nil
@@ -7211,7 +7246,9 @@ pub class MainVisitor < TypeNodeHost
 
   # A write a block makes is seen from the ensure of the handler the call stands in (a `defer`'s inline cleanup), as the
   # caller's own assignment is (handler_assign): `vars` and `writes` are that handler's, the caller's.
-  def handler_block_write(vars : Array(Hash(String, Type)), writes : Array(Set(String)), name : String, type : Type) : Nil
+  def handler_block_write(vars : Array(Hash(String, Type)), writes : Array(Set(String)), name : String, type : Type, in_flow : Type, inside_ensure : Bool) : Nil
+    # Not a write made while a cleanup is typed: hosted keeps the body's variable after the handler.
+    return if inside_ensure || type == in_flow
     writes.each { |written| written.add(name) }
     unless vars.empty?
       handler = vars.last
@@ -7241,7 +7278,9 @@ pub class MainVisitor < TypeNodeHost
         delta[name] = left if before != left
       end
     end
-    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil)
+    scan = BlockWrites.new(self)
+    blk.body.accept(scan)
+    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil, scan.types)
   end
 
   # Makes again, journaled, the writes a reused instance's typing made in a pass thrown away (DefInstance#redo).
@@ -8750,12 +8789,20 @@ pub class MainVisitor < TypeNodeHost
           block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars)
         end
       end
+      scan = BlockWrites.new(self)
+      if written_block = block
+        written_block.body.accept(scan)
+      end
       ctx_vars.each do |k, new_v|
         if old_v = old_vars[k]?
+          written = new_v
+          if all = scan.types[k]?
+            written = @program.type_merge(new_v, all)
+          end
           if old_v != new_v
             old_vars[k] = @program.type_merge(old_v, new_v)
-            handler_block_write(old_handler_vars, old_handler_writes, k, new_v)
           end
+          handler_block_write(old_handler_vars, old_handler_writes, k, written, old_v, old_handler_inside_ensure)
         end
       end
     end

@@ -573,6 +573,7 @@ bodies_super_proc_named_plain.iyi	11
 bodies_regex_literal.iyi	123\nfalse\ntrue\ntrue\nb\ntrue\nIGNORE_CASE | EXTENDED\ntrue\na/b\n1.25\nccd\nIGNORE_CASE\nc+d\n6\noo,-\ntrue\nfalse
 bodies_regex_literal_sites.iyi	num\nword\nother\nzz\nx\nabc\nqq\nrr\nee\nee\n0+\ni\n1+\ni\n2+\ni\ndflt\nBb\nxy\ntrue\n/a/
 bodies_read_ivar_generic.iyi	true\nfalse\n2\ntrue\nfalse
+bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\n/a b/x\n/a\/b/i\n%r()\n/\d+\s*/m\n/\ lead/x\nfalse\n9\nfalse\n9\ntrue\nprop\ntrue\ntrue\ntrue\nfalse
 ROWS
 
 echo
@@ -902,4 +903,20 @@ body_prove prove_mutation "a read of a generic instance's field names the instan
       if ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)' \
   '    if false
       if ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)' -- typecheck_at_expected bodies_read_ivar_generic.iyi || status=1
+body_prove prove_mutation "a regex literal written back as text is its pattern, not a quoted string" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      if value.is_a?(StringLiteral)
+        sb << "\\" if starts_with_space?(value.value)
+        append_regex_source(value.value, sb)' \
+  '      if false
+        sb << "\\" if starts_with_space?(value.value)
+        append_regex_source(value.value, sb)' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "a regex literal's slash is escaped when it is written back" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        sb << "\\/"' \
+  '        sb << c' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "an empty regex literal is written back as %r()" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    if value.is_a?(StringLiteral) && value.value.empty?' \
+  '    if false' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "an interpolated regex literal is written back with its interpolations" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      elsif value.is_a?(StringInterpolation)' \
+  '      elsif false' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
 bodies_verdict

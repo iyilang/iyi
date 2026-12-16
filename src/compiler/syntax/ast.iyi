@@ -1132,13 +1132,73 @@ pub class RegexLiteral < ASTNode
     h
   end
 
+  # Hosted ToSVisitor#visit(RegexLiteral): the pattern as written between slashes (not quoted: a StringLiteral prints
+  # quoted, which re-parsed as the pattern with its quotes), `/` escaped, an empty pattern as `%r()`, an
+  # interpolation as `#{...}`.
   def to_s_text(sb : StringBuilder) : Nil
-    sb << "/"
-    @value.to_s(sb)
-    sb << "/"
+    value = @value
+    if value.is_a?(StringLiteral) && value.value.empty?
+      sb << "%r()"
+    else
+      sb << "/"
+      if value.is_a?(StringLiteral)
+        sb << "\\" if starts_with_space?(value.value)
+        append_regex_source(value.value, sb)
+      elsif value.is_a?(StringInterpolation)
+        pieces = value.expressions
+        first = pieces.first?
+        if first.is_a?(StringLiteral) && starts_with_space?(first.value)
+          sb << "\\"
+        end
+        i = 0
+        while i < pieces.size
+          piece = pieces[i]
+          if piece.is_a?(StringLiteral)
+            text = piece.value
+            while i + 1 < pieces.size && (nxt = pieces[i + 1]).is_a?(StringLiteral)
+              text = text + nxt.value
+              i += 1
+            end
+            append_regex_source(text, sb)
+          else
+            sb << '#' << '{'
+            piece.to_s(sb)
+            sb << "}"
+          end
+          i += 1
+        end
+      else
+        @value.to_s(sb)
+      end
+      sb << "/"
+    end
     sb << "i" if @options.includes?(RegexOptions::IGNORE_CASE)
     sb << "m" if @options.includes?(RegexOptions::MULTILINE)
     sb << "x" if @options.includes?(RegexOptions::EXTENDED)
+  end
+
+  def starts_with_space?(text : String) : Bool
+    return false if text.empty?
+    b = text.byte_at(0)
+    b == 32_u8 || (b >= 9_u8 && b <= 13_u8)
+  end
+
+  # Hosted append_regex_source: a backslash stays with the character it escapes, and the delimiter is escaped.
+  def append_regex_source(source : String, sb : StringBuilder) : Nil
+    escaped = false
+    source.each_char do |c|
+      if escaped
+        sb << c
+        escaped = false
+      elsif c == '\\'
+        sb << c
+        escaped = true
+      elsif c == '/'
+        sb << "\\/"
+      else
+        sb << c
+      end
+    end
   end
 end
 

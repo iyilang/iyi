@@ -709,8 +709,12 @@ def owner_for(owners : OwnerTable, owner : Type) : OwnerGuesses?
   owners.find(owner)
 end
 
-# Superclasses between `t` and the root, not counting `t`.
+# Superclasses between `t` and the root, not counting `t`. A generic instance has its generic's depth (hosted
+# ClassType#depth), so a class written under `< Box(Int32)` comes after Box.
 def class_depth(t : Type) : Int32
+  if base = t.generic_base
+    return class_depth(base)
+  end
   if t.is_a?(ClassType)
     if sc = t.as(ClassType).superclass
       return 1 + class_depth(sc)
@@ -1028,6 +1032,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     owners.each do |og|
       next unless class_depth(og.owner) == depth
       owned = pending_by_owner[og.owner.full_name]? || [] of PendingIvar
+      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)
       [true, false].each do |explicit_pass|
         owned.each do |pi|
           next unless pi.explicit == explicit_pass
@@ -1037,12 +1042,15 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
             end
           end
           inherited : MetaTypeVar? = nil
+          if explicit_pass && og.owner.is_a?(NonGenericClassType) && og.owner.lookup_instance_var?(pi.name).nil?
+            inherited = generic_superclass_var?(og.owner, pi.name)
+          end
           if found = og.owner.lookup_instance_var?(pi.name)
             own_class = og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
             # Hosted hands a module's declaration to each type that includes it, as that type's own copy, which an
             # explicit declaration of the class replaces (and checks, below); one a superclass holds is compared.
             next unless explicit_pass && own_class
-            inherited = found unless includes_declaration?(og.owner, pi.name)
+            inherited = found if !includes_declaration?(og.owner, pi.name) || superclass_holds?(og.owner, pi.name)
           end
           if imports = pi.imports
             program.current_imports = imports
@@ -1189,6 +1197,48 @@ def includes_declaration?(type : ModuleType, name : String) : Bool
   false
 end
 
+# The variable *name* a generic class holds, when *owner*'s superclass is an instance of it (`class B < A(String)`): its
+# type at that instance's arguments. The instance has no variables of its own at this point.
+def generic_superclass_var?(owner : ModuleType, name : String) : MetaTypeVar?
+  above = owner.is_a?(ClassType) ? owner.as(ClassType).superclass : nil
+  return nil unless above.is_a?(GenericInstanceType)
+  instance = above.as(GenericInstanceType)
+  generic = instance.generic_type
+  return nil unless generic.is_a?(ModuleType)
+  held = generic.as(ModuleType).instance_vars[name]?
+  return nil if held.nil?
+  MetaTypeVar.new(name, TypeQueries.replace_type_parameters(held.type, instance.type_vars), nil)
+end
+
+# Whether a superclass of *owner* holds *name*: it declares it, or a module it includes does.
+def superclass_holds?(owner : ModuleType, name : String) : Bool
+  current = owner.is_a?(ClassType) ? owner.as(ClassType).superclass : nil
+  while holder = current
+    break unless holder.is_a?(ModuleType)
+    holds = holder.as(ModuleType)
+    return true if holds.instance_vars.has_key?(name) || includes_declaration?(holds, name)
+    current = holds.is_a?(ClassType) ? holds.as(ClassType).superclass : nil
+  end
+  false
+end
+
+# Hosted hands each variable a module declares to the class that includes it, where a superclass that holds the name
+# already has it: the copy is accepted only with the same type, as a redeclaration is. The copy comes before the class's
+# own declaration of the name, which is compared after it (`check_redeclared`). Generic modules are not read: their copy takes the include's
+# arguments.
+def check_module_copies(owner : ModuleType) : Nil
+  owner.parents.each do |parent|
+    next unless parent.is_a?(NonGenericModuleType)
+    parent.as(NonGenericModuleType).all_instance_vars.each do |name, copy|
+      next unless superclass_holds?(owner, name)
+      if (above = owner.as(ClassType).superclass) && (existing = above.lookup_instance_var?(name))
+        check_redeclared(owner, name, existing, copy.type)
+      end
+    end
+  end
+  nil
+end
+
 # Hosted process_owner_instance_var_declaration: *owner* declares *name* as *declared* while a superclass already holds
 # it, which is accepted only for the same type. The superclass is the nearest one that holds the variable itself, or
 # through a module it includes (that includer's copy).
@@ -1196,6 +1246,12 @@ def check_redeclared(owner : ModuleType, name : String, existing : MetaTypeVar, 
   return nil if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s
   holder = owner.as(ClassType).superclass
   while current = holder
+    if current.is_a?(GenericInstanceType)
+      generic = current.as(GenericInstanceType).generic_type
+      break if generic.is_a?(ModuleType) && generic.as(ModuleType).instance_vars.has_key?(name)
+      holder = generic.is_a?(ClassType) ? generic.as(ClassType).superclass : nil
+      next
+    end
     break unless current.is_a?(ModuleType)
     holds = current.as(ModuleType)
     break if holds.instance_vars.has_key?(name) || includes_declaration?(holds, name)

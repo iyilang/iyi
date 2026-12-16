@@ -150,8 +150,16 @@ pub class LocMark
 
   # How many lines start at or before byte *position*: the 1-based line that holds it.
   def self.lines_started_by(starts : Array(Int32), position : Int32) : Int32
-    count = 0
-    starts.each { |start| count = count + 1 if start <= position }
-    count
+    low = 0
+    high = starts.size
+    while low < high
+      middle = low + (high - low) // 2
+      if starts[middle] <= position
+        low = middle + 1
+      else
+        high = middle
+      end
+    end
+    low
   end
 end

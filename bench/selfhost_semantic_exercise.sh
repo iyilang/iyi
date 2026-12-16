@@ -1546,6 +1546,38 @@ prove_mutation "a module a class only includes is refused as extended" "$REPO/sr
   -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# A superclass that holds the name through a module the subclass includes too; a module's copy against what the
+# superclass holds; an instance of a generic superclass.
+prove_mutation "a subclass's declaration is a copy replacement when a superclass holds the module's variable too" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "            inherited = found if !includes_declaration?(og.owner, pi.name) || superclass_holds?(og.owner, pi.name)" \
+  "            inherited = found unless includes_declaration?(og.owner, pi.name)" \
+  -- check_err_text_diverge sem_err_ivar_redeclared_superclass_included || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module's copy is not compared with what a superclass declares" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)" \
+  "      nil" \
+  -- check_err_text_diverge sem_err_ivar_module_copy_superclass || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module's copy is not compared with what a superclass guesses" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)" \
+  "      nil" \
+  -- check_err_text_diverge sem_err_ivar_module_copy_guessed || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an instance of a generic superclass holds no variable" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  return nil unless above.is_a?(GenericInstanceType)" \
+  "  return nil" \
+  -- check_err_text_diverge sem_err_ivar_redeclared_generic_superclass || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a generic superclass's variable is read at the generic's own parameters" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  MetaTypeVar.new(name, TypeQueries.replace_type_parameters(held.type, instance.type_vars), nil)" \
+  "  MetaTypeVar.new(name, held.type, nil)" \
+  -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # sem_ivar_explicit_initialized: what hosted's nilable_instance_var? lets through.
 UNINITIALIZED_IVAR_REFUSAL="^instance variable '@[a-z]+' of [A-Za-z]+ was not initialized directly in all of the 'initialize' methods, rendering it nilable\. Indirect initialization is not supported\.\$"
 prove_mutation "an explicit instance variable of a nilable type is refused as uninitialized" "$REPO/src/compiler/semantic/instance_vars.iyi" \

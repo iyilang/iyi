@@ -181,3 +181,29 @@ end
 class Extends
   extend Mixin
 end
+
+# A subclass that includes the module its superclass includes, or one that declares the same type, shares the copy.
+class IncludesAgain < WithSlot
+  include Slotted
+end
+
+module SameType
+  @slot : Int32?
+end
+
+class HoldsSlot
+  @slot : Int32?
+end
+
+class TakesSlot < HoldsSlot
+  include SameType
+end
+
+# An instance of a generic superclass, redeclared with the type it holds there.
+class GenericHolder(T)
+  @held : T? = nil
+end
+
+class IntHolder < GenericHolder(Int32)
+  @held : Int32?
+end

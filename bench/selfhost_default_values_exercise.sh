@@ -52,6 +52,25 @@ printf '\017\021\024\024\031\032\034\040' > "$WORK/inline.expected"
 cmp "$WORK/inline.expected" "$WORK/inline.hosted.out"
 echo 'inline macro magic lines match hosted'
 
+# The origin lines of a big expansion are found by binary search: 20000 methods written by one top-level {% for %}
+# types in about 1 s; with a scan of every line per mark (LocMark.lines_started_by) it took 22-32 s.
+big="$WORK/inline_big.iyi"
+{
+  echo '{% for i in (1..20000) %}'
+  echo '  def m{{ i }}'
+  echo '    {{ i }}'
+  echo '  end'
+  echo '{% end %}'
+  echo 'puts m20000'
+} > "$big"
+big_start=$(date +%s)
+if ! timeout 12 "$WORK/native$EXE" "$(native_path "$big")" -o "$WORK_NATIVE/inline_big.ir" --pipeline typed --prelude --emit ir > "$WORK/inline_big.log" 2>&1; then
+  echo 'inline macro magic: a 20000-site {% for %} did not type within 12 s'
+  tail -5 "$WORK/inline_big.log"
+  exit 1
+fi
+echo "  20000-site inline expansion typed in $(( $(date +%s) - big_start )) s"
+
 caller="$REPO/bench/fixtures/bodies_magic_cross.iyi"
 helper="$REPO/bench/fixtures/magic_site/helper.iyi"
 expect_line() {

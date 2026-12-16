@@ -5357,10 +5357,15 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     # A value the unreachable code yields has no type (it reads a narrowed-out variable): hosted binds nothing to the
-    # parameter, so what reads it is left untyped, not refused as read before assignment.
+    # parameter, so what reads it is left untyped, not refused as read before assignment. A parameter a live yield of
+    # the same block already typed keeps that type: the dead yield adds nothing to it.
     if @dead_depth > 0
       blk.args.each_with_index do |arg, index|
         next unless index < yielded.size && yielded[index].nil?
+        if bound = type_of?(arg)
+          @vars[arg.name] = bound
+          next
+        end
         @untyped_locals = @untyped_locals.dup
         @untyped_locals[arg.name] = narrowed_out_reason(arg.name)
         @vars.delete(arg.name)

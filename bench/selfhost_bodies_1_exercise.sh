@@ -780,6 +780,15 @@ body_prove prove_mutation "a block parameter a narrowed-out yield gives no value
   "    if false
       blk.args.each_with_index do |arg, index|
         next unless index < yielded.size && yielded[index].nil?" -- dead_untyped_literals_at_expected bodies_dead_yield_param || status=1
+# A dead yield of a block a live yield already typed leaves the parameters' types alone (bodies_dead_yield_live): untyped,
+# the block body is typed again without them and the lowering emits unreachable code (the program dies with SIGILL).
+body_prove prove_mutation "a block parameter a live yield typed stays typed under a narrowed-out yield of the same block" "$MAIN_VISITOR" \
+  "        if bound = type_of?(arg)
+          @vars[arg.name] = bound
+          next
+        end
+" \
+  "" -- dead_untyped_literals_at_expected bodies_dead_yield_live || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1

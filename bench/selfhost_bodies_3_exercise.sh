@@ -907,7 +907,7 @@ body_prove prove_mutation "a regex literal written back as text is its pattern, 
   '      if value.is_a?(StringLiteral)
         sb << "\\" if starts_with_space?(value.value)
         append_regex_source(value.value, sb)' \
-  '      if false
+  '      if value.is_a?(StringLiteral) && value.value == "never written"
         sb << "\\" if starts_with_space?(value.value)
         append_regex_source(value.value, sb)' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
 body_prove prove_mutation "a regex literal's slash is escaped when it is written back" "$REPO/src/compiler/syntax/ast.iyi" \
@@ -918,5 +918,5 @@ body_prove prove_mutation "an empty regex literal is written back as %r()" "$REP
   '    if false' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
 body_prove prove_mutation "an interpolated regex literal is written back with its interpolations" "$REPO/src/compiler/syntax/ast.iyi" \
   '      elsif value.is_a?(StringInterpolation)' \
-  '      elsif false' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+  '      elsif value.is_a?(StringInterpolation) && value.expressions.empty?' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
 bodies_verdict

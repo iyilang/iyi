@@ -8735,6 +8735,18 @@ pub class MainVisitor < TypeNodeHost
         if old_v = old_vars[k]?
           if old_v != new_v
             old_vars[k] = @program.type_merge(old_v, new_v)
+            # A write the block makes is seen from the ensure of the handler the call stands in (a `defer`'s inline
+            # cleanup), as the caller's own assignment is (handler_assign).
+            old_handler_writes.each { |writes| writes.add(k) }
+            unless old_handler_vars.empty?
+              handler = old_handler_vars.last
+              note_settle_entry(handler, k)
+              if held = handler[k]?
+                handler[k] = @program.type_merge(held, new_v)
+              else
+                handler[k] = new_v
+              end
+            end
           end
         end
       end

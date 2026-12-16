@@ -1,0 +1,74 @@
+# A `defer` cleanup reads a local that a block, a proc, a loop or a nested `defer` writes after the `defer`. The cleanup's
+# inline run, as the scope is left, sees every write of the scope (hosted types the ensure's variables as the union of
+# the body's), a write made inside a block included. The port took a block's writes out of the flow the cleanup read
+# and typed `v1` below as Float64, reading a nil's bits as a float.
+def yielder(&)
+  yield
+end
+
+def block_each
+  v1 = 2.5
+  defer puts [v1].class
+  [1].each { |_i| v1 = nil }
+end
+
+def block_times
+  v2 = 1
+  defer puts [v2].class
+  2.times { |_i| v2 = "s" }
+end
+
+def block_char
+  v3 = 'c'
+  defer puts v3.to_s
+  [1].each { |_i| v3 = 2.5 }
+end
+
+def block_yielder(flag : Bool)
+  v4 = 1
+  defer puts [v4].class
+  if flag
+    yielder { v4 = :a }
+  end
+end
+
+def block_nested_defer
+  v5 = 1
+  defer puts [v5].class
+  [1].each do |_i|
+    defer v5 = :a
+  end
+end
+
+def loop_after
+  v6 = 1
+  defer puts [v6].class
+  i = 0
+  while i < 2
+    v6 = "s"
+    i += 1
+  end
+end
+
+def proc_after
+  v7 = 1
+  defer puts [v7].class
+  pr = -> { v7 = 2.5 }
+  pr.call
+end
+
+def block_before_and_after
+  v8 = 1
+  [1].each { |_i| v8 = "s" }
+  defer puts [v8].class
+  [1].each { |_i| v8 = nil }
+end
+
+block_each
+block_times
+block_char
+block_yielder(true)
+block_nested_defer
+loop_after
+proc_after
+block_before_and_after

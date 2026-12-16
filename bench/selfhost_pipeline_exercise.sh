@@ -2251,14 +2251,19 @@ prove_mutation "a cleanup's reads of a variable it narrows are all bound to the 
   builds_mutation_check pipeline_closure_defer_union "expected argument #1 to 'String#+' to be String, not Int32" || status=1
 prove_mutation "a cleanup's reads after its own write are union reads" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '      return false if reader.cleanup_written.includes?(name)' '      nil' \
-  '    return if cleanup && reader.cleanup_written.includes?(@variable.name)' '    nil' -- \
+  '      writer.cleanup_written << binding.variable.name unless writer.cleanup_written.includes?(binding.variable.name)' '      nil' -- \
   closure_panic_mutation_check pipeline_closure_defer_union_panic || status=1
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_union; then
     echo "  pipeline_closure_defer_union runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_union.runcheck.typed.out")"
   else
     echo "  FAIL: pipeline_closure_defer_union does not run as hosted's"
+    status=1
+  fi
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_later_write; then
+    echo "  pipeline_closure_defer_later_write runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_later_write.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_defer_later_write does not run as hosted's"
     status=1
   fi
   if closure_panic_check "$WORK/tool$EXE" pipeline_closure_defer_union_panic; then
@@ -2271,6 +2276,20 @@ else
   host_limited "selfhost_pipeline: pipeline_closure_defer_union's run checks need a host that runs the programs it builds"
 fi
 
+# A `defer` cleanup's inline run sees every write the scope makes after the `defer`, a block's, a loop's, a proc's or a nested
+# `defer`'s too (hosted types the ensure's variables as the union of the body's). The port left a block's write out of the
+# flow the cleanup read, so pipeline_closure_defer_later_write printed `Array(Float64)` where hosted prints
+# `Array(Float64 | Nil)`, and read a Float64 as the Char it typed.
+if port_builds_fixture "$WORK/tool$EXE" pipeline_closure_defer_later_write "not ported: variable"; then
+  echo "  pipeline_closure_defer_later_write built by native"
+else
+  echo "  FAIL: the port did not build pipeline_closure_defer_later_write"
+  status=1
+fi
+prove_mutation "a block's write is not seen from the ensure of the handler its call stands in" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            unless old_handler_vars.empty?' '            if false' -- \
+  closure_run_mutation_check pipeline_closure_defer_later_write || status=1
 # A cleanup that narrows a variable no write follows its capture of: hosted narrows it from the MetaVar's type, every value
 # assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow_refused prints), the port from what the flow holds at
 # the `defer`, so it refuses by name.

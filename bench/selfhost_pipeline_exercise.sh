@@ -2829,12 +2829,67 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
 else
   host_limited "selfhost_pipeline: pipeline_nested_proc's run checks need a host that runs the programs it builds"
 fi
-# lower_decl_has_constant calls LibTop.__crystal_main, which the default prelude's program (`__iyi_main`) does not
-# define: the program is written for `--prelude empty`, and hosted's build of it under the iyi prelude crashes when
-# run. The port links libc for it and the linker refuses; the refusal names the undefined symbol (not the GNU-stack
-# warning ld prints first, which it once named instead), and the sentence names that symbol as the C name beyond
-# the subset, not the runtime's first undefined name, pthread_attr_init, which the subset defines.
+# lower_decl_has_constant, lower_decl_required_module and lower_macro_nested call LibTop.__crystal_main from a `fun main`
+# of their own: written for `--prelude empty`, where that is the top-level code. Under the default prelude hosted maps a
+# fun of that name (and `__iyi_main`) to the program's own entry (External#mangled_name, the one `abi_name("main")`
+# names), so `main` runs `__iyi_main` and the program ends on a signal, as hosted's build of it does (the iyi runtime's
+# entry has not set the program up). The port builds it with the same call, not a link against the C name the prelude's
+# program does not define (`undefined reference to __crystal_main`).
 if [ "$CAN_RUN_ELF" -eq 1 ]; then
+  # main_call_check TOOL STEM: 0 when TOOL builds bench/fixtures/STEM.iyi for this host under the default prelude and
+  # the program ends as hosted's build of it does (the same status, the same stdout and stderr); 1 when the port refuses
+  # the build or the runs differ; 2 when hosted does not build it or the port fails otherwise.
+  main_call_check() {
+    local out="$WORK/$2.maincall$EXE" rc=0 hosted="$WORK/$2.maincall.hosted$EXE"
+    rm -f "$out"
+    "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$(native_path "$out")" --pipeline typed --prelude --target "$OWN_TARGET" \
+      > "$WORK/$2.maincall.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ] || [ ! -f "$out" ]; then
+      if [ "$rc" -eq 1 ] && grep -Fq -- "which is not in the C subset" "$WORK/$2.maincall.log"; then
+        echo "  decisive: $2 is refused: $(grep -m1 -F -- 'which is not in the C subset' "$WORK/$2.maincall.log" | cut -c1-120)"
+        return 1
+      fi
+      echo "  INVALID: the typed pipeline did not build $2 (exit $rc)" >&2
+      cat "$WORK/$2.maincall.log" >&2
+      return 2
+    fi
+    if [ ! -x "$hosted" ] && ! "$IYI" build -o "$(native_path "$hosted")" "$REPO_NATIVE/bench/fixtures/$2.iyi" > "$WORK/$2.maincall.hosted.log" 2>&1; then
+      echo "  INVALID: the hosted compiler does not build $2" >&2
+      cat "$WORK/$2.maincall.hosted.log" >&2
+      return 2
+    fi
+    run_fixture "$out" "$2.maincall.typed" || :
+    local tkind="$RUN_KIND" tstat="$RUN_STATUS"
+    run_fixture "$hosted" "$2.maincall.hosted" || :
+    MAIN_CALL_RUN="typed $tkind $tstat, hosted $RUN_KIND $RUN_STATUS"
+    [ "$tkind" = "$RUN_KIND" ] && [ "$tstat" = "$RUN_STATUS" ] &&
+      cmp -s "$WORK/$2.maincall.typed.out" "$WORK/$2.maincall.hosted.out" &&
+      cmp -s "$WORK/$2.maincall.typed.err" "$WORK/$2.maincall.hosted.err"
+  }
+  main_call_mutation_check() {
+    build_tool "$TOOL_SRC" "$WORK/main_call_tool" || return 2
+    main_call_check "$WORK/main_call_tool$EXE" "$@"
+  }
+  for mc in lower_decl_has_constant lower_decl_required_module lower_macro_nested; do
+    if main_call_check "$WORK/tool$EXE" "$mc"; then
+      echo "  $mc: built under the default prelude and ends as hosted's does ($MAIN_CALL_RUN)"
+    else
+      echo "  FAIL: $mc does not build and end as hosted's does${MAIN_CALL_RUN:+ ($MAIN_CALL_RUN)}"
+      status=1
+    fi
+  done
+  prove_mutation "a call to the C name of the program's entry is the entry, as hosted's External#mangled_name" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    '    callee = real == "__crystal_main" || real == "__iyi_main" ? abi_name(low, "main") : real' '    callee = real' -- \
+    main_call_mutation_check lower_decl_has_constant || status=1
+  prove_mutation "the entry is called by its C name \`__crystal_main\`, whichever prelude is loaded" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    '    callee = real == "__crystal_main" || real == "__iyi_main" ?' '    callee = real == "__iyi_main" ?' -- \
+    main_call_mutation_check lower_macro_nested || status=1
+  # A program that calls a C function nothing defines goes to libc and the link fails, as hosted's does
+  # (pipeline_link_undefined). The refusal names the undefined symbol (not the GNU-stack warning ld prints first, which
+  # it once named instead), and the sentence names that symbol as the C name beyond the subset, not the runtime's first
+  # undefined name, pthread_attr_init, which the subset defines.
   # port_link_refuses TOOL FIXTURE TEXT: 0 when TOOL, building FIXTURE for this host (no --probe-phase: the probe stops
   # before the link), refuses it with TEXT; 1 when it builds it or refuses it otherwise.
   port_link_refuses() {
@@ -2850,25 +2905,31 @@ if [ "$CAN_RUN_ELF" -eq 1 ]; then
     build_tool "$TOOL_SRC" "$WORK/port_link_tool" || return 2
     port_link_refuses "$WORK/port_link_tool$EXE" "$@"
   }
-  LINK_UNDEFINED="undefined reference to \`__crystal_main'"
-  LINK_CALLS="the program calls __crystal_main, which is not in the C subset"
+  LINK_UNDEFINED="undefined reference to \`iyi_no_such_c_function'"
+  LINK_CALLS="the program calls iyi_no_such_c_function, which is not in the C subset"
   for text in "$LINK_UNDEFINED" "$LINK_CALLS"; do
-    if port_link_refuses "$WORK/tool$EXE" lower_decl_has_constant "$text"; then
-      echo "  lower_decl_has_constant: the libc link refusal says: $text"
+    if port_link_refuses "$WORK/tool$EXE" pipeline_link_undefined "$text"; then
+      echo "  pipeline_link_undefined: the libc link refusal says: $text"
     else
-      echo "  FAIL: lower_decl_has_constant is not refused with: $text"
-      cat "$WORK/lower_decl_has_constant.link.log"
+      echo "  FAIL: pipeline_link_undefined is not refused with: $text"
+      cat "$WORK/pipeline_link_undefined.link.log"
       status=1
     fi
   done
+  if "$IYI" build -o "$WORK_NATIVE/pipeline_link_undefined.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_link_undefined.iyi" \
+       > "$WORK/pipeline_link_undefined.hosted.log" 2>&1 || ! grep -Fq -- "$LINK_UNDEFINED" "$WORK/pipeline_link_undefined.hosted.log"; then
+    echo "  FAIL: hosted does not fail pipeline_link_undefined at its link with: $LINK_UNDEFINED"
+    cat "$WORK/pipeline_link_undefined.hosted.log"
+    status=1
+  fi
   prove_mutation "a failed libc link names the linker's first line, a warning, not its error" \
     "$REPO/src/compiler/native/link/libc_link.iyi" \
     '    if line.includes?("undefined reference") ||' '    if false ||' -- \
-    port_link_mutation_check lower_decl_has_constant "$LINK_UNDEFINED" || status=1
+    port_link_mutation_check pipeline_link_undefined "$LINK_UNDEFINED" || status=1
   prove_mutation "the name that sends a program to libc is the first undefined name, the runtime's pthread_attr_init" \
     "$REPO/src/compiler/native/driver.iyi" \
     '  names.each { |name| return name unless members.has_key?(name) }' '  names.each { |name| return name }' -- \
-    port_link_mutation_check lower_decl_has_constant "$LINK_CALLS" || status=1
+    port_link_mutation_check pipeline_link_undefined "$LINK_CALLS" || status=1
 fi
 # A captured block whose output names a free variable no argument binds inside a nilable or generic output
 # (pipeline_block_free_nilable: `&block : Int32 -> R?` forall R, as std Mutex#wait_for and Iterator#compact_map

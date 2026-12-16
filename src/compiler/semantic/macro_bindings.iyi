@@ -55,7 +55,7 @@ pub class MacroBindings
       owner.as(ModuleType).all_instance_vars.each do |name, var|
         initial = initializer_of(owner, name, var)
         var_type = var.type?
-        facts.instance_vars << MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.to_s : nil, written_annotations(owner, var, name), initial.value, initial.certain)
+        facts.instance_vars << MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.to_s : nil, written_annotations(owner, var, name), initial.value, initial.certain && !annotations_ambiguous?(owner, name))
       end
     elsif owner.is_a?(GenericClassInstanceType)
       generic = owner.as(GenericClassInstanceType)
@@ -108,7 +108,7 @@ pub class MacroBindings
       certain = false if link.is_a?(GenericClassInstanceType) || link.is_a?(GenericClassType)
       if found.nil?
         entries.each do |entry|
-          found = entry.value if entry.name == name && entry.owner.object_id == link.object_id
+          found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id
         end
       end
       # A module the class includes that also writes a value: hosted's order among them is not ported.
@@ -137,6 +137,16 @@ pub class MacroBindings
       current = step.is_a?(ClassType) ? step.as(ClassType).superclass : nil
     end
     found
+  end
+
+  # Whether a variable of the chain was declared twice with annotations on either (hosted takes the first declaration).
+  def self.annotations_ambiguous?(owner : Type, name : String) : Bool
+    current : Type? = owner
+    while step = current
+      return true if owner.program.ivar_annotations_ambiguous?(step, name)
+      current = step.is_a?(ClassType) ? step.as(ClassType).superclass : nil
+    end
+    false
   end
 
   def self.collect_methods(owner : ModuleType, methods : Array(Def)) : Nil

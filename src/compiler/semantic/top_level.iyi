@@ -3564,10 +3564,23 @@ pub class SemanticProgram < NonGenericModuleType
   # The annotations written before each explicit instance variable, by the type that declares it and its name
   # (record_ivar_annotations): what a macro's `annotation` on the variable reads.
   @ivar_annotations : Hash(String, Array(Annotation)) = Hash(String, Array(Annotation)).new
+  @ivar_ambiguous : Set(String) = Set(String).new
 
   def record_ivar_annotations(owner : Type, name : String, annotations : Array(Annotation)) : Nil
-    @ivar_annotations["#{owner.object_id} #{name}"] = annotations
+    key = "#{owner.object_id} #{name}"
+    # Written again: hosted takes the first declaration of a variable, so the first stays and the variable's
+    # annotations are not known to the port (macro_bindings.iyi refuses them by name).
+    if previous = @ivar_annotations[key]?
+      @ivar_ambiguous.add(key) unless previous.empty? && annotations.empty?
+      return nil
+    end
+    @ivar_annotations[key] = annotations
     nil
+  end
+
+  # Whether a second annotated declaration of the variable was met (record_ivar_annotations).
+  def ivar_annotations_ambiguous?(owner : Type, name : String) : Bool
+    @ivar_ambiguous.includes?("#{owner.object_id} #{name}")
   end
 
   # The annotations written before the declaration of *var*, an instance variable of *name* of the type whose
@@ -6581,9 +6594,9 @@ pub class TopLevelVisitor < Visitor
       type.visibility = vis
     end
     # Hosted visit(ModuleDef) takes the annotations written before the module (process_annotations), as a class does.
-    @pending_annotations.each do |ann|
-      if kind = annotation_type_of?(ann)
-        type.add_annotation(kind, ann)
+    @pending_annotations.each do |written|
+      if kind = annotation_type_of?(written)
+        type.add_annotation(kind, written)
       end
     end
     @pending_annotations = [] of Annotation
@@ -8848,7 +8861,7 @@ pub class TopLevelVisitor < Visitor
     end
     # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
     # read here, for the macro calls in it.
-    if node.target.is_a?(InstanceVar) && !@pending_annotations.empty?
+    if node.target.is_a?(InstanceVar)
       @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations))
     end
     declare_local(node.target)
@@ -8896,7 +8909,7 @@ pub class TopLevelVisitor < Visitor
         raise("can only declare instance variables of a non-generic class, not a main (<Program>)")
       end
       ivar_name = node.var.as(InstanceVar).name
-      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations)) unless annotations.empty?
+      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations))
       @pending_ivars << PendingIvar.new(@current_type, ivar_name, node.declared_type, node.value, true, true)
       @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
     elsif node.var.is_a?(ClassVar)

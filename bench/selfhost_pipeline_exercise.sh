@@ -1500,6 +1500,8 @@ pipeline_check_import_unexported|PipelineCheckExports::Lib does not export `Inne
 pipeline_check_or_no_error|`.or` has no error to recover: no member of Int32 implements `Error`. `.or` is for a union with an error member — see SPEC.md III.1.3
 pipeline_check_bang_no_error|`!` has no error to propagate: no member of Int32 implements `Error`. `!` is for a union with an error member — see SPEC.md III.1
 pipeline_check_import_reopened_late|undefined constant Late
+pipeline_macro_annotation_hidden|does not export
+pipeline_macro_env_broken|wrong number of arguments for macro '::env' (given 0, expected 1)
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
   "          return \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\"" '          return nil' -- \
@@ -1507,6 +1509,12 @@ prove_mutation "an alias's value is not resolved where it is declared" "$REPO/sr
 prove_mutation "a visibility modifier applies to anything" "$REPO/src/compiler/semantic/top_level.iyi" \
   "    raise(\"can't apply visibility modifier\")" '    false' -- \
   after_typing_mutation_check pipeline_check_private_trait "can't apply visibility modifier" || status=1
+prove_mutation "an annotation its module does not export is reached by a qualified name" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        kind.visibility = Visibility::Private' '        nil' -- \
+  after_typing_mutation_check pipeline_macro_annotation_hidden 'does not export' || status=1
+prove_mutation "a bare env is an undefined macro variable" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      if v.name == "env"' '      if false' -- \
+  after_typing_mutation_check pipeline_macro_env_broken "wrong number of arguments for macro '::env' (given 0, expected 1)" || status=1
 prove_mutation "a selective import reaches a name its module does not export" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if unexported.empty?' '    return' -- \
   after_typing_mutation_check pipeline_check_import_unexported 'PipelineCheckExports::Lib does not export `Inner`, `Util`.' || status=1
@@ -2222,7 +2230,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    node.annotations = nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an instance variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations)) unless annotations.empty?' \
+    '      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations))' \
     '      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a lib keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -2232,11 +2240,15 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        found = target if target.is_a?(AnnotationType)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a variable's default value is read from its own class only" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    'found = entry.value if entry.name == name && entry.owner.object_id == link.object_id' \
-    'found = entry.value if entry.name == name && entry.owner.object_id == owner.object_id' -- \
+    'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id' \
+    'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == owner.object_id' -- \
+    closure_run_mutation_check pipeline_macro_annotations || status=1
+  prove_mutation "a variable's last initializer is its default value" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id' \
+    'found = entry.value if entry.name == name && entry.owner.object_id == link.object_id' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "a module keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        type.add_annotation(kind, ann)' '        nil' -- \
+    '        type.add_annotation(kind, written)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a generic instance does not delegate its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      mine = generic' '      nil' -- \
@@ -2286,6 +2298,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "pipeline_macro_push_const|on the value of a constant"
     "pipeline_macro_methods_later|a def is written after this top-level site"
     "pipeline_macro_ivar_generic|a variable of a generic instance"
+    "pipeline_macro_annotation_index|only a small integer index is ported"
+    "pipeline_macro_default_first|MetaMacroVar#annotation on x"
+    "pipeline_macro_cross_file|in another file, whose order against it the port does not know"
   )
   rw_ok=1
   for row in "${RW_ROWS[@]}"; do
@@ -2309,12 +2324,37 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     prove_mutation "a def after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
       '            if declared_after_site?(item.location)' '            if false' -- \
       refused_mutation pipeline_macro_methods_later "a def is written after this top-level site" || status=1
+    prove_mutation "a second annotated declaration is as certain as the first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+      'initial.certain && !annotations_ambiguous?(owner, name)' 'initial.certain' -- \
+      refused_mutation pipeline_macro_default_first "MetaMacroVar#annotation on x" || status=1
+    prove_mutation "an annotation index is any number" "$REPO/src/compiler/macros/methods.iyi" \
+      '          if float_kind?(number.kind) || number.value.size > 9' '          if false' -- \
+      refused_mutation pipeline_macro_annotation_index "only a small integer index is ported" || status=1
+    prove_mutation "another file's declarations are read" "$REPO/src/compiler/macros/methods.iyi" \
+      '    !library_file?(at.filename)' '    false' -- \
+      refused_mutation pipeline_macro_cross_file "in another file, whose order against it the port does not know" || status=1
     prove_mutation "an uncertain variable answers its default value" "$REPO/src/compiler/macros/methods.iyi" \
       'rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain &&' 'rec.is_a?(MetaMacroVar) && false &&' -- \
       refused_mutation pipeline_macro_ivar_generic "a variable of a generic instance" || status=1
   fi
 else
   host_limited "selfhost_pipeline: the macro refusals' checks need a host that runs the programs they build"
+fi
+
+# An annotation a module writes `pub` is exported like any pub type (pipeline_macro_annotation_pub).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_annotation_pub; then
+    echo "  pipeline_macro_annotation_pub runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_annotation_pub.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_macro_annotation_pub does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a pub annotation is not exported" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'        kind.visibility = vis\n      end\n      record_export(scope, name, node.visibility)' \
+    $'        kind.visibility = vis\n      end' -- \
+    closure_run_refusal_check pipeline_macro_annotation_pub || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_annotation_pub's run check needs a host that runs the programs it builds"
 fi
 
 # `env` in a macro written in the compiling package (pipeline_macro_env; hosted macros/methods.cr:174-243): nil for a

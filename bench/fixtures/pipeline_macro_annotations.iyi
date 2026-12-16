@@ -145,3 +145,15 @@ Ch.new.facts
 puts({{ Md.annotation(Experimental)[0] }})
 Hg(Int32).new.note
 puts({{ A.annotation(Experimental).named_args.stringify }})
+
+# Hosted reads the first initializer of a variable: `@dup = 1` then `@dup = 2` is 1.
+class Dup
+  @dup = 1
+  @dup = 2
+
+  def report : Nil
+    puts({{ @type.instance_vars.first.default_value.stringify }})
+  end
+end
+
+Dup.new.report

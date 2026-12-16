@@ -562,6 +562,7 @@ bodies_undefined_bare.iyi	undefined local variable or method 'undefined_thing' f
 bodies_previous_def_private_new.iyi	private method 'initialize' called for TcPrevNew
 bodies_previous_def_none.iyi	there is no previous definition of 'p'
 bodies_previous_def_outside.iyi	can't use 'previous_def' outside method
+bodies_regex_literal_unimported.iyi	a regex literal is `Regex.compile` from `std/regex`, iyi's own engine, and nothing in this program imports it: `import std/regex::{Regex}`
 bodies_previous_def_top_proc.iyi	there is no previous definition of '->'
 bodies_previous_def_expansion_proc.iyi	there is no previous definition of 'p'
 bodies_with_yield_undefined.iyi	undefined local variable or method 'w' for TcWyInner (with ... yield) and top-level (current scope)
@@ -584,6 +585,8 @@ ROWS
 # and super in blocks, captured blocks and proc literals (call.cr:1143-1155 enclosing_def), super with a block
 # (types.cr:617-620), previous_def through a forwarding default-argument expansion (default_arguments.cr:258-294),
 # and super in a proc literal or captured block of a def a subclass inherits (call.cr:1074 reads the typed def's owner).
+# Regex literals (hosted LiteralExpander#iyi_regex_literal: a constant per pattern and flags, or the compile call for an
+# interpolated pattern) and `other.@v` on a generic instance.
 TYPECHECK_BUILT="$WORK/typecheck_built.tsv"
 cat > "$TYPECHECK_BUILT" <<'ROWS'
 bodies_previous_def_block.iyi	3
@@ -602,6 +605,10 @@ bodies_super_class_method_dispatch.iyi	2\n4
 bodies_super_proc_named_plain.iyi	11
 bodies_previous_def_literal_other_type.iyi	three(two(ones))
 bodies_proc_generic_class_method.iyi	[1, 1, 1]\n["s", "s", "s"]\n[2]\n["t"]\n1\n["u"]\n3\nq\n9\n5
+bodies_regex_literal.iyi	123\nfalse\ntrue\ntrue\nb\ntrue\nIGNORE_CASE | EXTENDED\ntrue\na/b\n1.25\nccd\nIGNORE_CASE\nc+d\n6\noo,-\ntrue\nfalse
+bodies_regex_literal_sites.iyi	num\nword\nother\nzz\nx\nabc\nqq\nrr\nee\nee\n0+\ni\n1+\ni\n2+\ni\ndflt\nBb\nxy\ntrue\n/a/
+bodies_read_ivar_generic.iyi	true\nfalse\n2\ntrue\nfalse
+bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\n/a b/x\n/a\/b/i\n%r()\n/\d+\s*/m\n/\ lead/x\nfalse\n9\nfalse\n9\ntrue\nprop\ntrue\ntrue\ntrue\nfalse
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's
@@ -957,4 +964,48 @@ body_prove prove_mutation "yields with different scopes to one block are refused
 body_prove prove_mutation "an autocast-only scope match where self is virtual is refused by name" "$MAIN_VISITOR" \
   '    if rec_type.is_a?(VirtualType) || rec_type.is_a?(UnionType)' \
   '    if false' -- typecheck_at_expected bodies_with_yield_autocast_virtual.iyi || status=1
+body_prove prove_mutation "a literal's flags are Regex::Options of the same number" "$MAIN_VISITOR" \
+  '    return Call.new(regex, "compile", [value] of ASTNode).at(at) if options.value == 0' \
+  '    return Call.new(regex, "compile", [value] of ASTNode).at(at)' -- typecheck_at_expected bodies_regex_literal.iyi || status=1
+body_prove prove_mutation "a literal's constant is named for its flags too" "$MAIN_VISITOR" \
+  '    key = "f#{node.options.value}:#{key}" unless node.options.value == 0' \
+  '    nil' -- typecheck_at_expected bodies_regex_literal.iyi || status=1
+body_prove prove_mutation "a literal without std/regex is refused with hosted's sentence" "$MAIN_VISITOR" \
+  'and nothing in this program imports it:' \
+  'and nothing imports it:' -- typecheck_at_expected bodies_regex_literal_unimported.iyi || status=1
+body_prove prove_mutation "the parser reads i after a regex literal" "$REPO/src/compiler/syntax/parser.iyi" \
+  '        options = options | RegexOptions::IGNORE_CASE' \
+  '        options = options | RegexOptions::None' -- typecheck_at_expected bodies_regex_literal.iyi || status=1
+body_prove prove_mutation "an interpolated regex literal stays a regex literal" "$REPO/src/compiler/syntax/parser.iyi" \
+  '      if delimiter_state.kind == DelimiterKind::REGEX
+        RegexLiteral.new(interpolation, options).at(location)' \
+  '      if false
+        RegexLiteral.new(interpolation, options).at(location)' -- typecheck_at_expected bodies_regex_literal.iyi || status=1
+body_prove prove_mutation "the lowering follows a regex literal's expansion" "$REPO/src/compiler/lower/lower.iyi" \
+  '|| node.is_a?(RangeLiteral) || node.is_a?(RegexLiteral) ||' \
+  '|| node.is_a?(RangeLiteral) ||' -- typecheck_at_expected bodies_regex_literal.iyi || status=1
+body_prove prove_mutation "an instance variable's type is guessed from a regex literal" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      return std_regex_type' \
+  '      return nil' -- typecheck_at_expected bodies_regex_literal_sites.iyi || status=1
+body_prove prove_mutation "a read of a generic instance's field names the instance's own field" "$MAIN_VISITOR" \
+  '    if owner.is_a?(GenericClassInstanceType)
+      if ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)' \
+  '    if false
+      if ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)' -- typecheck_at_expected bodies_read_ivar_generic.iyi || status=1
+body_prove prove_mutation "a regex literal written back as text is its pattern, not a quoted string" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      if value.is_a?(StringLiteral)
+        sb << "\\" if starts_with_space?(value.value)
+        append_regex_source(value.value, sb)' \
+  '      if false
+        sb << "\\" if starts_with_space?(value.value)
+        append_regex_source(value.value, sb)' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "a regex literal's slash is escaped when it is written back" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        sb << "\\/"' \
+  '        sb << c' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "an empty regex literal is written back as %r()" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    if value.is_a?(StringLiteral) && value.value.empty?' \
+  '    if false' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "an interpolated regex literal is written back with its interpolations" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      elsif value.is_a?(StringInterpolation)' \
+  '      elsif false' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
 bodies_verdict

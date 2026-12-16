@@ -1,0 +1,46 @@
+# A regex literal written back as text (a macro argument `{{ r }}`, `.stringify`, a `property` default) is the pattern
+# between slashes, not quoted: hosted's ToSVisitor#visit(RegexLiteral). The `/` of the pattern is escaped, an empty
+# pattern is `%r()`, an interpolation is `#{...}`.
+import std/regex::{Regex}
+
+macro rx_show(r)
+  puts {{ r }}.match?("ab")
+  puts {{ r.stringify.size }}
+end
+
+macro rx_text(r)
+  puts {{ r.stringify }}
+end
+
+macro rx_default(name, default)
+  def {{ name }}(text : String, re : Regex = {{ default }}) : Bool
+    re.match?(text)
+  end
+end
+
+class RxText
+  property re : Regex = /prop/
+  getter slashed : Regex = /a\/b/i
+  getter loose : Regex = /\ a b/x
+end
+
+rx_default(rx_plain, /x+y/)
+
+x = "v"
+rx_show(/a b/x)
+rx_show(/pre#{x}fix/)
+rx_show(/a\/b/i)
+rx_show(%r())
+rx_text(/a b/x)
+rx_text(/a\/b/i)
+rx_text(%r())
+rx_text(/\d+\s*/m)
+rx_text(/\ lead/x)
+rx_show(/\d+\s*/m)
+rx_show(/\ lead/x)
+puts RxText.new.re.match?("prop")
+puts RxText.new.re.source
+puts RxText.new.slashed.match?("A/B")
+puts RxText.new.loose.match?("ab")
+puts rx_plain("xxy")
+puts rx_plain("xxy", /z/)

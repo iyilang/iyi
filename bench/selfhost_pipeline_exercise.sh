@@ -3905,9 +3905,11 @@ fi
 # prints; its header says why.
 # `new` called on a virtual metaclass value allocates in an arm per class (pipeline_allocate_virtual: a generic
 # instance's metaclass and a concrete base's own arm included).
+# A program that requires the prelude itself runs it first, as a build's own load does (pipeline_prelude_explicit_require).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual
+pipeline_prelude_explicit_require"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4558,6 +4560,12 @@ if [ "$prelude_class_baseline" -eq 1 ]; then
     -- prelude_class_mutation || status=1
 fi
 if [ "$prelude_runs_baseline" -eq 1 ]; then
+  # The prelude a build loads first is not a file the program's own `require` of it reaches: counting that require as
+  # reaching it leaves the prelude's code with no place, and the program is refused.
+  prove_mutation "a require of the prelude the build already loaded places the prelude's code nowhere" "$REPO/src/compiler/loader.iyi" \
+    '      info.loads.each_value { |fn| reached[fn] = true }' \
+    '      info.imports.each { |fn| reached[fn] = true }' \
+    -- prelude_mutation pipeline_prelude_explicit_require || status=1
   # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.
   prove_mutation "the allocate primitive of a dispatch arm is not ported" "$REPO/src/compiler/lower/primitives.iyi" \
     '  if name == "allocate"' '  if name == "allocate_not_ported"' \

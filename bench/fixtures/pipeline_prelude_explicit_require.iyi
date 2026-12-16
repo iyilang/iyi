@@ -1,0 +1,11 @@
+# A program that requires the prelude itself, below code (bench/selfhost_pipeline_exercise.sh, PRELUDE_RUNS; the corpus's
+# semcall_overloads and semdecl_prelude_chain begin with the same line). A build loads the prelude before the program as
+# its first require, so the program's own `require` of it loads nothing and runs nothing (hosted visit(Require) of a
+# file already loaded); the prelude's files run first, as for a program that never names it, and `puts 1.5` above the
+# line prints. The port counted that require as reaching the prelude, placed its code nowhere and refused the program:
+# `can't run .../float.iyi's top-level code where hosted runs it: .../prelude.iyi requires "./float" inside a class or
+# module body`.
+puts 1.5
+require "../../src/iyi/prelude"
+puts 0.1 + 0.2
+puts [1, 2, 3].map { |i| i * 2 }.sum

@@ -1,0 +1,164 @@
+@[Unsafe("declares the external allocator and process exit")]
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_malloc64(size : UInt64) : Void*
+  LibC.malloc(size)
+end
+
+fun __crystal_malloc_atomic64(size : UInt64) : Void*
+  LibC.malloc(size)
+end
+
+struct Proc
+  @[Primitive(:proc_call)]
+  def probe_call(*args : *T) : R
+  end
+end
+
+struct Pair
+  def initialize(@left : Int32, @right : Int32)
+  end
+
+  def total : Int32
+    @left &+ @right
+  end
+end
+
+class Box
+  def initialize(@value : Int32)
+  end
+
+  def value : Int32
+    @value
+  end
+end
+
+def capture_block(&block : -> Int32) : Int32
+  block.probe_call
+end
+
+# A proc literal's own locals take the union of what is written to them, as a def's do.
+def retyped_in_proc(flag : Bool) : Int32
+  worker = ->(seed : Int32) do
+    item = seed
+    item = true if flag
+    item.is_a?(Int32) ? item &+ 1 : 20
+  end
+  worker.probe_call(4)
+end
+
+# The union a local is written with, a value type and a reference, in a literal.
+def reference_in_proc(flag : Bool) : Int32
+  worker = -> do
+    holder = Box.new(8)
+    holder = Pair.new(3, 4) if flag
+    holder.is_a?(Box) ? holder.value : holder.total
+  end
+  worker.probe_call
+end
+
+# A captured block is lowered as a proc literal: its locals too.
+def retyped_in_block(flag : Bool) : Int32
+  capture_block do
+    item = 5
+    item = true if flag
+    item.is_a?(Int32) ? item : 30
+  end
+end
+
+def pair_in_block(flag : Bool) : Int32
+  capture_block do
+    held = Box.new(2)
+    held = Pair.new(6, 7) if flag
+    held.is_a?(Box) ? held.value : held.total
+  end
+end
+
+# A local assigned once, on one path, and read by a closure: the closure's slot is `Int32 | Nil`.
+def nilable_capture(flag : Bool) : Int32
+  worker = ->(on : Bool) do
+    if on
+      seen = 5
+    end
+    inner = -> { -> { seen } }
+    value = inner.probe_call.probe_call
+    value.nil? ? 70 : value
+  end
+  worker.probe_call(flag)
+end
+
+# A local that may stay unassigned is nil in a literal as in a def, each time the literal runs.
+def nil_in_proc(flag : Bool) : Int32
+  worker = -> do
+    x = nil
+    x = 5 if flag
+    x.nil? ? 1 : x
+  end
+  worker.probe_call
+end
+
+def declared_in_proc(flag : Bool) : Int32
+  worker = -> do
+    held = Box.new(3) if flag
+    held.nil? ? 2 : held.value
+  end
+  worker.probe_call
+end
+
+def looped_in_proc(count : Int32) : Int32
+  worker = -> do
+    total = 0
+    i = 0
+    while i < count
+      y = Box.new(i) if i & 1 == 1
+      total = total &+ (y.nil? ? 100 : y.value)
+      i = i &+ 1
+    end
+    total
+  end
+  worker.probe_call
+end
+
+def nil_in_block(flag : Bool) : Int32
+  capture_block do
+    x = nil
+    x = 5 if flag
+    x.nil? ? 1 : x
+  end
+end
+
+def looped_in_block(count : Int32) : Int32
+  capture_block do
+    total = 0
+    i = 0
+    while i < count
+      y = Box.new(i) if i & 1 == 1
+      total = total &+ (y.nil? ? 100 : y.value)
+      i = i &+ 1
+    end
+    total
+  end
+end
+
+LibC.exit(1) unless retyped_in_proc(false) == 5
+LibC.exit(2) unless retyped_in_proc(true) == 20
+LibC.exit(3) unless reference_in_proc(false) == 8
+LibC.exit(4) unless reference_in_proc(true) == 7
+LibC.exit(5) unless retyped_in_block(false) == 5
+LibC.exit(6) unless retyped_in_block(true) == 30
+LibC.exit(7) unless pair_in_block(false) == 2
+LibC.exit(8) unless pair_in_block(true) == 13
+LibC.exit(9) unless nilable_capture(true) == 5
+LibC.exit(10) unless nilable_capture(false) == 70
+LibC.exit(11) unless nil_in_proc(true) == 5
+LibC.exit(12) unless nil_in_proc(false) == 1
+LibC.exit(13) unless declared_in_proc(true) == 3
+LibC.exit(14) unless declared_in_proc(false) == 2
+LibC.exit(15) unless looped_in_proc(4) == 105
+LibC.exit(16) unless nil_in_block(true) == 5
+LibC.exit(17) unless nil_in_block(false) == 1
+LibC.exit(18) unless looped_in_block(4) == 105
+LibC.exit(0)

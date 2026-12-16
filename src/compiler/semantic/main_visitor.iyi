@@ -8070,6 +8070,10 @@ pub class MainVisitor < TypeNodeHost
                 block_type = merge_jump_values(child_type(blk.body), proc_nexts)
                 @jump_proc = saved_proc
                 @jump_block = saved_proc_block
+                # The block's own locals, stored as the union of everything written to them, as for a proc literal (hosted
+                # visit(ProcLiteral) types the body with the fun's own meta vars).
+                @def_var_unions[literal_def] = @var_unions
+                @def_nil_resets[literal_def] = @nil_resets
                 @var_unions = saved_proc_var_unions
                 @nil_candidates = saved_proc_nil_candidates
                 @nil_resets = saved_proc_nil_resets
@@ -12047,6 +12051,10 @@ pub class MainVisitor < TypeNodeHost
     old_import_defs = @program.current_import_defs
     enter_file_scope(node)
     body.accept(inner)
+    # The literal's own locals, stored as the union of everything written to them (hosted MetaVar#type of the fun's
+    # vars): the lowering sizes each local's slot from it, as for a def.
+    @def_var_unions[def_node] = inner.var_unions
+    @def_nil_resets[def_node] = inner.nil_resets
     # Hosted types the body all the same: what it refused on typed values (`a.nope`) is the program's.
     inner.surface_dead_refusals(0) if @dead_depth > 0
     @program.current_imports = old_imports

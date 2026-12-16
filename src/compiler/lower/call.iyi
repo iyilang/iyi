@@ -774,9 +774,6 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         pending_visit_node("a dispatched primitive def #{arm.definition.name} on #{arm.receiver.full_name} requires AST operands")
       end
     end
-    if node.block && arm.definition.uses_block_arg?
-      pending_visit_node("a dispatched call to a def with a &block parameter (hosted call.cr: codegen_call_with_block_as_fun_literal, closures)")
-    end
     if arguments.size != arm.definition.args.size || !arm.definition.splat_index.nil?
       pending_visit_node("a dispatched call with default arguments or a splat")
     end
@@ -965,7 +962,22 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       # Hosted codegen_dispatch (call.cr:452-517) re-issues the call with its block for each arm: the arm's def
       # inlines with the block (codegen_call_with_block), and the arm's value joins the phi as the arm call's type.
       self_type = passed_self.nil? ? nil : arm.receiver
-      codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, passed_self, params, arm_values, arm_class_owner, address)
+      if (literal = block.fun_literal) && arm.definition.uses_block_arg?
+        # Hosted codegen_dispatch re-issues the call, and visit(Call) takes codegen_call_with_block_as_fun_literal for an arm whose
+        # def names its block: the literal is made again for each such arm (`~proc2...`), and passed last.
+        low.needs_value = true
+        visit_node(low, literal)
+        low.needs_value = phi_wants
+        unless block_ended?(low)
+          literal_value = low.last
+          raise "BUG: captured block literal produced no value" if literal_value.nil?
+          arm_values << literal_value.as(Value)
+          func = target_def_fun(low, arm.definition, self_type, params, arm_ret, arm_class_owner)
+          emit_def_call(low, node, arm.definition, func, passed_self, arm_values, arm_ret)
+        end
+      else
+        codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, passed_self, params, arm_values, arm_class_owner, address)
+      end
     else
       self_type = passed_self.nil? ? nil : arm.receiver
       emit_single_call(low, node, arm.definition, arm_ret, self_type, passed_self, arm_class_owner, params, arm_values, address)

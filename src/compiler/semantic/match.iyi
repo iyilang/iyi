@@ -129,7 +129,9 @@ pub class CallMatch
     # The variadic Tuple is inferred by its `new(*args : *T)`, T standing for the whole tuple (as NamedTuple's `**options : **T`).
     tuple = generic.full_name == "Tuple"
     return nil unless generic.splat_index.nil? || tuple
-    return nil unless definition.splat_index.nil? || tuple
+    # A bare `*` only marks the parameters after it as named-only; every positional argument binds as before.
+    splat = definition.splat_index
+    return nil unless splat.nil? || tuple || definition.args[splat.as(Int32)].name.empty?
     generic
   end
 

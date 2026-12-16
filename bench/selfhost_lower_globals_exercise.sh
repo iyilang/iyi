@@ -41,9 +41,9 @@ module_same() { awk '/module-level: identical/ { found = 1 } END { exit !found }
 
 trap 'rm -rf "$WORK"' EXIT
 
-# The class-variable reads on a class receiver (K.v) pass now that the calls lane lowers class-receiver calls (S2c8Calls).
-WAITING_FIXTURES="lowglob_cvar_tls"
-# The body pass does not flag an untyped @[ThreadLocal] declaration.
+# The class-variable reads on a class receiver (K.v) pass now that the calls lane lowers class-receiver calls (S2c8Calls),
+# and an `@[ThreadLocal]` class variable assigned without a declared type is flagged thread-local (lowglob_cvar_tls).
+WAITING_FIXTURES=""
 #
 # The hosted lazy fixture is also run on its own below, and its flag-check mutation is tested.
 
@@ -308,17 +308,6 @@ lowglob_check() {
   ( . "$REPO/bench/lib/lower_oracle.sh"; oracle_call_checks "$WORK/port_m$EXE" ) || return 1
   for fixture in "$REPO"/bench/fixtures/lowglob_*.iyi; do
     name="$(basename "$fixture" .iyi)"
-    case " $WAITING_FIXTURES " in
-      *" $name "*)
-        "$WORK/port_m$EXE" lower "$(native_path "$fixture")" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/m.out" 2> "$WORK/m.err"
-        rc=$?
-        if [ "$rc" -eq 0 ]; then return 1; fi
-        if expected_refusal "$rc" "$WORK/m.err" src/compiler/lower/pending.iyi 'lower: @\[ThreadLocal\] on class variable .*the body pass does not flag an untyped declaration'; then continue; fi
-        echo "INVALID: $name did not reach its named ThreadLocal refusal"
-        cat "$WORK/m.err"
-        return 2
-        ;;
-    esac
     rc=0
     "$WORK/port_m$EXE" lower "$(native_path "$fixture")" "$WORK_NATIVE/$name.oracle.ll" > "$WORK/m.out" 2>"$WORK/m.err" || rc=$?
     if [ "$rc" -ne 0 ]; then
@@ -350,6 +339,17 @@ prove_mutation "lazy initializer ignores the once flag" "$REPO/bench/fixtures/lo
 prove_mutation "a class variable without an initialiser gets an internal global, not hosted's external one" "$REPO/src/compiler/lower/class_var.iyi" \
   $'  global.linkage = Linkage::External\n  global.initializer = low.builder.const_zero(ir)' \
   $'  global.linkage = Linkage::Internal\n  global.initializer = low.builder.const_zero(ir)' -- lowglob_check || status=1
+# An `@[ThreadLocal]` class variable assigned without a declared type (lowglob_cvar_tls) is flagged where the declarations
+# pass sees the assignment, and the flag is applied where the guess makes the variable. Without either the lowering
+# refuses the annotation by name.
+prove_mutation "an annotation before a class variable's assignment is not remembered" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if @pending_annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }' \
+  '      if false && @pending_annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }' \
+  -- lowglob_check lowglob_cvar_tls '^lower: @\[ThreadLocal\] on class variable @@count: the analysis did not flag it thread-local' || status=1
+prove_mutation "a guessed class variable is not flagged thread-local" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      var.thread_local = true if program.thread_local_class_var?(og.owner, name)' \
+  '      var.thread_local = false if program.thread_local_class_var?(og.owner, name)' \
+  -- lowglob_check lowglob_cvar_tls '^lower: @\[ThreadLocal\] on class variable @@count: the analysis did not flag it thread-local' || status=1
 # A nil value is no initializer (lowglob_cvar_nilable_order, _nilable_tls_nil): the global is declared at the first read.
 prove_mutation "a nil-valued class variable's global is declared at its declaration, not at its first read" "$REPO/src/compiler/lower/class_var.iyi" \
   $'  if init.nil? || init.is_a?(NilLiteral)\n    return\n  end\n  node = init.as(ASTNode)' \

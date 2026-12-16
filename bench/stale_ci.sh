@@ -295,6 +295,21 @@ def extract_test_id(obj):
 def profile_fp(profile):
     return profile.get('fp') if isinstance(profile, dict) else profile
 
+# The linker a toolchain digest names is the runner image's own. A producer on
+# another image of the same pool misses as toolchain changed, naming only the
+# linker's parts, because a miss names the toolchain before the profile that
+# differs with it. That refusal is the profile's as well. A receipt that
+# differs in any other component is still not excused.
+IMAGE_LINKER_PARTS = {'linker path', 'linker version line', 'linker sha256'}
+
+def profile_refusal(reason):
+    if reason == 'profile changed':
+        return True
+    head = 'toolchain changed ('
+    if not (isinstance(reason, str) and reason.startswith(head) and reason.endswith(')')):
+        return False
+    return all(part.strip() in IMAGE_LINKER_PARTS for part in reason[len(head):-1].split(','))
+
 seen_test_ids = set()
 for t in tests:
     tid = extract_test_id(t)
@@ -354,8 +369,9 @@ for t in tests:
         hit_ids.add(tid)
         continue
 
-    # A refusal is its profile's alone: one whose build differs too names that instead.
-    if differs and allow_profile_refusal and t.get('reason') == 'profile changed':
+    # A refusal is its profile's alone, or its profile's with the runner image's linker
+    # moved as well: one whose build differs in another component names that instead.
+    if differs and allow_profile_refusal and profile_refusal(t.get('reason')):
         refused[tid] = (r_fp, t_fp)
         continue
 
@@ -464,6 +480,18 @@ def profile_fp(profile):
 def profile_parts(profile):
     return {k: v for k, v in profile.items() if k != 'fp'} if isinstance(profile, dict) else None
 
+# What assert-hits excuses as a refusal: the profile's alone, or the profile
+# with only the runner image's linker moving as well.
+IMAGE_LINKER_PARTS = {'linker path', 'linker version line', 'linker sha256'}
+
+def profile_refusal(reason):
+    if reason == 'profile changed':
+        return True
+    head = 'toolchain changed ('
+    if not (isinstance(reason, str) and reason.startswith(head) and reason.endswith(')')):
+        return False
+    return all(part.strip() in IMAGE_LINKER_PARTS for part in reason[len(head):-1].split(','))
+
 cached_tests = {}
 for t in cached_data.get('tests', []):
     tid = extract_test_id(t)
@@ -550,12 +578,13 @@ for tid, c_test in cached_tests.items():
         refused_checked += 1
         if c_test.get('reuse') != 'miss' or c_test.get('cached') is not False:
             disagreements.append(f'{tid_str}: profile refusal was not an uncached miss')
-        # Every miss names its reason; a refusal's is its profile alone, so a
-        # build that differs as well is not hidden behind the refusal.
+        # Every miss names its reason; a refusal's is its profile alone, or with
+        # the runner image's linker besides, so a build that differs in another
+        # component is not hidden behind the refusal.
         refusal_reason = c_test.get('reason')
         if not refusal_reason:
             disagreements.append(f'{tid_str}: profile refusal names no reason')
-        elif refusal_reason != 'profile changed':
+        elif not profile_refusal(refusal_reason):
             disagreements.append(f'{tid_str}: profile refusal names a reason other than its profile ({refusal_reason})')
         if c_test.get('blocked') is True:
             disagreements.append(f'{tid_str}: profile refusal has a blocker')
@@ -1563,6 +1592,29 @@ assert_negative('assert-hits', ['--json', missing_profile_miss, '--snapshot', mi
 assert_negative('assert-hits', ['--json', write_fixture('profile_refusal_link', {'tests': [changed(refusal_test, reason='link changed')]}),
                               '--snapshot', profile_snapshot, '--allow-profile-refusal'], 'reason=link changed profile differs')
 
+# A producer on another image of the runner pool misses as toolchain changed,
+# naming the linker alone: the profile's refusal, and only beside the profile.
+def refusal_for(name, reason, **updates):
+    return write_fixture(name, {'tests': [changed(refusal_test, reason=reason, **updates)]})
+
+linker_refusal = refusal_for('profile_refusal_linker', 'toolchain changed (linker sha256)')
+assert_positive('assert-hits', ['--json', linker_refusal, '--snapshot', profile_snapshot, '--allow-profile-refusal'])
+assert_positive('assert-hits', ['--json', refusal_for('profile_refusal_linker_parts',
+                                                      'toolchain changed (linker path, linker version line, linker sha256)'),
+                              '--snapshot', profile_snapshot, '--allow-profile-refusal'])
+assert_negative('assert-hits', ['--json', linker_refusal, '--snapshot', profile_snapshot], 'did not hit')
+for index, reason in enumerate(['toolchain changed (compiler sha256)',
+                                'toolchain changed (linker sha256, compiler sha256)',
+                                'toolchain changed (LLVM library sha256)',
+                                'toolchain changed (the receipt keeps no components)',
+                                'toolchain changed']):
+    assert_negative('assert-hits', ['--json', refusal_for(f'profile_refusal_toolchain_{index}', reason),
+                                  '--snapshot', profile_snapshot, '--allow-profile-refusal'],
+                    f'reason={reason} profile differs')
+assert_negative('assert-hits', ['--json', refusal_for('profile_refusal_linker_equal', 'toolchain changed (linker sha256)',
+                                                      profile='pA'),
+                              '--snapshot', profile_snapshot, '--allow-profile-refusal'], 'did not hit')
+
 # One run can contain both a valid hit and a profile refusal.
 other_identity = {'root': 'src', 'path': 'b.iyi'}
 other_record = changed(audit_record, test=other_identity)
@@ -1638,6 +1690,10 @@ shadow_negative('refused_cached_miss', [changed(refusal_test, cached=True)], [fr
 shadow_negative('refused_incomplete', [changed(refusal_test, reason='trace incomplete')], [fresh_test],
                 [producer_record], [audit_record], 'profile refusal names a reason other than its profile')
 shadow_negative('refused_link', [changed(refusal_test, reason='link changed')], [fresh_test],
+                [producer_record], [audit_record], 'profile refusal names a reason other than its profile')
+assert_positive('shadow-audit', shadow_fixture('refused_linker', [changed(refusal_test, reason='toolchain changed (linker sha256)')],
+                                               [fresh_test], [producer_record], [audit_record]), cwd=sa_dir)
+shadow_negative('refused_compiler', [changed(refusal_test, reason='toolchain changed (compiler sha256)')], [fresh_test],
                 [producer_record], [audit_record], 'profile refusal names a reason other than its profile')
 shadow_negative('refused_unnamed', [{k: v for k, v in refusal_test.items() if k != 'reason'}], [fresh_test],
                 [producer_record], [audit_record], 'profile refusal names no reason')

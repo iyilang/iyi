@@ -2185,15 +2185,9 @@ prove_mutation "a defer cleanup closes over a variable as an ordinary proc does"
   'binding.ordinary = true if part.kind == FrameKind::Proc && !cleanup?(part)' \
   'binding.ordinary = true if part.kind == FrameKind::Proc' -- \
   builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
-prove_mutation "a defer cleanup reads a declared local at the scope's type where it stands" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        if (uses = later_proc_uses(node, v.name, statements, statement_index)) && uses.mutably' \
-  '        if (uses = later_proc_uses(node, v.name, statements, statement_index)) && false' -- \
-  builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
-prove_mutation "a defer cleanup's own narrowing of a local is checked as the scope's type" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '      return reads.includes?(name)' '      return false' -- \
-  builds_mutation_check pipeline_closure_defer "$CLOSURE_DEFER_REFUSED" || status=1
+# (A cleanup's read of a declared local at the scope's type, and its own narrowing checked as the scope's type, are no
+# longer refusals the port needs a mutation for: the hints type those reads with the union, so both mutants build and
+# print as hosted's does.)
 prove_mutation "a proc literal's body may declare a name its scope binds" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if (target = node.var).is_a?(Var) && local_already_declared?(target.as(Var).name, node)' \

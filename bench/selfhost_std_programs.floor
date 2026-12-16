@@ -138,7 +138,7 @@ bench/std_curve25519_exercise.iyi@linux-x86_64	passes
 bench/std_deque_exercise.iyi@linux-x86_64	passes
 bench/std_digest_exercise.iyi@linux-x86_64	passes
 bench/std_dir_exercise.iyi@linux-x86_64	passes
-bench/std_dns_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(assign (Cancelled | Std::Dns::DnsError | Std::Dns::SvcbAnswer) to Std::Dns::DnsError (union into a non-mixed target, hosted assign_distinct)) (hosted codegen.cr) is not ported yet
+bench/std_dns_exercise.iyi@linux-x86_64	passes
 bench/std_ecdsa_exercise.iyi@linux-x86_64	passes
 bench/std_eiy_exercise.iyi@linux-x86_64	refused	iyi: panic: macro method 'run' is refused: it runs another program
 bench/std_enum_exercise.iyi@linux-x86_64	passes

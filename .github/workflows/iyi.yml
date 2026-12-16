@@ -2093,7 +2093,9 @@ jobs:
       # answers a garbage offset before that. This builds with it, reads
       # the field offsets out of the compiler's own IR, and — where the
       # image has a debugger — asks it what the fields hold.
+      # The debugger failed under stoop's ptrace fallback: jwaldrip/stoop#442.
       - name: A program built with --debug, and its fields
+        shell: bash
         run: python3 bench/debug_info.py
 
       # The ecosystem and R-1 in one build (SPEC.md Part V item 12d). Built

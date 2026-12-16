@@ -2348,6 +2348,26 @@ prove_mutation "a cleanup's narrowing of a variable an ordinary proc writes is t
   '          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil?' '          if false' -- \
   refuses_with_mutation_check pipeline_closure_defer_narrow_proc_refused "$CLOSURE_NARROW_PROC" || status=1
 
+# A def typed for two argument lists shares one hinted union per variable position, where hosted's is per instance: a
+# hinted variable of such a def is refused by name (pipeline_closure_defer_shared_refused printed the first instance's Nil
+# in the second).
+CLOSURE_SHARED="in a def typed for more than one argument list"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_shared_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_shared_refused.iyi" > "$WORK/closure_defer_shared.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_defer_shared_refused"
+  cat "$WORK/closure_defer_shared.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_shared_refused "$CLOSURE_SHARED"; then
+  echo "  pipeline_closure_defer_shared_refused built by hosted, refused by native: $CLOSURE_SHARED"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_defer_shared_refused"
+  status=1
+fi
+prove_mutation "a hinted variable of a def typed for several argument lists takes the shared union" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      if @refusal.nil? && @shared && !binding.hinted.empty?' '      if false' -- \
+  refuses_with_mutation_check pipeline_closure_defer_shared_refused "$CLOSURE_SHARED" || status=1
+
 # A macro a def calls writes a declared local after it was read (sem_local_declared_macro_write refuses it in the typing
 # driver, which types once): hosted types the reads the declaration reaches with every value written to the local, the
 # macro's included. The port meets that write only while typing, notes the declaration (ClosuredHints#declared), and the

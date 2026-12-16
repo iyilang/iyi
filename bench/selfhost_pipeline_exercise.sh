@@ -2302,7 +2302,7 @@ prove_mutation "a block's write is not seen from the ensure of the handler its c
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
 prove_mutation "a block's writes before its last are not the cleanup's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '            written = @program.type_merge(new_v, all)' '            written = new_v' -- \
+  '          @types[name] = @visitor.program.type_merge(held, type)' '          @types[name] = type' -- \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
 prove_mutation "a block a cleanup runs writes the variable of the flow after the handler" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

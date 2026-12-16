@@ -3907,10 +3907,11 @@ fi
 # instance's metaclass and a concrete base's own arm included), and a bare free variable on numeric arguments that
 # meet the numeric autocast (pipeline_autocast_free_var: `g(4, wide)` is Int64, `g(4, 6_i64)` Int32), and a chain of 300 defs
 # each typing the next (pipeline_instantiation_depth_chain: hosted has no limit on the nesting short of its stack), and
-# `NamedTuple(x: Int32)` written as a type in an expression (pipeline_named_tuple_type).
+# `NamedTuple(x: Int32)` written as a type in an expression (pipeline_named_tuple_type), and an Array(NoReturn)'s block
+# methods (pipeline_noreturn_yield).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_named_tuple_type"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_named_tuple_type pipeline_noreturn_yield"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4567,6 +4568,14 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '  resolved = named ? named_tuple_of_typed_args(visitor, node, named) : generic_of_typed_args(visitor, node)' \
     '  resolved = generic_of_typed_args(visitor, node)' \
     -- prelude_mutation pipeline_named_tuple_type || status=1
+  # A yield of a NoReturn expression never happens (hosted cleanup): its block parameter has no variable, and the
+  # yield is cut at the expression. Without the cut the lowering finds no variable for the parameter.
+  prove_mutation "a yield of a NoReturn expression is lowered as any other" "$REPO/src/compiler/lower/block.iyi" \
+    '    if t.nil? || t.as(Type).is_a?(NoReturnType)' '    if false && (t.nil? || t.as(Type).is_a?(NoReturnType))' \
+    -- prelude_mutation pipeline_noreturn_yield || status=1
+  prove_mutation "a NoReturn local is refused an alloca" "$REPO/src/compiler/lower/block.iyi" \
+    $'  if t.is_a?(NoReturnType)\n    return\n  end\n  if t.is_a?(VoidType)' $'  if t.is_a?(NoReturnType) || t.is_a?(VoidType)' \
+    -- prelude_mutation pipeline_noreturn_yield || status=1
   # The nesting of instantiations the port refuses is bounded above what hosted's stack takes (near 900 defs); at its old
   # 256 the chain of 300 is refused with "instantiation depth exceeded".
   prove_mutation "an instantiation 256 deep is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \

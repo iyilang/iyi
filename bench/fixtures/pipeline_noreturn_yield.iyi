@@ -1,0 +1,19 @@
+# An array with no element type is an Array(NoReturn): its block methods yield a NoReturn expression, so hosted's cleanup
+# replaces the yield by the expressions up to it (cleanup_transformer.cr transform(Yield)) and the block's parameter has
+# no variable (alloca_non_closured_vars: no alloca for NoReturn). `to_s`, `map` and `join` of it print as hosted's do.
+def twice(value)
+  yield value
+  yield value
+end
+
+empty = [] of NoReturn
+puts empty.to_s
+puts empty.inspect
+puts empty.size
+puts empty.map { |value| value.inspect.as(String) }.size
+puts typeof(empty)
+puts empty.empty?
+puts empty.join(",").bytesize
+puts "[" + empty.map { |element| element.to_s.as(String) }.join(", ") + "]"
+twice(1) { |n| puts n }
+puts [1, 2].map { |n| n * 2 }.to_s

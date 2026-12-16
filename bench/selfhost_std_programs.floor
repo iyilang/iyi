@@ -75,7 +75,7 @@ bench/std_png_exercise.iyi	passes	without generated image fixtures
 bench/std_process_exercise.iyi	passes
 bench/std_random_exercise.iyi	passes
 bench/std_reference_storage_exercise.iyi	refused	iyi: panic: not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)
-bench/std_regex_exercise.iyi	refused	iyi: panic: unsupported node: RegexLiteral
+bench/std_regex_exercise.iyi	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi	passes
 bench/std_rsa_exercise.iyi	passes
 bench/std_secure_dns_exercise.iyi	passes	without the scripted DNS servers
@@ -89,7 +89,7 @@ bench/std_smtp_exercise.iyi	passes
 bench/std_sse_exercise.iyi	passes
 bench/std_static_array_exercise.iyi	refused	iyi: panic: not ported: a free variable for the size of StaticArray (hosted binds M to a number)
 bench/std_steppable_exercise.iyi	passes
-bench/std_string_scanner_exercise.iyi	refused	iyi: panic: unsupported node: RegexLiteral
+bench/std_string_scanner_exercise.iyi	passes
 bench/std_symbol_exercise.iyi	passes
 bench/std_system_exercise.iyi	passes
 bench/std_system_roots_exercise.iyi	passes

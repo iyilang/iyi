@@ -235,7 +235,7 @@ src/compiler/semantic/typed.iyi 198
 # file shrank: the file holds 79 nodes and every one matches; this row was 81 while the file held more
 src/compiler/semantic/unsafe_check.iyi 80
 src/compiler/stage1.iyi 8
-src/compiler/syntax/ast.iyi 1300
+src/compiler/syntax/ast.iyi 1302
 src/compiler/syntax/lexer.iyi 204
 src/compiler/syntax/parser.iyi 355
 src/compiler/syntax/token.iyi 81

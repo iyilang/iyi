@@ -2669,8 +2669,8 @@ done
 # refuses the fixture by name or prints what hosted does not.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   for fixture in pipeline_union_metaclass_value pipeline_module_metaclass pipeline_metaclass_downcast \
-                 pipeline_union_type_var pipeline_union_metaclass_restrict pipeline_typeof_union_isa \
-                 pipeline_typeof_union_restriction; do
+                 pipeline_union_type_var pipeline_union_metaclass_restrict pipeline_union_metaclass_holder \
+                 pipeline_typeof_union_isa pipeline_typeof_union_restriction; do
     if closure_run_check "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out" | cut -c1-90)"
     else
@@ -2728,6 +2728,18 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    if node.is_a?(Metaclass)\n      return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)\n    end\n    if node.is_a?(Union)\n      taken' \
     $'    if node.is_a?(Union)\n      taken' -- \
     builds_mutation_check pipeline_typeof_union_restriction "against the restriction Union.class is not ported" || status=1
+  prove_mutation "a union restriction takes a union's metaclass only through Class, Value and Object" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    'member == arg_type || (n = member.full_name) == "Class"' '(n = member.full_name) == "Class"' -- \
+    closure_run_mutation_check pipeline_union_metaclass_holder || status=1
+  prove_mutation "a holder union's metaclass member is not restricted by Value and Object" \
+    "$REPO/src/compiler/types/restrictions.iyi" \
+    'return type if name == "Class" || name == "Value" || name == "Object"' 'return type if name == "Class"' -- \
+    closure_run_mutation_check pipeline_union_metaclass_holder || status=1
+  prove_mutation "a dispatch arm on a union's metaclass held by a union is a plain metaclass call" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    'arm.receiver.is_a?(MetaclassType) && !TypeQueries.passed_metaclass?(arm.receiver)' 'arm.receiver.is_a?(MetaclassType) && true' -- \
+    builds_mutation_check pipeline_union_metaclass_holder "BUG: no metaclass for (Int32 | String)" || status=1
   prove_mutation "is_a?(Class) holds for a union's metaclass" \
     "$REPO/src/compiler/types/intersect.iyi" \
     'if t1.is_a?(UnionMetaclassType) && TypeQueries.class_itself?(t2)' 'if false' -- \
@@ -2763,6 +2775,11 @@ named_restriction_mutation_check() {
 prove_mutation "a union's metaclass against a metaclass written in a named argument is restricted as a plain metaclass" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '    return nil unless holds && writes_metaclass?(written)' '    return nil' -- \
+  named_restriction_mutation_check || status=1
+prove_mutation "a union metaclass refused in a named argument only fails the def, so the fallback overload answers" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)\n          return MatchAttempt.refused(refusal)' \
+  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)\n          return MatchAttempt.failed(refusal)' -- \
   named_restriction_mutation_check || status=1
 prove_mutation "a union's metaclass stored in a slot of another type is refused" \
   "$REPO/src/compiler/lower/cast.iyi" \

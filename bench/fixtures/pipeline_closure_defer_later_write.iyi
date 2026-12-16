@@ -81,11 +81,23 @@ def block_nil_then_int
   [1].each { |_i| v10 = nil; v10 = 3 }
 end
 
-# A block a cleanup runs writes a variable of the scope the cleanup is in: the scope after the `defer` keeps its own.
+# A block that leaves early after its first write: the flow after the call is the union of the exits (Char | Float64), which
+# is the type the block's last write has, so the handler's variable (Char) still lacks the Float64.
+def block_next_exit
+  v13 = 'c'
+  defer puts [v13].class
+  [1, 2].each { |q| v13 = 2.5; next if q == 2; v13 = 'd' }
+end
+
+# A block a cleanup runs writes a variable of the scope the cleanup is in, a type the scope after the `defer` holds too: the
+# scope after the `defer` keeps its own, Float64 (the body ends with it), not the (Float64 | Nil) the cleanup's flow holds
+# (the body assigned the Nil on the way).
 def block_in_cleanup
   v11 = 1.5
   [1].each do |_i|
-    defer [2].each { |_j| v11 = nil }
+    defer [2].each { |_j| v11 = 3.5 }
+    v11 = nil
+    v11 = 2.5
   end
   puts typeof(v11)
 end
@@ -108,5 +120,6 @@ block_before_and_after
 block_two_writes(true)
 block_two_writes(false)
 block_nil_then_int
+block_next_exit
 block_in_cleanup
 block_in_outer_cleanup

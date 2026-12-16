@@ -2276,6 +2276,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_closure_defer_later_write does not run as hosted's"
     status=1
   fi
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_swap; then
+    echo "  pipeline_closure_defer_swap runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_swap.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_defer_swap does not run as hosted's"
+    status=1
+  fi
   if closure_panic_check "$WORK/tool$EXE" pipeline_closure_defer_union_panic; then
     echo "  pipeline_closure_defer_union_panic exits as hosted's: $CLOSURE_PANIC"
   else
@@ -2304,10 +2310,14 @@ prove_mutation "a block's writes before its last are not the cleanup's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          @types[name] = @visitor.program.type_merge(held, type)' '          @types[name] = type' -- \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
+prove_mutation "a block's write the flow after the call already holds is the handler's too" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return if held_now && @program.type_merge(held_now, type) == held_now' '      return' -- \
+  closure_run_mutation_check pipeline_closure_defer_later_write || status=1
 prove_mutation "a block a cleanup runs writes the variable of the flow after the handler" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    writes.each_with_index { |written, index| written.add(name) unless inside_ensure && index == writes.size - 1 }' '    writes.each { |written| written.add(name) }' -- \
-  closure_run_mutation_check pipeline_closure_defer_later_write || status=1
+  builds_mutation_check pipeline_closure_defer_later_write 'is written in a defer cleanup after an `if`, `while`, `typeof`' || status=1
 # A cleanup that narrows a variable no write follows its capture of: hosted narrows it from the MetaVar's type, every value
 # assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow_refused prints), the port from what the flow holds at
 # the `defer`, so it refuses by name.
@@ -2367,6 +2377,69 @@ prove_mutation "a hinted variable of a def typed for several argument lists take
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      if @refusal.nil? && @shared && !binding.hinted.empty?' '      if false' -- \
   refuses_with_mutation_check pipeline_closure_defer_shared_refused "$CLOSURE_SHARED" || status=1
+
+# A `defer` cleanup writes a variable of the scope after an `if`, a `while` or a `typeof` (the expansion of an array or hash
+# literal with elements and no `of`) of the same cleanup: hosted carries the cleanup's writes into the flow after the `defer`
+# from the variables hash it began typing the cleanup with, which those constructs replace, so the write is lost there
+# (pipeline_closure_defer_swap_refused prints `false` for the Array it holds). The port refuses it by name, unless the
+# `defer` is one nothing follows in its def (pipeline_closure_defer_swap builds and runs as hosted's).
+CLOSURE_SWAP='is written in a defer cleanup after an `if`, `while`, `typeof`'
+for swap_fixture in pipeline_closure_defer_swap_refused pipeline_closure_defer_swap_if_refused; do
+  if ! "$IYI" build -o "$WORK_NATIVE/$swap_fixture.hosted$EXE" \
+       "$REPO_NATIVE/bench/fixtures/$swap_fixture.iyi" > "$WORK/$swap_fixture.hosted" 2>&1; then
+    echo "  FAIL: hosted did not build $swap_fixture"
+    cat "$WORK/$swap_fixture.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$swap_fixture" "$CLOSURE_SWAP"; then
+    echo "  $swap_fixture built by hosted, refused by native: $CLOSURE_SWAP"
+  else
+    echo "  FAIL: the port did not refuse $swap_fixture"
+    status=1
+  fi
+done
+if port_builds_fixture "$WORK/tool$EXE" pipeline_closure_defer_swap "$CLOSURE_SWAP"; then
+  echo "  pipeline_closure_defer_swap built by native"
+else
+  echo "  FAIL: the port did not build pipeline_closure_defer_swap"
+  status=1
+fi
+prove_mutation "a cleanup's write after the swap is typed as the port's flow has it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      next if actual.nil? || expected.nil? || expected == actual' '      next' -- \
+  refuses_with_mutation_check pipeline_closure_defer_swap_refused "$CLOSURE_SWAP" || status=1
+prove_mutation "a typeof does not put another flow in place of the cleanup's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    note_cleanup_swap\n    visit_type_of(self, node)' '    visit_type_of(self, node)' -- \
+  refuses_with_mutation_check pipeline_closure_defer_swap_refused "$CLOSURE_SWAP" || status=1
+prove_mutation "an if does not put another flow in place of the cleanup's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    note_cleanup_swap\n    @vars = cond_vars.dup\n    @untyped_locals = cond_untyped.dup\n    @type_filters = nil\n    @unreachable = false\n    @narrowed_out = false\n    filter_vars(cond_type_filters)' \
+  $'    @vars = cond_vars.dup\n    @untyped_locals = cond_untyped.dup\n    @type_filters = nil\n    @unreachable = false\n    @narrowed_out = false\n    filter_vars(cond_type_filters)' -- \
+  refuses_with_mutation_check pipeline_closure_defer_swap_if_refused "$CLOSURE_SWAP" || status=1
+prove_mutation "a cleanup nothing follows in its def is refused too" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      unless tail_handler?(node)' '      if true' -- \
+  builds_mutation_check pipeline_closure_defer_swap "$CLOSURE_SWAP" || status=1
+
+# A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold: hosted
+# keeps the body's variable there (pipeline_closure_defer_block_write_refused prints Float64 for a Nil), the port refuses it
+# by name; pipeline_closure_defer_later_write's block_in_cleanup, whose write the flow holds, is built.
+CLOSURE_CLEANUP_BLOCK='is written by a block a defer cleanup runs'
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_block_write_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_block_write_refused.iyi" > "$WORK/closure_defer_block_write.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_defer_block_write_refused"
+  cat "$WORK/closure_defer_block_write.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_block_write_refused "$CLOSURE_CLEANUP_BLOCK"; then
+  echo "  pipeline_closure_defer_block_write_refused built by hosted, refused by native: $CLOSURE_CLEANUP_BLOCK"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_defer_block_write_refused"
+  status=1
+fi
+prove_mutation "a block a cleanup runs writes a type the flow after the defer lacks, unrefused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      next if flow.nil? || @program.type_merge(flow, type) == flow' '      next' -- \
+  refuses_with_mutation_check pipeline_closure_defer_block_write_refused "$CLOSURE_CLEANUP_BLOCK" || status=1
 
 # A macro a def calls writes a declared local after it was read (sem_local_declared_macro_write refuses it in the typing
 # driver, which types once): hosted types the reads the declaration reaches with every value written to the local, the

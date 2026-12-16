@@ -407,6 +407,21 @@ end
 The port types the reads hosted binds to a mutably closured variable's MetaVar with the union of its assignments by
 compiling the program again (`ClosuredHints`, `Compiler#compile`). Still open:
 
+- A read of such a variable in a branch its `is_a?` narrowing leaves no type in (a program hosted refuses: it types the read
+  as the union of everything assigned, `undefined method 'size' for Char`) is given no type, and the port builds the
+  program (PORT-ACCEPTS). The base port built the shape with no `defer` in it too (`d : Float64 | Char = 2.5; if
+  d.is_a?(String); puts d.size; end; pr = -> { d }; d = 'c'`); typing the branch with the union needs its calls' refusals
+  surfaced from the closured settle passes, which drop a dead branch's. Refusing every such read by name was tried: 11 of
+  1,583 fuzz programs hosted builds (the branch asks nothing the union cannot do) became refused.
+- A `defer` cleanup that writes a variable of the scope after an `if`, `while` or `typeof` (an array or hash literal with
+  elements and no `of` expands to one) is refused by name unless nothing follows the `defer` in its def
+  (`pipeline_closure_defer_swap_refused`, `_if_refused`): hosted keeps the cleanup's writes in the flow after the `defer`
+  from the variables hash it began with, which those constructs replace, so it types the later reads without the write
+  (`v0.to_s` of an Array printed `false`). This predates the closured work (`puts typeof(w); v0 = 2` in a block's cleanup).
+- A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold is
+  refused by name unless nothing follows the `defer` in its def (`pipeline_closure_defer_block_write_refused`): hosted keeps
+  the body's variable there and types the read without the write (`typeof(v)` prints Float64 for a Nil), the port built what
+  it typed the same way, and where the value is used trapped where hosted faulted (a different signal).
 - A def compiled for two argument lists shares one union across its instances, so one whose instances assign
   different types is refused (`f(1)`, `f(1.5)`); key the union by instance.
 - A read in a user `yield` block typed before a write later in the same block widens the variable gets the narrow

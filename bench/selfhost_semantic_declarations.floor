@@ -129,15 +129,15 @@ src/compiler/lower/type_id.iyi 31
 src/compiler/lower/typer.iyi 55
 src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
-src/compiler/macros/ast.iyi 35
+src/compiler/macros/ast.iyi 36
 src/compiler/macros/confinement.iyi 30
 src/compiler/macros/engine.iyi 41
-src/compiler/macros/interpreter.iyi 97
+src/compiler/macros/interpreter.iyi 105
 src/compiler/macros/macro_parser.iyi 26
-src/compiler/macros/methods.iyi 33
+src/compiler/macros/methods.iyi 36
 src/compiler/macros/site_scan.iyi 44
 src/compiler/macros/target_flags.iyi 32
-src/compiler/macros/type_facts.iyi 24
+src/compiler/macros/type_facts.iyi 25
 src/compiler/native/aarch64/abi.iyi 2
 src/compiler/native/aarch64/asm.iyi 78
 # file shrank: the file holds 42 declarations and every one agrees; this row was 55 while the file held more
@@ -217,7 +217,7 @@ src/compiler/semantic/late_instances.iyi 14
 src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
-src/compiler/semantic/macro_bindings.iyi 10
+src/compiler/semantic/macro_bindings.iyi 19
 src/compiler/semantic/main_visitor.iyi 810
 # file shrank: the file holds 70 declarations and every one agrees; this row was 73 while the file held more
 src/compiler/semantic/match.iyi 70
@@ -232,7 +232,7 @@ src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 264
-src/compiler/semantic/top_level.iyi 1050
+src/compiler/semantic/top_level.iyi 1053
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197

@@ -3906,10 +3906,11 @@ fi
 # `new` called on a virtual metaclass value allocates in an arm per class (pipeline_allocate_virtual: a generic
 # instance's metaclass and a concrete base's own arm included), and a bare free variable on numeric arguments that
 # meet the numeric autocast (pipeline_autocast_free_var: `g(4, wide)` is Int64, `g(4, 6_i64)` Int32), and a chain of 300 defs
-# each typing the next (pipeline_instantiation_depth_chain: hosted has no limit on the nesting short of its stack).
+# each typing the next (pipeline_instantiation_depth_chain: hosted has no limit on the nesting short of its stack), and
+# `NamedTuple(x: Int32)` written as a type in an expression (pipeline_named_tuple_type).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_named_tuple_type"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4560,6 +4561,12 @@ if [ "$prelude_class_baseline" -eq 1 ]; then
     -- prelude_class_mutation || status=1
 fi
 if [ "$prelude_runs_baseline" -eq 1 ]; then
+  # A NamedTuple type written in an expression is typed from its named arguments; read as a positional generic it is
+  # refused ("can only instantiate NamedTuple with named arguments").
+  prove_mutation "a NamedTuple type's named arguments are not typed" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+    '  resolved = named ? named_tuple_of_typed_args(visitor, node, named) : generic_of_typed_args(visitor, node)' \
+    '  resolved = generic_of_typed_args(visitor, node)' \
+    -- prelude_mutation pipeline_named_tuple_type || status=1
   # The nesting of instantiations the port refuses is bounded above what hosted's stack takes (near 900 defs); at its old
   # 256 the chain of 300 is refused with "instantiation depth exceeded".
   prove_mutation "an instantiation 256 deep is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \

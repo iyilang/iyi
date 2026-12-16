@@ -119,7 +119,7 @@ src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 19
 src/compiler/lower/preempt.iyi 56
 # file shrank: the file holds 96 declarations and every one agrees; this row was 97 while the file held more
-src/compiler/lower/primitives.iyi 100
+src/compiler/lower/primitives.iyi 101
 # file shrank: the file holds 17 declarations and every one agrees; this row was 18 while the file held more
 src/compiler/lower/proc.iyi 17
 src/compiler/lower/program.iyi 60
@@ -218,7 +218,7 @@ src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 810
+src/compiler/semantic/main_visitor.iyi 812
 # file shrank: the file holds 70 declarations and every one agrees; this row was 73 while the file held more
 src/compiler/semantic/match.iyi 70
 # file shrank: the file holds 64 declarations and every one agrees; this row was 67 while the file held more

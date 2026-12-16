@@ -417,6 +417,19 @@ own_run_equal() {
     pipeline_outputs_equal "$tstat" "$hstat" "$WORK/$3.typed.out" "$WORK/$3.hosted.out" &&
     cmp -s "$WORK/$3.typed.err" "$WORK/$3.hosted.err"
 }
+# own_run_equal_panic TYPED HOSTED STEM: both run and end the same way: exit status, stdout and the first line of stderr
+# are equal (a panic's later lines name addresses and frames that differ by target).
+own_run_equal_panic() {
+  local tkind tstat hkind hstat
+  run_fixture "$1" "$3.typed" || :
+  tkind="$RUN_KIND"; tstat="$RUN_STATUS"
+  run_fixture "$2" "$3.hosted" || :
+  hkind="$RUN_KIND"; hstat="$RUN_STATUS"
+  OWN_RUN="typed $tkind $tstat, hosted $hkind $hstat"
+  [ "$tkind" = exit ] && [ "$hkind" = exit ] &&
+    pipeline_outputs_equal "$tstat" "$hstat" "$WORK/$3.typed.out" "$WORK/$3.hosted.out" &&
+    [ "$(head -n 1 "$WORK/$3.typed.err")" = "$(head -n 1 "$WORK/$3.hosted.err")" ]
+}
 own_run_equal_count=0
 own_link_refused=0
 own_refused=0
@@ -2023,7 +2036,11 @@ closure_run_check() {
     cat "$WORK/$2.runcheck.hosted.log" >&2
     return 2
   fi
-  own_run_equal "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  if [ "${3:-}" = panic ]; then
+    own_run_equal_panic "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  else
+    own_run_equal "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  fi
   echo "  $2: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$2.runcheck.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$2.runcheck.hosted.out")"
   return 1
 }
@@ -2033,7 +2050,7 @@ closure_run_check() {
 closure_run_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
   local rc=0
-  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
      grep -q 'is not ported yet$' "$WORK/$1.runcheck.log"; then
     echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 'is not ported yet$' "$WORK/$1.runcheck.log")"
@@ -3816,7 +3833,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   # The abstract base's own arm of `new` on a virtual metaclass is the raise hosted's cleanup puts in place of the
   # `allocate` primitive: the program prints `a` and panics as hosted's does (status, stdout and stderr).
   allocate_abstract_baseline=1
-  if closure_run_check "$WORK/tool$EXE" pipeline_allocate_abstract; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_allocate_abstract panic; then
     echo "  pipeline_allocate_abstract runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_allocate_abstract.runcheck.typed.out")"
   else
     echo "  FAIL: pipeline_allocate_abstract does not run as hosted's"
@@ -4427,11 +4444,11 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     # it allocates the abstract class instead of panicking.
     prove_mutation "a primitive that has an extra is still a primitive" "$REPO/src/compiler/lower/primitives.iyi" \
       '    return nil unless body.as(Primitive).extra.nil?' '    return body.as(Primitive).name unless body.as(Primitive).extra.nil?' \
-      -- closure_run_mutation_check pipeline_allocate_abstract || status=1
+      -- closure_run_mutation_check pipeline_allocate_abstract panic || status=1
     # Typed without its `extra`, the abstract arm has no body to lower.
     prove_mutation "an abstract virtual allocation has no raise" "$REPO/src/compiler/semantic/main_visitor.iyi" \
       '            node.extra = extra' '            node.extra = nil' \
-      -- closure_run_mutation_check pipeline_allocate_abstract || status=1
+      -- closure_run_mutation_check pipeline_allocate_abstract panic || status=1
   fi
   # Class is Object's metaclass with Value as its superclass; made Value's metaclass, a generic instance's class
   # does not meet it and `Box(Int32) == Box(Int32)` takes Object#== (false).

@@ -1042,9 +1042,6 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
             end
           end
           inherited : MetaTypeVar? = nil
-          if explicit_pass && og.owner.is_a?(NonGenericClassType) && og.owner.lookup_instance_var?(pi.name).nil?
-            inherited = generic_superclass_var?(og.owner, pi.name)
-          end
           if found = og.owner.lookup_instance_var?(pi.name)
             own_class = og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
             # Hosted hands a module's declaration to each type that includes it, as that type's own copy, which an
@@ -1197,19 +1194,6 @@ def includes_declaration?(type : ModuleType, name : String) : Bool
   false
 end
 
-# The variable *name* a generic class holds, when *owner*'s superclass is an instance of it (`class B < A(String)`): its
-# type at that instance's arguments. The instance has no variables of its own at this point.
-def generic_superclass_var?(owner : ModuleType, name : String) : MetaTypeVar?
-  above = owner.is_a?(ClassType) ? owner.as(ClassType).superclass : nil
-  return nil unless above.is_a?(GenericInstanceType)
-  instance = above.as(GenericInstanceType)
-  generic = instance.generic_type
-  return nil unless generic.is_a?(ModuleType)
-  held = generic.as(ModuleType).instance_vars[name]?
-  return nil if held.nil?
-  MetaTypeVar.new(name, TypeQueries.replace_type_parameters(held.type, instance.type_vars), nil)
-end
-
 # Whether a superclass of *owner* holds *name*: it declares it, or a module it includes does.
 def superclass_holds?(owner : ModuleType, name : String) : Bool
   current = owner.is_a?(ClassType) ? owner.as(ClassType).superclass : nil
@@ -1246,12 +1230,6 @@ def check_redeclared(owner : ModuleType, name : String, existing : MetaTypeVar, 
   return nil if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s
   holder = owner.as(ClassType).superclass
   while current = holder
-    if current.is_a?(GenericInstanceType)
-      generic = current.as(GenericInstanceType).generic_type
-      break if generic.is_a?(ModuleType) && generic.as(ModuleType).instance_vars.has_key?(name)
-      holder = generic.is_a?(ClassType) ? generic.as(ClassType).superclass : nil
-      next
-    end
     break unless current.is_a?(ModuleType)
     holds = current.as(ModuleType)
     break if holds.instance_vars.has_key?(name) || includes_declaration?(holds, name)

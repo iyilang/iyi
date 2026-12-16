@@ -71,6 +71,24 @@ if ! timeout 12 "$WORK/native$EXE" "$(native_path "$big")" -o "$WORK_NATIVE/inli
 fi
 echo "  20000-site inline expansion typed in $(( $(date +%s) - big_start )) s"
 
+# A subclass written under an instance of a generic class (`< Box(String)`) redeclares the variable the generic holds
+# only with its type there: hosted refuses `@value : Int32?` under Box(String) and accepts it under Box(Int32). Only the
+# typed pipeline has the instance, so this is its check.
+fixture="$REPO_NATIVE/bench/fixtures/sem_err_ivar_redeclared_generic_superclass.iyi"
+if "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/generic_super.ir" --pipeline typed --prelude --emit ir > "$WORK/generic_super.log" 2>&1 ||
+   ! grep -F "instance variable '@value' of Box(String), with Texts < Box(String), is already declared as (String | Nil) (trying to re-declare it in Texts as (Int32 | Nil))" "$WORK/generic_super.log" > /dev/null; then
+  echo 'a redeclaration under a generic superclass instance is not refused as hosted refuses it:'
+  cat "$WORK/generic_super.log"
+  exit 1
+fi
+fixture="$REPO_NATIVE/bench/fixtures/ivarinit_valid_ancestors.iyi"
+if ! "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/valid_ancestors.ir" --pipeline typed --prelude --emit ir > "$WORK/valid_ancestors.log" 2>&1; then
+  echo 'ivarinit_valid_ancestors.iyi (hosted accepts it) is refused by the typed pipeline:'
+  tail -5 "$WORK/valid_ancestors.log"
+  exit 1
+fi
+echo 'generic superclass redeclarations: refused and accepted as hosted'
+
 caller="$REPO/bench/fixtures/bodies_magic_cross.iyi"
 helper="$REPO/bench/fixtures/magic_site/helper.iyi"
 expect_line() {

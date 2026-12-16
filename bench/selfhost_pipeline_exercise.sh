@@ -3909,10 +3909,10 @@ fi
 # each typing the next (pipeline_instantiation_depth_chain: hosted has no limit on the nesting short of its stack), and
 # `NamedTuple(x: Int32)` written as a type in an expression (pipeline_named_tuple_type), and an Array(NoReturn)'s block
 # methods (pipeline_noreturn_yield), and a generic class's `new` with named-only parameters after a bare `*`
-# (pipeline_generic_new_named_only).
+# (pipeline_generic_new_named_only), and objects built in memory the caller owns (pipeline_pre_initialize).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4583,6 +4583,25 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '    return nil unless splat.nil? || tuple || definition.args[splat.as(Int32)].name.empty?' \
     '    return nil unless splat.nil? || tuple' \
     -- prelude_mutation pipeline_generic_new_named_only || status=1
+  # `pre_initialize` clears the memory it is given and runs the declared defaults of the class and its superclasses.
+  prove_mutation "pre_initialize leaves the memory as it was" "$REPO/src/compiler/lower/primitives.iyi" \
+    '  zero_memory(low, ptr, struct_ir)
+  run_instance_vars_initializers(low, base, ptr)
+  return nil if block_ended?(low)' '  run_instance_vars_initializers(low, base, ptr)
+  return nil if block_ended?(low)' \
+    -- prelude_mutation pipeline_pre_initialize || status=1
+  prove_mutation "pre_initialize runs no declared default" "$REPO/src/compiler/lower/primitives.iyi" \
+    '  zero_memory(low, ptr, struct_ir)
+  run_instance_vars_initializers(low, base, ptr)
+  return nil if block_ended?(low)' '  zero_memory(low, ptr, struct_ir)
+  return nil if block_ended?(low)' \
+    -- prelude_mutation pipeline_pre_initialize || status=1
+  prove_mutation "the defaults of a pre-initialized class are not prepared" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      prepare_allocation_initializers(base_instance)
+    end
+    set_type(node, instance)' '    end
+    set_type(node, instance)' \
+    -- prelude_mutation pipeline_pre_initialize || status=1
   # The nesting of instantiations the port refuses is bounded above what hosted's stack takes (near 900 defs); at its old
   # 256 the chain of 300 is refused with "instantiation depth exceeded".
   prove_mutation "an instantiation 256 deep is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \

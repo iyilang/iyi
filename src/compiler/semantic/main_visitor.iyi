@@ -2519,9 +2519,59 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     if node.name == "pre_initialize"
-      return refuse(node, "not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)")
+      return visit_pre_initialize(node)
     end
     untyped(node, "primitive #{node.name} without a declared return type")
+    false
+  end
+
+  # Hosted visit_pre_initialize (main_visitor.cr 3014-3052): the type is the instance, or Nil for a struct (it is
+  # initialised in place). An abstract virtual class has the raising `extra` the cleanup puts in the primitive's place
+  # (allocate's, with "pre-initialize" in its message); any other abstract type, a union and a generic class without
+  # its type variables are errors.
+  def visit_pre_initialize(node : Primitive) : Bool
+    sc = @scope
+    return refuse(node, "BUG: pre_initialize outside a metaclass") if sc.nil?
+    scope_type = sc.as(Type)
+    instance : Type
+    if scope_type.is_a?(VirtualMetaclassType)
+      instance = scope_type.as(VirtualMetaclassType).instance_type
+    elsif scope_type.is_a?(MetaclassType)
+      instance = scope_type.as(MetaclassType).instance_type
+    else
+      return refuse(node, "BUG: pre_initialize on #{scope_type.full_name}, which is no metaclass")
+    end
+    return refuse(node, "Can't pre-initialize instance of #{instance.type_desc} #{instance.full_name} without specifying its type vars") if instance.is_a?(GenericClassType)
+    return refuse(node, "Can't pre-initialize instance of a union type") if instance.is_a?(UnionType)
+    if instance.abstract?
+      if instance.is_a?(VirtualType) && !instance.as(VirtualType).base_type.struct?
+        base_type = instance.as(VirtualType).base_type
+        message = StringLiteral.new("Can't pre-initialize abstract #{base_type.type_desc} #{base_type.full_name}").at(node)
+        extra = Call.new(nil, "raise", [message] of ASTNode, global: true).at(node)
+        inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+        inner.current_type = @program
+        extra.accept(inner)
+        node.extra = extra
+        set_type(node, @program.no_return_type)
+        return false
+      end
+      shown = instance.is_a?(VirtualType) ? instance.as(VirtualType).base_type : instance
+      return refuse(node, "Can't pre-initialize abstract #{shown.type_desc} #{shown.full_name}")
+    end
+    if instance.struct?
+      address = @vars["address"]?
+      if address && address.is_a?(PointerInstanceType)
+        element = address.as(PointerInstanceType).element_type
+        return refuse(node, "Can't pre-initialize struct using pointer to abstract struct") if element.abstract? && element.struct?
+      end
+      set_type(node, @program.nil_type)
+      return false
+    end
+    base_instance = instance.is_a?(VirtualType) ? instance.as(VirtualType).base_type : instance
+    if base_instance.is_a?(NonGenericClassType) || base_instance.is_a?(GenericClassInstanceType)
+      prepare_allocation_initializers(base_instance)
+    end
+    set_type(node, instance)
     false
   end
 

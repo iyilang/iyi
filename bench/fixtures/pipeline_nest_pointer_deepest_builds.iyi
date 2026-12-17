@@ -1,0 +1,16 @@
+# A pointer type nested exactly 300 deep is not too nested: hosted builds this chain, each def a pointer deeper than the last
+# (the pointerof in p_299 makes the 300th), and so does the port.
+@[Unsafe("the pointers are made and never read")]
+module pipeline_nest_pointer_deepest_builds
+
+{% for i in (0...300) %}
+def p_{{i}}(x)
+  p_{{i + 1}}(pointerof(x))
+end
+{% end %}
+
+def p_300(x)
+  7
+end
+
+puts p_0(1)

@@ -131,6 +131,14 @@ pub def too_nested_generic?(visitor : TypeNodeHost, node : ASTNode, instance : T
   true
 end
 
+# Types a `pointerof` node as the pointer to *element*; a pointer nested more than 300 deep is refused as hosted's
+# Pointer#instantiate refuses it ("generic type too nested: Pointer(...)").
+pub def set_pointer_of_type(visitor : TypeNodeHost, node : PointerOf, element : Type) : Nil
+  pointer = type_node_system(visitor.program).pointer_of(element)
+  return if too_nested_generic?(visitor, node, pointer)
+  visitor.set_type(node, pointer)
+end
+
 # `NamedTuple(a: Int32, b: String)` from its visited named arguments, as hosted `Generic#update` (bindings.cr 649-680)
 # makes it. Named arguments on any other generic are hosted's "can only use named arguments with NamedTuple", and
 # a NamedTuple written with positional arguments is "can only instantiate NamedTuple with named arguments".
@@ -693,7 +701,7 @@ pub def visit_pointer_of(visitor : TypeNodeHost, node : PointerOf) : Bool
     if t.nil?
       return visitor.refuse(node, "pointerof operand has no type")
     end
-    visitor.set_type(node, type_node_system(visitor.program).pointer_of(t.as(Type)))
+    set_pointer_of_type(visitor, node, t.as(Type))
     return false
   end
   visitor.refuse(node, "pointerof of #{exp.to_s} is not ported yet: only a local variable is")

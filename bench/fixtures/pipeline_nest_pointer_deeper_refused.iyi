@@ -1,0 +1,16 @@
+# One pointerof more than pipeline_nest_pointer_deepest_builds: the 301st pointer type is too nested, in hosted (Pointer#instantiate)
+# and in the port, with hosted's sentence.
+@[Unsafe("the pointers are made and never read")]
+module pipeline_nest_pointer_deeper_refused
+
+{% for i in (0...301) %}
+def p_{{i}}(x)
+  p_{{i + 1}}(pointerof(x))
+end
+{% end %}
+
+def p_301(x)
+  7
+end
+
+puts p_0(1)

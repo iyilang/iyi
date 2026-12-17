@@ -1,7 +1,7 @@
 # A mutating method dispatched over a union or virtual struct that lives in storage changes that storage, as hosted
 # does: hosted reads a union `@x`, `obj.@x` and `@@x` as their address (to_rhs leaves a union unloaded), and an
 # inlined getter leaves its field's address (try_inline_call), so `@s.bump` twice leaves 205, not 5
-# (bench/selfhost_pipeline_exercise.sh). A getter whose body is not the bare field (`t`) returns a copy. A virtual struct
+# (bench/lib/selfhost_pipeline.sh). A getter whose body is not the bare field (`t`) returns a copy. A virtual struct
 # of one concrete struct (`TB`) is that struct, and a plain union's `obj.@u` is its storage like a virtual struct's.
 abstract struct SB
   abstract def val : Int32

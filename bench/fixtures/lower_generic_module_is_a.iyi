@@ -5,7 +5,7 @@
 # virtual Base+ narrowed by a module, generic or not, is the subclasses that meet it (type_intersect.cr 200
 # `type2.module?`). Per value of a Base+ and of a Lone | Int32 union: 1 for `is_a?(Named)`, 2 for `is_a?(Plain)`, 4 for
 # the `when Named` arm, 8 for the restricted `tag` overload, 16 for `is_a?(Cmp(Int32))`; each folded as h * 7 + bits.
-# Hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k); taking Named as matching no instance
+# Hosted exits with the status in bench/lib/selfhost_pipeline.sh (4k); taking Named as matching no instance
 # answers 0 for every value.
 @[Unsafe("calls C exit to report the tests")]
 lib LibC

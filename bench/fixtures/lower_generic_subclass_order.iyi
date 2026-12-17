@@ -3,7 +3,7 @@
 # declaration, holding GG) and Two; Gen(String) holds Plain::Inner. So Plain, GG, GKid(Int32), Two, Gen(Int32),
 # Plain::Inner, Gen(String) take consecutive ids: Gen(Int32) less Plain is 4, less GKid(Int32) 2, less GG 3, less Two 1,
 # and Gen(String) less Plain::Inner is 1, 42311 & 255 = 71. A Gen(Int32) that does not hold the classes written under
-# it numbers them after the generic family (bench/selfhost_pipeline_exercise.sh, 4k).
+# it numbers them after the generic family (bench/lib/selfhost_pipeline.sh, 4k).
 @[Unsafe("calls C exit to report the type ids")]
 lib LibC
   fun exit(status : Int32) : NoReturn

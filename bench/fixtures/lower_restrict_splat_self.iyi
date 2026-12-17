@@ -1,7 +1,7 @@
 # `self` in a splatted generic restriction (`Tuple(self, *U)`) of a macro def, called on a Base+ receiver. Hosted
 # copies the def onto Kid and reads `self` there as Base (method_lookup.cr 534-541, 566), so `{Base.new, 1}` matches
 # for both receivers and the copies answer their names' sizes: Base 4, Kid 3, 43. Read as the copy's owner, `self` is
-# Kid, the tuple does not match on Kid, and the other overload answers 9: 49 (bench/selfhost_pipeline_exercise.sh, 4k).
+# Kid, the tuple does not match on Kid, and the other overload answers 9: 49 (bench/lib/selfhost_pipeline.sh, 4k).
 @[Unsafe("calls C exit to report the overloads")]
 lib LibC
   fun exit(status : Int32) : NoReturn

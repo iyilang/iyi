@@ -1581,7 +1581,7 @@ prove_mutation "a generic module that includes a module a class extends it for i
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a variable a module only guesses may be declared in a module a class extends" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      if og.owner.is_a?(NonGenericModuleType) || og.owner.is_a?(GenericModuleType)
+  "      if (og.owner.is_a?(NonGenericModuleType) || og.owner.is_a?(GenericModuleType)) && !og.owner.iyi_unit
         # Hosted process_owner_guessed_instance_var_declaration" \
   "      if false
         # Hosted process_owner_guessed_instance_var_declaration" \
@@ -1589,7 +1589,7 @@ prove_mutation "a variable a module only guesses may be declared in a module a c
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a variable only a def of a module guesses may be declared in a module a class extends" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      if og.owner.is_a?(NonGenericModuleType) || og.owner.is_a?(GenericModuleType)
+  "      if (og.owner.is_a?(NonGenericModuleType) || og.owner.is_a?(GenericModuleType)) && !og.owner.iyi_unit
         # Hosted process_owner_guessed_instance_var_declaration" \
   "      if false
         # Hosted process_owner_guessed_instance_var_declaration" \

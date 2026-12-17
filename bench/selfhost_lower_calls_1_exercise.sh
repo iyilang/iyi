@@ -407,34 +407,18 @@ for name in lowcallinfer_generic_new lowcallinfer_explicit_struct lowcallwait_ge
     echo "  $name: native and hosted status 7, stdout identical"
   fi
 done
-generic_wait_reason() {
-  case "$1" in
-    lowcallwait_generic_handwritten_make) printf "%s" "expected argument #1 to 'Maker.make' to be T, not Int32" ;;
-  esac
-}
-for name in lowcallwait_uninferred_generic_new lowcallwait_generic_handwritten_make; do
-  fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
-  rm -f "$WORK/$name.native"
-  if "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.native" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1 || [ -e "$WORK/$name.native" ]; then
-    echo "  $name: expected refusal without an executable"
-    status=1
-  elif [ "$name" = lowcallwait_uninferred_generic_new ]; then
-    if grep -Fq 'the receiver of new is the uninstantiated generic Hold(T).class: typing has not instantiated the owner' "$WORK/$name.native.log"; then
-      echo "  $name: uninstantiated generic refused without an executable"
-    else
-      echo "  $name: unexpected refusal"
-      status=1
-    fi
-  elif ! "$IYI" build --prelude empty --no-codegen "$fixture" > "$WORK/$name.hosted.log" 2>&1; then
-    echo "  $name: hosted compiler unexpectedly refused"
-    status=1
-  elif ! grep -Fq "$(generic_wait_reason "$name")" "$WORK/$name.native.log"; then
-    echo "  $name: unexpected port refusal"
-    status=1
-  else
-    echo "  $name: hosted accepted; port refuses unbound generic T"
-  fi
-done
+name=lowcallwait_uninferred_generic_new
+fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
+rm -f "$WORK/$name.native"
+if "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.native" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1 || [ -e "$WORK/$name.native" ]; then
+  echo "  $name: expected refusal without an executable"
+  status=1
+elif grep -Fq 'the receiver of new is the uninstantiated generic Hold(T).class: typing has not instantiated the owner' "$WORK/$name.native.log"; then
+  echo "  $name: uninstantiated generic refused without an executable"
+else
+  echo "  $name: unexpected refusal"
+  status=1
+fi
 if "$IYI" build --prelude empty -o "$WORK_NATIVE/uninferred.hosted$EXE" "$REPO_NATIVE/bench/fixtures/lowcallwait_uninferred_generic_new.iyi" > "$WORK/uninferred.hosted.log" 2>&1; then
   echo "  uninferred generic: hosted compiler unexpectedly accepted"
   status=1
@@ -626,18 +610,6 @@ generic_constructor_check() {
     result="$(< "$WORK/constructor.check.status")"
     [ "$result" -eq 7 ] && cmp -s "$WORK/constructor.check.out" "$WORK/$name.hosted.out" || return 1
   done
-  for name in lowcallwait_generic_handwritten_make; do
-    fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
-    rm -f "$WORK/constructor.check.ir"
-    "$WORK/constructor.check.tool$EXE" "$fixture" -o "$WORK_NATIVE/constructor.check.ir" --pipeline typed --emit ir > "$WORK/constructor.check.log" 2>&1
-    result=$?
-    if [ "$result" -eq 0 ] && [ -s "$WORK/constructor.check.ir" ]; then return 1; fi
-    if [ "$result" -ne 1 ] || [ -e "$WORK/constructor.check.ir" ] || ! grep -Fq "$(generic_wait_reason "$name")" "$WORK/constructor.check.log"; then
-      echo "INVALID MUTANT: $name did not reach its named refusal"
-      cat "$WORK/constructor.check.log"
-      return 2
-    fi
-  done
 }
 
 constructor_prove() {
@@ -655,8 +627,6 @@ rm -f "$WORK/constructor.invalid"
 if generic_constructor_check && [ ! -e "$WORK/constructor.invalid" ]; then
   echo "  constructor mutation baseline passed"
   : > "$WORK/constructor.baseline"
-  constructor_prove "non-constructor methods infer class variables" "$REPO/src/compiler/semantic/match.iyi" \
-    '    return nil unless definition.name == "new"' '    nil' || status=1
   CONSTRUCTOR_REFUSAL=inferred constructor_prove "lowering ignores the inferred receiver" "$REPO/src/compiler/lower/call.iyi" \
     '  if recorded = low.analysed.call_receiver?(node)' \
     '  if recorded = (node.obj.nil? ? low.analysed.call_receiver?(node) : nil)' || status=1

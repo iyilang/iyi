@@ -1,4 +1,4 @@
-# Class and the metaclasses of generic instances under the iyi prelude (bench/selfhost_pipeline_exercise.sh, 4k). Class
+# Class and the metaclasses of generic instances under the iyi prelude (bench/lib/selfhost_pipeline.sh, 4k). Class
 # is Object's metaclass with Value as its superclass (program.cr 1551): a generic instance's class meets it, so
 # `Box(Int32) == Box(Int32)` takes Class#== (true, not Object#=='s false), and a metaclass's own metaclass is Class
 # (types.cr 3327), so `Int32.class.crystal_type_id` is Class's id. A generic instance's metaclass is tested before the

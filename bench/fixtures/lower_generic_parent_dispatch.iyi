@@ -1,7 +1,7 @@
 # A virtual call over a generic instance's subclasses binds the instance's type parameters in a restriction
 # (`calc(x : T)`, `put(x : T)` given an Int8 that autocasts) and dispatches an abstract def of an abstract generic
 # class (`abstract def area : T`) to the subclasses' implementations, as hosted does.
-# Exit 35 (bench/selfhost_pipeline_exercise.sh, section 4l).
+# Exit 35 (bench/lib/selfhost_pipeline.sh, section 4l).
 lib LibC
   fun exit(status : Int32) : NoReturn
 end

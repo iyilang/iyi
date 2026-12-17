@@ -2,7 +2,7 @@
 # is looked up through GB's including types while only K (`K < GB(Int32)`) exists. GD(Int32) (`GD(T) < GB(T)`) is
 # made later, under the GB(Int32) K already made, so GB gets no new instance and hosted never looks the call up
 # again: GD(Int32) falls into the arm on GB(Int32)+ and hosted prints `gb` for it (`no`, `k`, `gb`). The port
-# refuses it by name rather than print `gd` (bench/selfhost_pipeline_exercise.sh, NEEDS.md).
+# refuses it by name rather than print `gd` (bench/lib/selfhost_pipeline.sh, NEEDS.md).
 module Named
   abstract def name : String
 end

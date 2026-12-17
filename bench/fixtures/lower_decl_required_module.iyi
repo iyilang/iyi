@@ -1,6 +1,6 @@
 # A module file a require loads before an import names it runs at that require, not as an initialiser: hosted's
 # import of a file already loaded adds no initialiser (semantic_visitor.cr visit(ImportDecl)). The C entry runs the
-# top-level code and exits with the marks 1 (the module), 2, 3: 123 (bench/selfhost_pipeline_exercise.sh, section 4k).
+# top-level code and exits with the marks 1 (the module), 2, 3: 123 (bench/lib/selfhost_pipeline.sh, section 4k).
 require "./lower_decl_required_module/n"
 require "./lower_decl_required_module/a"
 import lower_decl_required_module/n

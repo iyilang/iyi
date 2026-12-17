@@ -12,7 +12,12 @@
 # on, which part 4 makes. Parts 2, 3 and 4 make the rest;
 # bench/lib/selfhost_bodies.sh holds their setup.
 #
-#   bash bench/selfhost_bodies_1_exercise.sh
+# CI runs this part as two gates, bench/selfhost_bodies_1a_exercise.sh and bench/selfhost_bodies_1b_exercise.sh, with
+# MUTATION_PART=1/2 and 2/2 (bench/lib/mutation.sh): each checks every fixture and makes half of the proofs. Alone it
+# makes every proof, and is the one that raises the floor. It took 6,275 s on a Linux runner and 8,176 s on a Windows
+# one, of 10,800 and 9,000 (run 49988495785).
+#
+#   bash bench/lib/selfhost_bodies_1.sh
 #
 # Environment:
 #   BODIES_RAISE=1   write each floor up to the measured count (never lower)
@@ -22,7 +27,7 @@
 set -u
 set -o pipefail
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$REPO/bench/lib/selfhost_bodies.sh" || exit 1
 
 
@@ -93,7 +98,7 @@ done < "$RESULTS"
 if [ "$RAISE" = 1 ]; then
   {
     echo "# body-typing fixture floors: <repo-relative fixture> <matched oracle nodes>."
-    echo "# A count may only rise. Raise with: BODIES_RAISE=1 bash bench/selfhost_bodies_1_exercise.sh"
+    echo "# A count may only rise. Raise with: BODIES_RAISE=1 bash bench/lib/selfhost_bodies_1.sh"
     sort "$WORK/floor.new"
   } > "$FLOOR_FILE"
 fi

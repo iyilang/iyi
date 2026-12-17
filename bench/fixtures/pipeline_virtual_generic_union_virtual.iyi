@@ -2,7 +2,7 @@
 # makes GD(Int32) (`GD(T) < GB(T)`) under the GB(Int32) that K (`K < GB(Int32)`) made before. The call observes Oth,
 # the last type its lookup attached to, and making GD(Int32) notifies GB(Int32) and Base, not Oth, so hosted's
 # dispatch has no arm for GD(Int32): it prints `no k oth oth2` and nothing for it (NEEDS.md). The port refuses it by
-# name (bench/selfhost_pipeline_exercise.sh). GD(Int32) is picked last, after Oth and Oth2: hosted's arm-less
+# name (bench/lib/selfhost_pipeline.sh). GD(Int32) is picked last, after Oth and Oth2: hosted's arm-less
 # dispatch reaches `unreachable`, which falls through silently on Linux but traps on darwin, so a GD in the middle
 # of the loop would stop darwin hosted after `no k` (as pipeline_virtual_generic_pick's last value already shows).
 class Base

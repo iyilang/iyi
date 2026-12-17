@@ -1,7 +1,7 @@
 # `PG(Int32)` (`struct PG(T) < PS`) and `PN` under `abstract struct PS` merge into `PS+`, as hosted. A virtual struct
 # is laid out as the union of its concrete types (hosted VirtualType#remove_indirection: union_types), so the
 # if stores each branch's struct in the union and `.tag` dispatches on its type id. Exit 41 + 7 * 10 = 111
-# (bench/selfhost_pipeline_exercise.sh).
+# (bench/lib/selfhost_pipeline.sh).
 lib LibC
   fun exit(status : Int32) : NoReturn
 end

@@ -497,7 +497,7 @@ dead_refusal_at_expected() {
   fi
   local name message fixture rc
   for name in after_yield after_call block captured output proc if else tail literal infer while while_cond recv_arg \
-    recv_call_arg generic_callee or or_right while_widen; do
+    recv_call_arg generic_callee or or_right while_widen narrow_while narrow_while_widen; do
     case "$name" in
       generic_callee) message="undefined method 'nope2' for Int32" ;;
       output) message="expected block to return Int32, not String" ;;
@@ -553,6 +553,42 @@ dead_untyped_literals_at_expected() {
   "$WORK/dead_literals_port$EXE" > "$WORK/dead_literals.port.out" 2>&1 || { echo "decisive: the port's dead-literals build failed to run"; return 1; }
   if ! cmp -s "$WORK/dead_literals.hosted.out" "$WORK/dead_literals.port.out"; then
     echo "decisive: the port's dead-literals build prints otherwise than hosted's"
+    return 1
+  fi
+}
+
+# A `while` whose condition narrows a variable out has a body hosted types all the same, leaving what depends on the
+# variable untyped (an array literal of `t.v`, a block-less `b = blk` for a `blk` that is only nil in one instance of
+# the def): the port's build must run as hosted's does (where the port has no target the host runs, it must build it).
+dead_while_run_at_expected() {
+  local target=() runs=1
+  case "$HOST_ID" in
+    darwin-arm64) ;;
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+    *) runs=0 ;;
+  esac
+  "$IYI" build -o "$WORK_NATIVE/dead_while_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/dead_while_build.log" 2>&1 || { body_build_failed "$WORK/dead_while_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/dead_while_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/bodies_dead_while_cond.iyi"
+  if ! ( cd "$WORK" && "$IYI" build --no-debug -o "$WORK_NATIVE/dead_while_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_while.hosted.err" 2>&1 ||
+     ! "$WORK/dead_while_hosted$EXE" > "$WORK/dead_while.hosted.out" 2>&1 || [ ! -s "$WORK/dead_while.hosted.out" ]; then
+    echo "INVALID PROOF: hosted did not build and run the dead-while fixture" >&9
+    cat "$WORK/dead_while.hosted.err" "$WORK/dead_while.hosted.out" >&9
+    return 2
+  fi
+  rm -f "$WORK/dead_while_port$EXE"
+  if ! "$WORK/dead_while_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_while_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/dead_while.port.err" 2>&1; then
+    echo "decisive: the port refused the dead-while fixture: $(grep -m1 -E 'Error|BUG|panic|refused|undefined|cannot be typed' "$WORK/dead_while.port.err")"
+    return 1
+  fi
+  [ "$runs" = 1 ] || return 0
+  "$WORK/dead_while_port$EXE" > "$WORK/dead_while.port.out" 2>&1 || { echo "decisive: the port's dead-while build failed to run"; return 1; }
+  if ! cmp -s "$WORK/dead_while.hosted.out" "$WORK/dead_while.port.out"; then
+    echo "decisive: the port's dead-while build prints otherwise than hosted's"
     return 1
   fi
 }
@@ -715,6 +751,22 @@ body_prove prove_mutation "a yielded block keeps its writer's narrowed-out branc
 body_prove prove_mutation "a narrowed-out if branch still refuses what it refused on typed values" "$MAIN_VISITOR" \
   "    surface_dead_refusals(then_mark) if then_dead" \
   "    nil" -- dead_refusal_at_expected || status=1
+# The body of a `while` whose condition narrows a variable out is a narrowed-out body: nothing it leaves untyped is
+# refused as an untyped read, and what it refused on typed values (`1.nope`, `a.nope` before `a` widens) is the
+# program's, by the first pass's text.
+body_prove prove_mutation "a while body whose condition narrows a variable out is typed as live code" "$MAIN_VISITOR" \
+  "      @dead_depth = @dead_depth + 1 if body_dead" \
+  "      nil" -- dead_while_run_at_expected || status=1
+body_prove prove_mutation "a narrowed-out while body keeps what its passes refused on typed values" "$MAIN_VISITOR" \
+  "      if @speculation.depth == @loop_speculation" \
+  "      if @speculation.depth == 0" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a narrowed-out while loop still refuses what its body refused on typed values" "$MAIN_VISITOR" \
+  "      surface_dead_refusals(loop_dead_mark)" \
+  "      nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a narrowed-out while body's widened pass keeps its refusals for the first pass's text" "$MAIN_VISITOR" \
+  "      discard_loop_pass(entry_mark, refusal_mark)" \
+  "      discard_loop_pass(entry_mark, refusal_mark)
+      drop_dead_refusals(loop_dead_mark)" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a narrowed-out else branch still refuses what it refused on typed values" "$MAIN_VISITOR" \
   "    surface_dead_refusals(else_mark) if else_dead" \
   "    nil" -- dead_refusal_at_expected || status=1
@@ -745,12 +797,25 @@ body_prove prove_mutation "an if in a narrowed-out branch with an untyped else s
 # A yield in a narrowed-out branch of a value with no type binds nothing to the block's parameter, so reading it is
 # untyped and not refused (bodies_dead_yield_param, outside a loop and inside one).
 body_prove prove_mutation "a block parameter a narrowed-out yield gives no value is untyped, not read before assignment" "$MAIN_VISITOR" \
-  "    if @dead_depth > 0
-      blk.args.each_with_index do |arg, index|
-        next unless index < yielded.size && yielded[index].nil?" \
+  "    unless binds
+      blk.args.each do |arg|" \
   "    if false
-      blk.args.each_with_index do |arg, index|
-        next unless index < yielded.size && yielded[index].nil?" -- dead_untyped_literals_at_expected bodies_dead_yield_param || status=1
+      blk.args.each do |arg|" -- dead_untyped_literals_at_expected bodies_dead_yield_param || status=1
+# A dead yield of a block a live yield already typed leaves the parameters' types alone (bodies_dead_yield_live): untyped,
+# the block body is typed again without them and the lowering emits unreachable code (the program dies with SIGILL).
+body_prove prove_mutation "a block parameter a live yield typed stays typed under a narrowed-out yield of the same block" "$MAIN_VISITOR" \
+  "        if bound = type_of?(arg)
+          @vars[arg.name] = bound
+          next
+        end
+" \
+  "" -- dead_untyped_literals_at_expected bodies_dead_yield_live || status=1
+# A yield in a narrowed-out branch that passes a value with no type binds none of its values to the block's parameters,
+# the typed ones included (bodies_dead_yield_widen): hosted's gather_yield_block_arg_types stops at the first untyped
+# value, and a typed one would widen a parameter a live yield typed.
+body_prove prove_mutation "a narrowed-out yield with an untyped value binds none of its typed values to the block's parameters" "$MAIN_VISITOR" \
+  "    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })" \
+  "    binds = true" -- dead_untyped_literals_at_expected bodies_dead_yield_widen || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1

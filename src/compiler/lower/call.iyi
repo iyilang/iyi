@@ -72,7 +72,7 @@ import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, Gene
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar}
 import compiler/semantic/top_level::{MetaTypeVar}
-import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, primitive_allocate}
+import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, allocated_value}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
 import compiler/syntax/token::{NumberKind}
@@ -336,20 +336,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       # though allocation itself does not use it, when the `new` wrote `Cell(T).allocate` (new.cr:153-163, the
       # call's receiver was the uninstantiated generic); a bare `allocate` there reads nothing.
       type_id_value(low, inst) if inst.is_a?(GenericClassInstanceMetaclassType) && node.generic_receiver
-      ptr = primitive_allocate(low, inst)
-      if block_ended?(low)
-        low.last = nil
-        return
-      end
-      allocated_type = inst.is_a?(MetaclassType) ? inst.as(MetaclassType).instance_type : inst
-      # A class's `_` holds the pointer itself (hosted allocate of a reference type); a struct's holds the value
-      # loaded from the zeroed instance, unless it is passed indirectly: then `_` is copied from the instance's
-      # memory (hosted store_value).
-      if passed_by_value?(allocated_type) && !low.typer.passed_indirectly?(allocated_type)
-        low.last = load_aligned(low, low.typer.llvm_type(allocated_type), ptr, "")
-      else
-        low.last = ptr
-      end
+      low.last = allocated_value(low, inst)
       return
     end
     # The receiver and arguments are lowered first: the hosted cleanup transforms them before it marks the caller.

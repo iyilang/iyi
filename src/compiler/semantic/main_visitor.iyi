@@ -1158,6 +1158,22 @@ pub class MainVisitor < TypeNodeHost
     nodes.each_with_index { |refused, index| refuse_live(refused, messages[index]) }
   end
 
+  # A body typed in several passes meets one refusal once per pass, with the text of that pass's types: it keeps the
+  # first of each node, the one hosted raises.
+  def keep_first_dead_refusals(mark : Int32) : Nil
+    return if @dead_refusal_nodes.size <= mark
+    nodes = @dead_refusal_nodes[mark, @dead_refusal_nodes.size - mark]
+    messages = @dead_refusal_messages[mark, @dead_refusal_messages.size - mark]
+    drop_dead_refusals(mark)
+    seen = Hash(UInt64, Bool).new
+    nodes.each_with_index do |refused, index|
+      next if seen.has_key?(refused.object_id)
+      seen[refused.object_id] = true
+      @dead_refusal_nodes << refused
+      @dead_refusal_messages << messages[index]
+    end
+  end
+
   # Forgets the unreachable refusals met since `mark`.
   def drop_dead_refusals(mark : Int32) : Nil
     while @dead_refusal_nodes.size > mark
@@ -2452,7 +2468,21 @@ pub class MainVisitor < TypeNodeHost
         # instance type, or NoReturn for an abstract virtual base.
         if node.name == "allocate" && sc.is_a?(VirtualMetaclassType)
           instance = sc.as(VirtualMetaclassType).instance_type
-          set_type(node, instance.abstract? ? @program.no_return_type : instance)
+          if instance.abstract?
+            # Hosted visit_allocate (main_visitor.cr:2958-2990): an abstract virtual base can be asked for an instance
+            # through a metaclass value, a runtime error. The primitive's `extra` is the typed call to `raise` that the
+            # cleanup puts in its place (cleanup_transformer.cr:2759-2765); the lowering emits it as the def's body.
+            base_type = instance.is_a?(VirtualType) ? instance.as(VirtualType).base_type : instance
+            message = StringLiteral.new("Can't instantiate abstract #{base_type.type_desc} #{base_type.full_name}").at(node)
+            extra = Call.new(nil, "raise", [message] of ASTNode, global: true).at(node)
+            inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+            inner.current_type = @program
+            extra.accept(inner)
+            node.extra = extra
+            set_type(node, @program.no_return_type)
+          else
+            set_type(node, instance)
+          end
           return false
         end
         if sc.is_a?(MetaclassType)
@@ -4888,6 +4918,12 @@ pub class MainVisitor < TypeNodeHost
     pass = 0
     settled = false
     settled_refusal : String? = nil
+    # What a body the condition narrows a variable out of (unreachable, typed all the same as hosted does) refused on
+    # typed values: every pass keeps its own (hosted raises the first error any pass meets, as a live loop's
+    # `earlier_refusals` do), and the loop refuses them as live code would unless an enclosing unreachable branch
+    # surfaces them.
+    loop_dead_mark = @dead_refusal_nodes.size
+    loop_outer_dead = @dead_depth
     while pass < 32
       pass = pass + 1
       refusal_mark = @refusals.size
@@ -4902,7 +4938,9 @@ pub class MainVisitor < TypeNodeHost
       cond_type_filters = @type_filters
       after_cond_vars = @vars.dup
 
+      @narrowed_out = false
       filter_vars(cond_type_filters)
+      body_dead = @narrowed_out
       @type_filters = nil
       @unreachable = false
       @while_break_vars.push([] of Hash(String, Type))
@@ -4910,7 +4948,9 @@ pub class MainVisitor < TypeNodeHost
       @jump_whiles << node
       old_handler_direct_exit = @handler_direct_exit
       @handler_direct_exit = false
+      @dead_depth = @dead_depth + 1 if body_dead
       node.body.accept(self)
+      @dead_depth = @dead_depth - 1 if body_dead
       @jump_whiles.pop
       @handler_direct_exit = old_handler_direct_exit
       body_vars = @vars
@@ -4985,9 +5025,14 @@ pub class MainVisitor < TypeNodeHost
     @type_filters = nil
     @unreachable = old_while_unreachable
     unless settled
+      drop_dead_refusals(loop_dead_mark)
       @vars = before_cond_vars_copy
       @untyped_locals = before_cond_untyped
       return refuse(node, "the types of this loop's variables did not settle after 32 passes")
+    end
+    if loop_outer_dead == 0
+      keep_first_dead_refusals(loop_dead_mark)
+      surface_dead_refusals(loop_dead_mark)
     end
     if reason = settled_refusal
       if LateInstances.defer?
@@ -5253,8 +5298,11 @@ pub class MainVisitor < TypeNodeHost
                  @vars.dup
                end
 
+    # Hosted gather_yield_block_arg_types (bindings.cr) returns at a yield's first untyped value: a yield in unreachable
+    # code that yields a value with no type binds none of its values, typed or not, to the block's parameters.
+    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })
     i = 0
-    while i < blk.args.size
+    while binds && i < blk.args.size
       b_arg = blk.args[i]
       if i < yielded.size
         if arg_t = yielded[i]
@@ -5349,10 +5397,14 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     # A value the unreachable code yields has no type (it reads a narrowed-out variable): hosted binds nothing to the
-    # parameter, so what reads it is left untyped, not refused as read before assignment.
-    if @dead_depth > 0
-      blk.args.each_with_index do |arg, index|
-        next unless index < yielded.size && yielded[index].nil?
+    # parameter, so what reads it is left untyped, not refused as read before assignment. A parameter a live yield of
+    # the same block already typed keeps that type: the dead yield adds nothing to it.
+    unless binds
+      blk.args.each do |arg|
+        if bound = type_of?(arg)
+          @vars[arg.name] = bound
+          next
+        end
         @untyped_locals = @untyped_locals.dup
         @untyped_locals[arg.name] = narrowed_out_reason(arg.name)
         @vars.delete(arg.name)

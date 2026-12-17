@@ -417,6 +417,19 @@ own_run_equal() {
     pipeline_outputs_equal "$tstat" "$hstat" "$WORK/$3.typed.out" "$WORK/$3.hosted.out" &&
     cmp -s "$WORK/$3.typed.err" "$WORK/$3.hosted.err"
 }
+# own_run_equal_panic TYPED HOSTED STEM: both run and end the same way: exit status, stdout and the first line of stderr
+# are equal (a panic's later lines name addresses and frames that differ by target).
+own_run_equal_panic() {
+  local tkind tstat hkind hstat
+  run_fixture "$1" "$3.typed" || :
+  tkind="$RUN_KIND"; tstat="$RUN_STATUS"
+  run_fixture "$2" "$3.hosted" || :
+  hkind="$RUN_KIND"; hstat="$RUN_STATUS"
+  OWN_RUN="typed $tkind $tstat, hosted $hkind $hstat"
+  [ "$tkind" = exit ] && [ "$hkind" = exit ] &&
+    pipeline_outputs_equal "$tstat" "$hstat" "$WORK/$3.typed.out" "$WORK/$3.hosted.out" &&
+    [ "$(head -n 1 "$WORK/$3.typed.err")" = "$(head -n 1 "$WORK/$3.hosted.err")" ]
+}
 own_run_equal_count=0
 own_link_refused=0
 own_refused=0
@@ -2023,7 +2036,11 @@ closure_run_check() {
     cat "$WORK/$2.runcheck.hosted.log" >&2
     return 2
   fi
-  own_run_equal "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  if [ "${3:-}" = panic ]; then
+    own_run_equal_panic "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  else
+    own_run_equal "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  fi
   echo "  $2: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$2.runcheck.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$2.runcheck.hosted.out")"
   return 1
 }
@@ -2033,7 +2050,7 @@ closure_run_check() {
 closure_run_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
   local rc=0
-  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
      grep -q 'is not ported yet$' "$WORK/$1.runcheck.log"; then
     echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 'is not ported yet$' "$WORK/$1.runcheck.log")"
@@ -3920,9 +3937,11 @@ fi
 # call (pipeline_with_receiver_address), and structs stored into a union that holds a virtual struct, with methods and
 # fields of the abstract struct used through a virtual struct (pipeline_virtual_struct_union). Each prints what hosted's
 # prints; its header says why.
+# `new` called on a virtual metaclass value allocates in an arm per class (pipeline_allocate_virtual: a generic
+# instance's metaclass and a concrete base's own arm included).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -3954,6 +3973,7 @@ prelude_mutation() {
   prelude_run "$WORK/prelude_tool$EXE" "$1"
 }
 prelude_runs_baseline=0
+allocate_abstract_baseline=0
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prelude_runs_baseline=1
   for fixture in $PRELUDE_RUNS; do
@@ -3973,6 +3993,15 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1; prelude_runs_baseline=0
     fi
   done
+  # The abstract base's own arm of `new` on a virtual metaclass is the raise hosted's cleanup puts in place of the
+  # `allocate` primitive: the program prints `a` and panics as hosted's does (status, stdout and stderr).
+  allocate_abstract_baseline=1
+  if closure_run_check "$WORK/tool$EXE" pipeline_allocate_abstract panic; then
+    echo "  pipeline_allocate_abstract runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_allocate_abstract.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_allocate_abstract does not run as hosted's"
+    status=1; allocate_abstract_baseline=0
+  fi
 fi
 
 # R-3 (SPEC.md): a `.iyi` file may not replace a method or a macro another file or the prelude wrote. Each refusal
@@ -4563,6 +4592,27 @@ if [ "$prelude_class_baseline" -eq 1 ]; then
     -- prelude_class_mutation || status=1
 fi
 if [ "$prelude_runs_baseline" -eq 1 ]; then
+  # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.
+  prove_mutation "the allocate primitive of a dispatch arm is not ported" "$REPO/src/compiler/lower/primitives.iyi" \
+    '  if name == "allocate"' '  if name == "allocate_not_ported"' \
+    -- prelude_mutation pipeline_allocate_virtual || status=1
+  # A concrete base's own arm allocates the base and upcasts it to its virtual type; without the allocation the arm
+  # holds an undefined pointer and `Open.new.tag` crashes.
+  prove_mutation "a virtual type is allocated as an undefined value" "$REPO/src/compiler/lower/primitives.iyi" \
+    '    return upcast(low, primitive_allocate(low, base), base, inst)' \
+    '    return low.builder.const_undef(low.typer.llvm_type(inst))' \
+    -- prelude_mutation pipeline_allocate_virtual || status=1
+  if [ "$allocate_abstract_baseline" -eq 1 ]; then
+    # An abstract base's primitive with its `extra` is no primitive: its def's body is the raise. Read as the primitive
+    # it allocates the abstract class instead of panicking.
+    prove_mutation "a primitive that has an extra is still a primitive" "$REPO/src/compiler/lower/primitives.iyi" \
+      '    return nil unless body.as(Primitive).extra.nil?' '    return body.as(Primitive).name unless body.as(Primitive).extra.nil?' \
+      -- closure_run_mutation_check pipeline_allocate_abstract panic || status=1
+    # Typed without its `extra`, the abstract arm has no body to lower.
+    prove_mutation "an abstract virtual allocation has no raise" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      '            node.extra = extra' '            node.extra = nil' \
+      -- closure_run_mutation_check pipeline_allocate_abstract panic || status=1
+  fi
   # Class is Object's metaclass with Value as its superclass; made Value's metaclass, a generic instance's class
   # does not meet it and `Box(Int32) == Box(Int32)` takes Object#== (false).
   prove_mutation "Class is Value's metaclass" "$TOP_LEVEL_SRC" \

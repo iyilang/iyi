@@ -233,3 +233,25 @@ end
 
 puts Foo.new.f(StaticArray(Int32, 3).new(9))
 puts Foo.new.f(StaticArray(Int32, 4).new(9))
+
+def fresh(a : StaticArray(T, N)) : StaticArray(T, N) forall T, N
+  StaticArray(T, N).new(a[0])
+end
+
+puts fresh(StaticArray(Int32, 3).new(4)).size
+puts typeof(fresh(StaticArray(Int32, 3).new(4)))
+
+def doubled(a : StaticArray(T, N)) forall T, N
+  {{ N * 2 }}
+end
+
+def big?(a : StaticArray(T, N)) forall T, N
+  {% if N > 2 %}
+    "big"
+  {% else %}
+    "small"
+  {% end %}
+end
+
+puts doubled(StaticArray(Int32, 3).new(4))
+puts big?(StaticArray(Int32, 3).new(4)), big?(StaticArray(Int32, 2).new(4))

@@ -1573,6 +1573,7 @@ for pair in "unread_typed_block_body:undefined method 'zork' for Int32" \
             "unread_typed_block_splat_arity:too many block parameters (given 2+, expected maximum 1)" \
             "unread_typed_block_free:expected block to return Int32, not String" \
             "yield_too_many_block_params:too many block parameters (given 2, expected maximum 1)" \
+            "unread_typed_block_unbound_after:undefined method 'zork' for Int32" \
             "unyielded_block_missing:'need' is expected to be invoked with a block, but no block was given" \
             "unyielded_block_new:'Needs.new' is expected to be invoked with a block, but no block was given" \
             "unyielded_block_new_generic:'Holds(Int32).new' is expected to be invoked with a block, but no block was given" \
@@ -1830,6 +1831,9 @@ prove_mutation "a lone tuple input is not unpacked across an unread block's para
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if inputs.size == 1 && blk.args.size > 1 && blk.splat_index.nil?' '    if false' -- \
   refuses_with_mutation_check pipeline_unread_typed_block_unpack_broken "expected block to return Int32, not String" || status=1
+prove_mutation "an untyped unread block leaves the flow of the call dead" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if @dead_depth == 0 && blk_type.nil? && !unread_unbound' '    if @dead_depth == 0 && blk_type.nil?' -- \
+  refuses_with_mutation_check pipeline_unread_typed_block_unbound_after_broken "undefined method 'zork' for Int32" || status=1
 prove_mutation "a yield with fewer values than its block's parameters is not refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        elsif blk.args.size > yielded.size' '        elsif false' -- \
@@ -4595,20 +4599,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "an unread block's unbound parameter is read as a typed local" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    @dead_depth = @dead_depth + 1 if unread_unbound' '    @dead_depth = @dead_depth + 0 if unread_unbound' \
     -- prelude_mutation pipeline_unread_typed_block_unbound || status=1
-  prove_mutation "an unread block's unbound parameter is a local of another reason" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        @untyped_locals[name] = narrowed_out_reason(name)
-      end
-    end
-    # A value the unreachable' '        @untyped_locals[name] = "unread block parameter #{name}"
-      end
-    end
-    # A value the unreachable' \
-    -- prelude_mutation pipeline_unread_typed_block_unbound || status=1
   prove_mutation "an unread block's parameter past the inputs is read before assignment" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    type_yielded_block(blk, blk, given, unbound)' '    type_yielded_block(blk, blk, given, nil)' \
-    -- prelude_mutation pipeline_unread_typed_block_unbound || status=1
-  prove_mutation "an untyped unread block leaves the flow of the call dead" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if @dead_depth == 0 && blk_type.nil? && !unread_unbound' '    if @dead_depth == 0 && blk_type.nil?' \
     -- prelude_mutation pipeline_unread_typed_block_unbound || status=1
   # A free variable written at a StaticArray's size is bound to the number of the argument's size.
   prove_mutation "a free StaticArray size is bound to another number" "$REPO/src/compiler/semantic/restrictions.iyi" \

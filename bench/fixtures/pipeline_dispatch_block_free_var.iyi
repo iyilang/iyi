@@ -74,3 +74,19 @@ puts through(two)
 
 a = Program.args.size == 0 ? [1, 2] : [3.5]
 puts a.map { |x| x.to_s }, typeof(a.map { |x| x.to_s })
+
+class ListA
+  def run(& : Int32 -> U) : Array(U) forall U
+    [yield(1)]
+  end
+end
+
+class ListB
+  def run(& : Bool -> U) : Array(U) forall U
+    [yield(true)]
+  end
+end
+
+lists = Program.args.size == 0 ? ListA.new : ListB.new
+r = lists.run { |x| x.is_a?(Int32) ? x : true }
+puts r, typeof(r)

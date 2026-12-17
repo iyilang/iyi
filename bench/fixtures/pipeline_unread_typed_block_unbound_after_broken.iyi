@@ -1,0 +1,8 @@
+# Broken: the block never runs and `b` reads nothing, but what follows the call is live code: `1.zork` is refused by hosted
+# ("undefined method 'zork' for Int32"), as the port must refuse it.
+def one(x = 6, &block : Int32 -> Int32) : Int32
+  x
+end
+
+puts one { |a, b| b }
+puts 1.zork

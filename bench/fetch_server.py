@@ -18,6 +18,9 @@ from pathlib import Path
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     def server_bind(self):
+        # The gate runs one held download at a time. Neither side can pass
+        # the barrier alone, and a timeout leaves the response incomplete.
+        self.download = threading.Barrier(2, timeout=5)
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.socket.bind(self.server_address)
         self.server_address = self.socket.getsockname()
@@ -68,8 +71,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.close_connection = True
 
     def do_GET(self):
-        # /hits answers how many requests came before it, itself not counted.
-        if self.path != "/hits":
+        # Count the helper's requests, not the gate's control requests.
+        if self.path not in ("/hits", "/release"):
             self.server.hits += 1
         if self.path in self.RAW or self.path in self.ENDLESS:
             if self.path in self.RAW:
@@ -128,6 +131,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         status, body, headers = 200, b"", {}
         if route == "/hits":
             body = str(self.server.hits).encode()
+        elif route == "/release":
+            try:
+                self.server.download.wait()
+                body = b"released"
+            except threading.BrokenBarrierError:
+                status, body = 503, b"expired"
         elif route == "/ok":
             body = b"ok"
         elif route == "/echo":
@@ -145,7 +154,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if route == "/gzip":
                 body = gzip.compress(body)
                 headers["Content-Encoding"] = "gzip"
-        elif route == "/truncated":
+        elif route in ("/truncated", "/held"):
             body = b"x" * 10
         elif route == "/drip":
             body = b"x" * int(query.get("count", [1])[0])
@@ -170,6 +179,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if route == "/chunked":
                 self.wfile.write(("%x\r\n" % len(body)).encode() + body + b"\r\n0\r\n\r\n")
+            elif route == "/held":
+                self.wfile.write(body[:5])
+                self.wfile.flush()
+                self.server.download.wait()
+                self.wfile.write(body[5:])
             elif route == "/drip":
                 for byte in body:
                     self.wfile.write(bytes([byte]))
@@ -177,7 +191,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     time.sleep(int(query.get("gap_ms", [0])[0]) / 1000)
             else:
                 self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError, threading.BrokenBarrierError):
             pass
         self.close_connection = True
 

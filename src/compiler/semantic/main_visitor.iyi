@@ -752,6 +752,10 @@ pub class MainVisitor < TypeNodeHost
   # call that bound nothing) surfaces what it met when the branch ends.
   @dead_refusal_nodes = [] of ASTNode
   @dead_refusal_messages = [] of String
+  # How many levels of `@speculation.depth` are `while` passes: a loop's passes keep the refusals a dead branch meets
+  # (hosted raises the first one any pass meets, as a live loop's `earlier_refusals` do); any other speculation drops
+  # them as its own.
+  @loop_speculation : Int32 = 0
   # The count of `@dead_refusal_nodes` when the def body being typed went dead after a yield or call that bound
   # nothing (-1 while it has not): what it meets from there on is surfaced when the body ends.
   @flow_dead_mark : Int32 = -1
@@ -790,8 +794,6 @@ pub class MainVisitor < TypeNodeHost
   # Every instantiation whose body typing started with all its parameters typed,
   # in order (see TypedInstance). Shared with a fun body's visitor.
   property typed_instances : Array(TypedInstance)
-  # The previous_def calls whose target's body is being typed, outermost first. Shared with a fun body's visitor.
-  property previous_def_sites : Array(Call) = [] of Call
   # The ancestor each `super` call looked its target up in, and the owner hosted gives each def instance a `super`
   # reached (that ancestor, call.cr:1697). Shared with a fun body's visitor.
   property super_lookups : NodeMap(Type) = NodeMap(Type).new
@@ -1122,8 +1124,8 @@ pub class MainVisitor < TypeNodeHost
   def refuse(node : ASTNode, message : String) : Bool
     if @dead_depth > 0
       @untyped_reasons[node] = message
-      # A speculative pass's refusals are its own to drop.
-      if @speculation.depth == 0
+      # A speculative pass's refusals are its own to drop, but a loop's: the pass that settles keeps them.
+      if @speculation.depth == @loop_speculation
         @dead_refusal_nodes << node
         @dead_refusal_messages << message
       end
@@ -4690,9 +4692,9 @@ pub class MainVisitor < TypeNodeHost
     if then_type && else_type
       merged = merge_flow(then_type, else_type)
       set_type(node, merged)
-    elsif then_type && (else_unreachable || else_dead || speculative)
+    elsif then_type && (else_unreachable || else_dead || speculative || @dead_depth > 0)
       set_type(node, then_type)
-    elsif else_type && (then_unreachable || then_dead || speculative)
+    elsif else_type && (then_unreachable || then_dead || speculative || @dead_depth > 0)
       set_type(node, else_type)
     end
     false
@@ -4852,6 +4854,7 @@ pub class MainVisitor < TypeNodeHost
       refusal_mark = @refusals.size
       entry_mark = @speculation.entries.size
       @speculation.depth = @speculation.depth + 1
+      @loop_speculation = @loop_speculation + 1
       pass_start_vars = @vars.dup
       @type_filters = nil
       @needs_type_filters = @needs_type_filters + 1
@@ -4875,6 +4878,7 @@ pub class MainVisitor < TypeNodeHost
       break_vars_list = @while_break_vars.pop
       next_states = @while_next_vars.pop
       @speculation.depth = @speculation.depth - 1
+      @loop_speculation = @loop_speculation - 1
 
       changed = false
       next_vars = Hash(String, Type).new
@@ -5303,6 +5307,16 @@ pub class MainVisitor < TypeNodeHost
         # Hosted binds no value to it (call.cr 1320-1325), so what reads it is left untyped and never refused;
         # the port cannot leave a read untyped outside dead code, so a read of it is refused by name.
         @untyped_locals[name] = "not ported: block parameter '#{name}' takes no value (its block parameter's restriction has fewer inputs), and hosted leaves what reads it untyped"
+      end
+    end
+    # A value the unreachable code yields has no type (it reads a narrowed-out variable): hosted binds nothing to the
+    # parameter, so what reads it is left untyped, not refused as read before assignment.
+    if @dead_depth > 0
+      blk.args.each_with_index do |arg, index|
+        next unless index < yielded.size && yielded[index].nil?
+        @untyped_locals = @untyped_locals.dup
+        @untyped_locals[arg.name] = narrowed_out_reason(arg.name)
+        @vars.delete(arg.name)
       end
     end
 
@@ -10149,7 +10163,9 @@ pub class MainVisitor < TypeNodeHost
       else
         # Total analysis still records independent argument nodes when the
         # receiver cannot be typed. The call itself remains unresolved.
-        if @total || @speculation.depth > 0
+        # So does an unreachable branch (hosted binds the arguments whatever the receiver is,
+        # so `t.v + 1.nope` refuses `1.nope` though `t` was narrowed away).
+        if @total || @speculation.depth > 0 || @dead_depth > 0
           node.args.each_with_index do |arg, index|
             arg.accept(self) unless tree_receiver && index == 0
           end
@@ -11296,11 +11312,8 @@ pub class MainVisitor < TypeNodeHost
     end
     # A literal's previous_def target is named with one `'` (its next is the literal's def), and so is a def previous_def
     # reached from a later def: when the literal is written in such a def, hosted gives both instances one symbol
-    # (codegen/ast.cr:36-40) and the call runs the enclosing def's function again, until the stack runs out.
-    if !literal.nil? && previous_def_target?(enclosing)
-      refuse_call(node, "not ported: previous_def inside a proc literal or captured block of a def that previous_def reached (hosted gives its target the symbol of that def, codegen/ast.cr:36-40)")
-      return false
-    end
+    # (codegen/ast.cr:36-40) and the call runs the enclosing def's function again, until the stack runs out. Lowering
+    # reuses the function of that name already in the module, as hosted's target_def_fun does.
     scope = @scope || @program
     target_def = previous
     match = signature_match(node, scope, previous)
@@ -11317,22 +11330,12 @@ pub class MainVisitor < TypeNodeHost
       return false if found.nil?
       target_def = found
     end
-    @previous_def_sites << node
     typed = instantiate_call_target(node, scope, scope, target_def, false)
-    @previous_def_sites.pop
     @matched_call_args.delete(node) if match
     if instance = @call_target_defs[node]?
       instance.next = next_def
     end
     typed
-  end
-
-  # Whether *instance* is the def a previous_def call in flight reached (MainVisitor#previous_def_sites).
-  def previous_def_target?(instance : Def) : Bool
-    @previous_def_sites.any? do |site|
-      found = @call_target_defs[site]?
-      !found.nil? && found.object_id == instance.object_id
-    end
   end
 
   # Hosted lookup_previous_def_matches and lookup_super_matches (call.cr:1066-1141): the call's signature, named arguments included, matched
@@ -12209,7 +12212,6 @@ pub class MainVisitor < TypeNodeHost
     inner.refusals = @refusals
     inner.refusal_stream = @refusal_stream
     inner.typed_instances = @typed_instances
-    inner.previous_def_sites = @previous_def_sites
     inner.super_lookups = @super_lookups
     inner.super_owners = @super_owners
     inner.def_instances = @def_instances

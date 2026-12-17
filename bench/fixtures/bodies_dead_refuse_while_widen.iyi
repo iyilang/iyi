@@ -1,0 +1,36 @@
+# A loop in a narrowed-out branch whose variable widens is typed in passes, as a live loop is, and hosted raises the
+# first error any pass meets: `x.nope` on the Int32 the loop starts with, not on the (Int32 | String) it settles at.
+abstract class DrwwTy
+end
+
+class DrwwMod < DrwwTy
+  def v : Int32
+    1
+  end
+end
+
+class DrwwMod2 < DrwwMod
+end
+
+class DrwwUnres < DrwwTy
+  def v : Int32
+    9
+  end
+end
+
+def drww_pick(n : Int32) : DrwwMod
+  n > 5 ? DrwwMod2.new : DrwwMod.new
+end
+
+def drww_f(t : DrwwTy)
+  if t.is_a?(DrwwUnres)
+    x = 1
+    while t.v > 0
+      x.nope
+      x = "s"
+    end
+  end
+  5
+end
+
+puts drww_f(drww_pick(3))

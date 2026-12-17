@@ -1,0 +1,12 @@
+# A module's declaration reaches the class through the module that includes it.
+module Inner
+  @n : Int32
+end
+
+module Outer
+  include Inner
+end
+
+class Holder
+  include Outer
+end

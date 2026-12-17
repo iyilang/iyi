@@ -16,8 +16,6 @@ bench/fixtures/expr_asm.iyi
 bench/fixtures/expr_blocks.iyi
 bench/fixtures/expr_select.iyi
 bench/fixtures/ivarinit_valid_ancestors.iyi
-
-bench/fixtures/ivarinit_valid_ancestors.iyi
 bench/fixtures/lexmode_string_concat_and_magic.iyi
 bench/fixtures/lowasm_fixed.iyi
 bench/fixtures/lowasm_reg_io.iyi

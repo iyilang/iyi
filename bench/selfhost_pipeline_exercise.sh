@@ -2261,10 +2261,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a struct's generated initialize is listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        next if top_site && struct? && @program.generated_initialize?(method)' '        nil' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
-  prove_mutation "a class's generated initialize is left out at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        next if top_site && struct? && @program.generated_initialize?(method)' \
-    '        next if top_site && @program.generated_initialize?(method)' -- \
-    closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "an inherited variable takes the annotations of the most derived class that writes it" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    chain.reverse_each do |step|' '    chain.each do |step|' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1

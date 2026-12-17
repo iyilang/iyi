@@ -543,8 +543,8 @@ pub abstract class ModuleType < NamedType
   property iyi_unit : Bool = false
 
   # A struct's argless `initialize` is generated here when the declarations are read, where hosted adds it when the
-  # program is typed (its default `new` pass skips value types): a top-level site does not see it there (a class's
-  # is added by that pass before the site, as here).
+  # program is typed (its default `new` pass skips value types and runs after the top-level sites): a top-level site
+  # does not see it there. A class's is not made until then, here too.
   def macro_methods(top_site : Bool) : Array(Def)
     methods = [] of Def
     defs.each_value do |overloads|

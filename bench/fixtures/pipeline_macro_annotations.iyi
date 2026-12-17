@@ -174,8 +174,8 @@ end
 Gv.new.report
 
 # A struct with no `initialize` has none for a top-level site: hosted adds it when it types the program (its default
-# `new` pass skips value types), so `methods` lists the written defs only. A class gets its argless `initialize` from
-# that pass before the site, and lists it.
+# `new` pass skips value types and runs after the top-level sites), so `methods` lists the written defs only, as it does
+# for a class.
 struct Sm
   def a : Int32
     1

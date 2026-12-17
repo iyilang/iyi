@@ -5350,8 +5350,9 @@ pub class MainVisitor < TypeNodeHost
         elements.each { |element| yielded << element }
       end
       # Hosted bindings.cr 969-975: a block takes no more parameters than its yield gives it values (a splat parameter
-      # takes what the others leave, so it may take none).
-      unless node.exps.any? { |exp| exp.is_a?(Splat) }
+      # takes what the others leave, so it may take none). A yield with a value not typed (what reads a variable the
+      # filters narrowed away) checks nothing: gather_yield_block_arg_types returns at the first untyped expression.
+      unless node.exps.any? { |exp| exp.is_a?(Splat) } || yielded.any? { |given| given.nil? }
         if blk.splat_index
           if yielded.size < blk.args.size - 1
             return refuse(blk, "too many block parameters (given #{blk.args.size - 1}+, expected maximum #{yielded.size})")

@@ -3859,13 +3859,14 @@ fi
 # free variable from the block they share (pipeline_dispatch_block_free_var), a block parameter past the inputs of its
 # restriction that is read (pipeline_unread_typed_block_unbound), and a free variable bound to the size of a StaticArray
 # (pipeline_static_array_free_size and its spellings: global, nested, union, alias, deep; read in the body, in a type,
-# and in a macro: pipeline_static_array_free_size_use; written by two parameters: pipeline_static_array_free_size_same).
+# and in a macro: pipeline_static_array_free_size_use; written by two parameters: pipeline_static_array_free_size_same),
+# and a yield with a value that has no type, which checks nothing against its block (pipeline_yield_untyped_value).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
-pipeline_static_array_free_size_use pipeline_static_array_free_size_same"
+pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4602,6 +4603,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "an unread block's parameter past the inputs is read before assignment" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    type_yielded_block(blk, blk, given, unbound)' '    type_yielded_block(blk, blk, given, nil)' \
     -- prelude_mutation pipeline_unread_typed_block_unbound || status=1
+  # A yield with a value that has no type counts no block parameters (hosted gather_yield_block_arg_types returns first).
+  prove_mutation "a yield with an untyped value refuses a block with too many parameters" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      unless node.exps.any? { |exp| exp.is_a?(Splat) } || yielded.any? { |given| given.nil? }' '      unless node.exps.any? { |exp| exp.is_a?(Splat) }' \
+    -- prelude_mutation pipeline_yield_untyped_value || status=1
   # A free variable written at a StaticArray's size is bound to the number of the argument's size.
   prove_mutation "a free StaticArray size is bound to another number" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '        bound[name] = NumberValueType.new(inst.program, static.size_int)' '        bound[name] = NumberValueType.new(inst.program, static.size_int + 1_i64)' \

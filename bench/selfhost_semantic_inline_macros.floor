@@ -208,8 +208,8 @@ src/compiler/semantic/call.iyi 25
 src/compiler/semantic/call_error.iyi 22
 src/compiler/semantic/call_nodes.iyi 4
 src/compiler/semantic/cleanup.iyi 7
-src/compiler/semantic/closured_hints.iyi 33
-src/compiler/semantic/closures.iyi 142
+src/compiler/semantic/closured_hints.iyi 38
+src/compiler/semantic/closures.iyi 156
 src/compiler/semantic/cover.iyi 7
 src/compiler/semantic/default_arguments.iyi 17
 src/compiler/semantic/definition_typing.iyi 27
@@ -221,7 +221,7 @@ src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 869
+src/compiler/semantic/main_visitor.iyi 894
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 69
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more

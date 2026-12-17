@@ -3478,7 +3478,7 @@ else
 fi
 prove_mutation "a call that hosted retries with a widened argument is reported as a type error" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if (widened = widen_expected) && widen_index == chosen' '      if false' -- \
+  '      if (widened = widen_expected) && widen_index == chosen' '      if (widened = widen_expected) && widen_index < 0' -- \
   refuses_with_mutation_check pipeline_free_widen_refused "$WIDEN_REFUSED" || status=1
 prove_mutation "an integer is not taken as hosted's widening of a bound integer" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \

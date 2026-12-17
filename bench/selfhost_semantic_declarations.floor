@@ -227,7 +227,7 @@ src/compiler/semantic/method_lookup.iyi 33
 src/compiler/semantic/new.iyi 20
 src/compiler/semantic/normalizer.iyi 69
 src/compiler/semantic/recursive_struct_checker.iyi 11
-src/compiler/semantic/restrictions.iyi 59
+src/compiler/semantic/restrictions.iyi 60
 src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150

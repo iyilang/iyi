@@ -90,7 +90,7 @@ src/compiler/llvm/module.iyi 45
 src/compiler/llvm/pass_manager.iyi 27
 src/compiler/llvm/target.iyi 58
 src/compiler/llvm/values.iyi 109
-src/compiler/loader.iyi 87
+src/compiler/loader.iyi 88
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 49
@@ -228,7 +228,7 @@ src/compiler/semantic/restrictions.iyi 75
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 240
-src/compiler/semantic/top_level.iyi 1063
+src/compiler/semantic/top_level.iyi 1064
 src/compiler/semantic/type_node_host.iyi 24
 src/compiler/semantic/type_nodes.iyi 43
 src/compiler/semantic/typed.iyi 198

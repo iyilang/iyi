@@ -92,6 +92,8 @@ end
 pub class Parser < Lexer
   property var_scopes : Array(Set(String))
   property stop_on_do : Bool
+  # Hosted consume_delimiter's end_location: where the closing delimiter of the literal just read ends.
+  @delimiter_end_location : Location? = nil
   property stop_on_yield : Int32
   property definition_macro_yields : Bool = false
   property inside_defer : Int32
@@ -6735,9 +6737,9 @@ pub class Parser < Lexer
           nodes << val
         end
       end
-      interpolation = StringInterpolation.new(nodes).at(location)
+      interpolation = StringInterpolation.new(nodes).at(location).at_end(@delimiter_end_location)
       if delimiter_state.kind == DelimiterKind::REGEX
-        RegexLiteral.new(interpolation, options).at(location)
+        RegexLiteral.new(interpolation, options).at(location).at_end(@delimiter_end_location)
       else
         wrap_command(interpolation, delimiter_state.kind, location)
       end
@@ -6755,9 +6757,9 @@ pub class Parser < Lexer
         end
       end
       if delimiter_state.kind == DelimiterKind::REGEX
-        RegexLiteral.new(StringLiteral.new(str), options).at(location)
+        RegexLiteral.new(StringLiteral.new(str), options).at(location).at_end(@delimiter_end_location)
       else
-        wrap_command(StringLiteral.new(str).at(location), delimiter_state.kind, location)
+        wrap_command(StringLiteral.new(str).at(location).at_end(@delimiter_end_location), delimiter_state.kind, location)
       end
     end
   end
@@ -6774,7 +6776,7 @@ pub class Parser < Lexer
         next_token_skip_space_or_newline
         old_inside_interpolation = @inside_interpolation
         @inside_interpolation = true
-        interp_exp = parse_expression
+        interp_exp = preserve_stop_on_do { parse_expression }
         @inside_interpolation = old_inside_interpolation
         skip_space_or_newline
         check(TokenKind::OP_RCURLY)
@@ -6784,6 +6786,7 @@ pub class Parser < Lexer
           pieces << Piece.new(interp_exp, @token.line_number)
         end
       when TokenKind::DELIMITER_END, TokenKind::EOF
+        @delimiter_end_location = token_end_location if @token.type == TokenKind::DELIMITER_END
         @regex_options = consume_regex_options if @token.type == TokenKind::DELIMITER_END && delimiter_state.kind == DelimiterKind::REGEX
         break
       end

@@ -1115,6 +1115,17 @@ pub class MacroMethods
       return nil
     end
 
+    # Hosted StringInterpolation#interpret (methods.cr:1262-1271): the pieces as written, strings and expressions.
+    if rec.is_a?(StringInterpolation)
+      if method == "expressions"
+        return nil unless plain_args?("StringInterpolation", method, args, named_args, block, 0, 0)
+        pieces = [] of ASTNode
+        rec.as(StringInterpolation).expressions.each { |piece| pieces << piece }
+        return ArrayLiteral.new(pieces)
+      end
+      return nil
+    end
+
     if rec.is_a?(TypeDeclaration)
       td = rec.as(TypeDeclaration)
       case method

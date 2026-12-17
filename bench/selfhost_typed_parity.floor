@@ -219,7 +219,7 @@ src/compiler/semantic/literal_expander.iyi 77
 # file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
 src/compiler/semantic/macro_bindings.iyi 23
 src/compiler/semantic/main_visitor.iyi 927
-src/compiler/semantic/match.iyi 90
+src/compiler/semantic/match.iyi 88
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45
 src/compiler/semantic/new.iyi 37

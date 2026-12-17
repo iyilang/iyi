@@ -28,12 +28,12 @@ show(begin
   B
   "d"
 end)
-show([1].map { |e|
+show([1].map do |e|
   foo <<-A
     a
   A
   e
-})
+end)
 show([1].each do |e|
   if e
     foo <<-A

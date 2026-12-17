@@ -125,16 +125,23 @@ pub class MacroBindings
   end
 
   # The annotations written before a variable's declaration: where its own type recorded them, else (a variable the
-  # port guessed from an assignment has no owner) where the most derived class of *owner*'s chain that wrote it did.
+  # port guessed from an assignment has no owner) where the least derived class of *owner*'s chain that wrote it did.
+  # Hosted keeps the declaration that made the variable, an ancestor's, so a subclass's annotated assignment of an
+  # inherited variable adds none, and an ancestor's plain declaration is the answer even when a subclass annotates.
   def self.written_annotations(owner : Type, var : MetaTypeVar, name : String) : Array(Annotation)
     program = owner.program
     found = program.ivar_annotations_of(var, name, nil)
     return found unless found.empty?
+    chain = [] of Type
     current : Type? = owner
     while step = current
-      found = program.ivar_annotations_of_type(step, name)
-      return found unless found.empty?
+      chain << step
       current = step.is_a?(ClassType) ? step.as(ClassType).superclass : nil
+    end
+    chain.reverse_each do |step|
+      if recorded = program.ivar_annotations_recorded(step, name)
+        return recorded
+      end
     end
     found
   end

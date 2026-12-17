@@ -14,14 +14,16 @@ import std/file::{File}
 import std/text
 import std/unicode::{Unicode}
 
-# Whether a node holds a string interpolation. The macro interpreter folds one when it reads the value back (an interpolation
-# prints x1 where hosted keeps the interpolation), so a value taken from an annotation, a variable's default or a def's argument
-# default is refused by name when it holds one.
+# Whether a node holds a string interpolation with a part that is not a literal (a heredoc, or `"a#{"b"}"`, is a
+# StringInterpolation of literals only, which hosted holds as a string). The interpreter evaluates the elements of a
+# tuple, array, hash, named tuple or range it is handed, and evaluating an interpolation folds it (x1 where hosted keeps
+# `x#{1}`), so a collection taken from an annotation, a variable's default or a def's argument default that holds one is
+# refused by name. An interpolation alone is printed as written, never evaluated.
 class InterpolationProbe < Visitor
   getter found : Bool = false
 
   def visit(node : StringInterpolation) : Bool
-    @found = true
+    node.expressions.each { |part| @found = true unless part.is_a?(StringLiteral) }
     false
   end
 end
@@ -46,7 +48,12 @@ pub class MacroMethods
     return false if site.nil?
     return true if at.nil?
     if at.filename == site.filename
-      return at.expanded_line > site.expanded_line
+      return true if at.expanded_line > site.expanded_line
+      return false if at.expanded_line < site.expanded_line
+      # The same line: a node an expansion wrote has only its site's line, so its place on it is not known; any other
+      # is after the site when it starts to the right of it.
+      return true if at.macro_expansion
+      return at.column_number > site.column_number
     end
     # Another file: hosted reads it at the require that loads it, and where that is, against the site, is the loader's
     # order, which the port does not have here. A prelude file is loaded before every site.
@@ -141,7 +148,8 @@ pub class MacroMethods
   end
 
   # A string literal as the hosted compiler writes it: quoted, with its quotes,
-  # backslashes and line breaks escaped.
+  # backslashes and line breaks escaped, and a `#` that starts an interpolation (`#{`, `#$`, `#@`) escaped, as
+  # String#inspect does: the text is read again as source, where an unescaped one would interpolate.
   def self.string_text(value : String) : String
     sb = ::String::Builder.new(value.bytesize + 2)
     sb << "\""
@@ -158,6 +166,8 @@ pub class MacroMethods
         sb << "\\r"
       elsif c == '\t'
         sb << "\\t"
+      elsif c == '#' && i + 1 < value.bytesize && (value.byte_at(i + 1).unsafe_chr == '{' || value.byte_at(i + 1).unsafe_chr == '$' || value.byte_at(i + 1).unsafe_chr == '@')
+        sb << "\\#"
       else
         sb.write_byte(byte)
       end
@@ -499,6 +509,13 @@ pub class MacroMethods
     probe.found
   end
 
+  # Whether a node handed back to the macro is a collection the interpreter evaluates again, with an interpolation in
+  # it (see InterpolationProbe).
+  def self.folds_interpolation?(node : ASTNode) : Bool
+    return false unless node.is_a?(TupleLiteral) || node.is_a?(NamedTupleLiteral) || node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral)
+    interpolated?(node)
+  end
+
   def self.refuse_interpolation(what : String) : ASTNode?
     refuse("#{what} holds a string interpolation, which the port would fold into its text: not ported")
   end
@@ -636,7 +653,7 @@ pub class MacroMethods
       return nil unless plain_args?("MetaMacroVar", method, args, named_args, block, 0, 0)
       initial = rec.as(MetaMacroVar).default_value
       return BoolLiteral.new(!initial.nil?) if method == "has_default_value?"
-      if (held = initial) && interpolated?(held)
+      if (held = initial) && folds_interpolation?(held)
         return refuse_interpolation("MetaMacroVar#default_value of #{rec.as(MetaMacroVar).name}")
       end
       return initial.as(ASTNode) unless initial.nil?
@@ -1253,7 +1270,7 @@ pub class MacroMethods
         return MacroId.new(arg_node.name)
       when "default_value"
         if dv = arg_node.default_value
-          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if interpolated?(dv)
+          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if folds_interpolation?(dv)
           return dv
         else
           return NilLiteral.new
@@ -1292,7 +1309,7 @@ pub class MacroMethods
     # `[]` reading one of them.
     if rec.is_a?(Annotation)
       written = rec.as(Annotation)
-      if method == "args" || method == "named_args" || method == "[]"
+      if method == "args" || method == "named_args"
         held = written.args.any? { |item| interpolated?(item) }
         if named_written = written.named_args
           named_written.each { |item| held = true if interpolated?(item.value) }
@@ -1325,7 +1342,11 @@ pub class MacroMethods
           end
           written_index = eval_int(written_arg).to_i32
           written_index = written.args.size + written_index if written_index < 0
-          return written.args[written_index] if written_index >= 0 && written_index < written.args.size
+          if written_index >= 0 && written_index < written.args.size
+            item = written.args[written_index]
+            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(item)
+            return item
+          end
           return NilLiteral.new
         end
         unless written_arg.is_a?(SymbolLiteral) || written_arg.is_a?(StringLiteral) || written_arg.is_a?(MacroId)
@@ -1334,7 +1355,9 @@ pub class MacroMethods
         wanted_key = to_macro_id(written_arg)
         if written_named = written.named_args
           written_named.each do |arg|
-            return arg.value if arg.name == wanted_key
+            next unless arg.name == wanted_key
+            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(arg.value)
+            return arg.value
           end
         end
         return NilLiteral.new

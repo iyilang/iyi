@@ -194,3 +194,37 @@ end
 puts({{ Sm.methods.map(&.name.stringify).stringify }})
 puts({{ Sab.methods.size }})
 puts({{ Cm.methods.map(&.name.stringify).stringify }})
+
+# A variable's annotations are those written for the declaration that made it, an ancestor's: a subclass's annotated
+# assignment of an inherited variable adds none and replaces none.
+class Pa2
+  @a : Int32 = 1
+  @[Experimental("p")]
+  @b = 1
+  @c = 1
+end
+
+class Ch2 < Pa2
+  @[Experimental("c-a")]
+  @a = 2
+  @[Experimental("c-b")]
+  @b = 2
+  @[Experimental("c-c")]
+  @c = 3
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      {% if v.annotation(Experimental) %}
+        puts({{ v.name.stringify }})
+        puts({{ v.annotation(Experimental)[0] }})
+      {% else %}
+        puts({{ v.name.stringify + " none" }})
+      {% end %}
+    {% end %}
+  end
+end
+
+Ch2.new.report
+
+# A def written to the left of a site on its line is before it, one to the right is after it.
+class Ln; def z : Int32; 1; end; end; puts({{ Ln.methods.size }})

@@ -3606,9 +3606,9 @@ pub class SemanticProgram < NonGenericModuleType
     [] of Annotation
   end
 
-  # What record_ivar_annotations kept for *owner*'s own variable *name* (empty when none).
-  def ivar_annotations_of_type(owner : Type, name : String) : Array(Annotation)
-    @ivar_annotations["#{owner.object_id} #{name}"]? || ([] of Annotation)
+  # What record_ivar_annotations kept for *owner*'s own variable *name*: nil when *owner* wrote none of that name.
+  def ivar_annotations_recorded(owner : Type, name : String) : Array(Annotation)?
+    @ivar_annotations["#{owner.object_id} #{name}"]?
   end
 
   # The explicit instance variables the top-level passes declared, for `resolve_declared_types`.

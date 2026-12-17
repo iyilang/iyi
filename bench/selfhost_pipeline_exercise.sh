@@ -2265,6 +2265,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        next if top_site && struct? && @program.generated_initialize?(method)' \
     '        next if top_site && @program.generated_initialize?(method)' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
+  prove_mutation "an inherited variable takes the annotations of the most derived class that writes it" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    chain.reverse_each do |step|' '    chain.each do |step|' -- \
+    closure_run_mutation_check pipeline_macro_annotations || status=1
+  prove_mutation "a def to the left of the site on its line is after it" "$REPO/src/compiler/macros/methods.iyi" \
+    '      return at.column_number > site.column_number' '      return true' -- \
+    closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a module keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        type.add_annotation(kind, written)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
@@ -2305,6 +2311,23 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_call_skip's run check needs a host that runs the programs it builds"
 fi
 
+# A node read from the program prints as written (pipeline_macro_interp_text; hosted macros/methods.cr stringify): an
+# annotation, a def and a variable's default value holding `"a#{1}"` give that text, and a string a macro hands back has
+# the `#` of `#{`, `#$` and `#@` escaped, so the program that reads the expansion does not interpolate (the port gave a1).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_interp_text; then
+    echo "  pipeline_macro_interp_text runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_interp_text.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_macro_interp_text does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a macro string's interpolation opener is written bare" "$REPO/src/compiler/macros/methods.iyi" \
+    "      elsif c == '#' && i + 1 < value.bytesize" "      elsif false && i + 1 < value.bytesize" -- \
+    closure_run_mutation_check pipeline_macro_interp_text || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_interp_text's run check needs a host that runs the programs it builds"
+fi
+
 # What the port cannot match to hosted is refused by name, never run differently (pipeline_macro_push_*, _methods_later,
 # _ivar_generic; hosted builds each): `<<` on an array a `for` or `map` is walking (hosted's `for` visits what is appended,
 # its `map` does not), on a constant's array (hosted runs a top-level site in source order), `methods` of a type with a
@@ -2315,9 +2338,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "pipeline_macro_push_map|on a collection a loop or block is walking"
     "pipeline_macro_push_const|on the value of a constant"
     "pipeline_macro_methods_later|a def is written after this top-level site"
+    "pipeline_macro_methods_sameline|a def is written after this top-level site"
     "pipeline_macro_ivar_generic|a variable of a generic instance"
     "pipeline_macro_annotation_index|only a small integer index is ported"
     "pipeline_macro_interp_ann|holds a string interpolation"
+    "pipeline_macro_interp_args|holds a string interpolation"
     "pipeline_macro_interp_default|holds a string interpolation"
     "pipeline_macro_interp_arg|holds a string interpolation"
     "pipeline_macro_ann_later|an annotation is written after this top-level site"
@@ -2350,14 +2375,17 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     prove_mutation "a second annotated declaration is as certain as the first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
       'initial.certain && !annotations_ambiguous?(owner, name)' 'initial.certain' -- \
       refused_mutation pipeline_macro_default_first "MetaMacroVar#annotation on x" || status=1
-    prove_mutation "an annotation's interpolated argument is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '        return refuse_interpolation("Annotation##{method} on #{written.path}") if held' '        nil' -- \
+    prove_mutation "an annotation's collection holding an interpolation is read" "$REPO/src/compiler/macros/methods.iyi" \
+      '            return refuse_interpolation("Annotation#[] on #{written.path}") if folds_interpolation?(item)' '            nil' -- \
       refused_mutation pipeline_macro_interp_ann "holds a string interpolation" || status=1
+    prove_mutation "an annotation's interpolated arguments are read" "$REPO/src/compiler/macros/methods.iyi" \
+      '        return refuse_interpolation("Annotation##{method} on #{written.path}") if held' '        nil' -- \
+      refused_mutation pipeline_macro_interp_args "holds a string interpolation" || status=1
     prove_mutation "a variable's interpolated default is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '      if (held = initial) && interpolated?(held)' '      if false' -- \
+      '      if (held = initial) && folds_interpolation?(held)' '      if false' -- \
       refused_mutation pipeline_macro_interp_default "holds a string interpolation" || status=1
     prove_mutation "an argument's interpolated default is read" "$REPO/src/compiler/macros/methods.iyi" \
-      '          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if interpolated?(dv)' '          nil' -- \
+      '          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if folds_interpolation?(dv)' '          nil' -- \
       refused_mutation pipeline_macro_interp_arg "holds a string interpolation" || status=1
     prove_mutation "an annotation written after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
       '                if declared_after_site?(written.location)' '                if false' -- \
@@ -2365,6 +2393,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     prove_mutation "a std file is loaded before every site" "$REPO/src/compiler/macros/methods.iyi" \
       'File.basename(root) == "iyi" && MacroConfinement.under?' 'MacroConfinement.under?' -- \
       refused_mutation pipeline_macro_std_later "a def is written after this top-level site" || status=1
+    prove_mutation "a def to the right of the site on its line is before it" "$REPO/src/compiler/macros/methods.iyi" \
+      '      return at.column_number > site.column_number' '      return false' -- \
+      refused_mutation pipeline_macro_methods_sameline "a def is written after this top-level site" || status=1
     prove_mutation "an annotation index is any number" "$REPO/src/compiler/macros/methods.iyi" \
       '          if float_kind?(number.kind) || number.value.size > 9' '          if false' -- \
       refused_mutation pipeline_macro_annotation_index "only a small integer index is ported" || status=1

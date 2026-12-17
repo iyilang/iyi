@@ -1,7 +1,9 @@
 # A yield with a value that has no type (what reads a variable the filters narrowed away) checks nothing against its
 # block: hosted's gather_yield_block_arg_types returns at the first untyped expression, before it counts the
 # block's parameters. Only a yield whose values are all typed refuses a block with too many parameters
-# (pipeline_yield_too_many_block_params_broken). Hosted prints 1, 1, 0, 0, 0, 0 and 0.
+# (pipeline_yield_too_many_block_params_broken). The block is typed by the yields that have types: a yield of an untyped
+# value after a live one must not type it again (`late`: the live `yield 1, 2` once ran a block whose parameters the
+# dead yield had left untyped, and the program died). Hosted prints 1, 1, 0, 0, 0, 0, 0, 1 and 1.
 def narrowed(x : Int32)
   if x.is_a?(String)
     yield x
@@ -51,6 +53,27 @@ def nested(x : Int32)
   0
 end
 
+def late(x : Int32?)
+  if x.nil?
+    yield 1, 2
+  else
+    y = x
+    if y.is_a?(Nil)
+      yield y
+    end
+  end
+end
+
+def late_direct(x : Int32?)
+  if x.nil?
+    yield 1, 2
+  else
+    if x.is_a?(Nil)
+      yield x
+    end
+  end
+end
+
 narrowed(1) { |a, b| puts a }
 unreached(1) { |a, b| puts a }
 puts only(1) { |a, b, c| a }
@@ -58,3 +81,5 @@ puts splat(1) { |a, b, *c| a }
 puts short_circuit(1) { |a, b| a }
 puts looped(1) { |a, b| a }
 puts nested(1) { |a, b| a }
+late(nil) { |a, b| puts a }
+late_direct(nil) { |a, b| puts a }

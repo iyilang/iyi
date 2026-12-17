@@ -413,8 +413,8 @@ rm -f "$WORK/$name.native"
 if "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.native" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1 || [ -e "$WORK/$name.native" ]; then
   echo "  $name: expected refusal without an executable"
   status=1
-elif grep -Fq 'the receiver of new is the uninstantiated generic Hold(T).class: typing has not instantiated the owner' "$WORK/$name.native.log"; then
-  echo "  $name: uninstantiated generic refused without an executable"
+elif grep -Fq "can't create instance of generic class Hold(T) without specifying its type vars" "$WORK/$name.native.log"; then
+  echo "  $name: uninstantiated generic refused in typing without an executable"
 else
   echo "  $name: unexpected refusal"
   status=1
@@ -1336,51 +1336,6 @@ if ! lower_calls_check; then
   echo "  baseline: the unmutated port does not match the hosted module, so no mutation below is counted"
   exit 1
 fi
-# A constructor through the bare generic name (`Hold.new(7)`, where nothing binds `T`) is a typing gap: hosted refuses
-# it ("can't infer the type parameter"), and the port must name the gap rather than guess the owner. A mutant that
-# loses the diagnostic is caught when the fixture then lowers, or fails on the bare owner it took
-# (`llvm_struct_type of Hold`); any other outcome is an invalid mutant.
-generic_gap_check() {
-  "$IYI" build -o "$WORK_NATIVE/generic-gap.tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/generic-gap.build.log" 2>&1 || { invalid_mutation "$WORK/generic-gap.build.log"; return 2; }
-  local spec name owner result
-  for spec in lowcallwait_uninferred_generic_new:Hold; do
-    name="${spec%%:*}" owner="${spec#*:}"
-    rm -f "$WORK/generic-gap.ir"
-    "$WORK/generic-gap.tool$EXE" "$REPO_NATIVE/bench/fixtures/$name.iyi" -o "$WORK_NATIVE/generic-gap.ir" --pipeline typed --emit ir > "$WORK/generic-gap.log" 2> "$WORK/generic-gap.err"
-    result=$?
-    if expected_refusal "$result" "$WORK/generic-gap.err" src/compiler/lower/pending.iyi "^lower: visit\\(the receiver of new is the uninstantiated generic $owner\\(T\\)\\.class: typing has not instantiated the owner\\) \\(hosted codegen\\.cr\\) is not ported yet\$"; then continue; fi
-    if [ ! -f "$WORK/generic.baseline" ]; then
-      echo "INVALID: $name: uninstantiated generic constructor did not reach its named refusal"
-      cat "$WORK/generic-gap.log" "$WORK/generic-gap.err"
-      return 2
-    fi
-    if [ "$result" -eq 0 ]; then
-      echo "decisive: $name: an uninstantiated generic constructor was lowered"
-      return 1
-    fi
-    if ! grep -Fq 'typing has not instantiated the owner' "$WORK/generic-gap.err" &&
-       OWNER="$owner" awk 'NR == 1 { exit !($0 ~ ("^iyi: panic: .*[^A-Za-z_(]" ENVIRON["OWNER"] "([^A-Za-z_(]|$)")) }' "$WORK/generic-gap.err"; then
-      echo "decisive: $name: the typing-gap diagnostic was replaced by a failure on the guessed owner: $(refusal_note "$result" "$WORK/generic-gap.err")"
-      return 1
-    fi
-    echo "INVALID: $name: the typing-gap diagnostic changed its text"
-    cat "$WORK/generic-gap.err"
-    return 2
-  done
-  return 0
-}
-if ! generic_gap_check; then
-  echo "  baseline: uninstantiated generic diagnostic did not match"
-  exit 1
-fi
-: > "$WORK/generic.baseline"
-prove_mutation "an uninstantiated generic constructor loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
-  '  if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_def?(low, owner, node)' '  if false' -- generic_gap_check || status=1
-prove_mutation "a constructor through the bare generic name is taken for one the class writes" "$REPO/src/compiler/lower/call.iyi" \
-  '  own = meta.defs[node.name]?' '  return true
-  own = meta.defs[node.name]?' -- generic_gap_check || status=1
-prove_mutation "the generated new a generic class copies from its superclass is taken for one it writes" "$REPO/src/compiler/lower/call.iyi" \
-  '      return !low.analysed.program.generated_new?(d) if dl' '      return true if dl' -- generic_gap_check || status=1
 # A receiverless generated `new` in a class method of the bare generic class (lowcall_generic_bare_implicit_new, and
 # lowcall_generic_bare_default_new, the first fixture a mutant of it stops at): typing infers `Cell(Int32)` and the
 # call passes that metaclass as self, as hosted does.

@@ -713,7 +713,7 @@ pub class CharLiteral < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    sb << "'" << @value << "'"
+    sb << @value.inspect
   end
 end
 
@@ -785,16 +785,26 @@ pub class StringInterpolation < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    # Hosted visit_interpolation: runs of string pieces are joined and then escaped as one, so a `#` at the end of
+    # one piece and a `{` at the start of the next are escaped as `\#{`, as inspect_unquoted does.
     sb << '"'
-    @expressions.each do |e|
+    i = 0
+    while i < @expressions.size
+      e = @expressions[i]
       if e.is_a?(StringLiteral)
-        quoted = e.value.inspect
+        text = e.value
+        while i + 1 < @expressions.size && (next_piece = @expressions[i + 1]).is_a?(StringLiteral)
+          text = text + next_piece.value
+          i += 1
+        end
+        quoted = text.inspect
         sb << quoted[1, quoted.bytesize - 2]
       else
         sb << '#' << '{'
         e.to_s(sb)
         sb << "}"
       end
+      i += 1
     end
     sb << '"'
   end

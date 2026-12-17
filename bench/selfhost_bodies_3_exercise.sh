@@ -608,7 +608,8 @@ bodies_proc_generic_class_method.iyi	[1, 1, 1]\n["s", "s", "s"]\n[2]\n["t"]\n1\n
 bodies_regex_literal.iyi	123\nfalse\ntrue\ntrue\nb\ntrue\nIGNORE_CASE | EXTENDED\ntrue\na/b\n1.25\nccd\nIGNORE_CASE\nc+d\n6\noo,-\ntrue\nfalse
 bodies_regex_literal_sites.iyi	num\nword\nother\nzz\nx\nabc\nqq\nrr\nee\nee\n0+\ni\n1+\ni\n2+\ni\ndflt\nBb\nxy\ntrue\n/a/
 bodies_read_ivar_generic.iyi	true\nfalse\n2\ntrue\nfalse
-bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\n/a b/x\n/a\/b/i\n%r()\n/\d+\s*/m\n/\ lead/x\nfalse\n9\nfalse\n9\ntrue\nprop\ntrue\ntrue\ntrue\nfalse
+bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\nfalse\n8\n/a b/x\n/a\/b/i\n%r()\n/\ #{x}/\n/a#{x}\/b#{x}/i\n/\d+\s*/m\n/\ lead/x\nfalse\n9\nfalse\n9\ntrue\nprop\ntrue\ntrue\ntrue\nfalse
+bodies_macro_string_text.iyi	"a#{x}c"\n8\n"a#{x.size}\\n\\"q\\"c"\n20\n"\\#{b}"\n7\n"a\\#{b}c#{x}"\n13\n"#{x}\\#{x}"\n11\n"a\\#{b}#{x}"\n12\n"tab\\there\\e[0m\\u0000end"\n25\n"é日本\\u200B😀"\n12\n"#{x ? "q\\"r" : "s"}"\n21\n"#{1 + 2}#{:a}"\n15\na#{b}c\n6\nline\nbreak\n10\n#{\n2\n\\#\n2\n"a\\#{b}"\n8\n'\\n'\n'\\''\n'"'\n'\\\\'\n'\\u0001'\n'é'\n'#'\n"\\#{b}"\n:"\\"\\\\\\#{b}\\""\n"a b\\n"\n:"\\"a b\\\\n\\""\n"ab"\n[:i, :m, :x] of ::Symbol\n"a#{x}c"\n[:m] of ::Symbol\n""\n[] of ::Symbol
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's
@@ -1008,4 +1009,39 @@ body_prove prove_mutation "an empty regex literal is written back as %r()" "$REP
 body_prove prove_mutation "an interpolated regex literal is written back with its interpolations" "$REPO/src/compiler/syntax/ast.iyi" \
   '      elsif value.is_a?(StringInterpolation)' \
   '      elsif value.is_a?(StringInterpolation) && value.expressions.empty?' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "an interpolated regex literal with a leading space is written back with its backslash" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        if first.is_a?(StringLiteral) && starts_with_space?(first.value)' \
+  '        if first.is_a?(StringLiteral) && first.value == "never written"' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "a string a macro writes back is escaped, so an interpolation's text stays text" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          @str << val.as(StringLiteral).value.inspect' \
+  '          @str << "\"" + val.as(StringLiteral).value + "\""' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "an interpolated string is written back with its #{...} pieces" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        sb << '"'"'#'"'"' << '"'"'{'"'"'
+        e.to_s(sb)
+        sb << "}"
+      end
+      i += 1' \
+  '        e.to_s(sb)
+      end
+      i += 1' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "the pieces of an interpolated string are escaped as one run" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        while i + 1 < @expressions.size && (next_piece = @expressions[i + 1]).is_a?(StringLiteral)' \
+  '        while false && i + 1 < @expressions.size && (next_piece = @expressions[i + 1]).is_a?(StringLiteral)' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a char literal is written back as its escaped literal" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    sb << @value.inspect
+  end
+end
+
+pub class StringLiteral < ASTNode' \
+  '    sb << "'"'"'" << @value << "'"'"'"
+  end
+end
+
+pub class StringLiteral < ASTNode' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a regex literal's source is its pattern" "$REPO/src/compiler/macros/methods.iyi" \
+  '        return rx.value' \
+  '        return NilLiteral.new' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a regex literal's options are its flags" "$REPO/src/compiler/macros/methods.iyi" \
+  '        flags << SymbolLiteral.new("x") if rx.options.includes?(RegexOptions::EXTENDED)' \
+  '        flags << SymbolLiteral.new("x") if false' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
 bodies_verdict

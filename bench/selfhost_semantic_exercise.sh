@@ -1517,14 +1517,14 @@ prove_mutation "a subclass may not redeclare a superclass's variable with the sa
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "the superclass a redeclaration is refused against is the nearest that holds the variable" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "    break if holds.instance_vars.has_key?(name) || includes_declaration?(holds, name)" \
+  "    break if holds_var?(current, name)" \
   "    break if false" \
   -- check_err_text_diverge sem_err_ivar_redeclared_superclass || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a superclass holds the variable its included modules declare" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "    break if holds.instance_vars.has_key?(name) || includes_declaration?(holds, name)" \
-  "    break if holds.instance_vars.has_key?(name)" \
+  "  holds.instance_vars.has_key?(name) || includes_declaration?(holds, name)" \
+  "  holds.instance_vars.has_key?(name)" \
   -- check_err_text_diverge sem_err_ivar_redeclared_superclass_module || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1535,8 +1535,8 @@ prove_mutation "a module a class extends may declare instance variables" "$REPO/
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module included by a module a class extends may declare instance variables" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "        if found = extending_type(owners, includer.as(NonGenericModuleType), seen)" \
-  "        if found = (false ? extending_type(owners, includer.as(NonGenericModuleType), seen) : nil)" \
+  "        if found = extending_type(owners, includer.as(NonGenericModuleType), seen, named)" \
+  "        if found = (false ? extending_type(owners, includer.as(NonGenericModuleType), seen, named) : nil)" \
   -- check_err_text_diverge sem_err_ivar_extended_module_transitive || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

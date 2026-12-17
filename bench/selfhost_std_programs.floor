@@ -197,10 +197,10 @@ bench/std_set_exercise.iyi@linux-x86_64	passes
 bench/std_shared_proc_exercise.iyi@linux-x86_64	passes
 bench/std_shlex_exercise.iyi@linux-x86_64	passes	without the generated shell splitting corpus
 bench/std_signal_exercise.iyi@linux-x86_64	passes	without the external signal process
-bench/std_slice_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(the receiver of new is the uninstantiated generic Std::Slice::Slice(T).class: typing has not instantiated the owner) (hosted codegen.cr) is not ported yet
+bench/std_slice_exercise.iyi@linux-x86_64	passes
 bench/std_smtp_exercise.iyi@linux-x86_64	passes
 bench/std_sse_exercise.iyi@linux-x86_64	passes
-bench/std_static_array_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: a free variable for the size of StaticArray (hosted binds M to a number)
+bench/std_static_array_exercise.iyi@linux-x86_64	passes
 bench/std_steppable_exercise.iyi@linux-x86_64	passes
 bench/std_string_scanner_exercise.iyi@linux-x86_64	passes
 bench/std_symbol_exercise.iyi@linux-x86_64	passes

@@ -359,6 +359,11 @@ class GuessVisitor < Visitor
     if node.is_a?(SymbolLiteral)
       return @program.symbol_type
     end
+    # Hosted guess_type(RegexLiteral): an iyi program's literal is `Std::Regex::Regex` once `std/regex` is loaded
+    # (see MainVisitor#visit(RegexLiteral)); without it the literal is refused where it is typed.
+    if node.is_a?(RegexLiteral)
+      return std_regex_type
+    end
     # Hosted type_guess_visitor.cr:465-469: a typed array literal has Array of
     # its written element type, with both types virtualized where needed.
     if node.is_a?(ArrayLiteral)
@@ -629,6 +634,15 @@ class GuessVisitor < Visitor
       end
     end
     nil
+  end
+
+  # Hosted Program.iyi_std_regex_type: `Std::Regex::Regex`, once the program has loaded `std/regex`.
+  def std_regex_type : Type?
+    std = @program.lookup_type("Std")
+    return nil unless std.is_a?(ModuleType)
+    regex_module = std.as(ModuleType).lookup_type("Regex")
+    return nil unless regex_module.is_a?(ModuleType)
+    regex_module.as(ModuleType).lookup_type("Regex")
   end
 
   def type_from_literal_kind(kind : NumberKind) : Type

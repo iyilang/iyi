@@ -1425,6 +1425,21 @@ run_fixture_proof "a literal's newline after the opener is dropped" \
   "    if found_comment
       offset = @indent + 2" \
   "$LL"
+# A regex literal's flags (`/a/i`, `/a b/x`, an interpolated `/#{pat}d/i`) are written after its closing slash, as
+# hosted's format_regex_modifiers.
+RX="bench/fixtures/bodies_regex_literal.iyi"
+run_fixture_proof "a regex literal's flags are written after its closing slash" \
+  "      if char == 'i' || char == 'm' || char == 'x'" \
+  "      if false" \
+  "$RX"
+run_fixture_proof "an interpolated regex literal is written as an interpolation" \
+  "    if @token.type == TokenKind::DELIMITER_START && node.value.is_a?(StringInterpolation)" \
+  "    if false" \
+  "$RX"
+run_fixture_proof "an interpolated regex literal's flags follow its closing slash" \
+  "        format_regex_modifiers if is_regex" \
+  "        nil" \
+  "$RX"
 # `with <scope> yield` (bodies_with_yield.iyi), a metaclass restriction `T.class`
 # (bodies_undefined_virtual_metaclass.iyi) and a generic module's type variables (bodies_module_getter_generic.iyi),
 # as hosted's visit(Yield), visit(Metaclass) and format_type_vars.

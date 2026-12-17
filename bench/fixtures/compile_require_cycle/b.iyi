@@ -1,0 +1,8 @@
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(98)
+require "./c"
+require "./a"
+LibC.putchar(66)

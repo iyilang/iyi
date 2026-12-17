@@ -18,7 +18,7 @@ import compiler/syntax/ast::{ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
-import compiler/loader::{Loader}
+import compiler/loader::{Loader, IyiPath}
 import compiler/foundation/working_dir::{hosted_working_dir, relative_to}
 
 pub class TypeException
@@ -5827,7 +5827,16 @@ pub class TopLevelVisitor < Visitor
     if here = @file
       base = dir_of(here)
     end
-    load_file(normalize_path("#{base}/#{name}.iyi"), @imported_unit)
+    # The files the require names are the ones the loader found (IyiPath#find_all): a name with an extension, a directory's
+    # `name/name.cr`, a glob's `.cr` files in the order hosted loads them. A file already loaded, or being loaded (a require
+    # cycle), is not read again (load_file).
+    files = IyiPath.new(@program.search_path).find_all(name, base)
+    if files.nil?
+      refuse_port("can't find module '#{name}'")
+    end
+    files.as(Array(String)).each do |file|
+      load_file(normalize_path(file), @imported_unit)
+    end
     false
   end
 

@@ -202,11 +202,13 @@ module TypedDump
     nodes = [] of ASTNode
     exps.each do |exp|
       if exp.is_a?(Require)
-        if found = loader.iyi_path.find(exp.as(Require).string, Loader.dirname(unit.filename), loader.header_root)
-          if required = loader.modules[Loader.clean_path(found)]?
-            unless expanded.includes?(required.filename)
-              expanded.add(required.filename)
-              nodes << TypedDump.expand_requires(required, loader, expanded)
+        if found = loader.iyi_path.find_all(exp.as(Require).string, Loader.dirname(unit.filename), loader.header_root)
+          found.each do |file|
+            if required = loader.modules[Loader.clean_path(file)]?
+              unless expanded.includes?(required.filename)
+                expanded.add(required.filename)
+                nodes << TypedDump.expand_requires(required, loader, expanded)
+              end
             end
           end
         end

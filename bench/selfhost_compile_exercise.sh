@@ -103,6 +103,9 @@ FIXTURES=(
   "bench/fixtures/compile_require_late_mark.iyi"
   "bench/fixtures/compile_require_macro_if.iyi"
   "bench/fixtures/compile_require_macro_mixed.iyi"
+  "bench/fixtures/compile_require_cycle.iyi"
+  "bench/fixtures/compile_require_glob.iyi"
+  "bench/fixtures/compile_require_name.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -538,6 +541,40 @@ check_compiler_stdout() {
   return 1
 }
 
+# check_compiler_stdout, except that a mutated compiler which refuses the fixture is caught too: hosted builds it, so a
+# loader that exits on it (an import cycle, a file it cannot find) is the change the mutation makes.
+check_compiler_stdout_or_refusal() {
+  local fixture="$1" oracle="$2" build_rc=0
+  rm -f "$WORK/mut_bin_cout$EXE"
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  port_compile "$WORK_NATIVE/mut_bin_cout$EXE" "$(native_path "$fixture")" > "$WORK/mut_cout_compile.log" 2>&1 || build_rc=$?
+  if [ "$build_rc" -ne 0 ]; then
+    if [ "$build_rc" -eq 1 ] && [ "${_PM_ARMED:-0}" = 1 ] && [ ! -e "$WORK/mut_bin_cout$EXE" ] &&
+       [ -n "$(port_message "$WORK/mut_cout_compile.log")" ]; then
+      set_why "the mutated compiler refuses $(basename "$fixture"), which the shipped compiler builds: $(port_message "$WORK/mut_cout_compile.log")"
+      return 1
+    fi
+    echo "INVALID MUTANT: fixture compilation failed" >&2
+    cat "$WORK/mut_cout_compile.log" >&2
+    return 2
+  fi
+  if [ ! -x "$WORK/mut_bin_cout$EXE" ]; then
+    echo "INVALID MUTANT: compiler wrote no executable" >&2
+    return 2
+  fi
+  local mut_rc=0
+  "$WORK/mut_bin_cout$EXE" > "$WORK/mut_cout.txt" 2>"$WORK/mut_cout.err" || mut_rc=$?
+  if [ "$mut_rc" -ge 128 ]; then cat "$WORK/mut_cout.err" >&2; return 2; fi
+  if cmp -s "$WORK/mut_cout.txt" "$oracle"; then
+    return 0
+  fi
+  set_why "the mutated program's stdout differs from the shipped compiler's for $(basename "$fixture")"
+  return 1
+}
+
 # Compiles the (mutated) fixture and requires its stdout to equal the stdout the
 # shipped compiler's binary printed for the unmutated fixture.
 check_stdout_parity() {
@@ -735,6 +772,64 @@ mutate_compiler_source "a require in a top-level {% if %} runs before the code w
   '      top_level << node if marks' \
   '      top_level.unshift(node) if marks' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_if.iyi" "$WORK/out_cr_compile_require_macro_if.txt"
+
+# A require of a file being loaded loads nothing (hosted marks a file required before it parses it), so a require cycle, a
+# file requiring itself and a file requiring the entry are no-ops: compile_require_cycle prints mabcCBAZ. Exiting on
+# a file being loaded, as the loader did for every one of them, refuses the fixture.
+mutate_compiler_source "a require of a file being loaded is an import cycle" \
+  "$LOADER_SRC" \
+  '      return unless by_import && @import_chain.includes?(clean_fn)' \
+  '      return if false' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_cycle.iyi" "$WORK/out_cr_compile_require_cycle.txt"
+
+# A require of a file being loaded loads nothing: counting it as the require that loads the entry runs the entry's code
+# again at c's require of it (m, then a's require, then Z, after mabc).
+mutate_compiler_source "a require of a file being loaded is the require that loads it" \
+  "$LOADER_SRC" \
+  '        unless entry.is_import || @modules.has_key?(clean_res) || @import_stack.includes?(clean_res)' \
+  '        unless entry.is_import || @modules.has_key?(clean_res)' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_cycle.iyi" "$WORK/out_cr_compile_require_cycle.txt"
+
+# A glob loads the `.cr` files of the directory sorted by name, and with `**` those of each subdirectory after them,
+# the subdirectories sorted too (compile_require_glob prints madbnqrzkZ).
+mutate_compiler_source "a glob loads a directory's files in reverse order" \
+  "$LOADER_SRC" \
+  '    files.sorted.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }' \
+  '    files.sorted.reverse.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_glob.iyi" "$WORK/out_cr_compile_require_glob.txt"
+mutate_compiler_source "a recursive glob walks the subdirectories in reverse order" \
+  "$LOADER_SRC" \
+  '    dirs.sorted.each { |name| gather_dir_files(' \
+  '    dirs.sorted.reverse.each { |name| gather_dir_files(' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_glob.iyi" "$WORK/out_cr_compile_require_glob.txt"
+mutate_compiler_source "a recursive glob loads a directory's subdirectories before its files" \
+  "$LOADER_SRC" \
+  $'    files.sorted.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }\n    dirs.sorted.each { |name| gather_dir_files(Loader.clean_path(Loader.join(dir, name)), recursive, into) }' \
+  $'    dirs.sorted.each { |name| gather_dir_files(Loader.clean_path(Loader.join(dir, name)), recursive, into) }\n    files.sorted.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_glob.iyi" "$WORK/out_cr_compile_require_glob.txt"
+mutate_compiler_source "a glob without ** walks the subdirectories" \
+  "$LOADER_SRC" \
+  '        dirs << name if recursive' \
+  '        dirs << name' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_glob.iyi" "$WORK/out_cr_compile_require_glob.txt"
+mutate_compiler_source "a glob loads the .iyi files of a directory" \
+  "$LOADER_SRC" \
+  '      elsif name.ends_with?(".cr")' \
+  '      elsif name.ends_with?(".cr") || name.ends_with?(".iyi")' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_glob.iyi" "$WORK/out_cr_compile_require_glob.txt"
+
+# A name with an extension is that file, and a directory's `name/name.cr` is a name's last candidate (compile_require_name
+# prints xywzZ): without them the loader looks for `y.cr.iyi` and refuses the fixture.
+mutate_compiler_source "a require of a name with an extension adds another extension" \
+  "$LOADER_SRC" \
+  '        candidates << (written.ends_with?(".iyi") ? written : "#{written}.iyi") unless written.ends_with?(".cr")' \
+  '        candidates << "#{written}.iyi"' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
+mutate_compiler_source "a require does not look for name/name.cr" \
+  "$LOADER_SRC" \
+  '        candidates << "#{written}/#{Loader.basename(stem)}.cr"' \
+  '        candidates << "#{written}/#{Loader.basename(stem)}.crx"' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
 
 # Hosted keys a loaded file by its expanded path: keying it by its collapsed spelling alone loads compile_cwd_spelling's
 # module twice, once by its absolute and once by its relative name, and runs its code twice.

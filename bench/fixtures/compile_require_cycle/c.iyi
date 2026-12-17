@@ -1,0 +1,8 @@
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(99)
+require "./a"
+require "../compile_require_cycle"
+LibC.putchar(67)

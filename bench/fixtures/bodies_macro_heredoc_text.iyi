@@ -1,0 +1,45 @@
+# A heredoc ends where its terminator does, so a macro writing back a body that holds one does not write a blank
+# line for each line of the heredoc's text between the statements (hosted consume_heredoc sets the node's end).
+macro show(s)
+  puts {{ s.stringify }}
+end
+
+def foo(s)
+  s
+end
+
+def bar(s, t)
+  s
+end
+
+show(begin
+  foo <<-A
+    a
+    b
+  A
+  "c"
+end)
+show(begin
+  bar <<-A, <<-B
+    a
+  A
+    b
+    c
+  B
+  "d"
+end)
+show([1].map { |e|
+  foo <<-A
+    a
+  A
+  e
+})
+show([1].each do |e|
+  if e
+    foo <<-A
+      a
+      b
+    A
+    e
+  end
+end)

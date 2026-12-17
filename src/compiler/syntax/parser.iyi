@@ -6835,6 +6835,7 @@ pub class Parser < Lexer
       pieces = [] of Piece
       delimiter_state = consume_delimiter(pieces, heredoc.delimiter_state)
       node = heredoc.node
+      node.at_end(@delimiter_end_location)
       expressions = remove_heredoc_indent(pieces, delimiter_state.heredoc_indent)
       if expressions.empty?
         node.expressions << StringLiteral.new("").at(node)

@@ -238,6 +238,19 @@ pub class CallMatch
     nil
   end
 
+  # Hosted Type#restrict(Union) and UnionType#restrict(Union) raise when a union restriction writes more than one bare
+  # free name that is unbound when its argument is restricted (`x : T | U`).
+  def self.two_free_names_in_union?(node : ASTNode, free : Array(String), opened : Array(String)) : Bool
+    return false unless node.is_a?(Union)
+    count = 0
+    node.as(Union).types.each do |alternative|
+      next unless alternative.is_a?(Path)
+      names = alternative.as(Path).names
+      count += 1 if names.size == 1 && free.includes?(names[0]) && !opened.includes?(names[0])
+    end
+    count > 1
+  end
+
   def self.writes_metaclass?(node : ASTNode) : Bool
     return true if node.is_a?(Metaclass)
     node.is_a?(Union) && node.as(Union).types.any? { |member| writes_metaclass?(member) }
@@ -384,12 +397,19 @@ pub class CallMatch
     matched = [] of Type
     declared = [] of Type
     exact = true
+    # The free names the restrictions of the arguments before this one bound (hosted's has_unbound_free_var? is false
+    # for them), for the union restriction that writes two names that are still unbound.
+    opened = [] of String
     i = 0
     while i < given && i < prefix
       arg = definition.args[i]
       arg_type = signature.arg_types[i]
       written = arg.restriction
       if written && FreeBindings.mentions?(written.as(ASTNode), match_free)
+        if CallMatch.two_free_names_in_union?(written.as(ASTNode), match_free, opened)
+          return MatchAttempt.hard("can't specify more than one free var in union restriction")
+        end
+        match_free.each { |name| opened << name if !opened.includes?(name) && FreeBindings.mentions?(written.as(ASTNode), [name]) }
         if refusal = CallMatch.union_metaclass_refusal(written, arg_type, match_free, nil)
           return MatchAttempt.failed(refusal)
         end
@@ -471,6 +491,9 @@ pub class CallMatch
       while i < given
         element = signature.arg_types[i]
         if element_restriction
+          if CallMatch.two_free_names_in_union?(splat_restriction.as(ASTNode), match_free, opened)
+            return MatchAttempt.hard("can't specify more than one free var in union restriction")
+          end
           allowed_found = ArgRestriction.of_bound(ts, defining, definition.args[splat.as(Int32)], owner, bound, self_type)
           if allowed_found.error
             return CallMatch.restriction_failure(ts, defining, owner, allowed_found.error.to_s, splat_restriction, element)
@@ -488,6 +511,9 @@ pub class CallMatch
             end
             restricted = ArgRestriction.restrict_instance(ts, element, allowed.as(Type)) if restricted.nil? && !splat_restriction.is_a?(Generic)
             return MatchAttempt.none if restricted.nil?
+            # An element the restriction narrows is no exact match (hosted Matches#matches_exactly? compares every
+            # argument type, a splatted one too), so the call is covered only by the arms that take the rest.
+            exact = false if restricted.as(Type) != element
             element = restricted.as(Type)
           end
         end

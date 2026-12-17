@@ -3056,6 +3056,11 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     val_type = vt.as(Type)
+    if restriction = node.restriction
+      checked = restrict_default_value(node, restriction, val_type)
+      return false if checked.nil?
+      val_type = checked.as(Type)
+    end
     # The hosted cleanup refuses it after typing, which goes on as for any assignment.
     cleanup_refuse(node, "expression has no effect") if assignment_has_no_effect?(node)
     if node.target.is_a?(Var)
@@ -3177,6 +3182,54 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, val_type)
     end
     false
+  end
+
+  # Hosted type_assign of a restricted assignment (main_visitor.cr 968-990), the one a default argument makes
+  # (AssignWithRestriction): a value the restriction takes stays as it is, a number literal it does not take is cast
+  # to the restriction's type where it fits (`b : T = 5` with T bound to Int64 is an Int64), and any other value is
+  # hosted's "can't restrict" (`b : T = nil` with T bound to Int32). The value is restricted as a call's argument is,
+  # by the def's free variables. A restriction that does not resolve here leaves the plain assignment it was before
+  # this check. Nil after a refusal.
+  def restrict_default_value(node : Assign, restriction : ASTNode, val_type : Type) : Type?
+    definition = @current_def
+    return val_type if definition.nil? || val_type.is_a?(NoReturnType)
+    defining = @program.def_owner(definition)
+    return val_type if defining.nil?
+    bound = Hash(String, Type).new
+    if free = @def_free_types[definition]?
+      free.each { |name, type| bound[name] = type }
+    end
+    names = definition.free_vars || [] of String
+    answer = ArgRestriction.restrict_argument(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound)
+    return val_type if answer.error
+    return val_type unless answer.type.nil?
+    allowed = lookup_default_restriction?(restriction)
+    if allowed
+      allowed_type = @program.remove_alias(allowed.as(Type))
+      autocast = autocast_number_literal(node.value, allowed_type)
+      if autocast.is_a?(String)
+        refuse(node.value, autocast)
+        return nil
+      end
+      return set_type(node.value, autocast) if autocast.is_a?(Type)
+      unless symbol_enum_autocast_refusal(node.value, val_type, allowed_type).nil?
+        refuse(node.value, "a symbol literal default of a parameter restricted to #{allowed_type.full_name} is autocast to its enum member by hosted check_automatic_cast, not ported")
+        return nil
+      end
+    end
+    refuse(node, "can't restrict #{val_type.full_name} to #{restriction}")
+    nil
+  end
+
+  # The type a default's restriction names in the def being typed: its free variables are the call's.
+  def lookup_default_restriction?(restriction : ASTNode) : Type?
+    if cd = @current_def
+      if free = @def_free_types[cd]?
+        found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, restriction, @scope, free)
+        return found.as(Type) unless found.is_a?(LookupError)
+      end
+    end
+    lookup_declared?(restriction, @scope)
   end
 
   # Hosted type_assign of an instance or class variable (main_visitor.cr 1063, 1147): a number literal that is not the

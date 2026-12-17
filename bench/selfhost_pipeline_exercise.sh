@@ -3330,6 +3330,136 @@ prove_mutation "the overload listing omits a def's double splat" \
   $'      nil' -- \
   refuses_with_mutation_check pipeline_super_named_no_overload "P#m(a : Int32, **o : Int32)" || status=1
 
+# A free variable that is bound already restricts the argument it meets by the type it is bound to (hosted
+# Type#restrict(Path)): `f(u, 1)` against `(x : T, y : T)` with `u : Int32 | String` takes the 1 as an Int32, a Dog meets
+# the Animal T is bound to, and `T?` binds the whole union of an argument that is one (pipeline_free_bound_union).
+# A splat restricted by a free variable (`*xs : T`) binds it from its elements and restricts each by it, and an element
+# the restriction narrows is not an exact match, so the fallback takes the rest (pipeline_free_bound_splat). A default
+# is assigned through its parameter's restriction (hosted AssignWithRestriction): a number literal it does not take is
+# cast to its type (`b : T = 5` with T bound to Int64, pipeline_default_restricted_literal), any other value is "can't
+# restrict" (pipeline_default_restricted_broken). The runs print the arm each call takes, with a fallback overload
+# answering what the first does not, so a missed match is a different line; each mutation undoes one rule.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for sg in pipeline_free_bound_union pipeline_free_bound_splat pipeline_default_restricted_literal; do
+    if closure_run_check "$WORK/tool$EXE" "$sg"; then
+      echo "  $sg runs as hosted's: $(tr '\n' ' ' < "$WORK/$sg.runcheck.typed.out" | cut -c1-120)"
+    else
+      echo "  FAIL: $sg does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "an argument is not restricted by the type its free variable is bound to when the argument is matched" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '      restricted = ArgRestriction.restrict_to_bound(ts, arg_type, existing.as(Type))' \
+    '      restricted = nil.as(Type?)' -- \
+    closure_run_mutation_check pipeline_free_bound_union || status=1
+  prove_mutation "an argument is not restricted by the type its free variable is bound to when the variables are bound" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '          return !ts.nil? && !ArgRestriction.restrict_to_bound(ts.as(TypeSystem), arg_type, existing.as(Type)).nil?' \
+    '          return false' -- \
+    closure_run_mutation_check pipeline_free_bound_union || status=1
+  prove_mutation "an instance of a generic is restricted by the bound instance only as the same type" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    restricted = ArgRestriction.restrict_instance(ts, arg_type, bound_type) if restricted.nil?' \
+    '    restricted = ArgRestriction.restrict_instance(ts, arg_type, bound_type) if false' -- \
+    closure_run_mutation_check pipeline_free_bound_union || status=1
+  prove_mutation "a free name in a union restriction does not take the union of the members the others leave" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '        elsif left.size > 1 && !ts.nil?' '        elsif false' -- \
+    closure_run_mutation_check pipeline_free_bound_union || status=1
+  prove_mutation "a free name in a union restriction does not take a Nil that the union also writes" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '        elsif left.empty? && !arg_type.is_a?(UnionType)' '        elsif false' -- \
+    closure_run_mutation_check pipeline_free_bound_union || status=1
+  prove_mutation "a union restriction takes an argument only when every member of it is taken" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '      matched << found.as(Type) unless found.nil?' \
+    $'      return RestrictResult.no_match if found.nil?\n      matched << found.as(Type)' -- \
+    closure_run_mutation_check pipeline_free_bound_union || status=1
+  prove_mutation "a splat restricted by a free variable binds nothing" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '      elsif splat_restriction && !ts.nil?' '      elsif splat_restriction && ts.nil?' -- \
+    closure_run_mutation_check pipeline_free_bound_splat || status=1
+  prove_mutation "an element a splat restriction narrows is an exact match" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '            exact = false if restricted.as(Type) != element' '            exact = true if false' -- \
+    closure_run_mutation_check pipeline_free_bound_splat || status=1
+  prove_mutation "a number literal a default's restriction does not take keeps its own type" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      return set_type(node.value, autocast) if autocast.is_a?(Type)' \
+    '      return val_type if autocast.is_a?(Type)' -- \
+    closure_run_mutation_check pipeline_default_restricted_literal || status=1
+  prove_mutation "a default's assignment does not carry its parameter's restriction" \
+    "$REPO/src/compiler/semantic/default_arguments.iyi" \
+    '      assign.restriction = restriction.clone' '      assign.restriction = nil' -- \
+    closure_run_mutation_check pipeline_default_restricted_literal || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_free_bound_union's run checks need a host that runs the programs it builds"
+fi
+SPLAT_COVER_REFUSAL="no overload matches 'ints' with types Int32, (Int32 | String)"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_free_bound_splat_broken.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_free_bound_splat_broken.iyi" > "$WORK/pipeline_free_bound_splat_broken.hosted" 2>&1 &&
+   grep -Fq -- "$SPLAT_COVER_REFUSAL" "$WORK/pipeline_free_bound_splat_broken.hosted"; then
+  if port_refuses_with "$WORK/tool$EXE" pipeline_free_bound_splat_broken "$SPLAT_COVER_REFUSAL"; then
+    echo "  pipeline_free_bound_splat_broken refused by hosted and native: $SPLAT_COVER_REFUSAL"
+  else
+    echo "  FAIL: the port did not refuse pipeline_free_bound_splat_broken with '$SPLAT_COVER_REFUSAL'"
+    status=1
+  fi
+else
+  echo "  FAIL: hosted did not refuse pipeline_free_bound_splat_broken with '$SPLAT_COVER_REFUSAL'"
+  status=1
+fi
+prove_mutation "the cover of a call does not read a splat parameter's restriction" \
+  "$REPO/src/compiler/semantic/cover.iyi" \
+  '          param = splat if i >= splat' '          param = i' -- \
+  refuses_with_mutation_check pipeline_free_bound_splat_broken "$SPLAT_COVER_REFUSAL" || status=1
+prove_mutation "an element a splat restriction narrows is an exact match, so the call needs no cover" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '            exact = false if restricted.as(Type) != element' '            exact = true if false' -- \
+  refuses_with_mutation_check pipeline_free_bound_splat_broken "$SPLAT_COVER_REFUSAL" || status=1
+TWO_FREE_REFUSAL="can't specify more than one free var in union restriction"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_free_union_two_broken.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_free_union_two_broken.iyi" > "$WORK/pipeline_free_union_two_broken.hosted" 2>&1 &&
+   grep -Fq -- "$TWO_FREE_REFUSAL" "$WORK/pipeline_free_union_two_broken.hosted"; then
+  if port_refuses_with "$WORK/tool$EXE" pipeline_free_union_two_broken "$TWO_FREE_REFUSAL"; then
+    echo "  pipeline_free_union_two_broken refused by hosted and native: $TWO_FREE_REFUSAL"
+  else
+    echo "  FAIL: the port did not refuse pipeline_free_union_two_broken with '$TWO_FREE_REFUSAL'"
+    status=1
+  fi
+else
+  echo "  FAIL: hosted did not refuse pipeline_free_union_two_broken with '$TWO_FREE_REFUSAL'"
+  status=1
+fi
+prove_mutation "a union restriction that writes two unbound free variables is taken as the first overload" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        if CallMatch.two_free_names_in_union?(written.as(ASTNode), match_free, opened)' '        if false' -- \
+  refuses_with_mutation_check pipeline_free_union_two_broken "$TWO_FREE_REFUSAL" || status=1
+DEFAULT_RESTRICT_REFUSAL="can't restrict Nil to T"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_default_restricted_broken.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_default_restricted_broken.iyi" > "$WORK/pipeline_default_restricted_broken.hosted" 2>&1 &&
+   grep -Fq -- "$DEFAULT_RESTRICT_REFUSAL" "$WORK/pipeline_default_restricted_broken.hosted"; then
+  if port_refuses_with "$WORK/tool$EXE" pipeline_default_restricted_broken "$DEFAULT_RESTRICT_REFUSAL"; then
+    echo "  pipeline_default_restricted_broken refused by hosted and native: $DEFAULT_RESTRICT_REFUSAL"
+  else
+    echo "  FAIL: the port did not refuse pipeline_default_restricted_broken with '$DEFAULT_RESTRICT_REFUSAL'"
+    status=1
+  fi
+else
+  echo "  FAIL: hosted did not refuse pipeline_default_restricted_broken with '$DEFAULT_RESTRICT_REFUSAL'"
+  status=1
+fi
+prove_mutation "a default a restriction does not take is assigned as it is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    refuse(node, "can\'t restrict #{val_type.full_name} to #{restriction}")\n    nil' \
+  '    val_type' -- \
+  refuses_with_mutation_check pipeline_default_restricted_broken "$DEFAULT_RESTRICT_REFUSAL" || status=1
+prove_mutation "a default's assignment does not carry its parameter's restriction, so a value it does not take is kept" \
+  "$REPO/src/compiler/semantic/default_arguments.iyi" \
+  '      assign.restriction = restriction.clone' '      assign.restriction = nil' -- \
+  refuses_with_mutation_check pipeline_default_restricted_broken "$DEFAULT_RESTRICT_REFUSAL" || status=1
+
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
 # one per rule, in a module without `@[Unsafe("why")]`; the port refuses it with hosted's sentence. The sentence

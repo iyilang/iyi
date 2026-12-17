@@ -109,7 +109,7 @@ pub class DefaultArguments
         if default.is_a?(MagicConstant)
           new_args << arg.clone
         elsif default
-          body << Assign.new(Var.new(arg.name).at(arg), default.clone).at(arg)
+          body << DefaultArguments.default_assign(arg, Var.new(arg.name).at(arg), default).at(arg)
         end
       end
       k += 1
@@ -251,9 +251,9 @@ pub class DefaultArguments
   # defaults in order, or every default left over is a magic constant (the hosted early
   # returns), and the call targets *rec_def* itself.
   #
-  # One shape is not built exactly. A default with a restriction keeps the body, with the defaults as assignments
-  # before it: the hosted assignment carries the restriction check (AssignWithRestriction), which this port's
-  # syntax tree does not have, so the wrapper takes a plain assignment and the check is not made here.
+  # A default with a restriction keeps the body, with the defaults as assignments before it; the assignment of a
+  # restricted parameter carries the restriction (hosted AssignWithRestriction), which the visitor checks the value
+  # against, a number literal taking the restriction's type where it does not fit (`b : T = 5` with T bound to Int64).
   def self.wrapper_def(rec_def : Def, given : Int32, named_args : Array(NamedArgument)?) : Def?
     if !DefaultArguments.supported_count?(rec_def, given, named_args)
       raise "BUG: no wrapper for #{rec_def.name}: the call is not supported"
@@ -306,7 +306,7 @@ pub class DefaultArguments
       else
         default = arg.default_value
         raise "BUG: no default for parameter #{arg.name} of #{rec_def.name}" if default.nil?
-        body_list << Assign.new(Var.new(arg.name), default.clone)
+        body_list << DefaultArguments.default_assign(arg, Var.new(arg.name), default)
         call_args << Var.new(arg.name)
       end
       k += 1
@@ -330,6 +330,16 @@ pub class DefaultArguments
     wrapper.no_preempt = rec_def.no_preempt
     wrapper.raises = rec_def.raises
     wrapper
+  end
+
+  # The assignment of a parameter's default (hosted default_arguments.cr 190-194): a parameter with a restriction
+  # assigns through it, so the value is checked against the restriction and a number literal takes its type.
+  def self.default_assign(arg : Arg, target : Var, default : ASTNode) : Assign
+    assign = Assign.new(target, default.clone)
+    if restriction = arg.restriction
+      assign.restriction = restriction.clone
+    end
+    assign
   end
 
   # Mirrors wrapper_def's decision to forward rather than retain the original body.

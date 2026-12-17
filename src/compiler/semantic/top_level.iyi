@@ -93,6 +93,12 @@ pub abstract class Type
     @struct = false
   end
 
+  # Hosted Type#generic_nest (types.cr): how deep generic instances nest in this type, 0 for any other type.
+  # A tuple, named tuple, generic instance or union of them is what `generic_type_too_nested?` bounds.
+  def generic_nest : Int32
+    0
+  end
+
   # A rename can affect nested types too, so invalidate their cached names.
   def name=(name : String) : String
     @name = name
@@ -2391,6 +2397,11 @@ end
 pub class MetaclassType < ClassType
   getter instance_type : Type
 
+  # Hosted MetaclassType delegates generic_nest to its instance type (types.cr 3310).
+  def generic_nest : Int32
+    @instance_type.generic_nest
+  end
+
   # iyi: as the hosted MetaclassType is a ClassType (types.cr), the metaclass records its superclass too.
   # iyi: a metaclass is abstract when its instance type is (hosted MetaclassType delegates abstract?, types.cr 3310).
   def abstract? : Bool
@@ -3140,6 +3151,16 @@ pub class UnionType < Type
 
   def initialize(program : SemanticProgram, @union_types : Array(Type))
     super(program, nil, "Union")
+  end
+
+  # Hosted UnionType#generic_nest: the deepest member.
+  def generic_nest : Int32
+    deepest = 0
+    @union_types.each do |member|
+      nest = member.generic_nest
+      deepest = nest if nest > deepest
+    end
+    deepest
   end
 
   def union? : Bool

@@ -1,0 +1,7 @@
+# The same with an array literal, whose expansion names `Array(typeof(x))`: hosted stops at the nesting bound of a
+# generic type ("generic type too nested"), and so does the port.
+def f(x)
+  f([x])
+end
+
+f(1)

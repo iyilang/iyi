@@ -993,19 +993,11 @@ pub class ClosureFacts
   # variable and then widens it (ClosureWalk#mark_stale_writes): together they refuse (refusal).
   property hinted : Bool = false
   property stale : String? = nil
-  # The written defs (Def#origin) typed for more than one argument list.
-  getter shared_origins : Set(UInt64) = Set(UInt64).new
 
   def initialize(@visitor : MainVisitor)
     @frames = NodeMap(ClosureFrame).new
     @ordered = [] of ClosureFrame
     @expansion_depth = 0
-    seen = Set(UInt64).new
-    @visitor.typed_instances.each do |instance|
-      origin = (instance.definition.origin || instance.definition).node_id
-      @shared_origins.add(origin) if seen.includes?(origin)
-      seen.add(origin)
-    end
   end
 
   def add_frame(kind : FrameKind, node : ASTNode, parent : ClosureFrame?) : ClosureFrame
@@ -1033,7 +1025,7 @@ pub class ClosureFacts
       return frame
     end
     frame = add_frame(FrameKind::Def, def_node, nil)
-    frame.shared = @shared_origins.includes?((def_node.origin || def_node).node_id)
+    frame.shared = @visitor.shared_def_origins.includes?((def_node.origin || def_node).node_id)
     frame.shared_unions = ClosuredHints.active.shared_unions
     unless @visitor.program.def_owner(def_node).is_a?(SemanticProgram)
       frame.self_type = self_type

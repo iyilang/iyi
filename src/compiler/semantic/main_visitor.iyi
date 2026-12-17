@@ -833,6 +833,30 @@ pub class MainVisitor < TypeNodeHost
   # Every instantiation whose body typing started with all its parameters typed,
   # in order (see TypedInstance). Shared with a fun body's visitor.
   property typed_instances : Array(TypedInstance)
+  # The written defs (Def#origin) typed for more than one argument list, for the instances typed so far: kept for the
+  # closure analysis of every lowered def, which asks again and again over an unchanged list.
+  @shared_origins : Set(UInt64)? = nil
+  @shared_origins_size : Int32 = -1
+  @shared_origins_last : UInt64 = 0_u64
+
+  def shared_def_origins : Set(UInt64)
+    last = @typed_instances.empty? ? 0_u64 : @typed_instances[@typed_instances.size - 1].object_id
+    if held = @shared_origins
+      return held if @shared_origins_size == @typed_instances.size && @shared_origins_last == last
+    end
+    shared = Set(UInt64).new
+    seen = Set(UInt64).new
+    @typed_instances.each do |instance|
+      origin = (instance.definition.origin || instance.definition).node_id
+      shared.add(origin) if seen.includes?(origin)
+      seen.add(origin)
+    end
+    @shared_origins = shared
+    @shared_origins_size = @typed_instances.size
+    @shared_origins_last = last
+    shared
+  end
+
   # The previous_def calls whose target's body is being typed, outermost first. Shared with a fun body's visitor.
   property previous_def_sites : Array(Call) = [] of Call
   # The ancestor each `super` call looked its target up in, and the owner hosted gives each def instance a `super`

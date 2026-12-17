@@ -1,0 +1,115 @@
+@[Unsafe("declares the external process exit")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+abstract struct Shape
+  abstract def area : Int32
+end
+
+abstract struct Round < Shape
+end
+
+struct Square < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side &* @side
+  end
+end
+
+struct Box < Shape
+  def initialize(@w : Int32, @h : Int32, @d : Int32)
+  end
+
+  def area : Int32
+    @w &* @h &* @d
+  end
+end
+
+struct Disc < Round
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    @r &* 3
+  end
+end
+
+struct Ring < Round
+  def initialize(@r : Int32, @t : Int32)
+  end
+
+  def area : Int32
+    @r &* @t
+  end
+end
+
+# A struct, a union of structs, a virtual struct and a union of a virtual struct and Nil stored in a union that holds the
+# virtual struct Shape+ (hosted assign_distinct(MixedUnionType, ...): the struct's own type id and bytes, or the union's
+# bytes copied).
+class Holder
+  @item : Shape?
+
+  def initialize
+    @item = nil
+  end
+
+  def put_square(side : Int32) : Nil
+    @item = Square.new(side)
+  end
+
+  def put_box(w : Int32) : Nil
+    @item = Box.new(w, 2, 3)
+  end
+
+  def put(shape : Shape) : Nil
+    @item = shape
+  end
+
+  def put_round(flag : Bool) : Nil
+    round = flag ? Disc.new(5) : Ring.new(2, 3)
+    @item = round
+  end
+
+  def put_maybe_round(flag : Bool) : Nil
+    round = flag ? Disc.new(7) : nil
+    @item = round
+  end
+
+  def put_round_or_nil(flag : Bool, disc : Bool) : Nil
+    round = flag ? (disc ? Disc.new(4) : Ring.new(5, 6)) : nil
+    @item = round
+  end
+
+  def area : Int32
+    item = @item
+    if item.nil?
+      0
+    else
+      item.area
+    end
+  end
+end
+
+def check(flag : Bool) : Int32
+  holder = Holder.new
+  total = holder.area
+  holder.put_square(4)
+  total = total &+ holder.area
+  holder.put_box(5)
+  total = total &+ holder.area
+  holder.put(flag ? Square.new(2) : Box.new(1, 2, 3))
+  total = total &+ holder.area
+  holder.put_round(flag)
+  total = total &+ holder.area
+  holder.put_maybe_round(flag)
+  total = total &+ holder.area
+  holder.put_round_or_nil(flag, flag)
+  total = total &+ holder.area
+  holder.put_round_or_nil(true, !flag)
+  total &+ holder.area
+end
+
+LibC.exit(check(true) &+ check(false))

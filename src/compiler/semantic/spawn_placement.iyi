@@ -536,7 +536,7 @@ class SpawnSiteCollector < Visitor
         return SpawnVerdict.new(SpawnTarget::Refused, placement, "a spawn is placed one way: `in: u` runs it in the `Unit` u's unit, `unit: :same` in its spawner's and `unit: :new` in one of its own. Write one of them, or none and let the compiler place it (SPEC.md III.4.16)", site)
       end
       if named.first.name == "in"
-        return SpawnVerdict.new(SpawnTarget::AsWritten, placement, "`in:` keeps the target as written", site)
+        return SpawnVerdict.new(SpawnTarget::AsWritten, placement, "`in:` asks for it, every capture is Share", site)
       end
       value = named.first.value
       unless value.is_a?(SymbolLiteral)

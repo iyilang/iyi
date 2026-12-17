@@ -1,0 +1,23 @@
+# A merely conditional assignment to a declared field leaves it possibly Nil on the other
+# path: hosted refuses with "instance variable '@b' of Holder must be Box(Int32), not Nil".
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  @b : Box(Int32)
+
+  def initialize(b : Box)
+    if true
+      @b = b
+    end
+  end
+
+  def talk : String
+    @b.val
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

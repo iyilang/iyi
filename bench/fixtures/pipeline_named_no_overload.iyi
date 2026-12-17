@@ -1,0 +1,5 @@
+def f(**opts : Int32)
+  opts
+end
+
+puts f(a: "x")

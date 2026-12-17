@@ -260,6 +260,12 @@ pub abstract class Type
     false
   end
 
+  # Records *type* as one that includes this module. A module type keeps its includers (ModuleType, and the
+  # instance of a generic module, which is not a ModuleType); any other type is not included.
+  def add_including_type(type : Type) : Nil
+    nil
+  end
+
   def trait? : Bool
     false
   end
@@ -312,15 +318,38 @@ pub abstract class Type
   end
 
   def subtype_of?(other : Type) : Bool
+    subtype_of?(other, Hash(UInt64, Bool).new, Hash(UInt64, Bool).new, [] of UInt64)
+  end
+
+  # The parents walk under one (devirtualized) target: a type whose answer is
+  # known on this walk (seen) is not asked again. The parent graph is a DAG
+  # with diamonds — a module included through two others reaches the same
+  # ancestors by both paths — so the hosted walk this ports re-asks a shared
+  # ancestor once per path to it, exponential in the diamond depth (a 20-level
+  # module diamond took the port tool ~30 s to type a call through its base
+  # module, where the types number ~45). The answer for a type under one
+  # target does not depend on the path, so a completed asking decides it: a
+  # union keeps asking after one member succeeds, and a member whose shared
+  # ancestor already succeeded must succeed too (And and Or both under
+  # BinaryOp under ASTNode: `Or <: ASTNode` must not fail because `And`'s walk
+  # visited BinaryOp first). A type still being asked (active) answers false
+  # provisionally, breaking parent cycles (a module may include its includer);
+  # that provisional answer is recorded in cut, and a false completed under a
+  # cut is not memoized, since another path may yet reach the target through
+  # the type that was still active. No plain module subclass overrides
+  # subtype_of?, so a plain-module parent is asked through this worker
+  # directly; any other parent is asked through the public subtype_of? (its
+  # own override), its completed answer memoized here.
+  def subtype_of?(other : Type, seen : Hash(UInt64, Bool), active : Hash(UInt64, Bool), cut : Array(UInt64)) : Bool
     return true if self == other
     # Hosted types.cr:421-433 unwraps virtual restriction types before checking parents.
     target = other.devirtualize
-    return subtype_of?(target) unless target == other
+    return subtype_of?(target, seen, active, cut) unless target == other
     if self.is_a?(UnionType)
       sut = self.as(UnionType)
       i = 0
       while i < sut.union_types.size
-        return false unless sut.union_types[i].subtype_of?(other)
+        return false unless subtype_of_parent?(sut.union_types[i], other, seen, active, cut)
         i = i + 1
       end
       return true
@@ -335,14 +364,47 @@ pub abstract class Type
       return false
     end
     if self.is_a?(ModuleType)
+      return seen[object_id] if seen.has_key?(object_id)
+      if active[object_id]?
+        cut << object_id
+        return false
+      end
+      active[object_id] = true
+      cut_mark = cut.size
+      found = false
       mod = self.as(ModuleType)
       p_idx = 0
       while p_idx < mod.parents.size
-        return true if mod.parents[p_idx].subtype_of?(other)
+        if subtype_of_parent?(mod.parents[p_idx], other, seen, active, cut)
+          found = true
+          break
+        end
         p_idx = p_idx + 1
       end
+      active.delete(object_id)
+      seen[object_id] = found if found || cut.size == cut_mark
+      return found
     end
     false
+  end
+
+  # One step of the subtype_of? walk: a plain module continues in the worker
+  # (sharing seen); any other type is asked through its public subtype_of?,
+  # whose completed answer is memoized in seen.
+  def subtype_of_parent?(parent : Type, other : Type, seen : Hash(UInt64, Bool), active : Hash(UInt64, Bool), cut : Array(UInt64)) : Bool
+    if parent.is_a?(ModuleType)
+      return parent.as(ModuleType).subtype_of?(other, seen, active, cut)
+    end
+    return seen[parent.object_id] if seen.has_key?(parent.object_id)
+    if active[parent.object_id]?
+      cut << parent.object_id
+      return false
+    end
+    active[parent.object_id] = true
+    answer = parent.subtype_of?(other)
+    active.delete(parent.object_id)
+    seen[parent.object_id] = answer
+    answer
   end
 
   def implements?(other : Type) : Bool
@@ -569,6 +631,19 @@ pub abstract class ModuleType < NamedType
   # among the parents, so a module included in front of it is still overridden by it,
   # as when the table was built twice.
   def all_instance_vars : Hash(String, MetaTypeVar)
+    all_instance_vars(Hash(UInt64, Hash(String, MetaTypeVar)).new)
+  end
+
+  # The table above, with each type's table built once per walk (memo): the
+  # parent graph is a DAG with diamonds, so a shared ancestor's table was
+  # otherwise rebuilt once per path to it — exponential in the diamond depth,
+  # asked for every type the lowerer lays out. A type's table is a pure
+  # function of the type, and every merge below copies its entries in the
+  # same order, so a memoized table merges exactly as a rebuilt one did.
+  def all_instance_vars(memo : Hash(UInt64, Hash(String, MetaTypeVar))) : Hash(String, MetaTypeVar)
+    if built = memo[object_id]?
+      return built
+    end
     all_ivars = Hash(String, MetaTypeVar).new
     superclass : Type? = nil
     inherited : Hash(String, MetaTypeVar)? = nil
@@ -576,7 +651,7 @@ pub abstract class ModuleType < NamedType
       superclass = self.as(ClassType).superclass
       if sc = superclass
         if sc.is_a?(ModuleType)
-          inherited = sc.as(ModuleType).all_instance_vars
+          inherited = sc.as(ModuleType).all_instance_vars(memo)
         else
           inherited = sc.all_instance_vars?
         end
@@ -591,7 +666,7 @@ pub abstract class ModuleType < NamedType
           vars.each { |k, v| all_ivars[k] = v }
         end
       elsif p.is_a?(ModuleType)
-        p.as(ModuleType).all_instance_vars.each do |k, v|
+        p.as(ModuleType).all_instance_vars(memo).each do |k, v|
           all_ivars[k] = v
         end
       elsif vars = p.all_instance_vars?
@@ -601,10 +676,19 @@ pub abstract class ModuleType < NamedType
     @instance_vars.each do |k, v|
       all_ivars[k] = v
     end
+    memo[object_id] = all_ivars
     all_ivars
   end
 
   def all_class_vars : Hash(String, MetaTypeVar)
+    all_class_vars(Hash(UInt64, Hash(String, MetaTypeVar)).new)
+  end
+
+  # As all_instance_vars: each type's table built once per walk (memo).
+  def all_class_vars(memo : Hash(UInt64, Hash(String, MetaTypeVar))) : Hash(String, MetaTypeVar)
+    if built = memo[object_id]?
+      return built
+    end
     all_cvars = Hash(String, MetaTypeVar).new
     superclass : Type? = nil
     inherited : Hash(String, MetaTypeVar)? = nil
@@ -612,7 +696,7 @@ pub abstract class ModuleType < NamedType
       superclass = self.as(ClassType).superclass
       if sc = superclass
         if sc.is_a?(ModuleType)
-          inherited = sc.as(ModuleType).all_class_vars
+          inherited = sc.as(ModuleType).all_class_vars(memo)
         end
       end
     end
@@ -625,7 +709,7 @@ pub abstract class ModuleType < NamedType
           vars.each { |k, v| all_cvars[k] = v }
         end
       elsif p.is_a?(ModuleType)
-        p.as(ModuleType).all_class_vars.each do |k, v|
+        p.as(ModuleType).all_class_vars(memo).each do |k, v|
           all_cvars[k] = v
         end
       end
@@ -633,6 +717,7 @@ pub abstract class ModuleType < NamedType
     @class_vars.each do |k, v|
       all_cvars[k] = v
     end
+    memo[object_id] = all_cvars
     all_cvars
   end
 
@@ -744,6 +829,11 @@ pub abstract class ModuleType < NamedType
     a_double = a.double_splat
     b_double = b.double_splat
     return false if a_double.nil? != b_double.nil?
+    # Hosted compare_strictness pairs the two double splats like any named parameters (restrictions.cr:306-340): `**o : Int32`
+    # and `**o : String`, or either and a bare `**o`, are overloads.
+    if a_double && b_double
+      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)
+    end
     return false unless a.args.size == b.args.size
     i = 0
     while i < a.args.size
@@ -945,6 +1035,17 @@ pub abstract class ModuleType < NamedType
   end
 
   def lookup_call_macro_in_scope?(call : Call) : Macro | Bool | Nil
+    lookup_call_macro_in_scope?(call, Set(UInt64).new)
+  end
+
+  # A type already searched on this walk is not searched again (seen): the
+  # parent graph is a DAG with diamonds, so a shared ancestor was otherwise
+  # re-searched once per path to it — exponential in the diamond depth. The
+  # first hit in the walk's order does not depend on the path, so the first
+  # search decides it, as the hosted walk's first search does.
+  def lookup_call_macro_in_scope?(call : Call, seen : Set(UInt64)) : Macro | Bool | Nil
+    return nil if seen.includes?(object_id)
+    seen.add(object_id)
     if list = @macros[call.name]?
       i = 0
       while i < list.size
@@ -955,7 +1056,7 @@ pub abstract class ModuleType < NamedType
     return true if @defs.has_key?(call.name)
     @parents.each do |parent|
       if parent.is_a?(ModuleType)
-        found = parent.as(ModuleType).lookup_call_macro_in_scope?(call)
+        found = parent.as(ModuleType).lookup_call_macro_in_scope?(call, seen)
         return found unless found.nil?
       end
     end
@@ -966,6 +1067,13 @@ pub abstract class ModuleType < NamedType
   # (types.cr:641-667). The type's own macros (the port keeps them on the type, hosted on its metaclass), then,
   # unless its metaclass has a def of that name (hosted DefInMacroLookup, true here), each parent's in turn.
   def lookup_path_macro_in_scope?(call : Call) : Macro | Bool | Nil
+    lookup_path_macro_in_scope?(call, Set(UInt64).new)
+  end
+
+  # As lookup_call_macro_in_scope?: a type already searched is not searched again.
+  def lookup_path_macro_in_scope?(call : Call, seen : Set(UInt64)) : Macro | Bool | Nil
+    return nil if seen.includes?(object_id)
+    seen.add(object_id)
     if list = @macros[call.name]?
       i = 0
       while i < list.size
@@ -978,7 +1086,7 @@ pub abstract class ModuleType < NamedType
     end
     @parents.each do |parent|
       if parent.is_a?(ModuleType)
-        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)
+        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call, seen)
         return found unless found.nil?
       end
     end
@@ -987,6 +1095,13 @@ pub abstract class ModuleType < NamedType
 
   # The type among this one and its ancestors whose own macros hold `a_macro` (hosted `Macro#owner`).
   def macro_owner?(a_macro : Macro) : ModuleType?
+    macro_owner?(a_macro, Set(UInt64).new)
+  end
+
+  # As lookup_call_macro_in_scope?: a type already searched is not searched again.
+  def macro_owner?(a_macro : Macro, seen : Set(UInt64)) : ModuleType?
+    return nil if seen.includes?(object_id)
+    seen.add(object_id)
     if list = @macros[a_macro.name]?
       i = 0
       while i < list.size
@@ -996,7 +1111,7 @@ pub abstract class ModuleType < NamedType
     end
     @parents.each do |parent|
       if parent.is_a?(ModuleType)
-        found = parent.as(ModuleType).macro_owner?(a_macro)
+        found = parent.as(ModuleType).macro_owner?(a_macro, seen)
         return found unless found.nil?
       end
     end
@@ -1008,12 +1123,17 @@ pub abstract class ModuleType < NamedType
     @parents.insert(0, mod)
     if mod.is_a?(NonGenericModuleType) || (mod.is_a?(TraitType) && !mod.is_a?(GenericTraitType))
       mod.as(ModuleType).add_including_type(self)
+    elsif mod.module? && !mod.is_a?(ModuleType)
+      mod.add_including_type(self)
     end
   end
 
-  # Records a type that includes this module, for including_types.
+  # Records a type that includes this module, for including_types. An includer
+  # already recorded is not recorded again: the walks over including_types
+  # expand a recorded module at each occurrence.
   def add_including_type(type : Type) : Nil
     return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
+    return nil if @including_types.any? { |known| known.object_id == type.object_id }
     @including_types << type
     nil
   end
@@ -4778,6 +4898,8 @@ pub class SemanticProgram < NonGenericModuleType
       while index < parents.size
         if parents[index].object_id == pending.base.object_id
           parents[index] = resolved
+          # The instance is what includes it now: a generic module's instance records its includers (hosted `include`).
+          resolved.add_including_type(pending.owner) if resolved.module? && !resolved.is_a?(ModuleType)
           break
         end
         index += 1
@@ -6190,9 +6312,17 @@ pub class TopLevelVisitor < Visitor
 
     old_type = @current_type
     @current_type = type
-    @program.type_bodies << TypeBody.new(type, node.body, @program.current_imports)
+    # A body that is one inline `{% if %}`, `{% for %}` or `{% begin %}` site is visited, and kept for the
+    # instance-variable pass, in an Expressions that visit(Expressions) rewrites with the site's expansion, as a body
+    # of several statements is: the wrapper visit(MacroIf) makes would lose it, and that pass would read the
+    # unexpanded site. The node's own body stays the site, as the later passes and the typed dump have it.
+    body = node.body
+    if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
+      body = Expressions.new([body] of ASTNode)
+    end
+    @program.type_bodies << TypeBody.new(type, body, @program.current_imports)
     @derive_owners << node
-    node.body.accept(self)
+    body.accept(self)
     if parent = subclass_of
       parent.register_subclass_after_body(type)
     end
@@ -6201,9 +6331,22 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # Hosted semantic_visitor.cr lookup_annotation (2297-2311): a bare `Primitive` or `Flags` in an annotation is the
+  # program's own annotation, whatever the name means where it is written; any other path is lookup_type, which
+  # removes an alias (type_lookup.cr:176), so `import std/annotations::{Deprecated}` (`alias Deprecated =
+  # ::Deprecated`) names the annotation.
+  def lookup_annotation_type(path : Path) : Type
+    if !path.global && path.names.size == 1 && (path.names[0] == "Primitive" || path.names[0] == "Flags")
+      return @program.types[path.names[0]]
+    end
+    found = @program.lookup_type_path(path, @current_type)
+    found = @program.remove_alias(found) if found.is_a?(AliasType)
+    found
+  end
+
   def process_class_annotations(type : Type, annotations : Array(Annotation)) : Nil
     annotations.each do |ann|
-      annotation_type = @program.lookup_type_path(ann.path, @current_type)
+      annotation_type = lookup_annotation_type(ann.path)
       unless annotation_type.is_a?(AnnotationType)
         raise("#{ann.path} is not an annotation")
       end
@@ -6305,8 +6448,16 @@ pub class TopLevelVisitor < Visitor
 
     old_type = @current_type
     @current_type = type
-    @program.type_bodies << TypeBody.new(type, node.body, @program.current_imports)
-    node.body.accept(self)
+    # A body that is one inline `{% if %}`, `{% for %}` or `{% begin %}` site is visited, and kept for the
+    # instance-variable pass, in an Expressions that visit(Expressions) rewrites with the site's expansion, as a body
+    # of several statements is: the wrapper visit(MacroIf) makes would lose it, and that pass would read the
+    # unexpanded site. The node's own body stays the site, as the later passes and the typed dump have it.
+    body = node.body
+    if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
+      body = Expressions.new([body] of ASTNode)
+    end
+    @program.type_bodies << TypeBody.new(type, body, @program.current_imports)
+    body.accept(self)
     @current_type = old_type
 
     false
@@ -7859,7 +8010,7 @@ pub class TopLevelVisitor < Visitor
       enum_type.visibility = Visibility::Private
     end
     annotations.each do |ann|
-      annotation_type = @program.lookup_type_path(ann.path, @current_type)
+      annotation_type = lookup_annotation_type(ann.path)
       unless annotation_type.is_a?(AnnotationType)
         raise("#{ann.path} is not an annotation")
       end

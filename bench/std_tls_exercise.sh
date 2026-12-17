@@ -2637,7 +2637,9 @@ prove_copy() {
   esac
   if ! IYI_PATH="$W/patched${PSEP}$REPO/src${PSEP}$REPO/samples/iyi" "$IYI" build -o "$W/tlsx" \
        "$REPO/bench/std_tls_exercise.iyi" >"$W/build.log" 2>&1; then
-    mutation_failed "$n" "  the $label copy did not build:" "$(tail -3 "$W/build.log" | sed 's/^/    /')"
+    mutation_failed "$n" "  the $label copy did not build:" "$(
+      { head -n 5 "$W/build.log"; tail -n +6 "$W/build.log" | tail -n 3; } | sed 's/^/    /'
+    )"
     return
   fi
   case "$mode" in

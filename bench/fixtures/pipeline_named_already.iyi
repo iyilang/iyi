@@ -1,0 +1,5 @@
+def f(a : Int32, *rest)
+  a
+end
+
+puts f(1, a: 2)

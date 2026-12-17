@@ -1,0 +1,47 @@
+# A call through a trait-typed value whose late implementer's arm is typed after the call
+# (call_error.cr:2050-2089): `say`'s `@item.prot` is written in Holder, in the trait's own
+# namespace, which has protected access to GenLateImpl's `prot`, although that arm is only
+# recalculated once GenLateImpl(Int32) is made, where the visiting scope is no longer
+# Holder's. A plain or virtual receiver's recalculation cannot prove this: its refusal
+# defers for a late-instance retry (LateInstances), which preseeds the instance and types
+# the arm from the start, so no recalculation fires there; the trait branch recalculates
+# every pass and notes no generic class, so the mutated caller is refused at once. This
+# fixture stands alone for the same preseeding reason: in bodies_visibility_allowed.iyi
+# another generic call's deferred refusal retries the compilation with this instance
+# preseeded, so the call would be typed with its arm from the start.
+module VisLateSpace
+  trait Trait
+    protected def prot : Int32
+      1
+    end
+  end
+
+  class EarlyImpl
+  end
+
+  class Holder
+    def initialize(@item : Trait)
+    end
+
+    def say : Int32
+      @item.prot
+    end
+  end
+
+  class GenLateImpl(T)
+    def initialize(@v : T)
+    end
+  end
+
+  impl Trait for EarlyImpl
+  end
+
+  impl Trait for GenLateImpl(T) forall T
+    protected def prot : Int32
+      2
+    end
+  end
+end
+
+puts VisLateSpace::Holder.new(VisLateSpace::GenLateImpl(Int32).new(20)).say
+puts VisLateSpace::Holder.new(VisLateSpace::EarlyImpl.new).say

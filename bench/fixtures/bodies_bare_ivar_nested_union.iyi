@@ -1,0 +1,21 @@
+# A bare generic union member assigned to an undeclared ivar inside an `if` refuses with
+# hosted's unions sentence, as the top-level assignment does.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  def initialize(b : Box | Nil)
+    if true
+      @b = b
+    end
+  end
+
+  def talk : String
+    "ok"
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

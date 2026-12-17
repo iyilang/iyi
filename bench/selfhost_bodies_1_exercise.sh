@@ -496,8 +496,10 @@ dead_refusal_at_expected() {
     return 2
   fi
   local name message fixture rc
-  for name in after_yield after_call block captured output proc if else tail literal infer; do
+  for name in after_yield after_call block captured output proc if else tail literal infer while while_cond recv_arg \
+    recv_call_arg generic_callee or or_right while_widen; do
     case "$name" in
+      generic_callee) message="undefined method 'nope2' for Int32" ;;
       output) message="expected block to return Int32, not String" ;;
       literal) message="undefined method 'nope' for Array(Int32)" ;;
       infer) message="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says" ;;
@@ -535,7 +537,7 @@ dead_untyped_literals_at_expected() {
     echo "  INVALID MUTANT: compiler signature failed" >&9
     return 2
   fi
-  local fixture="$REPO/bench/fixtures/bodies_dead_untyped_literals.iyi"
+  local fixture="$REPO/bench/fixtures/${1:-bodies_dead_untyped_literals}.iyi"
   if ! ( cd "$WORK" && "$IYI" build --no-debug -o "$WORK_NATIVE/dead_literals_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_literals.hosted.err" 2>&1 ||
      ! "$WORK/dead_literals_hosted$EXE" > "$WORK/dead_literals.hosted.out" 2>&1 || [ ! -s "$WORK/dead_literals.hosted.out" ]; then
     echo "INVALID PROOF: hosted did not build and run the dead-literals fixture" >&9
@@ -719,6 +721,36 @@ body_prove prove_mutation "a narrowed-out else branch still refuses what it refu
 body_prove prove_mutation "a narrowed-out branch's typeof has the type of its typed expressions" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   "  return false if types.empty? || !(complete || visitor.dead?)" \
   "  return false if types.empty? || !complete" -- dead_typed_literals_at_expected || status=1
+# A `while` in a narrowed-out branch (bodies_dead_refuse_while, _while_cond), a call whose receiver has no type
+# (_recv_arg, _recv_call_arg, _generic_callee) and an `||` with an untyped operand (_or, _or_right) are typed all the
+# same, and what they refuse on typed values is the program's.
+body_prove prove_mutation "a loop's settled pass keeps what its narrowed-out branch refused" "$MAIN_VISITOR" \
+  "      if @speculation.depth == @loop_speculation" \
+  "      if @speculation.depth == 0" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a loop in a narrowed-out branch keeps what each of its passes refused, the first first" "$MAIN_VISITOR" \
+  "      discard_loop_pass(entry_mark, refusal_mark)
+      @vars = next_vars" \
+  "      discard_loop_pass(entry_mark, refusal_mark)
+      drop_dead_refusals(0)
+      @vars = next_vars" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a call on an untyped receiver in a narrowed-out branch still types its arguments" "$MAIN_VISITOR" \
+  "        if @total || @speculation.depth > 0 || @dead_depth > 0" \
+  "        if @total || @speculation.depth > 0" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "an if in a narrowed-out branch with an untyped then side takes its else side's type" "$MAIN_VISITOR" \
+  "    elsif else_type && (then_unreachable || then_dead || speculative || @dead_depth > 0)" \
+  "    elsif else_type && (then_unreachable || then_dead || speculative)" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "an if in a narrowed-out branch with an untyped else side takes its then side's type" "$MAIN_VISITOR" \
+  "    elsif then_type && (else_unreachable || else_dead || speculative || @dead_depth > 0)" \
+  "    elsif then_type && (else_unreachable || else_dead || speculative)" -- dead_refusal_at_expected || status=1
+# A yield in a narrowed-out branch of a value with no type binds nothing to the block's parameter, so reading it is
+# untyped and not refused (bodies_dead_yield_param, outside a loop and inside one).
+body_prove prove_mutation "a block parameter a narrowed-out yield gives no value is untyped, not read before assignment" "$MAIN_VISITOR" \
+  "    if @dead_depth > 0
+      blk.args.each_with_index do |arg, index|
+        next unless index < yielded.size && yielded[index].nil?" \
+  "    if false
+      blk.args.each_with_index do |arg, index|
+        next unless index < yielded.size && yielded[index].nil?" -- dead_untyped_literals_at_expected bodies_dead_yield_param || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1
@@ -969,7 +1001,10 @@ call_refusal_at_expected() {
     echo "decisive: the port built $2, which hosted refuses"
     return 1
   fi
+  # A refusal deferred for a late-instance retry (LateInstances) never raises in the bodies task, so no
+  # `iyi: panic:` line is printed; the refusal that stands is printed by the tool as `bodies: <message>`.
   grep -Fxq "iyi: panic: $3" "$WORK/$2.port.log" && return 0
+  grep -Fxq "iyi-compile-native: bodies: $3" "$WORK/$2.port.log" && return 0
   echo "decisive: the port refused $2 otherwise: $(awk 'NR == 1' "$WORK/$2.port.log")"
   return 1
 }
@@ -1111,4 +1146,112 @@ owner_mutant_at_expected() {
 body_prove prove_mutation "program defs use their declared owner" "$MAIN_VISITOR" \
   "        instance_owner = declared_owner if declared_owner.is_a?(SemanticProgram)" \
   "        instance_owner = rec_type if declared_owner.is_a?(SemanticProgram)" -- owner_mutant_at_expected || status=1
+
+# A bare generic written as an ivar's type refuses as hosted's does, in each shape: a field
+# declaration, a union member of one, a generic module field, and an `@ivar : T` initialize
+# argument (alone, in a union, used, and in a struct). The instantiated spelling builds and
+# runs as hosted's does.
+bare_ivar_at_expected() {
+  local target=() runs=1
+  case "$HOST_ID" in
+    darwin-arm64) ;;
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+    *) runs=0 ;;
+  esac
+  "$IYI" build -o "$WORK_NATIVE/bare_ivar_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/bare_ivar_build.log" 2>&1 || { body_build_failed "$WORK/bare_ivar_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/bare_ivar_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local name message row fixture rc
+  for row in \
+    "field:can't declare variable of generic non-instantiated type Box(T)" \
+    "field_union:can't use Box(T) in unions yet, use a more specific type" \
+    "field_module:can't use Greet(T) as the type of an instance variable yet, use a more specific type" \
+    "init:can't infer the type of instance variable '@b' of Holder" \
+    "init_union:can't use Box(T) in unions yet, use a more specific type" \
+    "init_used:can't infer the type of instance variable '@b' of Holder" \
+    "nested_if:can't infer the type of instance variable '@b' of Holder" \
+    "nested_while:can't infer the type of instance variable '@b' of Holder" \
+    "modifier:can't infer the type of instance variable '@b' of Holder" \
+    "paren:can't infer the type of instance variable '@b' of Holder" \
+    "nested_union:can't use Box(T) in unions yet, use a more specific type" \
+    "nested_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
+    "diff_string:instance variable '@b' of Holder must be String, not Box(Int32)" \
+    "diff_string_rev:instance variable '@b' of Holder must be String, not Box(Int32)" \
+    "diff_box_string:instance variable '@b' of Holder must be Box(String), not Box(Int32)" \
+    "diff_int:instance variable '@b' of Holder must be Int32, not Box(Int32)" \
+    "diff_case_string:instance variable '@b' of Holder must be String, not Box(Int32)" \
+    "case_else_only_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
+    "case_empty_when_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
+    "struct_init:can't infer the type of instance variable '@b' of Holder"; do
+    name="${row%%:*}"
+    message="${row#*:}"
+    fixture="$REPO/bench/fixtures/bodies_bare_ivar_$name.iyi"
+    if "$IYI" build --no-codegen "$(native_path "$fixture")" > "$WORK/bare_ivar_$name.hosted.err" 2>&1 ||
+       ! grep -Fq "Error: $message" "$WORK/bare_ivar_$name.hosted.err"; then
+      echo "INVALID PROOF: hosted did not refuse bodies_bare_ivar_$name with \"$message\"" >&9
+      cat "$WORK/bare_ivar_$name.hosted.err" >&9
+      return 2
+    fi
+    rc=0
+    "$WORK/bare_ivar_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/bare_ivar_$name.port$EXE" --pipeline typed --prelude > "$WORK/bare_ivar_$name.port.out" 2> "$WORK/bare_ivar_$name.port.err" || rc=$?
+    if ! expected_refusal "$rc" "$WORK/bare_ivar_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
+      echo "decisive: the port did not refuse bodies_bare_ivar_$name as hosted does (exit $rc)"
+      return 1
+    fi
+  done
+  local ok_name
+  for ok_name in ok declared_assign declared_shorthand declared_generic_owner declared_cvar declared_union declared_paren declared_else_both cond_reset cond_reset_while declared_before_conditional declared_after_conditional declared_default_conditional case_all_declared both_branch_bare_concrete both_branch_concrete_bare case_bare_concrete_undeclared; do
+    fixture="$REPO/bench/fixtures/bodies_bare_ivar_$ok_name.iyi"
+    "$IYI" run "$(native_path "$fixture")" > "$WORK/bare_ivar_$ok_name.hosted.out" 2> "$WORK/bare_ivar_$ok_name.hosted.err" || { echo "INVALID PROOF: hosted did not run bodies_bare_ivar_$ok_name" >&9; cat "$WORK/bare_ivar_$ok_name.hosted.err" >&9; return 2; }
+    rc=0
+    "$WORK/bare_ivar_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/bare_ivar_$ok_name.port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/bare_ivar_$ok_name.port.out" 2> "$WORK/bare_ivar_$ok_name.port.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      echo "decisive: the port refused bodies_bare_ivar_$ok_name (exit $rc)"
+      return 1
+    fi
+    if [ "$runs" = 1 ]; then
+      "$WORK_NATIVE/bare_ivar_$ok_name.port$EXE" > "$WORK/bare_ivar_$ok_name.port.run" 2>&1 || { echo "decisive: the port's bodies_bare_ivar_$ok_name did not run"; return 1; }
+      if ! cmp -s "$WORK/bare_ivar_$ok_name.hosted.out" "$WORK/bare_ivar_$ok_name.port.run"; then
+        echo "decisive: bodies_bare_ivar_$ok_name prints differently"
+        return 1
+      fi
+    fi
+  done
+}
+body_prove prove_mutation "a bare generic field type is not refused" "$MAIN_VISITOR" \
+  " || node.var.is_a?(InstanceVar))" \
+  ")" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a bare generic initialize argument is not refused" "$MAIN_VISITOR" \
+  "      if restriction_node = param.restriction" \
+  "      if false && (restriction_node = param.restriction)" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a bare generic assigned to an already declared ivar is refused" "$MAIN_VISITOR" \
+  "owner_type.lookup_instance_var?(assigned_name)" \
+  "nil" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a bare generic assigned only inside a conditional is not refused" "$MAIN_VISITOR" \
+  "      then_found = param_ivar_assign_scan?(node.then, name)" \
+  "      then_found = [] of String" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a guessed bare ivar entry counts as a declaration" "$MAIN_VISITOR" \
+  "    return true if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" \
+  "    return false if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a conditional bare assignment outside initialize is refused must-be" "$MAIN_VISITOR" \
+  'target_def.name == "initialize"' \
+  "true" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a declared field with a class-body default is refused must-be" "$MAIN_VISITOR" \
+  "declared_var.initializer.nil?" \
+  "true" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a conditional bare assignment beside a definite concrete one is refused must-be" "$MAIN_VISITOR" \
+  "!(target_def.body && ivar_assigned_definite?(target_def.body.as(ASTNode), assigned_name) &&" \
+  "!(false && ivar_assigned_definite?(target_def.body.as(ASTNode), assigned_name) &&" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a Case with an empty when classifies as definite" "$MAIN_VISITOR" \
+  "node.whens.all? { |when_node| ivar_assigned_definite?(when_node.body, at_name) }" \
+  "true" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "an undeclared ivar assigned bare beside a compatible concrete branch is not inferred" "$MAIN_VISITOR" \
+  "if bare_t.subtype_of?(merged_concrete)" \
+  "if false" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "an undeclared ivar assigned bare beside an incompatible concrete branch is not refused must-be" "$MAIN_VISITOR" \
+  "if bare_t.subtype_of?(merged_concrete)" \
+  "if true" -- bare_ivar_at_expected || status=1
 bodies_verdict

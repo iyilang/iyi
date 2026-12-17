@@ -8,9 +8,9 @@ Each row is a member, or a model fact, that the typer in `src/compiler/lower/typ
 | 2 | A generic instance's metaclass | `Type#metaclass` on `GenericClassInstanceType` (`GenericClassInstanceMetaclassType`) | `TypeUnification.metaclass_of` returns nil for `Pointer(Int32)` (`src/compiler/types/unification.iyi`) | the driver's `resolve` for `T.class` | `lowty_enums`: `# waiting: Pointer(Int32).class` |
 | 3 | `all_instance_vars` on a generic class instance (`bench/fixtures/lowtywait_class_generic.iyi`) (the instance variables of `Box(Int32)`, with their types substituted) | `ClassType#all_instance_vars` with generic instances as `GenericClassInstanceType < ClassType` | `GenericClassInstanceType < GenericInstanceType < Type` has no `all_instance_vars` (`src/compiler/types/types.iyi` 144) | `instance_var_struct` (raises BUG for generic instances) | not yet written: a `lowty_generic_class` fixture |
 | 4 | `extern?`, `extern_union?`, `packed?` on a class | `NonGenericClassType#extern?` etc. (`src/compiler/iyi/types.cr`, `lib.cr`) | Absent from the port's `ClassType` | `llvm_name` of `lib` structs, `create_llvm_c_union_struct_type`, `packed` struct fields (increment 5) | a `lowty_lib_structs` fixture, after the declarations slice builds lib structs |
-| 5 | `including_types` as one type (the union of the including types, or nil) | `ModuleType#including_types` returns `Type?` (`src/compiler/iyi/types.cr`) | `ModuleType#including_types : Array(Type)` (`src/compiler/semantic/top_level.iyi` 225) | `passed_by_value?` for a module (raises BUG if one has including types), a module member of a union (raises BUG) | a `lowty_modules` fixture |
+| 5 | `including_types` as one type (the union of the including types, or nil) | `ModuleType#including_types` returns `Type?` (`src/compiler/iyi/types.cr`) | `ModuleType#including_types : Array(Type)` (`src/compiler/semantic/top_level.iyi` 225); a generic module instance records its includers too (`GenericModuleInstanceType#including_types`) | `passed_by_value?` and `llvm_type` for a module read its includers through `module_implementors` (a module that includes it stands for its includers, in place): none answers `false`/`i1`, one answers for itself, more answer as their union | a `lowty_modules` fixture |
 | 6 | `ReferenceStorageType` (a `reference_storage` wrapper with `reference_type`) | `ReferenceStorageType` in `src/compiler/iyi/codegen/llvm_typer.cr` 269 | Absent | `create_llvm_type` (not yet ported; falls to the BUG raise) | none |
-| 7 | Module members of a union are not expanded (the mixed union itself is `MixedUnionType`, as hosted) | `MixedUnionType` in `src/compiler/iyi/types.cr`, and `expand_union_types` (`src/compiler/iyi/codegen/types.cr` 111-179) | A mixed union is a `MixedUnionType` (`src/compiler/types/types.iyi`); a module member is not expanded | `create_llvm_type` (`mixed_union_struct`) and `passed_by_value?` (the `MixedUnionType` clause). Module members raise BUG. | `lowty_unions` is live; the module-member case waits on row 5. |
+| 7 | Module members of a union are not expanded (the mixed union itself is `MixedUnionType`, as hosted) | `MixedUnionType` in `src/compiler/iyi/types.cr`, and `expand_union_types` (`src/compiler/iyi/codegen/types.cr` 111-179) | A mixed union is a `MixedUnionType` (`src/compiler/types/types.iyi`); a module member's includers are expanded in its place (`module_implementors`, row 5) | `create_llvm_type` (`mixed_union_struct`, `module_union_struct`) and `passed_by_value?` (the `MixedUnionType` clause). Measured run-equal with hosted: `Mouse | Speak` over a struct and a class includer | `lowty_unions` is live; the module-member case is measured by the `pipeline_module_dispatch` fixture shapes. |
 | 8 | `llvm_name` as the hosted codegen spelling (`to_s_with_options codegen: true`) | `Type#llvm_name` (`src/compiler/iyi/codegen/types.cr` 101-109) | Met: the typer's `llvm_name` uses `TypeRenderer.render(type, codegen: true)`, so `Box(Node)` is `%"Box(Node+)"` | struct names of tuples and classes | `lower_match_generic_virtual_arg` (a class struct with a virtual generic argument) |
 | 9 | Store size of a struct with tail padding | `LLVMStoreSizeOfType` | `compiler/ir/layout.iyi` `store_size` sums to the end of the last field without the tail padding LLVM adds. The typer's `size_of` pads the struct itself. | `size_of` in `typer.iyi` | `lowty_composites` (`Tuple(Int32, Bool)`, size 8) and `lowty_unions` agree only because the typer pads. The owner of `ir/layout.iyi` should make `store_size` of a struct round up to the struct's ABI alignment, as LLVM's `StructLayout` does. |
 | 10 | `Program#size_bit_width` | `program.cr` | `Target#size_bit_width` exists (`src/compiler/platform/target.iyi`) | `size_t` | none |
@@ -90,6 +90,8 @@ The gate (bench/selfhost_lower_calls_1_exercise.sh and bench/selfhost_lower_call
 | 42 | A block call whose def returns void (`void` result): the hosted `codegen_call_with_block` has no value to return | call.cr:356 with `Phi` | Refused by name (`codegen_call_with_block`). A NoReturn block call is ported: the phi closes and an `unreachable` follows, as the hosted `Phi#close` (fixture `lowcall_block_return`) | None | S2c, the void result, with the declarations of void defs | none yet |
 | 43 | A `return` (or a value-carrying `break` or `next`) inside an inlined def or block whose call never returns: the hosted `Phi#add` of a NoReturn node emits `unreachable` and no branch (phi.cr `add`) | `phi.cr` `add`, `codegen_return_node` | PORTED in the lowering: `NoReturnPhi` (block.iyi) takes every value as `unreachable`, for a block call and a yield typed NoReturn. Not reached by a fixture: the analysis types `return 3` in `yield_then_return` as NoReturn, while the hosted call is Int32 (the merge of the body and the return value is dropped). Analysis owner: S1d2Bodies, which has the rule under review | `bench/fixtures/lowcallwait_block_return_def.iyi` (the hosted `__crystal_main` returns i32 for the same reason; the port returns void) |
 | 44 | A block call typed NoReturn passed as an argument of a parameter of another type: the hosted call converts the argument, the port refuses the conversion (`prepare_call_args`) | call.cr `prepare_call_args` | Refused by name in `call.iyi` (`lower_args`, restriction), and an argument that never returns ends the block so the call is not made (`codegen_call_node`, `codegen_lib_call`). Root cause is the analysis, not the conversion: `only { \|v\| break v }` is typed NoReturn by the port and Int32 by the hosted compiler, because the break's value is dropped from the call's type (S1d2Bodies, reported 2026-11-12) | `bench/fixtures/lowcallwait_block_break.iyi`, `bench/fixtures/lowcallwait_block_next.iyi` (`LibC.exit(only { \|v\| break v })`); the conditional forms `lowcall_block_break_if` and `lowcall_block_next_if` are active |
+
+| 45 | A module diamond (each level includes the previous level twice over through two paths) makes the ancestor, subtype, includer and instance-variable walks exponential in the hosted compiler: its walks re-ask per path (`subtypes`, `including_types`, `all_instance_vars` in `src/compiler/iyi/types.cr`) | `ModuleType#including_types` and the subtype/ancestor walks in `src/compiler/iyi/types.cr` | The port guards the same walks with seen-workers (and memoizes `all_instance_vars` per walk, keeping merge order), so a 36-level diamond builds in about a second where the hosted compiler does not finish a 14-level one in two minutes; outputs agree wherever the hosted compiler finishes (k=12: both print `2`) | the semantic walks in `semantic/top_level.iyi`, `semantic/new.iyi`, `types/filtering.iyi`, `semantic/main_visitor.iyi` | `bench/fixtures/pipeline_module_diamond.iyi` (pipeline gate section 4f4: run-equal at k=12 and a 24-vs-12 ratio bound) |
 
 Hosted rules the calls path follows that a reader might miss: a body that is a literal (nil, bool, number, char) is inlined at the call and no function is emitted, with the arguments still evaluated (`try_inline_call`, call.cr:561). The `lib` call is `declare` plus a C call, and a NoReturn call ends its block with `unreachable`; a function whose block already ends gets no return (`@builder.end`).
 
@@ -221,7 +223,7 @@ Two causes were recorded for the 14. The first stood; the second was narrower th
 | `selfhost_lower_calls_1_exercise`, `selfhost_lower_calls_2_exercise` | split not yet measured; original passed (a1e94f45d), not listed | A: proc-literal names, as in lower_core. Its first full run there then showed two gate faults: the four driver-assertion proofs named the driver's lines from before the spelling mode was added (wrong on every host), and the `call_expansion` provenance proof wants a stack frame a Windows panic does not print (host-limited, as on Linux) |
 | `selfhost_lower_closure_exercise` | passes (win-known), not listed | MSVC exception handlers, below: the `lower_defer_closure` module held the hosted catch slot, C++ type descriptors and `_CxxThrowException` that the port did not write. It is 7 of 7 with the module now; the mutation proofs of those pieces read an MSVC module in the lower_core gate, on every host. The `defer drops its personality` proof mutated the non-MSVC branch, so a Windows host proves the `__CxxFrameHandler3` one |
 | `selfhost_pipeline_exercise` | passes (win-known), not listed | Hosted empty-prelude builds that did not link under MSVC. Six fixtures declared and called `getpid` (LNK2019): on Windows they now take the process id from kernel32's `GetCurrentProcessId`, as the hosted runtime's `Process.pid` does, and the lowering tools read a fixture's `flag?` for the oracle's target so a Windows host still compares their darwin modules. `lowprim_float_to_int_checked` needed compiler-rt's `__fix*ti`: an MSVC target's conversion is the module's own `__iyi_fix*ti` now (SPEC III.9's compiler-rt row), held to compiler-rt's answers by section 2b |
-| `selfhost_semantic_inline_macros_exercise` | fails, listed | Every fixture is identical. 19 files measure above their plain rows on Windows and have `@windows` rows now. Five measure under them, because Windows' platform arms are other code: `command/daemon.iyi` 96 of 133, `src/iyi/thread.iyi` 88 of 93, `src/std/signal.iyi` 26 of 31, `src/std/system.iyi` 13 of 14, `src/std/term.iyi` 42 of 63. A row only rises, so the gate stays listed until those files agree as far on Windows |
+| `selfhost_semantic_inline_macros_exercise` | passes (tssh, train11), not listed | Every fixture is identical. Windows' platform arms are other code, so five files measure under their plain rows (`command/daemon.iyi` 96 of 133, `src/iyi/thread.iyi` 88 of 93, `src/std/signal.iyi` 26 of 31, `src/std/system.iyi` 13 of 14, `src/std/term.iyi` 42 of 63). Each has an `@windows` host row at what Windows measures, and the plain rows stay, because a row only rises |
 | `selfhost_lower_types_exercise`, `selfhost_stage_one_exercise`, `selfhost_lower_gc_barrier_exercise` | pass, never listed | Fixed before the list was written: a driver read a `D:/...` path as relative and prefixed the working directory a second time, and split IYI_PATH on `:` (the lower_types and inline_macros drivers now take semantic_declarations' `absolute_path?` and `;` split); pipeline's runner status file was written with a CR the shell kept; stage one's DLL floor refused the prelude's advapi32; the GC barrier gate required an llc no Windows LLVM ships (now host-limited) |
 
 #### MSVC exception handlers (ported)
@@ -308,6 +310,7 @@ show(arr[2])
 - The mechanism: `o` is typed GB (`case o when GB`; a module GB includes narrows it to `(GB(Int32)+ | GB(T))`), so `o.name` is looked up over `GB#including_types` (`call.cr` `lookup_matches_in(GenericType)`) and the call observes GB (`attach_subclass_observer`, one observed type per call). It is looked up again only when GB is notified, that is when GB itself gets a new instance (`types.cr` `GenericClassType#instantiate`). Making GD(Int32) notifies GD, GB(Int32) and Base, not GB, when GB(Int32) already exists. So the call has no arm for GD(Int32): hosted's dispatch reaches `unreachable` for it (what then runs depends on the block layout and platform: nothing on Linux here, where the loop continues past it, but a trap on darwin, so `pipeline_virtual_generic_union_virtual` picks GD(Int32) last, after the `oth`/`oth2` lines; `gd` for `o.class.cname`, a crash elsewhere), or, narrowed by a module, the arm on `GB(Int32)+` matches GD(Int32)'s type id and runs GB's def (`no k gb`, `pipeline_virtual_generic_module_narrow`).
 - The port refuses it: `not ported: the call name on GB, whose including type GD(Int32) is made after the call was typed and after the generic class hosted's lookup observes got its last instance (...)`. The port records when each generic instance is made and when its making is done (the program's type clock), and the late-subclass recalculation (`recalculate_subclass_call`, `generic_notice_missed`) refuses a call whose observed generic class got no instance after a type the call can meet was made.
 - When GB does get a new instance after GD(Int32) (GD(String) making GB(String), `pipeline_virtual_generic_two_instances`), hosted looks the call up again and dispatches every value right (`no k gd gd`); the port runs it equal. So does a call observing a non-generic class, which every instance made under it notifies (but not one made outside it: `o.is_a?(GB) || o.is_a?(Oth)` with `Oth2 < Oth` observes Oth, the last type its lookup attached to, and misses GD(Int32), `pipeline_virtual_generic_union_virtual`, refused): a plain late dispatch over Base+ meeting the same classes (`pipeline_virtual_late_generic_plain`, and Base#name's definition probe in the fixture above) prints `gd`, `sub`, and `o.is_a?(K) || o.is_a?(GD)` observes GD, which GD(Int32) notifies.
+- Widening by a later GB instance (`pipeline_virtual_late_generic_widen`, silent hunt co/w1, co/x6, co/x9): `show(o : Base)` narrows `o` to GB and types `o.name`/`o.class`/`o.v` by its definition probe while only Base exists; GB(Int32) is made after, then GD(String) (making GB(String)) and GB(Float64) each notify GB, so hosted re-looks the calls up over all of them and dispatches right. The port has no graph to re-type with, so `Compiler#compile` runs a refused program again from source with the instances it made made before the bodies pass (`semantic/late_instances.iyi`, preseeded in `type_bodies`): the calls are typed over every instance from the start and the program runs equal. A refusal a discovery run records as a missed notifier (above) stops the retry and stands, since preseeding would hide it.
 - Without a late subclass, `3.times { show(pick(i)) }` over Base, K and GD(Int32) (`pipeline_virtual_generic_pick`, silent hunt x7_l) is the same: `show` is typed before pick, as it is declared first, so hosted prints `no k` and the port refuses it. With GB(Int32) itself made in pick before GD(Int32) and no K, GB(Int32) is GB's new instance but GD(Int32) comes after it: hosted `no gb`, and the port refuses it too. Called only with concrete values (`show(K.new)`, `show(GD(Int32).new)`, `pipeline_virtual_generic_concrete_calls`), `show` over Base+ is typed only by its definition probe, which hosted never generates; each call has its own instance, so hosted prints `no k gd` and the port, which refuses only a site live code reaches, runs it equal.
 
 ### A private def's program instance has one name across files (a hosted bug; the port copies it)
@@ -359,7 +362,7 @@ end
 - `TopLevelVisitor#derive_named_tuple_name` still prints unquoted NamedTuple keys (hosted quotes a key that needs it).
   Unreachable today: the parser rejects the type syntax that names such a key.
 
-### Two calls that reach a private type's path and still build (the port accepts what hosted refuses; open)
+### Two calls that reach a private type's path and still build (closed by small-groups-2: both refuse as hosted does)
 
 Hosted raises `private constant A::Inn referenced` as soon as a call's restriction evaluates a path to a private type
 (restrictions.cr 923-975), and it does not try the next overload. The port does the same (`CallMatch.restriction_failure`,
@@ -393,4 +396,101 @@ end
 - g12, a generic restriction against a subclass of one of its instances: `CallMatch.evaluates_restriction?` answers
   true for a `Generic` only when the argument is itself an instance of that generic, where hosted's restrict walks the
   argument's parents to the instance (`MyArr < Array(Int32)`) and evaluates the type arguments there. Fix: answer true
-  when the argument or one of its ancestors is an instance of the written generic.
+  when hosted's restrict reaches the path: it evaluates the written type arguments left to right at each instance it
+  walks to and stops at the first mismatch, and its walk skips non-generic module parents, so an instance reached only
+  through one is never restricted against (`CallMatch.restrict_sim`, `generic_candidates`, semantic/match.iyi;
+  `bench/fixtures/pipeline_private_generic_prefix_mismatch.iyi`,
+  `bench/fixtures/pipeline_private_generic_nongeneric_module.iyi` build as hosted builds them).
+
+### Mutably closured variables: what stays refused, and the cost of typing them again
+
+The port types the reads hosted binds to a mutably closured variable's MetaVar with the union of its assignments by
+compiling the program again (`ClosuredHints`, `Compiler#compile`). Still open:
+
+- A `defer` cleanup's read is refused by name (`pipeline_closure_defer_flow_refused`): hosted types it from the
+  variable at the `defer` and the writes after it, leaving out a type overwritten before the `defer`. Port that flow
+  rule, proven against the defer-heavy random generator in `~/.cache/crev`, before typing such reads.
+- A def compiled for two argument lists shares one union across its instances, so one whose instances assign
+  different types is refused (`f(1)`, `f(1.5)`); key the union by instance.
+- A read in a user `yield` block typed before a write later in the same block widens the variable gets the narrow
+  type (`def m; yield 1; end; v0 = 1; v1 = 1; m { v0 = v1; v1 = 2.5 }; puts [v0].class`: hosted
+  `Array(Float64 | Int32)`, port `Array(Int32)`). No closure is involved; it predates this work.
+- `Compiler#closured_retry?` runs the closure analysis over every def that typed a proc literal or captured block,
+  about 5-10% of the compile time of a program that needs no second run; skip defs with no captured variable assigned
+  again.
+- A `{% puts %}` in the program prints once per run.
+
+### A generic class method's `super` is typed once, at the free variable (a hosted bug; the port matches it)
+
+`class B(T) < A(T)` with a class method that calls `super`, where A's class method mentions `T` in its body (here interpolating it): hosted types the super target once, during B(T)'s definition probe, with T free, and reuses that one instance for every B(Int32), B(String), ...
+
+```iyi
+class A(T)
+  def self.make
+    puts "A.make #{T}"
+    1
+  end
+end
+class B(T) < A(T)
+  def self.make
+    super + 1
+  end
+end
+puts B(Int32).make
+puts B(String).make
+```
+
+- Hosted prints `A.make T` twice: the shared free-T instance's interpolation reads the type variable's own name. The instance-method analogue (the same bodies as instance methods) prints `A Int32` / `A String` in both compilers, so the reuse is specific to a metaclass owner's super target keying.
+- The port currently matches hosted on this shape: at head `2fed51857` it prints `A.make T` twice as well, verified on this program and its variants in the super-generic review. The per-instance target instantiation (hosted types the target once at the free variable, not per instance) is a hosted keying detail, copied nowhere; no output is wrong and no divergence remains.
+- To fix in hosted first: key a super target reached from a metaclass owner by the call's instance (as an instance owner's super already is); the port would then need to follow. Until then this shape stays out of the built fixtures (no fixture asserts the hosted output).
+
+### Typed-bodies body mode: `sem_bodies_untyped_call_argument` (known loud gap)
+
+- Fixture `bench/fixtures/sem_bodies_untyped_call_argument.iyi`, reshaped at c6dc7cf5e so the
+  port refuses a call omitting a double-splat def's default (`seed(value = 7, **options)`
+  called bare), leaving `fresh` untyped at both `consume` sites — the shape the bodies_1
+  floor and the bodies_3 untyped-call proofs assert.
+- Measured typed-bodies counts at the reshape: entry 11/11 (floor rose 10/10 -> 11/11, new
+  parent class node), body 2/17 against the previous floor 11/27. The body fall is by design:
+  hosted's body oracle walks 17 reachable body nodes and types the `compute` bodies (it expands
+  the default), while the port refuses those bodies (`an argument was not typed: fresh`), so
+  its typed-body walk matches only 2. The refusal is loud (bodies_3 asserts it by name); the
+  body-mode divergence is recorded here and in the floor comment so the fall is tracked, not
+  silent. Closing it means porting default expansion for double-splat defs in `call_expansion`.
+### Double splat and named arguments (group R): what stays refused or differs
+
+`**opts`, `**nt` at a call, `**opts : T` and `**opts : **T`, parameters after a named splat, and `super` with named arguments are typed as hosted types them (bench/fixtures/pipeline_double_splat*.iyi, pipeline_named_super.iyi). What is left, by name:
+
+- `bench/std_reference_storage_exercise.iyi` forwards `*args, **opts` as hosted does, then stops at the `pre_initialize` primitive: "not ported: the pre_initialize primitive" (hosted main_visitor.cr `visit_pre_initialize`, codegen/primitives.cr `codegen_primitive_pre_initialize`).
+- `bench/std_named_tuple_exercise.iyi` types, then stops at `Symbol#to_s` (`symbol_to_s`, group P): its lowering is not on this line.
+- A named tuple type read as a value (`T.to_s` with `T` bound to `NamedTuple(a: Int32)`): the port used to type the path as the named tuple, not its metaclass, printing the bytes of a type id as its fields; it now lowers through the metaclass type id and prints `NamedTuple(a: Int32)` as hosted does (pipeline_named_tuple_type_path). A typing that ever produced the named tuple itself there is kept refused by name ("a named tuple type path is typed as the named tuple, not its metaclass" in codegen_path) rather than print those bytes; no tested shape reaches it. The free-variable, inherited and receiver reads in MainVisitor#visit(Path) now take type_node_metaclass(bound) as the module-instance reads do, so the typed pipeline types `T` bound to a named tuple (or tuple, or generic instance) as its metaclass there too.
+- A refusal's second line is not ported: hosted adds "Did you mean 'x'?" to "no parameter named 'c'" (call_error.cr:537-560). Every first line is.
+- Hosted refuses `@n = x` (and `@n = xs`, `@n = opts`) in an `initialize` whose parameter has no restriction or default, "can't infer the type of instance variable" (type_guess_visitor.cr:915-945); the port builds it (also on the train9 master). Found with the double splat probes, not caused by them.
+
+### Panic frame line: `std_unit_exercise` (corpus classification note, benign)
+
+- `bench/std_unit_exercise.iyi`'s `Unit#panic` check raises `a task of a Unit panicked, as it was meant
+  to` in a spawned task; the program catches it as `Panicked` and runs to the same four stdout lines and
+  exit 0 on both compilers. The single stderr line that differs is the panic frame's source line:
+  hosted prints the raise's line (`std_unit_exercise.iyi:148`), the port prints line 113, the line of the
+  preceding sibling def `parks`.
+- Verdict (T11Sweep `2127-std-std_unit_exercise`, SILENT-STDERR): the same panic, the same message, the
+  same stdout and exit code; only the frame-line attribution differs. Classify panic-frame line-only
+  stderr diffs of this shape as benign in corpus sweeps; no code change is made for it here. A sweep
+  reading a different message, stdout or exit code for the same program is a real divergence, not this row.
+
+### Super in a proc literal of a named-argument expansion (`m:k`)
+
+- Hosted `enclosing_def` (call.cr:1143-1146) inside a proc literal is the fun_literal_context: the def as
+  typed (main_visitor.cr:1457). A def with a named argument `k` is typed under its expansion name `m:k`
+  (default_arguments.cr:116, however the call supplied `k`), so a `super` in its proc looks up `m:k`, no
+  parent declares it, and the walk falls to Object: `undefined method 'm:k' for Object`. Outside a literal
+  the enclosing def is the written def (untyped_def, call.cr:702), so a direct `super` in such an expansion
+  looks up `m` and runs.
+- The port's `super_target_def` read `(current.origin || current).name` unconditionally (6f0831178),
+  which unwrapped the literal case to the written def and accepted `f = -> { super(a) }` in a
+  named-argument call (T11Sweep `3151-cfr-p_s23_named_args_block`: head printed 2911/3211 where hosted and
+  base refuse). It now reads the typed def's name inside a literal and the origin name outside one, as
+  `visit_previous_def` already did. Fixtures `bodies_super_proc_named_expansion` (refused by both, bodies_3
+  TYPECHECK_ROWS) and `bodies_super_proc_named_plain` (the same proc super in a def without a named
+  argument: built by both, prints 11), with a decisive mutation proof on the name line.

@@ -873,6 +873,16 @@ target_fixture_check() {
         echo "decisive: late virtual subclass assertion failed"
         return 1
       fi ;;
+    module_dispatch:*)
+      if grep -Fq 'wrong module dispatch' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: module includer dispatch assertion failed"
+        return 1
+      fi ;;
+    module_diamond:*)
+      if grep -Fq 'wrong module diamond' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
+        echo "decisive: module diamond dispatch assertion failed"
+        return 1
+      fi ;;
     folded_branch_value:*|folded_branch_store:*|folded_branch_paths:*)
       if grep -Fq 'wrong folded-branch' "$WORK/$stem.run.out" "$WORK/$stem.run.err"; then
         echo "decisive: folded branch assertion failed"
@@ -890,9 +900,111 @@ emptied_branch_check() { target_fixture_check "$1" pipeline_emptied_branch_call 
 trait_late_check() { target_fixture_check "$1" pipeline_trait_late_implementer trait_late "${2:-}" "${3:-}"; }
 virtual_late_check() { target_fixture_check "$1" pipeline_virtual_late_subclass virtual_late "${2:-}" "${3:-}"; }
 virtual_twice_check() { target_fixture_check "$1" pipeline_virtual_late_twice virtual_twice "${2:-}" "${3:-}"; }
+# The twice-met dedup is proven in keep-going (probe/table) mode: there the late-instance retry does not run
+# (Compiler#compile retries only a non-keep-going refusal), so counting the twice-met class as two defs stands
+# as the dispatch-on-argument refusal instead of being recovered by a preseeded retry in normal mode. The
+# baseline tool types both fixtures clean in this mode (its table counts are §6's).
+twice_met_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/twice_met_tool" || return 2
+  local rc=0
+  rm -f "$WORK/twice_met$EXE"
+  "$WORK/twice_met_tool$EXE" "$REPO_NATIVE/bench/fixtures/$1.iyi" -o "$WORK_NATIVE/twice_met$EXE" --pipeline typed --prelude --probe-phase --keep-going \
+    > "$WORK/twice_met.log" 2>&1 || rc=$?
+  if [ "$rc" -eq 1 ] && grep -Fq -- "$2" "$WORK/twice_met.log"; then
+    echo "decisive: the twice-met class is refused as dispatch on an argument in keep-going mode"
+    return 1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    echo "decisive: the mutant typed $1 clean in keep-going mode, with no dispatch refusal"
+    return 0
+  fi
+  cat "$WORK/twice_met.log"
+  return 2
+}
+module_dispatch_check() { target_fixture_check "$1" pipeline_module_dispatch module_dispatch "${2:-}" "${3:-}"; }
 virtual_twice_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/virtual_twice_tool" || return 2
   virtual_twice_check "$WORK/virtual_twice_tool$EXE" "${1:-}" "${2:-}"
+}
+module_dispatch_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/module_dispatch_tool" || return 2
+  module_dispatch_check "$WORK/module_dispatch_tool$EXE" "${1:-}" "${2:-}"
+}
+module_diamond_check() { target_fixture_check "$1" pipeline_module_diamond module_diamond "${2:-}" "${3:-}"; }
+# A diamond of modules (see pipeline_module_diamond): each level doubles the paths through the types, so a
+# walk with no visited set takes 2^k where the visited one takes the types. The check is a ratio, so it holds
+# on fast and slow hosts alike: a 24-level diamond must build within DIAMOND_RATIO times a 12-level one's
+# build. The builds' fixed cost (the tool over the prelude, about a second here) dominates both, so the
+# visited walks give about 1; a re-asking walk gives over 40 at these sizes (the abstract-def checker's 24
+# levels alone passed 90 s, one instance-variable table rebuild 50 s), and its larger run is stopped at the
+# bound rather than waited for: 1 when the bound is passed (decisive), 2 when a build fails.
+DIAMOND_SMALL=12
+DIAMOND_LARGE=24
+DIAMOND_RATIO=8
+DIAMOND_REPORT=""
+diamond_programs() {
+  local diam_k
+  for diam_k in "$DIAMOND_SMALL" "$DIAMOND_LARGE"; do
+    awk -v k="$diam_k" 'BEGIN {
+      print "module M0"; print "  abstract def say : Int32"; print "end"
+      for (i = 1; i <= k; i++) for (s = 0; s < 2; s++) {
+        print "module " (s == 0 ? "A" : "B") i
+        if (i == 1) print "  include M0"
+        else { print "  include A" i - 1; print "  include B" i - 1 }
+        print "end"
+      }
+      for (j = 1; j <= 4; j++) {
+        print "class Leaf" j; print "  include A" k; print "  include B" k
+        print "  def say : Int32"; print "    " j; print "  end"; print "end"
+      }
+      print "def run(m : M0)"; print "  m.say"; print "end"; print "puts run(Leaf2.new)"
+    }' > "$WORK_NATIVE/diamond$diam_k.iyi"
+  done
+}
+diamond_time() {
+  # diamond_time TOOL LEVELS DEADLINE: the tool's seconds building the LEVELS-level diamond; `timeout` past
+  # DEADLINE seconds, `fail` when the build fails.
+  "$PY" - "$(native_path "$1")" "$WORK_NATIVE/diamond$2.iyi" "$WORK_NATIVE/diamond$2$EXE" "$3" "$WORK_NATIVE/diamond$2.build.log" <<'PY'
+import subprocess
+import sys
+import time
+
+tool, program, exe, deadline, log = sys.argv[1:6]
+with open(log, 'wb') as out:
+    started = time.monotonic()
+    child = subprocess.Popen([tool, program, "-o", exe, "--pipeline", "typed", "--prelude"], stdout=out, stderr=subprocess.STDOUT)
+    try:
+        rc = child.wait(timeout=float(deadline))
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+        print('timeout')
+        sys.exit(0)
+    print('%.2f' % (time.monotonic() - started) if rc == 0 else 'fail')
+PY
+}
+diamond_ratio_check() {
+  local tool="$1" small large limit
+  diamond_programs
+  small="$(diamond_time "$tool" "$DIAMOND_SMALL" 900)"
+  case "$small" in
+    timeout|fail|'') echo "  $DIAMOND_SMALL-level diamond: $small"; cat "$WORK_NATIVE/diamond$DIAMOND_SMALL.build.log" 2>/dev/null; DIAMOND_REPORT="$DIAMOND_SMALL levels $small"; return 2 ;;
+  esac
+  limit="$(awk -v s="$small" -v r="$DIAMOND_RATIO" 'BEGIN { printf "%.2f", s * r }')"
+  large="$(diamond_time "$tool" "$DIAMOND_LARGE" "$limit")"
+  case "$large" in
+    timeout)
+      echo "decisive: $DIAMOND_LARGE-level diamond not built within ${DIAMOND_RATIO}x the ${small}s of $DIAMOND_SMALL levels"
+      DIAMOND_REPORT="$DIAMOND_SMALL levels ${small}s, $DIAMOND_LARGE levels not within ${limit}s"
+      return 1 ;;
+    fail|'') echo "  $DIAMOND_LARGE-level diamond: $large"; cat "$WORK_NATIVE/diamond$DIAMOND_LARGE.build.log" 2>/dev/null; DIAMOND_REPORT="$DIAMOND_SMALL levels ${small}s, $DIAMOND_LARGE levels $large"; return 2 ;;
+  esac
+  DIAMOND_REPORT="$DIAMOND_SMALL levels ${small}s, $DIAMOND_LARGE levels ${large}s (bound ${limit}s)"
+  return 0
+}
+module_diamond_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/module_diamond_tool" || return 2
+  diamond_ratio_check "$WORK/module_diamond_tool$EXE"
 }
 array_baseline=0
 virtual_baseline=0
@@ -900,6 +1012,8 @@ nested_baseline=0
 emptied_baseline=0
 trait_late_baseline=0
 virtual_late_baseline=0
+module_dispatch_baseline=0
+module_diamond_baseline=0
 
 if imported_array_check "$WORK/tool$EXE"; then
   array_baseline=1
@@ -978,12 +1092,48 @@ if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_twice.iyi" > "$
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/virtual_twice.hosted" "$WORK/virtual_twice.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a class met twice dispatches once, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
   prove_mutation "a class met twice with the same def is dispatch on an argument" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        next if known.object_id == arm.definition.object_id' '        next if false && known.object_id == arm.definition.object_id' -- virtual_twice_mutation_check \
-    src/compiler/semantic/main_visitor.iyi '^not ported: the call tag dispatched on an argument on Base\+, whose subclass Box\(Int8\)\+ is made after the call was typed \(hosted semantic/call\.cr Call#on_new_subclass\)$' || status=1
+    '        next if known.object_id == arm.definition.object_id' '        next if false && known.object_id == arm.definition.object_id' -- twice_met_mutation_check pipeline_virtual_late_twice \
+    'the call tag dispatched on an argument on Base+, whose subclass Box(Int8)+ is made after the call was typed' || status=1
 else
   echo "  FAIL: a late subclass's call that meets one class twice"
   echo "  hosted:"; cat "$WORK/virtual_twice.hosted" "$WORK/virtual_twice.hosted.err"
   [ -f "$WORK/virtual_twice.run.out" ] && { echo "  native:"; cat "$WORK/virtual_twice.run.out"; }
+  status=1
+fi
+echo "== 4f3. A call through a module-typed value dispatches over its includers"
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_dispatch.iyi" > "$WORK/module_dispatch.hosted" 2> "$WORK/module_dispatch.hosted.err" && module_dispatch_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/module_dispatch.hosted" "$WORK/module_dispatch.run.out"; }; then
+  module_dispatch_baseline=1
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each call through a module-typed value dispatches over its includers, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  prove_mutation "a call through a module-typed value keeps the includers it was first typed over" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    changed = true\n    while changed' \
+    $'    changed = false\n    while changed' -- module_dispatch_mutation_check \
+    src/compiler/lower/pending.iyi '^lower: visit\(a call to say through Speak whose targets miss its includer Box\(Int32\) \(hosted semantic\/call\.cr Call#on_new_subclass\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+else
+  echo "  FAIL: a call through a module-typed value whose includers grew after it was typed"
+  echo "  hosted:"; cat "$WORK/module_dispatch.hosted" "$WORK/module_dispatch.hosted.err"
+  [ -f "$WORK/module_dispatch.run.out" ] && { echo "  native:"; cat "$WORK/module_dispatch.run.out"; }
+  status=1
+fi
+echo "== 4f4. A diamond of modules over an abstract def builds in the sizes of the types, not the paths"
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_diamond.iyi" > "$WORK/module_diamond.hosted" 2> "$WORK/module_diamond.hosted.err" && module_diamond_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/module_diamond.hosted" "$WORK/module_diamond.run.out"; }; then
+  module_diamond_baseline=1
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  each leaf answers through the diamond, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  if diamond_ratio_check "$WORK/tool$EXE"; then
+    echo "  builds scale with the levels, not the paths: $DIAMOND_REPORT"
+  else
+    echo "  FAIL: a diamond build re-asks shared types per path ($DIAMOND_REPORT)"
+    status=1
+  fi
+  prove_mutation "the abstract-def subtype walk re-asks a shared subtype per path" "$REPO/src/compiler/semantic/abstract_def_checker.iyi" \
+    '      next if seen.includes?(subtype.object_id)' '      next if false && seen.includes?(subtype.object_id)' -- module_diamond_mutation_check || status=1
+  prove_mutation "a type's instance-variable table is rebuilt per path to it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    memo[object_id] = all_ivars' '    nil' -- module_diamond_mutation_check || status=1
+else
+  echo "  FAIL: a call through a diamond of modules over an abstract def"
+  echo "  hosted:"; cat "$WORK/module_diamond.hosted" "$WORK/module_diamond.hosted.err"
+  [ -f "$WORK/module_diamond.run.out" ] && { echo "  native:"; cat "$WORK/module_diamond.run.out"; }
   status=1
 fi
 echo "== 4f2. Folded branch values keep their joined type"
@@ -1510,15 +1660,30 @@ generic_missed_ok=1
 for pair in 'pipeline_virtual_late_generic_twice|no' 'pipeline_virtual_generic_pick|no\nk' 'pipeline_virtual_generic_module_narrow|no\nk\ngb' 'pipeline_virtual_generic_union_virtual|no\nk\noth\noth2'; do
   fixture=${pair%%|*} hosted_out=${pair#*|}
   "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err" || true
-  if [ "$(cat "$WORK/$fixture.hosted")" != "$(printf "$hosted_out")" ]; then
-    echo "  FAIL: hosted no longer misses GD(Int32) in $fixture; revisit the refusal (NEEDS.md)"
-    cat "$WORK/$fixture.hosted" "$WORK/$fixture.hosted.err"
-    status=1 generic_missed_ok=0
-  elif port_refuses_with "$WORK/tool$EXE" "$fixture" "$GENERIC_MISSED_REFUSAL"; then
-    echo "  $fixture refused by name, where hosted's dispatch has no arm for GD(Int32)"
-  else
-    echo "  FAIL: $fixture is not refused by name: $GENERIC_MISSED_REFUSAL"
-    status=1 generic_missed_ok=0
+  # Hosted's dispatch has no arm for the missed value (GD(Int32)): on Linux it falls through and prints the
+  # remaining values; on darwin the unreachable arm traps, so stdout is the expected output up to the missed
+  # value and the run dies by trap. Either proves the miss (printing `gd` there would fail both forms).
+  hosted_got="$(cat "$WORK/$fixture.hosted")"
+  hosted_want="$(printf "$hosted_out")"
+  hosted_missed=0
+  if [ "$hosted_got" != "$hosted_want" ]; then
+    case "$hosted_want" in
+      "$hosted_got"$'\n'*)
+        [ -n "$hosted_got" ] && grep -Eq 'TRAP|killed by signal' "$WORK/$fixture.hosted.err" && hosted_missed=1 ;;
+    esac
+    if [ "$hosted_missed" -eq 0 ]; then
+      echo "  FAIL: hosted no longer misses GD(Int32) in $fixture; revisit the refusal (NEEDS.md)"
+      cat "$WORK/$fixture.hosted" "$WORK/$fixture.hosted.err"
+      status=1 generic_missed_ok=0
+    fi
+  fi
+  if [ "$hosted_got" = "$hosted_want" ] || [ "$hosted_missed" -eq 1 ]; then
+    if port_refuses_with "$WORK/tool$EXE" "$fixture" "$GENERIC_MISSED_REFUSAL"; then
+      echo "  $fixture refused by name, where hosted's dispatch has no arm for GD(Int32)"
+    else
+      echo "  FAIL: $fixture is not refused by name: $GENERIC_MISSED_REFUSAL"
+      status=1 generic_missed_ok=0
+    fi
   fi
 done
 if [ "$generic_missed_ok" -eq 1 ]; then
@@ -1583,21 +1748,42 @@ fi
 # Base, hosted dispatches it right (`gd`, `sub`) and the port runs it equal. The mutation counts SubGB, met twice
 # with one def, as dispatch on an argument (train7's refusal of the shape).
 generic_plain_check() { target_fixture_check "$1" pipeline_virtual_late_generic_plain generic_plain "${2:-}" "${3:-}"; }
-generic_plain_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/generic_plain_tool" || return 2
-  generic_plain_check "$WORK/generic_plain_tool$EXE" "${1:-}" "${2:-}"
-}
 if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_plain.iyi" > "$WORK/generic_plain.hosted" 2> "$WORK/generic_plain.hosted.err" &&
    [ "$(cat "$WORK/generic_plain.hosted")" = "$(printf 'gd\nsub')" ] && generic_plain_check "$WORK/tool$EXE" &&
    { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_plain.hosted" "$WORK/generic_plain.run.out"; }; then
   if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a plain late dispatch next to a generic sibling runs, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
   prove_mutation "a plain late dispatch that meets a class twice is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        next if known.object_id == arm.definition.object_id' '        next if false && known.object_id == arm.definition.object_id' -- generic_plain_mutation_check \
-    src/compiler/semantic/main_visitor.iyi "^not ported: the call tag dispatched on an argument on Base\\+, whose subclass .* is made after the call was typed" || status=1
+    '        next if known.object_id == arm.definition.object_id' '        next if false && known.object_id == arm.definition.object_id' -- twice_met_mutation_check pipeline_virtual_late_generic_plain \
+    'the call tag dispatched on an argument on Base+, whose subclass GD(Int32) is made after the call was typed' || status=1
 else
   echo "  FAIL: a plain late dispatch next to a generic sibling instance"
   echo "  hosted:"; cat "$WORK/generic_plain.hosted" "$WORK/generic_plain.hosted.err"
   [ -f "$WORK/generic_plain.run.out" ] && { echo "  native:"; cat "$WORK/generic_plain.run.out"; }
+  status=1
+fi
+# A call narrowed to a generic class whose instances are made after its definition probe typed it, a new instance of
+# the generic class after each (pipeline_virtual_late_generic_widen): hosted re-looks it up each time
+# (Call#on_new_subclass) and the port's retry with the instances made first runs it equal. The mutation drops the
+# preseeding, and the widened call is refused again by name.
+generic_widen_check() { target_fixture_check "$1" pipeline_virtual_late_generic_widen generic_widen "${2:-}" "${3:-}"; }
+generic_widen_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/generic_widen_tool" || return 2
+  generic_widen_check "$WORK/generic_widen_tool$EXE" "${1:-}" "${2:-}"
+}
+# The last line is Class.crystal_type_id: its value differs by host (312 on Linux, 294 on darwin), so only the
+# lines above it are pinned; the run-equal comparison below holds the native run to this host's own value.
+if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_virtual_late_generic_widen.iyi" > "$WORK/generic_widen.hosted" 2> "$WORK/generic_widen.hosted.err" &&
+   [ "$(sed '$d' "$WORK/generic_widen.hosted")" = "$(printf 'no\nno\ngb\nGB(Int32)\nno\ngb\nGB(Int32)\ngd\nGD(String)\nno\ngb\nGB(Int32)\ngd\nGD(String)\ngb\nGB(Float64)')" ] &&
+   case "$(sed -n '$p' "$WORK/generic_widen.hosted")" in ''|*[!0-9]*) false ;; *) true ;; esac && generic_widen_check "$WORK/tool$EXE" &&
+   { [ "$CAN_RUN_MACHO" -eq 0 ] || cmp -s "$WORK/generic_widen.hosted" "$WORK/generic_widen.run.out"; }; then
+  if [ "$CAN_RUN_MACHO" -eq 1 ]; then echo "  a call narrowed to a generic class widens over instances made after it was typed, run-equal with hosted"; else echo "  hosted runs the program; native target emitted"; fi
+  prove_mutation "the generic instances a refused run found are not made before the bodies pass" "$REPO/src/compiler/lower/program.iyi" \
+    '  typed.visitor.preseed_late_instances(LateInstances.seed) unless LateInstances.seed.empty?' '  typed.visitor.preseed_late_instances([] of String) unless LateInstances.seed.empty?' -- generic_widen_mutation_check \
+    src/compiler/semantic/main_visitor.iyi "^not ported: the call class on .*changes type from GB\\(T\\)\\.class to Base\\+\\.class.*$" || status=1
+else
+  echo "  FAIL: a call narrowed to a generic class over instances made after it was typed"
+  echo "  hosted:"; cat "$WORK/generic_widen.hosted" "$WORK/generic_widen.hosted.err"
+  [ -f "$WORK/generic_widen.run.out" ] && { echo "  native:"; cat "$WORK/generic_widen.run.out"; }
   status=1
 fi
 prove_mutation "a typed block parameter the body never reads leaves its block untyped" \
@@ -1675,9 +1861,14 @@ prove_mutation "a yielded block's output is named as written, not by the free va
 
 echo "== 4i-d. Variables a proc literal or captured block captures and assigns again"
 # Hosted types every read of such a variable as the union of all its assignments (main_visitor.cr
-# check_mutably_closured); the port types reads by the flow. pipeline_closure_widen holds shapes where the two agree,
-# built by both; pipeline_closure_widen_refused writes a new type in a captured block, which hosted builds and the
-# port refuses by name instead of reading the closure's slot as the old type (it printed garbage before).
+# check_mutably_closured): the reads it binds to the variable's MetaVar, by the order it meets them. The port types
+# reads by the flow; the closure analysis records the reads hosted binds (ClosuredHints) and the program is compiled
+# again with them given the union. pipeline_closure_widen holds shapes where the flow already agrees, built by both;
+# pipeline_closure_reassigned and pipeline_closure_fold hold shapes where it does not (a proc or captured block writes
+# a new type, a write after the capture, a loop, a declared local, a path that leaves the variable unassigned, a
+# parameter, a virtual union, a fold of `(GMeta | Ty+ | Nil)` into `(Ty+ | Nil)`), built by both and run below.
+# pipeline_closure_widen_refused holds a read hosted leaves unbound (a block's write makes the variable mutably
+# closured and marks nothing), typed narrower than the closure's slot, which the port refuses by name.
 # pipeline_closure_widen also holds a union assigned one of its own members in a closure (refused while the port
 # compared an unmerged `((Int32 | Nil) | Int32)` with its reads), declared locals a proc writes (the proc wrote a
 # local of its own, and the program printed the first value), and `+=` in a proc literal (its body was never
@@ -1697,6 +1888,7 @@ else
   status=1
 fi
 CLOSURE_REFUSED="not ported: variable 'x' is captured by a proc literal or captured block and assigned again"
+CLOSURE_ANY="is captured by a proc literal or captured block and assigned again"
 if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_widen_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_widen_refused.iyi" > "$WORK/closure_widen_refused.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_closure_widen_refused"
@@ -1708,46 +1900,98 @@ else
   echo "  FAIL: the port did not refuse pipeline_closure_widen_refused"
   status=1
 fi
-# The closured variable's type folds its assignments as hosted's meta var does: `(GMeta | Ty+ | Nil)` assigned `nil`
-# is `(Ty+ | Nil)`. A variable an `if` kept at the unfolded union before the proc then has reads that differ from it,
-# and the port refuses by name; with the unfolded merge it matched them and printed `Box(GMeta | Ty+ | Nil)` where
-# hosted prints `Box(Ty | Nil)`.
-CLOSURE_FOLD_REFUSED="not ported: variable 'x' is captured by a proc literal or captured block and assigned again; hosted types every read of it as (Ty+ | Nil)"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_fold.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_fold.iyi" > "$WORK/closure_fold.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_fold"
-  cat "$WORK/closure_fold.hosted"
+# A `defer` cleanup's read is typed from the variable at the `defer` and the writes after it, not from every
+# assignment; pipeline_closure_defer_flow_refused overwrites a type before the `defer`, which the union would add, so
+# the port refuses it by name.
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_flow_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_flow_refused.iyi" > "$WORK/closure_defer_flow.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_defer_flow_refused"
+  cat "$WORK/closure_defer_flow.hosted"
   status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_fold "$CLOSURE_FOLD_REFUSED"; then
-  echo "  pipeline_closure_fold built by hosted, refused by native: $CLOSURE_FOLD_REFUSED"
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_flow_refused "$CLOSURE_ANY"; then
+  echo "  pipeline_closure_defer_flow_refused built by hosted, refused by native: $CLOSURE_ANY"
 else
-  echo "  FAIL: the port did not refuse pipeline_closure_fold"
+  echo "  FAIL: the port did not refuse pipeline_closure_defer_flow_refused"
   status=1
 fi
-prove_mutation "a closured variable's type is the unfolded merge of its assignments" \
+prove_mutation "a defer cleanup's read of a mutably closured variable is typed with every assignment" \
+  "$REPO/src/compiler/semantic/closures.iyi" '    return if binding.cleanup_read' '    return if false' -- \
+  refuses_with_mutation_check pipeline_closure_defer_flow_refused "$CLOSURE_ANY" || status=1
+# A yielded block that assigns from a variable it widens later in its body: the port types the body once per yield, so
+# the earlier read keeps the narrower type; pipeline_closure_block_stale_refused's `v0` stays refused by name.
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_block_stale_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_block_stale_refused.iyi" > "$WORK/closure_block_stale.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_block_stale_refused"
+  cat "$WORK/closure_block_stale.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_block_stale_refused "$CLOSURE_ANY"; then
+  echo "  pipeline_closure_block_stale_refused built by hosted, refused by native: $CLOSURE_ANY"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_block_stale_refused"
+  status=1
+fi
+prove_mutation "a yielded block's write from a read it later widens takes the union" \
+  "$REPO/src/compiler/semantic/closures.iyi" '    return if stale.nil?' '    return' -- \
+  refuses_with_mutation_check pipeline_closure_block_stale_refused "$CLOSURE_ANY" || status=1
+# A yielded block that reads a variable and then widens it, in a program typed again for a closured variable: the
+# port's read keeps the narrower type (also without a closure, NEEDS.md), so such a program stays refused by name.
+YIELD_WIDEN="not ported: a yielded block reads variable 'v2' and then assigns it a wider type"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_yield_widen_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_yield_widen_refused.iyi" > "$WORK/closure_yield_widen.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_yield_widen_refused"
+  cat "$WORK/closure_yield_widen.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_yield_widen_refused "$YIELD_WIDEN"; then
+  echo "  pipeline_closure_yield_widen_refused built by hosted, refused by native: $YIELD_WIDEN"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_yield_widen_refused"
+  status=1
+fi
+prove_mutation "a program typed again for closured reads builds a yielded block that widens what it read" \
+  "$REPO/src/compiler/semantic/closures.iyi" '    unless ClosuredHints.active.empty?' '    if false' -- \
+  refuses_with_mutation_check pipeline_closure_yield_widen_refused "$YIELD_WIDEN" || status=1
+prove_mutation "a block's write marks a closured variable as a closure's write does" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.assigned_types))' \
-  '          binding.variable.type = program.type_merge(binding.assigned_types)' -- \
-  refuses_with_mutation_check pipeline_closure_fold "$CLOSURE_FOLD_REFUSED" || status=1
-prove_mutation "a closured variable assigned a new type is lowered with its reads' flow types" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '        if binding.variable.mutably && @refusal.nil?' '        if false' -- \
+  '      if mine.node.node_id != theirs.node.node_id' '      if true' -- \
   refuses_with_mutation_check pipeline_closure_widen_refused "$CLOSURE_REFUSED" || status=1
 prove_mutation "a closured variable's reads are not recorded" "$REPO/src/compiler/semantic/closures.iyi" \
-  '      capture(node.name, false, @visitor.type_of?(node))' '      capture(node.name, false)' -- \
+  '      if binding = capture(node.name, false, read_type)' '      if binding = capture(node.name, false)' -- \
   refuses_with_mutation_check pipeline_closure_widen_refused "$CLOSURE_REFUSED" || status=1
 prove_mutation "a closured variable assigned before its capture is refused as if assigned after" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '        if binding.variable.mutably && @refusal.nil?' '        if @refusal.nil?' -- \
+  '        if binding.variable.mutably' '        if true' -- \
   builds_mutation_check pipeline_closure_widen "not ported: variable 's' is captured" || status=1
 prove_mutation "a closured variable's type is its last assignment, not the merge of all of them" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.assigned_types))' '          binding.variable.type = binding.assigned_types.last' -- \
+  '          binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.held_types(program)))' '          binding.variable.type = binding.assigned_types.last' -- \
   builds_mutation_check pipeline_closure_widen "not ported: variable 'z' is captured" || status=1
+prove_mutation "a closured variable's union is the unfolded merge of its assignments" \
+  "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '    merged = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, @types))' \
+  '    merged = program.type_merge(@types)' -- \
+  builds_mutation_check pipeline_closure_fold "$CLOSURE_ANY" || status=1
 prove_mutation "a declared local's closured type is its declared type, not the union of its values" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '      bind_local(variable.name, value_type, value_type || declared)' '      bind_local(variable.name, value_type, declared)' -- \
+  '      bind_local(variable, value_type, value_type || declared, true)' '      bind_local(variable, value_type, declared, true)' -- \
   builds_mutation_check pipeline_closure_declared "not ported: variable 'wide' is captured" || status=1
+# The reads hosted binds: the port types them with the union only when the closure analysis recorded them, the
+# program is compiled again for them, the walk follows hosted's yielded-block rule (assign_to_meta_var: a block's write
+# to a variable from outside it makes it mutably closured), and the union settles over every write, later ones too.
+prove_mutation "a recorded closured read keeps its flow type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return hints.read_type(key, flow, @program)' '      return nil' -- \
+  builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
+prove_mutation "a program with recorded closured reads is not compiled again" "$REPO/src/compiler/compiler.iyi" \
+  '  CLOSURED_RUNS = 8' '  CLOSURED_RUNS = 1' -- \
+  builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
+prove_mutation "a yielded block's write to a variable from outside it leaves it not mutably closured" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '          binding.h_mutably = true if home.node.node_id != @frame.node.node_id' '          binding.h_mutably = false' -- \
+  builds_mutation_check pipeline_closure_reassigned "not ported: variable 'b' $CLOSURE_ANY" || status=1
+prove_mutation "a closured read typed before a later write widens the union is not typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)' \
+  '        closured_widened = false' -- \
+  builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 # The port read a declared local a proc or a `defer` cleanup writes at its declared type; hosted's meta var holds the
 # values it is assigned, so `wide` and `three` of pipeline_closure_declared (and pipeline_closure_defer's
 # wide_declared and wide_three) read without the Nil (and Bool) their declarations allow.
@@ -1755,7 +1999,7 @@ READ_AT_DECLARED=$'        stored = decl_type if uses && uses.mutably\n        f
 prove_mutation "a declared local a later proc literal writes is read at its declared type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        flow = stored' "$READ_AT_DECLARED" -- \
-  builds_mutation_check pipeline_closure_declared "not ported: variable 'wide' is captured" || status=1
+  builds_mutation_check pipeline_closure_declared "$CLOSURE_ANY" || status=1
 prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
   '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
   builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
@@ -1846,8 +2090,22 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \
     $'    return true unless var_node.is_a?(Var) && false\n    variable = var_node.as(Var)' -- \
     closure_run_mutation_check pipeline_closure_widen || status=1
+  for fixture in pipeline_closure_reassigned pipeline_closure_fold; do
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
+      echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  # The union starts from the flow type of its reads: a parameter's type (it has no assignment) and a Nil where a read
+  # found the variable unassigned on a path (hosted nil_if_read). Without them, pipeline_closure_reassigned's
+  # parameter `x` is read as Nil alone.
+  prove_mutation "a closured read's flow type does not join the union" \
+    "$REPO/src/compiler/semantic/closured_hints.iyi" '    if seen = flow' '    if seen = nil.as(Type?)' -- \
+    builds_mutation_check pipeline_closure_reassigned "$CLOSURE_ANY" || status=1
 else
-  host_limited "selfhost_pipeline: pipeline_closure_widen's and pipeline_closure_declared's run checks need a host that runs the programs they build"
+  host_limited "selfhost_pipeline: the run checks of pipeline_closure_widen, pipeline_closure_declared, pipeline_closure_reassigned and pipeline_closure_fold need a host that runs the programs they build"
 fi
 
 # TypeNode#<, <=, >, >= and nilable? on a def's free variable, a generic owner's parameter, a path and `@type`
@@ -2460,6 +2718,29 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/lower/closure.iyi" \
     '  return st if primitive_kind(st) != "" && !low.typer.passed_indirectly?(st)' '  nil' -- \
     builds_mutation_check pipeline_nested_proc "closure over self of Int32" || status=1
+  # An enum, Nil and a Proc are not passed by value in hosted either, so a closure over their self stores and loads the
+  # value as for a primitive (hosted malloc_closure, codegen.cr:2661-2668; setup_closure_vars, fun.cr:945-946):
+  # pipeline_closure_self_enum (an enum and a flags enum, one literal inside another), _nil and _proc run as hosted's.
+  for cs in pipeline_closure_self_enum pipeline_closure_self_nil pipeline_closure_self_proc; do
+    if closure_run_check "$WORK/tool$EXE" "$cs"; then
+      echo "  $cs runs as hosted's: $(tr '\n' ' ' < "$WORK/$cs.runcheck.typed.out" | cut -c1-120)"
+    else
+      echo "  FAIL: $cs does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a closure over an enum's self stores its value" \
+    "$REPO/src/compiler/lower/closure.iyi" \
+    '  if (st.is_a?(EnumType) || st.is_a?(NilType)' '  if (false || st.is_a?(NilType)' -- \
+    builds_mutation_check pipeline_closure_self_enum "closure over self of Color" || status=1
+  prove_mutation "a closure over Nil's self stores its value" \
+    "$REPO/src/compiler/lower/closure.iyi" \
+    '|| st.is_a?(NilType) ||' '|| false ||' -- \
+    builds_mutation_check pipeline_closure_self_nil "closure over self of Nil" || status=1
+  prove_mutation "a closure over a proc's self stores its value" \
+    "$REPO/src/compiler/lower/closure.iyi" \
+    '|| st.is_a?(ProcInstanceType))' '|| false)' -- \
+    builds_mutation_check pipeline_closure_self_proc "closure over self of Proc(Int32)" || status=1
   # Without the parent the inner literal reaches no context holding the program's `x`.
   prove_mutation "a literal with locals of its own keeps its outer literal's context as parent" \
     "$REPO/src/compiler/lower/fun.iyi" \
@@ -2467,6 +2748,47 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_nested_proc "variable x is read before it is assigned" || status=1
 else
   host_limited "selfhost_pipeline: pipeline_nested_proc's run checks need a host that runs the programs it builds"
+fi
+# lower_decl_has_constant calls LibTop.__crystal_main, which the default prelude's program (`__iyi_main`) does not
+# define: the program is written for `--prelude empty`, and hosted's build of it under the iyi prelude crashes when
+# run. The port links libc for it and the linker refuses; the refusal names the undefined symbol (not the GNU-stack
+# warning ld prints first, which it once named instead), and the sentence names that symbol as the C name beyond
+# the subset, not the runtime's first undefined name, pthread_attr_init, which the subset defines.
+if [ "$CAN_RUN_ELF" -eq 1 ]; then
+  # port_link_refuses TOOL FIXTURE TEXT: 0 when TOOL, building FIXTURE for this host (no --probe-phase: the probe stops
+  # before the link), refuses it with TEXT; 1 when it builds it or refuses it otherwise.
+  port_link_refuses() {
+    local rc=0
+    rm -f "$WORK/$2.link$EXE"
+    "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/$2.link$EXE" --pipeline typed --prelude --target "$OWN_TARGET" \
+      > "$WORK/$2.link.log" 2>&1 || rc=$?
+    [ "$rc" -eq 1 ] && [ ! -e "$WORK/$2.link$EXE" ] && grep -Fq -- "$3" "$WORK/$2.link.log" && return 0
+    echo "decisive: $2 is not refused with: $3"
+    return 1
+  }
+  port_link_mutation_check() {
+    build_tool "$TOOL_SRC" "$WORK/port_link_tool" || return 2
+    port_link_refuses "$WORK/port_link_tool$EXE" "$@"
+  }
+  LINK_UNDEFINED="undefined reference to \`__crystal_main'"
+  LINK_CALLS="the program calls __crystal_main, which is not in the C subset"
+  for text in "$LINK_UNDEFINED" "$LINK_CALLS"; do
+    if port_link_refuses "$WORK/tool$EXE" lower_decl_has_constant "$text"; then
+      echo "  lower_decl_has_constant: the libc link refusal says: $text"
+    else
+      echo "  FAIL: lower_decl_has_constant is not refused with: $text"
+      cat "$WORK/lower_decl_has_constant.link.log"
+      status=1
+    fi
+  done
+  prove_mutation "a failed libc link names the linker's first line, a warning, not its error" \
+    "$REPO/src/compiler/native/link/libc_link.iyi" \
+    '    if line.includes?("undefined reference") ||' '    if false ||' -- \
+    port_link_mutation_check lower_decl_has_constant "$LINK_UNDEFINED" || status=1
+  prove_mutation "the name that sends a program to libc is the first undefined name, the runtime's pthread_attr_init" \
+    "$REPO/src/compiler/native/driver.iyi" \
+    '  names.each { |name| return name unless members.has_key?(name) }' '  names.each { |name| return name }' -- \
+    port_link_mutation_check lower_decl_has_constant "$LINK_CALLS" || status=1
 fi
 # A captured block whose output names a free variable no argument binds inside a nilable or generic output
 # (pipeline_block_free_nilable: `&block : Int32 -> R?` forall R, as std Mutex#wait_for and Iterator#compact_map
@@ -2508,7 +2830,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a proc argument is not restricted by a written proc type that names a free variable" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if node.is_a?(ProcNotation) && FreeBindings.mentions?(node, free)' '    if false' -- \
-    builds_mutation_check pipeline_block_free_nilable "undefined constant R" || status=1
+    builds_mutation_check pipeline_block_free_nilable "no overload matches 'Guard(Array(Int32))#held'" || status=1
   prove_mutation "a proc argument binds no free variable of a written proc type" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if node.is_a?(ProcNotation) && arg_type.is_a?(ProcInstanceType)' '    if false' -- \
@@ -2530,10 +2852,13 @@ else
   host_limited "selfhost_pipeline: pipeline_block_free_nilable's run checks need a host that runs the programs it builds"
 fi
 # A call that evaluates a private type's path in an overload's restriction (pipeline_private_restriction_refused) or in
-# a defaulted parameter's (pipeline_private_default_refused) is refused with hosted's sentence, although another
+# a defaulted parameter's (pipeline_private_default_refused), in a restricted splat's elements
+# (pipeline_private_splat_refused), or in a generic's arguments for a subclass of one of its instances
+# (pipeline_private_generic_parent_refused) is refused with hosted's sentence, although another
 # overload would match: hosted raises at the path (restrictions.cr 923-975), it does not try the next def.
 PRIVATE_RESTRICTION_REFUSAL="private constant Shelf::Inn referenced"
-for stem in pipeline_private_restriction_refused pipeline_private_default_refused; do
+for stem in pipeline_private_restriction_refused pipeline_private_default_refused pipeline_private_splat_refused \
+  pipeline_private_generic_parent_refused; do
   if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
      ! grep -Fq -- "$PRIVATE_RESTRICTION_REFUSAL" "$WORK/$stem.hosted.log"; then
     echo "  FAIL: hosted does not refuse $stem with: $PRIVATE_RESTRICTION_REFUSAL"
@@ -2546,17 +2871,50 @@ for stem in pipeline_private_restriction_refused pipeline_private_default_refuse
     status=1
   fi
 done
+# The converse: a private path hosted never evaluates does not refuse. Written type arguments are restricted left to
+# right and stop at the first mismatch (pipeline_private_generic_prefix_mismatch: `Hash(Int32, Shelf::Inn)` against
+# `Hash(String, Int32)`), and an instance reached only through a plain module is skipped (pipeline_private_generic_
+# nongeneric_module: `Gm(Shelf::Inn)` against a `Gm(Int32)` a plain module includes). Both build and print `U`.
+for stem in pipeline_private_generic_prefix_mismatch pipeline_private_generic_nongeneric_module; do
+  if ! "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1; then
+    echo "  FAIL: hosted did not build $stem"
+    cat "$WORK/$stem.hosted.log"
+    status=1
+  elif port_builds_fixture "$WORK/tool$EXE" "$stem" "$PRIVATE_RESTRICTION_REFUSAL"; then
+    echo "  $stem built by hosted and native, as hosted builds it"
+  else
+    echo "  FAIL: the port did not build $stem as hosted builds it"
+    status=1
+  fi
+done
 prove_mutation "a private path in an overload's restriction passes the call to the next overload" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          return Matches.new([] of Match, false, error) if attempt.hard' '          nil' -- \
   refuses_with_mutation_check pipeline_private_restriction_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a private path in a restricted splat's element restriction passes the call to the next overload" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '            return CallMatch.restriction_failure(ts, defining, owner, allowed_found.error.to_s, splat_restriction, element)' \
+  '            return MatchAttempt.failed(allowed_found.error.to_s)' -- \
+  refuses_with_mutation_check pipeline_private_splat_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a generic restriction's arguments are evaluated only for an instance of it, not for its subclass" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    CallMatch.generic_candidates(parent, base, seen, found)' '    nil' -- \
+  refuses_with_mutation_check pipeline_private_generic_parent_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a generic restriction's later private argument is evaluated after an earlier written argument mismatches" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    return ts.restrict(instance_type, resolved).nil? ? 0 : 1' '    1' -- \
+  builds_mutation_check pipeline_private_generic_prefix_mismatch "$PRIVATE_RESTRICTION_REFUSAL" || status=1
+prove_mutation "a generic instance reached through a plain module is restricted against" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '      next if parent.is_a?(NonGenericModuleType)' '      nil' -- \
+  builds_mutation_check pipeline_private_generic_nongeneric_module "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a defaulted parameter's restriction is not evaluated" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '        if (message = defaulted.error) && CallMatch.private_path_message?(message.to_s)' '        if (message = defaulted.error) && false' -- \
   refuses_with_mutation_check pipeline_private_default_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a generic restriction's private argument is evaluated for an argument that is no instance of it" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '      return false unless arg_type.is_a?(GenericInstanceType)' '      return true unless arg_type.is_a?(GenericInstanceType)' -- \
+  '      return CallMatch.restrict_sim(ts, defining, owner, arg_type.devirtualize, node.as(ASTNode)) != 0' '      return true' -- \
   builds_mutation_check pipeline_private_restriction_unprobed "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a metaclass restriction's private instance is evaluated for an argument that is no metaclass" \
   "$REPO/src/compiler/semantic/match.iyi" \
@@ -2567,6 +2925,162 @@ prove_mutation "a metaclass restriction's private instance is evaluated for an a
 BLOCK_UNMATCHED_REFUSAL="expected block to return Array(R) | ::Nil, not Int32"
 BLOCK_CONFLICT_REFUSAL="expected block to return Tuple(R, R) | ::Nil, not Tuple(Int32, String)"
 for pair in "pipeline_block_free_unmatched|$BLOCK_UNMATCHED_REFUSAL" "pipeline_block_free_conflict|$BLOCK_CONFLICT_REFUSAL"; do
+  stem=${pair%%|*}
+  refusal=${pair#*|}
+  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
+     ! grep -Fq -- "$refusal" "$WORK/$stem.hosted.log"; then
+    echo "  FAIL: hosted does not refuse $stem with: $refusal"
+    cat "$WORK/$stem.hosted.log"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$stem" "$refusal"; then
+    echo "  $stem refused by both: $refusal"
+  else
+    echo "  FAIL: $stem is not refused with hosted's sentence: $refusal"
+    status=1
+  fi
+done
+# Refusal group R, double splat: `**opts` collects the named arguments no parameter names into a named tuple, and `**nt`
+# at a call expands a named tuple into named arguments (hosted default_arguments.cr 111-141 and 212-224, call.cr 175-225,
+# method_lookup.cr 359-445). Parameters after a named splat, `super` with named arguments, and a splat expression that is
+# not a variable (evaluated once, hosted main_visitor.cr 1596-1603) go with it. The four run fixtures print as hosted's
+# build does; each mutation undoes one rule.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for ds in pipeline_double_splat pipeline_double_splat_restricted pipeline_named_super pipeline_splat_once pipeline_named_tuple_type_path; do
+    if closure_run_check "$WORK/tool$EXE" "$ds"; then
+      echo "  $ds runs as hosted's: $(tr '\n' ' ' < "$WORK/$ds.runcheck.typed.out" | cut -c1-120)"
+    else
+      echo "  FAIL: $ds does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a free variable bound to a named tuple is read as the named tuple, not its metaclass" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    meta = bound.is_a?(VirtualMetaclassType) ? bound.as(VirtualMetaclassType).metaclass.as(Type) : type_node_metaclass(bound)' \
+    $'    meta = bound.is_a?(VirtualMetaclassType) ? bound.as(VirtualMetaclassType).metaclass.as(Type) : nil' -- \
+    builds_mutation_check pipeline_named_tuple_type_path "a named tuple type path is typed as the named tuple, not its metaclass" || status=1
+  prove_mutation "a double splat takes the names a parameter claims too" \
+    "$REPO/src/compiler/semantic/default_arguments.iyi" \
+    $'Var.new(named_temps[named_i])) if param_index(rec_def, named.name) < 0' \
+    $'Var.new(named_temps[named_i])) if true' -- \
+    builds_mutation_check pipeline_double_splat "read before assignment to local variable" || status=1
+  prove_mutation "a double splat's named tuple is never assigned" \
+    "$REPO/src/compiler/semantic/default_arguments.iyi" \
+    $'      body << Assign.new(Var.new(dsplat.name).at(dsplat), NamedTupleLiteral.new(entries).at(dsplat)).at(dsplat)' \
+    $'      nil' -- \
+    builds_mutation_check pipeline_double_splat "read before assignment to local variable 'opts'" || status=1
+  prove_mutation "a def with a double splat is called as written, not expanded" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'elsif named || definition.splat_index || definition.double_splat || (node.args' \
+    $'elsif named || definition.splat_index || (node.args' -- \
+    builds_mutation_check pipeline_double_splat "read before assignment to local variable 'opts'" || status=1
+  prove_mutation "a named argument finds its parameter by the internal name" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'      return i if definition.args[i].external_name == name' \
+    $'      return i if definition.args[i].name == name' -- \
+    builds_mutation_check pipeline_double_splat "no overload matches 'external'" || status=1
+  prove_mutation "a double splat's entries are not the call's named arguments" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'      node.named_args = entries.empty? ? nil : entries' \
+    $'      nil' -- \
+    builds_mutation_check pipeline_double_splat "wrong number of arguments for 'with_positional'" || status=1
+  prove_mutation "a restricted double splat takes a named argument its restriction does not accept" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'              return MatchAttempt.none if restricted.nil?\n              value = restricted.as(Type)\n              exact = false if value != named_arg.type' \
+    $'              value = (restricted || value).as(Type)\n              exact = false if value != named_arg.type' -- \
+    closure_run_mutation_check pipeline_double_splat_restricted || status=1
+  prove_mutation "a restricted double splat takes a call with no named arguments" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'    return MatchAttempt.none if dsplat_restriction && !dsplat_collects && !found_unmatched' \
+    $'    nil' -- \
+    closure_run_mutation_check pipeline_double_splat_restricted || status=1
+  prove_mutation "a `**T` double splat takes any named tuple" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'      return MatchAttempt.none if collected_restricted.nil?' \
+    $'      collected_restricted = dsplat_tuple if collected_restricted.nil?' -- \
+    closure_run_mutation_check pipeline_double_splat_restricted || status=1
+  prove_mutation "a `**T` double splat binds no free variable before matching" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts)' \
+    $'        nil' -- \
+    builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
+  prove_mutation "a `**opts : T` double splat binds no free variable before matching" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'            elsif restriction = dsplat_restriction\n              unbound.clear\n              match_free.each { |name| unbound << name unless bound.has_key?(name) }\n              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)' \
+    $'            elsif restriction = dsplat_restriction\n              nil' -- \
+    builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
+  prove_mutation "a double splat's free variables are not bound in the body" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    $'    if !ts.nil? && !named.nil? && dsplat && dsplat.restriction' \
+    $'    if false && !ts.nil? && !named.nil? && dsplat && dsplat.restriction' -- \
+    builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
+  prove_mutation "a def's double splat is not read for the free variables of its body" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    if (definition.splat_index || definition.double_splat) && definition.free_vars' \
+    $'    if definition.splat_index && definition.free_vars' -- \
+    builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
+  prove_mutation "a named parameter binds no free variable of the class it constructs" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    $'    if !named.nil?\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' \
+    $'    if false\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' -- \
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'Box#initialize', v: Int32" || status=1
+  prove_mutation "overloads that differ in a double splat's restriction replace each other" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)' \
+    $'      nil' -- \
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'pick', a: Int32" || status=1
+  prove_mutation "a generic's new infers no type variables from named arguments" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    infer_class_vars = node.block_arg.nil?' \
+    $'    infer_class_vars = node.named_args.nil? && node.block_arg.nil?' -- \
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'NamedTuple.new'" || status=1
+  prove_mutation "Tuple.new infers its tuple" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    $'    return nil unless generic.splat_index.nil? || tuple' \
+    $'    return nil unless generic.splat_index.nil?' -- \
+    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'Tuple.new'" || status=1
+  prove_mutation "a macro's TypeNode has no keys" \
+    "$REPO/src/compiler/macros/methods.iyi" \
+    $'        if tn.sized && tn.name.starts_with?("NamedTuple(")' \
+    $'        if false' -- \
+    builds_mutation_check pipeline_double_splat_restricted "undefined method 'keys' for TypeNode" || status=1
+  prove_mutation "a splat expression that is not a variable is evaluated at each element" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'  def call_needs_splat_expansion?(node : Call) : Bool\n    node.args.each do |arg|' \
+    $'  def call_needs_splat_expansion?(node : Call) : Bool\n    return false if true\n    node.args.each do |arg|' -- \
+    closure_run_mutation_check pipeline_splat_once || status=1
+  prove_mutation "a super's named arguments take the overloads of every ancestor" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'        break if this_owner.nil? || found_owner.nil? || this_owner.object_id != found_owner.object_id' \
+    $'        nil' -- \
+    builds_mutation_check pipeline_named_super "super with named arguments that several overloads accept" || status=1
+  prove_mutation "a super in a def expanded for named arguments reads the expansion's name" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    current = current.origin || current unless current.nil? || @literal_def' \
+    $'    nil' -- \
+    builds_mutation_check pipeline_named_super "super with named arguments the parent's overloads do not match" || status=1
+else
+  host_limited "selfhost_pipeline: the double splat fixtures' run checks need a host that runs the programs it builds"
+fi
+# The refusals hosted gives a double splat or a named argument that matches nothing, in its sentence (call.cr 190-222,
+# call_error.cr 525-587 and 1003-1027 and 1879-1927).
+for pair in \
+  "pipeline_double_splat_not_tuple|argument to double splat must be a named tuple, not Int32" \
+  "pipeline_double_splat_union|double splatting a union (NamedTuple(a: Int32) | NamedTuple(b: Int32)) is not yet supported" \
+  "pipeline_double_splat_duplicate|duplicate key: a" \
+  "pipeline_named_missing|missing argument: b" \
+  "pipeline_named_extra|no parameter named 'c'" \
+  "pipeline_named_already|argument for parameter 'a' already specified" \
+  "pipeline_named_no_overload|no overload matches 'f', a: String" \
+  "pipeline_named_no_overload_splat|no overload matches 'f' with types , a: Int32, b: String" \
+  "pipeline_named_dsplat_covers|no overload matches 'f' with types , b: Int32" \
+  "pipeline_super_dsplat_empty|no overload matches 'P#m' with type" \
+  "pipeline_super_dsplat_empty_pos|wrong number of arguments for 'P#m' (given 0, expected 2)" \
+  "pipeline_super_dsplat_one_pos|wrong number of arguments for 'P#m' (given 1, expected 2)" \
+  "pipeline_dsplat_forall_mismatch|no overload matches 'f' with types Int32, a: Int32" \
+  "pipeline_super_named_extra|no parameter named 'z'" \
+  "pipeline_super_named_missing|missing argument: b" \
+  "pipeline_super_named_no_overload|no overload matches 'P#m' with types Int32, z: String" \
+  "pipeline_named_tail_missing|missing argument: k"; do
   stem=${pair%%|*}
   refusal=${pair#*|}
   if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
@@ -2603,6 +3117,130 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
 else
   host_limited "selfhost_pipeline: pipeline_generic_narrow_class's run check needs a host that runs the program it builds"
 fi
+# The std exercises' typing long tail (std_file_utils, std_tar, std_zip, std_xml, std_netip, std_steppable,
+# std_random): a path through an imported alias, `super` in a named-argument expansion, a constant calling its
+# owner's class method, a tuple unpacked across a block's parameters, a named argument by its external name, `T`
+# and `N` inside StaticArray(T, N)'s methods, an annotation named through an import, and a top-level macro expansion
+# read in its own file. pipeline_std_tail runs as hosted's; each mutation undoes one rule.
+# pipeline_static_array_size_refused: a free variable at a StaticArray's size is refused by name, never matched by
+# a later overload.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for st in pipeline_std_tail pipeline_macro_site_file; do
+    if closure_run_check "$WORK/tool$EXE" "$st"; then
+      echo "  $st runs as hosted's: $(tr '\n' ' ' < "$WORK/$st.runcheck.typed.out")"
+    else
+      echo "  FAIL: $st does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a later path item is looked up in an alias's target" \
+    "$REPO/src/compiler/types/lookup.iyi" \
+    '      if owner.is_a?(AliasType)' '      if false' -- \
+    builds_mutation_check pipeline_std_tail "undefined constant File::Info" || status=1
+  prove_mutation "super in a default-argument expansion looks up the written def's name" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    current = current.origin || current unless current.nil? || @literal_def' \
+    $'    nil' -- \
+    builds_mutation_check pipeline_std_tail "super with named arguments the parent's overloads do not match" || status=1
+  prove_mutation "a receiverless call with no scope is on the current type's metaclass" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      rec_type = @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)' \
+    '      rec_type = @scope || @current_type' -- \
+    builds_mutation_check pipeline_std_tail "undefined method 'twice'" || status=1
+  prove_mutation "one tuple yielded to several block parameters is typed unpacked" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if yielded.size == 1 && !node.exps[0].is_a?(Splat)' '      if false' -- \
+    builds_mutation_check pipeline_std_tail "expected argument #1 to 'Array(UInt8)#+'" || status=1
+  prove_mutation "one tuple yielded to several block parameters is lowered unpacked" \
+    "$REPO/src/compiler/lower/block.iyi" \
+    '  if exp_types.size == 1 && (unpacked = exp_types[0]).is_a?(TupleInstanceType) && block.args.size > 1' \
+    '  if false && (unpacked = exp_types[0]).is_a?(TupleInstanceType)' -- \
+    closure_run_mutation_check pipeline_std_tail || status=1
+  prove_mutation "a named argument names its parameter by the external name" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '      return i if definition.args[i].external_name == name' '      return i if definition.args[i].name == name' -- \
+    builds_mutation_check pipeline_std_tail "no overload matches 'span'" || status=1
+  prove_mutation "N inside StaticArray's methods is its size" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if generic_vars.size == 2 && node.names[0] == generic_vars[1]' '      if false' -- \
+    builds_mutation_check pipeline_std_tail "not N" || status=1
+  prove_mutation "T inside StaticArray's methods is its element type" \
+    "$REPO/src/compiler/types/types.iyi" \
+    '      bound[generic.as(GenericClassType).type_vars[0]] = @element_type' '      nil' -- \
+    builds_mutation_check pipeline_std_tail "T, not Int32" || status=1
+  prove_mutation "a StaticArray restriction matches its size" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    if false' -- \
+    builds_mutation_check pipeline_std_tail "no overload matches 'StaticArray(Int32, 4)#tag'" || status=1
+  prove_mutation "a written StaticArray(T, N) is the receiver's instance" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    return nil unless instance.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    return nil' -- \
+    builds_mutation_check pipeline_std_tail "StaticArray(Int32, N)" || status=1
+  prove_mutation "a bare Flags in an annotation is the program's annotation" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if !path.global && path.names.size == 1 && (path.names[0] == "Primitive" || path.names[0] == "Flags")' \
+    '    if false' -- \
+    builds_mutation_check pipeline_std_tail "Flags is not an annotation" || status=1
+  prove_mutation "an annotation named through an import's alias is the annotation" \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    found = @program.remove_alias(found) if found.is_a?(AliasType)' '    nil' -- \
+    builds_mutation_check pipeline_std_tail "Experimental is not an annotation" || status=1
+  prove_mutation "a top-level macro expansion is read in its site's file" \
+    "$REPO/src/compiler/semantic/inline_macros.iyi" \
+    '      parse_file = at.filename' '      parse_file = ""' -- \
+    builds_mutation_check pipeline_macro_site_file "undefined constant Signal::TERM" || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_std_tail's run checks need a host that runs the programs it builds"
+fi
+STATIC_SIZE_REFUSED="not ported: a free variable for the size of StaticArray (hosted binds M to a number)"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_static_array_size_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_static_array_size_refused.iyi" > "$WORK/static_array_size_refused.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_static_array_size_refused"
+  cat "$WORK/static_array_size_refused.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_static_array_size_refused "$STATIC_SIZE_REFUSED"; then
+  echo "  pipeline_static_array_size_refused built by hosted, refused by native: $STATIC_SIZE_REFUSED"
+else
+  echo "  FAIL: the port did not refuse pipeline_static_array_size_refused"
+  status=1
+fi
+prove_mutation "a free StaticArray size refuses the call, not just its def" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '  def self.refused(message : String) : MatchAttempt
+    MatchAttempt.new(nil, message, true)' '  def self.refused(message : String) : MatchAttempt
+    MatchAttempt.new(nil, message, false)' -- \
+  refuses_with_mutation_check pipeline_static_array_size_refused "$STATIC_SIZE_REFUSED" || status=1
+# The same refusal for the other spellings of the restriction: a global path, nested in a generic argument, a
+# union member, through an alias, and nested past the old walk depth. Each is built by hosted and refused by
+# the port with the same sentence.
+for kin in pipeline_static_array_size_refused_global pipeline_static_array_size_refused_nested \
+           pipeline_static_array_size_refused_union pipeline_static_array_size_refused_alias \
+           pipeline_static_array_size_refused_deep; do
+  if ! "$IYI" build -o "$WORK_NATIVE/$kin.hosted$EXE" \
+       "$REPO_NATIVE/bench/fixtures/$kin.iyi" > "$WORK/$kin.hosted" 2>&1; then
+    echo "  FAIL: hosted did not build $kin"
+    cat "$WORK/$kin.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$kin" "$STATIC_SIZE_REFUSED"; then
+    echo "  $kin built by hosted, refused by native: $STATIC_SIZE_REFUSED"
+  else
+    echo "  FAIL: the port did not refuse $kin"
+    status=1
+  fi
+  prove_mutation "a free StaticArray size refuses $kin, not just its def" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    '  def self.refused(message : String) : MatchAttempt
+    MatchAttempt.new(nil, message, true)' '  def self.refused(message : String) : MatchAttempt
+    MatchAttempt.new(nil, message, false)' -- \
+    refuses_with_mutation_check "$kin" "$STATIC_SIZE_REFUSED" || status=1
+done
+# The deep spelling's refusal comes from the walk reaching the StaticArray: lowering the written-nesting
+# budget back under the fixture's nesting (and reporting exhaustion as no-hit, the old silent shape) builds
+# the fixture and lets the Object overload answer, so the mutation is decisive for the depth, not just the guard.
+prove_mutation "a lowered nesting budget leaves a deeply nested free size to the Object overload" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    return "" if depth > 512 || alias_depth > 128' '    return nil if depth > 4 || alias_depth > 128' -- \
+  refuses_with_mutation_check pipeline_static_array_size_refused_deep "$STATIC_SIZE_REFUSED" || status=1
 
 # `pb(i).as?(GB)` (2274-co-v2d): hosted answers a NilableType's static not-nil id and skips the following
 # `class` puts for non-nil values; the port's dispatch over the including union matched no arm for that id
@@ -2622,6 +3260,75 @@ prove_mutation "crystal_type_id on a nilable generic class is a silent divergenc
   "$REPO/src/compiler/lower/call.iyi" \
   '    if inner.is_a?(GenericClassType) || inner.is_a?(UnionType)' '    if false' -- \
   refuses_with_mutation_check pipeline_generic_narrow_type_id "$NARROW_TYPE_ID_REFUSAL" || status=1
+# A named tuple type read as a value (`T.to_s` with `T` bound to a named tuple, pipeline_named_tuple_type_path) prints
+# the type's name, as hosted's does (the run check above); the codegen_path refusal guards a typing that would print
+# a type id's fields instead, and no tested shape reaches it. The mutation above undoes the free-variable metaclass
+# read in MainVisitor#visit(Path), and the typed pipeline then refuses the fixture with that sentence.
+prove_mutation "a call that leaves one parameter out is not told which" \
+  "$REPO/src/compiler/semantic/call_error.iyi" \
+  $'    if defs.size == 1 && (named || defs[0].splat_index)' \
+  $'    if false' -- \
+  refuses_with_mutation_check pipeline_named_missing "missing argument: b" || status=1
+prove_mutation "a named argument for a parameter the positional ones fill is not told so" \
+  "$REPO/src/compiler/semantic/call_error.iyi" \
+  $'            already << entry.name if found < given' \
+  $'            nil' -- \
+  refuses_with_mutation_check pipeline_named_already "argument for parameter 'a' already specified" || status=1
+prove_mutation "a named argument no parameter takes is not told so" \
+  "$REPO/src/compiler/semantic/call_error.iyi" \
+  $'          elsif d.double_splat.nil?\n            extra << entry.name' \
+  $'          elsif false\n            extra << entry.name' -- \
+  refuses_with_mutation_check pipeline_named_extra "no parameter named 'c'" || status=1
+prove_mutation "a parameter after a splat is missing from a call that gives the splat's arguments" \
+  "$REPO/src/compiler/semantic/call_error.iyi" \
+  $'    covered[splat.as(Int32)] = true if splat && given > splat.as(Int32)' \
+  $'    nil' -- \
+  refuses_with_mutation_check pipeline_named_tail_missing "missing argument: k" || status=1
+prove_mutation "the named arguments of a no-overload error are not named" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    named_list.each { |entry| text = text + ", #{entry.name}: #{entry.type.to_s}" }\n    text' \
+  $'    text' -- \
+  refuses_with_mutation_check pipeline_named_no_overload_splat "no overload matches 'f' with types , a: Int32, b: String" || status=1
+prove_mutation "a double splat is not a written argument in a no-overload error" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    written = !arg_types_strs.empty? || @double_splat_calls.includes?(call_node.object_id)' \
+  $'    written = !arg_types_strs.empty?' -- \
+  refuses_with_mutation_check pipeline_named_no_overload_splat "no overload matches 'f' with types , a: Int32, b: String" || status=1
+prove_mutation "a double splat counts as no written argument for the missing ones" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'@written_arg_counts[call_node.object_id]? || args.size)' \
+  $'args.size)' -- \
+  refuses_with_mutation_check pipeline_named_dsplat_covers "no overload matches 'f' with types , b: Int32" || status=1
+prove_mutation "an empty double splat forwarded by super takes the pinned path, past the needs-one rule" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if node.named_args || @double_splat_calls.includes?(node.object_id)\n      return super_named_target(node, scope.as(Type), candidates, lookup_in)' \
+  $'    if node.named_args\n      return super_named_target(node, scope.as(Type), candidates, lookup_in)' -- \
+  refuses_with_mutation_check pipeline_super_dsplat_empty "no overload matches 'P#m' with type" || status=1
+prove_mutation "an empty double splat forwarded by super into a positional-only parent takes the no-overload sentence" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if (raw_named.nil? || raw_named.empty?)' \
+  $'    if (raw_named.nil? || raw_named.empty?) && !@double_splat_calls.includes?(node.object_id)' -- \
+  refuses_with_mutation_check pipeline_super_dsplat_empty_pos "wrong number of arguments for 'P#m' (given 0, expected 2)" || status=1
+prove_mutation "a forall def's free variables are read as undefined constants in its error" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'if (free_names = d.free_vars) && FreeBindings.mentions?(r, free_names)' \
+  $'if (free_names = d.free_vars) && false' -- \
+  refuses_with_mutation_check pipeline_dsplat_forall_mismatch "no overload matches 'f' with types Int32, a: Int32" || status=1
+prove_mutation "a super no parent overload accepts is not told its named reason" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      return "#{reason}\\n\\n#{overloads_str}"' \
+  $'      return "not ported: super with named arguments the parent\'s overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)"' -- \
+  refuses_with_mutation_check pipeline_super_named_extra "no parameter named 'z'" || status=1
+prove_mutation "a super no parent overload accepts is not told it matches nothing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    "#{no_overload_head(node, method_disp, arg_types_strs)}\\n\\n#{overloads_str}"' \
+  $'    "not ported: super with named arguments the parent\'s overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)"' -- \
+  refuses_with_mutation_check pipeline_super_named_no_overload "no overload matches 'P#m' with types Int32, z: String" || status=1
+prove_mutation "the overload listing omits a def's double splat" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      args_strs << entry' \
+  $'      nil' -- \
+  refuses_with_mutation_check pipeline_super_named_no_overload "P#m(a : Int32, **o : Int32)" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,
@@ -3113,10 +3820,12 @@ fi
 # virtual struct field (pipeline_union_storage_dispatch) and mutating calls on a struct field read through parentheses,
 # `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro expansion, a yielding block call or a getter
 # dispatched over a union of owners (pipeline_receiver_address), and the same through a with-yield scope or a macro
-# call (pipeline_with_receiver_address). Each prints what hosted's prints; its header says why.
+# call (pipeline_with_receiver_address), and structs stored into a union that holds a virtual struct, with methods and
+# fields of the abstract struct used through a virtual struct (pipeline_virtual_struct_union). Each prints what hosted's
+# prints; its header says why.
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -3543,9 +4252,29 @@ if [ "$decl_baseline" -eq 1 ]; then
   # instance adds its arm; a metaclass id is stored into a union (`Int32 | Kid.class`). A restriction `Named(T)` with a
   # free T is met through a type's parents (restrictions.cr 1006-1013), T bound to the ancestor instance's argument.
   # (The merge of the narrowed value's classes into Base+.class is held by lower_core_1's function check.)
+  # Proven in keep-going mode, like the twice-met dedup above: in normal mode the merged receiver still
+  # dispatches `nm` right for every live value (the mutant exits 74, as the baseline does), but the probe
+  # that types the call over Base records undefined method 'nm' for Base, which keep-going stands as a refusal.
+  union_merge_mutation_check() {
+    build_tool "$TOOL_SRC" "$WORK/union_merge_tool" || return 2
+    local rc=0
+    rm -f "$WORK/union_merge$EXE"
+    "$WORK/union_merge_tool$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_module_late_instance.iyi" -o "$WORK_NATIVE/union_merge$EXE" ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} \
+      --pipeline typed --probe-phase --keep-going > "$WORK/union_merge.log" 2>&1 || rc=$?
+    if [ "$rc" -eq 1 ] && grep -Fq "undefined method 'nm' for Base" "$WORK/union_merge.log"; then
+      echo "decisive: the merged receiver refuses nm in keep-going mode"
+      return 1
+    fi
+    if [ "$rc" -eq 0 ]; then
+      echo "decisive: the mutant typed pipeline_generic_module_late_instance clean in keep-going mode"
+      return 0
+    fi
+    cat "$WORK/union_merge.log"
+    return 2
+  }
   prove_mutation "a call on a narrowed union holding a generic class merges its members into Base+" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    TypeIntersect.union_or_nil(@program, members).as(Type)' '    @program.type_merge(members)' \
-    -- decl_mutation pipeline_generic_module_late_instance 74 || status=1
+    -- union_merge_mutation_check || status=1
   # A generic restriction's free variables bind as hosted's restrict walk binds them (restrictions.cr Type#restrict
   # (Generic), UnionType#restrict, VirtualType#restrict): parameters left to right, a union's first member that meets
   # it, the parents in order with non-generic modules left out, the written generic told by its full name; a virtual
@@ -3879,6 +4608,22 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      receiver = lower_receiver(low, node, passed_by_value?(runtime_type))' \
     '      receiver = lower_receiver(low, node)' \
     -- prelude_mutation pipeline_union_storage_dispatch || status=1
+  # A struct, a union of structs or a virtual struct stored in a union that holds `SB+` is one of its members, as hosted
+  # stores it (the struct's own type id and bytes); a method of the abstract struct takes the union's address as its
+  # self and reads its fields from the union's value area. Refused as a non-member, or taking the union by value, or
+  # reading a field at the type id word, the port refuses or prints what hosted does not.
+  prove_mutation "a struct under a virtual struct union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
+    '  return false unless member.is_a?(VirtualType) && member.struct?' '  return false' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
+  prove_mutation "a virtual struct inside a union is refused under its base" "$REPO/src/compiler/lower/cast.iyi" \
+    '  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type' '  value = value_type' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
+  prove_mutation "a virtual struct's method takes its self by value" "$REPO/src/compiler/lower/instance_var.iyi" \
+    '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType) || s.is_a?(VirtualType)' '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType)' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
+  prove_mutation "a virtual struct's field is read at the union's type id" "$REPO/src/compiler/lower/instance_var.iyi" \
+    '      if actual.is_a?(UnionType)' '      if false' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
   # A struct field read through parentheses, `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro
   # expansion, a yielding block call (its `return` and `next` too) or a getter dispatched over a union of owners is the
   # receiver's storage, as hosted passes the address through: each `bump` changes the field. Lowered as a value, the

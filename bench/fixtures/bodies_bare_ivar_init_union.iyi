@@ -1,0 +1,18 @@
+# An `initialize(@b : Box | Nil)` argument with a bare generic as a union member refuses with
+# hosted's "can't use Box(T) in unions yet".
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  def initialize(@b : Box | Nil)
+  end
+
+  def talk : String
+    "ok"
+  end
+end
+
+puts Holder.new(Box(Int32).new).talk

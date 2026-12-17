@@ -533,6 +533,18 @@ for err_fixture in "$REPO"/bench/fixtures/sem_err_*.iyi; do
 done
 echo "  Parity summary: $matched_err_count/$total_err_count error fixtures rejected with identical errors"
 
+# An `initialize`, or a value in the body, of an included module (also a generic one's instance) initializes the
+# variable a class declares: hosted accepts ivarinit_valid_ancestors.iyi, so the port must.
+ivarinit_hosted_err=$("$WORK/dump_hosted$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_ancestors.iyi" --expr 2>&1 | grep "^ERROR:" | head -1)
+"$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_ancestors.iyi" --expr > "$WORK/ivarinit_valid.out" 2>&1
+ivarinit_port_rc=$?
+if [ -z "$ivarinit_hosted_err" ] && [ "$ivarinit_port_rc" -eq 0 ]; then
+  echo "  bench/fixtures/ivarinit_valid_ancestors.iyi: accepted, as hosted accepts it"
+else
+  echo "  bench/fixtures/ivarinit_valid_ancestors.iyi: NOT ACCEPTED AS HOSTED ACCEPTS IT (hosted: ${ivarinit_hosted_err:-accepts}; port exit $ivarinit_port_rc: $(grep 'iyi: panic:' "$WORK/ivarinit_valid.out" | head -1))"
+  status=1
+fi
+
 # Hosted check_automatic_cast turns a symbol written to a local of an enum type into the member; the port does not,
 # and refuses by name rather than with the mismatch text hosted never gives.
 SYMBOL_ENUM_REFUSAL="a symbol literal written to a local of type Color is autocast to its enum member by hosted check_automatic_cast, not ported"
@@ -681,6 +693,25 @@ check_err_text_diverge() {
   [ "$actual" = "$expected" ] && return 0
   echo "decisive: ${1%.iyi}: refused with \"${actual:-nothing (accepted)}\", expected \"$expected\""
   return 1
+}
+
+# ivarinit_valid_ancestors.iyi is valid for hosted, so a mutant that refuses it with the uninitialized-variable
+# sentence is caught (returns 1).
+check_ivarinit_valid_refused() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-valid$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local actual
+  "$WORK/mut-valid$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_ancestors.iyi" --expr > "$WORK/mut-valid.out" 2>&1
+  actual=$(grep "iyi: panic:" "$WORK/mut-valid.out" | head -1 | sed 's/.*iyi: panic: //')
+  case "$actual" in
+    "instance variable '@"*"' of "*" was not initialized directly in all of the 'initialize' methods, rendering it nilable. Indirect initialization is not supported.")
+      echo "decisive: ivarinit_valid_ancestors: refused with \"$actual\", which hosted accepts"
+      return 1
+      ;;
+  esac
+  return 0
 }
 
 check_declaration_order_diverge() {
@@ -1393,6 +1424,121 @@ prove_mutation "a declared class variable takes its ancestor's wider type" "$REP
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# sem_err_ivar_uninitialized_*: an explicit `@x : T` whose T is not nilable, in a class no `initialize` of its own or of
+# an ancestor assigns and nothing in a body does, is refused as hosted's declare_meta_type_var (check_nilable),
+# "was not initialized directly in all of the 'initialize' methods".
+prove_mutation "an explicit instance variable no initialize assigns is accepted" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  check_uninitialized_explicit(owners, pending_by_owner)" \
+  "  nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_ivar_uninitialized_module: a module's declaration is checked in each class that includes it.
+prove_mutation "a module's explicit instance variable is not checked in the classes that include it" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      check_declared_initialized(owners, including, name, copy)" \
+  "      nil" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_ivar_uninitialized_transitive: through the modules that include it, too.
+prove_mutation "a module's explicit instance variable reaches only the classes that include it directly" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      check_declared_initialized(owners, including, name, copy)" \
+  "      check_declared_initialized(owners, including, name, copy) if including.owner.is_a?(ClassType)" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_err_ivar_uninitialized_generic_module: the instance of a generic module an includer names is the one it includes.
+prove_mutation "the includers of a generic module are not checked" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      next unless holder.object_id == og.owner.object_id" \
+  "      next unless parent.object_id == og.owner.object_id" \
+  -- check_expr_outputs_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the uninitialized instance variable refusal words hosted's sentence otherwise" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "rendering it nilable. Indirect initialization is not supported." \
+  "rendering it nilable." \
+  -- check_err_text_diverge sem_err_ivar_uninitialized_struct || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# The refusals are made in the order hosted reaches them: modules first, then by depth, then by name, and before the
+# class variable check.
+prove_mutation "owners of one depth are declared in the order of the file, not of their names" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      a_name < b_name ? -1 : (b_name < a_name ? 1 : 0)" \
+  "        0" \
+  -- check_err_text_diverge sem_err_ivar_uninitialized_order_name || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module's copy is declared with the classes, not before them" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    if a_depth != b_depth" \
+  "    if false" \
+  -- check_err_text_diverge sem_err_ivar_uninitialized_order_module || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the class variable check comes before the declarations of instance variables" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  compute_all_nonnil(owners, pending_by_owner)" \
+  "  check_class_var_conflicts(program, owners)
+  compute_all_nonnil(owners, pending_by_owner)" \
+  -- check_err_text_diverge sem_err_ivar_uninitialized_before_cvar || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# sem_ivar_explicit_initialized: what hosted's nilable_instance_var? lets through.
+UNINITIALIZED_IVAR_REFUSAL="^instance variable '@[a-z]+' of [A-Za-z]+ was not initialized directly in all of the 'initialize' methods, rendering it nilable\. Indirect initialization is not supported\.\$"
+prove_mutation "an explicit instance variable of a nilable type is refused as uninitialized" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    return nil if type.nilable?" \
+  "    nil" \
+  -- check_decl_outputs_diverge src/compiler/semantic/instance_vars.iyi "$UNINITIALIZED_IVAR_REFUSAL" || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a module's own declaration is refused as uninitialized" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  class_like = og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)" \
+  "  class_like = true" \
+  -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# ivarinit_valid_ancestors: the ancestors hosted reaches, an included module (a generic one's instance too) before the
+# superclass, give a class its `initialize` and its body values, and its first ancestor's non-nilable names.
+prove_mutation "an initialize of an included module is not seen by the class that includes it" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "        return inherited.init_infos" \
+  "        return nil" \
+  -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a generic module an ancestor is included as is not read as its generic" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    if holder.is_a?(GenericInstanceType)" \
+  "    if false && holder.is_a?(GenericInstanceType)" \
+  -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a value an included module's body gives the variable does not initialize it" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    ancestor_holders(t.as(ModuleType), [] of ModuleType).each do |holder|" \
+  "    ([] of ModuleType).each do |holder|" \
+  -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a class takes no non-nilable names from its first ancestor" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    holders = ancestor_holders(og.owner, [] of ModuleType)" \
+  "    holders = [] of ModuleType" \
+  -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a generic module's variable keeps the module's type in the including class" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "        copy = TypeQueries.replace_type_parameters(type, instance.type_vars)" \
+  "        copy = type" \
+  -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an owner whose initializers are macro defs is not assumed to assign everything" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "    og.macro_def = infos.all? { |info| info.macro_def }" \
+  "    og.macro_def = false" \
+  -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation_all "the body of a class or module that is one inline macro site loses its expansion" "$REPO/src/compiler/semantic/top_level.iyi" \
+  "      body = Expressions.new([body] of ASTNode)" \
+  "      nil" \
+  -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "recursive struct check cycle detection is bypassed" "$SEM_REC" \
   "if target.full_name == current.full_name" \
   "if false && target.full_name == current.full_name" \
@@ -1726,8 +1872,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # An included module is among the ancestors a path macro is found in (sem_err_included_path_macro,
 # pathmacro_included_in_def): looked up only through superclasses, `Host.mm` names no macro.
 prove_mutation "a path macro is not looked up in included modules" "$SEM" \
-  "        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call)" \
-  "        found = parent.is_a?(ClassType) ? parent.as(ModuleType).lookup_path_macro_in_scope?(call) : nil" \
+  "        found = parent.as(ModuleType).lookup_path_macro_in_scope?(call, seen)" \
+  "        found = parent.is_a?(ClassType) ? parent.as(ModuleType).lookup_path_macro_in_scope?(call, seen) : nil" \
   -- check_path_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1962,7 +2108,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A settled pass that took an instance typed for an earlier entry, after its clone was typed for another, is typed
 # again with fresh clones (sem_expr_declared_variant: `h`'s yield and the block's `r` are (Int32 | String | Nil)).
 prove_mutation "a settled pass keeps an instance whose clone holds another typing's types" "$SEM_MAIN" \
-  "        retype_stale = !widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark" \
+  "        retype_stale = !widened && !closured_widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark" \
   "        retype_stale = false" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

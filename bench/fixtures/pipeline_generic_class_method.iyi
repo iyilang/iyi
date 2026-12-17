@@ -6,12 +6,15 @@
 # --- 01
 class Box01(T)
   getter v : T
+
   def initialize(@v : T)
   end
+
   def self.twice(v : T)
     new(v)
   end
 end
+
 puts Box01.twice(1).v
 puts typeof(Box01.twice("a"))
 
@@ -21,6 +24,7 @@ class Box02(T)
     T.to_s
   end
 end
+
 puts Box02.tname(1)
 puts Box02.tname("s")
 
@@ -30,30 +34,37 @@ class Box03(T)
     self.to_s
   end
 end
+
 puts Box03.me(1)
 
 # --- 05
 class Pair05(A, B)
   getter a : A
   getter b : B
+
   def initialize(@a : A, @b : B)
   end
+
   def self.of(a : A, b : B)
     new(a, b)
   end
 end
+
 p = Pair05.of(1, "x")
 puts p.a, p.b, typeof(p)
 
 # --- 06
 class Box06(T)
   getter v : T
+
   def initialize(@v : T)
   end
+
   def self.build(n : Int32, &block : Int32 -> T)
     new(yield n)
   end
 end
+
 puts Box06.build(3) { |i| i.to_s }.v
 
 # --- 07
@@ -62,21 +73,26 @@ class Box07(T)
     sizeof(T)
   end
 end
+
 puts Box07.sz(1)
 puts Box07.sz(1_i64)
 
 # --- 08
 class Box08(T)
   getter v : T
+
   def initialize(@v : T)
   end
+
   def self.twice(v : T)
     new(v)
   end
+
   def self.thrice(v : T)
     twice(v)
   end
 end
+
 puts Box08.thrice(1).v
 
 # --- 09
@@ -85,6 +101,7 @@ class Box09(T)
     a
   end
 end
+
 puts Box09.pick(1, 2)
 puts Box09.pick("a", "b")
 
@@ -94,6 +111,7 @@ class Box12(T)
     3
   end
 end
+
 puts Box12.count
 
 # --- 14
@@ -101,10 +119,12 @@ class Box14(T)
   def self.f(x : T) : String
     "T"
   end
+
   def self.f(x : String) : String
     "S"
   end
 end
+
 puts Box14.f("s")
 puts Box14.f(1)
 
@@ -114,32 +134,40 @@ class Box15(T)
     yield a
   end
 end
+
 puts Box15.each_pair(2) { |x| x.to_s * 2 }
 
 # --- 16
 class Box16(T)
   getter v : T
+
   def initialize(@v : T)
   end
+
   def self.twice(v : T)
     new(v)
   end
+
   def self.unwrap(b : Box16(T)) : T
     b.v
   end
 end
+
 puts Box16.unwrap(Box16.twice(5))
 puts Box16.unwrap(Box16(String).new("s"))
 
 # --- 17
 struct Box17(T)
   getter v : T
+
   def initialize(@v : T)
   end
+
   def self.twice(v : T)
     new(v)
   end
 end
+
 puts Box17.twice(1.5).v
 
 # --- 18
@@ -150,23 +178,29 @@ module M18
     end
   end
 end
+
 puts M18::Box18.tname(:a)
 
 # --- 19
 class Box19(T)
   getter v : T
+
   def initialize(@v : T)
   end
+
   def self.a(v : T)
     self.new(v)
   end
+
   def self.b(v : T)
     Box19.new(v)
   end
+
   def self.c(v : T)
     Box19(T).new(v)
   end
 end
+
 puts Box19.a(1).v, Box19.b("x").v, Box19.c(2.5).v
 
 # --- 20
@@ -175,6 +209,7 @@ class Box20(T)
     Array(T).new(n, v)
   end
 end
+
 puts Box20.rep(1, 3)
 puts Box20.rep("a", 2)
 
@@ -184,16 +219,19 @@ class Box22(T)
     n == 0 ? 0 : down(v, n - 1) + 1
   end
 end
+
 puts Box22.down(1, 4)
 puts Box22.down("a", 2)
 
 # --- 23
 class Box23(T)
   @@count = 0
+
   def self.bump(v : T) : Int32
     @@count += 1
   end
 end
+
 puts Box23.bump(1)
 puts Box23.bump("a")
 puts Box23.bump(2)
@@ -204,6 +242,7 @@ class Box24(T)
     {{ T.stringify }}
   end
 end
+
 puts Box24.m(1)
 
 # --- 25
@@ -212,6 +251,7 @@ class Box25(T)
     v
   end
 end
+
 puts typeof(Box25.twice(1))
 puts Box25.twice(1).class
 x = Box25.twice("s")
@@ -223,6 +263,7 @@ class Box26(T)
     b
   end
 end
+
 puts Box26.pick(1)
 puts Box26.pick(1, 2)
 
@@ -232,6 +273,7 @@ class Box27(T)
     v
   end
 end
+
 puts Box27.nilable(1).inspect
 puts Box27.nilable(nil).inspect
 
@@ -241,5 +283,6 @@ class Box28(T)
     v.is_a?(Int32) ? 1 : 2
   end
 end
+
 puts Box28.sz(1)
 puts Box28.sz("s")

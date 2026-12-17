@@ -20,7 +20,11 @@ puts one { |a, b| b.foo }
 puts one { |a, b| a + 1 }
 puts one { |a, b| b + 1 }
 puts one { |a, b| puts b; 1 }
-puts one { |a, b| if a > 0; b; else; 1; end }
+puts one { |a, b| if a > 0
+  b
+else
+  1
+end }
 puts one { |a, b| next b }
 puts one { |a, b| y = b; 1 }
 puts one { |a, b| [b]; 1 }

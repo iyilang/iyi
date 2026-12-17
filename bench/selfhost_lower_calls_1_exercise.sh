@@ -1407,8 +1407,8 @@ fi
 prove_mutation "an uninstantiated generic constructor loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
   '  if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_def?(low, owner, node)' '  if false' -- generic_gap_check || status=1
 prove_mutation "a constructor through the bare generic name is taken for one the class writes" "$REPO/src/compiler/lower/call.iyi" \
-  '  own = meta.defs["new"]?' '  return true
-  own = meta.defs["new"]?' -- generic_gap_check || status=1
+  '  own = meta.defs[node.name]?' '  return true
+  own = meta.defs[node.name]?' -- generic_gap_check || status=1
 prove_mutation "the generated new a generic class copies from its superclass is taken for one it writes" "$REPO/src/compiler/lower/call.iyi" \
   '      return !low.analysed.program.generated_new?(d) if dl' '      return true if dl' -- generic_gap_check || status=1
 # A receiverless generated `new` in a class method of the bare generic class (lowcall_generic_bare_implicit_new, and
@@ -1427,7 +1427,7 @@ prove_mutation "a receiverless generated new in a bare generic class method is n
 # path is the plain metaclass, so hosted passes no self and names the def after the bare class. A written `self.new`
 # is typed on the bare class, so the receiverless `pick(v)` in its body passes no self either.
 prove_mutation "a new on the bare generic path passes the inferred instance's metaclass as self" "$REPO/src/compiler/lower/call.iyi" \
-  '  return nil unless node.name == "new" && obj.is_a?(Path)' '  return nil' -- lower_calls_check || status=1
+  '  return nil unless obj.is_a?(Path)' '  return nil' -- lower_calls_check || status=1
 prove_mutation "a new on the bare generic path is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
   '        name_owner = bare' '        name_owner = nil' -- lower_calls_check || status=1
 prove_mutation "a written self.new on the bare generic path is lowered in the inferred instance" "$REPO/src/compiler/lower/call.iyi" \

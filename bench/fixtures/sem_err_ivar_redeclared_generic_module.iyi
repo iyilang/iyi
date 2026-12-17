@@ -1,0 +1,10 @@
+# A generic module's declaration is the class's copy at the include's arguments: `T?` is `Int32?` here.
+module Slot(T)
+  @value : T?
+end
+
+class Cell
+  include Slot(Int32)
+
+  @value : Int32
+end

@@ -64,6 +64,8 @@ pub class MacroInterpreter
   property skipped : Bool
   property free_bindings : Hash(String, MacroFreeBinding)
   property type_facts : MacroTypeFacts? = nil
+  # Whether this expands a `{% %}` written in place (hosted: not `in_macro`), not a call of a macro def.
+  property inline_site : Bool = false
   # Whether the program's types table has a name (`@top_level.has_constant?`). Nil
   # when the embedder knows no program; `@top_level` is then a bare MacroId.
   property top_level_names : Proc(String, Bool)? = nil
@@ -1490,6 +1492,12 @@ pub class MacroInterpreter
 
     if node.is_a?(MacroLiteral)
       ml = node.as(MacroLiteral)
+      # Hosted visit(MacroLiteral): the text of an inline macro written in a file knows the line it was written on.
+      if @inline_site
+        if at = ml.location
+          @str.add_mark(LocMark.origin(@str.bytesize, at.line_number)) unless at.macro_expansion
+        end
+      end
       @str << ml.value
       @last = Nop.new
       return @last

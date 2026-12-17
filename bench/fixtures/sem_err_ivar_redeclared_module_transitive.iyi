@@ -1,0 +1,14 @@
+# The copy is the class's through the modules that include the declaring one, too.
+module Inner
+  @value : Int32?
+end
+
+module Outer
+  include Inner
+end
+
+class Cell
+  include Outer
+
+  @value : Int32
+end

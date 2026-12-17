@@ -5,7 +5,7 @@ import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, Ch
 import compiler/syntax/ast::{AlignOf, And, Case, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody}
+import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody}
 import compiler/semantic/top_level::{InstanceVarInitializer, MetaclassType, PendingIvar, UnionType}
 import compiler/semantic/call_error::{CallError}
 import compiler/syntax/ast::{VisibilityModifier}
@@ -14,7 +14,7 @@ import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/match::{CallSignature, Match}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/types/lookup::{LookupError}
-import compiler/types/types::{GenericInstanceType, NamedArgumentType, TypeQueries}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedArgumentType, TypeQueries}
 
 # Instance variables typed only by assignment, as the hosted front end declares
 # them in its type declaration processor (`type_guess_visitor.cr` guesses each
@@ -709,8 +709,12 @@ def owner_for(owners : OwnerTable, owner : Type) : OwnerGuesses?
   owners.find(owner)
 end
 
-# Superclasses between `t` and the root, not counting `t`.
+# Superclasses between `t` and the root, not counting `t`. A generic instance has its generic's depth (hosted
+# ClassType#depth), so a class written under `< Box(Int32)` comes after Box.
 def class_depth(t : Type) : Int32
+  if base = t.generic_base
+    return class_depth(base)
+  end
   if t.is_a?(ClassType)
     if sc = t.as(ClassType).superclass
       return 1 + class_depth(sc)
@@ -1028,10 +1032,23 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     owners.each do |og|
       next unless class_depth(og.owner) == depth
       owned = pending_by_owner[og.owner.full_name]? || [] of PendingIvar
+      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)
       [true, false].each do |explicit_pass|
         owned.each do |pi|
           next unless pi.explicit == explicit_pass
-          next if og.owner.lookup_instance_var?(pi.name)
+          if explicit_pass && (og.owner.is_a?(NonGenericModuleType) || og.owner.is_a?(GenericModuleType))
+            if extender = extending_type(owners, og.owner, [] of ModuleType)
+              raise "can't declare instance variables in #{og.owner} because #{extender} extends it"
+            end
+          end
+          inherited : MetaTypeVar? = nil
+          if found = og.owner.lookup_instance_var?(pi.name)
+            own_class = og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
+            # Hosted hands a module's declaration to each type that includes it, as that type's own copy, which an
+            # explicit declaration of the class replaces (and checks, below); one a superclass holds is compared.
+            next unless explicit_pass && own_class
+            inherited = found if !includes_declaration?(og.owner, pi.name) || superclass_holds?(og.owner, pi.name)
+          end
           if imports = pi.imports
             program.current_imports = imports
           else
@@ -1046,6 +1063,10 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
             else
               arg_type = program.declared_ivar_type(pi.restriction, pi.owner, pi.virtual)
             end
+          end
+          if supervar = inherited
+            check_redeclared(og.owner, pi.name, supervar, arg_type)
+            next
           end
           mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer)
           mv.owner = pi.owner
@@ -1131,6 +1152,90 @@ def check_declared_initialized(owners : OwnerTable, og : OwnerGuesses, name : St
     end
   end
   nil
+end
+
+# Hosted find_extending_type: the type that extends *mod*, or extends a module that includes it (an `extend` makes the
+# metaclass an includer; a module that includes *mod* is asked in turn). The types are the ones with a body.
+def extending_type(owners : OwnerTable, mod : ModuleType, seen : Array(ModuleType)) : Type?
+  return nil if seen.any? { |known| known.object_id == mod.object_id }
+  seen << mod
+  owners.each do |og|
+    candidate = og.owner
+    if meta = candidate.metaclass?
+      return candidate if holds_parent?(meta.as(ModuleType), mod)
+    end
+    if (candidate.is_a?(NonGenericModuleType) || candidate.is_a?(GenericModuleType)) && holds_parent?(candidate, mod)
+      if found = extending_type(owners, candidate, seen)
+        return found
+      end
+    end
+  end
+  nil
+end
+
+# Whether *type* lists *mod* among its parents, directly or as a generic instance of it.
+def holds_parent?(type : ModuleType, mod : ModuleType) : Bool
+  type.parents.any? do |parent|
+    holder = parent
+    if parent.is_a?(GenericInstanceType)
+      holder = parent.as(GenericInstanceType).generic_type
+    end
+    holder.object_id == mod.object_id
+  end
+end
+
+# Whether a module *type* includes (at any depth) declares *name*: hosted gives the includer a copy of it as its own.
+def includes_declaration?(type : ModuleType, name : String) : Bool
+  type.parents.each do |parent|
+    next if parent.is_a?(ClassType) || parent.is_a?(GenericClassInstanceType)
+    vars = parent.is_a?(ModuleType) ? parent.as(ModuleType).all_instance_vars : parent.all_instance_vars?
+    return true if vars && vars.has_key?(name)
+  end
+  false
+end
+
+# Whether a superclass of *owner* holds *name*: it declares it, or a module it includes does.
+def superclass_holds?(owner : ModuleType, name : String) : Bool
+  current = owner.is_a?(ClassType) ? owner.as(ClassType).superclass : nil
+  while holder = current
+    break unless holder.is_a?(ModuleType)
+    holds = holder.as(ModuleType)
+    return true if holds.instance_vars.has_key?(name) || includes_declaration?(holds, name)
+    current = holds.is_a?(ClassType) ? holds.as(ClassType).superclass : nil
+  end
+  false
+end
+
+# Hosted hands each variable a module declares to the class that includes it, where a superclass that holds the name
+# already has it: the copy is accepted only with the same type, as a redeclaration is. The copy comes before the class's
+# own declaration of the name, which is compared after it (`check_redeclared`). Generic modules are not read: their copy takes the include's
+# arguments.
+def check_module_copies(owner : ModuleType) : Nil
+  owner.parents.each do |parent|
+    next unless parent.is_a?(NonGenericModuleType)
+    parent.as(NonGenericModuleType).all_instance_vars.each do |name, copy|
+      next unless superclass_holds?(owner, name)
+      if (above = owner.as(ClassType).superclass) && (existing = above.lookup_instance_var?(name))
+        check_redeclared(owner, name, existing, copy.type)
+      end
+    end
+  end
+  nil
+end
+
+# Hosted process_owner_instance_var_declaration: *owner* declares *name* as *declared* while a superclass already holds
+# it, which is accepted only for the same type. The superclass is the nearest one that holds the variable itself, or
+# through a module it includes (that includer's copy).
+def check_redeclared(owner : ModuleType, name : String, existing : MetaTypeVar, declared : Type) : Nil
+  return nil if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s
+  holder = owner.as(ClassType).superclass
+  while current = holder
+    break unless current.is_a?(ModuleType)
+    holds = current.as(ModuleType)
+    break if holds.instance_vars.has_key?(name) || includes_declaration?(holds, name)
+    holder = holds.is_a?(ClassType) ? holds.as(ClassType).superclass : nil
+  end
+  raise "instance variable '#{name}' of #{holder || owner}, with #{owner} < #{holder || owner}, is already declared as #{existing.type} (trying to re-declare it in #{owner} as #{declared})"
 end
 
 def raise_not_initialized_directly(owner : ModuleType, name : String) : Nil

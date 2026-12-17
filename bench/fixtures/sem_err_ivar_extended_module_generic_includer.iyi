@@ -1,0 +1,13 @@
+# A module that is not generic, included by a generic module a class extends: hosted does not list the generic module
+# among the includers of the module, so it hands the declaration on to it and refuses it there, naming it.
+module Slot
+  @value : Int32?
+end
+
+module Wrapper(T)
+  include Slot
+end
+
+class Cell
+  extend Wrapper(Int32)
+end

@@ -1529,21 +1529,71 @@ prove_mutation "a superclass holds the variable its included modules declare" "$
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module a class extends may declare instance variables" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      return candidate if holds_parent?(meta.as(ModuleType), mod)" \
-  "      nil" \
+  "        return includer.as(MetaclassType).instance_type" \
+  "        nil" \
   -- check_err_text_diverge sem_err_ivar_extended_module || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module included by a module a class extends may declare instance variables" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      if found = extending_type(owners, candidate, seen)" \
-  "      if found = (false ? extending_type(owners, candidate, seen) : nil)" \
+  "        if found = extending_type(owners, includer.as(NonGenericModuleType), seen)" \
+  "        if found = (false ? extending_type(owners, includer.as(NonGenericModuleType), seen) : nil)" \
   -- check_err_text_diverge sem_err_ivar_extended_module_transitive || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# find_extending_type names the first class whose extend ran (the order of raw_including_types), not the first class
+# declared: the includers a module lists are read in order, where a body-order scan names the other class.
+prove_mutation "the extender of a module is the first class that extended it, not the first declared" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  generic = !mod.is_a?(NonGenericModuleType)
+  if !generic" \
+  "  generic = true
+  if false" \
+  -- check_err_text_diverge sem_err_ivar_extended_module_order || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the extender of a module two classes extend through another module is the first that extended it" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "  generic = !mod.is_a?(NonGenericModuleType)
+  if !generic" \
+  "  generic = true
+  if false" \
+  -- check_err_text_diverge sem_err_ivar_extended_module_order_transitive || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "a module a class only includes is refused as extended" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      return candidate if holds_parent?(meta.as(ModuleType), mod)" \
-  "      return candidate if holds_parent?(candidate, mod)" \
+  "      if includer.is_a?(MetaclassType)
+        return includer.as(MetaclassType).instance_type" \
+  "      if includer.is_a?(ClassType)
+        return includer.is_a?(MetaclassType) ? includer.as(MetaclassType).instance_type : includer" \
   -- check_ivarinit_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A generic module's extender is found by body order (its includers are made with its instances), and a generic module
+# that includes a module that is not generic is the one hosted names.
+prove_mutation "a generic module an instance of which a class extends may declare instance variables" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "        return candidate if holds_parent?(meta.as(ModuleType), mod)" \
+  "        nil" \
+  -- check_err_text_diverge sem_err_ivar_extended_module_generic || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a generic module that includes a module a class extends it for is named as hosted names it" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "        named << candidate if !generic && candidate.is_a?(GenericModuleType) && named.empty?" \
+  "        nil" \
+  -- check_err_text_diverge sem_err_ivar_extended_module_generic_includer || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a variable a module only guesses may be declared in a module a class extends" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      if og.owner.is_a?(NonGenericModuleType) || og.owner.is_a?(GenericModuleType)
+        # Hosted process_owner_guessed_instance_var_declaration" \
+  "      if false
+        # Hosted process_owner_guessed_instance_var_declaration" \
+  -- check_err_text_diverge sem_err_ivar_extended_module_guessed || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a variable only a def of a module guesses may be declared in a module a class extends" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "      if og.owner.is_a?(NonGenericModuleType) || og.owner.is_a?(GenericModuleType)
+        # Hosted process_owner_guessed_instance_var_declaration" \
+  "      if false
+        # Hosted process_owner_guessed_instance_var_declaration" \
+  -- check_err_text_diverge sem_err_ivar_extended_module_guessed_def || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # A superclass that holds the name through a module the subclass includes too; a module's copy against what the
@@ -1556,13 +1606,13 @@ prove_mutation "a subclass's declaration is a copy replacement when a superclass
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module's copy is not compared with what a superclass declares" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)" \
+  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)" \
   "      nil" \
   -- check_err_text_diverge sem_err_ivar_module_copy_superclass || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module's copy is not compared with what a superclass guesses" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)" \
+  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)" \
   "      nil" \
   -- check_err_text_diverge sem_err_ivar_module_copy_guessed || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

@@ -6,7 +6,7 @@ import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, NamedArgumentType, NamedTupleInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedArgumentType, NamedTupleInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 
 # The answer to "what does this argument's restriction name": a type, nil when
@@ -493,7 +493,7 @@ pub class ArgRestriction
     return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
     concrete_arg = ArgRestriction.unwrap_alias(ts, arg_type)
     return RestrictResult.failed(concrete_arg.as(LookupError).message) if concrete_arg.is_a?(LookupError)
-    restricted = ts.restrict(concrete_arg.as(Type), allowed.as(Type))
+    restricted = ts.restrict(concrete_arg.as(Type), ArgRestriction.for_written(node, allowed.as(Type)))
     restricted = ArgRestriction.restrict_instance(ts, concrete_arg.as(Type), allowed.as(Type)) if restricted.nil?
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
@@ -528,6 +528,32 @@ pub class ArgRestriction
       return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != proc_type.return_type
     end
     RestrictResult.matched(arg_type)
+  end
+
+  # Hosted restricts an argument by a written metaclass (`x : Box(Int32).class`) through `Metaclass#restrict`, by its
+  # instance, and meets no virtual metaclass. The lookup of a generic class instance that has subclasses makes the virtual
+  # one, which the metaclass of such an instance is refused against as a type (TypeRestrictions.generic_metaclass_restricted,
+  # the one a type variable holds), so what the node writes stands for the plain metaclass.
+  def self.for_written(node : ASTNode?, allowed : Type) : Type
+    if node.is_a?(Union) && allowed.is_a?(UnionType) && node.as(Union).types.any? { |alternative| alternative.is_a?(Metaclass) }
+      changed = false
+      members = [] of Type
+      allowed.as(UnionType).union_types.each do |member|
+        plain = ArgRestriction.plain_metaclass(member)
+        changed = true unless plain.object_id == member.object_id
+        members << plain
+      end
+      return changed ? TypeMerge.merge_all(allowed.program, members) : allowed
+    end
+    return allowed unless node.is_a?(Metaclass)
+    ArgRestriction.plain_metaclass(allowed)
+  end
+
+  # The metaclass of a generic class instance a virtual metaclass stands for, any other type as it is.
+  def self.plain_metaclass(type : Type) : Type
+    return type unless type.is_a?(VirtualMetaclassType)
+    return type unless type.as(VirtualMetaclassType).instance_type.base_type.is_a?(GenericClassInstanceType)
+    type.as(VirtualMetaclassType).devirtualize
   end
 
   # `H.class` against a metaclass argument (`SHA384`): the instance is restricted by `H`, which binds
@@ -589,9 +615,12 @@ pub class ArgRestriction
       allowed = ArgRestriction.unwrap_alias(ts, found.as(Type))
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
       name = allowed.as(Type).full_name
-      return RestrictResult.matched(arg_type) if allowed.as(Type) == arg_type || name == "Class" || name == "Value" || name == "Object"
+      # A restriction that is the metaclass itself is a type variable's, which holds the virtual type of a metaclass
+      # hosted makes another type of (TypeQueries.virtualizes_metaclass?).
+      own = !TypeQueries.virtualizes_metaclass?(arg_type)
+      return RestrictResult.matched(arg_type) if (own && allowed.as(Type) == arg_type) || name == "Class" || name == "Value" || name == "Object"
       return RestrictResult.no_match unless allowed.is_a?(UnionType)
-      return RestrictResult.matched(arg_type) if allowed.as(UnionType).union_types.any? { |member| member == arg_type || (n = member.full_name) == "Class" || n == "Value" || n == "Object" }
+      return RestrictResult.matched(arg_type) if allowed.as(UnionType).union_types.any? { |member| (own && member == arg_type) || (n = member.full_name) == "Class" || n == "Value" || n == "Object" }
       return RestrictResult.no_match
     end
     # A generic written type (`Array(T)`, `Enumerable(T)`) is implemented by none of the metaclass's parents.
@@ -643,7 +672,7 @@ pub class ArgRestriction
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
       members.each_with_index do |member, index|
         next if taken[index]
-        if restricted = ts.restrict(member, allowed.as(Type))
+        if restricted = ts.restrict(member, ArgRestriction.for_written(alternative, allowed.as(Type)))
           pieces << restricted
           taken[index] = true if argument.is_a?(UnionType)
         end

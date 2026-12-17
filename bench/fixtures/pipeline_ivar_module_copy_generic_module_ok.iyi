@@ -1,0 +1,23 @@
+# What hosted accepts of pipeline_ivar_module_copy_generic_module and _owner: the copy with the instance's type.
+module M(T)
+  @x : T?
+end
+
+module N
+  @x : Int32?
+end
+
+class Foo(T)
+  @x : T?
+end
+
+class B < Foo(Int32)
+  include M(Int32)
+end
+
+class C(U) < Foo(Int32)
+  include N
+end
+
+puts B.new.is_a?(Foo(Int32))
+puts C(String).new.is_a?(Foo(Int32))

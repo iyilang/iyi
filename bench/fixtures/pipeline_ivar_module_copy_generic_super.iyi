@@ -1,0 +1,13 @@
+# A module's copy of a variable the superclass holds through an instance of a generic class, `class B < Foo(Int32)`:
+# hosted compares it with what the instance holds (Foo(Int32)), and so does the class's own redeclaration.
+module M
+  @x : String?
+end
+
+class Foo(T)
+  @x : T?
+end
+
+class B < Foo(Int32)
+  include M
+end

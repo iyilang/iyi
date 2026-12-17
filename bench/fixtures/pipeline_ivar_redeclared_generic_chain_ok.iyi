@@ -1,0 +1,30 @@
+# What hosted accepts of pipeline_ivar_redeclared_generic_chain: a subclass redeclares the variable with the type the
+# generic's instance has it, through any number of generic subclasses, swapped or wrapped arguments included.
+class Foo(T, U)
+  @x : U?
+end
+
+class Mid(A, B) < Foo(B, A)
+end
+
+class Mid2(A, B) < Mid(A, B)
+end
+
+class Wrap(V) < Foo(Int32, Array(V))
+end
+
+class Baz < Mid2(Int32, String)
+  @x : Int32?
+end
+
+class Qux < Mid(String, Int32)
+  @x : String?
+end
+
+class Many < Wrap(Bool)
+  @x : Array(Bool)?
+end
+
+puts Baz.new.is_a?(Foo(String, Int32))
+puts Qux.new.is_a?(Foo(Int32, String))
+puts Many.new.is_a?(Foo(Int32, Array(Bool)))

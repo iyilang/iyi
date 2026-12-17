@@ -1,0 +1,10 @@
+# The same for a variable only a def of the module assigns.
+module Slot
+  def fill
+    @value = 1
+  end
+end
+
+class Cell
+  extend Slot
+end

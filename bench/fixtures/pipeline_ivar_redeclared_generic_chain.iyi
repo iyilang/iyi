@@ -1,0 +1,12 @@
+# A subclass redeclares a variable a generic holds under an instance two classes up. Hosted names the instance that
+# holds the variable (Foo(String)), not the instance in between (Mid(String)).
+class Foo(T)
+  @x : T?
+end
+
+class Mid(T) < Foo(T)
+end
+
+class Baz < Mid(String)
+  @x : Int32?
+end

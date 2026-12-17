@@ -1,0 +1,104 @@
+# What hosted accepts beside pipeline_generic_metaclass_virtual_broken and pipeline_union_metaclass_virtual_broken:
+# metaclasses with nothing to virtualize (a generic class with no subclass, a union of leaf classes, an abstract
+# class's only subclass, a generic module's instance), a plain metaclass of a class that has subclasses, a metaclass
+# in a tuple, in a union value and as a free variable's binding (the free variable holds the type as it is), and the
+# written metaclasses: a restriction `x : Box(Int32).class` (alone, in a union, in a named argument) takes the
+# metaclass of a generic class instance that has a subclass, and one of a leaf instance or a union stays an overload of
+# its own and is not skipped (`pick(Leaf(Int32))` is 1, `either(7)` is 1).
+@[Unsafe("calls C exit to report the tests")]
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+class Box(T)
+end
+
+class Sub < Box(Int32)
+end
+
+class Leaf(T)
+end
+
+class Foo
+end
+
+class Bar < Foo
+end
+
+class Lone
+end
+
+abstract class Abs
+end
+
+class Impl < Abs
+end
+
+module Mo(T)
+end
+
+class Inc
+  include Mo(Int32)
+end
+
+def maybe_lone(n : Int32)
+  n > 0 ? Lone.new : nil
+end
+
+def maybe_impl(n : Int32)
+  n > 0 ? Impl.new : nil
+end
+
+def maybe_foo(n : Int32)
+  n > 0 ? Foo.new : nil
+end
+
+def kept(x : T, y : T) forall T
+  x == y ? 1 : 0
+end
+
+def written(x : Box(Int32).class)
+  1
+end
+
+def written_union(x : Box(Int32).class | Int32)
+  1
+end
+
+def pick(x : Leaf(Int32).class)
+  1
+end
+
+def pick(x)
+  10
+end
+
+def either(x : (Int32 | String).class | Int32)
+  1
+end
+
+def either(x)
+  10
+end
+
+ul = maybe_lone(1)
+ua = maybe_impl(1)
+uf = maybe_foo(1)
+
+n = 0
+n += [Leaf(Int32), 1].size
+n += [typeof(ul), 1].size
+n += [typeof(ua), 1].size
+n += [Foo, Bar].size
+n += [Foo, 1].size
+n += [Mo(Int32), Inc].size
+n += {Box(Int32), 1}.size
+n += (1 > 0 ? typeof(uf) : 1) == typeof(uf) ? 1 : 0
+n += kept(typeof(uf), typeof(uf))
+n += [typeof(ul)].first == typeof(ul) ? 1 : 0
+n += written(Box(Int32))
+n += written_union(Box(Int32))
+n += written_union(x: Box(Int32))
+n += pick(Leaf(Int32))
+n += either(7)
+LibC.exit(n)

@@ -6751,7 +6751,13 @@ pub class MainVisitor < TypeNodeHost
           end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
           whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
-          unless arg_t.subtype_of?(exp_t) && whole
+          # A metaclass whose virtual metaclass a type variable holds (`Array(typeof(t, 1))`, TypeQueries.virtualizes_metaclass?)
+          # is its own subtype by name and still no argument for that restriction: hosted names the mismatch.
+          virtual_refused = false
+          (arg_t.is_a?(UnionType) ? arg_t.as(UnionType).union_types : [arg_t]).each do |member|
+            virtual_refused = true if TypeQueries.virtualizes_metaclass?(member) && ts.restrict(member, exp_t).nil?
+          end
+          unless arg_t.subtype_of?(exp_t) && whole && !virtual_refused
             e_def << di
             e_index << i
             # Hosted reads the restriction with lookup_type? (call_error.cr:967), which resolves an alias: `t : AB2`

@@ -1,0 +1,16 @@
+# A union's metaclass over a class that has a subclass: `typeof(u)` is `(Foo | Nil).class`, and the type variable a
+# literal makes of it holds the virtual `(Foo+ | Nil).class`, which the plain one does not meet (hosted
+# GenericClassInstanceMetaclassType over a union, virtual_type of the union).
+class Foo
+end
+
+class Bar < Foo
+end
+
+def maybe(n : Int32)
+  n > 0 ? Foo.new : nil
+end
+
+u = maybe(1)
+a = [typeof(u), 1]
+puts a.size

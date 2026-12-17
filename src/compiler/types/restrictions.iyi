@@ -4,7 +4,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode}
 import compiler/syntax/token
 import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type, UnionMetaclassType, UnionType, VoidType}
-import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 import compiler/types/intersect::{TypeIntersect}
 
@@ -111,7 +111,10 @@ pub class TypeRestrictions
     if type.is_a?(UnionMetaclassType)
       return union_metaclass_restricted(type.as(UnionMetaclassType), restriction)
     end
-    if type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) }
+    if type.is_a?(GenericClassInstanceMetaclassType) && TypeQueries.virtualizes_metaclass?(type)
+      return generic_metaclass_restricted(program, type.as(GenericClassInstanceMetaclassType), restriction)
+    end
+    if type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) || TypeQueries.virtualizes_metaclass?(member) }
       # Hosted UnionType#restrict: each member restricted on its own.
       pieces = [] of Type
       type.as(UnionType).union_types.each do |member|
@@ -139,13 +142,27 @@ pub class TypeRestrictions
   # over the union: itself, or a restriction one of its parents (Union.class, Class, Value, Object) is a restriction
   # of. This is no filter: `is_a?(Class)` meets common_descendent, which gives nil.
   def self.union_metaclass_restricted(type : UnionMetaclassType, restriction : Type) : Type?
-    return type if restriction == type
+    # A restriction that is the metaclass itself came through a type variable, and hosted's type variable holds the
+    # virtual type of what it was bound to: `typeof(x)` of a union with a class that has subclasses is not that.
+    return type if restriction == type && !TypeQueries.virtualizes_metaclass?(type)
     if restriction.is_a?(UnionType)
       return restriction.as(UnionType).union_types.any? { |member| !union_metaclass_restricted(type, member).nil? } ? type : nil
     end
     name = restriction.full_name
     return type if name == "Class" || name == "Value" || name == "Object"
     nil
+  end
+
+  # Hosted Type#restrict(Type) (restrictions.cr:841-856) of a generic class instance's metaclass whose instance has
+  # subclasses, a GenericClassInstanceMetaclassType: no restrict(VirtualMetaclassType) takes it (MetaclassType's does,
+  # a plain `Foo.class`'s), so the virtual metaclass a type variable holds of it (types.cr 3413) refuses it. A union
+  # restriction takes it through another member.
+  def self.generic_metaclass_restricted(program : SemanticProgram, type : GenericClassInstanceMetaclassType, restriction : Type) : Type?
+    if restriction.is_a?(UnionType)
+      return restriction.as(UnionType).union_types.any? { |member| !generic_metaclass_restricted(program, type, member).nil? } ? type : nil
+    end
+    return nil if restriction.is_a?(VirtualMetaclassType)
+    TypeIntersect.common_descendent(program, type, restriction)
   end
 
   def self.parent_instantiates?(type : Type, generic : Type, depth : Int32) : Bool

@@ -1481,6 +1481,20 @@ pub class TypeQueries
       # A generic type stands for itself, as the hosted GenericType does.
       return type
     end
+    if type.is_a?(UnionType)
+      # Hosted UnionType#virtual_type (types.cr 3610): the union of its members' virtual types. Only a generic class
+      # instance's metaclass is made another type of here (`Box(Int32).class` where Box has a subclass), the one hosted's
+      # restriction tells apart from its virtual metaclass.
+      changed = false
+      members = [] of Type
+      type.as(UnionType).union_types.each do |member|
+        virtual = member.is_a?(GenericClassInstanceMetaclassType) ? virtual_type(member) : member
+        changed = true unless virtual.object_id == member.object_id
+        members << virtual
+      end
+      return type unless changed
+      return type.program.type_merge(members)
+    end
     if type.is_a?(MetaclassType)
       # The metaclass of a virtual type is the virtual metaclass (Animal+.class).
       inst = virtual_type(type.as(MetaclassType).instance_type)
@@ -1508,6 +1522,46 @@ pub class TypeQueries
       return virtual_type_bang(type)
     end
     type
+  end
+
+  # Whether hosted's `virtual_type` of *type* is another type than the type itself: a class (a generic class's
+  # instance too) that is not a leaf, or is abstract, unless it is a struct; a union with such a member. Asked without
+  # making a virtual type (`virtual_type_made?` is a census).
+  def self.virtualizable?(type : Type) : Bool
+    if type.is_a?(UnionType)
+      return type.as(UnionType).union_types.any? { |member| virtualizable?(member) }
+    end
+    return false if type.is_a?(GenericClassType)
+    if type.is_a?(ClassType)
+      return false if type.is_a?(MetaclassType)
+      is_leaf = leaf?(type)
+      is_abstract = type.abstract?
+      is_struct = type.struct?
+      return false if is_leaf && !is_abstract
+      return true if is_struct && is_abstract && !is_leaf
+      return false if is_struct
+      return true
+    end
+    if type.is_a?(GenericClassInstanceType)
+      is_leaf = leaf?(type.as(GenericClassInstanceType).generic_type)
+      is_abstract = type.abstract?
+      is_struct = type.struct?
+      return false if is_leaf && !is_abstract
+      return true if is_struct && is_abstract && !is_leaf
+      return false if is_struct
+      return true
+    end
+    false
+  end
+
+  # Whether *type* is a metaclass hosted's `virtual_type` makes another type of, and hosted's restriction then refuses
+  # it against itself: a generic class instance's metaclass (`Box(Int32).class` where Box has any subclass, or is
+  # abstract) or a union's metaclass (`typeof(x)` of a union with such a member), neither a MetaclassType there, so no
+  # `restrict(VirtualMetaclassType)` takes it (types.cr 3338, 3413, restrictions.cr 1601-1632). A type variable bound to
+  # it holds the virtual one, which an argument of the plain one is not (`Array(typeof(t, 1)) << t`).
+  def self.virtualizes_metaclass?(type : Type) : Bool
+    return false unless type.is_a?(GenericClassInstanceMetaclassType) || type.is_a?(UnionMetaclassType)
+    virtualizable?(type.as(MetaclassType).instance_type)
   end
 
   # Hosted splat_index: the position of a splatted type parameter in a generic

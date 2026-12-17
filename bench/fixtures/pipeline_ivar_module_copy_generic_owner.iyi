@@ -1,0 +1,12 @@
+# The module's copy is compared too when the including class is a generic class itself (`B(U) < Foo(Int32)`).
+module M
+  @x : String?
+end
+
+class Foo(T)
+  @x : T?
+end
+
+class B(U) < Foo(Int32)
+  include M
+end

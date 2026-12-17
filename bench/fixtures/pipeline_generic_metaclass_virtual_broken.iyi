@@ -1,0 +1,12 @@
+# The metaclass of an instance of a generic class that has a subclass is held by a type variable as its virtual
+# metaclass, which no restriction takes the plain one by (hosted GenericClassInstanceMetaclassType has no
+# restrict(VirtualMetaclassType)), so `[Box(Int32), 1]` is `Array(Box(Int32).class | Int32)` and its first store is
+# refused. Sub is a subclass of Box(Int32) only, and Box(Int32).class does not meet it any other way.
+class Box(T)
+end
+
+class Sub < Box(Int32)
+end
+
+a = [Box(Int32), 1]
+puts a.size

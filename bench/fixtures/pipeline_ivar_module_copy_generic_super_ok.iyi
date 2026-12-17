@@ -1,0 +1,33 @@
+# What hosted accepts of pipeline_ivar_module_copy_generic_super: a module whose copy has the type the superclass's
+# generic instance holds, one a module included by a module declares, and a name the generic does not hold.
+module M
+  @x : Int32?
+end
+
+module Outer
+  include M
+end
+
+module Other
+  @z : String?
+end
+
+class Foo(T)
+  @x : T?
+end
+
+class Mid(T) < Foo(T)
+end
+
+class A < Foo(Int32)
+  include M
+end
+
+class B < Mid(Int32)
+  include Outer
+  include Other
+  @x : Int32?
+end
+
+puts A.new.is_a?(Foo(Int32))
+puts B.new.is_a?(Foo(Int32))

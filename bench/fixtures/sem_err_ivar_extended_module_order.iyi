@@ -1,0 +1,16 @@
+# Hosted names the first class whose `extend` was processed (find_extending_type walks raw_including_types, which
+# is in the order the includes and extends ran), not the first class declared: K2 extends N before K1 does.
+module N
+  @x : Int32?
+end
+
+class K1
+end
+
+class K2
+  extend N
+end
+
+class K1
+  extend N
+end

@@ -1,0 +1,8 @@
+# A generic module an instance of which a class extends: the refusal names the generic module, as written.
+module Slot(T)
+  @value : T?
+end
+
+class Cell
+  extend Slot(Int32)
+end

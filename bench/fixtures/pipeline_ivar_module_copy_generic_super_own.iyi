@@ -1,0 +1,16 @@
+# The same through the class's own redeclaration written next to the include: hosted refuses the module's copy first.
+module M
+  @x : String?
+end
+
+class Foo(T)
+  @x : T?
+end
+
+class Mid(T) < Foo(T)
+end
+
+class B < Mid(Int32)
+  include M
+  @x : Int32?
+end

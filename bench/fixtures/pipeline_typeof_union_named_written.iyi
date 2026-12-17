@@ -1,0 +1,15 @@
+# A union's metaclass in a named argument against a written metaclass of a union, `x : (Int32 | String).class`.
+# Hosted takes the first overload (IS); the port cannot look the written metaclass up, so the def would only fail
+# and the fallback overload answer `other` where hosted does not. The port refuses the call by name.
+u = 1 > 0 ? 1 : "s"
+um = typeof(u)
+
+def f(x : (Int32 | String).class)
+  "IS"
+end
+
+def f(x)
+  "other"
+end
+
+puts f(x: um)

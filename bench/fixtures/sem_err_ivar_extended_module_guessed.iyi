@@ -1,0 +1,8 @@
+# A variable a module's body assigns is a guessed declaration, refused for a module a class extends as a written one is.
+module Slot
+  @value = 1
+end
+
+class Cell
+  extend Slot
+end

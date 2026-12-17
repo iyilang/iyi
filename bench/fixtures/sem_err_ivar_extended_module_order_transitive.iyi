@@ -1,0 +1,20 @@
+# The same through a module two classes extend: hosted searches the includers of P in the order they were made, and
+# K2's extend of P ran before K1's.
+module N
+  @x : Int32?
+end
+
+module P
+  include N
+end
+
+class K1
+end
+
+class K2
+  extend P
+end
+
+class K1
+  extend P
+end

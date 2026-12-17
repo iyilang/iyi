@@ -392,14 +392,16 @@ pub class CallMatch
         i += 1
         next
       end
+      # Refused first: a written metaclass of a union (`(Int32 | String).class`) the lookup cannot make fails the
+      # restriction, and the def would only be skipped, so another overload would answer where hosted's takes it.
+      if refusal = CallMatch.union_metaclass_refusal(written, arg_type)
+        return MatchAttempt.refused(refusal)
+      end
       restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound, self_type)
       if restriction.error
         return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, written, arg_type)
       end
       allowed = restriction.type
-      if refusal = CallMatch.union_metaclass_refusal(written, arg_type)
-        return MatchAttempt.refused(refusal)
-      end
       if allowed.nil?
         matched << arg_type
       else
@@ -408,7 +410,7 @@ pub class CallMatch
           return MatchAttempt.failed(alternatives.error.to_s) if alternatives.error
           restricted = alternatives.type
         else
-          restricted = ts.restrict(arg_type, allowed.as(Type))
+          restricted = ts.restrict(arg_type, ArgRestriction.for_written(written, allowed.as(Type)))
         end
         restricted = allowed.as(Type) if arg_type.is_a?(NoReturnType)
         # Hosted GenericInstanceType#restrict compares each type argument against
@@ -467,7 +469,7 @@ pub class CallMatch
             return MatchAttempt.refused(refusal)
           end
           if allowed
-            restricted = ts.restrict(element, allowed.as(Type))
+            restricted = ts.restrict(element, ArgRestriction.for_written(splat_restriction, allowed.as(Type)))
             if restricted.nil? && splat_restriction.is_a?(Generic) && element.is_a?(GenericInstanceType)
               generic_match = ArgRestriction.restrict_argument(ts, defining, splat_restriction.as(Generic), element, owner, match_free, bound, self_type)
               return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error
@@ -532,19 +534,19 @@ pub class CallMatch
         return MatchAttempt.none if splat && index == splat.as(Int32)
         return MatchAttempt.none if mandatory[index]
         mandatory[index] = true
+        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, named_arg.type)
+          return MatchAttempt.refused(refusal)
+        end
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
         if restriction.error
           return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, definition.args[index].restriction, named_arg.type)
         end
         allowed = restriction.type
         value = named_arg.type
-        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)
-          return MatchAttempt.refused(refusal)
-        end
         if !allowed.nil?
-          restricted = ts.restrict(value, allowed.as(Type))
-          restricted = allowed.as(Type) if named_arg.type.is_a?(NoReturnType)
           written_named = definition.args[index].restriction
+          restricted = ts.restrict(value, ArgRestriction.for_written(written_named, allowed.as(Type)))
+          restricted = allowed.as(Type) if named_arg.type.is_a?(NoReturnType)
           if restricted.nil? && written_named.is_a?(Generic) && value.is_a?(GenericInstanceType)
             generic_match = ArgRestriction.restrict_argument(ts, defining, written_named.as(Generic), value, owner, match_free, bound, self_type)
             return MatchAttempt.failed(generic_match.error.to_s) if generic_match.error

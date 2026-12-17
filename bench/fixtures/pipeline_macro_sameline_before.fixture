@@ -1,0 +1,3 @@
+# A def written to the left of a site on its line is before it for hosted (it prints 1), and the port reads it as before
+# the site. The one-line form is not what the formatter writes, so the gate copies this file to a fixture while it runs.
+class Ln; def z : Int32; 1; end; end; puts({{ Ln.methods.size }})

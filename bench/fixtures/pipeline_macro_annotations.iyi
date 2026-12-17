@@ -225,6 +225,3 @@ class Ch2 < Pa2
 end
 
 Ch2.new.report
-
-# A def written to the left of a site on its line is before it, one to the right is after it.
-class Ln; def z : Int32; 1; end; end; puts({{ Ln.methods.size }})

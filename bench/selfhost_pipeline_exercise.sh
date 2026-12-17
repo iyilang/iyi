@@ -2264,9 +2264,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "an inherited variable takes the annotations of the most derived class that writes it" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    chain.reverse_each do |step|' '    chain.each do |step|' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
-  prove_mutation "a def to the left of the site on its line is after it" "$REPO/src/compiler/macros/methods.iyi" \
-    '      return at.column_number > site.column_number' '      return true' -- \
-    closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a module keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        type.add_annotation(kind, written)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
@@ -2307,6 +2304,38 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_call_skip's run check needs a host that runs the programs it builds"
 fi
 
+# A def on the site's line: to its right it is after the site (refused by name), to its left before it (hosted prints
+# 1, as the port does). The one-line forms are not what the formatter writes, so the files are .fixture files that are
+# copied to fixtures here and removed after.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for sl in pipeline_macro_methods_sameline pipeline_macro_sameline_before; do
+    cp "$REPO/bench/fixtures/$sl.fixture" "$REPO/bench/fixtures/$sl.iyi"
+  done
+  if refused_with "$WORK/tool$EXE" pipeline_macro_methods_sameline "a def is written after this top-level site"; then
+    echo "  pipeline_macro_methods_sameline is refused by name"
+  else
+    echo "  FAIL: pipeline_macro_methods_sameline is not refused by name"
+    status=1
+  fi
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_sameline_before; then
+    echo "  pipeline_macro_sameline_before runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_sameline_before.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_macro_sameline_before does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a def to the right of the site on its line is before it" "$REPO/src/compiler/macros/methods.iyi" \
+    '      return at.column_number > site.column_number' '      return false' -- \
+    refused_mutation pipeline_macro_methods_sameline "a def is written after this top-level site" || status=1
+  prove_mutation "a def to the left of the site on its line is after it" "$REPO/src/compiler/macros/methods.iyi" \
+    '      return at.column_number > site.column_number' '      return true' -- \
+    closure_run_refusal_check pipeline_macro_sameline_before || status=1
+  for sl in pipeline_macro_methods_sameline pipeline_macro_sameline_before; do
+    rm -f "$REPO/bench/fixtures/$sl.iyi"
+  done
+else
+  host_limited "selfhost_pipeline: the same-line site checks need a host that runs the programs they build"
+fi
+
 # A node read from the program prints as written (pipeline_macro_interp_text; hosted macros/methods.cr stringify): an
 # annotation, a def and a variable's default value holding `"a#{1}"` give that text, and a string a macro hands back has
 # the `#` of `#{`, `#$` and `#@` escaped, so the program that reads the expansion does not interpolate (the port gave a1).
@@ -2334,7 +2363,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "pipeline_macro_push_map|on a collection a loop or block is walking"
     "pipeline_macro_push_const|on the value of a constant"
     "pipeline_macro_methods_later|a def is written after this top-level site"
-    "pipeline_macro_methods_sameline|a def is written after this top-level site"
     "pipeline_macro_ivar_generic|a variable of a generic instance"
     "pipeline_macro_annotation_index|only a small integer index is ported"
     "pipeline_macro_interp_ann|holds a string interpolation"
@@ -2389,9 +2417,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     prove_mutation "a std file is loaded before every site" "$REPO/src/compiler/macros/methods.iyi" \
       'File.basename(root) == "iyi" && MacroConfinement.under?' 'MacroConfinement.under?' -- \
       refused_mutation pipeline_macro_std_later "a def is written after this top-level site" || status=1
-    prove_mutation "a def to the right of the site on its line is before it" "$REPO/src/compiler/macros/methods.iyi" \
-      '      return at.column_number > site.column_number' '      return false' -- \
-      refused_mutation pipeline_macro_methods_sameline "a def is written after this top-level site" || status=1
     prove_mutation "an annotation index is any number" "$REPO/src/compiler/macros/methods.iyi" \
       '          if float_kind?(number.kind) || number.value.size > 9' '          if false' -- \
       refused_mutation pipeline_macro_annotation_index "only a small integer index is ported" || status=1

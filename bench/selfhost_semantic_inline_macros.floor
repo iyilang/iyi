@@ -136,7 +136,7 @@ src/compiler/macros/engine.iyi 45
 src/compiler/macros/interpreter.iyi 123
 src/compiler/macros/interpreter.iyi@windows 115
 src/compiler/macros/macro_parser.iyi 31
-src/compiler/macros/methods.iyi 41
+src/compiler/macros/methods.iyi 42
 src/compiler/macros/site_scan.iyi 49
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
@@ -235,7 +235,7 @@ src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 214
-src/compiler/semantic/top_level.iyi 1051
+src/compiler/semantic/top_level.iyi 1053
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197

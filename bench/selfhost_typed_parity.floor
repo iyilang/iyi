@@ -133,7 +133,7 @@ src/compiler/macros/confinement.iyi 35
 src/compiler/macros/engine.iyi 59
 src/compiler/macros/interpreter.iyi 127
 src/compiler/macros/macro_parser.iyi 38
-src/compiler/macros/methods.iyi 72
+src/compiler/macros/methods.iyi 73
 src/compiler/macros/site_scan.iyi 46
 src/compiler/macros/target_flags.iyi 37
 src/compiler/macros/type_facts.iyi 39
@@ -228,7 +228,7 @@ src/compiler/semantic/restrictions.iyi 75
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 240
-src/compiler/semantic/top_level.iyi 1091
+src/compiler/semantic/top_level.iyi 1093
 src/compiler/semantic/type_node_host.iyi 24
 src/compiler/semantic/type_nodes.iyi 43
 src/compiler/semantic/typed.iyi 198

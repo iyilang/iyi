@@ -16,7 +16,6 @@ bench/fixtures/expr_asm.iyi
 bench/fixtures/expr_blocks.iyi
 bench/fixtures/expr_select.iyi
 bench/fixtures/ivarinit_valid_ancestors.iyi
-
 bench/fixtures/lexmode_string_concat_and_magic.iyi
 bench/fixtures/lowasm_fixed.iyi
 bench/fixtures/lowasm_reg_io.iyi
@@ -24,7 +23,6 @@ bench/fixtures/lowasm_reg_out.iyi
 bench/fixtures/lowasm_svc.iyi
 bench/fixtures/lowasm_tied.iyi
 bench/fixtures/lowasm_yield.iyi
-
 bench/fixtures/lowcall_macro_type_splat_body.iyi
 bench/fixtures/lowcall_macro_type_top_level.iyi
 bench/fixtures/lowcall_named_magic.iyi
@@ -71,6 +69,7 @@ bench/fixtures/pipeline_double_splat_restricted.iyi
 bench/fixtures/pipeline_generic_merge_narrow.iyi
 bench/fixtures/pipeline_import_shorthand.iyi
 bench/fixtures/pipeline_macro_local_declared.iyi
+bench/fixtures/pipeline_metaclass_virtual_ok.iyi
 bench/fixtures/pipeline_type_names.iyi
 bench/fixtures/pipeline_unread_typed_block.iyi
 bench/fixtures/pipeline_unread_typed_block_splat_arity_broken.iyi
@@ -81,12 +80,10 @@ bench/fixtures/sem_bodies_derive_types.iyi
 bench/fixtures/sem_bodies_ensure.iyi
 bench/fixtures/sem_bodies_libcall.iyi
 bench/fixtures/sem_bodies_magic_constant.iyi
-
 bench/fixtures/semcall_default_scope.iyi
 bench/fixtures/semcall_default_wrapper.iyi
 bench/fixtures/semdecl_ivar_order.iyi
 bench/fixtures/semdecl_ivar_typed_splat.iyi
-
 bench/fixtures/seminl_reach/body_nested_if.iyi
 bench/fixtures/seminl_reach/body_single_for.iyi
 bench/fixtures/semtx_lit_array_named.iyi
@@ -108,7 +105,6 @@ bench/fixtures/syntax_string_concat_and_magic.iyi
 bench/fixtures/syntax_string_keys.iyi
 bench/fixtures/types_tuples.iyi
 bench/fixtures/types_unions.iyi
-
 src/compiler/command/test_runner.iyi
 src/compiler/foundation/location.iyi
 src/compiler/syntax/ast.iyi

@@ -209,7 +209,7 @@ src/compiler/semantic/call_error.iyi 22
 src/compiler/semantic/call_nodes.iyi 4
 src/compiler/semantic/cleanup.iyi 7
 src/compiler/semantic/closured_hints.iyi 38
-src/compiler/semantic/closures.iyi 156
+src/compiler/semantic/closures.iyi 155
 src/compiler/semantic/cover.iyi 7
 src/compiler/semantic/default_arguments.iyi 17
 src/compiler/semantic/definition_typing.iyi 27

@@ -2821,7 +2821,7 @@ prove_mutation "a name that is no argument of the scanned def is guessed" "$REPO
   '      return !@args.has_key?(node.as(Var).name)' '      return false' -- \
   bare_variable_refusals || status=1
 prove_mutation "an array literal of unguessed elements is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '      return literal.elements.all? { |element| !element.is_a?(Splat) && hosted_guess_nil?(element, checking) }' '      return false' -- \
+  '    literal.elements.all? { |element| !element.is_a?(Splat) && hosted_guess_nil?(element, checking) }' '    false' -- \
   bare_variable_refusals || status=1
 prove_mutation "a new without receiver in a class method of the bare generic is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '          return current.is_a?(GenericClassType)' '          return false' -- \

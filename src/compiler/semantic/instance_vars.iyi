@@ -340,11 +340,7 @@ class GuessVisitor < Visitor
       return !@args.has_key?(node.as(Var).name)
     end
     # Hosted guess_type(ArrayLiteral): the elements that have a guess give the element type; with none, there is none.
-    if node.is_a?(ArrayLiteral)
-      literal = node.as(ArrayLiteral)
-      return false unless literal.name.nil? && literal.of.nil? && !literal.elements.empty?
-      return literal.elements.all? { |element| !element.is_a?(Splat) && hosted_guess_nil?(element, checking) }
-    end
+    return array_guess_nil?(node.as(ArrayLiteral), checking) if node.is_a?(ArrayLiteral)
     return false if node.is_a?(NumberLiteral) || node.is_a?(CharLiteral) || node.is_a?(BoolLiteral) || node.is_a?(NilLiteral)
     return false if node.is_a?(StringLiteral) || node.is_a?(StringInterpolation) || node.is_a?(SymbolLiteral)
     return false if node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(RegexLiteral) || node.is_a?(TupleLiteral)
@@ -355,6 +351,11 @@ class GuessVisitor < Visitor
     return false if node.is_a?(InstanceAlignOf) || node.is_a?(OffsetOf) || node.is_a?(Nop)
     # Hosted guess_type(node : ASTNode) is nil for every other node (a class variable read, a loop, a yield).
     true
+  end
+
+  def array_guess_nil?(literal : ArrayLiteral, checking : Array(UInt64)) : Bool
+    return false unless literal.name.nil? && literal.of.nil? && !literal.elements.empty?
+    literal.elements.all? { |element| !element.is_a?(Splat) && hosted_guess_nil?(element, checking) }
   end
 
   def assign_instance_var(target : InstanceVar, value : ASTNode) : Nil

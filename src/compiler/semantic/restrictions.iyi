@@ -1066,7 +1066,7 @@ pub class FreeBindings
     end
     # `StaticArray(T, N)`: the port keeps only the element among the instance's arguments; the size is a number, which
     # a free variable written there is bound to (hosted binds it to the NumberLiteral).
-    if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2
+    if node.type_vars.size == 2 && inst.is_a?(StaticArrayInstanceType)
       static = inst.as(StaticArrayInstanceType)
       return false if !FreeBindings.bind(node.type_vars[0], static.element_type, free, bound, ts)
       size_node = node.type_vars[1]

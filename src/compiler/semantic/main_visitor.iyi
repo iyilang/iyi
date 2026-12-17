@@ -3232,6 +3232,11 @@ pub class MainVisitor < TypeNodeHost
       target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
+        # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
+        # reads this assignment's value (a call through a bare generic's name), so hosted refuses it.
+        if mod_type.lookup_instance_var?(ivar_node.name).nil? && @program.uninferable_ivars.includes?("#{mod_type.full_name} #{ivar_node.name}")
+          return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{mod_type.full_name}")
+        end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type)
           return false if val_type.nil?
@@ -3242,9 +3247,6 @@ pub class MainVisitor < TypeNodeHost
           end
           set_type(ivar_node, ivar.type)
         else
-          if @program.uninferable_ivars.includes?("#{mod_type.full_name} #{ivar_node.name}")
-            return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{mod_type.full_name}")
-          end
           ivar = MetaTypeVar.new(ivar_node.name, val_type, node.value)
           mod_type.instance_vars[ivar_node.name] = ivar
           set_type(ivar_node, val_type)
@@ -3252,6 +3254,9 @@ pub class MainVisitor < TypeNodeHost
         set_type(node, val_type)
       elsif target_type.is_a?(GenericClassInstanceType)
         gen_type = target_type.as(GenericClassInstanceType)
+        if gen_type.lookup_instance_var?(ivar_node.name).nil? && @program.uninferable_ivars.includes?("#{gen_type.generic_type.full_name} #{ivar_node.name}")
+          return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{gen_type.full_name}")
+        end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type)
           return false if val_type.nil?
@@ -3260,9 +3265,6 @@ pub class MainVisitor < TypeNodeHost
           end
           set_type(ivar_node, ivar.type)
         else
-          if @program.uninferable_ivars.includes?("#{gen_type.generic_type.full_name} #{ivar_node.name}")
-            return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{gen_type.full_name}")
-          end
           gen_type.instance_vars[ivar_node.name] = MetaTypeVar.new(ivar_node.name, val_type, node.value)
           set_type(ivar_node, val_type)
         end

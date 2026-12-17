@@ -287,7 +287,8 @@ jobs:
       id-token: write
     # The stale acceptance suite shares this job; the four-target effect
     # census runs separately so its result remains a fast-tier gate.
-    timeout-minutes: 90
+    # Job 154066447453 took 70 minutes against 47 in 153761410116.
+    timeout-minutes: 105
     container:
       image: crystallang/crystal:1.21.0-build
     env:
@@ -534,7 +535,7 @@ jobs:
   # encoding to prove a mutation there is caught. That and RG9 over the
   # 140-program corpus took 41 minutes in one run here and 69 in the next
   # (43117744255, 43137318814; 17 on eighteen darwin arm64 cores), so this
-  # is a job of its own rather than more steps of `iyi`, with two hours.
+  # is a job of its own rather than more steps of `iyi`.
   stale-callpath:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-callpath') }}
@@ -543,7 +544,10 @@ jobs:
       contents: read
       # Attest stoop's cache; no cloud trust for this repository was found.
       id-token: write
-    timeout-minutes: 120
+    # Job 154066447533 passed RG9 and the suite audit, then hit 120 minutes
+    # in the final two-writer check. The same job took 75 minutes on a
+    # faster runner (153761410087). Allow the same three hours as #303.
+    timeout-minutes: 180
     container:
       image: crystallang/crystal:1.21.0-build
     # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
@@ -2423,7 +2427,8 @@ jobs:
     defaults:
       run:
         shell: stoop sh {0}
-    timeout-minutes: 75
+    # Job 153621866310 used 69 of the previous 75 minutes.
+    timeout-minutes: 105
     container:
       image: crystallang/crystal:1.21.0-build
     # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
@@ -2917,7 +2922,9 @@ jobs:
       contents: read
       # Attest stoop's cache; no cloud trust for this repository was found.
       id-token: write
-    timeout-minutes: 90
+    # Shard 4 took 73 minutes in job 153761410720. The per-module
+    # timeout in std_siblings.sh still bounds each individual exercise.
+    timeout-minutes: 105
     container:
       image: crystallang/crystal:1.21.0-build
     strategy:

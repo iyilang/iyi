@@ -144,7 +144,8 @@ pub class IyiPath
     candidates.each do |candidate|
       cleaned = Loader.clean_path(candidate)
       cleaned = Loader.collapse(cleaned) if expand
-      return cleaned if File.exists?(cleaned)
+      # A directory named like a candidate is no file (hosted asks File.file?).
+      return cleaned if File.exists?(cleaned) && !Dir.exists?(cleaned)
     end
     nil
   end
@@ -163,7 +164,10 @@ pub class IyiPath
     rel = relative_to
     return nil if rel.nil?
     slash = Loader.last_index_of(mod_path, '/') || 0
-    dir = Loader.collapse(Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1])))
+    # The directory is asked of the file system as written: a `..` after a directory that is missing, a file or a link
+    # means what the kernel says (hosted File.exists?), not what the text collapses to.
+    dir = Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1]))
+    dir = "." if dir.empty?
     return nil unless Dir.exists?(dir)
     files = [] of String
     gather_dir_files(dir, mod_path.ends_with?("/**"), files)
@@ -180,7 +184,7 @@ pub class IyiPath
         files << name
       end
     end
-    files.sorted.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }
+    files.sorted.each { |name| into << Loader.collapse(Loader.clean_path(Loader.join(dir, name))) }
     dirs.sorted.each { |name| gather_dir_files(Loader.clean_path(Loader.join(dir, name)), recursive, into) }
   end
 end
@@ -214,6 +218,10 @@ pub class ModuleInfo
   # The texts of *loads* whose loading require is written in a body (ImportEntry#in_body). Hosted runs the file's code
   # there and nothing at a later require of it, so a later top-level require is no place for it either.
   property body_loads : Hash(String, Bool)
+  # The files each `require` of the file names, by the text it is written with, in the order hosted loads them and
+  # under the names the loader loaded them by (a glob names many, and one reached by two spellings is one name). The
+  # declarations pass reads its requires here (Compiler.typed_declare) instead of looking for the files itself.
+  property requires : Hash(String, Array(String))
   # Loader.header_entries of the tree as written, all entries and requires only: hosted's header block ends at a
   # macro site, and the typed pipeline splices the sites into `ast` before Loader.run_order reads it.
   property header : Int32
@@ -230,6 +238,7 @@ pub class ModuleInfo
     @loads = {} of String => Array(String)
     @widths = [] of Int32
     @body_loads = {} of String => Bool
+    @requires = {} of String => Array(String)
     @header = Loader.header_entries(@ast)
     @header_requires = Loader.header_entries(@ast, true)
   end
@@ -503,6 +512,7 @@ pub class Loader
     loads = {} of String => Array(String)
     widths = [] of Int32
     body_loads = {} of String => Bool
+    required = {} of String => Array(String)
     user_imported_filenames = [] of String
     relative_dir = Loader.dirname(clean_fn)
 
@@ -523,8 +533,10 @@ pub class Loader
         LibC.exit(1)
       end
       widths << found.size
+      named = [] of String
       found.as(Array(String)).each do |res_fn|
         clean_res = spelling(Loader.clean_path(res_fn))
+        named << clean_res
         user_imported_filenames << clean_res if entry.is_import
         imported_filenames << clean_res
         # A require reaching a file for the first time is the one that runs its code: not one already loaded or being
@@ -537,6 +549,7 @@ pub class Loader
         end
         resolve_file(clean_res, clean_fn, entry.is_import)
       end
+      required[mod_path] = named unless entry.is_import || required.has_key?(mod_path)
     end
 
     @import_stack.pop
@@ -546,6 +559,7 @@ pub class Loader
     info.loads = loads
     info.widths = widths
     info.body_loads = body_loads
+    info.requires = required
     @modules[clean_fn] = info
     @order << clean_fn
   end

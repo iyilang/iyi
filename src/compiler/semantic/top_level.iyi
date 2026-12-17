@@ -18,7 +18,7 @@ import compiler/syntax/ast::{ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
-import compiler/loader::{Loader, IyiPath}
+import compiler/loader::{Loader}
 import compiler/foundation/working_dir::{hosted_working_dir, relative_to}
 
 pub class TypeException
@@ -3840,6 +3840,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The normalised tree the pipeline holds for each unit, by normalised path. It is registered before any unit is
   # declared, so a require that reaches a unit before its own turn reads this tree, not a second parse of the file.
   getter unit_trees : Hash(String, ASTNode)
+  # The files each unit's requires name, by the unit's normalised path and the text of the require, as the loader found
+  # them (ModuleInfo#requires), under normalised paths. A unit with no row here was not read through the loader.
+  getter unit_requires : Hash(String, Hash(String, Array(String)))
 
   def object_type : ClassType
     @object_type.as(ClassType)
@@ -4608,6 +4611,7 @@ pub class SemanticProgram < NonGenericModuleType
     @loaded_files = Set(String).new
     @loaded_units = Hash(String, ModuleType).new
     @unit_trees = Hash(String, ASTNode).new
+    @unit_requires = Hash(String, Hash(String, Array(String))).new
     @object_type = nil
     @value_type = nil
     @reference_type = nil
@@ -5823,19 +5827,24 @@ pub class TopLevelVisitor < Visitor
     unless name.starts_with?(".")
       refuse_port("require \"#{name}\" names a library; a unit reaches its files with a relative require or an import")
     end
-    base = "."
-    if here = @file
-      base = dir_of(here)
+    here = @file
+    record = here.nil? ? nil : @program.unit_requires[here.as(String)]?
+    if record.nil?
+      # A unit the loader did not read (a probe declaring one file): the file the name spells, relative to this one.
+      base = here.nil? ? "." : dir_of(here.as(String))
+      load_file(normalize_path("#{base}/#{name}.iyi"), @imported_unit)
+      return false
     end
-    # The files the require names are the ones the loader found (IyiPath#find_all): a name with an extension, a directory's
-    # `name/name.cr`, a glob's `.cr` files in the order hosted loads them. A file already loaded, or being loaded (a require
-    # cycle), is not read again (load_file).
-    files = IyiPath.new(@program.search_path).find_all(name, base)
+    # The files the require names are the ones the loader found (ModuleInfo#requires): a name with an extension, a
+    # directory's `name/name.cr`, a glob's `.cr` files in the order hosted loads them, each under the name the loader
+    # loaded it by. A file already loaded, or being loaded (a require cycle), is not read again (load_file). The pass
+    # never looks at the file system: a path normalised here can name another file than the one the loader read.
+    files = record.as(Hash(String, Array(String)))[name]?
     if files.nil?
-      refuse_port("can't find module '#{name}'")
+      refuse_port("require \"#{name}\" in #{here} was not resolved by the loader")
     end
     files.as(Array(String)).each do |file|
-      load_file(normalize_path(file), @imported_unit)
+      load_file(file, @imported_unit)
     end
     false
   end

@@ -106,6 +106,7 @@ FIXTURES=(
   "bench/fixtures/compile_require_cycle.iyi"
   "bench/fixtures/compile_require_glob.iyi"
   "bench/fixtures/compile_require_name.iyi"
+  "bench/fixtures/compile_require_dirname.iyi"
   "bench/fixtures/compile_top_level.iyi"
   "bench/fixtures/compile_no_top_level.iyi"
   "bench/fixtures/compile_cross_const.iyi"
@@ -221,6 +222,58 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+
+echo
+echo "== 2d. An entry above the working directory, and a glob through a missing directory"
+# Built from the directory next to the entry's own with the path `../sub/main.iyi`, compile_require_up reads a file above the
+# working directory (`./a`) and one in a third directory (`../shared/s`, which requires `./b`). The declarations pass reads each
+# require where the loader found it; normalising the written names from the working directory names other files.
+UP_DIR="$REPO/bench/fixtures/compile_require_up/shared"
+# Builds compile_require_up with the pure compiler, runs it, and requires its stdout to equal the shipped compiler's
+# ($WORK/out_cr_up.txt). 0 when it does; 1 when it is refused or prints otherwise.
+check_up_entry_run() {
+  local run_rc=0
+  rm -f "$WORK/iyi_up$EXE"
+  (cd "$UP_DIR" && port_compile "$WORK_NATIVE/iyi_up$EXE" ../sub/main.iyi) > "$WORK/iyi_up.log" 2>&1 || {
+    printf '%s\n' "compile_require_up is refused: $(port_message "$WORK/iyi_up.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_up$EXE" > "$WORK/out_iyi_up.txt" 2> /dev/null || run_rc=$?
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/out_iyi_up.txt" "$WORK/out_cr_up.txt" && return 0
+  printf '%s\n' "compile_require_up printed $(cat "$WORK/out_iyi_up.txt") (rc=$run_rc), the shipped compiler's build $(cat "$WORK/out_cr_up.txt")" > "$WORK/why"
+  return 1
+}
+set +e
+(cd "$UP_DIR" && "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_up$EXE" ../sub/main.iyi) > "$WORK/cr_up.log" 2>&1
+shipped_up_build=$?
+"$WORK/cr_up$EXE" > "$WORK/out_cr_up.txt" 2> /dev/null
+shipped_up_rc=$?
+set -e
+if [ "$shipped_up_build" -eq 0 ] && [ "$shipped_up_rc" -eq 0 ] && check_up_entry_run; then
+  echo "  compile_require_up: identical stdout ($(cat "$WORK/out_cr_up.txt")) from ../sub/main.iyi"
+else
+  echo "  FAIL: compile_require_up diverged: shipped build=$shipped_up_build rc=$shipped_up_rc; $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_up.log"
+  status=1
+fi
+rm -f "$WORK/why"
+# `./nodir/../*` names nothing when `nodir` is not there: hosted asks the file system about the path as written, so both
+# compilers refuse, though the text collapses to a directory that is. 0 when the pure compiler refuses (exit 1, no executable).
+glob_dotdot_refused() {
+  local rc=0
+  rm -f "$WORK/globdd$EXE"
+  port_compile "$WORK_NATIVE/globdd$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_glob_dotdot.iyi" > "$WORK/globdd.log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && [ ! -e "$WORK/globdd$EXE" ]
+}
+shipped_dd_rc=0
+"$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_globdd$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_glob_dotdot.iyi" > "$WORK/cr_globdd.log" 2>&1 || shipped_dd_rc=$?
+if [ "$shipped_dd_rc" -eq 1 ] && glob_dotdot_refused; then
+  echo "  compile_require_glob_dotdot: refused by both ($(port_message "$WORK/globdd.log" | cut -c1-60))"
+else
+  echo "  FAIL: compile_require_glob_dotdot: shipped rc=$shipped_dd_rc, pure compiler refusal rc differs"
+  cat "$WORK/globdd.log"
+  status=1
+fi
 
 echo
 echo "== 3. Dependency floor verification: the native linker's executables link no libgc and nothing beyond the floor"
@@ -845,6 +898,48 @@ mutate_compiler_source "a loaded file is keyed by its spelling, not joined to th
   '    key = Loader.collapse(Loader.absolute(fn, @working_dir))' \
   '    key = Loader.collapse(fn)' \
   -- check_cwd_spelling
+
+# A require is read where the loader found it: reading it from the written name under the working directory, as the
+# declarations pass did when it looked for the files itself, refuses compile_require_up (`sub/a.iyi` is not there from
+# `shared`).
+check_up_entry() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rm -f "$WORK/why"
+  check_up_entry_run && return 0
+  return 1
+}
+mutate_compiler_source "a require is looked for from the unit's normalised path" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    files = record.as(Hash(String, Array(String)))[name]?' \
+  $'    probe = normalize_path("#{dir_of(here.as(String))}/#{name}.iyi")\n    files = File.exists?(probe) ? [probe] : nil' \
+  -- check_up_entry
+
+# A glob asks the file system for its directory as written (compile_require_glob_dotdot): collapsing it first builds the
+# program.
+check_glob_dotdot() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  glob_dotdot_refused && return 0
+  set_why "compile_require_glob_dotdot is not refused"
+  return 1
+}
+mutate_compiler_source "a glob's directory is collapsed before the file system is asked" \
+  "$LOADER_SRC" \
+  '    dir = Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1]))' \
+  '    dir = Loader.collapse(Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1])))' \
+  -- check_glob_dotdot
+
+# A directory named like a candidate is no file (compile_require_dirname prints xZ).
+mutate_compiler_source "a directory named like a candidate is a file" \
+  "$LOADER_SRC" \
+  '      return cleaned if File.exists?(cleaned) && !Dir.exists?(cleaned)' \
+  '      return cleaned if File.exists?(cleaned)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_dirname.iyi" "$WORK/out_cr_compile_require_dirname.txt"
 
 # A required file whose code has no place is refused by name: without the refusal, compile_require_body_refused
 # compiles and its r never runs.

@@ -86,7 +86,8 @@ native_whole_program_exercise 6899
 native_x86_64_exercise 372
 selfhost_arg_arms_exercise 2703
 selfhost_ast_exercise 987
-selfhost_bodies_1_exercise 6310
+selfhost_bodies_1a_exercise 6310
+selfhost_bodies_1b_exercise 6310
 selfhost_bodies_2_exercise 6310
 selfhost_bodies_3_exercise 6310
 selfhost_bodies_4_exercise 6310

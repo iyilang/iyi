@@ -20,7 +20,9 @@
 #     way shows its fixtures quickly and always ends red.
 #   - MUTATION_PART=K/N in the environment -> only the proofs whose label the
 #     checksum deals to part K of N are made; the others print
-#     "    part K of N leaves: <label>" and return 0, with no file touched.
+#     "    part K/N leaves: <label>" and return 0, with no file touched.
+#     mutation_leaves <label> answers it for a gate that does work before a
+#     proof (a clean baseline) and would skip that too.
 #     The part of a proof is a function of its label alone, never of the order
 #     the gate reaches it or of what ran before, so the N parts of one gate
 #     make every proof once between them whatever each part's other checks
@@ -88,6 +90,19 @@ _prove_mutation_arm() {
   trap '_prove_mutation_signal 143' TERM
 }
 
+# mutation_leaves <label>: 0 when MUTATION_PART is set and deals <label> to another part, 1 otherwise.
+mutation_leaves() {
+  [ -n "${MUTATION_PART:-}" ] || return 1
+  local part="${MUTATION_PART%/*}" parts="${MUTATION_PART#*/}" dealt
+  case "$part$parts" in "" | *[!0-9]*) echo "mutation_leaves: MUTATION_PART=$MUTATION_PART: want K/N, such as 2/3" >&2; exit 2 ;; esac
+  if [ "$part" -lt 1 ] || [ "$part" -gt "$parts" ] || [ "$MUTATION_PART" != "$part/$parts" ]; then
+    echo "mutation_leaves: MUTATION_PART=$MUTATION_PART: want K/N with K from 1 to N" >&2
+    exit 2
+  fi
+  dealt="$(printf '%s' "$1" | cksum)"
+  [ $((${dealt%% *} % parts + 1)) -ne "$part" ]
+}
+
 # _prove_mutation_run <all|first> <label> <file> <old> <new> -- <check...>
 _prove_mutation_run() {
   local mode="$1" label="$2" file="$3" old="$4" new="$5"
@@ -102,18 +117,9 @@ _prove_mutation_run() {
     exit 2
   fi
 
-  if [ -n "${MUTATION_PART:-}" ]; then
-    local part="${MUTATION_PART%/*}" parts="${MUTATION_PART#*/}" dealt
-    case "$part$parts" in "" | *[!0-9]*) echo "prove_mutation: MUTATION_PART=$MUTATION_PART: want K/N, such as 2/3" >&2; exit 2 ;; esac
-    if [ "$part" -lt 1 ] || [ "$part" -gt "$parts" ] || [ "$MUTATION_PART" != "$part/$parts" ]; then
-      echo "prove_mutation: MUTATION_PART=$MUTATION_PART: want K/N with K from 1 to N" >&2
-      exit 2
-    fi
-    dealt="$(printf '%s' "$label" | cksum)"
-    if [ $((${dealt%% *} % parts + 1)) -ne "$part" ]; then
-      echo "    part $part of $parts leaves: $label"
-      return 0
-    fi
+  if mutation_leaves "$label"; then
+    echo "    part $MUTATION_PART leaves: $label"
+    return 0
   fi
 
   # MUTATION_SKIP=1 is for a quick look at a gate's fixtures while working: no mutation is applied, and each proof

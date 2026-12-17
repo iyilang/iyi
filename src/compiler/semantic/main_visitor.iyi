@@ -4993,8 +4993,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : While) : Bool
-    note_rebind_all
     note_cleanup_swap
+    note_rebind_all
     before_cond_vars_copy = @vars.dup
     before_cond_untyped = @untyped_locals.dup
     old_break_types = @break_types
@@ -5139,8 +5139,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Until) : Bool
-    note_rebind_all
     note_cleanup_swap
+    note_rebind_all
     node.cond.accept(self)
     # As in a while: a `break` or `next` in the loop is not the block's.
     old_break_types = @break_types

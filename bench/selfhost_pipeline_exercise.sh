@@ -3920,7 +3920,7 @@ fi
 # instance's metaclass and a concrete base's own arm included), and a bare free variable on numeric arguments that
 # meet the numeric autocast (pipeline_autocast_free_var: `g(4, wide)` is Int64, `g(4, 6_i64)` Int32), and a chain of 600 defs
 # each typing the next (pipeline_instantiation_depth_chain: hosted has no limit on the nesting short of its stack) and a
-# type nested 300 deep, the deepest hosted builds (pipeline_nest_300_builds), and
+# type nested 300 deep, the deepest hosted builds (pipeline_nest_300_builds, pipeline_nest_pointer_deepest_builds), and
 # `NamedTuple(x: Int32)` written as a type in an expression (pipeline_named_tuple_type), and an Array(NoReturn)'s block
 # methods (pipeline_noreturn_yield), and a generic class's `new` with named-only parameters after a bare `*`
 # (pipeline_generic_new_named_only), objects built in memory the caller owns (pipeline_pre_initialize), a top-level
@@ -3934,7 +3934,7 @@ fi
 # and a yield with a value that has no type, which checks nothing against its block (pipeline_yield_untyped_value).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
 pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial"
@@ -4566,6 +4566,8 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_runaway_named_tuple_refused:named tuple type too nested" \
             "nest_runaway_generic_refused:generic type too nested" \
             "nest_runaway_new_refused:generic type too nested" \
+            "nest_runaway_pointer_refused:generic type too nested" \
+            "nest_pointer_deeper_refused:generic type too nested" \
             "nest_runaway_mixed_refused:type too nested"; do
   bad="pipeline_${pair%%:*}"
   expected="${pair#*:}"
@@ -4600,6 +4602,12 @@ prove_mutation "a named tuple literal's nesting is not checked" "$REPO/src/compi
 prove_mutation "a generic type written in a body is not checked for its nesting" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '  return false if too_nested_generic?(visitor, node, instance)' '  return false if false' -- \
   refuses_with_mutation_check pipeline_nest_runaway_generic_refused "generic type too nested" || status=1
+prove_mutation "a pointerof's nesting is not checked" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  return if too_nested_generic?(visitor, node, pointer)' '  return if false' -- \
+  refuses_with_mutation_check pipeline_nest_runaway_pointer_refused "generic type too nested" || status=1
+prove_mutation "a pointerof's nesting is not checked at the 301st pointer" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  return if too_nested_generic?(visitor, node, pointer)' '  return if false' -- \
+  refuses_with_mutation_check pipeline_nest_pointer_deeper_refused "generic type too nested" || status=1
 prove_mutation "an inferred generic receiver is not checked for its nesting" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return nil if too_nested_generic?(self, node, instance)' '    return nil if false' -- \
   refuses_with_mutation_check pipeline_nest_runaway_new_refused "generic type too nested" || status=1

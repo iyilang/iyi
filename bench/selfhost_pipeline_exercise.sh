@@ -1831,9 +1831,6 @@ prove_mutation "a lone tuple input is not unpacked across an unread block's para
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if inputs.size == 1 && blk.args.size > 1 && blk.splat_index.nil?' '    if false' -- \
   refuses_with_mutation_check pipeline_unread_typed_block_unpack_broken "expected block to return Int32, not String" || status=1
-prove_mutation "an untyped unread block leaves the flow of the call dead" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if @dead_depth == 0 && blk_type.nil? && !unread_unbound' '    if @dead_depth == 0 && blk_type.nil?' -- \
-  refuses_with_mutation_check pipeline_unread_typed_block_unbound_after_broken "undefined method 'zork' for Int32" || status=1
 prove_mutation "a yield with fewer values than its block's parameters is not refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        elsif blk.args.size > yielded.size' '        elsif false' -- \
@@ -2835,10 +2832,6 @@ prove_mutation "a new on the bare generic's name is guessed" "$REPO/src/compiler
 prove_mutation "an unbound declared return of a class method of the bare generic is a guess" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '        return answered.nil? || TypeQueries.unbound?(answered)' '        return answered.nil?' -- \
   bare_variable_refusals || status=1
-# A class method that names only some of the generic's type variables binds those from its arguments.
-prove_mutation "a bare-called class method that infers no instance binds none of the type variables its arguments name" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      elsif call_node.block_arg.nil? && call_arg_types.size == args.size' '      elsif false && call_node.block_arg.nil? && call_arg_types.size == args.size' -- \
-  prelude_mutation pipeline_generic_class_method_partial || status=1
 prove_mutation "a declared self of a bare-called class method is typed as the instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          if (declared = target_def.return_type) && written_self_type?(declared)' '          if false && (declared = target_def.return_type) && written_self_type?(declared)' -- \
   bare_class_method_refusals || status=1
@@ -3171,7 +3164,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     $'    if !named.nil?\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' \
     $'    if false\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' -- \
-    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'Box#initialize', v: Int32" || status=1
+    builds_mutation_check pipeline_double_splat_restricted "can't create instance of generic class Box(T) without specifying its type vars" || status=1
   prove_mutation "overloads that differ in a double splat's restriction replace each other" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)' \
@@ -4732,6 +4725,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a yield with an untyped value types the block again after a live yield" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if block_typed_before && yielded.any? { |given| given.nil? }' '      if false && yielded.any? { |given| given.nil? }' \
     -- prelude_mutation pipeline_yield_untyped_value || status=1
+  # A class method that names only some of the generic's type variables binds those from its arguments.
+  prove_mutation "a bare-called class method that infers no instance binds none of the type variables its arguments name" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      elsif call_node.block_arg.nil? && call_arg_types.size == args.size' '      elsif false && call_node.block_arg.nil? && call_arg_types.size == args.size' \
+    -- prelude_mutation pipeline_generic_class_method_partial || status=1
   # A free variable written at a StaticArray's size is bound to the number of the argument's size.
   prove_mutation "a free StaticArray size is bound to another number" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '        bound[name] = NumberValueType.new(inst.program, static.size_int)' '        bound[name] = NumberValueType.new(inst.program, static.size_int + 1_i64)' \

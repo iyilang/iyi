@@ -295,6 +295,22 @@ def extract_test_id(obj):
 def profile_fp(profile):
     return profile.get('fp') if isinstance(profile, dict) else profile
 
+# What a refusal may name. A runner on another image of the same label has
+# another profile and, as a part of it, can have another linker driver (the
+# Windows image's Visual Studio): the toolchain digest keys the linker's path,
+# version line and bytes, and a toolchain miss is reported before a profile's.
+# So a refusal is its profile's, or its profile's together with the linker's
+# parts and no other (the compiler is the producer's own artifact).
+LINKER_PARTS = ('linker path', 'linker version line', 'linker sha256')
+def refusal_reason_ok(reason):
+    if reason == 'profile changed':
+        return True
+    head, tail = 'toolchain changed (', ')'
+    if not isinstance(reason, str) or not reason.startswith(head) or not reason.endswith(tail):
+        return False
+    names = reason[len(head):-len(tail)].split(', ')
+    return all(name in LINKER_PARTS for name in names)
+
 seen_test_ids = set()
 for t in tests:
     tid = extract_test_id(t)
@@ -354,8 +370,9 @@ for t in tests:
         hit_ids.add(tid)
         continue
 
-    # A refusal is its profile's alone: one whose build differs too names that instead.
-    if differs and allow_profile_refusal and t.get('reason') == 'profile changed':
+    # A refusal is its profile's (and its linker's, see refusal_reason_ok):
+    # one whose build differs in anything else names that instead.
+    if differs and allow_profile_refusal and refusal_reason_ok(t.get('reason')):
         refused[tid] = (r_fp, t_fp)
         continue
 
@@ -405,7 +422,7 @@ print(f'assert-hits PASSED: {hits} of {len(tests)} tests hit from cache.')
 for tid, reason in excused:
     print(f'  not reusable, so not exported: {tid[0]}:{tid[1]}: {reason}')
 if refused:
-    print(f\"  {len(refused)} imported receipts refused: their profile differs from this runner's, so their hits are not exercised here; shadow-audit compares them with fresh execution.\")
+    print(f\"  {len(refused)} imported receipts refused: their profile (or, with it, their linker) differs from this runner's, so their hits are not exercised here; shadow-audit compares them with fresh execution.\")
     for tid, (r_fp, t_fp) in sorted(refused.items()):
         print(f'  {tid[0]}:{tid[1]}: receipt {r_fp}, runner {t_fp}')
 " "$json_file" "$snapshot_file" "$expected_ns" "$allow_profile_refusal"
@@ -464,6 +481,21 @@ def profile_fp(profile):
 def profile_parts(profile):
     return {k: v for k, v in profile.items() if k != 'fp'} if isinstance(profile, dict) else None
 
+# A refusal is its profile's alone, or its profile's with the linker driver's
+# parts (path, version line, bytes) and no other: a runner on another image of
+# one label has another profile and can have another Visual Studio, and the
+# toolchain miss, which comes before the profile's, names the linker. The
+# linker the producer's receipts name is not the one this runner's compiler
+# uses, so their portable Builds differ by that part alone; refused_linker
+# returns the part names the reason gives, or None for any other reason.
+LINKER_PARTS = ('linker path', 'linker version line', 'linker sha256')
+def refused_linker(reason):
+    head, tail = 'toolchain changed (', ')'
+    if not isinstance(reason, str) or not reason.startswith(head) or not reason.endswith(tail):
+        return None
+    names = reason[len(head):-len(tail)].split(', ')
+    return names if all(name in LINKER_PARTS for name in names) else None
+
 cached_tests = {}
 for t in cached_data.get('tests', []):
     tid = extract_test_id(t)
@@ -521,6 +553,7 @@ if fresh_snapshot_file and os.path.exists(fresh_snapshot_file):
 disagreements = []
 hits_checked = 0
 refused_checked = 0
+linker_checked = 0
 parity_fields = {'kernel', 'rlimits', 'cgroup_mem', 'loader_vars'}
 differences = set()
 kernel_pairs = set()
@@ -555,11 +588,14 @@ for tid, c_test in cached_tests.items():
         refusal_reason = c_test.get('reason')
         if not refusal_reason:
             disagreements.append(f'{tid_str}: profile refusal names no reason')
-        elif refusal_reason != 'profile changed':
-            disagreements.append(f'{tid_str}: profile refusal names a reason other than its profile ({refusal_reason})')
+        elif refusal_reason != 'profile changed' and refused_linker(refusal_reason) is None:
+            disagreements.append(f'{tid_str}: profile refusal names a reason other than its profile or its linker ({refusal_reason})')
         if c_test.get('blocked') is True:
             disagreements.append(f'{tid_str}: profile refusal has a blocker')
 
+    linker_names = refused_linker(c_test.get('reason')) if refused else None
+    if linker_names:
+        linker_checked += 1
     f_test = fresh_tests.get(tid)
     if not f_test:
         kind = 'hit' if hit else 'refused receipt'
@@ -616,10 +652,33 @@ for tid, c_test in cached_tests.items():
         f_r_build = f_record.get('build', {})
         c_b_hash = c_r_build.get('build') if isinstance(c_r_build, dict) else c_r_build
         f_b_hash = f_r_build.get('build') if isinstance(f_r_build, dict) else f_r_build
-        if c_b_hash != f_b_hash or (refused and (not c_b_hash or not f_b_hash)):
-            disagreements.append(f\"{tid_str}: portable Build mismatch in snapshots ({c_b_hash} != {f_b_hash})\")
-        if refused and ((c_build and c_build != c_b_hash) or (f_build and f_build != c_b_hash)):
-            disagreements.append(f'{tid_str}: portable Build mismatch between result and snapshot')
+        if linker_names:
+            # The two Builds differ by the linker's parts, which the toolchain
+            # digest in each carries; every other component must be the same
+            # digest, and the parts must differ in the linker's names alone and
+            # in the ones the refusal named. The runner's own result Build is
+            # its own fresh receipt's.
+            if not isinstance(c_r_build, dict) or not isinstance(f_r_build, dict) or not c_b_hash or not f_b_hash:
+                disagreements.append(f\"{tid_str}: portable Build mismatch in snapshots ({c_b_hash} != {f_b_hash})\")
+            else:
+                for comp in ('behavior', 'callpath', 'link', 'cenv'):
+                    if not c_r_build.get(comp) or c_r_build.get(comp) != f_r_build.get(comp):
+                        disagreements.append(f\"{tid_str}: portable Build mismatch in snapshots ({comp} differs, not only the linker)\")
+                c_tc = c_r_build.get('toolchain_parts')
+                f_tc = f_r_build.get('toolchain_parts')
+                if not c_tc or not f_tc:
+                    disagreements.append(f'{tid_str}: portable Build mismatch in snapshots (a receipt keeps no toolchain components)')
+                else:
+                    moved = sorted(k for k in c_tc.keys() | f_tc.keys() if c_tc.get(k) != f_tc.get(k))
+                    if moved != sorted(linker_names):
+                        disagreements.append(f\"{tid_str}: portable Build mismatch in snapshots (toolchain differs in {', '.join(moved) or 'nothing'}, the refusal names {', '.join(sorted(linker_names))})\")
+            if (c_build and c_build != f_b_hash) or (f_build and f_build != f_b_hash):
+                disagreements.append(f'{tid_str}: portable Build mismatch between result and snapshot')
+        else:
+            if c_b_hash != f_b_hash or (refused and (not c_b_hash or not f_b_hash)):
+                disagreements.append(f\"{tid_str}: portable Build mismatch in snapshots ({c_b_hash} != {f_b_hash})\")
+            if refused and ((c_build and c_build != c_b_hash) or (f_build and f_build != c_b_hash)):
+                disagreements.append(f'{tid_str}: portable Build mismatch between result and snapshot')
         c_obs = c_record.get('trace', {}).get('observations')
         f_obs = f_record.get('trace', {}).get('observations')
         if c_obs != f_obs or (refused and (not isinstance(c_obs, list) or not isinstance(f_obs, list))):
@@ -637,6 +696,8 @@ if disagreements:
     sys.exit(1)
 
 detail = f\" (differs: {'; '.join(sorted(differences))})\" if differences else ''
+if linker_checked:
+    detail += f\"; {linker_checked} of them also under another linker driver than the producer's, their other Build components equal\"
 print(f\"shadow-audit PASSED: {hits_checked} cached hits verified against fresh execution; {refused_checked} receipts refused for this runner's profile matched fresh execution in verdict, Build and ordered observations{detail}.\")
 if refused_checked and os.environ.get('GITHUB_ACTIONS') == 'true':
     kernels = '; '.join(f'{before} -> {after}' for before, after in sorted(kernel_pairs)) or '<unknown> -> <unknown>'
@@ -1673,6 +1734,85 @@ shadow_negative('refused_missing_build', [refusal_test], [fresh_test], [producer
                 [changed(audit_record, build={})], 'portable Build mismatch in snapshots')
 shadow_negative('refused_missing_observations', [refusal_test], [fresh_test], [producer_record],
                 [changed(audit_record, trace={})], 'ordered trace observation mismatch')
+
+# A fresh Windows runner on another image of the same label has another profile
+# and, with it, another linker driver (Visual Studio): its toolchain digest
+# misses first, naming the linker, and the producer's portable Build differs
+# from its own by that part alone (run 49811264667: 17 receipts, 'toolchain
+# changed (linker sha256)', profile differs). That refusal is allowed and still
+# audited; a drift in anything else is not.
+tc_names = ['build inputs', 'iyi version', 'compiler description', 'compiler sha256',
+            'LLVM library path', 'LLVM library sha256', 'LLVM linked static',
+            'linker path', 'linker version line', 'linker sha256']
+def tc_parts(**moved):
+    return {name: moved.get(name.replace(' ', '_'), 'p' + str(i)) for i, name in enumerate(tc_names)}
+def build_of(digest, **updates):
+    build = {'build': digest, 'toolchain': 't' + digest, 'behavior': 'bh', 'callpath': 'cp', 'link': 'lk',
+             'cenv': 'ce', 'toolchain_parts': tc_parts()}
+    build.update(updates)
+    return build
+linker_names = 'toolchain changed (linker sha256)'
+linker_producer = changed(producer_record, build=build_of('hashP'))
+linker_audit = changed(audit_record, build=build_of('hashA', toolchain_parts=tc_parts(linker_sha256='moved')))
+linker_test = changed(refusal_test, reason=linker_names, portable_build='hashA')
+linker_fresh = changed(linker_test)
+linker_snapshot = write_fixture('linker_producer', {'namespace': 'run:100', 'records': [linker_producer]})
+linker_args = ['--json', write_fixture('linker_refusal', {'tests': [linker_test]}), '--snapshot', linker_snapshot,
+               '--allow-profile-refusal']
+assert_positive('assert-hits', linker_args)
+for names in ('linker path', 'linker version line, linker sha256', 'linker path, linker version line, linker sha256'):
+    assert_positive('assert-hits', ['--json', write_fixture('linker_refusal_names', {'tests': [
+        changed(linker_test, reason=f'toolchain changed ({names})')]}), '--snapshot', linker_snapshot,
+        '--allow-profile-refusal'])
+assert_negative('assert-hits', linker_args[:4], 'did not hit')
+for reason in ('toolchain changed (compiler sha256)', 'toolchain changed (linker sha256, compiler sha256)',
+               'toolchain changed (LLVM library sha256)', 'toolchain changed (build inputs)', 'toolchain changed ()',
+               'toolchain changed', 'toolchain changed (the receipt keeps no components)', 'behavior changed',
+               'toolchain changed (linker sha256) and more'):
+    assert_negative('assert-hits', ['--json', write_fixture('linker_other', {'tests': [
+        changed(linker_test, reason=reason)]}), '--snapshot', linker_snapshot, '--allow-profile-refusal'],
+        'reason=' + reason)
+# A linker that moved under an equal profile is not an image's drift.
+assert_negative('assert-hits', ['--json', write_fixture('linker_equal_profile', {'tests': [
+    changed(linker_test, profile='pA')]}), '--snapshot', linker_snapshot, '--allow-profile-refusal'], 'did not hit')
+
+linker_shadow = shadow_fixture('linker_ok', [linker_test], [linker_fresh], [linker_producer], [linker_audit])
+linker_ok = run_cmd('shadow-audit', linker_shadow, cwd=sa_dir)
+linker_ok_output = linker_ok.stdout + linker_ok.stderr
+assert linker_ok.returncode == 0, linker_ok_output
+assert '1 receipts refused' in linker_ok_output and '1 of them also under another linker driver' in linker_ok_output, linker_ok_output
+def linker_negative(name, message, audit=None, producer=None, cached=None, fresh=None):
+    shadow_negative(name, [cached or linker_test], [fresh or linker_fresh], [producer or linker_producer],
+                    [audit or linker_audit], message)
+# A real drift under the same refusal: each Build component but the toolchain's linker part is the same digest.
+for comp in ('behavior', 'callpath', 'link', 'cenv'):
+    linker_negative('linker_drift_' + comp, f'{comp} differs, not only the linker',
+                    audit=changed(linker_audit, build=build_of('hashA', toolchain_parts=tc_parts(linker_sha256='moved'),
+                                                               **{comp: 'drifted'})))
+linker_negative('linker_drift_compiler', 'toolchain differs in compiler sha256, linker sha256',
+                audit=changed(linker_audit, build=build_of('hashA', toolchain_parts=tc_parts(
+                    linker_sha256='moved', compiler_sha256='moved'))))
+linker_negative('linker_drift_unnamed', 'toolchain differs in compiler sha256',
+                audit=changed(linker_audit, build=build_of('hashA', toolchain_parts=tc_parts(compiler_sha256='moved'))))
+linker_negative('linker_no_difference', 'toolchain differs in nothing, the refusal names linker sha256',
+                audit=changed(linker_audit, build=build_of('hashA')))
+linker_negative('linker_other_part', 'toolchain differs in linker path, the refusal names linker sha256',
+                audit=changed(linker_audit, build=build_of('hashA', toolchain_parts=tc_parts(linker_path='moved'))))
+linker_negative('linker_no_parts', 'a receipt keeps no toolchain components',
+                audit=changed(linker_audit, build=build_of('hashA', toolchain_parts={})))
+linker_negative('linker_producer_no_parts', 'a receipt keeps no toolchain components',
+                producer=changed(linker_producer, build=build_of('hashP', toolchain_parts={})))
+linker_negative('linker_no_build', 'portable Build mismatch in snapshots', audit=changed(linker_audit, build={}))
+linker_negative('linker_result_build', 'portable Build mismatch between result and snapshot',
+                cached=changed(linker_test, portable_build='other'), fresh=changed(linker_fresh, portable_build='other'))
+linker_negative('linker_runner_builds', 'portable Build mismatch (hashA != other)',
+                fresh=changed(linker_fresh, portable_build='other'))
+linker_negative('linker_observations', 'ordered trace observation mismatch',
+                audit=changed(linker_audit, trace={'observations': list(reversed(observations))}))
+linker_negative('linker_verdict', 'verdict mismatch', fresh=changed(linker_fresh, status='fail'))
+linker_negative('linker_other_reason', 'names a reason other than its profile or its linker',
+                cached=changed(linker_test, reason='toolchain changed (linker sha256, compiler sha256)'))
+linker_negative('linker_blocked', 'profile refusal has a blocker', cached=changed(linker_test, blocked=True))
 
 # The PATH a Windows step gives iyi where receipts cross runners: what a runner
 # image brings drops out, and the system's, Visual Studio's, the SDK's and

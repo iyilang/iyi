@@ -1,0 +1,21 @@
+# A yield in a narrowed-out branch whose value reads the narrowed-out variable binds nothing to the block's parameter:
+# hosted leaves what reads the parameter untyped and refuses nothing, outside a loop and inside one.
+def dyp_once(e : Int32, &)
+  acc = nil
+  current = acc
+  current.nil? ? e : (yield current, e)
+end
+
+def dyp_loop(e : Int32, &)
+  acc = nil
+  i = 0
+  while i < 2
+    current = acc
+    acc = current.nil? ? e : (yield current, e)
+    i += 1
+  end
+  acc
+end
+
+puts dyp_once(1) { |a, b| a + b }
+puts dyp_loop(3) { |a, b| a + b }

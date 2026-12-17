@@ -2718,6 +2718,29 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/lower/closure.iyi" \
     '  return st if primitive_kind(st) != "" && !low.typer.passed_indirectly?(st)' '  nil' -- \
     builds_mutation_check pipeline_nested_proc "closure over self of Int32" || status=1
+  # An enum, Nil and a Proc are not passed by value in hosted either, so a closure over their self stores and loads the
+  # value as for a primitive (hosted malloc_closure, codegen.cr:2661-2668; setup_closure_vars, fun.cr:945-946):
+  # pipeline_closure_self_enum (an enum and a flags enum, one literal inside another), _nil and _proc run as hosted's.
+  for cs in pipeline_closure_self_enum pipeline_closure_self_nil pipeline_closure_self_proc; do
+    if closure_run_check "$WORK/tool$EXE" "$cs"; then
+      echo "  $cs runs as hosted's: $(tr '\n' ' ' < "$WORK/$cs.runcheck.typed.out" | cut -c1-120)"
+    else
+      echo "  FAIL: $cs does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a closure over an enum's self stores its value" \
+    "$REPO/src/compiler/lower/closure.iyi" \
+    '  if (st.is_a?(EnumType) || st.is_a?(NilType)' '  if (false || st.is_a?(NilType)' -- \
+    builds_mutation_check pipeline_closure_self_enum "closure over self of Color" || status=1
+  prove_mutation "a closure over Nil's self stores its value" \
+    "$REPO/src/compiler/lower/closure.iyi" \
+    '|| st.is_a?(NilType) ||' '|| false ||' -- \
+    builds_mutation_check pipeline_closure_self_nil "closure over self of Nil" || status=1
+  prove_mutation "a closure over a proc's self stores its value" \
+    "$REPO/src/compiler/lower/closure.iyi" \
+    '|| st.is_a?(ProcInstanceType))' '|| false)' -- \
+    builds_mutation_check pipeline_closure_self_proc "closure over self of Proc(Int32)" || status=1
   # Without the parent the inner literal reaches no context holding the program's `x`.
   prove_mutation "a literal with locals of its own keeps its outer literal's context as parent" \
     "$REPO/src/compiler/lower/fun.iyi" \
@@ -2725,6 +2748,47 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_nested_proc "variable x is read before it is assigned" || status=1
 else
   host_limited "selfhost_pipeline: pipeline_nested_proc's run checks need a host that runs the programs it builds"
+fi
+# lower_decl_has_constant calls LibTop.__crystal_main, which the default prelude's program (`__iyi_main`) does not
+# define: the program is written for `--prelude empty`, and hosted's build of it under the iyi prelude crashes when
+# run. The port links libc for it and the linker refuses; the refusal names the undefined symbol (not the GNU-stack
+# warning ld prints first, which it once named instead), and the sentence names that symbol as the C name beyond
+# the subset, not the runtime's first undefined name, pthread_attr_init, which the subset defines.
+if [ "$CAN_RUN_ELF" -eq 1 ]; then
+  # port_link_refuses TOOL FIXTURE TEXT: 0 when TOOL, building FIXTURE for this host (no --probe-phase: the probe stops
+  # before the link), refuses it with TEXT; 1 when it builds it or refuses it otherwise.
+  port_link_refuses() {
+    local rc=0
+    rm -f "$WORK/$2.link$EXE"
+    "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/$2.link$EXE" --pipeline typed --prelude --target "$OWN_TARGET" \
+      > "$WORK/$2.link.log" 2>&1 || rc=$?
+    [ "$rc" -eq 1 ] && [ ! -e "$WORK/$2.link$EXE" ] && grep -Fq -- "$3" "$WORK/$2.link.log" && return 0
+    echo "decisive: $2 is not refused with: $3"
+    return 1
+  }
+  port_link_mutation_check() {
+    build_tool "$TOOL_SRC" "$WORK/port_link_tool" || return 2
+    port_link_refuses "$WORK/port_link_tool$EXE" "$@"
+  }
+  LINK_UNDEFINED="undefined reference to \`__crystal_main'"
+  LINK_CALLS="the program calls __crystal_main, which is not in the C subset"
+  for text in "$LINK_UNDEFINED" "$LINK_CALLS"; do
+    if port_link_refuses "$WORK/tool$EXE" lower_decl_has_constant "$text"; then
+      echo "  lower_decl_has_constant: the libc link refusal says: $text"
+    else
+      echo "  FAIL: lower_decl_has_constant is not refused with: $text"
+      cat "$WORK/lower_decl_has_constant.link.log"
+      status=1
+    fi
+  done
+  prove_mutation "a failed libc link names the linker's first line, a warning, not its error" \
+    "$REPO/src/compiler/native/link/libc_link.iyi" \
+    '    if line.includes?("undefined reference") ||' '    if false ||' -- \
+    port_link_mutation_check lower_decl_has_constant "$LINK_UNDEFINED" || status=1
+  prove_mutation "the name that sends a program to libc is the first undefined name, the runtime's pthread_attr_init" \
+    "$REPO/src/compiler/native/driver.iyi" \
+    '  names.each { |name| return name unless members.has_key?(name) }' '  names.each { |name| return name }' -- \
+    port_link_mutation_check lower_decl_has_constant "$LINK_CALLS" || status=1
 fi
 # A captured block whose output names a free variable no argument binds inside a nilable or generic output
 # (pipeline_block_free_nilable: `&block : Int32 -> R?` forall R, as std Mutex#wait_for and Iterator#compact_map
@@ -3756,10 +3820,12 @@ fi
 # virtual struct field (pipeline_union_storage_dispatch) and mutating calls on a struct field read through parentheses,
 # `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro expansion, a yielding block call or a getter
 # dispatched over a union of owners (pipeline_receiver_address), and the same through a with-yield scope or a macro
-# call (pipeline_with_receiver_address). Each prints what hosted's prints; its header says why.
+# call (pipeline_with_receiver_address), and structs stored into a union that holds a virtual struct, with methods and
+# fields of the abstract struct used through a virtual struct (pipeline_virtual_struct_union). Each prints what hosted's
+# prints; its header says why.
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4542,6 +4608,22 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      receiver = lower_receiver(low, node, passed_by_value?(runtime_type))' \
     '      receiver = lower_receiver(low, node)' \
     -- prelude_mutation pipeline_union_storage_dispatch || status=1
+  # A struct, a union of structs or a virtual struct stored in a union that holds `SB+` is one of its members, as hosted
+  # stores it (the struct's own type id and bytes); a method of the abstract struct takes the union's address as its
+  # self and reads its fields from the union's value area. Refused as a non-member, or taking the union by value, or
+  # reading a field at the type id word, the port refuses or prints what hosted does not.
+  prove_mutation "a struct under a virtual struct union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
+    '  return false unless member.is_a?(VirtualType) && member.struct?' '  return false' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
+  prove_mutation "a virtual struct inside a union is refused under its base" "$REPO/src/compiler/lower/cast.iyi" \
+    '  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type' '  value = value_type' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
+  prove_mutation "a virtual struct's method takes its self by value" "$REPO/src/compiler/lower/instance_var.iyi" \
+    '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType) || s.is_a?(VirtualType)' '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType)' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
+  prove_mutation "a virtual struct's field is read at the union's type id" "$REPO/src/compiler/lower/instance_var.iyi" \
+    '      if actual.is_a?(UnionType)' '      if false' \
+    -- prelude_mutation pipeline_virtual_struct_union || status=1
   # A struct field read through parentheses, `if`, `case`, `&&`, an assignment or declaration, an `.as` cast, a macro
   # expansion, a yielding block call (its `return` and `next` too) or a getter dispatched over a union of owners is the
   # receiver's storage, as hosted passes the address through: each `bump` changes the field. Lowered as a value, the

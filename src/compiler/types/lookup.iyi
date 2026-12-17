@@ -252,10 +252,13 @@ pub class TypeLookup
   def lookup_metaclass(scope : ModuleType, node : Metaclass) : Type | LookupError
     base = lookup(scope, node.name)
     return base if base.is_a?(LookupError)
-    base_type = base.as(Type)
-    # The metaclass of an instance of a generic class or module and of a union is a type of its own (hosted
-    # GenericClassInstanceMetaclassType, GenericModuleInstanceMetaclassType; an instance with subclasses is the virtual
-    # metaclass below).
+    metaclass_of_written(base.as(Type))
+  end
+
+  # The type a written `X.class` is, with *base_type* the type X is. The metaclass of an instance of a generic class or
+  # module and of a union is a type of its own (hosted GenericClassInstanceMetaclassType,
+  # GenericModuleInstanceMetaclassType; an instance with subclasses is the virtual metaclass below).
+  def metaclass_of_written(base_type : Type) : Type | LookupError
     if base_type.is_a?(GenericClassInstanceType) && !TypeQueries.virtualizable?(base_type)
       return base_type.as(GenericClassInstanceType).metaclass
     end

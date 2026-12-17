@@ -4,7 +4,8 @@
 # in a tuple, in a union value and as a free variable's binding (the free variable holds the type as it is), and the
 # written metaclasses: a restriction `x : Box(Int32).class` (alone, in a union, in a named argument) takes the
 # metaclass of a generic class instance that has a subclass, and one of a leaf instance or a union stays an overload of
-# its own and is not skipped (`pick(Leaf(Int32))` is 1, `either(7)` is 1).
+# its own and is not skipped (`pick(Leaf(Int32))` is 1, `either(7)` is 1; `T.class` in an instance's def is the
+# metaclass of what T is there, `Holder(Int32).new.put(Int32)` is 1).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
   fun exit(status : Int32) : NoReturn
@@ -81,6 +82,16 @@ def either(x)
   10
 end
 
+class Holder(T)
+  def put(x : T.class)
+    1
+  end
+
+  def put(x)
+    10
+  end
+end
+
 ul = maybe_lone(1)
 ua = maybe_impl(1)
 uf = maybe_foo(1)
@@ -101,4 +112,5 @@ n += written_union(Box(Int32))
 n += written_union(x: Box(Int32))
 n += pick(Leaf(Int32))
 n += either(7)
+n += Holder(Int32).new.put(Int32)
 LibC.exit(n)

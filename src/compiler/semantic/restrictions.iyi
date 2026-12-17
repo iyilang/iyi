@@ -91,6 +91,12 @@ pub class ArgRestriction
     if node.is_a?(Union)
       return ArgRestriction.lookup_union(ts, scope, node.as(Union), owner, self_type)
     end
+    # `T.class` in a generic instance's def: the metaclass of what T is there, not of the parameter itself.
+    if node.is_a?(Metaclass)
+      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)
+      return inner if inner.is_a?(LookupError)
+      return TypeLookup.new(ts.instances).metaclass_of_written(inner.as(Type))
+    end
     # A def of a generic class found through a receiver that is not its instance reads the class's type parameters
     # in the instance among the receiver's ancestors, as hosted looks a parent's defs up with that parent as the
     # path lookup (method_lookup.cr 93): `T` of Cell(T)'s def is Int32 for `class Fixed < Cell(Int32)`, and for

@@ -2986,6 +2986,13 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    if base_type.is_a?(GenericClassInstanceType) && !TypeQueries.virtualizable?(base_type)' \
     '    if false && base_type.is_a?(GenericClassInstanceType) && !TypeQueries.virtualizable?(base_type)' -- \
     closure_run_mutation_check pipeline_metaclass_virtual_ok || status=1
+  prove_mutation "T.class of an instance's def is the metaclass of what T is in the instance" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '    if node.is_a?(Metaclass)
+      inner = ArgRestriction.lookup_bound(' \
+    '    if false && node.is_a?(Metaclass)
+      inner = ArgRestriction.lookup_bound(' -- \
+    closure_run_mutation_check pipeline_metaclass_virtual_ok || status=1
   prove_mutation "the written metaclass of a union is looked up" \
     "$REPO/src/compiler/types/lookup.iyi" \
     '    if base_type.is_a?(UnionType)

@@ -795,12 +795,12 @@ mutate_compiler_source "a require of a file being loaded is the require that loa
 mutate_compiler_source "a glob loads a directory's files in reverse order" \
   "$LOADER_SRC" \
   '    files.sorted.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }' \
-  '    files.sorted.reverse.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }' \
+  '    files.sorted.reversed.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_glob.iyi" "$WORK/out_cr_compile_require_glob.txt"
 mutate_compiler_source "a recursive glob walks the subdirectories in reverse order" \
   "$LOADER_SRC" \
   '    dirs.sorted.each { |name| gather_dir_files(' \
-  '    dirs.sorted.reverse.each { |name| gather_dir_files(' \
+  '    dirs.sorted.reversed.each { |name| gather_dir_files(' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_glob.iyi" "$WORK/out_cr_compile_require_glob.txt"
 mutate_compiler_source "a recursive glob loads a directory's subdirectories before its files" \
   "$LOADER_SRC" \
@@ -896,8 +896,8 @@ mutate_compiler_source "a reopened method keeps its earlier definition" \
 
 mutate_compiler_source "missed import in resolver" \
   "$LOADER_SRC" \
-  'resolve_file(clean_res, clean_fn)' \
-  '# resolve_file(clean_res, clean_fn)' \
+  'resolve_file(clean_res, clean_fn, entry.is_import)' \
+  '# resolve_file(clean_res, clean_fn, entry.is_import)' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_diamond.iyi" 52
 
 # Each unit's top-level code is what the program runs: dropping it leaves compile_top_level's exit status at 0.

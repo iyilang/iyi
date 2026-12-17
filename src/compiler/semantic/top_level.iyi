@@ -3568,8 +3568,8 @@ pub class SemanticProgram < NonGenericModuleType
 
   def record_ivar_annotations(owner : Type, name : String, annotations : Array(Annotation)) : Nil
     key = "#{owner.object_id} #{name}"
-    # Written again: hosted takes the first declaration of a variable, so the first stays and the variable's
-    # annotations are not known to the port (macro_bindings.iyi refuses them by name).
+    # Written again: hosted keeps the last typed declaration's annotations, which the port does not follow, so the first stays
+    # and the variable's annotations are not known to the port (macro_bindings.iyi refuses them by name).
     if previous = @ivar_annotations[key]?
       @ivar_ambiguous.add(key) unless previous.empty? && annotations.empty?
       return nil
@@ -6476,7 +6476,8 @@ pub class TopLevelVisitor < Visitor
         ann.type_key = MacroTypeKeys.key_of(kind)
       end
     end
-    annotations
+    # A copy: the written annotations list is the one the next declaration keeps appending to.
+    annotations.dup
   end
 
   # Hosted semantic_visitor.cr lookup_annotation (2297-2311): a bare `Primitive` or `Flags` in an annotation is the

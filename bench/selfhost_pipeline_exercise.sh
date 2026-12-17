@@ -2255,6 +2255,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id' \
     'found = entry.value if entry.name == name && entry.owner.object_id == link.object_id' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
+  prove_mutation "an assigned variable's annotations are the live pending list" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    annotations.dup' '    annotations' -- \
+    closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "a module keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        type.add_annotation(kind, written)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
@@ -2307,6 +2310,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "pipeline_macro_methods_later|a def is written after this top-level site"
     "pipeline_macro_ivar_generic|a variable of a generic instance"
     "pipeline_macro_annotation_index|only a small integer index is ported"
+    "pipeline_macro_interp_ann|holds a string interpolation"
+    "pipeline_macro_interp_default|holds a string interpolation"
+    "pipeline_macro_interp_arg|holds a string interpolation"
+    "pipeline_macro_ann_later|an annotation is written after this top-level site"
+    "pipeline_macro_std_later|a def is written after this top-level site"
     "pipeline_macro_default_first|MetaMacroVar#annotation on x"
     "pipeline_macro_cross_file|in another file, whose order against it the port does not know"
   )
@@ -2335,6 +2343,21 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     prove_mutation "a second annotated declaration is as certain as the first" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
       'initial.certain && !annotations_ambiguous?(owner, name)' 'initial.certain' -- \
       refused_mutation pipeline_macro_default_first "MetaMacroVar#annotation on x" || status=1
+    prove_mutation "an annotation's interpolated argument is read" "$REPO/src/compiler/macros/methods.iyi" \
+      '        return refuse_interpolation("Annotation##{method} on #{written.path}") if held' '        nil' -- \
+      refused_mutation pipeline_macro_interp_ann "holds a string interpolation" || status=1
+    prove_mutation "a variable's interpolated default is read" "$REPO/src/compiler/macros/methods.iyi" \
+      '      if (held = initial) && interpolated?(held)' '      if false' -- \
+      refused_mutation pipeline_macro_interp_default "holds a string interpolation" || status=1
+    prove_mutation "an argument's interpolated default is read" "$REPO/src/compiler/macros/methods.iyi" \
+      '          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if interpolated?(dv)' '          nil' -- \
+      refused_mutation pipeline_macro_interp_arg "holds a string interpolation" || status=1
+    prove_mutation "an annotation written after the site is read" "$REPO/src/compiler/macros/methods.iyi" \
+      '                if declared_after_site?(written.location)' '                if false' -- \
+      refused_mutation pipeline_macro_ann_later "an annotation is written after this top-level site" || status=1
+    prove_mutation "a std file is loaded before every site" "$REPO/src/compiler/macros/methods.iyi" \
+      'File.basename(root) == "iyi" && MacroConfinement.under?' 'MacroConfinement.under?' -- \
+      refused_mutation pipeline_macro_std_later "a def is written after this top-level site" || status=1
     prove_mutation "an annotation index is any number" "$REPO/src/compiler/macros/methods.iyi" \
       '          if float_kind?(number.kind) || number.value.size > 9' '          if false' -- \
       refused_mutation pipeline_macro_annotation_index "only a small integer index is ported" || status=1

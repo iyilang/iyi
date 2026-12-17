@@ -1,0 +1,9 @@
+annotation Tag
+end
+
+# Hosted keeps the interpolation of an annotation's argument; the port would fold it to "x1", so the read is refused.
+@[Tag("x#{1}")]
+class Marked
+end
+
+puts({{ Marked.annotation(Tag)[0].stringify }})

@@ -1,0 +1,11 @@
+# Hosted keeps the interpolation of a def argument's default value; the port would fold it to "q2r".
+class Holder
+  def d(x = "q#{2}r") : Nil
+  end
+
+  def report : Nil
+    puts({{ @type.methods.find { |m| m.name == "d" }.args.first.default_value.stringify }})
+  end
+end
+
+Holder.new.report

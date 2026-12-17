@@ -4,13 +4,27 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/parser::{Parser}
+import compiler/syntax/visitor::{Visitor}
 import compiler/platform/flags::{PlatformFlags}
 import compiler/macros/ast::{MacroId, MetaMacroVar, TypeNode}
 import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/type_facts::{MacroTypeFacts}
+import std/file::{File}
 import std/text
 import std/unicode::{Unicode}
+
+# Whether a node holds a string interpolation. The macro interpreter folds one when it reads the value back (an interpolation
+# prints x1 where hosted keeps the interpolation), so a value taken from an annotation, a variable's default or a def's argument
+# default is refused by name when it holds one.
+class InterpolationProbe < Visitor
+  getter found : Bool = false
+
+  def visit(node : StringInterpolation) : Bool
+    @found = true
+    false
+  end
+end
 
 pub class MacroMethods
   # A hosted method refusal (`undefined method 'size' ...`), read once by the
@@ -35,7 +49,7 @@ pub class MacroMethods
       return at.expanded_line > site.expanded_line
     end
     # Another file: hosted reads it at the require that loads it, and where that is, against the site, is the loader's
-    # order, which the port does not have here. A library file's declarations come with its import, before the site.
+    # order, which the port does not have here. A prelude file is loaded before every site.
     !library_file?(at.filename)
   end
 
@@ -43,7 +57,9 @@ pub class MacroMethods
     return false unless conf = MacroConfinement.current
     check = conf.resolve(filename)
     return false unless check.resolved?
-    conf.library_roots.any? { |root| MacroConfinement.under?(check.path, root) }
+    # Only the prelude's directory: hosted loads the prelude's files before any site, and a std module where its
+    # `import` is written, which can be after the site.
+    conf.library_roots.any? { |root| File.basename(root) == "iyi" && MacroConfinement.under?(check.path, root) }
   end
 
   def self.refuse(message : String) : Nil
@@ -477,6 +493,16 @@ pub class MacroMethods
     true
   end
 
+  def self.interpolated?(node : ASTNode) : Bool
+    probe = InterpolationProbe.new
+    node.accept(probe)
+    probe.found
+  end
+
+  def self.refuse_interpolation(what : String) : ASTNode?
+    refuse("#{what} holds a string interpolation, which the port would fold into its text: not ported")
+  end
+
   # Hosted fetch_annotation (methods.cr:3907-3921) over the annotations a def or an instance variable was
   # written with (each resolved to its type's key, Annotation#type_key): the last one of the argument's
   # annotation type, nil when there is none. An argument that is not an annotation type the caller keyed is
@@ -610,6 +636,9 @@ pub class MacroMethods
       return nil unless plain_args?("MetaMacroVar", method, args, named_args, block, 0, 0)
       initial = rec.as(MetaMacroVar).default_value
       return BoolLiteral.new(!initial.nil?) if method == "has_default_value?"
+      if (held = initial) && interpolated?(held)
+        return refuse_interpolation("MetaMacroVar#default_value of #{rec.as(MetaMacroVar).name}")
+      end
       return initial.as(ASTNode) unless initial.nil?
       return NilLiteral.new
     end
@@ -1224,6 +1253,7 @@ pub class MacroMethods
         return MacroId.new(arg_node.name)
       when "default_value"
         if dv = arg_node.default_value
+          return refuse_interpolation("Arg#default_value of #{arg_node.name}") if interpolated?(dv)
           return dv
         else
           return NilLiteral.new
@@ -1262,6 +1292,13 @@ pub class MacroMethods
     # `[]` reading one of them.
     if rec.is_a?(Annotation)
       written = rec.as(Annotation)
+      if method == "args" || method == "named_args" || method == "[]"
+        held = written.args.any? { |item| interpolated?(item) }
+        if named_written = written.named_args
+          named_written.each { |item| held = true if interpolated?(item.value) }
+        end
+        return refuse_interpolation("Annotation##{method} on #{written.path}") if held
+      end
       case method
       when "name"
         return nil unless plain_args?("Annotation", method, args, named_args, block, 0, 0)

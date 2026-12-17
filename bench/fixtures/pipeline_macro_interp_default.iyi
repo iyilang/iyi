@@ -1,0 +1,10 @@
+# Hosted keeps the interpolation of a variable's default value; the port would fold it to "a1b".
+class Holder
+  @s : String = "a#{1}b"
+
+  def report : Nil
+    puts({{ @type.instance_vars.first.default_value.stringify }})
+  end
+end
+
+Holder.new.report

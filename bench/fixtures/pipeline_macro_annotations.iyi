@@ -157,3 +157,18 @@ class Dup
 end
 
 Dup.new.report
+
+# An un-annotated variable assigned before an annotated one keeps none: the annotations written for the next
+# declaration are not added to its entry.
+class Gv
+  @g = 7
+  @[Experimental("v8")]
+  @h = 8
+
+  def report : Nil
+    puts({{ @type.instance_vars.first.annotation(Experimental) ? "g annotated" : "g plain" }})
+    puts({{ @type.instance_vars.last.annotation(Experimental) ? "h annotated" : "h plain" }})
+  end
+end
+
+Gv.new.report

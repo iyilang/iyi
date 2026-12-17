@@ -647,7 +647,9 @@ jobs:
     needs: [plan, iyi]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-fresh') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The audit took 59 minutes under stoop (job 153073961707). The next
+    # run hit 60 during the census (153658000086), before the comparison.
+    timeout-minutes: 120
     permissions:
       actions: read
       contents: read
@@ -4004,7 +4006,11 @@ jobs:
       - name: The daemon, out of the tarball
         run: |
           cd "$RUNNER_TEMP/unpacked"
+          # Stop our server even if a build fails. The Linux tracer waits for
+          # every descendant to exit (jwaldrip/stoop#125).
           env -u CRYSTAL_PATH ./bin/iyi daemon start --socket "$RUNNER_TEMP/iyi.sock" &
+          daemon_pid=$!
+          trap 'kill "$daemon_pid" 2>/dev/null || :; wait "$daemon_pid" 2>/dev/null || :' EXIT
           for _ in $(seq 1 120); do [ -S "$RUNNER_TEMP/iyi.sock" ] && break; sleep 1; done
           mkdir -p "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
           cp "$RUNNER_TEMP/unpacked/share/iyi/samples/hello.iyi" .
@@ -6346,7 +6352,11 @@ jobs:
       - name: The daemon, out of the tarball
         run: |
           cd /tmp/unpacked
+          # Stop our server even if a build fails. The Linux tracer waits for
+          # every descendant to exit (jwaldrip/stoop#125).
           env -u CRYSTAL_PATH ./bin/iyi daemon start --socket /tmp/iyi.sock &
+          daemon_pid=$!
+          trap 'kill "$daemon_pid" 2>/dev/null || :; wait "$daemon_pid" 2>/dev/null || :' EXIT
           for _ in $(seq 1 120); do [ -S /tmp/iyi.sock ] && break; sleep 1; done
           cd /tmp/shard
           env -u CRYSTAL_PATH /tmp/unpacked/bin/iyi daemon build \
@@ -6706,10 +6716,20 @@ jobs:
   # on three hosts. By the median-runner seconds in bench/selfhost_gates.weights,
   # each host's lanes, before setup, the largest shard takes 76 minutes on
   # Linux, 102 of 150 on Windows and 59 of 120 on darwin. On Linux and Windows
-  # that shard is the pipeline gate alone. Linux's limit is 180 because its
+  # that shard is the pipeline gate alone. Linux's limit was 180 because its
   # runners differ: a build step the median runner does in 53 s took the
   # slowest 102 s, and at 1.92 times the median that shard needs 149 minutes
   # with its setup. At 90, a slow runner ended any shard of 45 minutes or more.
+  # Shard 1 has taken longer than that estimate since: 108 and 120 minutes on
+  # master's runs 48870846851 and 48952534423, 167 on a pull request's run
+  # (job 151168062527), and it was cut off at 180 on master's run 49072892453
+  # (job 150950822239) and on another pull request's run (job 151168244868).
+  # No other Linux shard took over 90 minutes in those pull-request runs. Run
+  # 49626689984's shard 1 was cut off at 240 (job 152838117413) half a minute
+  # after the pipeline gate's log reached ALL CHECKS PASSED. The runs before it
+  # took 143, 143 and 144 minutes, and the longest finished shard I timed took
+  # 195. The limit is 330 until that gate is split or its weight is measured
+  # again.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build]
@@ -6719,7 +6739,7 @@ jobs:
       contents: read
       # Attest stoop's cache; no cloud trust for this repository was found.
       id-token: write
-    timeout-minutes: 180
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:
@@ -6825,7 +6845,14 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
       SELFHOST_HOST: darwin-arm64
-    timeout-minutes: 120
+    # On a fork's pull request this is GitHub's macos-15, and its shard 1 was
+    # cut off at the old limit of 120 minutes with two of its nine gates left
+    # (job 152448546150 of run 49474354729). Seven gates took 107 minutes, the
+    # pipeline gate 4,803 s where bench/selfhost_gates.weights has 2,427 for a
+    # median runner. The six other shards that had finished took 53 to 87
+    # minutes. Linux's shard 1, which holds the same gates, took 143 to 236, so
+    # the limit is 300.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -6932,12 +6959,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # In twelve runs (48870846851 to 49551947125) the slowest finished shard of
+  # a run took 128 to 169 minutes. Two shards were cut off at the old limit of
+  # 150 with their gates still running: job 152322327879 of run 49474372518 and
+  # job 152324235948 of run 49474358528. The limit is 300, 1.8 times the
+  # slowest finished shard.
   # Windows has no released stoop binary; see jwaldrip/stoop#320.
   selfhost-windows:
     needs: [plan, selfhost-ir-oracle]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-windows') }}
     runs-on: windows-2025
-    timeout-minutes: 150
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:

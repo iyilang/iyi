@@ -33,7 +33,7 @@ import compiler/semantic/late_instances::{LateInstances}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/type_nodes::{visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_pointer_of, visit_enum_def, visit_uninitialized_var}
-import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass}
+import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass, generic_type_too_nested?, too_nested_generic?}
 import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
 import compiler/types/types::{VirtualMetaclassType, StaticArrayInstanceType}
@@ -8275,9 +8275,9 @@ pub class MainVisitor < TypeNodeHost
     end
 
     # Recursive spellings share the active definition and its current estimate.
-    # The depth bounds instantiations whose argument types keep growing. Hosted has none: its stack ends a compile near
-    # 900 nested defs. The bound is 512: a runaway recursion costs more than the square of it (1024: 72 s where 256 took 1 s),
-    # and a chain of 300 (pipeline_instantiation_depth_chain) builds.
+    # A recursion whose argument types grow stops at the type nesting bound (generic_type_too_nested?, as hosted), so this
+    # depth is the last resort, above where hosted's own stack ends a compile (near 900 nested defs, one that does not
+    # grow its types: pipeline_instantiation_depth_chain).
     key = instance_key(rec_type, target_def, args, block, call_node)
     if @typing_keys.has_key?(key)
       active : RecursiveFrame? = nil
@@ -8303,7 +8303,7 @@ pub class MainVisitor < TypeNodeHost
       end
       return frame.estimating ? frame.estimate : nil
     end
-    if @typing_stack.size >= 512
+    if @typing_stack.size >= 1024
       return refuse_recursion(site, target_def, "instantiation depth exceeded at '#{target_def.name}'")
     end
 
@@ -9630,7 +9630,9 @@ pub class MainVisitor < TypeNodeHost
       return nil if arg_type.nil?
       ordered << arg_type.as(Type)
     end
-    type_node_metaclass(ts.instantiate_type(generic.as(GenericClassType), ordered))
+    instance = ts.instantiate_type(generic.as(GenericClassType), ordered)
+    return nil if too_nested_generic?(self, node, instance)
+    type_node_metaclass(instance)
   end
 
   # Hosted check_special_new_call (main_visitor.cr:1859-1875): `new` with named arguments on the metaclass of a
@@ -11977,7 +11979,9 @@ pub class MainVisitor < TypeNodeHost
       end
       i = i + 1
     end
-    set_type(node, tuple_type_of(@program, types))
+    tuple = tuple_type_of(@program, types)
+    return refuse(node, "tuple type too nested: #{tuple.full_name}") if generic_type_too_nested?(tuple.generic_nest)
+    set_type(node, tuple)
     false
   end
 
@@ -11996,7 +12000,9 @@ pub class MainVisitor < TypeNodeHost
       end
       i = i + 1
     end
-    set_type(node, named_tuple_type_of(@program, entries))
+    named = named_tuple_type_of(@program, entries)
+    return refuse(node, "named tuple type too nested: #{named.full_name}") if generic_type_too_nested?(named.generic_nest)
+    set_type(node, named)
     false
   end
 

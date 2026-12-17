@@ -3905,15 +3905,16 @@ fi
 # prints; its header says why.
 # `new` called on a virtual metaclass value allocates in an arm per class (pipeline_allocate_virtual: a generic
 # instance's metaclass and a concrete base's own arm included), and a bare free variable on numeric arguments that
-# meet the numeric autocast (pipeline_autocast_free_var: `g(4, wide)` is Int64, `g(4, 6_i64)` Int32), and a chain of 300 defs
-# each typing the next (pipeline_instantiation_depth_chain: hosted has no limit on the nesting short of its stack), and
+# meet the numeric autocast (pipeline_autocast_free_var: `g(4, wide)` is Int64, `g(4, 6_i64)` Int32), and a chain of 600 defs
+# each typing the next (pipeline_instantiation_depth_chain: hosted has no limit on the nesting short of its stack) and a
+# type nested 300 deep, the deepest hosted builds (pipeline_nest_300_builds), and
 # `NamedTuple(x: Int32)` written as a type in an expression (pipeline_named_tuple_type), and an Array(NoReturn)'s block
 # methods (pipeline_noreturn_yield), and a generic class's `new` with named-only parameters after a bare `*`
 # (pipeline_generic_new_named_only), objects built in memory the caller owns (pipeline_pre_initialize), and a top-level
 # enum with class variable assignments in its body (pipeline_enum_class_var).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4535,6 +4536,50 @@ fi
 prove_mutation "a ReferenceStorage value is laid out as the empty struct it is declared as" "$REPO/src/compiler/lower/typer.iyi" \
   '.generic_type.full_name == "Std::ReferenceStorage::ReferenceStorage"' '.generic_type.full_name == "Std::ReferenceStorage::ReferenceStorageNot"' -- \
   refuses_with_mutation_check pipeline_reference_storage_refused "$REFSTORE_REFUSED" || status=1
+# A recursion whose type arguments grow one level per call is stopped by hosted at the nesting bound of 300 (a tuple, a
+# named tuple or a generic instance nested deeper is "too nested"), and by the port at the same bound, with hosted's
+# sentence, in the time of 300 calls. A type nested exactly 300 deep builds in both (pipeline_nest_300_builds).
+for pair in "nest_runaway_tuple_refused:tuple type too nested" \
+            "nest_runaway_named_tuple_refused:named tuple type too nested" \
+            "nest_runaway_generic_refused:generic type too nested" \
+            "nest_runaway_new_refused:generic type too nested" \
+            "nest_runaway_mixed_refused:type too nested"; do
+  bad="pipeline_${pair%%:*}"
+  expected="${pair#*:}"
+  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    cat "$WORK/$bad.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+# The bound itself: nothing stops a runaway earlier than the stack depth without it (the refusal is then "instantiation
+# depth exceeded"), and one level less than hosted's refuses a type hosted builds. Each check below is its own refusal.
+prove_mutation "the nesting of a type is not bounded" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  nest > 300' '  nest > 100000' -- \
+  refuses_with_mutation_check pipeline_nest_runaway_tuple_refused "tuple type too nested" || status=1
+prove_mutation "a type nested 300 deep is too nested" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  nest > 300' '  nest > 299' -- \
+  prelude_mutation pipeline_nest_300_builds || status=1
+prove_mutation "a tuple literal's nesting is not checked" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "tuple type too nested: #{tuple.full_name}") if generic_type_too_nested?(tuple.generic_nest)' \
+  '    return refuse(node, "tuple type too nested: #{tuple.full_name}") if false' -- \
+  refuses_with_mutation_check pipeline_nest_runaway_tuple_refused "tuple type too nested" || status=1
+prove_mutation "a named tuple literal's nesting is not checked" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "named tuple type too nested: #{named.full_name}") if generic_type_too_nested?(named.generic_nest)' \
+  '    return refuse(node, "named tuple type too nested: #{named.full_name}") if false' -- \
+  refuses_with_mutation_check pipeline_nest_runaway_named_tuple_refused "named tuple type too nested" || status=1
+prove_mutation "a generic type written in a body is not checked for its nesting" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  return false if too_nested_generic?(visitor, node, instance)' '  return false if false' -- \
+  refuses_with_mutation_check pipeline_nest_runaway_generic_refused "generic type too nested" || status=1
+prove_mutation "an inferred generic receiver is not checked for its nesting" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil if too_nested_generic?(self, node, instance)' '    return nil if false' -- \
+  refuses_with_mutation_check pipeline_nest_runaway_new_refused "generic type too nested" || status=1
 # `&blk : Box -> String`: hosted refuses an uninstantiated generic as a block parameter's input (call.cr
 # match_block_arg), and the port refuses it with the same sentence.
 BLOCK_GENERIC_REFUSED="can't use Box as a Proc argument type yet, use a more specific type"
@@ -4625,10 +4670,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "an enum's class variable assignment is converted as a member" "$REPO/src/compiler/compiler.iyi" \
     '        if m.is_a?(Assign) && m.as(Assign).target.is_a?(ClassVar)' '        if false && m.is_a?(Assign) && m.as(Assign).target.is_a?(ClassVar)' \
     -- prelude_mutation pipeline_enum_class_var || status=1
-  # The nesting of instantiations the port refuses is bounded at 512 (a runaway recursion costs more than the square of it; hosted's stack takes near 900 defs); at its old
-  # 256 the chain of 300 is refused with "instantiation depth exceeded".
-  prove_mutation "an instantiation 256 deep is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if @typing_stack.size >= 512' '    if @typing_stack.size >= 256' \
+  # The nesting of instantiations the port refuses is bounded at 1024, above hosted's stack (near 900 defs); at 512
+  # the chain of 600 is refused with "instantiation depth exceeded".
+  prove_mutation "an instantiation 512 deep is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if @typing_stack.size >= 1024' '    if @typing_stack.size >= 512' \
     -- prelude_mutation pipeline_instantiation_depth_chain || status=1
   # A bare free variable bound by literals the numeric autocast casts: without the retry the second pass of the lookup
   # keeps the variable bound to the first argument's type and `g(4, wide)` is refused.

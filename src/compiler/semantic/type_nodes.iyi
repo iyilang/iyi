@@ -104,6 +104,7 @@ pub def visit_generic(visitor : TypeNodeHost, node : Generic) : Bool
   resolved = named ? named_tuple_of_typed_args(visitor, node, named) : generic_of_typed_args(visitor, node)
   return false if resolved.nil?
   instance = resolved.as(Type)
+  return false if too_nested_generic?(visitor, node, instance)
   if visitor.in_type_args?
     visitor.set_type(node, instance)
     return false
@@ -114,6 +115,20 @@ pub def visit_generic(visitor : TypeNodeHost, node : Generic) : Bool
   end
   visitor.set_type(node, meta.as(Type))
   false
+end
+
+# Hosted `generic_type_too_nested?` (bindings.cr): a generic type nested more than 300 deep is refused, which is what
+# stops a recursion whose type arguments grow one level per call (`f({x})` calling itself) long before the stack does.
+# The message is hosted's, with the type spelled out.
+pub def generic_type_too_nested?(nest : Int32) : Bool
+  nest > 300
+end
+
+# Refuses *instance*, what the generic *node* is, when it is nested too deep (hosted Generic#update); true when it did.
+pub def too_nested_generic?(visitor : TypeNodeHost, node : ASTNode, instance : Type) : Bool
+  return false unless generic_type_too_nested?(instance.generic_nest)
+  visitor.refuse(node, "generic type too nested: #{instance.full_name}")
+  true
 end
 
 # `NamedTuple(a: Int32, b: String)` from its visited named arguments, as hosted `Generic#update` (bindings.cr 649-680)

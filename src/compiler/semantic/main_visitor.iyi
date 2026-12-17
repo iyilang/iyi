@@ -6739,6 +6739,10 @@ pub class MainVisitor < TypeNodeHost
     e_expected = [] of Type
     e_extra = [] of Bool
     failing_defs = [] of Int32
+    # The first argument a free variable's bound type refuses that hosted's retry of a call no overload matches takes
+    # (an integer widened to another integer type, a number or symbol after a nil): the refusal names it.
+    widen_index = -1
+    widen_expected : Type? = nil
     ts = type_node_system(@program)
     count_matches.each_with_index do |d, di|
       next if d.splat_index
@@ -6758,6 +6762,10 @@ pub class MainVisitor < TypeNodeHost
                 e_index << i
                 e_expected << expected
                 e_extra << false
+                if widen_index < 0 && ArgRestriction.hosted_widens?(expected, arg_t)
+                  widen_index = i
+                  widen_expected = expected
+                end
               end
             end
             i = i + 1
@@ -6837,7 +6845,11 @@ pub class MainVisitor < TypeNodeHost
       end
       expected_types_str = CallError.to_sentence(uniq_exp.sorted)
       actual_type_str = type_of(args[chosen]).devirtualize.to_s
-      refuse_call(call_node, "expected argument ##{chosen + 1} to '#{method_disp}' to be #{expected_types_str}, not #{actual_type_str}\n\n#{overloads_str}")
+      if (widened = widen_expected) && widen_index == chosen
+        refuse_call(call_node, "not ported: #{actual_type_str} against a free variable bound to #{widened.devirtualize.to_s} in '#{method_disp}'; hosted retries a call no overload matches with an integer widened to another integer type and a number or symbol taken after a nil, which is not ported\n\n#{overloads_str}")
+      else
+        refuse_call(call_node, "expected argument ##{chosen + 1} to '#{method_disp}' to be #{expected_types_str}, not #{actual_type_str}\n\n#{overloads_str}")
+      end
     else
       arg_types_strs = args.map { |a| type_of(a).to_s }
       refuse_call(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\n#{overloads_str}")

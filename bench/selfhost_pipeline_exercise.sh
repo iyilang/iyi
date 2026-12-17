@@ -3365,11 +3365,15 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a free name in a union restriction does not take the union of the members the others leave" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '        elsif left.size > 1 && !ts.nil?' '        elsif false' -- \
+    '          elsif remaining.size > 1 && !ts.nil?' '          elsif false' -- \
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a free name in a union restriction does not take a Nil that the union also writes" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '        elsif left.empty? && !arg_type.is_a?(UnionType)' '        elsif false' -- \
+    '          elsif remaining.empty? && !arg_type.is_a?(UnionType)' '          elsif false' -- \
+    closure_run_mutation_check pipeline_free_bound_union || status=1
+  prove_mutation "a bare free name in a union restriction is matched in written order, before the generic that names it, for a union argument" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '      bare = arg_type.is_a?(UnionType) && alternative.is_a?(Path)' '      bare = false && alternative.is_a?(Path)' -- \
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a union restriction takes an argument only when every member of it is taken" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -3459,6 +3463,27 @@ prove_mutation "a default's assignment does not carry its parameter's restrictio
   "$REPO/src/compiler/semantic/default_arguments.iyi" \
   '      assign.restriction = restriction.clone' '      assign.restriction = nil' -- \
   refuses_with_mutation_check pipeline_default_restricted_broken "$DEFAULT_RESTRICT_REFUSAL" || status=1
+
+WIDEN_REFUSED="not ported: Int32 against a free variable bound to Nil in 'first'"
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_free_widen_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_free_widen_refused.iyi" > "$WORK/pipeline_free_widen_refused.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_free_widen_refused"
+  cat "$WORK/pipeline_free_widen_refused.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_free_widen_refused "$WIDEN_REFUSED"; then
+  echo "  pipeline_free_widen_refused built by hosted, refused by native: $WIDEN_REFUSED"
+else
+  echo "  FAIL: the port did not refuse pipeline_free_widen_refused with '$WIDEN_REFUSED'"
+  status=1
+fi
+prove_mutation "a call that hosted retries with a widened argument is reported as a type error" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if (widened = widen_expected) && widen_index == chosen' '      if false' -- \
+  refuses_with_mutation_check pipeline_free_widen_refused "$WIDEN_REFUSED" || status=1
+prove_mutation "an integer is not taken as hosted's widening of a bound integer" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return false unless bound_type.nil_type?' '    return false' -- \
+  refuses_with_mutation_check pipeline_free_widen_refused "$WIDEN_REFUSED" || status=1
 
 echo "== 4j. Unsafe code: an operation the compiler does not check, in a module not marked @[Unsafe]"
 # Hosted's UnsafeCheck (src/compiler/iyi/semantic/unsafe_check.cr, SPEC.md III.13) refuses each fixture below,

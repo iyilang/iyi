@@ -57,6 +57,25 @@ def either(x, y)
   "other"
 end
 
+# A union restriction that writes the bare free name before a generic that names it: hosted matches a union argument's
+# members against the generic first and the bare name last (UnionType#restrict(Union)), so T is the generic's element
+# type (`T | Array(T)` given `Int32 | Array(Int32)` is T = Int32).
+def mixed(x : T | Array(T)) forall T
+  "mixed #{T} #{typeof(x)}"
+end
+
+def mixed(x)
+  "other"
+end
+
+def mixed_nil(x : T | Nil | Array(T)) forall T
+  "mixed_nil #{T} #{typeof(x)}"
+end
+
+def mixed_nil(x)
+  "other"
+end
+
 [0, 1, 2].each do |k|
   v = k == 0 ? 1 : (k == 1 ? "s" : 2)
   n = k == 0 ? 1 : nil
@@ -83,4 +102,8 @@ end
   puts either(nil, n)
   puts either(nil, 1)
   puts either(v, n)
+  mu = k == 0 ? 1 : [2]
+  mn = k == 0 ? 1 : (k == 1 ? nil : [3])
+  puts mixed(mu)
+  puts mixed_nil(mn)
 end

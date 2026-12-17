@@ -646,6 +646,17 @@ pub class ArgRestriction
     RestrictResult.matched(arg_type)
   end
 
+  # Hosted matches a different integer type against a bound integer (`f(l, i)` for `(x : T, y : T)` with an Int64 and an
+  # Int32 binds T to the wider), and a number or symbol against Nil (`f(nil, i)` for `(x : T?, y : T)`): hosted's
+  # numeric widening and autocast, which a free variable here does not do (CallMatch refuses the call by name).
+  def self.hosted_widens?(bound_type : Type, arg_type : Type) : Bool
+    ints = ["Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128"]
+    return ints.includes?(arg_type.full_name) if ints.includes?(bound_type.full_name)
+    return false unless bound_type.nil_type?
+    name = arg_type.full_name
+    ints.includes?(name) || name == "Float32" || name == "Float64" || name == "Symbol"
+  end
+
   # *arg_type* restricted by the type a free name is bound to: the restriction of a type, else the instance of a
   # generic whose arguments each restrict to themselves (`Array(Int32)` by the `Array(Int32 | String)` T is bound to).
   def self.restrict_to_bound(ts : TypeSystem, arg_type : Type, bound_type : Type) : Type?
@@ -1051,11 +1062,28 @@ pub class FreeBindings
       left << members[m] unless written
       m += 1
     end
+    # Hosted UnionType#restrict(Union) matches a bare free name last: the alternatives that write more (`Array(T)`) bind
+    # first from the members they take, and the name takes what they leave (`T | Array(T)` given `Int32 | Array(Int32)`
+    # binds T to Int32 from the Array, then restricts the Int32 by it). The bare names are the second pass for a union
+    # argument; any other type meets the alternatives in written order (`f([1])` binds T to Array(Int32)).
+    consumed = [] of Type
+    pass = 0
     a = 0
-    while a < node.types.size
+    while pass < 2
       alternative = node.types[a]
+      bare = arg_type.is_a?(UnionType) && alternative.is_a?(Path) && alternative.as(Path).names.size == 1 && FreeBindings.free?(alternative.as(Path).names[0], free)
+      if bare != (pass == 1)
+        a += 1
+        if a >= node.types.size
+          pass += 1
+          a = 0
+        end
+        next
+      end
       if FreeBindings.mentions?(alternative, free)
-        if alternative.is_a?(Generic)
+        if bare && bound.has_key?(alternative.as(Path).names[0])
+          # An earlier alternative bound it: the members left are restricted by the type it is bound to.
+        elsif alternative.is_a?(Generic)
           # The first member that meets the generic binds it, by the same walk as a single argument (`Named(T)?` takes
           # T from a Kid that includes Named(Int32)).
           generic_node = alternative.as(Generic)
@@ -1066,6 +1094,7 @@ pub class FreeBindings
             member = left[l]
             if FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new)
               met = true
+              consumed << member
               l = left.size
             elsif member.is_a?(GenericInstanceType) && FreeBindings.names_generic?(generic_node, member.as(GenericInstanceType).generic_type)
               # A direct instance of the generic this alternative names failed to bind: hosted's
@@ -1078,20 +1107,28 @@ pub class FreeBindings
             l += 1
           end
           return false if conflict && !met
-        elsif left.size == 1
-          return false if !FreeBindings.bind(alternative, left[0], free, bound, ts)
-        elsif left.empty? && !arg_type.is_a?(UnionType)
-          # Hosted Type#restrict(Union) tries each alternative on a single type in written order, so the free name
-          # binds even a Nil that `Nil` also takes (`x : T?` given nil binds T to Nil).
-          return false if !FreeBindings.bind(alternative, arg_type, free, bound, ts)
-        elsif left.size > 1 && !ts.nil?
-          # Hosted UnionType#restrict(Union): the free name is matched last and takes the union of the members the
-          # written alternatives left (`x : T?` given `Int32 | String` binds T to that union).
-          rest : Type = left.size == members.size ? arg_type : TypeMerge.merge_all(ts.as(TypeSystem).program, left)
-          return false if !FreeBindings.bind(alternative, rest, free, bound, ts)
+        else
+          remaining = [] of Type
+          left.each { |member| remaining << member unless consumed.includes?(member) }
+          if remaining.size == 1
+            return false if !FreeBindings.bind(alternative, remaining[0], free, bound, ts)
+          elsif remaining.empty? && !arg_type.is_a?(UnionType)
+            # Hosted Type#restrict(Union) tries each alternative on a single type in written order, so the free name
+            # binds even a Nil that `Nil` also takes (`x : T?` given nil binds T to Nil).
+            return false if !FreeBindings.bind(alternative, arg_type, free, bound, ts)
+          elsif remaining.size > 1 && !ts.nil?
+            # Hosted UnionType#restrict(Union): the free name is matched last and takes the union of the members the
+            # written alternatives left (`x : T?` given `Int32 | String` binds T to that union).
+            rest : Type = remaining.size == members.size ? arg_type : TypeMerge.merge_all(ts.as(TypeSystem).program, remaining)
+            return false if !FreeBindings.bind(alternative, rest, free, bound, ts)
+          end
         end
       end
       a += 1
+      if a >= node.types.size
+        pass += 1
+        a = 0
+      end
     end
     true
   end

@@ -663,9 +663,9 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "the argless pair's new is not recorded as generated" "$REPO/src/compiler/semantic/new.iyi" \
   '  type.metaclass.add_def(made)
   program.record_generated_new(made)
-  type.add_def(argless_initialize(loc))' \
+  init = argless_initialize(loc)' \
   '  type.metaclass.add_def(made)
-  type.add_def(argless_initialize(loc))' \
+  init = argless_initialize(loc)' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

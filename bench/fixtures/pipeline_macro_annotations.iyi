@@ -172,3 +172,25 @@ class Gv
 end
 
 Gv.new.report
+
+# A struct with no `initialize` has none for a top-level site: hosted adds it when it types the program (its default
+# `new` pass skips value types), so `methods` lists the written defs only. A class gets its argless `initialize` from
+# that pass before the site, and lists it.
+struct Sm
+  def a : Int32
+    1
+  end
+end
+
+abstract struct Sab
+end
+
+class Cm
+  def a : Int32
+    1
+  end
+end
+
+puts({{ Sm.methods.map(&.name.stringify).stringify }})
+puts({{ Sab.methods.size }})
+puts({{ Cm.methods.map(&.name.stringify).stringify }})

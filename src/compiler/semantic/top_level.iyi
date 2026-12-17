@@ -215,7 +215,8 @@ pub abstract class Type
   end
 
   # The defs this type itself holds, in declaration order of their names (hosted `type.defs` flattened).
-  def macro_methods : Array(Def)
+  # *top_site*: the macro site stands in top-level code, where hosted has not typed the program yet.
+  def macro_methods(top_site : Bool) : Array(Def)
     [] of Def
   end
 
@@ -541,10 +542,16 @@ end
 pub abstract class ModuleType < NamedType
   property iyi_unit : Bool = false
 
-  def macro_methods : Array(Def)
+  # A struct's argless `initialize` is generated here when the declarations are read, where hosted adds it when the
+  # program is typed (its default `new` pass skips value types): a top-level site does not see it there (a class's
+  # is added by that pass before the site, as here).
+  def macro_methods(top_site : Bool) : Array(Def)
     methods = [] of Def
     defs.each_value do |overloads|
-      overloads.each { |method| methods << method }
+      overloads.each do |method|
+        next if top_site && struct? && @program.generated_initialize?(method)
+        methods << method
+      end
     end
     methods
   end
@@ -3882,6 +3889,7 @@ pub class SemanticProgram < NonGenericModuleType
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
   @generated_news : Set(UInt64)
+  @generated_initializes : Set(UInt64)
   # The owners and names of def lists placed before an alias of a union in their restrictions could resolve as
   # hosted's does (ModuleType#names_union_alias?); resolve_declared_types places them again.
   @alias_placed_owners : Array(ModuleType) = [] of ModuleType
@@ -4248,6 +4256,16 @@ pub class SemanticProgram < NonGenericModuleType
 
   def generated_new?(definition : Def) : Bool
     @generated_news.includes?(definition.node_id)
+  end
+
+  def record_generated_initialize(definition : Def) : Nil
+    keep_recorded(definition)
+    @generated_initializes.add(definition.node_id)
+    nil
+  end
+
+  def generated_initialize?(definition : Def) : Bool
+    @generated_initializes.includes?(definition.node_id)
   end
 
   def record_defaulted_protected(definition : Def) : Nil
@@ -4678,6 +4696,7 @@ pub class SemanticProgram < NonGenericModuleType
     @replacing_funs = [] of LibFun
     @def_owners = Hash(UInt64, ModuleType).new
     @generated_news = Set(UInt64).new
+    @generated_initializes = Set(UInt64).new
     @new_defaults_done = Set(UInt64).new
     @defaulted_protected = Set(UInt64).new
     @primitive_return_types = Hash(UInt64, Type).new
@@ -5257,7 +5276,7 @@ pub class SemanticProgram < NonGenericModuleType
         node = TypeNode.new(found.as(ModuleType).macro_scope_name)
         facts = found.as(ModuleType).macro_name_facts
         # Its methods are the ones it holds when the macro asks (hosted TypeNode#methods).
-        facts.methods_lookup = -> : Array(Def) { found.as(ModuleType).macro_methods }
+        facts.methods_lookup = ->(top_site : Bool) : Array(Def) { found.as(ModuleType).macro_methods(top_site) }
         node.facts = facts
         node
       elsif found.is_a?(NoReturnType) || found.is_a?(VoidType)

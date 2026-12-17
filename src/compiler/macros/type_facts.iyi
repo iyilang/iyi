@@ -52,7 +52,8 @@ pub class MacroTypeFacts
   property annotation_of : Proc(UInt64, Array(Annotation)?)? = nil
   # Hosted TypeNode#methods (methods.cr:2476): the defs the type itself holds, read when the macro asks, not
   # when the node is made. Nil when the caller supplies none.
-  property methods_lookup : Proc(Array(Def))? = nil
+  # The argument is whether the macro site stands in top-level code (see MacroMethods.site).
+  property methods_lookup : Proc(Bool, Array(Def))? = nil
   # Hosted TypeNode.has_constant? (methods.cr:2758-2760) asks the type's own types table. A
   # caller that holds that table supplies the question (the program, for `@top_level`).
   property has_type : Proc(String, Bool)? = nil

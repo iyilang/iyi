@@ -725,7 +725,7 @@ pub class MacroMethods
         end
         if (lookup = facts.methods_lookup) && method == "methods" && args.empty?
           methods = [] of ASTNode
-          lookup.call.each do |item|
+          lookup.call(!@@site.nil?).each do |item|
             if declared_after_site?(item.location)
               return refuse("TypeNode#methods on #{tn.name}: a def is written after this top-level site (or in another file, whose order against it the port does not know), which hosted expands before it and the port after (not ported)")
             end

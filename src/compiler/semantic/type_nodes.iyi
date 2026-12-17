@@ -19,7 +19,7 @@ module compiler/semantic/type_nodes
 # accepts, so the port refuses them by name; and the `raises` mark a cast leaves
 # on its method, which the port does not track yet.
 
-import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, Metaclass, NamedArgument, NilableCast, NumberLiteral, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
+import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, Metaclass, NamedArgument, NilableCast, NumberLiteral, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/top_level::{GenericClassType, GenericModuleType, LibFun, ModuleType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
 import compiler/types/type_system::{TypeSystem}
@@ -218,7 +218,18 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       refuse_untyped_type_arg(visitor, lookup, node, elem_node)
       return nil
     end
-    counted = lookup.static_array_size(visitor.current_type, node.type_vars[1])
+    counted : Int64 | LookupError = 0_i64
+    size_node = node.type_vars[1]
+    free_size : Int64? = nil
+    if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global
+      free_size = visitor.free_number(size_node.as(Path).names[0])
+    end
+    if free_size.nil?
+      counted = lookup.static_array_size(visitor.current_type, size_node)
+    else
+      # A free variable the match bound to a number (hosted binds the NumberLiteral): N must not be negative.
+      counted = free_size.as(Int64)
+    end
     if counted.is_a?(LookupError)
       visitor.refuse(node, counted.as(LookupError).message)
       return nil

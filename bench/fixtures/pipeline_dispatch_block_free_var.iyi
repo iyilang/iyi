@@ -1,0 +1,76 @@
+# A dispatch whose arms bind a free variable from the block they share (`& : Int32 -> U` in one arm, `& : Bool -> U` in
+# the other): hosted types the block once with the arms' input types merged (call.cr match_block_arg binds each match's
+# variable from the merged block), so `U` is the result of the block for `Bool | Int32`, in every arm. The port refused
+# these ("a dispatch whose arms bind free variables from the block they share").
+class First
+  def run(& : Int32 -> U) : U forall U
+    yield 1
+  end
+end
+
+class Second
+  def run(& : Bool -> U) : U forall U
+    yield true
+  end
+end
+
+class Third
+  def run(& : String -> U) : U forall U
+    yield "s"
+  end
+end
+
+class Array2
+  def run(& : Float64 -> U) : Array(U) forall U
+    [yield(1.5)]
+  end
+end
+
+struct Wide
+  def run(& : Int32 -> U) : U forall U
+    yield 7
+  end
+end
+
+struct Narrow
+  def run(& : String -> U) : U forall U
+    yield "n"
+  end
+end
+
+two = Program.args.size == 0 ? First.new : Second.new
+r = two.run { |x| x.is_a?(Int32) ? x : true }
+puts r, typeof(r)
+r = two.run { |x| x.is_a?(Int32) ? x + 1 : "no" }
+puts r, typeof(r)
+r = two.run { |x| x.to_s }
+puts r, typeof(r)
+r = two.run { |x| 1.5 }
+puts r, typeof(r)
+r = two.run { |x| next 7 }
+puts r, typeof(r)
+r = two.run { |x| break 5 }
+puts r, typeof(r)
+
+three = Program.args.size == 0 ? First.new : (Program.args.size == 1 ? Second.new : Third.new)
+r = three.run { |x| x.to_s }
+puts r, typeof(r)
+
+arrays = Program.args.size == 0 ? First.new : Array2.new
+r = arrays.run { |x| x.to_s }
+puts r, typeof(r)
+
+structs = Program.args.size == 0 ? Wide.new : Narrow.new
+r = structs.run { |x| x.is_a?(Int32) ? 1.5 : :sym }
+puts r, typeof(r)
+
+def through(v)
+  v.run { |x| x.to_s }
+end
+
+puts through(First.new)
+puts through(Second.new)
+puts through(two)
+
+a = Program.args.size == 0 ? [1, 2] : [3.5]
+puts a.map { |x| x.to_s }, typeof(a.map { |x| x.to_s })

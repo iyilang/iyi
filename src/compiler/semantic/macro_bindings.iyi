@@ -3,7 +3,7 @@ module compiler/semantic/macro_bindings
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroTypeFacts}
 import compiler/semantic/top_level::{AnnotationType, EnumType, GenericClassType, GenericModuleType, MacroTypeKeys, MetaclassType, ModuleType, Type, UnionType}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, TupleInstanceType, TypeQueries}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, NumberValueType, TupleInstanceType, TypeQueries}
 import compiler/syntax/ast::{Def}
 
 # The type parameters an inline macro site sees in the def being typed, as the
@@ -157,6 +157,11 @@ pub class MacroBindings
       end
     end
     free.each do |name, type|
+      # A variable bound to a StaticArray's size is the number (hosted binds the NumberLiteral).
+      if type.is_a?(NumberValueType)
+        out << MacroFreeBinding.new(name, type.as(NumberValueType).value.to_s, "number", [] of String, false)
+        next
+      end
       out << binding(name, type, name == splat_name)
     end
     out

@@ -157,19 +157,6 @@ elif ! grep -Fq "expected argument #1 to 'consume'" "$WORK/uncovered.hosted.log"
   echo "  uncovered union: expected argument diagnostic missing"
   status=1
 fi
-free_dispatch="$REPO/bench/fixtures/lowcallwait_dispatch_free_vars_block.iyi"
-if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/free_dispatch.hosted$EXE" "$(native_path "$free_dispatch")" > "$WORK/free_dispatch.hosted.log" 2>&1; then
-  echo "  block-bound free-variable dispatch: hosted compiler unexpectedly refused"
-  status=1
-elif "$WORK/port$EXE" emit "$(native_path "$free_dispatch")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/free_dispatch.out" 2> "$WORK/free_dispatch.err"; then
-  echo "  block-bound free-variable dispatch: port unexpectedly accepted"
-  status=1
-elif ! grep -Fq 'not ported: a dispatch whose arms bind free variables from the block they share (hosted semantic/call.cr match_block_arg binds them per match from the merged block)' "$WORK/free_dispatch.err"; then
-  echo "  block-bound free-variable dispatch: expected port limitation missing"
-  status=1
-else
-  echo "  block-bound free-variable dispatch: hosted accepted; port explicitly refused"
-fi
 # `@type` in an `inherited` and an `included` hook run for a generic class names it `Box(T)` in hosted (exit 255).
 # The port does not run either hook yet; it refuses the program by the hook's name, never expanding it wrongly.
 hooks_fixture="$REPO/bench/fixtures/lowcallwait_macro_type_hooks.iyi"

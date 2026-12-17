@@ -381,14 +381,14 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     if single_dispatch && !recv_type.is_a?(VirtualType)
       recv_type = checked_dispatch_receiver(low, node, recv_type, single_dispatch.as(DispatchTarget).definition)
     end
-    if recv_type.is_a?(GenericClassInstanceMetaclassType) && (bare = bare_generic_path_new(low, node))
+    if recv_type.is_a?(GenericClassInstanceMetaclassType) && (bare = bare_generic_path_call(low, node))
       # A `new` called on the bare generic class's path (`Cell.new(6)`), its instance inferred by typing: the path is
       # the plain metaclass `Cell(T).class`, which hosted passed_as_self? never passes (codegen/types.cr:6-19), so no
       # self is passed and the path is not evaluated; the def is named after the bare class (`*Cell(T)::new<Int32>`).
       # A generated `new` allocates the inferred instance, as a receiverless one there does (below). A `self.new` the
       # class writes is typed on the bare class, so its body's self is the plain metaclass too, and a receiverless call
       # in it (`pick(v)`) passes no self either.
-      if written_generic_new?(low, bare.as(ModuleType).metaclass.as(MetaclassType), node)
+      if written_generic_def?(low, bare.as(ModuleType).metaclass.as(MetaclassType), node)
         class_owner = bare
       else
         class_owner = recv_type.as(MetaclassType).instance_type
@@ -454,7 +454,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
         # (the caller's owner is the plain metaclass), names the def after the bare class and allocates the instance.
         # With none recorded the owner cannot be guessed.
         inferred = false
-        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)
+        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_def?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)
           recorded = low.analysed.call_receiver?(node)
           if recorded.is_a?(GenericClassInstanceMetaclassType)
             class_owner = recorded.as(MetaclassType).instance_type
@@ -1139,26 +1139,28 @@ pub def implicit_self_value(low : Lowerer) : Value
   sv.as(LowerVar).pointer
 end
 
-# The bare generic class a `new` is called on through its path (`Cell.new(6)`, where `Cell` is the plain metaclass
-# `Cell(T).class`) when typing inferred the instance from the arguments, or nil for any other receiver.
-def bare_generic_path_new(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type?
+# The bare generic class a class method is called on through its path (`Cell.new(6)`, `Box.pair(1, 2)`, where `Cell` is
+# the plain metaclass `Cell(T).class`) when typing inferred the instance from the arguments, or nil for any other
+# receiver.
+def bare_generic_path_call(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type?
   obj = node.obj
-  return nil unless node.name == "new" && obj.is_a?(Path)
+  return nil unless obj.is_a?(Path)
   t = low.analysed.type_of?(obj.as(ASTNode))
   return nil unless t.is_a?(MetaclassType) && !t.is_a?(GenericClassInstanceMetaclassType)
   instance = t.as(MetaclassType).instance_type
   instance.is_a?(GenericClassType) ? instance : nil
 end
 
-# Whether the call's target is a `self.new` the generic class writes itself: one of its plain metaclass's own defs, and
-# not a generated one. A generated `new`, or one inherited from a superclass (`Hold(T) < Base`), is the typing gap.
+# Whether the call's target is a class method the generic class writes itself (a `self.new`, a `self.pair`): one of its
+# plain metaclass's own defs, and not a generated one. A generated `new`, or one inherited from a superclass
+# (`Hold(T) < Base`), is the typing gap.
 # Typing calls an instantiated copy of the def, which keeps the written def's location.
-def written_generic_new?(low : Lowerer, meta : MetaclassType, node : Compiler::Syntax::Ast::Call) : Bool
+def written_generic_def?(low : Lowerer, meta : MetaclassType, node : Compiler::Syntax::Ast::Call) : Bool
   target = low.analysed.target_def?(node)
   return false if target.nil?
   at = target.as(Def).location
   return false if at.nil?
-  own = meta.defs["new"]?
+  own = meta.defs[node.name]?
   return false if own.nil?
   own.each do |d|
     if dl = d.location
@@ -1204,7 +1206,7 @@ def checked_metaclass_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call
   # (hosted new.cr fill_body_from_initialize allocates `Cell(T)` with `T` bound by the call), and typing records that
   # instance as the call's receiver (call_receiver? above). Reaching here, it did not, and the owner cannot be guessed.
   # A `self.new` the class writes (`Mutex.new { ... }`, forall U) is an ordinary class method of the plain metaclass.
-  if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, owner, node)
+  if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_def?(low, owner, node)
     pending_visit_node("the receiver of new is the uninstantiated generic #{owner.full_name}: typing has not instantiated the owner")
   end
   # A trait's class method (`Iterator.of`, `Maker.make`) passes no self either: hosted

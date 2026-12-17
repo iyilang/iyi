@@ -1018,11 +1018,11 @@ body_prove prove_mutation "a string a macro writes back is escaped, so an interp
   '          @str << "\"" + val.as(StringLiteral).value + "\""' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
 body_prove prove_mutation "an interpolated string is written back with its #{...} pieces" "$REPO/src/compiler/syntax/ast.iyi" \
   '        sb << '"'"'#'"'"' << '"'"'{'"'"'
-        e.to_s(sb)
+        print_interpolated(e, sb)
         sb << "}"
       end
       i += 1' \
-  '        e.to_s(sb)
+  '        print_interpolated(e, sb)
       end
       i += 1' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
 body_prove prove_mutation "the pieces of an interpolated string are escaped as one run" "$REPO/src/compiler/syntax/ast.iyi" \

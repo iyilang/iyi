@@ -215,13 +215,13 @@ src/compiler/semantic/default_arguments.iyi 17
 src/compiler/semantic/definition_typing.iyi 27
 src/compiler/semantic/exhaustiveness.iyi 80
 src/compiler/semantic/inline_macros.iyi 43
-src/compiler/semantic/instance_vars.iyi 95
+src/compiler/semantic/instance_vars.iyi 96
 src/compiler/semantic/late_instances.iyi 14
 src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 866
+src/compiler/semantic/main_visitor.iyi 870
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 69
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -241,9 +241,9 @@ src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 61
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1600
+src/compiler/syntax/ast.iyi 1615
 src/compiler/syntax/lexer.iyi 166
-src/compiler/syntax/parser.iyi 382
+src/compiler/syntax/parser.iyi 383
 src/compiler/syntax/token.iyi 289
 src/compiler/syntax/transformer.iyi 112
 src/compiler/syntax/visitor.iyi 335
@@ -251,7 +251,7 @@ src/compiler/tools/bind.iyi 133
 src/compiler/tools/compile.iyi 0
 src/compiler/tools/compile_native.iyi 14
 src/compiler/tools/format.iyi 3
-src/compiler/tools/formatter.iyi 264
+src/compiler/tools/formatter.iyi 265
 src/compiler/tools/ir.iyi 0
 src/compiler/tools/ir_core.iyi 22
 src/compiler/tools/ir_opt.iyi 13
@@ -450,7 +450,7 @@ src/std/text.iyi 102
 src/std/time.iyi 360
 src/std/time.iyi@darwin 362
 src/std/time.iyi@windows 367
-src/std/tls.iyi 664
+src/std/tls.iyi 666
 src/std/toml.iyi 213
 src/std/traits.iyi 115
 src/std/tuple.iyi 32
@@ -471,5 +471,5 @@ src/std/x509.iyi 280
 src/std/xml.iyi 421
 src/std/xz.iyi 117
 src/std/yaml.iyi 179
-src/std/zip.iyi 108
+src/std/zip.iyi 110
 src/std/zstd.iyi 141

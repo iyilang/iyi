@@ -211,13 +211,13 @@ src/compiler/semantic/default_arguments.iyi 24
 src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 70
-src/compiler/semantic/instance_vars.iyi 122
+src/compiler/semantic/instance_vars.iyi 123
 src/compiler/semantic/late_instances.iyi 32
 src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
 # file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
 src/compiler/semantic/macro_bindings.iyi 23
-src/compiler/semantic/main_visitor.iyi 918
+src/compiler/semantic/main_visitor.iyi 923
 src/compiler/semantic/match.iyi 88
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45
@@ -235,9 +235,9 @@ src/compiler/semantic/typed.iyi 198
 # file shrank: the file holds 79 nodes and every one matches; this row was 81 while the file held more
 src/compiler/semantic/unsafe_check.iyi 80
 src/compiler/stage1.iyi 8
-src/compiler/syntax/ast.iyi 1302
+src/compiler/syntax/ast.iyi 1314
 src/compiler/syntax/lexer.iyi 204
-src/compiler/syntax/parser.iyi 355
+src/compiler/syntax/parser.iyi 357
 src/compiler/syntax/token.iyi 81
 src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342

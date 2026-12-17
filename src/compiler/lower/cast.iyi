@@ -542,6 +542,7 @@ pub def assign_union_in_union(low : Lowerer, pointer : Value, target : MixedUnio
         member = true
       end
       member = true if metaclass_under?(vt, ut)
+      member = true if struct_under_virtual?(vt, ut)
     end
     unless member
       pending_visit_node("assign #{value_type.full_name} to #{target.full_name}: #{vt.full_name} is not a member (hosted assign_distinct, cast of compatible members)")
@@ -585,7 +586,7 @@ pub def assign_mixed_union(low : Lowerer, pointer : Value, target : MixedUnionTy
   end
   if !member
     target.union_types.each do |ut|
-      member = true if metaclass_under?(value_type, ut)
+      member = true if metaclass_under?(value_type, ut) || struct_under_virtual?(value_type, ut)
     end
   end
   unless member
@@ -593,6 +594,18 @@ pub def assign_mixed_union(low : Lowerer, pointer : Value, target : MixedUnionTy
     return
   end
   store_in_union(low, target, pointer, value_type, value)
+end
+
+# A struct under a virtual struct member of a mixed union (`SA` in `SB+ | Nil`): hosted `assign_distinct(MixedUnionType, Type)`
+# trusts the typing and stores the struct's own type id and bytes (store_in_union), and the union's layout counts the virtual
+# member as the union of its concrete structs (remove_indirection), so the value is one of them. The concrete structs are
+# hosted's VirtualType#subtypes; any other value is not a member and stays refused by name.
+def struct_under_virtual?(value_type : Type, member : Type) : Bool
+  return false unless member.is_a?(VirtualType) && member.struct?
+  # A virtual struct value (`SM+` in `SM+ | Nil`) is its concrete structs, all of them below the member's when its base is.
+  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type
+  return false unless value.struct?
+  member.as(VirtualType).hosted_subtypes.any? { |t| t.full_name == value.full_name }
 end
 
 # A metaclass id under a virtual metaclass member of a mixed union (`Kid.class` in `Base+.class | Int32`) is stored with

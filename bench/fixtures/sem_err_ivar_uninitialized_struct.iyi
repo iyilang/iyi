@@ -1,0 +1,6 @@
+# Hosted check_nilable of declare_meta_type_var: a declared instance variable that is not Nil-able needs an
+# `initialize` (or a value in the body); the default constructor of a struct leaves it unset.
+struct Point
+  @x : Int32
+  @y : Int32
+end

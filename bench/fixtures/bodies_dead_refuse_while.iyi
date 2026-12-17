@@ -1,0 +1,34 @@
+# A `while` in a narrowed-out `if` branch is typed all the same: `1.nope` in its body depends on nothing the
+# filter narrowed away (the loop's condition reads the narrowed-out `t` and has no type), and hosted refuses it.
+abstract class DrwlTy
+end
+
+class DrwlMod < DrwlTy
+  def v : Int32
+    1
+  end
+end
+
+class DrwlMod2 < DrwlMod
+end
+
+class DrwlUnres < DrwlTy
+  def v : Int32
+    9
+  end
+end
+
+def drwl_pick(n : Int32) : DrwlMod
+  n > 5 ? DrwlMod2.new : DrwlMod.new
+end
+
+def drwl_f(t : DrwlTy)
+  if t.is_a?(DrwlUnres)
+    while t.v > 0
+      1.nope
+    end
+  end
+  5
+end
+
+puts drwl_f(drwl_pick(3))

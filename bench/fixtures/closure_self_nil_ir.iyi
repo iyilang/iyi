@@ -1,0 +1,19 @@
+@[Unsafe("declares the external process exit")]
+module fixtures/closure_self_nil_ir
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+struct ::Nil
+  def later : Proc(Int32)
+    -> { self.nil? ? 7 : 0 }
+  end
+
+  def with_local : Proc(Int32)
+    x = 3
+    -> { x &+ (self.nil? ? 4 : 0) }
+  end
+end
+
+LibC.exit(nil.later.call &+ nil.with_local.call &- 14)

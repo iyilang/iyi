@@ -6447,9 +6447,17 @@ pub class TopLevelVisitor < Visitor
 
     old_type = @current_type
     @current_type = type
-    @program.type_bodies << TypeBody.new(type, node.body, @program.current_imports)
+    # A body that is one inline `{% if %}`, `{% for %}` or `{% begin %}` site is visited, and kept for the
+    # instance-variable pass, in an Expressions that visit(Expressions) rewrites with the site's expansion, as a body
+    # of several statements is: the wrapper visit(MacroIf) makes would lose it, and that pass would read the
+    # unexpanded site. The node's own body stays the site, as the later passes and the typed dump have it.
+    body = node.body
+    if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
+      body = Expressions.new([body] of ASTNode)
+    end
+    @program.type_bodies << TypeBody.new(type, body, @program.current_imports)
     @derive_owners << node
-    node.body.accept(self)
+    body.accept(self)
     if parent = subclass_of
       parent.register_subclass_after_body(type)
     end
@@ -6604,8 +6612,16 @@ pub class TopLevelVisitor < Visitor
 
     old_type = @current_type
     @current_type = type
-    @program.type_bodies << TypeBody.new(type, node.body, @program.current_imports)
-    node.body.accept(self)
+    # A body that is one inline `{% if %}`, `{% for %}` or `{% begin %}` site is visited, and kept for the
+    # instance-variable pass, in an Expressions that visit(Expressions) rewrites with the site's expansion, as a body
+    # of several statements is: the wrapper visit(MacroIf) makes would lose it, and that pass would read the
+    # unexpanded site. The node's own body stays the site, as the later passes and the typed dump have it.
+    body = node.body
+    if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
+      body = Expressions.new([body] of ASTNode)
+    end
+    @program.type_bodies << TypeBody.new(type, body, @program.current_imports)
+    body.accept(self)
     @current_type = old_type
 
     false

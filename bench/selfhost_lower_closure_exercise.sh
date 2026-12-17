@@ -383,6 +383,7 @@ check_macro_ir lower_macro_proc_locations 19 || { cat "$WORK/lower_macro_proc_lo
 check_macro_ir lower_macro_proc_pasted 6 || { cat "$WORK/lower_macro_proc_pasted.macro.out"; exit 1; }
 check_self_ir closure_self_class_ir 10 || { cat "$WORK/closure_self_class_ir.ir.out" "$WORK/closure_self_class_ir.ir.log"; exit 1; }
 check_self_ir closure_self_unit_ir 10 || { cat "$WORK/closure_self_unit_ir.ir.out" "$WORK/closure_self_unit_ir.ir.log"; exit 1; }
+check_self_ir closure_self_nil_ir 7 || { cat "$WORK/closure_self_nil_ir.ir.out" "$WORK/closure_self_nil_ir.ir.log"; exit 1; }
 "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/defer$EXE" "$REPO_NATIVE/bench/fixtures/lower_defer_closure.iyi" > "$WORK/defer.log" 2>&1 || { cat "$WORK/defer.log"; exit 1; }
 awk "$CALL_TYPES" "$WORK/defer.ll" > "$WORK/defer.normalized.ll"
 "$WORK/core$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_defer_closure.iyi" "$WORK_NATIVE/defer.normalized.ll" > "$WORK/defer.out" 2>&1 || { cat "$WORK/defer.out"; exit 1; }
@@ -519,6 +520,8 @@ prove_mutation 'pointerful self uses atomic allocation' "$REPO/src/compiler/lowe
   'pointerful = true if has_inner_pointers?(st)' 'nil' -- check_self_ir_mutant closure_self_class_ir 10 || status=1
 prove_mutation 'capture-free proc receives a context' "$REPO/src/compiler/lower/proc.iyi" \
   'closure = !frame.nil? && frame.closure' 'closure = !frame.nil? && (frame.closure || (node.def.args.empty? && !source.closure_ptr.nil? && !closure_self_type(source).nil?))' -- check_self_ir_mutant closure_self_class_ir 10 || status=1
+prove_mutation 'a closure over Nil self omits the store of self' "$REPO/src/compiler/lower/closure.iyi" \
+  '    if st.nil_type?' '    if false' -- check_self_ir_mutant closure_self_nil_ir 7 || status=1
 prove_mutation 'unit call incorrectly captures self' "$REPO/src/compiler/semantic/closures.iyi" \
   'return false if owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit' 'nil' -- check_self_ir_mutant closure_self_unit_ir 10 || status=1
 cat > "$WORK/recursive-estimate-probe.iyi" <<'IYI'

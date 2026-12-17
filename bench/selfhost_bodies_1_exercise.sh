@@ -791,7 +791,7 @@ body_prove prove_mutation "a block parameter a live yield typed stays typed unde
 # the typed ones included (bodies_dead_yield_widen): hosted's gather_yield_block_arg_types stops at the first untyped
 # value, and a typed one would widen a parameter a live yield typed.
 body_prove prove_mutation "a narrowed-out yield with an untyped value binds none of its typed values to the block's parameters" "$MAIN_VISITOR" \
-  "    binds = !(@dead_depth > 0 && yielded.any?(&.nil?))" \
+  "    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })" \
   "    binds = true" -- dead_untyped_literals_at_expected bodies_dead_yield_widen || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \

@@ -5263,7 +5263,7 @@ pub class MainVisitor < TypeNodeHost
 
     # Hosted gather_yield_block_arg_types (bindings.cr) returns at a yield's first untyped value: a yield in unreachable
     # code that yields a value with no type binds none of its values, typed or not, to the block's parameters.
-    binds = !(@dead_depth > 0 && yielded.any?(&.nil?))
+    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })
     i = 0
     while binds && i < blk.args.size
       b_arg = blk.args[i]

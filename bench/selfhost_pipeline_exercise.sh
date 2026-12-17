@@ -2772,26 +2772,17 @@ named_restriction_mutation_check() {
   grep -Fq "no overload matches 'f'" "$WORK/pipeline_typeof_union_named_restriction.refused.log" && return 1
   return 2
 }
-port_written_named_mutation_check() {
-  build_tool "$TOOL_SRC" "$WORK/written_named_tool" || return 2
-  local rc=0
-  port_refuses_fixture "$WORK/written_named_tool$EXE" pipeline_typeof_union_named_written \
-    "against the restriction Int32 | String.class is not ported" > /dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 0 ] && return 0
-  [ "$rc" -eq 1 ] && return 1
-  return 2
-}
 prove_mutation "a union's metaclass against a metaclass written in a named argument is restricted as a plain metaclass" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '    return nil unless holds && writes_metaclass?(written)' '    return nil' -- \
   named_restriction_mutation_check || status=1
 prove_mutation "a union metaclass refused in a named argument only fails the def, so the fallback overload answers" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, named_arg.type)\n          return MatchAttempt.refused(refusal)' \
-  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, named_arg.type)\n          return MatchAttempt.failed(refusal)' -- \
+  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)\n          return MatchAttempt.refused(refusal)' \
+  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)\n          return MatchAttempt.failed(refusal)' -- \
   named_restriction_mutation_check || status=1
-# A written metaclass of a union cannot be looked up (`(Int32 | String) doesn't have a metaclass`), so a restriction
-# naming one fails its def softly. The refusal comes first, as hosted's restrict takes the overload.
+# A written metaclass of a union is looked up, so a call with a union metaclass in a named argument against it reaches
+# the refusal by name (hosted takes the first overload).
 if ! "$IYI" build -o "$WORK_NATIVE/pipeline_typeof_union_named_written.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_typeof_union_named_written.iyi" > "$WORK/pipeline_typeof_union_named_written.hosted" 2>&1; then
   echo "  FAIL: hosted does not build pipeline_typeof_union_named_written"
@@ -2802,11 +2793,6 @@ else
   echo "  FAIL: the port did not refuse pipeline_typeof_union_named_written by name"
   status=1
 fi
-prove_mutation "a union metaclass is refused in a named argument before the restriction is looked up" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, named_arg.type)\n          return MatchAttempt.refused(refusal)\n        end\n        restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)\n        if restriction.error\n          return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, definition.args[index].restriction, named_arg.type)\n        end' \
-  $'        restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)\n        if restriction.error\n          return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, definition.args[index].restriction, named_arg.type)\n        end\n        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, named_arg.type)\n          return MatchAttempt.refused(refusal)\n        end' -- \
-  port_written_named_mutation_check || status=1
 prove_mutation "a union's metaclass stored in a slot of another type is refused" \
   "$REPO/src/compiler/lower/cast.iyi" \
   '  return unless from.is_a?(UnionMetaclassType)' '  return' -- \
@@ -2907,11 +2893,12 @@ prove_mutation "a redeclaration with the instance's own type is refused" \
 # with a class that has one): hosted's type variable holds the virtual metaclass of it, which no restriction takes the
 # plain metaclass by, so a literal of it and another type is refused at its first store. The metaclasses with nothing to
 # virtualize, and the metaclasses a restriction writes, are taken (pipeline_metaclass_virtual_ok).
-VIRTUAL_FIXTURES="pipeline_generic_metaclass_virtual_broken pipeline_union_metaclass_virtual_broken"
+VIRTUAL_FIXTURES="pipeline_generic_metaclass_virtual_broken pipeline_union_metaclass_virtual_broken pipeline_union_metaclass_virtual_member_broken"
 virtual_text() {
   case "$1" in
     pipeline_generic_metaclass_virtual_broken) echo "to be (Box(Int32).class | Int32), not Box(Int32).class" ;;
     pipeline_union_metaclass_virtual_broken) echo "to be ((Foo | Nil).class | Int32), not (Foo | Nil).class" ;;
+    pipeline_union_metaclass_virtual_member_broken) echo "to be ((Foo | Nil).class | Int32), not ((Foo | Nil).class | Int32)" ;;
   esac
 }
 for stem in $VIRTUAL_FIXTURES; do
@@ -2964,10 +2951,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/types/restrictions.iyi" \
     '    return nil if restriction.is_a?(VirtualMetaclassType)' '    nil' -- \
     after_typing_mutation_check pipeline_generic_metaclass_virtual_broken "$(virtual_text pipeline_generic_metaclass_virtual_broken)" || status=1
-  prove_mutation "a restriction that is a union metaclass's own type takes it though it has a virtual type" \
+  prove_mutation "a type variable's own type takes a union's metaclass though it has a virtual type" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '      own = !TypeQueries.virtualizes_metaclass?(arg_type)' '      own = true' -- \
+    after_typing_mutation_check pipeline_union_metaclass_virtual_broken "$(virtual_text pipeline_union_metaclass_virtual_broken)" || status=1
+  prove_mutation "a restriction that is a union metaclass's own type takes it as a member though it has a virtual type" \
     "$REPO/src/compiler/types/restrictions.iyi" \
     '    return type if restriction == type && !TypeQueries.virtualizes_metaclass?(type)' '    return type if restriction == type' -- \
-    after_typing_mutation_check pipeline_union_metaclass_virtual_broken "$(virtual_text pipeline_union_metaclass_virtual_broken)" || status=1
+    after_typing_mutation_check pipeline_union_metaclass_virtual_member_broken "$(virtual_text pipeline_union_metaclass_virtual_member_broken)" || status=1
   prove_mutation "the mismatch of a virtual metaclass is named as hosted names it" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '          unless arg_t.subtype_of?(exp_t) && whole && !virtual_refused' '          unless arg_t.subtype_of?(exp_t) && whole' -- \
@@ -2976,7 +2967,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     $'    return allowed unless node.is_a?(Metaclass)\n    ArgRestriction.plain_metaclass(allowed)' \
     $'    return allowed unless node.is_a?(Metaclass)\n    allowed' -- \
-    builds_mutation_check pipeline_metaclass_virtual_ok "expected argument #1 to 'written'" || status=1
+    builds_mutation_check pipeline_metaclass_virtual_ok "Box(Int32) doesn't have a metaclass" || status=1
   prove_mutation "a union restriction's written metaclass is restricted as a type variable's virtual one" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '      return changed ? TypeMerge.merge_all(allowed.program, members) : allowed' '      return allowed' -- \

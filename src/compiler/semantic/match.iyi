@@ -392,16 +392,14 @@ pub class CallMatch
         i += 1
         next
       end
-      # Refused first: a written metaclass of a union (`(Int32 | String).class`) the lookup cannot make fails the
-      # restriction, and the def would only be skipped, so another overload would answer where hosted's takes it.
-      if refusal = CallMatch.union_metaclass_refusal(written, arg_type)
-        return MatchAttempt.refused(refusal)
-      end
       restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound, self_type)
       if restriction.error
         return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, written, arg_type)
       end
       allowed = restriction.type
+      if refusal = CallMatch.union_metaclass_refusal(written, arg_type)
+        return MatchAttempt.refused(refusal)
+      end
       if allowed.nil?
         matched << arg_type
       else
@@ -534,15 +532,15 @@ pub class CallMatch
         return MatchAttempt.none if splat && index == splat.as(Int32)
         return MatchAttempt.none if mandatory[index]
         mandatory[index] = true
-        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, named_arg.type)
-          return MatchAttempt.refused(refusal)
-        end
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
         if restriction.error
           return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, definition.args[index].restriction, named_arg.type)
         end
         allowed = restriction.type
         value = named_arg.type
+        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)
+          return MatchAttempt.refused(refusal)
+        end
         if !allowed.nil?
           written_named = definition.args[index].restriction
           restricted = ts.restrict(value, ArgRestriction.for_written(written_named, allowed.as(Type)))

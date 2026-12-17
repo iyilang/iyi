@@ -1,0 +1,17 @@
+# The same where the union's metaclass is a member of a union value: `x` is `(Foo | Nil).class | Int32`, and the
+# literal's type variable holds the virtual metaclass of the member (hosted UnionType#virtual_type), which the member of x
+# does not meet.
+class Foo
+end
+
+class Bar < Foo
+end
+
+def maybe(n : Int32)
+  n > 0 ? Foo.new : nil
+end
+
+u = maybe(1)
+x = 1 > 0 ? typeof(u) : 1
+a = [x]
+puts a.size

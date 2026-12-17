@@ -774,12 +774,10 @@ body_prove prove_mutation "a narrowed-out branch's typeof has the type of its ty
 # A yield in a narrowed-out branch of a value with no type binds nothing to the block's parameter, so reading it is
 # untyped and not refused (bodies_dead_yield_param, outside a loop and inside one).
 body_prove prove_mutation "a block parameter a narrowed-out yield gives no value is untyped, not read before assignment" "$MAIN_VISITOR" \
-  "    if @dead_depth > 0
-      blk.args.each_with_index do |arg, index|
-        next unless index < yielded.size && yielded[index].nil?" \
+  "    unless binds
+      blk.args.each do |arg|" \
   "    if false
-      blk.args.each_with_index do |arg, index|
-        next unless index < yielded.size && yielded[index].nil?" -- dead_untyped_literals_at_expected bodies_dead_yield_param || status=1
+      blk.args.each do |arg|" -- dead_untyped_literals_at_expected bodies_dead_yield_param || status=1
 # A dead yield of a block a live yield already typed leaves the parameters' types alone (bodies_dead_yield_live): untyped,
 # the block body is typed again without them and the lowering emits unreachable code (the program dies with SIGILL).
 body_prove prove_mutation "a block parameter a live yield typed stays typed under a narrowed-out yield of the same block" "$MAIN_VISITOR" \
@@ -789,6 +787,12 @@ body_prove prove_mutation "a block parameter a live yield typed stays typed unde
         end
 " \
   "" -- dead_untyped_literals_at_expected bodies_dead_yield_live || status=1
+# A yield in a narrowed-out branch that passes a value with no type binds none of its values to the block's parameters,
+# the typed ones included (bodies_dead_yield_widen): hosted's gather_yield_block_arg_types stops at the first untyped
+# value, and a typed one would widen a parameter a live yield typed.
+body_prove prove_mutation "a narrowed-out yield with an untyped value binds none of its typed values to the block's parameters" "$MAIN_VISITOR" \
+  "    binds = !(@dead_depth > 0 && yielded.any?(&.nil?))" \
+  "    binds = true" -- dead_untyped_literals_at_expected bodies_dead_yield_widen || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1

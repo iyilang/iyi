@@ -31,6 +31,7 @@ bench/fixtures/bodies_dead_typed_literals.iyi
 bench/fixtures/bodies_dead_untyped_literals.iyi
 bench/fixtures/bodies_dead_yield_live.iyi
 bench/fixtures/bodies_dead_yield_param.iyi
+bench/fixtures/bodies_dead_yield_widen.iyi
 bench/fixtures/bodies_digest_leaf_bad.iyi
 bench/fixtures/bodies_digest_reach_helper.iyi
 bench/fixtures/bodies_enum_primitive.iyi

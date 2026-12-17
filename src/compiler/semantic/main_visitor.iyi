@@ -5261,8 +5261,11 @@ pub class MainVisitor < TypeNodeHost
                  @vars.dup
                end
 
+    # Hosted gather_yield_block_arg_types (bindings.cr) returns at a yield's first untyped value: a yield in unreachable
+    # code that yields a value with no type binds none of its values, typed or not, to the block's parameters.
+    binds = !(@dead_depth > 0 && yielded.any?(&.nil?))
     i = 0
-    while i < blk.args.size
+    while binds && i < blk.args.size
       b_arg = blk.args[i]
       if i < yielded.size
         if arg_t = yielded[i]
@@ -5359,9 +5362,8 @@ pub class MainVisitor < TypeNodeHost
     # A value the unreachable code yields has no type (it reads a narrowed-out variable): hosted binds nothing to the
     # parameter, so what reads it is left untyped, not refused as read before assignment. A parameter a live yield of
     # the same block already typed keeps that type: the dead yield adds nothing to it.
-    if @dead_depth > 0
-      blk.args.each_with_index do |arg, index|
-        next unless index < yielded.size && yielded[index].nil?
+    unless binds
+      blk.args.each do |arg|
         if bound = type_of?(arg)
           @vars[arg.name] = bound
           next

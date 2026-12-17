@@ -3219,7 +3219,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "one tuple yielded to several block parameters is typed unpacked" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if yielded.size == 1 && !node.exps[0].is_a?(Splat)' '      if false' -- \
-    builds_mutation_check pipeline_std_tail "expected argument #1 to 'Array(UInt8)#+'" || status=1
+    builds_mutation_check pipeline_std_tail "too many block parameters (given 3, expected maximum 1)" || status=1
   prove_mutation "one tuple yielded to several block parameters is lowered unpacked" \
     "$REPO/src/compiler/lower/block.iyi" \
     '  if exp_types.size == 1 && (unpacked = exp_types[0]).is_a?(TupleInstanceType) && block.args.size > 1' \

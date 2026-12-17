@@ -1405,7 +1405,7 @@ if ! generic_gap_check; then
 fi
 : > "$WORK/generic.baseline"
 prove_mutation "an uninstantiated generic constructor loses its typing-gap diagnostic" "$REPO/src/compiler/lower/call.iyi" \
-  '  if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, owner, node)' '  if false' -- generic_gap_check || status=1
+  '  if inst.is_a?(GenericClassType) && node.name == "new" && !written_generic_def?(low, owner, node)' '  if false' -- generic_gap_check || status=1
 prove_mutation "a constructor through the bare generic name is taken for one the class writes" "$REPO/src/compiler/lower/call.iyi" \
   '  own = meta.defs["new"]?' '  return true
   own = meta.defs["new"]?' -- generic_gap_check || status=1
@@ -1418,7 +1418,7 @@ prove_mutation "a receiverless generated new in a bare generic class method igno
   '          if recorded.is_a?(GenericClassInstanceMetaclassType)' '          if false' -- lower_calls_check \
   '^lower: visit\(the receiver of new is the uninstantiated generic Cell\(T\)\.class: typing has not instantiated the owner\) \(hosted codegen\.cr\) is not ported yet$' lowcall_generic_bare_default_new || status=1
 prove_mutation "a receiverless generated new in a bare generic class method takes the uninstantiated owner" "$REPO/src/compiler/lower/call.iyi" \
-  '        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_new?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)' '        if false' -- lower_calls_check \
+  '        if ct.is_a?(GenericClassType) && node.name == "new" && !written_generic_def?(low, ct.as(ModuleType).metaclass.as(MetaclassType), node)' '        if false' -- lower_calls_check \
   '^BUG: llvm_struct_type of Cell is not ported yet' lowcall_generic_bare_default_new src/compiler/lower/typer.iyi || status=1
 prove_mutation "a receiverless generated new in a bare generic class method is named after the inferred instance" "$REPO/src/compiler/lower/call.iyi" \
   '            name_owner = ct' '            name_owner = nil' -- lower_calls_check || status=1

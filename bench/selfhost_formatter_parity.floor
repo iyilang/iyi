@@ -276,6 +276,7 @@ bench/fixtures/lowcall_dispatch_by_value_arg.iyi
 bench/fixtures/lowcall_dispatch_class_method_arg.iyi
 bench/fixtures/lowcall_dispatch_enum.iyi
 bench/fixtures/lowcall_dispatch_free_vars.iyi
+bench/fixtures/lowcall_dispatch_free_vars_block.iyi
 bench/fixtures/lowcall_dispatch_inherited.iyi
 bench/fixtures/lowcall_dispatch_inherited_sibling.iyi
 bench/fixtures/lowcall_dispatch_named_arg.iyi
@@ -376,7 +377,6 @@ bench/fixtures/lowcallrun_block_map_u.iyi
 bench/fixtures/lowcallrun_named_new.iyi
 bench/fixtures/lowcallrun_new_default_shapes.iyi
 bench/fixtures/lowcallrun_new_overload_dispatch.iyi
-bench/fixtures/lowcall_dispatch_free_vars_block.iyi
 bench/fixtures/lowcallwait_dispatch_uncovered.iyi
 bench/fixtures/lowcallwait_generic_handwritten_make.iyi
 bench/fixtures/lowcallwait_generic_handwritten_new.iyi

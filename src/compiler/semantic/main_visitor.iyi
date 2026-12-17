@@ -7,6 +7,7 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
 import compiler/macros/engine::{MacroEngine}
 import std/levenshtein
+import std/digest
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
@@ -25,7 +26,7 @@ import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_m
 import compiler/semantic/instance_vars::{check_class_var_ancestors}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
-import compiler/syntax/ast::{Unreachable, Visibility}
+import compiler/syntax/ast::{RegexOptions, Unreachable, Visibility}
 import compiler/semantic/default_arguments::{DefaultArguments}
 import compiler/semantic/closured_hints::{ClosuredHints}
 import compiler/semantic/late_instances::{LateInstances}
@@ -1743,7 +1744,7 @@ pub class MainVisitor < TypeNodeHost
 
   # Expansion trees are reused across loop passes, yields and recursive retyping.
   def reused_expansion?(node : ASTNode) : Bool
-    node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(StringInterpolation) || node.is_a?(And) || node.is_a?(Or) || node.is_a?(Case) || node.is_a?(Select) || node.is_a?(MultiAssign) || node.is_a?(Yield)
+    node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(RegexLiteral) || node.is_a?(StringInterpolation) || node.is_a?(And) || node.is_a?(Or) || node.is_a?(Case) || node.is_a?(Select) || node.is_a?(MultiAssign) || node.is_a?(Yield)
   end
 
   # Expand once per node, as hosted does in its single visit. Retyping walks
@@ -1810,6 +1811,60 @@ pub class MainVisitor < TypeNodeHost
 
   def visit(node : StringInterpolation) : Bool
     expand_literal(node)
+  end
+
+  # Hosted LiteralExpander#expand(RegexLiteral) for an iyi program (iyi_regex_literal): `Std::Regex::Regex.compile`
+  # of the pattern, its flags as `Std::Regex::Regex::Options` of the same number when it has any. A literal
+  # text is one program-level constant named for the pattern and flags (Program.iyi_regex_const_name), so a
+  # literal in a loop, or the same literal twice, compiles once; an interpolated pattern is the call itself,
+  # compiled where it is evaluated.
+  def visit(node : RegexLiteral) : Bool
+    tree = @expansions[node]?
+    if tree.nil?
+      unless @program.iyi_prelude?
+        return refuse(node, "a regex literal outside an iyi program is the other library's `Regex.new` and is not ported")
+      end
+      unless iyi_std_regex_loaded?
+        return refuse(node, "a regex literal is `Regex.compile` from `std/regex`, iyi's own engine, and nothing in this program imports it: `import std/regex::{Regex}`")
+      end
+      tree = iyi_regex_expansion(node)
+      @expansions[node] = tree
+    end
+    tree.accept(self)
+    if et = child_type(tree)
+      set_type(node, et)
+    end
+    false
+  end
+
+  # Hosted Program.iyi_std_regex_type: `Std::Regex::Regex` exists once the program has loaded `std/regex`.
+  def iyi_std_regex_loaded? : Bool
+    std = @program.lookup_type("Std")
+    return false unless std.is_a?(ModuleType)
+    regex_module = std.as(ModuleType).lookup_type("Regex")
+    return false unless regex_module.is_a?(ModuleType)
+    !regex_module.as(ModuleType).lookup_type("Regex").nil?
+  end
+
+  def iyi_regex_expansion(node : RegexLiteral) : ASTNode
+    value = node.value
+    return iyi_regex_compile_call(value, node.options, node) unless value.is_a?(StringLiteral)
+    pattern = value.as(StringLiteral).value
+    key = "#{pattern.bytesize}:#{pattern}"
+    key = "f#{node.options.value}:#{key}" unless node.options.value == 0
+    const_name = "$Regex:iyi:#{Std::Digest::MD5.hexdigest(key)}"
+    if @program.lookup_type(const_name).nil?
+      const = Const.new(@program, @program, const_name, iyi_regex_compile_call(StringLiteral.new(pattern).at(node), node.options, node))
+      @program.add_type(const_name, const)
+    end
+    Path.new(const_name).at(node)
+  end
+
+  def iyi_regex_compile_call(value : ASTNode, options : RegexOptions, at : ASTNode) : Call
+    regex = Path.global(["Std", "Regex", "Regex"]).at(at)
+    return Call.new(regex, "compile", [value] of ASTNode).at(at) if options.value == 0
+    flags = Call.new(Path.global(["Std", "Regex", "Regex", "Options"]).at(at), "new", [NumberLiteral.new(options.value.to_s).at(at)] of ASTNode).at(at)
+    Call.new(regex, "compile", [value, flags] of ASTNode).at(at)
   end
 
   def visit(node : And) : Bool
@@ -9295,6 +9350,12 @@ pub class MainVisitor < TypeNodeHost
     owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
     if owner.is_a?(ModuleType)
       if ivar = owner.as(ModuleType).lookup_instance_var?(node.name)
+        set_type(node, ivar.type)
+        return false
+      end
+    end
+    if owner.is_a?(GenericClassInstanceType)
+      if ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)
         set_type(node, ivar.type)
         return false
       end

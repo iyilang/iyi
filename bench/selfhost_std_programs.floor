@@ -75,7 +75,7 @@ bench/std_png_exercise.iyi	passes	without generated image fixtures
 bench/std_process_exercise.iyi	passes
 bench/std_random_exercise.iyi	passes
 bench/std_reference_storage_exercise.iyi	refused	iyi: panic: not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)
-bench/std_regex_exercise.iyi	refused	iyi: panic: unsupported node: RegexLiteral
+bench/std_regex_exercise.iyi	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi	passes
 bench/std_rsa_exercise.iyi	passes
 bench/std_secure_dns_exercise.iyi	passes	without the scripted DNS servers
@@ -89,7 +89,7 @@ bench/std_smtp_exercise.iyi	passes
 bench/std_sse_exercise.iyi	passes
 bench/std_static_array_exercise.iyi	refused	iyi: panic: not ported: a free variable for the size of StaticArray (hosted binds M to a number)
 bench/std_steppable_exercise.iyi	passes
-bench/std_string_scanner_exercise.iyi	refused	iyi: panic: unsupported node: RegexLiteral
+bench/std_string_scanner_exercise.iyi	passes
 bench/std_symbol_exercise.iyi	passes
 bench/std_system_exercise.iyi	passes
 bench/std_system_roots_exercise.iyi	passes
@@ -188,7 +188,7 @@ bench/std_png_exercise.iyi@linux-x86_64	passes	without generated image fixtures
 bench/std_process_exercise.iyi@linux-x86_64	passes
 bench/std_random_exercise.iyi@linux-x86_64	passes
 bench/std_reference_storage_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)
-bench/std_regex_exercise.iyi@linux-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
+bench/std_regex_exercise.iyi@linux-x86_64	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi@linux-x86_64	passes
 bench/std_rsa_exercise.iyi@linux-x86_64	passes
 bench/std_secure_dns_exercise.iyi@linux-x86_64	passes	without the scripted DNS servers
@@ -202,7 +202,7 @@ bench/std_smtp_exercise.iyi@linux-x86_64	passes
 bench/std_sse_exercise.iyi@linux-x86_64	passes
 bench/std_static_array_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: a free variable for the size of StaticArray (hosted binds M to a number)
 bench/std_steppable_exercise.iyi@linux-x86_64	passes
-bench/std_string_scanner_exercise.iyi@linux-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
+bench/std_string_scanner_exercise.iyi@linux-x86_64	passes
 bench/std_symbol_exercise.iyi@linux-x86_64	passes
 bench/std_system_exercise.iyi@linux-x86_64	passes
 bench/std_system_roots_exercise.iyi@linux-x86_64	passes
@@ -301,7 +301,7 @@ bench/std_png_exercise.iyi@windows-x86_64	passes	without generated image fixture
 bench/std_process_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: a call to the def stdout inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)
 bench/std_random_exercise.iyi@windows-x86_64	passes
 bench/std_reference_storage_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)
-bench/std_regex_exercise.iyi@windows-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
+bench/std_regex_exercise.iyi@windows-x86_64	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi@windows-x86_64	passes
 bench/std_rsa_exercise.iyi@windows-x86_64	passes
 bench/std_secure_dns_exercise.iyi@windows-x86_64	passes	without the scripted DNS servers
@@ -315,7 +315,7 @@ bench/std_smtp_exercise.iyi@windows-x86_64	passes
 bench/std_sse_exercise.iyi@windows-x86_64	passes
 bench/std_static_array_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: a free variable for the size of StaticArray (hosted binds M to a number)
 bench/std_steppable_exercise.iyi@windows-x86_64	passes
-bench/std_string_scanner_exercise.iyi@windows-x86_64	refused	iyi: panic: unsupported node: RegexLiteral
+bench/std_string_scanner_exercise.iyi@windows-x86_64	passes
 bench/std_symbol_exercise.iyi@windows-x86_64	passes
 bench/std_system_exercise.iyi@windows-x86_64	passes
 bench/std_system_roots_exercise.iyi@windows-x86_64	passes

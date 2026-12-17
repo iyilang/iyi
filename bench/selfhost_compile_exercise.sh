@@ -847,8 +847,8 @@ mutate_compiler_source "a require of a file being loaded is the require that loa
 # the subdirectories sorted too (compile_require_glob prints madbnqrzkZ).
 mutate_compiler_source "a glob loads a directory's files in reverse order" \
   "$LOADER_SRC" \
-  '    files.sorted.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }' \
-  '    files.sorted.reversed.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }' \
+  '    files.sorted.each { |name| into << Loader.collapse(Loader.clean_path(Loader.join(dir, name))) }' \
+  '    files.sorted.reversed.each { |name| into << Loader.collapse(Loader.clean_path(Loader.join(dir, name))) }' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_glob.iyi" "$WORK/out_cr_compile_require_glob.txt"
 mutate_compiler_source "a recursive glob walks the subdirectories in reverse order" \
   "$LOADER_SRC" \
@@ -857,8 +857,8 @@ mutate_compiler_source "a recursive glob walks the subdirectories in reverse ord
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_glob.iyi" "$WORK/out_cr_compile_require_glob.txt"
 mutate_compiler_source "a recursive glob loads a directory's subdirectories before its files" \
   "$LOADER_SRC" \
-  $'    files.sorted.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }\n    dirs.sorted.each { |name| gather_dir_files(Loader.clean_path(Loader.join(dir, name)), recursive, into) }' \
-  $'    dirs.sorted.each { |name| gather_dir_files(Loader.clean_path(Loader.join(dir, name)), recursive, into) }\n    files.sorted.each { |name| into << Loader.clean_path(Loader.join(dir, name)) }' \
+  $'    files.sorted.each { |name| into << Loader.collapse(Loader.clean_path(Loader.join(dir, name))) }\n    dirs.sorted.each { |name| gather_dir_files(Loader.clean_path(Loader.join(dir, name)), recursive, into) }' \
+  $'    dirs.sorted.each { |name| gather_dir_files(Loader.clean_path(Loader.join(dir, name)), recursive, into) }\n    files.sorted.each { |name| into << Loader.collapse(Loader.clean_path(Loader.join(dir, name))) }' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_glob.iyi" "$WORK/out_cr_compile_require_glob.txt"
 mutate_compiler_source "a glob without ** walks the subdirectories" \
   "$LOADER_SRC" \

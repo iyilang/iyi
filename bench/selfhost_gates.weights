@@ -97,7 +97,8 @@ selfhost_macros_exercise                     1722  # linux 761 (n=2, host-limite
 selfhost_native_process_exercise             95    # linux 95 (n=2, host-limited); darwin 54 (n=2); windows 140 (n=2, host-limited)
 selfhost_normalizer_exercise                 91    # linux 73 (n=2); darwin 37 (n=2); windows 151 (n=2)
 selfhost_parser_exercise                     436   # linux 425 (n=2); darwin 229 (n=2); windows 726 (n=2)
-selfhost_pipeline_exercise                   4553  # linux 4553 (n=2, host-limited); darwin 2427 (n=2, host-limited); windows 6109 (n=1, host-limited)
+selfhost_pipeline_1_exercise                 5300  # estimate, not yet measured: half the whole gate's 8,500 s on Linux (runs 49686528020 and 49686523489; 11,212 s on the slowest runner of 49686534405) and the fixtures it makes twice
+selfhost_pipeline_2_exercise                 5300  # as selfhost_pipeline_1_exercise
 selfhost_platform_exercise                   80    # linux 80 (n=2); darwin 48 (n=2); windows 93 (n=2)
 selfhost_prelude_exercise                    85    # linux 66 (n=2); darwin 22 (n=2); windows 141 (n=2)
 selfhost_prelude_whole_exercise              32    # linux 29 (n=2); darwin 10 (n=2); windows 53 (n=2)

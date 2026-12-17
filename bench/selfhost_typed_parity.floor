@@ -212,7 +212,7 @@ src/compiler/semantic/default_arguments.iyi 24
 src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 72
-src/compiler/semantic/instance_vars.iyi 129
+src/compiler/semantic/instance_vars.iyi 132
 src/compiler/semantic/late_instances.iyi 32
 src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
@@ -226,7 +226,7 @@ src/compiler/semantic/method_lookup.iyi 45
 src/compiler/semantic/new.iyi 37
 src/compiler/semantic/normalizer.iyi 81
 src/compiler/semantic/recursive_struct_checker.iyi 14
-src/compiler/semantic/restrictions.iyi 76
+src/compiler/semantic/restrictions.iyi 78
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 240
@@ -270,13 +270,13 @@ src/compiler/types/filters.iyi 30
 src/compiler/types/indirection.iyi 18
 src/compiler/types/instances.iyi 23
 src/compiler/types/intersect.iyi 33
-src/compiler/types/lookup.iyi 52
+src/compiler/types/lookup.iyi 53
 src/compiler/types/merge.iyi 38
 src/compiler/types/rendering.iyi 23
-src/compiler/types/restrictions.iyi 23
+src/compiler/types/restrictions.iyi 24
 src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 58
-src/compiler/types/types.iyi 295
+src/compiler/types/types.iyi 297
 src/compiler/types/unification.iyi 20
 src/iyi/array.iyi 118
 src/iyi/atomic.iyi 10

@@ -1088,7 +1088,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
           program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, program.current_imports)
         end
       end
-      if og.owner.is_a?(NonGenericModuleType) || og.owner.is_a?(GenericModuleType)
+      if (og.owner.is_a?(NonGenericModuleType) || og.owner.is_a?(GenericModuleType)) && !og.owner.iyi_unit
         # Hosted process_owner_guessed_instance_var_declaration refuses a module's guessed variable (`@x = 1` in its
         # body or in a def) the way an explicit one is, before anything else is done with it.
         og.order.each do |name|

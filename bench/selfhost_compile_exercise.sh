@@ -733,7 +733,7 @@ mutate_compiler_source "initialiser order ignores the path hash" \
 # compile_require_order's five required files out of their written order.
 mutate_compiler_source "required files are reordered by the hash" \
   "$LOADER_SRC" \
-  $'      info.user_imports.each { |fn| imported[fn] = true }\n    end\n    modules.each do |info|\n      info.loads.each_value { |fn| imported.delete(fn) }\n    end' \
+  $'      info.user_imports.each { |fn| imported[fn] = true }\n    end\n    modules.each do |info|\n      info.loads.each_value { |list| list.each { |fn| imported.delete(fn) } }\n    end' \
   $'      info.imports.each { |fn| imported[fn] = true }\n    end' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_order.iyi" "$WORK/out_cr_compile_require_order.txt"
 

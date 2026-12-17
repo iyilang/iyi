@@ -1574,6 +1574,7 @@ for pair in "unread_typed_block_body:undefined method 'zork' for Int32" \
             "unread_typed_block_free:expected block to return Int32, not String" \
             "yield_too_many_block_params:too many block parameters (given 2, expected maximum 1)" \
             "unread_typed_block_unbound_after:undefined method 'zork' for Int32" \
+            "dispatch_block_array:Array(Int32), not Array(Bool | Int32)" \
             "unyielded_block_missing:'need' is expected to be invoked with a block, but no block was given" \
             "unyielded_block_new:'Needs.new' is expected to be invoked with a block, but no block was given" \
             "unyielded_block_new_generic:'Holds(Int32).new' is expected to be invoked with a block, but no block was given" \
@@ -4708,7 +4709,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # settling passes the first arm's `U` is the block's result for its own input alone.
   prove_mutation "a dispatch's shared block is not typed over every arm's input" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    while signatures.any? { |signature| signature != final }' '    while signatures.any? { |signature| signature != final } && false' \
-    -- prelude_mutation pipeline_dispatch_block_free_var || status=1
+    -- refuses_with_mutation_check pipeline_dispatch_block_array_broken "Array(Int32), not Array(Bool | Int32)" || status=1
   # A block parameter that takes no value: its reads are untyped (as a local the filters narrowed away), the block is
   # typed apart from the flow of the def that never calls it.
   prove_mutation "an unread block's unbound parameter is read as a typed local" "$REPO/src/compiler/semantic/main_visitor.iyi" \

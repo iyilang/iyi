@@ -255,3 +255,12 @@ end
 
 puts doubled(StaticArray(Int32, 3).new(4))
 puts big?(StaticArray(Int32, 3).new(4)), big?(StaticArray(Int32, 2).new(4))
+
+# --- 30
+def pass(a : StaticArray(T, N), &block : StaticArray(T, N) -> StaticArray(T, N)) : StaticArray(T, N) forall T, N
+  block.call(a)
+end
+
+puts typeof(pass(StaticArray(Int32, 3).new(1)) { |s| s })
+w = pass(StaticArray(Int32, 5).new(1)) { |s| s }
+puts w.size

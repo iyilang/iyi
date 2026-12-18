@@ -765,6 +765,10 @@ elsif Program.args.size > 0
   else
     conf = BenchSelfhostMacrosExercise.fixture_confinement(filename)
     the_macro, the_call = MacroParser.parse_fixture(source, filename)
+    # The call is written in the fixture's file, as the oracle's is: `@caller.first.filename` says so.
+    if call_at = the_call.location
+      the_call.location = Location.new(filename, call_at.line_number, call_at.column_number)
+    end
     bindings = BenchSelfhostMacrosExercise.parse_free_bindings(source)
     facts = BenchSelfhostMacrosExercise.parse_type_facts(source)
     if bindings.size > 0 || !facts.nil?

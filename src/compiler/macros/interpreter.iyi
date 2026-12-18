@@ -738,7 +738,7 @@ pub class MacroInterpreter
     return "an unknown location" if @macro_file.empty? && line == 0
     # Hosted's locations hold absolute paths.
     file = @macro_file
-    file = File.expand_path(file) unless file.empty? || MacroRunner.rooted?(file)
+    file = File.expand_path(file) unless file.empty? || MacroRunner.rooted?(file) || MacroInterpreter.windows_rooted?(file)
     "#{file}:#{line}"
   end
 
@@ -1655,6 +1655,14 @@ pub class MacroInterpreter
     end
     return nil unless digits > 0 && i < text.bytesize && text.byte_at(i) == 62_u8
     MacroLocation.new(Location.new(file, line, column), i + 1)
+  end
+
+  # A drive path or a path from a root, whichever host this runs on: a name a Windows file system gave is already absolute.
+  def self.windows_rooted?(path : String) : Bool
+    return true if path.starts_with?("\\")
+    return false if path.bytesize < 2 || path.byte_at(1) != 58_u8
+    first = path.byte_at(0)
+    (first >= 65_u8 && first <= 90_u8) || (first >= 97_u8 && first <= 122_u8)
   end
 
   def self.hex_digit(byte : UInt8) : Int32

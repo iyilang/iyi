@@ -381,7 +381,10 @@ end
 
 src = File.read(filename)
 parser = Iyi::Parser.new(sites ? strip_header_annotations(src) : src)
-parser.filename = filename if sites
+# A `run` is looked for beside the file its macro is written in, and judged by that file's package, so the macro_run_*
+# fixtures know theirs; no other whole-macro fixture does, because hosted refuses `env` to a file it knows when no program
+# is being compiled.
+parser.filename = filename if sites || File.basename(filename).starts_with?("macro_run")
 node = parser.parse
 if sites
   program = Iyi::Program.new

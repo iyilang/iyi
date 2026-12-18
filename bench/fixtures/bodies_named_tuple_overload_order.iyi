@@ -1,0 +1,61 @@
+# Overloads whose NamedTuple restrictions are related are ordered as hosted orders them (Generic#restriction_of?:
+# NamedTupleInstanceType#restriction_of?, `self == other || implements?`): the same members in any order are the same
+# type, so the later overload replaces the earlier one; narrower members go before wider ones; `Nil` before `Int32?`.
+def nta_same_a(x : NamedTuple(a: Int32, b: String))
+  :first
+end
+
+def nta_same_a(x : NamedTuple(b: String, a: Int32))
+  :second
+end
+
+def nta_same_b(x : NamedTuple(b: String, a: Int32))
+  :first
+end
+
+def nta_same_b(x : NamedTuple(a: Int32, b: String))
+  :second
+end
+
+def nta_wide_first(x : NamedTuple(a: Int32 | String))
+  :wide
+end
+
+def nta_wide_first(x : NamedTuple(a: Int32))
+  :narrow
+end
+
+def nta_narrow_first(x : NamedTuple(a: Int32))
+  :narrow
+end
+
+def nta_narrow_first(x : NamedTuple(a: Int32 | String))
+  :wide
+end
+
+def nta_nilable(x : NamedTuple(a: Int32?))
+  :nilable
+end
+
+def nta_nilable(x : NamedTuple(a: Nil))
+  :nil
+end
+
+def nta_two_keys(x : NamedTuple(a: Int32 | String, b: Int32 | String))
+  :wide
+end
+
+def nta_two_keys(x : NamedTuple(b: Int32, a: String))
+  :narrow
+end
+
+puts nta_same_a({a: 1, b: "x"})
+puts nta_same_b({a: 1, b: "x"})
+puts nta_wide_first({a: 1})
+puts nta_wide_first({a: "s"})
+puts nta_narrow_first({a: 1})
+puts nta_narrow_first({a: "s"})
+puts nta_nilable({a: nil})
+puts nta_nilable({a: 1})
+puts nta_two_keys({a: "s", b: 1})
+puts nta_two_keys({a: 1, b: "s"})

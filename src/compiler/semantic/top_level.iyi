@@ -5,7 +5,7 @@ import compiler/foundation/errors::{refuse_port}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, Union, Var, Visibility, VisibilityModifier}
-import compiler/syntax/ast::{Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
+import compiler/syntax/ast::{NamedArgument, Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
 import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
@@ -1662,7 +1662,20 @@ pub class DeclarationOrder
         if generic.named_args || other.named_args
           return true if generic.to_s == other.to_s && first_vars == second_vars
           return false unless generic.name == other.name && generic.type_vars.size == other.type_vars.size
-          return writes_free?(generic, first_vars) || writes_free?(other, second_vars)
+          return true if writes_free?(generic, first_vars) || writes_free?(other, second_vars)
+          # Both name a NamedTuple instance (hosted NamedTupleInstanceType#restriction_of?: `self == other ||
+          # implements?`): the same keys in any order, each member a restriction of the other's. So two tuples of the
+          # same members replace each other whatever the keys' order, and one of narrower members goes first.
+          mine = generic.named_args
+          theirs = other.named_args
+          return false if mine.nil? || theirs.nil?
+          return false unless mine.as(Array(NamedArgument)).size == theirs.as(Array(NamedArgument)).size
+          mine.as(Array(NamedArgument)).each do |entry|
+            match = theirs.as(Array(NamedArgument)).find { |candidate| candidate.name == entry.name }
+            return false if match.nil?
+            return false unless restriction_of?(entry.value, match.as(NamedArgument).value, owner, first_vars, second_vars)
+          end
+          return true
         end
         return true if generic == other && first_vars == second_vars
         return false unless generic.name == other.name && generic.type_vars.size == other.type_vars.size

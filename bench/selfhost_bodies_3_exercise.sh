@@ -576,6 +576,10 @@ bodies_type_arg_object_plain.iyi	can't use Number as generic type argument yet, 
 bodies_type_arg_unbound.iyi	can't use Tuple(*T) as generic type argument yet, use a more specific type
 bodies_type_arg_underscore.iyi	can't use underscore as generic type argument
 bodies_type_arg_const_name.iyi	NTA_NAME is not a type, it's a constant
+bodies_cast_object.iyi	can't cast to Object yet
+bodies_cast_class_nilable.iyi	can't cast to Reference yet
+bodies_free_name_cast_ambiguous.iyi	ambiguous call, implicit cast of 3_u8 matches all of UInt64, Int32
+bodies_free_name_cast_ambiguous_written.iyi	ambiguous call, implicit cast of 2_i64 matches all of Int32, Float64
 bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
 bodies_super_proc_named_expansion.iyi	undefined method 'm:k' for Object
 ROWS
@@ -620,6 +624,9 @@ bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\n/a b/x\n/a
 bodies_named_type_args.iyi	7\nHash(NamedTuple(a: Int32, b: String), Int32)\n[{a: 1, b: "s"}]\nArray(NamedTuple(b: String, a: Int32))\n{a: "s", n: nil, t: {1, 'c'}}\nNamedTuple(a: String, n: Nil, t: Tuple(Int32, Char))\ntrue\nfalse\n{a: 5}\ntrue\nArray(NamedTuple(v: Int32, w: Array(Int32)))\nArray(NamedTuple(v: String, w: Array(String)))\nArray(NamedTuple(x: Int32, y: Int32))\nArray(NamedTuple(inner: NamedTuple(deep: NamedTuple(x: Int32))))\nArray(NamedTuple("a b": Int32, if: String))\nNamedTuple("a b": Int32)\nArray(NamedTuple())\nNamedTuple(a: Int32)\nHash(NamedTuple(a: Int32), Array(NamedTuple(b: Char)))\n16
 bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int32, String}\nInt32\nInt32\nint\nunion\nunion\norder\nInt32\nInt32\nowner Int32\nint32\nstring
 bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\n2.5 Float64\n4.0 Float64\n255 Int32\nInt32\nInt32\nInt64\nInt64\nInt32\nInt64\nFloat64\nFloat32\nUInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt64
+bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide
+bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
+bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's
@@ -1058,8 +1065,28 @@ body_prove prove_mutation "a free variable written in a NamedTuple restriction i
   '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts)' \
   '        return false if false' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          return writes_free?(generic, first_vars) || writes_free?(other, second_vars)' \
+  '          return true if writes_free?(generic, first_vars) || writes_free?(other, second_vars)' \
   '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "a cast to Object is refused as hosted refuses it" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  return "can'"'"'t cast to Object yet" if id == program.types["Object"].object_id' \
+  '  return "can'"'"'t cast to Object yet" if false' -- typecheck_at_expected bodies_cast_object.iyi || status=1
+body_prove prove_mutation "a nilable cast to Reference is refused as hosted refuses it" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  if refusal = cast_target_refusal(visitor.program, to_type)
+    return visitor.refuse(node, refusal)
+  end
+  object_type = visitor.child_type(node.obj)
+  filtered = cast_filtered(visitor, object_type, to_type, false)' \
+  '  object_type = visitor.child_type(node.obj)
+  filtered = cast_filtered(visitor, object_type, to_type, false)' -- typecheck_at_expected bodies_cast_class_nilable.iyi || status=1
+body_prove prove_mutation "an alias of Class.class is stored" "$REPO/src/compiler/types/lookup.iyi" \
+  '      if found && found.as(Type).is_a?(AliasType) && found.as(Type).as(AliasType).value.is_a?(Metaclass)' \
+  '      if false' -- typecheck_at_expected bodies_alias_class_class.iyi || status=1
+body_prove prove_mutation "NamedTuple restrictions are ordered by their members, not by how they are written" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '            return false unless restriction_of?(entry.value, match.as(NamedArgument).value, owner, first_vars, second_vars)' \
+  '            return false unless true' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1
+body_prove prove_mutation "NamedTuple restrictions are compared member by member under the same key" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '            match = theirs.as(Array(NamedArgument)).find { |candidate| candidate.name == entry.name }' \
+  '            match = theirs.as(Array(NamedArgument)).find { |candidate| candidate.name == candidate.name }' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1
 body_prove prove_mutation "a def with a free variable is tried with each argument first" "$REPO/src/compiler/semantic/match.iyi" \
   '    while rotation < count' \
   '    while rotation < 1' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
@@ -1067,8 +1094,23 @@ body_prove prove_mutation "a later argument is a cast of the type a bare free na
   '        return existing if node && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))' \
   '        return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a union alternative that names a free variable takes a cast of it" "$REPO/src/compiler/semantic/match.iyi" \
-  '        return existing if existing && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))' \
-  '        return nil if existing' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+  '      return partial[0]' \
+  '      return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+body_prove prove_mutation "a match that takes the literal as its own type is exact and drops the casts recorded before it" "$MAIN_VISITOR" \
+  '            if type.implements?(member)' \
+  '            if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a union written in parentheses offers the literal to its alternatives" "$REPO/src/compiler/semantic/match.iyi" \
+  '        CallMatch.union_alternatives(alternative.as(Union), into)' \
+  '        into << alternative' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a literal that fits one alternative of a union of numbers takes it" "$REPO/src/compiler/semantic/match.iyi" \
+  '              if partial.size == 1' \
+  '              if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a literal that two alternatives of a retried union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
+  '      if partial.size > 1 && ambiguous.empty?' \
+  '      if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous.iyi || status=1
+body_prove prove_mutation "a literal that two written alternatives of a union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
+  '              elsif partial.size > 1' \
+  '              elsif false' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
 body_prove prove_mutation "an instance is keyed by the types the match gave a cast argument" "$MAIN_VISITOR" \
   '          text = cast_to[i].full_name' \
   '          text = text' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1

@@ -1,0 +1,3 @@
+# The roots a value is never held as cannot be cast to (hosted Cast#update, bindings.cr 487-494).
+x = 1
+puts x.as(Object).class

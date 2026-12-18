@@ -186,7 +186,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       return nil
     end
     elem_type = elem_t.as(Type)
-    unless lookup.can_be_stored?(elem_type)
+    unless lookup.type_arg_stored?(visitor.current_type, elem_node, elem_type)
       visitor.refuse(node, "can't use #{lookup.shown(elem_type)} as generic type argument yet, use a more specific type")
       return nil
     end
@@ -226,7 +226,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
         return nil
       end
       arg_type = t.as(Type)
-      unless lookup.can_be_stored?(arg_type)
+      unless lookup.type_arg_stored?(visitor.current_type, arg, arg_type)
         visitor.refuse(node, "can't use #{lookup.shown(arg_type)} as generic type argument yet, use a more specific type")
         return nil
       end
@@ -271,7 +271,7 @@ def named_tuple_of_typed_args(visitor : TypeNodeHost, lookup : TypeLookup, node 
         return nil
       end
       arg_type = t.as(Type)
-      unless lookup.can_be_stored?(arg_type)
+      unless lookup.type_arg_stored?(visitor.current_type, named[i].value, arg_type)
         visitor.refuse(arg, "can't use #{lookup.shown(arg_type)} as generic type argument yet, use a more specific type")
         return nil
       end
@@ -446,6 +446,9 @@ pub def visit_cast(visitor : TypeNodeHost, node : Cast) : Bool
     return false
   end
   to_type = target.as(Type)
+  if refusal = cast_target_refusal(visitor.program, to_type)
+    return visitor.refuse(node, refusal)
+  end
   object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, true)
   upcast = cast_is_upcast(visitor, object_type, filtered, to_type)
@@ -474,6 +477,9 @@ pub def visit_nilable_cast(visitor : TypeNodeHost, node : NilableCast) : Bool
     return false
   end
   to_type = target.as(Type)
+  if refusal = cast_target_refusal(visitor.program, to_type)
+    return visitor.refuse(node, refusal)
+  end
   object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, false)
   upcast = cast_is_upcast(visitor, object_type, filtered, to_type)
@@ -486,6 +492,15 @@ pub def visit_nilable_cast(visitor : TypeNodeHost, node : NilableCast) : Bool
   end
   visitor.set_type(node, visitor.program.type_merge(TypeQueries.virtual_type(result), visitor.program.nil_type))
   false
+end
+
+# Hosted `Cast#update` and `NilableCast#update` (bindings.cr 487-494, 544-551) refuse the roots a value is never held as.
+def cast_target_refusal(program : SemanticProgram, target : Type) : String?
+  id = target.object_id
+  return "can't cast to Object yet" if id == program.types["Object"].object_id
+  return "can't cast to Reference yet" if id == program.types["Reference"].object_id
+  return "can't cast to Class yet" if id == program.types["Class"].object_id
+  nil
 end
 
 # The object's type filtered by a cast's target (hosted `obj_type.filter_by(to_type)`),

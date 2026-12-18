@@ -6258,7 +6258,7 @@ pub class MainVisitor < TypeNodeHost
     signature.autocast_nodes = nil
     signature.named_autocast_nodes = nil
     if widened.matches.size > 1
-      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes)
+      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes, widened.matches.any? { |m| m.cast })
         return Matches.new([] of Match, false, error)
       end
     end
@@ -6279,7 +6279,44 @@ pub class MainVisitor < TypeNodeHost
     widened
   end
 
-  def arm_autocast_ambiguity(matches : Array(Match), args : Array(ASTNode), named_nodes : Array(ASTNode)) : String?
+  # The literal that two matches cast to different types. Once a match needed the free-variable retry, the literal's
+  # record is hosted's (AutocastType#restrict): a match whose parameter the literal's own type already fits (the type
+  # itself, a union or an abstract type that holds it) is an exact match, which drops what was recorded and ignores the
+  # partial casts after it, and only the types a literal is cast to count; so `f(2_i64, 3)` against `(T, T)` and
+  # `(Int32, Int32)` is not ambiguous, as the literal is an Int64 for the first.
+  def arm_cast_ambiguity(matches : Array(Match), args : Array(ASTNode)) : String?
+    i = 0
+    while i < args.size
+      node = args[i]
+      type = type_of(node)
+      if NumericAutocast.supports?(node, type)
+        exact = false
+        partial = [] of Type
+        matches.each do |match|
+          next if i >= match.declared.size || i >= match.definition.args.size
+          next if match.definition.args[i].restriction.nil?
+          declared = match.declared[i]
+          members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
+          members.each do |member|
+            if type.implements?(member)
+              exact = true
+              partial.clear
+            elsif !exact && NumericAutocast.accepts?(node, type, member)
+              partial << member unless partial.any? { |seen| seen.full_name == member.full_name }
+            end
+          end
+        end
+        if !exact && partial.size > 1
+          return NumericAutocast.ambiguity(node.to_s, partial.map { |member| member.full_name })
+        end
+      end
+      i += 1
+    end
+    nil
+  end
+
+  def arm_autocast_ambiguity(matches : Array(Match), args : Array(ASTNode), named_nodes : Array(ASTNode), cast : Bool = false) : String?
+    return arm_cast_ambiguity(matches, args) if cast
     i = 0
     while i < args.size
       names = [] of String

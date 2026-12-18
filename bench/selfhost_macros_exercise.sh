@@ -74,6 +74,17 @@ WORK="$(cd "$WORK" && pwd)"
 REPO_NATIVE="$(native_path "$REPO")"
 WORK_NATIVE="$(native_path "$WORK")"
 export IYI_PATH="$REPO_NATIVE/src"
+# What the macro_run_* fixtures use: the hosted compiler that builds the programs a `run` names (the port's engine and the
+# hosted oracle both use it, so what is compared is the engine's reading of arguments, output and failures), a cache that
+# is this run's own, and the file the counter program counts its runs in (and the input it declares).
+export IYI_CACHE_DIR="$WORK_NATIVE/cache"
+export IYI_GATE_RUN_COUNTER="$WORK_NATIVE/run_counter"
+export IYI_GATE_RUN_INPUT="$REPO_NATIVE/bench/fixtures/macro_run/counter_input.txt"
+if [ "$HOST_OS" = windows ]; then
+  export MACRO_RUN_COMPILER="$(native_path "$REPO/.build/iyi.exe")"
+else
+  export MACRO_RUN_COMPILER="$IYI"
+fi
 cd "$REPO"
 
 echo "== 1. Building and running the macro engine exercise"
@@ -99,6 +110,7 @@ for phrase in \
   "testing @type as the enclosing class's TypeNode... ok" \
   "testing that an expansion's nodes are in the calling file... ok" \
   "testing macro search path separators... ok" \
+  "testing macro run quoting, pragmas and refusals... ok" \
   "testing macro expansion shares normalizer counters and prelude flag... ok" \
   "ALL SELFHOST MACRO CHECKS PASSED SUCCESSFULLY!"; do
   if ! grep -qF "$phrase" "$WORK/plain.out"; then
@@ -432,6 +444,9 @@ program = Iyi::Program.new
 unless target.empty?
   program.codegen_target = Iyi::Codegen::Target.new(target)
 end
+# `run` builds the program it names with the compiler the program has, and a program made here has none: this one builds
+# iyi programs with the iyi prelude, as `iyi build` does.
+program.compiler = Iyi::Compiler.new.tap { |compiler| compiler.prelude = "iyi/prelude" }
 defines.each { |d| program.flags << d }
 
 # A fixture may bind type parameters with `# free: NAME KIND MEMBERS [splat]`
@@ -698,11 +713,13 @@ compare_all() {
       grep -q "^error .* message=.*$(refusal_sentence "$fixture")" "$WORK/a.dump" || out_status=1
       continue
     fi
+    rm -f "$IYI_GATE_RUN_COUNTER"
     if ! "$WORK/dump_hosted$EXE" $(fixture_args "$fixture") "$fixture_native" > "$WORK/b.dump" 2>"$WORK/oracle.err"; then
       echo "INVALID MUTANT: hosted oracle failed for $fixture"
       cat "$WORK/oracle.err"
       return 2
     fi
+    rm -f "$IYI_GATE_RUN_COUNTER"
     "$runner" $(fixture_args "$fixture") "$fixture_native" > "$WORK/a.dump" 2>/dev/null || { out_status=1; continue; }
     cmp -s "$WORK/a.dump" "$WORK/b.dump" || out_status=1
   done
@@ -729,12 +746,14 @@ for fixture in "$REPO"/bench/fixtures/macro_*.iyi; do
     fi
     continue
   fi
+  rm -f "$IYI_GATE_RUN_COUNTER"
   if ! "$WORK/exercise$EXE" $(fixture_args "$fixture") "$fixture_native" > "$WORK/iyi.dump" 2> "$WORK/iyi.err"; then
     echo "  $fixture_name: THE PORT FAILED: $(awk 'NR==1' "$WORK/iyi.err")"
     diverged=$((diverged + 1))
     status=1
     continue
   fi
+  rm -f "$IYI_GATE_RUN_COUNTER"
   "$WORK/dump_hosted$EXE" $(fixture_args "$fixture") "$fixture_native" > "$WORK/hosted.dump"
   if ! cmp -s "$WORK/iyi.dump" "$WORK/hosted.dump"; then
     echo "  $fixture_name: DUMPS DIFFER"
@@ -2167,6 +2186,62 @@ prove_mutation "a parsed fixture macro carries no definition file" "$PARSER" \
   'a_macro.location = Location.new(file, 1, 1) unless file.empty?' \
   'a_macro.location = nil' \
   -- check_confinement_still_matches || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# `run` (src/compiler/macros/runner.iyi): each proof changes one thing a macro_run_* fixture compares with the hosted oracle.
+RUNNER="$REPO/src/compiler/macros/runner.iyi"
+prove_mutation "a run starts its program with no arguments" "$RUNNER" \
+  "finished = Process.run(exe, args, env: environment)" \
+  "finished = Process.run(exe, [] of String, env: environment)" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a program that ends with a status is a success" "$RUNNER" \
+  "    @signal == 0 && @exit_code == 0" \
+  "    @signal == 0" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a program is looked for beside no file" "$INTERP" \
+  "    relative_to = @macro_file unless @macro_file.empty?" \
+  "    relative_to = nil" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an empty argument is not quoted in a failed run's command" "$RUNNER" \
+  "    return \"''\" if arg.empty?" \
+  "    return arg if arg.empty?" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a program that is not found is not an 'error executing macro' sentence" "$INTERP" \
+  "fail_at(node, problem.wrapped ? \"error executing macro 'run': #{problem.message}\" : problem.message)" \
+  "fail_at(node, problem.message)" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a program outside the macro's package is run" "$INTERP" \
+  "    path = confined_path(node, \"run\", found.as(String), false)" \
+  "    path = found.as(String)" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a run is never answered from an earlier one" "$RUNNER" \
+  "      if MacroRunner.unchanged?(kept)" \
+  "      if false && MacroRunner.unchanged?(kept)" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "@caller holds nothing" "$INTERP" \
+  "          return ArrayLiteral.new([call] of ASTNode)" \
+  "          return NilLiteral.new" \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a place pragma sets no place" "$INTERP" \
+  "        @str.add_mark(LocMark.set(@str.bytesize, pragma.as(MacroLocation).place))" \
+  "        @str.add_mark(LocMark.push(@str.bytesize))" \
+  -- check_plain_exercise_passes || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 echo "  $MUTATIONS_RUN mutation proofs run"

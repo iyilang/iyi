@@ -1,0 +1,6 @@
+# The arguments are read before anything runs, so an undefined one is the error.
+macro gen
+  {{ run("./macro_run/emit", nosuch) }}
+end
+
+gen

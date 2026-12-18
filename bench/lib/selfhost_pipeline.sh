@@ -3945,7 +3945,10 @@ fi
 # prints; its header says why.
 # `new` called on a virtual metaclass value allocates in an arm per class (pipeline_allocate_virtual: a generic
 # instance's metaclass and a concrete base's own arm included).
-PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
+# A macro's `run` builds the program it names, starts it with the arguments and splices what it prints
+# (pipeline_macro_run: a program that runs another, `@caller`, the value as code, text and a condition; the compile
+# builds the programs with the tool itself, `--prelude --release` as hosted builds them).
+PRELUDE_RUNS="pipeline_macro_run pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
@@ -4009,6 +4012,57 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     status=1; allocate_abstract_baseline=0
   fi
 fi
+
+# A `run` that fails says what hosted says, to the byte: the command quoted as a shell reads it, the status, and each
+# stream the program wrote, each line indented (macro_run_failure, macro_run_silent); a program that is not there, a call
+# with no name, an argument that is undefined, and one outside the macro's package (macro_run_missing, macro_run_noargs,
+# macro_run_undefined, macro_run_outside). Hosted's text is its first `Error:` to the end of its output and the port's the
+# `declarations` refusal to the end of its.
+MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside"
+# macro_run_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE with hosted's sentence ($WORK/FIXTURE.mrr.hosted.log) and writes
+# nothing; 1 when it builds it or says another sentence; 2 otherwise.
+macro_run_refusal() {
+  local tool="$1" fixture="$2" rc=0
+  rm -f "$WORK/$fixture.mrr$EXE"
+  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.mrr$EXE" \
+     --pipeline typed --prelude --probe-phase) > "$WORK/$fixture.mrr.log" 2>&1 || rc=$?
+  if [ -e "$WORK/$fixture.mrr$EXE" ]; then
+    echo "decisive: $fixture is not refused"
+    return 1
+  fi
+  [ "$rc" -eq 1 ] || return 2
+  "$PY" - "$WORK/$fixture.mrr.hosted.log" "$WORK/$fixture.mrr.log" <<'PY' || { echo "decisive: $fixture is refused with another sentence than hosted's"; return 1; }
+import re, sys
+hosted = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+port = open(sys.argv[2], encoding="utf-8", errors="replace").read()
+h = re.search(r"^Error: (.*)\Z", hosted, re.S | re.M)
+marker = "iyi-compile-native: declarations: "
+i = port.rfind(marker)
+if not h or i < 0:
+    sys.exit(2)
+sys.exit(0 if h.group(1).rstrip() == port[i + len(marker):].rstrip() else 1)
+PY
+  return 0
+}
+macro_run_baseline=1
+for fixture in $MACRO_RUN_REFUSALS; do
+  hs=0
+  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" "$IYI" build -o "$WORK_NATIVE/$fixture.mrr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
+    > "$WORK/$fixture.mrr.hosted.log" 2>&1 || hs=$?
+  if [ "$hs" -ne 1 ]; then
+    echo "  FAIL: hosted does not refuse $fixture"
+    head -8 "$WORK/$fixture.mrr.hosted.log"
+    status=1; macro_run_baseline=0; continue
+  fi
+  rc=0; macro_run_refusal "$WORK/tool$EXE" "$fixture" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "  $fixture refused by hosted and native with one sentence"
+  else
+    echo "  FAIL: the native tool does not refuse $fixture with hosted's sentence (rc $rc)"
+    grep -v '^\[phase\]' "$WORK/$fixture.mrr.log" | head -6
+    status=1; macro_run_baseline=0
+  fi
+done
 
 # R-3 (SPEC.md): a `.iyi` file may not replace a method or a macro another file or the prelude wrote. Each refusal
 # fixture is refused by hosted and by the port with one sentence: hosted's first `Error:` line is the port's
@@ -4598,6 +4652,12 @@ if [ "$prelude_class_baseline" -eq 1 ]; then
     -- prelude_class_mutation || status=1
 fi
 if [ "$prelude_runs_baseline" -eq 1 ]; then
+  # The program a `run` names is built by the tool as hosted builds it, with the iyi prelude; asked without, the program
+  # cannot be built and the compile that runs it is refused.
+  prove_mutation "a macro's program is built without the prelude" "$REPO/src/compiler/macros/runner.iyi" \
+    '[source, "-o", output, "--pipeline", "typed", "--prelude", "--target", target, "--release"]' \
+    '[source, "-o", output, "--pipeline", "typed", "--target", target, "--release"]' \
+    -- prelude_mutation pipeline_macro_run || status=1
   # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.
   prove_mutation "the allocate primitive of a dispatch arm is not ported" "$REPO/src/compiler/lower/primitives.iyi" \
     '  if name == "allocate"' '  if name == "allocate_not_ported"' \

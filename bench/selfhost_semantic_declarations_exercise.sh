@@ -1286,8 +1286,8 @@ prove_mutation "a declared instance variable keeps its alias: the optional path 
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic instance's declared variable keeps its parameter type" "$MUT_TYPES" \
-  "            mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars))" \
-  "            mv = MetaTypeVar.new(name, source_type)" \
+  "            mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)" \
+  "            mv = MetaTypeVar.new(name, source_type, source.initializer)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a nilable pointer prints without its element type" "$MUT_TYPES" \

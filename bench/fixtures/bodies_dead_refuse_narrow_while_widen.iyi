@@ -1,0 +1,27 @@
+# A `while` body the condition narrows a variable out of is typed in passes while its variables widen; hosted raises the
+# first error any pass meets, so `a.nope` is refused for `Int32`, not for the `(Int32 | String)` the loop settles at.
+abstract class Ty
+end
+
+class Mod < Ty
+  def v : Int32
+    1
+  end
+end
+
+class Unres < Ty
+  def v : Int32
+    9
+  end
+end
+
+def g_f(t : Ty)
+  a = 1
+  while t.is_a?(Unres)
+    a.nope
+    a = "s"
+  end
+  5
+end
+
+puts g_f(Mod.new)

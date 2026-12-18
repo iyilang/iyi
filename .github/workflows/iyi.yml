@@ -6718,7 +6718,7 @@ jobs:
 
 
   # The Windows shards need only the same-head Linux LLVM references, not all
-  # eleven Linux shards. The native IR gate took 59 s in run 46292421629.
+  # twelve Linux shards. The native IR gate took 59 s in run 46292421629.
   # Build the same compiler in the same container and export its references
   # here so Windows can start as soon as they are ready.
   selfhost-ir-oracle:
@@ -6790,8 +6790,8 @@ jobs:
           retention-days: 7
 
 
-  # The self-host gates, eleven shards on each host (bench/selfhost_gates.sh
-  # --shard K/11): one job per shard, so no job holds every gate. PR #217's
+  # The self-host gates, twelve shards on each host (bench/selfhost_gates.sh
+  # --shard K/12): one job per shard, so no job holds every gate. PR #217's
   # Linux job ran 17 of its 22 gates in 86 minutes and was cancelled at its
   # 90-minute limit. semantic_calls alone took 2,151.5 s of that: its mutation
   # proofs each rebuild the port driver. The shard dealer first spreads gates
@@ -6805,8 +6805,12 @@ jobs:
   # 11,212 s and 6,275 s on Linux and 5,681 to 9,586 s and 8,176 s on Windows,
   # and run 49898366247's shard 1 was cancelled at its limit. With nine
   # shards the Windows lanes of run 49988495785's seconds still reached 8,830
-  # of the 8,700 s a Windows job had after its setup (shard 6 was cancelled
-  # there); eleven bring the largest to 6,788. Linux's limit was 180 because its
+  # of the 8,700 s a Windows job has after its setup (shard 6 was cancelled
+  # there); eleven brought the largest to 6,788 until run 50210606115, where
+  # a slow runner took 8,000 s for selfhost_bodies_3 (4,194 s in the run before)
+  # and shard 3 was cancelled at its limit. Bodies_3 is two gates now, and the
+  # weights are the larger of those two runs' seconds: twelve shards project
+  # 7,604 s for the largest Windows lane. Linux's limit is 180 because its
   # runners differ: a build step the median runner does in 53 s took the
   # slowest 102 s, and at 1.92 times the median that shard needs 149 minutes
   # with its setup. At 90, a slow runner ended any shard of 45 minutes or more.
@@ -6835,13 +6839,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
       SELFHOST_HOST: linux-x86_64
     container:
       image: crystallang/crystal:1.21.0-build
-    # No elevated mount privileges for fork PRs; recording may be unavailable: stoop#430.
-    name: "The self-host gates, on Linux, shard ${{ matrix.shard }} of 11"
+    name: "The self-host gates, on Linux, shard ${{ matrix.shard }} of 12"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -6897,7 +6900,7 @@ jobs:
         shell: stoop sh {0}
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
-          LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/11
+          LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
 
       - name: Locate the AArch64 ELF artifact shard
         id: elf_shard
@@ -6947,8 +6950,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-    name: "The self-host gates, on darwin arm64, shard ${{ matrix.shard }} of 11"
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    name: "The self-host gates, on darwin arm64, shard ${{ matrix.shard }} of 12"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -7036,10 +7039,7 @@ jobs:
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES_DARWIN || '1' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
           LC_ALL: C
-          # The next step uploads logs written outside the checkout.
-          STOOP_FULL: "1"
-        shell: stoop sh {0}
-        run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/11
+        run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
 
       - name: Preserve complete compiler component logs
         if: always()
@@ -7064,10 +7064,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
       SELFHOST_HOST: windows-x86_64
-    name: "The self-host gates, on Windows x86_64, shard ${{ matrix.shard }} of 11"
+    name: "The self-host gates, on Windows x86_64, shard ${{ matrix.shard }} of 12"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -7123,7 +7123,7 @@ jobs:
           # Two gates at a time, as on Linux, and SELFHOST_LANES turns it off.
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES || '2' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
-        run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/11
+        run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
 
       - name: Preserve complete compiler component logs
         if: always()

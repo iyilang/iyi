@@ -1,0 +1,26 @@
+# What a `while` body the condition narrows a variable out of refuses on typed values is still the program's: hosted
+# types the body and rejects `1.nope`.
+abstract class Ty
+end
+
+class Mod < Ty
+  def v : Int32
+    1
+  end
+end
+
+class Unres < Ty
+  def v : Int32
+    9
+  end
+end
+
+def g_f(t : Ty)
+  while t.is_a?(Unres)
+    x = [t.v]
+    1.nope
+  end
+  5
+end
+
+puts g_f(Mod.new)

@@ -1,0 +1,11 @@
+# A class's own declaration replaces the copy it has of an included module's: the module's `Int32?` holds nil, the
+# class's `Int32` has no value, and no `initialize` gives it one.
+module Slot
+  @value : Int32?
+end
+
+class Cell
+  include Slot
+
+  @value : Int32
+end

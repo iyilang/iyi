@@ -1,0 +1,12 @@
+# A subclass may redeclare what a superclass holds only with the same type: the nearest superclass that holds the
+# variable is named, not the one in between and not the subclass.
+class Base
+  @value : Int32?
+end
+
+class Middle < Base
+end
+
+class Leaf < Middle
+  @value : String?
+end

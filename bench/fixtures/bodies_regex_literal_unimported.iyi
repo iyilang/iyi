@@ -1,0 +1,2 @@
+# A regex literal needs `std/regex` in the program: hosted refuses it by name where nothing imports it.
+puts /a/.match?("a")

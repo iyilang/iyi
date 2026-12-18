@@ -1,0 +1,40 @@
+# A yield in a narrowed-out branch that passes a value with no type (`c` is nil there) and a typed one binds neither to
+# the block's parameters: hosted's gather_yield_block_arg_types stops at the first untyped value. The typed value
+# (`"wide"`, `"s"`, `'x'`, `:sym`) must not widen the parameter the live yield typed, in a def, in a loop and under a
+# `typeof`/`sizeof` of it.
+def dyw_second(e : Int32, &)
+  r = yield e, 1
+  c = nil
+  c.nil? ? r : (yield c, "wide")
+end
+
+def dyw_first(e : Int32, &)
+  r = yield e, 1
+  c = nil
+  c.nil? ? r : (yield "s", c)
+end
+
+def dyw_size(e : Int32, &)
+  r = yield e, 1_i64
+  c = nil
+  c.nil? ? r : (yield c, 'x')
+end
+
+def dyw_loop(n : Int32, &)
+  i = 0
+  r = ""
+  acc = nil
+  while i < n
+    r = yield i, "s"
+    cur = acc
+    r = yield cur, :sym unless cur.nil?
+    i += 1
+  end
+  r
+end
+
+puts dyw_second(3) { |a, b| puts typeof(b); puts b; a }
+puts dyw_first(3) { |a, b| puts typeof(a); puts typeof(b); 7 }
+puts dyw_size(3) { |a, b| x = b; typeof(x).to_s.size }
+puts dyw_loop(2) { |a, b| "#{typeof(b)}" }
+puts dyw_second(3) { |a, b| typeof(b).to_s }

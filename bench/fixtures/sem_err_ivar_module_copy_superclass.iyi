@@ -1,0 +1,13 @@
+# A module's declaration is handed to the class that includes it, and a superclass that holds the name already has it:
+# the copy is accepted only with the same type.
+class Base
+  @value : Int32 = 1
+end
+
+module Slot
+  @value : Int32?
+end
+
+class Leaf < Base
+  include Slot
+end

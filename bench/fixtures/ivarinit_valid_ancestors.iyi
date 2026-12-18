@@ -138,3 +138,72 @@ end
 module Unused
   @x : Int32
 end
+
+# A class's own declaration replaces the copy it has of an included module's, and its `initialize` gives the value.
+module Slotted
+  @slot : Int32?
+end
+
+class Slots
+  include Slotted
+
+  @slot : Int32
+
+  def initialize
+    @slot = 1
+  end
+end
+
+# A subclass redeclares what its superclass holds, itself or through a module, with the same type.
+class Wide
+  @wide : Int32?
+end
+
+class Wider < Wide
+  @wide : Int32?
+end
+
+class WithSlot
+  include Slotted
+end
+
+class WithSlotSub < WithSlot
+  @slot : Int32?
+end
+
+# A class may extend a module that declares nothing.
+module Mixin
+  def mix
+    1
+  end
+end
+
+class Extends
+  extend Mixin
+end
+
+# A subclass that includes the module its superclass includes, or one that declares the same type, shares the copy.
+class IncludesAgain < WithSlot
+  include Slotted
+end
+
+module SameType
+  @slot : Int32?
+end
+
+class HoldsSlot
+  @slot : Int32?
+end
+
+class TakesSlot < HoldsSlot
+  include SameType
+end
+
+# An instance of a generic superclass, redeclared with the type it holds there.
+class GenericHolder(T)
+  @held : T? = nil
+end
+
+class IntHolder < GenericHolder(Int32)
+  @held : Int32?
+end

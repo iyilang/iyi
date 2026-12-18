@@ -924,7 +924,16 @@ module BenchSelfhostParserExercise
   # The verdict of each file in a list, one line per file: ACCEPT, or REFUSE with the message the parse ended with. A parse
   # is a task of its own: a refusal is a panic the task ended with, and reading the task's value catches it (SPEC.md III.1.4,
   # as bench/assertions_exercise.iyi does), so the next file runs in this same process.
+  #
+  # A task's stack is 256 KiB unless asked for more before the first one (IyiFiber.stack_bytes=), and the port's parser
+  # recurses a frame or two of about 1 KiB per nesting level, so a deeply nested file (src/compiler/semantic/main_visitor.iyi)
+  # ran it out on Windows, where the frames are wider, and ended the whole process: every file after it had no verdict.
+  # The compiler's own phases run on the stack the compile tools ask for (CommandExecutor::PHASE_STACK_BYTES), and so do
+  # these parses.
+  VERDICT_STACK_BYTES = 1073741824_u64
+
   def self.verdicts(list_path : String)
+    IyiFiber.stack_bytes = VERDICT_STACK_BYTES
     File.read(list_path).split('\n').each do |path|
       next if path.empty?
       puts verdict_of(path)

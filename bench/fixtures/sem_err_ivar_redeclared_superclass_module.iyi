@@ -1,0 +1,16 @@
+# What a superclass holds includes the copy of its modules' declarations: the superclass is the one named.
+module Slot
+  @value : Int32?
+end
+
+class Base
+  include Slot
+end
+
+class Leaf < Base
+  @value : Int32
+
+  def initialize
+    @value = 1
+  end
+end

@@ -67,11 +67,28 @@ impl BranchPhi for NoReturnPhi
   end
 end
 
+# One operand of a call or yield the hosted cleanup cuts short (cleanup_transformer.cr transform(Call) and
+# transform(Yield) keep the operands up to the first NoReturn one): the operand is lowered for its value, and
+# when it never returns, the block ends in `unreachable` and the operand's value is nil. False when the operand
+# returns, so the caller goes on to the next.
+pub def lower_never_made_operand(low : Lowerer, operand : ASTNode) : Bool
+  wants = low.needs_value
+  low.needs_value = true
+  visit_node(low, operand)
+  low.needs_value = wants
+  return false unless block_ended?(low) || low.analysed.type_of?(operand).is_a?(NoReturnType)
+  low.builder.unreachable unless block_ended?(low)
+  low.last = llvm_nil(low)
+  true
+end
+
 # The hosted `alloca_non_closured_vars` for one variable: an alloca named by the variable, in the
-# function's alloca block, and the variable in the table. A void or NoReturn variable has no alloca in
-# the hosted code, and is refused here until a caller needs it.
+# function's alloca block, and the variable in the table. A NoReturn variable has no alloca and no entry in
+# the hosted code (`# No alloca for NoReturn`): whatever would read it never runs, as the cleanup cuts a call
+# or a yield with a NoReturn operand down to its operands. A void variable is refused here until a caller needs it.
 pub def alloca_local(low : Lowerer, vars : Hash(String, LowerVar), name : String, t : Type) : Nil
-  if t.is_a?(VoidType) || t.is_a?(NoReturnType)
+  return if t.is_a?(NoReturnType)
+  if t.is_a?(VoidType)
     pending_visit_node("a #{t.full_name} local #{name} (hosted alloca_non_closured_vars, no alloca)")
   end
   pointer = low.alloca(low.typer.llvm_type(t), name)
@@ -114,6 +131,14 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   end
   unless block.splat_index.nil?
     pending_visit_node("a block with a splat argument (hosted codegen.cr: visit(Yield), splat_index)")
+  end
+
+  # Hosted cleanup_transformer.cr transform(Yield): a yield with an expression that never returns never happens; it
+  # is replaced by the expressions up to that one, so no closure, scope or block argument is made for it.
+  if node.exps.any? { |exp| low.analysed.type_of?(exp).is_a?(NoReturnType) }
+    node.exps.each do |exp|
+      return if lower_never_made_operand(low, exp)
+    end
   end
 
   # Hosted `malloc_closure closured_vars, block_context, block_context.closure_parent_context`: each yield makes the

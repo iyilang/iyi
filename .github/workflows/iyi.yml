@@ -6227,12 +6227,11 @@ jobs:
   # No other Linux shard took over 90 minutes in those pull-request runs. Run
   # 49626689984's shard 1, before the split, was cut off at 240 (job
   # 152838117413) half a minute after the pipeline gate's log reached ALL
-  # CHECKS PASSED. With eleven shards, master's run 50036820528 on 3a522a581a
-  # finished its slowest shard in 138 minutes on Linux, 137 on Windows and 69 on
-  # the project's Macs. The limits are 240, 240 and 180, about 1.7 times the
-  # slowest of each, because a fork's pull request runs darwin on GitHub's
-  # macos-15, where the pipeline gate took 4,803 s against 2,427 for a median
-  # runner.
+  # CHECKS PASSED. With eleven shards, run 50036820528, a dispatch of
+  # 3a522a581a, finished its slowest shard in 138 minutes on Linux, 137 on
+  # Windows and 69 on the project's Macs. Linux and Windows get 240 minutes,
+  # about 1.7 times those maxima. Forks run darwin on GitHub's macos-15,
+  # where the pipeline gate took 4,803 s against 2,427 for a median runner.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build]
@@ -6333,7 +6332,7 @@ jobs:
     # its shard 1 was cut off at the old limit of 120 minutes with two of its
     # nine gates left (job 152448546150 of run 49474354729). Seven gates took
     # 107 minutes, the pipeline gate 4,803 s where
-    # bench/selfhost_gates.weights has 2,427 for a median runner. The limit is
+    # bench/selfhost_gates.weights had 2,427 for a median runner. The limit is
     # 180; the comment above the Linux job has the measurements.
     timeout-minutes: 180
     strategy:

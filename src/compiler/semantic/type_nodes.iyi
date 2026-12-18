@@ -15,9 +15,8 @@ module compiler/semantic/type_nodes
 # (hosted `@in_type_args`). A generic written there is `Box(Int32)`, not
 # `Box(Int32).class`.
 #
-# Not ported here: named type arguments (`Foo(x: Int32)`), which only NamedTuple
-# accepts, so the port refuses them by name; and the `raises` mark a cast leaves
-# on its method, which the port does not track yet.
+# Not ported here: the `raises` mark a cast leaves on its method, which the port
+# does not track yet.
 
 import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, Metaclass, NilableCast, NumberLiteral, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
@@ -88,16 +87,19 @@ end
 # @current_type`) is what binds an owner type variable and what sees a name the
 # file imported.
 pub def visit_generic(visitor : TypeNodeHost, node : Generic) : Bool
-  if node.named_args
-    return visitor.refuse(node, "named type arguments are not typed yet")
-  end
-
   node.name.accept(visitor)
   visitor.bracket_type_args(1)
   i = 0
   while i < node.type_vars.size
     node.type_vars[i].accept(visitor)
     i = i + 1
+  end
+  if named = node.named_args
+    i = 0
+    while i < named.size
+      named[i].value.accept(visitor)
+      i = i + 1
+    end
   end
   visitor.bracket_type_args(-1)
 
@@ -147,12 +149,23 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     end
     base_type = base.as(Type)
   end
+  if visitor.names_constant?(node.name)
+    visitor.refuse(node, "#{node.name} is not a type, it's a constant")
+    return nil
+  end
   unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)
     visitor.refuse(node, "#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}")
     return nil
   end
   if base_type.is_a?(GenericClassType) && base_type.full_name == "NamedTuple"
-    visitor.refuse(node, "can only instantiate NamedTuple with named arguments")
+    unless node.type_vars.empty?
+      visitor.refuse(node, "can only instantiate NamedTuple with named arguments")
+      return nil
+    end
+    return named_tuple_of_typed_args(visitor, lookup, node)
+  end
+  if node.named_args
+    visitor.refuse(node, "can only use named arguments with NamedTuple")
     return nil
   end
 
@@ -174,7 +187,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     end
     elem_type = elem_t.as(Type)
     unless lookup.can_be_stored?(elem_type)
-      visitor.refuse(node, "can't use #{lookup.shown(elem_type)} as a generic type argument yet, use a more specific type")
+      visitor.refuse(node, "can't use #{lookup.shown(elem_type)} as generic type argument yet, use a more specific type")
       return nil
     end
     return ts.static_array_of(TypeQueries.virtual_type(elem_type), counted.as(Int64))
@@ -214,7 +227,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       end
       arg_type = t.as(Type)
       unless lookup.can_be_stored?(arg_type)
-        visitor.refuse(node, "can't use #{lookup.shown(arg_type)} as a generic type argument yet, use a more specific type")
+        visitor.refuse(node, "can't use #{lookup.shown(arg_type)} as generic type argument yet, use a more specific type")
         return nil
       end
       args << TypeQueries.virtual_type(arg_type)
@@ -236,6 +249,37 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
   end
 
   lookup.instantiate(base_type, args)
+end
+
+# `NamedTuple(a: Int32, b: String)` from the types its named arguments were visited to, as hosted `Generic#update`
+# (bindings.cr 651-681) reads them, in written order: an untyped argument leaves the generic untyped, a constant is
+# no type, and an argument that cannot be stored is refused. (A number is no type either, but the parser refuses one
+# before a type is asked for.)
+def named_tuple_of_typed_args(visitor : TypeNodeHost, lookup : TypeLookup, node : Generic) : Type?
+  entries = [] of NamedArgumentType
+  if named = node.named_args
+    i = 0
+    while i < named.size
+      arg = named[i].value
+      t = visitor.child_type(arg)
+      if t.nil?
+        refuse_untyped_type_arg(visitor, lookup, node, arg)
+        return nil
+      end
+      if visitor.names_constant?(arg)
+        visitor.refuse(arg, "can't use constant as type for NamedTuple")
+        return nil
+      end
+      arg_type = t.as(Type)
+      unless lookup.can_be_stored?(arg_type)
+        visitor.refuse(arg, "can't use #{lookup.shown(arg_type)} as generic type argument yet, use a more specific type")
+        return nil
+      end
+      entries << NamedArgumentType.new(named[i].name, TypeQueries.virtual_type(arg_type))
+      i = i + 1
+    end
+  end
+  named_tuple_type_of(visitor.program, entries)
 end
 
 # `Int32 | String`: typed as the merged union of its visited members (hosted

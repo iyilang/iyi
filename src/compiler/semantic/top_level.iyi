@@ -1395,7 +1395,12 @@ pub class DeclarationOrder
       return free_flag(node.as(Path), names) == true
     end
     if node.is_a?(Generic)
-      return node.as(Generic).type_vars.any? { |tv| writes_free?(tv, names) }
+      generic = node.as(Generic)
+      return true if generic.type_vars.any? { |tv| writes_free?(tv, names) }
+      if named = generic.named_args
+        return named.any? { |entry| writes_free?(entry.value, names) }
+      end
+      return false
     end
     if node.is_a?(Union)
       return node.as(Union).types.any? { |tv| writes_free?(tv, names) }
@@ -1650,6 +1655,15 @@ pub class DeclarationOrder
       generic = first.as(Generic)
       if second.is_a?(Generic)
         other = second.as(Generic)
+        # Named arguments (`NamedTuple(a: Int32)`) are part of the type the written generic names: hosted compares the
+        # instances (the same one is a restriction of itself, two tuples of other types are neither's restriction).
+        # A tuple written with a free variable names no instance to compare, which hosted answers as it answers a
+        # generic whose arguments it cannot read: the written type is a restriction of the other.
+        if generic.named_args || other.named_args
+          return true if generic.to_s == other.to_s && first_vars == second_vars
+          return false unless generic.name == other.name && generic.type_vars.size == other.type_vars.size
+          return writes_free?(generic, first_vars) || writes_free?(other, second_vars)
+        end
         return true if generic == other && first_vars == second_vars
         return false unless generic.name == other.name && generic.type_vars.size == other.type_vars.size
         i = 0

@@ -1,0 +1,43 @@
+# `NamedTuple(a: Int32, b: String)` written where a body needs a type (hosted visit(Generic) 259-361 visits the named
+# arguments like the positional ones, and Generic#update, bindings.cr 651-681, makes the tuple from their types in the
+# order they were written): a table's key type, an array's element type, a declared local, a cast, a generic
+# instance's own T, an alias, quoted names, and the written type as a value.
+import std/int
+import std/float
+import std/tuple
+import std/named_tuple
+
+class NtaBox(T)
+  def make
+    [] of NamedTuple(v: T, w: Array(T))
+  end
+end
+
+alias NtaPoint = NamedTuple(x: Int32, y: Int32)
+
+table = {} of NamedTuple(a: Int32, b: String) => Int32
+table[{a: 1, b: "s"}] = 7
+puts table[{a: 1, b: "s"}]
+puts typeof(table)
+rows = [] of NamedTuple(a: Int32, b: String)
+rows << {a: 1, b: "s"}
+puts rows
+puts typeof([] of NamedTuple(b: String, a: Int32))
+wide : NamedTuple(a: Int32 | String, n: Int32?, t: {Int32, Char}) = {a: "s", n: nil, t: {1, 'c'}}
+puts wide
+puts typeof(wide)
+puts wide.is_a?(NamedTuple(a: Int32 | String, n: Int32?, t: {Int32, Char}))
+puts wide.is_a?(NamedTuple(a: Int32 | String, n: Int32?))
+either = Program.args.size > 100 ? 1 : {a: 5}
+puts either.as(NamedTuple(a: Int32))
+puts either.as?(NamedTuple(a: String)).nil?
+puts typeof(NtaBox(Int32).new.make)
+puts typeof(NtaBox(String).new.make)
+puts typeof([] of NtaPoint)
+puts typeof([] of NamedTuple(inner: NamedTuple(deep: NamedTuple(x: Int32))))
+puts typeof([] of NamedTuple("a b": Int32, if: String))
+puts typeof({"a b": 1})
+puts typeof([] of NamedTuple())
+puts NamedTuple(a: Int32)
+puts typeof(Hash(NamedTuple(a: Int32), Array(NamedTuple(b: Char))).new)
+puts sizeof(NamedTuple(a: Int32, b: Int64))

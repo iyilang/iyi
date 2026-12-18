@@ -1,0 +1,3 @@
+# A key written twice (parser.cr 7395-7397).
+x = [] of NamedTuple(a: Int32, a: String)
+puts x

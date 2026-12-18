@@ -568,6 +568,15 @@ bodies_previous_def_expansion_proc.iyi	there is no previous definition of 'p'
 bodies_with_yield_undefined.iyi	undefined local variable or method 'w' for TcWyInner (with ... yield) and top-level (current scope)
 bodies_with_yield_union.iyi	undefined local variable or method 'v' for (TcWyUa | TcWyUb) (with ... yield) and top-level (current scope)
 bodies_with_yield_protected.iyi	protected method 'prot' called for TcWyProt
+bodies_named_type_args_array.iyi	can only use named arguments with NamedTuple
+bodies_named_type_args_const.iyi	can't use constant as type for NamedTuple
+bodies_named_type_args_positional.iyi	can only instantiate NamedTuple with named arguments
+bodies_named_type_args_dup.iyi	duplicated key: a
+bodies_type_arg_object.iyi	can't use Reference as generic type argument yet, use a more specific type
+bodies_type_arg_object_plain.iyi	can't use Number as generic type argument yet, use a more specific type
+bodies_type_arg_unbound.iyi	can't use Tuple(*T) as generic type argument yet, use a more specific type
+bodies_type_arg_underscore.iyi	can't use underscore as generic type argument
+bodies_type_arg_const_name.iyi	NTA_NAME is not a type, it's a constant
 bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
 bodies_super_proc_named_expansion.iyi	undefined method 'm:k' for Object
 ROWS
@@ -609,6 +618,9 @@ bodies_regex_literal.iyi	123\nfalse\ntrue\ntrue\nb\ntrue\nIGNORE_CASE | EXTENDED
 bodies_regex_literal_sites.iyi	num\nword\nother\nzz\nx\nabc\nqq\nrr\nee\nee\n0+\ni\n1+\ni\n2+\ni\ndflt\nBb\nxy\ntrue\n/a/
 bodies_read_ivar_generic.iyi	true\nfalse\n2\ntrue\nfalse
 bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\n/a b/x\n/a\/b/i\n%r()\n/\d+\s*/m\n/\ lead/x\nfalse\n9\nfalse\n9\ntrue\nprop\ntrue\ntrue\ntrue\nfalse
+bodies_named_type_args.iyi	7\nHash(NamedTuple(a: Int32, b: String), Int32)\n[{a: 1, b: "s"}]\nArray(NamedTuple(b: String, a: Int32))\n{a: "s", n: nil, t: {1, 'c'}}\nNamedTuple(a: String, n: Nil, t: Tuple(Int32, Char))\ntrue\nfalse\n{a: 5}\ntrue\nArray(NamedTuple(v: Int32, w: Array(Int32)))\nArray(NamedTuple(v: String, w: Array(String)))\nArray(NamedTuple(x: Int32, y: Int32))\nArray(NamedTuple(inner: NamedTuple(deep: NamedTuple(x: Int32))))\nArray(NamedTuple("a b": Int32, if: String))\nNamedTuple("a b": Int32)\nArray(NamedTuple())\nNamedTuple(a: Int32)\nHash(NamedTuple(a: Int32), Array(NamedTuple(b: Char)))\n16
+bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int32, String}\nInt32\nInt32\nint\nunion\nunion\norder\nInt32\nInt32\nowner Int32\nint32\nstring
+bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\n2.5 Float64\n4.0 Float64\n255 Int32\nInt32\nInt32\nInt64\nInt64\nInt32\nInt64\nFloat64\nFloat32\nUInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt64
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's
@@ -1008,4 +1020,62 @@ body_prove prove_mutation "an empty regex literal is written back as %r()" "$REP
 body_prove prove_mutation "an interpolated regex literal is written back with its interpolations" "$REPO/src/compiler/syntax/ast.iyi" \
   '      elsif value.is_a?(StringInterpolation)' \
   '      elsif value.is_a?(StringInterpolation) && value.expressions.empty?' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "a NamedTuple's members keep the names they were written with" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '      entries << NamedArgumentType.new(named[i].name, TypeQueries.virtual_type(arg_type))' \
+  '      entries << NamedArgumentType.new(named[0].name, TypeQueries.virtual_type(arg_type))' -- typecheck_at_expected bodies_named_type_args.iyi || status=1
+body_prove prove_mutation "the types of a generic's named arguments are typed with the others" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '      named[i].value.accept(visitor)' \
+  '      named[i].value.accept(visitor) if false' -- typecheck_at_expected bodies_named_type_args.iyi || status=1
+body_prove prove_mutation "a generic with named arguments that is not a NamedTuple is refused with hosted'"'"'s sentence" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  'can only use named arguments with NamedTuple' \
+  'only a NamedTuple takes named arguments' -- typecheck_at_expected bodies_named_type_args_array.iyi || status=1
+body_prove prove_mutation "a constant is no type for a NamedTuple member" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '      if visitor.names_constant?(arg)' \
+  '      if false' -- typecheck_at_expected bodies_named_type_args_const.iyi || status=1
+body_prove prove_mutation "a constant written as a generic'"'"'s name is no type" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  if visitor.names_constant?(node.name)' \
+  '  if false' -- typecheck_at_expected bodies_type_arg_const_name.iyi || status=1
+body_prove prove_mutation "the abstract roots cannot be stored in a type argument" "$REPO/src/compiler/types/lookup.iyi" \
+  '      ["Object", "Reference", "Value", "Number", "Int", "Float", "Struct", "Enum"].each do |name|' \
+  '      ["Object", "Value", "Number", "Int", "Float", "Struct", "Enum"].each do |name|' -- typecheck_at_expected bodies_type_arg_object.iyi || status=1
+body_prove prove_mutation "a type argument written Number is refused as hosted refuses it" "$REPO/src/compiler/types/lookup.iyi" \
+  '      ["Object", "Reference", "Value", "Number", "Int", "Float", "Struct", "Enum"].each do |name|' \
+  '      ["Object", "Reference", "Value", "Int", "Float", "Struct", "Enum"].each do |name|' -- typecheck_at_expected bodies_type_arg_object_plain.iyi || status=1
+body_prove prove_mutation "a splatted variable of an unbound generic is written with its star" "$REPO/src/compiler/types/lookup.iyi" \
+  '(splat == i ? "*#{name}" : name)' \
+  '(false ? "*#{name}" : name)' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
+body_prove prove_mutation "an underscore is refused as a type argument" "$MAIN_VISITOR" \
+  '    return refuse(node, "can'"'"'t use underscore as generic type argument") if @in_type_args > 0' \
+  '    return false if @in_type_args > 0' -- typecheck_at_expected bodies_type_arg_underscore.iyi || status=1
+body_prove prove_mutation "a quoted name is a key of a NamedTuple type" "$REPO/src/compiler/syntax/parser.iyi" \
+  '    if named_tuple_start? || string_literal_start?
+      named_args = parse_named_type_args(TokenKind::OP_RPAREN)' \
+  '    if named_tuple_start?
+      named_args = parse_named_type_args(TokenKind::OP_RPAREN)' -- typecheck_at_expected bodies_named_type_args.iyi || status=1
+body_prove prove_mutation "a key written twice in a NamedTuple type is refused" "$REPO/src/compiler/syntax/parser.iyi" \
+  '      if named_args.any? { |arg| arg.name == name }
+        syntax_error("duplicated key: #{name}", @token.location)' \
+  '      if false
+        syntax_error("duplicated key: #{name}", @token.location)' -- typecheck_at_expected bodies_named_type_args_dup.iyi || status=1
+body_prove prove_mutation "a NamedTuple restriction is read name by name" "$REPO/src/compiler/semantic/match.iyi" \
+  ' || ArgRestriction.writes_named_tuple?(written.as(ASTNode)))' \
+  ')' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "a free variable written in a NamedTuple restriction is bound from the argument" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts)' \
+  '        return false if false' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          return writes_free?(generic, first_vars) || writes_free?(other, second_vars)' \
+  '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "a def with a free variable is tried with each argument first" "$REPO/src/compiler/semantic/match.iyi" \
+  '    while rotation < count' \
+  '    while rotation < 1' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+body_prove prove_mutation "a later argument is a cast of the type a bare free name is bound to" "$REPO/src/compiler/semantic/match.iyi" \
+  '        return existing if node && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))' \
+  '        return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+body_prove prove_mutation "a union alternative that names a free variable takes a cast of it" "$REPO/src/compiler/semantic/match.iyi" \
+  '        return existing if existing && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))' \
+  '        return nil if existing' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+body_prove prove_mutation "an instance is keyed by the types the match gave a cast argument" "$MAIN_VISITOR" \
+  '          text = cast_to[i].full_name' \
+  '          text = text' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 bodies_verdict

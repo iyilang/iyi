@@ -62,6 +62,11 @@ pub class TypeNodeHost < Visitor
     raise("TypeNodeHost#dead? is implemented by MainVisitor")
   end
 
+  # Whether *node* is a path that names a constant (hosted `Path#target_const`).
+  def names_constant?(node : ASTNode) : Bool
+    raise("TypeNodeHost#names_constant? is implemented by MainVisitor")
+  end
+
   def refuse(node : ASTNode, message : String) : Bool
     raise("TypeNodeHost#refuse is implemented by MainVisitor")
   end

@@ -50,6 +50,10 @@ pub class Match
   getter declared : Array(Type)
   getter bound : Hash(String, Type)
 
+  # The match was found only once arguments were cast to the type a free variable is bound to (CallMatch.attempt's
+  # retry); the call's lookup keeps the first match of each receiver when none of its arguments is ambiguous.
+  property cast : Bool = false
+
   def initialize(@definition : Def, @arg_types : Array(Type), @owner : Type, @defining : ModuleType, @exact : Bool, @named_arg_types : Array(NamedArgumentType) = [] of NamedArgumentType, @declared : Array(Type) = [] of Type, @bound : Hash(String, Type) = Hash(String, Type).new)
   end
 end
@@ -252,6 +256,135 @@ pub class CallMatch
   # A lookup that already checked the block can reuse that result for this attempt. A *self_type* is what `self` in a
   # restriction names instead of the receiver (hosted MatchContext#self_restriction_type, method_lookup.cr:149).
   def self.attempt(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil) : MatchAttempt
+    first = CallMatch.attempt_in_order(ts, signature, definition, owner, defining, block_checked, self_type)
+    nodes = signature.autocast_nodes
+    free = definition.free_vars
+    return first if nodes.nil? || free.nil? || free.as(Array(String)).empty?
+    return first unless first.match.nil? && first.error.nil?
+    # Hosted Type#lookup_matches_without_parents: a def with free variables that fails with numeric autocast on is tried
+    # again with each positional argument restricted first, the ones before it after the rest, and the first order that
+    # matches is the match. The first argument restricted binds a bare free name to its own type; each later argument
+    # for that name must equal it or be cast to it (`Math.gcd(4, wide)` takes T from `wide`, `Math.max(2, 2.5)` from
+    # 2.5). A cast argument is given the bound type, which is what the def is then matched with.
+    rotation = 0
+    count = signature.arg_types.size
+    while rotation < count
+      cast = CallMatch.cast_to_free_names(ts, signature, definition, free.as(Array(String)), nodes.as(Array(ASTNode)), rotation)
+      unless cast.nil?
+        retried = CallMatch.attempt_in_order(ts, cast.as(CallSignature), definition, owner, defining, block_checked, self_type)
+        if found = retried.match
+          found.cast = true
+          return retried
+        end
+        return retried if retried.hard
+      end
+      rotation += 1
+    end
+    first
+  end
+
+  # The signature with the arguments of *definition* that name a free variable bare (`a : T`) cast to the type the
+  # variable is bound to, the arguments taken in hosted's order from *rotation* (positional ones, then the named ones
+  # in the order the call wrote them). Nil when an argument is neither the bound type nor a cast of it, or when no
+  # argument needed a cast, which leaves the call as the plain attempt saw it.
+  def self.cast_to_free_names(ts : TypeSystem, signature : CallSignature, definition : Def, free : Array(String), nodes : Array(ASTNode), rotation : Int32) : CallSignature?
+    prefix = definition.splat_index ? definition.splat_index.as(Int32) : definition.args.size
+    count = signature.arg_types.size < prefix ? signature.arg_types.size : prefix
+    types = signature.arg_types.dup
+    bound = Hash(String, Type).new
+    changed = false
+    order = [] of Int32
+    i = rotation
+    while i < count
+      order << i
+      i += 1
+    end
+    i = 0
+    while i < rotation && i < count
+      order << i
+      i += 1
+    end
+    order.each do |j|
+      restriction = definition.args[j].restriction
+      next if restriction.nil?
+      node = j < nodes.size ? nodes[j] : nil
+      verdict = CallMatch.cast_one(ts, restriction.as(ASTNode), types[j], node, free, bound)
+      return nil if verdict.nil?
+      if verdict.as(Type).full_name != types[j].full_name
+        types[j] = verdict.as(Type)
+        changed = true
+      end
+    end
+    named_types : Array(NamedArgumentType)? = nil
+    if named = signature.named_args
+      named_nodes = signature.named_autocast_nodes
+      collected = [] of NamedArgumentType
+      k = 0
+      while k < named.size
+        entry = named[k]
+        type = entry.type
+        param_index = definition.args.index { |arg| arg.external_name == entry.name }
+        if param_index && (restriction = definition.args[param_index.as(Int32)].restriction)
+          node = (named_nodes && k < named_nodes.size) ? named_nodes[k] : nil
+          verdict = CallMatch.cast_one(ts, restriction.as(ASTNode), type, node, free, bound)
+          return nil if verdict.nil?
+          if verdict.as(Type).full_name != type.full_name
+            type = verdict.as(Type)
+            changed = true
+          end
+        end
+        collected << NamedArgumentType.new(entry.name, type)
+        k += 1
+      end
+      named_types = collected
+    end
+    return nil unless changed
+    cast = CallSignature.new(signature.name, types, named_types, signature.block)
+    cast.autocast_nodes = nodes
+    cast.named_autocast_nodes = signature.named_autocast_nodes
+    cast.infer_class_vars = signature.infer_class_vars
+    cast
+  end
+
+  # One argument of cast_to_free_names: the type it counts as against *restriction*. A bare free name takes the type
+  # it is bound to when the argument is a cast of it, and binds to the argument's own type when unbound; any other
+  # restriction naming a free variable binds from the argument as a plain match does. Nil when the argument cannot be
+  # that.
+  def self.cast_one(ts : TypeSystem, restriction : ASTNode, type : Type, node : ASTNode?, free : Array(String), bound : Hash(String, Type)) : Type?
+    if restriction.is_a?(Path)
+      names = restriction.as(Path).names
+      if names.size == 1 && FreeBindings.free?(names[0], free)
+        existing = bound[names[0]]?
+        if existing.nil?
+          bound[names[0]] = type
+          return type
+        end
+        return type if existing.as(Type).full_name == type.full_name
+        return existing if node && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))
+        return nil
+      end
+    end
+    return type unless FreeBindings.mentions?(restriction, free)
+    trial = bound.dup
+    if FreeBindings.bind(restriction, type, free, trial, ts)
+      trial.each { |name, bound_type| bound[name] = bound_type }
+      return type
+    end
+    # A bare free name among a union's alternatives (`b : T?`, `b : T | String`) takes a cast of its bound type as the
+    # bare one does (hosted AutocastType#restrict(Union) restricts the argument by each alternative).
+    if restriction.is_a?(Union) && node
+      restriction.as(Union).types.each do |alternative|
+        next unless alternative.is_a?(Path)
+        names = alternative.as(Path).names
+        next unless names.size == 1 && FreeBindings.free?(names[0], free)
+        existing = bound[names[0]]?
+        return existing if existing && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))
+      end
+    end
+    nil
+  end
+
+  def self.attempt_in_order(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil) : MatchAttempt
     free_names = [] of String
     if definition.free_vars
       free_names = definition.free_vars.as(Array(String))
@@ -373,7 +506,7 @@ pub class CallMatch
       arg = definition.args[i]
       arg_type = signature.arg_types[i]
       written = arg.restriction
-      if written && (FreeBindings.mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType))
+      if written && (FreeBindings.mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType) || ArgRestriction.writes_named_tuple?(written.as(ASTNode)))
         if refusal = CallMatch.union_metaclass_refusal(written, arg_type, true)
           return MatchAttempt.refused(refusal)
         end

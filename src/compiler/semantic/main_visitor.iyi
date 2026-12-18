@@ -1285,6 +1285,10 @@ pub class MainVisitor < TypeNodeHost
     @target_consts[path]?
   end
 
+  def names_constant?(node : ASTNode) : Bool
+    node.is_a?(Path) && !target_const?(node.as(Path)).nil?
+  end
+
   def call_receiver?(call : Call) : Type?
     @call_receivers[call]?
   end
@@ -2600,6 +2604,13 @@ pub class MainVisitor < TypeNodeHost
   # iyi: a node of a kind this visitor does not type yet. The walk goes on into
   # its children, so the children are typed; the node itself is recorded.
   def visit(node : ASTNode) : Bool
+    untyped(node, "unsupported node: #{node_class_name(node)}")
+    true
+  end
+
+  # Hosted main_visitor.cr 2196-2202: `_` written as a type argument.
+  def visit(node : Underscore) : Bool
+    return refuse(node, "can't use underscore as generic type argument") if @in_type_args > 0
     untyped(node, "unsupported node: #{node_class_name(node)}")
     true
   end
@@ -6251,6 +6262,16 @@ pub class MainVisitor < TypeNodeHost
         return Matches.new([] of Match, false, error)
       end
     end
+    # Hosted stops at the first def that matches a receiver once the cast arguments are compatible with it. When one
+    # of the matches needed a cast to a free variable's type and no argument is ambiguous between them, the first of
+    # each receiver is the call's target, not a dispatch over every def that takes the arguments.
+    if widened.matches.size > 1 && widened.matches.any? { |m| m.cast }
+      kept = [] of Match
+      widened.matches.each do |m|
+        kept << m unless kept.any? { |k| k.owner.object_id == m.owner.object_id }
+      end
+      widened = Matches.new(kept, true)
+    end
     if widened.error.nil? && !widened.matches.empty?
       cover = arm_autocast_cover(signature, widened.matches, args, named_nodes)
       return Matches.new(widened.matches, cover)
@@ -6371,6 +6392,7 @@ pub class MainVisitor < TypeNodeHost
           arm = match
           if match_owner != owner
             arm = Match.new(match.definition, match.arg_types, owner, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
+            arm.cast = match.cast
           end
           matches << arm
           return Matches.new(matches, true) if arm.exact && signature.autocast_nodes.nil?
@@ -7015,11 +7037,21 @@ pub class MainVisitor < TypeNodeHost
       settle_only = true
     end
     parts = [] of String
+    cast_to = @matched_call_args[call_node]?
     i = 0
     while i < call_node.args.size
       at = child_type(call_node.args[i])
       return nil if at.nil?
-      parts << at.full_name
+      text = at.full_name
+      # An integer or float cast to the type a free variable is bound to (`Math.gcd(4, wide)`, T an Int64) is that type
+      # to the instance: hosted keys it by the types the match gave (call.cr `match.arg_types`), and an Int32 `4` beside
+      # an Int64 is not the instance of the same call with an Int32 `4` beside an Int32 literal `6_i64`.
+      if cast_to && i < cast_to.size && cast_to[i].full_name != text && NumericAutocast.supports?(call_node.args[i], at.as(Type))
+        if NumericAutocast.integer_bits(cast_to[i]) > 0 || cast_to[i].full_name == "Float32" || cast_to[i].full_name == "Float64"
+          text = cast_to[i].full_name
+        end
+      end
+      parts << text
       i = i + 1
     end
     key_owner = rec_type

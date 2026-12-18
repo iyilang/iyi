@@ -334,6 +334,11 @@ reuses passing test receipts. A test whose recorded inputs are unchanged starts 
 so a test that passes only because its tasks happened to run in one order fails
 on some seed. `--chaos=SEED` runs that failing schedule again (SPEC.md III.4.17).
 
+A manifest can classify its module with `kind application` after its `module`
+line and before any `require` lines. Omit `kind`, or write `kind package`, for
+a package. The classification does not restrict use as a dependency. Older
+compilers reject the `kind` directive.
+
 A dependency is one line in `iyi.mod`, `require example.com/someone/lib
 v1.2.0`, and `iyi get example.com/someone/lib` writes it: the latest release
 tag, or `@v1.2.0`, `@main`, `@a1b2c3d`, resolved by minimal version selection

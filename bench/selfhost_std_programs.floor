@@ -161,7 +161,7 @@ bench/std_ini_exercise.iyi@linux-x86_64	passes
 bench/std_int_exercise.iyi@linux-x86_64	passes
 bench/std_io_exercise.iyi@linux-x86_64	passes
 bench/std_iterator_exercise.iyi@linux-x86_64	passes
-bench/std_json_exercise.iyi@linux-x86_64	refused	iyi: panic: a union's metaclass (Int32 | Nil).class against the restriction T.class is not ported (hosted GenericClassInstanceMetaclassType#restrict)
+bench/std_json_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union_types' is not ported
 bench/std_kernel_exercise.iyi@linux-x86_64	passes
 bench/std_lazy_exercise.iyi@linux-x86_64	passes
 bench/std_levenshtein_exercise.iyi@linux-x86_64	passes
@@ -225,7 +225,7 @@ bench/std_websocket_exercise.iyi@linux-x86_64	passes
 bench/std_x509_exercise.iyi@linux-x86_64	passes
 bench/std_xml_exercise.iyi@linux-x86_64	passes
 bench/std_xz_exercise.iyi@linux-x86_64	passes	without generated compression fixtures
-bench/std_yaml_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: the type variable T bound to the union (Int32 | Nil) read as a value (hosted types it as the union's metaclass, a GenericClassInstanceMetaclassType over the union; see lower/NEEDS.md)
+bench/std_yaml_exercise.iyi@linux-x86_64	passes
 bench/std_zip_exercise.iyi@linux-x86_64	passes	without generated archive fixtures
 bench/std_zstd_exercise.iyi@linux-x86_64	passes	without generated compression fixtures
 bench/std_acme_exercise.iyi@windows-x86_64	passes

@@ -1,4 +1,4 @@
-# A Base+ made by a merge, narrowed by a generic class (bench/selfhost_pipeline_exercise.sh, 4k). A generic instance is
+# A Base+ made by a merge, narrowed by a generic class (bench/lib/selfhost_pipeline.sh, 4k). A generic instance is
 # as deep as its generic class (hosted GenericClassInstanceType delegates depth), so `A.new` merged with `GB(Int32).new`
 # or `GD(String).new`, or an array literal of `A` and `Gen(Int32)`, is `Base+`, not a union of the three. `is_a?(GB)`,
 # `as?(GB)` and `when GB` on it match GB's instances and their subclasses' (hosted type_intersect.cr 196:

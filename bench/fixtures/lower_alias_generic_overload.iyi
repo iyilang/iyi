@@ -4,7 +4,7 @@
 # alias one first, whichever is written first. Values: a Kid (Named(Int32)) and a Str (Named(String)) directly, through a
 # Kid | Str union and through a virtual Base+; a Box(Int32), a Box(String) and a Sub < Box(Int32) for a generic class;
 # and an alias of an alias. Each answer is folded as h * 7 + code. Hosted exits with the status in
-# bench/selfhost_pipeline_exercise.sh (4k); taking the alias as the bare generic lets the later def replace the earlier,
+# bench/lib/selfhost_pipeline.sh (4k); taking the alias as the bare generic lets the later def replace the earlier,
 # so a Kid takes the bare overload (f) or a Str falls to the unrestricted one (g).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC

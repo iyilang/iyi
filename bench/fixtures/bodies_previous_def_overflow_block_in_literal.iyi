@@ -1,0 +1,24 @@
+# previous_def in a proc literal or captured block of a def that previous_def reached: hosted names the literal's target with
+# one ' (its next is the literal's def) and the reached def too (its next is the later def), so both are one function
+# (codegen/ast.cr:36-40) and the literal calls the def that holds it again, until the stack runs out. The port builds the
+# same program and its program runs out of stack too.
+# A block inside the proc literal.
+def p(a : Int32) : Int32
+  a + 1
+end
+
+def p(a : Int32) : Int32
+  f = -> do
+    s = 0
+    [1, 2].each { |i| s += previous_def(a + i) }
+    s
+  end
+  f.call
+end
+
+def p(a : Int32) : Int32
+  previous_def(a) + 100
+end
+
+puts 0
+puts p(1)

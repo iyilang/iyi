@@ -1,4 +1,4 @@
-# Ids of generic instances in the order hosted makes them (bench/selfhost_pipeline_exercise.sh, 4k). An alias's value
+# Ids of generic instances in the order hosted makes them (bench/lib/selfhost_pipeline.sh, 4k). An alias's value
 # and an instance variable's `uninitialized T` are declarations hosted's TypeDeclarationVisitor reads in its one
 # source-order walk, with the instance variables' written types; an alias a top-level path call names (`PB.` below) is
 # resolved by the first pass's macro lookup, before the walk (type_lookup.cr 168-174). So Wrap(Float64) is made first,

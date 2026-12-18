@@ -95,7 +95,7 @@ src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
 src/compiler/lower/block.iyi 49
 src/compiler/lower/call.iyi 164
-src/compiler/lower/cast.iyi 90
+src/compiler/lower/cast.iyi 91
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
 src/compiler/lower/class_var.iyi 72
 src/compiler/lower/closure.iyi 33
@@ -160,7 +160,7 @@ src/compiler/native/asm/constraints.iyi 24
 src/compiler/native/asm/inventory.iyi 75
 src/compiler/native/const_expr.iyi 22
 # file shrank: the file holds 55 nodes and every one matches; this row was 61 while the file held more
-src/compiler/native/driver.iyi 97
+src/compiler/native/driver.iyi 98
 src/compiler/native/emit.iyi 48
 # file shrank: the file holds 13 nodes and every one matches; this row was 15 while the file held more
 src/compiler/native/frame.iyi 14
@@ -169,7 +169,7 @@ src/compiler/native/link/codesign.iyi 26
 src/compiler/native/link/elf_exe.iyi 135
 src/compiler/native/link/host_exports.iyi 6
 src/compiler/native/link/imports.iyi 12
-src/compiler/native/link/libc_link.iyi 18
+src/compiler/native/link/libc_link.iyi 19
 src/compiler/native/link/link.iyi 146
 src/compiler/native/link/macho_exe.iyi 155
 src/compiler/native/link/pe_exe.iyi 177
@@ -211,13 +211,13 @@ src/compiler/semantic/default_arguments.iyi 24
 src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 70
-src/compiler/semantic/instance_vars.iyi 111
+src/compiler/semantic/instance_vars.iyi 122
 src/compiler/semantic/late_instances.iyi 32
 src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
 # file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
 src/compiler/semantic/macro_bindings.iyi 23
-src/compiler/semantic/main_visitor.iyi 919
+src/compiler/semantic/main_visitor.iyi 918
 src/compiler/semantic/match.iyi 88
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45

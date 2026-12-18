@@ -1,7 +1,7 @@
 # `show` narrows `o` to the generic GB (`case o when GB`) and its `o.name` is typed before pick makes K
 # (`K < GB(Int32)`), GD(Int32) and GD(String) (`GD(T) < GB(T)`). GD(String) makes GB(String), a new instance of GB,
 # after GD(Int32) exists, so hosted looks the call up again and dispatches every value right (`no`, `k`, `gd`, `gd`);
-# the port runs it equal (bench/selfhost_pipeline_exercise.sh). Without GD(String), hosted never sees GD(Int32)
+# the port runs it equal (bench/lib/selfhost_pipeline.sh). Without GD(String), hosted never sees GD(Int32)
 # (pipeline_virtual_generic_pick).
 class Base
   def name : String

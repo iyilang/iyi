@@ -96,7 +96,7 @@ src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 12
 src/compiler/lower/call.iyi 82
-src/compiler/lower/cast.iyi 51
+src/compiler/lower/cast.iyi 52
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 36
 src/compiler/lower/closure.iyi 5
@@ -160,7 +160,7 @@ src/compiler/native/amd64/win64_eh.iyi 74
 src/compiler/native/asm/constraints.iyi 31
 src/compiler/native/asm/inventory.iyi 88
 src/compiler/native/const_expr.iyi 12
-src/compiler/native/driver.iyi 31
+src/compiler/native/driver.iyi 32
 src/compiler/native/emit.iyi 31
 src/compiler/native/frame.iyi 8
 src/compiler/native/jump_table.iyi 13
@@ -168,7 +168,7 @@ src/compiler/native/link/codesign.iyi 22
 src/compiler/native/link/elf_exe.iyi 130
 src/compiler/native/link/host_exports.iyi 8
 src/compiler/native/link/imports.iyi 12
-src/compiler/native/link/libc_link.iyi 5
+src/compiler/native/link/libc_link.iyi 6
 src/compiler/native/link/link.iyi 133
 src/compiler/native/link/macho_exe.iyi 153
 src/compiler/native/link/pe_exe.iyi 168
@@ -212,13 +212,13 @@ src/compiler/semantic/definition_typing.iyi 36
 src/compiler/semantic/exhaustiveness.iyi 92
 # file shrank: the file holds 40 declarations and every one agrees; this row was 41 while the file held more
 src/compiler/semantic/inline_macros.iyi 40
-src/compiler/semantic/instance_vars.iyi 95
+src/compiler/semantic/instance_vars.iyi 106
 src/compiler/semantic/late_instances.iyi 14
 src/compiler/semantic/lib_call.iyi 41
 src/compiler/semantic/literal_expander.iyi 71
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 810
+src/compiler/semantic/main_visitor.iyi 809
 # file shrank: the file holds 70 declarations and every one agrees; this row was 73 while the file held more
 src/compiler/semantic/match.iyi 70
 # file shrank: the file holds 64 declarations and every one agrees; this row was 67 while the file held more

@@ -150,6 +150,10 @@ prove_mutation "a class method is named with the instance separator (# not ::)" 
   '      text << owner_segment(co, name, true, defining) << "::"' '      text << owner_segment(co, name, true, defining) << "#"' -- lower_calls_check || status=1
 prove_mutation "a stored struct receiver is passed by value instead of address" "$REPO/src/compiler/lower/instance_var.iyi" \
   '  passed_by_value?(s)' '  false' -- lower_calls_check || status=1
+prove_mutation "a virtual struct's method takes its self by value instead of address" "$REPO/src/compiler/lower/instance_var.iyi" \
+  '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType) || s.is_a?(VirtualType)' '  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType)' -- lower_calls_check || status=1
+prove_mutation "a virtual struct's field is read at the union's type id" "$REPO/src/compiler/lower/instance_var.iyi" \
+  '      if actual.is_a?(UnionType)' '      if false' -- lower_calls_check || status=1
 prove_mutation "an empty (Nop) body is not inlined" "$REPO/src/compiler/lower/call.iyi" \
   'body.is_a?(Nop) || body.is_a?(NilLiteral)' 'body.is_a?(NilLiteral)' -- lower_calls_check || status=1
 prove_mutation "a def is emitted with the C calling convention (a struct result is then refused)" "$REPO/src/compiler/lower/fun.iyi" \

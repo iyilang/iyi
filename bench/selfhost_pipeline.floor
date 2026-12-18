@@ -1,7 +1,7 @@
 # selfhost pipeline floor: <repo file> <phase reached>, and <repo file>@linux-x86_64 or <repo file>@windows-x86_64
 # <phase reached> for the same file built for that host's own target on it. A phase may only rise, and a host
 # writes only its own rows.
-# Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/selfhost_pipeline_exercise.sh (keeps the higher phase).
+# Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/lib/selfhost_pipeline.sh (keeps the higher phase).
 bench/fixtures/lowcall_alias_union_redefine.iyi run-equal
 bench/fixtures/lowcall_alias_union_redefine.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_alias_union_redefine.iyi@windows-x86_64 run-equal
@@ -500,6 +500,9 @@ bench/fixtures/lowcall_union_restriction_overload.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_untyped_dead_locals.iyi@windows-x86_64 run-equal
+bench/fixtures/lowcall_virtual_struct_self.iyi run-equal
+bench/fixtures/lowcall_virtual_struct_self.iyi@linux-x86_64 run-equal
+bench/fixtures/lowcall_virtual_struct_self.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_while_next_flow.iyi run-equal
 bench/fixtures/lowcall_while_next_flow.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_while_next_flow.iyi@windows-x86_64 run-equal

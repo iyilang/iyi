@@ -874,7 +874,7 @@ image and entry, a library outside the floor, another Windows triple;
 read the image or the refusal, and on Windows with a `@windows-x86_64` row
 per program and two more mutations that run hello.
 `bench/selfhost_samples_exercise.sh`, `bench/selfhost_stage_one_exercise.sh`
-and `bench/selfhost_pipeline_exercise.sh` hold stage one and the typed
+and `bench/lib/selfhost_pipeline.sh` hold stage one and the typed
 pipeline there, with `@windows-x86_64` rows of their own. Stage one refuses
 an output that names a source or a module it imports, through a hard link or
 a symlink too, by the volume serial number and file index Windows gives a
@@ -1213,7 +1213,7 @@ file, read and written by that host alone:
   `pthread_create` in its IR taken for the runtime's, the linker's symbols not
   declared for asm templates, and any Linux module taken for an x86_64 Linux
   program.
-- `bench/selfhost_pipeline_exercise.sh`, step 3b: the typed pipeline's 370
+- `bench/lib/selfhost_pipeline.sh`, step 3b: the typed pipeline's 370
   fixtures, hello and parse built for the target. With the C subset, 314
   fixtures and hello run equal; one fixture stops at the link, which names
   the C function it calls (`SecRandomCopyBytes`, a darwin framework's;

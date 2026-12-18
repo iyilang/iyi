@@ -24,13 +24,13 @@ module compiler/lower/instance_var
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Global}
 import compiler/ir/types::{IrType}
-import compiler/semantic/top_level::{ClassType, NilType, Type, MetaTypeVar}
+import compiler/semantic/top_level::{ClassType, NilType, Type, MetaTypeVar, UnionType}
 import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, TypeQueries, VirtualType}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/syntax/ast::{ASTNode, Var}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/typer::{passed_by_value?}
-import compiler/lower/cast::{assign, downcast, to_rhs}
+import compiler/lower/cast::{assign, downcast, to_rhs, union_value_ptr}
 import compiler/lower/helpers::{load_aligned, store_aligned}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 
@@ -40,7 +40,7 @@ pub def self_by_pointer?(t : Type?) : Bool
   st = t
   return false if st.nil?
   s = st.as(Type)
-  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType)
+  return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType) || s.is_a?(VirtualType)
   return false unless owner_struct?(s)
   passed_by_value?(s)
 end
@@ -137,9 +137,6 @@ end
 # The hosted `instance_var_ptr`: the address of an instance variable of `owner`, from the pointer to
 # the owner's storage (the object for a class, the struct for a struct self).
 pub def instance_var_pointer(low : Lowerer, owner : Type, name : String, pointer : Value) : Value
-  if owner.is_a?(VirtualType)
-    owner = owner.as(VirtualType).base_type
-  end
   vars = owner_instance_vars(owner)
   instance_var_type_in(owner, name, vars)
   instance_var_pointer_in(low, owner, name, pointer, vars)
@@ -147,7 +144,16 @@ end
 
 def instance_var_pointer_in(low : Lowerer, owner : Type, name : String, pointer : Value, vars : Hash(String, MetaTypeVar)?) : Value
   if owner.is_a?(VirtualType)
-    owner = owner.as(VirtualType).base_type
+    virtual = owner.as(VirtualType)
+    owner = virtual.base_type
+    # Hosted instance_var_ptr: a virtual struct is the union of its concrete structs, so its fields are in the union's
+    # value area, cast to the base type; a single concrete struct is the struct itself.
+    if virtual.struct?
+      actual = TypeIndirection.remove_indirection(virtual)
+      if actual.is_a?(UnionType)
+        pointer = union_value_ptr(low, low.typer.llvm_type(actual), pointer)
+      end
+    end
   end
   # Hosted instance_var_ptr: every field of a C union is at the union's first element
   # (union_field_ptr, codegen/primitives.cr).

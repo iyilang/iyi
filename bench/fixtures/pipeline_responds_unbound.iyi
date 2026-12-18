@@ -1,4 +1,4 @@
-# responds_to? on a Base+ whose answering classes are generic (bench/selfhost_pipeline_exercise.sh, 4k). Hosted
+# responds_to? on a Base+ whose answering classes are generic (bench/lib/selfhost_pipeline.sh, 4k). Hosted
 # collect_filtered_by_responds_to (types.cr:3795) skips a generic type and an unbound one: `GB(T) < GA(T)` makes the
 # unbound GA(T), which answers `m` but is no runtime type, so the filter is searched below it and keeps GA(Int32),
 # GB(Int32) and GB(String), each matched at run time.

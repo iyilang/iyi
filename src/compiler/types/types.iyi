@@ -1579,6 +1579,37 @@ pub class TypeQueries
     false
   end
 
+  # Hosted Type#has_in_type_vars? (types.cr 405, 2462, 2900, 3043): whether *other* is one of *type*'s type arguments, or
+  # inside one, as a tuple's elements, a named tuple's entries or a generic instance's type variables. Any other type
+  # holds none. A union holds *other* when one of its members is it (hosted includes_type?).
+  def self.has_in_type_vars?(type : Type, other : Type) : Bool
+    if type.is_a?(NamedTupleInstanceType)
+      return any_holds_type?(type.as(NamedTupleInstanceType).entries.map(&.type), other)
+    end
+    if type.is_a?(TupleInstanceType)
+      return any_holds_type?(type.as(TupleInstanceType).tuple_types, other)
+    end
+    if type.is_a?(GenericInstanceType)
+      return any_holds_type?(type.as(GenericInstanceType).type_vars.values, other)
+    end
+    false
+  end
+
+  private def self.any_holds_type?(types : Array(Type), other : Type) : Bool
+    i = 0
+    while i < types.size
+      member = types[i]
+      if member.is_a?(UnionType)
+        return true if member.as(UnionType).union_types.any? { |t| t == other }
+      elsif member == other
+        return true
+      end
+      return true if has_in_type_vars?(member, other)
+      i = i + 1
+    end
+    false
+  end
+
   private def self.any_unbound?(types : Array(Type)) : Bool
     i = 0
     while i < types.size

@@ -220,8 +220,8 @@ src/compiler/semantic/literal_expander.iyi 77
 # file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
 src/compiler/semantic/macro_bindings.iyi 23
 # t13 batch: regex measured 924 on its own base (c5b293393, 919); master 918 and metaclass (919 -> 918) each hold one node less: 918 + 5 - 1 = 922, then allocate (919 -> 921) + 2 and the batch's own c340b5694 dead-yield code (replaced by allocate's at the merge) - 1: 923, measured
-src/compiler/semantic/main_visitor.iyi 925
-src/compiler/semantic/match.iyi 92
+src/compiler/semantic/main_visitor.iyi 926
+src/compiler/semantic/match.iyi 100
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45
 src/compiler/semantic/new.iyi 37
@@ -231,9 +231,9 @@ src/compiler/semantic/restrictions.iyi 79
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 240
-src/compiler/semantic/top_level.iyi 1063
+src/compiler/semantic/top_level.iyi 1065
 src/compiler/semantic/type_node_host.iyi 25
-src/compiler/semantic/type_nodes.iyi 44
+src/compiler/semantic/type_nodes.iyi 45
 src/compiler/semantic/typed.iyi 198
 # file shrank: the file holds 79 nodes and every one matches; this row was 81 while the file held more
 src/compiler/semantic/unsafe_check.iyi 80
@@ -271,7 +271,7 @@ src/compiler/types/filters.iyi 30
 src/compiler/types/indirection.iyi 18
 src/compiler/types/instances.iyi 23
 src/compiler/types/intersect.iyi 33
-src/compiler/types/lookup.iyi 52
+src/compiler/types/lookup.iyi 53
 src/compiler/types/merge.iyi 38
 src/compiler/types/rendering.iyi 23
 src/compiler/types/restrictions.iyi 23

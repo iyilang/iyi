@@ -220,9 +220,9 @@ src/compiler/semantic/literal_expander.iyi 71
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 10
 # t13 batch + allocate: 812 -> 813 measured; expected 811 (master 809 + allocate 2); the extra +2 is from the batch branches' main_visitor declarations whose own floors were not raised (not attributed per branch)
-src/compiler/semantic/main_visitor.iyi 815
+src/compiler/semantic/main_visitor.iyi 816
 # file shrank: the file holds 70 declarations and every one agrees; this row was 73 while the file held more
-src/compiler/semantic/match.iyi 74
+src/compiler/semantic/match.iyi 83
 # file shrank: the file holds 64 declarations and every one agrees; this row was 67 while the file held more
 src/compiler/semantic/math_interpreter.iyi 74
 src/compiler/semantic/method_lookup.iyi 33
@@ -234,9 +234,9 @@ src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 264
-src/compiler/semantic/top_level.iyi 1036
+src/compiler/semantic/top_level.iyi 1038
 src/compiler/semantic/type_node_host.iyi 16
-src/compiler/semantic/type_nodes.iyi 28
+src/compiler/semantic/type_nodes.iyi 29
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 78
 src/compiler/stage1.iyi 4
@@ -272,7 +272,7 @@ src/compiler/types/filters.iyi 15
 src/compiler/types/indirection.iyi 8
 src/compiler/types/instances.iyi 17
 src/compiler/types/intersect.iyi 21
-src/compiler/types/lookup.iyi 38
+src/compiler/types/lookup.iyi 39
 src/compiler/types/merge.iyi 24
 src/compiler/types/rendering.iyi 9
 src/compiler/types/restrictions.iyi 7

@@ -198,6 +198,13 @@ pub class ClosureFrame
             record_hints(binding, whole)
             @refusal ||= "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again; hosted types every read of it as #{whole}, the port typed one as #{odd.full_name} (hosted check_mutably_closured)"
           end
+        else
+          # Not assigned again, but a read found it unassigned on a path (`z = 5 if c`, read after): hosted's nil_if_read binds
+          # the MetaVar to Nil, so the closure's slot is `Int32 | Nil`, not the assignment's `Int32`.
+          held = binding.held_types(program)
+          if held.size > binding.assigned_types.size
+            binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, held))
+          end
         end
       end
       if @refusal.nil? && !binding.hinted.empty? && !hints_hold?(binding)

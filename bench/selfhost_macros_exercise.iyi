@@ -630,7 +630,7 @@ host_context_probe
     assert(interp.to_s == "abcd\n", "the pragmas are taken out of the text")
     assert(marks.size == 3 && marks[0].kind == 0 && marks[0].pos == 1 && marks[1].kind == 1 && marks[1].pos == 2 && marks[2].kind == 2 && marks[2].pos == 3, "each pragma is a mark at the byte it stood at")
     assert(marks[1].location.filename == "f\".eiy" && marks[1].location.line_number == 3 && marks[1].location.column_number == 4, "a place pragma names its file, line and column")
-    assert(MacroInterpreter.read_location_pragma("\"a\",1,2", 0).nil? == false && MacroInterpreter.read_location_pragma("\"a\",1", 0).nil? && MacroInterpreter.read_location_pragma("\"a,1,2>", 0).nil?, "a place pragma that is not whole is not one")
+    assert(MacroInterpreter.read_location_pragma("\"a\",1,2>", 0).nil? == false && MacroInterpreter.read_location_pragma("\"a\",1", 0).nil? && MacroInterpreter.read_location_pragma("\"a,1,2>", 0).nil?, "a place pragma that is not whole is not one")
     bad = MacroInterpreter.new
     bad.emit_macro_text(Nop.new, "x#<loc:nope>")
     assert(bad.failure.nil? == false, "a pragma of no form is refused")

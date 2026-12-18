@@ -208,7 +208,7 @@ src/compiler/semantic/cleanup.iyi 12
 src/compiler/semantic/closured_hints.iyi 58
 src/compiler/semantic/closures.iyi 164
 src/compiler/semantic/cover.iyi 17
-src/compiler/semantic/default_arguments.iyi 24
+src/compiler/semantic/default_arguments.iyi 25
 src/compiler/semantic/definition_typing.iyi 51
 src/compiler/semantic/exhaustiveness.iyi 90
 src/compiler/semantic/inline_macros.iyi 72
@@ -220,13 +220,13 @@ src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 23
 # t13 batch: regex measured 924 on its own base (c5b293393, 919); master 918 and metaclass (919 -> 918) each hold one node less: 918 + 5 - 1 = 922, then allocate (919 -> 921) + 2 and the batch's own c340b5694 dead-yield code (replaced by allocate's at the merge) - 1: 923, measured
 src/compiler/semantic/main_visitor.iyi 946
-src/compiler/semantic/match.iyi 88
+src/compiler/semantic/match.iyi 89
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45
 src/compiler/semantic/new.iyi 37
 src/compiler/semantic/normalizer.iyi 81
 src/compiler/semantic/recursive_struct_checker.iyi 14
-src/compiler/semantic/restrictions.iyi 76
+src/compiler/semantic/restrictions.iyi 77
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 240

@@ -2527,12 +2527,20 @@ end
 pub class Assign < ASTNode
   property target : ASTNode
   property value : ASTNode
+  # The restriction of the parameter a default expansion assigns (hosted AssignWithRestriction, default_arguments.cr
+  # 190-194): the value is checked against it, and a number literal that does not fit takes its type. Set only on
+  # the assignments the default expansion makes.
+  property restriction : ASTNode? = nil
 
   def initialize(@target : ASTNode, @value : ASTNode)
   end
 
   def clone_without_location : self
-    Assign.new(@target.clone, @value.clone)
+    copy = Assign.new(@target.clone, @value.clone)
+    if written = @restriction
+      copy.restriction = written.clone
+    end
+    copy
   end
 
   def accept_children(visitor) : Nil

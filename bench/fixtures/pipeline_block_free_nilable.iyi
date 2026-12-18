@@ -76,3 +76,4 @@ puts apply(->(x : Int32) { x * 2.5 })
 puts apply(->(x : Int32) { x > 3 ? "yes" : nil }).inspect
 puts ignore_list { |x| x > 0 ? [x] : "s" }
 puts ignore_nil { |x| nil }
+puts ignore_list { |x| nil }

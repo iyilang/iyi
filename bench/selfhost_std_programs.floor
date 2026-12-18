@@ -54,7 +54,7 @@ bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
 bench/std_log_exercise.iyi	passes
 bench/std_mail_exercise.iyi	passes
-bench/std_math_exercise.iyi	refused	iyi: panic: expected argument #2 to 'Std::Math::Math.gcd' to be Int32, not Int64
+bench/std_math_exercise.iyi	refused	iyi: panic: not ported: Int64 against a free variable bound to Int32 in 'Std::Math::Math.gcd'; hosted retries a call no overload matches with an integer widened to another integer type and a number or symbol taken after a nil, which is not ported
 bench/std_mime_exercise.iyi	passes
 bench/std_mlkem_exercise.iyi	passes
 bench/std_mutex_exercise.iyi	passes
@@ -167,7 +167,7 @@ bench/std_lazy_exercise.iyi@linux-x86_64	passes
 bench/std_levenshtein_exercise.iyi@linux-x86_64	passes
 bench/std_log_exercise.iyi@linux-x86_64	passes
 bench/std_mail_exercise.iyi@linux-x86_64	passes
-bench/std_math_exercise.iyi@linux-x86_64	refused	iyi: panic: expected argument #2 to 'Std::Math::Math.gcd' to be Int32, not Int64
+bench/std_math_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: Int64 against a free variable bound to Int32 in 'Std::Math::Math.gcd'; hosted retries a call no overload matches with an integer widened to another integer type and a number or symbol taken after a nil, which is not ported
 bench/std_mime_exercise.iyi@linux-x86_64	passes
 bench/std_mlkem_exercise.iyi@linux-x86_64	passes
 bench/std_mutex_exercise.iyi@linux-x86_64	passes
@@ -280,7 +280,7 @@ bench/std_lazy_exercise.iyi@windows-x86_64	passes
 bench/std_levenshtein_exercise.iyi@windows-x86_64	passes
 bench/std_log_exercise.iyi@windows-x86_64	passes
 bench/std_mail_exercise.iyi@windows-x86_64	passes
-bench/std_math_exercise.iyi@windows-x86_64	refused	iyi: panic: expected argument #2 to 'Std::Math::Math.gcd' to be Int32, not Int64
+bench/std_math_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: Int64 against a free variable bound to Int32 in 'Std::Math::Math.gcd'; hosted retries a call no overload matches with an integer widened to another integer type and a number or symbol taken after a nil, which is not ported
 bench/std_mime_exercise.iyi@windows-x86_64	passes
 bench/std_mlkem_exercise.iyi@windows-x86_64	passes
 bench/std_mutex_exercise.iyi@windows-x86_64	passes

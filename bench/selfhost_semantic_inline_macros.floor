@@ -45,7 +45,7 @@ src/compiler/command/daemon.iyi@windows 96
 src/compiler/command/driver.iyi 263
 src/compiler/command/execute.iyi 15
 src/compiler/command/test_runner.iyi 24
-src/compiler/compiler.iyi 67
+src/compiler/compiler.iyi 72
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/enums.iyi 8
 src/compiler/foundation/errors.iyi 12
@@ -132,11 +132,12 @@ src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 38
 src/compiler/macros/confinement.iyi 25
-src/compiler/macros/engine.iyi 45
-src/compiler/macros/interpreter.iyi 116
+src/compiler/macros/engine.iyi 50
+src/compiler/macros/interpreter.iyi 131
 src/compiler/macros/interpreter.iyi@windows 117
 src/compiler/macros/macro_parser.iyi 31
 src/compiler/macros/methods.iyi 32
+src/compiler/macros/runner.iyi 81
 src/compiler/macros/site_scan.iyi 49
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
@@ -228,20 +229,20 @@ src/compiler/semantic/match.iyi 69
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 32
 src/compiler/semantic/new.iyi 20
-src/compiler/semantic/normalizer.iyi 64
+src/compiler/semantic/normalizer.iyi 68
 src/compiler/semantic/recursive_struct_checker.iyi 11
 src/compiler/semantic/restrictions.iyi 57
 src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 214
-src/compiler/semantic/top_level.iyi 1038
+src/compiler/semantic/top_level.iyi 1041
 src/compiler/semantic/type_node_host.iyi 15
 src/compiler/semantic/type_nodes.iyi 27
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 61
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1602
+src/compiler/syntax/ast.iyi 1604
 src/compiler/syntax/lexer.iyi 169
 src/compiler/syntax/parser.iyi 383
 src/compiler/syntax/token.iyi 291

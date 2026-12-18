@@ -3471,6 +3471,7 @@ IVAR_GUESS_ROWS=(
   "pipeline_ivar_while_first_refused:instance variable '@v' of K must be String, not Nil"
   "pipeline_ivar_proc_first_refused:instance variable '@v' of K must be Int32, not Nil"
   "pipeline_ivar_and_first_refused:instance variable '@v' of K must be Int32, not Nil"
+  "pipeline_ivar_double_splat_refused:can't infer the type of instance variable '@opts' of K"
 )
 for row in "${IVAR_GUESS_ROWS[@]}"; do
   stem=${row%%:*} text=${row#*:}
@@ -3521,6 +3522,10 @@ prove_mutation "an instance variable written only in the right operand of && tak
   '    return !ivar_scan_exits?(visitor, right, name)' \
   '    return false' -- \
   ivar_guess_refusals "pipeline_ivar_and_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+prove_mutation "an unrestricted double splat assigned to an instance variable is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    if (double = node.double_splat) && !double.restriction.nil?' \
+  '    if (double = node.double_splat)' -- \
+  ivar_guess_refusals "pipeline_ivar_double_splat_refused:can't infer the type of instance variable '@opts' of K" || status=1
 prove_mutation "an instance variable written only in a loop of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return !ivar_scan_found?(visitor, cond, name) && !cond.is_a?(BoolLiteral)' \
   '    return false' -- \

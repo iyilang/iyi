@@ -179,12 +179,12 @@ class GuessVisitor < Visitor
         @args_plain.add(arg.name)
       end
     end
-    # Hosted args_hash holds the block parameter and the double splat too: `@v = block` has a guess (the written type, or
-    # `Proc(Void)` for an unrestricted one), so neither is a name no guess reads.
+    # Hosted args_hash holds the block parameter too: `@v = block` has a guess (the written type, or `Proc(Void)` for an
+    # unrestricted one). A double splat is guessed only with a restriction (`**opts : **T`): an unrestricted one has none.
     if block_param = node.block_arg
       @args[block_param.name] = block_param.restriction
     end
-    if double = node.double_splat
+    if (double = node.double_splat) && !double.restriction.nil?
       @args[double.name] = double.restriction
     end
 

@@ -8,7 +8,7 @@
 # - c1/c2/c3: an alias against the same instance spelled another way (`::Box(Int32)`, `M::Box(Int32)`): the types are
 #   equal, so the later def replaces the earlier;
 # - p1/p2: `M::BF = Box(Foo)` written in M names Box(M::Foo), not the top-level Box(Foo): two distinct overloads.
-# Each answer is folded as h * 5 + code. Hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k).
+# Each answer is folded as h * 5 + code. Hosted exits with the status in bench/lib/selfhost_pipeline.sh (4k).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
   fun exit(status : Int32) : NoReturn

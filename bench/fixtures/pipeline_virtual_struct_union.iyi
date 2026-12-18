@@ -1,0 +1,252 @@
+# A struct, a union of structs or a virtual struct stored in a union that holds the virtual struct `SB+` (`SB+ | Nil`,
+# `K | SB+`, `SB+ | TB+ | Nil`), and a method of the abstract struct called on a virtual struct
+# (bench/lib/selfhost_pipeline.sh, 4k). A virtual struct stands for the union of its concrete structs
+# (hosted VirtualType#remove_indirection): hosted `assign_distinct(MixedUnionType, ...)` stores the struct's own type id
+# and bytes, or copies the union's bytes, and a method's self is the union's address (fun.cr: a self passed by value is
+# a pointer) whose fields are in the union's value area (instance_var_ptr casts it to the base type). The port refused
+# the stores ("not a member") and passed a bare pointer where the method took the union by value.
+abstract struct SB
+  @tag : Int32 = 3
+
+  abstract def val : Int32
+
+  def tag : Int32
+    @tag
+  end
+
+  def bump : Int32
+    @tag += 1
+    @tag
+  end
+
+  def twice : Int32
+    val * 2
+  end
+
+  def me : SB
+    self
+  end
+
+  def plus(other : SB) : Int32
+    val + other.val
+  end
+
+  def each_val(&)
+    yield val
+    yield val * 3
+  end
+end
+
+abstract struct SM < SB
+  def val : Int32
+    inner * 3
+  end
+
+  abstract def inner : Int32
+end
+
+struct SA < SB
+  def initialize(@n : Int32)
+  end
+
+  def val : Int32
+    @n
+  end
+end
+
+struct SC < SB
+  def initialize(@a : Int64, @b : Int64)
+  end
+
+  def val : Int32
+    (@a + @b).to_i32
+  end
+end
+
+struct SX < SM
+  def initialize(@x : Int32)
+  end
+
+  def inner : Int32
+    @x
+  end
+end
+
+struct SY < SM
+  def initialize(@y : Int64)
+  end
+
+  def inner : Int32
+    @y.to_i32
+  end
+end
+
+struct SG(T) < SB
+  def initialize(@t : T)
+  end
+
+  def val : Int32
+    @t.size
+  end
+end
+
+abstract struct TB
+  abstract def val : Int32
+end
+
+struct TA < TB
+  def val : Int32
+    -1
+  end
+end
+
+struct TC < TB
+  def initialize(@x : Float64)
+  end
+
+  def val : Int32
+    @x.to_i32
+  end
+end
+
+class K
+  def val : Int32
+    -7
+  end
+end
+
+class Store
+  @last : SB? = nil
+
+  def add(x : SB)
+    @last = x
+  end
+
+  def add_a(n : Int32)
+    @last = SA.new(n)
+  end
+
+  def clear
+    @last = nil
+  end
+
+  def last_val : Int32
+    if l = @last
+      l.val
+    else
+      -1
+    end
+  end
+end
+
+n = Program.args.size
+
+# SB+ | Nil: a struct, nil, a struct or nil from a conditional, an array element.
+4.times do |i|
+  x = i == 0 ? SA.new(1) : (i == 1 ? SC.new(2_i64, 3_i64) : nil)
+  if x
+    puts x.val
+  else
+    puts "nil"
+  end
+  puts x.nil?
+end
+arr = [SA.new(7), nil, SC.new(8_i64, 1_i64)]
+arr.each do |e|
+  if e
+    puts e.val
+  else
+    puts "none"
+  end
+end
+
+# K | SB+: a class beside the virtual struct.
+mixed = [SA.new(1), K.new, SC.new(2_i64, 0_i64)]
+mixed.each { |e| puts e.val }
+3.times do |i|
+  y = i == 0 ? SA.new(4) : (i == 1 ? SC.new(5_i64, 0_i64) : K.new)
+  puts y.val
+  puts y.is_a?(SB)
+  puts y.is_a?(K)
+end
+
+# SB+ | TB+ | Nil: two virtual structs and nil.
+two = [SA.new(1), TA.new, SC.new(2_i64, 0_i64), TC.new(3.7), nil]
+two.each do |e|
+  if e
+    puts e.val
+  else
+    puts "nil"
+  end
+end
+
+# A generic struct under SB+, and a union of structs stored into SB+ | Nil.
+g = n == 0 ? SG(String).new("abc") : SA.new(0)
+puts g.val
+h = n == 0 ? SG(Array(Int32)).new([1, 2]) : SG(String).new("q")
+puts h.val
+z = [SG(String).new("x"), SA.new(5), SG(Array(Int32)).new([9, 9, 9])]
+z.each { |e| puts e.val }
+w = z.first?
+puts w ? w.val : -1
+
+# SM+ | Nil into SB+ | Nil: a virtual struct inside a union stored in a union that holds its base.
+def pick(i : Int32)
+  case i
+  when 0 then SX.new(1)
+  when 1 then SY.new(2_i64)
+  else        SA.new(9)
+  end
+end
+
+def maybe(i : Int32) : SB?
+  i == 3 ? nil : pick(i)
+end
+
+def maybe_m(i : Int32) : SM?
+  i >= 2 ? nil : pick(i).as(SM)
+end
+
+4.times do |i|
+  m = maybe(i)
+  puts(m ? m.val : -1)
+  puts m.is_a?(SM)
+  o = maybe_m(i)
+  puts(o ? o.val : -2)
+end
+v = maybe(0)
+u = maybe_m(1)
+v = u
+puts v.nil?
+puts v.is_a?(SM)
+if v
+  puts v.val
+end
+
+# An instance variable of the abstract struct, a method of it and its self, on a virtual struct.
+store = Store.new
+puts store.last_val
+store.add(SA.new(1))
+puts store.last_val
+store.add(SC.new(2_i64, 3_i64))
+puts store.last_val
+store.add_a(6)
+puts store.last_val
+store.clear
+puts store.last_val
+
+s = n == 0 ? SA.new(4) : SC.new(1_i64, 2_i64)
+t = n == 1 ? SA.new(4) : SC.new(1_i64, 2_i64)
+puts s.twice
+puts s.me.val
+puts s.me.me.twice
+puts s.plus(t)
+s.each_val { |v1| puts v1 }
+puts (n == 0 ? SA.new(9) : SC.new(1_i64, 2_i64)).twice
+puts s.tag
+puts s.bump
+puts s.bump
+puts s.tag
+r = s
+puts r.bump
+puts s.tag

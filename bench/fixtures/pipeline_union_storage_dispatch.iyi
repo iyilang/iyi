@@ -1,7 +1,8 @@
 # A mutating method dispatched over a union or virtual struct that lives in storage changes that storage, as hosted
 # does: hosted reads a union `@x`, `obj.@x` and `@@x` as their address (to_rhs leaves a union unloaded), and an
 # inlined getter leaves its field's address (try_inline_call), so `@s.bump` twice leaves 205, not 5
-# (bench/selfhost_pipeline_exercise.sh). A getter whose body is not the bare field (`t`) returns a copy.
+# (bench/lib/selfhost_pipeline.sh). A getter whose body is not the bare field (`t`) returns a copy. A virtual struct
+# of one concrete struct (`TB`) is that struct, and a plain union's `obj.@u` is its storage like a virtual struct's.
 abstract struct SB
   abstract def val : Int32
   abstract def bump : Nil
@@ -85,6 +86,38 @@ class Box
   end
 end
 
+abstract struct TB
+  abstract def val : Int32
+  abstract def bump : Nil
+end
+
+struct TA < TB
+  def initialize(@n : Int32)
+  end
+
+  def val : Int32
+    @n
+  end
+
+  def bump : Nil
+    @n += 3
+    nil
+  end
+end
+
+class OneBox
+  @t : TB
+
+  def initialize(@t : TB)
+  end
+
+  def bump_twice
+    @t.bump
+    @t.bump
+    @t.val
+  end
+end
+
 class PlainBox
   @u : P | Q
 
@@ -135,6 +168,10 @@ puts Box.new(SC.new(5)).bump_twice
 puts Box.new(SA.new(1)).bump_twice
 puts PlainBox.new(Q.new(5)).bump_twice
 puts PlainBox.new(P.new(1)).bump_twice
+puts OneBox.new(TA.new(1)).bump_twice
+pb = PlainBox.new(Q.new(5))
+pb.@u.bump
+puts pb.@u.val
 w = Wrap.new(SC.new(9))
 puts w.bump_twice
 puts w.bump_twice

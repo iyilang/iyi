@@ -3,7 +3,7 @@
 # `cast_pick(...)` typed CastA(Int64) dispatches to CastC and CastC2 reading the same. Run-equal only: the IR differs
 # from hosted's in the `as?` temporary and the name of cast_pick (the port types its body's union, hosted the
 # declared virtual type).
-# Exit 19 (bench/selfhost_pipeline_exercise.sh, section 4l).
+# Exit 19 (bench/lib/selfhost_pipeline.sh, section 4l).
 lib LibC
   fun exit(status : Int32) : NoReturn
 end

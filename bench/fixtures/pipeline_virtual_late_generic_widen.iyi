@@ -6,7 +6,7 @@
 # the instances the program makes made before anything is typed (LateInstances in semantic/late_instances.iyi,
 # preseeded in lower/program.iyi type_bodies), so the calls see every instance from the start. A type made under an
 # existing instance with no new GB instance after it is the neighbour in pipeline_virtual_late_generic_twice, which
-# hosted never looks up again and the port still refuses by name (bench/selfhost_pipeline_exercise.sh).
+# hosted never looks up again and the port still refuses by name (bench/lib/selfhost_pipeline.sh).
 class Base
   def name : String
     "base"

@@ -23,7 +23,7 @@ point and the compiler's own entry path pass.
 From the repository root, with its hosted `bin/iyi` built:
 
 ```sh
-bash bench/selfhost_pipeline_exercise.sh
+bash bench/lib/selfhost_pipeline.sh
 ```
 
 The gate builds the native compiler tool, checks its linked libraries for LLVM,

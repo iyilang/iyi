@@ -1,0 +1,34 @@
+enum Color
+  Red
+  Green
+  Blue
+
+  def later : Proc(String)
+    -> { "#{self}=#{value}" }
+  end
+
+  def nested : Proc(Proc(Bool))
+    -> { -> { green? } }
+  end
+end
+
+puts Color::Green.later.call
+puts Color::Blue.later.call
+puts Color::Green.nested.call.call
+puts Color::Red.nested.call.call
+
+@[Flags]
+enum Perm
+  R
+  W
+  X
+
+  def has(o : Perm) : Proc(Bool)
+    -> { includes?(o) }
+  end
+end
+
+f = (Perm::R | Perm::X).has(Perm::X)
+g = (Perm::R | Perm::X).has(Perm::W)
+puts f.call
+puts g.call

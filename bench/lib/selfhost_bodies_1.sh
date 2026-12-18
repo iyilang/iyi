@@ -12,7 +12,12 @@
 # on, which part 4 makes. Parts 2, 3 and 4 make the rest;
 # bench/lib/selfhost_bodies.sh holds their setup.
 #
-#   bash bench/selfhost_bodies_1_exercise.sh
+# CI runs this part as two gates, bench/selfhost_bodies_1a_exercise.sh and bench/selfhost_bodies_1b_exercise.sh, with
+# MUTATION_PART=1/2 and 2/2 (bench/lib/mutation.sh): each checks every fixture and makes half of the proofs. Alone it
+# makes every proof, and is the one that raises the floor. It took 6,275 s on a Linux runner and 8,176 s on a Windows
+# one, of 10,800 and 9,000 (run 49988495785).
+#
+#   bash bench/lib/selfhost_bodies_1.sh
 #
 # Environment:
 #   BODIES_RAISE=1   write each floor up to the measured count (never lower)
@@ -22,7 +27,7 @@
 set -u
 set -o pipefail
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$REPO/bench/lib/selfhost_bodies.sh" || exit 1
 
 
@@ -93,7 +98,7 @@ done < "$RESULTS"
 if [ "$RAISE" = 1 ]; then
   {
     echo "# body-typing fixture floors: <repo-relative fixture> <matched oracle nodes>."
-    echo "# A count may only rise. Raise with: BODIES_RAISE=1 bash bench/selfhost_bodies_1_exercise.sh"
+    echo "# A count may only rise. Raise with: BODIES_RAISE=1 bash bench/lib/selfhost_bodies_1.sh"
     sort "$WORK/floor.new"
   } > "$FLOOR_FILE"
 fi
@@ -496,8 +501,10 @@ dead_refusal_at_expected() {
     return 2
   fi
   local name message fixture rc
-  for name in after_yield after_call block captured output proc if else tail literal infer; do
+  for name in after_yield after_call block captured output proc if else tail literal infer while while_cond recv_arg \
+    recv_call_arg generic_callee or or_right while_widen; do
     case "$name" in
+      generic_callee) message="undefined method 'nope2' for Int32" ;;
       output) message="expected block to return Int32, not String" ;;
       literal) message="undefined method 'nope' for Array(Int32)" ;;
       infer) message="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says" ;;
@@ -535,7 +542,7 @@ dead_untyped_literals_at_expected() {
     echo "  INVALID MUTANT: compiler signature failed" >&9
     return 2
   fi
-  local fixture="$REPO/bench/fixtures/bodies_dead_untyped_literals.iyi"
+  local fixture="$REPO/bench/fixtures/${1:-bodies_dead_untyped_literals}.iyi"
   if ! ( cd "$WORK" && "$IYI" build --no-debug -o "$WORK_NATIVE/dead_literals_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_literals.hosted.err" 2>&1 ||
      ! "$WORK/dead_literals_hosted$EXE" > "$WORK/dead_literals.hosted.out" 2>&1 || [ ! -s "$WORK/dead_literals.hosted.out" ]; then
     echo "INVALID PROOF: hosted did not build and run the dead-literals fixture" >&9
@@ -719,6 +726,36 @@ body_prove prove_mutation "a narrowed-out else branch still refuses what it refu
 body_prove prove_mutation "a narrowed-out branch's typeof has the type of its typed expressions" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   "  return false if types.empty? || !(complete || visitor.dead?)" \
   "  return false if types.empty? || !complete" -- dead_typed_literals_at_expected || status=1
+# A `while` in a narrowed-out branch (bodies_dead_refuse_while, _while_cond), a call whose receiver has no type
+# (_recv_arg, _recv_call_arg, _generic_callee) and an `||` with an untyped operand (_or, _or_right) are typed all the
+# same, and what they refuse on typed values is the program's.
+body_prove prove_mutation "a loop's settled pass keeps what its narrowed-out branch refused" "$MAIN_VISITOR" \
+  "      if @speculation.depth == @loop_speculation" \
+  "      if @speculation.depth == 0" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a loop in a narrowed-out branch keeps what each of its passes refused, the first first" "$MAIN_VISITOR" \
+  "      discard_loop_pass(entry_mark, refusal_mark)
+      @vars = next_vars" \
+  "      discard_loop_pass(entry_mark, refusal_mark)
+      drop_dead_refusals(0)
+      @vars = next_vars" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a call on an untyped receiver in a narrowed-out branch still types its arguments" "$MAIN_VISITOR" \
+  "        if @total || @speculation.depth > 0 || @dead_depth > 0" \
+  "        if @total || @speculation.depth > 0" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "an if in a narrowed-out branch with an untyped then side takes its else side's type" "$MAIN_VISITOR" \
+  "    elsif else_type && (then_unreachable || then_dead || speculative || @dead_depth > 0)" \
+  "    elsif else_type && (then_unreachable || then_dead || speculative)" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "an if in a narrowed-out branch with an untyped else side takes its then side's type" "$MAIN_VISITOR" \
+  "    elsif then_type && (else_unreachable || else_dead || speculative || @dead_depth > 0)" \
+  "    elsif then_type && (else_unreachable || else_dead || speculative)" -- dead_refusal_at_expected || status=1
+# A yield in a narrowed-out branch of a value with no type binds nothing to the block's parameter, so reading it is
+# untyped and not refused (bodies_dead_yield_param, outside a loop and inside one).
+body_prove prove_mutation "a block parameter a narrowed-out yield gives no value is untyped, not read before assignment" "$MAIN_VISITOR" \
+  "    if @dead_depth > 0
+      blk.args.each_with_index do |arg, index|
+        next unless index < yielded.size && yielded[index].nil?" \
+  "    if false
+      blk.args.each_with_index do |arg, index|
+        next unless index < yielded.size && yielded[index].nil?" -- dead_untyped_literals_at_expected bodies_dead_yield_param || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1

@@ -18,9 +18,9 @@
 #
 #   bash bench/selfhost_gates.sh               # every gate, in one run
 #   bash bench/selfhost_gates.sh --shard 2/4   # the second of four shards
-#   bash bench/selfhost_gates.sh --list        # the deal into eleven shards; runs none
+#   bash bench/selfhost_gates.sh --list        # the deal into twelve shards; runs none
 #   bash bench/selfhost_gates.sh --list 3      # the deal into three
-#   SELFHOST_LANES=2 bash bench/selfhost_gates.sh --shard 2/11   # two gates at a time
+#   SELFHOST_LANES=2 bash bench/selfhost_gates.sh --shard 2/12   # two gates at a time
 #   SELFHOST_LANES=2 bash bench/selfhost_gates.sh --list        # and each shard's lanes
 #
 # The other lanes' worktrees go under SELFHOST_LANE_ROOT (default: the temporary
@@ -54,7 +54,7 @@ set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 WEIGHTS="$REPO/bench/selfhost_gates.weights"
 MEMORY="$REPO/bench/selfhost_gates.memory"
-DEFAULT_SHARDS=11
+DEFAULT_SHARDS=12
 DEFAULT_WEIGHT=300
 
 mode=all

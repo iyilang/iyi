@@ -3,13 +3,18 @@
 # from the total-mode body-table probe onward. This part reads the floors and
 # never writes them. The shared setup builds its own oracle and typed dump.
 #
-#   bash bench/selfhost_bodies_3_exercise.sh
+# CI runs this part as two gates, bench/selfhost_bodies_3a_exercise.sh and bench/selfhost_bodies_3b_exercise.sh, with
+# MUTATION_PART=1/2 and 2/2 (bench/lib/mutation.sh): each makes every check and half of the proofs. Alone it makes
+# every proof. It took 8,000 s on a slow Windows runner (run 50210606115: Windows shard 3 was cancelled at its 150
+# minutes) and 5,649 s on Linux (run 50036820528), against the 9,000 and 10,800 s of those jobs.
+#
+#   bash bench/lib/selfhost_bodies_3.sh
 #
 # Exit status 0 when every check and proof holds, 1 otherwise.
 set -u
 set -o pipefail
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$REPO/bench/lib/selfhost_bodies.sh" || exit 1
 
 # A total-mode probe with refused bodies must write its table and exit 1,

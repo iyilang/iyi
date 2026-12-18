@@ -1,0 +1,227 @@
+# Hosted TypeNode#union?, TypeNode#annotation, Def#annotation and MetaMacroVar#annotation (macros/methods.cr:2399,
+# 1593, 2023, 2453) read the types themselves: a def's free variable says whether it is a union, a class, an enum, a
+# lib and a def say which annotations they were written with, and an instance variable says what was written before
+# its declaration. The port refused each of these by name (std_json, std_annotations).
+@[Unsafe("it declares a C library, LibThing, to read its @[Link] annotation back")]
+module bench/pipeline_macro_annotations
+
+import std/annotations::{Deprecated, Experimental, Link}
+
+@[Experimental("kind-a")]
+class A
+  @[Experimental("renamed")]
+  @name : String = "n"
+  @plain : Int32 = 1
+  @[Deprecated]
+  @[Experimental("both")]
+  @both : Bool = true
+
+  @[Experimental("on-def")]
+  def tagged : Int32
+    1
+  end
+
+  def untagged : Int32
+    2
+  end
+
+  def report : Nil
+    {% for ivar in @type.instance_vars %}
+      {% note = ivar.annotation(Experimental) %}
+      {% if note %}
+        puts({{ "#{ivar.name} has #{note.args.size} args and #{note.named_args.size} named" }})
+      {% else %}
+        puts({{ "#{ivar.name} has none" }})
+      {% end %}
+      puts({{ ivar.annotation(Deprecated) ? "#{ivar.name} marked" : "#{ivar.name} unmarked" }})
+    {% end %}
+    puts({{ @type.instance_vars.first.annotation(Experimental)[0] }})
+  end
+end
+
+@[Experimental]
+enum Colour
+  Red
+  Green
+end
+
+@[Link("c", ldflags: "-lc")]
+lib LibThing
+  fun getpid : Int32
+end
+
+def shape(x : T) : String forall T
+  {% if T.union? %}
+    "union"
+  {% else %}
+    "single"
+  {% end %}
+end
+
+def pick(flag : Bool) : Int32 | String
+  flag ? 1 : "a"
+end
+
+def maybe(flag : Bool) : Int32?
+  flag ? 1 : nil
+end
+
+puts shape(1)
+puts shape(pick(true))
+puts shape(maybe(false))
+puts shape([1, 2])
+puts shape(Colour::Red)
+
+puts({{ A.annotation(Experimental) ? "A tagged" : "A untagged" }})
+puts({{ A.annotation(Experimental)[0] }})
+puts({{ A.annotation(Deprecated) ? "A marked" : "A not marked" }})
+puts({{ A.methods.find { |m| m.name == "tagged" }.annotation(Experimental)[0] }})
+puts({{ A.methods.find { |m| m.name == "untagged" }.annotation(Experimental) ? "tagged" : "not tagged" }})
+puts({{ Colour.annotation(Experimental) ? "Colour tagged" : "Colour untagged" }})
+puts({{ LibThing.annotation(Link)[:ldflags] }})
+puts({{ LibThing.annotation(Experimental) ? "lib tagged" : "lib untagged" }})
+A.new.report
+
+# Annotation types the program declares itself, at the top and in a module (the port declared neither: std/json's
+# `JSON::Field` and every `annotation X` of a program were undefined constants).
+annotation Tag
+end
+
+module Lab
+  annotation Note
+  end
+end
+
+@[Tag("b-class")]
+class B
+  @[Lab::Note(key: "k", flag: true)]
+  @value : Int32 = 0
+
+  def report : Nil
+    puts({{ @type.instance_vars.first.annotation(Lab::Note)[:key] }})
+    puts({{ @type.instance_vars.first.annotation(Lab::Note).named_args.keys.stringify }})
+    puts({{ @type.instance_vars.first.has_default_value? }})
+  end
+end
+
+puts({{ B.annotation(Tag)[0] }})
+puts({{ B.annotation(Tag) ? "B tagged" : "B untagged" }})
+B.new.report
+
+# A variable's default value is the most derived class's (`@y = 20` over the parent's `@y : Int32 = 2`), a variable
+# written without a type has one and its annotations too, a module and a generic class carry their annotations (a
+# generic instance delegates to its generic).
+class Pa
+  @x : Int32 = 1
+  @y : Int32 = 2
+end
+
+class Ch < Pa
+  @y = 20
+  @g = 7
+  @[Experimental("h-note")]
+  @h = 8
+
+  def facts : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ "#{v.name} #{v.has_default_value?} #{v.default_value}" }})
+    {% end %}
+    puts({{ @type.instance_vars.find { |v| v.name.stringify == "h" }.annotation(Experimental)[0] }})
+  end
+end
+
+@[Experimental("module-note")]
+module Md
+end
+
+@[Experimental("generic-note")]
+class Hg(T)
+  def note : Nil
+    puts({{ @type.annotation(Experimental)[0] }})
+  end
+end
+
+Ch.new.facts
+puts({{ Md.annotation(Experimental)[0] }})
+Hg(Int32).new.note
+puts({{ A.annotation(Experimental).named_args.stringify }})
+
+# Hosted reads the first initializer of a variable: `@dup = 1` then `@dup = 2` is 1.
+class Dup
+  @dup = 1
+  @dup = 2
+
+  def report : Nil
+    puts({{ @type.instance_vars.first.default_value.stringify }})
+  end
+end
+
+Dup.new.report
+
+# An un-annotated variable assigned before an annotated one keeps none: the annotations written for the next
+# declaration are not added to its entry.
+class Gv
+  @g = 7
+  @[Experimental("v8")]
+  @h = 8
+
+  def report : Nil
+    puts({{ @type.instance_vars.first.annotation(Experimental) ? "g annotated" : "g plain" }})
+    puts({{ @type.instance_vars.last.annotation(Experimental) ? "h annotated" : "h plain" }})
+  end
+end
+
+Gv.new.report
+
+# A struct with no `initialize` has none for a top-level site: hosted adds it when it types the program (its default
+# `new` pass skips value types and runs after the top-level sites), so `methods` lists the written defs only, as it does
+# for a class.
+struct Sm
+  def a : Int32
+    1
+  end
+end
+
+abstract struct Sab
+end
+
+class Cm
+  def a : Int32
+    1
+  end
+end
+
+puts({{ Sm.methods.map(&.name.stringify).stringify }})
+puts({{ Sab.methods.size }})
+puts({{ Cm.methods.map(&.name.stringify).stringify }})
+
+# A variable's annotations are those written for the declaration that made it, an ancestor's: a subclass's annotated
+# assignment of an inherited variable adds none and replaces none.
+class Pa2
+  @a : Int32 = 1
+  @[Experimental("p")]
+  @b = 1
+  @c = 1
+end
+
+class Ch2 < Pa2
+  @[Experimental("c-a")]
+  @a = 2
+  @[Experimental("c-b")]
+  @b = 2
+  @[Experimental("c-c")]
+  @c = 3
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      {% if v.annotation(Experimental) %}
+        puts({{ v.name.stringify }})
+        puts({{ v.annotation(Experimental)[0] }})
+      {% else %}
+        puts({{ v.name.stringify + " none" }})
+      {% end %}
+    {% end %}
+  end
+end
+
+Ch2.new.report

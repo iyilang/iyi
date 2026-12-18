@@ -42,7 +42,7 @@ src/compiler/command/daemon.iyi 87
 src/compiler/command/driver.iyi 292
 src/compiler/command/execute.iyi 35
 src/compiler/command/test_runner.iyi 32
-src/compiler/compiler.iyi 101
+src/compiler/compiler.iyi 103
 src/compiler/exception_handlers.iyi 24
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
@@ -129,15 +129,15 @@ src/compiler/lower/type_id.iyi 32
 src/compiler/lower/typer.iyi 66
 src/compiler/lower/unions.iyi 7
 src/compiler/macros/answers.iyi 18
-src/compiler/macros/ast.iyi 38
-src/compiler/macros/confinement.iyi 31
+src/compiler/macros/ast.iyi 41
+src/compiler/macros/confinement.iyi 35
 src/compiler/macros/engine.iyi 59
-src/compiler/macros/interpreter.iyi 121
+src/compiler/macros/interpreter.iyi 127
 src/compiler/macros/macro_parser.iyi 38
-src/compiler/macros/methods.iyi 53
+src/compiler/macros/methods.iyi 73
 src/compiler/macros/site_scan.iyi 46
 src/compiler/macros/target_flags.iyi 37
-src/compiler/macros/type_facts.iyi 35
+src/compiler/macros/type_facts.iyi 39
 src/compiler/native/aarch64/abi.iyi 10
 src/compiler/native/aarch64/asm.iyi 73
 # file shrank: the file holds 56 nodes and every one matches; this row was 65 while the file held more
@@ -217,7 +217,7 @@ src/compiler/semantic/late_instances.iyi 32
 src/compiler/semantic/lib_call.iyi 56
 src/compiler/semantic/literal_expander.iyi 77
 # file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
-src/compiler/semantic/macro_bindings.iyi 23
+src/compiler/semantic/macro_bindings.iyi 31
 # t13 batch: regex measured 924 on its own base (c5b293393, 919); master 918 and metaclass (919 -> 918) each hold one node less: 918 + 5 - 1 = 922, then allocate (919 -> 921) + 2 and the batch's own c340b5694 dead-yield code (replaced by allocate's at the merge) - 1: 923, measured
 src/compiler/semantic/main_visitor.iyi 946
 src/compiler/semantic/match.iyi 89
@@ -230,7 +230,7 @@ src/compiler/semantic/restrictions.iyi 77
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 240
-src/compiler/semantic/top_level.iyi 1063
+src/compiler/semantic/top_level.iyi 1093
 src/compiler/semantic/type_node_host.iyi 24
 src/compiler/semantic/type_nodes.iyi 43
 src/compiler/semantic/typed.iyi 198

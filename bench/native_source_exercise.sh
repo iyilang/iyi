@@ -204,8 +204,10 @@ f_failed=0
 # The hosted reference of a fixture the hosted source checker refuses for a C fun is built from a copy of EVERY fixture
 # with the same @[Unsafe] header, so each sibling module the fixture imports is marked too, and so is every file of each
 # directory a compile_* or cg_* fixture requires or imports from (`require "./<dir>/..."`, `import <dir>/...`, written
-# anywhere in it, a `{% if %}` branch too). Only the header is added, and not to a file whose first statement is already
-# its @[Unsafe] mark.
+# anywhere in it, a `{% if %}` branch too), whole: its subdirectories, a directory named like a file (`x.iyi/`), and the
+# `.cr` files a require names or a glob matches are in the copy, and each `.iyi` file has the header (a `.cr` file is
+# Crystal's, and hosted refuses the header there). Only the header is added, and not to a file whose first statement is
+# already its @[Unsafe] mark.
 mark_fixture() {
   local rel=${1#"$FIX"/}
   if awk '!/^#/ && NF { found = 1; exit !/^@\[Unsafe\(/ } END { if (!found) exit 1 }' "$1"; then
@@ -219,8 +221,8 @@ for g in "$FIX"/*.iyi; do mark_fixture "$g"; done
 for d in $(sed -n -e 's|^[[:space:]]*require "\./\([A-Za-z0-9_]*\)/.*|\1|p' -e 's|^[[:space:]]*import \([A-Za-z0-9_]*\)/.*|\1|p' \
   "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi | sort -u); do
   [ -d "$FIX/$d" ] || continue
-  mkdir -p "$WORK/marked/$d"
-  for g in "$FIX/$d"/*.iyi; do mark_fixture "$g"; done
+  cp -R "$FIX/$d" "$WORK/marked/$d"
+  while IFS= read -r g; do mark_fixture "$g"; done < <(find "$FIX/$d" -type f -name '*.iyi')
 done
 cp -R "$FIX/compile_search_roots" "$WORK/marked/" 2>/dev/null || true
 # The first refusal line of a build's log, with the checkout and the scratch copies written as <repo> and <marked>.
@@ -258,6 +260,10 @@ named_refusal() {
 for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
   [ -f "$f" ] || continue
   n=$(basename "$f" .iyi)
+  # Both compilers refuse compile_require_glob_dotdot, with different words: hosted says "can't find file ... relative to",
+  # the port's loader says "can't find module ..." for every missing path. A shared refusal here is the hosted line
+  # (named_refusal), so this fixture is checked by bench/selfhost_compile_exercise.sh (glob_dotdot_refused: both refuse).
+  [ "$n" != compile_require_glob_dotdot ] || continue
   total=$((total + 1))
   ref="$WORK/ref/$n$EXE"
   nexe="$WORK/nat/$n$EXE"

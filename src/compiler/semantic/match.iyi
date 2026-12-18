@@ -392,6 +392,7 @@ pub class CallMatch
     end
     if restriction.is_a?(Union) && node
       partial = [] of Type
+      exact = false
       alternatives = [] of ASTNode
       CallMatch.union_alternatives(restriction.as(Union), alternatives)
       alternatives.each do |alternative|
@@ -403,9 +404,16 @@ pub class CallMatch
           allowed = found.as(Type) unless found.is_a?(LookupError)
         end
         next if allowed.nil?
+        # An alternative the argument's own type fits is an exact match, which drops the casts recorded before it and
+        # ignores the ones after it.
+        if ts.restrict(type, allowed.as(Type))
+          exact = true
+          next
+        end
         next unless NumericAutocast.accepts?(node.as(ASTNode), type, allowed.as(Type))
         partial << allowed.as(Type) unless partial.any? { |seen| seen.full_name == allowed.as(Type).full_name }
       end
+      return type if exact
       return nil if partial.empty?
       if partial.size > 1 && ambiguous.empty?
         ambiguous << NumericAutocast.ambiguity(node.as(ASTNode).to_s, partial.map { |member| member.full_name })

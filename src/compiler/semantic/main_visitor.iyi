@@ -2096,8 +2096,10 @@ pub class MainVisitor < TypeNodeHost
   # iyi: an annotation is a sibling of the def it annotates, not an expression.
   # The hosted pass does not type or walk it, so neither does the port; the
   # primitive name is read from the Annotation by the lowering (S2d owns that).
+  # One met here is written where a value is read (`puts({{ K.annotation(Tag) }})`): hosted builds that and the program
+  # panics when it runs, "can't execute `puts(@[Tag])`: `@[Tag]` has no type", so the port refuses it by name.
   def visit(node : Annotation) : Bool
-    false
+    refuse(node, "not ported: the annotation #{node} written where a value is read (`{{ T.annotation(A) }}` as an expression): hosted builds the program and it panics when it runs, \"can't execute ...: `#{node}` has no type\"")
   end
 
   # Returns the local variable name if `exp` is a local variable read or

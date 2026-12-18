@@ -1,0 +1,12 @@
+# An annotation before an instance variable names a type, as one before a class or a def does (hosted
+# semantic_visitor.cr lookup_annotation): both compilers refuse a name that is none.
+class Box
+  @[Nope]
+  @size = 1
+
+  def size : Int32
+    @size
+  end
+end
+
+puts Box.new.size

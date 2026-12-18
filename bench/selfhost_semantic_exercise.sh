@@ -1006,8 +1006,8 @@ check_case_in_dead_diverge() {
   return 0
 }
 
-# A superclass's `macro inherited` is not expanded by the port: the class that inherits it
-# is refused by name, never checked as if the hook wrote nothing (hosted accepts it).
+# A superclass's `macro inherited` is expanded by the port (hosted run_hooks): the def it writes implements the
+# abstract one, so the class that inherits it is accepted as hosted accepts it, not checked as if the hook wrote nothing.
 cat > "$WORK/abstract_def_inherited.iyi" <<'ABSTRACT_DEF_INHERITED'
 abstract class Base
   abstract def f : Int32
@@ -1022,13 +1022,13 @@ end
 class Leaf < Base
 end
 ABSTRACT_DEF_INHERITED
-check_inherited_refused_diverge() {
+check_inherited_hook_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-inherited$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
     return 0
   fi
-  if ! "$WORK/mut-inherited$EXE" "$WORK_NATIVE/abstract_def_inherited.iyi" --expr 2>&1 | grep -qF "the 'inherited' hook of Base (hosted top_level_visitor.cr run_hooks) is not ported yet"; then
-    echo "decisive: the mutant does not refuse the inherited hook by name"
+  if "$WORK/mut-inherited$EXE" "$WORK_NATIVE/abstract_def_inherited.iyi" --expr 2>&1 | grep -q "iyi: panic:"; then
+    echo "decisive: the mutant refuses a class whose inherited hook writes the abstract def"
     return 1
   fi
   return 0
@@ -1683,8 +1683,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "== Dead code the hosted cleanup skips, the reach of live code through callees, and the inherited hook"
 if "$WORK/dump_hosted$EXE" "$WORK_NATIVE/case_in_dead_transitive.iyi" --expr 2>&1 | grep -q "^ERROR:" &&
    ! "$WORK/dump_hosted$EXE" "$WORK_NATIVE/abstract_def_inherited.iyi" --expr 2>&1 | grep -q "^ERROR:"; then
-  if check_case_in_transitive_diverge >/dev/null && check_case_in_dead_diverge >/dev/null && check_inherited_refused_diverge >/dev/null; then
-    echo "  the transitive g(Char) is refused, lower_case_exhaustive_dead is accepted, and the inherited hook is refused by name"
+  if check_case_in_transitive_diverge >/dev/null && check_case_in_dead_diverge >/dev/null && check_inherited_hook_diverge >/dev/null; then
+    echo "  the transitive g(Char) is refused, lower_case_exhaustive_dead is accepted, and the inherited hook's def is read"
   else
     echo "  FAIL: the unmutated driver misses the transitive case, refuses lower_case_exhaustive_dead, or checks the inherited hook's class"
     status=1
@@ -1793,10 +1793,10 @@ prove_mutation "a question method on the implicit object is not made a call on t
   -- check_case_in_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "the inherited hook is not refused" "$SEM" \
-  "      if hook_holder.is_a?(ModuleType) && hook_holder.as(ModuleType).macros[\"inherited\"]?" \
-  "      if false" \
-  -- check_inherited_refused_diverge || status=1
+prove_mutation "the inherited hook is not expanded" "$SEM" \
+  "      inherited_nodes = run_inherited_hooks(inherited_from, node, type)" \
+  "      inherited_nodes = [] of ASTNode" \
+  -- check_inherited_hook_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "only a literal condition leaves a branch unwalked" "$SEM_MAIN" \

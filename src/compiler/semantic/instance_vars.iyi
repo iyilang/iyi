@@ -6,7 +6,7 @@ import compiler/syntax/ast::{AlignOf, And, Case, HashLiteral, InstanceAlignOf, I
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody}
-import compiler/semantic/top_level::{InstanceVarInitializer, MetaclassType, PendingIvar, UnionType}
+import compiler/semantic/top_level::{InstanceVarInitializer, declare_finished_hooks, MetaclassType, PendingIvar, UnionType}
 import compiler/semantic/call_error::{CallError}
 import compiler/syntax/ast::{VisibilityModifier}
 import compiler/semantic/type_nodes::{type_node_system}
@@ -930,6 +930,9 @@ end
 # precede inferred ones for that owner, before moving to a subclass (hosted
 # type_declaration_processor.cr:245-264).
 pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
+  # Hosted expands the `finished` hooks once every file is declared, and the declarations they write are read with the
+  # rest (type_declaration_processor.cr visit_with_finished_hooks).
+  declare_finished_hooks(program)
   program.instance_var_initializers.clear
   program.type_bodies.each do |body|
     next if body.type.is_a?(MetaclassType)

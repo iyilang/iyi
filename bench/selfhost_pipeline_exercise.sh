@@ -1288,7 +1288,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       $'        declarations.concat(annotations)\n        declarations << child unless Compiler.split_nested_type(child, declarations, runtime, flags, host_flags)' \
       $'        declarations.concat(annotations)\n        declarations << child' -- class_order_mutation_check lowunit_init_order || status=1
     prove_mutation "a class written at a file's top level runs its initialisers before the program's code" "$COMPILER_SRC" \
-      '          if parts[1].empty?' '          if true' -- class_order_mutation_check lowglob_const_class_order || status=1
+      '      if parts[1].empty?' '      if true' -- class_order_mutation_check lowglob_const_class_order || status=1
     prove_mutation "a constant a macro call writes in a class body runs before the program's code" "$COMPILER_SRC" \
       '      elsif (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' \
       '      elsif false && (written = Compiler.expansion_parts(child, annotations, flags, host_flags))' -- class_order_mutation_check lowglob_const_class_order || status=1
@@ -1502,6 +1502,10 @@ pipeline_check_bang_no_error|`!` has no error to propagate: no member of Int32 i
 pipeline_check_import_reopened_late|undefined constant Late
 pipeline_macro_annotation_hidden|does not export
 pipeline_macro_env_broken|wrong number of arguments for macro '::env' (given 0, expected 1)
+pipeline_macro_env_arity_broken|wrong number of arguments for macro '::env' (given 2, expected 1)
+pipeline_macro_ann_unknown_broken|undefined constant Nope
+pipeline_hook_arity_broken|wrong number of parameters for macro 'inherited' (given 1, expected 0)
+pipeline_hook_method_added_arity_broken|wrong number of parameters for macro 'method_added' (given 0, expected 1)
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
   "          return \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\"" '          return nil' -- \
@@ -2467,6 +2471,87 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
 else
   host_limited "selfhost_pipeline: pipeline_macro_env's run check needs a host that runs the programs it builds"
 fi
+
+# The macro hooks (pipeline_hook_inherited, _module, _method_added, _finished; hosted top_level_visitor.cr run_hooks,
+# include_in, visit(Def), process_finished_hooks): `inherited` runs the superclass's hooks and every ancestor's above it
+# when a class is made, before its body; `included` and `extended` run the module's own hooks right after the type took
+# it; `method_added` runs for each instance def; `finished` runs once every file is read, in the type it is written in,
+# after the program's own code. The port refused each by name, or never ran it. The program prints as hosted's build does.
+# A hook macro with another parameter count, an annotation before an instance variable that names no type, a second
+# argument to `env` are refused by both (UNUSED_CHECKS above); an annotation a macro writes where a value is read
+# (pipeline_macro_ann_value) builds in hosted and panics when it runs, which the port refuses by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for hook_fixture in pipeline_hook_inherited pipeline_hook_module pipeline_hook_method_added pipeline_hook_finished; do
+    if closure_run_check "$WORK/tool$EXE" "$hook_fixture"; then
+      echo "  $hook_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$hook_fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $hook_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "the ancestors above the superclass run no inherited hook" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '          holder = base.as(ClassType).superclass' '          nil' -- \
+    closure_run_mutation_check pipeline_hook_inherited || status=1
+  prove_mutation "a reopened class runs the inherited hooks again" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if created_new_type && (inherited_from = superclass)' '    if inherited_from = superclass' -- \
+    closure_run_mutation_check pipeline_hook_inherited || status=1
+  prove_mutation "an inherited hook's expansion follows the class body" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      body.as(Expressions).expressions = before + list + after' '      body.as(Expressions).expressions = list + before + after' -- \
+    closure_run_mutation_check pipeline_hook_inherited || status=1
+  prove_mutation "a generic instance's inherited hooks are its own" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      base = found.generic_base || found' '      base = found' -- \
+    closure_run_mutation_check pipeline_hook_inherited || status=1
+  prove_mutation "an include runs the extended hooks" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    run_module_hooks(node.name, type, "included", node)' '    run_module_hooks(node.name, type, "extended", node)' -- \
+    closure_run_mutation_check pipeline_hook_module || status=1
+  prove_mutation "a generic module's hooks are its instance's" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      holder = @program.lookup_type_node(written.as(Generic).name, @current_type)
+    end
+    return nil unless holder.is_a?(ModuleType)' '      holder = type
+    end
+    return nil unless holder.is_a?(ModuleType)' -- \
+    closure_run_mutation_check pipeline_hook_module || status=1
+  prove_mutation "the hooks a def set off are dropped" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '          hooked.each_with_index { |hook_node, offset| node.expressions.insert(i + 1 + offset, hook_node) }' \
+    '          hooked.each_with_index { |hook_node, offset| nil }' -- \
+    closure_run_mutation_check pipeline_hook_method_added || status=1
+  prove_mutation "a def a method_added hook writes runs the hook" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if !@method_added_running && target_type.hook?("method_added")' '    if target_type.hook?("method_added")' -- \
+    closure_run_mutation_check pipeline_hook_method_added || status=1
+  prove_mutation "a finished hook is never expanded" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '  macros = prog.finished_macros.dup' '  macros = [] of FinishedMacro' -- \
+    closure_run_mutation_check pipeline_hook_finished || status=1
+  prove_mutation "a finished hook runs before the program's code" "$REPO/src/compiler/compiler.iyi" \
+    '      runtime.each { |node| top_level << node }' '      runtime.each { |node| top_level.insert(0, node) }' -- \
+    closure_run_mutation_check pipeline_hook_finished || status=1
+  prove_mutation "a finished hook written in a type is read in the program" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '  return expansion if scope.is_a?(SemanticProgram)' '  return expansion' -- \
+    closure_run_mutation_check pipeline_hook_finished || status=1
+  if refused_with "$WORK/tool$EXE" pipeline_macro_ann_value "written where a value is read"; then
+    echo "  pipeline_macro_ann_value is refused by name"
+  else
+    echo "  FAIL: pipeline_macro_ann_value is not refused by name"
+    status=1
+  fi
+  prove_mutation "an annotation read as a value is typed no value" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    refuse(node, "not ported: the annotation #{node} written where a value is read' \
+    '    false && refuse(node, "not ported: the annotation #{node} written where a value is read' -- \
+    refused_mutation pipeline_macro_ann_value "written where a value is read" || status=1
+else
+  host_limited "selfhost_pipeline: the macro hooks' run checks need a host that runs the programs they build"
+fi
+prove_mutation "a hook macro takes any parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if given != expected' '    if false' -- \
+  after_typing_mutation_check pipeline_hook_arity_broken "wrong number of parameters for macro 'inherited' (given 1, expected 0)" || status=1
+prove_mutation "a method_added hook takes any parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if given != expected' '    if false' -- \
+  after_typing_mutation_check pipeline_hook_method_added_arity_broken "wrong number of parameters for macro 'method_added' (given 0, expected 1)" || status=1
+prove_mutation "an annotation before an instance variable names any type" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    check_pending_annotations if node.target.is_a?(InstanceVar) || node.target.is_a?(ClassVar) || node.target.is_a?(Path)' '    nil' -- \
+  after_typing_mutation_check pipeline_macro_ann_unknown_broken "undefined constant Nope" || status=1
+prove_mutation "env takes any number of arguments" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    if node.args.size != count' '    if false' -- \
+  after_typing_mutation_check pipeline_macro_env_arity_broken "wrong number of arguments for macro '::env' (given 2, expected 1)" || status=1
 
 # A `defer` whose cleanup writes a local the scope reads (hosted MetaVar#iyi_defer_only?, main_visitor.cr 4183): a
 # variable only cleanups close over keeps the scope's narrowing, since a cleanup runs as the scope is left, and a
@@ -4477,7 +4562,7 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      info.loads.each_value { |fn| imported.delete(fn) }' '      nil' \
     -- decl_mutation lower_decl_required_module 123 || status=1
   prove_mutation "a macro written again does not take the first one's place" "$TOP_LEVEL_SRC" \
-    '          if macro_overrides?(a_macro, l[i])' '          if false' \
+    '        if macro_overrides?(a_macro, l[i])' '        if false' \
     -- decl_mutation lower_macro_redefined 2 || status=1
   prove_mutation "a private top-level def is the program's" "$TOP_LEVEL_SRC" \
     '      @program.add_private_def(node, written.filename)' '      target_type.add_def(node)' \

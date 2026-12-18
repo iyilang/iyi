@@ -92,8 +92,11 @@ pub class TypedInstance
   getter definition : Def
   getter self_type : Type?
   getter arg_types : Array(Type)
+  # Whether hosted keeps the instance on its receiver's type (call.cr use_cache: a call without a block, or to a def
+  # that takes its block as `&block`); a block-taking instance is kept by its call site.
+  getter kept_by_type : Bool
 
-  def initialize(@definition : Def, @self_type : Type?, @arg_types : Array(Type))
+  def initialize(@definition : Def, @self_type : Type?, @arg_types : Array(Type), @kept_by_type : Bool = true)
   end
 end
 
@@ -8574,7 +8577,7 @@ pub class MainVisitor < TypeNodeHost
       # A clone typed again in place (reusable_clone) keeps its TypedInstance and its place among them.
       typed_instance = block ? @speculation.block_records[target_def]? : nil
       if typed_instance.nil?
-        made = TypedInstance.new(target_def, self_t, inst_args)
+        made = TypedInstance.new(target_def, self_t, inst_args, block.nil? || !target_def.block_arg.nil?)
         @typed_instances << made unless retyping
         @speculation.block_records[target_def] = made if block && cache_key && @settle_depth > 0 && !retyping
         typed_instance = made

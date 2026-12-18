@@ -50,7 +50,7 @@ for number, line in enumerate(lines, 1):
         if kind in ('corpus', 'branch', 'names', 'reach', 'cleanup'):
             # `gap: why` is a site the port leaves unproven (refused) where hosted gave a verdict: the NEEDS list.
             # *why* is words of the native reason, so the site is unproven for the cause the list names.
-            match = re.search(r'# hosted: (stays|parallel|own|unit|none)(?:; gap: ([^;#]+))?', line)
+            match = re.search(r'# hosted: (stays|parallel|own|unit|none)(?:; gap: ([^;]+))?', line)
             if not match:
                 raise SystemExit(f'FAIL {source.name}:{number}: missing hosted annotation')
             sites[number] = (match.group(1), (match.group(2) or '').strip())
@@ -330,108 +330,6 @@ prove_mutation 'a class variable an is_a? folds away is a kept name' "$REPO/src/
   '        return if var_like?(is_a.obj) && !spawn_static_is_a(@visitor, is_a).nil?' '        nil' -- check_site_mutation tentative_class_var as-written m-tentative || exit 1
 prove_mutation 'a claim on state the port cannot read is read as unclaimed' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      if named.claim && (proof.reason || proof.uncertain)' '      if named.claim && proof.reason' -- check_site_mutation claim_uncertain 'unproven:holds macro code' m-claim-unsure || exit 1
-prove_mutation 'a for-variable over a constant reads as bound to names' "$REPO/src/compiler/semantic/share.iyi" \
-  '        list = expression_kind(iterable, bound) || ""' '        list = expression_kind(iterable, bound) || "list:typename"' -- check_site_mutation for_constant pooled m-for-const || exit 1
-prove_mutation "an Arg's default value reads as a name" "$REPO/src/compiler/semantic/share.iyi" \
-  '    when "type.name", "type.id", "typename.id"' '    when "type.name", "type.id", "typename.id", "ownarg.default_value"' -- check_site_mutation default_value pooled m-default || exit 1
-prove_mutation "a for-variable's default value reads as a name" "$REPO/src/compiler/semantic/share.iyi" \
-  '    when "type.name", "type.id", "typename.id"' '    when "type.name", "type.id", "typename.id", "ownarg.default_value"' -- check_site_mutation default_value_for pooled m-default-for || exit 1
-prove_mutation 'an Arg printed whole reads as no code' "$REPO/src/compiler/semantic/share.iyi" \
-  '    when "type", "typename", "number", "quoted"' '    when "ownarg", "type", "typename", "number", "quoted"' -- check_site_mutation arg_whole pooled m-arg-whole || exit 1
-prove_mutation "a def's name printed bare reads as no code" "$REPO/src/compiler/semantic/share.iyi" \
-  '    when "type", "typename", "number", "quoted"' '    when "defname", "type", "typename", "number", "quoted"' -- check_site_mutation def_name pooled m-def-name || exit 1
-prove_mutation 'a quoted Arg turned back into code reads as a name' "$REPO/src/compiler/semantic/share.iyi" \
-  '      return kind == "quoted" || code_kind?(kind) ? "quoted" : "q:#{kind}"' '      return "q:typename"' -- check_site_mutation quoted_id pooled m-quoted || exit 1
-prove_mutation "another def's parameter name reads as a local" "$REPO/src/compiler/semantic/share.iyi" \
-  '    when "arg.name", "arg.internal_name", "ident.id"
-      "ident"' '    when "arg.name", "arg.internal_name", "ident.id"
-      "local"' -- check_site_mutation other_arg_name pooled m-other-arg || exit 1
-prove_mutation 'a name whose case changed keeps its kind' "$REPO/src/compiler/semantic/share.iyi" \
-  '      return kind.starts_with?("q:") ? "q:ident" : kind == "quoted" ? "quoted" : name_kind?(kind) ? "ident" : nil' '      return kind' -- check_site_mutation const_downcase pooled m-case || exit 1
-prove_mutation 'a for-variable whose case changed keeps its kind' "$REPO/src/compiler/semantic/share.iyi" \
-  '      return kind.starts_with?("q:") ? "q:ident" : kind == "quoted" ? "quoted" : name_kind?(kind) ? "ident" : nil' '      return kind' -- check_site_mutation const_downcase_for pooled m-case-for || exit 1
-prove_mutation 'text glued to a splice reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
-  '    return false if glued?(chars)' '    nil' -- check_site_mutation pasted_name pooled m-glued || exit 1
-prove_mutation 'macro code is read as to_s prints it' "$REPO/src/compiler/semantic/share.iyi" \
-  '    @unexpanded = true unless write_free_text?(macro_text(node))' '    @unexpanded = true unless write_free_text?(node.to_s)' -- check_site_mutation repeat_paste pooled m-to-s || exit 1
-prove_mutation "a parameter's outside spelling reads as its local" "$REPO/src/compiler/semantic/share.iyi" \
-  '      @args_spelled_alike && local_follow?(follow)' '      local_follow?(follow)' -- check_site_mutation ext_arg_name pooled m-ext-arg || exit 1
-prove_mutation 'a local with a block after it reads as a variable' "$REPO/src/compiler/semantic/share.iyi" \
-  '    rest.empty? || "\n;.,)]}+-=<>".includes?(rest[0, 1])' '    true' -- check_site_mutation local_block pooled m-local-block || exit 1
-prove_mutation "a variable's name not behind @ reads as no call" "$REPO/src/compiler/semantic/share.iyi" \
-  '    when "var", "varname"
-      behind_at' '    when "var", "varname"
-      true' -- check_site_mutation ivar_bare pooled m-ivar-bare || exit 1
-prove_mutation 'a splice right before a splice reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if after == '{' && index + 3 <= last && (chars[index + 3] == '{' || chars[index + 3] == '%')" \
-  "        return true if after == '{' && index + 3 <= last && chars[index + 3] == '%'" -- check_site_mutation glue_splices pooled m-glue-splices || exit 1
-prove_mutation 'a splice right before a tag reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if after == '{' && index + 3 <= last && (chars[index + 3] == '{' || chars[index + 3] == '%')" \
-  "        return true if after == '{' && index + 3 <= last && chars[index + 3] == '{'" -- check_site_mutation glue_tag pooled m-glue-tag || exit 1
-prove_mutation 'a splice right before text reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if Lexer.ident_part?(after) || after == '?'" "        return true if after == '?'" -- check_site_mutation glue_word pooled m-glue-word || exit 1
-prove_mutation 'a splice right before `?` reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if Lexer.ident_part?(after) || after == '?'" "        return true if Lexer.ident_part?(after)" -- check_site_mutation glue_ask pooled m-glue-ask || exit 1
-prove_mutation 'text right before a tag reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if index > 0 && Lexer.ident_part?(chars[index - 1])" \
-  "        return true if index > 0 && Lexer.ident_part?(chars[index - 1]) && following == '{'" -- check_site_mutation word_tag pooled m-word-tag || exit 1
-prove_mutation 'text right before a splice reads as its own word' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if index > 0 && Lexer.ident_part?(chars[index - 1])" \
-  "        return true if index > 0 && Lexer.ident_part?(chars[index - 1]) && following == '%'" -- check_site_mutation pasted_name pooled m-word-splice || exit 1
-prove_mutation 'a word of the macro text is ASCII alone' "$REPO/src/compiler/semantic/share.iyi" \
-  "      while stop < chars.size && Lexer.ident_part?(chars[stop])" \
-  "      while stop < chars.size && (chars[stop].ascii_alphanumeric? || chars[stop] == '_')" -- check_site_mutation ident_word pooled m-ident-word || exit 1
-prove_mutation 'a `!` before a word is part of it' "$REPO/src/compiler/semantic/share.iyi" \
-  "      next unless Lexer.ident_part?(char) && (start == 0 || !Lexer.ident_part?(chars[start - 1]))" \
-  "      next unless Lexer.ident_part?(char) && (start == 0 || !(Lexer.ident_part?(chars[start - 1]) || chars[start - 1] == '!'))" -- check_site_mutation bang_word pooled m-bang-word || exit 1
-prove_mutation 'a `?` before a word is part of it' "$REPO/src/compiler/semantic/share.iyi" \
-  "      next unless Lexer.ident_part?(char) && (start == 0 || !Lexer.ident_part?(chars[start - 1]))" \
-  "      next unless Lexer.ident_part?(char) && (start == 0 || !(Lexer.ident_part?(chars[start - 1]) || chars[start - 1] == '?'))" -- check_site_mutation ask_word pooled m-ask-word || exit 1
-prove_mutation 'a `!` behind a word is always part of it' "$REPO/src/compiler/semantic/share.iyi" \
-  '      return true if @macro_names.includes?(word)' \
-  "      return true if (stop == chars.size || chars[stop] != '!') && @macro_names.includes?(word)" -- check_site_mutation word_bang_eq pooled m-word-bang-eq || exit 1
-prove_mutation 'a command literal calls no macro' "$REPO/src/compiler/semantic/share.iyi" \
-  '    return true if @macro_names.includes?("`") && (text.includes?("`") || text.includes?("%x"))' \
-  '    nil' -- check_site_mutation command_call pooled m-command-call || exit 1
-prove_mutation 'a command literal is written in backticks alone' "$REPO/src/compiler/semantic/share.iyi" \
-  '    return true if @macro_names.includes?("`") && (text.includes?("`") || text.includes?("%x"))' \
-  '    return true if @macro_names.includes?("`") && text.includes?("`")' -- check_site_mutation command_percent pooled m-command-percent || exit 1
-prove_mutation "a call hosted's normalizer builds by name calls no macro" "$REPO/src/compiler/semantic/share.iyi" \
-  '    return true if NORMALIZED_CALLS.any? { |name| @macro_names.includes?(name) }' \
-  '    nil' -- check_site_mutation normalized_raise pooled m-normalized || exit 1
-prove_mutation 'text glued to a splice is ASCII alone' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if index > 0 && Lexer.ident_part?(chars[index - 1])" \
-  "        return true if index > 0 && (chars[index - 1].ascii_alphanumeric? || chars[index - 1] == '_')" -- check_site_mutation ident_glue pooled m-ident-glue || exit 1
-prove_mutation 'text a splice is glued to is ASCII alone' "$REPO/src/compiler/semantic/share.iyi" \
-  "        return true if Lexer.ident_part?(after) || after == '?'" \
-  "        return true if after.ascii_alphanumeric? || after == '_' || after == '?'" -- check_site_mutation ident_after pooled m-ident-after || exit 1
-prove_mutation 'a macro variable never names a macro' "$REPO/src/compiler/semantic/share.iyi" \
-  '    return false if text.includes?("__temp_") && @macro_names.any? { |name| name.includes?("__temp_") }' \
-  '    nil' -- check_site_mutation temp_macro pooled m-temp-macro || exit 1
-prove_mutation 'a macro variable prints as written' "$REPO/src/compiler/semantic/share.iyi" \
-  '      sb << "__temp_"' '      node.to_s(sb)' -- check_site_mutation glue_macro_var pooled m-macro-var || exit 1
-prove_mutation 'a quoted name turned back into code reads as a type name' "$REPO/src/compiler/semantic/share.iyi" \
-  '    return kind[2, kind.size - 2] if name == "id" && kind.starts_with?("q:")' \
-  '    return "typename" if name == "id" && kind.starts_with?("q:")' -- check_site_mutation quoted_name pooled m-quoted-name || exit 1
-prove_mutation "a list's elements read as behind @" "$REPO/src/compiler/semantic/share.iyi" \
-  '    return printed_safe?(kind[5, kind.size - 5], false, "]") if kind.starts_with?("list:")' \
-  '    return printed_safe?(kind[5, kind.size - 5], true, "]") if kind.starts_with?("list:")' -- check_site_mutation list_bare pooled m-list-bare || exit 1
-prove_mutation 'a local reads as ending where its splice does' "$REPO/src/compiler/semantic/share.iyi" \
-  '      follow = index == parts.size - 1 ? after : after + "{{"' '      follow = after' -- check_site_mutation local_splice pooled m-local-splice || exit 1
-prove_mutation 'a local reads as a variable whatever follows' "$REPO/src/compiler/semantic/share.iyi" \
-  '    when "local"
-      local_follow?(follow)' '    when "local"
-      true' -- check_site_mutation own_local_block pooled m-own-local-block || exit 1
-prove_mutation 'a read off the allow-list gives names' "$REPO/src/compiler/semantic/share.iyi" \
-  '      "number"
-    else
-      nil' '      "number"
-    else
-      "list:typename"' -- check_site_mutation annotation_read pooled m-unlisted || exit 1
-prove_mutation 'a spelling bound over two reads takes the last' "$REPO/src/compiler/semantic/share.iyi" \
-  '        return false if bound.has_key?(name.strip) && bound[name.strip] != kind' '        nil' -- check_site_mutation rebound pooled m-rebound || exit 1
-prove_mutation 'a splice cut short by a `}}` reads as ending there' "$REPO/src/compiler/semantic/share.iyi" \
-  '    index == chars.size ? kind : nil' '    kind' -- check_site_mutation cut_splice pooled m-cut || exit 1
 prove_mutation 'what self cannot be read for is read as Share' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      if why = proof.uncertain
         return uncertain(why)
@@ -447,22 +345,56 @@ prove_mutation 'a class variable written in a proc literal reads as unwritten' "
     node.def.body.accept(self)' '    @in_proc += 1' -- check_site_mutation class_var_proc_write pooled m-cvar-proc || exit 1
 prove_mutation 'an is_a? its operand always passes is left to the value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '  return true if filtered.as(Type).full_name == ot.full_name' '  return nil if filtered.as(Type).full_name == ot.full_name' -- check_site_mutation isa_fold_class_var as-written m-isa-cvar || exit 1
-prove_mutation 'macro text calling a macro reads as write-free' "$REPO/src/compiler/semantic/share.iyi" \
-  '      return true if @macro_names.includes?(word)' '      nil' -- check_site_mutation macro_if_macro_call pooled m-text-macro || exit 1
-prove_mutation 'a shift assignment in macro text reads as write-free' "$REPO/src/compiler/semantic/share.iyi" \
-  "      next if (before == '<' || before == '>') && earlier != before" "      next if before == '<' || before == '>'" -- check_site_mutation shift_assign pooled m-text-shift || exit 1
-prove_mutation 'text spliced from a constant reads as write-free' "$REPO/src/compiler/semantic/share.iyi" \
-  '    return false unless spliced_from_type?(text)' '    return false unless true || spliced_from_type?(text)' -- check_site_mutation spliced_text pooled m-text-splice || exit 1
 prove_mutation 'a lib argument converted by to_unsafe reaches nothing' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      unsure("a lib call at #{node.location} converts an argument by its to_unsafe method, which the port does not type")' '      nil' -- check_site_mutation lib_to_unsafe pooled m-to-unsafe || exit 1
 prove_mutation 'a literal a defer node holds is an ordinary argument' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '        deferred = owner.as(MetaclassType).instance_type.to_s == "IyiDeferNode" && !@reach.prelude_at?(@home)' '        deferred = false' -- check_site_mutation defer_literal pooled m-defer || exit 1
 prove_mutation 'a def calling its own proc parameter reaches every literal of its type' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '    if name = own_param(node.obj)' '    if name = own_param(nil)' -- check_site_mutation own_param_call as-written m-param || exit 1
-prove_mutation 'macro code is never read as write-free' "$REPO/src/compiler/semantic/share.iyi" \
-  '    @unexpanded = true unless write_free_text?(macro_text(node))' '    @unexpanded = true' -- check_site_mutation struct_capture unproven m-macro || exit 1
 prove_mutation 'an is_a? its operand never passes is left to the value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '  return false if filtered.nil?' '  return nil if filtered.nil?' -- check_site_mutation isa_fold as-written m-isa || exit 1
+# Macro code is read as what it expands to on the type (share.iyi MutationScanner): its sites and the macros it calls,
+# and, where it needs more than the type (a `forall` variable it reads), in the instances the typer kept.
+prove_mutation 'a macro control site is not read' "$REPO/src/compiler/semantic/share.iyi" \
+  '  def read_site(node : ASTNode) : Nil
+' '  def read_site(node : ASTNode) : Nil
+    return
+' -- check_site_mutation for_constant pooled m-site-unread || exit 1
+prove_mutation 'a macro a call names is not read' "$REPO/src/compiler/semantic/share.iyi" \
+  '          read_call(the_macro, node, scope.as(ModuleType))' '          nil' -- check_site_mutation ivar_bare pooled m-call-unread || exit 1
+prove_mutation 'a macro called inside the text of a site is not read' "$REPO/src/compiler/semantic/share.iyi" \
+  '    @nesting += 1
+    result.accept(self)' '    @nesting += 1' -- check_site_mutation macro_if_macro_call pooled m-expansion-unread || exit 1
+prove_mutation 'the instances the typer kept are not read' "$REPO/src/compiler/semantic/share.iyi" \
+  '            if scanner.unexpanded
+' '            if false && scanner.unexpanded
+' -- check_site_mutation forall_write pooled m-no-instances || exit 1
+prove_mutation 'an instance a block was given to is read as kept by the type' "$REPO/src/compiler/semantic/share.iyi" \
+  '                next unless instance.kept_by_type' '                nil' -- check_site_mutation forall_block as-written m-kept || exit 1
+prove_mutation 'an instance of another type is read' "$REPO/src/compiler/semantic/share.iyi" \
+  '                next unless (self_type = instance.self_type) && self_type.devirtualize.object_id == type.object_id' '                next unless instance.self_type' -- check_site_mutation forall_other_type as-written m-other-type || exit 1
+prove_mutation 'a site the typer expanded is expanded again' "$REPO/src/compiler/semantic/share.iyi" \
+  '    if expanded = @expansions[node]?' '    if expanded = (false ? @expansions[node]? : nil)' -- check_site_mutation forall_nested pooled m-expansions || exit 1
+prove_mutation 'an expansion that failed with no variable to blame is read as expanded' "$REPO/src/compiler/semantic/share.iyi" \
+  '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    nil' -- check_site_mutation type_texts pooled m-unsure || exit 1
+prove_mutation 'an expansion that failed in a forall def is unsure' "$REPO/src/compiler/semantic/share.iyi" \
+  '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    @unsure = true' -- check_site_mutation forall_uncalled 'unproven:holds macro code' m-unsure-forall || exit 1
+prove_mutation 'a site names no def for @def' "$REPO/src/compiler/semantic/inline_macros.iyi" \
+  'normalizer.top_level_names, in_def)
+  first = report.sites.first
+  if f = report.failure
+    return f' 'normalizer.top_level_names)
+  first = report.sites.first
+  if f = report.failure
+    return f' -- check_site_mutation names_args 'unproven:holds macro code' m-site-def || exit 1
+prove_mutation 'a macro call names no def for @def' "$REPO/src/compiler/macros/engine.iyi" \
+  '    rep = report(a_macro, call, path_lookup, scope_name, facts, in_def)' '    rep = report(a_macro, call, path_lookup, scope_name, facts)' -- check_site_mutation names_call_args 'unproven:holds macro code' m-call-def || exit 1
+prove_mutation "an Arg's name is its inside spelling" "$REPO/src/compiler/macros/methods.iyi" \
+  '        return MacroId.new(arg_node.external_name)' '        return MacroId.new(arg_node.name)' -- check_site_mutation ext_arg_name pooled m-arg-name || exit 1
+prove_mutation "an Arg's internal_name is its outside spelling" "$REPO/src/compiler/macros/methods.iyi" \
+  '        return MacroId.new(arg_node.name)
+      when "default_value"' '        return MacroId.new(arg_node.external_name)
+      when "default_value"' -- check_site_mutation internal_arg_name as-written m-arg-internal || exit 1
 # The cleaned block's shapes (spawnshare_cleanup): a captured local assigned again (check_thread_capture_assigned_once),
 # an if the cleanup folds or keeps whole, and what a literal's expansion names.
 SP="$REPO/src/compiler/semantic/spawn_placement.iyi"

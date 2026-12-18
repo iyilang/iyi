@@ -2357,8 +2357,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_macro_interp_text does not run as hosted's"
     status=1
   fi
-  prove_mutation "a macro string's interpolation opener is written bare" "$REPO/src/compiler/macros/methods.iyi" \
-    "      elsif c == '#' && i + 1 < value.bytesize" "      elsif false && i + 1 < value.bytesize" -- \
+  prove_mutation "a macro string's interpolation opener is written bare" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '          @str << val.as(StringLiteral).value.inspect' \
+    '          @str << "\"" + val.as(StringLiteral).value + "\""' -- \
     closure_run_mutation_check pipeline_macro_interp_text || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_interp_text's run check needs a host that runs the programs it builds"

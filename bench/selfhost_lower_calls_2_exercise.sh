@@ -70,9 +70,12 @@ prove_mutation "a NoReturn def call is not followed by unreachable" "$REPO/src/c
 prove_mutation "a block argument is never stored at a yield" "$REPO/src/compiler/lower/block.iyi" \
   "        store_local(low, var.as(LowerVar), exp_types[i], exp_values[i])" "        low.last = low.last" -- lower_calls_check || status=1
 prove_mutation "a yield of an expression that never returns is lowered as a yield" "$REPO/src/compiler/lower/block.iyi" \
-  "  if node.exps.any? { |exp| low.analysed.type_of?(exp).is_a?(NoReturnType) }" "  if false" -- lower_calls_check || status=1
+  "  if node.exps.any? { |exp| low.analysed.type_of?(exp).is_a?(NoReturnType) }" "  if node.exps.any? { |exp| low.analysed.type_of?(exp).is_a?(NoReturnType) }
+    pending_visit_node(\"a yield of a never-returning expression\")
+  end
+  if false" -- lower_calls_check '^lower: visit\(a yield of a never-returning expression\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_yield_noreturn || status=1
 prove_mutation "a block argument of the NoReturn type gets no variable" "$REPO/src/compiler/lower/block.iyi" \
-  "  return if t.is_a?(NoReturnType)" "  pending_visit_node(\"a NoReturn local #{name}\") if t.is_a?(NoReturnType)" -- lower_calls_check || status=1
+  "  return if t.is_a?(NoReturnType)" "  pending_visit_node(\"a NoReturn local #{name}\") if t.is_a?(NoReturnType)" -- lower_calls_check '^lower: visit\(a NoReturn local v\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_yield_noreturn || status=1
 prove_mutation "a block call's value is merged as a non-final branch" "$REPO/src/compiler/lower/call.iyi" \
   "  phi.add(low, low.last, true)" "  phi.add(low, low.last, false)" -- lower_calls_check || status=1
 prove_mutation "a block call allocates an extra variable" "$REPO/src/compiler/lower/call.iyi" \

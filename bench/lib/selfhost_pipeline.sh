@@ -2014,39 +2014,6 @@ fi
 prove_mutation "a defer cleanup's read of a mutably closured variable is typed with every assignment" \
   "$REPO/src/compiler/semantic/closures.iyi" '    return if binding.cleanup_read' '    return if false' -- \
   refuses_with_mutation_check pipeline_closure_defer_flow_refused "$CLOSURE_ANY" || status=1
-# A yielded block that assigns from a variable it widens later in its body: the port types the body once per yield, so
-# the earlier read keeps the narrower type; pipeline_closure_block_stale_refused's `v0` stays refused by name.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_block_stale_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_block_stale_refused.iyi" > "$WORK/closure_block_stale.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_block_stale_refused"
-  cat "$WORK/closure_block_stale.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_block_stale_refused "$CLOSURE_ANY"; then
-  echo "  pipeline_closure_block_stale_refused built by hosted, refused by native: $CLOSURE_ANY"
-else
-  echo "  FAIL: the port did not refuse pipeline_closure_block_stale_refused"
-  status=1
-fi
-prove_mutation "a yielded block's write from a read it later widens takes the union" \
-  "$REPO/src/compiler/semantic/closures.iyi" '    return if stale.nil?' '    return' -- \
-  refuses_with_mutation_check pipeline_closure_block_stale_refused "$CLOSURE_ANY" || status=1
-# A yielded block that reads a variable and then widens it, in a program typed again for a closured variable: the
-# port's read keeps the narrower type (also without a closure, NEEDS.md), so such a program stays refused by name.
-YIELD_WIDEN="not ported: a yielded block reads variable 'v2' and then assigns it a wider type"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_yield_widen_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_yield_widen_refused.iyi" > "$WORK/closure_yield_widen.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_yield_widen_refused"
-  cat "$WORK/closure_yield_widen.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_yield_widen_refused "$YIELD_WIDEN"; then
-  echo "  pipeline_closure_yield_widen_refused built by hosted, refused by native: $YIELD_WIDEN"
-else
-  echo "  FAIL: the port did not refuse pipeline_closure_yield_widen_refused"
-  status=1
-fi
-prove_mutation "a program typed again for closured reads builds a yielded block that widens what it read" \
-  "$REPO/src/compiler/semantic/closures.iyi" '    unless ClosuredHints.active.empty?' '    if false' -- \
-  refuses_with_mutation_check pipeline_closure_yield_widen_refused "$YIELD_WIDEN" || status=1
 prove_mutation "a block's write marks a closured variable as a closure's write does" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      if mine.node.node_id != theirs.node.node_id' '      if true' -- \
@@ -2143,6 +2110,21 @@ closure_run_mutation_check() {
   cat "$WORK/$1.runcheck.mutant.err" >&2
   return "$rc"
 }
+# block_entry_run_mutation_check FIXTURE: as closure_run_mutation_check, where a mutant that refuses the program by name
+# ("not ported: a yielded block reads ...", the refusal the port gave before it typed a block with its exit types) is a
+# divergence as well.
+block_entry_run_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
+     grep -q 'not ported: ' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 'not ported: ' "$WORK/$1.runcheck.log" | cut -c1-160)"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
 # closure_panic_check TOOL: 0 when TOOL builds pipeline_closure_defer_panic for a target this host runs and it exits as
 # hosted's build does, with the same stdout (a panic's report names the executable and its addresses, so stderr is not
 # compared), 1 when it exits otherwise, 2 when either compiler fails.
@@ -2186,6 +2168,21 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_closure_declared does not run as hosted's"
     status=1
   fi
+  # A yielded block that reads a variable it widens later, and one that assigns it from a variable it widens later: hosted
+  # binds the block's entry variable to its exit variable (main_visitor.cr visit(Block)), so the port types the block
+  # again with the joined type at its start and the program, which the port refused by name before, runs as hosted's.
+  for fixture in pipeline_closure_block_stale pipeline_closure_yield_widen; do
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
+      echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $fixture does not run as hosted's"
+      status=1
+    fi
+    prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start ($fixture)" \
+      "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      "            revisit = true unless after == entry" "            revisit = false" -- \
+      block_entry_run_mutation_check "$fixture" || status=1
+  done
   prove_mutation "a declared local is no binding of its frame, so a proc's write to it makes a local of the proc's own" \
     "$REPO/src/compiler/semantic/closures.iyi" \
     $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \

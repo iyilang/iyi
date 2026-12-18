@@ -39,8 +39,8 @@
 # New with #321: bench/fixtures/syntax_type_list_line_breaks.iyi, whose union broken after `|` the port
 # writes with a space before the line break.
 bench/fixtures/expr_combined.iyi
-bench/fixtures/pipeline_closure_block_stale_refused.iyi
-bench/fixtures/pipeline_closure_yield_widen_refused.iyi
+bench/fixtures/pipeline_closure_block_stale.iyi
+bench/fixtures/pipeline_closure_yield_widen.iyi
 bench/fixtures/pipeline_std_tail.iyi
 bench/fixtures/pipeline_with_yield_scopes.iyi
 bench/fixtures/spawnshare_corpus.iyi

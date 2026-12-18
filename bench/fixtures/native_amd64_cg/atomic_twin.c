@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 int64_t c_race(void (*fn)(int64_t *, int64_t), int64_t start, int64_t n);
+void c_lost(int64_t (*fn)(int64_t *, int64_t), int64_t start, int64_t next, int64_t operand, int64_t *out);
 
 static int8_t g8 = -128;
 static int16_t g16 = 1000;
@@ -248,6 +249,26 @@ static int64_t n_tally_left(int64_t first, int64_t last) {
   return left;
 }
 
+/* The lost exchanges: a min or a max whose first exchange c_lost makes lose. */
+#define LOST_MINMAX(NAME, T, CMP)                                                                              \
+  static int64_t NAME(int64_t *cell, int64_t v) {                                                              \
+    T *p = (T *)cell;                                                                                          \
+    T w = (T)v;                                                                                                \
+    T old = __atomic_load_n(p, __ATOMIC_SEQ_CST);                                                              \
+    while (!__atomic_compare_exchange_n(p, &old, old CMP w ? old : w, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) { \
+    }                                                                                                          \
+    return (int64_t)old;                                                                                       \
+  }
+LOST_MINMAX(n_lost_max8, int8_t, >)
+LOST_MINMAX(n_lost_min8, int8_t, <)
+LOST_MINMAX(n_lost_max16, int16_t, >)
+LOST_MINMAX(n_lost_min16, int16_t, <)
+static void n_lost(int64_t (*fn)(int64_t *, int64_t), int64_t start, int64_t next, int64_t v) {
+  int64_t out[3];
+  c_lost(fn, start, next, v, out);
+  printf("%ld\n%ld\n%ld\n", out[0], out[1], out[2]);
+}
+
 /* A compare-and-exchange of a flag, won and then lost. */
 static _Bool flag = 1;
 static int64_t n_flag(void) {
@@ -272,6 +293,10 @@ int main(void) {
   printf("%ld\n", c_race(n_race_loop, 7, 50001));
   printf("%ld\n", n_tally_left(7, (int8_t)c_race(n_race_minmax8, 7, 200000)));
   printf("%ld\n", n_tally_left(7, (int16_t)c_race(n_race_minmax16, 7, 200000)));
+  n_lost(n_lost_max8, -1, 5, 3);
+  n_lost(n_lost_min8, 5, -1, 3);
+  n_lost(n_lost_max16, -1, 5, 3);
+  n_lost(n_lost_min16, 5, -1, 3);
   printf("%ld\n", n_flag());
   return 0;
 }

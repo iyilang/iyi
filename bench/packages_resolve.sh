@@ -1010,7 +1010,7 @@ diff -u twice-doc.txt mods-doc.txt > mods-diff.txt 2>&1 || {
 # private files, tests, lib and nested packages do not belong to the array.
 step "iyi doc --json lists the package's artifact APIs in path order"
 mkdir -p "doc package/extra" "doc package/lib" "doc package/other"
-printf 'module example.test/user/docpkg\r\n' > "doc package/iyi.mod"
+printf 'module example.test/user/docpkg\r\nkind application\r\n' > "doc package/iyi.mod"
 printf 'module first\n\n# The first answer.\npub def answer : Int32\n  42\nend\n' > "doc package/first.iyi"
 printf 'module a0\n\n# The zero answer.\npub def answer : Int32\n  0\nend\n' > "doc package/a0.iyi"
 printf 'module extra/second\n\n# The second answer.\npub def answer : Int32\n  7\nend\n' > "doc package/extra/second.iyi"
@@ -1035,12 +1035,12 @@ diff -u package-doc.json package-doc-flag-last.json > package-doc-flag-diff.txt 
   echo "the position of --json changed the output:"; cat package-doc-flag-diff.txt; exit 1; }
 # A CRLF manifest and an LF manifest name the same package. The output's
 # own line ending must remain LF on every host.
-printf 'module example.test/user/docpkg\n' > "doc package/iyi.mod"
+printf 'module example.test/user/docpkg\nkind application\n' > "doc package/iyi.mod"
 "$IYI" doc --json "$WORK/doc package" > package-doc-lf.json 2> package-doc-lf.err || {
   echo "documentation with an LF manifest failed:"; cat package-doc-lf.err; exit 1; }
 diff -u package-doc.json package-doc-lf.json > package-doc-line-diff.txt || {
   echo "manifest line endings changed the output:"; cat package-doc-line-diff.txt; exit 1; }
-printf 'module example.test/user/docpkg\r\n' > "doc package/iyi.mod"
+printf 'module example.test/user/docpkg\r\nkind application\r\n' > "doc package/iyi.mod"
 
 # Windows paths include a drive and may be given with native backslashes.
 # POSIX hosts instead exercise a symlink to the package, including macOS's
@@ -1081,8 +1081,9 @@ def read(path):
 raw = pathlib.Path(sys.argv[1]).read_bytes()
 assert raw.endswith(b"\n") and b"\r" not in raw, "JSON must use LF, not CRLF"
 data = json.loads(raw)
-assert set(data) == {"package", "compiler", "modules"}, "package schema changed"
+assert set(data) == {"package", "kind", "compiler", "modules"}, "package schema changed"
 assert data["package"] == "example.test/user/docpkg"
+assert data["kind"] == "application"
 assert isinstance(data["compiler"], str) and data["compiler"]
 modules = data["modules"]
 names = [entry["module"] for entry in modules]

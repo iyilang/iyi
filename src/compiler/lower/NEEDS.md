@@ -414,14 +414,19 @@ compiling the program again (`ClosuredHints`, `Compiler#compile`). Still open:
   surfaced from the closured settle passes, which drop a dead branch's. Refusing every such read by name was tried: 11 of
   1,583 fuzz programs hosted builds (the branch asks nothing the union cannot do) became refused.
 - A `defer` cleanup that writes a variable of the scope after an `if`, `while` or `typeof` (an array or hash literal with
-  elements and no `of` expands to one) is refused by name unless nothing follows the `defer` in its def
-  (`pipeline_closure_defer_swap_refused`, `_if_refused`): hosted keeps the cleanup's writes in the flow after the `defer`
+  elements and no `of` expands to one) loses the write in hosted's flow after the `defer`, unless nothing follows the
+  `defer` in its def (`pipeline_closure_defer_swap_refused`, `_if_refused`): hosted keeps the cleanup's writes in that flow
   from the variables hash it began with, which those constructs replace, so it types the later reads without the write
-  (`v0.to_s` of an Array printed `false`). This predates the closured work (`puts typeof(w); v0 = 2` in a block's cleanup).
-- A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold is
-  refused by name unless nothing follows the `defer` in its def (`pipeline_closure_defer_block_write_refused`): hosted keeps
-  the body's variable there and types the read without the write (`typeof(v)` prints Float64 for a Nil), the port built what
-  it typed the same way, and where the value is used trapped where hosted faulted (a different signal).
+  (`v0.to_s` of an Array printed `false`). The port refuses it by name where that flow is READ afterwards (a read of the
+  variable in the def's own flow; a cleanup typed later runs on its handler's variables, so reads inside cleanups, and no
+  read at all, build as hosted's: `pipeline_closure_defer_swap_unread`), and at the `defer` itself when it is in a loop,
+  whose head is typed again from the flow its body ends with (`_swap_loop_refused`). A read stays refused after a
+  later write of the variable (not told apart), and a read before the `defer` in a block yielded repeatedly. This predates
+  the closured work (`puts typeof(w); v0 = 2` in a block's cleanup).
+- A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold: the
+  same, refused where the flow is read (`pipeline_closure_defer_block_write_refused`): hosted keeps the body's variable
+  there and types the read without the write (`typeof(v)` prints Float64 for a Nil), the port built what it typed the same
+  way, and where the value is used trapped where hosted faulted (a different signal).
 - A def compiled for two argument lists shares one union across its instances, so one whose instances assign
   different types is refused (`f(1)`, `f(1.5)`); key the union by instance.
 - A read in a user `yield` block typed before a write later in the same block widens the variable gets the narrow

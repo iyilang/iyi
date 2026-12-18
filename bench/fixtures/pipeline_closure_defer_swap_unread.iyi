@@ -1,0 +1,60 @@
+# A `defer` cleanup whose write hosted drops from the flow after the `defer` (an `if`, a `while`, a `typeof` or an array
+# literal in the cleanup before the write, or a block the cleanup runs that writes a type the flow lacks), where nothing
+# reads the variable from that flow afterwards: a cleanup typed later runs on its own handler's variables, so hosted's
+# loss shows nowhere and the program builds and prints as hosted's does. (pipeline_closure_defer_swap_refused and
+# _block_write_refused read the variable after the `defer`, and are refused.)
+def later_cleanup_reads
+  v = 2.5
+  defer puts v.inspect
+  [1].each do |_i|
+    defer v = [1]
+  end
+end
+
+def later_cleanup_typeof
+  v = true
+  [1].each do |_i|
+    defer v = [1]
+  end
+  defer puts typeof(v)
+  pr = -> { v = [1] }
+  pr.call
+end
+
+def if_before_write(flag : Bool)
+  v = true
+  [1].each do |_i|
+    defer begin
+      if flag
+        puts 1
+      end
+      v = 2
+    end
+  end
+  puts 3
+end
+
+def block_in_cleanup
+  v = 2.5
+  [1].each do |_i|
+    defer [2].each { |_j| v = nil }
+  end
+  puts 4
+end
+
+# Another variable is read after the `defer`, not the one the cleanup wrote.
+def other_variable_read
+  v = true
+  w = 5
+  [1].each do |_i|
+    defer v = [1]
+  end
+  puts w
+end
+
+later_cleanup_reads
+later_cleanup_typeof
+if_before_write(true)
+if_before_write(false)
+block_in_cleanup
+other_variable_read

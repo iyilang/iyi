@@ -2437,6 +2437,62 @@ prove_mutation "a cleanup nothing follows in its def is refused too" \
   '      unless tail_handler?(node)' '      if true' -- \
   builds_mutation_check pipeline_closure_defer_swap "$CLOSURE_SWAP" || status=1
 
+# The loss is refused where the flow after the `defer` is read, not at the `defer`: pipeline_closure_defer_swap_unread
+# (a cleanup typed later reads the variable on its handler's own flow, a block a cleanup runs writes a type nothing reads,
+# another variable is read) builds and runs as hosted's does. A `defer` in a loop is refused at once
+# (pipeline_closure_defer_swap_loop_refused: the loop head reads the flow its body ended with, hosted prints Bool twice).
+if "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_swap_unread.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_swap_unread.iyi" > "$WORK/closure_defer_swap_unread.hosted" 2>&1 &&
+   "$WORK_NATIVE/pipeline_closure_defer_swap_unread.hosted$EXE" > "$WORK/closure_defer_swap_unread.hosted.out" 2>&1 &&
+   [ "$(cat "$WORK/closure_defer_swap_unread.hosted.out")" = "$(printf '[1]\n(Array(Int32) | Bool)\n1\n3\n3\n4\n5')" ]; then
+  if port_builds_fixture "$WORK/tool$EXE" pipeline_closure_defer_swap_unread "$CLOSURE_SWAP"; then
+    echo "  pipeline_closure_defer_swap_unread built by native"
+    if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+      if "$WORK/pipeline_closure_defer_swap_unread.built$EXE" > "$WORK/closure_defer_swap_unread.run.out" 2>&1 &&
+         cmp -s "$WORK/closure_defer_swap_unread.hosted.out" "$WORK/closure_defer_swap_unread.run.out"; then
+        echo "  pipeline_closure_defer_swap_unread runs as hosted's does"
+      else
+        echo "  FAIL: pipeline_closure_defer_swap_unread output differs from hosted's"
+        status=1
+      fi
+    fi
+  else
+    echo "  FAIL: the port did not build pipeline_closure_defer_swap_unread"
+    status=1
+  fi
+else
+  echo "  FAIL: hosted did not build and print pipeline_closure_defer_swap_unread as expected"
+  cat "$WORK/closure_defer_swap_unread.hosted" "$WORK/closure_defer_swap_unread.hosted.out"
+  status=1
+fi
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_swap_loop_refused.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_swap_loop_refused.iyi" > "$WORK/closure_defer_swap_loop.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_closure_defer_swap_loop_refused"
+  cat "$WORK/closure_defer_swap_loop.hosted"
+  status=1
+elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_swap_loop_refused "$CLOSURE_SWAP"; then
+  echo "  pipeline_closure_defer_swap_loop_refused built by hosted, refused by native: $CLOSURE_SWAP"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_defer_swap_loop_refused"
+  status=1
+fi
+prove_mutation "a lost write is refused at the defer, whether the flow after it is read or not" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if @while_depth > 0\n      refuse(node, message)\n    elsif' $'    if true\n      refuse(node, message)\n    elsif' -- \
+  builds_mutation_check pipeline_closure_defer_swap_unread "$CLOSURE_SWAP" || status=1
+prove_mutation "a lost write in a loop is left to the reads of the flow after the defer" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if @while_depth > 0\n      refuse(node, message)\n    elsif' $'    if false\n      refuse(node, message)\n    elsif' -- \
+  refuses_with_mutation_check pipeline_closure_defer_swap_loop_refused "$CLOSURE_SWAP" || status=1
+prove_mutation "a read of the flow after a defer meets no lost write" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if !@handler_inside_ensure && (lost = @stale_flow_writes[node.name]?)' '      if false && (lost = @stale_flow_writes[node.name]?)' -- \
+  refuses_with_mutation_check pipeline_closure_defer_swap_refused "$CLOSURE_SWAP" || status=1
+prove_mutation "a cleanup's read of its own handler's variable meets a lost write" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if !@handler_inside_ensure && (lost = @stale_flow_writes[node.name]?)' '      if (lost = @stale_flow_writes[node.name]?)' -- \
+  builds_mutation_check pipeline_closure_defer_swap_unread "$CLOSURE_SWAP" || status=1
+
 # A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold: hosted
 # keeps the body's variable there (pipeline_closure_defer_block_write_refused prints Float64 for a Nil), the port refuses it
 # by name; pipeline_closure_defer_later_write's block_in_cleanup, whose write the flow holds, is built.

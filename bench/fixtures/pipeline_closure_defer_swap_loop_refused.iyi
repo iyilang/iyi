@@ -1,0 +1,17 @@
+# The same loss in a loop: the `defer` in the block, in a `while`, writes `v` after an array literal, which hosted drops
+# from the flow after the `defer`. Nothing reads `v` after the `defer` in the text, but the next turn of the loop reads
+# it at the loop head, from the flow the body ended with: hosted types `typeof(v)` there Bool where the second turn holds
+# the Array (it prints `Bool` twice), and the port refuses it by name, since a loop's head is typed again from its end.
+def f
+  v = true
+  i = 0
+  while i < 2
+    puts typeof(v)
+    [1].each do |_j|
+      defer v = [1]
+    end
+    i += 1
+  end
+end
+
+f

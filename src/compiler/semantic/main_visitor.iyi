@@ -422,6 +422,10 @@ pub class BlockOwner
   getter untyped_locals : Hash(String, String)?
   # The with_scope of the visitor the block is written in (hosted `block_visitor.with_scope = node.scope || with_scope`).
   property with_scope : Type? = nil
+  # The loops of its writer's def the block is written in (MainVisitor#while_depth).
+  property while_depth : Int32 = 0
+  # The variables whose flow after a `defer` hosted types differently, of its writer's def (MainVisitor#stale_flow_writes).
+  property stale_flow_writes : Hash(String, StaleFlowWrite) = Hash(String, StaleFlowWrite).new
   # The literal the block is written in, and that literal's enclosing def (MainVisitor#literal_def, #literal_enclosing).
   property literal_def : Def? = nil
   property literal_enclosing : Def? = nil
@@ -923,6 +927,14 @@ pub class MainVisitor < TypeNodeHost
   # writes set (CleanupSwap).
   property cleanup_swaps : Hash(UInt64, CleanupSwap) = Hash(UInt64, CleanupSwap).new
   property tail_handlers : Hash(UInt64, Set(UInt64)) = Hash(UInt64, Set(UInt64)).new
+  # The variables whose flow after a `defer` hosted types differently from the port (hosted_drops_cleanup_write,
+  # hosted_cleanup_block_write), by name, with the refusal a read of that flow meets. A cleanup types its reads on the
+  # variables its handler began with, so it reads that flow only when its handler was entered after the loss
+  # (cleanup_stale_mark); a variable nothing reads after the `defer` is built as hosted builds it. The loops being
+  # typed: a loop types its head again from the flow its body ends with.
+  property stale_flow_writes : Hash(String, StaleFlowWrite) = Hash(String, StaleFlowWrite).new
+  property cleanup_stale_mark : Int32 = 0
+  property while_depth : Int32 = 0
   # The branches of the `if`s being typed in this def, innermost last (RebindFrame).
   property rebind_frames : Array(RebindFrame) = [] of RebindFrame
   property handler_inside_ensure : Bool = false
@@ -992,8 +1004,18 @@ pub class MainVisitor < TypeNodeHost
       actual = after_cleanup[name]?
       expected = swapped.includes?(name) ? held[name]? : after_body[name]?
       next if actual.nil? || expected.nil? || expected == actual
-      refuse(node, "variable '#{name}' is written in a defer cleanup after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: it holds #{expected.full_name} there, the port #{actual.full_name}")
-      return nil
+      lose_flow_write(node, name, "not ported: variable '#{name}' is written in a defer cleanup after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: it holds #{expected.full_name} there, the port #{actual.full_name}")
+    end
+    nil
+  end
+
+  # The flow after a `defer` holds *name* as hosted does not type it. Refused where that flow is read (visit(Var)): at
+  # once when the `defer` is in a loop, whose head is typed again from the flow its body ends with.
+  def lose_flow_write(node : ASTNode, name : String, message : String) : Nil
+    if @while_depth > 0
+      refuse(node, message)
+    elsif !@stale_flow_writes.has_key?(name)
+      @stale_flow_writes[name] = StaleFlowWrite.new(message, @stale_flow_writes.size + 1)
     end
     nil
   end
@@ -1007,8 +1029,7 @@ pub class MainVisitor < TypeNodeHost
       next unless before_body.has_key?(name)
       flow = after_body[name]?
       next if flow.nil? || @program.type_merge(flow, type) == flow
-      refuse(node, "variable '#{name}' is written by a block a defer cleanup runs, as #{type.full_name}, which hosted leaves out of the flow after the `defer`: it holds #{flow.full_name} there, so a read of it there is a misread")
-      return nil
+      lose_flow_write(node, name, "not ported: variable '#{name}' is written by a block a defer cleanup runs, as #{type.full_name}, which hosted leaves out of the flow after the `defer`: it holds #{flow.full_name} there, so a read of it there is a misread")
     end
     nil
   end
@@ -2848,6 +2869,11 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     if t = @vars[node.name]?
+      # A read of the flow after a `defer` that hosted types other than the port (lose_flow_write), or by a cleanup whose
+      # handler began after the loss.
+      if (lost = @stale_flow_writes[node.name]?) && (!@handler_inside_ensure || lost.seq <= @cleanup_stale_mark)
+        return refuse(node, lost.message)
+      end
       # Hosted binds a read of a mutably closured variable to its MetaVar (check_mutably_closured): it, and the entry
       # it reads, hold every value the variable is assigned (ClosuredHints).
       if closured = closured_read(node, t)
@@ -4549,6 +4575,7 @@ pub class MainVisitor < TypeNodeHost
 
     before_body = @vars.dup
     handler_vars = @vars.dup
+    entry_stale = @stale_flow_writes.size
     @handler_vars << handler_vars
     node.body.accept(self)
     after_body = @vars.dup
@@ -4584,7 +4611,10 @@ pub class MainVisitor < TypeNodeHost
       @handler_inside_ensure = true
       @handler_inside_defer = @handler_inside_defer || node.iyi_defer?
       @handler_direct_exit = true
+      old_cleanup_stale_mark = @cleanup_stale_mark
+      @cleanup_stale_mark = entry_stale
       cleanup.accept(self)
+      @cleanup_stale_mark = old_cleanup_stale_mark
       @handler_inside_ensure = old_handler_inside_ensure
       @handler_inside_defer = old_handler_inside_defer
       @handler_direct_exit = old_handler_direct_exit
@@ -5061,7 +5091,9 @@ pub class MainVisitor < TypeNodeHost
       @jump_whiles << node
       old_handler_direct_exit = @handler_direct_exit
       @handler_direct_exit = false
+      @while_depth += 1
       node.body.accept(self)
+      @while_depth -= 1
       @jump_whiles.pop
       @handler_direct_exit = old_handler_direct_exit
       body_vars = @vars
@@ -5542,6 +5574,12 @@ pub class MainVisitor < TypeNodeHost
     # The caller's block is typed apart from the callee's flow: its rebinds are not the callee's branches'.
     saved_rebind_frames = @rebind_frames
     @rebind_frames = [] of RebindFrame
+    # The loops it is written in, not those of the def that yields it.
+    saved_block_while_depth = @while_depth
+    saved_block_stale = @stale_flow_writes
+    written_in = @block_owners[blk]?
+    @while_depth = written_in ? written_in.while_depth : 0
+    @stale_flow_writes = written_in.stale_flow_writes if written_in
     blk.body.accept(self)
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
@@ -5565,6 +5603,8 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     @block_may_repeat = saved_block_may_repeat
+    @while_depth = saved_block_while_depth
+    @stale_flow_writes = saved_block_stale
     @rebind_frames = saved_rebind_frames
     @literal_def = saved_literal_def
     @literal_enclosing = saved_literal_enclosing
@@ -8197,7 +8237,14 @@ pub class MainVisitor < TypeNodeHost
                 # (main_visitor.cr visit(ProcLiteral)): a with ... yield block around it lends it no scope.
                 saved_captured_with_scope = @with_scope
                 @with_scope = nil
+                saved_captured_while_depth = @while_depth
+                saved_captured_stale = @stale_flow_writes
+                written_in = @block_owners[blk]?
+                @while_depth = written_in ? written_in.while_depth : 0
+                @stale_flow_writes = written_in.stale_flow_writes if written_in
                 blk.body.accept(self)
+                @while_depth = saved_captured_while_depth
+                @stale_flow_writes = saved_captured_stale
                 @with_scope = saved_captured_with_scope
                 @literal_def = saved_literal_def
                 @literal_enclosing = saved_literal_enclosing
@@ -8383,9 +8430,13 @@ pub class MainVisitor < TypeNodeHost
     old_handler_vars = @handler_vars
     old_handler_writes = @handler_writes
     old_rebind_frames = @rebind_frames
+    old_stale_flow_writes = @stale_flow_writes
+    old_while_depth = @while_depth
     @handler_vars = [] of Hash(String, Type)
     @handler_writes = [] of Set(String)
     @rebind_frames = [] of RebindFrame
+    @stale_flow_writes = Hash(String, StaleFlowWrite).new
+    @while_depth = 0
     old_handler_inside_ensure = @handler_inside_ensure
     old_handler_inside_defer = @handler_inside_defer
     old_handler_direct_exit = @handler_direct_exit
@@ -8460,6 +8511,8 @@ pub class MainVisitor < TypeNodeHost
         writer_owner.literal_def = @literal_def
         writer_owner.literal_enclosing = @literal_enclosing
         writer_owner.with_scope = old_with_scope
+        writer_owner.while_depth = old_while_depth
+        writer_owner.stale_flow_writes = old_stale_flow_writes
         @block_owners[blk] = writer_owner
       end
     end
@@ -8966,6 +9019,8 @@ pub class MainVisitor < TypeNodeHost
     @handler_vars = old_handler_vars
     @handler_writes = old_handler_writes
     @rebind_frames = old_rebind_frames
+    @stale_flow_writes = old_stale_flow_writes
+    @while_depth = old_while_depth
     @handler_inside_ensure = old_handler_inside_ensure
     @handler_inside_defer = old_handler_inside_defer
     @handler_direct_exit = old_handler_direct_exit
@@ -12170,6 +12225,7 @@ pub class MainVisitor < TypeNodeHost
     declared = proc_literal_return(def_node)
     body = def_node.body
     inner = sub_visitor(fun_vars).as(MainVisitor)
+    inner.stale_flow_writes = @stale_flow_writes.dup
     # Hosted types the body with `@meta_vars.dup`: a captured local keeps its written type.
     proc_declared = @var_declared.dup
     @var_owners.each do |name, owner|
@@ -12890,6 +12946,16 @@ private class IntegerLiteralCollector < Visitor
   def visit(node : NumberLiteral) : Bool
     @found << node if node.kind.signed? || node.kind.unsigned?
     false
+  end
+end
+
+# A variable whose flow after a `defer` hosted types other than the port does (MainVisitor#stale_flow_writes): the refusal
+# a read of it meets, and the number of losses noted when it was (a cleanup's handler entered after it reads it).
+class StaleFlowWrite
+  getter message : String
+  getter seq : Int32
+
+  def initialize(@message : String, @seq : Int32)
   end
 end
 

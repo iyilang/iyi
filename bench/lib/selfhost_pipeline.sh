@@ -3470,6 +3470,7 @@ IVAR_GUESS_ROWS=(
   "pipeline_ivar_if_first_refused:instance variable '@v' of K must be Int32, not Nil"
   "pipeline_ivar_while_first_refused:instance variable '@v' of K must be String, not Nil"
   "pipeline_ivar_proc_first_refused:instance variable '@v' of K must be Int32, not Nil"
+  "pipeline_ivar_and_first_refused:instance variable '@v' of K must be Int32, not Nil"
 )
 for row in "${IVAR_GUESS_ROWS[@]}"; do
   stem=${row%%:*} text=${row#*:}
@@ -3516,6 +3517,10 @@ prove_mutation "an instance variable written only in a branch of its initialize 
   '    return ivar_branch_unassigned?(visitor, branch.then, name) || ivar_branch_unassigned?(visitor, branch.else, name)' \
   '    return false' -- \
   ivar_guess_refusals "pipeline_ivar_if_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+prove_mutation "an instance variable written only in the right operand of && takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return !ivar_scan_exits?(visitor, right, name)' \
+  '    return false' -- \
+  ivar_guess_refusals "pipeline_ivar_and_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
 prove_mutation "an instance variable written only in a loop of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return !ivar_scan_found?(visitor, cond, name) && !cond.is_a?(BoolLiteral)' \
   '    return false' -- \
@@ -3532,6 +3537,22 @@ else
   echo "  FAIL: the port did not build pipeline_ivar_flow_accepted"
   status=1
 fi
+# A variable assigned a proc literal that holds `self` is nilable to hosted, and takes no refusal.
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_self_met_accepted.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_ivar_self_met_accepted.iyi" > "$WORK/pipeline_ivar_self_met_accepted.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_ivar_self_met_accepted"
+  cat "$WORK/pipeline_ivar_self_met_accepted.hosted"
+  status=1
+elif port_builds_fixture "$WORK/tool$EXE" pipeline_ivar_self_met_accepted "must be K, not Nil"; then
+  echo "  pipeline_ivar_self_met_accepted built by hosted and native"
+else
+  echo "  FAIL: the port did not build pipeline_ivar_self_met_accepted"
+  status=1
+fi
+prove_mutation "a variable assigned after hosted met self in the initialize takes a refusal" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil if self_met_before?(d.body, assign)' \
+  '    nil' -- \
+  builds_mutation_check pipeline_ivar_self_met_accepted "must be K, not Nil" || status=1
 prove_mutation "a sequence of an initialize leaves a variable unassigned when one statement does" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return node.as(Expressions).expressions.all? { |child| ivar_path_unassigned?(visitor, child, name) }' \
   '    return node.as(Expressions).expressions.any? { |child| ivar_path_unassigned?(visitor, child, name) }' -- \

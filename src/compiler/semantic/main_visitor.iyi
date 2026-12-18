@@ -3401,7 +3401,7 @@ pub class MainVisitor < TypeNodeHost
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{mod_type.full_name}")
         end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
-          if message = block_first_ivar_assign?(ivar_node, ivar, mod_type.full_name)
+          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)
             return refuse(node, message)
           end
           val_type = assign_autocast(node.value, val_type, ivar.type)
@@ -3424,7 +3424,7 @@ pub class MainVisitor < TypeNodeHost
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{gen_type.full_name}")
         end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
-          if message = block_first_ivar_assign?(ivar_node, ivar, gen_type.full_name)
+          if message = block_first_ivar_assign?(node, ivar_node, ivar, gen_type.full_name)
             return refuse(node, message)
           end
           val_type = assign_autocast(node.value, val_type, ivar.type)
@@ -3540,7 +3540,7 @@ pub class MainVisitor < TypeNodeHost
   # flow reaches, when it is written in a block, takes the variable as read before it is initialized and binds Nil to
   # it, which a variable whose type has no Nil and no initializer refuses: `must be Int32, not Nil`. The refusal's text,
   # or nil. Notes the assignment in what the `initialize` has assigned.
-  def block_first_ivar_assign?(ivar_node : InstanceVar, ivar : MetaTypeVar, owner_name : String) : String?
+  def block_first_ivar_assign?(assign : Assign, ivar_node : InstanceVar, ivar : MetaTypeVar, owner_name : String) : String?
     d = @literal_def.nil? ? @current_def : @literal_enclosing
     return nil if d.nil? || d.name != "initialize" || !d.receiver.nil?
     assigned = @initialize_assigned[d.object_id]?
@@ -3548,6 +3548,9 @@ pub class MainVisitor < TypeNodeHost
     first = !assigned.includes?(ivar_node.name)
     assigned.add(ivar_node.name)
     return nil unless first
+    # Hosted's guess visitor leaves a variable out of what an initialize assigns once it has met `self` there
+    # (add_to_initialize_info, @found_self): the variable is nilable then, and Nil is no refusal.
+    return nil if self_met_before?(d.body, assign)
     if @jump_block.nil? && @literal_def.nil?
       # Written in the body itself: the assignment binds Nil at the end of the flow when a path misses it.
       return nil unless ivar_path_unassigned?(self, d.body, ivar_node.name)
@@ -13343,6 +13346,62 @@ class IvarAssignScan < Visitor
   end
 end
 
+# Whether a statement holds `self` anywhere (hosted HasSelfVisitor).
+class SelfIn < Visitor
+  getter found : Bool
+
+  def initialize
+    @found = false
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    @found = true if node.is_a?(Self) || (node.is_a?(Var) && node.as(Var).name == "self")
+    !@found
+  end
+end
+
+# Whether hosted's guess visitor has met `self` when it reaches `assign` in the body of an initialize (type_guess_visitor.cr
+# @found_self): a `self` it visited before, or one anywhere in the value of an assignment it processed, `assign`'s own
+# included, when that value is not a variable alone (check_has_self).
+class SelfMetScan < Visitor
+  getter met : Bool
+
+  def initialize(@assign : Assign)
+    @met = false
+    @done = false
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if @done
+    if node.is_a?(ProcLiteral)
+      # The guess visitor reads a proc literal's body (visit(ProcLiteral)); its Def is not a def of the class.
+      node.as(ProcLiteral).def.body.accept(self)
+      return false
+    end
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    if node.is_a?(Assign)
+      value = node.as(Assign).value
+      unless value.is_a?(Var) || value.is_a?(Self)
+        finder = SelfIn.new
+        value.accept(finder)
+        @met = true if finder.found
+      end
+      if node.object_id == @assign.object_id
+        @done = true
+        return false
+      end
+    end
+    @met = true if node.is_a?(Self) || (node.is_a?(Var) && node.as(Var).name == "self")
+    true
+  end
+end
+
+def self_met_before?(body : ASTNode, assign : Assign) : Bool
+  scan = SelfMetScan.new(assign)
+  body.accept(scan)
+  scan.met
+end
+
 # Whether a path through `node` that completes leaves the instance variable `name` unassigned, as hosted's flow of an
 # initialize sees it (main_visitor.cr `@vars` merged at each `if`, `unless`, `case` and `while`, a variable written
 # in some branches only is nil_if_read): the other branch of an `if`, a `while` whose condition is false at first, a
@@ -13355,13 +13414,20 @@ def ivar_path_unassigned?(visitor : MainVisitor, node : ASTNode, name : String) 
   end
   if node.is_a?(If)
     branch = node.as(If)
-    return false if ivar_scan_found?(visitor, branch.cond, name) || branch.cond.is_a?(BoolLiteral)
+    return false if ivar_scan_found?(visitor, branch.cond, name)
     return ivar_branch_unassigned?(visitor, branch.then, name) || ivar_branch_unassigned?(visitor, branch.else, name)
   end
   if node.is_a?(Unless)
     branch = node.as(Unless)
-    return false if ivar_scan_found?(visitor, branch.cond, name) || branch.cond.is_a?(BoolLiteral)
+    return false if ivar_scan_found?(visitor, branch.cond, name)
     return ivar_branch_unassigned?(visitor, branch.then, name) || ivar_branch_unassigned?(visitor, branch.else, name)
+  end
+  if node.is_a?(And) || node.is_a?(Or)
+    # `a && (@v = 1)`: the right operand runs on one path only.
+    left = node.is_a?(And) ? node.as(And).left : node.as(Or).left
+    right = node.is_a?(And) ? node.as(And).right : node.as(Or).right
+    return false if ivar_scan_found?(visitor, left, name)
+    return !ivar_scan_exits?(visitor, right, name)
   end
   if node.is_a?(While) || node.is_a?(Until)
     cond = node.is_a?(While) ? node.as(While).cond : node.as(Until).cond
@@ -13410,6 +13476,12 @@ def ivar_scan_found?(visitor : MainVisitor, node : ASTNode, name : String) : Boo
   scan = IvarAssignScan.new(visitor, name)
   node.accept(scan)
   scan.found
+end
+
+def ivar_scan_exits?(visitor : MainVisitor, node : ASTNode, name : String) : Bool
+  scan = IvarAssignScan.new(visitor, name)
+  node.accept(scan)
+  scan.exits
 end
 
 # Whether a declared type contains a `typeof`, whose type only typing its expressions gives. The walk does

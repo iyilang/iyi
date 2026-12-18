@@ -27,7 +27,9 @@ show("#{arr.map { |e| "#{e}" }}")
 show("#{(x; y)}")
 show("#{->(a : Int32) { a }.call(1)}")
 show(arr.map { |e| e })
-show(arr.map do |e| e end)
+show(arr.map do |e|
+  e
+end)
 show(arr.map do |e|
   e
   e
@@ -40,7 +42,7 @@ end)
 show(arr.each { })
 show((x; y))
 show((x
-  y))
+y))
 show(begin
   x
   y
@@ -91,11 +93,13 @@ show(arr.each do |e|
   end
 end)
 show("#{begin
-  x
-  y
-end}")
+          x
+          y
+        end}")
 size("#{arr.map { |e| "#{e}" }}")
 size("#{(x; y)}")
 pieces("a#{x}b")
 pieces("#{x}#{y}")
-echo("#{arr.map do |e| e end}")
+echo("#{arr.map do |e|
+          e
+        end}")

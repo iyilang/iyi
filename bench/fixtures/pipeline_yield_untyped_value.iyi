@@ -4,47 +4,47 @@
 # (pipeline_yield_too_many_block_params_broken). The block is typed by the yields that have types: a yield of an untyped
 # value after a live one must not type it again (`late`: the live `yield 1, 2` once ran a block whose parameters the
 # dead yield had left untyped, and the program died). Hosted prints 1, 1, 0, 0, 0, 0, 0, 1 and 1.
-def narrowed(x : Int32)
+def narrowed(x : Int32, &)
   if x.is_a?(String)
     yield x
   end
   yield 1, 2
 end
 
-def unreached(x : Int32)
+def unreached(x : Int32, &)
   unless x.is_a?(Int32)
     yield x
   end
   yield 1, 2
 end
 
-def only(x : Int32)
+def only(x : Int32, &)
   if x.is_a?(String)
     yield x, x
   end
   0
 end
 
-def splat(x : Int32)
+def splat(x : Int32, &)
   if x.is_a?(String)
     yield x
   end
   0
 end
 
-def short_circuit(x : Int32)
+def short_circuit(x : Int32, &)
   x.is_a?(String) && (yield x)
   0
 end
 
-def looped(x : Int32)
+def looped(x : Int32, &)
   while x.is_a?(String)
     yield x
   end
   0
 end
 
-def nested(x : Int32)
+def nested(x : Int32, &)
   [x].each do |y|
     if y.is_a?(String)
       yield y
@@ -53,7 +53,7 @@ def nested(x : Int32)
   0
 end
 
-def late(x : Int32?)
+def late(x : Int32?, &)
   if x.nil?
     yield 1, 2
   else
@@ -64,7 +64,7 @@ def late(x : Int32?)
   end
 end
 
-def late_direct(x : Int32?)
+def late_direct(x : Int32?, &)
   if x.nil?
     yield 1, 2
   else

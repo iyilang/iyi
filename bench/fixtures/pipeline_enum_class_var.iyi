@@ -15,7 +15,7 @@ enum ConfigOption
 end
 
 enum Level : UInt8
-  Low = 1
+  Low  = 1
   High = 9
   @@seen = false
 end

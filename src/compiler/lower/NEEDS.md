@@ -417,12 +417,14 @@ compiling the program again (`ClosuredHints`, `Compiler#compile`). Still open:
   elements and no `of` expands to one) loses the write in hosted's flow after the `defer`, unless nothing follows the
   `defer` in its def (`pipeline_closure_defer_swap_refused`, `_if_refused`): hosted keeps the cleanup's writes in that flow
   from the variables hash it began with, which those constructs replace, so it types the later reads without the write
-  (`v0.to_s` of an Array printed `false`). The port refuses it by name where that flow is READ afterwards (a read of the
-  variable in the def's own flow; a cleanup typed later runs on its handler's variables, so reads inside cleanups, and no
-  read at all, build as hosted's: `pipeline_closure_defer_swap_unread`), and at the `defer` itself when it is in a loop,
-  whose head is typed again from the flow its body ends with (`_swap_loop_refused`). A read stays refused after a
-  later write of the variable (not told apart), and a read before the `defer` in a block yielded repeatedly. This predates
-  the closured work (`puts typeof(w); v0 = 2` in a block's cleanup).
+  (`v0.to_s` of an Array printed `false`). The port refuses it by name where that flow is READ afterwards: a read of the
+  variable in the def's own flow, or in the cleanup of a `defer` written after the loss (`_swap_cleanup_read_refused`),
+  and at the `defer` itself when it is in a loop, whose head is typed again from the flow its body ends with
+  (`_swap_loop_refused`). With no such read, and for the cleanup of a `defer` written before it, the program builds as
+  hosted's (`pipeline_closure_defer_swap_unread`). A read stays refused after a later write of the variable (not told
+  apart); a variable a proc literal writes too is hinted and read as the union (hosted's), but only on the hint run, so
+  a read refused on the first run stays refused (d606: the `defer` cleanup typed after the loss reads `v0` that `-> { v0 =
+  [1] }` also writes). This predates the closured work (`puts typeof(w); v0 = 2` in a block's cleanup).
 - A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold: the
   same, refused where the flow is read (`pipeline_closure_defer_block_write_refused`): hosted keeps the body's variable
   there and types the read without the write (`typeof(v)` prints Float64 for a Nil), the port built what it typed the same

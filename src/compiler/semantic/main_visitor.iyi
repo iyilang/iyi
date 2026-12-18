@@ -1016,7 +1016,7 @@ pub class MainVisitor < TypeNodeHost
     if @while_depth > 0
       refuse(node, message)
     elsif !@stale_flow_writes.has_key?(name)
-      @stale_flow_writes[name] = StaleFlowWrite.new(message, node)
+      @stale_flow_writes[name] = StaleFlowWrite.new(message, node, @block_may_repeat)
     end
     nil
   end
@@ -2876,7 +2876,7 @@ pub class MainVisitor < TypeNodeHost
       if closured
         t = closured
         @vars[node.name] = t
-      elsif (lost = @stale_flow_writes[node.name]?) && (!@handler_inside_ensure || lost.before?(@cleanup_handler))
+      elsif (lost = @stale_flow_writes[node.name]?) && ((lost.repeats && @block_may_repeat) || !@handler_inside_ensure || lost.before?(@cleanup_handler))
         # A read of the flow after a `defer` that hosted types other than the port (lose_flow_write), or by a cleanup whose
         # handler is written after the loss.
         return refuse(node, lost.message)
@@ -12953,12 +12953,15 @@ private class IntegerLiteralCollector < Visitor
 end
 
 # A variable whose flow after a `defer` hosted types other than the port does (MainVisitor#stale_flow_writes): the refusal
-# a read of it meets, and the handler whose cleanup wrote it.
+# a read of it meets, the handler whose cleanup wrote it, and whether a loop runs it again.
 class StaleFlowWrite
   getter message : String
   getter handler : ASTNode
+  # The loss was noted in a block its callee runs in a loop: the block is typed again with the loss in the flow it
+  # begins from, which hosted's does not hold, so a read of the variable in a block so run differs the second time.
+  getter repeats : Bool
 
-  def initialize(@message : String, @handler : ASTNode)
+  def initialize(@message : String, @handler : ASTNode, @repeats : Bool)
   end
 
   # Whether the cleanup of *reader* begins from the flow after this loss: its handler is written after the losing one (a

@@ -1,0 +1,16 @@
+# The `defer` is in a block whose callee runs it in a loop (`each`), and its cleanup reads the variable before the write
+# that hosted drops from the flow after the `defer`. The port types the block again for the next turn from a flow that
+# holds the cleanup's write, so its `typeof(v)` answers (Bool | Float64) where hosted, whose flow lost the write, answers
+# Bool. Nothing reads the variable after the block: the port refuses it by name for that read.
+def f
+  v = true
+  [1].each do |_i|
+    defer begin
+      puts typeof(v)
+      v = 2.5
+    end
+  end
+  puts 0
+end
+
+f

@@ -573,8 +573,16 @@ prove_mutation "macro elsif prints as if" "$REPO/src/compiler/syntax/ast.iyi" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "string literal escapes are omitted" "$REPO/src/compiler/syntax/ast.iyi" \
-  "    sb << @value.inspect" \
-  "    sb << '\"' << @value << '\"'" \
+  "    sb << @value.inspect
+  end
+end
+
+pub class StringInterpolation < ASTNode" \
+  "    sb << '\"' << @value << '\"'
+  end
+end
+
+pub class StringInterpolation < ASTNode" \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

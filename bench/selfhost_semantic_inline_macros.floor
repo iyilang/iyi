@@ -241,7 +241,7 @@ src/compiler/semantic/type_nodes.iyi 31
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 61
 src/compiler/stage1.iyi 4
-src/compiler/syntax/ast.iyi 1604
+src/compiler/syntax/ast.iyi 1615
 src/compiler/syntax/lexer.iyi 169
 src/compiler/syntax/parser.iyi 383
 src/compiler/syntax/token.iyi 291
@@ -450,7 +450,7 @@ src/std/text.iyi 102
 src/std/time.iyi 360
 src/std/time.iyi@darwin 362
 src/std/time.iyi@windows 367
-src/std/tls.iyi 664
+src/std/tls.iyi 666
 src/std/toml.iyi 213
 src/std/traits.iyi 115
 src/std/tuple.iyi 32
@@ -471,5 +471,5 @@ src/std/x509.iyi 280
 src/std/xml.iyi 421
 src/std/xz.iyi 117
 src/std/yaml.iyi 179
-src/std/zip.iyi 108
+src/std/zip.iyi 110
 src/std/zstd.iyi 141

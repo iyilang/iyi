@@ -1254,6 +1254,9 @@ refusal_text_sources=(
   'x = {} of String, (a + b) => Int32'
   'x = {} of String, self.name => Int32'
   'x = {} of String, ::Foo.new => Int32'
+  $'x = "a\rb"'
+  $'x = %r(a\rb)'
+  $'x = 1 \\\ry'
 )
 refusal_texts=(
   "a space is mandatory between ':' and return type"
@@ -1266,6 +1269,9 @@ refusal_texts=(
   "expecting token '=>', not ','"
   "expecting token '=>', not ','"
   "expecting token '=>', not ','"
+  "expecting '\\n' after '\\r'"
+  "expecting '\\n' after '\\r'"
+  "expecting '\\n' after '\\r'"
 )
 for i in "${!refusal_text_sources[@]}"; do
   bad="${refusal_text_sources[$i]}"

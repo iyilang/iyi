@@ -1604,7 +1604,7 @@ pub class MacroInterpreter
           # nothing
         elsif val.is_a?(StringLiteral)
           @str.mark_node(place)
-          @str << MacroMethods.string_text(val.as(StringLiteral).value)
+          @str << val.as(StringLiteral).value.inspect
         elsif val.is_a?(SymbolLiteral)
           @str.mark_node(place)
           @str << MacroMethods.symbol_text(val.as(SymbolLiteral).value)

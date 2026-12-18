@@ -1,0 +1,101 @@
+# A node a macro writes back as source text (`{{ s.stringify }}`, also inside the `#{}` of a string) is hosted's
+# ToSVisitor text: a block on one line or on its own lines at the depth it is nested at, a parenthesized
+# sequence one statement per line, a proc literal `-> do ... end`, a receiver or an operand in parentheses only where
+# the grammar needs them, an index, a setter and an unary operator as written.
+macro show(s)
+  puts {{ s.stringify }}
+end
+
+macro size(s)
+  puts {{ s.stringify.size }}
+end
+
+macro pieces(s)
+  puts {{ s.expressions.stringify }}
+  puts {{ s.expressions.size }}
+end
+
+macro echo(s)
+  puts {{ s }}
+end
+
+x = 1
+y = 3
+arr = [1, 2]
+
+show("#{arr.map { |e| "#{e}" }}")
+show("#{(x; y)}")
+show("#{->(a : Int32) { a }.call(1)}")
+show(arr.map { |e| e })
+show(arr.map do |e| e end)
+show(arr.map do |e|
+  e
+  e
+end)
+show(arr.map do |e|
+  arr.map do |f|
+    f
+  end
+end)
+show(arr.each { })
+show((x; y))
+show((x
+  y))
+show(begin
+  x
+  y
+end)
+show(->(a : Int32) { a })
+show(-> { x })
+show(->(a : Int32) do
+  a
+  a
+end)
+show(->(a : Int32) : Int32 { a })
+show([1, 2].size)
+show(([] of Int32).size)
+show({1 => 2}.size)
+show({1, 2}.size)
+show(x[1].foo)
+show(x[1] = 2)
+show(x.foo = 2)
+show(-x)
+show((!x).foo)
+show((x + 1).foo)
+show(x + (y + 1))
+show(x.as(Int32).foo)
+show(arr.map(&.to_s))
+show(arr.map { |e| if e
+  1
+elsif x
+  2
+else
+  3
+end })
+show(arr.map do |e|
+  unless e
+    1
+  else
+    2
+  end
+end)
+show(arr.each do |e|
+  while e
+    x
+    y
+  end
+end)
+show(arr.each do |e|
+  until e
+    x
+  end
+end)
+show("#{begin
+  x
+  y
+end}")
+size("#{arr.map { |e| "#{e}" }}")
+size("#{(x; y)}")
+pieces("a#{x}b")
+pieces("#{x}#{y}")
+echo("#{arr.map do |e| e end}")

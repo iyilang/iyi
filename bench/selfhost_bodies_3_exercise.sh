@@ -608,7 +608,10 @@ bodies_proc_generic_class_method.iyi	[1, 1, 1]\n["s", "s", "s"]\n[2]\n["t"]\n1\n
 bodies_regex_literal.iyi	123\nfalse\ntrue\ntrue\nb\ntrue\nIGNORE_CASE | EXTENDED\ntrue\na/b\n1.25\nccd\nIGNORE_CASE\nc+d\n6\noo,-\ntrue\nfalse
 bodies_regex_literal_sites.iyi	num\nword\nother\nzz\nx\nabc\nqq\nrr\nee\nee\n0+\ni\n1+\ni\n2+\ni\ndflt\nBb\nxy\ntrue\n/a/
 bodies_read_ivar_generic.iyi	true\nfalse\n2\ntrue\nfalse
-bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\n/a b/x\n/a\/b/i\n%r()\n/\d+\s*/m\n/\ lead/x\nfalse\n9\nfalse\n9\ntrue\nprop\ntrue\ntrue\ntrue\nfalse
+bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\nfalse\n8\n/a b/x\n/a\/b/i\n%r()\n/\ #{x}/\n/a#{x}\/b#{x}/i\n/\d+\s*/m\n/\ lead/x\nfalse\n9\nfalse\n9\ntrue\nprop\ntrue\ntrue\ntrue\nfalse
+bodies_macro_string_text.iyi	"a#{x}c"\n8\n"a#{x.size}\\n\\"q\\"c"\n20\n"\\#{b}"\n7\n"a\\#{b}c#{x}"\n13\n"#{x}\\#{x}"\n11\n"a\\#{b}#{x}"\n12\n"tab\\there\\e[0m\\u0000end"\n25\n"é日本\\u200B😀"\n12\n"#{x ? "q\\"r" : "s"}"\n21\n"#{1 + 2}#{:a}"\n15\na#{b}c\n6\nline\nbreak\n10\n#{\n2\n\\#\n2\n"a\\#{b}"\n8\n'\\n'\n'\\''\n'"'\n'\\\\'\n'\\u0001'\n'é'\n'#'\n"\\#{b}"\n:"\\"\\\\\\#{b}\\""\n"a b\\n"\n:"\\"a b\\\\n\\""\n"ab"\n[:i, :m, :x] of ::Symbol\n"a#{x}c"\n[:m] of ::Symbol\n""\n[] of ::Symbol
+bodies_macro_expr_text.iyi	"#{arr.map do |e| "#{e}" end}"\n"#{(x\ny)}"\n"#{(->(a : Int32) do\n  a\nend).call(1)}"\narr.map do |e| e end\narr.map do |e| e end\narr.map do |e|\n  e\n  e\nend\narr.map do |e|\n  arr.map do |f|\n    f\n  end\nend\narr.each do\nend\n(x\ny)\n(x\ny)\nbegin\n  x\n  y\nend\n->(a : Int32) do\n  a\nend\n-> do\n  x\nend\n->(a : Int32) do\n  a\n  a\nend\n->(a : Int32) : Int32 do\n  a\nend\n[1, 2].size\n([] of Int32).size\n{1 => 2}.size\n{1, 2}.size\nx[1].foo\nx[1] = 2\nx.foo = 2\n-x\n(!x).foo\n(x + 1).foo\nx + (y + 1)\n(x.as(Int32)).foo\narr.map(&.to_s)\narr.map do |e|\n  if e\n    1\n  elsif x\n    2\n  else\n    3\n  end\nend\narr.map do |e|\n  if e\n    2\n  else\n    1\n  end\nend\narr.each do |e|\n  while e\n    x\n    y\n  end\nend\narr.each do |e|\n  while !e\n    x\n  end\nend\n"#{(begin\n  x\n  y\nend)}"\n30\n10\n["a", x, "b"]\n3\n[x, y]\n2\n[1, 2]
+bodies_macro_heredoc_text.iyi	begin\n  foo("  a\\n  b")\n  "c"\nend\nbegin\n  bar("  a", "  b\\n  c")\n  "d"\nend\n[1].map do |e|\n  foo("  a")\n  e\nend\n[1].each do |e|\n  if e\n    foo("  a\\n  b")\n    e\n  end\nend
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's
@@ -1008,4 +1011,96 @@ body_prove prove_mutation "an empty regex literal is written back as %r()" "$REP
 body_prove prove_mutation "an interpolated regex literal is written back with its interpolations" "$REPO/src/compiler/syntax/ast.iyi" \
   '      elsif value.is_a?(StringInterpolation)' \
   '      elsif value.is_a?(StringInterpolation) && value.expressions.empty?' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "an interpolated regex literal with a leading space is written back with its backslash" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        if first.is_a?(StringLiteral) && starts_with_space?(first.value)' \
+  '        if first.is_a?(StringLiteral) && first.value == "never written"' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
+body_prove prove_mutation "a string a macro writes back is escaped, so an interpolation's text stays text" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          @str << val.as(StringLiteral).value.inspect' \
+  '          @str << "\"" + val.as(StringLiteral).value + "\""' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "an interpolated string is written back with its #{...} pieces" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        sb << '"'"'#'"'"' << '"'"'{'"'"'
+        print_interpolated(e, sb)
+        sb << "}"
+      end
+      i += 1' \
+  '        print_interpolated(e, sb)
+      end
+      i += 1' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "the pieces of an interpolated string are escaped as one run" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        while i + 1 < @expressions.size && (next_piece = @expressions[i + 1]).is_a?(StringLiteral)' \
+  '        while false && i + 1 < @expressions.size && (next_piece = @expressions[i + 1]).is_a?(StringLiteral)' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a char literal is written back as its escaped literal" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    sb << @value.inspect
+  end
+end
+
+pub class StringLiteral < ASTNode' \
+  '    sb << "'"'"'" << @value << "'"'"'"
+  end
+end
+
+pub class StringLiteral < ASTNode' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a regex literal's source is its pattern" "$REPO/src/compiler/macros/methods.iyi" \
+  '        return rx.value' \
+  '        return NilLiteral.new' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a regex literal's options are its flags" "$REPO/src/compiler/macros/methods.iyi" \
+  '        flags << SymbolLiteral.new("x") if rx.options.includes?(RegexOptions::EXTENDED)' \
+  '        flags << SymbolLiteral.new("x") if false' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a block that ends on the line it starts on is written on one line" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      single_line = body_end.line_number == start.line_number' \
+  '      single_line = false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a block's statements are written one level deeper" "$REPO/src/compiler/syntax/ast.iyi" \
+  '  sb.indent = sb.indent + 1
+  sb.append_indent unless statements
+  node.to_s(sb)' \
+  '  sb.append_indent unless statements
+  node.to_s(sb)
+  sb.indent = sb.indent + 1' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a parenthesized sequence is written one statement per line" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        sb.newline unless paren && i == @expressions.size - 1' \
+  '        sb << "; " unless paren && i == @expressions.size - 1' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a proc literal is written with its return type" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    if rt = @def.return_type
+      sb << " : "
+      rt.to_s(sb)
+    end
+    sb << " do"' \
+  '    sb << " do"' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an array literal receiver is written without parentheses" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    !obj.as(ArrayLiteral).of.nil?' \
+  '    true' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an index is written in brackets" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      if (@name == "[]" || @name == "[]?") && block.nil?' \
+  '      if false && block.nil?' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a setter is written with its equals sign" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    if @name.size > 1 && @name.ends_with?("=") && call_name_ident?(@name)' \
+  '    if false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an unary operator is written before its receiver" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      elsif ["+", "-", "~", "&+", "&-"].includes?(@name) && @args.size == 0 && no_extras' \
+  '      elsif false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a block of the shape &.name is written as an argument" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      if b.args.size == 1 && b.args[0].name.starts_with?("__arg")' \
+  '      if false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an interpolation's expressions are its pieces" "$REPO/src/compiler/macros/methods.iyi" \
+  '        return ArrayLiteral.new(pieces)' \
+  '        return ArrayLiteral.new([] of ASTNode)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an else holding only an if is written as elsif" "$REPO/src/compiler/syntax/ast.iyi" \
+  '        if else_node.is_a?(If) && !else_node.as(If).ternary' \
+  '        if false && else_node.is_a?(If) && !else_node.as(If).ternary' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an interpolated statement sequence is written in parentheses" "$REPO/src/compiler/syntax/ast.iyi" \
+  '  if exp.is_a?(Expressions) && exp.as(Expressions).keyword != Expressions::Keyword::Paren && exp.as(Expressions).expressions.size > 1' \
+  '  if false && exp.is_a?(Expressions)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a parameter is written without its external name when it has none" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    if @external_name != @name' \
+  '    if true' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an interpolation holds a do block as hosted reads it" "$REPO/src/compiler/syntax/parser.iyi" \
+  '        interp_exp = preserve_stop_on_do { parse_expression }' \
+  '        interp_exp = parse_expression' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a string literal ends where its closing quote does, so a block holding it is one line" "$REPO/src/compiler/syntax/parser.iyi" \
+  '      interpolation = StringInterpolation.new(nodes).at(location).at_end(@delimiter_end_location)' \
+  '      interpolation = StringInterpolation.new(nodes).at(location)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "a heredoc ends where its terminator does" "$REPO/src/compiler/syntax/parser.iyi" \
+  '      node.at_end(@delimiter_end_location)
+      expressions = remove_heredoc_indent' \
+  '      expressions = remove_heredoc_indent' -- typecheck_at_expected bodies_macro_heredoc_text.iyi || status=1
 bodies_verdict

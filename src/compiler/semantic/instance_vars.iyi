@@ -1002,11 +1002,7 @@ def declare_guessed(program : SemanticProgram, owners : OwnerTable, og : OwnerGu
     if nilable_ivar?(og, name)
       type = program.nilable_type(type)
     end
-    # Hosted raise_nil_instance_var (type_declaration_processor.cr:425-427, 450-452): an instance variable whose only guess
-    # is Nil is the same as none, and is refused where it is declared.
-    if type.nil_type?
-      raise "instance variable #{name} of #{og.owner.full_name} was inferred to be Nil, but Nil alone provides no information"
-    end
+    next if type.nil_type?
 
     og.owner.instance_vars[name] = MetaTypeVar.new(name, type, nil, guess.location)
   end

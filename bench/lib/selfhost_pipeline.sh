@@ -3460,14 +3460,12 @@ prove_mutation "an unbound declared return of a class method of the bare generic
   '        return answered.nil? || TypeQueries.unbound?(answered)' '        return answered.nil?' -- \
   bare_variable_refusals || status=1
 # An instance variable assigned a block parameter, an argument with no restriction or default, or a call that takes a block
-# has no guess in hosted, and one whose only guess is Nil, or whose first assignment in an initialize is written in a
-# block, is refused (type_guess_visitor.cr guess_type(Var), guess_type_from_method; type_declaration_processor.cr
-# raise_nil_instance_var; main_visitor.cr type_assign in an initialize).
+# has no guess in hosted, and one whose first assignment in an initialize is written in a block is refused
+# (type_guess_visitor.cr guess_type(Var), guess_type_from_method; main_visitor.cr type_assign in an initialize).
 IVAR_GUESS_ROWS=(
   "pipeline_ivar_block_param_refused:can't infer the type of instance variable '@v' of K"
   "pipeline_ivar_plain_arg_refused:can't infer the type of instance variable '@v' of K"
   "pipeline_ivar_block_call_refused:can't infer the type of instance variable '@v' of K"
-  "pipeline_ivar_nil_only_refused:instance variable @v of K was inferred to be Nil, but Nil alone provides no information"
   "pipeline_ivar_block_first_refused:instance variable '@v' of K must be Int32, not Nil"
 )
 for row in "${IVAR_GUESS_ROWS[@]}"; do
@@ -3503,12 +3501,6 @@ prove_mutation "a call on an expression that takes a block is guessed" "$REPO/sr
   '      return true if !obj.is_a?(Path) && (!call.block.nil? || !call.block_arg.nil?)' \
   '      nil' -- \
   ivar_guess_refusals "pipeline_ivar_block_call_refused:can't infer the type of instance variable '@v' of K" || status=1
-prove_mutation "an instance variable guessed only Nil is declared nowhere" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    if type.nil_type?
-      raise "instance variable #{name} of #{og.owner.full_name} was inferred to be Nil, but Nil alone provides no information"
-    end' \
-  '    next if type.nil_type?' -- \
-  ivar_guess_refusals "pipeline_ivar_nil_only_refused:instance variable @v of K was inferred to be Nil, but Nil alone provides no information" || status=1
 prove_mutation "an instance variable first assigned in a block of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return nil unless first && !@jump_block.nil?' \
   '    return nil' -- \

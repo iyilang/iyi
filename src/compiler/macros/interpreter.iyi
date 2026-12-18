@@ -130,6 +130,7 @@ pub class MacroInterpreter
   # A splat type variable is the literal the hosted interpreter builds
   # (interpreter.cr:589-599). Anything else is the type node of the binding.
   def resolve_free_binding(binding : MacroFreeBinding) : ASTNode
+    return NumberLiteral.new(binding.printed) if binding.kind == "number"
     if binding.splat && (binding.kind == "tuple" || binding.kind == "union")
       elems = [] of ASTNode
       i = 0

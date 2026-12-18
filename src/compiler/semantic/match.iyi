@@ -116,11 +116,10 @@ end
 # parameter has), parameters after a splat (named arguments only), free variables, and
 # the block rule are ported. Refused by name: a double splat with a restriction.
 pub class CallMatch
-  # The generic class a generated `new` called on its uninstantiated metaclass infers its type variables for. The
-  # arguments given bind them and a parameter left out takes its default (hosted binds the free variables of the
-  # arguments a call passes).
+  # The generic class a class method called on its uninstantiated metaclass infers its type variables for (`Box.new(1)`,
+  # a `Box.pair(1, 2)` the class writes): the arguments given bind them and a parameter left out takes its default
+  # (hosted binds the free variables of the arguments a call passes).
   def self.inferable_generic(program : SemanticProgram, owner : Type, defining : ModuleType?, definition : Def) : GenericClassType?
-    return nil unless definition.name == "new"
     return nil if defining.nil? || defining.as(ModuleType).object_id != owner.object_id
     return nil unless owner.is_a?(MetaclassType)
     instance = owner.as(MetaclassType).instance_type
@@ -231,59 +230,6 @@ pub class CallMatch
     end
   end
 
-  # The free variable a restriction binds at a StaticArray's size, if any: the size argument of a StaticArray
-  # generic (see `static_array?`) written as a path naming one of *free_names*. Walks generic type arguments,
-  # union members and splats; a path naming an alias is walked through the alias's value.
-  #
-  # Two budgets, kept apart: *depth* counts written nesting (a finite syntax tree, so deep but ordinary
-  # spellings like nine `Array(...)` levels reach the StaticArray), and *alias_depth* counts alias expansions,
-  # the only step that can cycle. An alias already on this path (`seen_aliases`, per-branch) ends the walk: the
-  # cycle is refused downstream with hosted's own sentence. Either budget running out returns "" — never nil —
-  # so the caller hard-refuses rather than leave the def to an Object overload (a silent `false`).
-  def self.free_size_var(ts : TypeSystem, scope : ModuleType, node : ASTNode, free_names : Array(String), depth : Int32, alias_depth : Int32, seen_aliases : Array(UInt64)) : String?
-    return "" if depth > 512 || alias_depth > 128
-    if node.is_a?(Splat)
-      return CallMatch.free_size_var(ts, scope, node.as(Splat).exp, free_names, depth + 1, alias_depth, seen_aliases)
-    end
-    if node.is_a?(Union)
-      node.as(Union).types.each do |member|
-        if hit = CallMatch.free_size_var(ts, scope, member, free_names, depth + 1, alias_depth, seen_aliases)
-          return hit
-        end
-      end
-      return nil
-    end
-    if node.is_a?(Path)
-      path = node.as(Path)
-      lookup = TypeLookup.new(ts.instances)
-      if found = lookup.find_path(lookup.instance_scope(scope), path, true)
-        if found.is_a?(AliasType)
-          alias_type = found.as(AliasType)
-          return nil if seen_aliases.includes?(alias_type.object_id)
-          return CallMatch.free_size_var(ts, scope, alias_type.value, free_names, depth, alias_depth + 1, seen_aliases + [alias_type.object_id])
-        end
-      end
-      return nil
-    end
-    return nil unless node.is_a?(Generic)
-    generic = node.as(Generic)
-    if generic.type_vars.size == 2
-      size_node = generic.type_vars[1]
-      if size_node.is_a?(Path)
-        size_path = size_node.as(Path)
-        if size_path.names.size == 1 && free_names.includes?(size_path.names[0]) && CallMatch.static_array?(ts, scope, generic.name)
-          return size_path.names[0]
-        end
-      end
-    end
-    generic.type_vars.each do |type_var|
-      if hit = CallMatch.free_size_var(ts, scope, type_var, free_names, depth + 1, alias_depth, seen_aliases)
-        return hit
-      end
-    end
-    nil
-  end
-
   # Hosted Type#restrict(Union) and UnionType#restrict(Union) raise when a union restriction writes more than one bare
   # free name that is unbound when its argument is restricted (`x : T | U`).
   def self.two_free_names_in_union?(node : ASTNode, free : Array(String), opened : Array(String)) : Bool
@@ -302,21 +248,6 @@ pub class CallMatch
     node.is_a?(Union) && node.as(Union).types.any? { |member| writes_metaclass?(member) }
   end
 
-  # Whether a generic's name is the StaticArray generic: the bare or global spelling, or a name (an alias chain
-  # included) that resolves in *scope* to it.
-  def self.static_array?(ts : TypeSystem, scope : ModuleType, name : ASTNode) : Bool
-    if name.is_a?(Path)
-      path = name.as(Path)
-      if path.names.size == 1 && path.names[0] == "StaticArray"
-        return true
-      end
-    end
-    found = TypeLookup.new(ts.instances).lookup(scope, name)
-    return false if found.is_a?(LookupError)
-    resolved = found.as(Type)
-    resolved.is_a?(GenericClassType) && resolved.full_name == "StaticArray"
-  end
-
   def self.yields?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
     finder = YieldFinder.new
@@ -330,20 +261,6 @@ pub class CallMatch
     free_names = [] of String
     if definition.free_vars
       free_names = definition.free_vars.as(Array(String))
-    end
-    # Hosted binds a free variable at a StaticArray's size to the number (`def ==(other : StaticArray(U, M)) forall U,
-    # M`); the port's bindings hold types only, so such a def is refused (hard) rather than left unmatched for another.
-    # The walk covers every spelling of that restriction — bare, `::StaticArray`, nested in a generic's arguments
-    # or a union, splatted, or through an alias — so no later overload can silently answer instead.
-    if free_names.size > 0
-      definition.args.each do |param|
-        if (r = param.restriction) && (hit = CallMatch.free_size_var(ts, defining, r.as(ASTNode), free_names, 0, 0, [] of UInt64))
-          if hit.empty?
-            return MatchAttempt.refused("not ported: a free variable for the size of StaticArray (hosted binds it to a number)")
-          end
-          return MatchAttempt.refused("not ported: a free variable for the size of StaticArray (hosted binds #{hit} to a number)")
-        end
-      end
     end
     bound = Hash(String, Type).new
     count = definition.args.size

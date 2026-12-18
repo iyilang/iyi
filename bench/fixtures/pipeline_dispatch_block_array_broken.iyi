@@ -1,0 +1,19 @@
+# Broken: a dispatch whose arms bind `U` from the block they share. The block is typed over every arm's input, so `x` is
+# `Bool | Int32` in each arm and `[x]` is an `Array(Bool | Int32)`, not the `Array(Int32)` the first arm's `U` would be
+# from its own input alone. Hosted refuses it ("type must be Array(Int32), not Array(Bool | Int32)"); a port that settled
+# no further than the first arm built it and read an `Array(Bool | Int32)` as an `Array(Int32)`.
+class ListA
+  def run(& : Int32 -> U) : Array(U) forall U
+    [yield(1)]
+  end
+end
+
+class ListB
+  def run(& : Bool -> U) : Array(U) forall U
+    [yield(true)]
+  end
+end
+
+lists = Program.args.size == 0 ? ListA.new : ListB.new
+r = lists.run { |x| [x] }
+puts r

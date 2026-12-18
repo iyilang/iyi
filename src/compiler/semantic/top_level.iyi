@@ -3694,6 +3694,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The class variables (owner full name, space, name) whose assigned values no guess reads in hosted either
   # (declare_guessed_instance_vars): hosted refuses their assignment, "can't infer the type of class variable".
   getter uninferable_class_vars : Set(String) = Set(String).new
+  # The instance variables (owner full name, space, name) every assignment of which is a call no guess reads in hosted
+  # either: hosted refuses them, "can't infer the type of instance variable".
+  getter uninferable_ivars : Set(String) = Set(String).new
   # The class variables (owner full name, space, name) an `@[ThreadLocal]` annotation precedes where they are
   # assigned without a declared type: the class variable the guess makes of them is thread-local (hosted
   # type_assign(ClassVar), main_visitor.cr 1125-1142).

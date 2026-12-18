@@ -36,7 +36,7 @@ import compiler/semantic/type_nodes::{visit_generic, visit_union, visit_proc_not
 import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass, generic_type_too_nested?, too_nested_generic?, set_pointer_of_type}
 import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
-import compiler/types/types::{VirtualMetaclassType, StaticArrayInstanceType}
+import compiler/types/types::{VirtualMetaclassType, StaticArrayInstanceType, NumberValueType, GenericClassInstanceMetaclassType}
 import compiler/types/rendering::{TypeRenderer}
 import compiler/syntax/ast::{Visibility}
 import compiler/types/filters::{TypeFilter, TypeFilterSpec}
@@ -1984,7 +1984,11 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : StringInterpolation) : Bool
-    expand_literal(node)
+    expanded = expand_literal(node)
+    # Hosted visit(StringInterpolation) (main_visitor.cr:3760-3766) types the node String whatever its parts: a part
+    # left untyped (what reads a block parameter that takes no value) does not leave the string untyped.
+    set_type(node, @program.string_type) if @dead_depth > 0 && type_of?(node).nil?
+    expanded
   end
 
   # Hosted LiteralExpander#expand(RegexLiteral) for an iyi program (iyi_regex_literal): `Std::Regex::Regex.compile`
@@ -2596,6 +2600,9 @@ pub class MainVisitor < TypeNodeHost
           instance = sc.as(MetaclassType).instance_type
           # Hosted visit_allocate (main_visitor.cr:2934-2942) refuses a union; Nil has no `new` there.
           return refuse(node, "can't create instance of a union type") if instance.is_a?(UnionType)
+          # Hosted visit_allocate: the uninstantiated generic (the scope of a class method written by the generic and
+          # called through its bare name) has no instance to allocate.
+          return refuse(node, "can't create instance of generic #{instance.as(GenericClassType).struct? ? "struct" : "class"} #{instance.to_s} without specifying its type vars") if instance.is_a?(GenericClassType)
           return refuse(node, "undefined method 'new' for Nil.class") if instance.nil_type?
           if instance.is_a?(NonGenericClassType) || instance.is_a?(GenericClassInstanceType)
             # Hosted main_visitor.cr:2981-2996: an abstract type that is not virtual is known not to be instantiable,
@@ -2699,7 +2706,7 @@ pub class MainVisitor < TypeNodeHost
     else
       return refuse(node, "BUG: pre_initialize on #{scope_type.full_name}, which is no metaclass")
     end
-    return refuse(node, "Can't pre-initialize instance of #{instance.type_desc} #{instance.full_name} without specifying its type vars") if instance.is_a?(GenericClassType)
+    return refuse(node, "Can't pre-initialize instance of #{instance.type_desc} #{instance.to_s} without specifying its type vars") if instance.is_a?(GenericClassType)
     return refuse(node, "Can't pre-initialize instance of a union type") if instance.is_a?(UnionType)
     if instance.abstract?
       if instance.is_a?(VirtualType) && !instance.as(VirtualType).base_type.struct?
@@ -3385,6 +3392,11 @@ pub class MainVisitor < TypeNodeHost
       target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
+        # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
+        # reads this assignment's value (a call through a bare generic's name), so hosted refuses it.
+        if mod_type.lookup_instance_var?(ivar_node.name).nil? && @program.uninferable_ivars.includes?("#{mod_type.full_name} #{ivar_node.name}")
+          return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{mod_type.full_name}")
+        end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type)
           return false if val_type.nil?
@@ -3402,6 +3414,9 @@ pub class MainVisitor < TypeNodeHost
         set_type(node, val_type)
       elsif target_type.is_a?(GenericClassInstanceType)
         gen_type = target_type.as(GenericClassInstanceType)
+        if gen_type.lookup_instance_var?(ivar_node.name).nil? && @program.uninferable_ivars.includes?("#{gen_type.generic_type.full_name} #{ivar_node.name}")
+          return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{gen_type.full_name}")
+        end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type)
           return false if val_type.nil?
@@ -4070,6 +4085,17 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  def free_number(name : String) : Int64?
+    if cd = @current_def
+      if free = @def_free_types[cd]?
+        if bound = free[name]?
+          return bound.as(NumberValueType).value if bound.is_a?(NumberValueType)
+        end
+      end
+    end
+    nil
+  end
+
   def visit(node : Path) : Bool
     if @current_def.nil? && !node.global && node.names.size == 1
       if bindings = @initializer_type_vars
@@ -4082,6 +4108,20 @@ pub class MainVisitor < TypeNodeHost
       if cd = @current_def
         if free = @def_free_types[cd]?
           if bound = free[node.names.first]?
+            # A free variable bound to a StaticArray's size is the number, read as the instance's own N is below
+            # (hosted type_lookup.cr lookup_type_var, main_visitor.cr visit(Path) syntax_replacement).
+            if bound.is_a?(NumberValueType)
+              return refuse(node, "not ported: a member of the number #{node.names.first} binds") if node.names.size > 1
+              if @in_type_args == 0
+                size_literal = NumberLiteral.new(bound.as(NumberValueType).value.to_s).at(node)
+                set_type(size_literal, @program.int32_type)
+                @expansions[node] = size_literal
+                set_type(node, @program.int32_type)
+                return false
+              end
+              # Written as a type argument (`StaticArray(T, N)`): the generic's own typing reads the number (free_number).
+              return false
+            end
             # Hosted type_lookup.cr:158-164: the rest of a path that begins with a free
             # variable (`O::Elem`) is looked up in the type the variable is bound to.
             if node.names.size > 1
@@ -5537,7 +5577,9 @@ pub class MainVisitor < TypeNodeHost
     node.exps.each do |exp|
       exp.accept(self)
     end
+    block_typed_before = false
     if blk = @current_call_block
+      block_typed_before = @block_scope_yields.has_key?(blk)
       if @block_scope_yields.has_key?(blk)
         # The port types the block at every yield, hosted once at the first, and its codegen casts each later yield's
         # scope value to that first scope's type (codegen/call.cr:94 downcast; a scope that widens in a loop keeps
@@ -5567,7 +5609,29 @@ pub class MainVisitor < TypeNodeHost
         yielded = [] of Type?
         elements.each { |element| yielded << element }
       end
-      type_yielded_block(node, blk, yielded)
+      # Hosted bindings.cr 969-975: a block takes no more parameters than its yield gives it values (a splat parameter
+      # takes what the others leave, so it may take none). A yield with a value not typed (what reads a variable the
+      # filters narrowed away) checks nothing: gather_yield_block_arg_types returns at the first untyped expression.
+      unless node.exps.any? { |exp| exp.is_a?(Splat) } || yielded.any? { |given| given.nil? }
+        if blk.splat_index
+          if yielded.size < blk.args.size - 1
+            return refuse(blk, "too many block parameters (given #{blk.args.size - 1}+, expected maximum #{yielded.size})")
+          end
+        elsif blk.args.size > yielded.size
+          return refuse(blk, "too many block parameters (given #{blk.args.size}, expected maximum #{yielded.size})")
+        end
+      end
+      # A yield of a value with no type (unreachable code) gives hosted's block no types (gather_yield_block_arg_types
+      # returns first), and the block is typed by the yields that do. The port types the block at every yield and the
+      # last typing is the one the lowering reads, so such a yield after another one must not type it again: it would
+      # leave the block's parameters untyped in the code the live yield runs.
+      if block_typed_before && yielded.any? { |given| given.nil? }
+        if typed = type_of?(blk)
+          set_type(node, typed)
+        end
+      else
+        type_yielded_block(node, blk, yielded)
+      end
     else
       set_type(node, @program.nil_type)
     end
@@ -5691,9 +5755,9 @@ pub class MainVisitor < TypeNodeHost
       @untyped_locals = @untyped_locals.dup
       names.each do |name|
         @vars.delete(name)
-        # Hosted binds no value to it (call.cr 1320-1325), so what reads it is left untyped and never refused;
-        # the port cannot leave a read untyped outside dead code, so a read of it is refused by name.
-        @untyped_locals[name] = "not ported: block parameter '#{name}' takes no value (its block parameter's restriction has fewer inputs), and hosted leaves what reads it untyped"
+        # Hosted binds no value to it (call.cr 1320-1325), so what reads it is left untyped and never refused: as a
+        # local the type filters narrowed away.
+        @untyped_locals[name] = narrowed_out_reason(name)
       end
     end
     # A value the unreachable code yields has no type (it reads a narrowed-out variable): hosted binds nothing to the
@@ -5724,6 +5788,11 @@ pub class MainVisitor < TypeNodeHost
     if owner = @block_owners[blk]?
       @dead_depth = @dead_depth + owner.dead_depth
     end
+    # A block with a parameter that takes no value is one the callee never calls (it is typed from the restriction
+    # alone): what reads the parameter is left untyped, as in code the filters made unreachable, and what else the body
+    # refuses is the program's (surfaced below, as for a block written in a narrowed-out branch).
+    unread_unbound = !unbound.nil? && !unbound.as(Array(String)).empty?
+    @dead_depth = @dead_depth + 1 if unread_unbound
     enter_file_scope(blk)
     saved_jump_block = @jump_block
     saved_jump_block_context = @jump_block_context
@@ -5811,7 +5880,7 @@ pub class MainVisitor < TypeNodeHost
     # What its body refused was surfaced above (hosted: `i.nope` on a typed `i` is an error there).
     body_type = child_type(blk.body) unless body_type || blk_dead_extra > 0
     blk_type = merge_jump_values(body_type, @next_types)
-    if @dead_depth == 0 && blk_type.nil?
+    if @dead_depth == 0 && blk_type.nil? && !unread_unbound
       @dead_depth = blk_dead_extra
       @flow_dead_mark = @dead_refusal_nodes.size if blk_dead_extra > 0 && @flow_dead_mark < 0
     end
@@ -8234,6 +8303,15 @@ pub class MainVisitor < TypeNodeHost
     [] of String
   end
 
+  # Whether a written return type names `self` (alone, as `self.class`, in a union or as a type argument).
+  def written_self_type?(node : ASTNode) : Bool
+    return true if node.is_a?(Self)
+    return written_self_type?(node.as(Metaclass).name) if node.is_a?(Metaclass)
+    return node.as(Union).types.any? { |member| written_self_type?(member) } if node.is_a?(Union)
+    return node.as(Generic).type_vars.any? { |arg| written_self_type?(arg) } if node.is_a?(Generic)
+    false
+  end
+
   def type_method_body_in_file(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode?, cache_key : String?, writer_type : ModuleType, call_node : Call?, retyping : Bool) : Type?
     # Hosted call.cr binds the match's free variables from the call arguments,
     # including for primitive and recursive definitions with no body to visit.
@@ -8250,6 +8328,38 @@ pub class MainVisitor < TypeNodeHost
     if call_arg_types.size == args.size
       if free_types = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program))
         @def_free_types[target_def] = free_types unless free_types.empty?
+      end
+    end
+    # A `new` the class writes, called through its bare name: the instance typing inferred binds the class's type
+    # variables, which the body reads as the free variables of the def (hosted binds them in the match context).
+    if call_node && !rec_type.is_a?(GenericClassInstanceMetaclassType)
+      if inferred = @call_receivers[call_node]?
+        if inferred.is_a?(GenericClassInstanceMetaclassType)
+          # Hosted types `self` of this def as the bare generic (`Box(T)`), so a declared `self` (or `self.class`) holds
+          # no body the instance `Box(Int32)` it infers builds: hosted refuses those, the port does not follow.
+          if (declared = target_def.return_type) && written_self_type?(declared)
+            refuse(site || call_node, "not ported: a class method of a generic class, called through its bare name, whose return type names self (hosted types self as the uninstantiated generic and refuses the instance its body builds)")
+            return nil
+          end
+          bound = @def_free_types[target_def]? || Hash(String, Type).new
+          inferred.as(GenericClassInstanceMetaclassType).instance_type.as(GenericInstanceType).type_vars.each do |name, type|
+            bound[name] = type unless bound.has_key?(name)
+          end
+          @def_free_types[target_def] = bound unless bound.empty?
+        end
+      elsif call_node.block_arg.nil? && call_arg_types.size == args.size
+        # A class method that binds only some of the generic's type variables (`Pair.first(1)` for `def self.first(a : A)`
+        # in `Pair(A, B)`) infers no instance, but hosted binds the variables its arguments name as the match's free
+        # variables, and the body reads those.
+        if (defining = @program.def_owner(target_def)) && (generic = CallMatch.inferable_generic(@program, rec_type, defining, target_def))
+          if partial = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program), generic.type_vars)
+            unless partial.empty?
+              bound = @def_free_types[target_def]? || Hash(String, Type).new
+              partial.each { |name, type| bound[name] = type unless bound.has_key?(name) }
+              @def_free_types[target_def] = bound
+            end
+          end
+        end
       end
     end
     # Hosted match_block_arg (call.cr:1255-1274) looks a block parameter's input types up at every call with a block,
@@ -10897,12 +11007,8 @@ pub class MainVisitor < TypeNodeHost
           seen_owners.add(owner_name)
         end
       end
-      if (node.block || node.block_arg) && dispatch_binds_shared_block_result?(matches)
-        refuse_call(node, "not ported: a dispatch whose arms bind free variables from the block they share (hosted semantic/call.cr match_block_arg binds them per match from the merged block)")
-        return false
-      end
-      if node.name == "new" && infer_class_vars && infer_constructor_receiver(node, rec_type, matches[0].definition)
-        refuse_call(node, "not ported: an argument dispatch on a constructor that infers generic type variables")
+      if infer_class_vars && infer_constructor_receiver(node, rec_type, matches[0].definition)
+        refuse_call(node, node.name == "new" ? "not ported: an argument dispatch on a constructor that infers generic type variables" : "not ported: an argument dispatch on a class method that infers generic type variables")
         return false
       end
     end
@@ -10921,8 +11027,11 @@ pub class MainVisitor < TypeNodeHost
     @matched_call_args[node] = match_bound_types(matches[0])
     if infer_class_vars
       if receiver = infer_constructor_receiver(node, rec_type, original_def)
-        rec_type = receiver
         @call_receivers[node] = receiver
+        # A `new` the class writes is typed on the bare class, as hosted types it: its `self` is the uninstantiated
+        # `Box(T).class` and the class's type variables are free variables of the def, bound by the call
+        # (type_method_body_in_file). A generated one builds the instance the call inferred.
+        rec_type = receiver if @program.generated_new?(original_def)
       end
     end
     # A receiverless fallback to a program def is instantiated by the program,

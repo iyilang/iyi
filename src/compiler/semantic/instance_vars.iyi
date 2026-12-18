@@ -62,6 +62,10 @@ pub class OwnerGuesses
   # whose value hosted may read where this pass does not.
   getter class_unguessed : Array(String)
   getter class_unsure : Array(String)
+  # The same for instance variables: those assigned only a call no hosted guess reads, and those with another
+  # assignment hosted may read.
+  getter ivar_unguessed : Array(String)
+  getter ivar_unsure : Array(String)
   # Guessed class variables with a guessed assignment outside a def (hosted TypeInfo#outside_def); the others are
   # nilable.
   getter class_outside : Array(String)
@@ -77,6 +81,8 @@ pub class OwnerGuesses
     @class_guesses = Hash(String, MetaTypeVar).new
     @class_unguessed = [] of String
     @class_unsure = [] of String
+    @ivar_unguessed = [] of String
+    @ivar_unsure = [] of String
     @class_outside = [] of String
     @order = [] of String
     @init_infos = [] of InitializeInfo
@@ -93,8 +99,11 @@ class GuessVisitor < Visitor
   @initialize_info : InitializeInfo?
   @args : Hash(String, ASTNode?)
   @class_method : Bool
+  # The type whose class method's body hosted's guess reads (its `@type_override`), nil in the owner's own body.
+  @guess_current : Type?
 
   def initialize(@program : SemanticProgram, @og : OwnerGuesses)
+    @guess_current = nil
     @outside_def = true
     @initialize_info = nil
     @class_method = false
@@ -265,8 +274,23 @@ class GuessVisitor < Visitor
     if node.is_a?(Call)
       call = node.as(Call)
       return hosted_guess_nil?(call.expanded.as(ASTNode), checking) if call.expanded
-      return false if call.name == "new" || call.global
+      return false if call.global
       obj = call.obj
+      if call.name == "new"
+        # Hosted guess_type(Call) (type_guess_visitor.cr:642-667): `T.new` is the type T, which an uninstantiated generic
+        # is not (an unbound guess is none), and `new` without a receiver is the current type only for a class that is
+        # not generic (in a class method called through the bare generic's name, the generic itself).
+        if obj.nil?
+          current = @guess_current || @og.owner
+          return current.is_a?(GenericClassType)
+        end
+        return false unless obj.is_a?(Path)
+        found = @program.lookup_type_node?(obj, @og.owner)
+        return false unless found.is_a?(GenericClassType)
+        news = [] of Def
+        collect_class_defs(found.as(GenericClassType).metaclass, "new", news, Set(UInt64).new)
+        return news.none? { |d| !d.return_type.nil? }
+      end
       return true if obj.nil?
       return false if obj.is_a?(Generic)
       return hosted_guess_nil?(obj, checking) unless obj.is_a?(Path)
@@ -278,7 +302,11 @@ class GuessVisitor < Visitor
       call_has_block = !call.block.nil? || !call.block_arg.nil?
       defs = defs.select { |d| DeclarationOrder.yields?(d) == call_has_block && !CallError.arity_mismatch(d, call.args.size) }
       return true if defs.empty?
-      return guess_from_class_method(obj_type.as(Type), call).nil? if defs.all? { |d| !d.return_type.nil? }
+      if defs.all? { |d| !d.return_type.nil? }
+        # An unbound result (`Box(T)` named by a class method of the generic) is no guess unless the receiver is a generic.
+        answered = guess_from_class_method(obj_type.as(Type), call)
+        return answered.nil? || TypeQueries.unbound?(answered)
+      end
       return true if defs.size > 1
       body_def = defs[0]
       return true if checking.includes?(body_def.object_id)
@@ -287,7 +315,10 @@ class GuessVisitor < Visitor
       body_def.body.accept(gatherer)
       nodes = gatherer.returns
       nodes << body_def.body
+      outer_current = @guess_current
+      @guess_current = obj_type.as(Type)
       answer = nodes.any? { |n| hosted_guess_nil?(n, checking) }
+      @guess_current = outer_current
       checking.pop
       return answer
     end
@@ -302,16 +333,29 @@ class GuessVisitor < Visitor
       return true if exps.empty?
       return hosted_guess_nil?(exps[exps.size - 1], checking)
     end
+    # Hosted guess_type(Var) reads the arguments of the def being scanned, whatever body the guess is in: a name that is
+    # not one of them (a local, a parameter of the class method a call names) has no guess.
+    if node.is_a?(Var)
+      return false if node.as(Var).name == "self"
+      return !@args.has_key?(node.as(Var).name)
+    end
+    # Hosted guess_type(ArrayLiteral): the elements that have a guess give the element type; with none, there is none.
+    return array_guess_nil?(node.as(ArrayLiteral), checking) if node.is_a?(ArrayLiteral)
     return false if node.is_a?(NumberLiteral) || node.is_a?(CharLiteral) || node.is_a?(BoolLiteral) || node.is_a?(NilLiteral)
-    return false if node.is_a?(StringLiteral) || node.is_a?(StringInterpolation) || node.is_a?(SymbolLiteral) || node.is_a?(ArrayLiteral)
+    return false if node.is_a?(StringLiteral) || node.is_a?(StringInterpolation) || node.is_a?(SymbolLiteral)
     return false if node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(RegexLiteral) || node.is_a?(TupleLiteral)
     return false if node.is_a?(NamedTupleLiteral) || node.is_a?(ProcLiteral) || node.is_a?(Cast) || node.is_a?(NilableCast)
-    return false if node.is_a?(UninitializedVar) || node.is_a?(Var) || node.is_a?(InstanceVar) || node.is_a?(And) || node.is_a?(Or)
+    return false if node.is_a?(UninitializedVar) || node.is_a?(InstanceVar) || node.is_a?(And) || node.is_a?(Or)
     return false if node.is_a?(Case) || node.is_a?(Path) || node.is_a?(Assign) || node.is_a?(Not) || node.is_a?(IsA)
     return false if node.is_a?(RespondsTo) || node.is_a?(SizeOf) || node.is_a?(InstanceSizeOf) || node.is_a?(AlignOf)
     return false if node.is_a?(InstanceAlignOf) || node.is_a?(OffsetOf) || node.is_a?(Nop)
     # Hosted guess_type(node : ASTNode) is nil for every other node (a class variable read, a loop, a yield).
     true
+  end
+
+  def array_guess_nil?(literal : ArrayLiteral, checking : Array(UInt64)) : Bool
+    return false unless literal.name.nil? && literal.of.nil? && !literal.elements.empty?
+    literal.elements.all? { |element| !element.is_a?(Splat) && hosted_guess_nil?(element, checking) }
   end
 
   def assign_instance_var(target : InstanceVar, value : ASTNode) : Nil
@@ -334,6 +378,10 @@ class GuessVisitor < Visitor
         @og.guesses[name] = GuessedIvar.new(type, @outside_def, target.location)
         @og.order << name
       end
+    elsif (value.is_a?(Call) || value.is_a?(ArrayLiteral)) && hosted_guess_nil?(value, [] of UInt64)
+      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)
+    else
+      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)
     end
     nil
   end
@@ -1031,6 +1079,12 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
     og.class_unguessed.each do |name|
       next if og.owner.class_vars[name]? || og.class_unsure.includes?(name)
       program.uninferable_class_vars.add("#{og.owner.full_name} #{name}")
+    end
+  end
+  owners.each do |og|
+    og.ivar_unguessed.each do |name|
+      next if og.guesses.has_key?(name) || og.ivar_unsure.includes?(name) || og.owner.lookup_instance_var?(name)
+      program.uninferable_ivars.add("#{og.owner.full_name} #{name}")
     end
   end
   # Every owner's non-nilable names, as hosted computes them before it declares anything.

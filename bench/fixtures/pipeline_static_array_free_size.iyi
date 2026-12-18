@@ -1,6 +1,6 @@
-# Hosted builds this and prints `true` and `false`: `forall M` binds the size of the other StaticArray, a number
-# (restrictions.cr), so `==` takes the StaticArray overload. The port's bindings hold types only, so it refuses the
-# def by name rather than leave it unmatched and answer `false` through `==(other : Object)`.
+# `forall M` binds the size of the other StaticArray, a number (hosted restrictions.cr), so `same_size?` takes the
+# StaticArray overload: `true` for two arrays of 2, `false` for 2 and 3 (the sizes differ), never `false` through
+# `same_size?(other : Object)` for both. The port binds the free variable to the number as hosted does.
 import std/static_array
 
 struct ::StaticArray(T, N)

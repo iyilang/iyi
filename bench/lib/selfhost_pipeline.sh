@@ -1596,6 +1596,9 @@ for pair in "unread_typed_block_body:undefined method 'zork' for Int32" \
             "unread_typed_block_splat:expected block to return Int32, not String" \
             "unread_typed_block_splat_arity:too many block parameters (given 2+, expected maximum 1)" \
             "unread_typed_block_free:expected block to return Int32, not String" \
+            "yield_too_many_block_params:too many block parameters (given 2, expected maximum 1)" \
+            "unread_typed_block_unbound_after:undefined method 'zork' for Int32" \
+            "dispatch_block_array:Array(Int32), not Array(Bool | Int32)" \
             "unyielded_block_missing:'need' is expected to be invoked with a block, but no block was given" \
             "unyielded_block_new:'Needs.new' is expected to be invoked with a block, but no block was given" \
             "unyielded_block_new_generic:'Holds(Int32).new' is expected to be invoked with a block, but no block was given" \
@@ -1853,26 +1856,14 @@ prove_mutation "a lone tuple input is not unpacked across an unread block's para
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if inputs.size == 1 && blk.args.size > 1 && blk.splat_index.nil?' '    if false' -- \
   refuses_with_mutation_check pipeline_unread_typed_block_unpack_broken "expected block to return Int32, not String" || status=1
+prove_mutation "a yield with fewer values than its block's parameters is not refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        elsif blk.args.size > yielded.size' '        elsif false' -- \
+  refuses_with_mutation_check pipeline_yield_too_many_block_params_broken "too many block parameters (given 2, expected maximum 1)" || status=1
 prove_mutation "an unread block's splat parameter takes one input, not a tuple of them" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          spread.insert(splat_index, tuple_type_of(@program, packed))' '          spread.insert(splat_index, packed[0])' -- \
   refuses_with_mutation_check pipeline_unread_typed_block_splat_broken "expected block to return Int32, not String" || status=1
-UNBOUND_REFUSED="not ported: block parameter 'b' takes no value"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_unread_typed_block_unbound_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_unread_typed_block_unbound_refused.iyi" > "$WORK/unbound_refused.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_unread_typed_block_unbound_refused"
-  cat "$WORK/unbound_refused.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_unread_typed_block_unbound_refused "$UNBOUND_REFUSED"; then
-  echo "  pipeline_unread_typed_block_unbound_refused built by hosted, refused by native: $UNBOUND_REFUSED"
-else
-  echo "  FAIL: the port did not refuse pipeline_unread_typed_block_unbound_refused"
-  status=1
-fi
-prove_mutation "an unread block's parameter past the inputs is read before assignment" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    type_yielded_block(blk, blk, given, unbound)' '    type_yielded_block(blk, blk, given, nil)' -- \
-  refuses_with_mutation_check pipeline_unread_typed_block_unbound_refused "$UNBOUND_REFUSED" || status=1
 prove_mutation "a generated new's free variable only its initialize's block output names is undefined" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '          if signature.block && definition.block_arg.nil? && ts.program.generated_new?(definition)' '          if false' -- \
@@ -3252,7 +3243,17 @@ prove_mutation "an alias of a virtual type names its base's metaclass in an expr
 for refused in "pipeline_typeof_union_widen:store of the union metaclass (Int32 | String).class in" \
                "pipeline_typeof_union_new_broken:can't create instance of a union type" \
                "pipeline_nil_new_broken:undefined method 'new' for Nil.class" \
-               "pipeline_recursive_alias_refused:the recursive alias Rec named as a type is not ported"; do
+               "pipeline_recursive_alias_refused:the recursive alias Rec named as a type is not ported" \
+               "pipeline_bare_class_method_self_refused:whose return type names self" \
+               "pipeline_bare_class_method_self_class_refused:whose return type names self" \
+               "pipeline_bare_class_method_allocate_refused:can't create instance of generic class Box(T) without specifying its type vars" \
+               "pipeline_bare_class_method_self_allocate_refused:can't create instance of generic class Box(T) without specifying its type vars" \
+               "pipeline_ivar_bare_call_refused:can't infer the type of instance variable '@b' of K" \
+               "pipeline_ivar_bare_call_annotated_refused:can't infer the type of instance variable '@b' of K" \
+               "pipeline_ivar_bare_new_refused:can't infer the type of instance variable '@b' of K" \
+               "pipeline_cvar_bare_call_refused:can't infer the type of class variable '@@b' of K" \
+               "pipeline_ivar_bare_array_refused:can't infer the type of instance variable '@b' of K" \
+               "pipeline_ivar_bare_var_refused:can't infer the type of instance variable '@b' of K"; do
   stem=${refused%%:*} text=${refused#*:}
   if port_refuses_fixture "$WORK/tool$EXE" "$stem" "$text"; then
     echo "  $stem refused by name: $text"
@@ -3401,6 +3402,68 @@ prove_mutation "new on Nil is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          return refuse(node, "undefined method '"'"'new'"'"' for Nil.class") if instance.nil_type?' '          nil' -- \
   after_typing_mutation_check pipeline_nil_new_broken "undefined method 'new' for Nil.class" || status=1
+# A class method a generic class writes, called through its bare name, has the uninstantiated generic as its self (hosted
+# refuses a declared `self` return and an `allocate`, which the instance the call infers would otherwise satisfy).
+for stem in pipeline_bare_class_method_self_refused pipeline_bare_class_method_self_class_refused \
+            pipeline_bare_class_method_allocate_refused pipeline_bare_class_method_self_allocate_refused; do
+  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1; then
+    echo "  FAIL: hosted builds $stem"
+    status=1
+  fi
+done
+bare_class_method_refusals() {
+  build_tool "$TOOL_SRC" "$WORK/bare_class_method_tool" || return 2
+  local rc=0
+  port_refuses_fixture "$WORK/bare_class_method_tool$EXE" pipeline_bare_class_method_self_refused "whose return type names self" || rc=1
+  port_refuses_fixture "$WORK/bare_class_method_tool$EXE" pipeline_bare_class_method_self_class_refused "whose return type names self" || rc=1
+  port_refuses_fixture "$WORK/bare_class_method_tool$EXE" pipeline_bare_class_method_allocate_refused "without specifying its type vars" || rc=1
+  port_refuses_fixture "$WORK/bare_class_method_tool$EXE" pipeline_bare_class_method_self_allocate_refused "without specifying its type vars" || rc=1
+  return $rc
+}
+# A variable assigned only a call through the uninstantiated generic's name has no guess in hosted, which refuses it.
+for stem in pipeline_ivar_bare_call_refused pipeline_ivar_bare_call_annotated_refused pipeline_ivar_bare_new_refused \
+            pipeline_cvar_bare_call_refused pipeline_ivar_bare_array_refused pipeline_ivar_bare_var_refused; do
+  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
+     ! grep -Fq -- "can't infer the type of" "$WORK/$stem.hosted"; then
+    echo "  FAIL: hosted did not refuse $stem with \"can't infer the type of\""
+    status=1
+  fi
+done
+bare_variable_refusals() {
+  build_tool "$TOOL_SRC" "$WORK/bare_variable_tool" || return 2
+  local rc=0
+  port_refuses_fixture "$WORK/bare_variable_tool$EXE" pipeline_ivar_bare_call_refused "can't infer the type of instance variable '@b' of K" || rc=1
+  port_refuses_fixture "$WORK/bare_variable_tool$EXE" pipeline_ivar_bare_call_annotated_refused "can't infer the type of instance variable '@b' of K" || rc=1
+  port_refuses_fixture "$WORK/bare_variable_tool$EXE" pipeline_ivar_bare_new_refused "can't infer the type of instance variable '@b' of K" || rc=1
+  port_refuses_fixture "$WORK/bare_variable_tool$EXE" pipeline_cvar_bare_call_refused "can't infer the type of class variable '@@b' of K" || rc=1
+  port_refuses_fixture "$WORK/bare_variable_tool$EXE" pipeline_ivar_bare_array_refused "can't infer the type of instance variable '@b' of K" || rc=1
+  port_refuses_fixture "$WORK/bare_variable_tool$EXE" pipeline_ivar_bare_var_refused "can't infer the type of instance variable '@b' of K" || rc=1
+  return $rc
+}
+prove_mutation "an instance variable assigned only a call no guess reads is declared by the assignment" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)' '      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)' -- \
+  bare_variable_refusals || status=1
+prove_mutation "a name that is no argument of the scanned def is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      return !@args.has_key?(node.as(Var).name)' '      return false' -- \
+  bare_variable_refusals || status=1
+prove_mutation "an array literal of unguessed elements is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    literal.elements.all? { |element| !element.is_a?(Splat) && hosted_guess_nil?(element, checking) }' '    false' -- \
+  bare_variable_refusals || status=1
+prove_mutation "a new without receiver in a class method of the bare generic is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '          return current.is_a?(GenericClassType)' '          return false' -- \
+  bare_variable_refusals || status=1
+prove_mutation "a new on the bare generic's name is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '        return news.none? { |d| !d.return_type.nil? }' '        return false' -- \
+  bare_variable_refusals || status=1
+prove_mutation "an unbound declared return of a class method of the bare generic is a guess" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '        return answered.nil? || TypeQueries.unbound?(answered)' '        return answered.nil?' -- \
+  bare_variable_refusals || status=1
+prove_mutation "a declared self of a bare-called class method is typed as the instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if (declared = target_def.return_type) && written_self_type?(declared)' '          if false && (declared = target_def.return_type) && written_self_type?(declared)' -- \
+  bare_class_method_refusals || status=1
+prove_mutation "an allocate on a bare generic scope allocates an instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '"class"} #{instance.to_s} without specifying its type vars") if instance.is_a?(GenericClassType)' '"class"} #{instance.to_s} without specifying its type vars") if false' -- \
+  bare_class_method_refusals || status=1
 prove_mutation "a recursive alias named as a type after it is resolved is refused" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '  def refuse_recursive_alias(alias_type : AliasType) : Nil' \
@@ -3788,7 +3851,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     $'    if !named.nil?\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' \
     $'    if false\n      named.as(Array(NamedArgumentType)).each do |entry|\n        definition.args.each do |param|' -- \
-    builds_mutation_check pipeline_double_splat_restricted "no overload matches 'Box#initialize', v: Int32" || status=1
+    builds_mutation_check pipeline_double_splat_restricted "can't create instance of generic class Box(T) without specifying its type vars" || status=1
   prove_mutation "overloads that differ in a double splat's restriction replace each other" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)' \
@@ -3916,7 +3979,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "one tuple yielded to several block parameters is typed unpacked" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if yielded.size == 1 && !node.exps[0].is_a?(Splat)' '      if false' -- \
-    builds_mutation_check pipeline_std_tail "expected argument #1 to 'Array(UInt8)#+'" || status=1
+    builds_mutation_check pipeline_std_tail "too many block parameters (given 3, expected maximum 1)" || status=1
   prove_mutation "one tuple yielded to several block parameters is lowered unpacked" \
     "$REPO/src/compiler/lower/block.iyi" \
     '  if exp_types.size == 1 && (unpacked = exp_types[0]).is_a?(TupleInstanceType) && block.args.size > 1' \
@@ -3958,56 +4021,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
 else
   host_limited "selfhost_pipeline: pipeline_std_tail's run checks need a host that runs the programs it builds"
 fi
-STATIC_SIZE_REFUSED="not ported: a free variable for the size of StaticArray (hosted binds M to a number)"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_static_array_size_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_static_array_size_refused.iyi" > "$WORK/static_array_size_refused.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_static_array_size_refused"
-  cat "$WORK/static_array_size_refused.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_static_array_size_refused "$STATIC_SIZE_REFUSED"; then
-  echo "  pipeline_static_array_size_refused built by hosted, refused by native: $STATIC_SIZE_REFUSED"
-else
-  echo "  FAIL: the port did not refuse pipeline_static_array_size_refused"
-  status=1
-fi
-prove_mutation "a free StaticArray size refuses the call, not just its def" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '  def self.refused(message : String) : MatchAttempt
-    MatchAttempt.new(nil, message, true)' '  def self.refused(message : String) : MatchAttempt
-    MatchAttempt.new(nil, message, false)' -- \
-  refuses_with_mutation_check pipeline_static_array_size_refused "$STATIC_SIZE_REFUSED" || status=1
-# The same refusal for the other spellings of the restriction: a global path, nested in a generic argument, a
-# union member, through an alias, and nested past the old walk depth. Each is built by hosted and refused by
-# the port with the same sentence.
-for kin in pipeline_static_array_size_refused_global pipeline_static_array_size_refused_nested \
-           pipeline_static_array_size_refused_union pipeline_static_array_size_refused_alias \
-           pipeline_static_array_size_refused_deep; do
-  if ! "$IYI" build -o "$WORK_NATIVE/$kin.hosted$EXE" \
-       "$REPO_NATIVE/bench/fixtures/$kin.iyi" > "$WORK/$kin.hosted" 2>&1; then
-    echo "  FAIL: hosted did not build $kin"
-    cat "$WORK/$kin.hosted"
-    status=1
-  elif port_refuses_with "$WORK/tool$EXE" "$kin" "$STATIC_SIZE_REFUSED"; then
-    echo "  $kin built by hosted, refused by native: $STATIC_SIZE_REFUSED"
-  else
-    echo "  FAIL: the port did not refuse $kin"
-    status=1
-  fi
-  prove_mutation "a free StaticArray size refuses $kin, not just its def" \
-    "$REPO/src/compiler/semantic/match.iyi" \
-    '  def self.refused(message : String) : MatchAttempt
-    MatchAttempt.new(nil, message, true)' '  def self.refused(message : String) : MatchAttempt
-    MatchAttempt.new(nil, message, false)' -- \
-    refuses_with_mutation_check "$kin" "$STATIC_SIZE_REFUSED" || status=1
-done
-# The deep spelling's refusal comes from the walk reaching the StaticArray: lowering the written-nesting
-# budget back under the fixture's nesting (and reporting exhaustion as no-hit, the old silent shape) builds
-# the fixture and lets the Object overload answer, so the mutation is decisive for the depth, not just the guard.
-prove_mutation "a lowered nesting budget leaves a deeply nested free size to the Object overload" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '    return "" if depth > 512 || alias_depth > 128' '    return nil if depth > 4 || alias_depth > 128' -- \
-  refuses_with_mutation_check pipeline_static_array_size_refused_deep "$STATIC_SIZE_REFUSED" || status=1
-
 # `pb(i).as?(GB)` (2274-co-v2d): hosted answers a NilableType's static not-nil id and skips the following
 # `class` puts for non-nil values; the port's dispatch over the including union matched no arm for that id
 # (unreachable, rc=132, silent). Refused by name at the primitive instead of diverging silently.
@@ -4751,12 +4764,22 @@ fi
 # type nested 300 deep, the deepest hosted builds (pipeline_nest_300_builds, pipeline_nest_pointer_deepest_builds), and
 # `NamedTuple(x: Int32)` written as a type in an expression (pipeline_named_tuple_type), and an Array(NoReturn)'s block
 # methods (pipeline_noreturn_yield), and a generic class's `new` with named-only parameters after a bare `*`
-# (pipeline_generic_new_named_only), objects built in memory the caller owns (pipeline_pre_initialize), and a top-level
-# enum with class variable assignments in its body (pipeline_enum_class_var).
+# (pipeline_generic_new_named_only), objects built in memory the caller owns (pipeline_pre_initialize), a top-level
+# enum with class variable assignments in its body (pipeline_enum_class_var), a `self.new` a generic class writes called
+# through its bare name (pipeline_generic_written_new, pipeline_generic_written_new_slice) or any other class method it writes
+# (pipeline_generic_class_method; one that names only some of the type variables: pipeline_generic_class_method_partial), a dispatch whose arms bind a
+# free variable from the block they share (pipeline_dispatch_block_free_var), a block parameter past the inputs of its
+# restriction that is read (pipeline_unread_typed_block_unbound), and a free variable bound to the size of a StaticArray
+# (pipeline_static_array_free_size and its spellings: global, nested, union, alias, deep; read in the body, in a type,
+# and in a macro: pipeline_static_array_free_size_use; written by two parameters: pipeline_static_array_free_size_same),
+# and a yield with a value that has no type, which checks nothing against its block (pipeline_yield_untyped_value).
 # A program that requires the prelude itself runs it first, as a build's own load does (pipeline_prelude_explicit_require).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var pipeline_prelude_explicit_require"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
+pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
+pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
+pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -5526,6 +5549,62 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "an enum's class variable assignment is converted as a member" "$REPO/src/compiler/compiler.iyi" \
     '        if m.is_a?(Assign) && m.as(Assign).target.is_a?(ClassVar)' '        if false && m.is_a?(Assign) && m.as(Assign).target.is_a?(ClassVar)' \
     -- prelude_mutation pipeline_enum_class_var || status=1
+  # A `self.new` or other class method the class writes, called through the bare generic name, is typed on the bare class
+  # (its `self` is the plain metaclass) with the class's type variables bound as free variables; a generated one builds
+  # the instance the call inferred.
+  prove_mutation "a written class method's type variables are not bound as free variables" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '            bound[name] = type unless bound.has_key?(name)' '            bound[name] = type if false' \
+    -- prelude_mutation pipeline_generic_class_method || status=1
+  prove_mutation "a written new through the bare generic name is typed on the inferred instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        rec_type = receiver if @program.generated_new?(original_def)' '        rec_type = receiver' \
+    -- prelude_mutation pipeline_generic_class_method || status=1
+  prove_mutation "a class method of a bare generic infers no type variables" "$REPO/src/compiler/semantic/match.iyi" \
+    '    return nil if defining.nil? || defining.as(ModuleType).object_id != owner.object_id' $'    return nil unless definition.name == "new"\n    return nil if defining.nil? || defining.as(ModuleType).object_id != owner.object_id' \
+    -- prelude_mutation pipeline_generic_class_method || status=1
+  # The arms of a dispatch bind their free variable from the block once it is typed over every arm's input: without the
+  # settling passes the first arm's `U` is the block's result for its own input alone.
+  prove_mutation "a dispatch's shared block is not typed over every arm's input" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    while signatures.any? { |signature| signature != final }' '    while signatures.any? { |signature| signature != final } && false' \
+    -- refuses_with_mutation_check pipeline_dispatch_block_array_broken "Array(Int32), not Array(Bool | Int32)" || status=1
+  # A block parameter that takes no value: its reads are untyped (as a local the filters narrowed away), the block is
+  # typed apart from the flow of the def that never calls it.
+  prove_mutation "an unread block's unbound parameter is read as a typed local" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    @dead_depth = @dead_depth + 1 if unread_unbound' '    @dead_depth = @dead_depth + 0 if unread_unbound' \
+    -- prelude_mutation pipeline_unread_typed_block_unbound || status=1
+  prove_mutation "an unread block's parameter past the inputs is read before assignment" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    type_yielded_block(blk, blk, given, unbound)' '    type_yielded_block(blk, blk, given, nil)' \
+    -- prelude_mutation pipeline_unread_typed_block_unbound || status=1
+  # A yield with a value that has no type counts no block parameters (hosted gather_yield_block_arg_types returns first).
+  prove_mutation "a yield with an untyped value refuses a block with too many parameters" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      unless node.exps.any? { |exp| exp.is_a?(Splat) } || yielded.any? { |given| given.nil? }' '      unless node.exps.any? { |exp| exp.is_a?(Splat) }' \
+    -- prelude_mutation pipeline_yield_untyped_value || status=1
+  # A yield of an untyped value after a live one leaves the block's typing to the live one.
+  prove_mutation "a yield with an untyped value types the block again after a live yield" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      if block_typed_before && yielded.any? { |given| given.nil? }' '      if false && yielded.any? { |given| given.nil? }' \
+    -- prelude_mutation pipeline_yield_untyped_value || status=1
+  # A class method that names only some of the generic's type variables binds those from its arguments.
+  prove_mutation "a bare-called class method that infers no instance binds none of the type variables its arguments name" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      elsif call_node.block_arg.nil? && call_arg_types.size == args.size' '      elsif false && call_node.block_arg.nil? && call_arg_types.size == args.size' \
+    -- prelude_mutation pipeline_generic_class_method_partial || status=1
+  # A free variable written at a StaticArray's size is bound to the number of the argument's size.
+  prove_mutation "a free StaticArray size is bound to another number" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '        bound[name] = NumberValueType.new(inst.program, static.size_int)' '        bound[name] = NumberValueType.new(inst.program, static.size_int + 1_i64)' \
+    -- prelude_mutation pipeline_static_array_free_size || status=1
+  prove_mutation "a free StaticArray size read in the body is another number" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '                size_literal = NumberLiteral.new(bound.as(NumberValueType).value.to_s).at(node)' '                size_literal = NumberLiteral.new((bound.as(NumberValueType).value + 1_i64).to_s).at(node)' \
+    -- prelude_mutation pipeline_static_array_free_size_use || status=1
+  prove_mutation "a StaticArray written in the body with a free size has another size" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+    '      counted = free_size.as(Int64)' '      counted = free_size.as(Int64) + 1_i64' \
+    -- prelude_mutation pipeline_static_array_free_size_use || status=1
+  prove_mutation "a StaticArray return type with a free size has another size" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    'number.as(NumberValueType).value)' 'number.as(NumberValueType).value + 1_i64)' \
+    -- prelude_mutation pipeline_static_array_free_size_use || status=1
+  prove_mutation "a macro reads a free StaticArray size as a type, not a number" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '    return NumberLiteral.new(binding.printed) if binding.kind == "number"' '    return NumberLiteral.new(binding.printed) if false && binding.kind == "number"' \
+    -- prelude_mutation pipeline_static_array_free_size_use || status=1
+  prove_mutation "two parameters writing one free size take arrays of any sizes" "$REPO/src/compiler/semantic/restrictions.iyi" \
+    '            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).value == static.size_int' '            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).value != static.size_int' \
+    -- prelude_mutation pipeline_static_array_free_size_same || status=1
   # The nesting of instantiations the port refuses is bounded at 1024, above hosted's stack (near 900 defs); at 512
   # the chain of 600 is refused with "instantiation depth exceeded".
   prove_mutation "an instantiation 512 deep is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \

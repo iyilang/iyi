@@ -6,7 +6,7 @@ import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, NamedArgumentType, NamedTupleInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 
 # The answer to "what does this argument's restriction name": a type, nil when
@@ -391,9 +391,13 @@ pub class ArgRestriction
       names = path.names
       if names.size == 1
         found = bound[names[0]]?
+        if found.is_a?(NumberValueType)
+          return LookupError.new("not ported: a free variable bound to the size of a StaticArray written outside a StaticArray's size")
+        end
         return found.as(Type) if found
       elsif !path.global
         if head = bound[names[0]]?
+          return LookupError.new("not ported: a member of the size of a StaticArray") if head.is_a?(NumberValueType)
           return ArgRestriction.lookup_under_free(head, path)
         end
       end
@@ -403,6 +407,22 @@ pub class ArgRestriction
       base = TypeLookup.new(ts.instances).lookup(scope, generic_node.name)
       return base if base.is_a?(LookupError)
       base_type = base.as(Type)
+      if base_type.is_a?(GenericClassType) && base_type.full_name == "StaticArray" && generic_node.type_vars.size == 2
+        # A size written as a free variable the match bound to a number (`StaticArray(U, M)`).
+        size_node = generic_node.type_vars[1]
+        if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global
+          if number = bound[size_node.as(Path).names[0]]?
+            if number.is_a?(NumberValueType)
+              element = ArgRestriction.lookup_free(ts, scope, generic_node.type_vars[0], owner, bound, self_type)
+              return element if element.is_a?(LookupError)
+              unless TypeLookup.new(ts.instances).can_be_stored?(element.as(Type))
+                return LookupError.new("can't use #{element.as(Type).full_name} as a generic type argument yet, use a more specific type")
+              end
+              return ts.static_array_of(TypeQueries.virtual_type(element.as(Type)), number.as(NumberValueType).value)
+            end
+          end
+        end
+      end
       if base_type.is_a?(GenericClassType)
         args = [] of Type
         generic_node.type_vars.each do |arg_node|
@@ -747,8 +767,15 @@ pub class ArgRestriction
         end
       end
       if written.nil?
-        if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && free.includes?(size_node.as(Path).names[0])
-          return RestrictResult.failed("not ported: a free variable for the size of StaticArray (hosted binds it to a number)")
+        if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global && free.includes?(size_node.as(Path).names[0])
+          # Hosted binds the free variable to the size's number; a second write of it must name the same number.
+          name = size_node.as(Path).names[0]
+          if prior = bound[name]?
+            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).value == static.size_int
+          else
+            bound[name] = NumberValueType.new(ts.program, static.size_int)
+          end
+          return RestrictResult.matched(inst)
         end
         found = TypeLookup.new(ts.instances).static_array_written_size(scope, size_node)
         return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
@@ -1064,6 +1091,21 @@ pub class FreeBindings
     if node.type_vars.any? { |tv| tv.is_a?(Splat) }
       return true if ts.nil?
       return FreeBindings.bind_splat_generic(node, inst, free, bound, ts.as(TypeSystem))
+    end
+    # `StaticArray(T, N)`: the port keeps only the element among the instance's arguments; the size is a number, which
+    # a free variable written there is bound to (hosted binds it to the NumberLiteral).
+    if node.type_vars.size == 2 && inst.is_a?(StaticArrayInstanceType)
+      static = inst.as(StaticArrayInstanceType)
+      return false if !FreeBindings.bind(node.type_vars[0], static.element_type, free, bound, ts)
+      size_node = node.type_vars[1]
+      if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global && FreeBindings.free?(size_node.as(Path).names[0], free)
+        name = size_node.as(Path).names[0]
+        if prior = bound[name]?
+          return prior.is_a?(NumberValueType) && prior.as(NumberValueType).value == static.size_int
+        end
+        bound[name] = NumberValueType.new(inst.program, static.size_int)
+      end
+      return true
     end
     return true if inst.type_args.size != node.type_vars.size
     i = 0

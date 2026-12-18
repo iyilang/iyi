@@ -1,0 +1,72 @@
+# A union's metaclass (`typeof(x)` of a union value) as one member of a union (2358-tc-v_gap_dead_first,
+# 2360-tc-v_gap_live_only): hosted stores it like any other member, its type id tagging the union and its own id the
+# value (store_in_union). The union is returned, kept in a local, an array, a tuple and a closure, printed, compared,
+# tested with is_a? and `case`.
+abstract class Ty
+end
+
+class Mod < Ty
+  def v : Int32
+    1
+  end
+end
+
+class Mod2 < Mod
+end
+
+class Unres < Ty
+  def v : Int32
+    9
+  end
+end
+
+def pick(n : Int32) : Mod
+  n > 5 ? Mod2.new : Mod.new
+end
+
+def g_h(a : Int32)
+  u = a > 0 ? 1 : "s"
+  if a > 100
+    return typeof(u)
+  end
+  a
+end
+
+def g_f(t : Ty)
+  if t.is_a?(Unres)
+    return g_h(1)
+  end
+  g_h(200)
+end
+
+def kind(n : Int32)
+  u = n > 0 ? 1 : "s"
+  w = n > 0 ? 'c' : 2.5
+  n > 5 ? typeof(u) : (n > 2 ? typeof(w) : 7)
+end
+
+puts g_f(pick(3))
+puts g_h(1)
+x = g_h(200)
+puts x.to_s
+puts x.is_a?(Int32)
+case x
+when Int32 then puts "int"
+else            puts "meta"
+end
+a = kind(9)
+b = kind(3)
+c = kind(1)
+puts a
+puts b
+puts c
+puts a == a
+puts a == b
+puts a.hash == kind(9).hash
+list = [a, b, c]
+list.each_with_index { |e, i| puts "#{i}: #{e}" }
+t = {a, c}
+puts t[0]
+puts t[1]
+r = -> { b }
+puts r.call

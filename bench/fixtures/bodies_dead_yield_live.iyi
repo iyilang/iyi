@@ -1,0 +1,27 @@
+# A def yields to one block in live code and again in a narrowed-out branch (`c` is nil there, so `c.nil?` leaves the
+# else side unreachable and what it yields has no type). The dead yield binds nothing to the block's parameters, so the
+# types the live yield gave them stay: the block body is typed once, with `a` an Int32 and `b` an Int32.
+def dyl_once(e : Int32, &)
+  r = yield e, 1
+  acc = nil
+  c = acc
+  c.nil? ? r : (yield c, e)
+end
+
+def dyl_interp(e : Int32, &)
+  r = yield e
+  acc = nil
+  c = acc
+  c.nil? ? r : (yield c)
+end
+
+def dyl_array(e : Int32, &)
+  r = yield e
+  acc = nil
+  c = acc
+  c.nil? ? r : (yield c)
+end
+
+puts dyl_once(3) { |a, b| puts a; puts b; a }
+puts dyl_interp(4) { |a| "v=#{a}" }
+puts dyl_array(5) { |a| [a, a].size }

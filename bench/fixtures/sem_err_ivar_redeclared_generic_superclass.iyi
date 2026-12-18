@@ -1,0 +1,12 @@
+# A superclass written as an instance of a generic class holds the generic's variable at the instance's arguments.
+class Box(T)
+  @value : T? = nil
+end
+
+class Ints < Box(Int32)
+  @value : Int32?
+end
+
+class Texts < Box(String)
+  @value : Int32?
+end

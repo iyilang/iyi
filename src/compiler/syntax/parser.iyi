@@ -23,6 +23,7 @@ import compiler/foundation/string_pool::{StringPool}
 import compiler/syntax/token::{Token, TokenKind, Keyword, NumberKind, DelimiterKind, DelimiterState, MacroState}
 import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/ast::{ASTNode, Expressions, Nop, NilLiteral, BoolLiteral, NumberLiteral, CharLiteral, StringLiteral, StringInterpolation, SymbolLiteral, ArrayLiteral, HashLiteral, TupleLiteral, NamedTupleLiteral, RangeLiteral, RegexLiteral, Var, InstanceVar, ClassVar, Global, Path, Generic, Self, Underscore, ImplicitObj, Return, Break, Next, Yield, If, Unless, While, Until, Case, When, Assign, OpAssign, MultiAssign, And, Or, Out, Not, Splat, DoubleSplat, Cast, NilableCast, IsA, RespondsTo, TypeOf, NamedArgument, Block, Call, Def, Arg, ClassDef, ModuleDef, EnumDef, Alias, Include, Extend, TraitDef, ImplDef, AssocTypeDecl, AnnotationDef, Annotation, TypeDeclaration, UninitializedVar, VisibilityModifier, LibDef, FunDef, TypeDef, CStructOrUnionDef, ExternalVar, ProcNotation, Union, Metaclass, Visibility, ModuleHeader, SizeOf, InstanceSizeOf, AlignOf, InstanceAlignOf, OffsetOf, PointerOf, Defer, Recover, ImportDecl, UsingDecl, Propagate, ExceptionHandler, Rescue, ProcLiteral, ProcPointer, Macro, MacroExpression, MacroLiteral, MacroIf, MacroFor, MacroVar, MacroVerbatim, MagicConstant, StringBuilder, ReadInstanceVar, Require, Asm, AsmOperand, Select}
+import compiler/syntax/ast::{RegexOptions}
 
 pub struct CallArgs
   property args : Array(ASTNode)?
@@ -129,6 +130,10 @@ pub class Parser < Lexer
   # `UsingDecl`.
   property iyi_source_only : Bool = false
 
+  # The flags the regex literal most recently consumed by `consume_delimiter` carried (hosted
+  # consume_delimiter returns them with the delimiter state): `/a/i`, `/a b/x`.
+  @regex_options : RegexOptions = RegexOptions::None
+
   def self.parse(str : String, string_pool : StringPool? = nil, var_scopes : Array(Set(String)) = [Set(String).new]) : ASTNode
     new(str, "", string_pool, var_scopes).parse
   end
@@ -167,7 +172,7 @@ pub class Parser < Lexer
   end
 
   def token_end_location : Location
-    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line)
+    Location.new(@filename, @line_number, @column_number > 0 ? @column_number - 1 : 0, @macro_expansion, @macro_site_line, origin_line_here)
   end
 
   def set_slash_is_regex(val : Bool) : Nil
@@ -1228,7 +1233,7 @@ pub class Parser < Lexer
       node_and_next_token(Underscore.new.at(location))
     when TokenKind::MAGIC_LINE
       loc = @token.location
-      node_and_next_token(NumberLiteral.new(loc.line_number.to_s, NumberKind::I32).at(loc))
+      node_and_next_token(NumberLiteral.new(loc.magic_line.to_s, NumberKind::I32).at(loc))
     when TokenKind::MAGIC_END_LINE
       syntax_error("__END_LINE__ can only be used in default parameter value", @token.location)
     when TokenKind::MAGIC_FILE
@@ -3182,6 +3187,7 @@ pub class Parser < Lexer
     t.filename = tok.filename
     t.macro_expansion = tok.macro_expansion
     t.macro_site_line = tok.macro_site_line
+    t.origin_line = tok.origin_line
     t.delimiter_state = tok.delimiter_state
     t.macro_state = tok.macro_state
     t.passed_backslash_newline = tok.passed_backslash_newline
@@ -6695,7 +6701,9 @@ pub class Parser < Lexer
     end
 
     pieces = [] of Piece
+    @regex_options = RegexOptions::None
     delimiter_state = consume_delimiter(pieces, delimiter_state)
+    options = @regex_options
 
     if want_skip_space && delimiter_state.kind == DelimiterKind::STRING
       while true
@@ -6728,7 +6736,12 @@ pub class Parser < Lexer
           nodes << val
         end
       end
-      wrap_command(StringInterpolation.new(nodes).at(location), delimiter_state.kind, location)
+      interpolation = StringInterpolation.new(nodes).at(location)
+      if delimiter_state.kind == DelimiterKind::REGEX
+        RegexLiteral.new(interpolation, options).at(location)
+      else
+        wrap_command(interpolation, delimiter_state.kind, location)
+      end
     else
       str = ""
       if pieces.size == 1
@@ -6743,7 +6756,7 @@ pub class Parser < Lexer
         end
       end
       if delimiter_state.kind == DelimiterKind::REGEX
-        RegexLiteral.new(StringLiteral.new(str)).at(location)
+        RegexLiteral.new(StringLiteral.new(str), options).at(location)
       else
         wrap_command(StringLiteral.new(str).at(location), delimiter_state.kind, location)
       end
@@ -6772,6 +6785,7 @@ pub class Parser < Lexer
           pieces << Piece.new(interp_exp, @token.line_number)
         end
       when TokenKind::DELIMITER_END, TokenKind::EOF
+        @regex_options = consume_regex_options if @token.type == TokenKind::DELIMITER_END && delimiter_state.kind == DelimiterKind::REGEX
         break
       end
       next_string_token(delimiter_state)
@@ -6779,6 +6793,32 @@ pub class Parser < Lexer
     end
     next_token
     delimiter_state
+  end
+
+  # Hosted consume_regex_options: the `i`, `m` and `x` right after a regex literal's closing `/`; any other
+  # letter there is refused by name.
+  def consume_regex_options : RegexOptions
+    options = RegexOptions::None
+    while true
+      case current_char
+      when 'i'
+        options = options | RegexOptions::IGNORE_CASE
+        next_char
+      when 'm'
+        options = options | RegexOptions::MULTILINE
+        next_char
+      when 'x'
+        options = options | RegexOptions::EXTENDED
+        next_char
+      else
+        c = current_char
+        if ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+          raise_syntax_error("unknown regex option: #{c}")
+        end
+        break
+      end
+    end
+    options
   end
 
   # Hosted consume_heredocs/consume_heredoc: each waiting body in order, its terminator's indent removed

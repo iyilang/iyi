@@ -1178,6 +1178,80 @@ end
 class ForallOther < ForallBase
 end
 
+# `@def` is the def as written, whatever the call expanded: a default the call left out, a splat, a named argument
+# (hosted `@untyped_def`). A forall def reads it in the typer's expansions of its instances.
+class DefDefault
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x : T, y : Int32 = 0) forall T
+    {% if T == Int32 && @def.args.size == 2 %} @n = 1 {% end %}
+  end
+end
+
+class DefSplat
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x : T, *r) forall T
+    {% if @def.args.size == 2 %} @n = 1 {% end %}
+  end
+end
+
+class DefDoubleSplat
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x : T, **o) forall T
+    {% if @def.double_splat.stringify == "o" %} @n = 1 {% end %}
+  end
+end
+
+class DefNamed
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x : T, y : Int32 = 0, z : Int32 = 1) forall T
+    {% if @def.args.map(&.name.stringify).includes?("y") %} @n = 1 {% end %}
+  end
+end
+
+# What a def, an Arg and a list of them print as.
+class DefPrints
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(&blk : Int32 -> Int32)
+    {% if @def.block_arg.stringify == "blk : (Int32 -> Int32)" %} @n = 1 {% end %}
+  end
+end
+
+class DefFreeVars
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(x : Int32)
+    {% if @def.free_vars.stringify == "[] of ::NoReturn" %} @n = 1 {% end %}
+  end
+end
+
+class DefAcceptsBlock
+  getter n : Int32
+
+  def initialize(@n : Int32); end
+
+  def poke(&)
+    yield
+    {% if @def.accepts_block? %} @n = 1 {% end %}
+  end
+end
+
 index_alone = IndexAlone.new(1)
 index_alone.poke
 own_arg_name = OwnArgName.new(1)
@@ -1200,6 +1274,20 @@ internal_name.poke
 forall_kid = ForallKid.new(1)
 forall_kid.poke(5)
 forall_other = ForallOther.new(1)
+def_default = DefDefault.new(1)
+def_default.poke(1)
+def_splat = DefSplat.new(1)
+def_splat.poke(1)
+def_double_splat = DefDoubleSplat.new(1)
+def_double_splat.poke(1, k: 2)
+def_named = DefNamed.new(1)
+def_named.poke(1, z: 3)
+def_prints = DefPrints.new(1)
+def_prints.poke { |v| v }
+def_free_vars = DefFreeVars.new(1)
+def_free_vars.poke(1)
+def_accepts_block = DefAcceptsBlock.new(1)
+def_accepts_block.poke { }
 
 group do |g|
   g.spawn { LIST.size }           # hosted: stays; site: named_constant
@@ -1275,5 +1363,12 @@ group do |g|
   g.spawn { internal_name.n }     # hosted: parallel; site: internal_arg_name
   g.spawn { forall_kid.n }        # hosted: stays
   g.spawn { forall_other.n }      # hosted: parallel; site: forall_other_type
+  g.spawn { def_default.n }       # hosted: stays; site: def_default
+  g.spawn { def_splat.n }         # hosted: stays; site: def_splat
+  g.spawn { def_double_splat.n }  # hosted: stays; site: def_double_splat
+  g.spawn { def_named.n }         # hosted: stays; site: def_named
+  g.spawn { def_prints.n }        # hosted: stays; site: def_prints
+  g.spawn { def_free_vars.n }     # hosted: stays; site: def_free_vars
+  g.spawn { def_accepts_block.n } # hosted: stays; site: def_accepts_block
   nil
 end

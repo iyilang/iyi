@@ -279,7 +279,7 @@ class MutationScanner < Visitor
     end
     program = @scope.program
     engine = MacroEngine.new(program.normalizer.macro_flags)
-    result = engine.expand_or_failure(the_macro, node, program.normalizer, program.macro_path_lookup(lookup), @scope.macro_scope_name, MacroBindings.facts(@scope), locals, @definition)
+    result = engine.expand_or_failure(the_macro, node, program.normalizer, program.macro_path_lookup(lookup), @scope.macro_scope_name, MacroBindings.facts(@scope), locals, @definition, @definition)
     read_expansion(result)
   end
 

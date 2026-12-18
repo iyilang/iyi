@@ -3480,8 +3480,9 @@ pub class Arg < ASTNode
   end
 
   def write_arg(sb : StringBuilder, drop_proc_parens : Bool) : Nil
-    if ext = @external_name
-      sb << ext << " "
+    # Hosted to_s.cr visit(Arg): the outside spelling only when it differs from the name.
+    if @external_name != @name
+      sb << @external_name << " "
     end
     sb << @name
     if r = @restriction

@@ -1,14 +1,29 @@
 module compiler/macros/methods
 
-import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
+import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/parser::{Parser}
 import compiler/platform/flags::{PlatformFlags}
 import compiler/macros/ast::{MacroId, MetaMacroVar, TypeNode}
 import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/type_facts::{MacroTypeFacts}
+import compiler/syntax/visitor::{Visitor}
 import std/text
 import std/unicode::{Unicode}
+
+# Whether a def's body holds a `yield` of its own (a nested def's is its own).
+class DefYieldFinder < Visitor
+  getter found : Bool = false
+
+  def visit(node : Yield) : Bool
+    @found = true
+    false
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+end
 
 pub class MacroMethods
   # A hosted method refusal (`undefined method 'size' ...`), read once by the
@@ -427,6 +442,16 @@ pub class MacroMethods
 
   # Hosted interpret_check_args (methods.cr:3731-3780) for a method that takes no block and no named
   # argument and *min* to *max* arguments: true when the call passes, else its refusal recorded.
+  # Hosted `Def#accepts_block?`, `@block_arity != nil`: the parser gives a def an arity when it has a block parameter,
+  # a `yield` in a macro, or a `yield` of its own (the port's DeclarationOrder.block_arity, which this file cannot
+  # import: top_level imports it).
+  def self.accepts_block?(definition : Def) : Bool
+    return true if definition.block_arg || definition.macro_yields
+    finder = DefYieldFinder.new
+    definition.body.accept(finder)
+    finder.found
+  end
+
   def self.plain_args?(class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?, min : Int32, max : Int32) : Bool
     if block
       refuse("macro '#{class_name}##{method}' is not expected to be invoked with a block, but a block was given")
@@ -931,7 +956,8 @@ pub class MacroMethods
           return BoolLiteral.new(tuple_includes?(arr.elements, args[0]))
         end
       when "join"
-        sep = args.size > 0 ? to_macro_id(args[0]) : ""
+        return nil unless plain_args?("ArrayLiteral", method, args, named_args, block, 1, 1)
+        sep = to_macro_id(args[0])
         sb = StringBuilder.new
         i = 0
         while i < arr.elements.size
@@ -1110,7 +1136,8 @@ pub class MacroMethods
         if free = def_node.free_vars
           free.each { |free_var| names << MacroId.new(free_var) }
         end
-        return ArrayLiteral.new(names)
+        # An empty list is typed `[] of ::NoReturn` (hosted empty_no_return_array), which prints so.
+        return ArrayLiteral.new(names, names.empty? ? Path.global(["NoReturn"]) : nil)
       when "body"
         return def_node.body
       when "receiver"
@@ -1120,6 +1147,8 @@ pub class MacroMethods
         return Nop.new
       when "abstract?"
         return BoolLiteral.new(def_node.abstract)
+      when "accepts_block?"
+        return BoolLiteral.new(MacroMethods.accepts_block?(def_node))
       end
       return nil
     end

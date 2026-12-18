@@ -3553,6 +3553,54 @@ prove_mutation "a variable assigned after hosted met self in the initialize take
   '    return nil if self_met_before?(d.body, assign)' \
   '    nil' -- \
   builds_mutation_check pipeline_ivar_self_met_accepted "must be K, not Nil" || status=1
+# A block parameter stored in an instance variable has a guess in hosted, a written or an unrestricted one.
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_block_arg_accepted.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_ivar_block_arg_accepted.iyi" > "$WORK/pipeline_ivar_block_arg_accepted.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_ivar_block_arg_accepted"
+  cat "$WORK/pipeline_ivar_block_arg_accepted.hosted"
+  status=1
+elif port_builds_fixture "$WORK/tool$EXE" pipeline_ivar_block_arg_accepted "can't infer the type of instance variable"; then
+  echo "  pipeline_ivar_block_arg_accepted built by hosted and native"
+else
+  echo "  FAIL: the port did not build pipeline_ivar_block_arg_accepted"
+  status=1
+fi
+prove_mutation "a block parameter assigned to an instance variable is no argument of the def" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      @args[block_param.name] = block_param.restriction' \
+  '      nil' -- \
+  builds_mutation_check pipeline_ivar_block_arg_accepted "can't infer the type of instance variable" || status=1
+# A class-body initializer keeps a variable from being bound Nil.
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_initializer_accepted.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_ivar_initializer_accepted.iyi" > "$WORK/pipeline_ivar_initializer_accepted.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_ivar_initializer_accepted"
+  cat "$WORK/pipeline_ivar_initializer_accepted.hosted"
+  status=1
+elif port_builds_fixture "$WORK/tool$EXE" pipeline_ivar_initializer_accepted "must be Int32, not Nil"; then
+  echo "  pipeline_ivar_initializer_accepted built by hosted and native"
+else
+  echo "  FAIL: the port did not build pipeline_ivar_initializer_accepted"
+  status=1
+fi
+prove_mutation "a guessed instance variable with a class-body initializer has none" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    og.owner.instance_vars[name] = MetaTypeVar.new(name, type, og.initializers[name]?, guess.location)' \
+  '    og.owner.instance_vars[name] = MetaTypeVar.new(name, type, nil, guess.location)' -- \
+  builds_mutation_check pipeline_ivar_initializer_accepted "must be Int32, not Nil" || status=1
+# A previous_def in an initialize assigns the instance variables.
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_previous_def_accepted.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_ivar_previous_def_accepted.iyi" > "$WORK/pipeline_ivar_previous_def_accepted.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_ivar_previous_def_accepted"
+  cat "$WORK/pipeline_ivar_previous_def_accepted.hosted"
+  status=1
+elif port_builds_fixture "$WORK/tool$EXE" pipeline_ivar_previous_def_accepted "must be Int32, not Nil"; then
+  echo "  pipeline_ivar_previous_def_accepted built by hosted and native"
+else
+  echo "  FAIL: the port did not build pipeline_ivar_previous_def_accepted"
+  status=1
+fi
+prove_mutation "a previous_def of an initialize assigns no instance variable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if node.is_a?(Call) && node.as(Call).obj.nil? && (node.as(Call).super? || node.as(Call).previous_def?)' \
+  '    if node.is_a?(Call) && node.as(Call).obj.nil? && (node.as(Call).super? && false)' -- \
+  builds_mutation_check pipeline_ivar_previous_def_accepted "must be Int32, not Nil" || status=1
 prove_mutation "a sequence of an initialize leaves a variable unassigned when one statement does" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return node.as(Expressions).expressions.all? { |child| ivar_path_unassigned?(visitor, child, name) }' \
   '    return node.as(Expressions).expressions.any? { |child| ivar_path_unassigned?(visitor, child, name) }' -- \

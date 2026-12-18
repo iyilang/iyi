@@ -1,0 +1,18 @@
+# An instance variable with an initializer in the class body is no Nil to hosted whatever an initialize does with it
+# (has_instance_var_initializer?): a block of the initialize that writes it first binds nothing.
+class K
+  @v = 0
+
+  def initialize(n : Int32)
+    if n > 0
+      @v = 1
+    end
+    [1].each { @v = 2 }
+  end
+
+  def v
+    @v
+  end
+end
+
+puts K.new(1).v

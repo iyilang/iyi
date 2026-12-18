@@ -72,6 +72,8 @@ pub class OwnerGuesses
   getter order : Array(String)
   getter init_infos : Array(InitializeInfo)
   getter outside : Array(String)
+  # The value of each instance variable's assignment in the class body (hosted has_instance_var_initializer?).
+  getter initializers : Hash(String, ASTNode)
   property nonnil : Array(String)?
   # Hosted `@has_macro_def`: every initialize the owner uses is a macro def, which is assumed to assign everything.
   property macro_def : Bool
@@ -87,6 +89,7 @@ pub class OwnerGuesses
     @order = [] of String
     @init_infos = [] of InitializeInfo
     @outside = [] of String
+    @initializers = Hash(String, ASTNode).new
     @nonnil = nil
     @macro_def = false
   end
@@ -176,11 +179,13 @@ class GuessVisitor < Visitor
         @args_plain.add(arg.name)
       end
     end
+    # Hosted args_hash holds the block parameter and the double splat too: `@v = block` has a guess (the written type, or
+    # `Proc(Void)` for an unrestricted one), so neither is a name no guess reads.
     if block_param = node.block_arg
-      @args_plain.delete(block_param.name)
+      @args[block_param.name] = block_param.restriction
     end
     if double = node.double_splat
-      @args_plain.delete(double.name)
+      @args[double.name] = double.restriction
     end
 
     @initialize_info = nil
@@ -387,6 +392,7 @@ class GuessVisitor < Visitor
     name = target.name
     if @outside_def && !@og.outside.includes?(name)
       @og.outside << name
+      @og.initializers[name] = value
     end
     if info = @initialize_info
       info.ivars << name unless info.ivars.includes?(name)
@@ -1004,7 +1010,7 @@ def declare_guessed(program : SemanticProgram, owners : OwnerTable, og : OwnerGu
     end
     next if type.nil_type?
 
-    og.owner.instance_vars[name] = MetaTypeVar.new(name, type, nil, guess.location)
+    og.owner.instance_vars[name] = MetaTypeVar.new(name, type, og.initializers[name]?, guess.location)
   end
   nil
 end

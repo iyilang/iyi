@@ -13362,7 +13362,7 @@ end
 
 # Whether hosted's guess visitor has met `self` when it reaches `assign` in the body of an initialize (type_guess_visitor.cr
 # @found_self): a `self` it visited before, or one anywhere in the value of an assignment it processed, `assign`'s own
-# included, when that value is not a variable alone (check_has_self).
+# included, when that value is not a variable alone (check_has_self); or a `super` or `previous_def` before it.
 class SelfMetScan < Visitor
   getter met : Bool
 
@@ -13392,6 +13392,11 @@ class SelfMetScan < Visitor
       end
     end
     @met = true if node.is_a?(Self) || (node.is_a?(Var) && node.as(Var).name == "self")
+    # Hosted check_super_or_previous_def_in_initialize binds the inherited variables (all of them for previous_def) as
+    # assigned locals from the call on, so a block's first write after it binds no Nil.
+    if node.is_a?(Call) && node.as(Call).obj.nil? && (node.as(Call).super? || node.as(Call).previous_def?)
+      @met = true
+    end
     true
   end
 end

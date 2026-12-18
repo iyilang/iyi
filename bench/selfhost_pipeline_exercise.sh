@@ -2288,6 +2288,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_closure_defer_swap_unread does not run as hosted's"
     status=1
   fi
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_swap_read_before; then
+    echo "  pipeline_closure_defer_swap_read_before runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_swap_read_before.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_defer_swap_read_before does not run as hosted's"
+    status=1
+  fi
   if closure_panic_check "$WORK/tool$EXE" pipeline_closure_defer_union_panic; then
     echo "  pipeline_closure_defer_union_panic exits as hosted's: $CLOSURE_PANIC"
   else
@@ -2450,6 +2456,12 @@ else
   echo "  FAIL: the port did not build pipeline_closure_defer_swap_unread"
   status=1
 fi
+if port_builds_fixture "$WORK/tool$EXE" pipeline_closure_defer_swap_read_before "$CLOSURE_SWAP"; then
+  echo "  pipeline_closure_defer_swap_read_before built by native"
+else
+  echo "  FAIL: the port did not build pipeline_closure_defer_swap_read_before"
+  status=1
+fi
 if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_swap_loop_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_swap_loop_refused.iyi" > "$WORK/closure_defer_swap_loop.hosted" 2>&1; then
   echo "  FAIL: hosted did not build pipeline_closure_defer_swap_loop_refused"
@@ -2489,25 +2501,29 @@ prove_mutation "a loop is not one that runs its code again" \
   refuses_with_mutation_check pipeline_closure_defer_swap_loop_refused "$CLOSURE_SWAP" || status=1
 prove_mutation "a read of the flow after a defer meets no lost write" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      elsif (lost = @stale_flow_writes[node.name]?) && ((lost.repeats && repeating?) || (!lost.inside?(@open_handlers) && (!@handler_inside_ensure || lost.before?(@cleanup_handler))))' \
-  '      elsif false && (lost = @stale_flow_writes[node.name]?) && ((lost.repeats && repeating?) || (!lost.inside?(@open_handlers) && (!@handler_inside_ensure || lost.before?(@cleanup_handler))))' -- \
+  '      elsif (lost = @stale_flow_writes[node.name]?) && reads_lost_flow?(lost, node)' \
+  '      elsif false && (lost = @stale_flow_writes[node.name]?) && reads_lost_flow?(lost, node)' -- \
   refuses_with_mutation_check pipeline_closure_defer_swap_refused "$CLOSURE_SWAP" || status=1
 prove_mutation "a cleanup reads a flow its handler began before the lost write" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '((lost.repeats && repeating?) || (!lost.inside?(@open_handlers) && (!@handler_inside_ensure || lost.before?(@cleanup_handler))))' '(true)' -- \
+  '      return lost.precedes?(reader.location)' '      return true' -- \
   builds_mutation_check pipeline_closure_defer_swap_unread "$CLOSURE_SWAP" || status=1
 prove_mutation "a cleanup whose handler began after the lost write reads the port's flow" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '((lost.repeats && repeating?) || (!lost.inside?(@open_handlers) && (!@handler_inside_ensure || lost.before?(@cleanup_handler))))' '((lost.repeats && repeating?) || (!lost.inside?(@open_handlers) && !@handler_inside_ensure))' -- \
+  '      return lost.precedes?(reader.location)' '      return false' -- \
   refuses_with_mutation_check pipeline_closure_defer_swap_cleanup_read_refused "$CLOSURE_SWAP" || status=1
+prove_mutation "a read in code that runs again is a read of the flow its loss left" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return true if lost.repeats && repeating?' '    return false if lost.repeats && repeating?' -- \
+  refuses_with_mutation_check pipeline_closure_defer_swap_repeat_refused "$CLOSURE_SWAP" || status=1
 prove_mutation "a read in the body of the handler that lost the write is a read of the flow after its defer" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '(!lost.inside?(@open_handlers) && (!@handler_inside_ensure || lost.before?(@cleanup_handler)))' '(!@handler_inside_ensure || lost.before?(@cleanup_handler))' -- \
+  '    return false if lost.inside?(@open_handlers)' '    nil' -- \
   builds_mutation_check pipeline_closure_defer_union_panic "$CLOSURE_SWAP" || status=1
-prove_mutation "a block run in a loop is typed again with the lost write out of the flow its reads see" \
+prove_mutation "a read written before the defer that lost the write is a read of the flow after it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '((lost.repeats && repeating?) || (!lost.inside?(@open_handlers) && (!@handler_inside_ensure || lost.before?(@cleanup_handler))))' '((!lost.inside?(@open_handlers) && (!@handler_inside_ensure || lost.before?(@cleanup_handler))))' -- \
-  refuses_with_mutation_check pipeline_closure_defer_swap_repeat_refused "$CLOSURE_SWAP" || status=1
+  '    lost.precedes?(node.location)' '    true' -- \
+  builds_mutation_check pipeline_closure_defer_swap_read_before "$CLOSURE_SWAP" || status=1
 
 # A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold: hosted
 # keeps the body's variable there (pipeline_closure_defer_block_write_refused prints Float64 for a Nil), the port refuses it

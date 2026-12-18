@@ -992,6 +992,21 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Whether the read *node* sees the flow after the `defer` that lost a write: a read in code that runs again with the loss
+  # noted in code that runs again; else one outside the body of the losing handler (the body is typed before the loss) and
+  # written after it. A cleanup reads from the flow its handler began with: it is a read after the loss when its `defer` is
+  # written after the losing one (and the passes that type a body again leave the loss noted for what precedes the `defer`).
+  def reads_lost_flow?(lost : StaleFlowWrite, node : Var) : Bool
+    return true if lost.repeats && repeating?
+    return false if lost.inside?(@open_handlers)
+    if @handler_inside_ensure
+      reader = @cleanup_handler
+      return true if reader.nil?
+      return lost.precedes?(reader.location)
+    end
+    lost.precedes?(node.location)
+  end
+
   # Whether the code being typed runs again: in a `while`, or in a block its callee runs in a loop.
   def repeating? : Bool
     @block_may_repeat || @while_depth > 0
@@ -2852,7 +2867,7 @@ pub class MainVisitor < TypeNodeHost
       if closured
         t = closured
         @vars[node.name] = t
-      elsif (lost = @stale_flow_writes[node.name]?) && ((lost.repeats && repeating?) || (!lost.inside?(@open_handlers) && (!@handler_inside_ensure || lost.before?(@cleanup_handler))))
+      elsif (lost = @stale_flow_writes[node.name]?) && reads_lost_flow?(lost, node)
         # A read of the flow after a `defer` that hosted types other than the port (lose_flow_write), or by a cleanup whose
         # handler is written after the loss.
         return refuse(node, lost.message)
@@ -12949,13 +12964,10 @@ class StaleFlowWrite
     open.any? { |handler| handler.object_id == @handler.object_id }
   end
 
-  # Whether the cleanup of *reader* begins from the flow after this loss: its handler is written after the losing one (a
-  # handler the losing one is in, or one written before it, began before the loss and reads the flow it began with).
-  # Unplaced handlers count as after.
-  def before?(reader : ExceptionHandler?) : Bool
-    return true if reader.nil?
+  # Whether the losing handler is written before *reads* (a read of the flow after it, or a cleanup of a `defer` written
+  # after it). Unplaced code counts as after.
+  def precedes?(reads : Location?) : Bool
     lost = @handler.location
-    reads = reader.as(ExceptionHandler).location
     return true if lost.nil? || reads.nil?
     lost_at = lost.as(Location)
     reads_at = reads.as(Location)

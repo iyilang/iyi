@@ -1,0 +1,21 @@
+# A declared local is read before the `defer` whose cleanup loses a write to it (a `typeof` before the write): the port
+# types the statements of a declared local again, with the loss noted by the first pass. A read written before the `defer`
+# runs before the cleanup, so it is not a read of the flow after the `defer`, and the program builds and prints as
+# hosted's does. The cleanups of the `defer`s written before and after read the flow their own handlers began with.
+def f(flag : Bool)
+  d : Int32 | String = 1
+  puts [d].class
+  defer puts(d.is_a?(Int32) ? d + 1 : 0)
+  defer begin
+    puts typeof(d)
+    d = "s"
+  end
+  defer begin
+    puts(d.is_a?(Int32) ? d + 1 : 0)
+    d = 1
+  end
+  defer puts(d.nil? ? 0 : 1)
+end
+
+f(true)
+f(false)

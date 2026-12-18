@@ -104,11 +104,12 @@ pub class MacroEngine
   # names carry from one site to the next, as they do within one expansion.
   # `scope_name` and `facts` are the expansion scope's, what `@type` names: hosted
   # semantic_visitor.cr:2124 expands a call with `macro_scope || @scope || current_type`.
-  def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil) : MacroReport
+  def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, in_def : Def? = nil) : MacroReport
     interp = MacroInterpreter.new(call.block, flags, scope_name, host_flags_now, path_lookup)
     interp.type_facts = facts
     interp.confinement = @confinement
     interp.top_level_names = @top_level_names
+    interp.macro_def = in_def
     interp.macro_file = MacroEngine.file_of(a_macro.location)
     interp.bind_args(a_macro, call)
 
@@ -162,13 +163,14 @@ pub class MacroEngine
   # variables of the def the site is written in (hosted macros.cr 143-147:
   # expand_macro(node, scope, path_lookup, free_vars, a_def)). None at the top
   # level and in a type body. `top_level_names` answers `@top_level.has_constant?`.
-  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil) : MacroReport
+  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil, in_def : Def? = nil) : MacroReport
     interp = MacroInterpreter.new(nil, flags, scope_name, host_flags_now, path_lookup)
     interp.inline_site = true
     interp.confinement = @confinement
     interp.macro_file = MacroEngine.file_of(site.location)
     interp.type_facts = facts
     interp.top_level_names = top_level_names
+    interp.macro_def = in_def
     if bound = bindings
       interp.bind_free_vars(bound)
     end
@@ -216,7 +218,7 @@ pub class MacroEngine
   def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil) : ASTNode | MacroFailure
     use_host_flags(normalizer.host_flags)
     @top_level_names = normalizer.top_level_names
-    rep = report(a_macro, call, path_lookup, scope_name, facts)
+    rep = report(a_macro, call, path_lookup, scope_name, facts, in_def)
     if f = rep.failure
       return f
     end

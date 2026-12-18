@@ -287,6 +287,7 @@ bench/fixtures/lowcall_macro_type_class_body.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_macro_type_derive.iyi run-equal
 bench/fixtures/lowcall_macro_type_derive.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_macro_type_derive.iyi@windows-x86_64 run-equal
+bench/fixtures/lowcall_macro_type_hooks.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_macro_type_instance_method.iyi run-equal
 bench/fixtures/lowcall_macro_type_instance_method.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_macro_type_instance_method.iyi@windows-x86_64 run-equal
@@ -678,7 +679,7 @@ bench/fixtures/lower_expansion_temps.iyi run-equal
 bench/fixtures/lower_expansion_temps.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_expansion_temps.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_extend_hook.iyi parse
-bench/fixtures/lower_extend_hook.iyi@linux-x86_64 parse
+bench/fixtures/lower_extend_hook.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_extend_hook.iyi@windows-x86_64 parse
 bench/fixtures/lower_extern_field_set.iyi run-equal
 bench/fixtures/lower_extern_field_set.iyi@linux-x86_64 run-equal
@@ -804,7 +805,7 @@ bench/fixtures/lower_include_extend.iyi run-equal
 bench/fixtures/lower_include_extend.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_include_extend.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_include_hook.iyi parse
-bench/fixtures/lower_include_hook.iyi@linux-x86_64 parse
+bench/fixtures/lower_include_hook.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_include_hook.iyi@windows-x86_64 parse
 bench/fixtures/lower_indirect_argument.iyi declarations
 bench/fixtures/lower_indirect_argument.iyi@linux-x86_64 declarations

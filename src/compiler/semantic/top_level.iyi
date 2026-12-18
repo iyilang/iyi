@@ -1159,6 +1159,22 @@ pub abstract class ModuleType < NamedType
 end
 
 # The metadata recorded by the hosted DefWithMetadata at declaration time.
+# Marks every def a derive generated, through the macros its expansion called (hosted IyiDeriveMarker): the flag of the
+# derive is off by the time a macro in one of their bodies expands.
+class DeriveMarker < Visitor
+  def visit(node : Def) : Bool
+    node.from_derive = true
+    true
+  end
+
+  def visit(node : Call) : Bool
+    if expanded = node.expanded
+      expanded.accept(self)
+    end
+    true
+  end
+end
+
 class DeclarationYieldFinder < Visitor
   getter found : Bool = false
 
@@ -8923,13 +8939,14 @@ pub class TopLevelVisitor < Visitor
         raise("`#{name}` is not an available derive macro. Define it as `pub macro #{name}(declaration)` and import it, `import MODULE::{#{name}}`")
       end
       engine = MacroEngine.new(@program.normalizer.macro_flags)
-      expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup, @current_type.macro_scope_name, @current_type.macro_name_facts)
+      expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup, @current_type.macro_scope_name, @current_type.macro_name_facts, in_derive: true)
       if expanded.is_a?(MacroFailure)
         refuse_port("derive #{name}: its macro did not expand in this front end: #{expanded.as(MacroFailure).message}")
       end
       tree = expanded.as(ASTNode)
       call.expanded = tree
       tree.accept(self)
+      tree.accept(DeriveMarker.new)
       generated << tree
     end
     node.expanded = generated.size == 1 ? generated[0] : Expressions.new(generated)

@@ -8,6 +8,7 @@ import compiler/macros/ast::{MacroId, MetaMacroVar, TypeNode}
 import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import std/text
+import std/file::{File}
 import std/unicode::{Unicode}
 
 pub class MacroMethods
@@ -505,6 +506,14 @@ pub class MacroMethods
       return SymbolLiteral.new(node_stringify(rec))
     when "nil?"
       return BoolLiteral.new(rec.is_a?(NilLiteral) || rec.is_a?(Nop))
+    when "filename"
+      # Hosted ASTNode#interpret `filename` (methods.cr): the file the node is written in, nil for a node with no place.
+      return nil unless plain_args?(node_class_name(rec), method, args, named_args, block, 0, 0)
+      if loc = rec.location
+        # Hosted's locations hold absolute paths: the entry is expanded by the compiler and a required file by the search.
+        return StringLiteral.new(File.expand_path(loc.filename)) unless loc.filename.empty?
+      end
+      return NilLiteral.new
     when "!"
       return BoolLiteral.new(!truthy?(rec))
     when "=="

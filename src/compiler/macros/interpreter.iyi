@@ -11,6 +11,8 @@ import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/confinement::{MacroConfinement}
+import compiler/macros/runner::{MacroRunner, MacroRunResult, MacroRunProblem}
+import compiler/semantic/normalizer::{NormalizerProgram}
 import std/file::{File}
 import std/unicode::{Unicode}
 
@@ -51,6 +53,15 @@ pub class MacroFreeBinding
   end
 end
 
+# A place a textual location pragma sets, and where the text goes on after the pragma.
+class MacroLocation
+  getter place : Location
+  getter next_at : Int32
+
+  def initialize(@place : Location, @next_at : Int32)
+  end
+end
+
 pub class MacroInterpreter
   property vars : Hash(String, ASTNode)
   property str : StringBuilder
@@ -72,6 +83,16 @@ pub class MacroInterpreter
   # The paths this expansion's file methods and `env` may use. Nil when the
   # embedder gave no context, and those methods are then refused.
   property confinement : MacroConfinement? = nil
+  # Builds and starts the program a `run` names. Nil when the embedder attached no compiler, and `run` is then refused
+  # by name.
+  property runner : MacroRunner? = nil
+  # Whether this expands a derive, or a def a derive wrote: `run` is not available there (hosted
+  # TypeNode.refuse_in_derive).
+  property in_derive : Bool = false
+  # The call of the macro being expanded, what `@caller` holds.
+  @call : Call? = nil
+  # The program whose counter names the `%var`s an expansion makes. Nil: this interpreter counts its own.
+  property temp_names : NormalizerProgram? = nil
   # The file the expanding macro was written in: its definition's file, or for
   # top-level macro code the file itself. "" when the file is unknown.
   property macro_file : String = ""
@@ -578,6 +599,11 @@ pub class MacroInterpreter
   end
 
   def new_temp_var_name(prefix : String = "__temp_") : String
+    # Hosted `@program.new_temp_var_name`: one counter for the program, so the `%buf` of a macro an expansion calls is not
+    # the `%buf` of the one that called it, nor a temporary the normalizer makes.
+    if program = @temp_names
+      return program.new_temp_var_name(prefix)
+    end
     @temp_id = @temp_id + 1
     "#{prefix}#{@temp_id}"
   end
@@ -591,6 +617,7 @@ pub class MacroInterpreter
   end
 
   def bind_args(a_macro : Macro, call : Call) : Nil
+    @call = call
     splat_idx = a_macro.splat_index
     arg_idx = 0
     call_idx = 0
@@ -709,7 +736,10 @@ pub class MacroInterpreter
       line = loc.line_number
     end
     return "an unknown location" if @macro_file.empty? && line == 0
-    "#{@macro_file}:#{line}"
+    # Hosted's locations hold absolute paths.
+    file = @macro_file
+    file = File.expand_path(file) unless file.empty? || MacroRunner.rooted?(file)
+    "#{file}:#{line}"
   end
 
   # The package root of the macro being expanded (hosted `iyi_macro_root`,
@@ -921,11 +951,58 @@ pub class MacroInterpreter
     end
 
     if name == "run"
-      fail_at(node, "macro method 'run' is refused: it runs another program")
-      return Nop.new
+      return run_program(node)
     end
 
     nil
+  end
+
+  # Hosted interpret_run (methods.cr): the program the first argument names, built and started with the others, and
+  # what it printed as an identifier text. The program is looked for beside the file the macro is written in.
+  def run_program(node : Call) : ASTNode
+    if @in_derive
+      fail_at(node, "`run` is not available to a derive: it runs another program, and a derive may only read the declaration it is attached to and what that declaration's types implement \u{2014} see SPEC.md II.4")
+      return Nop.new
+    end
+    if node.args.empty?
+      fail_at(node, "wrong number of arguments for macro '::run' (given 0, expected 1+)")
+      return Nop.new
+    end
+    runner = @runner
+    if runner.nil?
+      fail_at(node, "macro method 'run' is refused: this front end has no compiler to build the program with")
+      return Nop.new
+    end
+    original = macro_id_of(node.args[0])
+    return Nop.new if halted?
+    relative_to : String? = nil
+    relative_to = @macro_file unless @macro_file.empty?
+    found = runner.find(original, relative_to)
+    if found.is_a?(MacroRunProblem)
+      problem = found.as(MacroRunProblem)
+      fail_at(node, problem.wrapped ? "error executing macro 'run': #{problem.message}" : problem.message)
+      return Nop.new
+    end
+    path = confined_path(node, "run", found.as(String), false)
+    return Nop.new if path.empty?
+    run_args = [] of String
+    i = 1
+    while i < node.args.size
+      run_args << macro_id_of(node.args[i])
+      return Nop.new if halted?
+      i = i + 1
+    end
+    ran = runner.run(path, run_args)
+    if ran.is_a?(MacroRunProblem)
+      fail_at(node, ran.as(MacroRunProblem).message)
+      return Nop.new
+    end
+    result = ran.as(MacroRunResult)
+    if result.success?
+      return MacroId.new(result.stdout)
+    end
+    fail_at(node, MacroRunner.failure_message(original, run_args, result))
+    Nop.new
   end
 
   def evaluate(node : ASTNode) : ASTNode
@@ -1020,6 +1097,14 @@ pub class MacroInterpreter
         return MacroId.new("<Program>")
       end
       if iv.name == "@def"
+        return NilLiteral.new
+      end
+      if iv.name == "@caller"
+        # Hosted interpreter.cr visit(InstanceVar): the call that expanded the macro, in an array; nil for code that is
+        # no macro call.
+        if call = @call
+          return ArrayLiteral.new([call] of ASTNode)
+        end
         return NilLiteral.new
       end
       fail_at(iv, "unknown macro instance var: '#{iv.name}'")
@@ -1477,6 +1562,108 @@ pub class MacroInterpreter
     Nop.new
   end
 
+  # Writes the text of an identifier value into the expansion. A program `run` makes may write hosted's textual location
+  # pragmas into it (`#<loc:push>`, `#<loc:pop>`, `#<loc:"file",line,col>`: std/eiy's helper writes one before each piece
+  # of a template, so the code it makes reports the template's lines); hosted's lexer reads them where they stand. They
+  # are taken out of the text here and become the marks the expansion's other places are (LocMark), at the byte they
+  # stood at. A pragma that is none of the three forms is what hosted's lexer refuses.
+  def emit_macro_text(node : ASTNode, text : String) : Nil
+    from = 0
+    while pos = text.byte_index("#<loc:", from)
+      @str << text[from, pos - from] if pos > from
+      at = pos + 6
+      if text.byte_index("push>", at) == at
+        @str.add_mark(LocMark.push(@str.bytesize))
+        from = at + 5
+      elsif text.byte_index("pop>", at) == at
+        @str.add_mark(LocMark.pop(@str.bytesize))
+        from = at + 4
+      else
+        pragma = MacroInterpreter.read_location_pragma(text, at)
+        if pragma.nil?
+          fail_at(node, "expected #<loc:push>, #<loc:pop> or #<loc:\"...\">")
+          return nil
+        end
+        @str.add_mark(LocMark.set(@str.bytesize, pragma.as(MacroLocation).place))
+        from = pragma.as(MacroLocation).next_at
+      end
+    end
+    @str << text[from, text.bytesize - from] if from < text.bytesize
+    nil
+  end
+
+  # The `"file",line,column>` after `#<loc:` that starts at byte *at* of *text* (hosted Lexer#consume_loc_pragma): the
+  # place, and where the text goes on. The file is written as a string literal with its escapes. Nil when it is not that.
+  def self.read_location_pragma(text : String, at : Int32) : MacroLocation?
+    return nil unless at < text.bytesize && text.byte_at(at) == 34_u8
+    i = at + 1
+    file = ""
+    closed = false
+    while i < text.bytesize && !closed
+      byte = text.byte_at(i)
+      if byte == 34_u8
+        closed = true
+        i = i + 1
+      elsif byte == 92_u8
+        return nil if i + 1 >= text.bytesize
+        escaped = text.byte_at(i + 1)
+        if escaped == 110_u8
+          file = file + "\n"
+        elsif escaped == 114_u8
+          file = file + "\r"
+        elsif escaped == 116_u8
+          file = file + "\t"
+        elsif escaped == 34_u8 || escaped == 92_u8 || escaped == 35_u8
+          file = file + escaped.unsafe_chr.to_s
+        elsif escaped == 120_u8
+          return nil if i + 3 >= text.bytesize
+          high = MacroInterpreter.hex_digit(text.byte_at(i + 2))
+          low = MacroInterpreter.hex_digit(text.byte_at(i + 3))
+          return nil if high < 0 || low < 0 || high * 16 + low >= 128
+          file = file + (high * 16 + low).to_u8.unsafe_chr.to_s
+          i = i + 2
+        else
+          return nil
+        end
+        i = i + 2
+      else
+        start = i
+        while i < text.bytesize && text.byte_at(i) != 34_u8 && text.byte_at(i) != 92_u8
+          i = i + 1
+        end
+        file = file + text[start, i - start]
+      end
+    end
+    return nil unless closed
+    return nil unless i < text.bytesize && text.byte_at(i) == 44_u8
+    i = i + 1
+    line = 0
+    digits = 0
+    while i < text.bytesize && text.byte_at(i) >= 48_u8 && text.byte_at(i) <= 57_u8
+      line = line * 10 + (text.byte_at(i) - 48_u8).to_i32
+      digits = digits + 1
+      i = i + 1
+    end
+    return nil unless digits > 0 && i < text.bytesize && text.byte_at(i) == 44_u8
+    i = i + 1
+    column = 0
+    digits = 0
+    while i < text.bytesize && text.byte_at(i) >= 48_u8 && text.byte_at(i) <= 57_u8
+      column = column * 10 + (text.byte_at(i) - 48_u8).to_i32
+      digits = digits + 1
+      i = i + 1
+    end
+    return nil unless digits > 0 && i < text.bytesize && text.byte_at(i) == 62_u8
+    MacroLocation.new(Location.new(file, line, column), i + 1)
+  end
+
+  def self.hex_digit(byte : UInt8) : Int32
+    return (byte - 48_u8).to_i32 if byte >= 48_u8 && byte <= 57_u8
+    return (byte - 97_u8).to_i32 + 10 if byte >= 97_u8 && byte <= 102_u8
+    return (byte - 65_u8).to_i32 + 10 if byte >= 65_u8 && byte <= 70_u8
+    -1
+  end
+
   def interpret(node : ASTNode) : ASTNode
     return @last if halted?
 
@@ -1518,7 +1705,7 @@ pub class MacroInterpreter
         end
         if val.is_a?(MacroId)
           @str.mark_node(place)
-          @str << val.as(MacroId).value
+          emit_macro_text(me, val.as(MacroId).value)
         elsif val.is_a?(Nop)
           # nothing
         elsif val.is_a?(StringLiteral)

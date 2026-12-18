@@ -11,6 +11,7 @@ import compiler/macros/interpreter::{MacroInterpreter, MacroFailure, MacroFreeBi
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/macros/macro_parser::{MacroParser}
 import compiler/macros/confinement::{MacroConfinement}
+import compiler/macros/runner::{MacroRunner}
 import compiler/foundation/location::{Location}
 
 # One `{% %}` or `{{ }}` site at the top of a macro body that ran to its end,
@@ -44,7 +45,13 @@ pub class MacroEngine
   @flags : Array(String)
   @host_flags : Array(String)?
   @target_from_host : Bool
+  # Whether this expands a derive, or a def one wrote (`run` is refused in one).
+  property in_derive : Bool = false
+  # The program whose counter names the expansions' `%var`s, once the engine has been given one (`adopt`).
+  @temp_names : NormalizerProgram? = nil
   property confinement : MacroConfinement? = nil
+  # Builds and starts the programs a `run` names. Nil: `run` is refused by name.
+  property runner : MacroRunner? = nil
   # Answers `@top_level.has_constant?` in a macro call's body, as site_report's
   # `top_level_names` does at an inline site (hosted interpreter.cr 739-740: `@top_level`
   # is the program's TypeNode wherever a macro runs). Set from the normalizer by expand_or_failure.
@@ -97,6 +104,19 @@ pub class MacroEngine
     @interpreter.flags = flags
     @interpreter.host_flags = @host_flags
     @interpreter.confinement = @confinement
+    @interpreter.runner = @runner
+  end
+
+  # What the compile this engine expands for lets a macro reach: the package its file methods and `env` are judged by,
+  # and the compiler that builds the program a `run` names. An engine made inside the semantic passes takes them from
+  # the program's normalizer, as it takes its flags.
+  def adopt(normalizer : NormalizerProgram) : Nil
+    @temp_names = normalizer
+    @confinement = normalizer.macro_confinement
+    @runner = normalizer.macro_runner
+    @interpreter.confinement = @confinement
+    @interpreter.runner = @runner
+    nil
   end
 
   # Expands one call of a macro and reports each top-level site with the text
@@ -108,6 +128,9 @@ pub class MacroEngine
     interp = MacroInterpreter.new(call.block, flags, scope_name, host_flags_now, path_lookup)
     interp.type_facts = facts
     interp.confinement = @confinement
+    interp.runner = @runner
+    interp.in_derive = @in_derive
+    interp.temp_names = @temp_names
     interp.top_level_names = @top_level_names
     interp.macro_file = MacroEngine.file_of(a_macro.location)
     interp.bind_args(a_macro, call)
@@ -166,6 +189,9 @@ pub class MacroEngine
     interp = MacroInterpreter.new(nil, flags, scope_name, host_flags_now, path_lookup)
     interp.inline_site = true
     interp.confinement = @confinement
+    interp.runner = @runner
+    interp.in_derive = @in_derive
+    interp.temp_names = @temp_names
     interp.macro_file = MacroEngine.file_of(site.location)
     interp.type_facts = facts
     interp.top_level_names = top_level_names
@@ -213,7 +239,9 @@ pub class MacroEngine
   # with `@vars`' names as its var scope); a name no local has stays a call. *in_def* is the def whose body holds the
   # call: the expansion is parsed as a def body (hosted parse_macro_source `def_nest = 1`) and normalized in that def
   # (macros.cr:197 `current_def:`), so a bare `super` or `previous_def` it writes passes the def's parameters on.
-  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil) : ASTNode | MacroFailure
+  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil, in_derive : Bool = false) : ASTNode | MacroFailure
+    adopt(normalizer)
+    @in_derive = in_derive
     use_host_flags(normalizer.host_flags)
     @top_level_names = normalizer.top_level_names
     rep = report(a_macro, call, path_lookup, scope_name, facts)

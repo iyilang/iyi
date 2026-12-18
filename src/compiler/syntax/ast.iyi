@@ -3706,6 +3706,9 @@ pub class Def < ASTNode
   # `@[NoPreempt]` (hosted Program#no_preempt_annotation, read by `iyi_preemptible?` and the inlining of a block call):
   # no loop of this def gives its worker up.
   property no_preempt : Bool = false
+  # A derive wrote this def, through the macros its expansion called (hosted `Def#iyi_from_derive?`): a macro in its body
+  # is the derive's code as well, and `run` is not available to it. A clone keeps it.
+  property from_derive : Bool = false
   # The def this one replaced, and the def that replaced this one.
   # Hosted `Def#previous` is a DefWithMetadata; the port keeps the def itself.
   property previous : Def? = nil
@@ -3797,6 +3800,7 @@ pub class Def < ASTNode
     d.share_annotated = @share_annotated
     d.raises = @raises
     d.no_preempt = @no_preempt
+    d.from_derive = @from_derive
     # Hosted syntax Def#clone_without_location does not copy previous or next.
     # The semantic reopening copies previous only; iyi cannot reopen that class.
     d.iyi_defer = @iyi_defer

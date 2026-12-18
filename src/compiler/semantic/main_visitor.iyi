@@ -5501,27 +5501,47 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
-    if revisit
-      if ctx = callee_context_vars
-        ctx.each do |name, before|
-          if after = @vars[name]?
-            blk_vars[name] = @program.type_merge(before, after)
-          end
-          @block_next_states.each do |state|
-            if after = state[name]?
-              blk_vars[name] = @program.type_merge(blk_vars[name], after)
-            end
+    # Hosted propagates the binding to a fixed point: a name the block leaves wider than the entry it was given (a chain
+    # `a = b` and `b = 2.5` widens `a` only once `b`'s widened entry is read) is typed again until no entry grows. Each
+    # pass adds a member to some entry's union, so the passes are bounded.
+    passes = 0
+    entry_now = block_entry
+    while revisit && (ctx = callee_context_vars) && passes < ctx.size * 4 + 4
+      passes += 1
+      ctx.each do |name, before|
+        base = passes == 1 ? before : (entry_now[name]? || before)
+        if after = @vars[name]?
+          blk_vars[name] = @program.type_merge(base, after)
+        end
+        @block_next_states.each do |state|
+          if after = state[name]?
+            blk_vars[name] = @program.type_merge(blk_vars[name], after)
           end
         end
-        blk.args.each do |arg|
-          if arg_type = type_of?(arg)
-            blk_vars[arg.name] = arg_type
+      end
+      blk.args.each do |arg|
+        if arg_type = type_of?(arg)
+          blk_vars[arg.name] = arg_type
+        end
+      end
+      entry_now = blk_vars.dup
+      @vars = blk_vars
+      @untyped_locals = entry_untyped_locals.dup
+      blk_vars.each_key { |name| @untyped_locals.delete(name) }
+      @block_next_states = [] of Hash(String, Type)
+      blk.body.accept(self)
+      revisit = false
+      ctx.each do |name, _|
+        next if blk.args.any? { |arg| arg.name == name }
+        next unless entry = entry_now[name]?
+        if after = @vars[name]?
+          revisit = true unless @program.type_merge(entry, after) == entry
+        end
+        @block_next_states.each do |state|
+          if after = state[name]?
+            revisit = true unless @program.type_merge(entry, after) == entry
           end
         end
-        @vars = blk_vars
-        @untyped_locals = entry_untyped_locals.dup
-        blk_vars.each_key { |name| @untyped_locals.delete(name) }
-        blk.body.accept(self)
       end
     end
     @block_next_states = saved_next_states

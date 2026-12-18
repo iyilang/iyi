@@ -394,7 +394,7 @@ class MutationScanner < Visitor
   end
 
   # The kind *exp* gives when it is `@type`, `@def` or a *bound* variable followed by reads (`.read`, `.read(...)`;
-  # an index prints as `.[](n)`, a receiver called with arguments as `(...)`) each of which `read_kind` takes; nil
+  # an index prints as `[n]` or `.[](n)`, a receiver called with arguments as `(...)`) each of which `read_kind` takes; nil
   # for anything else.
   def expression_kind(exp : String, bound : Hash(String, String)) : String?
     chars = exp.chars
@@ -411,7 +411,13 @@ class MutationScanner < Visitor
       end
       kind = root == "@type" ? "type" : root == "@def" ? "owndef" : bound[root]?
     end
-    while kind && index < chars.size && chars[index] == '.'
+    while kind && index < chars.size && (chars[index] == '.' || chars[index] == '[')
+      if chars[index] == '['
+        # An index prints as `list[n]` (hosted ToSVisitor), read as the `[]` of the list before it.
+        index = past_brackets(chars, index)
+        kind = read_kind(kind, "[]")
+        next
+      end
       index += 1
       name = ""
       if index + 1 < chars.size && chars[index] == '[' && chars[index + 1] == ']'

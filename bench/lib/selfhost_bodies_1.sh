@@ -821,6 +821,12 @@ body_prove prove_mutation "a block parameter a live yield typed stays typed unde
 body_prove prove_mutation "a narrowed-out yield with an untyped value binds none of its typed values to the block's parameters" "$MAIN_VISITOR" \
   "    while binds && i < blk.args.size" \
   "    while i < blk.args.size" -- dead_untyped_literals_at_expected bodies_dead_yield_widen || status=1
+# A block's captured variable starts the block at the type of the writer's flow joined with what the block leaves it
+# (bodies_block_entry_widen): hosted binds the block's entry variable to its exit variable (main_visitor.cr visit(Block)),
+# for a callee that yields once as for one that yields in a loop.
+body_prove prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start" "$MAIN_VISITOR" \
+  "            revisit = true unless after == before" \
+  "            revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1

@@ -1,0 +1,90 @@
+# A block reads a variable of the code that wrote it before its own write to it. Hosted binds the variable the block
+# starts with to the variable the block leaves (main_visitor.cr visit(Block): `bind_vars block_visitor.vars, node.vars`),
+# so the read sees the type of both, whether the def the block is given to yields once, twice, in a loop or not at all
+# on some path. The typed `typeof`, array literal and case below print the joined type; a read that saw only the type
+# before the block printed `Symbol`, `Array(Symbol)` and the `else` arm.
+def bew_once
+  yield
+end
+
+def bew_twice
+  yield
+  yield
+end
+
+def bew_maybe(c : Bool, &)
+  yield if c
+end
+
+def bew_each(&)
+  [1].each { |_i| yield }
+end
+
+def bew_run(flag : Bool)
+  a = :a
+  bew_once do
+    puts typeof(a)
+    a = 1_i64
+  end
+  puts typeof(a)
+
+  b = :b
+  bew_maybe(flag) do
+    puts [b].class
+    b = 2.5
+  end
+  puts [b].class
+
+  c = :c
+  bew_once do
+    [1].each { |_i| puts typeof(c) }
+    c = "s"
+  end
+  puts typeof(c)
+
+  d = :d
+  bew_twice do
+    case d
+    when Symbol
+      puts "sym"
+    else
+      puts typeof(d)
+    end
+    d = 'x'
+  end
+
+  e = 1
+  bew_once do
+    puts typeof(e)
+    e = 2
+  end
+  puts typeof(e)
+
+  f = :f
+  bew_each do
+    puts typeof(f)
+    f = 3_u8
+    puts typeof(f)
+  end
+
+  g = :g
+  h = 1
+  bew_once do
+    puts typeof(g)
+    puts typeof(h)
+    if flag
+      g = nil
+    end
+  end
+  puts typeof(g)
+end
+
+bew_run(true)
+bew_run(false)
+
+top = :t
+bew_once do
+  puts typeof(top)
+  top = 1_i64
+end
+puts typeof(top)

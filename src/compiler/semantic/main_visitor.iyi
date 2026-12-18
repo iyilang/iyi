@@ -5457,7 +5457,23 @@ pub class MainVisitor < TypeNodeHost
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
     # its entry flow, like hosted's loop-carried variable bindings.
-    if @block_may_repeat
+    # Hosted binds the entry variable of every block to the variable the block leaves (main_visitor.cr:1348
+    # `bind_vars block_visitor.vars, node.vars`, skipped only for the same MetaVar, i.e. a name the block never
+    # writes): a read before the block's own write sees the entry type joined with what the block leaves, in a def
+    # that yields once as in one that yields in a loop. A block that leaves a captured name with another type is
+    # revisited too.
+    revisit = @block_may_repeat
+    unless revisit
+      if ctx = callee_context_vars
+        ctx.each do |name, before|
+          next if blk.args.any? { |arg| arg.name == name }
+          if after = @vars[name]?
+            revisit = true unless after == before
+          end
+        end
+      end
+    end
+    if revisit
       if ctx = callee_context_vars
         ctx.each do |name, before|
           if after = @vars[name]?

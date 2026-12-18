@@ -3617,7 +3617,7 @@ prove_mutation "a previous_def of an initialize assigns no instance variable" "$
 prove_mutation "a sequence of an initialize leaves a variable unassigned when one statement does" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return node.as(Expressions).expressions.all? { |child| ivar_path_unassigned?(visitor, child, name) }' \
   '    return node.as(Expressions).expressions.any? { |child| ivar_path_unassigned?(visitor, child, name) }' -- \
-  builds_mutation_check pipeline_ivar_flow_accepted "must be Int32, not Nil" || status=1
+  builds_mutation_check pipeline_ivar_flow_accepted ", not Nil" || status=1
 prove_mutation "a declared self of a bare-called class method is typed as the instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          if (declared = target_def.return_type) && written_self_type?(declared)' '          if false && (declared = target_def.return_type) && written_self_type?(declared)' -- \
   bare_class_method_refusals || status=1

@@ -9702,12 +9702,19 @@ end
 # Path helpers for the import closure, on plain strings. The prelude's File has no
 # dirname, join or expand_path (those are std's), so the closure builds paths itself.
 # A path is normalised by dropping `.` segments and resolving `..`, so two spellings
-# of one file compare equal.
+# of one file compare equal. As Loader.collapse reads a path, a relative one keeps a `..` with nothing before it
+# (`../main.iyi` is not `main.iyi`), and an absolute one stops at its root; the loader's file names and these keys
+# then agree, whichever directory the entry is in.
 pub def normalize_path(path : String) : String
   parts = [] of String
+  absolute = path.starts_with?("/")
   path.split("/").each do |seg|
     if seg == ".."
-      parts.pop unless parts.empty?
+      if parts.empty? || parts[parts.size - 1] == ".."
+        parts << seg unless absolute
+      else
+        parts.pop
+      end
     elsif !(seg.empty? || seg == ".")
       parts << seg
     end

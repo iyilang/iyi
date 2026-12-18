@@ -164,6 +164,7 @@ pub class MacroEngine
   # level and in a type body. `top_level_names` answers `@top_level.has_constant?`.
   def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil) : MacroReport
     interp = MacroInterpreter.new(nil, flags, scope_name, host_flags_now, path_lookup)
+    interp.inline_site = true
     interp.confinement = @confinement
     interp.macro_file = MacroEngine.file_of(site.location)
     interp.type_facts = facts

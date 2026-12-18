@@ -1,0 +1,23 @@
+# A type variable bound to a union, read as a value (`T.to_s`, `T == x.class`): hosted types `T` as the union's
+# metaclass, a GenericClassInstanceMetaclassType over the union, and prints `(Int32 | String)`.
+def tn_union_show(x : T) : String forall T
+  T.to_s
+end
+
+def tn_union_same(x : T, y) : Bool forall T
+  T == y.class
+end
+
+def tn_meta_show(x : T.class) : String forall T
+  T.to_s
+end
+
+v = 1 > 0 ? 1 : "s"
+w = 1 > 0 ? "a" : 3
+puts tn_union_show(v)
+puts tn_union_show(1 > 0 ? 1 : nil)
+puts tn_union_show(1 > 0 ? 1.5 : 'c')
+puts tn_union_same(v, w)
+puts tn_union_same(v, 1)
+puts tn_meta_show(typeof(v))
+puts tn_meta_show(Int32)

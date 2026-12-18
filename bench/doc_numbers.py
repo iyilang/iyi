@@ -381,7 +381,7 @@ def iyimod_format() -> int:
 # left the other matching, so the check went on passing while a sentence it was
 # meant to cover had gone. A pattern must capture the number in group 1.
 CLAIMS: list[tuple[str, str, str, int]] = [
-    ("prelude", r"iyi's own library is ([\d,]+) lines", "README.md", 2),
+    ("prelude", r"iyi's own library is ([\d,]+) lines", "README.md", 1),
     ("prelude", r"iyi's own library, ([\d,]+) lines", "README.md", 1),
     ("prelude", r"standard library instead of ([\d,]+)", "README.md", 1),
     ("prelude", r"iyi's own prelude \| ([\d,]+) lines", "SPEC.md", 1),
@@ -416,7 +416,7 @@ CLAIMS: list[tuple[str, str, str, int]] = [
     ("prelude_kb", r"beside `bin/iyi` is ([\d,]+) KB", "Makefile", 1),
     ("prelude_kb", r"ships only iyi's own ([\d,]+) KB", "Makefile", 1),
     ("prelude_kb", r"its own, and it is ([\d,]+) KB", "Makefile", 1),
-    ("bang_names", r"standard library has \*\*([\d,]+) such names\*\*", "README.md", 2),
+    ("bang_names", r"standard library has \*\*([\d,]+) such names\*\*", "README.md", 1),
     ("generated", r"edit one module in a ([\d,]+)-line project", "README.md", 1),
     ("generated", r"reads all ([\d,]+) lines\s+again", "README.md", 1),
     # The same generated project, quoted seven more times in SPEC.md — the

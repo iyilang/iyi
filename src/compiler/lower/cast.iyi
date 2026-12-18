@@ -320,6 +320,8 @@ end
 def refuse_union_metaclass_widening(from : Type, to : Type) : Nil
   return unless from.is_a?(UnionMetaclassType)
   return if from.full_name == to.full_name
+  # Stored as one member of a union (hosted store_in_union: its type id tags the union, its Int32 id is the value).
+  return if to.is_a?(UnionType) && to.as(UnionType).union_types.any? { |member| member.full_name == from.full_name }
   pending_visit_node("store of the union metaclass #{from.full_name} in #{to.full_name} (hosted GenericClassInstanceMetaclassType, not ported)")
 end
 
@@ -791,6 +793,11 @@ pub def downcast_distinct(low : Lowerer, value : Value, to_type : Type, from_typ
     return llvm_nil(low)
   end
   if from_type.is_a?(NilableProcType) && to_type.is_a?(ProcInstanceType)
+    return value
+  end
+  # Hosted downcast_distinct(_, _, MetaclassType | GenericClassInstanceMetaclassType | GenericModuleInstanceMetaclassType |
+  # VirtualMetaclassType) (cast.cr:328): a metaclass is its type id and stays it.
+  if from_type.is_a?(MetaclassType) || from_type.is_a?(VirtualMetaclassType)
     return value
   end
   if from_type.is_a?(NilableType) || from_type.is_a?(NilableReferenceUnionType) || from_type.is_a?(ReferenceUnionType) || from_type.is_a?(VirtualType)

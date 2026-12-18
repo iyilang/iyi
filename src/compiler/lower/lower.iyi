@@ -17,7 +17,7 @@ module compiler/lower/lower
 # `next` in the same sequence is refused by name.
 
 import compiler/syntax/ast::{ASTNode, Alias, And, Assign, BoolLiteral, Break, Cast, CharLiteral, Call, ClassDef, ClassVar, Def, Expressions, If, ImportDecl, InstanceVar, LibDef, Macro, ModuleDef, Next, Nop, Not, NilLiteral, NilableCast, NumberLiteral, Or, Path, PointerOf, Primitive, ProcLiteral, RespondsTo, Return, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, UninitializedVar, Var, While, IsA, Yield}
-import compiler/syntax/ast::{VisibilityModifier, ArrayLiteral, HashLiteral, RangeLiteral, MultiAssign, Select, StringInterpolation}
+import compiler/syntax/ast::{VisibilityModifier, ArrayLiteral, HashLiteral, RangeLiteral, RegexLiteral, MultiAssign, Select, StringInterpolation}
 import compiler/syntax/ast::{NamedTupleLiteral, EnumDef}
 import compiler/syntax/ast::{Underscore, Global}
 import compiler/syntax/ast::{AssocTypeDecl, ImplDef, TraitDef}
@@ -30,7 +30,6 @@ import compiler/syntax/ast::{Include, Extend}
 import compiler/syntax/ast::{ModuleHeader, UsingDecl}
 import compiler/syntax/ast::{SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf}
 import compiler/types/types::{TupleInstanceType}
-import compiler/types/types::{GenericClassInstanceMetaclassType}
 import compiler/lower/helpers::{build_string_constant}
 import compiler/lower/symbols::{emit_symbol_table, codegen_symbol}
 import compiler/lower/type_id::{LowerTypeIds}
@@ -61,7 +60,7 @@ import compiler/semantic/closures::{ClosureFacts}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?, spawn_retarget}
 import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
-import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, UnionMetaclassType, TopLevelVisitor}
+import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
 import compiler/semantic/top_level::{LibType, VoidType}
 import compiler/lower/const::{clean_fun_consts, codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type, unsettle_fun_consts}
 import compiler/lower/class_var::{class_body_enter, class_body_leave, module_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
@@ -100,7 +99,7 @@ pub def lower_def_probe(target : Def, self_type : Type?, arg_types : Array(Type)
   raise "BUG: the analysed program has no type for the body of #{target.name} (hosted codegen_fun: return type)" if body_t.nil?
   result_t = analysed.type_of?(target) || body_t
   built : Function? = nil
-  if self_type.is_a?(MetaclassType) && !self_type.is_a?(GenericClassInstanceMetaclassType) && !self_type.is_a?(UnionMetaclassType)
+  if self_type.is_a?(MetaclassType) && !TypeQueries.passed_metaclass?(self_type)
     built = target_def_fun(low, target, nil, arg_types, result_t.as(Type), self_type.as(MetaclassType).instance_type)
   else
     built = target_def_fun(low, target, self_type, arg_types, result_t.as(Type))
@@ -540,7 +539,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       return
     end
   end
-  if node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(MultiAssign) || node.is_a?(Select) || node.is_a?(ProcPointer)
+  if node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(RegexLiteral) || node.is_a?(MultiAssign) || node.is_a?(Select) || node.is_a?(ProcPointer)
     # Lower the expansion body typing already visited, retaining its temporaries,
     # node identities and evaluation order.
     if expanded = low.analysed.expansions[node]?
@@ -977,6 +976,11 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       end
     end
     pending_visit_node("pointerof of a #{node_class_name(exp)} (hosted codegen.cr: visit(PointerOf), only a local variable is ported)")
+  end
+  if node.is_a?(Primitive) && !node.as(Primitive).extra.nil?
+    # A primitive with an `extra` stands for it (hosted cleanup_transformer.cr:2759-2765): the def's body is that node.
+    codegen_node(low, node.as(Primitive).extra.as(ASTNode))
+    return
   end
   if node.is_a?(Primitive)
     # A `@[Primitive(:name)]` def's body. The hosted codegen never visits it: a call lowers the primitive at its

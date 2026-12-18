@@ -1826,10 +1826,24 @@ echo "== Whole corpus: every tracked .iyi under src, samples and bench, by both 
 HOSTED_REFUSES_PORT_ACCEPTS_CEILING=0
 git -C "$REPO" ls-files -- 'src/*.iyi' 'samples/*.iyi' 'bench/*.iyi' > "$WORK/corpus.txt"
 corpus_files=$(awk 'END {print NR}' "$WORK/corpus.txt")
-"$WORK/exercise-plain$EXE" --verdicts "$WORK_NATIVE/corpus.txt" > "$WORK/corpus-port.all" 2> "$WORK/corpus-port.err" || true
+corpus_port_status=0
+corpus_hosted_status=0
+"$WORK/exercise-plain$EXE" --verdicts "$WORK_NATIVE/corpus.txt" > "$WORK/corpus-port.all" 2> "$WORK/corpus-port.err" || corpus_port_status=$?
 awk '/^(ACCEPT|REFUSE) /' "$WORK/corpus-port.all" > "$WORK/corpus-port.txt"
-"$WORK/dump_hosted$EXE" --verdicts "$WORK_NATIVE/corpus.txt" > "$WORK/corpus-hosted.all" 2> "$WORK/corpus-hosted.err" || true
+"$WORK/dump_hosted$EXE" --verdicts "$WORK_NATIVE/corpus.txt" > "$WORK/corpus-hosted.all" 2> "$WORK/corpus-hosted.err" || corpus_hosted_status=$?
 awk '/^(ACCEPT|REFUSE) /' "$WORK/corpus-hosted.all" > "$WORK/corpus-hosted.txt"
+# A verdict process that ends early (a stack overflow ends the process, not just the file) leaves every later file with
+# no verdict: say which parser stopped, at which file, with what exit status and stderr, not only how many are missing.
+corpus_stopped() {
+  local who="$1" status="$2" verdicts="$3" err="$4" next
+  if [ "$verdicts" -lt "$corpus_files" ] || [ "$status" -ne 0 ]; then
+    next=$(sed -n "$((verdicts + 1))p" "$WORK/corpus.txt")
+    echo "  the $who verdict run ended with exit status $status after $verdicts of $corpus_files verdicts; the file it stopped in: ${next:-none}"
+    sed 's/^/    stderr: /' "$err" | head -n 3
+  fi
+}
+corpus_stopped port "$corpus_port_status" "$(awk 'END {print NR}' "$WORK/corpus-port.txt")" "$WORK/corpus-port.err"
+corpus_stopped hosted "$corpus_hosted_status" "$(awk 'END {print NR}' "$WORK/corpus-hosted.txt")" "$WORK/corpus-hosted.err"
 # corpus_verdicts HOSTED PORT: each file the port refuses and hosted accepts is printed with the port's error line, each
 # file hosted refuses and the port accepts is printed, and one summary line closes the report.
 corpus_verdicts() {

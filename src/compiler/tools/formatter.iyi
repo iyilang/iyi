@@ -362,11 +362,13 @@ pub class Formatter < Visitor
       old_indent = @indent
       old_string_continuation = @string_continuation
       @last_is_heredoc = false
+      is_regex = @token.delimiter_state.kind == DelimiterKind::REGEX
       write(@token.raw)
       next_string_token
       visit_string_interpolation_body(node, column, false)
       if @token.type == TokenKind::DELIMITER_END
         write(@token.raw)
+        format_regex_modifiers if is_regex
         next_token
       end
       @string_continuation = old_string_continuation
@@ -466,7 +468,25 @@ pub class Formatter < Visitor
     @consuming_heredocs = false
   end
 
+  # Hosted format_regex_modifiers: the `i`, `m` and `x` right after a regex literal's closing `/`.
+  def format_regex_modifiers : Nil
+    while true
+      char = @lexer.current_char
+      if char == 'i' || char == 'm' || char == 'x'
+        write(char.to_s)
+        @lexer.next_char
+      else
+        break
+      end
+    end
+  end
+
   def visit(node : RegexLiteral) : Bool
+    if @token.type == TokenKind::DELIMITER_START && node.value.is_a?(StringInterpolation)
+      # An interpolated pattern is written as an interpolation is; its closing `/` takes the flags.
+      accept(node.value)
+      return false
+    end
     if @token.type == TokenKind::DELIMITER_START
       write(@token.raw)
       next_string_token
@@ -481,6 +501,7 @@ pub class Formatter < Visitor
       end
       if @token.type == TokenKind::DELIMITER_END
         write(@token.raw)
+        format_regex_modifiers
         next_token
       end
     else

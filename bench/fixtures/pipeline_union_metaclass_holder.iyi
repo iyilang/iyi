@@ -1,0 +1,71 @@
+# A union that holds a union's metaclass (`typeof(u) | 7`, a class's type variable bound to one) against written
+# restrictions, with a fallback overload so a wrong pick shows: hosted restricts each member of the holder by the
+# restriction (GenericClassInstanceMetaclassType#restrict and Type#restrict), `Class`, `Value`, `Object` and the type
+# variable's own bound type take the metaclass (a metaclass written against a holder is refused by name). A holder with one union metaclass also
+# compares itself (`==` is a dispatch over its two members).
+class Box(T)
+  def initialize(@v : T)
+  end
+
+  def put(x : T) : String
+    "T"
+  end
+
+  def put(x) : String
+    "other"
+  end
+
+  def nilable(x : T | Nil) : String
+    "T | Nil"
+  end
+
+  def nilable(x) : String
+    "other"
+  end
+end
+
+def via_class(x : Class) : String
+  "Class"
+end
+
+def via_class(x) : String
+  "other"
+end
+
+def via_value(x : Value) : String
+  "Value"
+end
+
+def via_value(x) : String
+  "other"
+end
+
+def via_object(x : Object) : String
+  "Object"
+end
+
+def via_object(x) : String
+  "other"
+end
+
+u = 1 > 0 ? 1 : "s"
+w = 1 > 0 ? 'c' : 2.5
+one = 1 > 0 ? typeof(u) : 7
+two = 1 > 0 ? typeof(u) : typeof(w)
+box_one = Box.new(one)
+box_two = Box.new(two)
+puts box_one.put(typeof(u))
+puts box_one.nilable(typeof(u))
+puts box_two.put(typeof(u))
+puts box_two.put(typeof(w))
+puts box_two.nilable(typeof(w))
+puts via_class(one)
+puts via_value(one)
+puts via_object(one)
+puts via_class(two)
+puts via_value(two)
+puts via_object(two)
+puts one == one
+puts one == 7
+puts one != typeof(u)
+puts two == two

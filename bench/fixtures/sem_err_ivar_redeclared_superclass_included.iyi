@@ -1,0 +1,15 @@
+# A superclass that holds the variable through a module it includes is the one a redeclaration is compared with, though
+# the subclass includes the same module: the subclass's own copy is the superclass's.
+module Slot
+  @value : Int32?
+end
+
+class Base
+  include Slot
+end
+
+class Leaf < Base
+  include Slot
+
+  @value : Int64?
+end

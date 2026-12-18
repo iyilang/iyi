@@ -3467,6 +3467,9 @@ IVAR_GUESS_ROWS=(
   "pipeline_ivar_plain_arg_refused:can't infer the type of instance variable '@v' of K"
   "pipeline_ivar_block_call_refused:can't infer the type of instance variable '@v' of K"
   "pipeline_ivar_block_first_refused:instance variable '@v' of K must be Int32, not Nil"
+  "pipeline_ivar_if_first_refused:instance variable '@v' of K must be Int32, not Nil"
+  "pipeline_ivar_while_first_refused:instance variable '@v' of K must be String, not Nil"
+  "pipeline_ivar_proc_first_refused:instance variable '@v' of K must be Int32, not Nil"
 )
 for row in "${IVAR_GUESS_ROWS[@]}"; do
   stem=${row%%:*} text=${row#*:}
@@ -3501,10 +3504,38 @@ prove_mutation "a call on an expression that takes a block is guessed" "$REPO/sr
   '      return true if !obj.is_a?(Path) && (!call.block.nil? || !call.block_arg.nil?)' \
   '      nil' -- \
   ivar_guess_refusals "pipeline_ivar_block_call_refused:can't infer the type of instance variable '@v' of K" || status=1
-prove_mutation "an instance variable first assigned in a block of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return nil unless first && !@jump_block.nil?' \
-  '    return nil' -- \
+prove_mutation "an instance variable first assigned in a block of its initialize is read as a path of the body" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if @jump_block.nil? && @literal_def.nil?' \
+  '    if true' -- \
   ivar_guess_refusals "pipeline_ivar_block_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+prove_mutation "an instance variable first assigned in a proc literal of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    d = @literal_def.nil? ? @current_def : @literal_enclosing' \
+  '    d = @current_def' -- \
+  ivar_guess_refusals "pipeline_ivar_proc_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+prove_mutation "an instance variable written only in a branch of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return ivar_branch_unassigned?(visitor, branch.then, name) || ivar_branch_unassigned?(visitor, branch.else, name)' \
+  '    return false' -- \
+  ivar_guess_refusals "pipeline_ivar_if_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
+prove_mutation "an instance variable written only in a loop of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return !ivar_scan_found?(visitor, cond, name) && !cond.is_a?(BoolLiteral)' \
+  '    return false' -- \
+  ivar_guess_refusals "pipeline_ivar_while_first_refused:instance variable '@v' of K must be String, not Nil" || status=1
+# What every path of an initialize assigns takes no Nil: hosted builds it, and so does the port.
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_flow_accepted.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_ivar_flow_accepted.iyi" > "$WORK/pipeline_ivar_flow_accepted.hosted" 2>&1; then
+  echo "  FAIL: hosted did not build pipeline_ivar_flow_accepted"
+  cat "$WORK/pipeline_ivar_flow_accepted.hosted"
+  status=1
+elif port_builds_fixture "$WORK/tool$EXE" pipeline_ivar_flow_accepted "must be Int32, not Nil"; then
+  echo "  pipeline_ivar_flow_accepted built by hosted and native"
+else
+  echo "  FAIL: the port did not build pipeline_ivar_flow_accepted"
+  status=1
+fi
+prove_mutation "a sequence of an initialize leaves a variable unassigned when one statement does" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return node.as(Expressions).expressions.all? { |child| ivar_path_unassigned?(visitor, child, name) }' \
+  '    return node.as(Expressions).expressions.any? { |child| ivar_path_unassigned?(visitor, child, name) }' -- \
+  builds_mutation_check pipeline_ivar_flow_accepted "must be Int32, not Nil" || status=1
 prove_mutation "a declared self of a bare-called class method is typed as the instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          if (declared = target_def.return_type) && written_self_type?(declared)' '          if false && (declared = target_def.return_type) && written_self_type?(declared)' -- \
   bare_class_method_refusals || status=1

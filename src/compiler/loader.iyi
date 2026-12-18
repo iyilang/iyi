@@ -617,11 +617,8 @@ pub class Loader
     entry = modules[modules.size - 1]
     all = {} of String => ModuleInfo
     imported = Loader.imported_files(modules)
-    reached = {} of String => Bool
-    modules.each do |info|
-      all[info.filename] = info
-      info.imports.each { |fn| reached[fn] = true }
-    end
+    reached = Loader.reached_files(modules)
+    modules.each { |info| all[info.filename] = info }
 
     # Each imported module's code, and the entry's: the files it requires, in the order they run, then its own.
     groups = {} of String => Array(ModuleInfo)
@@ -696,6 +693,19 @@ pub class Loader
     ordered
   end
 
+  # The files some file's own `require` or `import` brings into the program: each is loaded by a require that runs it
+  # (ModuleInfo#loads) or is a module some file `import`s. The prelude a build loads before the program is neither
+  # (nothing requires it first), also when the entry writes `require "../../src/iyi/prelude"` itself: hosted's later
+  # require of a file it has loaded runs nothing, so the prelude still runs first, as the entry's first require.
+  def self.reached_files(modules : Array(ModuleInfo)) : Hash(String, Bool)
+    reached = {} of String => Bool
+    modules.each do |info|
+      info.loads.each_value { |fn| reached[fn] = true }
+      info.user_imports.each { |fn| reached[fn] = true }
+    end
+    reached
+  end
+
   # The files some file `import`s first, but for the entry (resolve returns it last): each is a module whose code runs as
   # one initialiser. A file a `require` loads before any import does (ModuleInfo#loads) runs at that require instead,
   # as hosted's import of a file already loaded adds no initialiser (semantic_visitor.cr visit(ImportDecl), `unseen`).
@@ -726,11 +736,8 @@ pub class Loader
     entry = modules[modules.size - 1]
     imported = Loader.imported_files(modules)
     all = {} of String => ModuleInfo
-    reached = {} of String => Bool
-    modules.each do |info|
-      all[info.filename] = info
-      info.imports.each { |fn| reached[fn] = true }
-    end
+    reached = Loader.reached_files(modules)
+    modules.each { |info| all[info.filename] = info }
     placed = {} of String => Bool
     modules.each do |info|
       next if info.filename == entry.filename || reached.has_key?(info.filename) || imported.has_key?(info.filename)

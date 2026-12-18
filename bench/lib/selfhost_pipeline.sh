@@ -2180,7 +2180,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
     prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start ($fixture)" \
       "$REPO/src/compiler/semantic/main_visitor.iyi" \
-      "            revisit = true unless after == entry" "            revisit = false" -- \
+      "            revisit = true unless after.subtype_of?(entry)" "            revisit = false" -- \
       block_entry_run_mutation_check "$fixture" || status=1
   done
   prove_mutation "a declared local is no binding of its frame, so a proc's write to it makes a local of the proc's own" \

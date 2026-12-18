@@ -846,6 +846,11 @@ pub class MainVisitor < TypeNodeHost
   # The flow at each `next` of the block body being typed: hosted binds it to the block's entry variables as it does the
   # flow at the body's end (main_visitor.cr end_visit(Next)).
   property block_next_states : Array(Hash(String, Type)) = [] of Hash(String, Type)
+  # The entry a block ended with in the typing of the outermost block it is written in, which types it again with the
+  # entry it learned (nested blocks that each widen a captured name would be typed twice at every level otherwise,
+  # twice to the power of the depth). Cleared when the outermost block is done.
+  property block_hints : Hash(UInt64, Hash(String, Type)) = Hash(UInt64, Hash(String, Type)).new
+  property block_hint_depth : Int32 = 0
   # A captured block's `next` returns from its proc when no inner jump boundary applies.
   # Keep this separate from current_def, which carries the writer's lookup bindings.
   property jump_proc : Def? = nil
@@ -5473,6 +5478,15 @@ pub class MainVisitor < TypeNodeHost
     @rebind_frames = [] of RebindFrame
     saved_next_states = @block_next_states
     @block_next_states = [] of Hash(String, Type)
+    @block_hint_depth += 1
+    if hint = @block_hints[blk.object_id]?
+      hint.each do |name, learned|
+        next if blk.args.any? { |arg| arg.name == name }
+        if current = blk_vars[name]?
+          blk_vars[name] = @program.type_merge(current, learned)
+        end
+      end
+    end
     block_entry = blk_vars.dup
     blk.body.accept(self)
     # A yield in a loop can observe writes made by earlier invocations of
@@ -5491,11 +5505,11 @@ pub class MainVisitor < TypeNodeHost
           # The type the block started with: a `next` already merged its flow into the writer's.
           next unless entry = block_entry[name]?
           if after = @vars[name]?
-            revisit = true unless after == entry
+            revisit = true unless after.subtype_of?(entry)
           end
           @block_next_states.each do |state|
             if after = state[name]?
-              revisit = true unless after == entry
+              revisit = true unless after.subtype_of?(entry)
             end
           end
         end
@@ -5509,7 +5523,7 @@ pub class MainVisitor < TypeNodeHost
     while revisit && (ctx = callee_context_vars) && passes < ctx.size * 4 + 4
       passes += 1
       ctx.each do |name, before|
-        base = passes == 1 ? before : (entry_now[name]? || before)
+        base = entry_now[name]? || before
         if after = @vars[name]?
           blk_vars[name] = @program.type_merge(base, after)
         end
@@ -5544,6 +5558,9 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
+    @block_hints[blk.object_id] = entry_now
+    @block_hint_depth -= 1
+    @block_hints.clear if @block_hint_depth == 0
     @block_next_states = saved_next_states
     @block_may_repeat = saved_block_may_repeat
     @rebind_frames = saved_rebind_frames

@@ -59,6 +59,14 @@ def nta_exact_nested(a : T, b : T | (Int64 | Float64)) forall T
   :nested
 end
 
+def nta_abstract_alt(a : T, b : T | Int | Float64) forall T
+  :abstract
+end
+
+def nta_number_alt(a : T, b : T | Number) forall T
+  :number
+end
+
 def nta_tuple_dash(x : Int32 | String)
   x
 end
@@ -75,3 +83,8 @@ puts typeof(nta_small(2))
 puts typeof(nta_tuple_dash(2_i16))
 puts nta_union_first(1, 2.5_f32)
 puts nta_exact_nested(1, 2_i64)
+i64 = 6_i64
+i16 = 7_i16
+puts nta_abstract_alt(2.5, 2)
+puts nta_abstract_alt(i64, i16)
+puts nta_number_alt(i64, 7_i16)

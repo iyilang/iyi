@@ -997,7 +997,7 @@ pub class FreeBindings
       return true
     end
     if node.is_a?(Union)
-      return FreeBindings.bind_union(node.as(Union), arg_type, free, bound)
+      return FreeBindings.bind_union(node.as(Union), arg_type, free, bound, ts)
     end
     if node.is_a?(Metaclass)
       # `H.class` binds H to the metaclass argument's instance (`algorithm : H.class` given SHA384).
@@ -1129,7 +1129,7 @@ pub class FreeBindings
   # Binds the free names a union restriction writes (`Array(T)?`, `T | Nil`). A member of the argument that an
   # alternative without free names writes out (`Nil`) is set aside. A generic alternative then binds from the
   # member that is an instance of it, and a bare free name from the one member that is left.
-  def self.bind_union(node : Union, arg_type : Type, free : Array(String), bound : Hash(String, Type)) : Bool
+  def self.bind_union(node : Union, arg_type : Type, free : Array(String), bound : Hash(String, Type), ts : TypeSystem? = nil) : Bool
     members = arg_type.is_a?(UnionType) ? arg_type.as(UnionType).union_types : [arg_type]
     left = [] of Type
     m = 0
@@ -1138,7 +1138,7 @@ pub class FreeBindings
       a = 0
       while a < node.types.size
         alternative = node.types[a]
-        written = true if !FreeBindings.mentions?(alternative, free) && FreeBindings.writes?(alternative, members[m])
+        written = true if !FreeBindings.mentions?(alternative, free) && FreeBindings.writes?(alternative, members[m], ts)
         a += 1
       end
       left << members[m] unless written
@@ -1181,9 +1181,18 @@ pub class FreeBindings
   end
 
   # True when *alternative* is the path that names *member*'s type (`Nil` writes Nil).
-  def self.writes?(alternative : ASTNode, member : Type) : Bool
+  def self.writes?(alternative : ASTNode, member : Type, ts : TypeSystem? = nil) : Bool
     return false unless alternative.is_a?(Path)
-    alternative.as(Path).names.join("::") == member.full_name
+    names = alternative.as(Path).names
+    return true if names.join("::") == member.full_name
+    # An abstract type written beside the free name (`b : T | Int`) takes the members that are its subtypes, as hosted's
+    # restrict does, so they are not left for the free variable to bind.
+    if ts && names.size == 1
+      if root = ts.program.types[names[0]]?
+        return member.subtype_of?(root.as(Type))
+      end
+    end
+    false
   end
 
   # The free variables bound by *definition*'s parameter restrictions against

@@ -609,6 +609,20 @@ def pe_floor_library?(name : String) : Bool
   pe_floor_dlls.includes?(name.downcase + ".dll")
 end
 
+# The first of `names`, the symbols a program's objects leave undefined, that the C subset does not define: the name
+# that sends the program to libc. The runtime's own `pthread_` references come first among the undefined names, and the
+# subset defines them, so the first name alone says nothing. The first name when the subset's IR does not parse.
+def name_beyond_subset(mod : Module, names : Array(String)) : String
+  parsed = parse(text_for_target_of(libc_linux_x86_64_ir, mod))
+  return names[0] if parsed.is_a?(IrParseError)
+  members = Hash(String, Bool).new
+  parsed.as(Module).functions.each do |fn|
+    members[fn.name] = true unless fn.declaration? || fn.linkage == Linkage::Internal
+  end
+  names.each { |name| return name unless members.has_key?(name) }
+  names[0]
+end
+
 # Links a native program's objects into its executable: Mach-O with the entry `main` and the libraries named; ELF;
 # or PE with the entry `__iyi_start`, where a library that is not a DLL of the dependency floor is refused by its
 # name. An ELF program (objects in native_program_objects' order: the start code, the program, the runtime, then any
@@ -641,7 +655,7 @@ pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifie
     if names.empty? && asked.empty? # elf-static-link
       result = link(objects, LinkOptions.new(identifier, "_start", [] of String))
     else
-      why = names.empty? ? "the program links with #{asked}" : "the program calls #{names[0]}, which is not in the C subset"
+      why = names.empty? ? "the program links with #{asked}" : "the program calls #{name_beyond_subset(mod, names)}, which is not in the C subset"
       return link_with_libc([objects[1], objects[2]], args, why)
     end
   elsif pe_program?(mod)

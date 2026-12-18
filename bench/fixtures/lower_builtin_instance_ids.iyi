@@ -3,7 +3,7 @@
 # in the id walk, before any metaclass id; Object.class, Foo.class, Box(Int32).class and Bar.class (from the Foo+.class
 # value) follow. The marks fold the ids in base 31 with the virtual metaclass and metaclass tests, & 255 = 109. An
 # instance left out of its generic's instances is numbered in the metaclass walk instead, from Struct's subclasses: the
-# ids move and the status with them (bench/selfhost_pipeline_exercise.sh, 4k).
+# ids move and the status with them (bench/lib/selfhost_pipeline.sh, 4k).
 @[Unsafe("calls C exit to report the type ids")]
 lib LibC
   fun exit(status : Int32) : NoReturn

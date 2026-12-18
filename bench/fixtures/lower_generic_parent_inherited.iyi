@@ -2,7 +2,7 @@
 # instance (hosted method_lookup.cr 93: the parent is the path lookup): `g : T` returns Int32, a class method's
 # `x : T` takes Int32, and a number literal is cast to the parent's Int64 as to any Int64 parameter. A def K writes
 # itself reads `T` through K's parents (path_lookup.cr 159-162), and so do G < K and Top(X) < K. Exit
-# 1 + 1 + 5 + 3 + 4 + 6 + 1 + 7 = 28 (bench/selfhost_pipeline_exercise.sh, section 4l).
+# 1 + 1 + 5 + 3 + 4 + 6 + 1 + 7 = 28 (bench/lib/selfhost_pipeline.sh, section 4l).
 lib LibC
   fun exit(status : Int32) : NoReturn
 end

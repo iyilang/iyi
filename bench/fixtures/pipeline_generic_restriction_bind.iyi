@@ -8,7 +8,7 @@
 # `Kid` overload declared after `Named(T)` does not come first (d); and an instance that fails part way keeps what it
 # bound (hp: E2's last include, Pair(Int64, UInt8), binds T to Int64 before UInt8 fails, so Pair(Int32, Int32) fails
 # too); `Named(T)?` binds T from a `Ks | Nil` argument (fn). Each answer is a small number; they fold as h * 7 +
-# answer and hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k).
+# answer and hosted exits with the status in bench/lib/selfhost_pipeline.sh (4k).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
   fun exit(status : Int32) : NoReturn

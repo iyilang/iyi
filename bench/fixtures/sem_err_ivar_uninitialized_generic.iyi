@@ -1,0 +1,5 @@
+# The generic is checked as declared, `Pair(A, B)`, not per instance.
+struct Pair(A, B)
+  @left : A
+  @right : B
+end

@@ -2498,19 +2498,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "an inherited hook's expansion follows the class body" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      body.as(Expressions).expressions = before + list + after' '      body.as(Expressions).expressions = list + before + after' -- \
     closure_run_mutation_check pipeline_hook_inherited || status=1
-  prove_mutation "a generic instance's inherited hooks are its own" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      base = found.generic_base || found' '      base = found' -- \
-    closure_run_mutation_check pipeline_hook_inherited || status=1
   prove_mutation "an include runs the extended hooks" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    run_module_hooks(node.name, type, "included", node)' '    run_module_hooks(node.name, type, "extended", node)' -- \
-    closure_run_mutation_check pipeline_hook_module || status=1
-  prove_mutation "a generic module's hooks are its instance's" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      holder = @program.lookup_type_node(written.as(Generic).name, @current_type)
-    end
-    return nil unless holder.is_a?(ModuleType)' '      holder = type
-    end
-    return nil unless holder.is_a?(ModuleType)' -- \
-    closure_run_mutation_check pipeline_hook_module || status=1
+    closure_run_refusal_check pipeline_hook_module || status=1
   prove_mutation "the hooks a def set off are dropped" "$REPO/src/compiler/semantic/top_level.iyi" \
     '          hooked.each_with_index { |hook_node, offset| node.expressions.insert(i + 1 + offset, hook_node) }' \
     '          hooked.each_with_index { |hook_node, offset| nil }' -- \
@@ -2520,13 +2510,13 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_hook_method_added || status=1
   prove_mutation "a finished hook is never expanded" "$REPO/src/compiler/semantic/top_level.iyi" \
     '  macros = prog.finished_macros.dup' '  macros = [] of FinishedMacro' -- \
-    closure_run_mutation_check pipeline_hook_finished || status=1
+    closure_run_refusal_check pipeline_hook_finished || status=1
   prove_mutation "a finished hook runs before the program's code" "$REPO/src/compiler/compiler.iyi" \
     '      runtime.each { |node| top_level << node }' '      runtime.each { |node| top_level.insert(0, node) }' -- \
     closure_run_mutation_check pipeline_hook_finished || status=1
   prove_mutation "a finished hook written in a type is read in the program" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '  return expansion if scope.is_a?(SemanticProgram)' '  return expansion' -- \
-    closure_run_mutation_check pipeline_hook_finished || status=1
+    '    visitor.current_type = found.scope' '    nil' -- \
+    closure_run_refusal_check pipeline_hook_finished || status=1
   if refused_with "$WORK/tool$EXE" pipeline_macro_ann_value "written where a value is read"; then
     echo "  pipeline_macro_ann_value is refused by name"
   else

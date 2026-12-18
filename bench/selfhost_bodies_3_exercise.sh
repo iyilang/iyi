@@ -1065,7 +1065,7 @@ body_prove prove_mutation "a NamedTuple restriction is read name by name" "$REPO
   ')' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "a free variable written in a NamedTuple restriction is bound from the argument" "$REPO/src/compiler/semantic/restrictions.iyi" \
   '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts)' \
-  '        return false if false' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+  '        return false if !FreeBindings.bind(entry.value, ts.program.types["Int32"], free, bound, ts)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
   '          return true if first_free || second_free' \
   '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
@@ -1133,5 +1133,5 @@ body_prove prove_mutation "a literal that two written alternatives of a union ta
   '              elsif false' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
 body_prove prove_mutation "an instance is keyed by the types the match gave a cast argument" "$MAIN_VISITOR" \
   '          text = cast_to[i].full_name' \
-  '          text = text' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+  '          text = at.full_name' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 bodies_verdict

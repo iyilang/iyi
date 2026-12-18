@@ -35,6 +35,60 @@ else
   host_limited 'default values: native executable linking and execution require Darwin arm64; IR and hosted checks still run'
 fi
 
+# An inline macro's text knows the line it was written on (hosted VirtualFile#line_origins): `__LINE__` and the
+# call-site defaults inside `{% if %}` and `{% for %}` name the fixture's own lines, not the expansion's.
+fixture="$REPO_NATIVE/bench/fixtures/bodies_magic_inline.iyi"
+"$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/inline.ir" --pipeline typed --emit ir
+for call in 'magic_line<Int32>:Int32"(i32 15)' 'magic_end<Int32>:Int32"(i32 17)' 'magic_line<Int32>:Int32"(i32 25)' 'magic_line<Int32>:Int32"(i32 28)' 'putchar(i32 26)' 'putchar(i32 32)'; do
+  grep -F "$call" "$WORK/inline.ir" > /dev/null || { echo "inline macro magic: no call with $call in the IR"; exit 1; }
+done
+if [ "$(grep -cF 'magic_line<Int32>:Int32"(i32 20)' "$WORK/inline.ir")" != 2 ]; then
+  echo 'inline macro magic: the {% for %} body is not written at line 20 twice'
+  exit 1
+fi
+"$IYI" build --prelude empty -o "$WORK_NATIVE/inline.hosted$EXE" "$fixture"
+"$WORK/inline.hosted$EXE" > "$WORK/inline.hosted.out"
+printf '\017\021\024\024\031\032\034\040' > "$WORK/inline.expected"
+cmp "$WORK/inline.expected" "$WORK/inline.hosted.out"
+echo 'inline macro magic lines match hosted'
+
+# The origin lines of a big expansion are found by binary search: 20000 methods written by one top-level {% for %}
+# types in about 1 s; with a scan of every line per mark (LocMark.lines_started_by) it took 22-32 s.
+big="$WORK/inline_big.iyi"
+{
+  echo '{% for i in (1..20000) %}'
+  echo '  def m{{ i }}'
+  echo '    {{ i }}'
+  echo '  end'
+  echo '{% end %}'
+  echo 'puts m20000'
+} > "$big"
+big_start=$(date +%s)
+if ! timeout 12 "$WORK/native$EXE" "$(native_path "$big")" -o "$WORK_NATIVE/inline_big.ir" --pipeline typed --prelude --emit ir > "$WORK/inline_big.log" 2>&1; then
+  echo 'inline macro magic: a 20000-site {% for %} did not type within 12 s'
+  tail -5 "$WORK/inline_big.log"
+  exit 1
+fi
+echo "  20000-site inline expansion typed in $(( $(date +%s) - big_start )) s"
+
+# A subclass written under an instance of a generic class (`< Box(String)`) redeclares the variable the generic holds
+# only with its type there: hosted refuses `@value : Int32?` under Box(String) and accepts it under Box(Int32). Only the
+# typed pipeline has the instance, so this is its check.
+fixture="$REPO_NATIVE/bench/fixtures/sem_err_ivar_redeclared_generic_superclass.iyi"
+if "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/generic_super.ir" --pipeline typed --prelude --emit ir > "$WORK/generic_super.log" 2>&1 ||
+   ! grep -F "instance variable '@value' of Box(String), with Texts < Box(String), is already declared as (String | Nil) (trying to re-declare it in Texts as (Int32 | Nil))" "$WORK/generic_super.log" > /dev/null; then
+  echo 'a redeclaration under a generic superclass instance is not refused as hosted refuses it:'
+  cat "$WORK/generic_super.log"
+  exit 1
+fi
+fixture="$REPO_NATIVE/bench/fixtures/ivarinit_valid_ancestors.iyi"
+if ! "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/valid_ancestors.ir" --pipeline typed --prelude --emit ir > "$WORK/valid_ancestors.log" 2>&1; then
+  echo 'ivarinit_valid_ancestors.iyi (hosted accepts it) is refused by the typed pipeline:'
+  tail -5 "$WORK/valid_ancestors.log"
+  exit 1
+fi
+echo 'generic superclass redeclarations: refused and accepted as hosted'
+
 caller="$REPO/bench/fixtures/bodies_magic_cross.iyi"
 helper="$REPO/bench/fixtures/magic_site/helper.iyi"
 expect_line() {

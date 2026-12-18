@@ -1,0 +1,41 @@
+# A regex literal is `Std::Regex::Regex.compile` of its text (hosted LiteralExpander#iyi_regex_literal): one
+# program-level constant named for the pattern and its flags, so a literal in a loop or written twice is one
+# value; `i`, `m` and `x` are `Regex::Options` of the same number; an interpolated pattern is the call itself,
+# compiled where it is evaluated.
+import std/regex::{Regex}
+
+def digits(text : String) : String?
+  /[0-9]+/.find(text)
+end
+
+class RxHolder
+  PAT = /a+b/
+
+  def self.hit?(text : String) : Bool
+    PAT.match?(text)
+  end
+end
+
+puts digits("ab 123 x") || "-"
+puts /a/.match?("A")
+puts /a/i.match?("A")
+puts /a b # c/x.match?("ab")
+puts /^b$/m.find("a\nb") || "-"
+puts /a.b/m.match?("a\nb")
+puts /k/ix.options
+puts RxHolder.hit?("aab")
+puts /a\/b/.find("xa/by") || "-"
+puts /\d+\.\d+/.find("v 1.25 x") || "-"
+pat = "c+"
+puts /#{pat}d/.find("xccd") || "-"
+puts /#{pat}d/i.options
+puts /#{pat}d/.source
+seen = 0
+3.times { seen = seen + /x/.scan("xx").size }
+puts seen
+shout = ->(text : String) { /o+/.find(text) || "-" }
+puts ["foo", "bar"].map { |word| shout.call(word) }.join(",")
+first = /same/
+second = /same/
+puts first == second
+puts first == /same/i

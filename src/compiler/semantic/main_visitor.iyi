@@ -7,11 +7,12 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
 import compiler/macros/engine::{MacroEngine}
 import std/levenshtein
+import std/digest
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
-import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionMetaclassType, UnionType, UnresolvedType}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType, UnresolvedType}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{LibFun, LibType}
@@ -25,7 +26,7 @@ import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_m
 import compiler/semantic/instance_vars::{check_class_var_ancestors}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
-import compiler/syntax/ast::{Unreachable, Visibility}
+import compiler/syntax/ast::{RegexOptions, Unreachable, Visibility}
 import compiler/semantic/default_arguments::{DefaultArguments}
 import compiler/semantic/closured_hints::{ClosuredHints}
 import compiler/semantic/late_instances::{LateInstances}
@@ -1157,6 +1158,22 @@ pub class MainVisitor < TypeNodeHost
     nodes.each_with_index { |refused, index| refuse_live(refused, messages[index]) }
   end
 
+  # A body typed in several passes meets one refusal once per pass, with the text of that pass's types: it keeps the
+  # first of each node, the one hosted raises.
+  def keep_first_dead_refusals(mark : Int32) : Nil
+    return if @dead_refusal_nodes.size <= mark
+    nodes = @dead_refusal_nodes[mark, @dead_refusal_nodes.size - mark]
+    messages = @dead_refusal_messages[mark, @dead_refusal_messages.size - mark]
+    drop_dead_refusals(mark)
+    seen = Hash(UInt64, Bool).new
+    nodes.each_with_index do |refused, index|
+      next if seen.has_key?(refused.object_id)
+      seen[refused.object_id] = true
+      @dead_refusal_nodes << refused
+      @dead_refusal_messages << messages[index]
+    end
+  end
+
   # Forgets the unreachable refusals met since `mark`.
   def drop_dead_refusals(mark : Int32) : Nil
     while @dead_refusal_nodes.size > mark
@@ -1743,7 +1760,7 @@ pub class MainVisitor < TypeNodeHost
 
   # Expansion trees are reused across loop passes, yields and recursive retyping.
   def reused_expansion?(node : ASTNode) : Bool
-    node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(StringInterpolation) || node.is_a?(And) || node.is_a?(Or) || node.is_a?(Case) || node.is_a?(Select) || node.is_a?(MultiAssign) || node.is_a?(Yield)
+    node.is_a?(ArrayLiteral) || node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(RegexLiteral) || node.is_a?(StringInterpolation) || node.is_a?(And) || node.is_a?(Or) || node.is_a?(Case) || node.is_a?(Select) || node.is_a?(MultiAssign) || node.is_a?(Yield)
   end
 
   # Expand once per node, as hosted does in its single visit. Retyping walks
@@ -1810,6 +1827,60 @@ pub class MainVisitor < TypeNodeHost
 
   def visit(node : StringInterpolation) : Bool
     expand_literal(node)
+  end
+
+  # Hosted LiteralExpander#expand(RegexLiteral) for an iyi program (iyi_regex_literal): `Std::Regex::Regex.compile`
+  # of the pattern, its flags as `Std::Regex::Regex::Options` of the same number when it has any. A literal
+  # text is one program-level constant named for the pattern and flags (Program.iyi_regex_const_name), so a
+  # literal in a loop, or the same literal twice, compiles once; an interpolated pattern is the call itself,
+  # compiled where it is evaluated.
+  def visit(node : RegexLiteral) : Bool
+    tree = @expansions[node]?
+    if tree.nil?
+      unless @program.iyi_prelude?
+        return refuse(node, "a regex literal outside an iyi program is the other library's `Regex.new` and is not ported")
+      end
+      unless iyi_std_regex_loaded?
+        return refuse(node, "a regex literal is `Regex.compile` from `std/regex`, iyi's own engine, and nothing in this program imports it: `import std/regex::{Regex}`")
+      end
+      tree = iyi_regex_expansion(node)
+      @expansions[node] = tree
+    end
+    tree.accept(self)
+    if et = child_type(tree)
+      set_type(node, et)
+    end
+    false
+  end
+
+  # Hosted Program.iyi_std_regex_type: `Std::Regex::Regex` exists once the program has loaded `std/regex`.
+  def iyi_std_regex_loaded? : Bool
+    std = @program.lookup_type("Std")
+    return false unless std.is_a?(ModuleType)
+    regex_module = std.as(ModuleType).lookup_type("Regex")
+    return false unless regex_module.is_a?(ModuleType)
+    !regex_module.as(ModuleType).lookup_type("Regex").nil?
+  end
+
+  def iyi_regex_expansion(node : RegexLiteral) : ASTNode
+    value = node.value
+    return iyi_regex_compile_call(value, node.options, node) unless value.is_a?(StringLiteral)
+    pattern = value.as(StringLiteral).value
+    key = "#{pattern.bytesize}:#{pattern}"
+    key = "f#{node.options.value}:#{key}" unless node.options.value == 0
+    const_name = "$Regex:iyi:#{Std::Digest::MD5.hexdigest(key)}"
+    if @program.lookup_type(const_name).nil?
+      const = Const.new(@program, @program, const_name, iyi_regex_compile_call(StringLiteral.new(pattern).at(node), node.options, node))
+      @program.add_type(const_name, const)
+    end
+    Path.new(const_name).at(node)
+  end
+
+  def iyi_regex_compile_call(value : ASTNode, options : RegexOptions, at : ASTNode) : Call
+    regex = Path.global(["Std", "Regex", "Regex"]).at(at)
+    return Call.new(regex, "compile", [value] of ASTNode).at(at) if options.value == 0
+    flags = Call.new(Path.global(["Std", "Regex", "Regex", "Options"]).at(at), "new", [NumberLiteral.new(options.value.to_s).at(at)] of ASTNode).at(at)
+    Call.new(regex, "compile", [value, flags] of ASTNode).at(at)
   end
 
   def visit(node : And) : Bool
@@ -2203,12 +2274,6 @@ pub class MainVisitor < TypeNodeHost
     owner.parents.any? { |parent| type_has_def?(parent, name, seen) }
   end
 
-  # Whether *type* is a union's metaclass or a union holding one.
-  def union_metaclass_in?(type : Type) : Bool
-    return true if type.is_a?(UnionMetaclassType)
-    type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) }
-  end
-
   # iyi: `x.is_a?(T)` and `x.nil?` are Bool and record a SimpleTypeFilter
   # when the enclosing condition requests type filters (hosted main_visitor.cr 2251-2284).
   def visit(node : IsA) : Bool
@@ -2224,13 +2289,6 @@ pub class MainVisitor < TypeNodeHost
     node.const.accept(self)
     @needs_type_filters = saved_ntf
     @in_type_args = @in_type_args - 1
-    # Hosted's union metaclass is a GenericClassInstanceMetaclassType, not a Class: `typeof(x).is_a?(Class)` and
-    # `when Class` are false there, where the port's metaclass is a Class. That test is refused by name; the others
-    # (`Int32.class`, `Union.class`, `Object`) answer as hosted's.
-    if (tested = type_of?(node.obj)) && union_metaclass_in?(tested.as(Type)) &&
-       (target = child_type(node.const)) && TypeQueries.class_itself?(target.as(Type))
-      return refuse(node, "is_a?(Class) on a union's metaclass #{tested.as(Type).full_name} is not ported (hosted GenericClassInstanceMetaclassType is not a Class)")
-    end
     set_type(node, @program.bool_type)
     @type_filters = nil
     if node.const.is_a?(Path)
@@ -2410,7 +2468,21 @@ pub class MainVisitor < TypeNodeHost
         # instance type, or NoReturn for an abstract virtual base.
         if node.name == "allocate" && sc.is_a?(VirtualMetaclassType)
           instance = sc.as(VirtualMetaclassType).instance_type
-          set_type(node, instance.abstract? ? @program.no_return_type : instance)
+          if instance.abstract?
+            # Hosted visit_allocate (main_visitor.cr:2958-2990): an abstract virtual base can be asked for an instance
+            # through a metaclass value, a runtime error. The primitive's `extra` is the typed call to `raise` that the
+            # cleanup puts in its place (cleanup_transformer.cr:2759-2765); the lowering emits it as the def's body.
+            base_type = instance.is_a?(VirtualType) ? instance.as(VirtualType).base_type : instance
+            message = StringLiteral.new("Can't instantiate abstract #{base_type.type_desc} #{base_type.full_name}").at(node)
+            extra = Call.new(nil, "raise", [message] of ASTNode, global: true).at(node)
+            inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+            inner.current_type = @program
+            extra.accept(inner)
+            node.extra = extra
+            set_type(node, @program.no_return_type)
+          else
+            set_type(node, instance)
+          end
           return false
         end
         if sc.is_a?(MetaclassType)
@@ -3711,16 +3783,13 @@ pub class MainVisitor < TypeNodeHost
   # A type variable read where a type is named: inside a type argument the bound type itself; in an expression
   # (`T.new`, `T.to_s`, `T == x.class`) its metaclass, devirtualized, as hosted visit(Path) types every type there
   # (`check_type_in_type_args(type).devirtualize`, main_visitor.cr:249-261, 4131-4137): `T` bound to `Array(Int32)`
-  # is `Array(Int32).class`, and to `A+` it is `A.class`. A union's metaclass (hosted a
-  # GenericClassInstanceMetaclassType over the union) is not ported, so reading such a variable as a value is refused
-  # by name (lower/NEEDS.md). A bound type with no metaclass is refused when *strict*, else typed as itself.
+  # is `Array(Int32).class`, and to `A+` it is `A.class`; to a union it is the union's metaclass (hosted
+  # GenericClassInstanceMetaclassType over the union, UnionMetaclassType here). A bound type with no metaclass is
+  # refused when *strict*, else typed as itself.
   def type_var_read(node : Path, bound : Type, strict : Bool) : Bool
     if @in_type_args > 0
       set_type(node, bound)
       return false
-    end
-    if bound.is_a?(UnionType)
-      return refuse(node, "not ported: the type variable #{node} bound to the union #{bound.full_name} read as a value (hosted types it as the union's metaclass, a GenericClassInstanceMetaclassType over the union; see lower/NEEDS.md)")
     end
     meta = bound.is_a?(VirtualMetaclassType) ? bound.as(VirtualMetaclassType).metaclass.as(Type) : type_node_metaclass(bound)
     if meta
@@ -4849,6 +4918,12 @@ pub class MainVisitor < TypeNodeHost
     pass = 0
     settled = false
     settled_refusal : String? = nil
+    # What a body the condition narrows a variable out of (unreachable, typed all the same as hosted does) refused on
+    # typed values: every pass keeps its own (hosted raises the first error any pass meets, as a live loop's
+    # `earlier_refusals` do), and the loop refuses them as live code would unless an enclosing unreachable branch
+    # surfaces them.
+    loop_dead_mark = @dead_refusal_nodes.size
+    loop_outer_dead = @dead_depth
     while pass < 32
       pass = pass + 1
       refusal_mark = @refusals.size
@@ -4863,7 +4938,9 @@ pub class MainVisitor < TypeNodeHost
       cond_type_filters = @type_filters
       after_cond_vars = @vars.dup
 
+      @narrowed_out = false
       filter_vars(cond_type_filters)
+      body_dead = @narrowed_out
       @type_filters = nil
       @unreachable = false
       @while_break_vars.push([] of Hash(String, Type))
@@ -4871,7 +4948,9 @@ pub class MainVisitor < TypeNodeHost
       @jump_whiles << node
       old_handler_direct_exit = @handler_direct_exit
       @handler_direct_exit = false
+      @dead_depth = @dead_depth + 1 if body_dead
       node.body.accept(self)
+      @dead_depth = @dead_depth - 1 if body_dead
       @jump_whiles.pop
       @handler_direct_exit = old_handler_direct_exit
       body_vars = @vars
@@ -4946,9 +5025,14 @@ pub class MainVisitor < TypeNodeHost
     @type_filters = nil
     @unreachable = old_while_unreachable
     unless settled
+      drop_dead_refusals(loop_dead_mark)
       @vars = before_cond_vars_copy
       @untyped_locals = before_cond_untyped
       return refuse(node, "the types of this loop's variables did not settle after 32 passes")
+    end
+    if loop_outer_dead == 0
+      keep_first_dead_refusals(loop_dead_mark)
+      surface_dead_refusals(loop_dead_mark)
     end
     if reason = settled_refusal
       if LateInstances.defer?
@@ -5214,8 +5298,11 @@ pub class MainVisitor < TypeNodeHost
                  @vars.dup
                end
 
+    # Hosted gather_yield_block_arg_types (bindings.cr) returns at a yield's first untyped value: a yield in unreachable
+    # code that yields a value with no type binds none of its values, typed or not, to the block's parameters.
+    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })
     i = 0
-    while i < blk.args.size
+    while binds && i < blk.args.size
       b_arg = blk.args[i]
       if i < yielded.size
         if arg_t = yielded[i]
@@ -5310,10 +5397,14 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     # A value the unreachable code yields has no type (it reads a narrowed-out variable): hosted binds nothing to the
-    # parameter, so what reads it is left untyped, not refused as read before assignment.
-    if @dead_depth > 0
-      blk.args.each_with_index do |arg, index|
-        next unless index < yielded.size && yielded[index].nil?
+    # parameter, so what reads it is left untyped, not refused as read before assignment. A parameter a live yield of
+    # the same block already typed keeps that type: the dead yield adds nothing to it.
+    unless binds
+      blk.args.each do |arg|
+        if bound = type_of?(arg)
+          @vars[arg.name] = bound
+          next
+        end
         @untyped_locals = @untyped_locals.dup
         @untyped_locals[arg.name] = narrowed_out_reason(arg.name)
         @vars.delete(arg.name)
@@ -9295,6 +9386,12 @@ pub class MainVisitor < TypeNodeHost
     owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
     if owner.is_a?(ModuleType)
       if ivar = owner.as(ModuleType).lookup_instance_var?(node.name)
+        set_type(node, ivar.type)
+        return false
+      end
+    end
+    if owner.is_a?(GenericClassInstanceType)
+      if ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)
         set_type(node, ivar.type)
         return false
       end

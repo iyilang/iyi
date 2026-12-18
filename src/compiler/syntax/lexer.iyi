@@ -100,6 +100,8 @@ pub class Lexer
   property macro_expansion : Bool = false
   # For an expansion, the line of the outermost site that expanded it (Location#site_line).
   property macro_site_line : Int32 = 0
+  # For an inline macro's expansion, the line each of its lines was written on (LocMark.line_origins).
+  property line_origins : Hash(Int32, Int32)? = nil
   # For an expansion, its location pragmas (hosted macro_expansion_pragmas), and the next one to fire: a cursor,
   # so that a lookahead can put back the ones it read (location_place).
   property location_marks : Array(LocMark)? = nil
@@ -285,6 +287,8 @@ pub class Lexer
     while @mark_index < marks.size && marks[@mark_index].pos <= start
       mark = marks[@mark_index]
       @mark_index = @mark_index + 1
+      # An origin names lines (LocMark.line_origins); it moves no place.
+      next if mark.kind == LocMark::ORIGIN
       if mark.kind == LocMark::PUSH
         unless @stacked
           @stacked = true
@@ -317,6 +321,17 @@ pub class Lexer
     @token.filename = @filename
     @token.macro_expansion = @macro_expansion
     @token.macro_site_line = @macro_site_line
+    @token.origin_line = origin_line_here
+  end
+
+  # The line the current one was written on, when it is a line of an inline macro's text (0 for a place in a file).
+  def origin_line_here : Int32
+    if @macro_expansion
+      if origins = @line_origins
+        return origins[@line_number]? || 0
+      end
+    end
+    0
   end
 
   # The place a lookahead puts back when it fails (nil when the source has no location pragmas).
@@ -374,6 +389,7 @@ pub class Lexer
     @token.filename = @filename
     @token.macro_expansion = @macro_expansion
     @token.macro_site_line = @macro_site_line
+    @token.origin_line = origin_line_here
     @token.passed_backslash_newline = false
     @token.invalid_escape = false
     @token.doc = nil

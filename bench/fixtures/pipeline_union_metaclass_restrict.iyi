@@ -1,0 +1,155 @@
+# A union's metaclass against the written restriction of a def (hosted GenericClassInstanceMetaclassType#restrict,
+# restrictions.cr 1620-1632): `X.class` takes it when every member restricts to itself by X, `Class`, `Value` and
+# `Object` take it as a path, a union restriction when one alternative does, and a bare free variable binds to it.
+# Each case prints the overload hosted picks.
+class Foo
+end
+
+class Bar
+end
+
+def via_class(x : Class)
+  "Class"
+end
+
+def via_class(x)
+  "other"
+end
+
+def via_object_meta(x : Object.class)
+  "Object.class"
+end
+
+def via_object_meta(x)
+  "other"
+end
+
+def via_union_meta(x : Union.class)
+  "Union.class"
+end
+
+def via_union_meta(x)
+  "other"
+end
+
+def via_value_meta(x : Value.class)
+  "Value.class"
+end
+
+def via_value_meta(x)
+  "other"
+end
+
+def via_reference_meta(x : Reference.class)
+  "Reference.class"
+end
+
+def via_reference_meta(x)
+  "other"
+end
+
+def via_number_meta(x : Number.class)
+  "Number.class"
+end
+
+def via_number_meta(x)
+  "other"
+end
+
+def via_int_meta(x : Int32.class)
+  "Int32.class"
+end
+
+def via_int_meta(x)
+  "other"
+end
+
+def via_own_meta(x : (Int32 | String).class)
+  "(Int32 | String).class"
+end
+
+def via_own_meta(x)
+  "other"
+end
+
+def via_free_meta(x : T.class) forall T
+  "T.class #{T}"
+end
+
+def via_free_meta(x)
+  "other"
+end
+
+def via_free(x : T) forall T
+  "T #{T}"
+end
+
+def via_object(x : Object)
+  "Object"
+end
+
+def via_object(x)
+  "other"
+end
+
+def via_value(x : Value)
+  "Value"
+end
+
+def via_value(x)
+  "other"
+end
+
+def via_class_or_nil(x : Class | Nil)
+  "Class | Nil"
+end
+
+def via_class_or_nil(x)
+  "other"
+end
+
+def via_alternatives(x : Int32.class | String.class)
+  "alternatives"
+end
+
+def via_alternatives(x)
+  "other"
+end
+
+def via_overloads(x : Union.class)
+  "Union.class"
+end
+
+def via_overloads(x : Class)
+  "Class"
+end
+
+def run(label : String, a, b, c, d)
+  puts "#{label}: #{a} #{b} #{c} #{d}"
+end
+
+si = 1 > 0 ? 1 : "s"
+in_ = 1 > 0 ? 1 : nil
+if_ = 1 > 0 ? 1 : 2.5
+fb = 1 > 0 ? Foo.new : Bar.new
+run("Class", via_class(typeof(si)), via_class(typeof(in_)), via_class(typeof(if_)), via_class(typeof(fb)))
+run("Object.class", via_object_meta(typeof(si)), via_object_meta(typeof(in_)), via_object_meta(typeof(if_)), via_object_meta(typeof(fb)))
+run("Union.class", via_union_meta(typeof(si)), via_union_meta(typeof(in_)), via_union_meta(typeof(if_)), via_union_meta(typeof(fb)))
+run("Value.class", via_value_meta(typeof(si)), via_value_meta(typeof(in_)), via_value_meta(typeof(if_)), via_value_meta(typeof(fb)))
+run("Reference.class", via_reference_meta(typeof(si)), via_reference_meta(typeof(in_)), via_reference_meta(typeof(if_)), via_reference_meta(typeof(fb)))
+run("Number.class", via_number_meta(typeof(si)), via_number_meta(typeof(in_)), via_number_meta(typeof(if_)), via_number_meta(typeof(fb)))
+run("Int32.class", via_int_meta(typeof(si)), via_int_meta(typeof(in_)), via_int_meta(typeof(if_)), via_int_meta(typeof(fb)))
+run("(Int32 | String).class", via_own_meta(typeof(si)), via_own_meta(typeof(in_)), via_own_meta(typeof(if_)), via_own_meta(typeof(fb)))
+run("T.class", via_free_meta(typeof(si)), via_free_meta(typeof(in_)), via_free_meta(typeof(if_)), via_free_meta(typeof(fb)))
+run("T", via_free(typeof(si)), via_free(typeof(in_)), via_free(typeof(if_)), via_free(typeof(fb)))
+run("Object", via_object(typeof(si)), via_object(typeof(in_)), via_object(typeof(if_)), via_object(typeof(fb)))
+run("Value", via_value(typeof(si)), via_value(typeof(in_)), via_value(typeof(if_)), via_value(typeof(fb)))
+run("Class | Nil", via_class_or_nil(typeof(si)), via_class_or_nil(typeof(in_)), via_class_or_nil(typeof(if_)), via_class_or_nil(typeof(fb)))
+run("alternatives", via_alternatives(typeof(si)), via_alternatives(typeof(in_)), via_alternatives(typeof(if_)), via_alternatives(typeof(fb)))
+run("Union.class then Class", via_overloads(typeof(si)), via_overloads(typeof(in_)), via_overloads(typeof(if_)), via_overloads(typeof(fb)))
+
+# A restriction that is the argument's own type (Array(T) of union metaclasses stores one).
+many = [typeof(si), typeof(si)]
+puts many.size
+puts many[0]
+puts many[1] == typeof(si)

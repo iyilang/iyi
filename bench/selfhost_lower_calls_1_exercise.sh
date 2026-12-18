@@ -675,8 +675,8 @@ if generic_constructor_check && [ ! -e "$WORK/constructor.invalid" ]; then
     '  if recorded = (node.obj.nil? ? low.analysed.call_receiver?(node) : nil)' || status=1
   # Leaving a struct address is indistinguishable in the exercised callers:
   # their stores and returns load it. Force the opposite classification instead.
-  CONSTRUCTOR_REFUSAL=class-load constructor_prove "class allocation is loaded as a struct" "$REPO/src/compiler/lower/call.iyi" \
-    '      if passed_by_value?(allocated_type)' '      if true' || status=1
+  CONSTRUCTOR_REFUSAL=class-load constructor_prove "class allocation is loaded as a struct" "$REPO/src/compiler/lower/primitives.iyi" \
+    '  if passed_by_value?(allocated_type)' '  if true' || status=1
 else
   echo "  constructor mutation baseline failed or did not build"
   status=1

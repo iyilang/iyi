@@ -1,0 +1,67 @@
+# Where a regex literal can stand: a `case` condition, a default argument, a class variable and an instance
+# variable whose type is the literal's (hosted guess_type(RegexLiteral)), a generic method, a `while` body whose
+# pattern is interpolated, a hash value and an array element.
+import std/regex::{Regex}
+
+def rx_kind(text : String) : String
+  case text
+  when /^\d+$/     then "num"
+  when /^[a-z]+$/i then "word"
+  else                  "other"
+  end
+end
+
+def rx_find(text : String, re : Regex = /z+/) : String
+  re.find(text) || "-"
+end
+
+class RxCfg
+  @@guessed = /a(b)c/
+  @declared : Regex = /q+/
+  @guessed_ivar : Regex?
+
+  def initialize
+    @guessed_ivar = /r+/
+  end
+
+  def self.cvar(text : String) : String
+    @@guessed.find(text) || "-"
+  end
+
+  def declared(text : String) : String
+    @declared.find(text) || "-"
+  end
+
+  def ivar(text : String) : String
+    if re = @guessed_ivar
+      re.find(text) || "-"
+    else
+      "?"
+    end
+  end
+end
+
+struct RxGen(T)
+  def run(text : String, value : T) : String
+    /e+/.find(text) || "-"
+  end
+end
+
+puts rx_kind("12"), rx_kind("Ab"), rx_kind("1a")
+puts rx_find("xzz"), rx_find("xzz", /x/)
+puts RxCfg.cvar("zabcz"), RxCfg.new.declared("aqqb"), RxCfg.new.ivar("xrrx")
+puts RxGen(Int32).new.run("fee", 1), RxGen(String).new.run("see", "a")
+i = 0
+while i < 3
+  puts /#{i}+/.source
+  puts /i/.find("ii") || "-"
+  i += 1
+end
+chosen = nil
+re = chosen || /dflt/
+puts re.source
+table = {"a" => /a/, "b" => /b+/i}
+puts table["b"].find("aBb") || "-"
+puts [/x/, /y/].map { |item| item.source }.join
+puts(/abc/ == /abc/)
+puts /a/.inspect

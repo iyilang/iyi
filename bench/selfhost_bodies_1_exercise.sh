@@ -900,10 +900,36 @@ for int_case in \
     status=1
   fi
 done
+# The port's refusal of a top-level return, found by the greps at the end (a build that succeeds has neither line).
+top_return_refused() {
+  "$1" "$(native_path "$REPO/bench/fixtures/$2.iyi")" -o "$WORK_NATIVE/$2.native" --pipeline typed --prelude --probe-phase > "$WORK/$2.port.log" 2>&1 || true
+  grep -Fxq "iyi: panic: can't return from top level" "$WORK/$2.port.log" && grep -Fxq "iyi-compile-native: bodies: can't return from top level" "$WORK/$2.port.log"
+}
+# A `return` outside any def (top-level code, a block written there) is refused as hosted refuses it, at the `return`.
+for top_return in bodies_return_top_block bodies_return_top_level; do
+  if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$top_return.iyi" > "$WORK/$top_return.hosted.log" 2>&1 ||
+     ! grep -Fxq "Error: can't return from top level" "$WORK/$top_return.hosted.log"; then
+    echo "  FAIL: hosted did not refuse $top_return with its message"
+    cat "$WORK/$top_return.hosted.log"
+    status=1
+  fi
+  if ! top_return_refused "$WORK/leaf_bad.compiler$EXE" "$top_return"; then
+    echo "  FAIL: port did not refuse $top_return with hosted's message"
+    cat "$WORK/$top_return.port.log"
+    status=1
+  fi
+done
+top_return_mutant_at_expected() {
+  "$IYI" build -o "$WORK_NATIVE/return_mut$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/return_mut.build.log" 2>&1 || { body_build_failed "$WORK/return_mut.build.log"; return $?; }
+  top_return_refused "$WORK/return_mut$EXE" "$1"
+}
 return_mismatch_mutant_at_expected() {
   "$IYI" build -o "$WORK_NATIVE/return_mut$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/return_mut.build.log" 2>&1 || { body_build_failed "$WORK/return_mut.build.log"; return $?; }
   return_mismatch_at_expected "$WORK/return_mut$EXE" "$@"
 }
+body_prove prove_mutation "a return written at the top level is typed as a return of the yielding method" "$MAIN_VISITOR" \
+  '    if @current_def.nil? && @literal_def.nil? && @fun_inline_file.nil?' \
+  '    if false' -- top_return_mutant_at_expected bodies_return_top_block || status=1
 body_prove prove_mutation "a body that is not a union is refused without the type outside the declared one" "$MAIN_VISITOR" \
   '    members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [body]' \
   '    members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [] of Type' -- return_mismatch_mutant_at_expected \

@@ -133,7 +133,7 @@ src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 38
 src/compiler/macros/confinement.iyi 25
 src/compiler/macros/engine.iyi 45
-src/compiler/macros/interpreter.iyi 116
+src/compiler/macros/interpreter.iyi 118
 src/compiler/macros/interpreter.iyi@windows 117
 src/compiler/macros/macro_parser.iyi 31
 src/compiler/macros/methods.iyi 32
@@ -214,14 +214,14 @@ src/compiler/semantic/cover.iyi 7
 src/compiler/semantic/default_arguments.iyi 17
 src/compiler/semantic/definition_typing.iyi 27
 src/compiler/semantic/exhaustiveness.iyi 80
-src/compiler/semantic/inline_macros.iyi 43
+src/compiler/semantic/inline_macros.iyi 45
 src/compiler/semantic/instance_vars.iyi 102
 src/compiler/semantic/late_instances.iyi 14
 src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 10
-src/compiler/semantic/main_visitor.iyi 870
+src/compiler/semantic/main_visitor.iyi 871
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 69
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more

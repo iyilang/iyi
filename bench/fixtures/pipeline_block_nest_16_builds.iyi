@@ -1,0 +1,21 @@
+# A def whose body is typed 16 deep for a call with a block that it yields to is not too nested: hosted builds this chain (f(N0) to f(N15)), and so does the port. One more class is pipeline_block_nest_17_refused.
+{% for i in (0...15) %}
+class N{{i}}
+  def nxt
+    N{{i + 1}}.new
+  end
+end
+{% end %}
+class N15
+end
+
+# Each body of f is typed for a call with a block that it yields to, and f(x.nxt) types another one inside it: the
+# deepest chain of such bodies hosted accepts is 16.
+def f(x)
+  yield
+  if x.responds_to?(:nxt)
+    f(x.nxt) { yield }
+  end
+end
+
+f(N0.new) { puts 7 }

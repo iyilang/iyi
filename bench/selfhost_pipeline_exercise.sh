@@ -3914,7 +3914,7 @@ fi
 # enum with class variable assignments in its body (pipeline_enum_class_var).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_pointer_deepest_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -4545,6 +4545,20 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_runaway_new_refused:generic type too nested" \
             "nest_runaway_pointer_refused:generic type too nested" \
             "nest_pointer_deeper_refused:generic type too nested" \
+            "nest_runaway_tuple_generic_refused:generic type too nested" \
+            "nest_runaway_ivar_refused:generic type too nested" \
+            "nest_lookup_alias_refused:generic type too nested" \
+            "nest_lookup_ivar_refused:generic type too nested" \
+            "nest_lookup_ivar_pointer_refused:generic type too nested" \
+            "nest_lookup_ivar_static_array_refused:generic type too nested" \
+            "nest_lookup_return_refused:generic type too nested" \
+            "nest_lookup_include_refused:generic type too nested" \
+            "nest_lookup_superclass_refused:generic type too nested" \
+            "nest_lookup_trait_refused:generic type too nested" \
+            "nest_runaway_block_refused:recursive block expansion" \
+            "block_nest_17_refused:recursive block expansion" \
+            "nest_runaway_splat_refused:recursive splat expansion" \
+            "nest_runaway_splat_double_refused:recursive splat expansion" \
             "nest_runaway_mixed_refused:type too nested"; do
   bad="pipeline_${pair%%:*}"
   expected="${pair#*:}"
@@ -4576,18 +4590,60 @@ prove_mutation "a named tuple literal's nesting is not checked" "$REPO/src/compi
   '    return refuse(node, "named tuple type too nested: #{named.full_name}") if generic_type_too_nested?(named.generic_nest)' \
   '    return refuse(node, "named tuple type too nested: #{named.full_name}") if false' -- \
   refuses_with_mutation_check pipeline_nest_runaway_named_tuple_refused "named tuple type too nested" || status=1
-prove_mutation "a generic type written in a body is not checked for its nesting" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+prove_mutation "a tuple type written as a generic is not checked for its nesting" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '  return false if too_nested_generic?(visitor, node, instance)' '  return false if false' -- \
-  refuses_with_mutation_check pipeline_nest_runaway_generic_refused "generic type too nested" || status=1
-prove_mutation "a pointerof's nesting is not checked" "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  '  return if too_nested_generic?(visitor, node, pointer)' '  return if false' -- \
-  refuses_with_mutation_check pipeline_nest_runaway_pointer_refused "generic type too nested" || status=1
-prove_mutation "a pointerof's nesting is not checked at the 301st pointer" "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  '  return if too_nested_generic?(visitor, node, pointer)' '  return if false' -- \
-  refuses_with_mutation_check pipeline_nest_pointer_deeper_refused "generic type too nested" || status=1
-prove_mutation "an inferred generic receiver is not checked for its nesting" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return nil if too_nested_generic?(self, node, instance)' '    return nil if false' -- \
+  refuses_with_mutation_check pipeline_nest_runaway_tuple_generic_refused "generic type too nested" || status=1
+# Every other generic instance (a class, a module, a trait, a Pointer, a StaticArray) is refused where the type system
+# makes it, whatever asked for it: a written type, an alias target, an instance variable's annotation, a return
+# annotation, an include, a superclass, an impl, a pointerof, an inferred `new` receiver (as hosted's GenericType#instantiate).
+prove_mutation "an instance's nesting is not bounded where it is made" "$REPO/src/compiler/types/types.iyi" \
+  '    return if inst.generic_nest <= 300' '    return if inst.generic_nest <= 100000' -- \
   refuses_with_mutation_check pipeline_nest_runaway_new_refused "generic type too nested" || status=1
+prove_mutation "an instance nested 300 deep is too nested where it is made" "$REPO/src/compiler/types/types.iyi" \
+  '    return if inst.generic_nest <= 300' '    return if inst.generic_nest <= 299' -- \
+  prelude_mutation pipeline_nest_lookup_300_builds || status=1
+prove_mutation "an instance nested 301 deep is not too nested where it is made" "$REPO/src/compiler/types/types.iyi" \
+  '    return if inst.generic_nest <= 300' '    return if inst.generic_nest <= 301' -- \
+  refuses_with_mutation_check pipeline_nest_lookup_alias_refused "generic type too nested" || status=1
+prove_mutation "a generic class instance's nesting is not checked" "$REPO/src/compiler/types/instances.iyi" \
+  $'    inst = GenericClassInstanceType.new(@program, generic_type, tv_map, type_args)\n    TypeQueries.refuse_too_nested(inst)' \
+  $'    inst = GenericClassInstanceType.new(@program, generic_type, tv_map, type_args)' -- \
+  refuses_with_mutation_check pipeline_nest_lookup_ivar_refused "generic type too nested" || status=1
+prove_mutation "a generic module instance's nesting is not checked" "$REPO/src/compiler/types/instances.iyi" \
+  $'    inst = GenericModuleInstanceType.new(@program, generic_type, tv_map, type_args)\n    TypeQueries.refuse_too_nested(inst)' \
+  $'    inst = GenericModuleInstanceType.new(@program, generic_type, tv_map, type_args)' -- \
+  refuses_with_mutation_check pipeline_nest_lookup_include_refused "generic type too nested" || status=1
+prove_mutation "a generic trait instance's nesting is not checked" "$REPO/src/compiler/types/instances.iyi" \
+  $'    inst = GenericTraitInstanceType.new(@program, generic_type, vars, type_args)\n    TypeQueries.refuse_too_nested(inst)' \
+  $'    inst = GenericTraitInstanceType.new(@program, generic_type, vars, type_args)' -- \
+  refuses_with_mutation_check pipeline_nest_lookup_trait_refused "generic type too nested" || status=1
+prove_mutation "a pointer type's nesting is not checked where it is made" "$REPO/src/compiler/types/types.iyi" \
+  $'    inst = PointerInstanceType.new(program, element_type)\n    refuse_too_nested(inst)' \
+  $'    inst = PointerInstanceType.new(program, element_type)' -- \
+  refuses_with_mutation_check pipeline_nest_lookup_ivar_pointer_refused "generic type too nested" || status=1
+prove_mutation "a static array type's nesting is not checked where it is made" "$REPO/src/compiler/types/types.iyi" \
+  $'    inst = StaticArrayInstanceType.new(program, element_type, size)\n    refuse_too_nested(inst)' \
+  $'    inst = StaticArrayInstanceType.new(program, element_type, size)' -- \
+  refuses_with_mutation_check pipeline_nest_lookup_ivar_static_array_refused "generic type too nested" || status=1
+# Hosted's two other bounds on an expansion that never ends (Call#raise_if_block_too_nested, check_recursive_splat_call).
+prove_mutation "the nesting of a def's bodies typed for a block is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if nest > 15' '      if nest > 100000' -- \
+  refuses_with_mutation_check pipeline_nest_runaway_block_refused "recursive block expansion" || status=1
+prove_mutation "16 bodies of a def typed for a block are too nested" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if nest > 15' '      if nest > 14' -- \
+  prelude_mutation pipeline_block_nest_16_builds || status=1
+prove_mutation "17 bodies of a def typed for a block are not too nested" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if nest > 15' '      if nest > 16' -- \
+  refuses_with_mutation_check pipeline_block_nest_17_refused "recursive block expansion" || status=1
+prove_mutation "a yield stays inside its def while its block is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @block_nests[yielding_id] = (@block_nests[yielding_id]? || 0) - 1' '      @block_nests[yielding_id] = (@block_nests[yielding_id]? || 0) - 0' -- \
+  prelude_mutation pipeline_block_nest_lexical_builds || status=1
+prove_mutation "a splat def's recursion with growing types is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false if expansions.size < 5' '    return false if expansions.size < 100000' -- \
+  refuses_with_mutation_check pipeline_nest_runaway_splat_refused "recursive splat expansion" || status=1
+prove_mutation "a splat def's recursion is bounded whatever its types" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return false unless TypeQueries.has_in_type_vars?(expansions[i], expansions[i - 1])' '      return false if false' -- \
+  prelude_mutation pipeline_splat_nest_builds || status=1
 # `&blk : Box -> String`: hosted refuses an uninstantiated generic as a block parameter's input (call.cr
 # match_block_arg), and the port refuses it with the same sentence.
 BLOCK_GENERIC_REFUSED="can't use Box as a Proc argument type yet, use a more specific type"

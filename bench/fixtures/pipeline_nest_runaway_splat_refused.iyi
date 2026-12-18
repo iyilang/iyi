@@ -1,0 +1,8 @@
+# A splat def that calls itself with its splat as one argument types {Int32}, then {{Int32}}, and so on: hosted stops it
+# after five calls, each type holding the one before ("recursive splat expansion", Call#check_recursive_splat_call), and
+# so does the port, with hosted's sentence. Without the check it runs to the nesting bound of 300.
+def f(*a)
+  f(a)
+end
+
+f(1)

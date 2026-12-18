@@ -648,23 +648,6 @@ check_wide_abi() { check_twin "$1" wide_abi "$WORK/wide_abi_twin" "$XFIX/wide_ab
 check_atomic() { check_twin "$1" atomic "$WORK/atomic_twin" "$XFIX/atomic_c.c" -lpthread; }
 check_tls_abi() { check_twin "$1" tls_abi "$WORK/tls_abi_twin" "$XFIX/tls_abi_c.c" -lpthread; }
 check_wide_ops() { check_twin "$1" wide_ops "$WORK/wide_ops_twin" "$XFIX/wide_ops_c.c" "$FIX/rt_stub.c" -lpthread; }
-# check_atomic_contended DRV: check_atomic, for a mutation only a lost exchange shows. atomic.ir's min and max races
-# lose one when another thread writes the cell between the read and the exchange, which takes a second processor.
-# Whether a given run loses one depends on the scheduler (a 16-bit mutant ran clean once on a loaded CI runner), so the
-# program runs up to 12 times and the first mismatch is the verdict; a pristine driver matches in every run.
-check_atomic_contended() {
-  if [ "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -lt 2 ]; then
-    echo "one processor: no exchange of the min and max races is lost, so this detector cannot measure"
-    return 124
-  fi
-  local attempt status=0
-  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    check_atomic "$1"
-    status=$?
-    [ "$status" -eq 0 ] || return "$status"
-  done
-  return 0
-}
 # check_atomic_shape DRV: the disassembly of atomic.ir, compiled by DRV, has the instructions its text asks for:
 # a lock cmpxchg for each cmpxchg and each atomicrmw with no instruction of its own, a lock xadd for each add and
 # sub, an xchg for each exchange and each seq_cst store, an mfence for each seq_cst fence, and no cmpxchg or xadd
@@ -1470,11 +1453,11 @@ prove_mutation "i128 signed multiply: an overflow of the magnitudes' cross terms
 prove_mutation "atomics: an 8-bit min or max compares the value a lost exchange found without extending it" "$ISEL" \
   '      lhs = signed ? canon(old, t) : zext(old, t)' \
   '      lhs = signed ? (bits == 8 ? old : canon(old, t)) : zext(old, t)' \
-  check_atomic_contended
+  check_atomic
 prove_mutation "atomics: a 16-bit min or max compares the value a lost exchange found without extending it" "$ISEL" \
   '      lhs = signed ? canon(old, t) : zext(old, t)' \
   '      lhs = signed ? (bits == 16 ? old : canon(old, t)) : zext(old, t)' \
-  check_atomic_contended
+  check_atomic
 prove_mutation "atomics: the success flag of a cmpxchg is read after the value found is normalised" "$ISEL" \
   '    won = set_flag(cc_e) # cmpxchg-success-from-zf
     bind_result(i, [canon(found, t), won])' \

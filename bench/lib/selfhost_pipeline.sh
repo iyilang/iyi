@@ -423,6 +423,19 @@ own_run_equal() {
     pipeline_outputs_equal "$tstat" "$hstat" "$WORK/$3.typed.out" "$WORK/$3.hosted.out" &&
     cmp -s "$WORK/$3.typed.err" "$WORK/$3.hosted.err"
 }
+# own_run_equal_panic TYPED HOSTED STEM: both run and end the same way: exit status, stdout and the first line of stderr
+# are equal (a panic's later lines name addresses and frames that differ by target).
+own_run_equal_panic() {
+  local tkind tstat hkind hstat
+  run_fixture "$1" "$3.typed" || :
+  tkind="$RUN_KIND"; tstat="$RUN_STATUS"
+  run_fixture "$2" "$3.hosted" || :
+  hkind="$RUN_KIND"; hstat="$RUN_STATUS"
+  OWN_RUN="typed $tkind $tstat, hosted $hkind $hstat"
+  [ "$tkind" = exit ] && [ "$hkind" = exit ] &&
+    pipeline_outputs_equal "$tstat" "$hstat" "$WORK/$3.typed.out" "$WORK/$3.hosted.out" &&
+    [ "$(head -n 1 "$WORK/$3.typed.err")" = "$(head -n 1 "$WORK/$3.hosted.err")" ]
+}
 own_run_equal_count=0
 own_link_refused=0
 own_refused=0
@@ -2029,7 +2042,11 @@ closure_run_check() {
     cat "$WORK/$2.runcheck.hosted.log" >&2
     return 2
   fi
-  own_run_equal "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  if [ "${3:-}" = panic ]; then
+    own_run_equal_panic "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  else
+    own_run_equal "$out" "$WORK/$2.runcheck.hosted$EXE" "$2.runcheck" && return 0
+  fi
   echo "  $2: $OWN_RUN; typed prints $(tr '\n' ' ' < "$WORK/$2.runcheck.typed.out")and hosted $(tr '\n' ' ' < "$WORK/$2.runcheck.hosted.out")"
   return 1
 }
@@ -2039,7 +2056,7 @@ closure_run_check() {
 closure_run_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
   local rc=0
-  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" "${2:-}" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
      grep -q 'is not ported yet$' "$WORK/$1.runcheck.log"; then
     echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 'is not ported yet$' "$WORK/$1.runcheck.log")"
@@ -2353,8 +2370,8 @@ fi
 # generic instance, a tuple and a virtual type; a module's metaclass is `M:Module`; a named tuple key that is not a
 # plain name is quoted; Pointer(T) drops a union argument's parentheses; a def on a virtual metaclass is
 # `*TnA+^Object::==`. The program runs as hosted's, and the names of its module that spell those types (every symbol
-# naming a Tn type or a NamedTuple) are hosted's. A type variable bound to a union is refused by name
-# (pipeline_union_type_var_refused, lower/NEEDS.md); without the refusal the program died on SIGILL.
+# naming a Tn type or a NamedTuple) are hosted's. A type variable bound to a union reads as the union's metaclass
+# (pipeline_union_type_var, run check with the other union-metaclass shapes below).
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_type_names; then
     echo "  pipeline_type_names runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_type_names.runcheck.typed.out")"
@@ -2432,16 +2449,6 @@ PY
     closure_run_mutation_check pipeline_type_names || status=1
 else
   host_limited "selfhost_pipeline: pipeline_type_names's run check needs a host that runs the program it builds"
-fi
-union_type_var="the type variable T bound to the union (Int32 | String) read as a value"
-if port_refuses_fixture "$WORK/tool$EXE" pipeline_union_type_var_refused "$union_type_var"; then
-  echo "  pipeline_union_type_var_refused refused by name: $union_type_var"
-  prove_mutation "a type variable bound to a union is read as the union itself" \
-    "$REPO/src/compiler/semantic/main_visitor.iyi" '    if bound.is_a?(UnionType)' '    if false' -- \
-    after_typing_mutation_check pipeline_union_type_var_refused "$union_type_var" || status=1
-else
-  echo "  FAIL: the port did not refuse pipeline_union_type_var_refused with '$union_type_var'"
-  status=1
 fi
 
 # A lib call in a branch the type filters narrowed out, whose argument reads the narrowed-out local (std/process.iyi's
@@ -2600,7 +2607,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "a union's metaclass is passed as self" \
     "$REPO/src/compiler/lower/call.iyi" \
-    '  if owner.is_a?(GenericClassInstanceMetaclassType) || owner.is_a?(UnionMetaclassType)' \
+    '  if TypeQueries.passed_metaclass?(owner)' \
     '  if owner.is_a?(GenericClassInstanceMetaclassType)' -- \
     closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "an alias of a union is not cached before the type system resolves it" \
@@ -2654,13 +2661,10 @@ prove_mutation "an alias of a virtual type names its base's metaclass in an expr
   '    elsif false && t.is_a?(VirtualType) && (meta = type_node_metaclass(t.as(VirtualType).base_type))' -- \
   builds_mutation_check pipeline_typeof_value "called type_id for Shape+" || status=1
 
-# The shapes where hosted's union metaclass (a GenericClassInstanceMetaclassType) behaves unlike a port metaclass are
-# refused by name: `is_a?(Class)` (false on hosted), a metaclass restriction (hosted picks another overload), a store
-# into a slot of another type (`@t : Class`). `.new` on it and on Nil are refused with hosted's sentences. Each
+# The shapes where hosted's union metaclass (a GenericClassInstanceMetaclassType) behaves unlike a port metaclass and
+# the port does not follow are refused by name: a store into a slot of another type (`@t : Class`). `.new` on it and on Nil are refused with hosted's sentences. Each
 # mutation below accepts one again: the port then builds a program whose output or acceptance differs from hosted's.
-for refused in "pipeline_typeof_union_isa:is_a?(Class) on a union's metaclass" \
-               "pipeline_typeof_union_restriction:against the restriction Union.class is not ported" \
-               "pipeline_typeof_union_widen:store of the union metaclass (Int32 | String).class in" \
+for refused in "pipeline_typeof_union_widen:store of the union metaclass (Int32 | String).class in" \
                "pipeline_typeof_union_new_broken:can't create instance of a union type" \
                "pipeline_nil_new_broken:undefined method 'new' for Nil.class" \
                "pipeline_recursive_alias_refused:the recursive alias Rec named as a type is not ported"; do
@@ -2681,15 +2685,125 @@ for broken in pipeline_typeof_union_new_broken:"can't create instance of a union
     status=1
   fi
 done
-prove_mutation "is_a?(Class) on a union's metaclass is refused" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '       (target = child_type(node.const)) && TypeQueries.class_itself?(target.as(Type))' \
-  '       (target = child_type(node.const)) && false' -- \
-  after_typing_mutation_check pipeline_typeof_union_isa "is_a?(Class) on a union's metaclass" || status=1
-prove_mutation "a metaclass restriction against a union's metaclass is refused" \
+# The shapes of a union's metaclass and of a generic module instance's metaclass that hosted runs, and the port runs as
+# hosted's (train13): a union metaclass as a member of a union, a generic module instance's metaclass passed as self,
+# a metaclass downcast, a type variable bound to a union read as a value, and a union metaclass against each written
+# restriction (hosted GenericClassInstanceMetaclassType#restrict). Each mutation below changes one rule: the port then
+# refuses the fixture by name or prints what hosted does not.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for fixture in pipeline_union_metaclass_value pipeline_module_metaclass pipeline_metaclass_downcast \
+                 pipeline_union_type_var pipeline_union_metaclass_restrict pipeline_union_metaclass_holder \
+                 pipeline_typeof_union_isa pipeline_typeof_union_restriction; do
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
+      echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out" | cut -c1-90)"
+    else
+      echo "  FAIL: $fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a union's metaclass is not stored as a member of a union that holds it" \
+    "$REPO/src/compiler/lower/cast.iyi" \
+    $'  return if to.is_a?(UnionType) && to.as(UnionType).union_types.any? { |member| member.full_name == from.full_name }\n' '' -- \
+    builds_mutation_check pipeline_union_metaclass_value "store of the union metaclass" || status=1
+  prove_mutation "a union holding a union's metaclass is restricted as a whole" \
+    "$REPO/src/compiler/types/restrictions.iyi" \
+    'if type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.is_a?(UnionMetaclassType) }' 'if false' -- \
+    closure_run_mutation_check pipeline_union_metaclass_value || status=1
+  prove_mutation "a union's metaclass is restricted by the common descendent, not hosted's Type#restrict" \
+    "$REPO/src/compiler/types/restrictions.iyi" \
+    $'    if type.is_a?(UnionMetaclassType)\n      return union_metaclass_restricted' $'    if false\n      return union_metaclass_restricted' -- \
+    closure_run_mutation_check pipeline_union_metaclass_value || status=1
+  prove_mutation "a generic module instance's metaclass is not passed as self" \
+    "$REPO/src/compiler/types/types.iyi" \
+    'type.is_a?(GenericClassInstanceMetaclassType) || type.is_a?(GenericModuleInstanceMetaclassType) || type.is_a?(UnionMetaclassType)' \
+    'type.is_a?(GenericClassInstanceMetaclassType) || type.is_a?(UnionMetaclassType)' -- \
+    builds_mutation_check pipeline_module_metaclass "a class method call on Mo(Int32).class" || status=1
+  prove_mutation "two generic metaclasses meet by their instances" \
+    "$REPO/src/compiler/types/intersect.iyi" \
+    'if generic_metaclass?(t1) && !generic_metaclass?(t2) && (t2.is_a?(MetaclassType)' 'if generic_metaclass?(t1) && (t2.is_a?(MetaclassType)' -- \
+    closure_run_mutation_check pipeline_module_metaclass || status=1
+  prove_mutation "a generic module instance's metaclass has no class methods of its own" \
+    "$REPO/src/compiler/types/types.iyi" \
+    'generic_instance_type.generic_type.as(ModuleType).metaclass.defs' 'Hash(String, Array(Def)).new' -- \
+    builds_mutation_check pipeline_module_metaclass "undefined method 'hello' for Mo(Int32).class" || status=1
+  prove_mutation "a downcast from a metaclass is refused" \
+    "$REPO/src/compiler/lower/cast.iyi" \
+    'if from_type.is_a?(MetaclassType) || from_type.is_a?(VirtualMetaclassType)' 'if false' -- \
+    builds_mutation_check pipeline_metaclass_downcast "downcast Base+.class to Foo.class" || status=1
+  prove_mutation "a metaclass restriction takes a union's metaclass whatever its instance restricts to" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    'return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != instance' 'return RestrictResult.no_match if restricted.nil?' -- \
+    closure_run_mutation_check pipeline_union_metaclass_restrict || status=1
+  prove_mutation "only Class takes a union's metaclass as a path" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    ' || name == "Class" || name == "Value" || name == "Object"' ' || name == "Class"' -- \
+    closure_run_mutation_check pipeline_union_metaclass_restrict || status=1
+  prove_mutation "a restriction that is the union metaclass's own type does not take it" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    'allowed.as(Type) == arg_type || name == "Class"' 'name == "Class"' -- \
+    builds_mutation_check pipeline_union_metaclass_restrict "no overload matches 'Pointer((Int32 | String).class)#[]='" || status=1
+  prove_mutation "a union's metaclass argument is restricted as a plain metaclass" \
+    "$REPO/src/compiler/semantic/match.iyi" \
+    ' || arg_type.is_a?(UnionMetaclassType))' ')' -- \
+    builds_mutation_check pipeline_union_metaclass_restrict "against the restriction Object.class is not ported" || status=1
+  prove_mutation "a written metaclass takes a union's metaclass as any other" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    $'    if node.is_a?(Metaclass)\n      return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)\n    end\n    if node.is_a?(Union)\n      taken' \
+    $'    if node.is_a?(Union)\n      taken' -- \
+    builds_mutation_check pipeline_typeof_union_restriction "against the restriction Union.class is not ported" || status=1
+  prove_mutation "a union restriction takes a union's metaclass only through Class, Value and Object" \
+    "$REPO/src/compiler/semantic/restrictions.iyi" \
+    'member == arg_type || (n = member.full_name) == "Class"' '(n = member.full_name) == "Class"' -- \
+    closure_run_mutation_check pipeline_union_metaclass_holder || status=1
+  prove_mutation "a holder union's metaclass member is not restricted by Value and Object" \
+    "$REPO/src/compiler/types/restrictions.iyi" \
+    'return type if name == "Class" || name == "Value" || name == "Object"' 'return type if name == "Class"' -- \
+    closure_run_mutation_check pipeline_union_metaclass_holder || status=1
+  prove_mutation "a dispatch arm on a union's metaclass held by a union is a plain metaclass call" \
+    "$REPO/src/compiler/lower/call.iyi" \
+    'arm.receiver.is_a?(MetaclassType) && !TypeQueries.passed_metaclass?(arm.receiver)' 'arm.receiver.is_a?(MetaclassType) && true' -- \
+    builds_mutation_check pipeline_union_metaclass_holder "BUG: no metaclass for (Int32 | String)" || status=1
+  prove_mutation "is_a?(Class) holds for a union's metaclass" \
+    "$REPO/src/compiler/types/intersect.iyi" \
+    'if t1.is_a?(UnionMetaclassType) && TypeQueries.class_itself?(t2)' 'if false' -- \
+    closure_run_mutation_check pipeline_typeof_union_isa || status=1
+  prove_mutation "a type variable bound to a union has no metaclass" \
+    "$REPO/src/compiler/semantic/type_nodes.iyi" \
+    '    return type.as(UnionType).metaclass' '    return nil' -- \
+    builds_mutation_check pipeline_union_type_var "(Int32 | String) doesn't have a metaclass" || status=1
+else
+  host_limited "selfhost_pipeline: the union metaclass run checks need a host that runs the program it builds"
+fi
+if ! "$IYI" build -o "$WORK_NATIVE/pipeline_typeof_union_named_restriction.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_typeof_union_named_restriction.iyi" > "$WORK/pipeline_typeof_union_named_restriction.hosted" 2>&1; then
+  echo "  FAIL: hosted does not build pipeline_typeof_union_named_restriction"
+  status=1
+elif port_refuses_fixture "$WORK/tool$EXE" pipeline_typeof_union_named_restriction "against the restriction Object.class is not ported"; then
+  echo "  pipeline_typeof_union_named_restriction refused by name, where hosted builds it"
+else
+  echo "  FAIL: the port did not refuse pipeline_typeof_union_named_restriction by name"
+  status=1
+fi
+# Without the refusal the named argument is restricted as a plain metaclass and no overload takes it (hosted's takes it).
+named_restriction_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/named_restriction_tool" || return 2
+  local rc=0
+  port_refuses_fixture "$WORK/named_restriction_tool$EXE" pipeline_typeof_union_named_restriction \
+    "against the restriction Object.class is not ported" > /dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  [ "$rc" -eq 1 ] && return 1
+  grep -Fq "no overload matches 'f'" "$WORK/pipeline_typeof_union_named_restriction.refused.log" && return 1
+  return 2
+}
+prove_mutation "a union's metaclass against a metaclass written in a named argument is restricted as a plain metaclass" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '    return true if node.is_a?(Metaclass)' '    return false if node.is_a?(Metaclass)' -- \
-  after_typing_mutation_check pipeline_typeof_union_restriction "against the restriction Union.class is not ported" || status=1
+  '    return nil unless holds && writes_metaclass?(written)' '    return nil' -- \
+  named_restriction_mutation_check || status=1
+prove_mutation "a union metaclass refused in a named argument only fails the def, so the fallback overload answers" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)\n          return MatchAttempt.refused(refusal)' \
+  $'        if refusal = CallMatch.union_metaclass_refusal(definition.args[index].restriction, value)\n          return MatchAttempt.failed(refusal)' -- \
+  named_restriction_mutation_check || status=1
 prove_mutation "a union's metaclass stored in a slot of another type is refused" \
   "$REPO/src/compiler/lower/cast.iyi" \
   '  return unless from.is_a?(UnionMetaclassType)' '  return' -- \
@@ -3829,9 +3943,11 @@ fi
 # call (pipeline_with_receiver_address), and structs stored into a union that holds a virtual struct, with methods and
 # fields of the abstract struct used through a virtual struct (pipeline_virtual_struct_union). Each prints what hosted's
 # prints; its header says why.
+# `new` called on a virtual metaclass value allocates in an arm per class (pipeline_allocate_virtual: a generic
+# instance's metaclass and a concrete base's own arm included).
 PRELUDE_RUNS="pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union"
+pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -3863,6 +3979,7 @@ prelude_mutation() {
   prelude_run "$WORK/prelude_tool$EXE" "$1"
 }
 prelude_runs_baseline=0
+allocate_abstract_baseline=0
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prelude_runs_baseline=1
   for fixture in $PRELUDE_RUNS; do
@@ -3882,6 +3999,15 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1; prelude_runs_baseline=0
     fi
   done
+  # The abstract base's own arm of `new` on a virtual metaclass is the raise hosted's cleanup puts in place of the
+  # `allocate` primitive: the program prints `a` and panics as hosted's does (status, stdout and stderr).
+  allocate_abstract_baseline=1
+  if closure_run_check "$WORK/tool$EXE" pipeline_allocate_abstract panic; then
+    echo "  pipeline_allocate_abstract runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_allocate_abstract.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_allocate_abstract does not run as hosted's"
+    status=1; allocate_abstract_baseline=0
+  fi
 fi
 
 # R-3 (SPEC.md): a `.iyi` file may not replace a method or a macro another file or the prelude wrote. Each refusal
@@ -4472,6 +4598,27 @@ if [ "$prelude_class_baseline" -eq 1 ]; then
     -- prelude_class_mutation || status=1
 fi
 if [ "$prelude_runs_baseline" -eq 1 ]; then
+  # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.
+  prove_mutation "the allocate primitive of a dispatch arm is not ported" "$REPO/src/compiler/lower/primitives.iyi" \
+    '  if name == "allocate"' '  if name == "allocate_not_ported"' \
+    -- prelude_mutation pipeline_allocate_virtual || status=1
+  # A concrete base's own arm allocates the base and upcasts it to its virtual type; without the allocation the arm
+  # holds an undefined pointer and `Open.new.tag` crashes.
+  prove_mutation "a virtual type is allocated as an undefined value" "$REPO/src/compiler/lower/primitives.iyi" \
+    '    return upcast(low, primitive_allocate(low, base), base, inst)' \
+    '    return low.builder.const_undef(low.typer.llvm_type(inst))' \
+    -- prelude_mutation pipeline_allocate_virtual || status=1
+  if [ "$allocate_abstract_baseline" -eq 1 ]; then
+    # An abstract base's primitive with its `extra` is no primitive: its def's body is the raise. Read as the primitive
+    # it allocates the abstract class instead of panicking.
+    prove_mutation "a primitive that has an extra is still a primitive" "$REPO/src/compiler/lower/primitives.iyi" \
+      '    return nil unless body.as(Primitive).extra.nil?' '    return body.as(Primitive).name unless body.as(Primitive).extra.nil?' \
+      -- closure_run_mutation_check pipeline_allocate_abstract panic || status=1
+    # Typed without its `extra`, the abstract arm has no body to lower.
+    prove_mutation "an abstract virtual allocation has no raise" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      '            node.extra = extra' '            node.extra = nil' \
+      -- closure_run_mutation_check pipeline_allocate_abstract panic || status=1
+  fi
   # Class is Object's metaclass with Value as its superclass; made Value's metaclass, a generic instance's class
   # does not meet it and `Box(Int32) == Box(Int32)` takes Object#== (false).
   prove_mutation "Class is Value's metaclass" "$TOP_LEVEL_SRC" \

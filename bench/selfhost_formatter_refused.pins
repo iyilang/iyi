@@ -2,6 +2,7 @@
 # a file that leaves the differs ceiling or the parity floor for a refusal must be listed here, and a file
 # the port formats again must leave this list.
 bench/fixtures/bodies_magic_cross.iyi
+bench/fixtures/bodies_magic_inline.iyi
 bench/fixtures/bodies_magic_output.iyi
 bench/fixtures/bodies_magic_payload.iyi
 bench/fixtures/bodies_union_magic_mismatch.iyi
@@ -14,7 +15,6 @@ bench/fixtures/decl_operators.iyi
 bench/fixtures/expr_asm.iyi
 bench/fixtures/expr_blocks.iyi
 bench/fixtures/expr_select.iyi
-
 bench/fixtures/ivarinit_valid_ancestors.iyi
 bench/fixtures/lexmode_string_concat_and_magic.iyi
 bench/fixtures/lowasm_fixed.iyi

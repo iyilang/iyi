@@ -1,0 +1,17 @@
+# The abstract arm of `new` on a virtual metaclass is the raise hosted's cleanup puts in place of the `allocate` primitive
+# (`Can't instantiate abstract class Base`): `A` is allocated, then `Base` panics. The port's typed pipeline runs it as
+# hosted's does: the same output, status and panic.
+abstract class Base
+  def tag : String
+    "?"
+  end
+end
+
+class A < Base
+  def tag : String
+    "a"
+  end
+end
+
+ks = [A, Base]
+ks.each { |k| puts k.new.tag }

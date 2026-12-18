@@ -1,0 +1,17 @@
+# The module's copy is compared with what the superclass holds from its initialize, though the subclass declares the
+# name itself too.
+class Base
+  def initialize
+    @value = 1
+  end
+end
+
+module Slot
+  @value : Int32?
+end
+
+class Leaf < Base
+  include Slot
+
+  @value : Int32
+end

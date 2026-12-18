@@ -6,7 +6,7 @@
 #   inputs and output are compared with implements?), so each proc takes its own def;
 # - k: `alias BU = Box(Foo | Bar)` takes a Box(Bar): each type argument of the instance restricts to itself
 #   (GenericInstanceType#restrict(GenericInstanceType)), so it does not fall to the bare Box def.
-# Each answer is folded as h * 5 + code. Hosted exits with the status in bench/selfhost_pipeline_exercise.sh (4k).
+# Each answer is folded as h * 5 + code. Hosted exits with the status in bench/lib/selfhost_pipeline.sh (4k).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
   fun exit(status : Int32) : NoReturn

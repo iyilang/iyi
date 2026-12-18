@@ -1,5 +1,5 @@
 # A generic struct merged with a sibling struct under an abstract struct is the virtual struct `SB+` (a generic instance
-# is as deep as its generic class), in an array literal and in a conditional (bench/selfhost_pipeline_exercise.sh, 4k).
+# is as deep as its generic class), in an array literal and in a conditional (bench/lib/selfhost_pipeline.sh, 4k).
 # A virtual struct stands for the union of its concrete types (hosted VirtualType#remove_indirection), so it is laid
 # out, stored and dispatched as that union; its layout asks whether SB+ holds a pointer: hosted has_inner_pointers? of
 # a virtual struct asks each of its subtypes (codegen/types.cr), and a generic struct instance by its instance

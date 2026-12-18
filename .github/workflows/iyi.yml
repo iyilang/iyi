@@ -226,6 +226,7 @@ jobs:
       # ran on Linux and darwin while its sentence was Windows' own.
       # This check needs no compiler, so it runs with the tree-only gates.
       - name: Every gate is reached by something that runs it
+        shell: stoop sh {0}
         run: python3 bench/gates_reachable.py
 
       # The lexer cannot infer a source's language from its text, and a parse
@@ -233,6 +234,7 @@ jobs:
       # appeared in stdin, the token scanner, macro expansions and a macro
       # body's formatter, so the seam is checked rather than remembered.
       - name: Every parse names the language it reads
+        shell: stoop sh {0}
         run: python3 bench/language_is_named.py
 
       - name: Count iyi-authored specs
@@ -326,7 +328,7 @@ jobs:
           fi
           # Resolve the installed library path before tracing the formatter or build.
           ./bin/crystal --version
-      - uses: jwaldrip/stoop@a98ed5828cb791edc5b4ddafe2349e114331fa63 # v0.14.1
+      - uses: jwaldrip/stoop@8a73ab96c2595d5d01a4a783d68174ef4e3f9f8e # v0.21.4
         with:
           scope: format
       - run: make format check=1
@@ -374,7 +376,7 @@ jobs:
           fi
           # Resolve the installed library path before tracing the formatter or build.
           ./bin/crystal --version
-      - uses: jwaldrip/stoop@a98ed5828cb791edc5b4ddafe2349e114331fa63 # v0.14.1
+      - uses: jwaldrip/stoop@8a73ab96c2595d5d01a4a783d68174ef4e3f9f8e # v0.21.4
         with:
           scope: iyi-tests
       - run: make -o .build/crystal iyi

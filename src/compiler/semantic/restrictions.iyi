@@ -602,7 +602,7 @@ pub class ArgRestriction
     if node.is_a?(Path)
       names = node.as(Path).names
       if names.size == 1 && FreeBindings.free?(names[0], free)
-        return ArgRestriction.bind_free_name(names[0], arg_type, bound)
+        return ArgRestriction.bind_free_name(ts, names[0], arg_type, bound)
       end
       found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
       return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)

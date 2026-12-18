@@ -5503,7 +5503,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # The prelude a build loads first is not a file the program's own `require` of it reaches: counting that require as
   # reaching it leaves the prelude's code with no place, and the program is refused.
   prove_mutation "a require of the prelude the build already loaded places the prelude's code nowhere" "$REPO/src/compiler/loader.iyi" \
-    '      info.loads.each_value { |fn| reached[fn] = true }' \
+    '      info.loads.each_value { |list| list.each { |fn| reached[fn] = true } }' \
     '      info.imports.each { |fn| reached[fn] = true }' \
     -- prelude_mutation pipeline_prelude_explicit_require || status=1
   # A NamedTuple type written in an expression is typed from its named arguments; read as a positional generic it is

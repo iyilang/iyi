@@ -800,7 +800,7 @@ pub class Loader
   def self.reached_files(modules : Array(ModuleInfo)) : Hash(String, Bool)
     reached = {} of String => Bool
     modules.each do |info|
-      info.loads.each_value { |fn| reached[fn] = true }
+      info.loads.each_value { |list| list.each { |fn| reached[fn] = true } }
       info.user_imports.each { |fn| reached[fn] = true }
     end
     reached

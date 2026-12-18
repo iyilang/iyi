@@ -61,7 +61,7 @@ import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, metaclass_class_owner, target_def_fun, visit_node}
-import compiler/lower/helpers::{block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned}
+import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned}
 import compiler/lower/const::{fun_const_mark, replay_folded_read, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
@@ -1960,9 +1960,12 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
     check_lib_aggregate(ret, "result")
     fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)
     import_from = lib_import_library(low, node)
-    func = low.module.get_function?(real)
+    # Hosted External#mangled_name (semantic/ast.cr, codegen/fun.cr target_def_fun): a fun named `__crystal_main` or
+    # `__iyi_main` is the program's own top-level code, whichever prelude's name the lib spelled.
+    callee = real == "__crystal_main" || real == "__iyi_main" ? abi_name(low, "main") : real
+    func = low.module.get_function?(callee)
     if func.nil?
-      made = low.module.add_function(real, fn_type, CallConv::C)
+      made = low.module.add_function(callee, fn_type, CallConv::C)
       made.import_library = import_from
       func = made
     else

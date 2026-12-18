@@ -825,8 +825,14 @@ body_prove prove_mutation "a narrowed-out yield with an untyped value binds none
 # (bodies_block_entry_widen): hosted binds the block's entry variable to its exit variable (main_visitor.cr visit(Block)),
 # for a callee that yields once as for one that yields in a loop.
 body_prove prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start" "$MAIN_VISITOR" \
-  "            revisit = true unless after == before" \
+  "            revisit = true unless after == entry" \
   "            revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
+body_prove prove_mutation "the flow at a next of a block is not joined to the block's start" "$MAIN_VISITOR" \
+  "      @block_next_states << @vars.dup" \
+  "      nil" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
+body_prove prove_mutation "a block's start is read from the writer's flow after its nexts merged into it" "$MAIN_VISITOR" \
+  "          next unless entry = block_entry[name]?" \
+  "          next unless entry = ctx[name]?" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1

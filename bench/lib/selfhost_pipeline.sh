@@ -1477,7 +1477,6 @@ prove_mutation "a declaration written inside an expression is declared" "$REPO/s
   '    true' -- dynamic_decl_mutation_check || status=1
 
 echo "== 4i-cast. A cast whose operand shares no type with its target is refused, in lowered code and in a block no yield runs"
-CAST_IMPOSSIBLE_ROWS="pipeline_cast_impossible_broken:can't cast Int32 to Float64 pipeline_cast_unread_block_broken:can't cast Int32 to String"
 cast_impossible_rows_refused() {
   local row
   for row in "$@"; do

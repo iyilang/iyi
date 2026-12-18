@@ -67,6 +67,30 @@ def bew_run(flag : Bool)
     puts typeof(f)
   end
 
+  # The flow at a `next` is bound to the block's entry as the flow at its end is: n ends as it began, and only the
+  # path through the `next` leaves it Int64.
+  n = :n
+  bew_once do
+    puts typeof(n)
+    n = 1_i64
+    next if flag
+    n = :m
+  end
+  puts typeof(n)
+
+  # A `next` merges what the block wrote into the writer's flow while the body is typed: the type the block started with
+  # is the one before that merge, not the writer's flow after it.
+  m = [1]
+  bew_once do
+    if flag
+      m = true
+    else
+      puts typeof(m)
+    end
+    next if flag
+  end
+  puts typeof(m)
+
   g = :g
   h = 1
   bew_once do

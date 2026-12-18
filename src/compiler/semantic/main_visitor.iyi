@@ -843,6 +843,9 @@ pub class MainVisitor < TypeNodeHost
   # Scratch block typing leaves both unset.
   property jump_block_context : Hash(String, Type)? = nil
   property jump_block_exits : Array(Hash(String, Type))? = nil
+  # The flow at each `next` of the block body being typed: hosted binds it to the block's entry variables as it does the
+  # flow at the body's end (main_visitor.cr end_visit(Next)).
+  property block_next_states : Array(Hash(String, Type)) = [] of Hash(String, Type)
   # A captured block's `next` returns from its proc when no inner jump boundary applies.
   # Keep this separate from current_def, which carries the writer's lookup bindings.
   property jump_proc : Def? = nil
@@ -2400,6 +2403,7 @@ pub class MainVisitor < TypeNodeHost
       end
     elsif block = @jump_block
       node.target = block
+      @block_next_states << @vars.dup
       if ctx = @jump_block_context
         merge_block_exit(ctx, @vars, block)
       end
@@ -5467,6 +5471,9 @@ pub class MainVisitor < TypeNodeHost
     # The caller's block is typed apart from the callee's flow: its rebinds are not the callee's branches'.
     saved_rebind_frames = @rebind_frames
     @rebind_frames = [] of RebindFrame
+    saved_next_states = @block_next_states
+    @block_next_states = [] of Hash(String, Type)
+    block_entry = blk_vars.dup
     blk.body.accept(self)
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
@@ -5479,10 +5486,17 @@ pub class MainVisitor < TypeNodeHost
     revisit = @block_may_repeat
     unless revisit
       if ctx = callee_context_vars
-        ctx.each do |name, before|
+        ctx.each do |name, _|
           next if blk.args.any? { |arg| arg.name == name }
+          # The type the block started with: a `next` already merged its flow into the writer's.
+          next unless entry = block_entry[name]?
           if after = @vars[name]?
-            revisit = true unless after == before
+            revisit = true unless after == entry
+          end
+          @block_next_states.each do |state|
+            if after = state[name]?
+              revisit = true unless after == entry
+            end
           end
         end
       end
@@ -5492,6 +5506,11 @@ pub class MainVisitor < TypeNodeHost
         ctx.each do |name, before|
           if after = @vars[name]?
             blk_vars[name] = @program.type_merge(before, after)
+          end
+          @block_next_states.each do |state|
+            if after = state[name]?
+              blk_vars[name] = @program.type_merge(blk_vars[name], after)
+            end
           end
         end
         blk.args.each do |arg|
@@ -5505,6 +5524,7 @@ pub class MainVisitor < TypeNodeHost
         blk.body.accept(self)
       end
     end
+    @block_next_states = saved_next_states
     @block_may_repeat = saved_block_may_repeat
     @rebind_frames = saved_rebind_frames
     @literal_def = saved_literal_def

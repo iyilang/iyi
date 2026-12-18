@@ -15,6 +15,47 @@
 
 ### Added
 
+- **The self-hosted compiler builds, as the hosted one does, programs it
+  refused or built differently** (sdogruyol). The loader takes a program
+  that requires the prelude itself, a require cycle (a file being loaded
+  counts as required, as hosted marks it), a glob require (`require
+  "./dir/*"` and `**`, the `.cr` files sorted) and a require written with
+  its extension (`./x.cr`, `./x.iyi`, `./dir` as `dir/dir.cr`), each file's
+  requires resolved by the loader instead of searched again on disk. A lib
+  `fun __crystal_main` / `__iyi_main` links as the program's main, as
+  hosted's `External#mangled_name` does. A captured block's or proc
+  literal's own locals are sized by the union of every value written to them
+  (`std/dns` builds), a local only a nested proc reads after `z = 5 if c`
+  has the `Int32 | Nil` slot hosted gives it, and a dispatch arm whose def
+  names its `&block` gets the block's proc. A free variable in a
+  restriction binds a union, class or nilable argument and restricts later
+  arguments by what it is bound to (`f(x : T, y : T)` called as `f(u, 1)`
+  with `u : Int32 | String`), a splat restricted by one binds it, and a
+  default under a restriction takes its literal's width from it (`def m(a :
+  T, b : T = 5)` with an `Int64` `a`); a bare free variable on numeric
+  arguments follows the numeric autocast. Generic class methods called
+  through the bare class name (`Slice.new(2, 7)`, also a class method naming
+  only some of the type variables), a StaticArray's free size, a dispatch
+  whose arms bind a free variable from the block they share, a block
+  parameter no yield reaches, a `NamedTuple(x: Int32)` written as a type, an
+  `Array(NoReturn)`'s block methods, a generic `new` with named-only
+  parameters after a bare `*`, objects built in memory the caller owns
+  (`pre_initialize`) and a top-level enum's class variables are typed and
+  lowered as hosted's. A runaway instantiation (a type argument growing one
+  level per call) stops at hosted's type nesting bound of 300 with its "too
+  nested" message, and plain instantiation chains up to 1024 deep build.
+  Macros answer `Assign#target`, `TypeNode#annotation`/`#union?`/`#methods`,
+  `ArrayLiteral#<<`, `RegexLiteral#source`/`#options`,
+  `StringInterpolation#expressions`, the `env`/`skip_file` programs and
+  annotation and instance-variable default reads as hosted does, and a node
+  a macro writes back is hosted's text: blocks, parentheses, proc literals,
+  calls and statement bodies indented as `ToSVisitor` indents them, strings,
+  chars and interpolations with `#{` escaped. A closure that captures and
+  reassigns a variable, a `defer` cleanup whose writes hosted drops from the
+  flow, a `Std::ReferenceStorage` layout, an allocate or an instance or class
+  variable initialised through a bare generic's name, and whatever a macro
+  method cannot match are refused by name instead of miscompiled or run
+  differently.
 - **`iyi doc` and `iyi mod context` show a module's overview** (#316): the
   comment above its `module` line, printed as comment lines right under
   that line (the `mod context` text pack keeps its first paragraph) and
@@ -128,7 +169,7 @@
   codegen examples (a range arm, pointer equality, two dispatches over
   generic instances' type ids, and a program that names both streams) are
   named cases in `test/language/*_test.iyi`, run by `iyi test test/` in
-  the `iyi` job and by `make iyi_test`, which `make test` includes.
+  the `iyi-tests` job and by `make iyi_test`, which `make test` includes.
   `test/MOVED.tsv` records each moved example, and `bench/test_ledger.py`
   fails when a moved case is deleted, renamed or skipped, or when its
   example is found again anywhere under `spec/`.

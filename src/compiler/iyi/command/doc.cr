@@ -106,14 +106,14 @@ class Iyi::Command
         if modules.empty?
           raise Mod::ModError.new("#{Iyi.relative_filename(package)} has no exporting modules")
         end
-        doc_package_json(package, manifest.path, modules)
+        doc_package_json(package, manifest.path, manifest.kind, modules)
       rescue ex : Mod::ModError | IyiMod::Error
         abort! "doc: #{ex.message}", :USAGE_ERROR
       end
     puts output
   end
 
-  private def doc_package_json(package : String, package_path : String, modules : Array(String)) : String
+  private def doc_package_json(package : String, package_path : String, kind : String, modules : Array(String)) : String
     scratch = File.tempname("iyi-doc-package", nil)
     Dir.mkdir_p(scratch)
     begin
@@ -138,6 +138,7 @@ class Iyi::Command
       JSON.build do |json|
         json.object do
           json.field "package", package_path
+          json.field "kind", kind
           json.field "compiler", IyiMod.compiler_version
           json.field "modules" do
             json.array do

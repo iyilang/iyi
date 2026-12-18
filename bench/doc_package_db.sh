@@ -35,7 +35,8 @@ raw = Path(sys.argv[1]).read_bytes()
 assert raw == Path(sys.argv[2]).read_bytes(), "db output changed between runs"
 assert raw.endswith(b"\n") and b"\r" not in raw, "db JSON must use LF"
 data = json.loads(raw)
-assert set(data) == {"package", "compiler", "modules"}
+assert set(data) == {"package", "kind", "compiler", "modules"}
+assert data["kind"] == "package"
 assert data["package"] == "github.com/iyilang/db"
 assert [item["module"] for item in data["modules"]] == [
     "db", "db/core", "db/errors", "db/pooling", "db/query_params",

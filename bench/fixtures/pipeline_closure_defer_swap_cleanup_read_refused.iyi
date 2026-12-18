@@ -1,0 +1,14 @@
+# A cleanup of a later `defer` reads a variable an earlier `defer`'s cleanup wrote after an array literal: that cleanup's
+# handler begins from the flow after the earlier `defer`, which hosted types without the write (`typeof(v)` prints Bool,
+# the variable holds the Array). The port refuses it by name. (pipeline_closure_defer_swap_unread's `later_cleanup_reads`
+# reads the variable in a cleanup whose handler began before the earlier `defer`: that flow is the port's, and it builds.)
+def f
+  v = true
+  [1].each do |_i|
+    defer v = [1]
+  end
+  defer puts typeof(v)
+end
+
+f
+f

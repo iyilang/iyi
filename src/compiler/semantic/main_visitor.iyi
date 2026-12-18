@@ -930,10 +930,11 @@ pub class MainVisitor < TypeNodeHost
   # The variables whose flow after a `defer` hosted types differently from the port (hosted_drops_cleanup_write,
   # hosted_cleanup_block_write), by name, with the refusal a read of that flow meets. A cleanup types its reads on the
   # variables its handler began with, so it reads that flow only when its handler was entered after the loss
-  # (cleanup_stale_mark); a variable nothing reads after the `defer` is built as hosted builds it. The loops being
-  # typed: a loop types its head again from the flow its body ends with.
+  # (cleanup_handler); a variable nothing reads after the `defer` is built as hosted builds it. The loops being typed: a
+  # loop types its head again from the flow its body ends with.
   property stale_flow_writes : Hash(String, StaleFlowWrite) = Hash(String, StaleFlowWrite).new
-  property cleanup_stale_mark : Int32 = 0
+  # The handler whose cleanup is being typed.
+  property cleanup_handler : ExceptionHandler? = nil
   property while_depth : Int32 = 0
   # The branches of the `if`s being typed in this def, innermost last (RebindFrame).
   property rebind_frames : Array(RebindFrame) = [] of RebindFrame
@@ -1015,7 +1016,7 @@ pub class MainVisitor < TypeNodeHost
     if @while_depth > 0
       refuse(node, message)
     elsif !@stale_flow_writes.has_key?(name)
-      @stale_flow_writes[name] = StaleFlowWrite.new(message, @stale_flow_writes.size + 1)
+      @stale_flow_writes[name] = StaleFlowWrite.new(message, node)
     end
     nil
   end
@@ -2869,16 +2870,16 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     if t = @vars[node.name]?
-      # A read of the flow after a `defer` that hosted types other than the port (lose_flow_write), or by a cleanup whose
-      # handler began after the loss.
-      if (lost = @stale_flow_writes[node.name]?) && (!@handler_inside_ensure || lost.seq <= @cleanup_stale_mark)
-        return refuse(node, lost.message)
-      end
       # Hosted binds a read of a mutably closured variable to its MetaVar (check_mutably_closured): it, and the entry
       # it reads, hold every value the variable is assigned (ClosuredHints).
-      if closured = closured_read(node, t)
+      closured = closured_read(node, t)
+      if closured
         t = closured
         @vars[node.name] = t
+      elsif (lost = @stale_flow_writes[node.name]?) && (!@handler_inside_ensure || lost.before?(@cleanup_handler))
+        # A read of the flow after a `defer` that hosted types other than the port (lose_flow_write), or by a cleanup whose
+        # handler is written after the loss.
+        return refuse(node, lost.message)
       end
       set_type(node, t)
       observe_nil_if_read(node.name, t)
@@ -4575,7 +4576,6 @@ pub class MainVisitor < TypeNodeHost
 
     before_body = @vars.dup
     handler_vars = @vars.dup
-    entry_stale = @stale_flow_writes.size
     @handler_vars << handler_vars
     node.body.accept(self)
     after_body = @vars.dup
@@ -4611,10 +4611,10 @@ pub class MainVisitor < TypeNodeHost
       @handler_inside_ensure = true
       @handler_inside_defer = @handler_inside_defer || node.iyi_defer?
       @handler_direct_exit = true
-      old_cleanup_stale_mark = @cleanup_stale_mark
-      @cleanup_stale_mark = entry_stale
+      old_cleanup_handler = @cleanup_handler
+      @cleanup_handler = node
       cleanup.accept(self)
-      @cleanup_stale_mark = old_cleanup_stale_mark
+      @cleanup_handler = old_cleanup_handler
       @handler_inside_ensure = old_handler_inside_ensure
       @handler_inside_defer = old_handler_inside_defer
       @handler_direct_exit = old_handler_direct_exit
@@ -8868,6 +8868,7 @@ pub class MainVisitor < TypeNodeHost
         @var_declared = Hash(String, DeclaredLocal).new
         @var_owners = Hash(String, LocalStorage).new
         @untyped_locals = Hash(String, String).new
+        @stale_flow_writes = Hash(String, StaleFlowWrite).new
         @return_types = [] of Type?
         recursive_frame.returns = @return_types
         @type_filters = nil
@@ -12225,7 +12226,9 @@ pub class MainVisitor < TypeNodeHost
     declared = proc_literal_return(def_node)
     body = def_node.body
     inner = sub_visitor(fun_vars).as(MainVisitor)
-    inner.stale_flow_writes = @stale_flow_writes.dup
+    # A literal reads the flow after the defer too; the proc a `defer` cleanup is typed as reads its handler's variables
+    # (the handler types the cleanup itself, with the loss it began after: cleanup_handler).
+    inner.stale_flow_writes = def_node.iyi_defer? ? Hash(String, StaleFlowWrite).new : @stale_flow_writes.dup
     # Hosted types the body with `@meta_vars.dup`: a captured local keeps its written type.
     proc_declared = @var_declared.dup
     @var_owners.each do |name, owner|
@@ -12950,12 +12953,26 @@ private class IntegerLiteralCollector < Visitor
 end
 
 # A variable whose flow after a `defer` hosted types other than the port does (MainVisitor#stale_flow_writes): the refusal
-# a read of it meets, and the number of losses noted when it was (a cleanup's handler entered after it reads it).
+# a read of it meets, and the handler whose cleanup wrote it.
 class StaleFlowWrite
   getter message : String
-  getter seq : Int32
+  getter handler : ASTNode
 
-  def initialize(@message : String, @seq : Int32)
+  def initialize(@message : String, @handler : ASTNode)
+  end
+
+  # Whether the cleanup of *reader* begins from the flow after this loss: its handler is written after the losing one (a
+  # handler the losing one is in, or one written before it, began before the loss and reads the flow it began with).
+  # Unplaced handlers count as after.
+  def before?(reader : ExceptionHandler?) : Bool
+    return true if reader.nil?
+    lost = @handler.location
+    reads = reader.as(ExceptionHandler).location
+    return true if lost.nil? || reads.nil?
+    lost_at = lost.as(Location)
+    reads_at = reads.as(Location)
+    return true if lost_at.filename != reads_at.filename
+    lost_at.line_number < reads_at.line_number || (lost_at.line_number == reads_at.line_number && lost_at.column_number < reads_at.column_number)
   end
 end
 

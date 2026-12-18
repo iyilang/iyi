@@ -2357,9 +2357,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_macro_interp_text does not run as hosted's"
     status=1
   fi
-  prove_mutation "a macro string's interpolation opener is written bare" "$REPO/src/compiler/macros/interpreter.iyi" \
-    '          @str << val.as(StringLiteral).value.inspect' \
-    '          @str << "\"" + val.as(StringLiteral).value + "\""' -- \
+  prove_mutation "a macro string's interpolation opener is written bare" "$REPO/src/iyi/string.iyi" \
+    '      io << '"'"'\\'"'"' if point == 35 && at + 1 < @bytesize && to_unsafe[at + 1] == 123_u8' \
+    '      io << '"'"'\\'"'"' if false && point == 35 && at + 1 < @bytesize && to_unsafe[at + 1] == 123_u8' -- \
     closure_run_mutation_check pipeline_macro_interp_text || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_interp_text's run check needs a host that runs the programs it builds"
@@ -4811,6 +4811,18 @@ prelude_mutation() {
   build_tool "$TOOL_SRC" "$WORK/prelude_tool" || return 2
   prelude_run "$WORK/prelude_tool$EXE" "$1"
 }
+# prelude_mutation with the typing's second rule against retyping a block off, for the proof of the first. A yield of a
+# value with no type in unreachable code is kept from retyping a block a live yield typed by two rules: type_yielded_block
+# binds none of such a yield's values (`binds`), and visit(Yield) does not retype a block typed before. The fixtures'
+# live yield comes first, so either rule alone gives hosted's result and a proof that removes one is not decisive; this
+# check turns `binds` off in the mutated copy (prove_mutation restores the file from its own copy).
+prelude_mutation_no_binds() {
+  local file="$REPO/src/compiler/semantic/main_visitor.iyi"
+  local rule="    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })"
+  grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the binds rule is not where the check switches it off" >&2; return 2; }
+  awk -v old="$rule" '$0 == old { $0 = "    binds = true" } { print }' "$file" > "$file.off" && mv "$file.off" "$file" || return 2
+  prelude_mutation "$@"
+}
 prelude_runs_baseline=0
 allocate_abstract_baseline=0
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
@@ -5582,7 +5594,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # A yield of an untyped value after a live one leaves the block's typing to the live one.
   prove_mutation "a yield with an untyped value types the block again after a live yield" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if block_typed_before && yielded.any? { |given| given.nil? }' '      if false && yielded.any? { |given| given.nil? }' \
-    -- prelude_mutation pipeline_yield_untyped_value || status=1
+    -- prelude_mutation_no_binds pipeline_yield_untyped_value || status=1
   # A class method that names only some of the generic's type variables binds those from its arguments.
   prove_mutation "a bare-called class method that infers no instance binds none of the type variables its arguments name" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      elsif call_node.block_arg.nil? && call_arg_types.size == args.size' '      elsif false && call_node.block_arg.nil? && call_arg_types.size == args.size' \

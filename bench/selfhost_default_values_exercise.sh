@@ -163,16 +163,16 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
 fi
 
 # Arms of one union dispatch that default differently each take the values of their own def's magic defaults, as
-# hosted's prepare_call_args appends them per target def: the call written at line 44 and closed at line 45 answers 44
-# to the `__LINE__` arm, 45 to the `__END_LINE__` arm, and a String (60 here) to the `__FILE__` and `__DIR__` arms.
+# hosted's prepare_call_args appends them per target def: the call written at line 43 and closed at line 44 answers 43
+# to the `__LINE__` arm, 44 to the `__END_LINE__` arm, and a String (60 here) to the `__FILE__` and `__DIR__` arms.
 fixture="$REPO_NATIVE/bench/fixtures/bodies_union_magic_arms.iyi"
 "$IYI" build --prelude empty -o "$WORK_NATIVE/union.hosted$EXE" "$fixture"
 "$WORK/union.hosted$EXE" > "$WORK/union.hosted.out"
-printf ',-<<' > "$WORK/union.expected"
+printf '+,<<' > "$WORK/union.expected"
 cmp "$WORK/union.expected" "$WORK/union.hosted.out"
 "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/union.ir" --pipeline typed --emit ir
-grep -F 'i32 44' "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __LINE__ value 44 in the IR'; exit 1; }
-grep -F 'i32 45' "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __END_LINE__ value 45 in the IR'; exit 1; }
+grep -F 'i32 43' "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __LINE__ value 43 in the IR'; exit 1; }
+grep -F 'i32 44' "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __END_LINE__ value 44 in the IR'; exit 1; }
 grep -F "$fixture" "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __FILE__ value in the IR'; exit 1; }
 grep -F "$REPO_NATIVE/bench/fixtures\\00" "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __DIR__ value in the IR'; exit 1; }
 if [ "$HOST_ID" = darwin-arm64 ]; then

@@ -28,12 +28,11 @@ class MagicPlain
 end
 
 def pick(which : Int32)
-  case which
-  when 0
+  if which == 0
     MagicLine.new
-  when 1
+  elsif which == 1
     MagicEnd.new
-  when 2
+  elsif which == 2
     MagicFile.new
   else
     MagicPlain.new

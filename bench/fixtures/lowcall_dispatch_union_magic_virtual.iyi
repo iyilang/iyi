@@ -23,10 +23,9 @@ class Other < Base
 end
 
 def choose(which : Int32) : Base
-  case which
-  when 0
+  if which == 0
     Base.new
-  when 1
+  elsif which == 1
     Kid.new
   else
     Other.new

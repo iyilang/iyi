@@ -1,16 +1,16 @@
-# The same loss in a loop: the `defer` in the block, in a `while`, writes `v` after an array literal, which hosted drops
-# from the flow after the `defer`. Nothing reads `v` after the `defer` in the text, but the next turn of the loop reads
-# it at the loop head, from the flow the body ended with: hosted types `typeof(v)` there Bool where the second turn holds
-# the Array (it prints `Bool` twice), and the port refuses it by name, since a loop's head is typed again from its end.
+# The same loss in a `while`: the `defer` in the loop body writes `v` after a `typeof`, which hosted drops from the flow
+# after the `defer`. The cleanup runs every turn: hosted types its `typeof(v)` Bool each time, the port types the second
+# turn from a flow that holds the first turn's write, (Bool | Float64). The port refuses a read of the variable in a loop
+# the loss was noted in, by name.
 def f
   v = true
-  i = 0
-  while i < 2
-    puts typeof(v)
-    [1].each do |_j|
-      defer v = [1]
+  k = 0
+  while k < 2
+    defer begin
+      puts typeof(v)
+      v = 2.5
     end
-    i += 1
+    k += 1
   end
 end
 

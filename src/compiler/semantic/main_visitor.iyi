@@ -926,7 +926,6 @@ pub class MainVisitor < TypeNodeHost
   # The flow of the variables at the first construct a cleanup being typed replaces its flow with, by the cleanup's
   # writes set (CleanupSwap).
   property cleanup_swaps : Hash(UInt64, CleanupSwap) = Hash(UInt64, CleanupSwap).new
-  property tail_handlers : Hash(UInt64, Set(UInt64)) = Hash(UInt64, Set(UInt64)).new
   # The variables whose flow after a `defer` hosted types differently from the port (hosted_drops_cleanup_write,
   # hosted_cleanup_block_write), by name, with the refusal a read of that flow meets. A cleanup types its reads on the
   # variables its handler began with, so it reads that flow only when its handler was entered after the loss
@@ -936,6 +935,9 @@ pub class MainVisitor < TypeNodeHost
   # The handler whose cleanup is being typed.
   property cleanup_handler : ExceptionHandler? = nil
   property while_depth : Int32 = 0
+  # The handlers whose body is being typed, innermost last: a read in the body of the handler that lost a write is not a
+  # read of the flow after its `defer` (the body is the rest of the scope, typed before the cleanup).
+  property open_handlers : Array(ExceptionHandler) = [] of ExceptionHandler
   # The branches of the `if`s being typed in this def, innermost last (RebindFrame).
   property rebind_frames : Array(RebindFrame) = [] of RebindFrame
   property handler_inside_ensure : Bool = false
@@ -963,36 +965,6 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # The `defer` handlers nothing follows in the def being typed: the def body's last expression, the branches of an `if`
-  # there and the body of a handler there, and so on. The flow after such a handler is the end of the def, which nothing
-  # reads. A handler in a block, a loop or a proc body is not one of these.
-  def tail_handler?(node : ExceptionHandler) : Bool
-    definition = @current_def
-    return false if definition.nil?
-    key = definition.as(Def).object_id
-    tails = @tail_handlers[key]?
-    if tails.nil?
-      tails = Set(UInt64).new
-      collect_tail_handlers(definition.as(Def).body, tails)
-      @tail_handlers[key] = tails
-    end
-    tails.includes?(node.node_id)
-  end
-
-  def collect_tail_handlers(node : ASTNode, into : Set(UInt64)) : Nil
-    if node.is_a?(Expressions)
-      last = node.as(Expressions).expressions.last?
-      collect_tail_handlers(last.as(ASTNode), into) if last
-    elsif node.is_a?(If)
-      collect_tail_handlers(node.as(If).then, into)
-      collect_tail_handlers(node.as(If).else, into)
-    elsif node.is_a?(ExceptionHandler)
-      into.add(node.node_id)
-      collect_tail_handlers(node.as(ExceptionHandler).body, into)
-    end
-    nil
-  end
-
   # A write a cleanup made to a variable of the scope after the first of those constructs: hosted's flow after the
   # `defer` holds the variable as it was at that construct (or as the body left it when the cleanup had not written it
   # yet), the port's the cleanup's last write. They differ in the type, so the program is refused by name.
@@ -1010,15 +982,19 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # The flow after a `defer` holds *name* as hosted does not type it. Refused where that flow is read (visit(Var)): at
-  # once when the `defer` is in a loop, whose head is typed again from the flow its body ends with.
+  # The flow after a `defer` holds *name* as hosted does not type it. Refused where that flow is read (visit(Var)). A
+  # cleanup nothing follows in its def (the def's tail) has no such read, and a loss in a loop or in a block its callee
+  # runs in a loop also taints the reads the next turn types again (StaleFlowWrite#repeats).
   def lose_flow_write(node : ASTNode, name : String, message : String) : Nil
-    if @while_depth > 0
-      refuse(node, message)
-    elsif !@stale_flow_writes.has_key?(name)
-      @stale_flow_writes[name] = StaleFlowWrite.new(message, node, @block_may_repeat)
+    unless @stale_flow_writes.has_key?(name)
+      @stale_flow_writes[name] = StaleFlowWrite.new(message, node, repeating?)
     end
     nil
+  end
+
+  # Whether the code being typed runs again: in a `while`, or in a block its callee runs in a loop.
+  def repeating? : Bool
+    @block_may_repeat || @while_depth > 0
   end
 
   # A block a cleanup runs writes a variable of the scope: hosted binds that write to the handlers the cleanup stands in,
@@ -2876,7 +2852,7 @@ pub class MainVisitor < TypeNodeHost
       if closured
         t = closured
         @vars[node.name] = t
-      elsif (lost = @stale_flow_writes[node.name]?) && ((lost.repeats && @block_may_repeat) || !@handler_inside_ensure || lost.before?(@cleanup_handler))
+      elsif (lost = @stale_flow_writes[node.name]?) && ((lost.repeats && repeating?) || (!lost.inside?(@open_handlers) && (!@handler_inside_ensure || lost.before?(@cleanup_handler))))
         # A read of the flow after a `defer` that hosted types other than the port (lose_flow_write), or by a cleanup whose
         # handler is written after the loss.
         return refuse(node, lost.message)
@@ -4577,7 +4553,9 @@ pub class MainVisitor < TypeNodeHost
     before_body = @vars.dup
     handler_vars = @vars.dup
     @handler_vars << handler_vars
+    @open_handlers << node
     node.body.accept(self)
+    @open_handlers.pop
     after_body = @vars.dup
     body_unreachable = @unreachable
     @handler_vars.pop
@@ -4623,10 +4601,8 @@ pub class MainVisitor < TypeNodeHost
       @cleanup_swaps.delete(writes.object_id)
       after_cleanup = @vars
       @vars = after_body
-      unless tail_handler?(node)
-        hosted_drops_cleanup_write(node, swap, writes, before_body, after_body, after_cleanup)
-        hosted_cleanup_block_write(node, swap, before_body, after_body)
-      end
+      hosted_drops_cleanup_write(node, swap, writes, before_body, after_body, after_cleanup)
+      hosted_cleanup_block_write(node, swap, before_body, after_body)
       writes.each do |name|
         if type = after_cleanup[name]?
           @vars[name] = type
@@ -8235,17 +8211,17 @@ pub class MainVisitor < TypeNodeHost
                 captured_refusal_mark = @dead_refusal_nodes.size
                 # Hosted types a captured block as a proc literal, with a visitor of its own whose with_scope is nil
                 # (main_visitor.cr visit(ProcLiteral)): a with ... yield block around it lends it no scope.
-                saved_captured_with_scope = @with_scope
-                @with_scope = nil
                 saved_captured_while_depth = @while_depth
                 saved_captured_stale = @stale_flow_writes
                 written_in = @block_owners[blk]?
                 @while_depth = written_in ? written_in.while_depth : 0
                 @stale_flow_writes = written_in.stale_flow_writes if written_in
+                saved_captured_with_scope = @with_scope
+                @with_scope = nil
                 blk.body.accept(self)
+                @with_scope = saved_captured_with_scope
                 @while_depth = saved_captured_while_depth
                 @stale_flow_writes = saved_captured_stale
-                @with_scope = saved_captured_with_scope
                 @literal_def = saved_literal_def
                 @literal_enclosing = saved_literal_enclosing
                 @fun_literal_context = saved_fun_literal_context
@@ -8431,11 +8407,13 @@ pub class MainVisitor < TypeNodeHost
     old_handler_writes = @handler_writes
     old_rebind_frames = @rebind_frames
     old_stale_flow_writes = @stale_flow_writes
+    old_open_handlers = @open_handlers
     old_while_depth = @while_depth
     @handler_vars = [] of Hash(String, Type)
     @handler_writes = [] of Set(String)
     @rebind_frames = [] of RebindFrame
     @stale_flow_writes = Hash(String, StaleFlowWrite).new
+    @open_handlers = [] of ExceptionHandler
     @while_depth = 0
     old_handler_inside_ensure = @handler_inside_ensure
     old_handler_inside_defer = @handler_inside_defer
@@ -9021,6 +8999,7 @@ pub class MainVisitor < TypeNodeHost
     @handler_writes = old_handler_writes
     @rebind_frames = old_rebind_frames
     @stale_flow_writes = old_stale_flow_writes
+    @open_handlers = old_open_handlers
     @while_depth = old_while_depth
     @handler_inside_ensure = old_handler_inside_ensure
     @handler_inside_defer = old_handler_inside_defer
@@ -12229,6 +12208,7 @@ pub class MainVisitor < TypeNodeHost
     # A literal reads the flow after the defer too; the proc a `defer` cleanup is typed as reads its handler's variables
     # (the handler types the cleanup itself, with the loss it began after: cleanup_handler).
     inner.stale_flow_writes = def_node.iyi_defer? ? Hash(String, StaleFlowWrite).new : @stale_flow_writes.dup
+    inner.open_handlers = @open_handlers.dup
     # Hosted types the body with `@meta_vars.dup`: a captured local keeps its written type.
     proc_declared = @var_declared.dup
     @var_owners.each do |name, owner|
@@ -12957,11 +12937,16 @@ end
 class StaleFlowWrite
   getter message : String
   getter handler : ASTNode
-  # The loss was noted in a block its callee runs in a loop: the block is typed again with the loss in the flow it
-  # begins from, which hosted's does not hold, so a read of the variable in a block so run differs the second time.
+  # The loss was noted in a loop, or in a block its callee runs in a loop: it is typed again with the loss in the flow it
+  # begins from, which hosted's does not hold, so a read of the variable in code so run differs the second time.
   getter repeats : Bool
 
   def initialize(@message : String, @handler : ASTNode, @repeats : Bool)
+  end
+
+  # Whether the losing handler is one of *open*, the handlers whose body is being typed.
+  def inside?(open : Array(ExceptionHandler)) : Bool
+    open.any? { |handler| handler.object_id == @handler.object_id }
   end
 
   # Whether the cleanup of *reader* begins from the flow after this loss: its handler is written after the losing one (a

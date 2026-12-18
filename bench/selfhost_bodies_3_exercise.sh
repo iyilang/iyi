@@ -580,6 +580,7 @@ bodies_cast_object.iyi	can't cast to Object yet
 bodies_cast_class_nilable.iyi	can't cast to Reference yet
 bodies_free_name_cast_ambiguous.iyi	ambiguous call, implicit cast of 3_u8 matches all of UInt64, Int32
 bodies_free_name_cast_ambiguous_written.iyi	ambiguous call, implicit cast of 2_i64 matches all of Int32, Float64
+bodies_free_name_cast_ambiguous_exact.iyi	ambiguous call, implicit cast of 1_u8 matches all of Int32, Int64
 bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
 bodies_super_proc_named_expansion.iyi	undefined method 'm:k' for Object
 ROWS
@@ -1096,9 +1097,12 @@ body_prove prove_mutation "a later argument is a cast of the type a bare free na
 body_prove prove_mutation "a union alternative that names a free variable takes a cast of it" "$REPO/src/compiler/semantic/match.iyi" \
   '      return partial[0]' \
   '      return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
-body_prove prove_mutation "a match that takes the literal as its own type is exact and drops the casts recorded before it" "$MAIN_VISITOR" \
-  '            if type.implements?(member)' \
-  '            if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a literal's casts are recorded as hosted records them once a match needed the retry" "$MAIN_VISITOR" \
+  '    return arm_cast_ambiguity(matches, args) if cast' \
+  '    return arm_cast_ambiguity(matches, args) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a free variable the literal's own type binds records no cast" "$MAIN_VISITOR" \
+  '              next if names_free' \
+  '              next if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous_exact.iyi || status=1
 body_prove prove_mutation "a union written in parentheses offers the literal to its alternatives" "$REPO/src/compiler/semantic/match.iyi" \
   '        CallMatch.union_alternatives(alternative.as(Union), into)' \
   '        into << alternative' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1

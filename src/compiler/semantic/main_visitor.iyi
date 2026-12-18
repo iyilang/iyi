@@ -6280,10 +6280,11 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The literal that two matches cast to different types. Once a match needed the free-variable retry, the literal's
-  # record is hosted's (AutocastType#restrict): a match whose parameter the literal's own type already fits (the type
-  # itself, a union or an abstract type that holds it) is an exact match, which drops what was recorded and ignores the
-  # partial casts after it, and only the types a literal is cast to count; so `f(2_i64, 3)` against `(T, T)` and
-  # `(Int32, Int32)` is not ambiguous, as the literal is an Int64 for the first.
+  # record is hosted's (AutocastType#restrict): a parameter that is a number type the literal's own type equals is an
+  # exact match, which drops what was recorded and ignores the partial casts after it, and one it is cast to is a
+  # partial match; a parameter that is not a number type (a union of numbers is its alternatives) records nothing, nor
+  # does a free variable the literal's own type binds. So `f(2_i64, 3)` against `(T, T)` and `(Int32, Int32)` is not
+  # ambiguous, and `f(1_u8, 3)` against `(T, T)`, `(Int32, Int32)` and `(Int64, Int64)` is.
   def arm_cast_ambiguity(matches : Array(Match), args : Array(ASTNode)) : String?
     i = 0
     while i < args.size
@@ -6294,11 +6295,16 @@ pub class MainVisitor < TypeNodeHost
         partial = [] of Type
         matches.each do |match|
           next if i >= match.declared.size || i >= match.definition.args.size
-          next if match.definition.args[i].restriction.nil?
+          written = match.definition.args[i].restriction
+          next if written.nil?
+          free = match.definition.free_vars
+          names_free = !free.nil? && FreeBindings.mentions?(written.as(ASTNode), free.as(Array(String)))
           declared = match.declared[i]
           members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
           members.each do |member|
-            if type.implements?(member)
+            next unless NumericAutocast.integer_bits(member) > 0 || member.full_name == "Float32" || member.full_name == "Float64"
+            if member.full_name == type.full_name
+              next if names_free
               exact = true
               partial.clear
             elsif !exact && NumericAutocast.accepts?(node, type, member)

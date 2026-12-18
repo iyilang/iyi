@@ -64,7 +64,7 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 37,405 lines, of which 4,829 are the library held to the 4,829 ceiling (7,738 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 158,067 lines of Crystal |
+| hosted compiler | 158,081 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -1174,7 +1174,7 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 158,067 lines, Crystal, forked |
+| Compiler | 24,984 lines, **written in Crystal** | 158,081 lines, Crystal, forked |
 | Library | 8,161 lines (3,551 of it core) | 37,405-line own prelude + 167,510 in std |
 | Specs | 21,146 lines | 18,727 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
@@ -7953,8 +7953,11 @@ worth nothing until there is something to install.
 
 **Step 1 is built, and three decisions came out of building it.** `iyi.mod`
 at the project root - the root the entry's `module` header names (IV.6),
-or beside the entry file - is the opt-in: `module <path>` and `require
-<path> v1.2.3`, nothing else. The resolver is MVS as written above, a worklist
+or beside the entry file - is the opt-in: `module <path>`, optional
+`kind package` or `kind application`, and `require <path> v1.2.3`. The
+`kind` directive appears at most once, after `module` and before `require`;
+its default is `package`. It classifies the module without restricting its
+use as a dependency. Older compilers reject this directive. The resolver is MVS as written above, a worklist
 whose per-path answer only climbs (`src/compiler/iyi/mod/`); the fetcher is
 `git clone --depth 1 --branch v<version>` from `https://<path>.git`, into
 the compiler's cache, immutable once its manifest is readable —
@@ -8676,8 +8679,8 @@ implements them.
 
 `iyi doc --json [DIR]` reads the package whose `iyi.mod` is in DIR, or
 the current directory when DIR is omitted. It prints one JSON object with
-`package` (the manifest's module path), `compiler` (the artifact compiler
-identity), and `modules`. The array is ordered by in-package module path;
+`package` (the manifest's module path), `kind` (the manifest classification),
+`compiler` (the artifact compiler identity), and `modules`. The array is ordered by in-package module path;
 each entry has `module` and `api`, where `api` is exactly the object
 `iyi mod dump --json` reads from that module's artifact. It uses the same
 exporting-module enumeration as `iyi mod release`, and includes the doc

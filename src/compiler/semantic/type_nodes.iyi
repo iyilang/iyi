@@ -125,6 +125,8 @@ pub def generic_type_too_nested?(nest : Int32) : Bool
 end
 
 # Refuses *instance*, what the generic *node* is, when it is nested too deep (hosted Generic#update); true when it did.
+# A Tuple, NamedTuple or Proc is the only instance that reaches it nested that deep: the others are refused where the
+# type system makes them (TypeQueries.refuse_too_nested), as hosted's GenericType#instantiate refuses them.
 pub def too_nested_generic?(visitor : TypeNodeHost, node : ASTNode, instance : Type) : Bool
   return false unless generic_type_too_nested?(instance.generic_nest)
   visitor.refuse(node, "generic type too nested: #{instance.full_name}")
@@ -132,10 +134,9 @@ pub def too_nested_generic?(visitor : TypeNodeHost, node : ASTNode, instance : T
 end
 
 # Types a `pointerof` node as the pointer to *element*; a pointer nested more than 300 deep is refused as hosted's
-# Pointer#instantiate refuses it ("generic type too nested: Pointer(...)").
+# Pointer#instantiate refuses it ("generic type too nested: Pointer(...)"), by the type system's pointer_of.
 pub def set_pointer_of_type(visitor : TypeNodeHost, node : PointerOf, element : Type) : Nil
   pointer = type_node_system(visitor.program).pointer_of(element)
-  return if too_nested_generic?(visitor, node, pointer)
   visitor.set_type(node, pointer)
 end
 

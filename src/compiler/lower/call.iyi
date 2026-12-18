@@ -731,13 +731,14 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     pending_visit_node("previous_def dispatched over #{runtime_type.full_name}")
   end
   # `x.crystal_type_id` / `x.class` on a nilable whose not-nil type is a generic class or a union
-  # (`pb(i).as?(GB)`, 2274-co-v2d): hosted answers the static id of the not-nil type for every non-nil
-  # value (type_id.cr NilableType), which no arm of this dispatch over the including types matches; the
-  # header-id reading that would match prints different ids than hosted's. Refuse by name.
+  # (`pb(i).as?(GB)`, 2274-co-v2d): a hosted defect with undefined behaviour. Hosted answers the static id of the not-nil
+  # type for every non-nil value (type_id.cr NilableType), no arm of its dispatch over the including types matches it, and
+  # the dispatch ends in `unreachable`: what runs next is the -O0 block layout of hosted's LLVM (the output is garbage, or a
+  # crash), not a result the port can reproduce. The header-id reading that would match prints other ids. Refuse by name.
   if (node.name == "class" || node.name == "crystal_type_id") && runtime_type.is_a?(NilableType)
     inner = TypeIndirection.remove_indirection(runtime_type.as(NilableType).not_nil_type)
     if inner.is_a?(GenericClassType) || inner.is_a?(UnionType)
-      raise "not ported: #{node.name} on #{runtime_type.full_name}, whose not-nil type is a generic class or union (hosted codegen/type_id.cr NilableType answers its static id; the port's dispatch over its including types diverges, 2274-co-v2d)"
+      raise "not ported: #{node.name} on #{runtime_type.full_name}, whose not-nil type is a generic class or union (hosted defect, undefined behaviour there: codegen/type_id.cr NilableType answers the static id of the generic class, which no dispatch arm matches, and the dispatch ends in unreachable; 2274-co-v2d)"
     end
   end
   arguments = call_args(low, node)

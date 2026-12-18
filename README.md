@@ -1,24 +1,13 @@
-<p align="center">
-  <img src="doc/assets/iyi-logo.png" alt="iyi's mascot: a red heart, waving" width="160">
-</p>
+<p align="center"><img src="doc/assets/iyi-logo.png" alt="iyi's mascot: a red heart, waving" width="160"></p>
 
 # iyi
 
-[![iyi](https://github.com/iyilang/iyi/actions/workflows/iyi.yml/badge.svg)](https://github.com/iyilang/iyi/actions/workflows/iyi.yml)
-[![licence](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
-[![site](https://img.shields.io/badge/site-iyi.dev-black.svg)](https://iyi.dev)
-[![packages](https://img.shields.io/badge/packages-iyipacks-blue.svg)](https://packs.iyi.dev/)
-[![reddit](https://img.shields.io/badge/reddit-r%2Fiyilang-FF4500.svg?logo=reddit&logoColor=white)](https://www.reddit.com/r/iyilang/)
-[![discord](https://img.shields.io/badge/discord-join-5865F2.svg?logo=discord&logoColor=white)](https://discord.gg/hKYtbSNTx2)
-[![X](https://img.shields.io/badge/X-%40iyi__lang-black.svg?logo=x&logoColor=white)](https://x.com/iyi_lang)
+[![iyi](https://github.com/iyilang/iyi/actions/workflows/iyi.yml/badge.svg)](https://github.com/iyilang/iyi/actions/workflows/iyi.yml) [![licence](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE) [![site](https://img.shields.io/badge/site-iyi.dev-black.svg)](https://iyi.dev) [![packages](https://img.shields.io/badge/packages-iyipacks-blue.svg)](https://packs.iyi.dev/) [![reddit](https://img.shields.io/badge/reddit-r%2Fiyilang-FF4500.svg?logo=reddit&logoColor=white)](https://www.reddit.com/r/iyilang/) [![discord](https://img.shields.io/badge/discord-join-5865F2.svg?logo=discord&logoColor=white)](https://discord.gg/hKYtbSNTx2) [![X](https://img.shields.io/badge/X-%40iyi__lang-black.svg?logo=x&logoColor=white)](https://x.com/iyi_lang)
 
 **A language built for Developer & Agentic Experience, Portability, Performance,
-and Efficiency.** (*iyi* is Turkish for "good".)
-
-Those four are one design decision seen from four sides. A module is the unit of
-compilation and it is compiled against its dependencies' **declarations**, never
-their bodies — so a build reads less, a program carries less, a tool can read an
-interface without a repository, and a person waits less.
+and Efficiency.** (*iyi* is Turkish for "good".) They are one design decision
+seen from four sides: a module is compiled against its dependencies'
+**declarations**, never their bodies.
 
 | | measured |
 |---|---|
@@ -28,11 +17,8 @@ interface without a repository, and a person waits less.
 | **Performance** | native code through LLVM, and a front end that answers `hello` in **0.034 s**. At run time, within noise of Crystal's library wherever both do the same work |
 | **Efficiency** | that `hello` is a **36 KB** binary that starts in **1.6 ms**; the same program with Crystal's library is 1,553 KB and 3.2 ms |
 
-<sup>Build times: Linux, AMD Ryzen AI 9 465 under WSL2. Binary size and start-up:
-macOS arm64. Every number in this README names the command that prints it, and
-[BENCHMARKS.md](BENCHMARKS.md) has the machines, the commands and the full
-tables. Line counts are `wc -l`, and `python3 bench/doc_numbers.py` fails when
-one drifts from the tree.</sup>
+<sup>Build times: AMD Ryzen AI 9 465 under WSL2; size and start-up: macOS arm64. Every number names the
+command that prints it ([BENCHMARKS.md](BENCHMARKS.md)), and `python3 bench/doc_numbers.py` fails when one drifts.</sup>
 
 ## Install
 
@@ -50,27 +36,23 @@ irm https://raw.githubusercontent.com/iyilang/iyi/master/install.ps1 | iex
 & "$env:LOCALAPPDATA\Programs\iyi\bin\iyi.exe" run "$env:LOCALAPPDATA\Programs\iyi\share\iyi\samples\hello.iyi"
 ```
 
-Both check the release's checksums before unpacking anything. Installing by
-hand, building from source, and what a compiled program needs on the machine
-it runs on are in [INSTALL.md](INSTALL.md).
+Both check the release's checksums first. By hand and from source: [INSTALL.md](INSTALL.md).
 
 ## Delete the library's source, and it still builds
 
-Two files. `app/greeter.iyi` is a module, and its path is its file's path:
+A module's path is its file's path, and the importer names what it wants in
+scope; the library does not get to put names there.
 
 ```crystal
-module app/greeter
+module app/greeter                     # app/greeter.iyi
 
 pub def polite(name : String) : String
   "Hello, #{name}."
 end
 ```
 
-`main.iyi` imports it, and names what it wants in scope on the same line. The
-library does not get to put them there:
-
 ```crystal
-module main
+module main                            # main.iyi
 
 import app/greeter::{polite}
 
@@ -82,8 +64,7 @@ $ iyi run main.iyi
 Hello, world.
 ```
 
-Now the part the language is for. Build it once, keeping each module's
-artifact, then **delete the library's source** and build again:
+Build once keeping each module's artifact, **delete the library's source**, and build again:
 
 ```console
 $ iyi build --emit-iyimod mods -o hello main.iyi
@@ -93,160 +74,28 @@ $ ./hello
 Hello, world.
 ```
 
-The second build never sees `polite`'s body. It reads
-`mods/app/greeter.iyimod`, which carries the declarations it type-checks
-against and the machine code it links, and that is R-1: a module compiles
-against what its imports *say*, not against what they *do*.
+The second build reads `mods/app/greeter.iyimod`: declarations to type-check
+against and machine code to link. A module compiles against what its imports
+*say*, not what they *do* (R-1), and `bench/samples_roundtrip.sh` checks it on
+every push. The rules are in [SPEC.md](SPEC.md); the table under
+[Coming from Crystal](#coming-from-crystal) shows what each one changes.
 
-**iyi is its own language, and it is compatible with
-[Crystal](https://crystal-lang.org).** The same compiler builds `.cr` files,
-`iyi build --crystal` gives a program Crystal's standard library, and
-`require "kemal"` in an iyi file serves HTTP. A `.iyi` file also has rules
-Crystal does not have and refuses things Crystal accepts, and those rules are
-the whole of what follows. The compiler is built on Crystal's, which is
-recorded in the [licence](LICENSE) and [NOTICE.md](NOTICE.md).
-
-## The edit loop
-
-One script writes the same program in iyi, in Crystal and in Go: **30
-modules**, 10 types each, **7,207 lines**. The benchmark changes a single
-number in one function of one module, then rebuilds:
+What they buy: one script writes the same program in iyi, Crystal and Go,
+**30 modules** and 7,207 lines, changes one number in one module, and rebuilds:
 
 <img src="doc/assets/edit-loop.anim.svg" alt="rebuild after one edit: iyi 0.13 s, Crystal 1.17 s, go build 0.16 s" width="742">
 
-<sup>The bars run in real time, and `…` is `--use-iyimod mods --emit-iyimod mods`.
-Drawn by the run that measured it: `python3 bench/incremental.py --svg doc/assets/edit-loop.anim.svg`.</sup>
+The Crystal column is this same compiler under the one rule iyi drops: a class
+is open until the last file, so every rebuild reads all 7,207 lines
+again. Without that rule the line you just changed costs **9x less**: the
+twenty-nine modules you did not touch arrive as declarations. **Where it
+loses:** a full build of 6,912 never-seen lines is 0.24 s against `go build`'s 0.09 s
+([BENCHMARKS.md](BENCHMARKS.md#the-full-build)).
 
-The Crystal column is this same compiler under the one rule iyi drops. A
-Crystal class is open until the last line of the last file, so no build may
-trust anything it read last time, and every rebuild reads all 7,207 lines
-again. Take that rule away and the line you just changed costs **9x less**:
-the twenty-nine modules you did not touch arrive as declarations.
-`bench/incremental.py` refuses to start the clock until all three programs
-print the same total. [BENCHMARKS.md](BENCHMARKS.md#the-edit-loop) has the
-generated module, every row of the table, and the sessions it was taken in.
+## For agents
 
-The design is in [SPEC.md](SPEC.md), which records what was measured, what was
-thrown away and why.
-
-**Where it loses, and what is young:**
-
-- A full build of 6,912 never-seen lines is 0.24 s against `go build`'s 0.09 s
-  ([BENCHMARKS.md](BENCHMARKS.md#the-full-build)).
-- iyi's own prelude holds what a small command-line tool needs — `puts`,
-  stdin, whole-file `File`, `Program.args`/`.env` — and no more. Sockets,
-  format strings and TLS are opt-in modules (`import std/socket`,
-  `std/format`, `std/tls`). `std/tls` has not been audited and is not to be
-  called secure until it is; [SECURITY_REVIEW_TLS.md](SECURITY_REVIEW_TLS.md)
-  is an automated review, not that audit.
-- Concurrency (`group`/`spawn`, `Channel`, cancellation; SPEC.md III.4) runs
-  on Linux (x86_64, aarch64), macOS arm64 and Windows x86-64, and not on
-  wasm32. One verb starts a task: `g.spawn { }` runs it on a pool of one
-  worker per core where the compiler can prove that safe and on the
-  spawner's own thread otherwise, and `iyi check` notes each one it kept
-  there, with why; `g.spawn(unit: :new)` asks for the pool, for work
-  that computes, and may capture only `Share` values; `g.spawn(serial:
-  true)` keeps the task on its spawner's thread. std/http's `Server.serve`
-  uses the pool by default
-  ([BENCHMARKS.md](BENCHMARKS.md#a-web-servers-cores-issue-145) measures it
-  against Go).
-- Dependencies resolve and pin (`iyi.mod`, `iyi get`, `iyi.sum`; SPEC.md
-  III.7), but there is no registry and no artifact distribution yet, and
-  `--crystal` still leans on shards.
-
-## The program that makes the argument
-
-A web framework's DSL, with the Sinatra feel intact. The library exports names.
-The program picks which ones it wants unqualified. Nothing gets injected into
-anybody's namespace.
-
-```crystal
-module samples/webapp
-
-import kemal/dsl::*                    # get, post, mount: because this file asked
-import kemal/router::{Router, Context}
-
-get "/" do |env|
-  "home"
-end
-
-get "/count" do |env|
-  42                                   # anything implementing IntoBody, not just String
-end
-
-users = Router.new
-users.namespace "/admin" do |admin|
-  admin.get "/dashboard" do |env|
-    "dashboard"
-  end
-end
-
-mount "/v1", users
-```
-
-That file is [`samples/iyi/webapp.iyi`](samples/iyi/webapp.iyi), a port of
-[Kemal](https://kemalcr.com)'s router, and it runs. Now add a route whose
-handler returns something a body cannot be made of:
-
-```crystal
-get "/bad" do |env|
-  [1, 2, 3]
-end
-```
-
-```console
-$ iyi build samples/iyi/webapp.iyi
-In webapp.iyi:33:1
-
- 33 | get "/bad" do |env|
-      ^--
-Error: Array(Int32) does not implement Kemal::Router::IntoBody, required by `B` in `get`
-```
-
-**Kemal cannot say this.** It accepts the same block and serves an empty body,
-on every request, forever. Here the handler's return type is a type parameter
-bounded by a trait, so the framework's promise is checked at the line where
-the mistake is, by a module that has never heard of your types.
-
-Build it with `--emit-iyimod mods`, `rm -rf samples/iyi/kemal`, and build it
-again with `--use-iyimod mods`: it links, runs and prints the same, without
-the framework's source on the machine.
-
-## The rules everything follows from
-
-| Rule | |
-|---|---|
-| **R-1** | A module is the unit of compilation. `import` forms a DAG. Compiling a module reads its dependencies' **declarations**, never their bodies. |
-| **R-2** | Everything a module exports (`pub`) writes down full parameter and return types. Unexported code infers as usual. |
-| **R-2b** | `import X::{a, b}` brings exported names into unqualified scope, `import X::*` every one; plain `import X` keeps them qualified; `pub import X` re-exports the module. The consumer writes it, not the library. |
-| **R-2c** | A def whose parameters and return are all written is typed at its definition, caller or no caller. A build, `check` and the LSP cannot disagree about "clean". |
-| **R-3** | No open classes. `impl Trait for Type` lives in the module that declares the trait or the type. |
-
-SPEC.md has the full text, and R-4 and R-5 beyond these.
-
-R-1 is what a `.iyimod` file is: a module's declarations, the bodies a consumer
-has to compile for itself, and its machine code, in one file. R-3 is what lets a
-consumer answer "does this type implement that trait?" without reading anything
-else.
-
-```mermaid
-flowchart LR
-    S["app/greeter.iyi<br/>source"] -->|"iyi build --emit-iyimod"| A["app/greeter.iyimod<br/>declarations · macros · object code"]
-    A -->|"iyi build --use-iyimod"| P["your program<br/>type-checked, linked, run"]
-    S -.->|"never read by the consumer"| P
-```
-
-The dotted line is the whole design. A consumer type-checks against the
-declarations and links against the object code, and the source of the module it
-imports may not exist on the machine at all.
-
-## Behind the other four
-
-**Agentic experience — the mechanism is built, the claim is young.** A
-module's interface is a *file* rather than a convention, so a tool can read
-what a module offers without the repository that produced it, and check a
-change against it without building the world. "Did this change reach
-anybody?" has an answer:
+A module's interface is a *file*, so a tool can read it without the repository
+and ask whether a change reached anybody:
 
 ```console
 $ iyi mod diff before/app/greeter.iyimod after/app/greeter.iyimod
@@ -263,340 +112,19 @@ dependencies    unchanged  what this module was compiled against
 Consumers have to be rebuilt: what they compile against moved.
 ```
 
-Rename a local and it says the interface is unchanged; `--exit-code` makes the
-verdict a branch in a script. The loop is one verb per step:
-
-- `iyi mod context --json` prints the surface an edit may rely on, with no body
-  in it; `--budget N` cuts it further. The 52–59% above was measured on two
-  samples whose imports carry bodies (the Kemal port and `calc`); it is not a
-  general ratio, and on some modules a pack is no smaller than the sources.
-- `iyi check -f json` is the verdict as data, with `suggested_edit` spans, and
-  `iyi fix` applies them until nothing changes.
-- `iyi test --affected` runs only what an edit can reach, and
-  `iyi run --sandbox` runs generated code against a runtime holding nothing.
-- `iyi lsp` and `iyi mcp` serve the same verbs over stdio, byte for byte what
-  the CLI prints. There is no agent mode.
+- `iyi mod context --json` prints the surface an edit may rely on, with no body in it.
+- `iyi check -f json` is the verdict as data, with `suggested_edit` spans; `iyi fix` applies them.
+- `iyi test --affected` runs only what an edit can reach; `iyi run --sandbox` runs generated code against a runtime holding nothing.
+- `iyi lsp` and `iyi mcp` serve the same verbs over stdio. There is no agent mode.
 
 The token figures are the model's, over the runs written up in AI_FIRST.md §5:
 31–43% fewer prompt tokens, with rounds to green tied three times and lost
-three.
+three. The 52–59% was measured on two samples and is not a general ratio.
 
-**Portability: ten compilation targets.** CI type-checks Crystal's library for
-nine targets and audits iyi's own prelude for eight, including freestanding
-wasm. It also runs programs on six target configurations, comparing their
-output with the native build. Windows x86-64 is built and tested natively:
-eight CI jobs run on Windows, and a failure in any of them stops a release.
-On Linux, `iyi build --static` gives a binary with no dynamic loader.
-[INSTALL.md](INSTALL.md#targets) lists the targets and their checks.
+## Errors name the rule
 
-**Performance.** Native code through LLVM. At run time iyi's library is within
-noise of Crystal's where the two do the same work, ahead on `Hash` and behind
-on `String` building ([BENCHMARKS.md](BENCHMARKS.md#run-time)). The collector
-is iyi's own, precise for typed objects and marking in parallel beside the
-program; `python3 bench/gc_race.py` has iyi's wall time ahead of Boehm's and
-Go's on all three of its programs, on the machine [GC_DESIGN.md](GC_DESIGN.md)
-records, along with the one pause the design does not bound.
-
-**Efficiency — mostly subtraction.** Of the thirteen libraries Crystal's
-published list requires, a plain build with iyi's own prelude links the
-platform's C library and nothing else: no libgc, no libevent, no openssl, no
-zlib ([INSTALL.md](INSTALL.md#what-a-program-depends-on) has each platform). A
-program links only what it uses, and
-iyi's own library is 37,405 lines, written to be linked that way. That
-library is 1,582 KB on disk beside the binary.
-
-<sup>Sizes and start times are a plain `iyi build` on macOS arm64 with LLVM 22,
-and move with the platform; `python3 bench/machine_probe.py` prints your
-machine beside three reference timings.</sup>
-
-## Getting started
-
-### A project, from nothing
-
-```sh
-iyi init kemal
-iyi run kemal.iyi   # hello from kemal
-```
-
-`iyi init MODULE [DIR]` writes `iyi.mod`, naming the module by the path other
-projects would import it by (`example.com/me/kemal`, or a bare `kemal`), and
-`kemal.iyi`, the root module that path promises. With no MODULE the current
-directory's name is the module: `iyi init` in `my-project` writes `module
-my-project` and `my_project.iyi`. It never writes over a file that is there.
-A test is a `*_test.iyi` beside it, a program that passes by exiting 0, run by
-`iyi test`, half as many at once as there are cores (`-p N`), and not in `lib` or
-another module's directory. `test "name" do ... end` is a named case: `--json`
-reports each one's verdict, `--run TEXT` runs only those whose name holds
-TEXT, and `skip: "why"` leaves one out. `--release` and `-D FLAG` build every
-test that way, and `-v` shows a passing test's output. Opt-in `iyi test --cached`
-reuses passing test receipts. A test whose recorded inputs are unchanged starts no compiler; the rest need an equal build key and replayed observations
-(SPEC.md III.14). `iyi test --chaos` runs each test under 100 seeded schedules,
-so a test that passes only because its tasks happened to run in one order fails
-on some seed. `--chaos=SEED` runs that failing schedule again (SPEC.md III.4.17).
-
-A manifest can classify its module with `kind application` after its `module`
-line and before any `require` lines. Omit `kind`, or write `kind package`, for
-a package. The classification does not restrict use as a dependency. Older
-compilers reject the `kind` directive.
-
-A dependency is one line in `iyi.mod`, `require example.com/someone/lib
-v1.2.0`, and `iyi get example.com/someone/lib` writes it: the latest release
-tag, or `@v1.2.0`, `@main`, `@a1b2c3d`, resolved by minimal version selection
-over git tags and recorded in `iyi.sum`. From there:
-
-- `iyi get -u` upgrades every requirement (`--check` lists which are behind),
-  and `iyi get PATH --as web` gives one a short name for `import web/dsl::{get}`.
-- `iyi mod tidy` adds what the source imports and removes what it does not.
-- `get` says what a new or upgraded package reaches outside the language (the
-  std modules that call C, `File`, the C it declares), `iyi mod reach` lists the
-  whole build's, and `require ... reaches std/file` makes that a limit.
-- `iyi mod release v1.3.0` refuses a version that says less than the exported
-  surface changed since the last tag.
-- `replace example.com/someone/lib => ../lib` builds one from a directory
-  beside the project.
-
-Looking for a package? [iyipacks](https://packs.iyi.dev/) is a community
-directory of iyi's standard library modules and iyi packages on GitHub.
-
-### An editor, in one stanza
-
-`iyi lsp` speaks the Language Server Protocol over stdio; there is nothing
-to configure. Neovim 0.11+:
-
-```lua
-vim.filetype.add { extension = { iyi = "iyi" } }
-vim.lsp.config("iyi", { cmd = { "iyi", "lsp" }, filetypes = { "iyi" } })
-vim.lsp.enable("iyi")
-```
-
-Any LSP client works the same way: command `iyi lsp`, filetype `.iyi`;
-`editors/` carries a VS Code extension and configs for Helix and Zed.
-Diagnostics arrive on every keystroke from a real compile of the module alone —
-36 ms p50 / 55 ms p95 across the sample corpus (`bench/lsp_latency.py`).
-Completion, references, rename and hover ride the typed graph, and two requests
-beyond the protocol, `iyi/contextPack` and `iyi/surface`, return what the CLI
-prints. The compiler carries no collector, so the server compiles in a worker
-process it replaces from time to time, and a session rests at about 100 MB
-(`bench/lsp_memory.py`). `iyi tool format` formats source.
-
-### Your first module, and then the rule that matters
-
-Two files. `app/greeter.iyi` is a module, and its path is its file's path:
-
-```crystal
-module app/greeter
-
-pub def polite(name : String) : String
-  "Hello, #{name}."
-end
-```
-
-`main.iyi` imports it, and names what it wants in scope on the same line. The
-library does not get to put them there:
-
-```crystal
-module main
-
-import app/greeter::{polite}
-
-puts polite("world")
-```
-
-```console
-$ iyi run main.iyi
-Hello, world.
-```
-
-Now the part the language is for. Build it once, keeping each module's
-artifact, then **delete the library's source** and build again:
-
-```console
-$ iyi build --emit-iyimod mods -o hello main.iyi
-$ rm -r app                                     # the library, gone
-$ iyi build --use-iyimod mods -o hello main.iyi
-$ ./hello
-Hello, world.
-```
-
-The second build never sees `polite`'s body. It reads
-`mods/app/greeter.iyimod`, which carries the declarations it type-checks
-against and the machine code it links, and that is R-1: a module compiles
-against what its imports *say*, not against what they *do*.
-
-### What a program depends on
-
-A plain build with iyi's own prelude links the platform's C library and
-nothing else from the thirteen libraries Crystal's published list requires:
-no libgc, no libevent, no openssl, no zlib. On Linux the object
-itself asks libc for nothing, since the prelude issues its own syscalls; the
-linked executable still references the C toolchain's startup objects. On macOS
-it links `libSystem`, Apple's only supported interface. The collector is iyi's
-own and adds no library; `-Dgc_boehm` swaps in bdw-gc and `-Dgc_none` a bump
-allocator that never frees. `bench/dependency_floor.sh` holds all of this, on
-own-prelude builds; a `--crystal` build links Crystal's library and whatever
-its shards pull.
-
-**On Linux the binary can travel as one file.** `iyi build --static` passes
-`-static` to the C toolchain and the result has no dynamic loader at all: copy
-it to a bare Linux and run it. macOS has no static libc, so there the default
-build links `libSystem` alone and still copies to another Mac. A Windows build
-imports `kernel32` (plus `advapi32` and `ws2_32` for entropy or sockets), the
-dynamic Visual C++ runtime and five UCRT façades; `--static` changes nothing
-there. A wasm32 build is one self-contained module already.
-
-## The library a program has
-
-A prelude is a library, and the rules are the language. Those are two different
-things, so a program can keep one and change the other.
-
-**`iyi build --crystal` gives a program Crystal's standard library**, and there
-`require` means what it means in Crystal. This is a Kemal server, and it runs:
-
-```crystal
-module site
-
-require "kemal"
-
-get "/" do |env|
-  "Hello from an iyi program"
-end
-
-get "/json" do |env|
-  env.response.content_type = "application/json"
-  {message: "iyi"}.to_json
-end
-
-Kemal.run
-```
-
-```console
-$ iyi build --crystal -o site site.iyi
-$ ./site &
-$ curl localhost:3000/json
-{"message":"iyi"}
-```
-
-**Nothing about the language changes.** The module header, `import`, `pub`,
-traits, `impl … forall`, error unions and `!`, `.or`, `or_panic`, `defer` — all
-of them work in a program that requires a shard, and R-2 still refuses an
-export that does not write its types. What changes is what the program *has*:
-Crystal's current standard library instead of iyi's own prelude.
-
-**One name is unreachable, and it is a class of names.** `!` in iyi propagates
-an error, so a method whose name ends in one cannot be called from a `.iyi`
-file. Crystal's standard library has **50 such names**, `not_nil!`, `sort!`,
-`map!`, `select!` and `uniq!` among them. What replaces them is what Crystal
-writes anyway when it wants a copy or a narrowing:
-
-```crystal
-a = a.sort              # rather than a.sort!
-if home = maybe         # rather than maybe.not_nil!
-  ...
-end
-maybe.as(String)        # or this
-```
-
-Shard code is `.cr` and unaffected; this is only about the lines you write.
-
-**What it costs is R-1, for that dependency.** A required shard is read from
-source, so your edit loop pays for it the way Crystal's does. Your own modules
-still get artifacts — `--crystal` and `--use-iyimod` work together, and there
-is exactly one copy of the library in the result:
-
-```console
-$ iyi build --crystal --emit-iyimod mods -o site site.iyi
-$ iyi build --crystal --use-iyimod mods -o site site.iyi
-```
-
-On a twelve-module app the modules cost 0.16 s from source and nothing from
-artifacts, against 3.1 s for Crystal's library itself, which every build reads
-from source. **`iyi daemon` removes some of that**: it holds the library
-analysed between builds, about 0.3 s off the front end for roughly 200 MB of
-memory, and more when your dependencies are named in a prelude file of your own:
-
-```console
-$ iyi daemon start &
-$ iyi daemon build --crystal -o site site.iyi
-$ iyi daemon build --prelude ./_prelude.cr -o site site.iyi   # _prelude.cr requires "prelude" and "kemal"
-```
-
-Set `CRYSTAL_DAEMON_SOCKET` and an ordinary `iyi build` goes through it too,
-falling back to a normal build when nothing is listening.
-
-**The two libraries do not mix.** A `.iyimod` records which one it was built
-against, and importing across is refused by name: `String` is a different type
-in each, and a mixed program would link anyway.
-
-**Nine shards were swept through it**, each built as an iyi program and as a
-Crystal one: `kemal`, `db`, `ameba`, `habitat`, `baked_file_system`, `radix`,
-`sqlite3`, the standard library's own `json`/`yaml`/`uri`/`http`, and a program
-that round-trips `JSON::Serializable`. All nine behave the same in both
-languages. One needed a word changed, and it was the rule working: `habitat`'s
-macro reaches a type in your module by name, so the class needs `pub`.
-
-**The compiler links LLVM, the C++ runtime and libc.** On the released Linux
-binary LLVM is inside it, and the loader is asked for libstdc++ (shipped in
-`lib/`), libgcc_s, libm and libc. pcre2 is gone: macro-level regex runs on
-iyi's own engine, and `bench/dependency_floor.sh` forbids `libpcre` outright.
-
-## More of the language
-
-**Traits, and impls for a generic type.** Nothing to reopen, nothing to monkey
-patch. A type gets behaviour from an `impl`, and that `impl` lives with the
-trait or with the type.
-
-```crystal
-pub trait Show
-  abstract def show : String
-end
-
-pub struct Box(T)
-  getter value : T
-
-  def initialize(@value : T)
-  end
-end
-
-impl Show for Box(T) forall T          # forall introduces T, and is required
-  def show : String
-    "Box(#{value})"
-  end
-end
-
-puts Box.new(41).show                  # => Box(41)
-puts Box.new("hi").show                # => Box(hi)
-```
-
-`forall` is not ceremony: without it, whether `T` names a new parameter or a
-type already in scope would depend on what the file imports, and a library
-could change the meaning of your `impl` by adding an export.
-
-**One `each`, seventy more methods.** `src/std/enumerable.iyi` is
-`Enumerable` ported to a trait: one requirement, 70 defaults. An
-`impl Enumerable for Nums` that writes `each` and answers `type Elem = Int32`
-gets `map`, `sorted`, `first` and the rest, checked once at the `impl`, not at
-every call.
-
-**Errors are ordinary union members.** No `Result` wrapper, no exception
-hierarchy, no new machinery. A union already carries a type id. What makes a
-member an *error* member is that its type implements `Error`.
-
-```crystal
-pub def load(path : String) : Int32 | IOError | ParseError
-  text = read(path)!                   # ! returns the error member from here,
-  to_number(text)!                     # or narrows to the value and carries on
-end
-
-case load(path)
-in Int32      then puts "read #{it}"
-in IOError    then puts "io:    #{it.message}"
-in ParseError then puts "parse: #{it.message}"
-end
-```
-
-Add an error to `load`'s return type and every caller hears about it, because an
-incomplete `case` does not compile. Delete the `ParseError` branch from the
-sample and the compiler names what is missing:
+Errors are ordinary union members (`Int32 | IOError | ParseError`, propagated
+with `!`), so an incomplete `case` does not compile:
 
 ```console
 $ iyi build samples/iyi/errors.iyi
@@ -610,30 +138,13 @@ Missing types:
  - Samples::Errors::ParseError
 ```
 
-## When you break a rule
-
-The rules are new, so the compiler teaches them where they are broken. Import a
-module and call one of its functions the way every other language would:
-
-```console
-Error: undefined method 'polite' for App::Main:Module
-
-`polite` is exported by `app/greeter`, and this file has not brought it into
-scope. Import it by name, `import app/greeter::{polite}`, or call it as
-`App::Greeter.polite` (SPEC.md R-2b)
-```
-
-Call `App::Greeter.polite` from a file that never imported `app/greeter`,
-because some other file did:
+Break a rule and the compiler names it, and the line to write:
 
 ```console
 Error: `App::Greeter` is not imported here — it is in the program only because
 some other file imported it. Add an import in this file, or have a module this
 file imports re-export it with `pub import` (SPEC.md R-1)
 ```
-
-Write an `impl` in a module that owns neither the trait nor the type, which is
-the one R-3 exists for:
 
 ```console
 Error: can't implement Lib::Shape::Drawable for Lib::Shape::Circle in App::Main:
@@ -642,60 +153,23 @@ module that defines the type (Lib::Shape). This is R-3, the orphan rule, and it
 is what lets coherence be checked without a global pass
 ```
 
-Each one names the rule and the line to write.
+A framework's promise is checked at your line: [`webapp.iyi`](samples/iyi/webapp.iyi), a port of [Kemal](https://kemalcr.com)'s
+router, refuses a handler a body cannot be made of, where Kemal serves an empty body forever:
 
-## The samples
+```console
+$ iyi build samples/iyi/webapp.iyi
+In webapp.iyi:33:1
 
-Twenty-eight programs in [`samples/iyi`](samples/iyi). Twenty document a
-part of the design: `hello` (traits and `impl`), `modules` (`import` across
-files), `generics`, `errors`, `collections`, `immutable` (a shareable
-collection), `init_order`, `webapp`, `workers` (a pool and a typed pair of
-tasks), `cores` (`spawn(unit: :new)`, a server on every core, `@[SafeReach]`),
-`derive`, `files`, `formatting`, `format` (format strings), `enums`,
-`io` (standard input a line at a time), `socket` (TCP on loopback), and
-`std_iterator`, `std_text` and `std_time`. `calc` is a language. The other
-seven — `basics`, `inventory`, `config`, `grid`, `shapes`, `sessions`,
-`visited` — are the programs a person writes in a first hour, and they are
-there because the prelude grows only when a program in this repository needs
-something.
-
-R-1 is checked rather than asserted: `bash bench/samples_roundtrip.sh` builds
-the twelve samples that import anything, deletes every imported module's
-source, builds again from the artifacts and compares what the two programs
-print. CI runs it on every push to master. An artifact is readable too —
-`iyi mod dump` prints one as text — and each section carries a checksum, so a
-truncated or damaged `.iyimod` is refused by name rather than compiled
-against.
+ 33 | get "/bad" do |env|
+      ^--
+Error: Array(Int32) does not implement Kemal::Router::IntoBody, required by `B` in `get`
+```
 
 ## Coming from Crystal
 
-The same compiler builds `.cr` files unchanged, and `iyi build --crystal` lets
-an iyi program `require` any of them — Kemal, `db`, `ameba`, the standard
-library. The other direction does not work: a Crystal program cannot require an
-iyi module, because R-2's written types and R-3's closed types are what an
-artifact is made of.
-
-The syntax is Crystal's. What moved is where things may be written:
-
-| Crystal | iyi | why |
-|---|---|---|
-| `require "foo"` pulls a file into the program | `import app/foo` names a module, and the module's path is its file's path | R-1: a module is a unit, so it has a name rather than a location in a concatenation |
-| a `require`d file's names are simply *there* | `import app/foo::{bar}` brings them in, written by the consumer | R-2b: a library cannot take a name in your file |
-| reopen any class, anywhere, including `String` | you may not reopen | R-3: what a type is, is settled where it is written |
-| `include`/`extend` a module into a class | `trait` and `impl Trait for Type`, in the trait's module or the type's | R-3's orphan rule, which is what makes coherence checkable without reading the program |
-| `abstract def` in a module | `abstract def` in a `trait`, and the trait is a type | II.6 |
-| everything is public unless `private` | everything is the module's own unless `pub`, and `pub` writes its types | R-2 |
-| shards, `shard.yml` | `--crystal` can `require` shards from `IYI_PATH`; `iyi bind` puts every shard under `lib/` behind a boundary, one `.iyimod` each, and a program `import`s it | a required shard's source is compiled into the program, a bound one's object code is linked (SPEC.md III.6) |
-| a Crystal project you already have | `iyi migrate SRC --out DIR --annotate` writes it as iyi modules | below |
-| macros | kept, and they travel in the artifact | |
-| `Nil`, union types, blocks, local inference | kept, unchanged | |
-
-### Crystal's library, in an iyi program
-
-A prelude is a library, and the rules are the language, so a program can keep
-one and change the other. **`iyi build --crystal`** gives a program Crystal's
-standard library, and there `require` means what it means in Crystal. This is
-a Kemal server, and it runs:
+**iyi is its own language, and it is compatible with [Crystal](https://crystal-lang.org).**
+The same compiler builds `.cr` files, and `iyi build --crystal` gives an iyi
+program Crystal's standard library instead of 37,405 lines of iyi's own prelude:
 
 ```crystal
 module site
@@ -721,143 +195,37 @@ $ curl localhost:3000/json
 {"message":"iyi"}
 ```
 
-**Nothing about the language changes.** The module header, `import`, `pub`,
-traits, `impl … forall`, error unions and `!`, `.or`, `or_panic`, `defer` — all
-of them work in a program that requires a shard, and R-2 still refuses an
-export that does not write its types. What changes is what the program *has*:
-Crystal's standard library instead of 37,405 lines of iyi's own prelude.
+| Crystal | iyi | why |
+|---|---|---|
+| `require "foo"` pulls a file into the program | `import app/foo` names a module, and the module's path is its file's path | R-1: a module is a unit, so it has a name rather than a location in a concatenation |
+| a `require`d file's names are simply *there* | `import app/foo::{bar}` brings them in, written by the consumer | R-2b: a library cannot take a name in your file |
+| reopen any class, anywhere, including `String` | you may not reopen | R-3: what a type is, is settled where it is written |
+| `include`/`extend` a module into a class | `trait` and `impl Trait for Type`, in the trait's module or the type's | R-3's orphan rule, which is what makes coherence checkable without reading the program |
+| everything is public unless `private` | everything is the module's own unless `pub`, and `pub` writes its types | R-2 |
+| shards, `shard.yml` | `--crystal` can `require` shards from `IYI_PATH`; `iyi bind` puts every shard under `lib/` behind a boundary, one `.iyimod` each | a required shard's source is compiled into the program, a bound one's object code is linked (SPEC.md III.6) |
+| a Crystal project you already have | `iyi migrate SRC --out DIR --annotate` writes it as iyi modules | SPEC.md III.6 |
+| `sort!`, `not_nil!` | `a = a.sort`, `maybe.as(String)`: `!` propagates an error, so a `.iyi` file cannot call these; Crystal's standard library has **50 such names** | |
+| macros, `Nil`, union types, blocks, local inference | kept | |
 
-**One class of names is unreachable.** `!` in iyi propagates an error, so a
-method whose name ends in one cannot be called from a `.iyi` file. Crystal's
-standard library has **50 such names**, `not_nil!`, `sort!`, `map!`, `select!`
-and `uniq!` among them. What replaces them is what Crystal writes anyway when
-it wants a copy or a narrowing: `a = a.sort`, `if home = maybe`,
-`maybe.as(String)`. Shard code is `.cr` and unaffected.
+## What is young, and what is not here
 
-**What it costs is R-1, for that dependency.** A required shard is read from
-source, so your edit loop pays for it the way Crystal's does; your own modules
-still get artifacts, since `--crystal` and `--use-iyimod` work together. On a
-twelve-module app the modules cost 0.16 s from source and nothing from
-artifacts, against 3.1 s for Crystal's library itself. `iyi daemon start`
-keeps that library analysed between builds, about 0.3 s off the front end for
-roughly 200 MB of memory; build with `iyi daemon build`, or set
-`CRYSTAL_DAEMON_SOCKET` and keep `iyi build` (SPEC.md IV.1d).
-
-**The two libraries do not mix.** A `.iyimod` records which one it was built
-against, and importing across is refused by name: `String` is a different type
-in each, and a mixed program would link anyway.
-
-**Nine shards were swept through it**, each built as an iyi program and as a
-Crystal one: `kemal`, `db`, `ameba`, `habitat`, `baked_file_system`, `radix`,
-`sqlite3`, the standard library's own `json`/`yaml`/`uri`/`http`, and a program
-that round-trips `JSON::Serializable`. All nine behave the same in both
-languages. One needed a word changed, and it was the rule working: `habitat`'s
-macro reaches a type in your module by name, so the class needs `pub`.
-
-### A project you already have, in one stanza
-
-```console
-$ iyi migrate src --out iyi --annotate --check
-$ cd iyi && iyi build --crystal -o app <entry>.iyi
-```
-
-The namespace becomes the path, qualified names become names on `import`
-lines, an import cycle becomes one module, and a reopened foreign type stays
-Crystal beside its module. `--annotate` writes the types R-2 asks for by
-reading them off the program the compiler already typed. `--check` compiles
-each module written and, for each refusal, says where the cause lies: the
-environment, your code, or a limit of `migrate` itself. On a 99-file,
-8,079-line Kemal application that is 91 modules, all of which compile, and the
-program answers the Crystal build byte for byte on every route tried.
-
-## Questions you are about to ask
-
-**Is this Crystal with a flag?** No. A `.iyi` file has rules Crystal does not
-have and refuses things Crystal accepts: a module header that makes the file a
-compilation unit, `pub` with types on everything exported, no open classes,
-`impl` where the trait or the type lives, errors as ordinary union members.
-Separate compilation is not a feature you add to a language with open classes;
-it is a rule a language is designed around.
-
-**Is this meant to replace Crystal?** No. Crystal is not going to drop open
-classes, and it should not.
-
-**Will it merge back?** The bug fixes found in Crystal's own compiler while
-building iyi should, and they are separate commits for that reason. The rules
-will not.
-
-**Is the syntax stable?** No. 0.22.0 is a release of a language that is still
-moving, and the parts of SPEC.md marked PROPOSED are exactly the parts that
-will move.
-
-**Who is this for right now?** Somebody who wants to check the claim, read the
-design, or argue with a number. With `--crystal`, a program that requires
-shards is buildable today; what should give you pause is the language moving,
-not the library.
-
-## What is not here
-
-- **iyi's own library is 37,405 lines, and its IO is `puts`, `print`, the
-  three standard streams and `File`.** `gets`, `read_all`, `write` and `flush`
-  on the streams; `File.read`, `File.write`, `File.exists?`, `File.delete`
-  and `File.open(path, mode)`. Its collections carry a method because a
-  program in this repository needed it, so much of what you reach for is in
-  `src/std/` instead (`std/enumerable` as trait defaults) or under `--crystal`.
-- **wasm32-wasi has no concurrency runtime.** Freestanding wasm runs
-  `group`, `Channel`, and `sleep` on a JSPI-capable JavaScript host; parallel
-  tasks and the chaos scheduler remain unavailable there.
-- **Only the threads and parallel tasks are gated by `Share`.** A block passed
-  to `IyiThread.start`, `spawn(unit: :new)` or a def marked `@[Share]` (std/http's
-  `Server.serve`, unless given `workers: 1`) may capture only `Share` values;
-  a `spawn` is not gated, and one outside the pool is never preempted; a
-  parallel task gives its worker up after 5 to 10 ms of computing.
-- **No registry and no self-hosting.** Packages resolve from git; the compiler
-  is still a Crystal program.
-- **Windows has gaps.** No IANA zone database of its own (local time comes
-  from `GetTimeZoneInformation`), symbolic links need Developer Mode or an
-  administrator, the daemon is POSIX-only, and arm64 Windows runs the x86-64
-  build under emulation.
-- **Artifacts are identified by released version, target and flag set.** Any
-  other `.iyimod` is rejected and rebuilt, never migrated, and a `-dev` build
-  reads only its own.
-- **A derive reads upwards.** `derive <macro>` runs once, in the module that
-  declares the type, and sees only the declarations above it.
-- **Macros are not hygienic.** A macro is pasted text, so one that writes
-  `tmp = 99` assigns to your `tmp` if you have one — Crystal's semantics, kept.
+- **The syntax is not stable.** 0.22.0 is a language still moving; SPEC.md marks what will move as PROPOSED.
+- **The library is small on purpose.** iyi's own library is 37,405 lines, and that library is 1,582 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
+- **No registry and no self-hosting.** Dependencies resolve from git tags (`iyi get`, `iyi.mod`, `iyi.sum`).
+- **Concurrency** runs on Linux, macOS arm64 and Windows x86-64, not on wasm32-wasi.
 
 ## Where things are
 
 | | |
 |---|---|
-| [SPEC.md](SPEC.md) | the design, and the record of what measurement settled |
-| [INSTALL.md](INSTALL.md) | installing by hand, building from source, targets, and what a program depends on |
-| [BENCHMARKS.md](BENCHMARKS.md) | the build, run-time and server measurements, with their machines and commands |
 | [`samples/iyi`](samples/iyi) | twenty-eight programs: twenty documenting a part of it, seven being a first hour, and `calc`, a language |
-| [`samples/crystal/kemal`](samples/crystal/kemal) | a kemal application, from `shard.yml`: built from source and across four `.iyimod` boundaries |
 | [`src/iyi`](src/iyi) | iyi's own library, 37,405 lines. `--crystal` swaps it for Crystal's |
-| [`src/std`](src/std) | the standard library, in iyi. Opt-in with `import std/...`, and not counted against the prelude's size limit (SPEC.md I.4) |
-| [`src/compiler/iyi/iyimod.cr`](src/compiler/iyi/iyimod.cr) | the artifact format |
-| [`crystal-upstream.lock`](crystal-upstream.lock) | the pin and file list for unchanged upstream sources written into `src/` and `spec/` |
-| [`bench/`](bench/) | every script a number in these documents names |
-| [GC_DESIGN.md](GC_DESIGN.md) | the collector |
-| [AI_FIRST.md](AI_FIRST.md) | the agent loop, and every recorded run |
-| [CHANGELOG.md](CHANGELOG.md) | what is in a release, and what a later one has to keep faith with |
-| [README.crystal.md](README.crystal.md) | Crystal's own README, kept |
 
-## Community
-
-- **[Discord](https://discord.gg/hKYtbSNTx2)**: questions, help with a build,
-  and talking through a design before it becomes an issue.
-- **[r/iyilang](https://www.reddit.com/r/iyilang/)**: longer posts, things you
-  built, and discussion that should outlive a chat scroll.
-- **[@iyi_lang](https://x.com/iyi_lang)** on X: releases and announcements.
-- **[GitHub issues](https://github.com/iyilang/iyi/issues)**: bugs and feature
-  requests, ideally with the smallest program that shows it.
-
-A vulnerability goes to a private security advisory, not to any of the
-above; [SECURITY.md](SECURITY.md) says where, and which code it covers.
-[CONTRIBUTING.md](CONTRIBUTING.md) is how to send a change, and
-[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) applies in every project space.
+The design is [SPEC.md](SPEC.md), the agent runs [AI_FIRST.md](AI_FIRST.md), the
+measurements [BENCHMARKS.md](BENCHMARKS.md) and [`bench/`](bench/), editor configs
+[`editors/`](editors/). Talk on [Discord](https://discord.gg/hKYtbSNTx2) or
+[r/iyilang](https://www.reddit.com/r/iyilang/); bugs to [issues](https://github.com/iyilang/iyi/issues),
+vulnerabilities per [SECURITY.md](SECURITY.md), changes per [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence and provenance
 

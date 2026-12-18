@@ -3585,6 +3585,10 @@ prove_mutation "a guessed instance variable with a class-body initializer has no
   '    og.owner.instance_vars[name] = MetaTypeVar.new(name, type, og.initializers[name]?, guess.location)' \
   '    og.owner.instance_vars[name] = MetaTypeVar.new(name, type, nil, guess.location)' -- \
   builds_mutation_check pipeline_ivar_initializer_accepted "must be Int32, not Nil" || status=1
+prove_mutation "a generic's instance takes no initializer of the variable it copies" "$REPO/src/compiler/types/types.iyi" \
+  'mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)' \
+  'mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars))' -- \
+  builds_mutation_check pipeline_ivar_initializer_accepted "must be Int32, not Nil" || status=1
 # A previous_def in an initialize assigns the instance variables.
 if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_previous_def_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_previous_def_accepted.iyi" > "$WORK/pipeline_ivar_previous_def_accepted.hosted" 2>&1; then

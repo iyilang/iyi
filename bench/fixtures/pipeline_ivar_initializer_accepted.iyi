@@ -16,3 +16,18 @@ class K
 end
 
 puts K.new(1).v
+
+# The same in a generic class: each instance takes the generic's initializer along with its variables.
+class G(T)
+  @n = 0
+
+  def initialize(xs : Array(T))
+    xs.each { |x| @n = @n + 1 }
+  end
+
+  def n
+    @n
+  end
+end
+
+puts G.new([1, 2]).n

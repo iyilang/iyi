@@ -1,4 +1,4 @@
-# Matches against an uninstantiated generic class under the iyi prelude (bench/selfhost_pipeline_exercise.sh, 4k). A
+# Matches against an uninstantiated generic class under the iyi prelude (bench/lib/selfhost_pipeline.sh, 4k). A
 # generic class stands for its including types (GenericClassType#including_types): its instances, unbound ones such as
 # GB(T) (the superclass a generic subclass makes) kept, and its subclasses' including types. `o.as?(GB)` is filtered by
 # GB as written and typed `GB | Nil`, a nilable GB whose value's id is the including union's; `when GD` and a def

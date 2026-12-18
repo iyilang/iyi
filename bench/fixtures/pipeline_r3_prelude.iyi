@@ -1,4 +1,4 @@
-# R-3 for the prelude: a program may not replace a prelude method (bench/selfhost_pipeline_exercise.sh, section 4k:
+# R-3 for the prelude: a program may not replace a prelude method (bench/lib/selfhost_pipeline.sh, section 4k:
 # refused with hosted's sentence, naming the prelude).
 class String
   def size : Int32

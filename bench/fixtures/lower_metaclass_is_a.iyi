@@ -3,7 +3,7 @@
 # answers Base.class only (4), Kid.class and Gnd.class answer Kid.class and Base.class (5), Own.class Own.class and
 # Base.class (6); Kid is a Base.class, not an Own.class, and Gnd is a Kid.class. The marks ((4 * 8 + 5) * 8 + 5) * 8 + 6
 # = 2414, then 2414 * 8 + 5 = 19317, & 255 = 117. Restricting by the instance type instead (Own for Own.class) leaves
-# no common descendent of Base+.class and Own, so the test is false (bench/selfhost_pipeline_exercise.sh, 4k).
+# no common descendent of Base+.class and Own, so the test is false (bench/lib/selfhost_pipeline.sh, 4k).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
   fun exit(status : Int32) : NoReturn

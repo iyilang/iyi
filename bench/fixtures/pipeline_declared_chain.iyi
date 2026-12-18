@@ -1,7 +1,7 @@
 # Six chains of 24 levels, each level declaring `r : Int32 | Nil = nil` and writing it from the next level: a call
 # (a), a call inside a block (b), a call with a block that yields (c), that reads a local of its writer (d), that also
 # writes the declared local (e), or that reads it (f). compile_native --pipeline typed types each level a bounded number
-# of times, as hosted (bench/selfhost_pipeline_exercise.sh, the declared chain timing check).
+# of times, as hosted (bench/lib/selfhost_pipeline.sh, the declared chain timing check).
 
 def a1 : Int32
   r : Int32 | Nil = nil

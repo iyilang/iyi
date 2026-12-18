@@ -1,6 +1,6 @@
 # A struct, a union of structs or a virtual struct stored in a union that holds the virtual struct `SB+` (`SB+ | Nil`,
 # `K | SB+`, `SB+ | TB+ | Nil`), and a method of the abstract struct called on a virtual struct
-# (bench/selfhost_pipeline_exercise.sh, 4k). A virtual struct stands for the union of its concrete structs
+# (bench/lib/selfhost_pipeline.sh, 4k). A virtual struct stands for the union of its concrete structs
 # (hosted VirtualType#remove_indirection): hosted `assign_distinct(MixedUnionType, ...)` stores the struct's own type id
 # and bytes, or copies the union's bytes, and a method's self is the union's address (fun.cr: a self passed by value is
 # a pointer) whose fields are in the union's value area (instance_var_ptr casts it to the base type). The port refused

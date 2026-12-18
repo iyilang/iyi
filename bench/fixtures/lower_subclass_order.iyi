@@ -1,7 +1,7 @@
 # A class joins its superclass's subclasses after its body (hosted top_level_visitor.cr force_add_subclass), so a
 # subclass nested in the body comes before it, and the type ids follow that order: Base's id less Outer's is 2, less
 # Outer::In's 3, less Zed's 1, and Foo's id is above Foo::Bar's (mark 2). Joining at the declaration gives 3, 2, 1 and
-# mark 1. The marks 2312 & 255 = 8 (bench/selfhost_pipeline_exercise.sh, section 4k).
+# mark 1. The marks 2312 & 255 = 8 (bench/lib/selfhost_pipeline.sh, section 4k).
 @[Unsafe("calls C exit to report the type ids")]
 lib LibC
   fun exit(status : Int32) : NoReturn

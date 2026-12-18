@@ -1,0 +1,88 @@
+# A `while` whose condition narrows a variable out (`t.is_a?(Unres)` for a `t` that is never an `Unres`, a `b = blk` for
+# a `blk` that is only nil in one instance of the def) has a body hosted types all the same: what depends on the
+# narrowed-out variable has no type and refuses nothing. The port left such a body typed as live code and refused the
+# local its untyped value was written to (`the value of '__temp_N' cannot be typed`, `... of 'owner' ...`).
+abstract class Ty
+end
+
+class Mod < Ty
+  def v : Int32
+    1
+  end
+end
+
+class Mod2 < Mod
+end
+
+class Unres < Ty
+  def v : Int32
+    9
+  end
+end
+
+def pick(n : Int32) : Mod
+  n > 5 ? Mod2.new : Mod.new
+end
+
+# The array literal's temporary and `x` are written an untyped value.
+def literal(t : Ty)
+  while t.is_a?(Unres)
+    x = [t.v]
+    x.size
+  end
+  5
+end
+
+# A variable the loop writes before the loop's end is read after it.
+def carried(t : Ty)
+  total = 0
+  while t.is_a?(Unres)
+    total += t.v
+    seen = t.v
+    break if seen > 3
+  end
+  total
+end
+
+class Blk
+  getter n : Int32 = 1
+end
+
+class Owner
+  getter call_block : Blk?
+
+  def initialize(@call_block : Blk?)
+  end
+end
+
+# `blk` is only nil in the first instance (`nil` is the argument), so `b = blk` leaves no `b`.
+def entry(owners : Hash(Blk, Owner), call_block : Blk?) : Int32
+  count = 0
+  blk = call_block
+  while b = blk
+    count += b.n
+    blk = nil
+    if owner = owners[b]?
+      blk = owner.call_block
+    end
+  end
+  count
+end
+
+# An `until` is the same loop with its condition negated.
+def until_loop(t : Ty)
+  i = 0
+  until !t.is_a?(Unres)
+    i += t.v
+    y = [t.v, i]
+    y.size
+  end
+  i
+end
+
+owners = Hash(Blk, Owner).new
+puts literal(pick(3))
+puts carried(pick(7))
+puts entry(owners, nil)
+puts entry(owners, Blk.new)
+puts until_loop(pick(1))

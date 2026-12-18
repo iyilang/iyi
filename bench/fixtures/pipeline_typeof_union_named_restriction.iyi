@@ -1,0 +1,14 @@
+# A union's metaclass passed as a named argument to a parameter written as a metaclass: hosted restricts it by
+# the written metaclass's own rule (`Object.class` takes it, so the fallback overload is never reached); the port
+# refuses a metaclass restriction in a named position by name rather than let the fallback answer (a positional
+# argument is restricted by ArgRestriction.restrict_union_metaclass).
+def f(x : Object.class) : String
+  "Object.class"
+end
+
+def f(x) : String
+  "other"
+end
+
+u = 1 > 0 ? 1 : "a"
+puts f(x: typeof(u))

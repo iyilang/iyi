@@ -5,7 +5,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, Generic, Path, Visibility}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
-import compiler/semantic/top_level::{NonGenericModuleType}
+import compiler/semantic/top_level::{NonGenericModuleType, UnionMetaclassType}
 
 pub class VirtualType < Type
   property base_type : Type
@@ -659,6 +659,12 @@ pub class GenericModuleInstanceMetaclassType < MetaclassType
     @instance_type.as(GenericModuleInstanceType)
   end
 
+  # The class methods of a generic module instance are the generic module's own (hosted
+  # `delegate defs, macros, to: generic_type`, types.cr 3447).
+  def defs : Hash(String, Array(Def))
+    generic_instance_type.generic_type.as(ModuleType).metaclass.defs
+  end
+
   def full_name : String
     "#{@instance_type.full_name}.class"
   end
@@ -1173,6 +1179,12 @@ pub class TypeQueries
   # The generic instance metaclasses derive from MetaclassType here.
   def self.metaclass?(type : Type) : Bool
     type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
+  end
+
+  # A metaclass hosted passes as self (codegen/types.cr passed_as_self?): its generic instance class's, generic
+  # instance module's and a union's are not MetaclassTypes there, so each is the type id value of its own type.
+  def self.passed_metaclass?(type : Type) : Bool
+    type.is_a?(GenericClassInstanceMetaclassType) || type.is_a?(GenericModuleInstanceMetaclassType) || type.is_a?(UnionMetaclassType)
   end
 
   # Whether *type* is Class itself: Object's metaclass (program.cr 1551), the one metaclass that is its own

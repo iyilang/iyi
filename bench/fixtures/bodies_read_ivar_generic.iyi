@@ -1,0 +1,18 @@
+# `other.@v` on a generic instance reads the instance's own field (hosted visit_read_instance_var asks the
+# instance type): `Hash#==` compares two tables' value arrays this way.
+class RivBox(T)
+  @v : T
+
+  def initialize(@v : T)
+  end
+
+  def same?(other : RivBox(T)) : Bool
+    other.@v == @v
+  end
+end
+
+puts RivBox.new(1).same?(RivBox.new(1))
+puts RivBox.new("a").same?(RivBox.new("b"))
+puts RivBox.new(2).@v
+puts({"x" => "y"} == {"x" => "y"})
+puts({"x" => "y"} == {"x" => "z"})

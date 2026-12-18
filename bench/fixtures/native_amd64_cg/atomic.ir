@@ -5,12 +5,14 @@ target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 ; The atomics fixture of bench/native_amd64_codegen_exercise.sh. @n_ops runs every atomicrmw operation, cmpxchg
 ; won and lost, and a seq_cst store, at 8, 16, 32 and 64 bits and under every ordering, and folds what each one
 ; found into a hash. The n_race_ functions are run by four threads at once from cc-compiled C (atomic_c.c), on one
-; cell: a lost update changes the cell's last value. atomic_twin.c is this module in C; the two programs must
+; cell: a lost update changes the cell's last value; the n_lost_ functions are run once each by c_lost, on a cell that
+; makes their first exchange lose. atomic_twin.c is this module in C; the two programs must
 ; print the same lines. The gate also reads this module's disassembly: every cmpxchg and xadd carries the lock
 ; prefix, a seq_cst store is an xchg and a seq_cst fence an mfence, in the numbers this text has.
 ; Written once by a script; edit the three files together.
 declare external i32 @printf(ptr, ...)
 declare external i64 @c_race(ptr, i64, i64)
+declare external void @c_lost(ptr, i64, i64, i64, ptr)
 @fmt = private constant [5 x i8] c"%ld\0A\00"
 @g8 = internal global i8 -128, align 1
 @g16 = internal global i16 1000, align 2
@@ -19,6 +21,7 @@ declare external i64 @c_race(ptr, i64, i64)
 @slot = internal global ptr null, align 8
 @flag = internal global i1 true, align 1
 @tally = internal global [65536 x i64] zeroinitializer, align 8
+@lost_out = internal global [3 x i64] zeroinitializer, align 8
 
 define i64 @n_ops() {
 entry:
@@ -888,9 +891,7 @@ done:
   ret void
 }
 
-; A min and a max of 8 and of 16 bits under contention, which is the only way the loop's second round is reached:
-; after a lost exchange the value found sits under the upper bits of the value expected, and the compare has to
-; extend it again. Each exchange takes the value it found out of @tally and puts the value it stored in, so when
+; A min and a max of 8 and of 16 bits under contention. Each exchange takes the value it found out of @tally and puts the value it stored in, so when
 ; the threads have ended every value stored was found by the next exchange: all of @tally is zero but for the
 ; first value, found and never stored, and the last, stored and never found. An exchange that stored anything but
 ; the smaller or the larger leaves a count behind.
@@ -971,6 +972,57 @@ loop:
   %more = icmp slt i64 %i2, %n
   br i1 %more, label %loop, label %done
 done:
+  ret void
+}
+
+; A min and a max of 8 and of 16 bits whose first exchange is lost, by construction (c_lost in atomic_c.c makes the
+; read of the loop succeed and the exchange fault, and gives the cell another value before the exchange runs again):
+; after a lost exchange the value found sits under the upper bits of the value expected, and the compare has to
+; extend it again. A max starts at -1 and finds 5, a min starts at 5 and finds -1, both with the operand 3, so a
+; compare that kept the upper bits of the expected value would pick the operand where the stored value stays.
+define i64 @n_lost_max8(ptr %cell, i64 %v) {
+entry:
+  %t = trunc i64 %v to i8
+  %old = atomicrmw max ptr %cell, i8 %t, align 1 seq_cst
+  %o = sext i8 %old to i64
+  ret i64 %o
+}
+
+define i64 @n_lost_min8(ptr %cell, i64 %v) {
+entry:
+  %t = trunc i64 %v to i8
+  %old = atomicrmw min ptr %cell, i8 %t, align 1 seq_cst
+  %o = sext i8 %old to i64
+  ret i64 %o
+}
+
+define i64 @n_lost_max16(ptr %cell, i64 %v) {
+entry:
+  %t = trunc i64 %v to i16
+  %old = atomicrmw max ptr %cell, i16 %t, align 2 seq_cst
+  %o = sext i16 %old to i64
+  ret i64 %o
+}
+
+define i64 @n_lost_min16(ptr %cell, i64 %v) {
+entry:
+  %t = trunc i64 %v to i16
+  %old = atomicrmw min ptr %cell, i16 %t, align 2 seq_cst
+  %o = sext i16 %old to i64
+  ret i64 %o
+}
+
+define void @n_lost(ptr %fn, i64 %start, i64 %next, i64 %v) {
+entry:
+  call void (ptr, i64, i64, i64, ptr) @c_lost(ptr %fn, i64 %start, i64 %next, i64 %v, ptr @lost_out)
+  %a = load i64, ptr @lost_out, align 8
+  %p1 = getelementptr [3 x i64], ptr @lost_out, i64 0, i64 1
+  %b = load i64, ptr %p1, align 8
+  %p2 = getelementptr [3 x i64], ptr @lost_out, i64 0, i64 2
+  %c = load i64, ptr %p2, align 8
+  %q0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a)
+  %q1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %b)
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %c)
   ret void
 }
 
@@ -1059,6 +1111,10 @@ entry:
   %e6 = sext i16 %n6 to i64
   %l6 = call i64 (i64, i64) @n_tally_left(i64 7, i64 %e6)
   %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %l6)
+  call void (ptr, i64, i64, i64) @n_lost(ptr @n_lost_max8, i64 -1, i64 5, i64 3)
+  call void (ptr, i64, i64, i64) @n_lost(ptr @n_lost_min8, i64 5, i64 -1, i64 3)
+  call void (ptr, i64, i64, i64) @n_lost(ptr @n_lost_max16, i64 -1, i64 5, i64 3)
+  call void (ptr, i64, i64, i64) @n_lost(ptr @n_lost_min16, i64 5, i64 -1, i64 3)
   %fl = call i64 () @n_flag()
   %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %fl)
   ret i32 0

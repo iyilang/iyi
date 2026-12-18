@@ -1,0 +1,12 @@
+# Nor can a module that a module extended by a class includes.
+module Inner
+  @value : Int32?
+end
+
+module Outer
+  include Inner
+end
+
+class Cell
+  extend Outer
+end

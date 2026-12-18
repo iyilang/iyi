@@ -1506,6 +1506,8 @@ pipeline_macro_env_arity_broken|wrong number of arguments for macro '::env' (giv
 pipeline_macro_ann_unknown_broken|undefined constant Nope
 pipeline_hook_arity_broken|wrong number of parameters for macro 'inherited' (given 1, expected 0)
 pipeline_hook_method_added_arity_broken|wrong number of parameters for macro 'method_added' (given 0, expected 1)
+pipeline_hook_effect_class_broken|@[Effect] is only permitted on defs in runtime library files
+pipeline_hook_effect_enum_broken|@[Effect] is only permitted on defs in runtime library files
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
   "          return \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\"" '          return nil' -- \
@@ -2481,7 +2483,7 @@ fi
 # argument to `env` are refused by both (UNUSED_CHECKS above); an annotation a macro writes where a value is read
 # (pipeline_macro_ann_value) builds in hosted and panics when it runs, which the port refuses by name.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for hook_fixture in pipeline_hook_inherited pipeline_hook_module pipeline_hook_method_added pipeline_hook_finished; do
+  for hook_fixture in pipeline_hook_inherited pipeline_hook_module pipeline_hook_method_added pipeline_hook_finished pipeline_hook_finished_nested pipeline_hook_finished_import; do
     if closure_run_check "$WORK/tool$EXE" "$hook_fixture"; then
       echo "  $hook_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$hook_fixture.runcheck.typed.out")"
     else
@@ -2509,7 +2511,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    if !@method_added_running && target_type.hook?("method_added")' '    if target_type.hook?("method_added")' -- \
     closure_run_mutation_check pipeline_hook_method_added || status=1
   prove_mutation "a finished hook is never expanded" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '  macros = prog.finished_macros.dup' '  macros = [] of FinishedMacro' -- \
+    '  while prog.finished_done < prog.finished_macros.size' '  while false && prog.finished_done < prog.finished_macros.size' -- \
     closure_run_refusal_check pipeline_hook_finished || status=1
   prove_mutation "a finished hook runs before the program's code" "$REPO/src/compiler/compiler.iyi" \
     '      runtime.each { |node| top_level << node }' '      runtime.each { |node| top_level.insert(0, node) }' -- \
@@ -2517,6 +2519,17 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a finished hook written in a type is read in the program" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    visitor.current_type = found.scope' '    nil' -- \
     closure_run_refusal_check pipeline_hook_finished || status=1
+  prove_mutation "a finished hook an expansion writes is never read" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '  while prog.finished_done < prog.finished_macros.size' '  while prog.finished_done < 1' -- \
+    closure_run_mutation_check pipeline_hook_finished_nested || status=1
+  prove_mutation "a class body that is one statement reads no file's imports" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'      accept_type_body(node.body)\n      @current_type = old_type\n\n      cls = t.as(ModuleType)' \
+    $'      node.body.accept(self)\n      @current_type = old_type\n\n      cls = t.as(ModuleType)' -- \
+    closure_run_refusal_check pipeline_hook_finished_import || status=1
+  prove_mutation "a module body that is one statement reads no file's imports" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'      accept_type_body(node.body)\n      @current_type = old_type\n\n      mod = t.as(ModuleType)' \
+    $'      node.body.accept(self)\n      @current_type = old_type\n\n      mod = t.as(ModuleType)' -- \
+    closure_run_refusal_check pipeline_hook_finished_import || status=1
   if refused_with "$WORK/tool$EXE" pipeline_macro_ann_value "written where a value is read"; then
     echo "  pipeline_macro_ann_value is refused by name"
   else
@@ -2536,8 +2549,14 @@ prove_mutation "a hook macro takes any parameters" "$REPO/src/compiler/semantic/
 prove_mutation "a method_added hook takes any parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if given != expected' '    if false' -- \
   after_typing_mutation_check pipeline_hook_method_added_arity_broken "wrong number of parameters for macro 'method_added' (given 0, expected 1)" || status=1
+prove_mutation "@[Effect] is read on a class" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      refuse_effect_annotation if annotation_type.object_id == @program.types["Effect"].object_id' '      nil' -- \
+  after_typing_mutation_check pipeline_hook_effect_class_broken "@[Effect] is only permitted on defs in runtime library files" || status=1
+prove_mutation "@[Effect] is read on an enum" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      refuse_effect_annotation if !effect_allowed && kind.object_id == @program.types["Effect"].object_id' '      nil' -- \
+  after_typing_mutation_check pipeline_hook_effect_enum_broken "@[Effect] is only permitted on defs in runtime library files" || status=1
 prove_mutation "an annotation before an instance variable names any type" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    check_pending_annotations if node.target.is_a?(InstanceVar) || node.target.is_a?(ClassVar) || node.target.is_a?(Path)' '    nil' -- \
+  '    check_pending_annotations(!node.target.is_a?(Path)) if node.target.is_a?(InstanceVar) || node.target.is_a?(ClassVar) || node.target.is_a?(Path)' '    nil' -- \
   after_typing_mutation_check pipeline_macro_ann_unknown_broken "undefined constant Nope" || status=1
 prove_mutation "env takes any number of arguments" "$REPO/src/compiler/macros/interpreter.iyi" \
   '    if node.args.size != count' '    if false' -- \

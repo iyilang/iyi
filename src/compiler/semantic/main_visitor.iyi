@@ -5043,6 +5043,22 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # A type's body. Its statements read their own file's imports (SPEC.md R-2b), which visit(Expressions) enters for each
+  # statement of a list; a body that is one statement is no list, so it enters its file here.
+  def accept_type_body(body : ASTNode) : Nil
+    if body.is_a?(Expressions) || !@current_def.nil?
+      body.accept(self)
+      return nil
+    end
+    outer_imports = @program.current_imports
+    outer_import_defs = @program.current_import_defs
+    enter_file_scope(body)
+    body.accept(self)
+    @program.current_imports = outer_imports
+    @program.current_import_defs = outer_import_defs
+    nil
+  end
+
   # A definition's name resolves with private items included (hosted lookup_type_def_name_creating_modules,
   # include_private: true), so reopening `A::Inn` of a private Inn is not refused.
   def visit(node : ClassDef) : Bool
@@ -5052,7 +5068,7 @@ pub class MainVisitor < TypeNodeHost
     if t && t.is_a?(ModuleType)
       old_type = @current_type
       @current_type = t.as(ModuleType)
-      node.body.accept(self)
+      accept_type_body(node.body)
       @current_type = old_type
 
       cls = t.as(ModuleType)
@@ -5071,7 +5087,7 @@ pub class MainVisitor < TypeNodeHost
     if t && t.is_a?(ModuleType)
       old_type = @current_type
       @current_type = t.as(ModuleType)
-      node.body.accept(self)
+      accept_type_body(node.body)
       @current_type = old_type
 
       mod = t.as(ModuleType)

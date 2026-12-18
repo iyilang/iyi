@@ -1,0 +1,18 @@
+module pipeline_hook_finished_import
+
+# What a `finished` hook writes is read in the file the macro is written in: a statement of its expansion, the only one
+# in the body it is put in, names a type the file imports (hosted resolves it with that file's imports), whether the macro
+# is written in the file's module or in a class.
+import pipeline_hook_finished_import_lib::{Helper}
+
+macro finished
+  puts Helper.message
+end
+
+class Holder
+  macro finished
+    puts Helper.message
+  end
+end
+
+puts "main"

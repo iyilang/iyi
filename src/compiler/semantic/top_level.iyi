@@ -3800,6 +3800,8 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted TopLevelVisitor#finished_hooks: each `macro finished` the declarations pass read, with the type it was
   # written in, in the order read. Expanded once every file is declared (declare_finished_hooks).
   getter finished_macros : Array(FinishedMacro) = [] of FinishedMacro
+  # How many of those have been expanded: an expansion may write a `macro finished` of its own, which is read after them.
+  property finished_done : Int32 = 0
   # Hosted Program#finished_hooks: what those macros wrote, which the later passes visit after the program's own
   # code (the program lowers them after its top-level code).
   getter finished_expansions : Array(FinishedExpansion) = [] of FinishedExpansion
@@ -6603,14 +6605,22 @@ pub class TopLevelVisitor < Visitor
   # Hosted lookup_annotation (semantic_visitor.cr 2297-2311), asked of every annotation written before a declaration that
   # takes them (process_annotations): one that names no type, or a type that is no annotation, is an error, and the
   # declaration is not read past it.
-  def check_pending_annotations : Nil
+  #
+  # *effect_allowed* is false for the declarations hosted refuses `@[Effect]` on (everything but a def: top_level_visitor.cr
+  # 71, 237, 665, 907, 1481, 1522, 1568, 1593, 2346, 2591).
+  def check_pending_annotations(effect_allowed : Bool = true) : Nil
     @pending_annotations.each do |ann|
       kind = lookup_annotation_type(ann.path)
       unless kind.is_a?(AnnotationType)
         raise("#{ann.path} is not an annotation, it's a #{kind.type_desc}")
       end
+      refuse_effect_annotation if !effect_allowed && kind.object_id == @program.types["Effect"].object_id
     end
     nil
+  end
+
+  def refuse_effect_annotation : Nil
+    raise("@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)")
   end
 
   def process_class_annotations(type : Type, annotations : Array(Annotation)) : Nil
@@ -6619,6 +6629,7 @@ pub class TopLevelVisitor < Visitor
       unless annotation_type.is_a?(AnnotationType)
         raise("#{ann.path} is not an annotation")
       end
+      refuse_effect_annotation if annotation_type.object_id == @program.types["Effect"].object_id
       type.add_annotation(annotation_type.as(AnnotationType), ann)
       if annotation_type.object_id == @program.types["Share"].object_id
         # A claim, kept for a module that says it handles what the compiler does not check
@@ -6675,7 +6686,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : ModuleDef) : Bool
-    check_pending_annotations
+    check_pending_annotations(false)
     scope, name, existing = lookup_type_def(node, node.name)
 
     type : ModuleType
@@ -6744,7 +6755,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : TraitDef) : Bool
-    check_pending_annotations
+    check_pending_annotations(false)
     scope, name, existing = lookup_type_def(node, node.name)
 
     type : TraitType
@@ -6829,7 +6840,7 @@ pub class TopLevelVisitor < Visitor
   # without it, a generic target is refused. A second impl is refused before the body is
   # declared, and the answers to the trait's associated types are checked after it.
   def visit(node : ImplDef) : Bool
-    check_pending_annotations
+    check_pending_annotations(false)
     trait_type = @program.lookup_type_node(node.trait, @current_type)
     trait_label = impl_type_label(trait_type)
     unless trait_type.trait?
@@ -8256,7 +8267,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : EnumDef) : Bool
-    check_pending_annotations
+    check_pending_annotations(false)
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)
@@ -8554,7 +8565,7 @@ pub class TopLevelVisitor < Visitor
   # Hosted visit(AnnotationDef): `annotation Tag` makes an annotation type in its scope; one already there
   # (a compiler annotation, a reopening) is kept.
   def visit(node : AnnotationDef) : Bool
-    check_pending_annotations
+    check_pending_annotations(false)
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)
     if found = existing
@@ -8751,7 +8762,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Alias) : Bool
-    check_pending_annotations
+    check_pending_annotations(false)
     scope, name, existing = lookup_type_def(node, node.name)
 
     if ex = existing
@@ -9008,7 +9019,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Assign) : Bool
-    check_pending_annotations if node.target.is_a?(InstanceVar) || node.target.is_a?(ClassVar) || node.target.is_a?(Path)
+    check_pending_annotations(!node.target.is_a?(Path)) if node.target.is_a?(InstanceVar) || node.target.is_a?(ClassVar) || node.target.is_a?(Path)
     if node.target.is_a?(InstanceVar)
       if @current_type.is_a?(SemanticProgram)
         raise("can't use instance variables at the top level")
@@ -9272,7 +9283,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Macro) : Bool
-    check_pending_annotations
+    check_pending_annotations(false)
     if node.name == "inherited" || node.name == "included" || node.name == "extended" || node.name == "method_added" || node.name == "finished"
       if @expanding_derive > 0
         raise("`macro #{node.name}` is not available to a derive: a hook runs after the derive, against the whole program, and a derive may only read the declaration it is attached to and what that declaration's types implement — see SPEC.md II.4")
@@ -10095,9 +10106,9 @@ end
 # code. The expansions are kept in order (Program#finished_hooks) for the later passes, which visit them after the
 # program's own code. Its names resolve with the imports of the file the macro is written in.
 pub def declare_finished_hooks(prog : SemanticProgram) : Nil
-  macros = prog.finished_macros.dup
-  prog.finished_macros.clear
-  macros.each do |found|
+  while prog.finished_done < prog.finished_macros.size
+    found = prog.finished_macros[prog.finished_done]
+    prog.finished_done = prog.finished_done + 1
     file = ""
     if loc = found.a_macro.location
       file = loc.filename

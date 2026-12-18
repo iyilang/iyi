@@ -1,0 +1,30 @@
+# A `finished` hook that writes another one (hosted top_level_visitor.cr process_finished_hooks iterates the live list):
+# the macros an expansion writes are read after the ones before them, so the nested hooks run too, in that order, after the
+# program's own code.
+macro finished
+  puts "top finished"
+
+  class Written
+    macro finished
+      puts "written finished"
+    end
+  end
+
+  macro finished
+    puts "nested top finished"
+  end
+end
+
+class Outer
+  macro finished
+    puts "outer finished"
+
+    class Inner
+      macro finished
+        puts "inner finished"
+      end
+    end
+  end
+end
+
+puts "main"

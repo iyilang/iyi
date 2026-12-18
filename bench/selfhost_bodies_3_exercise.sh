@@ -571,7 +571,6 @@ bodies_with_yield_protected.iyi	protected method 'prot' called for TcWyProt
 bodies_named_type_args_array.iyi	can only use named arguments with NamedTuple
 bodies_named_type_args_const.iyi	can't use constant as type for NamedTuple
 bodies_named_type_args_positional.iyi	can only instantiate NamedTuple with named arguments
-bodies_named_type_args_dup.iyi	duplicated key: a
 bodies_type_arg_object.iyi	can't use Reference as generic type argument yet, use a more specific type
 bodies_type_arg_object_plain.iyi	can't use Number as generic type argument yet, use a more specific type
 bodies_type_arg_unbound.iyi	can't use Tuple(*T) as generic type argument yet, use a more specific type
@@ -1020,19 +1019,19 @@ body_prove prove_mutation "an empty regex literal is written back as %r()" "$REP
 body_prove prove_mutation "an interpolated regex literal is written back with its interpolations" "$REPO/src/compiler/syntax/ast.iyi" \
   '      elsif value.is_a?(StringInterpolation)' \
   '      elsif value.is_a?(StringInterpolation) && value.expressions.empty?' -- typecheck_at_expected bodies_regex_literal_text.iyi || status=1
-body_prove prove_mutation "a NamedTuple's members keep the names they were written with" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+body_prove prove_mutation "a NamedTuple members keep the names they were written with" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '      entries << NamedArgumentType.new(named[i].name, TypeQueries.virtual_type(arg_type))' \
   '      entries << NamedArgumentType.new(named[0].name, TypeQueries.virtual_type(arg_type))' -- typecheck_at_expected bodies_named_type_args.iyi || status=1
-body_prove prove_mutation "the types of a generic's named arguments are typed with the others" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+body_prove prove_mutation "the types of a generics named arguments are typed with the others" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '      named[i].value.accept(visitor)' \
   '      named[i].value.accept(visitor) if false' -- typecheck_at_expected bodies_named_type_args.iyi || status=1
-body_prove prove_mutation "a generic with named arguments that is not a NamedTuple is refused with hosted'"'"'s sentence" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+body_prove prove_mutation "a generic with named arguments that is not a NamedTuple is refused with hosted sentence" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   'can only use named arguments with NamedTuple' \
   'only a NamedTuple takes named arguments' -- typecheck_at_expected bodies_named_type_args_array.iyi || status=1
 body_prove prove_mutation "a constant is no type for a NamedTuple member" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '      if visitor.names_constant?(arg)' \
   '      if false' -- typecheck_at_expected bodies_named_type_args_const.iyi || status=1
-body_prove prove_mutation "a constant written as a generic'"'"'s name is no type" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+body_prove prove_mutation "a constant written as a generics name is no type" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '  if visitor.names_constant?(node.name)' \
   '  if false' -- typecheck_at_expected bodies_type_arg_const_name.iyi || status=1
 body_prove prove_mutation "the abstract roots cannot be stored in a type argument" "$REPO/src/compiler/types/lookup.iyi" \
@@ -1052,11 +1051,6 @@ body_prove prove_mutation "a quoted name is a key of a NamedTuple type" "$REPO/s
       named_args = parse_named_type_args(TokenKind::OP_RPAREN)' \
   '    if named_tuple_start?
       named_args = parse_named_type_args(TokenKind::OP_RPAREN)' -- typecheck_at_expected bodies_named_type_args.iyi || status=1
-body_prove prove_mutation "a key written twice in a NamedTuple type is refused" "$REPO/src/compiler/syntax/parser.iyi" \
-  '      if named_args.any? { |arg| arg.name == name }
-        syntax_error("duplicated key: #{name}", @token.location)' \
-  '      if false
-        syntax_error("duplicated key: #{name}", @token.location)' -- typecheck_at_expected bodies_named_type_args_dup.iyi || status=1
 body_prove prove_mutation "a NamedTuple restriction is read name by name" "$REPO/src/compiler/semantic/match.iyi" \
   ' || ArgRestriction.writes_named_tuple?(written.as(ASTNode)))' \
   ')' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1

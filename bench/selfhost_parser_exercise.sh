@@ -1254,6 +1254,8 @@ refusal_text_sources=(
   'x = {} of String, (a + b) => Int32'
   'x = {} of String, self.name => Int32'
   'x = {} of String, ::Foo.new => Int32'
+  'x = [] of NamedTuple(a: Int32, a: String)'
+  'x = [] of NamedTuple("": Int32)'
 )
 refusal_texts=(
   "a space is mandatory between ':' and return type"
@@ -1266,6 +1268,8 @@ refusal_texts=(
   "expecting token '=>', not ','"
   "expecting token '=>', not ','"
   "expecting token '=>', not ','"
+  "duplicated key: a"
+  "named argument cannot have an empty name"
 )
 for i in "${!refusal_text_sources[@]}"; do
   bad="${refusal_text_sources[$i]}"
@@ -2520,6 +2524,14 @@ run_proof_in "mutation 83: a type list's line does not break after a bar" "$PARS
   '      line_may_break = comma || bar' '      line_may_break = comma'
 run_proof_in "mutation 84: a string inside a type list's bracket ends the look" "$PARSER" \
   '        result = false unless depth > 0 && delimited_literal_ahead?' '        result = false'
+prove_mutation "mutation 85: a key written twice in a NamedTuple type is accepted" "$PARSER" \
+  $'      if named_args.any? { |arg| arg.name == name }\n        syntax_error("duplicated key: #{name}", @token.location)' \
+  $'      if false\n        syntax_error("duplicated key: #{name}", @token.location)' \
+  -- refusal_text_hold || status=1
+prove_mutation "mutation 86: a NamedTuple type key may be empty" "$PARSER" \
+  $'      if name.empty?\n        syntax_error("named argument cannot have an empty name", name_location)' \
+  $'      if false\n        syntax_error("named argument cannot have an empty name", name_location)' \
+  -- refusal_text_hold || status=1
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

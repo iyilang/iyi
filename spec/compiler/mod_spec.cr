@@ -24,10 +24,34 @@ describe Iyi::Mod::ModFile do
       MOD
 
     parsed.path.should eq "github.com/user/app"
+    parsed.kind.should eq "package"
     parsed.requirements.map(&.to_s).should eq [
       "require github.com/user/lib v1.2.0",
       "require gitlab.com/other/dep-two v0.3.1",
     ]
+  end
+
+  it "reads package and application kinds" do
+    manifest("module a/b\nkind package\n").kind.should eq "package"
+    manifest("module a/b\nkind application\nrequire c/d v1.0.0\n").kind.should eq "application"
+  end
+
+  it "refuses invalid, repeated or misplaced kinds" do
+    ["kind", "kind library", "kind package extra"].each do |line|
+      expect_raises(Iyi::Mod::ModError, /test\.mod:2.*`kind`/) { manifest "module a/b\n#{line}" }
+    end
+    expect_raises(Iyi::Mod::ModError, /at most once/) { manifest "module a/b\nkind package\nkind application" }
+    expect_raises(Iyi::Mod::ModError, /follows `module`/) { manifest "kind application\nmodule a/b" }
+    expect_raises(Iyi::Mod::ModError, /precedes `require`/) { manifest "module a/b\nrequire c/d v1.0.0\nkind application" }
+  end
+
+  it "keeps kind through requirement additions, updates and removals" do
+    original = "module a/b\nkind application\nrequire c/d v1.0.0\n"
+    updated = Iyi::Mod::ModFile.with_requirement(original, "c/d", version("1.1.0"))
+    updated = Iyi::Mod::ModFile.with_requirement(updated, "e/f", version("0.1.0"))
+    updated = Iyi::Mod::ModFile.without_requirement(updated, "c/d")
+    updated.should eq "module a/b\nkind application\nrequire e/f v0.1.0\n"
+    manifest(updated).kind.should eq "application"
   end
 
   it "refuses a manifest with no module line" do

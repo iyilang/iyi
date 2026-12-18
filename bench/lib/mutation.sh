@@ -18,6 +18,15 @@
 #   - MUTATION_SKIP=1 in the environment -> no file is touched, prints
 #     "    NOT RUN (MUTATION_SKIP=1, ...): <label>", returns 1. A gate run that
 #     way shows its fixtures quickly and always ends red.
+#   - MUTATION_PART=K/N in the environment -> only the proofs whose label the
+#     checksum deals to part K of N are made; the others print
+#     "    part K/N leaves: <label>" and return 0, with no file touched.
+#     mutation_leaves <label> answers it for a gate that does work before a
+#     proof (a clean baseline) and would skip that too.
+#     The part of a proof is a function of its label alone, never of the order
+#     the gate reaches it or of what ran before, so the N parts of one gate
+#     make every proof once between them whatever each part's other checks
+#     meet. A gate split this way is one script run N times, once per part.
 #
 # The check runs as a background job in its own process group. The file is
 # restored, and the copy aside removed, through traps on EXIT, INT and TERM,
@@ -81,6 +90,19 @@ _prove_mutation_arm() {
   trap '_prove_mutation_signal 143' TERM
 }
 
+# mutation_leaves <label>: 0 when MUTATION_PART is set and deals <label> to another part, 1 otherwise.
+mutation_leaves() {
+  [ -n "${MUTATION_PART:-}" ] || return 1
+  local part="${MUTATION_PART%/*}" parts="${MUTATION_PART#*/}" dealt
+  case "$part$parts" in "" | *[!0-9]*) echo "mutation_leaves: MUTATION_PART=$MUTATION_PART: want K/N, such as 2/3" >&2; exit 2 ;; esac
+  if [ "$part" -lt 1 ] || [ "$part" -gt "$parts" ] || [ "$MUTATION_PART" != "$part/$parts" ]; then
+    echo "mutation_leaves: MUTATION_PART=$MUTATION_PART: want K/N with K from 1 to N" >&2
+    exit 2
+  fi
+  dealt="$(printf '%s' "$1" | cksum)"
+  [ $((${dealt%% *} % parts + 1)) -ne "$part" ]
+}
+
 # _prove_mutation_run <all|first> <label> <file> <old> <new> -- <check...>
 _prove_mutation_run() {
   local mode="$1" label="$2" file="$3" old="$4" new="$5"
@@ -93,6 +115,11 @@ _prove_mutation_run() {
   if [ "$#" -eq 0 ]; then
     echo "prove_mutation: no check command given ($label)" >&2
     exit 2
+  fi
+
+  if mutation_leaves "$label"; then
+    echo "    part $MUTATION_PART leaves: $label"
+    return 0
   fi
 
   # MUTATION_SKIP=1 is for a quick look at a gate's fixtures while working: no mutation is applied, and each proof

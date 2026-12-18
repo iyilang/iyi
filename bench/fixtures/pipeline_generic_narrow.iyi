@@ -1,4 +1,4 @@
-# Calls on a value narrowed to a generic class under the iyi prelude (bench/selfhost_pipeline_exercise.sh, 4k).
+# Calls on a value narrowed to a generic class under the iyi prelude (bench/lib/selfhost_pipeline.sh, 4k).
 # `o.is_a?(GB)`, `o.as?(GB)` and `when GB` on a Base+ type the value GB itself (hosted type_intersect.cr 196:
 # GB.virtual_type), and a call on it is looked up over GB#including_types (call.cr lookup_matches_in(GenericType)): it
 # dispatches over GB(Int32), GD(String) and the rest, so `name`, `extra` and `.class` print the object's own, not GB(T)'s.

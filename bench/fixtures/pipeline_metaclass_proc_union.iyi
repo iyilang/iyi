@@ -4,7 +4,7 @@
 # passes no self (codegen/types.cr passed_as_self?) while a generic instance's passes its id. A proc declared
 # `Proc(Int32, Nil)` returns its `Proc(Int32, Int32)` value as it is (upcast_distinct(GenericClassInstanceType), a
 # pointer cast), and `@type`'s name prints a union's virtual member devirtualized (`Mod`, not `Mod+`).
-# bench/selfhost_pipeline_exercise.sh (4i-d) requires the output hosted's build prints.
+# bench/lib/selfhost_pipeline.sh (4i-d) requires the output hosted's build prints.
 class A
   def self.make : Int32
     1

@@ -1,6 +1,6 @@
 # Two files' private defs of one name and one parameter list, each called with its default: hosted keys each file's
 # def by the def itself, so each file's default form forwards to its own def (`say(3)` here adds `k = 1`, `say(n)` in
-# the other file measures `k = "xx"`). Both compilers print 33, 34 and 12 (bench/selfhost_pipeline_exercise.sh).
+# the other file measures `k = "xx"`). Both compilers print 33, 34 and 12 (bench/lib/selfhost_pipeline.sh).
 require "./pipeline_private_default_file/other"
 
 private def say(n : Int32, k = 1) : Int32

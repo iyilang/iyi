@@ -4,7 +4,7 @@
 # (MetaclassType#initialize), in a union and as a type argument. A named tuple key that is not a plain name is quoted
 # (Symbol.quote_for_named_argument). A def found on a virtual metaclass is named `*TnA+^Object::==` in the module. A
 # union of a virtual type in a type argument prints it devirtualized (`Array(TnK | Nil)`).
-# bench/selfhost_pipeline_exercise.sh requires the output hosted's build prints.
+# bench/lib/selfhost_pipeline.sh requires the output hosted's build prints.
 module TnMod
 end
 

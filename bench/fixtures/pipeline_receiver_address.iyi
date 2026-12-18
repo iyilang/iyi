@@ -3,7 +3,7 @@
 # block call whose value is its yield (through `return`, `next` too), or through a getter dispatched over a union of
 # owners (one of them included from a module), changes the field, as hosted does: hosted carries a struct value as the
 # address it lives at, its Expressions, If, Cast, Yield and phis pass that address through, and an assignment leaves
-# its value's (codegen_assign), so the receiver is the field (bench/selfhost_pipeline_exercise.sh). A copy stays a
+# its value's (codegen_assign), so the receiver is the field (bench/lib/selfhost_pipeline.sh). A copy stays a
 # copy: an assigned local, a getter whose body is not the bare field, an array element, an argument, an `||`
 # temporary and an upcast.
 abstract struct SB

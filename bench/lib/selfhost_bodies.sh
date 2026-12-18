@@ -83,6 +83,10 @@ body_prove() {
   local prover="$1"
   shift
   local original=("$@")
+  if mutation_leaves "${original[0]}"; then
+    echo "    part $MUTATION_PART leaves: ${original[0]}"
+    return 0
+  fi
   if [ "${MUTATION_SKIP:-0}" = 1 ]; then
     "$prover" "${original[@]}"
     return $?

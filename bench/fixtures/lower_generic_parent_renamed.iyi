@@ -2,7 +2,7 @@
 # `class Two(A, B) < Cell(B)`): the `new` the subclass is given from Cell's initialize reads `value : T` in the
 # subclass, where `T` is the parameter Cell was written with (`U`, `B`) and is solved in the subclass's instance
 # (hosted path_lookup.cr 70-93): Int32 for Ren(Int32) and Two(String, Int32). Exit 7 + 11 = 18
-# (bench/selfhost_pipeline_exercise.sh, section 4l).
+# (bench/lib/selfhost_pipeline.sh, section 4l).
 lib LibC
   fun exit(status : Int32) : NoReturn
 end

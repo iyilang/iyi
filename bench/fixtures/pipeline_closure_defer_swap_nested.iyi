@@ -1,0 +1,23 @@
+# A `defer` in the cleanup of another reads the variable the outer cleanup writes after an array literal or through a
+# block: the inner cleanup runs before the outer one ends, so it does not read the flow after the outer `defer`, which
+# hosted types without those writes. The program builds and prints as hosted's does.
+def array_write
+  v = "s"
+  defer begin
+    defer puts v.to_s
+    v = [1]
+  end
+  [1].each { |_i| v = 2 }
+end
+
+def block_write
+  v = 2.5
+  defer begin
+    defer puts typeof(v)
+    [1].each { |_i| v = nil }
+  end
+  [1].each { |_i| v = 'c' }
+end
+
+array_write
+block_write

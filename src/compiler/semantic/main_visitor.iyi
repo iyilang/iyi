@@ -935,8 +935,9 @@ pub class MainVisitor < TypeNodeHost
   # The handler whose cleanup is being typed.
   property cleanup_handler : ExceptionHandler? = nil
   property while_depth : Int32 = 0
-  # The handlers whose body is being typed, innermost last: a read in the body of the handler that lost a write is not a
-  # read of the flow after its `defer` (the body is the rest of the scope, typed before the cleanup).
+  # The handlers whose body or cleanup is being typed, innermost last: a read in the body or the cleanup of the handler
+  # that lost a write is not a read of the flow after its `defer` (the body is the rest of the scope, typed before the
+  # cleanup, and a `defer` in the cleanup runs before it ends).
   property open_handlers : Array(ExceptionHandler) = [] of ExceptionHandler
   # The branches of the `if`s being typed in this def, innermost last (RebindFrame).
   property rebind_frames : Array(RebindFrame) = [] of RebindFrame
@@ -4570,7 +4571,6 @@ pub class MainVisitor < TypeNodeHost
     @handler_vars << handler_vars
     @open_handlers << node
     node.body.accept(self)
-    @open_handlers.pop
     after_body = @vars.dup
     body_unreachable = @unreachable
     @handler_vars.pop
@@ -4625,6 +4625,7 @@ pub class MainVisitor < TypeNodeHost
       end
       @unreachable = body_unreachable || cleanup_unreachable
     end
+    @open_handlers.pop
     if type = child_type(node.body)
       # Hosted ExceptionHandler#map_type (semantic/bindings.cr:442-450): an ensure that never returns makes the
       # handler NoReturn whatever its body's type.

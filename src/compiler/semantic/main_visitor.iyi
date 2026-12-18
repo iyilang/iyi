@@ -172,8 +172,11 @@ pub class BlockFlow
   getter entry : Hash(String, Type)
   getter delta : Hash(String, Type)
   getter yield_entry : Array(Type?)?
+  # The union of every value the block assigns each outer local, as typed (BlockWrites), which the handler a `defer`
+  # stands in records (MainVisitor#handler_block_write).
+  getter writes : Hash(String, Type)
 
-  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type), @yield_entry : Array(Type?)? = nil)
+  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type), @yield_entry : Array(Type?)? = nil, @writes : Hash(String, Type) = Hash(String, Type).new)
   end
 end
 
@@ -304,12 +307,44 @@ pub class BlockNames < Visitor
   end
 end
 
+# The union of the types every assignment in a block's body gave each local it writes, in the order typed last (hosted
+# binds every assignment of a block into the handler variables of the `defer` it stands in, not only the type the block
+# ends with). Not the procs, defs and types written in it.
+pub class BlockWrites < Visitor
+  getter types : Hash(String, Type)
+
+  def initialize(@visitor : MainVisitor)
+    @types = Hash(String, Type).new
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef) || node.is_a?(ProcLiteral)
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Assign) && (target = node.as(Assign).target).is_a?(Var)
+      if type = @visitor.type_of?(target)
+        name = target.as(Var).name
+        if held = @types[name]?
+          @types[name] = @visitor.program.type_merge(held, type)
+        else
+          @types[name] = type
+        end
+      end
+    end
+    true
+  end
+end
+
 # The locals a statement declares with a value (`c : T = v`) and the locals it writes (an assignment, an operator
 # assignment, a multiple assignment, an `out` argument), its blocks, procs and macro expansions included, not the
 # defs and types written in it. visit(Expressions) reads them to find a declaration a later write can widen.
 pub class DeclaredWrites < Visitor
   getter declared : Array(String) = [] of String
   getter written : Set(String) = Set(String).new
+  # A declaration with a value a macro's write widened in an earlier typing (ClosuredHints#declared).
+  getter unforeseen : Bool = false
 
   def visit_any(node : ASTNode) : Bool
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
@@ -318,7 +353,12 @@ pub class DeclaredWrites < Visitor
       return false
     elsif node.is_a?(TypeDeclaration)
       decl = node.as(TypeDeclaration)
-      @declared << decl.var.as(Var).name if decl.var.is_a?(Var) && decl.value
+      if decl.var.is_a?(Var) && decl.value
+        @declared << decl.var.as(Var).name
+        if key = ClosuredHints.key(decl.var, decl.var.as(Var).name)
+          @unforeseen = true if ClosuredHints.active.declared.has_key?(key)
+        end
+      end
     elsif node.is_a?(Assign)
       add_target(node.as(Assign).target)
     elsif node.is_a?(OpAssign)
@@ -688,6 +728,9 @@ end
 # and not the file. A node with no type is never printed as typed, so it never
 # counts as matched.
 pub class MainVisitor < TypeNodeHost
+  # The passes a statement list settles its declared locals in before more of them (declared_settle_limit).
+  SETTLE_PASSES = 32
+
   property program : SemanticProgram
   property current_type : ModuleType
   property scope : Type?
@@ -795,6 +838,30 @@ pub class MainVisitor < TypeNodeHost
   # Every instantiation whose body typing started with all its parameters typed,
   # in order (see TypedInstance). Shared with a fun body's visitor.
   property typed_instances : Array(TypedInstance)
+  # The written defs (Def#origin) typed for more than one argument list, for the instances typed so far: kept for the
+  # closure analysis of every lowered def, which asks again and again over an unchanged list.
+  @shared_origins : Set(UInt64)? = nil
+  @shared_origins_size : Int32 = -1
+  @shared_origins_last : UInt64 = 0_u64
+
+  def shared_def_origins : Set(UInt64)
+    last = @typed_instances.empty? ? 0_u64 : @typed_instances[@typed_instances.size - 1].object_id
+    if held = @shared_origins
+      return held if @shared_origins_size == @typed_instances.size && @shared_origins_last == last
+    end
+    shared = Set(UInt64).new
+    seen = Set(UInt64).new
+    @typed_instances.each do |instance|
+      origin = (instance.definition.origin || instance.definition).node_id
+      shared.add(origin) if seen.includes?(origin)
+      seen.add(origin)
+    end
+    @shared_origins = shared
+    @shared_origins_size = @typed_instances.size
+    @shared_origins_last = last
+    shared
+  end
+
   # The ancestor each `super` call looked its target up in, and the owner hosted gives each def instance a `super`
   # reached (that ancestor, call.cr:1697). Shared with a fun body's visitor.
   property super_lookups : NodeMap(Type) = NodeMap(Type).new
@@ -855,6 +922,10 @@ pub class MainVisitor < TypeNodeHost
   # Assignment types visible from each enclosing handler's ensure.
   property handler_vars : Array(Hash(String, Type)) = [] of Hash(String, Type)
   property handler_writes : Array(Set(String)) = [] of Set(String)
+  # The flow of the variables at the first construct a cleanup being typed replaces its flow with, by the cleanup's
+  # writes set (CleanupSwap).
+  property cleanup_swaps : Hash(UInt64, CleanupSwap) = Hash(UInt64, CleanupSwap).new
+  property tail_handlers : Hash(UInt64, Set(UInt64)) = Hash(UInt64, Set(UInt64)).new
   # The branches of the `if`s being typed in this def, innermost last (RebindFrame).
   property rebind_frames : Array(RebindFrame) = [] of RebindFrame
   property handler_inside_ensure : Bool = false
@@ -863,6 +934,86 @@ pub class MainVisitor < TypeNodeHost
 
   def handler_defer_exit(node : ASTNode, keyword : String) : Bool
     refuse(node, "`#{keyword}` can't leave a `defer`\n\nA `defer` runs while its scope is already being left, by a return, by `!`, or by a panic, so its cleanup has no answer of its own to give and nowhere to jump to. Let it run to its end, and answer from the scope. See SPEC.md III.1.4.")
+  end
+
+  # Hosted types a `defer` cleanup on the handler's own variables hash and carries what the cleanup wrote into the flow
+  # after the handler from that hash. An `if` (and so a `case`, `&&`, `||`, a ternary), a `while` and a `typeof` (and so
+  # an array or hash literal with elements and no `of`, whose expansion types its element type with one) put another hash
+  # in its place, and the writes that follow them are lost to the flow after the handler. The first one of the cleanup
+  # notes the flow here; the writes of the cleanup that follow it are what hosted drops (see `hosted_drops_cleanup_write`).
+  def note_cleanup_swap : Nil
+    writes = @handler_writes.last?
+    return if writes.nil?
+    swap = @cleanup_swaps[writes.object_id]?
+    return if swap.nil? || swap.vars
+    swap.vars = @vars.dup
+    held = Set(String).new
+    writes.each { |name| held.add(name) }
+    swap.writes = held
+    nil
+  end
+
+  # The `defer` handlers nothing follows in the def being typed: the def body's last expression, the branches of an `if`
+  # there and the body of a handler there, and so on. The flow after such a handler is the end of the def, which nothing
+  # reads. A handler in a block, a loop or a proc body is not one of these.
+  def tail_handler?(node : ExceptionHandler) : Bool
+    definition = @current_def
+    return false if definition.nil?
+    key = definition.as(Def).object_id
+    tails = @tail_handlers[key]?
+    if tails.nil?
+      tails = Set(UInt64).new
+      collect_tail_handlers(definition.as(Def).body, tails)
+      @tail_handlers[key] = tails
+    end
+    tails.includes?(node.node_id)
+  end
+
+  def collect_tail_handlers(node : ASTNode, into : Set(UInt64)) : Nil
+    if node.is_a?(Expressions)
+      last = node.as(Expressions).expressions.last?
+      collect_tail_handlers(last.as(ASTNode), into) if last
+    elsif node.is_a?(If)
+      collect_tail_handlers(node.as(If).then, into)
+      collect_tail_handlers(node.as(If).else, into)
+    elsif node.is_a?(ExceptionHandler)
+      into.add(node.node_id)
+      collect_tail_handlers(node.as(ExceptionHandler).body, into)
+    end
+    nil
+  end
+
+  # A write a cleanup made to a variable of the scope after the first of those constructs: hosted's flow after the
+  # `defer` holds the variable as it was at that construct (or as the body left it when the cleanup had not written it
+  # yet), the port's the cleanup's last write. They differ in the type, so the program is refused by name.
+  def hosted_drops_cleanup_write(node : ASTNode, swap : CleanupSwap, writes : Set(String), before_body : Hash(String, Type), after_body : Hash(String, Type), after_cleanup : Hash(String, Type)) : Nil
+    held = swap.vars
+    swapped = swap.writes
+    return if held.nil? || swapped.nil?
+    writes.each do |name|
+      next unless before_body.has_key?(name)
+      actual = after_cleanup[name]?
+      expected = swapped.includes?(name) ? held[name]? : after_body[name]?
+      next if actual.nil? || expected.nil? || expected == actual
+      refuse(node, "variable '#{name}' is written in a defer cleanup after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: it holds #{expected.full_name} there, the port #{actual.full_name}")
+      return nil
+    end
+    nil
+  end
+
+  # A block a cleanup runs writes a variable of the scope: hosted binds that write to the handlers the cleanup stands in,
+  # and the flow after the `defer` keeps the variable of the body, so a type only the block wrote is a type that flow does
+  # not hold (`v = 2.5; [1].each { defer [2].each { v = nil } }; puts typeof(v)` prints Float64, the variable holds a Nil).
+  # The port types the flow as hosted does and reads that Nil as the Float64 hosted does, or traps where hosted faults.
+  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : Hash(String, Type), after_body : Hash(String, Type)) : Nil
+    swap.block_writes.each do |name, type|
+      next unless before_body.has_key?(name)
+      flow = after_body[name]?
+      next if flow.nil? || @program.type_merge(flow, type) == flow
+      refuse(node, "variable '#{name}' is written by a block a defer cleanup runs, as #{type.full_name}, which hosted leaves out of the flow after the `defer`: it holds #{flow.full_name} there, so a read of it there is a misread")
+      return nil
+    end
+    nil
   end
 
   def handler_assign(name : String, type : Type) : Nil
@@ -953,6 +1104,10 @@ pub class MainVisitor < TypeNodeHost
   # statement list from which a later write can widen one of its declarations (declared_settle_index, -1 for none).
   getter declared_log : Array(DeclaredLocal)
   getter declared_settle_from : NodeMap(Int32)
+  # The passes a list may settle in: SETTLE_PASSES, and one more for each local it declares with a value, since a pass
+  # widens at least one of them (a chain of declared locals each widened by the next one's write takes a pass per link,
+  # where hosted binds them all at once).
+  getter declared_settle_limit : NodeMap(Int32) = NodeMap(Int32).new
   # The same for the first statement holding a read or assignment the closured hints name (closured_settle_index).
   getter closured_settle_from : NodeMap(Int32) = NodeMap(Int32).new
   property def_nil_resets : NodeMap(Set(String))
@@ -3286,6 +3441,13 @@ pub class MainVisitor < TypeNodeHost
     hints = ClosuredHints.active
     return nil if hints.empty?
     if key = ClosuredHints.key(node, node.name)
+      # A read inside a `defer` cleanup's proc is hinted by its own key, the scope's inline copy of the cleanup by the
+      # plain one (ClosuredHints.cleanup_key).
+      if (literal = @literal_def) && literal.iyi_defer?
+        if found = hints.read_type(ClosuredHints.cleanup_key(key), flow, @program)
+          return found
+        end
+      end
       return hints.read_type(key, flow, @program)
     end
     nil
@@ -4237,7 +4399,7 @@ pub class MainVisitor < TypeNodeHost
         # A pass that settled but took an instance its clone was last typed for with another entry of its block's flow
         # (held_variant) left the clone that typing's node types: it is typed again, each call typing a clone of its own.
         retype_stale = !widened && !closured_widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark
-        if ((widened || closured_widened) && !settled_refusal && pass.passes < 32) || retype_stale
+        if ((widened || closured_widened) && !settled_refusal && pass.passes < (@declared_settle_limit[node]? || SETTLE_PASSES)) || retype_stale
           # The pass is thrown away with what it added to storage, returns, breaks and nexts. The instances it typed
           # are kept, so a callee is typed once: the next pass's call reuses one typed with a block when the block's
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
@@ -4281,9 +4443,9 @@ pub class MainVisitor < TypeNodeHost
           @speculation.settle_keys.clear
         end
         if widened && !settled_refusal
-          refuse(widened.node, "the types of the locals declared from here did not settle after 32 passes")
+          refuse(widened.node, "the types of the locals declared from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
         elsif closured_widened
-          refuse(node, "the types of the mutably closured locals read from here did not settle after 32 passes")
+          refuse(node, "the types of the mutably closured locals read from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
         elsif @speculation.depth == 0
           if !@total && @refusals.size > pass.refusal_mark
             reason = @refusals[pass.refusal_mark].reason
@@ -4305,7 +4467,26 @@ pub class MainVisitor < TypeNodeHost
         unforeseen_to = settled.log_mark
       end
       if unforeseen = declared_widened(log_mark, unforeseen_to)
-        refuse(unforeseen.node, "local '#{unforeseen.node.as(TypeDeclaration).var.as(Var).name}' is read as #{unforeseen.flow.as(Type).full_name} before a write the port met only while typing widens it to #{unforeseen.assigned.as(Type).full_name} (hosted types the reads its declaration reaches with every value written to it), not ported")
+        # The next typing settles the statements from this declaration (declared_settle_index), as for a write the
+        # list's text shows; a declaration it already settled from, widened still, stays refused.
+        unforeseen_var = unforeseen.node.as(TypeDeclaration).var.as(Var)
+        noted = false
+        if key = ClosuredHints.key(unforeseen_var, unforeseen_var.name)
+          unless ClosuredHints.active.declared.has_key?(key)
+            ClosuredHints.found.declared[key] = true
+            noted = true
+          end
+        end
+        message = "local '#{unforeseen_var.name}' is read as #{unforeseen.flow.as(Type).full_name} before a write the port met only while typing widens it to #{unforeseen.assigned.as(Type).full_name} (hosted types the reads its declaration reaches with every value written to it), not ported"
+        if noted && ClosuredHints.retries? && @speculation.depth == 0 && @dead_depth == 0
+          # Not raised: the program is typed again with this declaration settled (Compiler#compile), and the
+          # first typing's refusal is what stands only when that does not help.
+          record_refusal(unforeseen.node, message)
+          @deferred_refusal = message if @deferred_refusal.nil?
+          @untyped_reasons[unforeseen.node] = message
+        else
+          refuse(unforeseen.node, message)
+        end
       end
       if dead_here
         @dead_depth = @dead_depth - 1
@@ -4352,16 +4533,19 @@ pub class MainVisitor < TypeNodeHost
       return cached
     end
     found = -1
+    declared = 0
     written = Set(String).new
     j = node.expressions.size - 1
     while j >= 0
       scan = DeclaredWrites.new
       node.expressions[j].accept(scan)
+      declared += scan.declared.size
       scan.written.each { |name| written.add(name) }
-      found = j if scan.declared.any? { |name| written.includes?(name) }
+      found = j if scan.unforeseen || scan.declared.any? { |name| written.includes?(name) }
       j = j - 1
     end
     @declared_settle_from[node] = found
+    @declared_settle_limit[node] = SETTLE_PASSES + declared
     found
   end
 
@@ -4462,6 +4646,8 @@ pub class MainVisitor < TypeNodeHost
       @vars = handler_vars
       writes = Set(String).new
       @handler_writes << writes
+      swap = CleanupSwap.new
+      @cleanup_swaps[writes.object_id] = swap
       @unreachable = false
       old_handler_inside_ensure = @handler_inside_ensure
       old_handler_inside_defer = @handler_inside_defer
@@ -4475,8 +4661,13 @@ pub class MainVisitor < TypeNodeHost
       @handler_direct_exit = old_handler_direct_exit
       cleanup_unreachable = @unreachable
       @handler_writes.pop
+      @cleanup_swaps.delete(writes.object_id)
       after_cleanup = @vars
       @vars = after_body
+      unless tail_handler?(node)
+        hosted_drops_cleanup_write(node, swap, writes, before_body, after_body, after_cleanup)
+        hosted_cleanup_block_write(node, swap, before_body, after_body)
+      end
       writes.each do |name|
         if type = after_cleanup[name]?
           @vars[name] = type
@@ -4685,6 +4876,7 @@ pub class MainVisitor < TypeNodeHost
     cond_untyped = @untyped_locals
     cond_type_filters = @type_filters
 
+    note_cleanup_swap
     @vars = cond_vars.dup
     @untyped_locals = cond_untyped.dup
     @type_filters = nil
@@ -4896,6 +5088,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : While) : Bool
+    note_cleanup_swap
     note_rebind_all
     before_cond_vars_copy = @vars.dup
     before_cond_untyped = @untyped_locals.dup
@@ -5058,6 +5251,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Until) : Bool
+    note_cleanup_swap
     note_rebind_all
     node.cond.accept(self)
     # As in a while: a `break` or `next` in the loop is not the block's.
@@ -7265,6 +7459,43 @@ pub class MainVisitor < TypeNodeHost
         @vars[name] = @program.type_merge(now, written) if now != written
       end
     end
+    flow.writes.each do |name, written|
+      if now = @vars[name]?
+        handler_block_write(@handler_vars, @handler_writes, name, written, now, @handler_inside_ensure, written)
+      end
+    end
+    nil
+  end
+
+  # A write a block makes is seen from the ensure of the handler the call stands in (a `defer`'s inline cleanup), as the
+  # caller's own assignment is (handler_assign): `vars` and `writes` are that handler's, the caller's.
+  def handler_block_write(vars : Array(Hash(String, Type)), writes : Array(Set(String)), name : String, type : Type, in_flow : Type, inside_ensure : Bool, assigned : Type?) : Nil
+    # `assigned` is what the block's own assignments gave the variable, `type` that joined to the flow it ended with.
+    if inside_ensure && !writes.empty? && assigned
+      if swap = @cleanup_swaps[writes.last.object_id]?
+        held_write = swap.block_writes[name]?
+        swap.block_writes[name] = held_write ? @program.type_merge(held_write, assigned) : assigned
+      end
+    end
+    if type == in_flow
+      # The flow holds what the block wrote, but the handler's variable may not (the flow's union is the block's own exits
+      # joined: `v = 2.5; next if q == 2; v = 'd'` leaves (Char | Float64) after the call, the handler's variable Char).
+      return if vars.empty?
+      held_now = vars.last[name]?
+      return if held_now && @program.type_merge(held_now, type) == held_now
+    end
+    # A write made while a cleanup is typed is the enclosing handler's (its body holds the cleanup's handler); the
+    # flow after the cleanup's own handler keeps the body's variable, as hosted does.
+    writes.each_with_index { |written, index| written.add(name) unless inside_ensure && index == writes.size - 1 }
+    unless vars.empty?
+      handler = vars.last
+      note_settle_entry(handler, name)
+      if held = handler[name]?
+        handler[name] = @program.type_merge(held, type)
+      else
+        handler[name] = type
+      end
+    end
     nil
   end
 
@@ -7284,7 +7515,9 @@ pub class MainVisitor < TypeNodeHost
         delta[name] = left if before != left
       end
     end
-    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil)
+    scan = BlockWrites.new(self)
+    blk.body.accept(scan)
+    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil, scan.types)
   end
 
   # Makes again, journaled, the writes a reused instance's typing made in a pass thrown away (DefInstance#redo).
@@ -8797,11 +9030,21 @@ pub class MainVisitor < TypeNodeHost
           block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars)
         end
       end
+      scan = BlockWrites.new(self)
+      if written_block = block
+        written_block.body.accept(scan)
+      end
       ctx_vars.each do |k, new_v|
         if old_v = old_vars[k]?
+          written = new_v
+          all = scan.types[k]?
+          if all
+            written = @program.type_merge(new_v, all)
+          end
           if old_v != new_v
             old_vars[k] = @program.type_merge(old_v, new_v)
           end
+          handler_block_write(old_handler_vars, old_handler_writes, k, written, old_v, old_handler_inside_ensure, all)
         end
       end
     end
@@ -12203,6 +12446,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : TypeOf) : Bool
+    note_cleanup_swap
     visit_type_of(self, node)
   end
 
@@ -12756,6 +13000,15 @@ private class IntegerLiteralCollector < Visitor
   end
 end
 
+# What a `defer` cleanup being typed has put another flow in place of (MainVisitor#note_cleanup_swap): the flow of the
+# variables and the variables the cleanup had written, at the first such construct.
+class CleanupSwap
+  property vars : Hash(String, Type)? = nil
+  property writes : Set(String)? = nil
+  # What the blocks the cleanup runs wrote to the variables of the scope.
+  getter block_writes : Hash(String, Type) = Hash(String, Type).new
+end
+
 # Whether a declared type contains a `typeof`, whose type only typing its expressions gives. The walk does
 # not enter the expressions.
 class TypeOfFinder < Visitor
@@ -12876,7 +13129,7 @@ class ClosuredHintScan < Visitor
     if node.is_a?(Var)
       name = node.as(Var).name
       if key = ClosuredHints.key(node, name)
-        @found = true if @hints.reads.has_key?(key) || @hints.assigns.has_key?(key)
+        @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key)) || @hints.assigns.has_key?(key)
       end
     end
     true

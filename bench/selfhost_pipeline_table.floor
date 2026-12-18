@@ -4,4 +4,4 @@
 # went, Int64#&(Int64) came; bench/selfhost_inline_reach.floor says the same). Its lowered and probed counts stay 801.
 hello 980 980 801 801
 parse 5150 5150 4438 4438
-compile_native 45873 45873 41194 41194
+compile_native 46137 46137 41442 41442

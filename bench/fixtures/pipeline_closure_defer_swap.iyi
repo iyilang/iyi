@@ -1,0 +1,86 @@
+# A `defer` cleanup in a block writes a variable of the scope and also holds an `if`, a `typeof` (the expansion of an array
+# literal with elements) or a `while`: where the write comes before them, or leaves the type the flow has, hosted's flow after
+# the `defer` is the port's, and the program builds and prints as hosted's does. So does a cleanup nothing follows in its def.
+def before_literal
+  v = true
+  [1].each do |_i|
+    defer begin
+      v = 2
+      puts [1].size
+    end
+  end
+  puts typeof(v)
+  puts v
+end
+
+def same_type_after
+  v = 1
+  w = true
+  [1].each do |_i|
+    defer begin
+      puts [1].size
+      v = 2
+      if v == 2
+        w = false
+      end
+      w = true
+    end
+  end
+  puts typeof(v)
+  puts typeof(w)
+  puts v
+end
+
+def before_if(flag : Bool)
+  v = true
+  w = 1
+  [1].each do |_i|
+    defer begin
+      v = 'c'
+      if flag
+        puts w
+      end
+      while w < 3
+        w += 1
+      end
+    end
+  end
+  puts typeof(v)
+  puts typeof(w)
+  puts v
+  puts w
+end
+
+def inner_locals(flag : Bool)
+  v = 1
+  [1].each do |_i|
+    defer begin
+      x = flag ? [1] : [2]
+      y = typeof(v)
+      puts x.size
+      puts y
+    end
+  end
+  puts typeof(v)
+end
+
+# A cleanup nothing follows in its def: the flow after it is the end of the def, which nothing reads, so the write the
+# `if` precedes is not one hosted drops anywhere that shows.
+def tail_write(flag : Bool)
+  v = true
+  defer begin
+    if flag
+      puts 1
+    end
+    v = 'c'
+  end
+  puts v
+end
+
+before_literal
+same_type_after
+before_if(true)
+before_if(false)
+inner_locals(true)
+tail_write(true)
+tail_write(false)

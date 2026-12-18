@@ -120,6 +120,7 @@ pub class Compiler
   # instance is new or hosted's lookup would miss one. A keep-going run (the probe's refusal table) compiles once.
   def compile(root_filename : String) : CompileResult
     ClosuredHints.reset
+    ClosuredHints.retries = !@config.keep_going
     LateInstances.reset
     @closured_runs = 1
     @late_runs = 1

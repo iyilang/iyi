@@ -1,0 +1,38 @@
+# A macro called in a def writes a declared local after it was read. Hosted types the reads the declaration reaches
+# with every value the local is written (the MetaVar binding), a write the macro makes included: `g(c)` takes
+# `Int32 | String`, and `sizeof` of that is the size of the union. The port met the write only while typing, after
+# the read, and refused by name ("local 'c' is read as Int32 before a write the port met only while typing widens it").
+def g(x : T) : Int32 forall T
+  sizeof(T)
+end
+
+macro set_c(v)
+  c = {{v}}
+end
+
+macro set_a(v)
+  a = {{v}}
+end
+
+def f : Int32
+  c : Int32 | String = 1
+  r = g(c)
+  set_c("s")
+  r
+end
+
+# The macro writes the local in a nested list, and a second declared local copies it before the write.
+def nested(flag : Bool)
+  a : Int32 | String | Symbol = 1
+  b : Int32 | String | Symbol = 1
+  sizes = [0, 0]
+  if flag
+    b = a
+    sizes = [g(a), g(b)]
+    set_a(:x)
+  end
+  sizes
+end
+
+puts f
+puts nested(true)

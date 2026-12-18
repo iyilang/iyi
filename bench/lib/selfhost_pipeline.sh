@@ -4820,8 +4820,13 @@ prelude_mutation_no_binds() {
   local file="$REPO/src/compiler/semantic/main_visitor.iyi"
   local rule="    binds = !(@dead_depth > 0 && yielded.any? { |value| value.nil? })"
   grep -qF -- "$rule" "$file" || { echo "  INVALID MUTANT: the binds rule is not where the check switches it off" >&2; return 2; }
-  awk -v old="$rule" '$0 == old { $0 = "    binds = true" } { print }' "$file" > "$file.off" && mv "$file.off" "$file" || return 2
-  prelude_mutation "$@"
+  # A clean baseline may call this too: the file is put back as it was found.
+  local keep rc=0
+  keep=$(mktemp) && cp "$file" "$keep" || return 2
+  awk -v old="$rule" '$0 == old { $0 = "    binds = true" } { print }' "$keep" > "$file" || { cp "$keep" "$file"; rm -f "$keep"; return 2; }
+  prelude_mutation "$@" || rc=$?
+  cp "$keep" "$file"; rm -f "$keep"
+  return "$rc"
 }
 prelude_runs_baseline=0
 allocate_abstract_baseline=0

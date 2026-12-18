@@ -1158,7 +1158,6 @@ pub abstract class ModuleType < NamedType
   end
 end
 
-# The metadata recorded by the hosted DefWithMetadata at declaration time.
 # Marks every def a derive generated, through the macros its expansion called (hosted IyiDeriveMarker): the flag of the
 # derive is off by the time a macro in one of their bodies expands.
 class DeriveMarker < Visitor
@@ -1175,6 +1174,7 @@ class DeriveMarker < Visitor
   end
 end
 
+# The metadata recorded by the hosted DefWithMetadata at declaration time.
 class DeclarationYieldFinder < Visitor
   getter found : Bool = false
 

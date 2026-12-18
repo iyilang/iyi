@@ -1,0 +1,12 @@
+# A variable whose only guess is Nil is refused where it is declared, as hosted's raise_nil_instance_var does.
+class K
+  def initialize
+    @v = nil
+  end
+
+  def v
+    @v
+  end
+end
+
+puts K.new.v.inspect

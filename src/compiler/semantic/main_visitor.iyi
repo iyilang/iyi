@@ -894,6 +894,9 @@ pub class MainVisitor < TypeNodeHost
   # Jump boundaries are AST identities, not the value-collection stacks.
   property jump_block_calls : NodeMap(Call) = NodeMap(Call).new
   property jump_block : Block? = nil
+  # The instance variables each `initialize` body assigned so far, in the order its flow is typed (hosted's @vars of
+  # an initialize visitor), keyed by the def. An `@x` parameter counts as assigned.
+  property initialize_assigned : Hash(UInt64, Set(String)) = Hash(UInt64, Set(String)).new
   # A yielded next joins the call's entry flow; breaks wait until the call ends.
   # Scratch block typing leaves both unset.
   property jump_block_context : Hash(String, Type)? = nil
@@ -3398,6 +3401,9 @@ pub class MainVisitor < TypeNodeHost
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{mod_type.full_name}")
         end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
+          if message = block_first_ivar_assign?(ivar_node, ivar, mod_type.full_name)
+            return refuse(node, message)
+          end
           val_type = assign_autocast(node.value, val_type, ivar.type)
           return false if val_type.nil?
           # Hosted bind (bindings.cr 212-214) checks the value against the frozen type before binding it, and names
@@ -3418,6 +3424,9 @@ pub class MainVisitor < TypeNodeHost
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{gen_type.full_name}")
         end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
+          if message = block_first_ivar_assign?(ivar_node, ivar, gen_type.full_name)
+            return refuse(node, message)
+          end
           val_type = assign_autocast(node.value, val_type, ivar.type)
           return false if val_type.nil?
           unless val_type.subtype_of?(ivar.type)
@@ -3525,6 +3534,23 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     lookup_declared?(restriction, @scope)
+  end
+
+  # Hosted type_assign of an instance variable in an `initialize` (main_visitor.cr 1076-1103): the first assignment the
+  # flow reaches, when it is written in a block, takes the variable as read before it is initialized and binds Nil to
+  # it, which a variable whose type has no Nil and no initializer refuses: `must be Int32, not Nil`. The refusal's text,
+  # or nil. Notes the assignment in what the `initialize` has assigned.
+  def block_first_ivar_assign?(ivar_node : InstanceVar, ivar : MetaTypeVar, owner_name : String) : String?
+    d = @current_def
+    return nil if d.nil? || d.name != "initialize" || !d.receiver.nil?
+    assigned = @initialize_assigned[d.object_id]?
+    return nil if assigned.nil?
+    first = !assigned.includes?(ivar_node.name)
+    assigned.add(ivar_node.name)
+    return nil unless first && !@jump_block.nil?
+    return nil unless ivar.initializer.nil?
+    return nil if ivar.type.nilable?
+    "instance variable '#{ivar_node.name}' of #{owner_name} must be #{ivar.type.full_name}, not Nil"
   end
 
   # Hosted type_assign of an instance or class variable (main_visitor.cr 1063, 1147): a number literal that is not the
@@ -8732,6 +8758,11 @@ pub class MainVisitor < TypeNodeHost
     @jump_block = nil
     @jump_proc = nil
     @jump_whiles = [] of While
+    if target_def.name == "initialize" && target_def.receiver.nil?
+      assigned = Set(String).new
+      target_def.args.each { |arg| assigned.add(arg.name) if arg.name.starts_with?("@") }
+      @initialize_assigned[target_def.object_id] = assigned
+    end
     old_vars = @vars
     old_handler_vars = @handler_vars
     old_handler_writes = @handler_writes

@@ -1,0 +1,13 @@
+# A block parameter assigned to an instance variable has no guess in hosted (it reads the arguments of the def only), so
+# the variable is never declared: "can't infer the type of instance variable '@v' of K".
+class K
+  def initialize
+    [1].each { |a| @v = a }
+  end
+
+  def v
+    @v
+  end
+end
+
+puts K.new.v.inspect

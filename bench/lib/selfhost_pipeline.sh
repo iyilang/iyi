@@ -3459,6 +3459,60 @@ prove_mutation "a new on the bare generic's name is guessed" "$REPO/src/compiler
 prove_mutation "an unbound declared return of a class method of the bare generic is a guess" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '        return answered.nil? || TypeQueries.unbound?(answered)' '        return answered.nil?' -- \
   bare_variable_refusals || status=1
+# An instance variable assigned a block parameter, an argument with no restriction or default, or a call that takes a block
+# has no guess in hosted, and one whose only guess is Nil, or whose first assignment in an initialize is written in a
+# block, is refused (type_guess_visitor.cr guess_type(Var), guess_type_from_method; type_declaration_processor.cr
+# raise_nil_instance_var; main_visitor.cr type_assign in an initialize).
+IVAR_GUESS_ROWS=(
+  "pipeline_ivar_block_param_refused:can't infer the type of instance variable '@v' of K"
+  "pipeline_ivar_plain_arg_refused:can't infer the type of instance variable '@v' of K"
+  "pipeline_ivar_block_call_refused:can't infer the type of instance variable '@v' of K"
+  "pipeline_ivar_nil_only_refused:instance variable @v of K was inferred to be Nil, but Nil alone provides no information"
+  "pipeline_ivar_block_first_refused:instance variable '@v' of K must be Int32, not Nil"
+)
+for row in "${IVAR_GUESS_ROWS[@]}"; do
+  stem=${row%%:*} text=${row#*:}
+  if "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted" 2>&1 ||
+     ! grep -Fq -- "Error: $text" "$WORK/$stem.hosted"; then
+    echo "  FAIL: hosted did not refuse $stem with \"$text\""
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$stem" "$text"; then
+    echo "  $stem refused by hosted and native: $text"
+  else
+    echo "  FAIL: the port did not refuse $stem with \"$text\""
+    status=1
+  fi
+done
+ivar_guess_refusals() {
+  build_tool "$TOOL_SRC" "$WORK/ivar_guess_tool" || return 2
+  local rc=0 row
+  for row in "$@"; do
+    port_refuses_fixture "$WORK/ivar_guess_tool$EXE" "${row%%:*}" "${row#*:}" || rc=1
+  done
+  return $rc
+}
+prove_mutation "a block parameter assigned to an instance variable is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    elsif (value.is_a?(Call) || value.is_a?(ArrayLiteral) || value.is_a?(Var)) && hosted_guess_nil?(value, [] of UInt64)' \
+  '    elsif (value.is_a?(Call) || value.is_a?(ArrayLiteral)) && hosted_guess_nil?(value, [] of UInt64)' -- \
+  ivar_guess_refusals "pipeline_ivar_block_param_refused:can't infer the type of instance variable '@v' of K" || status=1
+prove_mutation "an argument with no restriction and no default is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      return !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)' \
+  '      return !@args.has_key?(node.as(Var).name)' -- \
+  ivar_guess_refusals "pipeline_ivar_plain_arg_refused:can't infer the type of instance variable '@v' of K" || status=1
+prove_mutation "a call on an expression that takes a block is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      return true if !obj.is_a?(Path) && (!call.block.nil? || !call.block_arg.nil?)' \
+  '      nil' -- \
+  ivar_guess_refusals "pipeline_ivar_block_call_refused:can't infer the type of instance variable '@v' of K" || status=1
+prove_mutation "an instance variable guessed only Nil is declared nowhere" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    if type.nil_type?
+      raise "instance variable #{name} of #{og.owner.full_name} was inferred to be Nil, but Nil alone provides no information"
+    end' \
+  '    next if type.nil_type?' -- \
+  ivar_guess_refusals "pipeline_ivar_nil_only_refused:instance variable @v of K was inferred to be Nil, but Nil alone provides no information" || status=1
+prove_mutation "an instance variable first assigned in a block of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil unless first && !@jump_block.nil?' \
+  '    return nil' -- \
+  ivar_guess_refusals "pipeline_ivar_block_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
 prove_mutation "a declared self of a bare-called class method is typed as the instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          if (declared = target_def.return_type) && written_self_type?(declared)' '          if false && (declared = target_def.return_type) && written_self_type?(declared)' -- \
   bare_class_method_refusals || status=1

@@ -3,11 +3,11 @@
 # so the read sees the type of both, whether the def the block is given to yields once, twice, in a loop or not at all
 # on some path. The typed `typeof`, array literal and case below print the joined type; a read that saw only the type
 # before the block printed `Symbol`, `Array(Symbol)` and the `else` arm.
-def bew_once
+def bew_once(&)
   yield
 end
 
-def bew_twice
+def bew_twice(&)
   yield
   yield
 end

@@ -146,6 +146,7 @@ bench/fixtures/lowcall_dispatch_free_vars.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_dispatch_inherited.iyi run-equal
 bench/fixtures/lowcall_dispatch_inherited.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_dispatch_free_vars_block.iyi run-equal
+bench/fixtures/lowcall_dispatch_free_vars_block.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_dispatch_free_vars_block.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_dispatch_inherited.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_dispatch_inherited_sibling.iyi run-equal
@@ -247,6 +248,7 @@ bench/fixtures/lowcall_generic_default_new.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_generic_metaclass_probe.iyi run-equal
 bench/fixtures/lowcall_generic_metaclass_probe.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_generic_handwritten_make.iyi run-equal
+bench/fixtures/lowcall_generic_handwritten_make.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_generic_handwritten_make.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_generic_metaclass_probe.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_generic_restriction.iyi run-equal
@@ -672,6 +674,7 @@ bench/fixtures/lower_dispatch_block.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_enum_u64.iyi run-equal
 bench/fixtures/lower_enum_u64.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_dispatch_captured_block.iyi run-equal
+bench/fixtures/lower_dispatch_captured_block.iyi@linux-x86_64 run-equal
 bench/fixtures/lower_dispatch_captured_block.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_enum_u64.iyi@windows-x86_64 run-equal
 bench/fixtures/lower_exit.iyi run-equal

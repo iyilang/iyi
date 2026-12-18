@@ -2594,10 +2594,14 @@ prove_mutation "a cleanup's reads of a variable it narrows are all bound to the 
   '      return false if reader.narrowed.includes?(name) && !binding.first_cleanup_read?(reader)' \
   '      binding.first_cleanup_read?(reader) if false' -- \
   builds_mutation_check pipeline_closure_defer_union "expected argument #1 to 'String#+' to be String, not Int32" || status=1
-prove_mutation "a cleanup's reads after its own write are union reads" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '      writer.cleanup_written << binding.variable.name unless writer.cleanup_written.includes?(binding.variable.name)' '      nil' -- \
-  closure_panic_mutation_check pipeline_closure_defer_union_panic || status=1
+# The proof runs the executable the mutant's pipeline builds, so it needs a host that runs what the tool builds without
+# a target (a Windows host builds an ELF there).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  prove_mutation "a cleanup's reads after its own write are union reads" \
+    "$REPO/src/compiler/semantic/closures.iyi" \
+    '      writer.cleanup_written << binding.variable.name unless writer.cleanup_written.includes?(binding.variable.name)' '      nil' -- \
+    closure_panic_mutation_check pipeline_closure_defer_union_panic || status=1
+fi
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_union; then
     echo "  pipeline_closure_defer_union runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_union.runcheck.typed.out")"

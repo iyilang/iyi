@@ -803,6 +803,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_proc_literals.iyi \
   "$REPO"/bench/fixtures/syntax_proc_pointers.iyi \
   "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
+  "$REPO"/bench/fixtures/syntax_local_block.iyi \
   "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_control_keyword_names.iyi \
   "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
@@ -2073,6 +2074,7 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_proc_literals.iyi \
     "$REPO"/bench/fixtures/syntax_proc_pointers.iyi \
     "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
+    "$REPO"/bench/fixtures/syntax_local_block.iyi \
     "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
     "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
     "$REPO"/bench/fixtures/syntax_type_list_line_breaks.iyi \
@@ -2167,6 +2169,11 @@ run_proof_in "mutation 25: a begin block gets the paren keyword" "$PARSER" \
   "      node.keyword = Expressions::Keyword::Begin" "      node.keyword = Expressions::Keyword::Paren"
 run_proof_in "mutation 26: &.name with a local of that name reads the local" "$PARSER" \
   "      if is_var && !call_only" "      if is_var"
+run_proof_in "mutation 26b: a brace block after a local does not make it a call" "$PARSER" \
+  "        if @token.type == TokenKind::OP_LCURLY
+          # hosted parser.cr 6380-6402" \
+  "        if false && @token.type == TokenKind::OP_LCURLY
+          # hosted parser.cr 6380-6402"
 run_proof_in "mutation 27: a comma does not continue a call across the line break" "$PARSER" \
   $'        next_token_skip_space_or_newline\n        if (@token.keyword == Keyword::END' \
   $'        next_token_skip_space\n        if (@token.keyword == Keyword::END'

@@ -49,6 +49,16 @@ def nta_two_keys(x : NamedTuple(b: Int32, a: String))
   :narrow
 end
 
+class NtaBox(T)
+  def pick(x : NamedTuple(a: T))
+    :generic
+  end
+
+  def pick(x : NamedTuple(a: Int32))
+    :int
+  end
+end
+
 puts nta_same_a({a: 1, b: "x"})
 puts nta_same_b({a: 1, b: "x"})
 puts nta_wide_first({a: 1})
@@ -59,3 +69,4 @@ puts nta_nilable({a: nil})
 puts nta_nilable({a: 1})
 puts nta_two_keys({a: "s", b: 1})
 puts nta_two_keys({a: 1, b: "s"})
+puts NtaBox(Int32).new.pick({a: 1})

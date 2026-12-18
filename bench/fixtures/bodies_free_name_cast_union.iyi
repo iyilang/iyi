@@ -43,6 +43,18 @@ def nta_small(x : Int8 | String)
   x
 end
 
+def nta_union_first(a : Int32 | Float64, b : Int32 | Float64)
+  :first
+end
+
+def nta_union_first(a : String, b : String)
+  :string
+end
+
+def nta_union_first(a : Float32, b : Float32)
+  :float32
+end
+
 def nta_tuple_dash(x : Int32 | String)
   x
 end
@@ -57,3 +69,4 @@ puts typeof(nta_paren(4_u64, 3_u8))
 puts typeof(nta_plain(4_u64, 3_u8))
 puts typeof(nta_small(2))
 puts typeof(nta_tuple_dash(2_i16))
+puts nta_union_first(1, 2.5_f32)

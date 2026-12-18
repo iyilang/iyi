@@ -1388,6 +1388,31 @@ pub class DeclarationOrder
     true
   end
 
+  # The refusal hosted gives resolving a NamedTuple restriction whose member is one of the abstract roots (Object, Int,
+  # Number, ...), written alone or as an alternative of a union; nil when every member can be stored.
+  def self.named_member_refusal(generic : Generic, owner : ModuleType) : String?
+    named = generic.named_args
+    return nil if named.nil?
+    named.as(Array(NamedArgument)).each do |entry|
+      value = entry.value
+      if value.is_a?(Path)
+        type = path_type(value.as(Path), owner)
+        if type && abstract_root_type?(owner.program, type.as(Type))
+          return "can't use #{type.as(Type).full_name} as a generic type argument yet, use a more specific type"
+        end
+      elsif value.is_a?(Union)
+        value.as(Union).types.each do |member|
+          next unless member.is_a?(Path)
+          type = path_type(member.as(Path), owner)
+          if type && abstract_root_type?(owner.program, type.as(Type))
+            return "can't use #{type.as(Type).full_name} in unions yet, use a more specific type"
+          end
+        end
+      end
+    end
+    nil
+  end
+
   # Whether a written type says one of *names*, a def's free variables, anywhere in it.
   def self.writes_free?(node : ASTNode, names : Array(String)?) : Bool
     return false if names.nil?
@@ -1662,7 +1687,17 @@ pub class DeclarationOrder
         if generic.named_args || other.named_args
           return true if generic.to_s == other.to_s && first_vars == second_vars
           return false unless generic.name == other.name && generic.type_vars.size == other.type_vars.size
-          return true if writes_free?(generic, first_vars) || writes_free?(other, second_vars)
+          # Hosted resolves each (`owner.lookup_type?`) before it compares, which refuses a member that cannot be stored; a
+          # tuple that writes a free variable names no type to resolve.
+          first_free = writes_free?(generic, first_vars)
+          second_free = writes_free?(other, second_vars)
+          if !first_free && (message = named_member_refusal(generic, owner))
+            raise message
+          end
+          if !second_free && (message = named_member_refusal(other, owner))
+            raise message
+          end
+          return true if first_free || second_free
           # Both name a NamedTuple instance (hosted NamedTupleInstanceType#restriction_of?: `self == other ||
           # implements?`): the same keys in any order, each member a restriction of the other's. So two tuples of the
           # same members replace each other whatever the keys' order, and one of narrower members goes first.
@@ -1673,6 +1708,11 @@ pub class DeclarationOrder
           mine.as(Array(NamedArgument)).each do |entry|
             match = theirs.as(Array(NamedArgument)).find { |candidate| candidate.name == entry.name }
             return false if match.nil?
+            # A type variable of the generic owner (`class Box(T)`) is a type of its own there: only itself is its restriction.
+            if writes_free?(entry.value, owner.generic_type_vars) || writes_free?(match.as(NamedArgument).value, owner.generic_type_vars)
+              return false unless entry.value.to_s == match.as(NamedArgument).value.to_s
+              next
+            end
             return false unless restriction_of?(entry.value, match.as(NamedArgument).value, owner, first_vars, second_vars)
           end
           return true
@@ -9642,6 +9682,14 @@ end
 
 # Hosted Iyi.iyi_not_exported (call_error.cr:30-47): the error for a name a module unit does not export, worded for a
 # scope inside the unit, where the bare name reaches it, or outside it.
+# The abstract roots the program never holds a value as (program.cr 1492-1571), which a type argument or a union
+# member cannot be.
+pub def abstract_root_type?(program : SemanticProgram, type : Type) : Bool
+  return false unless type.is_a?(NonGenericClassType) && type.namespace.is_a?(SemanticProgram)
+  id = type.object_id
+  ["Object", "Reference", "Value", "Number", "Int", "Float", "Struct", "Enum"].any? { |name| id == program.types[name].object_id }
+end
+
 pub def iyi_not_exported(unit : ModuleType, name : String, bare : String, scope : Type) : String
   if iyi_inside?(scope, unit)
     "#{unit.to_s} does not export #{name}, and a qualified name reaches only what a module exports, from inside it too: write `#{bare}` here, or mark it `pub` — see SPEC.md R-2"

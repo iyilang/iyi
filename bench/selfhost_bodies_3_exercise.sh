@@ -581,6 +581,7 @@ bodies_cast_class_nilable.iyi	can't cast to Reference yet
 bodies_free_name_cast_ambiguous.iyi	ambiguous call, implicit cast of 3_u8 matches all of UInt64, Int32
 bodies_free_name_cast_ambiguous_written.iyi	ambiguous call, implicit cast of 2_i64 matches all of Int32, Float64
 bodies_free_name_cast_ambiguous_exact.iyi	ambiguous call, implicit cast of 1_u8 matches all of Int32, Int64
+bodies_named_tuple_overload_abstract.iyi	can't use Int as a generic type argument yet, use a more specific type
 bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
 bodies_super_proc_named_expansion.iyi	undefined method 'm:k' for Object
 ROWS
@@ -625,9 +626,9 @@ bodies_regex_literal_text.iyi	true\n6\nfalse\n12\nfalse\n7\nfalse\n4\n/a b/x\n/a
 bodies_named_type_args.iyi	7\nHash(NamedTuple(a: Int32, b: String), Int32)\n[{a: 1, b: "s"}]\nArray(NamedTuple(b: String, a: Int32))\n{a: "s", n: nil, t: {1, 'c'}}\nNamedTuple(a: String, n: Nil, t: Tuple(Int32, Char))\ntrue\nfalse\n{a: 5}\ntrue\nArray(NamedTuple(v: Int32, w: Array(Int32)))\nArray(NamedTuple(v: String, w: Array(String)))\nArray(NamedTuple(x: Int32, y: Int32))\nArray(NamedTuple(inner: NamedTuple(deep: NamedTuple(x: Int32))))\nArray(NamedTuple("a b": Int32, if: String))\nNamedTuple("a b": Int32)\nArray(NamedTuple())\nNamedTuple(a: Int32)\nHash(NamedTuple(a: Int32), Array(NamedTuple(b: Char)))\n16
 bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int32, String}\nInt32\nInt32\nint\nunion\nunion\norder\nInt32\nInt32\nowner Int32\nint32\nstring
 bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\n2.5 Float64\n4.0 Float64\n255 Int32\nInt32\nInt32\nInt64\nInt64\nInt32\nInt64\nFloat64\nFloat32\nUInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt64
-bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide
+bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide\ngeneric
 bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
-bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32
+bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32\nfirst
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's
@@ -1042,12 +1043,12 @@ body_prove prove_mutation "a constant is no type for a NamedTuple member" "$REPO
 body_prove prove_mutation "a constant written as a generics name is no type" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '  if visitor.names_constant?(node.name)' \
   '  if false' -- typecheck_at_expected bodies_type_arg_const_name.iyi || status=1
-body_prove prove_mutation "the abstract roots cannot be stored in a type argument" "$REPO/src/compiler/types/lookup.iyi" \
-  '      ["Object", "Reference", "Value", "Number", "Int", "Float", "Struct", "Enum"].each do |name|' \
-  '      ["Object", "Value", "Number", "Int", "Float", "Struct", "Enum"].each do |name|' -- typecheck_at_expected bodies_type_arg_object.iyi || status=1
-body_prove prove_mutation "a type argument written Number is refused as hosted refuses it" "$REPO/src/compiler/types/lookup.iyi" \
-  '      ["Object", "Reference", "Value", "Number", "Int", "Float", "Struct", "Enum"].each do |name|' \
-  '      ["Object", "Reference", "Value", "Int", "Float", "Struct", "Enum"].each do |name|' -- typecheck_at_expected bodies_type_arg_object_plain.iyi || status=1
+body_prove prove_mutation "the abstract roots cannot be stored in a type argument" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '["Object", "Reference", "Value", "Number"' \
+  '["Object", "Value", "Number"' -- typecheck_at_expected bodies_type_arg_object.iyi || status=1
+body_prove prove_mutation "a type argument written Number is refused as hosted refuses it" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '"Value", "Number", "Int"' \
+  '"Value", "Int"' -- typecheck_at_expected bodies_type_arg_object_plain.iyi || status=1
 body_prove prove_mutation "a splatted variable of an unbound generic is written with its star" "$REPO/src/compiler/types/lookup.iyi" \
   '(splat == i ? "*#{name}" : name)' \
   '(false ? "*#{name}" : name)' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
@@ -1066,7 +1067,7 @@ body_prove prove_mutation "a free variable written in a NamedTuple restriction i
   '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts)' \
   '        return false if false' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          return true if writes_free?(generic, first_vars) || writes_free?(other, second_vars)' \
+  '          return true if first_free || second_free' \
   '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "a cast to Object is refused as hosted refuses it" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '  return "can'"'"'t cast to Object yet" if id == program.types["Object"].object_id' \
@@ -1085,6 +1086,12 @@ body_prove prove_mutation "an alias of Class.class is stored" "$REPO/src/compile
 body_prove prove_mutation "NamedTuple restrictions are ordered by their members, not by how they are written" "$REPO/src/compiler/semantic/top_level.iyi" \
   '            return false unless restriction_of?(entry.value, match.as(NamedArgument).value, owner, first_vars, second_vars)' \
   '            return false unless true' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1
+body_prove prove_mutation "a generic owner's type variable written in a NamedTuple restriction leaves the order as written" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '              return false unless entry.value.to_s == match.as(NamedArgument).value.to_s' \
+  '              return false if false' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1
+body_prove prove_mutation "two NamedTuple overloads whose member is an abstract root are refused as hosted refuses them" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          return "can'"'"'t use #{type.as(Type).full_name} as a generic type argument yet, use a more specific type"' \
+  '          return nil' -- typecheck_at_expected bodies_named_tuple_overload_abstract.iyi || status=1
 body_prove prove_mutation "NamedTuple restrictions are compared member by member under the same key" "$REPO/src/compiler/semantic/top_level.iyi" \
   '            match = theirs.as(Array(NamedArgument)).find { |candidate| candidate.name == entry.name }' \
   '            match = theirs.as(Array(NamedArgument)).find { |candidate| candidate.name == candidate.name }' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1
@@ -1106,6 +1113,9 @@ body_prove prove_mutation "a free variable the literal's own type binds records 
 body_prove prove_mutation "a union written in parentheses offers the literal to its alternatives" "$REPO/src/compiler/semantic/match.iyi" \
   '        CallMatch.union_alternatives(alternative.as(Union), into)' \
   '        into << alternative' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+body_prove prove_mutation "a literal cast to one alternative of a union is recorded as a cast" "$REPO/src/compiler/semantic/match.iyi" \
+  '    made.cast = true if union_cast' \
+  '    made.cast = true if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that fits one alternative of a union of numbers takes it" "$REPO/src/compiler/semantic/match.iyi" \
   '              if partial.size == 1' \
   '              if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1

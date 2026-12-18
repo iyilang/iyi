@@ -5,6 +5,7 @@ bench/fixtures/bodies_magic_cross.iyi
 bench/fixtures/bodies_magic_inline.iyi
 bench/fixtures/bodies_magic_output.iyi
 bench/fixtures/bodies_magic_payload.iyi
+bench/fixtures/bodies_named_tuple_overload_abstract.iyi
 bench/fixtures/bodies_named_tuple_overload_order.iyi
 bench/fixtures/bodies_named_type_args.iyi
 bench/fixtures/bodies_named_type_args_array.iyi

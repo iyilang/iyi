@@ -2,7 +2,7 @@ module compiler/types/lookup
 
 import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NumberLiteral, Path, ProcNotation, Self, Splat, TypeOf, Underscore, Union}
 import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeParameterType}
-import compiler/semantic/top_level::{iyi_not_exported}
+import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported}
 import compiler/types/types::{NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/instances::{TypeInstances}
 import compiler/types/merge::{TypeMerge}
@@ -354,12 +354,7 @@ pub class TypeLookup
       return can_be_stored?(aliased.as(Type)) unless aliased.nil?
       return true
     end
-    if type.is_a?(NonGenericClassType) && type.namespace.is_a?(SemanticProgram)
-      id = type.object_id
-      ["Object", "Reference", "Value", "Number", "Int", "Float", "Struct", "Enum"].each do |name|
-        return false if id == program.types[name].object_id
-      end
-    end
+    return false if abstract_root_type?(program, type)
     if type.is_a?(MetaclassType)
       return false if type.object_id == program.types["Class"].object_id
     end

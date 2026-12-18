@@ -51,7 +51,8 @@ pub class Match
   getter bound : Hash(String, Type)
 
   # The match was found only once arguments were cast to the type a free variable is bound to (CallMatch.attempt's
-  # retry); the call's lookup keeps the first match of each receiver when none of its arguments is ambiguous.
+  # retry), or took a literal as one alternative of a union; the call's lookup keeps the first match of each receiver
+  # when none of its arguments is ambiguous.
   property cast : Bool = false
 
   def initialize(@definition : Def, @arg_types : Array(Type), @owner : Type, @defining : ModuleType, @exact : Bool, @named_arg_types : Array(NamedArgumentType) = [] of NamedArgumentType, @declared : Array(Type) = [] of Type, @bound : Hash(String, Type) = Hash(String, Type).new)
@@ -559,6 +560,7 @@ pub class CallMatch
     declared = [] of Type
     exact = true
     ambiguity : String? = nil
+    union_cast = false
     i = 0
     while i < given && i < prefix
       arg = definition.args[i]
@@ -625,6 +627,7 @@ pub class CallMatch
               partial = NumericAutocast.union_partials(nodes[i], arg_type, allowed.as(Type))
               if partial.size == 1
                 restricted = partial[0]
+                union_cast = true
               elsif partial.size > 1
                 ambiguity ||= NumericAutocast.ambiguity(nodes[i].to_s, CallMatch.in_written_order(written, partial))
                 restricted = allowed.as(Type)
@@ -872,7 +875,11 @@ pub class CallMatch
     if text = ambiguity
       return MatchAttempt.refused(text)
     end
-    MatchAttempt.matched(Match.new(definition, matched, owner, defining, exact, named_matched, declared, bound))
+    made = Match.new(definition, matched, owner, defining, exact, named_matched, declared, bound)
+    # A literal cast to one alternative of a union is recorded as the retry's casts are: the call's lookup orders its
+    # matches by that record and keeps the first of each receiver.
+    made.cast = true if union_cast
+    MatchAttempt.matched(made)
   end
 
   # The failure of a restriction that does not resolve for an argument of type *arg_type*. A path to a private or

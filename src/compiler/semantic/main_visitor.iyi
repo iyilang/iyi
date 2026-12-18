@@ -102,8 +102,11 @@ pub class DispatchTarget
   getter definition : Def
   getter return_type : Type
   getter arg_types : Array(Type)?
+  # The call-site values of the magic defaults this arm's def omits, which follow the written arguments (hosted
+  # prepare_call_args appends them per target def, so arms that default differently get different values).
+  getter magic : Array(ASTNode)?
 
-  def initialize(@receiver : Type, @definition : Def, @return_type : Type, @arg_types : Array(Type)? = nil)
+  def initialize(@receiver : Type, @definition : Def, @return_type : Type, @arg_types : Array(Type)? = nil, @magic : Array(ASTNode)? = nil)
   end
 end
 
@@ -10855,7 +10858,7 @@ pub class MainVisitor < TypeNodeHost
           return false
         end
         definition = @call_target_defs[node]? || target.definition
-        targets[i] = DispatchTarget.new(target.receiver, definition, result.as(Type), params)
+        targets[i] = DispatchTarget.new(target.receiver, definition, result.as(Type), params, target.magic)
         results[i] = result.as(Type)
         signatures[i] = dispatch_block_signature(block)
         i += 1
@@ -10879,7 +10882,7 @@ pub class MainVisitor < TypeNodeHost
     caller = caller_scope
     i = 0
     while i < arms.size
-      typed = type_dispatch_arm(node, arms[i], expanded_args, caller)
+      typed = type_dispatch_arm(node, arms[i], caller)
       return false if typed.nil?
       arm_typing = typed.as(DispatchArm)
       expanded_args = arm_typing.arguments if expanded_args.nil?
@@ -10920,9 +10923,9 @@ pub class MainVisitor < TypeNodeHost
 
   # One arm of a dispatched call: the arm's def instantiated and typed for its owner, and the
   # arguments the call expanded to. Each arm sees the same written nodes; expansion only adds
-  # magic values, so an arm that expands differently from *previous_args* (an earlier arm's) is
-  # refused. Leaves the arm's bound types in matched_call_args, which the caller clears.
-  def type_dispatch_arm(node : Call, arm : Match, previous_args : Array(ASTNode)?, caller : CallerScope) : DispatchArm?
+  # magic values, which each arm takes from its own def (so one that expands differently from an
+  # earlier arm gets its own). Leaves the arm's bound types in matched_call_args, which the caller clears.
+  def type_dispatch_arm(node : Call, arm : Match, caller : CallerScope) : DispatchArm?
     return nil unless check_visibility(node, arm.definition, caller)
     supplied_args = node.args
     written_count = supplied_args.size
@@ -10954,22 +10957,6 @@ pub class MainVisitor < TypeNodeHost
     end
     target_def = expanded.as(CallExpansion).target
     arguments = expanded.as(CallExpansion).arguments
-    if previous = previous_args
-      if previous.size != arguments.size
-        refuse_call(node, "not ported: differing union call-site defaults")
-        @matched_call_args.delete(node)
-        return nil
-      end
-      j = written_count
-      while j < arguments.size
-        if previous[j].to_s != arguments[j].to_s
-          refuse_call(node, "not ported: differing union call-site defaults")
-          @matched_call_args.delete(node)
-          return nil
-        end
-        j += 1
-      end
-    end
     instantiated_def : Def
     ret_t : Type? = nil
     if hit = cached_instance(dkey)
@@ -11006,7 +10993,8 @@ pub class MainVisitor < TypeNodeHost
       bound_types << magic_type.as(Type)
       j += 1
     end
-    DispatchArm.new(DispatchTarget.new(ut, instantiated_def, ret_t.as(Type), bound_types), arguments)
+    magic = arguments[written_count, arguments.size - written_count]
+    DispatchArm.new(DispatchTarget.new(ut, instantiated_def, ret_t.as(Type), bound_types, magic), arguments)
   end
 
   # iyi: one constant read or one call of the body being typed, for mark_reached_constants (hosted
@@ -11333,22 +11321,13 @@ pub class MainVisitor < TypeNodeHost
       end
       owner_defs[arm.owner.full_name] = arm.definition
     end
-    previous = @call_arguments[node]?
-    if previous.nil?
-      written = [] of ASTNode
-      node.args.each { |arg| written << arg }
-      if named = node.named_args
-        named.each { |arg| written << arg.value }
-      end
-      previous = written
-    end
     targets = [] of DispatchTarget
     ret_types = [] of Type
     arms.as(Array(Match)).each do |arm|
       found : DispatchTarget? = nil
       existing.each { |target| found = target if found.nil? && same_dispatch_owner?(target.receiver, arm.owner) }
       if found.nil?
-        typed = type_dispatch_arm(node, arm, previous, caller)
+        typed = type_dispatch_arm(node, arm, caller)
         @matched_call_args.delete(node)
         return false if typed.nil?
         found = typed.as(DispatchArm).target

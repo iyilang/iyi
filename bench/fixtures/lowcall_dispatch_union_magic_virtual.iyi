@@ -1,0 +1,40 @@
+lib LibC
+  fun putchar(value : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+class Base
+  def read(value = __LINE__) : Int32
+    value
+  end
+end
+
+class Kid < Base
+  def read(value = __END_LINE__) : Int32
+    value &+ 1
+  end
+end
+
+class Other < Base
+  def read(value = __FILE__) : Int32
+    LibC.putchar(79)
+    value.is_a?(String) ? 2 : 3
+  end
+end
+
+def choose(which : Int32) : Base
+  case which
+  when 0
+    Base.new
+  when 1
+    Kid.new
+  else
+    Other.new
+  end
+end
+
+a = choose(0).read
+b = choose(1).read(
+)
+c = choose(2).read
+LibC.exit(a &+ b &+ c)

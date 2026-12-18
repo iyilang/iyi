@@ -293,6 +293,14 @@ prove_mutation "dispatch drops the argument downcast" "$REPO/src/compiler/lower/
 prove_mutation "dispatch evaluates an argument in every arm" "$REPO/src/compiler/lower/call.iyi" \
   '      passed = values[i]' '      visit_node(low, arguments[i])
       passed = values[i]' -- lower_calls_check || status=1
+# Arms that default differently each take their own def's magic defaults (hosted prepare_call_args appends them per
+# target def). The first fixture to dispatch over such arms is lowcall_dispatch_union_magic.
+prove_mutation "dispatch arms share the first arm's magic defaults" "$REPO/src/compiler/lower/call.iyi" \
+  '    if magic = arm.magic' '    if magic = targets[0].magic' -- lower_calls_check || status=1
+prove_mutation "dispatch arms lose their magic defaults" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    magic = arguments[written_count, arguments.size - written_count]' '    magic = [] of ASTNode' -- lower_calls_check '^lower: visit\(a dispatched call with default arguments or a splat\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_union_magic || status=1
+prove_mutation "dispatch evaluates the first arm's magic defaults for every arm" "$REPO/src/compiler/lower/call.iyi" \
+  '  arguments = expanded[0, expanded.size - (targets[0].magic || [] of ASTNode).size]' '  arguments = expanded' -- lower_calls_check '^lower: visit\(a dispatched call with default arguments or a splat\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_union_magic || status=1
 prove_mutation "named arguments lose written order" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      named.each { |arg| arguments << arg.value }' '      named.reverse_each { |arg| arguments << arg.value }' -- lower_calls_check '^lower: visit\(downcast Int32 to Bool \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_named_arg || status=1
 prove_mutation "generic bindings ignore matched argument types" "$REPO/src/compiler/semantic/main_visitor.iyi" \

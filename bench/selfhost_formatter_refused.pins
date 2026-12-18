@@ -5,7 +5,7 @@ bench/fixtures/bodies_magic_cross.iyi
 bench/fixtures/bodies_magic_inline.iyi
 bench/fixtures/bodies_magic_output.iyi
 bench/fixtures/bodies_magic_payload.iyi
-bench/fixtures/bodies_union_magic_mismatch.iyi
+bench/fixtures/bodies_union_magic_arms.iyi
 bench/fixtures/cg_exceptions.iyi
 bench/fixtures/cg_raise.iyi
 bench/fixtures/compile_rescue_refused.iyi
@@ -24,6 +24,9 @@ bench/fixtures/lowasm_svc.iyi
 bench/fixtures/lowasm_tied.iyi
 bench/fixtures/lowasm_yield.iyi
 
+bench/fixtures/lowcall_dispatch_union_magic.iyi
+bench/fixtures/lowcall_dispatch_union_magic_named.iyi
+bench/fixtures/lowcall_dispatch_union_magic_virtual.iyi
 bench/fixtures/lowcall_macro_type_splat_body.iyi
 bench/fixtures/lowcall_macro_type_top_level.iyi
 bench/fixtures/lowcall_named_magic.iyi

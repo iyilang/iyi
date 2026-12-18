@@ -1475,6 +1475,48 @@ prove_mutation "a declaration written inside an expression is declared" "$REPO/s
   '    @in_expression = @in_expression + 1 if TopLevelVisitor.nesting_expression?(node)
     true' \
   '    true' -- dynamic_decl_mutation_check || status=1
+
+echo "== 4i-cast. A cast whose operand shares no type with its target is refused, in lowered code and in a block no yield runs"
+CAST_IMPOSSIBLE_ROWS="pipeline_cast_impossible_broken:can't cast Int32 to Float64 pipeline_cast_unread_block_broken:can't cast Int32 to String"
+cast_impossible_rows_refused() {
+  local row
+  for row in "$@"; do
+    port_refuses_fixture "$WORK/cast_impossible_tool$EXE" "${row%%:*}" "${row#*:}" || return $?
+  done
+  return 0
+}
+cast_impossible_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/cast_impossible_tool" || return 2
+  cast_impossible_rows_refused "$@"
+}
+for fixture in pipeline_cast_impossible_broken pipeline_cast_unread_block_broken; do
+  case "$fixture" in
+    pipeline_cast_impossible_broken) text="can't cast Int32 to Float64" ;;
+    *) text="can't cast Int32 to String" ;;
+  esac
+  if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
+     ! grep -Fq -- "Error: $text" "$WORK/$fixture.hosted"; then
+    echo "  FAIL: hosted did not refuse $fixture with '$text'"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$fixture" "$text"; then
+    echo "  $fixture refused by hosted and native: $text"
+  else
+    echo "  FAIL: the port did not refuse $fixture with '$text'"
+    status=1
+  fi
+done
+prove_mutation "a cast of a number to another number type is lowered" "$REPO/src/compiler/lower/lower.iyi" \
+  '  if refusal = low.analysed.program.impossible_casts[node.object_id]?
+    refuse_port(refusal)
+  end' \
+  '  nil' -- \
+  cast_impossible_mutation_check "pipeline_cast_impossible_broken:can't cast Int32 to Float64" || status=1
+prove_mutation "a cast in a block no yield runs is accepted" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil if @program.impossible_casts.empty?
+    finder = ImpossibleCastFinder.new(@program.impossible_casts)' \
+  '    return nil
+    finder = ImpossibleCastFinder.new(@program.impossible_casts)' -- \
+  cast_impossible_mutation_check "pipeline_cast_unread_block_broken:can't cast Int32 to String" || status=1
 # The other shapes of an assignment with no effect, each refused by both: a parameter, an instance and a class
 # variable in a def, `x ||= x`, a block parameter, and a def a literal-false branch calls before live code does.
 for shape in param ivar cvar or_assign block_arg dead_then_live; do

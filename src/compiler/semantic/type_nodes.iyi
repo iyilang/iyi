@@ -404,6 +404,7 @@ pub def visit_cast(visitor : TypeNodeHost, node : Cast) : Bool
   to_type = target.as(Type)
   object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, true)
+  note_impossible_cast(visitor, node, object_type, to_type, filtered)
   upcast = cast_is_upcast(visitor, object_type, filtered, to_type)
   node.upcast = upcast
   result = to_type
@@ -414,6 +415,19 @@ pub def visit_cast(visitor : TypeNodeHost, node : Cast) : Bool
   end
   visitor.set_type(node, TypeQueries.virtual_type(result))
   false
+end
+
+# Records a cast whose operand shares no type with its target, or forgets it (a node typed again with another operand
+# type, or in a branch the filters left unreachable, is not one). Hosted refuses it in its cleanup pass, `can't cast
+# Int32 to Float64`, for an operand that has a type and is not NoReturn; a pointer cast has rules of its own.
+def note_impossible_cast(visitor : TypeNodeHost, node : Cast, object_type : Type?, target : Type, filtered : Type?) : Nil
+  impossible = visitor.program.impossible_casts
+  if object_type.nil? || !filtered.nil? || visitor.dead? || TypeQueries.pointer?(object_type.as(Type)) || TypeQueries.pointer?(target) || TypeQueries.no_return?(object_type.as(Type))
+    impossible.delete(node.object_id)
+  else
+    impossible[node.object_id] = "can't cast #{object_type.as(Type).full_name} to #{target.full_name}"
+  end
+  nil
 end
 
 # `x.as?(T)`: the target's instance type with Nil, the union the hosted

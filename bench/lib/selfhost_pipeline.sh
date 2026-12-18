@@ -1438,6 +1438,43 @@ prove_mutation "a generic class's instance is not abstract" "$REPO/src/compiler/
 prove_mutation "an assignment of a variable to itself is typed as any other" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    target == value' '    false' -- \
   after_typing_mutation_check pipeline_self_assign_broken "expression has no effect" || status=1
+
+echo "== 4i-dyn. A declaration written inside an expression is refused: a def in a block, a class in an if, a constant in a block"
+# Hosted's declarations pass counts the expressions a node is written in (semantic_visitor.cr nesting_exp?) and refuses
+# a def, class, constant or other declaration written in one, `can't declare def dynamically`, whether or not the
+# expression ever runs. The port's declarations pass kept no such count and declared them all.
+DYNAMIC_DECL_ROWS="def:def class:class const:constant"
+dynamic_decl_rows_refused() {
+  local row fixture text
+  for row in $DYNAMIC_DECL_ROWS; do
+    fixture="pipeline_dynamic_decl_${row%%:*}_broken"
+    text="can't declare ${row#*:} dynamically"
+    port_refuses_fixture "$1" "$fixture" "$text" || return $?
+  done
+  return 0
+}
+for row in $DYNAMIC_DECL_ROWS; do
+  fixture="pipeline_dynamic_decl_${row%%:*}_broken"
+  text="can't declare ${row#*:} dynamically"
+  if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
+     ! grep -Fq -- "Error: $text" "$WORK/$fixture.hosted"; then
+    echo "  FAIL: hosted did not refuse $fixture with '$text'"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$fixture" "$text"; then
+    echo "  $fixture refused by hosted and native: $text"
+  else
+    echo "  FAIL: the port did not refuse $fixture with '$text'"
+    status=1
+  fi
+done
+dynamic_decl_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/dynamic_decl_tool" || return 2
+  dynamic_decl_rows_refused "$WORK/dynamic_decl_tool$EXE"
+}
+prove_mutation "a declaration written inside an expression is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @in_expression = @in_expression + 1 if TopLevelVisitor.nesting_expression?(node)
+    true' \
+  '    true' -- dynamic_decl_mutation_check || status=1
 # The other shapes of an assignment with no effect, each refused by both: a parameter, an instance and a class
 # variable in a def, `x ||= x`, a block parameter, and a def a literal-false branch calls before live code does.
 for shape in param ivar cvar or_assign block_arg dead_then_live; do

@@ -119,7 +119,7 @@ src/compiler/lower/pending.iyi 5
 src/compiler/lower/phi.iyi 33
 src/compiler/lower/preempt.iyi 75
 # file shrank: the file holds 154 nodes and every one matches; this row was 155 while the file held more
-src/compiler/lower/primitives.iyi 161
+src/compiler/lower/primitives.iyi 162
 # file shrank: the file holds 47 nodes and every one matches; this row was 48 while the file held more
 src/compiler/lower/proc.iyi 50
 src/compiler/lower/program.iyi 119
@@ -220,7 +220,7 @@ src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 31
 # t13 batch: regex measured 924 on its own base (c5b293393, 919); master 918 and metaclass (919 -> 918) each hold one node less: 918 + 5 - 1 = 922, then allocate (919 -> 921) + 2 and the batch's own c340b5694 dead-yield code (replaced by allocate's at the merge) - 1: 923, measured
 src/compiler/semantic/main_visitor.iyi 946
-src/compiler/semantic/match.iyi 89
+src/compiler/semantic/match.iyi 90
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45
 src/compiler/semantic/new.iyi 37
@@ -232,7 +232,7 @@ src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 240
 src/compiler/semantic/top_level.iyi 1093
 src/compiler/semantic/type_node_host.iyi 24
-src/compiler/semantic/type_nodes.iyi 43
+src/compiler/semantic/type_nodes.iyi 47
 src/compiler/semantic/typed.iyi 198
 # file shrank: the file holds 79 nodes and every one matches; this row was 81 while the file held more
 src/compiler/semantic/unsafe_check.iyi 80
@@ -263,7 +263,7 @@ src/compiler/tools/obj_coff.iyi 37
 src/compiler/tools/obj_elf.iyi 22
 src/compiler/tools/obj_macho.iyi 24
 src/compiler/tools/parse.iyi 11
-src/compiler/tools/typed_dump.iyi 48
+src/compiler/tools/typed_dump.iyi 53
 src/compiler/types.iyi 8
 src/compiler/types/filtering.iyi 28
 src/compiler/types/filters.iyi 30
@@ -276,7 +276,7 @@ src/compiler/types/rendering.iyi 23
 src/compiler/types/restrictions.iyi 23
 src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 58
-src/compiler/types/types.iyi 295
+src/compiler/types/types.iyi 297
 src/compiler/types/unification.iyi 20
 src/iyi/array.iyi 118
 src/iyi/atomic.iyi 10

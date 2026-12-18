@@ -33,7 +33,7 @@ import compiler/semantic/late_instances::{LateInstances}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/type_nodes::{visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_pointer_of, visit_enum_def, visit_uninitialized_var}
-import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass}
+import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass, generic_type_too_nested?, too_nested_generic?, set_pointer_of_type}
 import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
 import compiler/types/types::{VirtualMetaclassType, StaticArrayInstanceType}
@@ -824,6 +824,8 @@ pub class MainVisitor < TypeNodeHost
   # name, argument types). A key typed again is a recursive call: it takes the
   # declared return type, or is refused. Shared with a fun body's visitor.
   property typing_stack : Array(String)
+  # The keys on typing_stack with how many times each is there: the membership test of a recursive spelling is O(1).
+  property typing_keys : Hash(String, Int32) = Hash(String, Int32).new
   # Every refusal recorded, in order (see Refusal). Shared with a fun body's visitor.
   property refusals : Array(Refusal)
   # Optional live event stream for a probe that may be interrupted.
@@ -1164,6 +1166,7 @@ pub class MainVisitor < TypeNodeHost
     @current_block_context_vars = nil
     @current_yield_nodes = nil
     @typing_stack = [] of String
+    @typing_keys = Hash(String, Int32).new
     @refusals = [] of Refusal
     @typed_instances = [] of TypedInstance
     @def_instances = Hash(String, DefInstance).new
@@ -2674,9 +2677,59 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     if node.name == "pre_initialize"
-      return refuse(node, "not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)")
+      return visit_pre_initialize(node)
     end
     untyped(node, "primitive #{node.name} without a declared return type")
+    false
+  end
+
+  # Hosted visit_pre_initialize (main_visitor.cr 3014-3052): the type is the instance, or Nil for a struct (it is
+  # initialised in place). An abstract virtual class has the raising `extra` the cleanup puts in the primitive's place
+  # (allocate's, with "pre-initialize" in its message); any other abstract type, a union and a generic class without
+  # its type variables are errors.
+  def visit_pre_initialize(node : Primitive) : Bool
+    sc = @scope
+    return refuse(node, "BUG: pre_initialize outside a metaclass") if sc.nil?
+    scope_type = sc.as(Type)
+    instance : Type
+    if scope_type.is_a?(VirtualMetaclassType)
+      instance = scope_type.as(VirtualMetaclassType).instance_type
+    elsif scope_type.is_a?(MetaclassType)
+      instance = scope_type.as(MetaclassType).instance_type
+    else
+      return refuse(node, "BUG: pre_initialize on #{scope_type.full_name}, which is no metaclass")
+    end
+    return refuse(node, "Can't pre-initialize instance of #{instance.type_desc} #{instance.full_name} without specifying its type vars") if instance.is_a?(GenericClassType)
+    return refuse(node, "Can't pre-initialize instance of a union type") if instance.is_a?(UnionType)
+    if instance.abstract?
+      if instance.is_a?(VirtualType) && !instance.as(VirtualType).base_type.struct?
+        base_type = instance.as(VirtualType).base_type
+        message = StringLiteral.new("Can't pre-initialize abstract #{base_type.type_desc} #{base_type.full_name}").at(node)
+        extra = Call.new(nil, "raise", [message] of ASTNode, global: true).at(node)
+        inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+        inner.current_type = @program
+        extra.accept(inner)
+        node.extra = extra
+        set_type(node, @program.no_return_type)
+        return false
+      end
+      shown = instance.is_a?(VirtualType) ? instance.as(VirtualType).base_type : instance
+      return refuse(node, "Can't pre-initialize abstract #{shown.type_desc} #{shown.full_name}")
+    end
+    if instance.struct?
+      address = @vars["address"]?
+      if address && address.is_a?(PointerInstanceType)
+        element = address.as(PointerInstanceType).element_type
+        return refuse(node, "Can't pre-initialize struct using pointer to abstract struct") if element.abstract? && element.struct?
+      end
+      set_type(node, @program.nil_type)
+      return false
+    end
+    base_instance = instance.is_a?(VirtualType) ? instance.as(VirtualType).base_type : instance
+    if base_instance.is_a?(NonGenericClassType) || base_instance.is_a?(GenericClassInstanceType)
+      prepare_allocation_initializers(base_instance)
+    end
+    set_type(node, instance)
     false
   end
 
@@ -7203,13 +7256,27 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The name an argument of type *type* has in an instance key. A numeric argument the match cast to another width
+  # (hosted's NumberAutocastType) is typed as that width in the instance: `g(4, wide)` and `g(4, 6_i64)` of
+  # `g(a : T, b : T)` have the same argument types and different instances (Int64 and Int32).
+  def keyed_arg_name(type : Type, call_node : Call?, index : Int32) : String
+    name = type.full_name
+    if call_node && (matched = @matched_call_args[call_node]?) && index < matched.size
+      cast = matched[index]
+      if cast.full_name != name && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)
+        return name + ">" + cast.full_name
+      end
+    end
+    name
+  end
+
   # Written blocks and blocks run by yielding defs keep their node identity.
   # A captured forwarded proc is identified by its component types instead.
   def instance_key(rec_type : Type, target_def : Def, args : Array(ASTNode), block : Block?, call_node : Call?) : String
     parts = [] of String
-    args.each do |a|
+    args.each_with_index do |a, index|
       if at = child_type(a)
-        parts << at.full_name
+        parts << keyed_arg_name(at, call_node, index)
       else
         parts << "?"
       end
@@ -7278,7 +7345,7 @@ pub class MainVisitor < TypeNodeHost
     while i < call_node.args.size
       at = child_type(call_node.args[i])
       return nil if at.nil?
-      parts << at.full_name
+      parts << keyed_arg_name(at.as(Type), call_node, i)
       i = i + 1
     end
     key_owner = rec_type
@@ -8517,9 +8584,11 @@ pub class MainVisitor < TypeNodeHost
     end
 
     # Recursive spellings share the active definition and its current estimate.
-    # The depth bounds instantiations whose argument types keep growing.
+    # A recursion whose argument types grow stops at the type nesting bound (generic_type_too_nested?, as hosted), so this
+    # depth is the last resort, above where hosted's own stack ends a compile (near 900 nested defs, one that does not
+    # grow its types: pipeline_instantiation_depth_chain).
     key = instance_key(rec_type, target_def, args, block, call_node)
-    if @typing_stack.includes?(key)
+    if @typing_keys.has_key?(key)
       active : RecursiveFrame? = nil
       @speculation.recursive_frames.each do |frame|
         if frame.stack_key == key
@@ -8543,7 +8612,7 @@ pub class MainVisitor < TypeNodeHost
       end
       return frame.estimating ? frame.estimate : nil
     end
-    if @typing_stack.size >= 256
+    if @typing_stack.size >= 1024
       return refuse_recursion(site, target_def, "instantiation depth exceeded at '#{target_def.name}'")
     end
 
@@ -8868,6 +8937,7 @@ pub class MainVisitor < TypeNodeHost
     @current_call_block = block
 
     @typing_stack << key
+    @typing_keys[key] = (@typing_keys[key]? || 0) + 1
     if params_typed
       self_t : Type? = nil
       unless rec_type.is_a?(SemanticProgram)
@@ -9175,7 +9245,13 @@ pub class MainVisitor < TypeNodeHost
     @jump_block = saved_jump_block
     @jump_proc = saved_jump_proc
     @jump_whiles = saved_jump_whiles
-    @typing_stack.pop
+    popped = @typing_stack.pop
+    left = @typing_keys[popped] - 1
+    if left == 0
+      @typing_keys.delete(popped)
+    else
+      @typing_keys[popped] = left
+    end
     if error = recursive_error
       return refuse_recursion(site, target_def, error)
     end
@@ -9873,7 +9949,9 @@ pub class MainVisitor < TypeNodeHost
       return nil if arg_type.nil?
       ordered << arg_type.as(Type)
     end
-    type_node_metaclass(ts.instantiate_type(generic.as(GenericClassType), ordered))
+    instance = ts.instantiate_type(generic.as(GenericClassType), ordered)
+    return nil if too_nested_generic?(self, node, instance)
+    type_node_metaclass(instance)
   end
 
   # Hosted check_special_new_call (main_visitor.cr:1859-1875): `new` with named arguments on the metaclass of a
@@ -12220,7 +12298,9 @@ pub class MainVisitor < TypeNodeHost
       end
       i = i + 1
     end
-    set_type(node, tuple_type_of(@program, types))
+    tuple = tuple_type_of(@program, types)
+    return refuse(node, "tuple type too nested: #{tuple.full_name}") if generic_type_too_nested?(tuple.generic_nest)
+    set_type(node, tuple)
     false
   end
 
@@ -12239,7 +12319,9 @@ pub class MainVisitor < TypeNodeHost
       end
       i = i + 1
     end
-    set_type(node, named_tuple_type_of(@program, entries))
+    named = named_tuple_type_of(@program, entries)
+    return refuse(node, "named tuple type too nested: #{named.full_name}") if generic_type_too_nested?(named.generic_nest)
+    set_type(node, named)
     false
   end
 
@@ -12473,7 +12555,7 @@ pub class MainVisitor < TypeNodeHost
                     # Hosted marks the lib used here, so its `@[Link]` reaches the link line.
                     owner.as(LibType).used = true
                     set_type(call, var_type)
-                    set_type(node, type_node_system(@program).pointer_of(var_type))
+                    set_pointer_of_type(self, node, var_type)
                     return false
                   end
                 end
@@ -12490,7 +12572,7 @@ pub class MainVisitor < TypeNodeHost
         if ct.const?
           ct.as(Const).pointer_read = true
           if et = child_type(exp)
-            set_type(node, type_node_system(@program).pointer_of(et.as(Type)))
+            set_pointer_of_type(self, node, et.as(Type))
           end
           return false
         end
@@ -12506,7 +12588,7 @@ pub class MainVisitor < TypeNodeHost
     exp.accept(self)
     t = child_type(exp)
     return false if t.nil?
-    set_type(node, type_node_system(@program).pointer_of(t.as(Type)))
+    set_pointer_of_type(self, node, t.as(Type))
     false
   end
 
@@ -12621,6 +12703,7 @@ pub class MainVisitor < TypeNodeHost
     inner.settle_depth = @settle_depth
     inner.own_settle_depth = @own_settle_depth
     inner.typing_stack = @typing_stack
+    inner.typing_keys = @typing_keys
     inner.inert_ledger = @inert_ledger
     inner.inert_depth = @inert_depth
     inner.refusals = @refusals

@@ -93,6 +93,12 @@ pub abstract class Type
     @struct = false
   end
 
+  # Hosted Type#generic_nest (types.cr): how deep generic instances nest in this type, 0 for any other type.
+  # A tuple, named tuple, generic instance or union of them is what `generic_type_too_nested?` bounds.
+  def generic_nest : Int32
+    0
+  end
+
   # A rename can affect nested types too, so invalidate their cached names.
   def name=(name : String) : String
     @name = name
@@ -2412,6 +2418,11 @@ end
 pub class MetaclassType < ClassType
   getter instance_type : Type
 
+  # Hosted MetaclassType delegates generic_nest to its instance type (types.cr 3310).
+  def generic_nest : Int32
+    @instance_type.generic_nest
+  end
+
   # iyi: as the hosted MetaclassType is a ClassType (types.cr), the metaclass records its superclass too.
   # iyi: a metaclass is abstract when its instance type is (hosted MetaclassType delegates abstract?, types.cr 3310).
   def abstract? : Bool
@@ -3163,6 +3174,16 @@ pub class UnionType < Type
     super(program, nil, "Union")
   end
 
+  # Hosted UnionType#generic_nest: the deepest member.
+  def generic_nest : Int32
+    deepest = 0
+    @union_types.each do |member|
+      nest = member.generic_nest
+      deepest = nest if nest > deepest
+    end
+    deepest
+  end
+
   def union? : Bool
     true
   end
@@ -3673,6 +3694,14 @@ pub class SemanticProgram < NonGenericModuleType
   # The class variables (owner full name, space, name) whose assigned values no guess reads in hosted either
   # (declare_guessed_instance_vars): hosted refuses their assignment, "can't infer the type of class variable".
   getter uninferable_class_vars : Set(String) = Set(String).new
+  # The class variables (owner full name, space, name) an `@[ThreadLocal]` annotation precedes where they are
+  # assigned without a declared type: the class variable the guess makes of them is thread-local (hosted
+  # type_assign(ClassVar), main_visitor.cr 1125-1142).
+  getter thread_local_class_vars : Set(String) = Set(String).new
+
+  def thread_local_class_var?(owner : ModuleType, name : String) : Bool
+    @thread_local_class_vars.includes?("#{owner.full_name} #{name}")
+  end
 
   def add_symbol(name : String) : Nil
     return if @symbol_indexes.has_key?(name)
@@ -8894,6 +8923,9 @@ pub class TopLevelVisitor < Visitor
       end
       unsafe_reach_site(@pending_annotations, node.target.as(ClassVar).name)
       @program.note_class_var_claim(@current_type, node.target.as(ClassVar).name, reach_claim(@pending_annotations))
+      if @pending_annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
+        @program.thread_local_class_vars.add("#{@current_type.full_name} #{node.target.as(ClassVar).name}")
+      end
     end
     # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
     # read here, for the macro calls in it.

@@ -1424,8 +1424,8 @@ bench/fixtures/lowglob_cvar_subclass_copy.iyi@windows-x86_64 run-equal
 bench/fixtures/lowglob_cvar_symbol.iyi run-equal
 bench/fixtures/lowglob_cvar_symbol.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_symbol.iyi@windows-x86_64 run-equal
-bench/fixtures/lowglob_cvar_tls.iyi bodies
-bench/fixtures/lowglob_cvar_tls.iyi@linux-x86_64 bodies
+bench/fixtures/lowglob_cvar_tls.iyi run-equal
+bench/fixtures/lowglob_cvar_tls.iyi@linux-x86_64 run-equal
 bench/fixtures/lowglob_cvar_tls.iyi@windows-x86_64 bodies
 bench/fixtures/lowglob_cvar_tls_inherited.iyi run-equal
 bench/fixtures/lowglob_cvar_tls_inherited.iyi@linux-x86_64 run-equal

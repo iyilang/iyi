@@ -1,0 +1,31 @@
+# A generic class's `new` with parameters after a bare `*` (named-only: the generated `new` of an `initialize` that
+# has them, or one the class writes) infers its type variables from the positional arguments as one without them
+# does (hosted binds the free variables of the arguments a call passes); the named-only ones keep their defaults.
+class Box(T)
+  def initialize(@value : T, *, @label : String = "box", @count : Int32 = 1)
+  end
+
+  def describe : String
+    "#{@label}:#{@count}:#{@value}"
+  end
+end
+
+class Pair(A, B)
+  def initialize(@first : A, @second : B, *, @swap : Bool = false)
+  end
+
+  def show : String
+    @swap ? "#{@second},#{@first}" : "#{@first},#{@second}"
+  end
+end
+
+puts Box.new(7).describe
+puts Box.new("s", label: "named").describe
+puts Box.new(2.5, count: 3, label: "x").describe
+b = Box.new(:sym)
+puts b.describe
+puts typeof(Box.new(1_i64, count: 2))
+puts typeof(Box.new("a"))
+puts Pair.new(1, "one").show
+puts Pair.new(1, "one", swap: true).show
+puts typeof(Pair.new('c', 2.0, swap: false))

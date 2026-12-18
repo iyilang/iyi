@@ -1,0 +1,11 @@
+# A generic class whose method builds a box of itself, over and over: `Box.new(self)` infers `Box(Box(...))` one level
+# deeper on every call. Hosted stops it at the nesting bound of 300 ("generic type too nested"), and so does the port.
+class Box(T)
+  def initialize(@v : T); end
+
+  def wrap
+    Box.new(self).wrap
+  end
+end
+
+Box.new(1).wrap

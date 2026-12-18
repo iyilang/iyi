@@ -1,0 +1,8 @@
+# A recursion whose argument is one tuple deeper on every call: hosted stops it when the tuple type nests more than 300
+# deep ("tuple type too nested"), and so does the port, long before its depth bound; the port's cost is the cost of 300
+# calls, not of 1024.
+def f(x)
+  f({x})
+end
+
+f(1)

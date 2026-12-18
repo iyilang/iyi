@@ -1025,6 +1025,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       # Hosted declare_meta_type_var (type_declaration_processor.cr:212-216): a class variable no guessed assignment
       # outside a def sets may be read before any def runs, so it is nilable.
       var.var_type = program.type_merge(var.type, program.nil_type) unless og.class_outside.includes?(name)
+      var.thread_local = true if program.thread_local_class_var?(og.owner, name)
       og.owner.class_vars[name] = var
     end
     og.class_unguessed.each do |name|

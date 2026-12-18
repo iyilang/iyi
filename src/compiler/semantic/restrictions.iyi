@@ -948,6 +948,14 @@ pub class FreeBindings
     FreeBindings.mentions?(node, unbound)
   end
 
+  # The name of the bare free variable *node* writes (`T`), or nil.
+  def self.bare_free_name(node : ASTNode, free : Array(String)) : String?
+    return nil unless node.is_a?(Path)
+    names = node.as(Path).names
+    return nil unless names.size == 1 && FreeBindings.free?(names[0], free)
+    names[0]
+  end
+
   # Binds the free names *free* that *node* writes against *arg_type*. False when a name
   # is already bound to a different type, so the argument does not match. A splat in a
   # generic (`Tuple(*U)`) binds its name to the tuple of the arguments it takes, which
@@ -1189,7 +1197,7 @@ pub class FreeBindings
   # *arg_types*, or nil when two restrictions bind the same free variable to
   # different types. When *ts* is given and *definition* has a splat restriction
   # (`*values : *T`), the splat elements are packed as a tuple and bound too.
-  def self.of_def(definition : Def, arg_types : Array(Type), ts : TypeSystem? = nil, class_vars : Array(String)? = nil, named : Array(NamedArgumentType)? = nil) : Hash(String, Type)?
+  def self.of_def(definition : Def, arg_types : Array(Type), ts : TypeSystem? = nil, class_vars : Array(String)? = nil, named : Array(NamedArgumentType)? = nil, skipped : Array(Bool)? = nil) : Hash(String, Type)?
     bound = Hash(String, Type).new
     own = definition.free_vars
     return bound if own.nil? && class_vars.nil?
@@ -1200,7 +1208,7 @@ pub class FreeBindings
     i = 0
     while i < arg_types.size && i < prefix
       bind_node = definition.args[i].restriction
-      if !bind_node.nil?
+      if !bind_node.nil? && !(skipped && i < skipped.size && skipped[i])
         return nil if !FreeBindings.bind(bind_node.as(ASTNode), arg_types[i], free, bound, ts)
       end
       i += 1

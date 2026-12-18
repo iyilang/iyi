@@ -223,7 +223,18 @@ module TypedDump
 end
 
 module TypedDumpTool
+  # Body typing nests along the call graph, a runaway recursion down to the instantiation bound (1024 calls): the analysis
+  # runs in a task with the stack compile_native gives the pipeline, not on the process's 8 MiB.
+  PHASE_STACK_BYTES = 1073741824_u64
+
   def self.run : Nil
+    IyiFiber.stack_bytes = PHASE_STACK_BYTES
+    group do |g|
+      g.spawn { analyse_and_print }
+    end
+  end
+
+  def self.analyse_and_print : Nil
     args = Program.args
     first = 0
     instances = false

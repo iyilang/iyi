@@ -62,7 +62,7 @@ bench/std_named_tuple_exercise.iyi	passes
 bench/std_netip_exercise.iyi	passes
 bench/std_number_exercise.iyi	passes
 bench/std_number_format_exercise.iyi	passes
-bench/std_observe_exercise.iyi	refused	iyi: panic: lower: @[ThreadLocal] on class variable @@thread_depth: the body pass does not flag an untyped declaration (main_visitor.iyi replace_class_var), so its global would not be thread-local (hosted class_var.cr declare_thread_local)
+bench/std_observe_exercise.iyi	passes
 bench/std_ocsp_exercise.iyi	passes
 bench/std_option_parser_exercise.iyi	passes
 bench/std_otp_exercise.iyi	passes
@@ -84,7 +84,7 @@ bench/std_set_exercise.iyi	passes
 bench/std_shared_proc_exercise.iyi	passes
 bench/std_shlex_exercise.iyi	passes	without the generated shell splitting corpus
 bench/std_signal_exercise.iyi	passes	without the external signal process
-bench/std_slice_exercise.iyi	refused	iyi: panic: no overload matches 'Std::Slice::Slice.new' with types Int32, Int32
+bench/std_slice_exercise.iyi	refused	iyi: panic: lower: visit(the receiver of new is the uninstantiated generic Std::Slice::Slice(T).class: typing has not instantiated the owner) (hosted codegen.cr) is not ported yet
 bench/std_smtp_exercise.iyi	passes
 bench/std_sse_exercise.iyi	passes
 bench/std_static_array_exercise.iyi	refused	iyi: panic: not ported: a free variable for the size of StaticArray (hosted binds M to a number)
@@ -100,7 +100,7 @@ bench/std_text_scale_exercise.iyi	passes
 bench/std_time_exercise.iyi	passes
 bench/std_tls_exercise.iyi	passes
 bench/std_toml_exercise.iyi	passes
-bench/std_tuple_exercise.iyi	refused	iyi: panic: named type arguments are not typed yet
+bench/std_tuple_exercise.iyi	passes
 bench/std_udp_exercise.iyi	passes
 bench/std_unicode_exercise.iyi	passes
 bench/std_unit_exercise.iyi	passes
@@ -167,7 +167,7 @@ bench/std_lazy_exercise.iyi@linux-x86_64	passes
 bench/std_levenshtein_exercise.iyi@linux-x86_64	passes
 bench/std_log_exercise.iyi@linux-x86_64	passes
 bench/std_mail_exercise.iyi@linux-x86_64	passes
-bench/std_math_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: Int64 against a free variable bound to Int32 in 'Std::Math::Math.gcd'; hosted retries a call no overload matches with an integer widened to another integer type and a number or symbol taken after a nil, which is not ported
+bench/std_math_exercise.iyi@linux-x86_64	passes	without the generated math oracle and inputs
 bench/std_mime_exercise.iyi@linux-x86_64	passes
 bench/std_mlkem_exercise.iyi@linux-x86_64	passes
 bench/std_mutex_exercise.iyi@linux-x86_64	passes
@@ -175,7 +175,7 @@ bench/std_named_tuple_exercise.iyi@linux-x86_64	passes
 bench/std_netip_exercise.iyi@linux-x86_64	passes
 bench/std_number_exercise.iyi@linux-x86_64	passes
 bench/std_number_format_exercise.iyi@linux-x86_64	passes
-bench/std_observe_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: @[ThreadLocal] on class variable @@thread_depth: the body pass does not flag an untyped declaration (main_visitor.iyi replace_class_var), so its global would not be thread-local (hosted class_var.cr declare_thread_local)
+bench/std_observe_exercise.iyi@linux-x86_64	passes
 bench/std_ocsp_exercise.iyi@linux-x86_64	passes
 bench/std_option_parser_exercise.iyi@linux-x86_64	passes
 bench/std_otp_exercise.iyi@linux-x86_64	passes
@@ -187,7 +187,7 @@ bench/std_path_exercise.iyi@linux-x86_64	passes
 bench/std_png_exercise.iyi@linux-x86_64	passes	without generated image fixtures
 bench/std_process_exercise.iyi@linux-x86_64	passes
 bench/std_random_exercise.iyi@linux-x86_64	passes
-bench/std_reference_storage_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)
+bench/std_reference_storage_exercise.iyi@linux-x86_64	refused	iyi: panic: can't infer the type of instance variable '@type_id' of Std::ReferenceStorage::ReferenceStorage(Bench::StdReferenceStorageExercise::Point)
 bench/std_regex_exercise.iyi@linux-x86_64	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi@linux-x86_64	passes
 bench/std_rsa_exercise.iyi@linux-x86_64	passes
@@ -197,7 +197,7 @@ bench/std_set_exercise.iyi@linux-x86_64	passes
 bench/std_shared_proc_exercise.iyi@linux-x86_64	passes
 bench/std_shlex_exercise.iyi@linux-x86_64	passes	without the generated shell splitting corpus
 bench/std_signal_exercise.iyi@linux-x86_64	passes	without the external signal process
-bench/std_slice_exercise.iyi@linux-x86_64	refused	iyi: panic: no overload matches 'Std::Slice::Slice.new' with types Int32, Int32
+bench/std_slice_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(the receiver of new is the uninstantiated generic Std::Slice::Slice(T).class: typing has not instantiated the owner) (hosted codegen.cr) is not ported yet
 bench/std_smtp_exercise.iyi@linux-x86_64	passes
 bench/std_sse_exercise.iyi@linux-x86_64	passes
 bench/std_static_array_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: a free variable for the size of StaticArray (hosted binds M to a number)
@@ -213,7 +213,7 @@ bench/std_text_scale_exercise.iyi@linux-x86_64	passes
 bench/std_time_exercise.iyi@linux-x86_64	passes
 bench/std_tls_exercise.iyi@linux-x86_64	passes
 bench/std_toml_exercise.iyi@linux-x86_64	passes
-bench/std_tuple_exercise.iyi@linux-x86_64	refused	iyi: panic: named type arguments are not typed yet
+bench/std_tuple_exercise.iyi@linux-x86_64	passes
 bench/std_udp_exercise.iyi@linux-x86_64	passes
 bench/std_unicode_exercise.iyi@linux-x86_64	passes
 bench/std_unit_exercise.iyi@linux-x86_64	passes
@@ -280,7 +280,7 @@ bench/std_lazy_exercise.iyi@windows-x86_64	passes
 bench/std_levenshtein_exercise.iyi@windows-x86_64	passes
 bench/std_log_exercise.iyi@windows-x86_64	passes
 bench/std_mail_exercise.iyi@windows-x86_64	passes
-bench/std_math_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: Int64 against a free variable bound to Int32 in 'Std::Math::Math.gcd'; hosted retries a call no overload matches with an integer widened to another integer type and a number or symbol taken after a nil, which is not ported
+bench/std_math_exercise.iyi@windows-x86_64	passes	without the generated math oracle and inputs
 bench/std_mime_exercise.iyi@windows-x86_64	passes
 bench/std_mlkem_exercise.iyi@windows-x86_64	passes
 bench/std_mutex_exercise.iyi@windows-x86_64	passes
@@ -288,7 +288,7 @@ bench/std_named_tuple_exercise.iyi@windows-x86_64	passes
 bench/std_netip_exercise.iyi@windows-x86_64	passes
 bench/std_number_exercise.iyi@windows-x86_64	passes
 bench/std_number_format_exercise.iyi@windows-x86_64	passes
-bench/std_observe_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: @[ThreadLocal] on class variable @@thread_depth: the body pass does not flag an untyped declaration (main_visitor.iyi replace_class_var), so its global would not be thread-local (hosted class_var.cr declare_thread_local)
+bench/std_observe_exercise.iyi@windows-x86_64	passes
 bench/std_ocsp_exercise.iyi@windows-x86_64	passes
 bench/std_option_parser_exercise.iyi@windows-x86_64	passes
 bench/std_otp_exercise.iyi@windows-x86_64	passes
@@ -310,7 +310,7 @@ bench/std_set_exercise.iyi@windows-x86_64	passes
 bench/std_shared_proc_exercise.iyi@windows-x86_64	passes
 bench/std_shlex_exercise.iyi@windows-x86_64	passes	without the generated shell splitting corpus
 bench/std_signal_exercise.iyi@windows-x86_64	refused	Error: link: undefined symbol FreeConsole, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
-bench/std_slice_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Slice::Slice.new' with types Int32, Int32
+bench/std_slice_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(the receiver of new is the uninstantiated generic Std::Slice::Slice(T).class: typing has not instantiated the owner) (hosted codegen.cr) is not ported yet
 bench/std_smtp_exercise.iyi@windows-x86_64	passes
 bench/std_sse_exercise.iyi@windows-x86_64	passes
 bench/std_static_array_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: a free variable for the size of StaticArray (hosted binds M to a number)

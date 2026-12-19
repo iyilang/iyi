@@ -1,0 +1,11 @@
+# `allocate` in a class method written by a generic class and called through its bare name: the scope is the
+# uninstantiated `Box(T)`, hosted refuses ("can't create instance of generic class Box(T) without specifying its type
+# vars").
+class Box(T)
+  def self.of(v : T)
+    b = allocate
+    b
+  end
+end
+
+puts typeof(Box.of(1))

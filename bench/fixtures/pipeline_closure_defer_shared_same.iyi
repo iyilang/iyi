@@ -1,0 +1,17 @@
+# A generic def typed for two argument lists whose instances assign a mutably closured variable the same types: hosted's
+# union per instance is the one the port shares between them, so the program builds and prints as hosted's does (the
+# instances of pipeline_closure_defer_shared_refused assign different ones, and the port refuses those by name).
+def f(flag : Bool, g : T) forall T
+  v0 = nil
+  defer v0 = 1
+  defer puts typeof(v0)
+  [1].each do |_i|
+    v0 = [1]
+    next
+  end
+  puts g.to_s
+end
+
+f(false, 1)
+f(false, "s")
+f(true, nil)

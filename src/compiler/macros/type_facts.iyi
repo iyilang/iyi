@@ -1,21 +1,25 @@
 module compiler/macros/type_facts
 
-import compiler/syntax/ast::{Annotation, Def}
+import compiler/syntax/ast::{ASTNode, Annotation, Def}
 
 pub class MacroInstanceVarFact
   getter name : String
   getter type_name : String?
+  # The annotations written before the variable's declaration, resolved (Annotation#type_key).
+  getter annotations : Array(Annotation)
+  # The value written after the declaration (`@x : T = value`), nil when there is none.
+  getter default_value : ASTNode?
+  # False when the port cannot tell what hosted answers for the variable's annotations and default value (a variable of
+  # a generic instance, or one a module or a generic ancestor also declares): those methods are then refused by name.
+  getter certain : Bool
 
-  def initialize(@name : String, @type_name : String?)
+  def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil, @certain : Bool = true)
   end
 end
 
 # Declaration facts supplied by semantic analysis to an inline macro site.
 pub class MacroTypeFacts
   getter constants : Hash(String, String)
-  getter annotations : Hash(String, Annotation)
-  getter annotation_types : Hash(String, String)
-  property annotations_known : Bool = false
   property constants_known : Bool = false
   property instance_vars_known : Bool = false
   getter instance_vars : Array(MacroInstanceVarFact)
@@ -35,6 +39,21 @@ pub class MacroTypeFacts
   # Hosted TypeNode#nilable? (methods.cr:2407, types.cr:339-341): Nil, or a type Nil implements. Nil when
   # the caller did not key the node or cannot answer it.
   property nilable : Bool? = nil
+  # Hosted TypeNode#union? (methods.cr:2399-2400): whether the type is a UnionType. Nil when the caller did
+  # not key the node.
+  property is_union : Bool? = nil
+  # Whether the type is an annotation type, which `annotation` takes as its argument. Nil when the caller did
+  # not key the node.
+  property is_annotation_type : Bool? = nil
+  # Hosted TypeNode#annotation (methods.cr:2453-2456, fetch_annotation 3907-3921): the annotations of the
+  # annotation type whose key is asked that this type carries, in the order written (empty when none). Nil
+  # when that key is not an annotation type, which hosted refuses (`must be an annotation type`); the
+  # macro method is then left unanswered.
+  property annotation_of : Proc(UInt64, Array(Annotation)?)? = nil
+  # Hosted TypeNode#methods (methods.cr:2476): the defs the type itself holds, read when the macro asks, not
+  # when the node is made. Nil when the caller supplies none.
+  # The argument is whether the macro site stands in top-level code (see MacroMethods.site).
+  property methods_lookup : Proc(Bool, Array(Def))? = nil
   # Hosted TypeNode.has_constant? (methods.cr:2758-2760) asks the type's own types table. A
   # caller that holds that table supplies the question (the program, for `@top_level`).
   property has_type : Proc(String, Bool)? = nil
@@ -44,8 +63,6 @@ pub class MacroTypeFacts
 
   def initialize
     @constants = Hash(String, String).new
-    @annotations = Hash(String, Annotation).new
-    @annotation_types = Hash(String, String).new
     @instance_vars = [] of MacroInstanceVarFact
     @ancestors = [] of MacroAncestorFact
     @methods = [] of Def

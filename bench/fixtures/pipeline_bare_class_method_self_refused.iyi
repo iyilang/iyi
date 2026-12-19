@@ -1,0 +1,15 @@
+# A class method a generic class writes, called through its bare name, has the uninstantiated `Box(T)` as its self:
+# hosted refuses `of` ("method Box(T).of must return Box(T) but it is returning Box(Int32)"). The port types the
+# written def on the bare class (pipeline_generic_class_method) and refuses a declared `self` by name instead.
+class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def self.of(v : T) : self
+    new(v)
+  end
+end
+
+puts Box.of(1).v

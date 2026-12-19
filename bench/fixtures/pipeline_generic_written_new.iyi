@@ -1,0 +1,63 @@
+# A `self.new` the generic class writes, called through the bare class name (`Box.new(5)`, `Slice.new(2, 7)`): typing
+# binds `T` from the arguments (hosted binds the class's free variables as it does for the generated `new`) and the
+# body's receiverless `new(v, 3)` builds that instance. Hosted prints what follows; the port refused the body's `new`
+# ("the receiver of new is the uninstantiated generic Box(T).class").
+class Box(T)
+  getter v : T
+  getter n : Int32
+
+  def initialize(@v : T, @n : Int32)
+  end
+
+  def self.new(v : T)
+    new(v, 3)
+  end
+
+  def self.new(n : Int32, &block : Int32 -> T)
+    new(yield n)
+  end
+end
+
+struct Pair(A, B)
+  getter a : A
+  getter b : B
+
+  def initialize(@a : A, @b : B, @tag : Int32)
+  end
+
+  def self.new(a : A, b : B)
+    new(a, b, 1)
+  end
+end
+
+class Base(T)
+  getter v : T
+
+  def initialize(@v : T, @k : Int32)
+  end
+end
+
+class Sub(T) < Base(T)
+  def self.new(v : T)
+    new(v, 2)
+  end
+end
+
+class Maker
+  def make
+    Box.new(1).v
+  end
+end
+
+b = Box.new(5)
+puts b.v, b.n, typeof(b)
+puts Box.new("x").v, typeof(Box.new("x"))
+puts Box.new(2.5).v, Box.new(1_u8).v, Box.new(nil).v.inspect
+puts Box.new(1, 9).n
+c = Box.new(3) { |i| (i * 2).to_s }
+puts c.v, typeof(c)
+pair = Pair.new(1, "a")
+puts pair.a, pair.b, typeof(pair)
+puts Sub.new(4).v, typeof(Sub.new(4.5))
+puts Maker.new.make
+puts Box(Int32).new(2).v, Box(Int32).new(2, 4).n

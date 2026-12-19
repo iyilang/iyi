@@ -38,6 +38,11 @@
 # std-tail's bench/fixtures/pipeline_std_tail.iyi, formatted by hosted, differs from the port's formatting too.
 # New with #321: bench/fixtures/syntax_type_list_line_breaks.iyi, whose union broken after `|` the port
 # writes with a space before the line break.
+# Macro-text fixtures: the port formatter writes an empty block as `{  }`, puts the body of a `do`/`begin` inside an
+# interpolation at the margin where hosted indents it, and joins a string continued by a backslash at a line end
+# (bodies_macro_expr_text.iyi, bodies_macro_string_text.iyi).
+bench/fixtures/bodies_macro_expr_text.iyi
+bench/fixtures/bodies_macro_string_text.iyi
 bench/fixtures/expr_combined.iyi
 bench/fixtures/pipeline_closure_block_stale_refused.iyi
 bench/fixtures/pipeline_closure_yield_widen_refused.iyi

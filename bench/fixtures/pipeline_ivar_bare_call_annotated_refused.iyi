@@ -1,0 +1,23 @@
+# The same with a class method that declares its return type `Box(T)`: an unbound answer is no guess either.
+class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def self.of(v : T) : Box(T)
+    new(v)
+  end
+end
+
+class K
+  def initialize
+    @b = Box.of(1)
+  end
+
+  def b
+    @b.v
+  end
+end
+
+puts K.new.b

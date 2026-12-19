@@ -98,7 +98,7 @@ src/compiler/macros/confinement.iyi 5
 src/compiler/macros/engine.iyi 4
 src/compiler/macros/interpreter.iyi 4
 src/compiler/macros/macro_parser.iyi 3
-src/compiler/macros/methods.iyi 2
+src/compiler/macros/methods.iyi 3
 src/compiler/macros/site_scan.iyi 5
 src/compiler/macros/target_flags.iyi 4
 src/compiler/macros/type_facts.iyi 5
@@ -175,8 +175,8 @@ src/compiler/semantic/instance_vars.iyi 8
 src/compiler/semantic/late_instances.iyi 2
 src/compiler/semantic/lib_call.iyi 4
 src/compiler/semantic/literal_expander.iyi 3
-src/compiler/semantic/macro_bindings.iyi 2
-src/compiler/semantic/main_visitor.iyi 33
+src/compiler/semantic/macro_bindings.iyi 3
+src/compiler/semantic/main_visitor.iyi 35
 src/compiler/semantic/match.iyi 7
 src/compiler/semantic/math_interpreter.iyi 8
 src/compiler/semantic/method_lookup.iyi 4
@@ -230,5 +230,5 @@ src/compiler/types/rendering.iyi 2
 src/compiler/types/restrictions.iyi 2
 src/compiler/types/to_restriction.iyi 2
 src/compiler/types/type_system.iyi 2
-src/compiler/types/types.iyi 30
+src/compiler/types/types.iyi 31
 src/compiler/types/unification.iyi 2

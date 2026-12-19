@@ -116,6 +116,11 @@ pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : 
   # Every unit's tree is registered before any unit is declared: a require that reaches a unit early reads this tree.
   units.each do |mod_info|
     prog.unit_trees[normalize_path(mod_info.filename)] = mod_info.ast
+    required = Hash(String, Array(String)).new
+    mod_info.requires.each do |text, files|
+      required[text] = files.map { |file| normalize_path(file) }
+    end
+    prog.unit_requires[normalize_path(mod_info.filename)] = required
   end
   program_stand_in_primitives(prog) if stand_in
   units.each do |mod_info|

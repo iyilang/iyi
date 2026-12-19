@@ -1,0 +1,10 @@
+# Hosted `env` (macros/methods.cr:174-243) answers under the package of the macro being expanded: a macro written in
+# the compiling package may read the build environment, and a variable nobody set is nil. The port refused every
+# `env` with `cannot determine the package of this compile-time macro` (fix macro_env_lookup).
+macro lookup
+  puts({{ env("IYI_GATE_NO_SUCH_VARIABLE_EITHER").nil? }})
+end
+
+lookup
+puts({{ env("IYI_GATE_NO_SUCH_VARIABLE").nil? }})
+puts({{ env("IYI_GATE_NO_SUCH_VARIABLE") ? "set" : "unset" }})

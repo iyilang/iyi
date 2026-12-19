@@ -1,0 +1,13 @@
+annotation Tag
+end
+
+class Later
+end
+
+# Hosted reads the annotations written so far (none); the port declares the whole file first, so an annotation written
+# after the site is refused by name.
+puts({{ Later.annotation(Tag) ? "tagged" : "plain" }})
+
+@[Tag("late")]
+class Later
+end

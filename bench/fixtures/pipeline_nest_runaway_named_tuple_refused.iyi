@@ -1,0 +1,7 @@
+# A recursion whose argument is one named tuple deeper on every call: hosted stops it at the nesting bound of 300
+# ("named tuple type too nested"), and so does the port.
+def f(x)
+  f({a: x})
+end
+
+f(1)

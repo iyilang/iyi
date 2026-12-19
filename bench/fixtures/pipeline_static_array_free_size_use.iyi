@@ -1,0 +1,266 @@
+# A free variable written at the size of a StaticArray (`other : StaticArray(T, N) forall T, N`) is bound to the number the
+# argument's size is (hosted restrictions.cr binds it to the NumberLiteral), so it reads as the number in the body
+# (arithmetic, comparison, `case`, a block, a macro `{{ N }}` or `{% if N > 2 %}`) and in a type written there
+# (`StaticArray(T, N).new`, a return type). Two parameters naming one variable need one size. Hosted prints what follows;
+# the port refused the def (`a free variable for the size of StaticArray`).
+import std/static_array
+
+# --- 01
+def f01(a : StaticArray(Int32, N)) forall N
+  N
+end
+
+puts f01(StaticArray(Int32, 2).new(0))
+puts f01(StaticArray(Int32, 5).new(0))
+
+# --- 02
+def f02(a : StaticArray(T, N), b : StaticArray(T, N)) forall T, N
+  N + a[0].to_i + b[0].to_i
+end
+
+puts f02(StaticArray(Int32, 2).new(1), StaticArray(Int32, 2).new(2))
+
+# --- 04
+def dup(a : StaticArray(T, N)) : StaticArray(T, N) forall T, N
+  a
+end
+
+x = dup(StaticArray(Int32, 3).new(7))
+puts x.size
+puts typeof(x)
+
+# --- 05
+def f05(a : StaticArray(T, N)) forall T, N
+  (N * 2).to_s + ":" + N.to_s + ":" + [N, N + 1].to_s
+end
+
+puts f05(StaticArray(Int32, 4).new(0))
+puts f05(StaticArray(String, 1).new("a"))
+
+# --- 06
+def f06(a : StaticArray(T, N)) forall T, N
+  total = 0
+  N.times { |i| total += i }
+  total
+end
+
+puts f06(StaticArray(Int32, 5).new(0))
+
+# --- 07
+def f07(a : StaticArray(T, N)) forall T, N
+  puts {{ N }}
+end
+
+f07(StaticArray(Int32, 2).new(0))
+
+# --- 08
+def f08(a : StaticArray(T, N)) forall T, N
+  b = StaticArray(T, N).new(a[0])
+  b.size
+end
+
+puts f08(StaticArray(Int32, 3).new(9))
+
+# --- 09
+def f09(a : StaticArray(T, N)) forall T, N
+  typeof(N)
+end
+
+puts f09(StaticArray(Int32, 3).new(9))
+
+# --- 10
+def f10(a : StaticArray(T, N) | Nil) forall T, N
+  N
+end
+
+puts f10(StaticArray(Int32, 3).new(9))
+
+# --- 11
+def f11(a : Array(StaticArray(T, N))) forall T, N
+  N + a.size
+end
+
+puts f11([StaticArray(Int32, 3).new(9)])
+
+# --- 12
+def f12(a : StaticArray(T, N)) forall T, N
+  N
+end
+
+puts f12(StaticArray(Int32, 0).new(9))
+puts f12(StaticArray(Int64, 1000).new(9_i64))
+
+# --- 13
+def f13(a : StaticArray(T, N), b : StaticArray(U, N)) forall T, U, N
+  N
+end
+
+puts f13(StaticArray(Int32, 3).new(9), StaticArray(String, 3).new("a"))
+
+# --- 15
+def f15(a : StaticArray(T, N), &block : Int32 -> Int32) forall T, N
+  yield N
+end
+
+puts f15(StaticArray(Int32, 3).new(9)) { |x| x + 1 }
+
+# --- 17
+def f17(a : StaticArray(T, N)) forall T, N
+  "#{N}"
+end
+
+puts f17(StaticArray(Int32, 3).new(9))
+
+# --- 18
+def f18(a : StaticArray(T, N)) forall T, N
+  N.class
+end
+
+puts f18(StaticArray(Int32, 3).new(9))
+
+# --- 20
+def f20(a : StaticArray(T, N)) : Int32 forall T, N
+  x : StaticArray(T, N) = a
+  x.size
+end
+
+puts f20(StaticArray(Int32, 3).new(9))
+
+# --- 23
+def f23(a : StaticArray(T, N)) forall T, N
+  x = N
+  -> { x }.call
+end
+
+puts f23(StaticArray(Int32, 3).new(9))
+
+# --- 24
+def f24(a : StaticArray(T, N)) forall T, N
+  b = StaticArray(T, N).new(a[0])
+  b.size
+end
+
+puts f24(StaticArray(Int32, 3).new(9))
+
+# --- 25
+def f25(a : StaticArray(T, N)) forall T, N
+  {% if true %}
+    {{ N }} + 1
+  {% end %}
+end
+
+puts f25(StaticArray(Int32, 3).new(9))
+
+# --- 26
+def f26(a : StaticArray(Int32, N)) forall N
+  [1, 2, 3].map { |i| i * N }
+end
+
+puts f26(StaticArray(Int32, 3).new(9))
+
+# --- 27
+def f27(a : StaticArray(T, N), b : StaticArray(T, M)) : Bool forall T, N, M
+  N == M
+end
+
+puts f27(StaticArray(Int32, 3).new(9), StaticArray(Int32, 3).new(1))
+puts f27(StaticArray(Int32, 3).new(9), StaticArray(Int32, 4).new(1))
+
+# --- 28
+def f28(a : StaticArray(T, N)) : Int32 forall T, N
+  N.to_i32 + N.to_i64.to_i32
+end
+
+puts f28(StaticArray(Int32, 3).new(9))
+
+# --- 29
+def f29(a : StaticArray(T, N)) forall T, N
+  case N
+  when 3
+    "three"
+  else
+    "other"
+  end
+end
+
+puts f29(StaticArray(Int32, 3).new(9))
+puts f29(StaticArray(Int32, 4).new(9))
+
+# --- 30
+def f30(a : StaticArray(T, N)) forall T, N
+  if N > 3
+    "big"
+  else
+    "small"
+  end
+end
+
+puts f30(StaticArray(Int32, 3).new(9))
+puts f30(StaticArray(Int32, 8).new(9))
+
+# --- 32
+def f32(a : StaticArray(T, N)) forall T, N
+  N.to_s
+end
+
+x = StaticArray(Int32, 3).new(1)
+y = StaticArray(String, 3).new("a")
+puts f32(x), f32(y)
+puts f32(StaticArray(Int32, 3).new(1))
+
+# --- 34
+def f34(a : StaticArray(T, N)) forall T, N
+  [1, 2].each { |i| puts i * N }
+  [1, 2].map { |i| i + N }
+end
+
+puts f34(StaticArray(Int32, 3).new(9))
+
+class Holder
+  def check(other : StaticArray(U, M)) forall U, M
+    M == 2
+  end
+end
+
+puts Holder.new.check(StaticArray(Int8, 2).new(0_i8))
+puts Holder.new.check(StaticArray(Int8, 5).new(0_i8))
+
+class Foo
+  def f(a : StaticArray(T, N)) forall T, N
+    N
+  end
+end
+
+puts Foo.new.f(StaticArray(Int32, 3).new(9))
+puts Foo.new.f(StaticArray(Int32, 4).new(9))
+
+def fresh(a : StaticArray(T, N)) : StaticArray(T, N) forall T, N
+  StaticArray(T, N).new(a[0])
+end
+
+puts fresh(StaticArray(Int32, 3).new(4)).size
+puts typeof(fresh(StaticArray(Int32, 3).new(4)))
+
+def doubled(a : StaticArray(T, N)) forall T, N
+  {{ N * 2 }}
+end
+
+def big?(a : StaticArray(T, N)) forall T, N
+  {% if N > 2 %}
+    "big"
+  {% else %}
+    "small"
+  {% end %}
+end
+
+puts doubled(StaticArray(Int32, 3).new(4))
+puts big?(StaticArray(Int32, 3).new(4)), big?(StaticArray(Int32, 2).new(4))
+
+# --- 30
+def pass(a : StaticArray(T, N), &block : StaticArray(T, N) -> StaticArray(T, N)) : StaticArray(T, N) forall T, N
+  block.call(a)
+end
+
+puts typeof(pass(StaticArray(Int32, 3).new(1)) { |s| s })
+w = pass(StaticArray(Int32, 5).new(1)) { |s| s }
+puts w.size

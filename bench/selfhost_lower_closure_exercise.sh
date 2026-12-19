@@ -363,10 +363,16 @@ status=0
 if [ "$HOST_ID" != darwin-arm64 ]; then
   host_limited "closure: AArch64 Mach-O codesign, runtime output, GC marking and panic cleanup execution require macOS arm64; typed IR and Mach-O emission run on $HOST_ID"
 fi
-for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yielded_blocks lower_union_block_dispatch lower_union_block_join lowcall_recursive_named_mixed_inferred lowcall_noreturn_operand lower_pointerof_arg lower_pointerof_proc_arg lower_macro_closure lower_macro_proc_locations lower_closure_self_class lower_closure_self_struct lower_closure_self_nested lower_closure_self_unit_call closure_forward_recursion; do
+for fixture in lower_closure_top_level lower_closure_nested_block lower_proc_yielded_blocks lower_union_block_dispatch lower_union_block_join lowcall_recursive_named_mixed_inferred lowcall_noreturn_operand lower_pointerof_arg lower_pointerof_proc_arg lower_macro_closure lower_macro_proc_locations lower_closure_self_class lower_closure_self_struct lower_closure_self_nested lower_closure_self_unit_call closure_forward_recursion lower_dispatch_captured_block closure_local_unions; do
   host_flags=(--prelude empty)
   "$IYI" build "${host_flags[@]}" -o "$WORK_NATIVE/host$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/host.build.log" 2>&1 || { cat "$WORK/host.build.log"; exit 1; }
-  "$WORK/host$EXE" > "$WORK/host.out" 2>&1 || exit 1
+  host_rc=0
+  "$WORK/host$EXE" > "$WORK/host.out" 2>&1 || host_rc=$?
+  if [ "$host_rc" -ne 0 ]; then
+    echo "$fixture: the hosted executable exited $host_rc, not 0"
+    cat "$WORK/host.out"
+    exit 1
+  fi
   cp "$WORK/host.out" "$WORK/host-$fixture.out"
   if check_fixture "$fixture"; then
     if [ "$HOST_ID" = darwin-arm64 ]; then
@@ -384,6 +390,11 @@ check_macro_ir lower_macro_proc_pasted 6 || { cat "$WORK/lower_macro_proc_pasted
 check_self_ir closure_self_class_ir 10 || { cat "$WORK/closure_self_class_ir.ir.out" "$WORK/closure_self_class_ir.ir.log"; exit 1; }
 check_self_ir closure_self_unit_ir 10 || { cat "$WORK/closure_self_unit_ir.ir.out" "$WORK/closure_self_unit_ir.ir.log"; exit 1; }
 check_self_ir closure_self_nil_ir 7 || { cat "$WORK/closure_self_nil_ir.ir.out" "$WORK/closure_self_nil_ir.ir.log"; exit 1; }
+# A dispatched call whose arms name their block parameter makes the literal again for each arm and passes it last; a proc
+# literal's and a captured block's own locals are stored as the union of what is written to them, and a closure's slot
+# for a local a read found unassigned on a path is nilable. Each module is the hosted one, function by function.
+check_self_ir lower_dispatch_captured_block 30 || { cat "$WORK/lower_dispatch_captured_block.ir.out" "$WORK/lower_dispatch_captured_block.ir.log"; exit 1; }
+check_self_ir closure_local_unions 33 || { cat "$WORK/closure_local_unions.ir.out" "$WORK/closure_local_unions.ir.log"; exit 1; }
 "$IYI" build --prelude empty --emit llvm-ir --no-debug -o "$WORK_NATIVE/defer$EXE" "$REPO_NATIVE/bench/fixtures/lower_defer_closure.iyi" > "$WORK/defer.log" 2>&1 || { cat "$WORK/defer.log"; exit 1; }
 awk "$CALL_TYPES" "$WORK/defer.ll" > "$WORK/defer.normalized.ll"
 "$WORK/core$EXE" lower "$REPO_NATIVE/bench/fixtures/lower_defer_closure.iyi" "$WORK_NATIVE/defer.normalized.ll" > "$WORK/defer.out" 2>&1 || { cat "$WORK/defer.out"; exit 1; }
@@ -411,7 +422,6 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
 else
   echo 'proc_defer_panic: hosted cleanup exits 0 and typed AArch64 IR emitted'
 fi
-check_refusal union_dispatch_captured_refuse 'lower: visit(a dispatched call to a def with a &block parameter (hosted call.cr: codegen_call_with_block_as_fun_literal, closures)) (hosted codegen.cr) is not ported yet' || { cat "$WORK/refused.log"; exit 1; }
 if "$IYI" build --prelude empty -o "$WORK_NATIVE/invalid-dispatch$EXE" "$REPO_NATIVE/bench/fixtures/union_dispatch_invalid_refuse.iyi" > "$WORK/invalid-dispatch.log" 2>&1 ||
    ! grep -Fq "undefined method '&+' for Bool" "$WORK/invalid-dispatch.log"; then
   echo 'INVALID: hosted compiler did not reject the widened block result'
@@ -440,6 +450,26 @@ prove_mutation 'break in a captured block is accepted' "$REPO/src/compiler/seman
 prove_mutation 'dispatched block call joins the first target result' "$REPO/src/compiler/lower/call.iyi" \
   '    arm_type = low.analysed.call_result(node, arm.return_type)' \
   '    arm_type = low.analysed.call_result(node, targets[0].return_type)' -- check_later_refusal lower_union_block_join '^lower: visit\(assign Int32 to \(Bool \| UInt8\): not a member ' || status=1
+prove_mutation 'a dispatched arm that names its block parameter takes the inlined path' "$REPO/src/compiler/lower/call.iyi" \
+  '      if (literal = block.fun_literal) && arm.definition.uses_block_arg?' \
+  '      if false && (literal = block.fun_literal) && arm.definition.uses_block_arg?' -- check_later_refusal lower_dispatch_captured_block '^lower: visit\(a call to a def with a &block parameter ' || status=1
+prove_mutation "a proc literal's locals are not stored as their union" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @def_var_unions[def_node] = inner.var_unions
+    @def_nil_resets[def_node] = inner.nil_resets' \
+  '    nil' -- check_later_refusal closure_local_unions '^lower: visit\(assign Bool to Int32 ' || status=1
+prove_mutation "a captured block's locals are not stored as their union" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                @def_var_unions[literal_def] = @var_unions
+                @def_nil_resets[literal_def] = @nil_resets' \
+  '                nil' -- check_later_refusal closure_local_unions '^lower: visit\(assign Bool to Int32 ' || status=1
+prove_mutation "a closure's slot for a local a read found unassigned keeps the assigned type" "$REPO/src/compiler/semantic/closures.iyi" \
+  '          if held.size > binding.assigned_types.size' \
+  '          if false' -- check_later_refusal closure_local_unions '^lower: visit\(downcast Int32 to \(Int32 \| Nil\) ' || status=1
+prove_mutation "a proc literal's nilable locals are not reset" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @def_nil_resets[def_node] = inner.nil_resets
+' '' -- check_self_ir_mutant closure_local_unions 33 || status=1
+prove_mutation "a captured block's nilable locals are not reset" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                @def_nil_resets[literal_def] = @nil_resets
+' '' -- check_self_ir_mutant closure_local_unions 33 || status=1
 echo 'refused closure forms: refused without an output binary (nested literals and a primitive self run in selfhost_pipeline)'
 prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.iyi" \
   'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1

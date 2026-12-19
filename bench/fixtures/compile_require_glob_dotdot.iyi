@@ -1,0 +1,4 @@
+# A glob asks the file system for its directory as written: `nodir/..` after a directory that is not there names nothing,
+# as hosted's File.exists? finds, though the text collapses to a directory that is (bench/selfhost_compile_exercise.sh).
+# Both compilers refuse the program.
+require "./compile_require_glob/nodir/../*"

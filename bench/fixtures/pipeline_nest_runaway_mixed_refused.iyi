@@ -1,0 +1,11 @@
+# A runaway through two defs, one wrapping the argument in a tuple and the other in an array: hosted stops it at the
+# nesting bound of 300 ("too nested"), and so does the port, in the time of 300 calls.
+def a(x)
+  b({x, 1})
+end
+
+def b(y)
+  a([y])
+end
+
+a(1)

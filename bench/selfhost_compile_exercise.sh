@@ -297,6 +297,71 @@ else
 fi
 
 echo
+echo "== 2e. The initialisers run in the hash order of the module paths the imports wrote, wherever the entry is"
+# Hosted ranks an imported module's initialiser by the path its first import wrote (`mods/ie`, program.iyi_module_paths).
+# compile_init_rank is built from its own directory with the entry written `main.iyi` and imports two of its modules in a
+# file the entry requires; compile_init_rank_root imports modules from a search root, by an absolute entry. Ranking a
+# module by its file's name relative to the entry's directory (`ie`, and `ic` for a file outside the directory) orders them
+# differently.
+INIT_RANK_DIR="$REPO/bench/fixtures/compile_init_rank"
+INIT_RANK_ROOT_DIR="$REPO/bench/fixtures/compile_init_rank_root"
+INIT_RANK_ROOT_PATH="$INIT_RANK_ROOT_DIR/lib${path_separator}$REPO_NATIVE/src"
+INIT_REQUIRE_DIR="$REPO/bench/fixtures/compile_init_require"
+# init_rank_build TAG CWD ENTRY [IYI_PATH]: the shipped build (to $WORK/cr_TAG) and the pure compiler's (to $WORK/iyi_TAG).
+# 0 when the shipped build ran, 1 otherwise.
+init_rank_shipped() {
+  local tag=$1 cwd=$2 entry=$3 ipath=${4:-}
+  local rc=0
+  rm -f "$WORK/cr_$tag$EXE"
+  if [ -n "$ipath" ]; then
+    (cd "$cwd" && IYI_PATH="$ipath" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+  else
+    (cd "$cwd" && "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+  fi
+  "$WORK/cr_$tag$EXE" > "$WORK/out_cr_$tag.txt" 2> /dev/null || rc=$?
+  [ "$rc" -eq 0 ]
+}
+# 0 when the pure compiler builds it and the program prints what the shipped build prints; 1 when it is refused or prints
+# otherwise (the reason in $WORK/why).
+init_rank_port() {
+  local tag=$1 cwd=$2 entry=$3 ipath=${4:-}
+  local run_rc=0
+  rm -f "$WORK/iyi_$tag$EXE"
+  if [ -n "$ipath" ]; then
+    (cd "$cwd" && IYI_PATH="$ipath" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry") > "$WORK/iyi_$tag.log" 2>&1 || {
+      printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
+      return 1
+    }
+  else
+    (cd "$cwd" && port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry") > "$WORK/iyi_$tag.log" 2>&1 || {
+      printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
+      return 1
+    }
+  fi
+  "$WORK/iyi_$tag$EXE" > "$WORK/out_iyi_$tag.txt" 2> /dev/null || run_rc=$?
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/out_iyi_$tag.txt" "$WORK/out_cr_$tag.txt" && return 0
+  printf '%s\n' "$tag printed $(cat "$WORK/out_iyi_$tag.txt") (rc=$run_rc), the shipped compiler's build $(cat "$WORK/out_cr_$tag.txt")" > "$WORK/why"
+  return 1
+}
+check_init_rank_run() {
+  init_rank_port init_rank "$INIT_RANK_DIR" main.iyi && init_rank_port init_rank_root "$REPO" "$INIT_RANK_ROOT_DIR/main.iyi" "$INIT_RANK_ROOT_PATH" \
+    && init_rank_port init_require "$REPO" "$INIT_REQUIRE_DIR/main.iyi"
+}
+if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
+   && init_rank_shipped init_rank_root "$REPO" "$INIT_RANK_ROOT_DIR/main.iyi" "$INIT_RANK_ROOT_PATH" \
+   && init_rank_shipped init_require "$REPO" "$INIT_REQUIRE_DIR/main.iyi" \
+   && [ "$(cat "$WORK/out_cr_init_rank.txt")" = eabcZ ] && [ "$(cat "$WORK/out_cr_init_rank_root.txt")" = cebaZ ] \
+   && [ "$(cat "$WORK/out_cr_init_require.txt")" = eaZ ] \
+   && check_init_rank_run; then
+  echo "  compile_init_rank, compile_init_rank_root, compile_init_require: identical stdout ($(cat "$WORK/out_cr_init_rank.txt"), $(cat "$WORK/out_cr_init_rank_root.txt"), $(cat "$WORK/out_cr_init_require.txt"))"
+else
+  echo "  FAIL: the initialiser order diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_init_rank.log" "$WORK/cr_init_rank_root.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+
+echo
 echo "== 3. Dependency floor verification: the native linker's executables link no libgc and nothing beyond the floor"
 floor_matched=0
 for fixture in "${FIXTURES[@]}"; do
@@ -776,6 +841,7 @@ clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_res
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
+clean_must_pass "initialisers are ranked as hosted ranks them" check_init_rank_run
 
 if [ "$baseline_ok" -eq 1 ]; then
 
@@ -937,6 +1003,32 @@ mutate_compiler_source "a require is looked for from the unit's normalised path"
   '    files = record.as(Hash(String, Array(String)))[name]?' \
   $'    probe = normalize_path("#{dir_of(here.as(String))}/#{name}.iyi")\n    files = File.exists?(probe) ? [probe] : nil' \
   -- check_up_entry
+
+# An initialiser is ranked by the module path its first import wrote (compile_init_rank, compile_init_rank_root): ranking
+# it by its file's name relative to the entry's directory orders them as `ie` and `ic` hash instead of `mods/ie` and
+# `fxord/ic`.
+check_init_rank() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rm -f "$WORK/why"
+  check_init_rank_run && return 0
+  return 1
+}
+mutate_compiler_source "an initialiser is ranked by its file's name, not the module path its import wrote" \
+  "$LOADER_SRC" \
+  '      rank[info.filename] = Loader.init_rank(seed, info.rank_path)' \
+  '      rank[info.filename] = Loader.init_rank(seed, info.name)' \
+  -- check_init_rank
+
+# A require is no ordering edge between initialisers (compile_init_require): counting a module's requires among its
+# imports runs mods/ia before mods/ie, which requires it.
+mutate_compiler_source "a module's ordering edges include the files it requires" \
+  "$LOADER_SRC" \
+  '      deps = info.user_imports.dup' \
+  '      deps = info.imports.dup' \
+  -- check_init_rank
 
 # A glob asks the file system for its directory as written (compile_require_glob_dotdot): collapsing it first builds the
 # program.

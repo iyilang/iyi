@@ -226,6 +226,10 @@ pub class ModuleInfo
   # macro site, and the typed pipeline splices the sites into `ast` before Loader.run_order reads it.
   property header : Int32
   property header_requires : Int32
+  # The module path the first `import` of the file wrote (`mods/m1`), the text hosted ranks an initialiser by
+  # (semantic_visitor.cr `iyi_module_paths`, reorder_iyi_module_initialisers): the same wherever the entry is and
+  # whichever search root holds the file. The display name stands in for a file no import reached.
+  property rank_path : String
 
   def initialize(
     @name : String,
@@ -241,6 +245,7 @@ pub class ModuleInfo
     @requires = {} of String => Array(String)
     @header = Loader.header_entries(@ast)
     @header_requires = Loader.header_entries(@ast, true)
+    @rank_path = @name
   end
 
   # How many of ModuleInfo#imports the first *entries* requires and imports name.
@@ -271,6 +276,8 @@ pub class Loader
   # File.expand_path (semantic_visitor.cr `requires`): the name joined to the working directory, then collapsed, so a
   # relative and an absolute spelling of one file are one key. The first spelling names the file.
   property spellings : Hash(String, String)
+  # Each file's module path as its first `import` wrote it (ModuleInfo#rank_path), by loaded name.
+  property import_paths : Hash(String, String)
   # The working directory a relative name is joined to, read once by resolve.
   property working_dir : String?
   property header_root : String?
@@ -286,6 +293,7 @@ pub class Loader
     @import_stack = [] of String
     @import_chain = [] of String
     @spellings = Hash(String, String).new
+    @import_paths = Hash(String, String).new
     @working_dir = nil
     @header_root = nil
     @project_root = nil
@@ -301,6 +309,7 @@ pub class Loader
     @import_stack = [] of String
     @import_chain = [] of String
     @spellings = Hash(String, String).new
+    @import_paths = Hash(String, String).new
     @working_dir = hosted_working_dir
     @header_root = nil
 
@@ -321,6 +330,9 @@ pub class Loader
     result = [] of ModuleInfo
     @order.each do |fn|
       if info = @modules[fn]?
+        if written = @import_paths[fn]?
+          info.rank_path = written
+        end
         result << info
       end
     end
@@ -537,7 +549,10 @@ pub class Loader
       found.as(Array(String)).each do |res_fn|
         clean_res = spelling(Loader.clean_path(res_fn))
         named << clean_res
-        user_imported_filenames << clean_res if entry.is_import
+        if entry.is_import
+          user_imported_filenames << clean_res
+          @import_paths[clean_res] = mod_path unless @import_paths.has_key?(clean_res)
+        end
         imported_filenames << clean_res
         # A require reaching a file for the first time is the one that runs its code: not one already loaded or being
         # loaded (hosted adds a file to the required ones before it reads it).
@@ -753,10 +768,10 @@ pub class Loader
     modules.each do |info|
       next unless imported.has_key?(info.filename)
       by_file[info.filename] = info
-      rank[info.filename] = Loader.init_rank(seed, info.name)
-      deps = info.imports.dup
+      rank[info.filename] = Loader.init_rank(seed, info.rank_path)
+      deps = info.user_imports.dup
       if group = groups[info.filename]?
-        group.each { |member| deps.concat(member.imports) }
+        group.each { |member| deps.concat(member.user_imports) }
       end
       edges[info.filename] = deps
       pending << info.filename
@@ -769,7 +784,7 @@ pub class Loader
       while j < pending.size
         candidate = by_file[pending[j]]
         if Loader.imports_placed?(edges[candidate.filename], by_file, placed)
-          if chosen < 0 || Loader.rank_before?(rank[candidate.filename], candidate.name, rank[pending[chosen]], by_file[pending[chosen]].name)
+          if chosen < 0 || Loader.rank_before?(rank[candidate.filename], candidate.rank_path, rank[pending[chosen]], by_file[pending[chosen]].rank_path)
             chosen = j
           end
         end

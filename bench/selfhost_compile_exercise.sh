@@ -114,6 +114,7 @@ FIXTURES=(
   "bench/fixtures/compile_resolve_order.iyi"
   "bench/fixtures/compile_ivar_infer.iyi"
   "bench/fixtures/compile_stdout.iyi"
+  "bench/fixtures/compile_new_magic.iyi"
 )
 
 matched=0
@@ -772,6 +773,7 @@ clean_must_pass "compile_resolve_order expects 20 under the load order" check_co
 clean_must_pass "compile_diamond expects 52" check_compile_rc "$REPO/bench/fixtures/compile_diamond.iyi" 52
 clean_must_pass "fixture arithmetic expects 26" check_fixture_rc "$REPO/bench/fixtures/compile_arith.iyi" 26
 clean_must_pass "stdout fixture matches hosted" check_stdout_parity "$REPO/bench/fixtures/compile_stdout.iyi" "$WORK/oracle_stdout.txt"
+clean_must_pass "a generated new's magic defaults are the def initialize's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
 clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi"
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
@@ -846,6 +848,36 @@ mutate_compiler_source "a require in a top-level {% if %} runs before the code w
   '      top_level << node if marks' \
   '      top_level.unshift(node) if marks' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_if.iyi" "$WORK/out_cr_compile_require_macro_if.txt"
+
+# The `new` an `initialize` makes is written where the `def initialize` is, end line included (hosted
+# `new_def.at(initialize)`): an omitted `__END_LINE__` is that def's last line, `__LINE__` its first. compile_new_magic
+# writes the lines of a class, an inherited initialize, a generic class and a struct, and a double splat.
+mutate_compiler_source "the new an initialize makes keeps only its start location" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'new_def = Def.new("new", node.args.map { |a| a.clone.as(Arg) }, Nop.new).at(node)' \
+  'new_def = Def.new("new", node.args.map { |a| a.clone.as(Arg) }, Nop.new).at(node.location)' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
+
+# The `new` an inherited initialize makes for a subclass of a generic instance is made again from the initialize.
+mutate_compiler_source "the new made again from an inherited initialize keeps only its start location" \
+  "$REPO/src/compiler/semantic/new.iyi" \
+  '    made = Def.new("new", init.args.map { |arg| arg.clone.as(Arg) }, Nop.new).at(init)' \
+  '    made = Def.new("new", init.args.map { |arg| arg.clone.as(Arg) }, Nop.new).at(init.location)' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
+
+# A `new` expanded at the call (a double splat) is not its call's coordinates either: the defaults are the initialize's.
+mutate_compiler_source "a double-splat new takes its magic defaults from the call" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '@program.generated_new?(definition) ? definition : node)' \
+  'node)' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
+
+# The forwarded initialize call is written where the def is, so the omitted defaults it takes are the def's.
+mutate_compiler_source "the initialize call a new forwards is written at the def's start only" \
+  "$REPO/src/compiler/semantic/new.iyi" \
+  '    init.at(anchor)' \
+  '    init.at(anchor.location)' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
 
 # A require of a file being loaded loads nothing (hosted marks a file required before it parses it), so a require cycle, a
 # file requiring itself and a file requiring the entry are no-ops: compile_require_cycle prints mabcCBAZ. Exiting on

@@ -9906,9 +9906,11 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted codegen expands an omitted magic default at the call, not at the def.
-  # The literal is this call's coordinates, typed as the literal it is.
-  def materialized_magic(node : Call, magic : MagicConstant) : ASTNode
-    literal = magic.expand_node(node.location, node.end_location).at(node)
+  # The literal is this call's coordinates, typed as the literal it is. A generated `new` is the exception: hosted
+  # makes it `.at(initialize)`, so the call it forwards from is written where the `def initialize` is, and the
+  # coordinates are the def's (*anchor*).
+  def materialized_magic(node : Call, magic : MagicConstant, anchor : ASTNode = node) : ASTNode
+    literal = magic.expand_node(anchor.location, anchor.end_location).at(node)
     literal.accept(self)
     literal
   end
@@ -9967,7 +9969,7 @@ pub class MainVisitor < TypeNodeHost
         refuse_call(node, "not ported: omitted non-magic argument")
         return nil
       end
-      arguments << materialized_magic(node, value.as(MagicConstant))
+      arguments << materialized_magic(node, value.as(MagicConstant), @program.generated_new?(definition) ? definition : node)
       i += 1
     end
     CallExpansion.new(target, arguments)

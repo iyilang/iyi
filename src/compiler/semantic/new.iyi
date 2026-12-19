@@ -355,8 +355,7 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
   inits.each do |init|
     next if has_default_self_new && !has_any_args?(init)
     next if rerun && same_signature_new?(type, init)
-    made = Def.new("new", init.args.map { |arg| arg.clone.as(Arg) }, Nop.new)
-    made.location = init.location
+    made = Def.new("new", init.args.map { |arg| arg.clone.as(Arg) }, Nop.new).at(init)
     made.splat_index = init.splat_index
     made.double_splat = init.double_splat
     # Hosted new.cr 144-148: a captured block (`&source : -> String?` read in the body) is forwarded

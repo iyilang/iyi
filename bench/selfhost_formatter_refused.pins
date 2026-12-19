@@ -71,6 +71,7 @@ bench/fixtures/pipeline_generic_merge_narrow.iyi
 bench/fixtures/pipeline_import_shorthand.iyi
 bench/fixtures/pipeline_macro_local_declared.iyi
 bench/fixtures/pipeline_named_tuple_type.iyi
+bench/fixtures/pipeline_primitive_splat_refused.iyi
 bench/fixtures/pipeline_type_names.iyi
 bench/fixtures/pipeline_unread_typed_block.iyi
 bench/fixtures/pipeline_unread_typed_block_splat_arity_broken.iyi

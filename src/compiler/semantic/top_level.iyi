@@ -8255,7 +8255,7 @@ pub class TopLevelVisitor < Visitor
     # Hosted top_level_visitor.cr:2346 marks the type, which the exhaustiveness check reads.
     enum_type.flags = true if @enum_flags
     direct_names = [] of String
-    add_enum_members(enum_type, node.members, nil, direct_names, false)
+    add_enum_members(enum_type, node.members, nil, direct_names, false, !existing.nil?)
 
     if enum_type.members.empty?
       raise("enum #{node.name.names.last} must have at least one member")
@@ -8328,12 +8328,15 @@ pub class TopLevelVisitor < Visitor
   # the order they are written, and an explicit value starts a new run. `previous` is the
   # last member's value (nil before the first); the result is this run's last value. A
   # member's literal has the base type's kind, as hosted `EnumType#add_constant` makes it.
-  def add_enum_members(enum_type : EnumType, nodes : Array(ASTNode), previous : MathValue?, direct_names : Array(String), in_macro : Bool) : MathValue?
+  def add_enum_members(enum_type : EnumType, nodes : Array(ASTNode), previous : MathValue?, direct_names : Array(String), in_macro : Bool, existed : Bool) : MathValue?
     kind = enum_base_kind(enum_type.base_type)
     i = 0
     while i < nodes.size
       node = nodes[i]
       if node.is_a?(Arg)
+        # Hosted visit_enum_member: a member of an enum already declared is refused, wherever it is written (a `{% if %}`
+        # branch's included), before the member is read.
+        raise("can't reopen enum and add more constants to it") if existed
         arg = node.as(Arg)
         mname = arg.name
         if def_val = arg.default_value
@@ -8349,9 +8352,9 @@ pub class TopLevelVisitor < Visitor
       elsif node.is_a?(MacroIf)
         mi = node.as(MacroIf)
         branch = iyi_flag_cond?(mi.cond) ? mi.then : mi.else
-        previous = add_enum_members(enum_type, enum_branch_members(branch, node.location), previous, direct_names, true)
+        previous = add_enum_members(enum_type, enum_branch_members(branch, node.location), previous, direct_names, true, existed)
       elsif node.is_a?(Expressions)
-        previous = add_enum_members(enum_type, node.as(Expressions).expressions, previous, direct_names, in_macro)
+        previous = add_enum_members(enum_type, node.as(Expressions).expressions, previous, direct_names, in_macro, existed)
       else
         old_type = @current_type
         @current_type = enum_type

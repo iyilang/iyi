@@ -488,6 +488,8 @@ refusal_parity "implicit raise with no runtime" bench/fixtures/compile_implicit_
 refusal_parity "rescue" bench/fixtures/compile_rescue_refused.iyi
 # 8. An instance variable that no declaration names and no typed assignment gives a type to.
 refusal_parity "untyped instance variable store" bench/fixtures/compile_ivar_untyped_refused.iyi --prelude=empty
+# 8b. An enum declared twice, the second with a member: hosted refuses "can't reopen enum and add more constants to it".
+refusal_parity "enum reopened with a member" bench/fixtures/compile_enum_reopen.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -755,6 +757,9 @@ check_refusal() {
       site='cg_raise\.iyi:7:'
       expected='iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic'
       ;;
+    compile_enum_reopen.iyi)
+      expected="can't reopen enum and add more constants to it"
+      ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
@@ -840,6 +845,7 @@ clean_must_pass "stdout fixture matches hosted" check_stdout_parity "$REPO/bench
 clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi"
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
+clean_must_pass "enum reopen refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen.iyi"
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
 clean_must_pass "initialisers are ranked as hosted ranks them" check_init_rank_run
 
@@ -1140,6 +1146,13 @@ mutate_compiler_source "corrupt the ensure refusal message" \
   '"iyi has no `ensure`: a panic' \
   '"iyi has no ensure: a panic' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/cg_raise.iyi"
+
+# An enum already declared takes no member: dropping the refusal builds compile_enum_reopen.
+mutate_compiler_source "an enum already declared takes a new member" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        raise("can'"'"'t reopen enum and add more constants to it") if existed' \
+  '        nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_reopen.iyi"
 
 # The refusal of an explicit raise: renaming the raise makes the refused message
 # change, so the refusal check must notice.

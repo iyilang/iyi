@@ -61,7 +61,6 @@ pub class MacroAnswers
     return "DoubleSplat" if node.is_a?(DoubleSplat)
     return "InstanceAlignOf" if node.is_a?(InstanceAlignOf)
     return "InstanceSizeOf" if node.is_a?(InstanceSizeOf)
-    return "MacroRunText" if node.is_a?(MacroRunText)
     return "MacroVerbatim" if node.is_a?(MacroVerbatim)
     return "Next" if node.is_a?(Next)
     return "Not" if node.is_a?(Not)

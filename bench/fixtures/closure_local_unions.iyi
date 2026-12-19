@@ -1,15 +1,17 @@
 @[Unsafe("declares the external allocator and process exit")]
 lib LibC
-  fun malloc(size : UInt64) : Void*
+  fun calloc(count : UInt64, size : UInt64) : Void*
   fun exit(status : Int32) : NoReturn
 end
 
+# The collector's allocations come back zeroed: a closure's slot for a local no write reached is read as nil, and a
+# plain malloc's memory is the host's to fill (Windows' heap does).
 fun __crystal_malloc64(size : UInt64) : Void*
-  LibC.malloc(size)
+  LibC.calloc(1_u64, size)
 end
 
 fun __crystal_malloc_atomic64(size : UInt64) : Void*
-  LibC.malloc(size)
+  LibC.calloc(1_u64, size)
 end
 
 struct Proc

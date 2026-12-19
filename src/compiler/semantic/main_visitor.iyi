@@ -1102,6 +1102,7 @@ pub class MainVisitor < TypeNodeHost
   property nil_resets : Set(String)
   # The locals of the storage being typed that have a written type (see DeclaredLocal), routed as var_unions is.
   property var_declared : Hash(String, DeclaredLocal)
+  @typeof_marks : Array(Int32) = [] of Int32
   # Every local declared with a value, in the order first typed (DeclaredLocal#flow), and the first statement of each
   # statement list from which a later write can widen one of its declarations (declared_settle_index, -1 for none).
   getter declared_log : Array(DeclaredLocal)
@@ -12470,6 +12471,28 @@ pub class MainVisitor < TypeNodeHost
   # --- asm: end ---
 
   # --- type nodes: begin ---
+  # What the scope held when a typeof began: how many locals typed (var_unions) and declared (var_declared).
+  def typeof_begin : Nil
+    @typeof_marks << @var_unions.size
+    @typeof_marks << @var_declared.size
+    nil
+  end
+
+  # The locals first typed inside the typeof go with it, the order the tables keep being the order they were added.
+  def typeof_end : Nil
+    declared_size = @typeof_marks.pop
+    unions_size = @typeof_marks.pop
+    if @var_unions.size > unions_size
+      added = @var_unions.keys
+      added.each_with_index { |name, index| @var_unions.delete(name) if index >= unions_size }
+    end
+    if @var_declared.size > declared_size
+      added = @var_declared.keys
+      added.each_with_index { |name, index| @var_declared.delete(name) if index >= declared_size }
+    end
+    nil
+  end
+
   # The type-argument bracket the type-node functions use (hosted `@in_type_args`).
   def bracket_type_args(delta : Int32) : Nil
     @in_type_args = @in_type_args + delta

@@ -1,0 +1,302 @@
+module bench/std_http_seams_exercise
+
+import std/http::{BodyReader, BodySink, BodyWriter, HTTPError, HTTPFields, Response}
+import std/hpack::{HeaderField}
+import std/socket::{SocketError}
+
+def check(condition : Bool, message : String) : Nil
+  raise "ASSERTION FAILED: #{message}" unless condition
+end
+
+class Pieces
+  getter calls : Array(Int32)
+  @index : Int32
+  @offset : Int32
+
+  def initialize(@pieces : Array(String))
+    @calls = [] of Int32
+    @index = 0
+    @offset = 0
+  end
+
+  def read(max : Int32) : String
+    @calls << max
+    return "" if @index >= @pieces.size
+    text = @pieces[@index]
+    return "" if text.empty?
+    take = text.bytesize - @offset
+    take = max if take > max
+    result = text[@offset, take]
+    @offset += take
+    if @offset == text.bytesize
+      @index += 1
+      @offset = 0
+    end
+    result
+  end
+end
+
+class FaultSource
+  getter calls : Int32
+
+  def initialize
+    @calls = 0
+  end
+
+  def read(max : Int32) : String | SocketError
+    @calls += 1
+    SocketError.layered("read test", "peer reset")
+  end
+end
+
+class OtherFaultSource
+  getter calls : Int32
+
+  def initialize(@fault : HTTPError | Cancelled)
+    @calls = 0
+  end
+
+  def read(max : Int32) : String | HTTPError | Cancelled
+    @calls += 1
+    @fault
+  end
+end
+
+class FaultSink
+  getter writes : Array(String)
+
+  def initialize
+    @writes = [] of String
+  end
+
+  def write(text : String) : Int32 | SocketError
+    @writes << text
+    return SocketError.layered("write test", "peer reset") if text == "second"
+    text.bytesize
+  end
+end
+
+def text(got : String | HTTPError | Cancelled | SocketError, label : String) : String
+  raise "ASSERTION FAILED: #{label} did not return text" unless got.is_a?(String)
+  got
+end
+
+def header(name : String, value : String) : HeaderField
+  HeaderField.new(name, value)
+end
+
+def fields_same(expected : Array(HeaderField), actual : Array(HeaderField), label : String) : Nil
+  check(expected.size == actual.size, "#{label}: count")
+  i = 0
+  while i < expected.size
+    check(expected[i] == actual[i], "#{label}: field #{i}")
+    i += 1
+  end
+end
+
+puts "== pieces and limits"
+source = Pieces.new(["abc", "defg", ""])
+reader = BodyReader.pieces(7_i64) { |max| source.read(max) }
+a = text(reader.read(2), "first piece")
+b = text(reader.read(1), "second piece")
+c = text(reader.read(2), "third piece")
+d = text(reader.read(2), "fourth piece")
+check(a == "ab" && b == "c" && c == "de" && d == "fg", "pieces did not honor max")
+check(a + b + c + d == "abcdefg", "pieces not joined in order")
+check(text(reader.read(3), "end") == "" && reader.finished?, "pieces did not end")
+check(text(reader.read(9), "end again") == "", "finished pieces changed")
+check(source.calls == [2, 1, 2, 2, 3], "pieces called source after end or with wrong max")
+
+limited_source = Pieces.new(["abc", "defg", ""])
+limited = BodyReader.pieces(5_i64) { |max| limited_source.read(max) }
+check(text(limited.read(8), "within limit") == "abc", "within-limit piece changed")
+over = limited.read(8)
+check(over.is_a?(HTTPError), "pieces past the limit accepted")
+if over.is_a?(HTTPError)
+  check(over.status == 413 && over.reason == "body past 5 bytes", "pieces limit error differs")
+end
+again = limited.read(8)
+check(again.is_a?(HTTPError), "pieces limit error not remembered")
+if again.is_a?(HTTPError)
+  check(again.status == 413 && again.reason == "body past 5 bytes", "remembered limit error differs")
+end
+check(limited_source.calls.size == 2, "source called after limit error")
+
+empty_source = Pieces.new([""])
+empty = BodyReader.pieces(0_i64) { |max| empty_source.read(max) }
+check(text(empty.read(1), "empty body") == "" && empty.finished?, "empty body at zero limit")
+
+oversized_calls = [] of Int32
+oversized = BodyReader.pieces(10_i64) do |max|
+  oversized_calls << max
+  "ab"
+end
+2.times do
+  got = oversized.read(1)
+  check(got.is_a?(HTTPError), "oversized source accepted")
+  if got.is_a?(HTTPError)
+    check(got.reason == "body source exceeds 1 bytes", "oversized source error changed")
+  end
+end
+check(oversized_calls == [1], "oversized source called again after error")
+both_limits = BodyReader.pieces(1_i64) { |max| "ab" }
+both_error = both_limits.read(1)
+check(both_error.is_a?(HTTPError), "piece exceeding both limits accepted")
+if both_error.is_a?(HTTPError)
+  check(both_error.status == 413 && both_error.reason == "body past 1 bytes", "body limit did not take precedence")
+end
+both_again = both_limits.read(1)
+check(both_again.is_a?(HTTPError) && both_again.status == 413, "body limit error after oversized piece changed")
+
+puts "== pieces remember a socket error"
+fault_source = FaultSource.new
+failed_reader = BodyReader.pieces(100_i64) { |max| fault_source.read(max) }
+i = 0
+while i < 3
+  failed = failed_reader.read(4)
+  check(failed.is_a?(SocketError), "source socket error was not remembered")
+  if failed.is_a?(SocketError)
+    check(failed.operation == "read test" && failed.layer_reason == "peer reset", "socket error changed")
+  end
+  i += 1
+end
+check(fault_source.calls == 1, "source called again after socket error")
+
+http_fault_source = OtherFaultSource.new(HTTPError.new("peer refused", 431))
+http_failed_reader = BodyReader.pieces(100_i64) { |max| http_fault_source.read(max) }
+2.times do
+  got = http_failed_reader.read(4)
+  check(got.is_a?(HTTPError), "source HTTP error was not remembered")
+  if got.is_a?(HTTPError)
+    check(got.reason == "peer refused" && got.status == 431, "source HTTP error changed")
+  end
+end
+check(http_fault_source.calls == 1, "source called again after HTTP error")
+cancel_source = OtherFaultSource.new(Cancelled.new)
+cancelled_reader = BodyReader.pieces(100_i64) { |max| cancel_source.read(max) }
+check(cancelled_reader.read(4).is_a?(Cancelled), "source cancellation lost")
+check(cancelled_reader.read(4).is_a?(Cancelled), "source cancellation was not remembered")
+check(cancel_source.calls == 1, "source called again after cancellation")
+
+puts "== sink and writer"
+writes = [] of String
+sink = BodySink.new do |part|
+  writes << part
+  part.bytesize
+end
+writer = BodyWriter.new(sink, false)
+check(writer.write("abc").nil?, "first sink write failed")
+check(writer.write("").nil?, "empty sink write failed")
+check(writer.write("defg").nil?, "second sink write failed")
+check(writer.written == 7_i64, "writer byte count")
+check(writer.finish.nil? && writer.finish.nil?, "sink finish failed")
+check(writes == ["abc", "defg"], "sink writes or finish changed bytes")
+
+fault_sink = FaultSink.new
+failing_writer = BodyWriter.new(BodySink.new { |part| fault_sink.write(part) }, false)
+check(failing_writer.write("first").nil?, "write before fault failed")
+write_error = failing_writer.write("second")
+check(write_error.is_a?(SocketError), "sink error lost")
+later_error = failing_writer.write("third")
+check(later_error.is_a?(SocketError), "later write lost sink error")
+finish_error = failing_writer.finish
+check(finish_error.is_a?(SocketError), "finish lost sink error")
+check(fault_sink.writes == ["first", "second"], "sink called after error")
+
+short_writes = [] of String
+short_sink = BodySink.new do |part|
+  short_writes << part
+  short_writes.size == 1 ? part.bytesize : 1
+end
+short_writer = BodyWriter.new(short_sink, false)
+check(short_writer.write("ok").nil?, "write before short sink failed")
+check(short_writer.write("abc").is_a?(SocketError), "short sink write accepted")
+check(short_writer.written == 3_i64, "short sink byte count")
+check(short_writer.write("later").is_a?(SocketError), "short sink error not remembered")
+check(short_writer.finish.is_a?(SocketError), "short sink error lost on finish")
+check(short_writer.written == 3_i64 && short_writes == ["ok", "abc"], "short sink called after failure")
+
+chunk_writes = [] of String
+chunk_sink = BodySink.new do |part|
+  chunk_writes << part
+  4
+end
+chunk_writer = BodyWriter.new(chunk_sink, true)
+check(chunk_writer.write("abc").is_a?(SocketError), "short chunked sink write accepted")
+check(chunk_writer.written == 1_i64, "short chunked sink counted framing")
+check(chunk_writer.finish.is_a?(SocketError) && chunk_writes.size == 1, "short chunked sink called after failure")
+
+cancel_writes = [] of String
+cancel_sink = BodySink.new do |part|
+  cancel_writes << part
+  cancel_writes.size == 1 ? part.bytesize : Cancelled.new
+end
+cancel_writer = BodyWriter.new(cancel_sink, false)
+check(cancel_writer.write("first").nil?, "write before sink cancellation failed")
+check(cancel_writer.write("second").is_a?(Cancelled), "sink cancellation lost")
+check(cancel_writer.write("third").is_a?(Cancelled), "sink cancellation not remembered")
+check(cancel_writer.finish.is_a?(Cancelled), "sink cancellation lost on finish")
+check(cancel_writer.written == 5_i64 && cancel_writes == ["first", "second"], "sink called after cancellation")
+
+puts "== HTTP field delegation"
+method = header(":method", "GET")
+scheme = header(":scheme", "https")
+path = header(":path", "/")
+valid = [method, scheme, path]
+lists = [] of Array(HeaderField)
+lists << valid
+lists << [header(":method", "CONNECT"), header(":authority", "example.com:443")]
+lists << ([] of HeaderField)
+lists << [method]
+lists << [method, scheme]
+lists << [method, scheme, header(":path", "")]
+lists << [method, scheme, path, method]
+lists << [method, scheme, path, header("x-one", "ok"), header(":authority", "example.com")]
+lists << [method, scheme, path, header("Bad", "value")]
+lists << [method, scheme, path, header("connection", "close")]
+lists << [method, scheme, path, header("te", "gzip")]
+lists << [header(":foo", "x")]
+lists << [header(":status", "200"), header("content-type", "text/plain")]
+lists << [header(":status", "abc")]
+lists << [header(":status", "200"), header(":status", "204")]
+lists << [header(":status", "200"), header("Bad", "value")]
+lists << [header("x-one", "ok")]
+lists << [method, scheme, path, header("te", "trailers")]
+expected = [nil, nil, "no :method", "no :scheme", "no :path, or an empty one", "no :path, or an empty one", ":method twice", "a pseudo-header after a field", "the field name \"Bad\" is not lower case", "the connection-specific field connection", "te other than trailers", "the pseudo-header :foo", "the pseudo-header :status", "the pseudo-header :status", "the pseudo-header :status", "the pseudo-header :status", "no :method", nil] of String?
+statuses = [nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, 200, nil, nil, nil, nil, nil] of Int32?
+i = 0
+while i < lists.size
+  fields = lists[i]
+  check(HTTPFields.request_flaw(fields) == expected[i], "request fields #{i}")
+  check(HTTPFields.answer_status(fields) == statuses[i], "answer fields #{i}")
+  i += 1
+end
+
+["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"].each do |name|
+  check(HTTPFields.connection_specific?(name), "connection field #{name}")
+end
+["host", "content-length"].each do |name|
+  check(!HTTPFields.connection_specific?(name), "ordinary field #{name}")
+end
+check(HTTPFields.field_flaw(header("x-one", "ok")).nil?, "valid field refused")
+check(HTTPFields.field_flaw(header("Bad", "ok")) == "the field name \"Bad\" is not lower case", "uppercase field accepted")
+check(HTTPFields.field_flaw(header("te", "gzip")) == "te other than trailers", "invalid te accepted")
+check(HTTPFields.field_flaw(header("x-one", " trailing ")) == "a value beginning or ending in white space", "field whitespace accepted")
+check(HTTPFields.field_flaw(header("x-one", "bad\rvalue")) == "a value holding NUL, CR or LF", "field CR accepted")
+check(HTTPFields.connection_specific?("connection"), "connection must be dropped")
+check(!HTTPFields.connection_specific?("host"), "host is not connection-specific")
+check(HTTPFields.field(valid, ":path") == "/" && HTTPFields.field(valid, "missing").nil?, "field lookup")
+headers = {} of String => String
+HTTPFields.join(headers, "accept", "one")
+HTTPFields.join(headers, "accept", "two")
+HTTPFields.join(headers, "cookie", "a=1")
+HTTPFields.join(headers, "cookie", "b=2")
+check(headers["accept"] == "one, two" && headers["cookie"] == "a=1; b=2", "joined fields")
+response = Response.new(200, "hello", {"X-Test" => "value", "Connection" => "close"})
+answer = HTTPFields.answer_fields(response, 5_i64, false)
+check(HTTPFields.field(answer, ":status") == "200", "answer status field")
+check(HTTPFields.field(answer, "x-test") == "value", "answer ordinary field")
+check(HTTPFields.field(answer, "content-length") == "5", "answer length field")
+check(HTTPFields.field(answer, "connection").nil?, "connection field sent")
+
+puts "ALL CHECKS PASSED"

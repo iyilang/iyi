@@ -1175,7 +1175,7 @@ Checking it moved two things and left the shape alone.
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 158,081 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 37,405-line own prelude + 154,182 in std |
+| Library | 8,161 lines (3,551 of it core) | 37,405-line own prelude + 167,510 in std |
 | Specs | 21,146 lines | 18,727 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -3182,9 +3182,9 @@ claim, are kept for such a module too.
 
 **Where the repository stands.** Until 0.22 no `SafeReach` was in
 `src/iyi` or `src/std`, and no `UnsafeReach` either, since the walk left
-them out. Walked now (III.4.5), std carries 38 `@[SafeReach]` claims,
+them out. Walked now (III.4.5), std carries 41 `@[SafeReach]` claims,
 each proven by (c) in every importer, on tables a module builds at its
-initialisation and only reads (compress, hpack, zstd, tls, time,
+initialisation and only reads (compress, hpack, qpack, quic, zstd, tls, time,
 system_roots, base64, json, dns, mime, mail, autocert). 45 are
 `@[UnsafeReach]`. 42 are on tables built at the first call that reads
 them and kept (std/lazy's `Lazy`: built in the shared heap outside any
@@ -8728,7 +8728,7 @@ Chaos mode: combining `--cached` with chaos testing (`--chaos`, `--chaos=SEED`, 
 - *Passes only:* Cached failures are never served; only passing runs write receipts.
 - *CI export restriction:* Snapshot export is restricted to CI producer contexts with an attestation flag to prevent accidental workstation export.
 - *Path sensitivity:* Cross-machine hits require identical checkout and toolchain paths because reached code carries absolute source location literals in assertions.
-- *Runner parity:* Cross-machine hits expect alike runner configurations (matching kernel release, rlimits, cgroup memory limits, and loader variables). CI's fresh runner requires matching-profile hits and differing-profile refusals, audits both against fresh execution, and separately requires hits from its own exported receipts on an emptied store.
+- *Runner parity:* Cross-machine hits expect alike runner configurations (matching kernel release, rlimits, cgroup memory limits, and loader variables). CI's fresh runner requires matching-profile hits and differing-profile refusals, audits both against fresh execution, and separately requires hits from its own exported receipts on an emptied store. A refusal on another runner image may also name the image's linker (`toolchain changed` with only the linker's path, version line or digest); a difference in any other toolchain component is not a refusal.
 - *Cross-commit hits:* Hits across commits wait on RG1 compiler reproducibility in CI.
 - *Environment writes:* Environment mutations (`ENV.[]=`, `ENV.delete`, `__iyi_set_environ`) over-approximate by recording `env_all`, so any change to the runner's environment reruns a test that sets a variable. `ENV.[]=` and `ENV.delete` also name the variable, and the test reading back its own value is not an input.
 - *Windows:* Nothing on Windows is reusable yet. Its platform arms are not classified (RG3 below), so every test reaches an unclassified site and runs. macOS and Linux are classified.
@@ -10189,12 +10189,12 @@ the runtime's aside - are marked: the compiler writes the list into the
 binary (`Crystal::IYI_UNSAFE_MODULES`), and the Windows handler prints
 it in pieces, allocating nothing.
 
-**Where the repository stands.** `src/std` has 86 marked modules of
-123, every reason read and rewritten by hand from `iyi fix`'s starting
+**Where the repository stands.** `src/std` has 87 marked modules of
+136, every reason read and rewritten by hand from `iyi fix`'s starting
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-103 marked programs of 244, and none of `samples/iyi`'s 28 programs
+103 marked programs of 262, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the
@@ -10221,7 +10221,7 @@ warning, which keeps the set honest, and splitting raw code into a small
 module of its own, the way Rust crates isolate theirs. Counted at
 2f070a01e by reading the sources, blocks (`unsafe { }`) would have
 wrapped 2,338 runs of lines in src/std, 900 in src/iyi and 607 in bench,
-and a mark per declaration 1,535, 469 and 258 defs, against 86, 15 and
+and a mark per declaration 1,535, 469 and 258 defs, against 87, 15 and
 103 module marks.
 
 ---

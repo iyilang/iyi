@@ -1,0 +1,58 @@
+module bench/fixtures/quic_interop
+import std/quic::{PacketKeys, QuicError}
+
+def unhex(text : String) : Array(UInt8)
+  return [] of UInt8 if text == "-"
+  Array(UInt8).new(text.bytesize // 2) do |i|
+    a = text.byte_at(2 * i).to_i32
+    b = text.byte_at(2 * i + 1).to_i32
+    a = a >= 97 ? a - 87 : a - 48
+    b = b >= 97 ? b - 87 : b - 48
+    (a * 16 + b).to_u8
+  end
+end
+
+def hex(bytes : Array(UInt8)) : String
+  return "-" if bytes.empty?
+  String.build do |io|
+    bytes.each do |x|
+      io << "0123456789abcdef"[x.to_i32 >> 4]
+      io << "0123456789abcdef"[x.to_i32 & 15]
+    end
+  end
+end
+
+def hex_string(bytes : String) : String
+  return "-" if bytes.bytesize == 0
+  String.build do |io|
+    i = 0
+    while i < bytes.bytesize
+      x = bytes.byte_at(i).to_i32
+      io << "0123456789abcdef"[x >> 4]
+      io << "0123456789abcdef"[x & 15]
+      i = i + 1
+    end
+  end
+end
+
+while line = STDIN.gets
+  w = line.strip.split(' ')
+  next if w.empty? || w[0].empty?
+  suite = w[1].to_i
+  keys = PacketKeys.derive(unhex(w[2]), suite)
+  raise keys.message if keys.is_a?(QuicError)
+  if w[0] == "seal"
+    result = keys.seal(unhex(w[3]), unhex(w[4]), w[5].to_i, w[6].to_i.to_u64)
+    puts result.is_a?(QuicError) ? "ERR" : hex(result)
+  elsif w[0] == "open"
+    result = keys.open(unhex(w[3]), w[4].to_i, w[5].to_i.to_u64)
+    if result.is_a?(QuicError)
+      puts "ERR"
+    else
+      puts "#{result.number} #{hex(result.header)} #{hex_string(result.payload)}"
+    end
+  else
+    raise "unknown operation"
+  end
+  STDOUT.flush
+end

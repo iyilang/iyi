@@ -1,0 +1,134 @@
+module bench/std_alt_svc_exercise
+
+import std/alt_svc::{AltSvc, AltSvcEntry, AltSvcHeader, AltSvcError, AltSvcCache, AltSvcChoice}
+
+def check(ok : Bool, message : String) : Nil
+  raise "ASSERTION FAILED: #{message}" unless ok
+end
+
+def parsed(value : String) : AltSvcHeader
+  result = AltSvc.parse(value)
+  raise "ASSERTION FAILED: parse #{value.inspect}: #{result.message}" if result.is_a?(AltSvcError)
+  result
+end
+
+def refused(value : String) : Nil
+  check(AltSvc.parse(value).is_a?(AltSvcError), "invalid field accepted: #{value.inspect}")
+end
+
+def choice(cache : AltSvcCache, origin : String, now : Int64, host : String, port : Int32, message : String) : AltSvcChoice
+  found = cache.lookup(origin, now)
+  raise "ASSERTION FAILED: #{message}: no choice" unless found
+  check(found.host == host && found.port == port, message)
+  found
+end
+
+puts "== parsing"
+one = parsed("h3=\":443\"; ma=3600")
+check(!one.clear && one.entries.size == 1, "single alternative")
+entry = one.entries[0]
+check(entry.protocol == "h3" && entry.host == "" && entry.port == 443, "single alternative address")
+check(entry.max_age == 3600_i64 && !entry.persist, "single alternative parameters")
+list = parsed("h2=\":443\"; persist=1, h3=\"example.com:8443\"; ma=7; unknown=\"ignored\"")
+check(list.entries.size == 2 && list.entries[0].persist, "two alternatives and persist")
+check(list.entries[1].host == "example.com" && list.entries[1].port == 8443, "second address")
+check(list.entries[1].max_age == 7_i64 && !list.entries[1].persist, "unknown parameter")
+check(parsed("h3=\":443\"; unknown=\"\"").entries.size == 1, "empty quoted extension ignored")
+check(AltSvc.value([] of AltSvcEntry) == "clear", "empty alternative list formats as clear")
+check(!parsed("h3=\":443\"; persist=2").entries[0].persist, "persist must equal one")
+check(parsed("  clear\t").clear && parsed("clear").entries.empty?, "clear field")
+check(parsed("w%3D%3Dx=\":443\"").entries[0].protocol == "w==x", "percent-decoded protocol")
+check(parsed("h3=\"exa\\mple.com:443\"").entries[0].host == "example.com", "quoted-pair authority")
+check(parsed("h3=\"[::1]:443\"").entries[0].host == "::1", "IPv6 authority")
+check(parsed("h3=\":443\"").entries[0].max_age == 86400_i64, "default max-age")
+check(parsed("h3=\":443\"; ma=999999999999999999999999").entries[0].max_age == 9223372036854775807_i64, "saturated max-age")
+refused("h3=:443")
+refused("h3=\":0\"")
+refused("h3=\":65536\"")
+refused("h3=\"\"")
+refused("h3=\":443\"; ma=-1")
+refused("clear, h3=\":443\"")
+refused("h3=\":443\", clear")
+refused("h3=\":443\", h2=\":0\"")
+refused("h3=\":443\", ")
+refused("w%3x=\":443\"")
+refused("h3=\"other host:443\"")
+refused("h3=\":443\"; ma=5x")
+refused("h3=\":443\"; unknown=\"unterminated")
+
+puts "== formatting"
+check(AltSvc.h3(4433) == "h3=\":4433\"; ma=86400", "h3 field value")
+check(AltSvc.used("::1", 4433) == "[::1]:4433", "Alt-Used IPv6 brackets")
+formatted = AltSvc.value([AltSvcEntry.new("w==x%", "example.com", 443, 60_i64, true), AltSvcEntry.new("h3", "::1", 444)])
+check(formatted == "w%3D%3Dx%25=\"example.com:443\"; ma=60; persist=1, h3=\"[::1]:444\"; ma=86400", "formatted alternatives")
+roundtrip = parsed(formatted)
+check(roundtrip.entries[0].protocol == "w==x%" && roundtrip.entries[0].persist, "format protocol round trip")
+check(roundtrip.entries[1].host == "::1", "format IPv6 round trip")
+
+puts "== replacement and origin scope"
+cache = AltSvcCache.new
+origin = "https://example.com:443"
+cache.update(origin, ["h2=\":443\", h3=\"other.example:444\", h3=\":445\"; ma=60"], 0_i64)
+choice(cache, origin, 0_i64, "example.com", 445, "only own-host h3 is offered")
+check(cache.lookup("https://other.example:443", 0_i64).nil?, "alternatives are origin scoped")
+cache.update(origin, ["h3=\"EXAMPLE.COM:446\"; ma=60"], 0_i64)
+choice(cache, origin, 0_i64, "example.com", 446, "update replaces old entries")
+cache.update(origin, ["h3=\":0\""], 0_i64)
+choice(cache, origin, 0_i64, "example.com", 446, "malformed update leaves cache untouched")
+cache.update(origin, ["clear"], 0_i64)
+check(cache.lookup(origin, 0_i64).nil?, "clear removes alternatives")
+cache.update(origin, ["h3=\":446\"", "clear"], 0_i64)
+check(cache.lookup(origin, 0_i64).nil?, "clear wins across fields")
+cache.update("https://[::1]:443", ["h3=\"[::1]:444\""], 0_i64)
+choice(cache, "https://[::1]:443", 0_i64, "::1", 444, "IPv6 origin host")
+
+puts "== freshness and backoff"
+cache.update(origin, ["h3=\":443\"; ma=60"], 1000_i64)
+choice(cache, origin, 60999_i64, "example.com", 443, "fresh before expiry")
+check(cache.lookup(origin, 61000_i64).nil?, "expired alternative offered")
+cache.update(origin, ["h3=\":443\"; ma=60"], 1000_i64, 30_i64)
+choice(cache, origin, 30999_i64, "example.com", 443, "Age leaves thirty seconds")
+check(cache.lookup(origin, 31000_i64).nil?, "Age did not shorten freshness")
+cache.update(origin, ["h3=\":443\"; ma=60"], 0_i64, 60_i64)
+check(cache.lookup(origin, 0_i64).nil?, "Age at max-age is stale")
+cache.update(origin, ["h3=\":443\"; ma=86400"], 0_i64)
+selected = choice(cache, origin, 0_i64, "example.com", 443, "backoff setup")
+cache.broken(origin, selected, 1000_i64)
+check(cache.lookup(origin, 300999_i64).nil?, "first backoff shorter than 300 seconds")
+choice(cache, origin, 301000_i64, "example.com", 443, "first backoff ended")
+cache.broken(origin, selected, 301000_i64)
+cache.update(origin, ["h3=\":443\"; ma=86400"], 302000_i64)
+check(cache.lookup(origin, 900999_i64).nil?, "second backoff or update lost failure state")
+choice(cache, origin, 901000_i64, "example.com", 443, "second backoff ended")
+cache.worked(origin, selected)
+cache.broken(origin, selected, 901000_i64)
+choice(cache, origin, 1201000_i64, "example.com", 443, "success resets backoff")
+cache.remove(origin, selected)
+check(cache.lookup(origin, 1201000_i64).nil?, "remove alternative")
+
+puts "== capacity limits"
+bounded = AltSvcCache.new
+values = [] of String
+i = 0
+while i < 10
+  values << "h3=\":#{5000 + i}\"; ma=3600"
+  i = i + 1
+end
+bounded.update(origin, values, 0_i64)
+i = 0
+while i < 8
+  selected = choice(bounded, origin, 0_i64, "example.com", 5000 + i, "alternative capacity order")
+  bounded.remove(origin, selected)
+  i = i + 1
+end
+check(bounded.lookup(origin, 0_i64).nil?, "more than eight alternatives kept")
+i = 0
+while i < 1025
+  name = "host#{i}.example"
+  bounded.update("https://#{name}:443", ["h3=\":443\""], 0_i64)
+  i = i + 1
+end
+check(bounded.lookup("https://host0.example:443", 0_i64).nil?, "oldest origin was not evicted")
+choice(bounded, "https://host1.example:443", 0_i64, "host1.example", 443, "origin limit retained second")
+choice(bounded, "https://host1024.example:443", 0_i64, "host1024.example", 443, "origin limit retained newest")
+puts "ALL CHECKS PASSED"

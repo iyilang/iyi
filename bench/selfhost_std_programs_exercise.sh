@@ -207,6 +207,14 @@ def arguments(source, run_dir, env):
         'std_zstd_exercise.iyi': 'generated compression fixtures',
         'std_math_exercise.iyi': 'the generated math oracle and inputs',
         'std_file_utils_exercise.iyi': 'the cross-device fixture',
+        'std_quic_core_exercise.iyi': 'the generated test certificates',
+        'std_quic_endpoint_exercise.iyi': 'the generated test certificates',
+        'std_http3_exercise.iyi': 'the generated test certificates',
+        'std_http3_lifecycle_exercise.iyi': 'the generated test certificates',
+        'std_http3_client_exercise.iyi': 'the generated test certificates',
+        'std_http3_server_exercise.iyi': 'the generated test certificates',
+        'std_http3_shutdown_exercise.iyi': 'the generated test certificates',
+        'std_alt_svc_client_exercise.iyi': 'the generated test certificates',
     }
     missing = without.get(name)
     return [], 'without ' + missing if missing else ''

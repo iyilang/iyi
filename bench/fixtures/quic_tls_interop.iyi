@@ -1,0 +1,144 @@
+# A local TLS handshake peer. Its link sends CRYPTO bytes through pipes and
+# reports hashes of traffic secrets, never the secret bytes themselves.
+module bench/fixtures/quic_tls_interop
+
+import std/tls::{TlsClient, TlsConfig, TlsError, TlsIdentity, TlsQuicLevel, TlsQuicLink, TlsServer, TlsServerConfig}
+import std/x509::{Certificate}
+import std/digest::{SHA256}
+
+CLIENT_PARAMS = [0x0f_u8, 0x04_u8, 0x11_u8, 0x22_u8, 0x33_u8, 0x44_u8]
+SERVER_PARAMS = [0x00_u8, 0x04_u8, 0x55_u8, 0x66_u8, 0x77_u8, 0x88_u8,
+                 0x0f_u8, 0x04_u8, 0x99_u8, 0xaa_u8, 0xbb_u8, 0xcc_u8]
+
+def hex(bytes : Array(UInt8)) : String
+  return "-" if bytes.empty?
+  String.build do |io|
+    bytes.each do |byte|
+      io << "0123456789abcdef"[byte.to_i32 >> 4]
+      io << "0123456789abcdef"[byte.to_i32 & 15]
+    end
+  end
+end
+
+def unhex(text : String) : Array(UInt8) | TlsError
+  return TlsError.new("empty or oversized CRYPTO input") if text.empty? || text.bytesize > 2097152 || text.bytesize % 2 != 0
+  bytes = [] of UInt8
+  i = 0
+  while i < text.bytesize
+    a = text.byte_at(i).to_i32
+    b = text.byte_at(i + 1).to_i32
+    return TlsError.new("invalid CRYPTO hex") unless ((a >= 48 && a <= 57) || (a >= 97 && a <= 102)) && ((b >= 48 && b <= 57) || (b >= 97 && b <= 102))
+    a = a >= 97 ? a - 87 : a - 48
+    b = b >= 97 ? b - 87 : b - 48
+    bytes << (a * 16 + b).to_u8
+    i = i + 2
+  end
+  bytes
+end
+
+def level_id(level : TlsQuicLevel) : Int32
+  case level
+  when TlsQuicLevel::Initial   then 0
+  when TlsQuicLevel::ZeroRtt   then 1
+  when TlsQuicLevel::Handshake then 2
+  when TlsQuicLevel::OneRtt    then 3
+  else                              -1
+  end
+end
+
+class PipeLink < TlsQuicLink
+  getter got_params : Bool = false
+
+  def initialize(@server : Bool)
+  end
+
+  def transport_parameters : Array(UInt8)
+    @server ? SERVER_PARAMS : CLIENT_PARAMS
+  end
+
+  def peer_transport_parameters(bytes : Array(UInt8)) : TlsError?
+    return TlsError.new("duplicate transport parameters") if @got_params
+    @got_params = true
+    puts "PARAM #{hex(bytes)}"
+    STDOUT.flush
+    expected = @server ? CLIENT_PARAMS : SERVER_PARAMS
+    return TlsError.new("incorrect peer transport parameters") unless bytes == expected
+    nil
+  end
+
+  def send(level : TlsQuicLevel, bytes : Array(UInt8)) : TlsError?
+    return TlsError.new("empty CRYPTO output") if bytes.empty?
+    puts "DATA #{level_id(level)} #{hex(bytes)}"
+    STDOUT.flush
+    nil
+  end
+
+  def receive(level : TlsQuicLevel, left_ms : Int32?) : Array(UInt8) | TlsError
+    puts "WAIT #{level_id(level)}"
+    STDOUT.flush
+    line = STDIN.gets
+    return TlsError.new("CRYPTO input closed") unless line
+    parts = line.strip.split(' ')
+    return TlsError.new("wrong CRYPTO input level") unless parts.size == 3 && parts[0] == "DATA" && parts[1] == level_id(level).to_s
+    unhex(parts[2])
+  end
+
+  def secret(level : TlsQuicLevel, write : Bool, suite : Int32, secret : Array(UInt8)) : Nil
+    puts "SECRET #{level_id(level)} #{write ? "w" : "r"} #{suite} #{hex(SHA256.hash_bytes(secret))}"
+    STDOUT.flush
+  end
+end
+
+def fail(message : String) : NoReturn
+  puts "ERR #{message}"
+  STDOUT.flush
+  exit 1
+end
+
+def run_client(args : Array(String)) : Nil
+  link = PipeLink.new(false)
+  config = TlsConfig.new
+  config.roots = Certificate.from_pem(File.read(args[3])).or_panic
+  config.identity = TlsIdentity.from_pem(File.read(args[1]), File.read(args[2])).or_panic
+  config.alpn = [args[4]]
+  config.post_quantum = args[5] == "X25519MLKEM768"
+  answer = TlsClient.quic(link, "localhost", 443, config)
+  fail(answer.message) if answer.is_a?(TlsError)
+  error = answer.quic_handshake
+  fail("code=#{answer.quic_error_code(error)} #{error.message}") if error
+  fail("missing parameters or peer certificate") if !link.got_params || answer.peer_certificates.empty?
+  fail("wrong negotiated ALPN") unless answer.alpn_protocol == "h3"
+  fail("wrong negotiated group") unless answer.named_group == args[5]
+  puts "OK h3 #{answer.peer_certificates.size} #{answer.named_group}"
+  STDOUT.flush
+end
+
+def run_server(args : Array(String)) : Nil
+  link = PipeLink.new(true)
+  config = TlsServerConfig.from_pem(File.read(args[1]), File.read(args[2])).or_panic
+  config.alpn = ["h3"]
+  config.client_roots = Certificate.from_pem(File.read(args[3])).or_panic
+  config.client_required = true
+  config.tickets = 0
+  config.groups = [args[5]]
+  answer = TlsServer.quic(link, config)
+  fail(answer.message) if answer.is_a?(TlsError)
+  error = answer.quic_handshake
+  fail("code=#{answer.quic_error_code(error)} #{error.message}") if error
+  fail("missing parameters or peer certificate") if !link.got_params || answer.peer_certificates.empty?
+  fail("wrong negotiated ALPN") unless answer.alpn_protocol == "h3"
+  fail("wrong negotiated group") unless answer.named_group == args[5]
+  puts "OK h3 #{answer.peer_certificates.size} #{answer.named_group}"
+  STDOUT.flush
+end
+
+args = Program.args
+fail("usage: client|server cert.pem key.pem roots.pem h3|h2 group") unless args.size == 6
+fail("unknown key exchange group") unless args[5] == "X25519" || args[5] == "X25519MLKEM768" || args[5] == "secp384r1"
+if args[0] == "client"
+  run_client(args)
+elsif args[0] == "server"
+  run_server(args)
+else
+  fail("unknown role")
+end

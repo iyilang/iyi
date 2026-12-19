@@ -1,0 +1,305 @@
+# QUIC handshake and stream peer for the loopback interoperability harness.
+# The first arguments stay fixed as further scenarios are added.
+module bench/fixtures/quic_endpoint_peer
+
+import std/digest::{SHA256}
+import std/quic::{QuicError}
+import std/quic_endpoint::{QuicClient, QuicCloseInfo, QuicConnection, QuicServer, QuicSettings, QuicStats, QuicStream}
+import std/socket::{SocketError}
+import std/tls::{TlsConfig, TlsServerConfig}
+import std/x509::{Certificate}
+
+class PeerState
+  property stats : QuicStats?
+  property close_info : QuicCloseInfo?
+
+  def initialize
+    @stats = nil
+    @close_info = nil
+  end
+end
+
+def print_stats(stats : QuicStats, info : QuicCloseInfo) : Nil
+  puts "STATS {\"pto_count\":#{stats.pto_count},\"packets_lost\":#{stats.packets_lost},\"crypto_retransmit_bytes\":#{stats.crypto_retransmit_bytes},\"stream_retransmit_bytes\":#{stats.stream_retransmit_bytes},\"blocked_frames_sent\":#{stats.blocked_frames_sent},\"retry_received\":#{stats.retry_received},\"key_updates\":#{stats.key_updates},\"code\":#{info.code},\"application\":#{info.application},\"remote\":#{info.remote},\"idle\":#{info.idle}}"
+  STDOUT.flush
+end
+
+# A refused handshake never exposes a connection to the callback. Preserve
+# unknown values as null instead of inventing counters or close properties.
+def fail_handshake(message : String, code : UInt64?) : Nil
+  puts "ERROR handshake did not complete: #{message}"
+  value = code ? code.to_s : "null"
+  puts "STATS {\"pto_count\":null,\"packets_lost\":null,\"crypto_retransmit_bytes\":null,\"retry_received\":null,\"code\":#{value},\"application\":null,\"remote\":null,\"idle\":null}"
+  STDOUT.flush
+  exit(1)
+end
+
+def client_echo(connection : QuicConnection) : Nil
+  stream = connection.open_stream
+  raise "cannot open echo stream: #{stream}" unless stream.is_a?(QuicStream)
+  payload = Array(UInt8).new(65536) { |i| ((i * 31 + 7) & 255).to_u8 }
+  written = stream.write(payload)
+  raise "echo write failed: #{written}" unless written.nil?
+  error = stream.finish
+  raise "echo finish failed: #{error}" if error
+  received = [] of UInt8
+  loop do
+    piece = stream.read
+    raise "echo read failed: #{piece}" unless piece.is_a?(Array(UInt8))
+    break if piece.empty?
+    piece.each { |byte| received << byte }
+  end
+  raise "echo bytes differ" unless received == payload
+  puts "DIGEST #{SHA256.hexdigest(received)}"
+  STDOUT.flush
+end
+
+def server_echo(connection : QuicConnection) : Nil
+  stream = connection.accept_stream
+  raise "cannot accept echo stream: #{stream}" unless stream.is_a?(QuicStream)
+  received = [] of UInt8
+  loop do
+    piece = stream.read
+    raise "echo read failed: #{piece}" unless piece.is_a?(Array(UInt8))
+    break if piece.empty?
+    piece.each { |byte| received << byte }
+    written = stream.write(piece)
+    raise "echo write failed: #{written}" unless written.nil?
+  end
+  raise "echo length differs: #{received.size}" unless received.size == 65536
+  error = stream.finish
+  raise "echo finish failed: #{error}" if error
+  puts "DIGEST #{SHA256.hexdigest(received)}"
+  STDOUT.flush
+end
+
+def pattern(size : Int32, seed : Int32) : Array(UInt8)
+  Array(UInt8).new(size) { |i| ((i * 31 + seed) & 255).to_u8 }
+end
+
+def receive_all(stream : QuicStream, limit : Int32) : Array(UInt8)
+  data = [] of UInt8
+  loop do
+    part = stream.read(8192)
+    if part.is_a?(QuicError)
+      code = part.code
+      raise "peer closed 0x#{code.to_s(16)}: #{part.message}" if code
+      raise "echo incomplete: #{part.message}"
+    end
+    raise "echo incomplete: read cancelled" unless part.is_a?(Array(UInt8))
+    break if part.empty?
+    raise "echo exceeded #{limit} bytes" if data.size + part.size > limit
+    part.each { |byte| data << byte }
+  end
+  data
+end
+
+def send_all(stream : QuicStream, payload : Array(UInt8)) : Nil
+  result = stream.write(payload)
+  if result.is_a?(QuicError)
+    code = result.code
+    raise "peer closed 0x#{code.to_s(16)}: #{result.message}" if code
+    raise "echo incomplete: #{result.message}"
+  end
+  raise "echo incomplete: write cancelled" if result.is_a?(Cancelled)
+  error = stream.finish
+  raise "echo incomplete: #{error.message}" if error
+end
+
+def client_upload(connection : QuicConnection) : Nil
+  stream = connection.open_stream
+  raise "upload stream unavailable: #{stream}" unless stream.is_a?(QuicStream)
+  payload = pattern(1048576, 7)
+  send_all(stream, payload)
+  digest = receive_all(stream, 32)
+  raise "upload digest differs" unless digest == SHA256.hash_bytes(payload)
+  puts "UPLOAD #{payload.size} #{SHA256.hexdigest(payload)}"
+  STDOUT.flush
+end
+
+def report_digest(label : String, bytes : Array(UInt8)) : Nil
+  puts "TRANSFER #{label} #{bytes.size} #{SHA256.hexdigest(bytes)}"
+  STDOUT.flush
+end
+
+def spawn_exchange(g : IyiGroup, stream : QuicStream, size : Int32, seed : Int32, label : String) : Nil
+  g.spawn(unit: :same) do
+    payload = pattern(size, seed)
+    group do |own|
+      own.spawn(unit: :same) do
+        send_all(stream, payload)
+        0
+      end
+      echoed = receive_all(stream, size)
+      raise "echo incomplete: #{label} has #{echoed.size} of #{size} bytes" unless echoed == payload
+      report_digest(label, echoed)
+      0
+    end
+    0
+  end
+end
+
+def client_full(connection : QuicConnection, mode : String) : Nil
+  first = connection.open_stream
+  second = connection.open_stream
+  raise "first bidi stream unavailable: #{first}" unless first.is_a?(QuicStream)
+  raise "second bidi stream unavailable: #{second}" unless second.is_a?(QuicStream)
+  if mode == "full3"
+    uni = connection.open_stream(false)
+    raise "client uni stream unavailable: #{uni}" unless uni.is_a?(QuicStream)
+    send_all(uni, pattern(8192, 59))
+  end
+  group do |g|
+    spawn_exchange(g, first, 524288, 7, "bidi0")
+    spawn_exchange(g, second, 3072, 93, "bidi4")
+    g.spawn(unit: :same) do
+      incoming = connection.accept_stream
+      raise "server uni stream unavailable: #{incoming}" unless incoming.is_a?(QuicStream)
+      expected = mode == "full3" ? SHA256.hash_bytes(pattern(8192, 59)) : pattern(4096, 41)
+      actual = receive_all(incoming, expected.size)
+      raise "server uni stream differs" unless actual == expected
+      report_digest("server-uni", actual)
+      0
+    end
+    0
+  end
+end
+
+def spawn_echo(g : IyiGroup, stream : QuicStream) : Nil
+  g.spawn(unit: :same) do
+    received = [] of UInt8
+    loop do
+      part = stream.read(8192)
+      raise "echo incomplete: server read #{part}" unless part.is_a?(Array(UInt8))
+      break if part.empty?
+      part.each { |byte| received << byte }
+      result = stream.write(part)
+      raise "echo incomplete: server write #{result}" unless result.nil?
+    end
+    error = stream.finish
+    raise "echo incomplete: server finish #{error}" if error
+    report_digest("server-bidi#{stream.id}", received)
+    0
+  end
+end
+
+def spawn_digest_reply(g : IyiGroup, connection : QuicConnection, stream : QuicStream) : Nil
+  g.spawn(unit: :same) do
+    data = receive_all(stream, 8192)
+    raise "client uni stream differs" unless data == pattern(8192, 59)
+    report_digest("client-uni", data)
+    reply = connection.open_stream(false)
+    raise "server uni reply unavailable: #{reply}" unless reply.is_a?(QuicStream)
+    send_all(reply, SHA256.hash_bytes(data))
+    0
+  end
+end
+
+def server_full(connection : QuicConnection, mode : String) : Nil
+  if mode == "full1"
+    uni = connection.open_stream(false)
+    raise "server uni stream unavailable: #{uni}" unless uni.is_a?(QuicStream)
+    send_all(uni, pattern(4096, 41))
+  end
+  group do |g|
+    count = mode == "full3" ? 3 : 2
+    count.times do
+      stream = connection.accept_stream
+      raise "incoming stream unavailable: #{stream}" unless stream.is_a?(QuicStream)
+      if (stream.id & 2_u64) == 0_u64
+        spawn_echo(g, stream)
+      else
+        spawn_digest_reply(g, connection, stream)
+      end
+    end
+    0
+  end
+end
+
+def client(address : String, port : Int32, name : String, roots : String, handshake_timeout_ms : Int32, classic : Bool, mode : String, seal_limit : UInt64) : Nil
+  tls = TlsConfig.new
+  tls.roots = roots == "-" ? [] of Certificate : Certificate.from_pem(File.read(roots)).or_panic
+  tls.alpn = ["iyi-quic-test"]
+  # One-packet ClientHello makes loss of its first Initial require a PTO.
+  tls.post_quantum = false if classic
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = handshake_timeout_ms
+  settings.aead_seal_limit = seal_limit if seal_limit > 0_u64
+  if mode == "full1" || mode == "full3"
+    settings.max_data = 49152_u64
+    settings.max_stream_data = 16384_u64
+  end
+  state = PeerState.new
+  result = QuicClient.connect(address, port, name, tls, settings) do |connection|
+    raise "wrong ALPN" unless connection.alpn_protocol == "iyi-quic-test"
+    raise "missing peer certificate" if connection.peer_certificates.empty?
+    state.stats = connection.stats
+    puts "HANDSHAKE"
+    STDOUT.flush
+    client_echo(connection) if mode == "echo"
+    client_upload(connection) if mode == "upload"
+    client_full(connection, mode) if mode == "full1" || mode == "full3"
+  end
+  if result.is_a?(QuicError)
+    fail_handshake(result.message, result.code)
+    return
+  elsif result.is_a?(Cancelled)
+    fail_handshake("cancelled", nil)
+    return
+  end
+  stats = state.stats
+  raise "handshake did not expose statistics" unless stats
+  print_stats(stats, result)
+end
+
+def server(host : String, cert : String, key : String, handshake_timeout_ms : Int32, mode : String, seal_limit : UInt64) : Nil
+  tls = TlsServerConfig.from_pem(File.read(cert), File.read(key)).or_panic
+  tls.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = handshake_timeout_ms
+  settings.aead_seal_limit = seal_limit if seal_limit > 0_u64
+  if mode == "full1" || mode == "full3"
+    settings.max_data = 49152_u64
+    settings.max_stream_data = 16384_u64
+  end
+  bound = QuicServer.bind(host, 0, tls, settings)
+  raise bound.message if bound.is_a?(SocketError)
+  state = PeerState.new
+  puts "PORT #{bound.local_port}"
+  STDOUT.flush
+  result = bound.serve(connections: 1) do |connection|
+    raise "wrong ALPN" unless connection.alpn_protocol == "iyi-quic-test"
+    state.stats = connection.stats
+    puts "HANDSHAKE"
+    STDOUT.flush
+    server_echo(connection) if mode == "echo"
+    server_full(connection, mode) if mode == "full1" || mode == "full3"
+    while connection.close_info.nil?
+      sleep(1)
+    end
+    state.close_info = connection.close_info
+  end
+  if result.is_a?(Cancelled)
+    fail_handshake("server cancelled", nil)
+    return
+  end
+  stats = state.stats
+  info = state.close_info
+  unless stats && info
+    fail_handshake("server did not establish a connection", nil)
+    return
+  end
+  print_stats(stats, info)
+end
+
+args = Program.args
+raise "missing peer mode" if args.empty?
+if args[0] == "client"
+  raise "client needs address port server-name roots-pem timeout-ms" unless args.size >= 6
+  client(args[1], args[2].to_i, args[3], args[4], args[5].to_i, args.size > 6 && args[6] == "classic", args.size > 7 ? args[7] : "handshake", args.size > 8 ? args[8].to_i.to_u64 : 0_u64)
+elsif args[0] == "server"
+  raise "server needs address cert-pem key-pem timeout-ms" unless args.size >= 5
+  server(args[1], args[2], args[3], args[4].to_i, args.size > 5 ? args[5] : "handshake", args.size > 6 ? args[6].to_i.to_u64 : 0_u64)
+else
+  raise "unknown peer mode: #{args[0]}"
+end

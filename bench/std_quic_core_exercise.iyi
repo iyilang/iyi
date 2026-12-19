@@ -1,0 +1,1333 @@
+# Exercises QUIC connection cores without a network. Datagrams pass through a
+# deterministic in-process relay while each TLS handshake runs in its own task.
+# Its synthetic ticks test progress without probe timeouts; real-clock TLS
+# work on one unit can outlast a loopback PTO even with no packet loss.
+module bench/std_quic_core_exercise
+
+import std/quic::{QuicError, VarInt}
+import std/quic_core::{QuicBell, QuicCore, QuicSettings, QuicState}
+import std/quic_packet::{PacketHeader, PacketType}
+import std/quic_recovery::{Space}
+import std/slice::{Bytes}
+import std/time::{Time}
+import std/tls::{TlsConfig, TlsServerConfig}
+import std/x509::{Certificate}
+
+def check(condition : Bool, label : String) : Nil
+  raise "failed #{label}" unless condition
+end
+
+def bytes(data : Array(UInt8)) : Bytes
+  Bytes.new(data.size) { |i| data[i] }
+end
+
+def contains_type(data : Array(UInt8), kind : PacketType) : Bool
+  wire = bytes(data)
+  offset = 0
+  while offset < wire.size
+    header = PacketHeader.parse(wire, offset, QuicCore::CID_LENGTH)
+    raise header.message if header.is_a?(QuicError)
+    return true if header.type == kind
+    return false if header.packet_end <= offset
+    offset = header.packet_end
+  end
+  false
+end
+
+def receive_counted(core : QuicCore, packet : Array(UInt8), host : String, port : Int32, now : Int64) : Nil
+  {% if flag?(:iyi_quic_open_count) %}
+    before = core.test_aead_opens
+    countable = core.test_application_readable? && core.state != QuicState::Closed &&
+                core.state != QuicState::Closing && core.state != QuicState::Draining &&
+                (packet[0] & 0x80_u8) == 0_u8
+  {% end %}
+  core.receive(bytes(packet), host, port, now)
+  {% if flag?(:iyi_quic_open_count) %}
+    if countable
+      label = case core.test_open_key
+              when 0 then "one AEAD open for current-phase packet"
+              when 1 then "one AEAD open for previous-phase packet"
+              when 2 then "one AEAD open for next-phase packet"
+              else        "one AEAD open for stand-in packet"
+              end
+      check(core.test_aead_opens == before + 1_u64, label)
+    end
+  {% end %}
+end
+
+{% if flag?(:iyi_quic_open_count) %}
+  def run_congested_ack(client : QuicCore, server : QuicCore, now : Int64) : Nil
+    now = now + 30000000_i64
+    packets = [] of Array(UInt8)
+    client.transmit(now, packets)
+    packets.each { |packet| receive_counted(server, packet, "127.0.0.1", 1234, now) }
+    server_stream = server.open_stream(false)
+    raise "server stream unavailable" unless server_stream.is_a?(UInt64)
+    check(server.write(server_stream, Bytes.new(1) { 7_u8 }) == 1, "server queued ACK trigger")
+    packets.clear
+    server.transmit(now, packets)
+    check(packets.size == 1, "server sent one ACK trigger")
+    receive_counted(client, packets[0], "127.0.0.1", 443, now)
+    due = client.test_ack_deadline
+    raise "ACK trigger has no deadline" unless due
+    client.service(now)
+    stream = client.open_stream(true)
+    raise "client stream unavailable" unless stream.is_a?(UInt64)
+    check(client.write(stream, Bytes.new(65536) { |i| (i % 251).to_u8 }) == 65536, "client queued congestion payload")
+    sent = [] of Array(UInt8)
+    while now < due && client.test_bytes_in_flight + 1000_i64 < client.stats.cwnd
+      packets.clear
+      client.transmit(now, packets)
+      packets.each { |packet| sent << packet }
+      now = now + 1000000_i64 if packets.empty?
+    end
+    check(!sent.empty? && client.test_bytes_in_flight + 1000_i64 >= client.stats.cwnd, "client filled congestion window")
+    before = client.test_bytes_in_flight
+    now = due + 1_i64
+    packets.clear
+    client.transmit(now, packets)
+    check(packets.size == 1 && contains_type(packets[0], PacketType::OneRtt), "congested ACK-only packet emitted")
+    check(client.test_ack_only?(packets[0]), "congested packet contained data beyond ACK")
+    check(client.test_bytes_in_flight == before, "ACK-only packet counted in flight")
+    check(client.test_ack_deadline.nil?, "sent ACK deadline did not clear")
+    dropped = server.stats.inbound_dropped
+    receive_counted(server, packets[0], "127.0.0.1", 1234, now)
+    check(server.stats.inbound_dropped == dropped, "peer rejected congested ACK-only packet")
+    receive_counted(server, sent[0], "127.0.0.1", 1234, now)
+    now = now + 21000000_i64
+    packets.clear
+    server.transmit(now, packets)
+    packets.each { |packet| receive_counted(client, packet, "127.0.0.1", 443, now) }
+    before = client.test_bytes_in_flight
+    packets.clear
+    client.transmit(now, packets)
+    check(!packets.empty? && client.test_bytes_in_flight > before, "queued stream data resumed after ACK")
+    check(server.write(server_stream, Bytes.new(1) { 9_u8 }) == 1, "server queued second ACK trigger")
+    packets.clear
+    server.transmit(now, packets)
+    check(packets.size == 1, "server sent second ACK trigger")
+    receive_counted(client, packets[0], "127.0.0.1", 443, now)
+    due = client.test_ack_deadline
+    raise "second ACK trigger has no deadline" unless due
+    now = due + 1_i64
+    keys = client.test_swap_application_write_keys(nil)
+    raise "application write keys unavailable" unless keys
+    deadline = client.deadline
+    check(deadline.nil? || deadline > now, "keyless ACK left an expired deadline")
+    packets.clear
+    client.transmit(now, packets)
+    check(packets.empty? && client.test_ack_deadline == due, "keyless ACK deadline was cleared")
+    client.test_swap_application_write_keys(keys)
+    client.test_set_validation(false)
+    packets.clear
+    client.transmit(now, packets)
+    deadline = client.deadline
+    check(packets.empty? && client.test_ack_deadline == due && (deadline.nil? || deadline > now), "amplification-blocked ACK left an expired deadline")
+    check(server.write(server_stream, Bytes.new(1) { 11_u8 }) == 1, "server queued amplification credit")
+    packets.clear
+    server.transmit(now, packets)
+    check(packets.size == 1, "server sent amplification credit")
+    receive_counted(client, packets[0], "127.0.0.1", 443, now)
+    check(client.test_ack_pending?, "new datagram lost the pending ACK")
+    packets.clear
+    client.transmit(now, packets)
+    check(!packets.empty? && client.test_ack_deadline.nil? && !client.test_ack_pending?, "unblocked ACK did not send")
+    client.test_set_validation(true)
+    puts "congested ACK-only packet passed"
+  end
+{% end %}
+
+# A server core is made inside the loop that feeds it packets. A block there
+# would capture a variable the loop assigns on every pass, and the self-hosted
+# compiler refuses that. A def's parameter is assigned once.
+def spawn_server_tls(g : IyiGroup, core : QuicCore) : Nil
+  g.spawn(unit: :same) do
+    core.run_tls
+    0
+  end
+  nil
+end
+
+def run_handshake(directory : String, scenario : String) : Nil
+  client_config = TlsConfig.new
+  client_config.roots = scenario == "untrusted" ? [] of Certificate : Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_config.alpn = ["iyi-quic-test"]
+  server_config = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_config.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.max_streams_bidi = 4_u64 if scenario == "stream-limit"
+  settings.idle_timeout_ms = 300_u64 if scenario == "idle" || scenario == "snapshot"
+  now = Time.monotonic_nanoseconds.to_i64
+  client = QuicCore.client(settings, client_config, "127.0.0.1", "localhost", 443, QuicBell.new, now)
+  raise client.message if client.is_a?(QuicError)
+  settings.idle_timeout_ms = 600000_u64 if scenario == "snapshot"
+  server = nil.as(QuicCore?)
+  lost_client = false
+  lost_server = false
+  silenced = false
+  closing = false
+  completed = false
+  preflip_seen = false
+  preflip_packets = [] of Array(UInt8)
+  woken = [] of Int32
+  armed = false
+  group do |g|
+    g.spawn(unit: :same) do
+      client.run_tls
+      0
+    end
+    if scenario == "untrusted"
+      arm_connection_waiters(g, client, woken)
+      armed = true
+    end
+    deadline = now + 8000000000_i64
+    loop do
+      now = now + (scenario == "loss" || silenced ? 100000_i64 : 10000_i64)
+      break if now >= deadline
+      client.service(now)
+      {% if flag?(:iyi_quic_open_count) %}
+        if scenario == "pre-flip" && !preflip_seen && !preflip_packets.empty? &&
+           client.test_application_readable? && !client.test_confirmed?
+          original = preflip_packets[0]
+          altered = original.dup
+          altered[0] = altered[0] ^ 0x04_u8
+          before = client.stats.inbound_dropped
+          receive_counted(client, altered, "127.0.0.1", 443, now)
+          check(client.stats.inbound_dropped == before + 1_u64 && !client.test_confirmed?,
+            "flipped key phase before confirmation was not rejected")
+          check(client.test_open_key == 2, "pre-confirmation flipped phase did not select next keys")
+          client.test_forget_next_read_key
+          before = client.stats.inbound_dropped
+          receive_counted(client, altered, "127.0.0.1", 443, now)
+          check(client.stats.inbound_dropped == before + 1_u64 && client.test_open_key == 3 && !client.test_confirmed?,
+            "missing next phase did not use stand-in keys before confirmation")
+          preflip_seen = true
+          preflip_packets.each { |saved| receive_counted(client, saved, "127.0.0.1", 443, now) }
+          preflip_packets.clear
+        end
+      {% end %}
+      client_packets = [] of Array(UInt8)
+      client.transmit(now, client_packets) unless silenced
+      client_packets.each do |packet|
+        header = PacketHeader.parse(bytes(packet), 0, QuicCore::CID_LENGTH)
+        raise header.message if header.is_a?(QuicError)
+        check(packet.size >= 1200, "client Initial below 1200") if header.type == PacketType::Initial
+        if scenario == "loss" && !lost_client
+          lost_client = true
+          next
+        end
+        current = server
+        unless current
+          created = QuicCore.server(settings, server_config, header, "127.0.0.1", 1234, QuicBell.new, now)
+          raise created.message if created.is_a?(QuicError)
+          server = created
+          current = created
+          spawn_server_tls(g, created)
+        end
+        receive_counted(current, packet, "127.0.0.1", 1234, now)
+      end
+      current = server
+      if current
+        current.service(now)
+        server_packets = [] of Array(UInt8)
+        current.transmit(now, server_packets) unless silenced
+        server_packets.each do |packet|
+          {% if flag?(:iyi_quic_open_count) %}
+            if scenario == "pre-flip" && !preflip_seen && (packet[0] & 0x80_u8) == 0_u8
+              preflip_packets << packet
+              next
+            end
+          {% end %}
+          if scenario == "loss" && !lost_server && contains_type(packet, PacketType::Handshake)
+            lost_server = true
+            next
+          end
+          receive_counted(client, packet, "127.0.0.1", 443, now)
+        end
+        if scenario == "untrusted"
+          info = current.close_info
+          if info && info.remote
+            check(info.code == 0x12a_u64, "untrusted certificate alert: #{info.code}")
+            completed = true
+            break
+          end
+        elsif silenced
+          if client.state == QuicState::Closed && current.state == QuicState::Closed
+            a = client.close_info
+            b = current.close_info
+            check(!!(a && a.idle) && !!(b && b.idle), "idle close state")
+            check(client.stats.close_frames_sent == 0_u64 && current.stats.close_frames_sent == 0_u64, "idle timeout sent close frames")
+            completed = true
+            break
+          end
+        elsif closing
+          info = current.close_info
+          if info && info.remote
+            if scenario == "pre-close"
+              check(info.code == QuicError::APPLICATION_ERROR && !info.application && info.reason.empty?, "pre-confirmation close substitution")
+            elsif scenario == "h3-close"
+              check(info.code == 0x100_u64 && info.application && info.reason.empty?, "confirmed H3 application close")
+            else
+              check(info.code == 0x1234_u64 && info.application && info.reason == "bye", "application close information")
+            end
+            completed = true
+            break
+          end
+        elsif scenario == "pre-close" && client.state == QuicState::Established && !client.discarded?(Space::Handshake)
+          client.close(0x100_u64, "private reason", true)
+          closing = true
+        elsif client.state == QuicState::Established && current.state == QuicState::Established && client.stats.post_handshake_crypto_bytes > 0_u64 && client.discarded?(Space::Handshake)
+          check(client.discarded?(Space::Initial) && current.discarded?(Space::Initial), "Initial keys were not discarded")
+          check(current.discarded?(Space::Handshake), "server Handshake keys were not discarded")
+          check(current.stats.unvalidated_sent <= 3_u64 * current.stats.unvalidated_received, "server amplification limit")
+          if scenario == "loss"
+            check(lost_client && lost_server, "handshake drop schedule")
+            check(client.stats.pto_count > 0_u64, "client did not probe after lost Initial")
+            check(current.stats.crypto_retransmit_bytes > 0_u64, "server did not retransmit lost CRYPTO")
+            completed = true
+            break
+          end
+          check(client.stats.pto_count == 0_u64 && current.stats.pto_count == 0_u64, "handshake needed a PTO without loss: client=#{client.stats.pto_count} server=#{current.stats.pto_count}")
+          check(client.stats.keyless_buffered > 0_u64, "handshake packets were not held for their keys")
+          {% if flag?(:iyi_quic_open_count) %}
+            run_congested_ack(client, current, now) if scenario == "congested-ack"
+          {% end %}
+          if scenario == "idle" || scenario == "snapshot"
+            if scenario == "idle"
+              arm_connection_waiters(g, client, woken)
+              armed = true
+            end
+            silenced = true
+          elsif scenario == "close"
+            arm_connection_waiters(g, current, woken)
+            armed = true
+            client.close(0x1234_u64, "bye", true)
+            closing = true
+          elsif scenario == "h3-close"
+            client.close(0x100_u64, "", true)
+            closing = true
+          elsif scenario == "stream-limit"
+            now = run_stream_limit(client, current, now)
+            completed = true
+            break
+          else
+            completed = true
+            break
+          end
+        end
+      end
+      sleep(0)
+    end
+    current = server
+    if current
+      check(completed, "#{scenario} incomplete: client=#{client.state} #{client.close_info.inspect}, server=#{current.state} #{current.close_info.inspect}, pto=#{client.stats.pto_count}/#{current.stats.pto_count}")
+      check(preflip_seen, "pre-confirmation flipped phase case was not exercised") if scenario == "pre-flip"
+      if armed
+        spins = 0
+        while woken.size < 4 && spins < 1000
+          sleep(0)
+          spins = spins + 1
+        end
+        check(woken.size == 4, "#{scenario} woke all connection waiters")
+      end
+      client.close(0_u64, "done", true)
+      current.close(0_u64, "done", true)
+    else
+      check(false, "#{scenario} server was not created")
+    end
+  end
+  puts "#{scenario} passed"
+end
+
+def run_unidirectional(client : QuicCore, server : QuicCore, now : Int64) : Int64
+  client_id = client.open_stream(false)
+  server_id = server.open_stream(false)
+  check(client_id.is_a?(UInt64) && server_id.is_a?(UInt64), "open unidirectional streams")
+  return now unless client_id.is_a?(UInt64) && server_id.is_a?(UInt64)
+  from_client = Bytes.new(4096) { |i| (i % 239).to_u8 }
+  from_server = Bytes.new(3072) { |i| ((i * 7) % 251).to_u8 }
+  check(client.write(client_id, from_client) == from_client.size, "write client unidirectional stream")
+  check(server.write(server_id, from_server) == from_server.size, "write server unidirectional stream")
+  check(client.finish(client_id).nil? && server.finish(server_id).nil?, "finish unidirectional streams")
+  client_accepted = nil.as(UInt64?)
+  server_accepted = nil.as(UInt64?)
+  at_client = [] of UInt8
+  at_server = [] of UInt8
+  client_fin = false
+  server_fin = false
+  deadline = now + 8000000000_i64
+  while now < deadline && !(client_fin && server_fin)
+    now = now + 10000_i64
+    client.service(now)
+    packets = [] of Array(UInt8)
+    client.transmit(now, packets)
+    packets.each { |packet| receive_counted(server, packet, "127.0.0.1", 1234, now) }
+    server.service(now)
+    packets = [] of Array(UInt8)
+    server.transmit(now, packets)
+    packets.each { |packet| receive_counted(client, packet, "127.0.0.1", 443, now) }
+    unless client_accepted
+      id = client.accept_stream
+      raise id.message if id.is_a?(QuicError)
+      client_accepted = id if id
+    end
+    unless server_accepted
+      id = server.accept_stream
+      raise id.message if id.is_a?(QuicError)
+      server_accepted = id if id
+    end
+    id = client_accepted
+    if id && !client_fin
+      data = client.read(id, 8192)
+      raise data.message if data.is_a?(QuicError)
+      if data
+        client_fin = data.empty?
+        data.each { |byte| at_client << byte }
+      end
+    end
+    id = server_accepted
+    if id && !server_fin
+      data = server.read(id, 8192)
+      raise data.message if data.is_a?(QuicError)
+      if data
+        server_fin = data.empty?
+        data.each { |byte| at_server << byte }
+      end
+    end
+    sleep(0)
+  end
+  check(client_accepted == server_id && server_accepted == client_id, "accept unidirectional stream IDs")
+  check(server.stream_send_drained?(client_id).is_a?(QuicError), "receive-only stream has no send-drain state")
+  check(client_fin && server_fin && at_client.size == from_server.size && at_server.size == from_client.size, "unidirectional streams incomplete")
+  at_client.each_with_index { |byte, i| check(byte == from_server[i], "server unidirectional bytes differ") }
+  at_server.each_with_index { |byte, i| check(byte == from_client[i], "client unidirectional bytes differ") }
+  puts "unidirectional streams passed"
+  now
+end
+
+def pump_pair(client : QuicCore, server : QuicCore, now : Int64) : Nil
+  client.service(now)
+  packets = [] of Array(UInt8)
+  client.transmit(now, packets)
+  packets.each { |packet| receive_counted(server, packet, "127.0.0.1", 1234, now) }
+  server.service(now)
+  packets = [] of Array(UInt8)
+  server.transmit(now, packets)
+  packets.each { |packet| receive_counted(client, packet, "127.0.0.1", 443, now) }
+end
+
+def run_stream_limit(client : QuicCore, server : QuicCore, now : Int64) : Int64
+  opened = [] of UInt64
+  accepted = [] of UInt64
+  replied = [] of UInt64
+  received = [] of UInt64
+  done = [] of UInt64
+  4.times do |i|
+    id = client.open_stream(true)
+    check(id.is_a?(UInt64), "initial stream limit permits four streams")
+    if id.is_a?(UInt64)
+      opened << id
+      body = Bytes.new(1) { (65 + i).to_u8 }
+      check(client.write(id, body) == 1 && client.finish(id).nil?, "start limited stream")
+    end
+  end
+  check(client.open_stream(true).nil?, "fifth stream must wait for MAX_STREAMS")
+  deadline = now + 8000000000_i64
+  while now < deadline && done.size < 6
+    now = now + 10000_i64
+    pump_pair(client, server, now)
+    while true
+      id = server.accept_stream
+      raise id.message if id.is_a?(QuicError)
+      break unless id
+      accepted << id
+    end
+    accepted.each do |id|
+      next if replied.includes?(id)
+      data = server.read(id, 16)
+      raise data.message if data.is_a?(QuicError)
+      if data
+        if data.empty?
+          check(server.finish(id).nil?, "finish limited stream reply")
+          replied << id
+        else
+          check(server.write(id, bytes(data)) == data.size, "echo limited stream")
+        end
+      end
+    end
+    opened.each do |id|
+      next if done.includes?(id)
+      data = client.read(id, 16)
+      raise data.message if data.is_a?(QuicError)
+      if data
+        if data.empty?
+          done << id
+        else
+          check(data.size == 1 && data[0] == (65_u64 + id // 4_u64).to_u8, "limited stream reply bytes")
+          received << id
+        end
+      end
+    end
+    while opened.size < 6
+      id = client.open_stream(true)
+      raise id.message if id.is_a?(QuicError)
+      break unless id
+      body = Bytes.new(1) { (65 + opened.size).to_u8 }
+      opened << id
+      check(client.write(id, body) == 1 && client.finish(id).nil?, "start newly permitted stream")
+    end
+    sleep(0)
+  end
+  check(opened.size == 6 && done.size == 6 && received.size == 6, "six streams did not complete after MAX_STREAMS")
+  puts "stream limit and MAX_STREAMS passed"
+  now
+end
+
+def run_local_stream_wake(core : QuicCore, id : UInt64, reset : Bool) : Nil
+  bell = core.stream_bell(id)
+  while bell.wait(1) == true
+  end
+  ready = [] of Int32
+  woken = [] of Int32
+  group do |g|
+    2.times do |index|
+      g.spawn(unit: :same) do
+        ready << index
+        result = bell.wait(200)
+        woken << index if result == true
+        0
+      end
+    end
+    while ready.size < 2
+      sleep(0)
+    end
+    error = reset ? core.reset(id, 7_u64) : core.stop_sending(id, 9_u64)
+    check(error.nil?, reset ? "send RESET_STREAM" : "send STOP_SENDING")
+    0
+  end
+  check(woken.size == 2, reset ? "reset woke both stream waiters" : "stop woke both stream waiters")
+end
+
+def spawn_bell_waiter(g : IyiGroup, bell : QuicBell, ready : Array(Int32), woken : Array(Int32), index : Int32) : Nil
+  g.spawn(unit: :same) do
+    ready << index
+    result = bell.wait(1000)
+    woken << index if result == true
+    0
+  end
+  nil
+end
+
+def arm_connection_waiters(g : IyiGroup, core : QuicCore, woken : Array(Int32)) : Nil
+  stream = core.stream_bell(0_u64)
+  bells = [core.accept_bell, core.open_bell, stream, stream]
+  bells.each do |bell|
+    while bell.wait(1) == true
+    end
+  end
+  ready = [] of Int32
+  bells.each_with_index { |bell, index| spawn_bell_waiter(g, bell, ready, woken, index) }
+  while ready.size < bells.size
+    sleep(0)
+  end
+end
+
+def run_connection_wake(core : QuicCore) : Nil
+  id = core.open_stream(true)
+  check(id.is_a?(UInt64), "open stream for connection wakeup")
+  return unless id.is_a?(UInt64)
+  stream = core.stream_bell(id)
+  bells = [core.accept_bell, core.open_bell, stream, stream]
+  bells.each do |bell|
+    while bell.wait(1) == true
+    end
+  end
+  ready = [] of Int32
+  woken = [] of Int32
+  group do |g|
+    bells.each_with_index { |bell, index| spawn_bell_waiter(g, bell, ready, woken, index) }
+    while ready.size < bells.size
+      sleep(0)
+    end
+    core.close(0_u64, "done", true)
+    0
+  end
+  check(woken.size == bells.size, "connection close woke accept, open, read and write waiters")
+end
+
+def run_reset_stop(client : QuicCore, server : QuicCore, now : Int64) : Int64
+  reset_id = client.open_stream(true)
+  stop_id = server.open_stream(true)
+  check(reset_id.is_a?(UInt64) && stop_id.is_a?(UInt64), "open reset and stop streams")
+  return now unless reset_id.is_a?(UInt64) && stop_id.is_a?(UInt64)
+  byte = Bytes.new(1) { 42_u8 }
+  check(client.write(reset_id, byte) == 1 && server.write(stop_id, byte) == 1, "send reset and stop stream openers")
+  got_reset_stream = nil.as(UInt64?)
+  got_stop_stream = nil.as(UInt64?)
+  controls_sent = false
+  deadline = now + 8000000000_i64
+  while now < deadline
+    now = now + 10000_i64
+    pump_pair(client, server, now)
+    unless got_reset_stream
+      id = server.accept_stream
+      raise id.message if id.is_a?(QuicError)
+      got_reset_stream = id if id
+    end
+    unless got_stop_stream
+      id = client.accept_stream
+      raise id.message if id.is_a?(QuicError)
+      got_stop_stream = id if id
+    end
+    if got_reset_stream && got_stop_stream && !controls_sent
+      check(got_reset_stream == reset_id && got_stop_stream == stop_id, "accept reset and stop stream IDs")
+      run_local_stream_wake(client, reset_id, true)
+      run_local_stream_wake(client, stop_id, false)
+      controls_sent = true
+    end
+    break if server.peer_reset_code(reset_id) == 7_u64 && server.peer_stop_code(stop_id) == 9_u64
+    sleep(0)
+  end
+  check(server.peer_reset_code(reset_id) == 7_u64, "peer RESET_STREAM code")
+  check(server.peer_stop_code(stop_id) == 9_u64, "peer STOP_SENDING code")
+  check(server.state == QuicState::Established, "stream reset did not close connection")
+  refused = server.write(stop_id, byte)
+  check(refused.is_a?(QuicError), "peer stop refuses subsequent writes")
+  check(server.stream_send_drained?(stop_id) == true, "peer stop abandons the send side")
+  puts "reset and stop codes passed"
+  now
+end
+
+def run_drain_ack(client : QuicCore, server : QuicCore, now : Int64) : Int64
+  check(client.stream_send_drained?(VarInt::MAX).is_a?(QuicError), "unknown stream has no send-drain state")
+  id = client.open_stream(true)
+  check(id.is_a?(UInt64), "open stream for drain")
+  return now unless id.is_a?(UInt64)
+  body = Bytes.new(1) { 41_u8 }
+  check(client.write(id, body) == 1 && client.finish(id).nil?, "write and finish drain stream")
+  check(client.stream_send_drained?(id) == false, "written and finished stream is not drained before ACK")
+  bell = client.stream_bell(id)
+  while bell.wait(1) == true
+  end
+  ready = [] of Int32
+  woken = [] of Int32
+  group do |g|
+    g.spawn(unit: :same) do
+      ready << 1
+      while true
+        signalled = bell.wait(1000)
+        break unless signalled == true
+        if client.stream_send_drained?(id) == true
+          woken << 1
+          break
+        end
+      end
+      0
+    end
+    while ready.empty?
+      sleep(0)
+    end
+    deadline = now + 500000000_i64
+    while now < deadline && woken.empty?
+      now = now + 10000_i64
+      pump_pair(client, server, now)
+      sleep(0)
+    end
+    0
+  end
+  check(woken.size == 1 && client.stream_send_drained?(id) == true, "completing ACK did not wake a drained-stream waiter")
+  reset_id = client.open_stream(true)
+  check(reset_id.is_a?(UInt64), "open stream for reset drain")
+  if reset_id.is_a?(UInt64)
+    check(client.write(reset_id, body) == 1 && client.stream_send_drained?(reset_id) == false, "queued bytes are not drained")
+    check(client.reset(reset_id, 7_u64).nil? && client.stream_send_drained?(reset_id) == true, "local reset abandons queued bytes")
+  end
+  puts "stream send drain passed"
+  now
+end
+
+def run_bell_contention(client : QuicCore, server : QuicCore, now : Int64) : Int64
+  id = client.open_stream(true)
+  check(id.is_a?(UInt64), "open stream for bell contention")
+  return now unless id.is_a?(UInt64)
+  bell = client.stream_bell(id)
+  while bell.wait(1) == true
+  end
+  payload = Bytes.new(270336) { |i| (i % 251).to_u8 }
+  reader_parked = [false]
+  writer_parked = [false]
+  reader_done = [false]
+  writer_done = [false]
+  spin = [false]
+  events = [0]
+  reader_wakes = [0]
+  writer_wakes = [0]
+  reply = [] of UInt8
+  group do |g|
+    g.spawn(unit: :same) do
+      while !reader_done[0] && !spin[0]
+        data = client.read(id, 8192)
+        if data.is_a?(QuicError)
+          spin[0] = true
+          break
+        elsif data.nil?
+          reader_parked[0] = true
+          signalled = bell.wait(5000)
+          break unless signalled == true
+          reader_wakes[0] = reader_wakes[0] + 1
+          spin[0] = true if reader_wakes[0] > 8 + events[0] * 16
+        elsif data.empty?
+          reader_done[0] = true
+        else
+          data.each { |byte| reply << byte }
+        end
+      end
+      0
+    end
+    while !reader_parked[0] && !spin[0]
+      sleep(0)
+    end
+    g.spawn(unit: :same) do
+      offset = 0
+      while offset < payload.size && !spin[0]
+        count = client.write(id, payload[offset, payload.size - offset])
+        if count.is_a?(QuicError)
+          spin[0] = true
+          break
+        elsif count == 0
+          writer_parked[0] = true
+          signalled = bell.wait(5000)
+          break unless signalled == true
+          writer_wakes[0] = writer_wakes[0] + 1
+          spin[0] = true if writer_wakes[0] > 8 + events[0] * 16
+        else
+          offset = offset + count
+          events[0] = events[0] + 1
+        end
+      end
+      unless spin[0]
+        error = client.finish(id)
+        spin[0] = true if error
+        events[0] = events[0] + 1
+        writer_done[0] = true
+      end
+      0
+    end
+    while !writer_parked[0] && !spin[0]
+      sleep(0)
+    end
+    check(!spin[0], "writer consumed its own broadcast repeatedly")
+    incoming = nil.as(UInt64?)
+    received = 0
+    server_done = false
+    deadline = now + 8000000000_i64
+    while now < deadline && !spin[0] && !(writer_done[0] && reader_done[0] && server_done)
+      now = now + 10000_i64
+      client.service(now)
+      packets = [] of Array(UInt8)
+      client.transmit(now, packets)
+      packets.each do |packet|
+        events[0] = events[0] + 1
+        receive_counted(server, packet, "127.0.0.1", 1234, now)
+      end
+      server.service(now)
+      packets = [] of Array(UInt8)
+      server.transmit(now, packets)
+      packets.each do |packet|
+        events[0] = events[0] + 1
+        receive_counted(client, packet, "127.0.0.1", 443, now)
+      end
+      unless incoming
+        while true
+          accepted = server.accept_stream
+          raise accepted.message if accepted.is_a?(QuicError)
+          break unless accepted
+          if accepted == id
+            incoming = accepted
+            break
+          end
+        end
+      end
+      stream = incoming
+      if stream && !server_done
+        data = server.read(stream, 8192)
+        raise data.message if data.is_a?(QuicError)
+        if data
+          if data.empty?
+            check(received == payload.size, "contention transfer length")
+            response = Bytes.new(1) { 77_u8 }
+            check(server.write(stream, response) == 1 && server.finish(stream).nil?, "contention response")
+            events[0] = events[0] + 2
+            server_done = true
+          else
+            data.each do |byte|
+              check(received < payload.size && byte == payload[received], "contention transfer bytes")
+              received = received + 1
+            end
+          end
+        end
+      end
+      sleep(0)
+    end
+    check(!spin[0], "bell wakeups exceeded the event bound")
+    check(writer_done[0] && reader_done[0] && server_done && reply == [77_u8], "bell contention transfer incomplete")
+    check(reader_wakes[0] <= 8 + events[0] * 16 && writer_wakes[0] <= 8 + events[0] * 16, "bell wakeups exceeded the event bound")
+    0
+  end
+  puts "reader and writer bell contention passed"
+  now
+end
+
+def run_stream_smoke(directory : String, loss : Bool, server_origin : Bool, update_mode : String = "") : Nil
+  client_config = TlsConfig.new
+  client_config.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_config.alpn = ["iyi-quic-test"]
+  server_config = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_config.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  if update_mode == "auto"
+    settings.aead_seal_limit = 64_u64
+  elsif update_mode == "clamp"
+    settings.aead_seal_limit = 18446744073709551615_u64
+    settings.aead_failed_open_limit = 18446744073709551615_u64
+  elsif update_mode == "integrity"
+    settings.aead_failed_open_limit = 3_u64
+  end
+  if loss
+    settings.max_stream_data = 16384_u64
+    settings.max_data = 49152_u64
+  end
+  now = Time.monotonic_nanoseconds.to_i64
+  client = QuicCore.client(settings, client_config, "127.0.0.1", "localhost", 443, QuicBell.new, now)
+  raise client.message if client.is_a?(QuicError)
+  if update_mode == "force"
+    check(client.request_key_update.is_a?(QuicError), "key update before confirmation refused")
+  end
+  server = nil.as(QuicCore?)
+  opened = nil.as(UInt64?)
+  accepted = nil.as(UInt64?)
+  echoed = [] of UInt8
+  finished = false
+  echoed_fin = false
+  large = loss || update_mode == "force" || update_mode == "auto" || update_mode == "reorder" || update_mode == "expiry" || update_mode == "illegal"
+  payload = Bytes.new(large ? 262144 : 4096) { |i| (i % 251).to_u8 }
+  updates_requested = 0
+  first_update_seen = false
+  client_short = 0
+  server_short = 0
+  dropped = 0
+  injected = false
+  saw_current_open = false
+  saw_next_open = false
+  held_packet = nil.as(Array(UInt8)?)
+  held_delivered = false
+  group do |g|
+    g.spawn(unit: :same) do
+      client.run_tls
+      0
+    end
+    bounded = Program.args[1]? == "streams-only" || Program.args[1]? == "updates-only" || Program.args[1]? == "contention-only" || Program.args[1]? == "illegal-only"
+    deadline = now + (bounded ? 500000000_i64 : 8000000000_i64)
+    while now < deadline
+      now = now + 10000_i64
+      client.service(now)
+      outgoing = [] of Array(UInt8)
+      client.transmit(now, outgoing)
+      outgoing.each_with_index do |packet, packet_index|
+        # Keep deterministic loss on ack-eliciting traffic, not ACK-only packets.
+        eligible = true
+        {% if flag?(:iyi_quic_open_count) %}
+          eligible = !client.test_ack_only?(packet)
+        {% end %}
+        if loss && eligible && (packet[0] & 0x80_u8) == 0_u8
+          client_short = client_short + 1
+          if client_short > 20 && (client_short - 20) % 13 == 0
+            dropped = dropped + 1
+            next
+          end
+        end
+        current = server
+        unless current
+          header = PacketHeader.parse(bytes(packet), 0, QuicCore::CID_LENGTH)
+          raise header.message if header.is_a?(QuicError)
+          created = QuicCore.server(settings, server_config, header, "127.0.0.1", 1234, QuicBell.new, now)
+          raise created.message if created.is_a?(QuicError)
+          server = created
+          current = created
+          spawn_server_tls(g, created)
+        end
+        if update_mode == "integrity" && !injected && client.state == QuicState::Established &&
+           current.state == QuicState::Established && (packet[0] & 0x80_u8) == 0_u8
+          corrupted = packet.dup
+          last = corrupted.size - 1
+          corrupted[last] = corrupted[last] ^ 1_u8
+          2.times { receive_counted(current, corrupted, "127.0.0.1", 1234, now) }
+          check(current.state == QuicState::Established, "failed-open limit closed too early")
+          receive_counted(current, corrupted, "127.0.0.1", 1234, now)
+          info = current.close_info
+          check(!!(info && info.code == QuicError::AEAD_LIMIT_REACHED), "failed-open limit did not close with 0x0f")
+          check(current.state == QuicState::Closed, "failed-open limit must close immediately")
+          after_limit = [] of Array(UInt8)
+          current.transmit(now, after_limit)
+          check(after_limit.empty?, "failed-open limit allowed further packet protection")
+          injected = true
+          next
+        end
+        if (update_mode == "reorder" || update_mode == "expiry") && held_packet.nil? && packet_index == outgoing.size - 1 &&
+           echoed.size >= 32768 && client.state == QuicState::Established &&
+           current.state == QuicState::Established && (packet[0] & 0x80_u8) == 0_u8
+          if client.request_key_update.nil?
+            held_packet = packet
+            next
+          end
+        end
+        {% if flag?(:iyi_quic_open_count) %}
+          prior_updates = current.stats.key_updates
+          prior_opens = current.test_aead_opens
+        {% end %}
+        receive_counted(current, packet, "127.0.0.1", 1234, now)
+        {% if flag?(:iyi_quic_open_count) %}
+          if update_mode == "force" && current.test_aead_opens == prior_opens + 1_u64
+            saw_current_open = true if current.test_open_key == 0
+            if prior_updates == 0_u64 && current.stats.key_updates == 1_u64
+              check(current.test_open_key == 2, "first peer update selected next-phase keys")
+              saw_next_open = true
+            end
+          end
+        {% end %}
+        if update_mode == "illegal" && updates_requested == 1 && current.stats.key_updates == 1_u64 && !injected
+          problem = client.request_key_update
+          check(problem.nil?, "fixture could not initiate an unacknowledged update")
+          attack = [] of Array(UInt8)
+          client.transmit(now, attack)
+          check(!attack.empty?, "fixture could not send the illegal update")
+          attack.each do |forged|
+            {% if flag?(:iyi_quic_open_count) %}
+              if (forged[0] & 0x80_u8) == 0_u8
+                flipped = forged.dup
+                flipped[0] = flipped[0] ^ 0x04_u8
+                before = current.stats.inbound_dropped
+                receive_counted(current, flipped, "127.0.0.1", 1234, now)
+                check(current.stats.inbound_dropped == before + 1_u64 && current.state == QuicState::Established,
+                  "flipped phase while update unacknowledged was not rejected")
+                check(current.test_open_key == 0, "flipped unacknowledged phase did not select current keys")
+              end
+            {% end %}
+            receive_counted(current, forged, "127.0.0.1", 1234, now)
+            {% if flag?(:iyi_quic_open_count) %}
+              if current.close_info
+                check(current.test_open_key == 2, "unacknowledged peer update selected next-phase keys")
+              end
+            {% end %}
+            break if current.close_info
+          end
+          info = current.close_info
+          check(!!(info && info.code == QuicError::KEY_UPDATE_ERROR), "peer update without ACK did not close with 0x0e")
+          injected = true
+          break
+        end
+      end
+      break if injected
+      current = server
+      if current
+        held = held_packet
+        if held && !held_delivered && current.stats.key_updates > 0_u64
+          if update_mode == "expiry"
+            now = now + 1000000000_i64
+            current.service(now)
+          end
+          before = current.stats.inbound_dropped
+          receive_counted(current, held, "127.0.0.1", 1234, now)
+          {% if flag?(:iyi_quic_open_count) %}
+            if update_mode == "expiry"
+              check(current.test_open_key == 3, "expired previous phase selected stand-in keys")
+            else
+              check(current.test_open_key == 1, "retained previous phase selected previous keys")
+            end
+          {% end %}
+          if update_mode == "expiry"
+            check(current.stats.inbound_dropped == before + 1_u64, "old phase packet accepted after retention expired")
+          else
+            check(current.stats.inbound_dropped == before && current.state == QuicState::Established,
+              "old phase packet rejected inside retention window: dropped=#{before}/#{current.stats.inbound_dropped} state=#{current.state} close=#{current.close_info.inspect}")
+          end
+          held_delivered = true
+        end
+        current.service(now)
+        outgoing = [] of Array(UInt8)
+        current.transmit(now, outgoing)
+        outgoing.each do |packet|
+          eligible = true
+          {% if flag?(:iyi_quic_open_count) %}
+            eligible = !current.test_ack_only?(packet)
+          {% end %}
+          if loss && eligible && (packet[0] & 0x80_u8) == 0_u8
+            server_short = server_short + 1
+            if server_short > 20 && (server_short - 20) % 13 == 0
+              dropped = dropped + 1
+              next
+            end
+          end
+          receive_counted(client, packet, "127.0.0.1", 443, now)
+        end
+        if client.state == QuicState::Established && current.state == QuicState::Established
+          initiator = server_origin ? current : client
+          receiver = server_origin ? client : current
+          if update_mode == "force"
+            first_update_seen = true if updates_requested == 1 && initiator.stats.key_updates == 1_u64 && receiver.stats.key_updates == 1_u64
+            if (updates_requested == 0 && echoed.size >= 32768) || (updates_requested == 1 && first_update_seen && echoed.size >= 131072)
+              problem = initiator.request_key_update
+              if problem.nil?
+                updates_requested = updates_requested + 1
+                if updates_requested == 1
+                  check(initiator.request_key_update.is_a?(QuicError), "second update before ACK was accepted")
+                end
+              end
+            end
+          end
+          if update_mode == "illegal" && updates_requested == 0 && echoed.size >= 32768
+            problem = client.request_key_update
+            updates_requested = 1 if problem.nil?
+          end
+          unless opened
+            id = initiator.open_stream(true)
+            raise id.message if id.is_a?(QuicError)
+            if id
+              opened = id
+              written = initiator.write(id, payload)
+              raise written.message if written.is_a?(QuicError)
+              check(written == payload.size, "buffer complete stream payload")
+              error = initiator.finish(id)
+              raise error.message if error
+            end
+          end
+          unless accepted
+            id = receiver.accept_stream
+            raise id.message if id.is_a?(QuicError)
+            accepted = id if id
+          end
+          id = accepted
+          if id && !echoed_fin
+            data = receiver.read(id, 8192)
+            raise data.message if data.is_a?(QuicError)
+            if data
+              if data.empty?
+                error = receiver.finish(id)
+                raise error.message if error
+                echoed_fin = true
+              else
+                written = receiver.write(id, bytes(data))
+                raise written.message if written.is_a?(QuicError)
+                check(written == data.size, "echo accepted")
+              end
+            end
+          end
+          id = opened
+          if id && (!loss || receiver.stats.blocked_frames_sent > 0_u64)
+            data = initiator.read(id, 8192)
+            raise data.message if data.is_a?(QuicError)
+            if data
+              if data.empty?
+                finished = true
+              else
+                data.each { |byte| echoed << byte }
+              end
+            end
+          end
+        end
+      end
+      if finished
+        current = server
+        break if update_mode != "force" || (current && client.stats.key_updates >= 2_u64 && current.stats.key_updates >= 2_u64)
+      end
+      sleep(0)
+    end
+    if update_mode == "integrity" || update_mode == "illegal"
+      check(injected, "packet injection scenario did not reach its target")
+    else
+      check(finished && echoed.size == payload.size, "echo incomplete")
+      echoed.each_with_index { |byte, i| check(byte == payload[i], "echo bytes differ") }
+    end
+    current = server
+    if update_mode == "force" && current
+      check(first_update_seen && updates_requested == 2 && client.stats.key_updates == 2_u64 && current.stats.key_updates == 2_u64,
+        "two acknowledged key updates did not complete on both peers")
+      {% if flag?(:iyi_quic_open_count) %}
+        check(saw_current_open && saw_next_open, "current and next key selections were not both exercised")
+      {% end %}
+    end
+    if update_mode == "reorder" || update_mode == "expiry"
+      check(held_delivered && !!(current && client.stats.key_updates == 1_u64 && current.stats.key_updates == 1_u64),
+        "old phase packet test did not complete an update")
+    end
+    if update_mode == "auto" && current
+      check(client.stats.key_updates > 0_u64 && current.stats.key_updates > 0_u64, "lowered seal limit did not update both peers")
+      check(client.effective_aead_seal_limit == 64_u64 && current.effective_aead_seal_limit == 64_u64, "lowered seal limit was not applied")
+    elsif update_mode == "clamp"
+      seal = client.effective_aead_seal_limit
+      integrity = client.effective_aead_failed_open_limit
+      aes = seal == 8388608_u64 && integrity == 4503599627370496_u64
+      chacha = seal == 4611686018427387904_u64 && integrity == 68719476736_u64
+      check(aes || chacha, "AEAD settings raised an RFC limit")
+    end
+    now = run_unidirectional(client, current, now) if !loss && update_mode.empty? && current
+    now = run_reset_stop(client, current, now) if !loss && update_mode.empty? && current
+    now = run_drain_ack(client, current, now) if !loss && update_mode.empty? && current
+    now = run_bell_contention(client, current, now) if !loss && (update_mode.empty? || update_mode == "contention") && current
+    if loss && current
+      check(dropped > 0, "drop schedule did not drop a datagram")
+      check(client.stats.packets_lost > 0_u64 && current.stats.packets_lost > 0_u64, "both peers must detect packet loss")
+      check(client.stats.stream_retransmit_bytes > 0_u64 && current.stats.stream_retransmit_bytes > 0_u64, "both peers must requeue lost stream bytes")
+      check(client.stats.blocked_frames_sent > 0_u64 && current.stats.blocked_frames_sent > 0_u64,
+        "both peers must send a blocked frame: client=#{client.stats.blocked_frames_sent} server=#{current.stats.blocked_frames_sent}")
+    end
+    run_connection_wake(client) if !loss && update_mode.empty?
+    client.close(0_u64, "done", true)
+    current.close(0_u64, "done", true) if current
+  end
+  if update_mode.empty?
+    puts loss ? "#{server_origin ? "server" : "client"}-initiated lossy echo passed" : "bidirectional echo passed"
+  elsif update_mode == "contention"
+    puts "contention-only passed"
+  else
+    puts "#{update_mode} key update passed"
+  end
+end
+
+def same_numbers(a : Array(UInt64), b : Array(UInt64)) : Bool
+  return false unless a.size == b.size
+  i = 0
+  while i < a.size
+    return false unless a[i] == b[i]
+    i = i + 1
+  end
+  true
+end
+
+# Delivers a datagram held past its loss recovery after the stream it carried
+# was released. Nothing on the receiver may change: the datagram is not dropped
+# before its frames run, no stream is created or offered, no credit moves,
+# retained bytes and tracked ids stay put, the connection stays open, and a
+# readable receive side returns end of stream.
+def late_delivery(receiver : QuicCore, packet : Array(UInt8), host : String, port : Int32, now : Int64, label : String, id : UInt64, readable : Bool) : Nil
+  {% if flag?(:iyi_quic_open_count) %}
+    check(receiver.test_tracked_stream_ids == 0, "#{label}: stream was not released before the late frame")
+    check(receiver.stream_retired?(id), "#{label}: stream record was not retired before the late frame")
+    before_credit = receiver.test_credit_state
+    before_retained = receiver.test_retained_stream_bytes
+    before_tracked = receiver.test_tracked_stream_ids
+    before_dropped = receiver.stats.inbound_dropped
+    receive_counted(receiver, packet, host, port, now)
+    check(receiver.stats.inbound_dropped == before_dropped, "#{label}: datagram was dropped before its frames ran")
+    after_credit = receiver.test_credit_state
+    check(before_credit[0] == after_credit[0], "#{label} created a stream")
+    check(same_numbers(before_credit, after_credit), "#{label} moved credit")
+    check(receiver.test_retained_stream_bytes == before_retained, "#{label} changed retained bytes")
+    check(receiver.test_tracked_stream_ids == before_tracked, "#{label} changed tracked stream ids")
+    offered = receiver.accept_stream
+    check(offered.nil?, "#{label} offered a stream to accept")
+    check(receiver.state == QuicState::Established, "#{label} closed the connection")
+    if readable
+      data = receiver.read(id, 64)
+      check(data.is_a?(Array(UInt8)), "#{label}: released stream read failed")
+      if data.is_a?(Array(UInt8))
+        check(data.empty?, "#{label} made released data readable")
+      end
+    end
+  {% else %}
+    raise "late-frame checks need -Diyi_quic_open_count"
+  {% end %}
+end
+
+# A STREAM-carrying datagram ("stream") or an ACK-only datagram ("ack") is held
+# back past loss recovery and delivered after its stream was released. The
+# upload is a 64 KiB unidirectional stream from the client, and the server sends
+# only ACK-only datagrams after the handshake, so no acknowledged ACK frame
+# raises the server's packet-number floor past the held datagram.
+def run_late_frame(directory : String, scenario : String) : Nil
+  {% if flag?(:iyi_quic_open_count) %}
+    client_config = TlsConfig.new
+    client_config.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+    client_config.alpn = ["iyi-quic-test"]
+    server_config = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+    server_config.alpn = ["iyi-quic-test"]
+    settings = QuicSettings.new
+    now = Time.monotonic_nanoseconds.to_i64
+    client = QuicCore.client(settings, client_config, "127.0.0.1", "localhost", 443, QuicBell.new, now)
+    raise client.message if client.is_a?(QuicError)
+    server = nil.as(QuicCore?)
+    payload = Bytes.new(65536) { |i| (i % 251).to_u8 }
+    offset = 0
+    stream = nil.as(UInt64?)
+    accepted = nil.as(UInt64?)
+    received = 0
+    stream_packets = 0
+    ack_packets = 0
+    held = nil.as(Array(UInt8)?)
+    upload_finished = false
+    server_done = false
+    released = false
+    deadline = now + 8000000000_i64
+    group do |g|
+      g.spawn(unit: :same) do
+        client.run_tls
+        0
+      end
+      while !released && now < deadline
+        now = now + 10000_i64
+        client.service(now)
+        outgoing = [] of Array(UInt8)
+        client.transmit(now, outgoing)
+        outgoing.each do |packet|
+          if scenario == "stream" && held.nil? && stream_packets == 3 && client.test_stream_packet?(packet)
+            held = packet
+          else
+            stream_packets = stream_packets + 1 if client.test_stream_packet?(packet)
+            current = server
+            unless current
+              header = PacketHeader.parse(bytes(packet), 0, QuicCore::CID_LENGTH)
+              raise header.message if header.is_a?(QuicError)
+              created = QuicCore.server(settings, server_config, header, "127.0.0.1", 1234, QuicBell.new, now)
+              raise created.message if created.is_a?(QuicError)
+              server = created
+              current = created
+              spawn_server_tls(g, created)
+            end
+            receive_counted(current, packet, "127.0.0.1", 1234, now)
+          end
+        end
+        current = server
+        if current
+          current.service(now)
+          answers = [] of Array(UInt8)
+          current.transmit(now, answers)
+          answers.each do |answer|
+            ack_only = (answer[0] & 0x80_u8) == 0_u8 && current.test_ack_only?(answer)
+            ack_packets = ack_packets + 1 if ack_only
+            if scenario == "ack" && held.nil? && ack_only && ack_packets == 3
+              held = answer
+            else
+              receive_counted(client, answer, "127.0.0.1", 443, now)
+            end
+          end
+        end
+        if client.state == QuicState::Established && !upload_finished
+          if stream.nil?
+            opened = client.open_stream(false)
+            raise opened.message if opened.is_a?(QuicError)
+            if opened.is_a?(UInt64)
+              stream = opened
+            end
+          end
+          sid = stream
+          if sid && offset < payload.size
+            count = client.write(sid, payload[offset, payload.size - offset])
+            raise count.message if count.is_a?(QuicError)
+            if count.is_a?(Int32)
+              offset = offset + count
+            end
+          end
+          if sid && offset == payload.size
+            error = client.finish(sid)
+            raise error.message if error
+            upload_finished = true
+          end
+        end
+        current = server
+        if current
+          if accepted.nil? && current.state == QuicState::Established
+            taken = current.accept_stream
+            raise taken.message if taken.is_a?(QuicError)
+            if taken.is_a?(UInt64)
+              accepted = taken
+            end
+          end
+          aid = accepted
+          if aid && !server_done
+            data = current.read(aid, 65536)
+            raise data.message if data.is_a?(QuicError)
+            if data.is_a?(Array(UInt8))
+              if data.empty?
+                check(received == payload.size, "#{scenario}: upload length #{received}")
+                server_done = true
+              else
+                received = received + data.size
+              end
+            end
+          end
+          if upload_finished && server_done && !held.nil?
+            released = client.test_tracked_stream_ids == 0 && current.test_tracked_stream_ids == 0
+          end
+        end
+        sleep(0)
+      end
+      check(!held.nil?, "#{scenario}: no datagram was held back")
+      check(released, "#{scenario}: stream was not released before the held datagram was delivered")
+      held_packet = held
+      stream_id = stream
+      if held_packet
+        if stream_id
+          if scenario == "stream"
+            check(client.stats.packets_lost > 0_u64, "late STREAM: loss recovery declared no packet lost")
+            check(client.stats.stream_retransmit_bytes > 0_u64, "late STREAM: held datagram was not retransmitted")
+            current = server
+            if current
+              late_delivery(current, held_packet, "127.0.0.1", 1234, now, "late STREAM frame", stream_id, true)
+            end
+          else
+            late_delivery(client, held_packet, "127.0.0.1", 443, now, "late ACK", stream_id, false)
+          end
+        end
+      end
+      current = server
+      if current
+        current.close(0_u64, "done", true)
+      end
+      client.close(0_u64, "done", true)
+      0
+    end
+    puts "late #{scenario} frame: PASS"
+  {% else %}
+    raise "late-frame checks need -Diyi_quic_open_count"
+  {% end %}
+end
+
+# A directory without the test PKI is a bare run: the stale gate RG2a hands every program one empty directory and expects what no argument prints.
+if Program.args.empty? || !File.exists?(Program.args[0] + "/ca.pem")
+  puts "certificate-dependent sections skipped: no test PKI directory was given"
+elsif Program.args[1]? == "illegal-only"
+  run_stream_smoke(Program.args[0], false, false, "illegal")
+elsif Program.args[1]? == "contention-only"
+  run_stream_smoke(Program.args[0], false, false, "contention")
+elsif Program.args[1]? == "updates-only"
+  run_stream_smoke(Program.args[0], false, false, "force")
+elsif Program.args[1]? == "late-only"
+  {% if flag?(:iyi_quic_open_count) %}
+    run_late_frame(Program.args[0], "stream")
+    run_late_frame(Program.args[0], "ack")
+  {% end %}
+else
+  if Program.args[1]? != "streams-only"
+    ["clean", "loss", "untrusted", "idle", "snapshot", "close", "pre-close", "h3-close", "stream-limit"].each do |scenario|
+      run_handshake(Program.args[0], scenario)
+    end
+    {% if flag?(:iyi_quic_open_count) %}
+      run_handshake(Program.args[0], "pre-flip")
+      run_handshake(Program.args[0], "congested-ack")
+    {% end %}
+    run_stream_smoke(Program.args[0], false, false, "force")
+    run_stream_smoke(Program.args[0], false, false, "auto")
+    run_stream_smoke(Program.args[0], false, false, "clamp")
+    run_stream_smoke(Program.args[0], false, false, "integrity")
+    run_stream_smoke(Program.args[0], false, false, "reorder")
+    run_stream_smoke(Program.args[0], false, false, "expiry")
+    {% if flag?(:iyi_quic_open_count) %}
+      run_late_frame(Program.args[0], "stream")
+      run_late_frame(Program.args[0], "ack")
+    {% end %}
+  end
+  run_stream_smoke(Program.args[0], false, false)
+  run_stream_smoke(Program.args[0], true, false)
+  run_stream_smoke(Program.args[0], true, true)
+end
+puts "ALL CHECKS PASSED"

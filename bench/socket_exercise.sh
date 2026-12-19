@@ -116,8 +116,8 @@ echo "== every socket check reported"
 phrases="connect_accept message_exchange short_read nodelay connect_bound closed_peer close_write ipv6 localhost localhost_v6 localhost_race unix timeout closed_under_read stream port_stays port_reuse port_thread_ended port_migrate"
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT) phrases="$phrases backlog" ;;
-  Linux) phrases="$phrases reset_after_chunk" ;;
-  Darwin) phrases="$phrases reset_before_accept" ;;
+  Linux) phrases="$phrases reset_after_chunk reuse_port" ;;
+  Darwin) phrases="$phrases reset_before_accept reuse_port" ;;
 esac
 for phrase in $phrases; do
   grep -q "$phrase: ok" "$WORK/socket-exercise.out" 2>/dev/null || {
@@ -536,6 +536,14 @@ case "$(uname -s)" in
     ;;
 esac
 
+# SO_REUSEPORT left unset: the second listener cannot share the port.
+case "$(uname -s)" in
+  Linux | Darwin)
+    prove_fails "reuse_port ignored" noreuseport "cannot bind socket" \
+      '{ sub(/^    if reuse_port$/, "    if false"); print }' ;;
+  *) echo "  reuse_port ignored: Windows refuses reuse_port before binding" ;;
+esac
+
 echo
 echo "== what is not a port, and what is not an address"
 
@@ -631,6 +639,8 @@ case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT)
     refuses "a connect to the wildcard address" connect_any "not an address this host can use" \
       "IyiSocket.connect(\"0.0.0.0\", IyiSocket.listen(\"0.0.0.0\", 0).local_port).or_panic.to_unsafe"
+    refuses "reuse_port on Windows" reuse_port_windows "SO_REUSEPORT is not available on Windows" \
+      "IyiSocket.listen(\"127.0.0.1\", 0, 128, reuse_port: true).local_port"
     ;;
 esac
 refuses "a port asked of a unix socket" unix_port "a unix socket has no port" \

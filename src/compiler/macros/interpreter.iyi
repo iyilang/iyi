@@ -462,6 +462,9 @@ pub class MacroInterpreter
           any = true
           break
         end
+      elsif method == "select" || method == "reject"
+        # Hosted filter (methods.cr:3893-3905): the elements whose block value is truthy (select) or not (reject).
+        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")
       else
         results << value
       end
@@ -1163,7 +1166,7 @@ pub class MacroInterpreter
         end_walk(receiver)
         return found
       end
-      if (cl.name == "map" || cl.name == "any?") && cl.args.empty? && cl.named_args.nil?
+      if (cl.name == "map" || cl.name == "any?" || cl.name == "select" || cl.name == "reject") && cl.args.empty? && cl.named_args.nil?
         if block = cl.block
           if receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral) || (cl.name == "map" && receiver.is_a?(RangeLiteral))
             begin_walk(receiver)

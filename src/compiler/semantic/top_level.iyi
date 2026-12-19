@@ -13,7 +13,7 @@ import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
-import compiler/macros/type_facts::{MacroAncestorFact, MacroTypeFacts}
+import compiler/macros/type_facts::{MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{NormalizerProgram}
@@ -9267,8 +9267,45 @@ pub class TopLevelVisitor < Visitor
   # ancestors `.ancestors` lists, and `<`, `<=`, `nilable?` asked of the type (MacroTypeKeys).
   def derive_type_node(described : DeriveType) : ASTNode
     node = derive_named_node(described.printed, described.generic || described.type)
-    MacroTypeKeys.described(described, @program.nil_type, node.facts.as(MacroTypeFacts))
+    facts = MacroTypeKeys.described(described, @program.nil_type, node.facts.as(MacroTypeFacts))
+    if members = described.members
+      # Hosted TypeNode#union_types: each member is a node of its own type.
+      nodes = [] of MacroMemberNode
+      derive_union_order(members).each do |member|
+        shaped = derive_type_node(member).as(TypeNode)
+        nodes << MacroMemberNode.new(shaped.name, shaped.type_args, shaped.sized, shaped.facts.as(MacroTypeFacts), shaped.member_facts)
+      end
+      facts.union_members = nodes
+    end
     node
+  end
+
+  # The members of a described union in the order hosted's `union_types` lists them. The union prints sorted by
+  # name with Nil last, but a reference-like type with Nil makes a nilable type that lists Nil first (hosted
+  # make_union_type; the port's build_union_of): a class instance (not one with subclasses, which is virtual), a
+  # generic class instance and a proc.
+  def derive_union_order(members : Array(DeriveType)) : Array(DeriveType)
+    return members unless members.size == 2
+    nil_at = members.index { |member| member.printed == "Nil" }
+    return members if nil_at.nil?
+    other = members[1 - nil_at.as(Int32)]
+    return members unless derive_nil_first?(other)
+    [members[nil_at.as(Int32)], other]
+  end
+
+  def derive_nil_first?(other : DeriveType) : Bool
+    return false if other.virtual
+    return true if other.printed.starts_with?("Proc(")
+    if generic = other.generic
+      return generic.subtype_of?(@program.reference_type)
+    end
+    type = other.type
+    return false if type.nil?
+    known = type.as(Type)
+    return false unless known.subtype_of?(@program.reference_type)
+    return false if known.virtual?
+    return false if known.is_a?(ClassType) && !known.is_a?(GenericClassType) && !known.as(ClassType).subclasses.empty?
+    true
   end
 
   def derive_named_node(name : String, holder : Type?) : TypeNode

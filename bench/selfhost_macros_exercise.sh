@@ -1803,6 +1803,15 @@ prove_mutation "ArrayLiteral#find never matches" "$INTERP" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# ArrayLiteral#select keeps the elements whose block is truthy and #reject those whose is not
+# (macro_array_select_reject.iyi, hosted filter methods.cr:3893-3905). Swapping the test makes each keep what
+# the other does, so the sizes and elements printed change.
+prove_mutation "ArrayLiteral#select and #reject keep the opposite elements" "$INTERP" \
+  '        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")' \
+  '        results << elements[i] if MacroMethods.truthy?(value) != (method == "select")' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # HashLiteral#[] returns the value of the matching key (macro_hash_index.iyi).
 # Always nil makes the expansion nil instead of the limit string.
 prove_mutation "HashLiteral#[] ignores the key" "$METHODS" \

@@ -2228,6 +2228,64 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_typenode's run check needs a host that runs the programs it builds"
 fi
 
+# TypeNode#union_types and ArrayLiteral#select / #reject (pipeline_macro_union_types; hosted macros/methods.cr:2409-2410,
+# 2739-2747, 3577-3584, 3893-3905), and a typeof's own locals (hosted main_visitor.cr:3190-3216): a union's members are
+# nodes of their own types, a type that is no union lists itself, a derive's union lists Nil first with a nilable
+# reference type, and the same local declared in two typeofs is no redeclaration. std_json's `read_union` reads
+# `T.union_types` (corpus 2072).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_union_types; then
+    echo "  pipeline_macro_union_types runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_union_types.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_macro_union_types does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "TypeNode#union_types of a type that is no union lists nothing" "$REPO/src/compiler/macros/methods.iyi" \
+    '            return ArrayLiteral.new([tn] of ASTNode)' '            return ArrayLiteral.new([] of ASTNode)' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a union's member nodes carry no type of their own" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'shape.facts.as(MacroTypeFacts), shape.member_facts)' 'MacroTypeFacts.new, shape.member_facts)' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a tuple member of a union is not a tuple node" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts' 'false, shape.facts' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a type bound to a macro variable prints its virtual type with the +" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)' \
+    'MacroFreeBinding.new(name, type.to_s, "type", [] of String, splat)' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a derive's union lists Nil last whatever the other member is" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return members unless derive_nil_first?(other)' '    return members' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a derive's union lists the members it was written with" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      derive_union_order(members).each do |member|' '      members.each do |member|' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a typeof keeps the locals it declared" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+    '  visitor.typeof_end' '  visitor.typeof_begin' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "ArrayLiteral#reject keeps what the block answers true for" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")' \
+    '        results << elements[i] if MacroMethods.truthy?(value)' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_union_types's run check needs a host that runs the programs it builds"
+fi
+
+# A union type written in a spawned block (pipeline_spawn_union_type): the witness walk meets the Union node of
+# `{} of Int32 | String => Bool` and walks the types it joins, as hosted's walks do (std_json_exercise, corpus 2072).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_spawn_union_type; then
+    echo "  pipeline_spawn_union_type runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_spawn_union_type.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_spawn_union_type does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "the spawn witness walk does not know a union type written in the block" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+    '    elsif node.is_a?(Union)' '    elsif node.is_a?(Union) && false' -- \
+    closure_run_mutation_check pipeline_spawn_union_type || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_spawn_union_type's run check needs a host that runs the programs it builds"
+fi
+
 # TypeNode#union?, TypeNode#annotation (a class, an enum, a lib), Def#annotation and MetaMacroVar#annotation
 # (pipeline_macro_annotations; hosted macros/methods.cr:2399, 2453, 2023, 1593): each answers from the type, def or
 # instance variable the annotations were written on. The port refused each by name (std_json, std_annotations).

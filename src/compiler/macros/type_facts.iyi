@@ -42,6 +42,10 @@ pub class MacroTypeFacts
   # Hosted TypeNode#union? (methods.cr:2399-2400): whether the type is a UnionType. Nil when the caller did
   # not key the node.
   property is_union : Bool? = nil
+  # Hosted TypeNode#union_types (methods.cr:2409-2410, 2739-2747): the members of a union, each as the node
+  # `TypeNode.new(member)` is. Nil when the caller did not work them out (a union it did not key through
+  # a binding or a derive); the method is then left unanswered. A type that is not a union answers itself.
+  property union_members : Array(MacroMemberNode)? = nil
   # Whether the type is an annotation type, which `annotation` takes as its argument. Nil when the caller did
   # not key the node.
   property is_annotation_type : Bool? = nil
@@ -66,6 +70,19 @@ pub class MacroTypeFacts
     @instance_vars = [] of MacroInstanceVarFact
     @ancestors = [] of MacroAncestorFact
     @methods = [] of Def
+  end
+end
+
+# What a macro type node is made from (name, tuple type arguments, the facts of its type): a union member
+# the caller keyed, which `union_types` hands to the macro as a node.
+pub class MacroMemberNode
+  getter name : String
+  getter type_args : Array(String)
+  getter sized : Bool
+  getter facts : MacroTypeFacts
+  getter member_facts : Array(MacroTypeFacts)
+
+  def initialize(@name : String, @type_args : Array(String), @sized : Bool, @facts : MacroTypeFacts, @member_facts : Array(MacroTypeFacts))
   end
 end
 

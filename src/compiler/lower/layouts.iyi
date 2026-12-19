@@ -79,6 +79,13 @@ pub def has_inner_pointers?(type : Type) : Bool
     return true unless type.struct?
     return instance_vars_have_inner_pointers?(type.as(ClassType).all_instance_vars)
   end
+  if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).reference_storage?
+    # Hosted `Type#has_inner_pointers?` (types.cr, ReferenceStorageType): the storage holds what an instance of T holds.
+    reference = type.as(GenericClassInstanceType).reference_type
+    return instance_vars_have_inner_pointers?(reference.as(ClassType).all_instance_vars) if reference.is_a?(ClassType)
+    return instance_vars_have_inner_pointers?(reference.as(GenericClassInstanceType).all_instance_vars) if reference.is_a?(GenericClassInstanceType)
+    return true
+  end
   if type.is_a?(GenericClassInstanceType)
     # Hosted InstanceVarContainer: a generic struct instance (`SG(Int32)`) is searched by its instance variables.
     return !type.struct? || instance_vars_have_inner_pointers?(type.as(GenericClassInstanceType).all_instance_vars)

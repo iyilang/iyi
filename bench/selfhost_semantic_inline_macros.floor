@@ -367,7 +367,7 @@ src/std/heap.iyi 11
 src/std/hpack.iyi 95
 src/std/hpke.iyi 118
 src/std/html.iyi 12
-src/std/http.iyi 532
+src/std/http.iyi 534
 src/std/http3.iyi 112
 src/std/http_proxy.iyi 7
 src/std/idna.iyi 56

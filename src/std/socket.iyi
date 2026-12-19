@@ -1237,10 +1237,9 @@ pub class IyiSocket
   # have been sent), `Cancelled` as the module overview says. Panics on a
   # closed socket.
   def write(contents : String) : Int32 | Cancelled | SocketError
-    # Checked before the loop: `write("")` on a closed socket has nothing
-    # to send and answered 0 where `write("x")` refused.
-    raise "socket is closed" if @fd < 0
-    write(contents.to_unsafe, contents.bytesize)
+    # Through `write(Bytes)`, so an override of that checked overload sees
+    # string writes too; it checks a closed socket before sending.
+    write(Bytes.of(contents))
   end
 
   # Writes all *count* bytes at *buffer*, as `write(contents)`.

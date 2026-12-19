@@ -4350,10 +4350,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
 else
   host_limited "selfhost_pipeline: pipeline_std_tail's run checks need a host that runs the programs it builds"
 fi
-# `pb(i).as?(GB)` (2274-co-v2d): hosted answers a NilableType's static not-nil id and skips the following
-# `class` puts for non-nil values; the port's dispatch over the including union matched no arm for that id
-# (unreachable, rc=132, silent). Refused by name at the primitive instead of diverging silently.
-NARROW_TYPE_ID_REFUSAL="whose not-nil type is a generic class or union (hosted codegen/type_id.cr NilableType answers its static id; the port's dispatch over its including types diverges, 2274-co-v2d)"
+# `pb(i).as?(GB)` (2274-co-v2d): a hosted defect with undefined behaviour. Hosted answers a NilableType's static not-nil
+# id, no dispatch arm matches it and its dispatch ends in `unreachable` (hosted's output is whatever the -O0 block layout
+# falls into); the port's dispatch matched no arm either (rc=132). Refused by name at the primitive.
+NARROW_TYPE_ID_REFUSAL="whose not-nil type is a generic class or union (hosted defect, undefined behaviour there: codegen/type_id.cr NilableType answers the static id of the generic class, which no dispatch arm matches, and the dispatch ends in unreachable; 2274-co-v2d)"
 if ! "$IYI" build -o "$WORK_NATIVE/pipeline_generic_narrow_type_id.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_generic_narrow_type_id.iyi" > "$WORK/pipeline_generic_narrow_type_id.hosted.log" 2>&1; then
   echo "  FAIL: hosted does not build pipeline_generic_narrow_type_id"
   cat "$WORK/pipeline_generic_narrow_type_id.hosted.log"

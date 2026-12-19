@@ -74,7 +74,7 @@ fi
 
 echo
 echo "== every float section reported"
-for phrase in "== arithmetic" "== constants" "== narrowing" "== conversions to integers" "== comparison with integers" "== modulo and floored division" "== traits" "== signed zeros and the smallest exponent"; do
+for phrase in "== arithmetic" "== constants" "== infinities and finiteness" "== narrowing" "== conversions to integers" "== comparison with integers" "== modulo and floored division" "== traits" "== signed zeros and the smallest exponent"; do
   if ! grep -q "$phrase" "$WORK/float-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -233,6 +233,11 @@ breaks "the prelude's round without its zero" round iyi/float.iyi \
 breaks "round(mode) without its zero" round_mode std/number.iyi \
   'return self if self == 0.0' '# return self if self == 0.0' \
   '(-0.0).round(TiesAway) is -0.0'
+# `infinite?` answers a Bool for both signs; dropping the negative one leaves
+# `-Infinity` finite, and the exercise's first infinity check has to notice.
+breaks "infinite? forgets negative infinity" infinite_neg std/float.iyi \
+  'self == INFINITY || self == -INFINITY' 'self == INFINITY' \
+  'both double infinities are infinite'
 # `**` squares its base in double-double and rounds once; with the base
 # squared in plain doubles, `1.0000001 ** Int32::MIN` is 5.444710059167897e-94.
 breaks "** Int32::MIN squared in plain doubles" pow_min iyi/float.iyi \

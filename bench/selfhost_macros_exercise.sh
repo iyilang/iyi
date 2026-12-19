@@ -1885,8 +1885,9 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The sort_by block parameter stays bound to the last element after the call (hosted define_var;
 # macro_array_sort_by.iyi prints 2, not the 5 bound before).
 prove_mutation "ArrayLiteral#sort_by restores its block parameter" "$INTERP" \
-  '    unless name == "" || keep' \
-  '    unless name == ""' \
+  '    return BoolLiteral.new(any) if method == "any?"' \
+  '    @vars.delete(name) unless name == ""
+    return BoolLiteral.new(any) if method == "any?"' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

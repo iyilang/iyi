@@ -307,16 +307,21 @@ INIT_RANK_DIR="$REPO/bench/fixtures/compile_init_rank"
 INIT_RANK_ROOT_DIR="$REPO/bench/fixtures/compile_init_rank_root"
 INIT_RANK_ROOT_PATH="$INIT_RANK_ROOT_DIR/lib${path_separator}$REPO_NATIVE/src"
 INIT_REQUIRE_DIR="$REPO/bench/fixtures/compile_init_require"
+# compile_init_spelling is built from its directory with IYI_PATH=lib (written relative, as the entry's directory is not),
+# under two seeds hosted reads: " +1" is 1 (String#to_u64? takes a sign and surrounding whitespace) and 18446744073709551617
+# is no UInt64, so 0.
+INIT_SPELLING_DIR="$REPO/bench/fixtures/compile_init_spelling"
+INIT_SPELLING_PATH="lib${path_separator}$REPO_NATIVE/src"
 # init_rank_build TAG CWD ENTRY [IYI_PATH]: the shipped build (to $WORK/cr_TAG) and the pure compiler's (to $WORK/iyi_TAG).
 # 0 when the shipped build ran, 1 otherwise.
 init_rank_shipped() {
-  local tag=$1 cwd=$2 entry=$3 ipath=${4:-}
+  local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-}
   local rc=0
   rm -f "$WORK/cr_$tag$EXE"
   if [ -n "$ipath" ]; then
-    (cd "$cwd" && IYI_PATH="$ipath" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
   else
-    (cd "$cwd" && "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+    (cd "$cwd" && IYI_INIT_SEED="$seed" "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
   fi
   "$WORK/cr_$tag$EXE" > "$WORK/out_cr_$tag.txt" 2> /dev/null || rc=$?
   [ "$rc" -eq 0 ]
@@ -324,16 +329,16 @@ init_rank_shipped() {
 # 0 when the pure compiler builds it and the program prints what the shipped build prints; 1 when it is refused or prints
 # otherwise (the reason in $WORK/why).
 init_rank_port() {
-  local tag=$1 cwd=$2 entry=$3 ipath=${4:-}
+  local tag=$1 cwd=$2 entry=$3 ipath=${4:-} seed=${5:-}
   local run_rc=0
   rm -f "$WORK/iyi_$tag$EXE"
   if [ -n "$ipath" ]; then
-    (cd "$cwd" && IYI_PATH="$ipath" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry") > "$WORK/iyi_$tag.log" 2>&1 || {
+    (cd "$cwd" && IYI_INIT_SEED="$seed" IYI_PATH="$ipath" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry") > "$WORK/iyi_$tag.log" 2>&1 || {
       printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
       return 1
     }
   else
-    (cd "$cwd" && port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry") > "$WORK/iyi_$tag.log" 2>&1 || {
+    (cd "$cwd" && IYI_INIT_SEED="$seed" port_compile "$WORK_NATIVE/iyi_$tag$EXE" "$entry") > "$WORK/iyi_$tag.log" 2>&1 || {
       printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
       return 1
     }
@@ -345,15 +350,20 @@ init_rank_port() {
 }
 check_init_rank_run() {
   init_rank_port init_rank "$INIT_RANK_DIR" main.iyi && init_rank_port init_rank_root "$REPO" "$INIT_RANK_ROOT_DIR/main.iyi" "$INIT_RANK_ROOT_PATH" \
-    && init_rank_port init_require "$REPO" "$INIT_REQUIRE_DIR/main.iyi"
+    && init_rank_port init_require "$REPO" "$INIT_REQUIRE_DIR/main.iyi" \
+    && init_rank_port init_spelling "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" " +1" \
+    && init_rank_port init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617
 }
 if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && init_rank_shipped init_rank_root "$REPO" "$INIT_RANK_ROOT_DIR/main.iyi" "$INIT_RANK_ROOT_PATH" \
    && init_rank_shipped init_require "$REPO" "$INIT_REQUIRE_DIR/main.iyi" \
    && [ "$(cat "$WORK/out_cr_init_rank.txt")" = eabcZ ] && [ "$(cat "$WORK/out_cr_init_rank_root.txt")" = cebaZ ] \
+   && init_rank_shipped init_spelling "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" " +1" \
+   && init_rank_shipped init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617 \
    && [ "$(cat "$WORK/out_cr_init_require.txt")" = eaZ ] \
+   && [ "$(cat "$WORK/out_cr_init_spelling.txt")" = UZYVE ] && [ "$(cat "$WORK/out_cr_init_seed_wrap.txt")" = ZUYVE ] \
    && check_init_rank_run; then
-  echo "  compile_init_rank, compile_init_rank_root, compile_init_require: identical stdout ($(cat "$WORK/out_cr_init_rank.txt"), $(cat "$WORK/out_cr_init_rank_root.txt"), $(cat "$WORK/out_cr_init_require.txt"))"
+  echo "  compile_init_rank, compile_init_rank_root, compile_init_require, compile_init_spelling: identical stdout ($(cat "$WORK/out_cr_init_rank.txt"), $(cat "$WORK/out_cr_init_rank_root.txt"), $(cat "$WORK/out_cr_init_require.txt"), $(cat "$WORK/out_cr_init_spelling.txt"), $(cat "$WORK/out_cr_init_seed_wrap.txt"))"
 else
   echo "  FAIL: the initialiser order diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_init_rank.log" "$WORK/cr_init_rank_root.log" 2>/dev/null
@@ -490,6 +500,8 @@ refusal_parity "rescue" bench/fixtures/compile_rescue_refused.iyi
 refusal_parity "untyped instance variable store" bench/fixtures/compile_ivar_untyped_refused.iyi --prelude=empty
 # 8b. An enum declared twice, the second with a member: hosted refuses "can't reopen enum and add more constants to it".
 refusal_parity "enum reopened with a member" bench/fixtures/compile_enum_reopen.iyi --prelude=empty
+refusal_parity "enum reopened with members a macro writes" bench/fixtures/compile_enum_reopen_macro.iyi --prelude=empty
+refusal_parity "enum reopened with another base type" bench/fixtures/compile_enum_base.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -757,8 +769,11 @@ check_refusal() {
       site='cg_raise\.iyi:7:'
       expected='iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic'
       ;;
-    compile_enum_reopen.iyi)
+    compile_enum_reopen.iyi | compile_enum_reopen_macro.iyi)
       expected="can't reopen enum and add more constants to it"
+      ;;
+    compile_enum_base.iyi)
+      expected="enum Color's base type is UInt8, not Int32"
       ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
@@ -846,6 +861,8 @@ clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_res
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
 clean_must_pass "enum reopen refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen.iyi"
+clean_must_pass "enum reopen by a macro refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen_macro.iyi"
+clean_must_pass "enum reopen with another base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_base.iyi"
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
 clean_must_pass "initialisers are ranked as hosted ranks them" check_init_rank_run
 
@@ -1032,8 +1049,28 @@ mutate_compiler_source "an initialiser is ranked by its file's name, not the mod
 # imports runs mods/ia before mods/ie, which requires it.
 mutate_compiler_source "a module's ordering edges include the files it requires" \
   "$LOADER_SRC" \
-  '      deps = info.user_imports.dup' \
+  '      deps = info.edge_imports.dup' \
   '      deps = info.imports.dup' \
+  -- check_init_rank
+
+# One file imported under two spellings orders nothing for the second (compile_init_spelling): keeping its edge runs
+# lib/pkg/z before mods/u.
+mutate_compiler_source "an import of a file already loaded under another spelling is an ordering edge" \
+  "$LOADER_SRC" \
+  '          edge_filenames << clean_res if first == raw' \
+  '          edge_filenames << clean_res' \
+  -- check_init_rank
+# IYI_INIT_SEED is read as hosted's String#to_u64? reads it: a sign and surrounding whitespace are accepted, a value that is
+# no UInt64 is 0.
+mutate_compiler_source "a seed with a sign or whitespace is 0" \
+  "$LOADER_SRC" \
+  '    first = first + 1 if first < last && bytes[first] == 43_u8' \
+  '    return 0_u64 if bytes[first] == 43_u8' \
+  -- check_init_rank
+mutate_compiler_source "a seed above the UInt64 range wraps" \
+  "$LOADER_SRC" \
+  '      return 0_u64 if seed > (0xffffffffffffffff_u64 - digit) // 10_u64' \
+  '      return 0_u64 if false' \
   -- check_init_rank
 
 # A glob asks the file system for its directory as written (compile_require_glob_dotdot): collapsing it first builds the
@@ -1153,6 +1190,18 @@ mutate_compiler_source "an enum already declared takes a new member" \
   '        raise("can'"'"'t reopen enum and add more constants to it") if existed' \
   '        nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_reopen.iyi"
+
+# A macro that writes members is a reopening's refusal too, and a reopening's base type is the enum's own.
+mutate_compiler_source "an enum already declared takes the members a macro writes" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          if piece.is_a?(Path) || (piece.is_a?(Assign) && piece.as(Assign).target.is_a?(Path))' \
+  '          if false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_reopen_macro.iyi"
+mutate_compiler_source "an enum reopened takes another base type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        unless written == enum_type.base_type' \
+  '        unless true' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_base.iyi"
 
 # The refusal of an explicit raise: renaming the raise makes the refused message
 # change, so the refusal check must notice.

@@ -2180,8 +2180,10 @@ else
 fi
 
 prove_mutation "a macro's file is not taken from its definition" "$ENGINE" \
-  'loc.filename' \
-  '""' \
+  'unless loc.macro_origin.empty?
+      loc.filename' \
+  'unless loc.macro_origin.empty?
+      ""' \
   -- check_confinement_still_matches || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

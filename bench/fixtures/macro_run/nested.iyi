@@ -1,0 +1,2 @@
+# A program with a macro of its own that runs another program, which its compile must build and run.
+puts "nested:" + {{ run("./emit", "inner").stringify }}.strip

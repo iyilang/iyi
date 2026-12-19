@@ -25,6 +25,9 @@ import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
+import compiler/macros/confinement::{MacroConfinement}
+import compiler/macros/runner::{MacroRunner, MacroRunBuild}
+import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -52,6 +55,9 @@ pub struct CompilerConfig
   property release : Bool
   # Hosted compiler.cr:3731 adds each -D flag to the program's flags.
   property flags : Array(String) = [] of String
+  # How this compiler's own entry is asked to build one program, for the `run` a macro makes (macros/runner.iyi). Nil: a
+  # `run` is refused by name.
+  property macro_run : MacroRunBuild? = nil
 
   def initialize(
     @output_filename : String,
@@ -92,6 +98,7 @@ pub class Compiler
   # The compilations of this program so far (compile): each one after the first types reads of mutably closured
   # variables the closure analysis recorded (ClosuredHints).
   @closured_runs : Int32 = 1
+  @macro_runner : MacroRunner? = nil
 
   CLOSURED_RUNS = 8
 
@@ -158,7 +165,82 @@ pub class Compiler
       result = compile_once(root_filename)
     end
     ClosuredHints.reset
+    record_requires(result) if @refusal.nil?
     result
+  end
+
+  # The files a build loaded, for the program that started this one to keep what it built (macros/runner.iyi,
+  # `IYI_RUN_REQUIRES`): `file SIZE MTIME PATH` for each, and `dir DIGEST PATH` for the directory of each (the source
+  # files in it), so a file added beside them is noticed.
+  def record_requires(result : CompileResult) : Nil
+    named = Program.env(MacroRunner::RUN_REQUIRES)
+    return nil if named.nil?
+    text = ""
+    seen = Hash(String, Bool).new
+    current = hosted_current_dir
+    entries = @loader.iyi_path.entries.map { |entry| File.expand_path(entry, current) }
+    result.resolved_modules.each do |loaded|
+      path = File.expand_path(loaded.filename)
+      text = text + Compiler.absent_lines(path, entries)
+      if info = File.info?(path)
+        text = text + "file #{info.size} #{info.modification_time} #{path}\n"
+        directory = File.dirname(path)
+        unless seen.has_key?(directory)
+          seen[directory] = true
+          text = text + "dir #{MacroRunner.directory_digest(directory)} #{directory}\n"
+        end
+      end
+    end
+    File.write(named.as(String), text)
+    nil
+  end
+
+  # `absent PATH` for each file the search of the path looked at, before the one that holds *path*, for the module it is:
+  # a file added there later changes which file a build loads, and the program built from the old one is stale.
+  def self.absent_lines(path : String, entries : Array(String)) : String
+    text = ""
+    holder = -1
+    i = 0
+    while i < entries.size && holder < 0
+      holder = i if path.starts_with?(entries[i] + "/")
+      i = i + 1
+    end
+    return text if holder <= 0
+    relative = path[entries[holder].bytesize + 1, path.bytesize - entries[holder].bytesize - 1]
+    stem = relative
+    stem = relative[0, relative.bytesize - 4] if relative.ends_with?(".iyi")
+    stem = relative[0, relative.bytesize - 3] if relative.ends_with?(".cr")
+    j = 0
+    while j < holder
+      text = text + "absent #{entries[j]}/#{stem}.iyi\nabsent #{entries[j]}/#{stem}.cr\n"
+      j = j + 1
+    end
+    text
+  end
+
+  # What a macro of this compile may reach: the package its file methods and `env` are judged by is the program's own
+  # (hosted `iyi_root_package`, else the entry's directory), and the library roots are the search path's.
+  def macro_confinement(root_filename : String) : MacroConfinement
+    current = hosted_current_dir
+    absolute = File.expand_path(root_filename, current)
+    read = File.read?(absolute)
+    text = read.is_a?(String) ? read.as(String) : ""
+    package = IyiPath.header_root_of(absolute, text) || File.dirname(absolute)
+    root = File.file?(File.join(package, "iyi.mod")) ? package : File.dirname(absolute)
+    MacroConfinement.new(root, MacroConfinement.library_roots_of(@loader.iyi_path.entries, current), current)
+  end
+
+  # The programs a `run` builds and starts in this compile. One runner for every run of the compile (the program is
+  # compiled again from source when the closure analysis asks for it), so a program is built once.
+  def macro_runner : MacroRunner?
+    if existing = @macro_runner
+      return existing
+    end
+    build = @config.macro_run
+    return nil if build.nil?
+    made = MacroRunner.new(@loader.iyi_path.entries, hosted_current_dir, build.as(MacroRunBuild))
+    @macro_runner = made
+    made
   end
 
   # Before lowering, the closure analysis of the defs whose typing met a proc literal or captured block (and of the
@@ -196,11 +278,16 @@ pub class Compiler
     # The macros of this compile read `env` and files under the root file's package (hosted iyi_macro_root).
     MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)
     @loader.macro_engine = MacroEngine.new(flags)
+    @loader.macro_engine.confinement = macro_confinement(root_filename)
+    runner = macro_runner
+    @loader.macro_engine.runner = runner
+    runner.begin_loading if runner
     typed_start("parse")
     parsed = group do |g|
       task = g.spawn { @loader.resolve(root_filename) }
       task.value
     end
+    runner.end_loading if runner
     if parsed.is_a?(Panicked)
       return typed_refuse("parse", "none", parsed.message)
     end
@@ -513,6 +600,8 @@ pub class Compiler
     prog.iyi_prelude = prelude
     prog.define_unsafe_modules(unsafe_modules)
     prog.normalizer.macro_flags = flags
+    prog.normalizer.macro_confinement = loader.macro_engine.confinement
+    prog.normalizer.macro_runner = loader.macro_engine.runner
     prog.normalizer.host_flags = loader.macro_engine.host_flags_now
     host_flags = prog.normalizer.host_flags
     resolved.each do |mod_info|

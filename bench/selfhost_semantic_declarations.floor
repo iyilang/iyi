@@ -43,7 +43,7 @@ src/compiler/command/daemon.iyi 79
 src/compiler/command/driver.iyi 218
 src/compiler/command/execute.iyi 15
 src/compiler/command/test_runner.iyi 19
-src/compiler/compiler.iyi 62
+src/compiler/compiler.iyi 66
 src/compiler/exception_handlers.iyi 13
 src/compiler/foundation/enums.iyi 12
 src/compiler/foundation/errors.iyi 13
@@ -132,11 +132,12 @@ src/compiler/lower/unions.iyi 4
 src/compiler/macros/answers.iyi 10
 src/compiler/macros/ast.iyi 36
 src/compiler/macros/confinement.iyi 30
-src/compiler/macros/engine.iyi 41
-src/compiler/macros/interpreter.iyi 106
+src/compiler/macros/engine.iyi 45
+src/compiler/macros/interpreter.iyi 111
 src/compiler/macros/macro_parser.iyi 26
 # file shrank: the file holds 42 declarations and every one agrees; this row was 43 while the file held more
 src/compiler/macros/methods.iyi 42
+src/compiler/macros/runner.iyi 91
 src/compiler/macros/site_scan.iyi 44
 src/compiler/macros/target_flags.iyi 32
 src/compiler/macros/type_facts.iyi 25

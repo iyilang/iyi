@@ -1,0 +1,13 @@
+# A `run` in a class or module body is one run for its site, whichever passes expand the body (hosted expands it once):
+# the counter program counts its runs, and each class says how many there were.
+class Widget
+  {{ run("./pipeline_macro_run/counter") }}
+end
+
+module Gadgets
+  extend self
+  {{ run("./pipeline_macro_run/counter") }}
+end
+
+puts Widget.new.count
+puts Gadgets.count

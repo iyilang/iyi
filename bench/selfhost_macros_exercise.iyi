@@ -11,6 +11,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/macros/site_scan::{MacroSiteScan}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/macros/confinement::{MacroConfinement}
+import compiler/macros/runner::{MacroRunner, MacroRunBuild, MacroRunResult, MacroRunProblem}
 import compiler/foundation/location::{Location}
 import std/file::{File}
 import std/dir::{Dir}
@@ -133,6 +134,7 @@ module BenchSelfhostMacrosExercise
     base = Dir.current
     conf = MacroConfinement.new("", MacroConfinement.library_roots_of(search_path_from_env, base), base)
     engine = MacroEngine.new(flags, confinement: conf)
+    engine.runner = fixture_runner
     root = Parser.new(strip_header_annotations(source), filename).parse
     refs = MacroSiteScan.scan(root)
     s = ""
@@ -266,6 +268,7 @@ module BenchSelfhostMacrosExercise
     interp = MacroInterpreter.new(call.block, flags, facts.nil? ? "<Program>" : "MacroFactScope")
     interp.type_facts = facts
     interp.confinement = confinement
+    interp.runner = fixture_runner
     interp.macro_file = MacroEngine.file_of(a_macro.location)
     interp.bind_args(a_macro, call)
     interp.bind_free_vars(bindings)
@@ -597,6 +600,43 @@ host_context_probe
     {% end %}
   end
 
+  # `run`'s own text and refusals, the parts that need no program built: the quoting and status of a failed run's command,
+  # the location pragmas a program's output carries (hosted's lexer reads them, the engine turns them into marks), and the
+  # refusal of a `run` where no compiler is attached.
+  def self.test_run_text : Nil
+    print "testing macro run quoting, pragmas and refusals... "
+    assert(MacroRunner.quote(["a b", "it's", "", "plain-.,/:=@%+_", "x\"y", "a$b"]) == "'a b' 'it'\"'\"'s' '' plain-.,/:=@%+_ 'x\"y' 'a$b'", "the command of a failed run is quoted as Process.quote quotes it")
+    assert(MacroRunner.quote([] of String) == "", "no arguments quote to nothing")
+    done = MacroRunResult.new("out\n", "err\n\nlast", 3, 0, nil)
+    assert(done.status_text == "3" && !done.success?, "a status is its exit code")
+    message = MacroRunner.failure_message("./g", ["a b"], done)
+    assert(message == "Error executing run (exit code: 3): ./g 'a b'\n\nstdout:\n\n    out\n\n\nstderr:\n\n    err\n    \n    last\n\n", "the message of a failed run lists each stream, each line indented")
+    quiet = MacroRunner.failure_message("./g", [] of String, MacroRunResult.new("", "", 7, 0, nil))
+    assert(quiet == "Error executing run (exit code: 7): ./g \n\nGot no output.", "a failed run that wrote nothing says so")
+    {% unless flag?(:win32) %}
+      assert(MacroRunResult.new("", "", 137, 9, nil).status_text == "KILL", "a run ended by a signal names it")
+    {% end %}
+    engine = MacroEngine.new(MacroTargetFlags.host([] of String))
+    a_macro, a_call = MacroParser.parse_fixture("macro gen\n  {{ run(\"./g\") }}\nend\ngen\n", "run_refusal.iyi")
+    rep = engine.report(a_macro, a_call)
+    if f = rep.failure
+      assert(f.message.includes?("macro method 'run' is refused"), "a run with no compiler attached is refused by name")
+    else
+      assert(false, "a run with no compiler attached is refused")
+    end
+    interp = MacroInterpreter.new
+    interp.emit_macro_text(Nop.new, "a#<loc:push>b#<loc:\"f\\\".eiy\",3,4>c#<loc:pop>d\n")
+    marks = interp.marks
+    assert(interp.to_s == "abcd\n", "the pragmas are taken out of the text")
+    assert(marks.size == 3 && marks[0].kind == 0 && marks[0].pos == 1 && marks[1].kind == 1 && marks[1].pos == 2 && marks[2].kind == 2 && marks[2].pos == 3, "each pragma is a mark at the byte it stood at")
+    assert(marks[1].location.filename == "f\".eiy" && marks[1].location.line_number == 3 && marks[1].location.column_number == 4, "a place pragma names its file, line and column")
+    assert(MacroInterpreter.read_location_pragma("\"a\",1,2>", 0).nil? == false && MacroInterpreter.read_location_pragma("\"a\",1", 0).nil? && MacroInterpreter.read_location_pragma("\"a,1,2>", 0).nil?, "a place pragma that is not whole is not one")
+    bad = MacroInterpreter.new
+    bad.emit_macro_text(Nop.new, "x#<loc:nope>")
+    assert(bad.failure.nil? == false, "a pragma of no form is refused")
+    puts "ok"
+  end
+
   def self.test_search_path : Nil
     print "testing macro search path separators... "
     windows = split_search_path("C:/iyi/src;D:/vendor/src", true)
@@ -611,6 +651,17 @@ host_context_probe
   def self.fixture_confinement(filename : String) : MacroConfinement
     base = Dir.current
     MacroConfinement.new(File.dirname(File.expand_path(filename, base)), MacroConfinement.library_roots_of(search_path_from_env, base), base)
+  end
+
+  # The programs a `run` builds, built by the hosted compiler the gate names in MACRO_RUN_COMPILER: what is compared here is
+  # what the engine does with a program's name, arguments and output, not which compiler built the program. Nil when the
+  # gate names none, and `run` is then refused by name.
+  def self.fixture_runner : MacroRunner?
+    named = Program.env("MACRO_RUN_COMPILER")
+    return nil if named.nil?
+    MacroRunner.new(search_path_from_env, Dir.current, MacroRunBuild.new(named.as(String), ->(source : String, output : String) : Array(String) do
+      ["build", source, "-o", output]
+    end))
   end
 
   # One confinement case of the parity table, as key=value lines.
@@ -666,6 +717,7 @@ host_context_probe
     test_site_path_lookup
     test_expansion_file
     test_search_path
+    test_run_text
     test_shared_normalizer
     test_host_flag_context
     puts "============================================================="
@@ -713,12 +765,17 @@ elsif Program.args.size > 0
   else
     conf = BenchSelfhostMacrosExercise.fixture_confinement(filename)
     the_macro, the_call = MacroParser.parse_fixture(source, filename)
+    # The call is written in the fixture's file, as the oracle's is: `@caller.first.filename` says so.
+    if call_at = the_call.location
+      the_call.location = Location.new(filename, call_at.line_number, call_at.column_number)
+    end
     bindings = BenchSelfhostMacrosExercise.parse_free_bindings(source)
     facts = BenchSelfhostMacrosExercise.parse_type_facts(source)
     if bindings.size > 0 || !facts.nil?
       rep = BenchSelfhostMacrosExercise.report_bound(the_macro, the_call, flags, bindings, facts, conf)
     else
       engine = MacroEngine.new(flags, confinement: conf)
+      engine.runner = BenchSelfhostMacrosExercise.fixture_runner
       rep = engine.report(the_macro, the_call)
     end
     if count

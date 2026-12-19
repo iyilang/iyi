@@ -1,0 +1,6 @@
+# `run` takes the program's name.
+macro gen
+  {{ run() }}
+end
+
+gen

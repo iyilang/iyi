@@ -5,7 +5,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/foundation/location::{LocMark}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/syntax/visitor::{Visitor}
-import compiler/macros/engine::{MacroEngine}
+import compiler/macros/engine::{MacroEngine, MacroOrigin}
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
 
@@ -53,7 +53,21 @@ pub class InlineMacroLedger
     nil
   end
 
+  # A derive is being expanded, and its tree visited: every macro expanded meanwhile is the derive's code (hosted
+  # `Program#expanding_derive?`), which `run` is not available to.
+  @@expanding_derive = false
+
+  def self.expanding_derive=(on : Bool) : Nil
+    @@expanding_derive = on
+    nil
+  end
+
+  def self.expanding_derive? : Bool
+    @@expanding_derive
+  end
+
   def self.reset : Nil
+    @@expanding_derive = false
     @@sites = [] of InlineMacroSite
     @@declaration_failures = NodeMap(InlineMacroSite).new
     nil
@@ -115,7 +129,14 @@ end
 # writes reads the def's locals, and normalized in that def (macros.cr:197 `current_def:`), so a bare
 # `super` or `previous_def` it writes passes the def's parameters on.
 pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, in_def : Def? = nil, macro_def : Def? = nil) : ASTNode?
-  report = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags).site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names, in_def.nil?, macro_def)
+  engine = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags)
+  engine.adopt(normalizer)
+  engine.site_in_def = !in_def.nil?
+  engine.in_derive = InlineMacroLedger.expanding_derive?
+  if owner = in_def
+    engine.in_derive = true if owner.from_derive
+  end
+  report = engine.site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names, in_def.nil?, macro_def)
   first = report.sites.first
   kind = first.kind
   line = first.line
@@ -142,7 +163,11 @@ end
 # refusal answered: what the hosted share scan reads (share.cr read_expansion, which expands the site on a type with
 # no typed body). An empty expansion is a `Nop`.
 pub def probe_inline_macro(site : ASTNode, scope_name : String, filename : String, normalizer : NormalizerProgram, locals : Array(String), bindings : Array(MacroFreeBinding), facts : MacroTypeFacts?, path_lookup : Proc(Path, ASTNode?), in_def : Def) : ASTNode | MacroFailure
-  report = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags).site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names, false, in_def)
+  engine = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags)
+  engine.adopt(normalizer)
+  engine.site_in_def = true
+  engine.in_derive = InlineMacroLedger.expanding_derive? || in_def.from_derive
+  report = engine.site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names, false, in_def)
   first = report.sites.first
   if f = report.failure
     return f
@@ -186,6 +211,8 @@ def parse_site_text(text : String, parse_file : String, site : ASTNode, line : I
   parser.location_marks = marks
   parser.line_origins = LocMark.line_origins(text, marks)
   parsed = in_lib ? parser.parse_lib_body : parser.parse
+  site_origin = MacroEngine.file_of(site.location)
+  parsed.accept(MacroOrigin.new(site_origin.empty? ? parse_file : site_origin))
   normalizing = Normalizer.new(normalizer)
   normalizing.current_def = in_def
   normalizing.normalize(parsed)
@@ -196,7 +223,10 @@ end
 # the file the node that set the hook off is written in. The expansion, or the failure that stopped it (a `raise`, a
 # macro method this engine does not port, a `skip_file`). Not recorded in the ledger: a hook is no site of the file.
 pub def expand_hook_body(body : ASTNode, at : ASTNode, file : String, scope_name : String, normalizer : NormalizerProgram, locals : Array(String), facts : MacroTypeFacts?, path_lookup : Proc(Path, ASTNode?)?) : ASTNode | MacroFailure
-  report = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags).site_report(body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true)
+  engine = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags)
+  engine.adopt(normalizer)
+  engine.in_derive = InlineMacroLedger.expanding_derive?
+  report = engine.site_report(body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true)
   if f = report.failure
     return f
   end

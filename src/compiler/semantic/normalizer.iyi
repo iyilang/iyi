@@ -4,6 +4,8 @@ import compiler/syntax/ast::{ASTNode, Alias, And, Arg, ArrayLiteral, Assign, Blo
 import compiler/syntax/transformer::{Transformer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/macros/target_flags::{MacroTargetFlags}
+import compiler/macros/confinement::{MacroConfinement}
+import compiler/macros/runner::{MacroRunner}
 import std/digest
 
 # The expansions of `method_added`, `included` and `extended` hooks that the statement the declarations pass is
@@ -40,6 +42,10 @@ pub class NormalizerProgram
   # The target and defines of the program being analysed, shared by every
   # semantic macro expansion. Nil retains the macro engine's host default.
   property macro_flags : Array(String)? = nil
+  # What the compile lets a macro reach: the paths its file methods and `env` may use, and the compiler that builds the
+  # program a `run` names (macros/engine.iyi `adopt`). Nil: refused by name.
+  property macro_confinement : MacroConfinement? = nil
+  property macro_runner : MacroRunner? = nil
   # Whether the program's own `types` table has a name, for `@top_level.has_constant?`
   # in an inline macro (hosted interpreter.cr 739-740 and methods.cr 2758-2760: a
   # TypeNode of the program, answered from `program.types`). Nil when no semantic

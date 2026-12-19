@@ -2958,7 +2958,11 @@ pub class MainVisitor < TypeNodeHost
       facts = MacroBindings.facts(expansion_scope)
     end
     engine = MacroEngine.new(@program.normalizer.macro_flags)
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def)
+    in_derive_def = false
+    if owner = @current_def
+      in_derive_def = owner.from_derive
+    end
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def)
     if expanded_ast.is_a?(MacroFailure)
       refuse(node, expanded_ast.message)
       return true

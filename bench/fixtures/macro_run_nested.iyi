@@ -1,0 +1,6 @@
+# A program with a macro of its own that runs another program.
+macro gen
+  {{ run("./macro_run/nested") }}
+end
+
+gen

@@ -280,7 +280,7 @@ src/compiler/types/to_restriction.iyi 27
 src/compiler/types/type_system.iyi 58
 src/compiler/types/types.iyi 303
 src/compiler/types/unification.iyi 20
-src/iyi/array.iyi 118
+src/iyi/array.iyi 120
 src/iyi/atomic.iyi 10
 src/iyi/chaos.iyi 0
 src/iyi/chaos_points.iyi 0

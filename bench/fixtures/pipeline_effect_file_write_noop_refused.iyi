@@ -1,0 +1,7 @@
+# `file_write` names the operation it writes with (validated before it asks where the def is).
+@[Effect(:file_write)]
+def clock_now : Int32
+  1
+end
+
+puts clock_now

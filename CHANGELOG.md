@@ -48,6 +48,8 @@
   parameter a call's arguments make) is refused with hosted's "tuple size
   cannot be greater than 300" instead of built, and `def f(*a); f(*a, 1);
   end` ends there in seconds rather than running for minutes and gigabytes.
+  `@[Effect]` on a def in a file the runtime library does not own is refused
+  with hosted's sentence, and a malformed one with the reason hosted gives.
   Macros answer `Assign#target`, `TypeNode#annotation`/`#union?`/`#methods`,
   `ArrayLiteral#<<`, `RegexLiteral#source`/`#options`,
   `StringInterpolation#expressions`, the `env`/`skip_file` programs and

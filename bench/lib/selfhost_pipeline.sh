@@ -4784,7 +4784,7 @@ pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
-pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds"
+pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -5517,6 +5517,169 @@ prove_mutation "a named tuple of 300 keys is too big" "$REPO/src/compiler/semant
   '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 300' \
   '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 299' -- \
   prelude_mutation pipeline_tuple_size_300_builds || status=1
+# `@[Effect]` belongs to the runtime library (hosted Effects.in_runtime_library_file?): a def carries it only in a file the runtime
+# owns, and the annotation's own arguments are validated before that question is asked, in a user's file too. Each refusal
+# has hosted's sentence (pipeline_effect_*_refused); an annotation a program declares under the name is its own
+# (pipeline_effect_own_builds).
+EFFECT_ONLY="@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)"
+for pair in "user:$EFFECT_ONLY" \
+            "macro:$EFFECT_ONLY" \
+            "file_write_ok:$EFFECT_ONLY" \
+            "noargs:@[Effect] requires at least one argument specifying the effect kind" \
+            "named:@[Effect] takes no named arguments" \
+            "nosymbol:expected first argument of @[Effect] to be a Symbol literal" \
+            "kind:unknown or disallowed effect kind :clocks" \
+            "shared_write:unknown or disallowed effect kind :shared_write" \
+            "many:too many arguments for @[Effect(:clock)] (expected 1)" \
+            "file_write_noop:@[Effect(:file_write)] requires an operation argument (create, delete, rename, mkdir, link, symlink, touch, chmod)" \
+            "file_write_many:too many arguments for @[Effect(:file_write)] (expected 2)" \
+            "file_write_symbol:expected second argument of @[Effect(:file_write)] to be a Symbol literal" \
+            "file_write_op:unknown file_write operation :truncate (expected create, delete, rename, mkdir, link, symlink, touch, or chmod)"; do
+  bad="pipeline_effect_${pair%%:*}_refused"
+  expected="${pair#*:}"
+  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    cat "$WORK/$bad.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+# Which files are the runtime's: five rules, each a tree of its own under $WORK/effect_rules (a toolchain is a directory with
+# `iyi/prelude.iyi` and `std/`; a fake prelude file is enough for the rules that look for one beside a file). A case is a program
+# in that tree built by hosted and by the tool, which must agree: both build it, or both refuse it with the sentence.
+EFFECT_DIR="$WORK/effect_rules"
+EFFECT_SEP=":"
+[ "$HOST_OS" = windows ] && EFFECT_SEP=";"
+effect_rules_setup() {
+  local d="$EFFECT_DIR" def="@[Effect(:clock)]
+def stamp : Int32
+  1
+end
+puts stamp"
+  rm -rf "$d"; mkdir -p "$d/e/u" "$d/e/t3/std" "$d/e/t3n/std/a/std" "$d/e/t3n/iyi" "$d/e/t3/iyi" "$d/e/t3d/std" "$d/e/t3d/iyi/prelude.iyi" \
+    "$d/e/t4/iyi" "$d/ov/std" "$d/tc/iyi" "$d/tc/std/r2/std"
+  cp -R "$REPO/src/iyi/." "$d/tc/iyi/" || return 1
+  mkdir -p "$d/tc/iyi/r1/iyi"
+  printf '%s\n' "$def" > "$d/e/u/m.iyi"
+  printf 'require "./u/m"\n' > "$d/e/main_user.iyi"
+  printf '%s\n' "$def" > "$d/e/t3/std/x.iyi"; echo "# a prelude beside" > "$d/e/t3/iyi/prelude.iyi"
+  printf 'require "./t3/std/x"\n' > "$d/e/main_rule3_std.iyi"
+  printf '%s\n' "$def" > "$d/e/t3n/std/a/std/b.iyi"; echo "# a prelude beside the first std only" > "$d/e/t3n/iyi/prelude.iyi"
+  printf 'require "./t3n/std/a/std/b"\n' > "$d/e/main_rule3_last.iyi"
+  printf '%s\n' "$def" > "$d/e/t3d/std/b.iyi"
+  printf 'require "./t3d/std/b"\n' > "$d/e/main_rule3_dir.iyi"
+  printf '%s\n' "$def" > "$d/e/t4/iyi/y.iyi"; echo "# a prelude in the directory" > "$d/e/t4/iyi/prelude.iyi"
+  printf 'require "./t4/iyi/y"\n' > "$d/e/main_rule4_iyi.iyi"
+  { cat "$REPO/src/std/mutex.iyi"; printf '\n@[Effect(:clock)]\npub def ov_extra : Int32\n  1\nend\n'; } > "$d/ov/std/mutex.iyi"
+  printf 'module std/ghost\n\n@[Effect(:clock)]\npub def ghost_f : Int32\n  1\nend\n' > "$d/ov/std/ghost.iyi"
+  printf 'import std/mutex::{ov_extra}\nputs ov_extra\n' > "$d/e/main_rule4b_overlay.iyi"
+  printf 'import std/ghost::{ghost_f}\nputs ghost_f\n' > "$d/e/main_rule4b_ghost.iyi"
+  printf 'module iyi/r1/iyi/f\n\n@[Effect(:clock)]\npub def rf : Int32\n  1\nend\n' > "$d/tc/iyi/r1/iyi/f.iyi"
+  printf 'import iyi/r1/iyi/f::{rf}\nputs rf\n' > "$d/e/main_rule1_prelude.iyi"
+  printf 'module std/r2/std/g\n\n@[Effect(:clock)]\npub def rg : Int32\n  1\nend\n' > "$d/tc/std/r2/std/g.iyi"
+  printf 'import std/r2/std/g::{rg}\nputs rg\n' > "$d/e/main_rule2_std.iyi"
+  printf '%s\n' "$def" > "$d/tc/std/r2/entry.iyi"
+}
+# effect_rule_case TOOL NAME: 0 when hosted and TOOL agree on main_NAME.iyi, and with what the case expects.
+effect_rule_case() {
+  local tool="$1" name="$2" ip="$REPO_NATIVE/src" cwd="$EFFECT_DIR/e" entry="main_$2.iyi" expect=builds hrc=0 prc=0
+  case "$name" in
+    user|rule3_last|rule3_dir) expect="$EFFECT_ONLY" ;;
+    rule4b_ghost) expect="$EFFECT_ONLY"; ip="$(native_path "$EFFECT_DIR/ov")$EFFECT_SEP$REPO_NATIVE/src" ;;
+    rule4b_overlay) ip="$(native_path "$EFFECT_DIR/ov")$EFFECT_SEP$REPO_NATIVE/src" ;;
+    rule1_prelude|rule2_std) ip="$(native_path "$EFFECT_DIR/tc")" ;;
+    rule2_relative) ip="$(native_path "$EFFECT_DIR/tc")"; cwd="$EFFECT_DIR/tc/std/r2"; entry="entry.iyi" ;;
+  esac
+  (cd "$cwd" && IYI_PATH="$ip" "$IYI" build -o "$WORK_NATIVE/effect.$name.hosted$EXE" "$entry") > "$WORK/effect.$name.hosted.log" 2>&1 || hrc=$?
+  (cd "$cwd" && IYI_PATH="$ip" "$tool" "$entry" -o "$WORK_NATIVE/effect.$name.port$EXE" --pipeline typed --prelude --probe-phase) \
+    > "$WORK/effect.$name.port.log" 2>&1 || prc=$?
+  if [ "$expect" = builds ]; then
+    [ "$hrc" -eq 0 ] && [ "$prc" -eq 0 ] && return 0
+  else
+    [ "$hrc" -ne 0 ] && grep -Fq -- "$expect" "$WORK/effect.$name.hosted.log" && [ "$prc" -eq 1 ] &&
+      grep -Fq -- "$expect" "$WORK/effect.$name.port.log" && return 0
+  fi
+  if [ "$hrc" -le 1 ] && [ "$prc" -le 1 ]; then
+    echo "decisive: effect rule case $name: hosted exits $hrc, the tool exits $prc (the case expects: $expect)"
+    return 1
+  fi
+  cat "$WORK/effect.$name.hosted.log" "$WORK/effect.$name.port.log"
+  return 2
+}
+EFFECT_CASES="user rule3_std rule3_last rule3_dir rule4_iyi rule4b_overlay rule4b_ghost rule1_prelude rule2_std rule2_relative"
+effect_rules_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/effect_tool" || return 2
+  local name rc
+  for name in "$@"; do
+    rc=0; effect_rule_case "$WORK/effect_tool$EXE" "$name" || rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+  done
+  return 0
+}
+if effect_rules_setup; then
+  for name in $EFFECT_CASES; do
+    if effect_rule_case "$WORK/tool$EXE" "$name"; then
+      echo "  effect rule case $name: hosted and native agree"
+    else
+      echo "  FAIL: effect rule case $name"
+      status=1
+    fi
+  done
+else
+  echo "  FAIL: the effect rule trees could not be made"
+  status=1
+fi
+EFFECT_FILE="$REPO/src/compiler/semantic/top_level.iyi"
+prove_mutation "an @[Effect] in a user's file is accepted" "$EFFECT_FILE" \
+  '          unless location && runtime_library_file?(location.filename)' '          unless location' -- \
+  refuses_with_mutation_check pipeline_effect_user_refused "$EFFECT_ONLY" || status=1
+prove_mutation "an @[Effect]'s arguments are not validated" "$EFFECT_FILE" \
+  '          validate_effect_annotation(ann)' '          nil' -- \
+  refuses_with_mutation_check pipeline_effect_noargs_refused "@[Effect] requires at least one argument specifying the effect kind" || status=1
+prove_mutation "an @[Effect] takes named arguments" "$EFFECT_FILE" \
+  '    if (named = ann.named_args) && !named.empty?' '    if false && (named = ann.named_args) && !named.empty?' -- \
+  refuses_with_mutation_check pipeline_effect_named_refused "@[Effect] takes no named arguments" || status=1
+prove_mutation "an unknown effect kind is accepted" "$EFFECT_FILE" \
+  '    unless EFFECT_KINDS.includes?(kind)' '    unless EFFECT_KINDS.includes?(kind) || kind == "clocks"' -- \
+  refuses_with_mutation_check pipeline_effect_kind_refused "unknown or disallowed effect kind :clocks" || status=1
+prove_mutation "shared_write is an effect kind an annotation may name" "$EFFECT_FILE" \
+  '"observation_channel", "primitive"]' '"observation_channel", "primitive", "shared_write"]' -- \
+  refuses_with_mutation_check pipeline_effect_shared_write_refused "unknown or disallowed effect kind :shared_write" || status=1
+prove_mutation "file_write is a kind like any other" "$EFFECT_FILE" \
+  '    if kind == "file_write"' '    if kind == "file_writes"' -- \
+  refuses_with_mutation_check pipeline_effect_file_write_many_refused "too many arguments for @[Effect(:file_write)] (expected 2)" || status=1
+prove_mutation "a kind other than file_write takes any number of arguments" "$EFFECT_FILE" \
+  '    elsif ann.args.size > 1' '    elsif ann.args.size > 5' -- \
+  refuses_with_mutation_check pipeline_effect_many_refused "too many arguments for @[Effect(:clock)] (expected 1)" || status=1
+prove_mutation "a file under the prelude's directory is not the runtime's" "$EFFECT_FILE" \
+  '      return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(dir)}/")' '      return true if false' -- \
+  effect_rules_mutation rule1_prelude || status=1
+prove_mutation "a file under std beside the prelude's directory is not the runtime's" "$EFFECT_FILE" \
+  '      return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(Loader.dirname(dir))}/std/")' '      return true if false' -- \
+  effect_rules_mutation rule2_std || status=1
+prove_mutation "a file under a std with a prelude beside it is not the runtime's" "$EFFECT_FILE" \
+  '      return true if File.file?("#{posix[0, std_at]}/iyi/prelude.iyi")' '      return true if false' -- \
+  effect_rules_mutation rule3_std || status=1
+prove_mutation "a prelude directory is a prelude file" "$EFFECT_FILE" \
+  '      return true if File.file?("#{posix[0, std_at]}/iyi/prelude.iyi")' '      return true if File.exists?("#{posix[0, std_at]}/iyi/prelude.iyi")' -- \
+  effect_rules_mutation rule3_dir || status=1
+prove_mutation "a file under an iyi with a prelude beside it is not the runtime's" "$EFFECT_FILE" \
+  '      return true if File.file?("#{posix[0, iyi_at]}/iyi/prelude.iyi")' '      return true if false' -- \
+  effect_rules_mutation rule4_iyi || status=1
+prove_mutation "an overlay of a runtime module is not the runtime's" "$EFFECT_FILE" \
+  '        return true if toolchains.any? { |toolchain| File.file?(Loader.join(Loader.join(toolchain, "std"), subpath)) }' '        return false' -- \
+  effect_rules_mutation rule4b_overlay || status=1
+prove_mutation "a std file no toolchain has a module for is the runtime's" "$EFFECT_FILE" \
+  '        return true if toolchains.any? { |toolchain| File.file?(Loader.join(Loader.join(toolchain, "std"), subpath)) }' '        return true' -- \
+  effect_rules_mutation rule4b_ghost || status=1
+prove_mutation "the file of a def is read as written, not as expanded" "$EFFECT_FILE" \
+  '    posix = TopLevelVisitor.posix_spelling(TopLevelVisitor.expanded_source(filename))' '    posix = TopLevelVisitor.posix_spelling(filename)' -- \
+  effect_rules_mutation rule2_relative || status=1
 # `&blk : Box -> String`: hosted refuses an uninstantiated generic as a block parameter's input (call.cr
 # match_block_arg), and the port refuses it with the same sentence.
 BLOCK_GENERIC_REFUSED="can't use Box as a Proc argument type yet, use a more specific type"

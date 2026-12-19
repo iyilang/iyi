@@ -455,9 +455,9 @@ src/std/tls.iyi 666
 src/std/toml.iyi 213
 src/std/traits.iyi 115
 src/std/tuple.iyi 32
-src/std/udp.iyi 95
-src/std/udp.iyi@linux 96
-src/std/udp.iyi@windows 125
+src/std/udp.iyi 96
+src/std/udp.iyi@linux 97
+src/std/udp.iyi@windows 126
 src/std/unicode.iyi 180
 src/std/unit.iyi 10
 src/std/uri.iyi 85

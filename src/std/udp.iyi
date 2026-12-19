@@ -44,8 +44,10 @@
 # How it fails: a send, a bind with `bind`, a `connect` or a receive that
 # the system refuses panics with the reason (a broadcast address without
 # SO_BROADCAST, a datagram past 65,507 bytes, the wrong family, an
-# address that is not one). `bind?` answers the refusal as a
-# `SocketError` instead, for a port that may be taken. A datagram longer
+# address that is not one). A blocking receive on a socket that has no
+# address yet panics with that reason too (bind it, or send from it
+# first); the `?` forms answer nil instead. `bind?` answers the refusal
+# as a `SocketError` instead, for a port that may be taken. A datagram longer
 # than the buffer is cut to it, on every platform. On a connected socket,
 # an ICMP "port unreachable" from the peer is ignored.
 #
@@ -339,6 +341,11 @@ pub class UdpSocket
       return capacity if UdpSocket.__is_msgsize(count)
       raise "cannot receive from UDP socket: it has no address yet - bind it, or send from it first" if UdpSocket.__is_unbound(count)
       raise "cannot receive from UDP socket: #{UdpSocket.refusal(count, false)}" unless UdpSocket.__is_eagain(count)
+      # POSIX returns EAGAIN on an unbound socket as it does on a bound one
+      # with nothing queued, and the descriptor never becomes readable: the
+      # port is 0 until a bind or send gives it an address (Windows refuses
+      # the receive itself above). Raise here so both platforms refuse alike.
+      raise "cannot receive from UDP socket: it has no address yet - bind it, or send from it first" if unbound_now?
       {% if flag?(:win32) %}
         # Windows' readable-wait is destructive on a datagram socket: the
         # zero-byte overlapped read the scheduler posts takes the datagram
@@ -376,7 +383,7 @@ pub class UdpSocket
   # A longer datagram is cut to *max_bytes* and the rest dropped. Answers
   # `Cancelled` when the task is cancelled or another task closes the
   # socket. Panics on a closed socket, a negative *max_bytes*, or an
-  # unbound socket on Windows (bind or send first).
+  # unbound socket (bind it, or send from it first).
   def receive_from(max_bytes : Int32 = 65536) : Tuple(Bytes, String, Int32) | Cancelled
     check_open
     raise "negative count: #{max_bytes}" if max_bytes < 0
@@ -509,6 +516,19 @@ pub class UdpSocket
     raise "cannot get local port" if res < 0
 
     (addr[2].to_i32 << 8) | addr[3].to_i32
+  end
+
+  # Whether the socket has no local address yet. POSIX's getsockname answers
+  # port 0 for an unbound socket; Windows refuses it with WSAEINVAL. Never
+  # raises: a closed socket answers true only if getsockname calls it that,
+  # which it does not, so a receive sees the closed descriptor it already has.
+  private def unbound_now? : Bool
+    addr = Pointer(UInt8).malloc(28_u64)
+    len = 28_u32
+    res = UdpSocket.__sys_getsockname(@fd, addr, pointerof(len))
+    return true if res < 0 && UdpSocket.__unbound_now?
+    return false if res < 0
+    ((addr[2].to_i32 << 8) | addr[3].to_i32) == 0
   end
 
   # Reads back the locally bound IP address; the family's any-address

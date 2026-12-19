@@ -4067,7 +4067,58 @@ for fixture in $MACRO_RUN_REFUSALS; do
     status=1; macro_run_baseline=0
   fi
 done
+rc=0; macro_run_cache "$WORK/tool$EXE" || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "  macro run cache: a search path that gains an earlier file, and a path spelled the same from two directories, answer as hosted"
+else
+  echo "  FAIL: the native tool's cached run programs go stale (rc $rc)"
+  status=1; macro_run_baseline=0
+fi
 
+# macro_run_cache TOOL: 0 when TOOL's builds of a program a macro runs, made one after another with one cache directory,
+# each print what hosted's print (the program imports `sel` from the module search path):
+#   1. the path A:B, A holding no sel.iyi (B's is loaded);  2. the same path once A holds one (A's is loaded: the build
+#   that loaded B's looked in A first, and a cached program must not outlive that);  3. ./A from one directory and
+#   4. ./A from another (the same spelling is two directories). Prints the steps that differ and returns 1.
+macro_run_cache() {
+  local tool="$1" kind d="$WORK/mrc" dn="$WORK_NATIVE/mrc" sep=: step got want rc=0
+  [ "$HOST_OS" = windows ] && sep=';'
+  rm -rf "$d"; mkdir -p "$d/A" "$d/B" "$d/other/A" "$d/app"
+  printf 'module sel\n\npub def pick : String\n  "B"\nend\n' > "$d/B/sel.iyi"
+  printf 'module sel\n\npub def pick : String\n  "C"\nend\n' > "$d/other/A/sel.iyi"
+  printf 'import sel::{pick}\nputs "puts #{pick.inspect}"\n' > "$d/app/g.iyi"
+  printf '{{ run("./g") }}\n' > "$d/app/m.iyi"
+  for kind in hosted port; do
+    local answers=""
+    for step in 1 2 3 4; do
+      local cwd="$dn" ip="$dn/A$sep$dn/B$sep$REPO_NATIVE/src" exe="$WORK_NATIVE/mrc_$kind$EXE"
+      if [ "$step" = 2 ]; then
+        printf 'module sel\n\npub def pick : String\n  "A"\nend\n' > "$d/A/sel.iyi"
+      elif [ "$step" -ge 3 ]; then
+        ip="./A$sep$REPO_NATIVE/src"
+        [ "$step" = 4 ] && cwd="$dn/other"
+      fi
+      rm -f "$WORK/mrc_$kind$EXE"
+      if [ "$kind" = hosted ]; then
+        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" "$IYI" build -o "$exe" "$dn/app/m.iyi") > "$WORK/mrc_$kind.log" 2>&1 || return 2
+      else
+        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" "$tool" "$dn/app/m.iyi" -o "$exe" \
+           ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/mrc_$kind.log" 2>&1 || return 2
+      fi
+      answers="$answers$("$WORK/mrc_$kind$EXE" 2>&1 | tr -d '\r\n') "
+    done
+    if [ "$kind" = hosted ]; then want="$answers"; else got="$answers"; fi
+    rm -rf "$d/A/sel.iyi"
+  done
+  [ "$want" = "B A A C " ] || return 2
+  [ "$got" = "$want" ] && return 0
+  echo "decisive: the builds print: $got, hosted's print: $want"
+  return 1
+}
+macro_run_cache_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/mc_tool" || return 2
+  macro_run_cache "$WORK/mc_tool$EXE"
+}
 # macro_run_mutation FIXTURE: macro_run_refusal with the tool rebuilt from the patched source.
 macro_run_mutation() {
   build_tool "$TOOL_SRC" "$WORK/mr_tool" || return 2
@@ -4678,6 +4729,14 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
       'scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)' \
       'scope.macro_name_facts, @program.top_level_locals, in_derive: false)' \
       -- macro_run_mutation pipeline_macro_run_derive || status=1
+    # A cached program is answered only while the files a search of the path looked at first are still absent, and only for
+    # the directories the path names (not its spelling).
+    prove_mutation "a cached run program is kept after an earlier file appears on the search path" "$REPO/src/compiler/macros/runner.iyi" \
+      '      return !File.exists?(MacroRunCache.tail(parts, 1))' '      return true' \
+      -- macro_run_cache_mutation || status=1
+    prove_mutation "a cached run program is keyed by the spelling of the search path" "$REPO/src/compiler/macros/runner.iyi" \
+      '#{resolved.join(":")}' '#{search_path.join(":")}' \
+      -- macro_run_cache_mutation || status=1
     # A site in a type body is one run, however many passes expand it.
     prove_mutation "a type body's run is made again for each pass that expands it" "$REPO/src/compiler/macros/engine.iyi" \
       '    interp.run_site = site_run_key(site) unless @site_in_def' '    interp.run_site = ""' \

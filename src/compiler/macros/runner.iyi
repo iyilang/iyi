@@ -34,7 +34,7 @@ pub class MacroRunResult
   # Hosted Process::Status#to_s: the exit code, or the name of the signal that ended the program.
   def status_text : String
     {% if flag?(:win32) %}
-      code = @exit_code.to_u32!
+      code = @exit_code.unsafe_to_u32
       return MacroRunResult.windows_status_name(code) unless MacroRunResult.windows_status_name(code).empty?
       return code.to_s if code < 65535_u32
       return "0x" + code.to_s(16).upcase.rjust(8, '0')

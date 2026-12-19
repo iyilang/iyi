@@ -497,6 +497,13 @@ prove_mutation 'a local named only in a typeof is a capture' "$SP" \
   '      next if capture.typeof_only' '      nil' -- check_site_mutation typeof_only as-written m-typeof "$cleanup" || exit 1
 prove_mutation "a tuple literal's elements are not walked" "$SP" \
   '      elements = node.as(TupleLiteral).elements' '      elements = [] of ASTNode' -- check_site_mutation tuple_capture pooled m-tuple "$cleanup" || exit 1
+prove_mutation 'the keyword self written in a plain spawn block captures self' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    return if node.name == "self"
+    return unless @proc_frame.closure' '    if node.name == "self"
+      capture_self
+      return
+    end
+    return unless @proc_frame.closure' -- check_site_mutation self_keyword as-written m-self-kw "$cleanup" || exit 1
 prove_mutation 'a generic type written in the block is not known' "$SP" \
   '    elsif node.is_a?(Generic)' '    elsif false && node.is_a?(Generic)' -- check_site_mutation generic_path 'unproven:Generic' m-generic "$cleanup" || exit 1
 

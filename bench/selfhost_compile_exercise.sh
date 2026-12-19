@@ -920,23 +920,13 @@ mutate_compiler_source "a loaded file is keyed by its spelling, not joined to th
   '    key = Loader.collapse(fn)' \
   -- check_cwd_spelling
 
-# A require is read where the loader found it: reading it from the written name under the working directory, as the
-# declarations pass did when it looked for the files itself, refuses compile_require_up (`sub/a.iyi` is not there from
-# `shared`).
-check_up_entry() {
-  if ! rebuild_mutated_compile; then
-    set_why "the mutated compiler did not build"
-    return 2
-  fi
-  rm -f "$WORK/why"
-  check_up_entry_run && return 0
-  return 1
-}
+# A require is read where the loader found it, under the name it found it by: looking for the written name with `.iyi` added,
+# as the declarations pass did when it looked for the files itself, refuses compile_require_name (`x.cr`, `z/z.cr`).
 mutate_compiler_source "a require is looked for from the unit's normalised path" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    files = record.as(Hash(String, Array(String)))[name]?' \
   $'    probe = normalize_path("#{dir_of(here.as(String))}/#{name}.iyi")\n    files = File.exists?(probe) ? [probe] : nil' \
-  -- check_up_entry
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
 
 # A glob asks the file system for its directory as written (compile_require_glob_dotdot): collapsing it first builds the
 # program.

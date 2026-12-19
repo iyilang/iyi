@@ -5260,6 +5260,9 @@ done
 macro_run_cache() {
   local tool="$1" kind d="$WORK/mrc" dn="$WORK_NATIVE/mrc" sep=: step got want rc=0 steps="1 2 3 4" expect="B A A C "
   [ "$HOST_OS" = windows ] && sep=';' steps="1 2" expect="B A "
+  # The program is run here, so it is built for this host's own target (the default target is darwin's).
+  local own_target=()
+  [ -n "$OWN_TARGET" ] && own_target=(--target "$OWN_TARGET")
   rm -rf "$d"; mkdir -p "$d/A" "$d/B" "$d/other/A" "$d/app"
   printf 'module sel\n\npub def pick : String\n  "B"\nend\n' > "$d/B/sel.iyi"
   printf 'module sel\n\npub def pick : String\n  "C"\nend\n' > "$d/other/A/sel.iyi"
@@ -5280,7 +5283,7 @@ macro_run_cache() {
         (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" "$IYI" build -o "$exe" "$dn/app/m.iyi") > "$WORK/mrc_$kind.log" 2>&1 || return 2
       else
         (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" "$tool" "$dn/app/m.iyi" -o "$exe" \
-           ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/mrc_$kind.log" 2>&1 || return 2
+           ${own_target[@]+"${own_target[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/mrc_$kind.log" 2>&1 || return 2
       fi
       answers="$answers$("$WORK/mrc_$kind$EXE" 2>&1 | tr -d '\r\n') "
     done

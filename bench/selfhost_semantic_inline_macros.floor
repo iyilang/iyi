@@ -303,7 +303,7 @@ src/iyi/io.iyi 46
 src/iyi/io.iyi@windows 49
 src/iyi/macros.iyi 1
 src/iyi/number.iyi 50
-src/iyi/object.iyi 26
+src/iyi/object.iyi 28
 src/iyi/prelude.iyi 757
 src/iyi/prelude.iyi@darwin 770
 src/iyi/prelude.iyi@windows 862
@@ -436,7 +436,8 @@ src/std/static_array.iyi 62
 src/std/steppable.iyi 14
 src/std/string_pool.iyi 18
 src/std/string_scanner.iyi 36
-src/std/symbol.iyi 17
+# file shrank: the file holds 15 declarations and every one agrees; this row was 17 while the file held more
+src/std/symbol.iyi 15
 src/std/system.iyi 14
 src/std/system.iyi@linux 17
 src/std/system.iyi@windows 13

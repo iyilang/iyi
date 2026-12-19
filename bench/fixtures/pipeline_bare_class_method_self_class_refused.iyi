@@ -1,0 +1,9 @@
+# A declared `self.class` return of a class method written by a generic class and called through its bare name:
+# hosted refuses it ("method Box(T).of must return Box(T).class but it is returning Box(T).class").
+class Box(T)
+  def self.of(v : T) : self.class
+    self
+  end
+end
+
+puts Box.of(1)

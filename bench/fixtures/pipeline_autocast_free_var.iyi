@@ -1,0 +1,57 @@
+# A free variable written bare on several parameters (`a : T, b : T`) whose arguments are numeric. Hosted binds it to the
+# AutocastType of the first (call.cr lookup_matches with_autocast), which each later argument restricts to its own type:
+# a later argument the first does not fit, and that the first fits, makes the variable its type (`g(4, wide)`,
+# `g(narrow, wide)`: Int64), a later literal that fits the first leaves it (`g(4, 6_i64)`: Int32). Calls with the same
+# argument types and different matched types are different instances (`g(4, wide)` and `g(4, 6_i64)`). Std's
+# `Math.gcd(4, wide)` is the same call.
+def g(a : T, b : T) : T forall T
+  a + b
+end
+
+def g3(a : T, b : T, c : T) : T forall T
+  a
+end
+
+def h(a : T, b : T, x : Array(T)) : T forall T
+  a
+end
+
+wide = 6_i64
+int = 5
+byte = 7_u8
+short = 3_i16
+double = 1.5
+single = 2.5_f32
+
+puts typeof(g(4, wide))
+puts typeof(g(wide, 4))
+puts typeof(g(6_i64, 4))
+puts typeof(g(4, 6_i64))
+puts typeof(g(4, wide))
+puts typeof(g(int, wide))
+puts typeof(g(4, 5))
+puts typeof(g(4, double))
+puts typeof(g(double, 4))
+puts typeof(g(byte, int))
+puts typeof(g(int, byte))
+puts typeof(g(int, 5_i64))
+puts typeof(g(300, byte))
+puts typeof(g(single, double))
+puts typeof(g(double, single))
+puts typeof(g(wide, int))
+puts g(4, wide)
+puts g(int, wide)
+puts g(wide, 4)
+puts g(4, 6_i64)
+puts g(byte, int)
+puts g(single, double)
+
+puts typeof(g3(4, wide, 5))
+puts typeof(g3(int, byte, short))
+puts typeof(g3(byte, short, int))
+puts typeof(g3(4, 5, wide))
+puts typeof(g3(wide, 5, 6))
+puts typeof(h(4, wide, [1_i64]))
+puts typeof(h(int, 5, [1]))
+puts g3(4, wide, 5)
+puts h(4, wide, [1_i64])

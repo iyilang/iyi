@@ -1,0 +1,15 @@
+# A relative `require` ending with `/*` or `/**` loads the directory's `.cr` files, sorted by name (hosted
+# IyiPath#find, iyi_path.cr), and with `**` the files of each subdirectory after them, the subdirectories sorted and
+# walked the same way. A `.iyi` file is no match, a file already loaded is not loaded again, and a directory with no `.cr`
+# file loads nothing (bench/selfhost_compile_exercise.sh): m, a, d (a's own require, before b), b, n for `/*`, q, r, z,
+# k for `/**` (s's files, then its subdirectory t's, then u's), Z: madbnqrzkZ.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(109)
+require "./compile_require_glob/*"
+require "./compile_require_glob/none/*"
+LibC.putchar(110)
+require "./compile_require_glob/**"
+LibC.putchar(90)

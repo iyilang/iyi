@@ -1,0 +1,11 @@
+module pipeline_macro_annotation_pub
+
+# An annotation a module writes `pub` is imported by name like any other pub type (hosted visit(AnnotationDef) takes
+# part in the module's exports); the port refused it with "does not export".
+import pipeline_macro_annotation_pub/tags::{Shown}
+
+@[Shown]
+class Marked
+end
+
+puts({{ Marked.annotation(Shown) ? "marked" : "plain" }})

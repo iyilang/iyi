@@ -1,0 +1,25 @@
+# An instance variable assigned only the result of a class method of a generic class, called through its bare name: no
+# guess reads it (the generic is unbound), hosted refuses "can't infer the type of instance variable '@b' of K". The
+# port types the call (pipeline_generic_class_method) and refuses the variable by name.
+class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def self.of(v : T)
+    new(v)
+  end
+end
+
+class K
+  def initialize
+    @b = Box.of(1)
+  end
+
+  def b
+    @b.v
+  end
+end
+
+puts K.new.b

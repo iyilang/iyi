@@ -4,7 +4,7 @@
 # Raise with SELFHOST_STD_PROGRAMS_RAISE=1 bash bench/selfhost_std_programs_exercise.sh; a passes row never falls.
 bench/std_acme_exercise.iyi	passes
 bench/std_aead_exercise.iyi	passes
-bench/std_annotations_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'TypeNode#annotation' is not ported
+bench/std_annotations_exercise.iyi	passes
 bench/std_asn1_exercise.iyi	passes
 bench/std_atomic_exercise.iyi	passes
 bench/std_autocert_exercise.iyi	passes
@@ -25,7 +25,7 @@ bench/std_curve25519_exercise.iyi	passes
 bench/std_deque_exercise.iyi	passes
 bench/std_digest_exercise.iyi	passes
 bench/std_dir_exercise.iyi	passes
-bench/std_dns_exercise.iyi	refused	iyi: panic: lower: visit(assign (Cancelled | Std::Dns::DnsError | Std::Dns::SvcbAnswer) to Std::Dns::DnsError (union into a non-mixed target, hosted assign_distinct)) (hosted codegen.cr) is not ported yet
+bench/std_dns_exercise.iyi	passes
 bench/std_ecdsa_exercise.iyi	passes
 bench/std_eiy_exercise.iyi	refused	iyi: panic: macro method 'run' is refused: it runs another program
 bench/std_enum_exercise.iyi	passes
@@ -48,13 +48,13 @@ bench/std_ini_exercise.iyi	passes
 bench/std_int_exercise.iyi	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered in this slice
 bench/std_io_exercise.iyi	passes
 bench/std_iterator_exercise.iyi	passes
-bench/std_json_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union?' is not ported
+bench/std_json_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union_types' is not ported
 bench/std_kernel_exercise.iyi	passes
 bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
 bench/std_log_exercise.iyi	passes
 bench/std_mail_exercise.iyi	passes
-bench/std_math_exercise.iyi	refused	iyi: panic: expected argument #2 to 'Std::Math::Math.gcd' to be Int32, not Int64
+bench/std_math_exercise.iyi	refused	Error: native: *Std::Math::Math::fma<Float64, Float64, Float64>:Float64: intrinsic fma is not lowered in this slice
 bench/std_mime_exercise.iyi	passes
 bench/std_mldsa_exercise.iyi	passes
 bench/std_mlkem1024_exercise.iyi	passes
@@ -64,7 +64,7 @@ bench/std_named_tuple_exercise.iyi	passes
 bench/std_netip_exercise.iyi	passes
 bench/std_number_exercise.iyi	passes
 bench/std_number_format_exercise.iyi	passes
-bench/std_observe_exercise.iyi	refused	iyi: panic: lower: @[ThreadLocal] on class variable @@thread_depth: the body pass does not flag an untyped declaration (main_visitor.iyi replace_class_var), so its global would not be thread-local (hosted class_var.cr declare_thread_local)
+bench/std_observe_exercise.iyi	passes
 bench/std_ocsp_exercise.iyi	passes
 bench/std_option_parser_exercise.iyi	passes
 bench/std_otp_exercise.iyi	passes
@@ -76,7 +76,7 @@ bench/std_path_exercise.iyi	passes
 bench/std_png_exercise.iyi	passes	without generated image fixtures
 bench/std_process_exercise.iyi	passes
 bench/std_random_exercise.iyi	passes
-bench/std_reference_storage_exercise.iyi	refused	iyi: panic: not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)
+bench/std_reference_storage_exercise.iyi	refused	iyi: panic: can't infer the type of instance variable '@type_id' of Std::ReferenceStorage::ReferenceStorage(Bench::StdReferenceStorageExercise::Point)
 bench/std_regex_exercise.iyi	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi	passes
 bench/std_rsa_exercise.iyi	passes
@@ -86,10 +86,10 @@ bench/std_set_exercise.iyi	passes
 bench/std_shared_proc_exercise.iyi	passes
 bench/std_shlex_exercise.iyi	passes	without the generated shell splitting corpus
 bench/std_signal_exercise.iyi	passes	without the external signal process
-bench/std_slice_exercise.iyi	refused	iyi: panic: no overload matches 'Std::Slice::Slice.new' with types Int32, Int32
+bench/std_slice_exercise.iyi	passes
 bench/std_smtp_exercise.iyi	passes
 bench/std_sse_exercise.iyi	passes
-bench/std_static_array_exercise.iyi	refused	iyi: panic: not ported: a free variable for the size of StaticArray (hosted binds M to a number)
+bench/std_static_array_exercise.iyi	passes
 bench/std_steppable_exercise.iyi	passes
 bench/std_string_scanner_exercise.iyi	passes
 bench/std_symbol_exercise.iyi	passes
@@ -101,8 +101,8 @@ bench/std_text_exercise.iyi	passes
 bench/std_text_scale_exercise.iyi	passes
 bench/std_time_exercise.iyi	passes
 bench/std_tls_exercise.iyi	passes
-bench/std_toml_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#<<' is not ported
-bench/std_tuple_exercise.iyi	refused	iyi: panic: named type arguments are not typed yet
+bench/std_toml_exercise.iyi	passes
+bench/std_tuple_exercise.iyi	passes
 bench/std_udp_exercise.iyi	passes
 bench/std_unicode_exercise.iyi	passes
 bench/std_unit_exercise.iyi	passes
@@ -114,12 +114,12 @@ bench/std_websocket_exercise.iyi	passes
 bench/std_x509_exercise.iyi	passes
 bench/std_xml_exercise.iyi	passes
 bench/std_xz_exercise.iyi	passes	without generated compression fixtures
-bench/std_yaml_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#<<' is not ported
+bench/std_yaml_exercise.iyi	passes
 bench/std_zip_exercise.iyi	passes	without generated archive fixtures
 bench/std_zstd_exercise.iyi	passes	without generated compression fixtures
 bench/std_acme_exercise.iyi@linux-x86_64	passes
 bench/std_aead_exercise.iyi@linux-x86_64	passes
-bench/std_annotations_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#annotation' is not ported
+bench/std_annotations_exercise.iyi@linux-x86_64	passes
 bench/std_asn1_exercise.iyi@linux-x86_64	passes
 bench/std_atomic_exercise.iyi@linux-x86_64	passes
 bench/std_autocert_exercise.iyi@linux-x86_64	passes
@@ -140,7 +140,7 @@ bench/std_curve25519_exercise.iyi@linux-x86_64	passes
 bench/std_deque_exercise.iyi@linux-x86_64	passes
 bench/std_digest_exercise.iyi@linux-x86_64	passes
 bench/std_dir_exercise.iyi@linux-x86_64	passes
-bench/std_dns_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: visit(assign (Cancelled | Std::Dns::DnsError | Std::Dns::SvcbAnswer) to Std::Dns::DnsError (union into a non-mixed target, hosted assign_distinct)) (hosted codegen.cr) is not ported yet
+bench/std_dns_exercise.iyi@linux-x86_64	passes
 bench/std_ecdsa_exercise.iyi@linux-x86_64	passes
 bench/std_eiy_exercise.iyi@linux-x86_64	refused	iyi: panic: macro method 'run' is refused: it runs another program
 bench/std_enum_exercise.iyi@linux-x86_64	passes
@@ -163,13 +163,13 @@ bench/std_ini_exercise.iyi@linux-x86_64	passes
 bench/std_int_exercise.iyi@linux-x86_64	passes
 bench/std_io_exercise.iyi@linux-x86_64	passes
 bench/std_iterator_exercise.iyi@linux-x86_64	passes
-bench/std_json_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union?' is not ported
+bench/std_json_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union_types' is not ported
 bench/std_kernel_exercise.iyi@linux-x86_64	passes
 bench/std_lazy_exercise.iyi@linux-x86_64	passes
 bench/std_levenshtein_exercise.iyi@linux-x86_64	passes
 bench/std_log_exercise.iyi@linux-x86_64	passes
 bench/std_mail_exercise.iyi@linux-x86_64	passes
-bench/std_math_exercise.iyi@linux-x86_64	refused	iyi: panic: expected argument #2 to 'Std::Math::Math.gcd' to be Int32, not Int64
+bench/std_math_exercise.iyi@linux-x86_64	passes	without the generated math oracle and inputs
 bench/std_mime_exercise.iyi@linux-x86_64	passes
 bench/std_mldsa_exercise.iyi@linux-x86_64	passes
 bench/std_mlkem1024_exercise.iyi@linux-x86_64	passes
@@ -179,7 +179,7 @@ bench/std_named_tuple_exercise.iyi@linux-x86_64	passes
 bench/std_netip_exercise.iyi@linux-x86_64	passes
 bench/std_number_exercise.iyi@linux-x86_64	passes
 bench/std_number_format_exercise.iyi@linux-x86_64	passes
-bench/std_observe_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: @[ThreadLocal] on class variable @@thread_depth: the body pass does not flag an untyped declaration (main_visitor.iyi replace_class_var), so its global would not be thread-local (hosted class_var.cr declare_thread_local)
+bench/std_observe_exercise.iyi@linux-x86_64	passes
 bench/std_ocsp_exercise.iyi@linux-x86_64	passes
 bench/std_option_parser_exercise.iyi@linux-x86_64	passes
 bench/std_otp_exercise.iyi@linux-x86_64	passes
@@ -191,7 +191,7 @@ bench/std_path_exercise.iyi@linux-x86_64	passes
 bench/std_png_exercise.iyi@linux-x86_64	passes	without generated image fixtures
 bench/std_process_exercise.iyi@linux-x86_64	passes
 bench/std_random_exercise.iyi@linux-x86_64	passes
-bench/std_reference_storage_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)
+bench/std_reference_storage_exercise.iyi@linux-x86_64	refused	iyi: panic: can't infer the type of instance variable '@type_id' of Std::ReferenceStorage::ReferenceStorage(Bench::StdReferenceStorageExercise::Point)
 bench/std_regex_exercise.iyi@linux-x86_64	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi@linux-x86_64	passes
 bench/std_rsa_exercise.iyi@linux-x86_64	passes
@@ -201,10 +201,10 @@ bench/std_set_exercise.iyi@linux-x86_64	passes
 bench/std_shared_proc_exercise.iyi@linux-x86_64	passes
 bench/std_shlex_exercise.iyi@linux-x86_64	passes	without the generated shell splitting corpus
 bench/std_signal_exercise.iyi@linux-x86_64	passes	without the external signal process
-bench/std_slice_exercise.iyi@linux-x86_64	refused	iyi: panic: no overload matches 'Std::Slice::Slice.new' with types Int32, Int32
+bench/std_slice_exercise.iyi@linux-x86_64	passes
 bench/std_smtp_exercise.iyi@linux-x86_64	passes
 bench/std_sse_exercise.iyi@linux-x86_64	passes
-bench/std_static_array_exercise.iyi@linux-x86_64	refused	iyi: panic: not ported: a free variable for the size of StaticArray (hosted binds M to a number)
+bench/std_static_array_exercise.iyi@linux-x86_64	passes
 bench/std_steppable_exercise.iyi@linux-x86_64	passes
 bench/std_string_scanner_exercise.iyi@linux-x86_64	passes
 bench/std_symbol_exercise.iyi@linux-x86_64	passes
@@ -216,8 +216,8 @@ bench/std_text_exercise.iyi@linux-x86_64	passes
 bench/std_text_scale_exercise.iyi@linux-x86_64	passes
 bench/std_time_exercise.iyi@linux-x86_64	passes
 bench/std_tls_exercise.iyi@linux-x86_64	passes
-bench/std_toml_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#<<' is not ported
-bench/std_tuple_exercise.iyi@linux-x86_64	refused	iyi: panic: named type arguments are not typed yet
+bench/std_toml_exercise.iyi@linux-x86_64	passes
+bench/std_tuple_exercise.iyi@linux-x86_64	passes
 bench/std_udp_exercise.iyi@linux-x86_64	passes
 bench/std_unicode_exercise.iyi@linux-x86_64	passes
 bench/std_unit_exercise.iyi@linux-x86_64	passes
@@ -229,12 +229,12 @@ bench/std_websocket_exercise.iyi@linux-x86_64	passes
 bench/std_x509_exercise.iyi@linux-x86_64	passes
 bench/std_xml_exercise.iyi@linux-x86_64	passes
 bench/std_xz_exercise.iyi@linux-x86_64	passes	without generated compression fixtures
-bench/std_yaml_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#<<' is not ported
+bench/std_yaml_exercise.iyi@linux-x86_64	passes
 bench/std_zip_exercise.iyi@linux-x86_64	passes	without generated archive fixtures
 bench/std_zstd_exercise.iyi@linux-x86_64	passes	without generated compression fixtures
 bench/std_acme_exercise.iyi@windows-x86_64	passes
 bench/std_aead_exercise.iyi@windows-x86_64	passes
-bench/std_annotations_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#annotation' is not ported
+bench/std_annotations_exercise.iyi@windows-x86_64	passes
 bench/std_asn1_exercise.iyi@windows-x86_64	passes
 bench/std_atomic_exercise.iyi@windows-x86_64	passes
 bench/std_autocert_exercise.iyi@windows-x86_64	passes
@@ -255,7 +255,7 @@ bench/std_curve25519_exercise.iyi@windows-x86_64	passes
 bench/std_deque_exercise.iyi@windows-x86_64	passes
 bench/std_digest_exercise.iyi@windows-x86_64	passes
 bench/std_dir_exercise.iyi@windows-x86_64	passes
-bench/std_dns_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: visit(assign (Cancelled | Std::Dns::DnsError | Std::Dns::SvcbAnswer) to Std::Dns::DnsError (union into a non-mixed target, hosted assign_distinct)) (hosted codegen.cr) is not ported yet
+bench/std_dns_exercise.iyi@windows-x86_64	passes
 bench/std_ecdsa_exercise.iyi@windows-x86_64	passes
 bench/std_eiy_exercise.iyi@windows-x86_64	refused	iyi: panic: macro method 'run' is refused: it runs another program
 bench/std_enum_exercise.iyi@windows-x86_64	passes
@@ -278,13 +278,13 @@ bench/std_ini_exercise.iyi@windows-x86_64	passes
 bench/std_int_exercise.iyi@windows-x86_64	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered for x86_64
 bench/std_io_exercise.iyi@windows-x86_64	passes
 bench/std_iterator_exercise.iyi@windows-x86_64	passes
-bench/std_json_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union?' is not ported
+bench/std_json_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union_types' is not ported
 bench/std_kernel_exercise.iyi@windows-x86_64	passes
 bench/std_lazy_exercise.iyi@windows-x86_64	passes
 bench/std_levenshtein_exercise.iyi@windows-x86_64	passes
 bench/std_log_exercise.iyi@windows-x86_64	passes
 bench/std_mail_exercise.iyi@windows-x86_64	passes
-bench/std_math_exercise.iyi@windows-x86_64	refused	iyi: panic: expected argument #2 to 'Std::Math::Math.gcd' to be Int32, not Int64
+bench/std_math_exercise.iyi@windows-x86_64	passes	without the generated math oracle and inputs
 bench/std_mime_exercise.iyi@windows-x86_64	passes
 bench/std_mldsa_exercise.iyi@windows-x86_64	passes
 bench/std_mlkem1024_exercise.iyi@windows-x86_64	passes
@@ -294,7 +294,7 @@ bench/std_named_tuple_exercise.iyi@windows-x86_64	passes
 bench/std_netip_exercise.iyi@windows-x86_64	passes
 bench/std_number_exercise.iyi@windows-x86_64	passes
 bench/std_number_format_exercise.iyi@windows-x86_64	passes
-bench/std_observe_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: @[ThreadLocal] on class variable @@thread_depth: the body pass does not flag an untyped declaration (main_visitor.iyi replace_class_var), so its global would not be thread-local (hosted class_var.cr declare_thread_local)
+bench/std_observe_exercise.iyi@windows-x86_64	passes
 bench/std_ocsp_exercise.iyi@windows-x86_64	passes
 bench/std_option_parser_exercise.iyi@windows-x86_64	passes
 bench/std_otp_exercise.iyi@windows-x86_64	passes
@@ -306,7 +306,7 @@ bench/std_path_exercise.iyi@windows-x86_64	passes
 bench/std_png_exercise.iyi@windows-x86_64	passes	without generated image fixtures
 bench/std_process_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: a call to the def stdout inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)
 bench/std_random_exercise.iyi@windows-x86_64	passes
-bench/std_reference_storage_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: the pre_initialize primitive (hosted main_visitor.cr visit_pre_initialize, codegen/primitives.cr codegen_primitive_pre_initialize)
+bench/std_reference_storage_exercise.iyi@windows-x86_64	refused	iyi: panic: can't infer the type of instance variable '@type_id' of Std::ReferenceStorage::ReferenceStorage(Bench::StdReferenceStorageExercise::Point)
 bench/std_regex_exercise.iyi@windows-x86_64	passes	without generated regular expression corpora
 bench/std_router_exercise.iyi@windows-x86_64	passes
 bench/std_rsa_exercise.iyi@windows-x86_64	passes
@@ -316,10 +316,10 @@ bench/std_set_exercise.iyi@windows-x86_64	passes
 bench/std_shared_proc_exercise.iyi@windows-x86_64	passes
 bench/std_shlex_exercise.iyi@windows-x86_64	passes	without the generated shell splitting corpus
 bench/std_signal_exercise.iyi@windows-x86_64	refused	Error: link: undefined symbol FreeConsole, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
-bench/std_slice_exercise.iyi@windows-x86_64	refused	iyi: panic: no overload matches 'Std::Slice::Slice.new' with types Int32, Int32
+bench/std_slice_exercise.iyi@windows-x86_64	passes
 bench/std_smtp_exercise.iyi@windows-x86_64	passes
 bench/std_sse_exercise.iyi@windows-x86_64	passes
-bench/std_static_array_exercise.iyi@windows-x86_64	refused	iyi: panic: not ported: a free variable for the size of StaticArray (hosted binds M to a number)
+bench/std_static_array_exercise.iyi@windows-x86_64	passes
 bench/std_steppable_exercise.iyi@windows-x86_64	passes
 bench/std_string_scanner_exercise.iyi@windows-x86_64	passes
 bench/std_symbol_exercise.iyi@windows-x86_64	passes
@@ -331,8 +331,8 @@ bench/std_text_exercise.iyi@windows-x86_64	passes
 bench/std_text_scale_exercise.iyi@windows-x86_64	passes
 bench/std_time_exercise.iyi@windows-x86_64	passes
 bench/std_tls_exercise.iyi@windows-x86_64	passes
-bench/std_toml_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#<<' is not ported
-bench/std_tuple_exercise.iyi@windows-x86_64	refused	iyi: panic: named type arguments are not typed yet
+bench/std_toml_exercise.iyi@windows-x86_64	passes
+bench/std_tuple_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: a block its def never yields to, on an MSVC target, whose calls the hosted cleanup walks before the def's body (cleanup_transformer.cr:656-660) and whose @[Raises] marks (an invoke or a call in an MSVC handler's body, hosted call.cr:651) reach its caller in an order this lowering does not follow
 bench/std_udp_exercise.iyi@windows-x86_64	passes
 bench/std_unicode_exercise.iyi@windows-x86_64	passes
 bench/std_unit_exercise.iyi@windows-x86_64	passes
@@ -344,6 +344,6 @@ bench/std_websocket_exercise.iyi@windows-x86_64	passes
 bench/std_x509_exercise.iyi@windows-x86_64	passes
 bench/std_xml_exercise.iyi@windows-x86_64	passes
 bench/std_xz_exercise.iyi@windows-x86_64	passes	without generated compression fixtures
-bench/std_yaml_exercise.iyi@windows-x86_64	refused	iyi: panic: macro control expansion: macro method 'ArrayLiteral#<<' is not ported
+bench/std_yaml_exercise.iyi@windows-x86_64	passes
 bench/std_zip_exercise.iyi@windows-x86_64	passes	without generated archive fixtures
 bench/std_zstd_exercise.iyi@windows-x86_64	passes	without generated compression fixtures

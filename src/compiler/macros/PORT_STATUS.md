@@ -303,7 +303,7 @@ Annotation and Macro accessors (`args`, `name`, `type`, `var`, `exp`,
   hosted compiler reads when it is built. The gate checks the host triple with
   `--host-target`.
 - A macro's strings and symbols are quoted by the macro engine itself
-  (`MacroMethods.string_text`, `symbol_text`), as the hosted compiler quotes them.
+  (`String#inspect`, `MacroMethods.symbol_text`), as the hosted compiler quotes them.
   The shared printer in `src/compiler/syntax/ast.iyi` is outside this slice and still
   prints symbols bare elsewhere.
 - Not started: the TypeNode model (increment 5) and the macro hooks `inherited`,

@@ -1,0 +1,16 @@
+# Two parameters writing one free size (`a : StaticArray(T, N), b : StaticArray(T, N)`) match arrays of one size only: for
+# arrays of 2 and 3 the call takes the other overload (hosted restrict binds N to the first size and the second must equal
+# it). Hosted prints `same`, `different`, `different`.
+import std/static_array
+
+def pair(a : StaticArray(T, N), b : StaticArray(T, N)) : String forall T, N
+  "same"
+end
+
+def pair(a, b) : String
+  "different"
+end
+
+puts pair(StaticArray(Int32, 2).new(1), StaticArray(Int32, 2).new(2))
+puts pair(StaticArray(Int32, 2).new(1), StaticArray(Int32, 3).new(2))
+puts pair(StaticArray(Int32, 2).new(1), StaticArray(String, 2).new("a"))

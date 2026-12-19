@@ -1,0 +1,15 @@
+# A type's defs written after a top-level `{{ }}` are not there for hosted (it prints [a]); the port expands the site
+# after the whole file is declared, so `methods` is refused by name when a def comes later.
+class Kay
+  def a : Int32
+    1
+  end
+end
+
+puts({{ Kay.methods.map(&.name).stringify }})
+
+class Kay
+  def b : Int32
+    2
+  end
+end

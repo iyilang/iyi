@@ -68,10 +68,14 @@ impl BranchPhi for NoReturnPhi
 end
 
 # The hosted `alloca_non_closured_vars` for one variable: an alloca named by the variable, in the
-# function's alloca block, and the variable in the table. A void or NoReturn variable has no alloca in
-# the hosted code, and is refused here until a caller needs it.
+# function's alloca block, and the variable in the table. A NoReturn variable has no alloca and no entry (hosted
+# `# No alloca for NoReturn`; its reads and the yields that would assign it are unreachable). A void variable has
+# none in the hosted code either, and is refused here until a caller needs it.
 pub def alloca_local(low : Lowerer, vars : Hash(String, LowerVar), name : String, t : Type) : Nil
-  if t.is_a?(VoidType) || t.is_a?(NoReturnType)
+  if t.is_a?(NoReturnType)
+    return
+  end
+  if t.is_a?(VoidType)
     pending_visit_node("a #{t.full_name} local #{name} (hosted alloca_non_closured_vars, no alloca)")
   end
   pointer = low.alloca(low.typer.llvm_type(t), name)
@@ -163,10 +167,17 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
       pending_visit_node("a splat in a yield (hosted codegen.cr: visit(Yield), tuple expansion)")
     end
     visit_node(low, exp)
+    t = low.analysed.type_of?(exp)
+    # Hosted cleanup_transformer.cr:2458-2475: a yield with a NoReturn (or untyped) expression never happens; it is the
+    # expressions up to that one. Its block parameters have no variable (alloca_non_closured_vars, no alloca for NoReturn).
+    if t.nil? || t.as(Type).is_a?(NoReturnType)
+      low.needs_value = wants
+      low.builder.unreachable unless block_ended?(low)
+      low.last = llvm_nil(low)
+      return
+    end
     v = low.last
     raise "BUG: a yield's expression left no value (hosted codegen.cr: visit(Yield))" if v.nil?
-    t = low.analysed.type_of?(exp)
-    raise "BUG: the analysed program has no type for a yield's expression (hosted codegen.cr: visit(Yield))" if t.nil?
     exp_values << v.as(Value)
     exp_types << t.as(Type)
   end

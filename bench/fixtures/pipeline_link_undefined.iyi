@@ -1,0 +1,11 @@
+# A call to a C function no library defines: the program links with libc through cc, and the link fails. The port's
+# refusal names that C name as the one beyond the C subset (bench/selfhost_pipeline_exercise.sh, the link refusal
+# check); hosted fails at its own link too.
+@[Unsafe("a C function that does not exist, to see how a failed libc link is reported")]
+lib LibNoSuch
+  fun iyi_no_such_c_function : Int32
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  LibNoSuch.iyi_no_such_c_function
+end

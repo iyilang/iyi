@@ -568,8 +568,8 @@ PY
     # contains the bare 4-space text and comes first in the file.
     prove_mutation "top-level macro ignores build defines" \
       "$REPO/src/compiler/semantic/top_level.iyi" \
-      $'    engine = MacroEngine.new(@program.normalizer.macro_flags)\n    expanded_ast = engine.expand(' \
-      $'    engine = MacroEngine.new\n    expanded_ast = engine.expand(' \
+      $'    engine = MacroEngine.new(@program.normalizer.macro_flags)\n    expanded_ast = engine.expand_or_failure(' \
+      $'    engine = MacroEngine.new\n    expanded_ast = engine.expand_or_failure(' \
       "DEFINE PARITY DIFFERENCE" -- check_flag_site_mutation top || status=1
   else
     echo "  flag mutation proofs not run: a baseline disagrees with the oracle"

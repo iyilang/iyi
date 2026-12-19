@@ -45,12 +45,27 @@ pub class StringBuilder
   # macro_expansion_pragmas): each node with a place in a source file marks the byte its text starts at.
   @marks : Array(LocMark)?
   property recording : Bool
+  # Hosted ToSVisitor @indent: the depth of the block, proc literal or parenthesized sequence being written.
+  property indent : Int32
 
   def initialize
     @parts = [] of String
     @size = 0
     @marks = nil
     @recording = false
+    @indent = 0
+  end
+
+  def newline : Nil
+    self << "\n"
+  end
+
+  def append_indent : Nil
+    n = @indent
+    while n > 0
+      self << "  "
+      n = n - 1
+    end
   end
 
   def <<(str : String) : self
@@ -713,7 +728,7 @@ pub class CharLiteral < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    sb << "'" << @value << "'"
+    sb << @value.inspect
   end
 end
 
@@ -785,18 +800,40 @@ pub class StringInterpolation < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    # Hosted visit_interpolation: runs of string pieces are joined and then escaped as one, so a `#` at the end of
+    # one piece and a `{` at the start of the next are escaped as `\#{`, as inspect_unquoted does.
     sb << '"'
-    @expressions.each do |e|
+    i = 0
+    while i < @expressions.size
+      e = @expressions[i]
       if e.is_a?(StringLiteral)
-        quoted = e.value.inspect
+        text = e.value
+        while i + 1 < @expressions.size && (next_piece = @expressions[i + 1]).is_a?(StringLiteral)
+          text = text + next_piece.value
+          i += 1
+        end
+        quoted = text.inspect
         sb << quoted[1, quoted.bytesize - 2]
       else
         sb << '#' << '{'
-        e.to_s(sb)
+        print_interpolated(e, sb)
         sb << "}"
       end
+      i += 1
     end
     sb << '"'
+  end
+end
+
+# Hosted visit_interpolation: a lowering can leave several statements where one was written, and an interpolation
+# reads one expression, so they are written in parentheses.
+def print_interpolated(exp : ASTNode, sb : StringBuilder) : Nil
+  if exp.is_a?(Expressions) && exp.as(Expressions).keyword != Expressions::Keyword::Paren && exp.as(Expressions).expressions.size > 1
+    sb << "("
+    exp.to_s(sb)
+    sb << ")"
+  else
+    exp.to_s(sb)
   end
 end
 
@@ -1042,6 +1079,11 @@ pub class NamedTupleLiteral < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    # Hosted's printer writes an empty named tuple literal as a call (ToSVisitor visit(NamedTupleLiteral)).
+    if @entries.empty?
+      sb << "::NamedTuple.new"
+      return
+    end
     sb << "{"
     i = 0
     while i < @entries.size
@@ -1162,7 +1204,7 @@ pub class RegexLiteral < ASTNode
             append_regex_source(text, sb)
           else
             sb << '#' << '{'
-            piece.to_s(sb)
+            print_interpolated(piece, sb)
             sb << "}"
           end
           i += 1
@@ -1932,37 +1974,79 @@ pub class Expressions < ASTNode
     h
   end
 
+  # Hosted to_s.cr visit(Expressions): each statement on its own line at the current indent; a parenthesized
+  # sequence that starts on a later line than its `(` is written on lines of its own.
   def to_s_text(sb : StringBuilder) : Nil
-    case @keyword
-    when Keyword::Paren
-      sb << "("
-      i = 0
-      while i < @expressions.size
-        sb << "; " if i > 0
-        @expressions[i].to_s(sb)
-        i = i + 1
+    paren = @keyword == Keyword::Paren
+    is_multiline = false
+    if paren
+      loc = location
+      if loc && @expressions.size > 0
+        first_loc = @expressions[0].location
+        if first_loc && first_loc.line_number > loc.line_number
+          is_multiline = true
+          sb.append_indent
+        end
       end
-      sb << ")"
-    when Keyword::Begin
-      sb << "begin
-"
-      @expressions.each do |e|
-        sb << "  "
-        e.to_s(sb)
-        sb << "
-"
+    elsif @keyword == Keyword::Begin
+      sb << "begin"
+      sb.indent = sb.indent + 1
+      sb.newline
+    end
+    sb << "(" if paren
+    if is_multiline
+      sb.newline
+      sb.indent = sb.indent + 1
+      sb.append_indent
+    end
+    last_node : ASTNode? = nil
+    i = 0
+    while i < @expressions.size
+      exp = @expressions[i]
+      unless exp.nop?
+        prev = last_node || exp
+        write_extra_newlines(prev.end_location, exp.location, sb)
+        sb.append_indent unless paren && i == 0
+        exp.to_s(sb)
+        sb.newline unless paren && i == @expressions.size - 1
+        last_node = exp
       end
+      i = i + 1
+    end
+    if is_multiline
+      sb.newline
+      sb.indent = sb.indent - 1
+      sb.append_indent
+    end
+    sb << ")" if paren
+    if @keyword == Keyword::Begin
+      sb.indent = sb.indent - 1
+      sb.append_indent
       sb << "end"
-    else
-      i = 0
-      while i < @expressions.size
-        sb << "
-" if i > 0
-        @expressions[i].to_s(sb)
-        i = i + 1
-      end
     end
   end
+end
+
+# Hosted write_extra_newlines: the blank lines the source had between two nodes.
+def write_extra_newlines(first : Location?, second : Location?, sb : StringBuilder) : Nil
+  if first && second
+    n = (second.line_number - 1) - first.line_number
+    while n > 0
+      sb.newline
+      n = n - 1
+    end
+  end
+end
+
+# Hosted accept_with_indent: a body one level deeper, its statements each on their own line.
+def print_with_indent(node : ASTNode, sb : StringBuilder) : Nil
+  return if node.is_a?(Nop)
+  statements = node.is_a?(Expressions) && node.as(Expressions).keyword == Expressions::Keyword::None
+  sb.indent = sb.indent + 1
+  sb.append_indent unless statements
+  node.to_s(sb)
+  sb.indent = sb.indent - 1
+  sb.newline unless statements
 end
 
 pub class If < ASTNode
@@ -2025,19 +2109,30 @@ pub class If < ASTNode
       sb << " : "
       @else.to_s(sb)
     else
-      sb << "if "
-      @cond.to_s(sb)
-      sb << "
-  "
-      @then.to_s(sb)
-      unless @else.is_a?(Nop)
-        sb << "
-else
-  "
-        @else.to_s(sb)
+      # Hosted visit(If): the branches one level deeper, an `else` holding only an `if` written as `elsif`.
+      node = self
+      else_node = @else
+      while true
+        sb << "if "
+        node.cond.to_s(sb)
+        sb.newline
+        print_with_indent(node.then, sb)
+        sb.append_indent
+        else_node = node.else
+        if else_node.is_a?(If) && !else_node.as(If).ternary
+          sb << "els"
+          node = else_node.as(If)
+        else
+          break
+        end
       end
-      sb << "
-end"
+      unless else_node.is_a?(Nop)
+        sb << "else"
+        sb.newline
+        print_with_indent(else_node, sb)
+        sb.append_indent
+      end
+      sb << "end"
     end
   end
 end
@@ -2081,17 +2176,16 @@ pub class Unless < ASTNode
   def to_s_text(sb : StringBuilder) : Nil
     sb << "unless "
     @cond.to_s(sb)
-    sb << "
-  "
-    @then.to_s(sb)
+    sb.newline
+    print_with_indent(@then, sb)
     unless @else.is_a?(Nop)
-      sb << "
-else
-  "
-      @else.to_s(sb)
+      sb.append_indent
+      sb << "else"
+      sb.newline
+      print_with_indent(@else, sb)
     end
-    sb << "
-end"
+    sb.append_indent
+    sb << "end"
   end
 end
 
@@ -2134,11 +2228,10 @@ pub class While < ASTNode
   def to_s_text(sb : StringBuilder) : Nil
     sb << "while "
     @cond.to_s(sb)
-    sb << "
-  "
-    @body.to_s(sb)
-    sb << "
-end"
+    sb.newline
+    print_with_indent(@body, sb)
+    sb.append_indent
+    sb << "end"
   end
 end
 
@@ -2181,11 +2274,10 @@ pub class Until < ASTNode
   def to_s_text(sb : StringBuilder) : Nil
     sb << "until "
     @cond.to_s(sb)
-    sb << "
-  "
-    @body.to_s(sb)
-    sb << "
-end"
+    sb.newline
+    print_with_indent(@body, sb)
+    sb.append_indent
+    sb << "end"
   end
 end
 
@@ -2527,12 +2619,20 @@ end
 pub class Assign < ASTNode
   property target : ASTNode
   property value : ASTNode
+  # The restriction of the parameter a default expansion assigns (hosted AssignWithRestriction, default_arguments.cr
+  # 190-194): the value is checked against it, and a number literal that does not fit takes its type. Set only on
+  # the assignments the default expansion makes.
+  property restriction : ASTNode? = nil
 
   def initialize(@target : ASTNode, @value : ASTNode)
   end
 
   def clone_without_location : self
-    Assign.new(@target.clone, @value.clone)
+    copy = Assign.new(@target.clone, @value.clone)
+    if written = @restriction
+      copy.restriction = written.clone
+    end
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -2707,8 +2807,9 @@ pub class Not < UnaryExpression
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    sb << "." if @exp.is_a?(ImplicitObj)
     sb << "!"
-    @exp.to_s(sb)
+    print_in_parenthesis(need_parens?(@exp), @exp, sb)
   end
 end
 
@@ -3219,24 +3320,84 @@ pub class Block < ASTNode
       end
       sb << "|"
     end
-    sb << "
-  "
-    @body.to_s(sb)
-    sb << "
-end"
+    # Hosted to_s.cr visit(Block): a block whose body ends on the line it starts on is written on one line.
+    body_end = @body.end_location
+    start = location
+    single_line = false
+    if start && body_end
+      single_line = body_end.line_number == start.line_number
+    end
+    write_extra_newlines(start, @body.location, sb)
+    if single_line
+      sb << " "
+      @body.to_s(sb)
+      sb << " "
+    else
+      sb.newline
+      print_with_indent(@body, sb)
+      sb.append_indent
+    end
+    sb << "end"
   end
 end
 
+# Hosted ToSVisitor#need_parens: whether `obj` is written in parentheses where it is a receiver or an operand.
+def need_parens?(obj : ASTNode) : Bool
+  if obj.is_a?(Call)
+    call = obj.as(Call)
+    if call.args.size == 0
+      !call_name_ident?(call.name)
+    else
+      !["[]", "[]?", "<", "<=", ">", ">="].includes?(call.name)
+    end
+  elsif obj.is_a?(Not)
+    inner = obj.as(Not).exp
+    if inner.is_a?(Call)
+      inner.as(Call).obj.nil?
+    else
+      true
+    end
+  elsif obj.is_a?(ArrayLiteral)
+    !obj.as(ArrayLiteral).of.nil?
+  elsif obj.is_a?(HashLiteral)
+    !obj.as(HashLiteral).of.nil?
+  else
+    !(obj.is_a?(Var) || obj.is_a?(NilLiteral) || obj.is_a?(BoolLiteral) || obj.is_a?(CharLiteral) || obj.is_a?(NumberLiteral) || obj.is_a?(StringLiteral) || obj.is_a?(StringInterpolation) || obj.is_a?(Path) || obj.is_a?(Generic) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar) || obj.is_a?(Global) || obj.is_a?(ImplicitObj) || obj.is_a?(TupleLiteral) || obj.is_a?(NamedTupleLiteral) || obj.is_a?(IsA))
+  end
+end
+
+# Hosted Lexer.ident?: a name is an identifier when its first character starts one.
+def call_name_ident?(name : String) : Bool
+  return false if name.empty?
+  c = name[0]
+  c.ascii_letter? || c == '_' || c.ord > 0x9F
+end
+
+# Hosted in_parenthesis(need_parens, node): a parenthesized sequence the parser kept prints its statements one
+# after another, and an `Expressions` of one statement prints that statement.
+def print_in_parenthesis(need : Bool, node : ASTNode, sb : StringBuilder) : Nil
+  sb << "(" if need
+  if node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
+    node.as(Expressions).expressions[0].to_s(sb)
+  elsif need && node.is_a?(Expressions) && node.as(Expressions).keyword == Expressions::Keyword::None
+    first = true
+    node.as(Expressions).expressions.each do |exp|
+      next if exp.nop?
+      unless first
+        sb.newline
+        sb.append_indent
+      end
+      first = false
+      exp.to_s(sb)
+    end
+  else
+    node.to_s(sb)
+  end
+  sb << ")" if need
+end
+
 def print_expression_operand(node : ASTNode, sb : StringBuilder) : Nil
-  parens = if node.is_a?(Call)
-             call = node.as(Call)
-             call.args.size > 0 && !["[]", "[]?", "<", "<=", ">", ">="].includes?(call.name)
-           else
-             !(node.is_a?(Var) || node.is_a?(NilLiteral) || node.is_a?(BoolLiteral) || node.is_a?(CharLiteral) || node.is_a?(NumberLiteral) || node.is_a?(StringLiteral) || node.is_a?(StringInterpolation) || node.is_a?(Path) || node.is_a?(Generic) || node.is_a?(InstanceVar) || node.is_a?(ClassVar))
-           end
-  sb << "(" if parens
-  node.to_s(sb)
-  sb << ")" if parens
+  print_in_parenthesis(need_parens?(node), node, sb)
 end
 
 pub class Call < ASTNode
@@ -3375,48 +3536,146 @@ pub class Call < ASTNode
     h
   end
 
+  # Hosted to_s.cr visit_call. A `foo &.bar` block (one argument named __arg…, a body calling a method on it) is
+  # written as `foo(&.bar)`.
   def to_s_text(sb : StringBuilder) : Nil
-    if (o = @obj) && @args.size == 1 && @named_args.nil? && @block_arg.nil? && @block.nil? && ["+", "-", "*", "/", "//", "%", "**", "==", "!=", "<", "<=", ">", ">=", "&", "|", "^", "<<", ">>", "&+", "&-", "&*"].includes?(@name)
-      print_expression_operand(o, sb)
-      sb << " " << @name << " "
-      print_expression_operand(@args[0], sb)
-      return
+    block = @block
+    short_block_call : Call? = nil
+    if b = block
+      if b.args.size == 1 && b.args[0].name.starts_with?("__arg")
+        body = b.body
+        if body.is_a?(Call)
+          inner_obj = body.as(Call).obj
+          if inner_obj.is_a?(Var) && inner_obj.as(Var).name == b.args[0].name
+            short_block_call = body.as(Call)
+            block = nil
+          end
+        end
+      end
     end
-    if o = @obj
-      print_expression_operand(o, sb)
+    obj = @obj
+    need = false
+    if ro = obj
+      need = need_parens?(ro)
+    end
+    is_multiline = false
+    sb << "::" if @global
+    if obj.is_a?(ImplicitObj)
       sb << "."
+      obj = nil
     end
-    sb << @name
-    if @args.size > 0 || @named_args || @block_arg
-      sb << "("
-      i = 0
-      while i < @args.size
-        sb << ", " if i > 0
-        print_dropping_proc_parens(@args[i], sb)
-        i = i + 1
-      end
-      if na = @named_args
-        j = 0
-        while j < na.size
-          sb << ", " if @args.size > 0 || j > 0
-          na[j].to_s(sb)
-          j = j + 1
+    no_extras = @named_args.nil? && @block_arg.nil? && block.nil? && short_block_call.nil?
+    if o = obj
+      if (@name == "[]" || @name == "[]?") && block.nil?
+        print_in_parenthesis(need, o, sb)
+        sb << "["
+        write_args(sb, false)
+        if sbc = short_block_call
+          sb << ", " if @args.size > 0 || @named_args
+          sb << "&."
+          sbc.write_call_ignoring_obj(sb)
         end
-      end
-      if ba = @block_arg
-        has_prev = @args.size > 0
-        if na = @named_args
-          has_prev = true if na.size > 0
+        sb << (@name == "[]" ? "]" : "]?")
+      elsif @name == "[]=" && @args.size > 0 && block.nil?
+        print_in_parenthesis(need, o, sb)
+        sb << "["
+        write_args(sb, true)
+        if sbc = short_block_call
+          sb << ", " if @args.size > 1 || @named_args
+          sb << "&."
+          sbc.write_call_ignoring_obj(sb)
         end
-        sb << ", " if has_prev
-        sb << "&"
-        print_dropping_proc_parens(ba, sb)
+        sb << "] = "
+        @args[@args.size - 1].to_s(sb)
+      elsif ["+", "-", "~", "&+", "&-"].includes?(@name) && @args.size == 0 && no_extras
+        sb << @name
+        print_in_parenthesis(need, o, sb)
+      elsif !call_name_ident?(@name) && @name != "~" && @args.size == 1 && no_extras
+        print_in_parenthesis(need, o, sb)
+        sb << " " << @name << " "
+        print_in_parenthesis(need_parens?(@args[0]), @args[0], sb)
+      else
+        end_loc = o.end_location
+        name_loc = @name_location
+        if end_loc && name_loc
+          is_multiline = name_loc.line_number > end_loc.line_number
+        end
+        print_in_parenthesis(need, o, sb)
+        if is_multiline
+          sb.newline
+          sb.indent = sb.indent + 1
+          sb.append_indent
+        end
+        sb << "."
+        write_name_and_args(sb, short_block_call)
       end
-      sb << ")"
+    else
+      write_name_and_args(sb, short_block_call)
     end
+    if b = block
+      sb << " "
+      b.to_s(sb)
+    end
+    sb.indent = sb.indent - 1 if is_multiline
+  end
+
+  def write_call_ignoring_obj(sb : StringBuilder) : Nil
+    write_name_and_args(sb, nil)
     if b = @block
       sb << " "
       b.to_s(sb)
+    end
+  end
+
+  def write_name_and_args(sb : StringBuilder, short_block_call : Call?) : Nil
+    if @name.size > 1 && @name.ends_with?("=") && call_name_ident?(@name)
+      sb << @name[0, @name.size - 1]
+      sb << " = "
+      i = 0
+      while i < @args.size
+        sb << ", " if i > 0
+        @args[i].to_s(sb)
+        i = i + 1
+      end
+    else
+      sb << @name
+      if @has_parentheses || @args.size > 0 || @block_arg || @named_args || short_block_call
+        sb << "("
+        write_args(sb, false)
+        if sbc = short_block_call
+          sb << ", " if @args.size > 0 || @named_args
+          sb << "&."
+          sbc.write_call_ignoring_obj(sb)
+        end
+        sb << ")"
+      end
+    end
+  end
+
+  # Hosted visit_args: the positional arguments, the named ones, then `&block_arg`.
+  def write_args(sb : StringBuilder, exclude_last : Bool) : Nil
+    printed = false
+    i = 0
+    while i < @args.size
+      break if exclude_last && i == @args.size - 1
+      sb << ", " if printed
+      print_dropping_proc_parens(@args[i], sb)
+      printed = true
+      i = i + 1
+    end
+    if na = @named_args
+      j = 0
+      while j < na.size
+        sb << ", " if printed
+        na[j].to_s(sb)
+        printed = true
+        j = j + 1
+      end
+    end
+    if ba = @block_arg
+      sb << ", " if printed
+      sb << "&"
+      print_dropping_proc_parens(ba, sb)
     end
   end
 end
@@ -3480,8 +3739,8 @@ pub class Arg < ASTNode
   end
 
   def write_arg(sb : StringBuilder, drop_proc_parens : Bool) : Nil
-    if ext = @external_name
-      sb << ext << " "
+    if @external_name != @name
+      sb << @external_name << " "
     end
     sb << @name
     if r = @restriction
@@ -3608,11 +3867,15 @@ pub class ProcLiteral < ASTNode
       end
       sb << ")"
     end
-    sb << " do
-  "
-    @def.body.to_s(sb)
-    sb << "
-end"
+    if rt = @def.return_type
+      sb << " : "
+      rt.to_s(sb)
+    end
+    sb << " do"
+    sb.newline
+    print_with_indent(@def.body, sb)
+    sb.append_indent
+    sb << "end"
   end
 end
 
@@ -3722,6 +3985,10 @@ pub class Def < ASTNode
   # The promise each caller keeps, from the def's `@[Unsafe(call: "...")]` (hosted
   # UnsafeCheck.written_contract reads the def's annotation; SPEC.md III.13). A clone keeps it.
   property unsafe_contract : String? = nil
+  # The annotations written before the def whose type the declaration pass resolved (Annotation#type_key), in
+  # the order written: what a macro's `Def#annotation` reads (hosted Def annotations, methods.cr:2023-2030). A
+  # clone keeps them.
+  property annotations : Array(Annotation)? = nil
 
   def calls_super? : Bool
     @calls_super
@@ -3801,6 +4068,7 @@ pub class Def < ASTNode
     # The semantic reopening copies previous only; iyi cannot reopen that class.
     d.iyi_defer = @iyi_defer
     d.unsafe_contract = @unsafe_contract
+    d.annotations = @annotations
     d
   end
 
@@ -5012,6 +5280,10 @@ pub class Annotation < ASTNode
   # The module's `@[Unsafe("why")]`, first in its file (hosted ast.cr `iyi_file_mark?`, set by
   # the parser): it belongs to the file, not to the declaration after it.
   property iyi_file_mark : Bool = false
+  # The key of the annotation type the declaration pass resolved this annotation to (MacroTypeKeys), 0
+  # when it was not resolved. A macro's `annotation(T)` on a def or an instance variable keeps the
+  # annotations whose key is T's.
+  property type_key : UInt64 = 0_u64
 
   def initialize(@path : Path, @args : Array(ASTNode) = [] of ASTNode, @named_args : Array(NamedArgument)? = nil)
   end
@@ -5022,7 +5294,9 @@ pub class Annotation < ASTNode
     else
       cloned_named_args = nil
     end
-    Annotation.new(@path.clone.as(Path), clone_nodes(@args), cloned_named_args)
+    copy = Annotation.new(@path.clone.as(Path), clone_nodes(@args), cloned_named_args)
+    copy.type_key = @type_key
+    copy
   end
 
   def accept_children(visitor) : Nil

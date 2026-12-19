@@ -1,0 +1,12 @@
+# A relative `require` names its file as hosted does (IyiPath#each_file_expansion, iyi_path.cr): a name ending with `.iyi`
+# or `.cr` is that file, a name with neither is `name.iyi`, else `name.cr`, else `name/name.cr`
+# (bench/selfhost_compile_exercise.sh): x, y, w, z, then Z: xywzZ. The loader looked for `y.cr.iyi` and `y.cr.cr`.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+require "./compile_require_name/x.iyi"
+require "./compile_require_name/y.cr"
+require "./compile_require_name/w"
+require "./compile_require_name/z"
+LibC.putchar(90)

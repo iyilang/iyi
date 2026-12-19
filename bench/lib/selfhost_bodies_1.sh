@@ -562,6 +562,23 @@ dead_untyped_literals_at_expected() {
   fi
 }
 
+# dead_untyped_literals_at_expected for the proofs of what a narrowed-out yield with an untyped value leaves of its block
+# (bodies_dead_yield_live, bodies_dead_yield_widen). Two rules keep such a yield from retyping a block a live yield typed:
+# type_yielded_block binds none of its values, and Yield#visit does not retype a block typed before. The fixtures' live
+# yield comes first, so either rule alone gives hosted's result and a proof that removes one is not decisive: this check
+# switches the second off in the mutated copy first (the proof's own copy of the file is restored by prove_mutation).
+dead_untyped_no_retype_at_expected() {
+  local rule="      if block_typed_before && yielded.any? { |given| given.nil? }" off="      if false && yielded.any? { |given| given.nil? }"
+  grep -qF -- "$rule" "$MAIN_VISITOR" || { echo "  INVALID MUTANT: the retyping rule is not where the check switches it off" >&9; return 2; }
+  # The clean baseline calls this too: the file is put back as it was found, whoever mutated it.
+  local keep rc=0
+  keep=$(mktemp) && cp "$MAIN_VISITOR" "$keep" || return 2
+  awk -v old="$rule" -v new="$off" '$0 == old { $0 = new } { print }' "$keep" > "$MAIN_VISITOR" || { cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"; return 2; }
+  dead_untyped_literals_at_expected "$@" || rc=$?
+  cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"
+  return "$rc"
+}
+
 # A `while` whose condition narrows a variable out has a body hosted types all the same, leaving what depends on the
 # variable untyped (an array literal of `t.v`, a block-less `b = blk` for a `blk` that is only nil in one instance of
 # the def): the port's build must run as hosted's does (where the port has no target the host runs, it must build it).
@@ -814,13 +831,13 @@ body_prove prove_mutation "a block parameter a live yield typed stays typed unde
           next
         end
 " \
-  "" -- dead_untyped_literals_at_expected bodies_dead_yield_live || status=1
+  "" -- dead_untyped_no_retype_at_expected bodies_dead_yield_live || status=1
 # A yield in a narrowed-out branch that passes a value with no type binds none of its values to the block's parameters,
 # the typed ones included (bodies_dead_yield_widen): hosted's gather_yield_block_arg_types stops at the first untyped
 # value, and a typed one would widen a parameter a live yield typed.
 body_prove prove_mutation "a narrowed-out yield with an untyped value binds none of its typed values to the block's parameters" "$MAIN_VISITOR" \
   "    while binds && i < blk.args.size" \
-  "    while i < blk.args.size" -- dead_untyped_literals_at_expected bodies_dead_yield_widen || status=1
+  "    while i < blk.args.size" -- dead_untyped_no_retype_at_expected bodies_dead_yield_widen || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1

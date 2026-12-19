@@ -1,0 +1,7 @@
+# A default the restriction does not take is hosted's error at the call that uses it, as `x : String = 5` is: the
+# value is Nil and T is bound to Int32, so `can't restrict Nil to T`. The port ran it as a plain assignment.
+def pick(a : T, b : T = nil) forall T
+  "pick #{typeof(a)} #{typeof(b)}"
+end
+
+puts pick(1)

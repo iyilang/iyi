@@ -1,0 +1,1 @@
+puts({{ K.methods.map(&.name.stringify).stringify }})

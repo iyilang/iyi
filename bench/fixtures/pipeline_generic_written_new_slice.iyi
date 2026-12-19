@@ -1,0 +1,15 @@
+# The element type of a Slice left to the value or the block (`Slice.new(2, 7)`, `Slice.new(3) { |i| i + 1 }`, with the
+# named `read_only:` as well): std/slice writes these `self.new` on the generic class. Hosted prints `Slice[7, 7]`,
+# `Slice[1, 2, 3]` and `Slice[0, 2]`.
+@[Unsafe("it builds Slices over memory they allocate themselves")]
+module bench/pipeline_generic_written_new_slice
+
+import std/slice::{Slice}
+
+inferred = Slice.new(3) { |i| i + 1 }
+inferred_value = Slice.new(2, 7)
+inferred_ro = Slice.new(2, read_only: true) { |i| i * 2 }
+puts inferred, inferred_value, inferred_ro
+puts inferred_ro.read_only?, inferred.read_only?
+puts typeof(inferred), typeof(inferred_value)
+puts Slice.new(2, "s", read_only: true).read_only?

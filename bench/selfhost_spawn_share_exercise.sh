@@ -768,8 +768,8 @@ prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/sr
   check_boundary_mutation m-assigned new_assigned_after new_assigned_inside new_in_loop thread_assigned_after thread_assigned_inside sdef_assigned_inside || exit 1
 prove_mutation 'a refused call inside a block is not the one named' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      if inner
-        own.reason = inner' '      if false
-        own.reason = inner' -- \
+        own.reason = inner' '      if inner
+        own.reason = own.reason' -- \
   check_boundary_mutation m-inner new_nested_inner new_nested_inner_unit || exit 1
 prove_mutation 'a call is named by the type that declares its def, not the type it is called on' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    return receiver if receiver

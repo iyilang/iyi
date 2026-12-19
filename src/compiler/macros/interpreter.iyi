@@ -247,7 +247,7 @@ pub class MacroInterpreter
     tuple = receiver.is_a?(TupleLiteral)
     elements = tuple ? receiver.as(TupleLiteral).elements : receiver.as(ArrayLiteral).elements
     # Hosted binds the block parameter with define_var and leaves the last element bound after the call.
-    keys = collection_block(elements, block.as(Block), "map", false, true).as(ArrayLiteral).elements
+    keys = collection_block(elements, block.as(Block), "map", false).as(ArrayLiteral).elements
     return Nop.new if halted?
     order = [] of Int32
     elements.size.times { |index| order << index }
@@ -433,24 +433,17 @@ pub class MacroInterpreter
       end
       val = eval_block_body(block.body)
       if MacroMethods.truthy?(val)
-        if arg_name != ""
-          @vars.delete(arg_name)
-        end
         return elem
       end
       i = i + 1
-    end
-    if arg_name != ""
-      @vars.delete(arg_name)
     end
     NilLiteral.new
   end
 
   # Higher-order methods must evaluate the block in this interpreter's scope.
-  # *keep* leaves the block parameter bound to the last element, as hosted's define_var does.
-  def collection_block(elements : Array(ASTNode), block : Block, method : String, tuple : Bool, keep : Bool = false) : ASTNode
+  # The block parameter stays bound to the last element it saw, as hosted's define_var leaves it.
+  def collection_block(elements : Array(ASTNode), block : Block, method : String, tuple : Bool) : ASTNode
     name = block.args.empty? ? "" : block.args[0].name
-    previous = name == "" ? nil : @vars[name]?
     results = [] of ASTNode
     any = false
     i = 0
@@ -469,13 +462,6 @@ pub class MacroInterpreter
         results << value
       end
       i = i + 1
-    end
-    unless name == "" || keep
-      if old = previous
-        @vars[name] = old
-      else
-        @vars.delete(name)
-      end
     end
     return BoolLiteral.new(any) if method == "any?"
     return TupleLiteral.new(results) if tuple

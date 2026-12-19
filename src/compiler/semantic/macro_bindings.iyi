@@ -256,8 +256,9 @@ pub class MacroBindings
     result.facts = MacroTypeKeys.keyed(type, MacroTypeFacts.new)
     # A hierarchy type with Nil is listed Nil first when hosted made the union from the type as written (`A?` passed as a
     # type) and Nil last when it made it from a variable's type (`[] of A?`); the port makes both the second, so
-    # the order of that union is not known and its members are left unanswered.
-    if type.is_a?(UnionType) && !(type.as(UnionType).union_types.size == 2 && type.as(UnionType).union_types.any? { |member| member.virtual? } && type.as(UnionType).union_types.any? { |member| member.full_name == "Nil" })
+    # the order of that union is not known and its members are left unanswered. A hierarchy type is a virtual type,
+    # or a class that has subclasses or is abstract (the plain class a `T.class` argument binds).
+    if type.is_a?(UnionType) && !(type.as(UnionType).union_types.size == 2 && type.as(UnionType).union_types.any? { |member| member.full_name == "Nil" } && type.as(UnionType).union_types.any? { |member| hierarchy_type?(member) })
       # Hosted TypeNode#union_types: each member is a node of its own type (keyed, so `<` and `nilable?` ask it).
       nodes = [] of MacroMemberNode
       type.as(UnionType).union_types.each do |member|
@@ -267,6 +268,11 @@ pub class MacroBindings
       result.facts.as(MacroTypeFacts).union_members = nodes
     end
     result
+  end
+
+  def self.hierarchy_type?(type : Type) : Bool
+    return true if type.virtual? || type.abstract?
+    type.is_a?(ClassType) && !type.as(ClassType).subclasses.empty?
   end
 
   def self.keyed_binding(name : String, printed : String, kind : String, types : Array(Type), splat : Bool) : MacroFreeBinding

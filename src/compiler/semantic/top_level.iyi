@@ -9297,6 +9297,10 @@ pub class TopLevelVisitor < Visitor
     return false if other.virtual
     return true if other.printed.starts_with?("Proc(")
     if generic = other.generic
+      # A generic class that is abstract, or has a subclass declared before this derive (of any instance, a generic
+      # one, or of a built-in generic), makes the instance a hierarchy type: its union lists Nil last.
+      return false if generic.abstract?
+      return false if generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?
       return generic.subtype_of?(@program.reference_type)
     end
     type = other.type
@@ -9304,6 +9308,7 @@ pub class TopLevelVisitor < Visitor
     known = type.as(Type)
     return false unless known.subtype_of?(@program.reference_type)
     return false if known.virtual?
+    return false if known.abstract?
     return false if known.is_a?(ClassType) && !known.is_a?(GenericClassType) && !known.as(ClassType).subclasses.empty?
     true
   end

@@ -1,0 +1,7 @@
+# The same inside a required file: r prints r and skips the rest of itself, the entry goes on (r Z).
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+require "./compile_require_skip_site_file/r"
+LibC.putchar(90)

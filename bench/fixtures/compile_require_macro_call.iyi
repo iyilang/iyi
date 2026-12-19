@@ -1,0 +1,32 @@
+# A macro call at the top level that expands to a `require`: hosted expands the call where it is written, so the file's code
+# runs there, a macro defined in a required file is called after that require, and a relative name in the expansion is read
+# from the file that writes the call; a macro written in a module is called as `Mod.name`. a, 1 p 2, q, 1 2 (p is loaded), f, d, e, Z: a1p2q12fdeZ
+# (bench/selfhost_compile_exercise.sh). The loader never read a macro call, so the declarations pass refused the require.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+macro load_pair
+  LibC.putchar(49)
+  require "./compile_require_macro_call/p"
+  LibC.putchar(50)
+end
+
+macro load(name)
+  require {{name}}
+end
+
+module Loads
+  macro load_e
+    require "./compile_require_macro_call/e"
+  end
+end
+
+LibC.putchar(97)
+load_pair
+load "./compile_require_macro_call/q"
+load_pair
+require "./compile_require_macro_call/defs"
+load_d
+Loads.load_e
+LibC.putchar(90)

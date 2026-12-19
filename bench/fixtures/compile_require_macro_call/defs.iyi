@@ -1,0 +1,10 @@
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+# A macro of a required file, called from the file that requires it: the name below is read from there.
+macro load_d
+  require "./compile_require_macro_call/d"
+end
+
+LibC.putchar(102)

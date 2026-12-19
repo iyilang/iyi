@@ -5505,6 +5505,14 @@ pub class MainVisitor < TypeNodeHost
       return handler_defer_exit(node, node.from_propagate ? "!" : "return")
     end
     return refuse(node, "can't return from ensure") if @handler_inside_ensure
+    if @current_def.nil? && @literal_def.nil? && @fun_inline_file.nil?
+      # Hosted visit(Return) has no typed def outside a def, a fun body and a proc literal: top-level code, a class body,
+      # a block written there (`one { |a| return a }`).
+      if node.from_propagate
+        return refuse(node, "`!` can't propagate out of a module's initialisation\n\nA module's top-level expressions run when the module is initialised, and there is nothing there to return to. If it can fail it is not initialisation, it is work — put it in a function the program calls when it is ready to handle the failure. See SPEC.md III.5.")
+      end
+      return refuse(node, "can't return from top level")
+    end
     if @jump_proc
       if node.from_propagate
         return refuse(node, "`!` can't propagate out of a block that runs as a proc\n\n`!` in a block returns from the method the block is written in (SPEC.md III.1.2), and this block is captured: it is kept and called later, maybe by a task, after that method may have returned. Answer the error as the block's value, `next` it, and read it where the value arrives, through `task.value` or the typed group; or handle it here.")

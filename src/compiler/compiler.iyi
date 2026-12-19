@@ -839,6 +839,23 @@ pub class Compiler
     end
   end
 
+  # Whether a `require` is written in *node*, or in the expansion of a macro call in it.
+  def self.expansion_requires?(node : ASTNode) : Bool
+    if node.is_a?(Require)
+      true
+    elsif node.is_a?(Expressions)
+      node.as(Expressions).expressions.any? { |child| Compiler.expansion_requires?(child) }
+    elsif node.is_a?(Call)
+      if expanded = node.as(Call).expanded
+        Compiler.expansion_requires?(expanded)
+      else
+        false
+      end
+    else
+      false
+    end
+  end
+
   # Sorts *node*'s top-level nodes: declarations into their lists, code that runs into *top_level*. With *marks*, a
   # `require` also goes into *top_level*, where it is written, for Loader.run_order to put the required file's code at.
   pub def self.extract_declarations(
@@ -914,6 +931,11 @@ pub class Compiler
       extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
     elsif node.is_a?(Alias) || node.is_a?(ImplDef) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
       # Declarations or compile-time constructs, not top-level runtime code
+    elsif node.is_a?(Call) && marks && Compiler.expansion_requires?(node)
+      # A top-level macro call whose expansion `require`s a file: hosted expands the call where it is written, so the
+      # expansion stands in its place and the file's code runs at the require inside it. What the expansion declares
+      # the declarations pass has declared already.
+      extract_declarations(node.as(Call).expanded.as(ASTNode), [] of ClassDef, [] of FunDef, {} of String => Def, [] of LibDef, top_level, target_flags, shared_host, marks)
     elsif node.is_a?(Require)
       # A module loader directive; with *marks*, the place the required file's code runs at.
       top_level << node if marks

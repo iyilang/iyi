@@ -180,7 +180,7 @@ pub class TypeLookup
       holder = parent.generic_base || parent
       if holder.is_a?(ModuleType)
         vars = holder.as(ModuleType).generic_type_vars
-        next if vars && vars.includes?(name)
+        next if vars && vars.includes?(name) && parent.generic_base
         if match = find_item(holder.as(ModuleType), name, false, false)
           return match
         end

@@ -4973,8 +4973,10 @@ pub class SemanticProgram < NonGenericModuleType
       if holder.is_a?(ModuleType)
         scope = holder.as(ModuleType)
         vars = scope.generic_type_vars
-        # Hosted GenericType#lookup_path_item: a type variable of the generic is no name, and ends its search.
-        next if vars && vars.includes?(name)
+        # Hosted GenericType#lookup_path_item: a type variable of the generic is no name, and ends its search. A
+        # parent that is the bare generic itself (the instance is made once a type system is installed) answers its
+        # type variable as the type parameter: `T` in `class Fixed < Cell(Int32)`.
+        next if vars && vars.includes?(name) && parent.generic_base
         if match = scope.lookup_type(name)
           return match
         end

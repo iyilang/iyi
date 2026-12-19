@@ -210,7 +210,7 @@ $ curl localhost:3000/json
 ## What is young, and what is not here
 
 - **The syntax is not stable.** 0.22.0 is a language still moving; SPEC.md marks what will move as PROPOSED.
-- **The library is small on purpose.** iyi's own library is 37,405 lines, and that library is 1,582 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
+- **The library is small on purpose.** iyi's own library is 37,405 lines, and that library is 1,581 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
 - **No registry and no self-hosting.** Dependencies resolve from git tags (`iyi get`, `iyi.mod`, `iyi.sum`).
 - **Concurrency** runs on Linux, macOS arm64 and Windows x86-64, not on wasm32-wasi.
 

@@ -5201,7 +5201,7 @@ fi
 # with no name, an argument that is undefined, and one outside the macro's package (macro_run_missing, macro_run_noargs,
 # macro_run_undefined, macro_run_outside). Hosted's text is its first `Error:` to the end of its output and the port's the
 # refusal (its phase and `macro control expansion` words dropped) to the end of its.
-MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside macro_run_dep/app/dep_env macro_run_dep/app/dep_read macro_run_dep/app/dep_exists macro_run_dep/app/dep_run macro_run_dep/app/dep_spoof pipeline_macro_run_derive"
+MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside macro_run_dep/app/dep_env macro_run_dep/app/dep_read macro_run_dep/app/dep_exists macro_run_dep/app/dep_run macro_run_dep/app/dep_spoof macro_run_dep/app/dep_escape pipeline_macro_run_derive"
 # macro_run_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE with hosted's sentence ($WORK/FIXTURE.mrr.hosted.log) and writes
 # nothing; 1 when it builds it or says another sentence; 2 otherwise.
 macro_run_refusal() {
@@ -5254,9 +5254,12 @@ done
 #   1. the path A:B, A holding no sel.iyi (B's is loaded);  2. the same path once A holds one (A's is loaded: the build
 #   that loaded B's looked in A first, and a cached program must not outlive that);  3. ./A from one directory and
 #   4. ./A from another (the same spelling is two directories). Prints the steps that differ and returns 1.
+# Hosted's own build cannot take steps 3 and 4 on Windows: the program the macro runs is built with that relative entry
+# and does not find the prelude ("can't find file 'iyi/prelude'", measured on tssh at 4d761da1a), so the Windows host
+# makes the first two.
 macro_run_cache() {
-  local tool="$1" kind d="$WORK/mrc" dn="$WORK_NATIVE/mrc" sep=: step got want rc=0
-  [ "$HOST_OS" = windows ] && sep=';'
+  local tool="$1" kind d="$WORK/mrc" dn="$WORK_NATIVE/mrc" sep=: step got want rc=0 steps="1 2 3 4" expect="B A A C "
+  [ "$HOST_OS" = windows ] && sep=';' steps="1 2" expect="B A "
   rm -rf "$d"; mkdir -p "$d/A" "$d/B" "$d/other/A" "$d/app"
   printf 'module sel\n\npub def pick : String\n  "B"\nend\n' > "$d/B/sel.iyi"
   printf 'module sel\n\npub def pick : String\n  "C"\nend\n' > "$d/other/A/sel.iyi"
@@ -5264,7 +5267,7 @@ macro_run_cache() {
   printf '{{ run("./g") }}\n' > "$d/app/m.iyi"
   for kind in hosted port; do
     local answers=""
-    for step in 1 2 3 4; do
+    for step in $steps; do
       local cwd="$dn" ip="$dn/A$sep$dn/B$sep$REPO_NATIVE/src" exe="$WORK_NATIVE/mrc_$kind$EXE"
       if [ "$step" = 2 ]; then
         printf 'module sel\n\npub def pick : String\n  "A"\nend\n' > "$d/A/sel.iyi"
@@ -5284,7 +5287,7 @@ macro_run_cache() {
     if [ "$kind" = hosted ]; then want="$answers"; else got="$answers"; fi
     rm -rf "$d/A/sel.iyi"
   done
-  [ "$want" = "B A A C " ] || return 2
+  [ "$want" = "$expect" ] || return 2
   [ "$got" = "$want" ] && return 0
   echo "decisive: the builds print: $got, hosted's print: $want"
   return 1
@@ -6152,6 +6155,14 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     prove_mutation "a location pragma gives a macro's text the file it names" "$REPO/src/compiler/macros/engine.iyi" \
       '      if loc.macro_origin.empty?' '      if loc.macro_expansion && loc.macro_origin.empty?' \
       -- macro_run_mutation macro_run_dep/app/dep_spoof || status=1
+    # The file name in a location pragma is a string literal: `\a` and `\b` are control characters, and a backslash before
+    # any other character drops (Windows paths printed into a pragma read as hosted reads them).
+    prove_mutation "a location pragma's file name reads the control escapes of a string literal" "$REPO/src/compiler/macros/interpreter.iyi" \
+      '        elsif escaped == 97_u8' '        elsif false' \
+      -- macro_run_mutation macro_run_dep/app/dep_escape || status=1
+    prove_mutation "a location pragma's file name drops a backslash before a character with no escape" "$REPO/src/compiler/macros/interpreter.iyi" \
+      $'          step = 1\n        end\n        i = i + step' $'          return nil\n        end\n        i = i + step' \
+      -- macro_run_mutation macro_run_dep/app/dep_escape || status=1
     # One evaluation that runs a program three times runs it three times.
     prove_mutation "a site's runs are answered from its first one" "$REPO/src/compiler/macros/runner.iyi" \
       '    return known[index] if index < known.size' '    return known[0] if known.size > 0' \
@@ -6161,9 +6172,13 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     prove_mutation "a cached run program is kept after an earlier file appears on the search path" "$REPO/src/compiler/macros/runner.iyi" \
       '      return parts.size >= 2 && !File.exists?(MacroRunCache.tail(parts, 1))' '      return true' \
       -- macro_run_cache_mutation || status=1
-    prove_mutation "a cached run program is keyed by the spelling of the search path" "$REPO/src/compiler/macros/runner.iyi" \
-      '#{resolved.join(":")}' '#{search_path.join(":")}' \
-      -- macro_run_cache_mutation || status=1
+    if [ "$HOST_OS" = windows ]; then
+      host_limited "selfhost_pipeline: the cache key's spelling proof needs the relative search path entries hosted's build cannot take on Windows"
+    else
+      prove_mutation "a cached run program is keyed by the spelling of the search path" "$REPO/src/compiler/macros/runner.iyi" \
+        '#{resolved.join(":")}' '#{search_path.join(":")}' \
+        -- macro_run_cache_mutation || status=1
+    fi
     # A site in a type body is one run, however many passes expand it.
     prove_mutation "a type body's run is made again for each pass that expands it" "$REPO/src/compiler/macros/engine.iyi" \
       '    interp.run_site = site_run_key(site) unless @site_in_def' '    interp.run_site = ""' \

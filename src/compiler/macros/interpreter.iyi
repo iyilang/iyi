@@ -816,9 +816,16 @@ pub class MacroInterpreter
     "#{shown}:#{line}"
   end
 
-  # Hosted's locations hold absolute paths; a name a Windows file system gave is already one.
+  # Hosted's locations hold absolute paths, spelled with `\` on a Windows host (File.expand_path): a name a Windows file
+  # system gave is already absolute, and one the command line gave with `/` is spelled the way hosted spells it.
   def self.absolute_name(file : String) : String
-    return file if file.empty? || MacroRunner.rooted?(file) || MacroInterpreter.windows_rooted?(file)
+    return file if file.empty?
+    if MacroRunner.rooted?(file) || MacroInterpreter.windows_rooted?(file)
+      {% if flag?(:win32) %}
+        return file.split("/").join("\\")
+      {% end %}
+      return file
+    end
     File.expand_path(file)
   end
 
@@ -1771,25 +1778,51 @@ pub class MacroInterpreter
       elsif byte == 92_u8
         return nil if i + 1 >= text.bytesize
         escaped = text.byte_at(i + 1)
+        step = 2
         if escaped == 110_u8
           file = file + "\n"
         elsif escaped == 114_u8
           file = file + "\r"
         elsif escaped == 116_u8
           file = file + "\t"
-        elsif escaped == 34_u8 || escaped == 92_u8 || escaped == 35_u8
-          file = file + escaped.unsafe_chr.to_s
+        elsif escaped == 97_u8
+          file = file + 7_u8.unsafe_chr.to_s
+        elsif escaped == 98_u8
+          file = file + 8_u8.unsafe_chr.to_s
+        elsif escaped == 118_u8
+          file = file + 11_u8.unsafe_chr.to_s
+        elsif escaped == 102_u8
+          file = file + 12_u8.unsafe_chr.to_s
+        elsif escaped == 101_u8
+          file = file + 27_u8.unsafe_chr.to_s
         elsif escaped == 120_u8
           return nil if i + 3 >= text.bytesize
           high = MacroInterpreter.hex_digit(text.byte_at(i + 2))
           low = MacroInterpreter.hex_digit(text.byte_at(i + 3))
           return nil if high < 0 || low < 0 || high * 16 + low >= 128
           file = file + (high * 16 + low).to_u8.unsafe_chr.to_s
-          i = i + 2
-        else
+          step = 4
+        elsif escaped >= 48_u8 && escaped <= 55_u8
+          # An octal escape: up to three digits (hosted consume_octal_escape).
+          code = (escaped - 48_u8).to_i32
+          taken = 1
+          while taken < 3 && i + 1 + taken < text.bytesize && text.byte_at(i + 1 + taken) >= 48_u8 && text.byte_at(i + 1 + taken) <= 55_u8
+            code = code * 8 + (text.byte_at(i + 1 + taken) - 48_u8).to_i32
+            taken = taken + 1
+          end
+          return nil if code >= 128
+          file = file + code.to_u8.unsafe_chr.to_s
+          step = 1 + taken
+        elsif escaped == 34_u8 || escaped == 92_u8 || escaped == 35_u8
+          file = file + escaped.unsafe_chr.to_s
+        elsif escaped == 117_u8 || escaped == 10_u8 || escaped == 13_u8
           return nil
+        else
+          # Any other character stands for itself (`\U` in a Windows path is `U`), as hosted's string reader takes it: the
+          # backslash drops and the character is read where it stands.
+          step = 1
         end
-        i = i + 2
+        i = i + step
       else
         start = i
         while i < text.bytesize && text.byte_at(i) != 34_u8 && text.byte_at(i) != 92_u8

@@ -3667,8 +3667,11 @@ if [ "$CAN_RUN_ELF" -eq 1 ]; then
       status=1
     fi
   done
+  # Hosted links with mold or lld when one is on PATH (compiler.cr modern_linker_flag), and lld names the symbol its own way
+  # (`undefined symbol: iyi_no_such_c_function`), where GNU ld says `undefined reference to`: either is the linker refusing it.
   if "$IYI" build -o "$WORK_NATIVE/pipeline_link_undefined.hosted$EXE" "$REPO_NATIVE/bench/fixtures/pipeline_link_undefined.iyi" \
-       > "$WORK/pipeline_link_undefined.hosted.log" 2>&1 || ! grep -Fq -- "$LINK_UNDEFINED" "$WORK/pipeline_link_undefined.hosted.log"; then
+       > "$WORK/pipeline_link_undefined.hosted.log" 2>&1 ||
+     ! grep -Fq -e "$LINK_UNDEFINED" -e "undefined symbol: iyi_no_such_c_function" "$WORK/pipeline_link_undefined.hosted.log"; then
     echo "  FAIL: hosted does not fail pipeline_link_undefined at its link with: $LINK_UNDEFINED"
     cat "$WORK/pipeline_link_undefined.hosted.log"
     status=1

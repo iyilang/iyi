@@ -260,9 +260,11 @@ named_refusal() {
 for f in "$FIX"/compile_*.iyi "$FIX"/cg_*.iyi; do
   [ -f "$f" ] || continue
   n=$(basename "$f" .iyi)
-  # Both compilers refuse compile_require_glob_dotdot, with different words: hosted says "can't find file ... relative to",
-  # the port's loader says "can't find module ..." for every missing path. A shared refusal here is the hosted line
-  # (named_refusal), so this fixture is checked by bench/selfhost_compile_exercise.sh (glob_dotdot_refused: both refuse).
+  # Both compilers refuse compile_require_glob_dotdot on Linux and macOS, with different words: hosted says "can't find
+  # file ... relative to", the port's loader says "can't find module ..." for every missing path (Windows builds it
+  # instead: Win32 collapses `nodir\..` before the file system looks). A shared refusal here is the hosted line
+  # (named_refusal), so this fixture is checked by bench/selfhost_compile_exercise.sh (glob_dotdot_refused on Linux and
+  # macOS: both refuse; glob_dotdot_built on Windows: both build, the same stdout).
   [ "$n" != compile_require_glob_dotdot ] || continue
   total=$((total + 1))
   ref="$WORK/ref/$n$EXE"

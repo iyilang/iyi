@@ -146,6 +146,17 @@ File.touch(f1)
 assert_str "overwritten content", File.read(f1), "touch does not truncate"
 File.touch(f1, 1_i64)
 assert_true File.info(f1).modification_time == 1_i64, "touch sets the given unix time"
+assert_true File.touch?(f1, 1_i64), "touch? settles an existing file"
+assert_str "overwritten content", File.read(f1), "touch? does not truncate"
+touched_q = sandbox + "/std_file_ex_touch_q.txt"
+assert_true File.touch?(touched_q, 1_i64), "touch? makes a missing file"
+assert_true File.exists?(touched_q) && File.size(touched_q) == 0_i64, "touch? leaves an empty file"
+assert_true File.info(touched_q).modification_time == 1_i64, "touch? sets the time on a new file"
+File.delete(touched_q)
+assert_true !File.touch?(sandbox + "/std_file_ex_no_such_dir/child.txt"), "touch? answers false when the path cannot be created"
+assert_true !File.exists?(sandbox + "/std_file_ex_no_such_dir/child.txt"), "a refused touch? makes nothing"
+nul_touch = sandbox + "/std_file_ex_nul" + String.new([0_u8]) + ".txt"
+assert_true !File.touch?(nul_touch), "touch? answers false for a path with a NUL byte"
 {% if flag?(:win32) %}
   # The first and last seconds a Windows file time holds are set and read
   # back; one past either is refused (bench/std_file_exercise.sh).
@@ -153,6 +164,9 @@ assert_true File.info(f1).modification_time == 1_i64, "touch sets the given unix
   assert_true File.info(f1).modification_time == 910692730085_i64, "touch sets the last second a FILETIME holds"
   File.touch(f1, -11644473599_i64)
   assert_true File.info(f1).modification_time == -11644473599_i64, "touch sets the first second a FILETIME holds"
+  assert_true !File.touch?(f1, 910692730086_i64), "touch? answers false past a FILETIME second"
+  assert_true !File.touch?(f1, -11644473600_i64), "touch? answers false before a FILETIME second"
+  assert_true File.info(f1).modification_time == -11644473599_i64, "a refused touch? leaves the time"
 {% end %}
 File.touch(f1)
 {% if !flag?(:win32) && !flag?(:wasm32) %}

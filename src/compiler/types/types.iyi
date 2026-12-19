@@ -461,7 +461,7 @@ pub class GenericClassInstanceType < GenericInstanceType
       generic_type.as(ModuleType).instance_vars.each do |name, source|
         unless (copied = @copied_from[name]?) && copied == source
           if source_type = source.var_type
-            mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars))
+            mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)
             mv.owner = self
             @instance_vars[name] = mv
             @copied_from[name] = source
@@ -581,7 +581,7 @@ pub class GenericModuleInstanceType < GenericInstanceType
     generic.instance_vars.each do |name, source|
       unless (copied = @copied_from[name]?) && copied == source
         if source_type = source.var_type
-          mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars))
+          mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)
           mv.owner = self
           @instance_vars[name] = mv
           @copied_from[name] = source

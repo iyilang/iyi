@@ -18,12 +18,15 @@ trap 'rm -rf -- "$WORK"' EXIT
 # Force the same checkout bytes even if the machine's git converts line endings.
 # A hosted runner can lose its route to GitHub for minutes; git then waits out
 # a 300 second connect timeout and the job dies before it reaches the compiler
-# (job 155540166985 on Windows). Abort a stalled transfer after 30 seconds and
-# try three times, so only a lasting outage fails the probe.
+# (job 155540166985 on Windows). Git has no connect-timeout setting, so where
+# `timeout` exists each attempt is ended after 90 seconds, a transfer that
+# slows below 1000 bytes a second for 30 is dropped, and the clone is tried
+# three times: only a lasting outage fails the probe.
+LIMIT=""
+if timeout 5 true >/dev/null 2>&1; then LIMIT="timeout 90"; fi
 attempt=1
 while ! GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30 \
-  git -c core.autocrlf=false -c core.eol=lf -c advice.detachedHead=false \
-    -c http.connectTimeout=30 \
+  $LIMIT git -c core.autocrlf=false -c core.eol=lf -c advice.detachedHead=false \
     clone --quiet --depth 1 --branch v0.5.0 https://github.com/iyilang/db.git "$WORK/db"; do
   if [ "$attempt" -ge 3 ]; then
     echo "could not clone iyilang/db v0.5.0 in $attempt attempts" >&2

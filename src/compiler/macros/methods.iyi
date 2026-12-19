@@ -768,9 +768,9 @@ pub class MacroMethods
           return ArrayLiteral.new(variables)
         end
         # Hosted TypeNode.instance_vars (methods.cr:2639-2658) of a type a binding named, read when the macro asks.
-        if (lookup = facts.instance_vars_lookup) && method == "instance_vars" && args.empty?
+        if (ivars_lookup = facts.instance_vars_lookup) && method == "instance_vars" && args.empty?
           variables = [] of ASTNode
-          lookup.call.each do |variable|
+          ivars_lookup.call.each do |variable|
             variables << meta_macro_var(variable)
           end
           return ArrayLiteral.new(variables)

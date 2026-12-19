@@ -5651,8 +5651,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '    if has_instance_vars?(owner)' '    if false && has_instance_vars?(owner)' \
     -- prelude_mutation pipeline_macro_type_instance_vars || status=1
   prove_mutation "a macro's T.instance_vars is read from the facts of a keyed type" "$REPO/src/compiler/macros/methods.iyi" \
-    '        if (lookup = facts.instance_vars_lookup) && method == "instance_vars" && args.empty?' \
-    '        if (lookup = facts.instance_vars_lookup) && method == "instance_vars!" && args.empty?' \
+    '        if (ivars_lookup = facts.instance_vars_lookup) && method == "instance_vars" && args.empty?' \
+    '        if (ivars_lookup = facts.instance_vars_lookup) && method == "instance_vars!" && args.empty?' \
     -- prelude_mutation pipeline_macro_type_instance_vars || status=1
   prove_mutation "class? and struct? of a type node are not answered" "$REPO/src/compiler/macros/methods.iyi" \
     '      if method == "class?" || method == "struct?"' '      if method == "class?!" || method == "struct?!"' \

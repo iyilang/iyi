@@ -1,0 +1,7 @@
+# A `return` in a block written at the top level has no def to return from: hosted refuses it ("can't return from top
+# level") at the block's `return`, though the yielding method is a def. The port typed it as a return of that method.
+def bodies_top_one(x = 6, &block : Int32 -> Int32) : Int32
+  x
+end
+
+puts bodies_top_one { |a| return a }

@@ -2305,9 +2305,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      return false if generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' \
     '      return false if false && generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' -- \
     closure_run_mutation_check pipeline_macro_union_derive_order || status=1
-  prove_mutation "a derive's union of an abstract class lists Nil first" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    return false if known.abstract?' '    return false if known.abstract? && false' -- \
-    closure_run_mutation_check pipeline_macro_union_derive_order || status=1
   for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass; do
     if [ ! -x "$WORK/$order_fixture.hosted$EXE" ] &&
        ! "$IYI" build -o "$WORK_NATIVE/$order_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$order_fixture.iyi" > "$WORK/$order_fixture.hosted.log" 2>&1; then

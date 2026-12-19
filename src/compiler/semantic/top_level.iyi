@@ -9308,7 +9308,6 @@ pub class TopLevelVisitor < Visitor
     known = type.as(Type)
     return false unless known.subtype_of?(@program.reference_type)
     return false if known.virtual?
-    return false if known.abstract?
     return false if known.is_a?(ClassType) && !known.is_a?(GenericClassType) && !known.as(ClassType).subclasses.empty?
     true
   end

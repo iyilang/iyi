@@ -353,7 +353,8 @@ src/std/gc.iyi 23
 src/std/heap.iyi 17
 src/std/hpack.iyi 107
 src/std/hpke.iyi 125
-src/std/html.iyi 18
+src/std/html.iyi 19
+src/std/html5_entities.iyi 15
 src/std/http.iyi 671
 src/std/http3.iyi 124
 src/std/http_proxy.iyi 14

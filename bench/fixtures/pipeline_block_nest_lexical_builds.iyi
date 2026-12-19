@@ -1,48 +1,48 @@
 # Blocks written inside blocks of one def are not nested bodies of it: its body is typed for the outer call with a block
 # and each `yield` leaves it while the block is typed, so 20 of them build in hosted and in the port, though hosted
 # refuses 17 bodies of a def typed inside each other (pipeline_block_nest_17_refused).
-def g
+def g(&)
   yield
 end
 
 g {
- g {
   g {
-   g {
     g {
-     g {
       g {
-       g {
         g {
-         g {
           g {
-           g {
             g {
-             g {
               g {
-               g {
                 g {
-                 g {
                   g {
-                   g {
-                    puts 7
-                   }
+                    g {
+                      g {
+                        g {
+                          g {
+                            g {
+                              g {
+                                g {
+                                  g {
+                                    g {
+                                      g {
+                                        puts 7
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
-                 }
                 }
-               }
               }
-             }
             }
-           }
           }
-         }
         }
-       }
       }
-     }
     }
-   }
   }
- }
 }

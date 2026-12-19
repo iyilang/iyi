@@ -8,6 +8,7 @@ class N{{i}}
   end
 end
 {% end %}
+
 class N7
 end
 

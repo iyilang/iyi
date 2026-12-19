@@ -33,7 +33,7 @@ def choose(which : Int32) : Base
 end
 
 a = choose(0).read
-b = choose(1).read(
-)
+b = choose(1)
+  .read
 c = choose(2).read
 LibC.exit(a &+ b &+ c)

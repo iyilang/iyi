@@ -6,12 +6,13 @@ class N{{i}}
   end
 end
 {% end %}
+
 class N15
 end
 
 # Each body of f is typed for a call with a block that it yields to, and f(x.nxt) types another one inside it: the
 # deepest chain of such bodies hosted accepts is 16.
-def f(x)
+def f(x, &)
   yield
   if x.responds_to?(:nxt)
     f(x.nxt) { yield }

@@ -8,8 +8,10 @@ end
 K = 1
 LibC.putchar(97)
 {% skip_file if K == 1 %}
+
 macro later
   LibC.putchar(98)
 end
+
 LibC.putchar(99)
 later

@@ -153,7 +153,7 @@ pub class MacroRunner
   getter build : MacroRunBuild
   # How many programs deep a build may nest: a program whose own macros run another program, and so on. Past it a
   # `run` is refused by name, which a program that runs itself reaches at once.
-  DEPTH = "IYI_MACRO_RUN_DEPTH"
+  DEPTH       = "IYI_MACRO_RUN_DEPTH"
   DEPTH_LIMIT = 4
 
   @built : Hash(String, String)

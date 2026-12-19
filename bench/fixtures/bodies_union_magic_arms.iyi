@@ -40,8 +40,8 @@ def pick(which : Int32)
 end
 
 def emit(receiver : UnionMagicLine | UnionMagicEnd | UnionMagicFile | UnionMagicDir)
-  got = receiver.read(
-  )
+  got = receiver
+    .read
   LibC.putchar(got.is_a?(Int32) ? got : 60)
 end
 

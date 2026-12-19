@@ -1,7 +1,7 @@
 # A def that yields and calls itself with a block of its own is inlined without end: hosted stops it at 16 nested
 # bodies of the def ("recursive block expansion", Call#raise_if_block_too_nested), and so does the port, with hosted's
 # sentence, in the time of 16 calls (it ran to the 1024 instantiation bound before).
-def f
+def f(&)
   yield
   f { 1 }
 end

@@ -31,6 +31,10 @@
 #   `stop` and `unknown_args` for finer control.
 #
 # A value is given as `--name VALUE`, `--name=VALUE`, `-n VALUE` or `-nVALUE`.
+# A token shaped like a flag (starts with `-` and is not just `-`) or `--` is
+# never taken as a separate value: a flag needing one is reported missing and
+# an optional one leaves its value out. Give a value that starts with `-`
+# attached (`--name=-v`, `-n-v`); a lone `-` is still a value.
 # Short flags without values bundle: `-vq` is `-v -q`, and `-vp8080` is
 # `-v -p 8080`. Everything after `--` is an operand.
 #
@@ -41,11 +45,12 @@
 # operand is an operand.
 #
 # How it fails: a mistake on the command line - an unknown flag, a value
-# given to a flag that takes none, a flag needing a value that comes last -
-# goes to the `invalid_option` or `missing_option` handler, and parsing goes
-# on. With no handler set, `parse` panics (`unknown flag: --x`, `flag --x
-# takes no value`, `flag --name needs a value`), so a program reading its
-# own command line sets both. Registering a malformed flag panics in `on`.
+# given to a flag that takes none, a flag needing a value that comes last or
+# is followed by a flag-shaped token or `--` - goes to the `invalid_option`
+# or `missing_option` handler, and parsing goes on. With no handler set,
+# `parse` panics (`unknown flag: --x`, `flag --x takes no value`, `flag
+# --name needs a value`), so a program reading its own command line sets
+# both. Registering a malformed flag panics in `on`.
 #
 # It does not print help by itself, exit, or convert values: a block gets
 # the value as a `String`.
@@ -75,7 +80,7 @@ module std/option_parser
 # ```
 pub class OptionParser
   # What a flag does with the argument after it: `--name VALUE` needs one,
-  # `--color [WHEN]` takes one unless it is missing or is a flag itself,
+  # `--color [WHEN]` takes one unless it is missing or flag-shaped or `--`,
   # and `--verbose` takes none.
   enum Value
     None
@@ -212,10 +217,10 @@ pub class OptionParser
     @invalid = block
   end
 
-  # Sets the handler for a flag that needs a value and is the last
-  # argument; *block* gets the flag as typed in the registration's name
-  # (`--name`, `-n`). Without a handler, `parse` panics with
-  # `flag --name needs a value`.
+  # Sets the handler for a flag that needs a value and has none: it comes
+  # last or is followed by a flag-shaped token or `--`; *block* gets the
+  # flag as typed in the registration's name (`--name`, `-n`). Without a
+  # handler, `parse` panics with `flag --name needs a value`.
   #
   # ```iyi
   # import std/option_parser::{OptionParser}
@@ -260,11 +265,11 @@ pub class OptionParser
   #
   # * `-v` or `--verbose`: a flag without a value; *block* gets `""`;
   # * `-n NAME`, `-nNAME`, `--name NAME` or `--name=NAME`: a flag that needs a
-  #   value, which *block* gets;
+  #   value, which *block* gets; a separate next token that is flag-shaped or
+  #   `--` is not taken, and the flag is reported missing;
   # * `--color [WHEN]`, `-c [WHEN]` or `-c[WHEN]`: a flag whose value may be
-  #   left out; it takes the next argument unless that is missing or is a
-  #   flag registered here (spelled exactly), and *block* gets `""` without
-  #   one;
+  #   left out; it takes the next argument unless that is missing, flag-shaped
+  #   or `--`, and *block* gets `""` without one;
   # * `deploy`, no dash: a command, run when it is the first operand.
   #
   # A short flag is one character, which may be more than one byte (`-é`).
@@ -356,10 +361,11 @@ pub class OptionParser
     text.bytesize >= 3 && text.starts_with?("[") && text.ends_with?("]")
   end
 
-  # Whether *arg* is a flag this parser knows, which an optional value
-  # never takes as its own, as the other library leaves it to run.
-  private def known?(arg : String) : Bool
-    @long.has_key?(arg) || @short.has_key?(arg)
+  # Whether *arg* is shaped like a flag (`-x`, `-vq`, `--name`, `--name=x`)
+  # or is `--`, so it is not a separate value. A lone `-` is an operand and
+  # can still be a value.
+  private def flag_like?(arg : String) : Bool
+    arg == "--" || (arg.starts_with?("-") && arg.bytesize >= 2)
   end
 
   # Where the character starting at byte *at* ends: a short flag is `-`
@@ -392,8 +398,9 @@ pub class OptionParser
   # `args` is not changed. Bundled short flags (`-vq`, `-vp8080`) run each
   # flag in turn; a bundle with a character that is no flag runs none of it
   # and is reported as a value given to its first flag. A lone `-` is an
-  # operand. Panics on a mistake when `invalid_option` or `missing_option`
-  # is not set.
+  # operand. A flag-shaped token or `--` is never taken as another flag's
+  # separate value. Panics on a mistake when `invalid_option` or
+  # `missing_option` is not set.
   #
   # ```iyi
   # import std/option_parser::{OptionParser}
@@ -452,7 +459,7 @@ pub class OptionParser
             invalid(a, "unknown flag: #{a}")
           elsif spec[0].none?
             spec[1].call("")
-          elsif i + 1 < n && (spec[0].required? || !known?(args[i + 1]))
+          elsif i + 1 < n && !flag_like?(args[i + 1])
             i = i + 1
             spec[1].call(args[i])
           elsif spec[0].required?
@@ -470,7 +477,7 @@ pub class OptionParser
         elsif !spec[0].none?
           if a.bytesize > at
             spec[1].call(a[at, a.bytesize - at])
-          elsif i + 1 < n && (spec[0].required? || !known?(args[i + 1]))
+          elsif i + 1 < n && !flag_like?(args[i + 1])
             i = i + 1
             spec[1].call(args[i])
           elsif spec[0].required?

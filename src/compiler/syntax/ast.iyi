@@ -1308,12 +1308,22 @@ pub class MagicConstant < ASTNode
     when TokenKind::MAGIC_END_LINE
       NumberLiteral.new((end_location ? end_location.magic_line : 0).to_s, NumberKind::I32)
     when TokenKind::MAGIC_FILE
-      StringLiteral.new(location ? location.filename : "?")
+      StringLiteral.new(MagicConstant.expand_file(location))
     when TokenKind::MAGIC_DIR
       StringLiteral.new(MagicConstant.expand_dir(location))
     else
       raise "BUG: unknown magic constant: #{@name}"
     end
+  end
+
+  # `__FILE__`: the file the node is written in, spelled as hosted spells it (File.expand_path writes `\` on a Windows
+  # host, however the command line spelled the path).
+  def self.expand_file(location : Location?) : String
+    return "?" unless location
+    {% if flag?(:win32) %}
+      return location.filename.split("/").join("\\")
+    {% end %}
+    location.filename
   end
 
   # Match the hosted File.dirname behavior, including repeated/trailing slashes.

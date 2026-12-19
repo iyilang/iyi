@@ -5,8 +5,7 @@ import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, Ch
 import compiler/syntax/ast::{AlignOf, And, Case, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody}
-import compiler/semantic/top_level::{InstanceVarInitializer, MetaclassType, PendingIvar, UnionType}
+import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, UnionType, declare_finished_hooks}
 import compiler/semantic/call_error::{CallError}
 import compiler/syntax/ast::{VisibilityModifier}
 import compiler/semantic/type_nodes::{type_node_system}
@@ -1029,6 +1028,9 @@ end
 # precede inferred ones for that owner, before moving to a subclass (hosted
 # type_declaration_processor.cr:245-264).
 pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
+  # Hosted expands the `finished` hooks once every file is declared, and the declarations they write are read with the
+  # rest (type_declaration_processor.cr visit_with_finished_hooks).
+  declare_finished_hooks(program)
   program.instance_var_initializers.clear
   program.type_bodies.each do |body|
     next if body.type.is_a?(MetaclassType)

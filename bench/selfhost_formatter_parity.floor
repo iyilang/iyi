@@ -319,6 +319,7 @@ bench/fixtures/lowcall_ivar_initializer_noreturn_struct.iyi
 bench/fixtures/lowcall_ivar_initializers.iyi
 bench/fixtures/lowcall_link_framework.iyi
 bench/fixtures/lowcall_macro_type_derive.iyi
+bench/fixtures/lowcall_macro_type_hooks.iyi
 bench/fixtures/lowcall_macro_type_macro_call.iyi
 bench/fixtures/lowcall_macro_type_module_body.iyi
 bench/fixtures/lowcall_meta_args.iyi
@@ -387,7 +388,6 @@ bench/fixtures/lowcallwait_intrinsic_argument.iyi
 bench/fixtures/lowcallwait_intrinsic_result.iyi
 bench/fixtures/lowcallwait_intrinsic_unknown.iyi
 bench/fixtures/lowcallwait_intrinsic_varargs.iyi
-bench/fixtures/lowcallwait_macro_type_hooks.iyi
 bench/fixtures/lowcallwait_previous_def_refused.iyi
 bench/fixtures/lowcallwait_super_forwarded_default.iyi
 bench/fixtures/lowcallwait_super_missing.iyi

@@ -1,0 +1,3 @@
+# `env` takes one argument and no block (hosted methods.cr interpret_check_args_toplevel): both compilers refuse a
+# second one, which the port read as a default.
+puts({{ env("IYI_NO_SUCH_VARIABLE_SET", "fallback") }})

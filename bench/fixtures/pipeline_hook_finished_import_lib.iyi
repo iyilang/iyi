@@ -1,0 +1,7 @@
+module pipeline_hook_finished_import_lib
+
+pub class Helper
+  def self.message : String
+    "from helper"
+  end
+end

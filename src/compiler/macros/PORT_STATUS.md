@@ -306,5 +306,8 @@ Annotation and Macro accessors (`args`, `name`, `type`, `var`, `exp`,
   (`String#inspect`, `MacroMethods.symbol_text`), as the hosted compiler quotes them.
   The shared printer in `src/compiler/syntax/ast.iyi` is outside this slice and still
   prints symbols bare elsewhere.
-- Not started: the TypeNode model (increment 5) and the macro hooks `inherited`,
-  `included`, `extended`, `finished` and `method_missing` (increment 6).
+- The macro hooks `inherited`, `included`, `extended`, `method_added` and `finished` run in the declarations pass
+  (`TopLevelVisitor#run_inherited_hooks`, `run_module_hooks`, `visit(Def)`, `declare_finished_hooks`), in hosted's
+  order. Hosted keeps a hook's expansion on its node; the port puts it where the node is (before a class body, after
+  a def or an include, after the program's code for `finished`), so every later pass reads it as the code around it.
+- Not started: `method_missing` (increment 6).

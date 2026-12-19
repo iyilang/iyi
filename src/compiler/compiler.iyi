@@ -11,7 +11,7 @@
 module compiler/compiler
 
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
-import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, dir_of, normalize_path}
+import compiler/semantic/top_level::{LinkAnnotationRecord, SemanticProgram, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger}
 import compiler/semantic/closured_hints::{ClosuredHints}
@@ -574,27 +574,23 @@ pub class Compiler
             end
           end
         end
-        if md = Compiler.top_module(top)
-          parts = Compiler.module_parts(md, flags, host_flags)
-          classes << ClassDef.new(md.name, Expressions.from(parts[0]), nil, md.type_vars, false, false)
-          runtime << ModuleDef.new(md.name, Expressions.from(parts[1])) unless parts[1].empty?
-        elsif cd = Compiler.top_class(top)
-          parts = Compiler.class_parts(cd, flags, host_flags)
-          if parts[1].empty?
-            classes << cd
-          else
-            classes << Compiler.class_with_body(cd, parts[0])
-            runtime << Compiler.class_with_body(cd, parts[1])
-          end
-        else
-          Compiler.extract_declarations(top, classes, funs, defs, libs, runtime, flags, host_flags, true)
-          Compiler.typed_top_defs([top] of ASTNode, all_defs)
-        end
+        Compiler.classify_top(top, classes, funs, defs, libs, all_defs, runtime, flags, host_flags)
       end
       runtime_by_unit[mod_info.filename] = runtime
     end
     if refusal = Loader.run_order(resolved, runtime_by_unit, top_level)
       raise refusal
+    end
+    # Hosted visits the `finished` hooks' expansions after the program's code (codegen.cr process_finished_hooks), in the
+    # order the macros were read, each with the type it was written in as the scope.
+    typed.prog.finished_expansions.each do |finished|
+      runtime = [] of ASTNode
+      tops = [] of ASTNode
+      Compiler.unit_tops(finished_scope_node(finished.scope, finished.node), tops)
+      tops.each do |top|
+        Compiler.classify_top(top, classes, funs, defs, libs, all_defs, runtime, flags, host_flags)
+      end
+      runtime.each { |node| top_level << node }
     end
     root = assemble_root(classes, libs, all_defs, funs, top_level)
     user_files = Set(String).new
@@ -608,6 +604,28 @@ pub class Compiler
     typed.prog.user_files = user_files
     append_definition_probes(typed.prog, root, user_files) if probes
     TypedProgram.new(root, typed.prog, typed.visitor)
+  end
+
+  # One top-level node of a unit sorted into the declarations that are hoisted before the program's code and the
+  # runtime nodes that stay where they are written (class_parts, module_parts, extract_declarations).
+  def self.classify_top(top : ASTNode, classes : Array(ClassDef), funs : Array(FunDef), defs : Hash(String, Def), libs : Array(LibDef), all_defs : Array(Def), runtime : Array(ASTNode), flags : Array(String), host_flags : Array(String)) : Nil
+    if md = Compiler.top_module(top)
+      parts = Compiler.module_parts(md, flags, host_flags)
+      classes << ClassDef.new(md.name, Expressions.from(parts[0]), nil, md.type_vars, false, false)
+      runtime << ModuleDef.new(md.name, Expressions.from(parts[1])) unless parts[1].empty?
+    elsif cd = Compiler.top_class(top)
+      parts = Compiler.class_parts(cd, flags, host_flags)
+      if parts[1].empty?
+        classes << cd
+      else
+        classes << Compiler.class_with_body(cd, parts[0])
+        runtime << Compiler.class_with_body(cd, parts[1])
+      end
+    else
+      Compiler.extract_declarations(top, classes, funs, defs, libs, runtime, flags, host_flags, true)
+      Compiler.typed_top_defs([top] of ASTNode, all_defs)
+    end
+    nil
   end
 
   # The top-level defs among the given nodes, in order, unwrapping visibility modifiers and expression sequences.

@@ -155,8 +155,6 @@ pub def probe_inline_macro(site : ASTNode, scope_name : String, filename : Strin
 end
 
 def parse_site_expansion(text : String, marks : Array(LocMark), site : ASTNode, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String), in_def : Def?, line : Int32) : ASTNode
-  scopes = [Set(String).new] of Set(String)
-  locals.each { |name| scopes[0].add(name) }
   # Hosted's VirtualFile is expanded at the site, so the expansion's names resolve with the site file's imports: a
   # top-level site (no def, so *filename* is "") parses its expansion under the site's own file, or a block it writes
   # (`g.spawn do Signal.wait(...) end` inside `{% unless flag?(:win32) %}`) is typed with no imports at all.
@@ -166,11 +164,20 @@ def parse_site_expansion(text : String, marks : Array(LocMark), site : ASTNode, 
       parse_file = at.filename
     end
   end
+  parse_site_text(text, parse_file, site, line, in_lib, normalizer, locals, in_def, marks)
+end
+
+# The nodes an expansion's text reads back as, parsed in *parse_file* knowing *locals* and normalized: the tail every
+# inline site and every hook expansion shares. *site* is where the expansion is written.
+#
+# Hosted parses the expansion as a VirtualFile whose expanded_location is the site: a proc literal it writes is
+# named after the site's line (lower/proc.iyi proc_literal_name).
+def parse_site_text(text : String, parse_file : String, site : ASTNode, line : Int32, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String), in_def : Def?, marks : Array(LocMark)) : ASTNode
+  scopes = [Set(String).new] of Set(String)
+  locals.each { |name| scopes[0].add(name) }
   parser = Parser.new(text, parse_file, nil, scopes)
   parser.macro_expansion = true
   parser.def_nest = 1 if in_def
-  # Hosted parses the expansion as a VirtualFile whose expanded_location is the site: a proc literal it writes is
-  # named after the site's line (lower/proc.iyi proc_literal_name).
   site_line = line
   if written = site.location
     site_line = written.expanded_line
@@ -182,6 +189,29 @@ def parse_site_expansion(text : String, marks : Array(LocMark), site : ASTNode, 
   normalizing = Normalizer.new(normalizer)
   normalizing.current_def = in_def
   normalizing.normalize(parsed)
+end
+
+# What a hook's macro body writes (hosted run_hooks and process_finished_hooks: `expand_macro hook.macro.body, scope`),
+# expanded as an inline site is, with a fresh interpreter that names *scope_name* for `@type`, and parsed in *file*,
+# the file the node that set the hook off is written in. The expansion, or the failure that stopped it (a `raise`, a
+# macro method this engine does not port, a `skip_file`). Not recorded in the ledger: a hook is no site of the file.
+pub def expand_hook_body(body : ASTNode, at : ASTNode, file : String, scope_name : String, normalizer : NormalizerProgram, locals : Array(String), facts : MacroTypeFacts?, path_lookup : Proc(Path, ASTNode?)?) : ASTNode | MacroFailure
+  report = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags).site_report(body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true)
+  if f = report.failure
+    return f
+  end
+  line = 0
+  if loc = at.location
+    line = loc.line_number
+  end
+  if report.skipped
+    skip = MacroFailure.new("a hook's expansion runs skip_file, which ends the body that holds it in hosted, and the port does not end a body at a hook", line, 0)
+    skip.skipped = true
+    return skip
+  end
+  text = report.output
+  return Expressions.new([] of ASTNode) if text.bytesize == 0
+  parse_site_text(text, file, at, line, false, normalizer, locals, nil, report.marks)
 end
 
 # The local names a body declares, as the parser records them: an assignment to a plain
@@ -279,7 +309,11 @@ pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filenam
     unless n.is_a?(MacroIf) || n.is_a?(MacroFor) || n.is_a?(MacroExpression)
       collect_local_names(n, locals) if declarations.nil?
       if visitor = declarations
+        mark = normalizer.hook_nodes.size
         n.accept(visitor)
+        out << n
+        out.concat(normalizer.hook_nodes.take_from(mark))
+        next
       end
       out << n
       next

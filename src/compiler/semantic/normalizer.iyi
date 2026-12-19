@@ -6,8 +6,37 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import std/digest
 
+# The expansions of `method_added`, `included` and `extended` hooks that the statement the declarations pass is
+# visiting set off (hosted Def#hook_expansions, Include#hook_expansions, Extend#hook_expansions). Hosted keeps them on
+# the node and every later pass visits them where the node is; here the statement's parent puts them right after it
+# (TopLevelVisitor#place_hook_nodes_after, splice_inline_sites), so the later passes read them as the code that follows.
+pub class HookNodes
+  @pending : Array(ASTNode) = [] of ASTNode
+
+  def add(node : ASTNode) : Nil
+    @pending << node
+    nil
+  end
+
+  def size : Int32
+    @pending.size
+  end
+
+  # The expansions added after the first *mark*, in order, taken off the list.
+  def take_from(mark : Int32) : Array(ASTNode)
+    return [] of ASTNode if @pending.size <= mark
+    taken = @pending[mark, @pending.size - mark]
+    @pending = @pending[0, mark]
+    taken
+  end
+end
+
 pub class NormalizerProgram
   property iyi_prelude : Bool
+  # The hook expansions waiting for the statement that set them off to end (HookNodes).
+  getter hook_nodes : HookNodes = HookNodes.new
+  # How many macro expansions deep the declarations pass is visiting (hosted VirtualFile#depth).
+  property expansion_depth : Int32 = 0
   # The target and defines of the program being analysed, shared by every
   # semantic macro expansion. Nil retains the macro engine's host default.
   property macro_flags : Array(String)? = nil

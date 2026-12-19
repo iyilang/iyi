@@ -157,27 +157,6 @@ elif ! grep -Fq "expected argument #1 to 'consume'" "$WORK/uncovered.hosted.log"
   echo "  uncovered union: expected argument diagnostic missing"
   status=1
 fi
-# `@type` in an `inherited` and an `included` hook run for a generic class names it `Box(T)` in hosted (exit 255).
-# The port does not run either hook yet; it refuses the program by the hook's name, never expanding it wrongly.
-hooks_fixture="$REPO/bench/fixtures/lowcallwait_macro_type_hooks.iyi"
-hooks_message="the 'inherited' hook of Base (hosted top_level_visitor.cr run_hooks) is not ported yet"
-if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/macro_type_hooks.hosted$EXE" "$(native_path "$hooks_fixture")" > "$WORK/macro_type_hooks.hosted.log" 2>&1; then
-  echo "  generic type name in hooks: hosted compiler unexpectedly refused"
-  status=1
-elif "$WORK/macro_type_hooks.hosted$EXE"; [ "$?" -ne 255 ]; then
-  echo "  generic type name in hooks: the hosted program does not exit 255"
-  status=1
-elif "$WORK/port$EXE" emit "$(native_path "$hooks_fixture")" "$WORK_NATIVE/lowcall_super.oracle.ll" > "$WORK/macro_type_hooks.out" 2> "$WORK/macro_type_hooks.err"; then
-  echo "  generic type name in hooks: port unexpectedly accepted"
-  status=1
-elif ! grep -Fq "$hooks_message" "$WORK/macro_type_hooks.err"; then
-  echo "  generic type name in hooks: the refusal does not name the hook"
-  cat "$WORK/macro_type_hooks.err"
-  status=1
-else
-  echo "  generic type name in hooks: hosted accepted; port refused by the hook's name"
-fi
-
 # `T` read in a class method called through the bare generic name: both compilers refuse it by hosted's name.
 bare_type_param_message="can't infer the type parameter T for the generic class Cell(T). Please provide it explicitly"
 bare_type_param_check() {

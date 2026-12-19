@@ -42,7 +42,7 @@ src/compiler/command/daemon.iyi 87
 src/compiler/command/driver.iyi 292
 src/compiler/command/execute.iyi 35
 src/compiler/command/test_runner.iyi 32
-src/compiler/compiler.iyi 103
+src/compiler/compiler.iyi 104
 src/compiler/exception_handlers.iyi 24
 src/compiler/foundation/enums.iyi 9
 src/compiler/foundation/errors.iyi 16
@@ -226,13 +226,13 @@ src/compiler/semantic/match.iyi 100
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45
 src/compiler/semantic/new.iyi 37
-src/compiler/semantic/normalizer.iyi 81
+src/compiler/semantic/normalizer.iyi 90
 src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 79
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 240
-src/compiler/semantic/top_level.iyi 1100
+src/compiler/semantic/top_level.iyi 1129
 src/compiler/semantic/type_node_host.iyi 25
 src/compiler/semantic/type_nodes.iyi 47
 src/compiler/semantic/typed.iyi 198

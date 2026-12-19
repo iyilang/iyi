@@ -811,6 +811,26 @@ pub class MacroInterpreter
     ""
   end
 
+  # Hosted interpret_check_args_toplevel (methods.cr 3782-3788, 3730-3775): a top-level macro method takes no block, no
+  # named argument and exactly *count* arguments, in that order of checking. False after the failure it records.
+  def check_toplevel_args(node : Call, count : Int32) : Bool
+    if node.block || node.block_arg
+      fail_at(node, "macro '::#{node.name}' is not expected to be invoked with a block, but a block was given")
+      return false
+    end
+    if named = node.named_args
+      unless named.empty?
+        fail_at(node, "no parameter named '#{named[0].name}'")
+        return false
+      end
+    end
+    if node.args.size != count
+      fail_at(node, "wrong number of arguments for macro '::#{node.name}' (given #{node.args.size}, expected #{count})")
+      return false
+    end
+    true
+  end
+
   # hosted iyi_refuse_dependency_env (methods.cr 232-243): `env` is refused
   # unless this macro's package is the compiling package. Records the refusal
   # and answers false.
@@ -844,18 +864,17 @@ pub class MacroInterpreter
     end
 
     if name == "flag?"
+      return Nop.new unless check_toplevel_args(node, 1)
       return BoolLiteral.new(MacroMethods.has_flag?(@flags, flag_name_of(node)))
     end
 
     if name == "host_flag?"
+      return Nop.new unless check_toplevel_args(node, 1)
       return BoolLiteral.new(MacroMethods.has_flag?(host_flags_now, flag_name_of(node)))
     end
 
     if name == "compare_versions"
-      if node.args.size != 2
-        fail_at(node, "compare_versions takes two arguments")
-        return Nop.new
-      end
+      return Nop.new unless check_toplevel_args(node, 2)
       first = evaluate(node.args[0])
       second = evaluate(node.args[1])
       return Nop.new if halted?
@@ -875,10 +894,7 @@ pub class MacroInterpreter
     end
 
     if name == "read_file" || name == "read_file?" || name == "file_exists?"
-      if node.args.size != 1
-        fail_at(node, "#{name} takes one argument")
-        return Nop.new
-      end
+      return Nop.new unless check_toplevel_args(node, 1)
       path_node = evaluate(node.args[0])
       return Nop.new if halted?
       if !MacroMethods.text_like?(path_node)
@@ -927,7 +943,8 @@ pub class MacroInterpreter
 
     if name == "env"
       return Nop.new unless env_allowed(node)
-      key = node.args.empty? ? "" : macro_id_of(node.args[0])
+      return Nop.new unless check_toplevel_args(node, 1)
+      key = macro_id_of(node.args[0])
       if value = ENV[key]?
         return StringLiteral.new(value)
       end

@@ -2368,8 +2368,10 @@ pub class MainVisitor < TypeNodeHost
   # iyi: an annotation is a sibling of the def it annotates, not an expression.
   # The hosted pass does not type or walk it, so neither does the port; the
   # primitive name is read from the Annotation by the lowering (S2d owns that).
+  # One met here is written where a value is read (`puts({{ K.annotation(Tag) }})`): hosted builds that and the program
+  # panics when it runs, "can't execute `puts(@[Tag])`: `@[Tag]` has no type", so the port refuses it by name.
   def visit(node : Annotation) : Bool
-    false
+    refuse(node, "not ported: the annotation #{node} written where a value is read (`{{ T.annotation(A) }}` as an expression): hosted builds the program and it panics when it runs, \"can't execute ...: `#{node}` has no type\"")
   end
 
   # Returns the local variable name if `exp` is a local variable read or
@@ -5551,6 +5553,22 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # A type's body. Its statements read their own file's imports (SPEC.md R-2b), which visit(Expressions) enters for each
+  # statement of a list; a body that is one statement is no list, so it enters its file here.
+  def accept_type_body(body : ASTNode) : Nil
+    if body.is_a?(Expressions) || !@current_def.nil?
+      body.accept(self)
+      return nil
+    end
+    outer_imports = @program.current_imports
+    outer_import_defs = @program.current_import_defs
+    enter_file_scope(body)
+    body.accept(self)
+    @program.current_imports = outer_imports
+    @program.current_import_defs = outer_import_defs
+    nil
+  end
+
   # A definition's name resolves with private items included (hosted lookup_type_def_name_creating_modules,
   # include_private: true), so reopening `A::Inn` of a private Inn is not refused.
   def visit(node : ClassDef) : Bool
@@ -5560,7 +5578,7 @@ pub class MainVisitor < TypeNodeHost
     if t && t.is_a?(ModuleType)
       old_type = @current_type
       @current_type = t.as(ModuleType)
-      node.body.accept(self)
+      accept_type_body(node.body)
       @current_type = old_type
 
       cls = t.as(ModuleType)
@@ -5579,7 +5597,7 @@ pub class MainVisitor < TypeNodeHost
     if t && t.is_a?(ModuleType)
       old_type = @current_type
       @current_type = t.as(ModuleType)
-      node.body.accept(self)
+      accept_type_body(node.body)
       @current_type = old_type
 
       mod = t.as(ModuleType)

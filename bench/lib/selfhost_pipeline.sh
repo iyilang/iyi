@@ -4784,7 +4784,7 @@ pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
-pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require"
+pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -5475,6 +5475,48 @@ prove_mutation "a pointerof's nesting is not checked at the 301st pointer" "$REP
 prove_mutation "an inferred generic receiver is not checked for its nesting" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return nil if too_nested_generic?(self, node, instance)' '    return nil if false' -- \
   refuses_with_mutation_check pipeline_nest_runaway_new_refused "generic type too nested" || status=1
+# Hosted bounds the tuples a program builds (TupleLiteral#update, NamedTupleLiteral#update): at most 300 elements, in a
+# literal and in the splat parameter a call's arguments make (hosted expands the parameter into a literal), so `def f(*a); f(*a, 1); end` is refused
+# at its 301st argument in a second (it ran for minutes, and gigabytes, before the port counted). The type a program writes
+# (`Tuple(Int32, ..., Int32)`) is not bounded, only the nesting of one is (pipeline_tuple_type_301_builds). The sentences are
+# hosted's, with the size in them; 300 elements build in both (pipeline_tuple_size_300_builds).
+for pair in "tuple_size_301_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_return_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_splat_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_splat_grow_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_splat_double_refused:tuple size cannot be greater than 300 (size is 512)" \
+            "named_tuple_size_301_refused:named tuple size cannot be greater than 300 (size is 301)" \
+            "named_tuple_size_dsplat_refused:named tuple size cannot be greater than 300 (size is 301)"; do
+  bad="pipeline_${pair%%:*}"
+  expected="${pair#*:}"
+  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    cat "$WORK/$bad.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+prove_mutation "a tuple's size is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if types.size > 300' \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if false' -- \
+  refuses_with_mutation_check pipeline_tuple_size_301_refused "tuple size cannot be greater than 300 (size is 301)" || status=1
+prove_mutation "a tuple of 300 elements is too big" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if types.size > 300' \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if types.size > 299' -- \
+  prelude_mutation pipeline_tuple_size_300_builds || status=1
+prove_mutation "a named tuple's size is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 300' \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if false' -- \
+  refuses_with_mutation_check pipeline_named_tuple_size_301_refused "named tuple size cannot be greater than 300 (size is 301)" || status=1
+prove_mutation "a named tuple of 300 keys is too big" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 300' \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 299' -- \
+  prelude_mutation pipeline_tuple_size_300_builds || status=1
 # `&blk : Box -> String`: hosted refuses an uninstantiated generic as a block parameter's input (call.cr
 # match_block_arg), and the port refuses it with the same sentence.
 BLOCK_GENERIC_REFUSED="can't use Box as a Proc argument type yet, use a more specific type"

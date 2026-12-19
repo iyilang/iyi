@@ -43,7 +43,11 @@
   (`pre_initialize`) and a top-level enum's class variables are typed and
   lowered as hosted's. A runaway instantiation (a type argument growing one
   level per call) stops at hosted's type nesting bound of 300 with its "too
-  nested" message, and plain instantiation chains up to 1024 deep build.
+  nested" message, and plain instantiation chains up to 1024 deep build. A
+  tuple or named tuple of more than 300 elements (a literal, or the splat
+  parameter a call's arguments make) is refused with hosted's "tuple size
+  cannot be greater than 300" instead of built, and `def f(*a); f(*a, 1);
+  end` ends there in seconds rather than running for minutes and gigabytes.
   Macros answer `Assign#target`, `TypeNode#annotation`/`#union?`/`#methods`,
   `ArrayLiteral#<<`, `RegexLiteral#source`/`#options`,
   `StringInterpolation#expressions`, the `env`/`skip_file` programs and

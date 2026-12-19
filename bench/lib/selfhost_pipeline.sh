@@ -7756,7 +7756,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "an alias that is the whole prefix is not removed" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    target = @program.remove_alias_if_simple(target.as(Type)) if target' \
-    '    target = target' -- \
+    '    target = target ? target.as(Type) : nil' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a class body is typed in the type its name looks up to from where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    t = @program.declared_scopes[node.name]?\n    # Unit assembly uses' \

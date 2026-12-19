@@ -5137,6 +5137,12 @@ prelude_run() {
     return 1
   fi
   [ "$RUN_KIND" = exit ] || return 2
+  # A fixture whose macros run a counting program (IYI_GATE_RUN_COUNTER) is also judged by how many runs the compile made:
+  # a second run whose answer is dropped changes no output.
+  if [ -f "$WORK/$fixture.counter.hosted" ] && ! cmp -s "$WORK/$fixture.counter" "$WORK/$fixture.counter.hosted"; then
+    echo "decisive: $fixture ran its programs $(cat "$WORK/$fixture.counter" 2>/dev/null) times, hosted's build $(cat "$WORK/$fixture.counter.hosted") times"
+    return 1
+  fi
   pipeline_outputs_equal "$RUN_STATUS" 0 "$WORK/$fixture.prelude.out" "$WORK/$fixture.prelude.hosted.out" && return 0
   echo "decisive: $fixture prints $(tr '\n' ' ' < "$WORK/$fixture.prelude.out" | cut -c1-160)"
   return 1
@@ -5176,6 +5182,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
       cat "$WORK/$fixture.prelude.hosted.log"
       status=1; prelude_runs_baseline=0; continue
     fi
+    rm -f "$WORK/$fixture.counter.hosted"
+    [ ! -f "$WORK/$fixture.counter" ] || cp "$WORK/$fixture.counter" "$WORK/$fixture.counter.hosted"
     rc=0; prelude_run "$WORK/tool$EXE" "$fixture" || rc=$?
     if [ "$rc" -eq 0 ]; then
       echo "  $fixture prints what hosted prints"

@@ -261,16 +261,37 @@ else
 fi
 rm -f "$WORK/why"
 # `./nodir/../*` names nothing when `nodir` is not there: hosted asks the file system about the path as written, so both
-# compilers refuse, though the text collapses to a directory that is. 0 when the pure compiler refuses (exit 1, no executable).
+# compilers refuse, though the text collapses to a directory that is. Windows does not answer that way: Win32 collapses
+# `nodir\..` in the text before it looks, so the directory exists, hosted builds the program, and the pure compiler is
+# held to build it the same (compile_require_glob_dotdot's run prints what the shipped build prints).
+# 0 when the pure compiler refuses (exit 1, no executable).
 glob_dotdot_refused() {
   local rc=0
   rm -f "$WORK/globdd$EXE"
   port_compile "$WORK_NATIVE/globdd$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_glob_dotdot.iyi" > "$WORK/globdd.log" 2>&1 || rc=$?
   [ "$rc" -eq 1 ] && [ ! -e "$WORK/globdd$EXE" ]
 }
+# 0 when the pure compiler builds the program and it runs as the shipped build runs (same exit code, same stdout).
+glob_dotdot_built() {
+  local rc=0 port_rc=0 shipped_run_rc=0
+  rm -f "$WORK/globdd$EXE"
+  port_compile "$WORK_NATIVE/globdd$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_glob_dotdot.iyi" > "$WORK/globdd.log" 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] && [ -x "$WORK/globdd$EXE" ] || return 1
+  "$WORK/cr_globdd$EXE" > "$WORK/out_cr_globdd.txt" 2> /dev/null || shipped_run_rc=$?
+  "$WORK/globdd$EXE" > "$WORK/out_globdd.txt" 2> /dev/null || port_rc=$?
+  [ "$port_rc" -eq "$shipped_run_rc" ] && cmp -s "$WORK/out_cr_globdd.txt" "$WORK/out_globdd.txt"
+}
 shipped_dd_rc=0
 "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_globdd$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_glob_dotdot.iyi" > "$WORK/cr_globdd.log" 2>&1 || shipped_dd_rc=$?
-if [ "$shipped_dd_rc" -eq 1 ] && glob_dotdot_refused; then
+if [ "$HOST_ID" = windows-x86_64 ]; then
+  if [ "$shipped_dd_rc" -eq 0 ] && glob_dotdot_built; then
+    echo "  compile_require_glob_dotdot: built by both on $HOST_ID (Win32 collapses nodir\\.. before the file system looks), identical stdout ($(cat "$WORK/out_globdd.txt"))"
+  else
+    echo "  FAIL: compile_require_glob_dotdot: shipped rc=$shipped_dd_rc, pure compiler does not build it as the shipped build runs"
+    cat "$WORK/globdd.log"
+    status=1
+  fi
+elif [ "$shipped_dd_rc" -eq 1 ] && glob_dotdot_refused; then
   echo "  compile_require_glob_dotdot: refused by both ($(port_message "$WORK/globdd.log" | cut -c1-60))"
 else
   echo "  FAIL: compile_require_glob_dotdot: shipped rc=$shipped_dd_rc, pure compiler refusal rc differs"
@@ -954,11 +975,15 @@ check_glob_dotdot() {
   set_why "compile_require_glob_dotdot is not refused"
   return 1
 }
-mutate_compiler_source "a glob's directory is collapsed before the file system is asked" \
-  "$LOADER_SRC" \
-  '    dir = Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1]))' \
-  '    dir = Loader.collapse(Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1])))' \
-  -- check_glob_dotdot
+if [ "$HOST_ID" = windows-x86_64 ]; then
+  echo "    host-limited: a glob's directory is collapsed before the file system is asked (Win32 collapses it either way; nothing tells the two apart on $HOST_ID)"
+else
+  mutate_compiler_source "a glob's directory is collapsed before the file system is asked" \
+    "$LOADER_SRC" \
+    '    dir = Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1]))' \
+    '    dir = Loader.collapse(Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1])))' \
+    -- check_glob_dotdot
+fi
 
 # A top-level macro call that expands to a `require` is read where it is written (compile_require_macro_call prints
 # a1p2q12fdeZ). Without the expansion the declarations pass reads a require the loader never saw and refuses the fixture.

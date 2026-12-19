@@ -1388,6 +1388,21 @@ bare_ivar_at_expected() {
     fi
   done
 }
+# Two rules refuse a bare generic assigned only on some path of an initialize: the call-site scan above and the flow rule that
+# binds a variable first assigned under a branch to Nil (hosted type_assign). They refuse the same fixtures, so a mutant of
+# either alone changes no verdict: this check switches the flow rule off in the mutated copy first (the proof's own copy of
+# the file is restored by prove_mutation), which leaves the call-site scan alone to refuse them.
+bare_ivar_scan_at_expected() {
+  local rule='    return nil if d.nil? || d.name != "initialize" || !d.receiver.nil?' off='    return nil'
+  grep -qF -- "$rule" "$MAIN_VISITOR" || { echo "  INVALID MUTANT: the flow rule is not where the check switches it off" >&9; return 2; }
+  # The clean baseline calls this too: the file is put back as it was found, whoever mutated it.
+  local keep rc=0
+  keep=$(mktemp) && cp "$MAIN_VISITOR" "$keep" || return 2
+  awk -v old="$rule" -v new="$off" '$0 == old { $0 = new } { print }' "$keep" > "$MAIN_VISITOR" || { cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"; return 2; }
+  bare_ivar_at_expected "$@" || rc=$?
+  cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"
+  return "$rc"
+}
 body_prove prove_mutation "a bare generic field type is not refused" "$MAIN_VISITOR" \
   " || node.var.is_a?(InstanceVar))" \
   ")" -- bare_ivar_at_expected || status=1
@@ -1404,8 +1419,8 @@ body_prove prove_mutation "a guessed bare ivar entry counts as a declaration" "$
   "    return true if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" \
   "    return false if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" -- bare_ivar_at_expected || status=1
 body_prove prove_mutation "a conditional bare assignment outside initialize is refused must-be" "$MAIN_VISITOR" \
-  'target_def.name == "initialize"' \
-  "true" -- bare_ivar_at_expected || status=1
+  '!assigned_name.starts_with?("@@") && target_def.name == "initialize" &&' \
+  '!assigned_name.starts_with?("@@") && true &&' -- bare_ivar_scan_at_expected || status=1
 body_prove prove_mutation "a declared field with a class-body default is refused must-be" "$MAIN_VISITOR" \
   "declared_var.initializer.nil?" \
   "true" -- bare_ivar_at_expected || status=1
@@ -1414,7 +1429,7 @@ body_prove prove_mutation "a conditional bare assignment beside a definite concr
   "!(false && ivar_assigned_definite?(target_def.body.as(ASTNode), assigned_name) &&" -- bare_ivar_at_expected || status=1
 body_prove prove_mutation "a Case with an empty when classifies as definite" "$MAIN_VISITOR" \
   "node.whens.all? { |when_node| ivar_assigned_definite?(when_node.body, at_name) }" \
-  "true" -- bare_ivar_at_expected || status=1
+  "true" -- bare_ivar_scan_at_expected || status=1
 body_prove prove_mutation "an undeclared ivar assigned bare beside a compatible concrete branch is not inferred" "$MAIN_VISITOR" \
   "if bare_t.subtype_of?(merged_concrete)" \
   "if false" -- bare_ivar_at_expected || status=1

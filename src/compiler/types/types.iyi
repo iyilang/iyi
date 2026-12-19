@@ -1395,6 +1395,7 @@ pub class TypeQueries
       return cached.as(PointerInstanceType)
     end
     inst = PointerInstanceType.new(program, element_type)
+    refuse_too_nested(inst)
     record_builtin(generic, key, inst)
     inst
   end
@@ -1406,8 +1407,21 @@ pub class TypeQueries
       return cached.as(StaticArrayInstanceType)
     end
     inst = StaticArrayInstanceType.new(program, element_type, size)
+    refuse_too_nested(inst)
     record_builtin(generic, key, inst)
     inst
+  end
+
+  # Hosted `GenericType#instantiate` (types.cr 1962): an instance of a generic class, module, trait, Pointer or
+  # StaticArray nested more than 300 deep is refused where it is made, whatever made it: a type written in a body, an
+  # instance variable's annotation, an alias target, a return type, a generic include, or the instance variables a
+  # generic copies onto each of its instances (`@x : S(Array(T))?` makes S(Array(T)) from S(T), and S(Array(Array(T)))
+  # from that, with nothing using S at all). A Tuple, NamedTuple or Proc has no such check there, only the literal's and
+  # the written node's (type_nodes.iyi, main_visitor.iyi). Called on an instance before it is recorded, as hosted
+  # raises before it caches the instance.
+  def self.refuse_too_nested(inst : Type) : Nil
+    return if inst.generic_nest <= 300
+    raise("generic type too nested: #{inst.full_name}")
   end
 
   def self.record_builtin(generic : GenericClassType, key : String, inst : Type) : Nil
@@ -1580,6 +1594,37 @@ pub class TypeQueries
     end
     if type.is_a?(UnionType)
       return any_unbound?(type.as(UnionType).union_types)
+    end
+    false
+  end
+
+  # Hosted Type#has_in_type_vars? (types.cr 405, 2462, 2900, 3043): whether *other* is one of *type*'s type arguments, or
+  # inside one, as a tuple's elements, a named tuple's entries or a generic instance's type variables. Any other type
+  # holds none. A union holds *other* when one of its members is it (hosted includes_type?).
+  def self.has_in_type_vars?(type : Type, other : Type) : Bool
+    if type.is_a?(NamedTupleInstanceType)
+      return any_holds_type?(type.as(NamedTupleInstanceType).entries.map(&.type), other)
+    end
+    if type.is_a?(TupleInstanceType)
+      return any_holds_type?(type.as(TupleInstanceType).tuple_types, other)
+    end
+    if type.is_a?(GenericInstanceType)
+      return any_holds_type?(type.as(GenericInstanceType).type_vars.values, other)
+    end
+    false
+  end
+
+  private def self.any_holds_type?(types : Array(Type), other : Type) : Bool
+    i = 0
+    while i < types.size
+      member = types[i]
+      if member.is_a?(UnionType)
+        return true if member.as(UnionType).union_types.any? { |t| t == other }
+      elsif member == other
+        return true
+      end
+      return true if has_in_type_vars?(member, other)
+      i = i + 1
     end
     false
   end

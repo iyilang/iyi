@@ -1,0 +1,13 @@
+# As pipeline_nest_lookup_ivar_refused, with StaticArray(Array(L299), 2) as the instance variable's type.
+
+alias L0 = Int32
+{% for i in (0...299) %}
+alias L{{i + 1}} = Array(L{{i}})
+{% end %}
+
+class A(T)
+  @a : StaticArray(Array(T), 2)? = nil
+end
+
+A(L299).new
+puts 7

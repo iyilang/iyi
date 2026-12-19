@@ -33,7 +33,7 @@ import compiler/semantic/late_instances::{LateInstances}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/type_nodes::{visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_pointer_of, visit_enum_def, visit_uninitialized_var}
-import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass, generic_type_too_nested?, too_nested_generic?, set_pointer_of_type}
+import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass, generic_type_too_nested?, set_pointer_of_type}
 import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
 import compiler/types/types::{VirtualMetaclassType, StaticArrayInstanceType, NumberValueType, GenericClassInstanceMetaclassType}
@@ -843,6 +843,13 @@ pub class MainVisitor < TypeNodeHost
   property typing_stack : Array(String)
   # The keys on typing_stack with how many times each is there: the membership test of a recursive spelling is O(1).
   property typing_keys : Hash(String, Int32) = Hash(String, Int32).new
+  # Hosted Def#block_nest: for each written def (by object id), how many of its bodies are being typed for a call with a
+  # block that it yields to, less those whose yield is typing the block just now. More than 15 is hosted's "recursive
+  # block expansion". Shared with a fun body's visitor.
+  property block_nests : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
+  # Hosted Program#splat_expansions: for each written def with a splat (by object id), the type of the last argument of
+  # each of its calls being typed, innermost last. Shared with a fun body's visitor.
+  property splat_expansions : Hash(UInt64, Array(Type)) = Hash(UInt64, Array(Type)).new
   # Every refusal recorded, in order (see Refusal). Shared with a fun body's visitor.
   property refusals : Array(Refusal)
   # Optional live event stream for a probe that may be interrupted.
@@ -5902,6 +5909,13 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     block_entry = blk_vars.dup
+    # Hosted main_visitor.cr 1250-1263: a yield is no longer inside the def it yields from while its block is typed, so
+    # that def's block nesting is one less then.
+    yielding_def = old_def_node
+    if yielding = yielding_def
+      yielding_id = (yielding.origin || yielding).object_id
+      @block_nests[yielding_id] = (@block_nests[yielding_id]? || 0) - 1
+    end
     blk.body.accept(self)
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
@@ -5977,6 +5991,10 @@ pub class MainVisitor < TypeNodeHost
     @block_hints.clear if @block_hint_depth == 0
     @block_next_states = saved_next_states
     @block_may_repeat = saved_block_may_repeat
+    if yielding = yielding_def
+      yielding_id = (yielding.origin || yielding).object_id
+      @block_nests[yielding_id] = (@block_nests[yielding_id]? || 0) + 1
+    end
     @rebind_frames = saved_rebind_frames
     @literal_def = saved_literal_def
     @literal_enclosing = saved_literal_enclosing
@@ -7955,6 +7973,24 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Hosted check_recursive_splat_call (call_error.cr 2160-2180), as a heuristic: a def called recursively five times or
+  # more, each last argument type holding the one before it as a type argument, expands forever.
+  def splat_expansion_runaway?(expansions : Array(Type)) : Bool
+    return false if expansions.size < 5
+    i = 1
+    while i < expansions.size
+      return false unless TypeQueries.has_in_type_vars?(expansions[i], expansions[i - 1])
+      i = i + 1
+    end
+    true
+  end
+
+  def pop_splat_expansion(written_id : UInt64) : Nil
+    expansions = @splat_expansions[written_id]
+    expansions.pop
+    @splat_expansions.delete(written_id) if expansions.empty?
+  end
+
   # A recursive call or an over-deep instantiation is refused at the call site, or
   # at the def's body when there is no site.
   def refuse_recursion(site : ASTNode?, target_def : Def, message : String) : Type?
@@ -8871,6 +8907,32 @@ pub class MainVisitor < TypeNodeHost
     if @typing_stack.size >= 1024
       return refuse_recursion(site, target_def, "instantiation depth exceeded at '#{target_def.name}'")
     end
+    # Hosted call.cr 1148-1167 count what an expansion that never ends would count, and stop it long before the stack:
+    # a splat call whose last argument keeps containing the last one before it, and a def that yields to a block over
+    # and over. They are counted on the written def, which every clone of it shares.
+    written_def = target_def.origin || target_def
+    written_id = written_def.object_id
+    splat_pushed = false
+    if written_def.splat_index && call_arg_types.size == args.size
+      expansions = @splat_expansions[written_id]? || ([] of Type)
+      expansions << (call_arg_types.empty? ? rec_type : call_arg_types[call_arg_types.size - 1])
+      @splat_expansions[written_id] = expansions
+      splat_pushed = true
+      if splat_expansion_runaway?(expansions)
+        message = "recursive splat expansion: #{expansions.map(&.full_name).join(", ")}, ..."
+        pop_splat_expansion(written_id)
+        return refuse_recursion(site, target_def, message)
+      end
+    end
+    nests_block = !block.nil? && !target_def.uses_block_arg?
+    if nests_block
+      nest = @block_nests[written_id]? || 0
+      if nest > 15
+        pop_splat_expansion(written_id) if splat_pushed
+        return refuse_recursion(site, target_def, "recursive block expansion: blocks that yield are always inlined, and this call leads to an infinite inlining")
+      end
+      @block_nests[written_id] = nest + 1
+    end
 
     saved_jump_block = @jump_block
     saved_jump_proc = @jump_proc
@@ -9506,6 +9568,8 @@ pub class MainVisitor < TypeNodeHost
     @jump_block = saved_jump_block
     @jump_proc = saved_jump_proc
     @jump_whiles = saved_jump_whiles
+    @block_nests[written_id] = (@block_nests[written_id]? || 0) - 1 if nests_block
+    pop_splat_expansion(written_id) if splat_pushed
     popped = @typing_stack.pop
     left = @typing_keys[popped] - 1
     if left == 0
@@ -10211,7 +10275,6 @@ pub class MainVisitor < TypeNodeHost
       ordered << arg_type.as(Type)
     end
     instance = ts.instantiate_type(generic.as(GenericClassType), ordered)
-    return nil if too_nested_generic?(self, node, instance)
     type_node_metaclass(instance)
   end
 
@@ -12964,6 +13027,8 @@ pub class MainVisitor < TypeNodeHost
     inner.own_settle_depth = @own_settle_depth
     inner.typing_stack = @typing_stack
     inner.typing_keys = @typing_keys
+    inner.block_nests = @block_nests
+    inner.splat_expansions = @splat_expansions
     inner.inert_ledger = @inert_ledger
     inner.inert_depth = @inert_depth
     inner.refusals = @refusals

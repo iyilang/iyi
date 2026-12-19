@@ -1,0 +1,233 @@
+# A declaration with a path prefix (`class Inner::Extra`) is made in the type the prefix names, found as hosted's
+# lookup_type_def_name_creating_modules finds it: in the current type's own types, then its own name, then its
+# ancestors (the superclass chain and the included modules, generic instances through their generic), then the
+# names the file imports, and not in the namespaces around it. A prefix no type holds is made a module in the type.
+
+# Through the superclass: Derived reopens Base::Inner, it does not make Derived::Inner.
+class Base
+  class Inner
+    def self.where : String
+      "Base::Inner"
+    end
+  end
+end
+
+class Derived < Base
+  class Inner::Extra
+    def self.where : String
+      "Extra through the superclass"
+    end
+  end
+end
+
+# Through a grandparent, an included module, and a generic superclass's instance.
+class Grand
+  class Deep
+  end
+end
+
+class Mid < Grand
+end
+
+class Leaf < Mid
+  class Deep::Found
+    def self.where : String
+      "Found through the grandparent"
+    end
+  end
+end
+
+module Mixin
+  class Part
+  end
+end
+
+class Mixed
+  include Mixin
+
+  class Part::Piece
+    def self.where : String
+      "Piece through the included module"
+    end
+  end
+end
+
+class Box(T)
+  class Slot
+  end
+end
+
+class IntBox < Box(Int32)
+  class Slot::Item
+    def self.where : String
+      "Item through the generic superclass"
+    end
+  end
+end
+
+# The first name may be the current type's own name, and a later name is found in the type before it,
+# through that type's ancestors.
+class Own
+  class Own::Leaf
+    def self.where : String
+      "Leaf under its own name"
+    end
+  end
+end
+
+class Parent2
+  class Nested
+    class Third
+    end
+  end
+end
+
+class Child2 < Parent2
+  class Nested::Third::Fourth
+    def self.where : String
+      "Fourth through the superclass, two names deep"
+    end
+  end
+end
+
+# A namespace is not searched: Part is a module of Outer::Mid2, and Outer::Part is left as it is.
+module Outer
+  class Part
+    def self.kind : String
+      "Outer::Part"
+    end
+  end
+
+  module Mid2
+    class Part::Own
+      def self.where : String
+        "Own in Outer::Mid2::Part"
+      end
+    end
+  end
+end
+
+# A global prefix starts at the top: ::Base::Inner, not the Base of the type it is written in.
+class Wrapper < Base
+  class ::Base::Inner::Global
+    def self.where : String
+      "Global in Base::Inner"
+    end
+  end
+end
+
+# A private type is found as the first name, and a private type under the first name is found too.
+class Hider
+  private class Secret
+    class Vault
+    end
+  end
+
+  def self.peek : String
+    Secret::Key.where
+  end
+end
+
+class Seeker < Hider
+  class Secret::Key
+    def self.where : String
+      "Key through a private type"
+    end
+  end
+
+  def self.key : String
+    Secret::Key.where
+  end
+end
+
+# A type variable is no name: hosted makes a module T under the generic class, and no type is declared in the type
+# variable.
+class TypeVars(T)
+  class T::Here
+  end
+end
+
+# The first name is looked up without the type's own name once the whole prefix was not found, as hosted's
+# loop does: Odd::Hid is private under Odd, a later name of the prefix does not find a private type, and the loop
+# makes Odd::Odd. The declaration lands in Odd::Odd::Hid.
+class Odd
+  private class Hid
+  end
+
+  class Odd::Hid::Mark
+    def self.where : String
+      "Mark under Odd::Odd::Hid"
+    end
+  end
+end
+
+# An alias in the prefix names its type, and an alias that is the whole prefix does too.
+class Target
+  class Inner
+  end
+end
+
+alias TargetAlias = Target
+
+class TargetAlias::Inner::ViaAlias
+  def self.where : String
+    "ViaAlias in Target::Inner"
+  end
+end
+
+class TargetAlias::Direct
+  def self.where : String
+    "Direct in Target"
+  end
+end
+
+# Type positions read the ancestors too: a generic superclass's types are IntBox's.
+class IntBox2 < Box(Int32)
+  def self.slot_item : String
+    Slot::Item.where
+  end
+
+  def self.typed(x : Slot) : String
+    "typed"
+  end
+end
+
+# The declaration's body is typed in the type its prefix found, whatever the types the current type has
+# declared since: Late is Base2::Inner's, and Derived2's own Inner comes after.
+class Base2
+  class Inner
+  end
+end
+
+class Derived2 < Base2
+  class Inner::Late
+    puts "body of Base2::Inner::Late"
+  end
+
+  class Inner
+    def self.own : String
+      "Derived2::Inner"
+    end
+  end
+end
+
+puts Base::Inner::Extra.where
+puts Derived::Inner.where
+puts Leaf.to_s
+puts Grand::Deep::Found.where
+puts Mixin::Part::Piece.where
+puts Box::Slot::Item.where
+puts Own::Leaf.where
+puts Parent2::Nested::Third::Fourth.where
+puts Outer::Mid2::Part::Own.where
+puts Outer::Part.kind
+puts Base::Inner::Global.where
+puts Seeker.key
+puts Hider.peek
+puts Odd::Odd::Hid::Mark.where
+puts Target::Inner::ViaAlias.where
+puts Target::Direct.where
+puts IntBox::Slot::Item.where
+puts IntBox2.typed(Box::Slot.new)
+puts Base2::Inner::Late.to_s
+puts Derived2::Inner.own

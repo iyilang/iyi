@@ -177,8 +177,11 @@ pub class TypeLookup
       if answer = parent.type_var?(name)
         return answer
       end
-      if parent.is_a?(ModuleType)
-        if match = find_item(parent.as(ModuleType), name, false, false)
+      holder = parent.generic_base || parent
+      if holder.is_a?(ModuleType)
+        vars = holder.as(ModuleType).generic_type_vars
+        next if vars && vars.includes?(name)
+        if match = find_item(holder.as(ModuleType), name, false, false)
           return match
         end
       end

@@ -4964,8 +4964,13 @@ pub class SemanticProgram < NonGenericModuleType
   # path_lookup.cr 156-162, the parent's lookup_path_item with no self and no namespace). A generic
   # instance parent answers its type variables first and then the types of its generic (path_lookup.cr
   # GenericInstanceType#lookup_path_item), as the first-name lookup in lookup_type_path? does.
-  def lookup_path_item_in_parents(type : ModuleType, name : String) : Type?
-    type.parents.each do |parent|
+  def lookup_path_item_in_parents(type : ModuleType, name : String, seen : Set(UInt64)? = nil) : Type?
+    parents = type.parents
+    # A diamond of modules reaches one type along many paths (each failing the same way): once a type has more than
+    # one parent, the types searched are remembered.
+    memo = seen
+    memo = Set(UInt64).new if memo.nil? && parents.size > 1
+    parents.each do |parent|
       if answer = parent.type_var?(name)
         return answer
       end
@@ -4977,10 +4982,14 @@ pub class SemanticProgram < NonGenericModuleType
         # parent that is the bare generic itself (the instance is made once a type system is installed) answers its
         # type variable as the type parameter: `T` in `class Fixed < Cell(Int32)`.
         next if vars && vars.includes?(name) && parent.generic_base
+        if searched = memo
+          next if searched.includes?(scope.object_id)
+          searched.add(scope.object_id)
+        end
         if match = scope.lookup_type(name)
           return match
         end
-        if match = lookup_path_item_in_parents(scope, name)
+        if match = lookup_path_item_in_parents(scope, name, memo)
           return match
         end
       end
@@ -6371,7 +6380,7 @@ pub class TopLevelVisitor < Visitor
   # own types, then (*lookup_self*) its own name, then its parents (each searched in its own types and theirs, as
   # the parent's own lookup does), then (*imports*) the names this file imports. A generic's type variable is none
   # of them, and a generic instance answers its type variables before its generic's types.
-  def lookup_type_def_path_item(owner : Type, name : String, lookup_self : Bool, include_private : Bool, imports : Bool) : Type?
+  def lookup_type_def_path_item(owner : Type, name : String, lookup_self : Bool, include_private : Bool, imports : Bool, seen : Set(UInt64)? = nil) : Type?
     if owner.is_a?(AliasType)
       aliased = @program.remove_alias_if_simple(owner)
       return nil if aliased.is_a?(AliasType)
@@ -6395,8 +6404,15 @@ pub class TopLevelVisitor < Visitor
     if lookup_self && !scope.is_a?(SemanticProgram) && scope.name == name
       return scope
     end
-    scope.parents.each do |parent|
-      if match = lookup_type_def_path_item(parent, name, false, include_private, false)
+    parents = scope.parents
+    memo = seen
+    memo = Set(UInt64).new if memo.nil? && parents.size > 1
+    parents.each do |parent|
+      if searched = memo
+        next if searched.includes?(parent.object_id)
+        searched.add(parent.object_id)
+      end
+      if match = lookup_type_def_path_item(parent, name, false, include_private, false, memo)
         return match
       end
     end

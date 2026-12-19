@@ -174,8 +174,11 @@ bench/fixtures/lowcall_dispatch_union_arg.iyi run-equal
 bench/fixtures/lowcall_dispatch_union_arg.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_dispatch_union_arg.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_dispatch_union_magic.iyi run-equal
+bench/fixtures/lowcall_dispatch_union_magic.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_dispatch_union_magic_named.iyi run-equal
+bench/fixtures/lowcall_dispatch_union_magic_named.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_dispatch_union_magic_virtual.iyi run-equal
+bench/fixtures/lowcall_dispatch_union_magic_virtual.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_dispatch_union_return.iyi run-equal
 bench/fixtures/lowcall_dispatch_union_return.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_dispatch_union_return.iyi@windows-x86_64 run-equal

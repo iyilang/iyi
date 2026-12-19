@@ -7709,6 +7709,21 @@ prove_mutation "a while loop drops the refusals of the passes it discards" "$REP
   '        earlier_refusals << r unless earlier_refusals.any? { |e| e.node.node_id == r.node.node_id && e.reason == r.reason }' \
   '        nil' -- loop_refusal_mutation_check || status=1
 
+# decl_path_scope_mutation_check: 1 when the tool rebuilt from the patched source leaves the body of a class declared
+# through its prefix untyped, so that lowering stops at a statement of it with no type ("BUG: the analysed program has no
+# type for the call to puts"), 0 when it builds the fixture and runs it as hosted's, 2 otherwise.
+decl_path_scope_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/decl_path_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/decl_path_tool$EXE" pipeline_decl_path_prefix 2> "$WORK/decl_path.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/decl_path.mutant.err" &&
+     grep -q 'BUG: the analysed program has no type for the call to puts' "$WORK/pipeline_decl_path_prefix.runcheck.log"; then
+    echo "  pipeline_decl_path_prefix: the mutant leaves the declared body untyped"
+    return 1
+  fi
+  cat "$WORK/decl_path.mutant.err" >&2
+  return "$rc"
+}
 echo "== 4n. A declaration's path prefix"
 # `class Inner::Extra` is declared in the type its prefix names, found as hosted's lookup_type_def_name_creating_modules
 # finds it (top_level_visitor.cr 3284-3314, path_lookup.cr lookup_path_item without the namespaces): the current type's
@@ -7767,7 +7782,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a class body is typed in the type its name looks up to from where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    t = @program.declared_scopes[node.name]?\n    # Unit assembly uses' \
     $'    t = @program.lookup_type_path_any?(node.name, @current_type)\n    # Unit assembly uses' -- \
-    closure_run_refusal_check pipeline_decl_path_prefix || status=1
+    decl_path_scope_mutation_check || status=1
   prove_mutation "a generic superclass's types are not found through a later name of a path" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' \
     $'      holder = parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' -- \

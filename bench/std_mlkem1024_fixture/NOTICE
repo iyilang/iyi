@@ -1,0 +1,49 @@
+acvp_ml_kem_1024.json: NIST's ACVP test vectors for ML-KEM-1024 (FIPS 203),
+a subset, as bench/std_mlkem1024_exercise.sh reads them.
+
+Source: https://github.com/usnistgov/ACVP-Server, master as fetched on
+2026-12-05, the files gen-val/json-files/ML-KEM-keyGen-FIPS203/
+internalProjection.json (sha256 1708c2d54d17a53577cd56694c002ef7a6687baaf05d567a077fee770a56d713) and
+gen-val/json-files/ML-KEM-encapDecap-FIPS203/internalProjection.json
+(sha256 42d4cf0816c9998fd43259ffd28773944be096a94dff2140346fa3f6de75f055).
+
+Changed by the iyi project, 2026-12-05: only the ML-KEM-1024 groups were
+kept; of them the first 5 keyGen cases and the first 5 encapsulation cases,
+and the first 10 cases of decapsulation, decapsulationKeyCheck and
+encapsulationKeyCheck; each case keeps the fields its check reads (keyGen:
+d, z, ek, dk; encapsulation: ek, m, c, k; decapsulation: dk, c, k, reason;
+the key checks: the key, testPassed, reason), grouped by function rather
+than in ACVP's testGroups.
+
+The National Institute of Standards and Technology is the source of these
+vectors. The notice they are published under, kept intact:
+
+NIST-developed software is provided by NIST as a public service. You may
+use, copy, and distribute copies of the software in any medium, provided
+that you keep intact this entire notice. You may improve, modify, and
+create derivative works of the software or any portion of the software,
+and you may copy and distribute such modifications or works. Modified
+works should carry a notice stating that you changed the software and
+should note the date and nature of any such change. Please explicitly
+acknowledge the National Institute of Standards and Technology as the
+source of the software.
+
+NIST-developed software is expressly provided "AS IS." NIST MAKES NO
+WARRANTY OF ANY KIND, EXPRESS, IMPLIED, IN FACT, OR ARISING BY OPERATION
+OF LAW, INCLUDING, WITHOUT LIMITATION, THE IMPLIED WARRANTY OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT, AND
+DATA ACCURACY. NIST NEITHER REPRESENTS NOR WARRANTS THAT THE OPERATION OF
+THE SOFTWARE WILL BE UNINTERRUPTED OR ERROR-FREE, OR THAT ANY DEFECTS WILL
+BE CORRECTED. NIST DOES NOT WARRANT OR MAKE ANY REPRESENTATIONS REGARDING
+THE USE OF THE SOFTWARE OR THE RESULTS THEREOF, INCLUDING BUT NOT LIMITED
+TO THE CORRECTNESS, ACCURACY, RELIABILITY, OR USEFULNESS OF THE SOFTWARE.
+
+You are solely responsible for determining the appropriateness of using
+and distributing the software and you assume all risks associated with
+its use, including but not limited to the risks and costs of program
+errors, compliance with applicable laws, damage to or loss of data,
+programs or equipment, and the unavailability or interruption of
+operation. This software is not intended to be used in any situation
+where a failure could cause risk of injury or damage to property. The
+software developed by NIST employees is not subject to copyright
+protection within the United States.

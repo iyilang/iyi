@@ -746,7 +746,7 @@ def contested(work):
 # The reach verdicts the rotation keeps (`CacheDir::REACH_KEPT`): one for
 # each std module that holds a `@[SafeReach]` claim
 # (`CacheDir::REACH_MODULES`), for every build and helper it keeps.
-REACH_MODULES = 12
+REACH_MODULES = 16
 REACH_KEPT = 2 * KEPT * REACH_MODULES
 # The verdicts no build reads that step 8 leaves a rotation to cut down
 # while the fixture builds.

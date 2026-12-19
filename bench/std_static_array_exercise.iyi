@@ -13,8 +13,17 @@ def assert_str(expected : String, actual : String, msg : String) : Nil
   raise "ASSERTION FAILED: #{msg}\n  expected #{expected.inspect}\n  got      #{actual.inspect}" unless expected == actual
 end
 
+def tracked(order : Array(Int32), value : Int32) : Int32
+  order << value
+  value
+end
+
 import std/static_array
 import std/io::{Memory}
+
+def literal_pair(x : Int32, y : Int32) : StaticArray(Int32, 2)
+  StaticArray[x, y]
+end
 
 puts "== new"
 a = StaticArray(Int32, 3).new(9)
@@ -168,5 +177,26 @@ assert_str "StaticArray[{0, 0}, {0, 2}, {0, 4}, {1, 1}, {1, 3}, {1, 5}]", pairs.
 assert_str "StaticArray[{0, 0}, {0, 2}, {0, 4}, {1, 1}, {1, 3}, {1, 5}]", pairs.sort { |a, b| a[0] <=> b[0] }.to_s, "sort keeps equal elements in order"
 assert_str "StaticArray[0, 1, 2, 3, 4]", StaticArray(Int32, 5).new { |i| (i * 3) % 5 }.sort.to_s, "sort without a block"
 puts "  1,000 elements in at most 20,000 comparisons, one key each, stable"
+
+puts "\n== literal"
+# This file has no `@[Unsafe]` mark: the `StaticArray[...]` macro used to
+# expand to `uninitialized` in the caller's module and was refused here.
+lit = StaticArray[1, 2, 3]
+assert_true lit == StaticArray(Int32, 3).new { |i| i + 1 }, "a literal builds the array"
+assert_str "StaticArray[1, 2, 3]", lit.to_s, "a literal prints in order"
+lit[1] = 20
+assert_str "StaticArray[1, 20, 3]", lit.to_s, "a literal can be changed after"
+mixed = StaticArray[1, "two", 3.0]
+assert_str "StaticArray[1, \"two\", 3.0]", mixed.to_s, "a literal of mixed values takes their union"
+single = StaticArray[7]
+assert_str "StaticArray[7]", single.to_s, "a one-argument literal"
+i = 9
+assert_str "StaticArray[9, 10]", StaticArray[i, i + 1].to_s, "the literal's block index does not shadow a caller variable"
+assert_str "StaticArray[4, 5]", literal_pair(4, 5).to_s, "a literal inside a typed def"
+order = [] of Int32
+once = StaticArray[tracked(order, 2), tracked(order, 1), tracked(order, 3)]
+assert_str "[2, 1, 3]", order.to_s, "a literal evaluates each argument once, left to right"
+assert_str "StaticArray[2, 1, 3]", once.to_s, "a literal keeps the argument values"
+puts "  literals work in an unmarked module, once per argument"
 
 puts "\nALL CHECKS PASSED"

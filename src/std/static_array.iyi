@@ -16,7 +16,7 @@
 # ```
 #
 # * `StaticArray(T, N).new(value)` and `.new { |i| ... }` build one;
-#   `StaticArray[a, b, c]` too, in a module marked `@[Unsafe]`;
+#   `StaticArray[a, b, c]` too;
 # * `[]`, `[]?`, `[]=`, `first`, `last`, `index`, `includes?`: access;
 # * `sort`, `sort_by`, `map`, `dup`, `to_a`, `to_slice`: answer a new value;
 # * `sort_in_place`, `sort_by_in_place`, `fill`, `rotate_in_place`,
@@ -749,17 +749,16 @@ struct ::StaticArray(T, N)
   end
 
   # A static array of the arguments, its element type their union and its
-  # size their count: `StaticArray[1, 2, 3]`.
-  #
-  # The expansion starts from an `uninitialized` value, so it compiles only
-  # in a module marked `@[Unsafe]`; elsewhere build one with `new` and a
-  # block.
+  # size their count: `StaticArray[1, 2, 3]`. Each argument is evaluated once,
+  # left to right. The expansion builds through `new`, so the caller needs no
+  # `@[Unsafe]` mark.
   macro [](*args)
-    %array = uninitialized ::StaticArray(typeof({{args.splat}}), {{args.size}})
-    {% for arg, i in args %}
-      %array.to_unsafe[{{i}}] = {{arg}}
+    {% if args.size == 0 %}
+      ::StaticArray(typeof(), 0)
+    {% else %}
+      %values = { {{args.splat}} }
+      ::StaticArray(typeof({{args.splat}}), {{args.size}}).new { |%index| %values[%index] }
     {% end %}
-    %array
   end
 end
 

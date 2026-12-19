@@ -2206,8 +2206,8 @@ prove_mutation "a program that ends with a status is a success" "$RUNNER" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a program is looked for beside no file" "$INTERP" \
-  "    relative_to = @macro_file unless @macro_file.empty?" \
-  "    relative_to = nil" \
+  "    relative_to = @location_file.empty? ? @macro_file : @location_file" \
+  "    relative_to = \"\"" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

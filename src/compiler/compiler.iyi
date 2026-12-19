@@ -175,8 +175,11 @@ pub class Compiler
     return nil if named.nil?
     text = ""
     seen = Hash(String, Bool).new
+    current = hosted_current_dir
+    entries = @loader.iyi_path.entries.map { |entry| File.expand_path(entry, current) }
     result.resolved_modules.each do |loaded|
       path = File.expand_path(loaded.filename)
+      text = text + Compiler.absent_lines(path, entries)
       if info = File.info?(path)
         text = text + "file #{info.size} #{info.modification_time} #{path}\n"
         directory = File.dirname(path)
@@ -188,6 +191,29 @@ pub class Compiler
     end
     File.write(named.as(String), text)
     nil
+  end
+
+  # `absent PATH` for each file the search of the path looked at, before the one that holds *path*, for the module it is:
+  # a file added there later changes which file a build loads, and the program built from the old one is stale.
+  def self.absent_lines(path : String, entries : Array(String)) : String
+    text = ""
+    holder = -1
+    i = 0
+    while i < entries.size && holder < 0
+      holder = i if path.starts_with?(entries[i] + "/")
+      i = i + 1
+    end
+    return text if holder <= 0
+    relative = path[entries[holder].bytesize + 1, path.bytesize - entries[holder].bytesize - 1]
+    stem = relative
+    stem = relative[0, relative.bytesize - 4] if relative.ends_with?(".iyi")
+    stem = relative[0, relative.bytesize - 3] if relative.ends_with?(".cr")
+    j = 0
+    while j < holder
+      text = text + "absent #{entries[j]}/#{stem}.iyi\nabsent #{entries[j]}/#{stem}.cr\n"
+      j = j + 1
+    end
+    text
   end
 
   # What a macro of this compile may reach: the package its file methods and `env` are judged by is the program's own

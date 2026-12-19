@@ -3948,7 +3948,7 @@ fi
 # A macro's `run` builds the program it names, starts it with the arguments and splices what it prints
 # (pipeline_macro_run: a program that runs another, `@caller`, the value as code, text and a condition; the compile
 # builds the programs with the tool itself, `--prelude --release` as hosted builds them).
-PRELUDE_RUNS="pipeline_macro_run pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
+PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
@@ -3957,7 +3957,8 @@ pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct
 prelude_run() {
   local tool="$1" fixture="$2" rc=0
   rm -f "$WORK/$fixture.prelude$EXE"
-  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.prelude$EXE" \
+  rm -f "$WORK/$fixture.counter"
+  (cd "$REPO" && IYI_GATE_RUN_COUNTER="$WORK_NATIVE/$fixture.counter" "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.prelude$EXE" \
     ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/$fixture.prelude.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.prelude$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.prelude.log"; then
@@ -3986,7 +3987,8 @@ allocate_abstract_baseline=0
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prelude_runs_baseline=1
   for fixture in $PRELUDE_RUNS; do
-    if ! (cd "$REPO" && "$IYI" build -o "$WORK_NATIVE/$fixture.prelude.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
+    rm -f "$WORK/$fixture.counter"
+    if ! (cd "$REPO" && IYI_GATE_RUN_COUNTER="$WORK_NATIVE/$fixture.counter" "$IYI" build -o "$WORK_NATIVE/$fixture.prelude.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
          > "$WORK/$fixture.prelude.hosted.log" 2>&1 || ! run_fixture "$WORK/$fixture.prelude.hosted$EXE" "$fixture.prelude.hosted" ||
        [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" != 0 ]; then
       echo "  FAIL: the hosted build of $fixture does not run ($RUN_KIND $RUN_STATUS)"
@@ -4017,41 +4019,43 @@ fi
 # stream the program wrote, each line indented (macro_run_failure, macro_run_silent); a program that is not there, a call
 # with no name, an argument that is undefined, and one outside the macro's package (macro_run_missing, macro_run_noargs,
 # macro_run_undefined, macro_run_outside). Hosted's text is its first `Error:` to the end of its output and the port's the
-# `declarations` refusal to the end of its.
-MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside"
+# refusal (its phase and `macro control expansion` words dropped) to the end of its.
+MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside macro_run_dep/app/dep_env macro_run_dep/app/dep_read macro_run_dep/app/dep_exists macro_run_dep/app/dep_run macro_run_derive"
 # macro_run_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE with hosted's sentence ($WORK/FIXTURE.mrr.hosted.log) and writes
 # nothing; 1 when it builds it or says another sentence; 2 otherwise.
 macro_run_refusal() {
-  local tool="$1" fixture="$2" rc=0
-  rm -f "$WORK/$fixture.mrr$EXE"
-  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.mrr$EXE" \
-     --pipeline typed --prelude --probe-phase) > "$WORK/$fixture.mrr.log" 2>&1 || rc=$?
-  if [ -e "$WORK/$fixture.mrr$EXE" ]; then
+  local tool="$1" fixture="$2" rc=0 stem="${2//\//_}"
+  rm -f "$WORK/$stem.mrr$EXE"
+  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$stem.mrr$EXE" \
+     --pipeline typed --prelude --probe-phase) > "$WORK/$stem.mrr.log" 2>&1 || rc=$?
+  if [ -e "$WORK/$stem.mrr$EXE" ]; then
     echo "decisive: $fixture is not refused"
     return 1
   fi
   [ "$rc" -eq 1 ] || return 2
-  "$PY" - "$WORK/$fixture.mrr.hosted.log" "$WORK/$fixture.mrr.log" <<'PY' || { echo "decisive: $fixture is refused with another sentence than hosted's"; return 1; }
+  "$PY" - "$WORK/$stem.mrr.hosted.log" "$WORK/$stem.mrr.log" <<'PY' || { echo "decisive: $fixture is refused with another sentence than hosted's"; return 1; }
 import re, sys
 hosted = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 port = open(sys.argv[2], encoding="utf-8", errors="replace").read()
 h = re.search(r"^Error: (.*)\Z", hosted, re.S | re.M)
-marker = "iyi-compile-native: declarations: "
+marker = "iyi-compile-native: "
 i = port.rfind(marker)
 if not h or i < 0:
     sys.exit(2)
-sys.exit(0 if h.group(1).rstrip() == port[i + len(marker):].rstrip() else 1)
+tail = re.sub(r"^[a-z]+: (macro control expansion: )?", "", port[i + len(marker):])
+sys.exit(0 if h.group(1).rstrip() == tail.rstrip() else 1)
 PY
   return 0
 }
 macro_run_baseline=1
 for fixture in $MACRO_RUN_REFUSALS; do
+  stem="${fixture//\//_}"
   hs=0
-  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" "$IYI" build -o "$WORK_NATIVE/$fixture.mrr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
-    > "$WORK/$fixture.mrr.hosted.log" 2>&1 || hs=$?
+  (cd "$REPO" && IYI_CACHE_DIR="$WORK_NATIVE/mrcache" "$IYI" build -o "$WORK_NATIVE/$stem.mrr.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi") \
+    > "$WORK/$stem.mrr.hosted.log" 2>&1 || hs=$?
   if [ "$hs" -ne 1 ]; then
     echo "  FAIL: hosted does not refuse $fixture"
-    head -8 "$WORK/$fixture.mrr.hosted.log"
+    head -8 "$WORK/$stem.mrr.hosted.log"
     status=1; macro_run_baseline=0; continue
   fi
   rc=0; macro_run_refusal "$WORK/tool$EXE" "$fixture" || rc=$?
@@ -4059,11 +4063,16 @@ for fixture in $MACRO_RUN_REFUSALS; do
     echo "  $fixture refused by hosted and native with one sentence"
   else
     echo "  FAIL: the native tool does not refuse $fixture with hosted's sentence (rc $rc)"
-    grep -v '^\[phase\]' "$WORK/$fixture.mrr.log" | head -6
+    grep -v '^\[phase\]' "$WORK/$stem.mrr.log" | head -6
     status=1; macro_run_baseline=0
   fi
 done
 
+# macro_run_mutation FIXTURE: macro_run_refusal with the tool rebuilt from the patched source.
+macro_run_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/mr_tool" || return 2
+  macro_run_refusal "$WORK/mr_tool$EXE" "$1"
+}
 # R-3 (SPEC.md): a `.iyi` file may not replace a method or a macro another file or the prelude wrote. Each refusal
 # fixture is refused by hosted and by the port with one sentence: hosted's first `Error:` line is the port's
 # `declarations` refusal. pipeline_r3_own replaces only its own definitions, which R-3 allows, and is declared. Both
@@ -4658,6 +4667,28 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '[source, "-o", output, "--pipeline", "typed", "--prelude", "--target", target, "--release"]' \
     '[source, "-o", output, "--pipeline", "typed", "--target", target, "--release"]' \
     -- prelude_mutation pipeline_macro_run || status=1
+  if [ "$macro_run_baseline" -eq 1 ]; then
+    # Code a macro outside the package writes is judged as the macro that wrote it; judged as the call's package, the
+    # dependency's `env`, `read_file`, `file_exists?` and `run` are all allowed.
+    prove_mutation "a macro's expansion is judged as the package that called it" "$REPO/src/compiler/macros/engine.iyi" \
+      '      return loc.macro_origin unless loc.macro_origin.empty?' '      nil' \
+      -- macro_run_mutation macro_run_dep/app/dep_env || status=1
+    # A macro a derive calls is the derive's code; `run` is available to it when only the derive's own expansion is.
+    prove_mutation "a macro a derive calls may run a program" "$REPO/src/compiler/semantic/top_level.iyi" \
+      'scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)' \
+      'scope.macro_name_facts, @program.top_level_locals, in_derive: false)' \
+      -- macro_run_mutation macro_run_derive || status=1
+    # A site in a type body is one run, however many passes expand it.
+    prove_mutation "a type body's run is made again for each pass that expands it" "$REPO/src/compiler/macros/engine.iyi" \
+      '    interp.run_site = site_run_key(site) unless @site_in_def' '    interp.run_site = ""' \
+      -- prelude_mutation pipeline_macro_run_class || status=1
+    # A location pragma in a string of a program's code is text.
+    prove_mutation "a location pragma in a string of a macro's code is read" "$REPO/src/compiler/macros/interpreter.iyi" \
+      '      elsif byte == 34_u8
+        in_string = true' '      elsif byte == 34_u8
+        in_string = false' \
+      -- prelude_mutation pipeline_macro_pragma_text || status=1
+  fi
   # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.
   prove_mutation "the allocate primitive of a dispatch arm is not ported" "$REPO/src/compiler/lower/primitives.iyi" \
     '  if name == "allocate"' '  if name == "allocate_not_ported"' \
@@ -5143,8 +5174,8 @@ if [ "$macro_local_baseline" -eq 1 ]; then
     '    parser = Parser.new(rep.output, file, nil, scopes)' '    parser = Parser.new(rep.output, file)' \
     -- macro_local_run_mutation pipeline_macro_local_macro_reads || status=1
   prove_mutation "a top-level macro's expansion is parsed without the top-level locals" "$TOP_LEVEL_SRC" \
-    '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals)' \
-    '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts)' \
+    '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)' \
+    '    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, in_derive: InlineMacroLedger.expanding_derive?)' \
     -- macro_local_run_mutation pipeline_macro_local_macro_reads || status=1
   prove_mutation "a top-level block's parameters are not locals of its body" "$TOP_LEVEL_SRC" \
     '      block.args.each { |arg| declare_local(arg) }' '      nil' \

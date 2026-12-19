@@ -15,7 +15,7 @@ import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroTypeFacts}
 import compiler/syntax/ast::{ArrayLiteral, NamedTupleLiteral, NilLiteral}
-import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, splice_inline_sites}
+import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
 import compiler/loader::{Loader}
@@ -8939,13 +8939,16 @@ pub class TopLevelVisitor < Visitor
         raise("`#{name}` is not an available derive macro. Define it as `pub macro #{name}(declaration)` and import it, `import MODULE::{#{name}}`")
       end
       engine = MacroEngine.new(@program.normalizer.macro_flags)
+      InlineMacroLedger.expanding_derive = true
       expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup, @current_type.macro_scope_name, @current_type.macro_name_facts, in_derive: true)
       if expanded.is_a?(MacroFailure)
+        InlineMacroLedger.expanding_derive = false
         refuse_port("derive #{name}: its macro did not expand in this front end: #{expanded.as(MacroFailure).message}")
       end
       tree = expanded.as(ASTNode)
       call.expanded = tree
       tree.accept(self)
+      InlineMacroLedger.expanding_derive = false
       tree.accept(DeriveMarker.new)
       generated << tree
     end
@@ -9520,7 +9523,7 @@ pub class TopLevelVisitor < Visitor
     lookup = @program.macro_path_lookup(scope)
     # `@type` names the expansion scope (hosted `macro_scope || @scope || current_type`, semantic_visitor.cr:2124).
     engine = MacroEngine.new(@program.normalizer.macro_flags)
-    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals)
+    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)
     node.expanded = expanded_ast
     expanded_ast.accept(self)
     expanded_ast

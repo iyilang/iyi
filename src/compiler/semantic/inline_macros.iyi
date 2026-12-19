@@ -5,7 +5,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/foundation/location::{LocMark}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/syntax/visitor::{Visitor}
-import compiler/macros/engine::{MacroEngine}
+import compiler/macros/engine::{MacroEngine, MacroOrigin}
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
 
@@ -53,7 +53,21 @@ pub class InlineMacroLedger
     nil
   end
 
+  # A derive is being expanded, and its tree visited: every macro expanded meanwhile is the derive's code (hosted
+  # `Program#expanding_derive?`), which `run` is not available to.
+  @@expanding_derive = false
+
+  def self.expanding_derive=(on : Bool) : Nil
+    @@expanding_derive = on
+    nil
+  end
+
+  def self.expanding_derive? : Bool
+    @@expanding_derive
+  end
+
   def self.reset : Nil
+    @@expanding_derive = false
     @@sites = [] of InlineMacroSite
     @@declaration_failures = NodeMap(InlineMacroSite).new
     nil
@@ -114,8 +128,10 @@ end
 pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, in_def : Def? = nil) : ASTNode?
   engine = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags)
   engine.adopt(normalizer)
+  engine.site_in_def = !in_def.nil?
+  engine.in_derive = InlineMacroLedger.expanding_derive?
   if owner = in_def
-    engine.in_derive = owner.from_derive
+    engine.in_derive = true if owner.from_derive
   end
   report = engine.site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names)
   first = report.sites.first
@@ -162,6 +178,8 @@ pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : Stri
   parser.location_marks = report.marks
   parser.line_origins = LocMark.line_origins(text, report.marks)
   parsed = in_lib ? parser.parse_lib_body : parser.parse
+  site_origin = MacroEngine.file_of(site.location)
+  parsed.accept(MacroOrigin.new(site_origin.empty? ? parse_file : site_origin))
   normalizing = Normalizer.new(normalizer)
   normalizing.current_def = in_def
   normalizing.normalize(parsed)

@@ -159,6 +159,7 @@ pub class MacroRunner
   @built : Hash(String, String)
   @kept : Hash(String, MacroRunKept)
   @pending : Hash(String, Array(MacroRunResult))
+  @sited : Hash(String, MacroRunResult)
   @loading : Bool
   @count : Int32
 
@@ -166,6 +167,7 @@ pub class MacroRunner
     @built = Hash(String, String).new
     @kept = Hash(String, MacroRunKept).new
     @pending = Hash(String, Array(MacroRunResult)).new
+    @sited = Hash(String, MacroRunResult).new
     @loading = false
     @count = 0
   end
@@ -362,8 +364,22 @@ pub class MacroRunner
   # *file* started with *args*: the result kept for these arguments when everything it declared it read still reads the
   # same, else a fresh run (hosted `reused_or_run`). A program that declared nothing may depend on anything, so its
   # output is never reused; one that failed is run again, so its error is reported where each call is.
-  def run(file : String, args : Array(String)) : MacroRunResult | MacroRunProblem
+  def run(file : String, args : Array(String), site : String = "") : MacroRunResult | MacroRunProblem
     key = MacroRunner.key_of(file, args)
+    unless site.empty?
+      if known = @sited[site + "#" + key]?
+        return known
+      end
+      made = run_unsited(file, args, key)
+      if made.is_a?(MacroRunResult)
+        @sited[site + "#" + key] = made.as(MacroRunResult)
+      end
+      return made
+    end
+    run_unsited(file, args, key)
+  end
+
+  def run_unsited(file : String, args : Array(String), key : String) : MacroRunResult | MacroRunProblem
     if kept = @kept[key]?
       if MacroRunner.unchanged?(kept)
         return kept.result
@@ -468,7 +484,7 @@ pub class MacroRunner
     if depth >= DEPTH_LIMIT
       return MacroRunProblem.new("macro method 'run' is refused: #{file} is built by a compile nested #{depth} programs deep, and a program that runs itself never ends; the limit is #{DEPTH_LIMIT}")
     end
-    made = MacroRunCache.executable(file, @build, @search_path, depth + 1)
+    made = MacroRunCache.executable(file, @build, @search_path, @current_dir, depth + 1)
     return made if made.is_a?(MacroRunProblem)
     @built[file] = made.as(String)
     made
@@ -600,13 +616,16 @@ module MacroRunCache
 
   # What the executable's name and record depend on besides the files it loads: the compiler that builds it, the
   # arguments it is asked with, and the search path.
-  def self.basis(source : String, build : MacroRunBuild, search_path : Array(String)) : String
-    "#{identity_of(build.command)}\n#{build.arguments.call(source, "<out>").join(" ")}\n#{search_path.join(":")}\n#{source}\n"
+  def self.basis(source : String, build : MacroRunBuild, search_path : Array(String), current_dir : String) : String
+    # The search path as the directories it names from where the compile runs, not as it is spelled: `./libs` is two
+    # different directories from two places.
+    resolved = search_path.map { |entry| File.expand_path(entry, current_dir) }
+    "#{identity_of(build.command)}\n#{build.arguments.call(source, "<out>").join(" ")}\n#{resolved.join(":")}\n#{source}\n"
   end
 
   # The executable for *file*: the kept one when the record still holds, else built now and kept.
-  def self.executable(file : String, build : MacroRunBuild, search_path : Array(String), depth : Int32) : String | MacroRunProblem
-    basis = MacroRunCache.basis(file, build, search_path)
+  def self.executable(file : String, build : MacroRunBuild, search_path : Array(String), current_dir : String, depth : Int32) : String | MacroRunProblem
+    basis = MacroRunCache.basis(file, build, search_path, current_dir)
     key = MacroRunCache.digest(basis)
     directory : String? = nil
     if root = MacroRunCache.root
@@ -740,6 +759,10 @@ module MacroRunCache
     end
     if parts[0] == "dir"
       return MacroRunCache.directory_digest(MacroRunCache.tail(parts, 2)) == parts[1]
+    end
+    # A file a search of the path looked for before it found the one the build loaded: it must still be absent.
+    if parts[0] == "absent"
+      return !File.exists?(MacroRunCache.tail(parts, 1))
     end
     false
   end

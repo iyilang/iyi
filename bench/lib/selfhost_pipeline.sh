@@ -4020,7 +4020,7 @@ fi
 # with no name, an argument that is undefined, and one outside the macro's package (macro_run_missing, macro_run_noargs,
 # macro_run_undefined, macro_run_outside). Hosted's text is its first `Error:` to the end of its output and the port's the
 # refusal (its phase and `macro control expansion` words dropped) to the end of its.
-MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside macro_run_dep/app/dep_env macro_run_dep/app/dep_read macro_run_dep/app/dep_exists macro_run_dep/app/dep_run macro_run_derive"
+MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside macro_run_dep/app/dep_env macro_run_dep/app/dep_read macro_run_dep/app/dep_exists macro_run_dep/app/dep_run pipeline_macro_run_derive"
 # macro_run_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE with hosted's sentence ($WORK/FIXTURE.mrr.hosted.log) and writes
 # nothing; 1 when it builds it or says another sentence; 2 otherwise.
 macro_run_refusal() {
@@ -4677,7 +4677,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     prove_mutation "a macro a derive calls may run a program" "$REPO/src/compiler/semantic/top_level.iyi" \
       'scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)' \
       'scope.macro_name_facts, @program.top_level_locals, in_derive: false)' \
-      -- macro_run_mutation macro_run_derive || status=1
+      -- macro_run_mutation pipeline_macro_run_derive || status=1
     # A site in a type body is one run, however many passes expand it.
     prove_mutation "a type body's run is made again for each pass that expands it" "$REPO/src/compiler/macros/engine.iyi" \
       '    interp.run_site = site_run_key(site) unless @site_in_def' '    interp.run_site = ""' \

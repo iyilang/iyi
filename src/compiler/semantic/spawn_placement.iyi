@@ -782,6 +782,12 @@ class SpawnSiteCollector < Visitor
     end
     return receiver if receiver
     owner = @visitor.program.def_owner(definition)
+    # A receiverless call is made on self, whose type is what hosted names the def's owner: a method an owning type
+    # declares, called inside its subclass, is the subclass's (not owning) and not the parent's. A top-level def stays the
+    # program's.
+    if call.obj.nil? && @self_type && owner && !owner.is_a?(SemanticProgram)
+      return @self_type
+    end
     owner ? owner.as(Type) : nil
   end
 
@@ -827,6 +833,10 @@ class SpawnSiteCollector < Visitor
     param = definition.share_serial
     return false unless param
     value = share_argument(call, definition, param)
+    # Hosted's cleanup has already made `(1)` the literal `1`: an Expressions of one is its element.
+    while value && value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1
+      value = value.as(Expressions).expressions.first
+    end
     return false unless value && value.is_a?(NumberLiteral)
     literal = value.as(NumberLiteral)
     literal.kind != NumberKind::F32 && literal.kind != NumberKind::F64 && literal.value == "1"
@@ -1566,7 +1576,8 @@ class SpawnWitnessWalk
 
   # A node with no type. In a branch hosted cleanup left as written it is no fault: hosted never types nor transforms
   # what a folded-away branch holds (`failure << answer` under an `answer.is_a?(::Error)` that is false for this `R`),
-  # so the node is not walked, as hosted's walks meet what the typer made closured, and no more.
+  # so the block is still known. But the node's children are still walked: a local the typer met under an untyped
+  # parent (`bx.n + v.size`, `arr << v.size`) is a closured variable of the block as hosted's walks list it.
   def untyped(description : String) : Nil
     unavailable(description) unless @untransformed
   end
@@ -1580,14 +1591,14 @@ class SpawnWitnessWalk
         walk(proc_def.body)
         @frames.pop
       else
-        unavailable("missing proc frame")
+        untyped("missing proc frame")
       end
     elsif frame = @facts.frame?(block)
       @frames << frame
       walk(block.body)
       @frames.pop
     else
-      unavailable("missing block frame")
+      untyped("missing block frame")
     end
   end
 
@@ -1668,27 +1679,27 @@ class SpawnWitnessWalk
   def walk_call(node : Call) : Nil
     unless @visitor.type_of?(node)
       untyped("untyped Call `#{node.name}` at #{node.location}")
-      return
+      return unless @untransformed
     end
     # Hosted replaces a call with an untyped operand before it can retain any
     # reference inside the call. Check all written operands before using one.
     if obj = node.obj
       unless @visitor.type_of?(obj)
         untyped("untyped call receiver")
-        return
+        return unless @untransformed
       end
     end
     node.args.each do |arg|
       unless @visitor.type_of?(arg)
         untyped("untyped call argument")
-        return
+        return unless @untransformed
       end
     end
     if named = node.named_args
       named.each do |arg|
         unless @visitor.type_of?(arg.value)
           untyped("untyped named argument")
-          return
+          return unless @untransformed
         end
       end
     end
@@ -1696,7 +1707,7 @@ class SpawnWitnessWalk
       arguments.each do |arg|
         unless @visitor.type_of?(arg)
           untyped("untyped expanded argument")
-          return
+          return unless @untransformed
         end
       end
     end
@@ -1723,7 +1734,7 @@ class SpawnWitnessWalk
       end
     end
     targets = @visitor.dispatch_targets?(node)
-    return unless @visitor.target_def?(node) || (targets && !targets.empty?) || @visitor.lib_call_target?(node)
+    return unless @untransformed || @visitor.target_def?(node) || (targets && !targets.empty?) || @visitor.lib_call_target?(node)
     if block = node.block
       walk_block(block)
     end
@@ -1752,8 +1763,7 @@ class SpawnWitnessWalk
       node.as(Expressions).expressions.each do |child|
         unless @visitor.type_of?(child)
           untyped("untyped #{node_class_name(child)} `#{child}` at #{child.location}")
-          next if @untransformed
-          break
+          break unless @untransformed
         end
         walk(child)
         break if child.is_a?(Return) || child.is_a?(Break) || child.is_a?(Next) || no_return?(child)
@@ -1762,7 +1772,7 @@ class SpawnWitnessWalk
       branch = node.as(If)
       unless @visitor.type_of?(branch.cond)
         untyped("untyped If condition")
-        return
+        return unless @untransformed
       end
       walk(branch.cond)
       if @untransformed
@@ -1802,7 +1812,7 @@ class SpawnWitnessWalk
       loop_node = node.as(While)
       unless @visitor.type_of?(loop_node.cond)
         untyped("untyped While condition")
-        return
+        return unless @untransformed
       end
       walk(loop_node.cond)
       walk(loop_node.body) unless no_return?(loop_node.cond)
@@ -1810,7 +1820,7 @@ class SpawnWitnessWalk
       assign = node.as(Assign)
       unless @visitor.type_of?(assign.value)
         untyped("untyped assignment value")
-        return
+        return unless @untransformed
       end
       if no_return?(assign.value)
         walk(assign.value)
@@ -1838,7 +1848,7 @@ class SpawnWitnessWalk
       node.as(Yield).exps.each do |exp|
         unless @visitor.type_of?(exp)
           untyped("untyped Yield expression")
-          break
+          break unless @untransformed
         end
         walk(exp)
         break if no_return?(exp)
@@ -1880,7 +1890,7 @@ class SpawnWitnessWalk
       elements = node.as(TupleLiteral).elements
       unless elements.all? { |element| !@visitor.type_of?(element).nil? }
         untyped("untyped tuple element")
-        return
+        return unless @untransformed
       end
       elements.each do |element|
         walk(element)
@@ -1890,7 +1900,7 @@ class SpawnWitnessWalk
       entries = node.as(NamedTupleLiteral).entries
       unless entries.all? { |entry| !@visitor.type_of?(entry.value).nil? }
         untyped("untyped named tuple value")
-        return
+        return unless @untransformed
       end
       entries.each do |entry|
         walk(entry.value)

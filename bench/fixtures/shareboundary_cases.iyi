@@ -4,6 +4,7 @@
 #   builds                  hosted compiles the case, and so must the native compiler
 #   refuses <words>         hosted refuses the case with a message holding <words>, and the native compiler must refuse
 #                           it with a message holding the same words
+# A case opening with an `@[Unsafe(...)]` line has it above the common section, as the program's first statement.
 import std/mutex::{Mutex}
 import std/unit::{Unit}
 import std/parallel
@@ -298,6 +299,228 @@ def run(x : T) : Nil forall T
   end
 end
 run(1)
+
+#=== untyped_parent_thread: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      bx.n + v.size
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_new: refuses the block spawn(unit: :new) runs in a unit of its own, on another thread captures `arr : Array(Int32)`, which is not Share
+def run(v : R) : Nil forall R
+  arr = [] of Int32
+  group do |g|
+    g.spawn(unit: :new) do
+      if v.is_a?(String)
+        arr << v.size
+      end
+      nil
+    end
+    nil
+  end
+end
+run(3)
+
+#=== untyped_parent_lock: refuses the block Mutex#lock runs behind the Mutex's lock captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  mu = Mutex.new { 0 }
+  mu.lock do |n|
+    if v.is_a?(String)
+      bx.n + v.size
+    end
+    nil
+  end
+end
+run(3)
+
+#=== untyped_parent_else: refuses the block spawn(unit: :new) runs in a unit of its own, on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  group do |g|
+    g.spawn(unit: :new) do
+      if v.is_a?(Int32)
+        1
+      else
+        bx.n + v.size
+      end
+      nil
+    end
+    nil
+  end
+end
+run(3)
+
+#=== untyped_parent_own_local: builds
+def run(v : R) : Nil forall R
+  group do |g|
+    g.spawn(unit: :new) do
+      failure = [] of Int32
+      if v.is_a?(String)
+        failure << v.size
+      end
+      nil
+    end
+    nil
+  end
+end
+run(3)
+
+#=== subclass_owning_receiverless: builds
+@[Unsafe("the cell is an owning type of its own, as a Mutex is")]
+@[Share(owns: true)]
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def with_value(&block : T -> Int32) : Int32
+    block.call(@value)
+  end
+end
+
+class SubCell < Cell(Int32)
+  def extra(&block : Int32 -> Int32) : Int32
+    with_value(&block)
+  end
+end
+
+puts SubCell.new(1).extra { |n| n + 1 }
+
+#=== owning_receiverless_forwarded: refuses the block Cell#with_value runs behind the Cell's lock is given a proc, `&block`
+@[Unsafe("the cell is an owning type of its own, as a Mutex is")]
+@[Share(owns: true)]
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def with_value(&block : T -> Int32) : Int32
+    block.call(@value)
+  end
+
+  def extra(&block : T -> Int32) : Int32
+    with_value(&block)
+  end
+end
+
+puts Cell.new(1).extra { |n| n + 1 }
+
+#=== sdef_serial_parenthesised: builds
+@[Share(serial: workers)]
+def each_shared(workers : Int32, &block : -> Nil) : Nil
+  block.call
+end
+b = Box.new(1)
+each_shared((1)) { b.n; nil }
+
+#=== sdef_serial_parenthesised_two: refuses or pass `workers: 1` so the block runs on one thread
+@[Share(serial: workers)]
+def each_shared(workers : Int32, &block : -> Nil) : Nil
+  block.call
+end
+b = Box.new(1)
+each_shared((2)) { b.n; nil }
+
+#=== untyped_parent_call_itself: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      v.foo(bx)
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_if_cond: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      if v.size > 0
+        bx.n
+      end
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_while_cond: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      while v.size > 0
+        bx.n
+      end
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_statement: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      v.foo(bx)
+      nil
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_assign: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      x = v.size + bx.n
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_tuple: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      {bx.n, v.size}
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_operand: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  x = 0
+  IyiThread.start do
+    if v.is_a?(String)
+      bx.foo(v.size)
+    end
+    nil
+  end.join
+end
+run(3)
 
 #=== in_box_local: refuses the block spawn(in: counter) runs in another unit captures `b : Box`, which is not Share
 b = Box.new(1)

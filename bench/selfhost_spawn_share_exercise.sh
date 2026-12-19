@@ -656,8 +656,11 @@ def words_of(expect):
 def run(case):
     name, expect, body = case
     path = os.path.join(work, name + '.iyi')
+    lines = body.split('\n')
+    # A case that opens with an `@[Unsafe(...)]` marks the program unsafe: it goes above the common section.
+    text = lines[0] + '\n' + common + '\n'.join(lines[1:]) if lines[0].startswith('@[Unsafe(') else common + body
     with open(path, 'w') as f:
-        f.write(common + body)
+        f.write(text)
     cache = os.path.join(work, name + '.hosted.txt')
     if not os.path.exists(cache):
         h = subprocess.run([iyi, 'build', '-o', os.path.join(work, name + '.hosted'), path], capture_output=True, text=True, cwd=work, timeout=900)
@@ -798,4 +801,53 @@ prove_mutation 'a @[Share] def that keeps no block is accepted' "$REPO/src/compi
 prove_mutation 'a call no one typed in a branch hosted folded away stops the block being known' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    unavailable(description) unless @untransformed' '    unavailable(description)' -- \
   check_boundary_mutation m-untyped new_dead_untyped_branch || exit 1
+prove_mutation 'an untyped call in a folded branch hides its typed operands' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      untyped("untyped call argument")
+        return unless @untransformed' '      untyped("untyped call argument")
+        return' -- \
+  check_boundary_mutation m-untyped-arg untyped_parent_thread untyped_parent_new untyped_parent_lock untyped_parent_else untyped_parent_operand || exit 1
+prove_mutation 'an untyped call in a folded branch is not walked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      untyped("untyped Call `#{node.name}` at #{node.location}")
+      return unless @untransformed' '      untyped("untyped Call `#{node.name}` at #{node.location}")
+      return' -- \
+  check_boundary_mutation m-untyped-call untyped_parent_call_itself || exit 1
+prove_mutation 'an untyped condition in a folded branch hides what it guards' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        untyped("untyped If condition")
+        return unless @untransformed' '        untyped("untyped If condition")
+        return' -- \
+  check_boundary_mutation m-untyped-if untyped_parent_if_cond || exit 1
+prove_mutation 'an untyped loop condition in a folded branch hides its body' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        untyped("untyped While condition")
+        return unless @untransformed' '        untyped("untyped While condition")
+        return' -- \
+  check_boundary_mutation m-untyped-while untyped_parent_while_cond || exit 1
+prove_mutation 'a statement nobody typed in a folded branch hides those after it' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '          break unless @untransformed
+        end
+        walk(child)' '          break
+        end
+        walk(child)' -- \
+  check_boundary_mutation m-untyped-statement untyped_parent_statement || exit 1
+prove_mutation 'an assignment of an untyped value in a folded branch is not walked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        untyped("untyped assignment value")
+        return unless @untransformed' '        untyped("untyped assignment value")
+        return' -- \
+  check_boundary_mutation m-untyped-assign untyped_parent_assign || exit 1
+prove_mutation 'an untyped tuple element in a folded branch hides the others' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        untyped("untyped tuple element")
+        return unless @untransformed' '        untyped("untyped tuple element")
+        return' -- \
+  check_boundary_mutation m-untyped-tuple untyped_parent_tuple || exit 1
+prove_mutation 'a receiverless call in a subclass of an owning type is the parent'"'"'s' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    if call.obj.nil? && @self_type && owner && !owner.is_a?(SemanticProgram)
+      return @self_type
+    end' '    nil' -- \
+  check_boundary_mutation m-self-owner subclass_owning_receiverless owning_receiverless_forwarded || exit 1
+prove_mutation 'a parenthesised 1 is not the serial literal' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    while value && value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1' '    while false && value && value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1' -- \
+  check_boundary_mutation m-serial-paren sdef_serial_parenthesised || exit 1
+prove_mutation 'a spawn that reads a local under an untyped parent in a folded branch runs in parallel' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      untyped("untyped call argument")
+        return unless @untransformed' '      untyped("untyped call argument")
+        return' -- check_site_mutation untyped_parent pooled m-untyped-parent "$cleanup" || exit 1
 printf '%s\n' 'spawn Share placement: hosted/native comparisons and mutation passed'

@@ -284,3 +284,26 @@ class SelfHolder
 end
 holder = SelfHolder.new
 puts holder.keyword + holder.keyword_nested + holder.receiverless + holder.ivar
+
+# In a branch hosted folded away (R = Int32: `v.is_a?(String)` is false) a call is untyped, but the local its typed
+# operand reads is a capture still: the spawn stays in its unit. A local the block made itself is none.
+class Folded
+  def self.plain(v : R) : Int32 forall R
+    box = [1]
+    group do |g|
+      t = g.spawn { v.is_a?(String) ? box.size + v.size : 0 } # hosted: stays; site: untyped_parent
+      t.value.or(0)
+    end
+  end
+
+  def self.own(v : R) : Int32 forall R
+    group do |g|
+      t = g.spawn { # hosted: parallel; site: untyped_own
+        made = [1]
+        v.is_a?(String) ? made.size + v.size : 0
+      }
+      t.value.or(0)
+    end
+  end
+end
+puts Folded.plain(3) + Folded.own(3)

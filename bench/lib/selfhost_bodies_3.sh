@@ -796,19 +796,19 @@ body_prove prove_mutation "a definition probe's own path to a private type is no
   '    if !node.iyi_synthetic && (message = @program.private_path_error?(node, @current_type))' \
   '    if message = @program.private_path_error?(node, @current_type)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a class definition's name reaches its private type (reopening is not a reference)" "$MAIN_VISITOR" \
-  $'  def visit(node : ClassDef) : Bool\n    t = @program.lookup_type_path_any?(node.name, @current_type)' \
+  $'  def visit(node : ClassDef) : Bool\n    t = @program.declared_scopes[node.name]?' \
   $'  def visit(node : ClassDef) : Bool\n    t = @program.lookup_type_path?(node.name, @current_type)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a reopened private type's initializers are collected by its definition's name" "$MAIN_VISITOR" \
-  '      t = @program.lookup_type_path_any?(node.as(ClassDef).name, owner)' \
+  '      t = @program.declared_scopes[node.as(ClassDef).name]?' \
   '      t = @program.lookup_type_path?(node.as(ClassDef).name, owner)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a module definition's name reaches its private module (reopening is not a reference)" "$MAIN_VISITOR" \
-  $'  def visit(node : ModuleDef) : Bool\n    t = @program.lookup_type_path_any?(node.name, @current_type)' \
+  $'  def visit(node : ModuleDef) : Bool\n    t = @program.declared_scopes[node.name]?' \
   $'  def visit(node : ModuleDef) : Bool\n    t = @program.lookup_type_path?(node.name, @current_type)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a reopened private module's initializers are collected by its definition's name" "$MAIN_VISITOR" \
-  '      t = @program.lookup_type_path_any?(node.as(ModuleDef).name, owner)' \
+  '      t = @program.declared_scopes[node.as(ModuleDef).name]?' \
   '      t = @program.lookup_type_path?(node.as(ModuleDef).name, owner)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "lowering enters a reopened private class by its definition's name" "$REPO/src/compiler/lower/class_var.iyi" \

@@ -94,7 +94,7 @@ pub class MacroBindings
 
   def self.ivar_fact(name : String, var : MetaTypeVar, annotations : Array(Annotation), default_value : ASTNode?, certain : Bool) : MacroInstanceVarFact
     var_type = var.type?
-    fact = MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.to_s : nil, annotations, default_value, certain)
+    fact = MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.devirtualize.to_s : nil, annotations, default_value, certain)
     fact.type_facts = MacroTypeKeys.keyed(var_type.as(Type), MacroTypeFacts.new) unless var_type.nil?
     fact
   end

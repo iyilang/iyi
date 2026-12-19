@@ -1,0 +1,93 @@
+# `T.instance_vars` of a type a generic's parameter names, and `class?` / `struct?` of each variable's type and of the
+# parameter, a virtual type (a class with subclasses) being neither (hosted TypeNode#instance_vars, #class?, #struct?, methods.cr 2403-2406, 2639-2658): a class is a class and no
+# struct, a struct is a struct and no class, and a primitive, a union, an enum, a tuple and a metaclass are neither
+# (hosted types.cr 300, 1619, 2297, 2579: only a class type, a generic class and its instances answer class? true).
+@[Unsafe("a raw pointer field is one of the members the macro lists")]
+module pipeline_macro_type_instance_vars
+
+class Leaf
+end
+
+class SubLeaf < Leaf
+end
+
+struct Pt
+  getter x : Int32 = 0
+end
+
+enum Color
+  Red
+end
+
+module Names
+  class Bool
+  end
+end
+
+class Item
+  getter a : Int32 = 1
+  getter b : Bool = true
+  getter c : Char = 'c'
+  getter d : Float64 = 0.5
+  getter e : Symbol = :e
+  getter s : String = "s"
+  getter n : String? = nil
+  getter u : Int32 | String = 1
+  getter leaf : Leaf = Leaf.new
+  getter sub : SubLeaf = SubLeaf.new
+  getter maybe_leaf : Leaf? = nil
+  getter pt : Pt = Pt.new
+  getter color : Color = Color::Red
+  getter named : Names::Bool = Names::Bool.new
+  getter tup : Tuple(Int32, String) = {1, "t"}
+  getter arr : Array(Int32) = [1]
+  getter ptr : Pointer(UInt8) = Pointer(UInt8).new(0_u64)
+end
+
+class Child < Item
+  getter z : Int64 = 0_i64
+end
+
+class Box(U)
+  getter u : U
+  getter k : UInt8 = 1_u8
+  def initialize(@u : U)
+  end
+end
+
+class Reflect(T)
+  def names
+    {% for iv in T.instance_vars %}
+      puts "{{iv.name}}: class={{iv.type.class?}} struct={{iv.type.struct?}} {{iv.type}}"
+    {% end %}
+  end
+
+  def kind
+    puts {{T.class?}}
+    puts {{T.struct?}}
+  end
+
+  def counted
+    puts {{T.instance_vars.size}}
+  end
+end
+
+Reflect(Item).new.names
+Reflect(Child).new.names
+Reflect(Box(String)).new.names
+Reflect(Item).new.counted
+Reflect(Child).new.counted
+Reflect(Item).new.kind
+Reflect(Leaf).new.kind
+Reflect(SubLeaf).new.kind
+Reflect(Pt).new.kind
+Reflect(Int32).new.kind
+Reflect(Bool).new.kind
+Reflect(Nil).new.kind
+Reflect(Symbol).new.kind
+Reflect(Float64).new.kind
+Reflect(Color).new.kind
+Reflect(Tuple(Int32)).new.kind
+Reflect(Pointer(Int32)).new.kind
+Reflect(Array(Int32)).new.kind
+Reflect(Box(Int32)).new.kind

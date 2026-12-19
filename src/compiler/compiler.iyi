@@ -203,6 +203,10 @@ pub class Compiler
     i = 0
     while i < entries.size && holder < 0
       holder = i if path.starts_with?(entries[i] + "/")
+      # A Windows host writes `\` after the entry (File.expand_path), however the entry was spelled.
+      {% if flag?(:win32) %}
+        holder = i if path.starts_with?(entries[i] + "\\")
+      {% end %}
       i = i + 1
     end
     return text if holder <= 0

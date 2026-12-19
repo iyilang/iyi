@@ -1,0 +1,17 @@
+# A reopening names the base type the enum already has: hosted refuses `enum Color : Int32` over `enum Color : UInt8`
+# ("enum Color's base type is UInt8, not Int32"), and the pure compiler must refuse it too (bench/selfhost_compile_exercise.sh).
+enum Color : UInt8
+  Red
+end
+
+enum Color : Int32
+  def double : Int32
+    value * 2
+  end
+end
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(Color::Red.double + 65)

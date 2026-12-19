@@ -448,7 +448,8 @@ pub class Loader
       while i < body.size
         loaded = into.size
         stop = collect_import_paths(body[i], into, engine, filename, user_imports, locals, in_body)
-        if into.size > loaded
+        # A macro definition or a call the loader may expand later loads nothing by itself: only a require or an import does.
+        if into[loaded, into.size - loaded].any? { |entry| entry.macro_def.nil? && entry.macro_call.nil? }
           guesses.each { |site| InlineMacroLedger.loaded_past(site) }
         end
         return false if stop

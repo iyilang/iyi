@@ -104,6 +104,8 @@ FIXTURES=(
   "bench/fixtures/compile_require_macro_if.iyi"
   "bench/fixtures/compile_require_macro_mixed.iyi"
   "bench/fixtures/compile_require_macro_call.iyi"
+  "bench/fixtures/compile_require_skip_site.iyi"
+  "bench/fixtures/compile_require_skip_site_file.iyi"
   "bench/fixtures/compile_require_cycle.iyi"
   "bench/fixtures/compile_require_glob.iyi"
   "bench/fixtures/compile_require_name.iyi"
@@ -965,6 +967,13 @@ mutate_compiler_source "a macro call's expansion is not read by the loader" \
   '          if expansions < 1000' \
   '          if false' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_macro_call.iyi" "$WORK/out_cr_compile_require_macro_call.txt"
+# A top-level call or macro loads no file, so it is not a file read past a `skip_file` site the loader could not expand
+# (compile_require_skip_site prints a, compile_require_skip_site_file prints rZ): counting it refuses both fixtures.
+mutate_compiler_source "a call or macro after an unreadable skip_file site counts as a file loaded past it" \
+  "$LOADER_SRC" \
+  '        if into[loaded, into.size - loaded].any? { |entry| entry.macro_def.nil? && entry.macro_call.nil? }' \
+  '        if into.size > loaded' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_skip_site.iyi" "$WORK/out_cr_compile_require_skip_site.txt"
 # A macro written in a module is called as `Mod.name`: the loader keys it by its owner.
 mutate_compiler_source "a macro call on a type is looked up by its bare name" \
   "$LOADER_SRC" \

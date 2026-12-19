@@ -296,7 +296,7 @@ library() {
   cc -c -o "$WORK/answer.o" "$WORK/answer.c" && rm -f lib/libuptodate.a && ar rcs lib/libuptodate.a "$WORK/answer.o"
 }
 lbuild() {
-  "$IYI" build -s --link-flags "-L$WORK/p/lib" -o linked linked.iyi "$@" > "$WORK/b.log" 2>&1
+  "$IYI" build -s "--link-flags=-L$WORK/p/lib" -o linked linked.iyi "$@" > "$WORK/b.log" 2>&1
 }
 if [ "$have_ar" = yes ]; then
   mkdir -p lib

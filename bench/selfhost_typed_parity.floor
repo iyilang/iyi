@@ -40,7 +40,7 @@ src/compiler/backend/native.iyi 13
 src/compiler/codegen/codegen.iyi 291
 src/compiler/collector_growth.iyi 4
 src/compiler/command/daemon.iyi 87
-src/compiler/command/driver.iyi 292
+src/compiler/command/driver.iyi 300
 src/compiler/command/execute.iyi 39
 src/compiler/command/test_runner.iyi 32
 src/compiler/compiler.iyi 118

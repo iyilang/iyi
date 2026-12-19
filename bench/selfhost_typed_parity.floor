@@ -232,7 +232,7 @@ src/compiler/semantic/restrictions.iyi 79
 src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
 src/compiler/semantic/spawn_placement.iyi 240
-src/compiler/semantic/top_level.iyi 1100
+src/compiler/semantic/top_level.iyi 1107
 src/compiler/semantic/type_node_host.iyi 25
 src/compiler/semantic/type_nodes.iyi 47
 src/compiler/semantic/typed.iyi 198

@@ -1,6 +1,6 @@
 # semantic declaration floors: <repo-relative file> <agreeing declarations>, and <repo-relative file>@<host>
 # <agreeing declarations> for a file a host measures differently (its platform arms are other code). A count may only rise; a row above what its file now holds, every declaration agreeing, is written down to the file and noted (file shrank). Raise with: SEMDECL_RAISE=1 bash bench/selfhost_semantic_declarations_exercise.sh
-<initial> 75
+<initial> 76
 samples/iyi/basics.iyi 2
 samples/iyi/calc.iyi 4
 samples/iyi/collections.iyi 15
@@ -234,7 +234,7 @@ src/compiler/semantic/share.iyi 72
 # file shrank: the file holds 150 declarations and every one agrees; this row was 151 while the file held more
 src/compiler/semantic/share_reach.iyi 150
 src/compiler/semantic/spawn_placement.iyi 264
-src/compiler/semantic/top_level.iyi 1063
+src/compiler/semantic/top_level.iyi 1070
 src/compiler/semantic/type_node_host.iyi 16
 src/compiler/semantic/type_nodes.iyi 31
 src/compiler/semantic/typed.iyi 197

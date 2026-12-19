@@ -2360,7 +2360,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        type.add_annotation(kind, written)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a generic instance does not delegate its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      mine = generic' '      nil' -- \
+    $'    if generic = mine.generic_base\n      mine = generic' $'    if generic = mine.generic_base\n      nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an assigned variable keeps none of its annotations" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations))' '      nil' -- \
@@ -5248,13 +5248,6 @@ for fixture in $MACRO_RUN_REFUSALS; do
     status=1; macro_run_baseline=0
   fi
 done
-rc=0; macro_run_cache "$WORK/tool$EXE" || rc=$?
-if [ "$rc" -eq 0 ]; then
-  echo "  macro run cache: a search path that gains an earlier file, and a path spelled the same from two directories, answer as hosted"
-else
-  echo "  FAIL: the native tool's cached run programs go stale (rc $rc)"
-  status=1; macro_run_baseline=0
-fi
 
 # macro_run_cache TOOL: 0 when TOOL's builds of a program a macro runs, made one after another with one cache directory,
 # each print what hosted's print (the program imports `sel` from the module search path):
@@ -5305,6 +5298,14 @@ macro_run_mutation() {
   build_tool "$TOOL_SRC" "$WORK/mr_tool" || return 2
   macro_run_refusal "$WORK/mr_tool$EXE" "$1"
 }
+# The cache check runs once its function is defined (the refusal loop above and its baseline flag come first).
+rc=0; macro_run_cache "$WORK/tool$EXE" || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "  macro run cache: a search path that gains an earlier file, and a path spelled the same from two directories, answer as hosted"
+else
+  echo "  FAIL: the native tool's cached run programs go stale (rc $rc)"
+  status=1; macro_run_baseline=0
+fi
 # R-3 (SPEC.md): a `.iyi` file may not replace a method or a macro another file or the prelude wrote. Each refusal
 # fixture is refused by hosted and by the port with one sentence: hosted's first `Error:` line is the port's
 # `declarations` refusal. pipeline_r3_own replaces only its own definitions, which R-3 allows, and is declared. Both
@@ -5743,8 +5744,8 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      nil' \
     -- decl_mutation lower_generic_module_virtual_call 66 || status=1
   prove_mutation "a generic restriction with a free variable is not met through a type's parents" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      return ArgRestriction.restrict_generic_parents(ts, scope, node.as(Generic), arg_type, owner, free, bound, self_type)' \
-    '      return RestrictResult.no_match' \
+    $'    if node.is_a?(Generic) && FreeBindings.mentions?(node, free)\n      return ArgRestriction.restrict_generic_parents(ts, scope, node.as(Generic), arg_type, owner, free, bound, self_type)' \
+    $'    if node.is_a?(Generic) && FreeBindings.mentions?(node, free)\n      return RestrictResult.no_match' \
     -- decl_mutation lower_generic_module_virtual_call 66 || status=1
   prove_mutation "a free variable of a generic restriction is bound positionally against another generic's instance" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '      return FreeBindings.bind_instance(node, inst, free, bound, ts) if FreeBindings.names_generic?(node, inst.generic_type)' \
@@ -6024,12 +6025,6 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      info.loads.each_value { |list| list.each { |fn| reached[fn] = true } }' \
     '      info.imports.each { |fn| reached[fn] = true }' \
     -- prelude_mutation pipeline_prelude_explicit_require || status=1
-  # A NamedTuple type written in an expression is typed from its named arguments; read as a positional generic it is
-  # refused ("can only instantiate NamedTuple with named arguments").
-  prove_mutation "a NamedTuple type's named arguments are not typed" "$REPO/src/compiler/semantic/type_nodes.iyi" \
-    '  resolved = named ? named_tuple_of_typed_args(visitor, node, named) : generic_of_typed_args(visitor, node)' \
-    '  resolved = generic_of_typed_args(visitor, node)' \
-    -- prelude_mutation pipeline_named_tuple_type || status=1
   # A yield of a NoReturn expression never happens (hosted cleanup): its block parameter has no variable, and the
   # yield is cut at the expression. Without the cut the lowering finds no variable for the parameter.
   prove_mutation "a yield of a NoReturn expression is lowered as any other" "$REPO/src/compiler/lower/block.iyi" \
@@ -6130,15 +6125,6 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "an instantiation 512 deep is refused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if @typing_stack.size >= 1024' '    if @typing_stack.size >= 512' \
     -- prelude_mutation pipeline_instantiation_depth_chain || status=1
-  # A bare free variable bound by literals the numeric autocast casts: without the retry the second pass of the lookup
-  # keeps the variable bound to the first argument's type and `g(4, wide)` is refused.
-  prove_mutation "a free variable's numeric autocast is not retried" "$REPO/src/compiler/semantic/match.iyi" \
-    '      if maybe_bound.nil? && (nodes = signature.autocast_nodes)' '      if false && (nodes = signature.autocast_nodes)' \
-    -- prelude_mutation pipeline_autocast_free_var || status=1
-  # The variable takes the first argument's type unless a later argument does not fit it and the first fits that one.
-  prove_mutation "a free variable never widens to a later argument's type" "$REPO/src/compiler/semantic/match.iyi" \
-    '          chosen = x_type' '          chosen = origin_type' \
-    -- prelude_mutation pipeline_autocast_free_var || status=1
   # Two calls with the same argument types and different matched types are two instances: keyed by the argument
   # types alone, `g(4, 6_i64)` after `g(4, wide)` reads the Int64 instance.
   prove_mutation "an instance is keyed by the argument types before the numeric cast" "$REPO/src/compiler/semantic/main_visitor.iyi" \

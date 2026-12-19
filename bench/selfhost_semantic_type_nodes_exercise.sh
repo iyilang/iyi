@@ -251,7 +251,7 @@ prove_mutation "a pointerof of a local is refused, in a fun body or anywhere" "$
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a generic whose name fails in scope is not rebuilt from its typed arguments" "$TYPE_NODES" \
-  "  resolved = named ? named_tuple_of_typed_args(visitor, node, named) : generic_of_typed_args(visitor, node)" \
+  "  resolved = generic_of_typed_args(visitor, node)" \
   $'  resolved = type_node_lookup(visitor).lookup(visitor.current_type, node)\n  resolved = nil if resolved.is_a?(LookupError)' \
   -- check_outputs_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

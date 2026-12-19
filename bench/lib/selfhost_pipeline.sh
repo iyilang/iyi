@@ -2286,6 +2286,51 @@ else
   host_limited "selfhost_pipeline: pipeline_spawn_union_type's run check needs a host that runs the programs it builds"
 fi
 
+# The order of `union_types` for a nilable hierarchy type (pipeline_macro_union_derive_order, a derive's field types;
+# pipeline_macro_union_nil_order_abstract and _subclass, `A?` passed as a type). Hosted lists Nil last for a generic
+# class instance whose generic is abstract or has a subclass declared before the derive, and for a class that is
+# abstract or has subclasses when it is a derive's field type; the same classes written as a type argument list Nil
+# first, which the port cannot tell from a variable's type, so it refuses those macro calls by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_union_derive_order; then
+    echo "  pipeline_macro_union_derive_order runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_union_derive_order.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_macro_union_derive_order does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a derive's union of an abstract generic class instance lists Nil first" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return false if generic.abstract?' '      return false if generic.abstract? && false' -- \
+    closure_run_mutation_check pipeline_macro_union_derive_order || status=1
+  prove_mutation "a derive's union of a generic class instance with a subclass lists Nil first" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return false if generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' \
+    '      return false if false && generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' -- \
+    closure_run_mutation_check pipeline_macro_union_derive_order || status=1
+  prove_mutation "a derive's union of an abstract class lists Nil first" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return false if known.abstract?' '    return false if known.abstract? && false' -- \
+    closure_run_mutation_check pipeline_macro_union_derive_order || status=1
+  for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass; do
+    if [ ! -x "$WORK/$order_fixture.hosted$EXE" ] &&
+       ! "$IYI" build -o "$WORK_NATIVE/$order_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$order_fixture.iyi" > "$WORK/$order_fixture.hosted.log" 2>&1; then
+      echo "  FAIL: hosted did not build $order_fixture"
+      cat "$WORK/$order_fixture.hosted.log"
+      status=1
+    elif port_refuses_fixture "$WORK/tool$EXE" "$order_fixture" "macro method 'TypeNode#union_types' is not ported"; then
+      echo "  $order_fixture is refused by name"
+    else
+      echo "  FAIL: the port did not refuse $order_fixture by name"
+      status=1
+    fi
+  done
+  prove_mutation "an abstract class with Nil is answered as if its order were known" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return true if type.virtual? || type.abstract?' '    return false' -- \
+    after_typing_mutation_check pipeline_macro_union_nil_order_abstract "macro method 'TypeNode#union_types' is not ported" || status=1
+  prove_mutation "a class with a subclass and Nil is answered as if its order were known" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    type.is_a?(ClassType) && !type.as(ClassType).subclasses.empty?' '    false' -- \
+    after_typing_mutation_check pipeline_macro_union_nil_order_subclass "macro method 'TypeNode#union_types' is not ported" || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_union_derive_order's run check needs a host that runs the programs it builds"
+fi
+
 # TypeNode#union?, TypeNode#annotation (a class, an enum, a lib), Def#annotation and MetaMacroVar#annotation
 # (pipeline_macro_annotations; hosted macros/methods.cr:2399, 2453, 2023, 1593): each answers from the type, def or
 # instance variable the annotations were written on. The port refused each by name (std_json, std_annotations).

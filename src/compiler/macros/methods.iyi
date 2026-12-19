@@ -1,7 +1,7 @@
 module compiler/macros/methods
 
 import compiler/foundation/location::{Location}
-import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
+import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
@@ -24,6 +24,20 @@ class InterpolationProbe < Visitor
 
   def visit(node : StringInterpolation) : Bool
     node.expressions.each { |part| @found = true unless part.is_a?(StringLiteral) }
+    false
+  end
+end
+
+# Whether a def's body holds a `yield` of its own (a nested def's is its own).
+class DefYieldFinder < Visitor
+  getter found : Bool = false
+
+  def visit(node : Yield) : Bool
+    @found = true
+    false
+  end
+
+  def visit(node : Def) : Bool
     false
   end
 end
@@ -454,6 +468,16 @@ pub class MacroMethods
 
   # Hosted interpret_check_args (methods.cr:3731-3780) for a method that takes no block and no named
   # argument and *min* to *max* arguments: true when the call passes, else its refusal recorded.
+  # Hosted `Def#accepts_block?`, `@block_arity != nil`: the parser gives a def an arity when it has a block parameter,
+  # a `yield` in a macro, or a `yield` of its own (the port's DeclarationOrder.block_arity, which this file cannot
+  # import: top_level imports it).
+  def self.accepts_block?(definition : Def) : Bool
+    return true if definition.block_arg || definition.macro_yields
+    finder = DefYieldFinder.new
+    definition.body.accept(finder)
+    finder.found
+  end
+
   def self.plain_args?(class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?, min : Int32, max : Int32) : Bool
     if block
       refuse("macro '#{class_name}##{method}' is not expected to be invoked with a block, but a block was given")
@@ -1063,7 +1087,8 @@ pub class MacroMethods
           return BoolLiteral.new(tuple_includes?(arr.elements, args[0]))
         end
       when "join"
-        sep = args.size > 0 ? to_macro_id(args[0]) : ""
+        return nil unless plain_args?("ArrayLiteral", method, args, named_args, block, 1, 1)
+        sep = to_macro_id(args[0])
         sb = StringBuilder.new
         i = 0
         while i < arr.elements.size
@@ -1210,6 +1235,7 @@ pub class MacroMethods
       return nil
     end
 
+    # Hosted methods.cr `Def#interpret` and `Arg#interpret`: what is absent is a Nop, which prints nothing.
     if rec.is_a?(Def)
       def_node = rec.as(Def)
       case method
@@ -1219,16 +1245,47 @@ pub class MacroMethods
         d_args = [] of ASTNode
         def_node.args.each { |a| d_args << a.as(ASTNode) }
         return ArrayLiteral.new(d_args)
+      when "splat_index"
+        if index = def_node.splat_index
+          return NumberLiteral.new(index.to_s, NumberKind::I32)
+        end
+        return NilLiteral.new
+      when "double_splat"
+        if splat = def_node.double_splat
+          return splat
+        end
+        return Nop.new
+      when "block_arg"
+        if block_arg = def_node.block_arg
+          return block_arg
+        end
+        return Nop.new
       when "return_type"
         if rt = def_node.return_type
           return rt
         else
-          return NilLiteral.new
+          return Nop.new
         end
+      when "free_vars"
+        names = [] of ASTNode
+        if free = def_node.free_vars
+          free.each { |free_var| names << MacroId.new(free_var) }
+        end
+        # An empty list is typed `[] of ::NoReturn` (hosted empty_no_return_array), which prints so.
+        return ArrayLiteral.new(names, names.empty? ? Path.global(["NoReturn"]) : nil)
       when "body"
         return def_node.body
       when "annotation"
         return keyed_annotation(def_node.annotations, "Def", method, args, named_args, block)
+      when "receiver"
+        if receiver = def_node.receiver
+          return receiver
+        end
+        return Nop.new
+      when "abstract?"
+        return BoolLiteral.new(def_node.abstract)
+      when "accepts_block?"
+        return BoolLiteral.new(MacroMethods.accepts_block?(def_node))
       end
       return nil
     end
@@ -1237,13 +1294,21 @@ pub class MacroMethods
       arg_node = rec.as(Arg)
       case method
       when "name"
+        return MacroId.new(arg_node.external_name)
+      when "internal_name"
         return MacroId.new(arg_node.name)
       when "default_value"
         if dv = arg_node.default_value
           return refuse_interpolation("Arg#default_value of #{arg_node.name}") if folds_interpolation?(dv)
           return dv
         else
-          return NilLiteral.new
+          return Nop.new
+        end
+      when "restriction"
+        if restriction = arg_node.restriction
+          return restriction
+        else
+          return Nop.new
         end
       end
       return nil

@@ -1492,8 +1492,18 @@ pub class Parser < Lexer
       c
     else
       if is_var && !call_only
-        note_block_arg_read(name)
-        Var.new(name).at(location).at_end(name_end)
+        if @token.type == TokenKind::OP_LCURLY
+          # hosted parser.cr 6380-6402: a brace block after a local makes the name a call (`inc { 1 }` with a
+          # parameter `inc`), whether or not arguments came first.
+          block = parse_curly_block(nil)
+          c = Call.new(nil, name, [] of ASTNode, block).at(location)
+          c.end_location = (block ? block.end_location : nil) || name_end
+          c.name_location = location
+          c
+        else
+          note_block_arg_read(name)
+          Var.new(name).at(location).at_end(name_end)
+        end
       else
         if !call_only && !global && @assigned_vars.includes?(name)
           syntax_error("can't use variable name '#{name}' inside assignment to variable '#{name}'", location)

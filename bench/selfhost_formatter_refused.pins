@@ -8,6 +8,7 @@ bench/fixtures/bodies_magic_payload.iyi
 bench/fixtures/bodies_union_magic_mismatch.iyi
 bench/fixtures/cg_exceptions.iyi
 bench/fixtures/cg_raise.iyi
+bench/fixtures/compile_new_magic.iyi
 bench/fixtures/compile_rescue_refused.iyi
 bench/fixtures/decl_classes_and_structs.iyi
 bench/fixtures/decl_lib_and_fun.iyi

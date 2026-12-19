@@ -1115,6 +1115,22 @@
   it. Fixtures: `pipeline_typeof_declaration` and its broken copy (pipeline
   sections 4i, 4i-c).
 
+- **The self-hosted compiler refuses a block that crosses a thread or a
+  unit with a value that is not Share, as the hosted one does** (Serdar
+  Dogruyol). `g.spawn(unit: :new) { }`, `g.spawn(in: unit) { }`,
+  `IyiThread.start { }`, the block of a `@[Share]` def and the block an
+  owning type runs behind its lock (`Mutex#lock`, `Unit.new`) built whatever
+  they captured: a `Box` with a setter, an array, a constant or class
+  variable that is not Share, `self`, a proc passed as the block, a local
+  assigned after the block crosses. Each is refused with hosted's sentence,
+  and so are what a task of a `Unit` or a block behind a lock answers, the
+  arguments a `@[Share(crossing: ...)]` def hands to other threads and the
+  values a `@[Share(elements: ...)]` def hands its block. A def's
+  `@[Share(serial:, crossing:, elements:)]` is read, and a malformed one
+  refused, as on hosted. A block that only writes the keyword
+  `self` (`self.helper`) no longer counts as capturing it, so a plain spawn
+  it holds runs in parallel as on hosted. Fixture: `shareboundary_cases`.
+
 ### Changed
 
 - **Integers of two different types no longer take the left one's type:

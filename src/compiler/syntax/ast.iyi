@@ -3962,7 +3962,15 @@ pub class Def < ASTNode
   property macro_yields : Bool = false
   property no_inline : Bool = false
   property always_inline : Bool = false
+  # `@[Share]` on a def that keeps a block (hosted `iyi_share_block?`): the block it keeps may run on other threads.
   property share_annotated : Bool = false
+  # `@[Share(serial: workers)]`: the parameter whose literal 1 at a call keeps the def on the caller's thread.
+  property share_serial : String? = nil
+  # `@[Share(crossing: {tls: "..."})]`: the parameters the def hands to other threads, each with what to pass instead
+  # of a value that is not Share.
+  property share_crossing : Hash(String, String)? = nil
+  # `@[Share(elements: "...")]`: the values the def hands its block are read on several threads at once; the way out.
+  property share_elements : String? = nil
   # `@[Raises]` (hosted semantic/ast.cr 169, set by top_level_visitor.cr 3159): a call to the def is invoked inside
   # an MSVC handler's body (lower/helpers.iyi def_raises?).
   property raises : Bool = false
@@ -4062,6 +4070,9 @@ pub class Def < ASTNode
     d.no_inline = @no_inline
     d.always_inline = @always_inline
     d.share_annotated = @share_annotated
+    d.share_serial = @share_serial
+    d.share_crossing = @share_crossing
+    d.share_elements = @share_elements
     d.raises = @raises
     d.no_preempt = @no_preempt
     # Hosted syntax Def#clone_without_location does not copy previous or next.

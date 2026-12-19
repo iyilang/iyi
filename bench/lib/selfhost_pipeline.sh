@@ -2551,8 +2551,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     status=1
   fi
   prove_mutation "a compile sets no macro confinement" "$REPO/src/compiler/compiler.iyi" \
-    '    MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)' \
-    '    MacroConfinement.current = nil' -- \
+    '    @loader.macro_engine.confinement = macro_confinement(root_filename)' \
+    '    @loader.macro_engine.confinement = nil' -- \
     closure_run_env_mutation_check pipeline_macro_env || status=1
   prove_mutation "a bare env is an undefined macro variable" "$REPO/src/compiler/macros/interpreter.iyi" \
     '      if v.name == "env"' '      if false' -- \

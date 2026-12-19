@@ -587,7 +587,6 @@ bodies_free_name_cast_ambiguous.iyi	ambiguous call, implicit cast of 3_u8 matche
 bodies_free_name_cast_ambiguous_written.iyi	ambiguous call, implicit cast of 2_i64 matches all of Int32, Float64
 bodies_free_name_cast_ambiguous_exact.iyi	ambiguous call, implicit cast of 1_u8 matches all of Int32, Int64
 bodies_free_name_cast_ambiguous_closed.iyi	ambiguous call, implicit cast of 300 matches all of Int64, Float64
-bodies_free_name_cast_closed.iyi	Int64\nUInt8\nInt64\nInt16\n300
 bodies_named_tuple_overload_abstract.iyi	can't use Int as a generic type argument yet, use a more specific type
 bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
 bodies_super_proc_named_expansion.iyi	undefined method 'm:k' for Object
@@ -639,6 +638,7 @@ bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\
 bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide\ngeneric
 bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
 bodies_free_name_cast_union.iyi	int32\nint32\nint32\nfloat32\nTuple(Int64, Int64)\nTuple(Int32, Int32)\nTuple(UInt64, UInt64)\nTuple(UInt64, UInt64)\nInt8\nInt32\nfirst\nnested\nabstract\nabstract\nnumber\nnested\nnested\nnested
+bodies_free_name_cast_closed.iyi	Int64\nUInt8\nInt64\nInt16\n300
 ROWS
 # Programs hosted builds and whose run ends in the stack overflow panic, after the `0` they print first: previous_def
 # in a proc literal or captured block of a def that previous_def reached (codegen/ast.cr:36-40 gives the literal's

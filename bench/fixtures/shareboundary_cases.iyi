@@ -489,7 +489,7 @@ def run(v : R) : Nil forall R
   x = 0
   IyiThread.start do
     if v.is_a?(String)
-      x = v.size + bx.n
+      y = v.size + bx.n
     end
     nil
   end.join

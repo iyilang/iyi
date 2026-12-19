@@ -2245,10 +2245,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_macro_union_types || status=1
   prove_mutation "a union's member nodes carry no type of their own" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     'shape.facts.as(MacroTypeFacts), shape.member_facts)' 'MacroTypeFacts.new, shape.member_facts)' -- \
-    closure_run_mutation_check pipeline_macro_union_types || status=1
+    builds_mutation_check pipeline_macro_union_types "macro method 'TypeNode#<' is not ported" || status=1
   prove_mutation "a tuple member of a union is not a tuple node" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     'shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts' 'false, shape.facts' -- \
-    closure_run_mutation_check pipeline_macro_union_types || status=1
+    builds_mutation_check pipeline_macro_union_types "undefined method 'size' for TypeNode of type Tuple(Int32)" || status=1
   prove_mutation "a type bound to a macro variable prints its virtual type with the +" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     'MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)' \
     'MacroFreeBinding.new(name, type.to_s, "type", [] of String, splat)' -- \
@@ -2261,7 +2261,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_macro_union_types || status=1
   prove_mutation "a typeof keeps the locals it declared" "$REPO/src/compiler/semantic/type_nodes.iyi" \
     '  visitor.typeof_end' '  visitor.typeof_begin' -- \
-    closure_run_mutation_check pipeline_macro_union_types || status=1
+    builds_mutation_check pipeline_macro_union_types "variable 'member' already declared with type NoReturn" || status=1
   prove_mutation "ArrayLiteral#reject keeps what the block answers true for" "$REPO/src/compiler/macros/interpreter.iyi" \
     '        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")' \
     '        results << elements[i] if MacroMethods.truthy?(value)' -- \

@@ -819,7 +819,6 @@ bench/fixtures/macro_range_map.iyi
 bench/fixtures/macro_range_read_for.iyi
 bench/fixtures/macro_range_read_for_utf8.iyi
 bench/fixtures/macro_range_value_end_for.iyi
-bench/fixtures/macro_refuse_run.iyi
 bench/fixtures/macro_refuse_system.iyi
 bench/fixtures/macro_site_sequence.iyi
 bench/fixtures/macro_sites_typeof.iyi

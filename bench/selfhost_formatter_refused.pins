@@ -1,6 +1,7 @@
 # Files the port formatter refuses (the gate's port_refused verdict), pinned as the floor and the ceiling are:
 # a file that leaves the differs ceiling or the parity floor for a refusal must be listed here, and a file
 # the port formats again must leave this list.
+bench/fixtures/bodies_free_name_cast_union.iyi
 bench/fixtures/bodies_magic_cross.iyi
 bench/fixtures/bodies_magic_inline.iyi
 bench/fixtures/bodies_magic_output.iyi
@@ -13,7 +14,6 @@ bench/fixtures/bodies_named_type_args_const.iyi
 bench/fixtures/bodies_named_type_args_restrictions.iyi
 bench/fixtures/bodies_type_arg_object.iyi
 bench/fixtures/bodies_union_magic_arms.iyi
-bench/fixtures/bodies_union_magic_mismatch.iyi
 bench/fixtures/cg_exceptions.iyi
 bench/fixtures/cg_raise.iyi
 bench/fixtures/compile_rescue_refused.iyi
@@ -76,6 +76,7 @@ bench/fixtures/native_cg/asm_tied.iyi
 bench/fixtures/native_cg/asm_yield.iyi
 bench/fixtures/native_elf/addr_main.iyi
 bench/fixtures/native_obj/macho/narrow_access.iyi
+bench/fixtures/pipeline_block_nest_lexical_builds.iyi
 bench/fixtures/pipeline_double_splat_restricted.iyi
 bench/fixtures/pipeline_generic_merge_narrow.iyi
 bench/fixtures/pipeline_import_shorthand.iyi

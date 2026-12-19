@@ -101,6 +101,7 @@ pub class MacroInterpreter
   property location_file : String = ""
   # The place of the inline site being expanded, when its programs run once for the site ("" otherwise).
   property run_site : String = ""
+  @run_counts = Hash(String, Int32).new
   @path_lookup : Proc(Path, ASTNode?)?
   property host_flags : Array(String)? = nil
 
@@ -1009,7 +1010,10 @@ pub class MacroInterpreter
       return Nop.new if halted?
       i = i + 1
     end
-    ran = runner.run(path, run_args, @run_site)
+    count_key = MacroRunner.key_of(path, run_args)
+    index = @run_counts[count_key]? || 0
+    @run_counts[count_key] = index + 1
+    ran = runner.run(path, run_args, @run_site, index)
     if ran.is_a?(MacroRunProblem)
       fail_at(node, ran.as(MacroRunProblem).message)
       return Nop.new

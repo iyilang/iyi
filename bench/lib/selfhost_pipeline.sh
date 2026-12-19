@@ -3948,7 +3948,7 @@ fi
 # A macro's `run` builds the program it names, starts it with the arguments and splices what it prints
 # (pipeline_macro_run: a program that runs another, `@caller`, the value as code, text and a condition; the compile
 # builds the programs with the tool itself, `--prelude --release` as hosted builds them).
-PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
+PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
@@ -4020,7 +4020,7 @@ fi
 # with no name, an argument that is undefined, and one outside the macro's package (macro_run_missing, macro_run_noargs,
 # macro_run_undefined, macro_run_outside). Hosted's text is its first `Error:` to the end of its output and the port's the
 # refusal (its phase and `macro control expansion` words dropped) to the end of its.
-MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside macro_run_dep/app/dep_env macro_run_dep/app/dep_read macro_run_dep/app/dep_exists macro_run_dep/app/dep_run pipeline_macro_run_derive"
+MACRO_RUN_REFUSALS="macro_run_failure macro_run_silent macro_run_missing macro_run_noargs macro_run_undefined macro_run_outside macro_run_dep/app/dep_env macro_run_dep/app/dep_read macro_run_dep/app/dep_exists macro_run_dep/app/dep_run macro_run_dep/app/dep_spoof pipeline_macro_run_derive"
 # macro_run_refusal TOOL FIXTURE: 0 when TOOL refuses FIXTURE with hosted's sentence ($WORK/FIXTURE.mrr.hosted.log) and writes
 # nothing; 1 when it builds it or says another sentence; 2 otherwise.
 macro_run_refusal() {
@@ -4729,10 +4729,18 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
       'scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?)' \
       'scope.macro_name_facts, @program.top_level_locals, in_derive: false)' \
       -- macro_run_mutation pipeline_macro_run_derive || status=1
+    # A location pragma in a program's output names a file for display only: the dependency's text is still its own.
+    prove_mutation "a location pragma gives a macro's text the file it names" "$REPO/src/compiler/macros/engine.iyi" \
+      '      if loc.macro_origin.empty?' '      if loc.macro_expansion && loc.macro_origin.empty?' \
+      -- macro_run_mutation macro_run_dep/app/dep_spoof || status=1
+    # One evaluation that runs a program three times runs it three times.
+    prove_mutation "a site's runs are answered from its first one" "$REPO/src/compiler/macros/runner.iyi" \
+      '    return known[index] if index < known.size' '    return known[0] if known.size > 0' \
+      -- prelude_mutation pipeline_macro_run_loop || status=1
     # A cached program is answered only while the files a search of the path looked at first are still absent, and only for
     # the directories the path names (not its spelling).
     prove_mutation "a cached run program is kept after an earlier file appears on the search path" "$REPO/src/compiler/macros/runner.iyi" \
-      '      return !File.exists?(MacroRunCache.tail(parts, 1))' '      return true' \
+      '      return parts.size >= 2 && !File.exists?(MacroRunCache.tail(parts, 1))' '      return true' \
       -- macro_run_cache_mutation || status=1
     prove_mutation "a cached run program is keyed by the spelling of the search path" "$REPO/src/compiler/macros/runner.iyi" \
       '#{resolved.join(":")}' '#{search_path.join(":")}' \

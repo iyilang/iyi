@@ -159,7 +159,7 @@ pub class MacroRunner
   @built : Hash(String, String)
   @kept : Hash(String, MacroRunKept)
   @pending : Hash(String, Array(MacroRunResult))
-  @sited : Hash(String, MacroRunResult)
+  @sited : Hash(String, Array(MacroRunResult))
   @loading : Bool
   @count : Int32
 
@@ -167,7 +167,7 @@ pub class MacroRunner
     @built = Hash(String, String).new
     @kept = Hash(String, MacroRunKept).new
     @pending = Hash(String, Array(MacroRunResult)).new
-    @sited = Hash(String, MacroRunResult).new
+    @sited = Hash(String, Array(MacroRunResult)).new
     @loading = false
     @count = 0
   end
@@ -364,19 +364,25 @@ pub class MacroRunner
   # *file* started with *args*: the result kept for these arguments when everything it declared it read still reads the
   # same, else a fresh run (hosted `reused_or_run`). A program that declared nothing may depend on anything, so its
   # output is never reused; one that failed is run again, so its error is reported where each call is.
-  def run(file : String, args : Array(String), site : String = "") : MacroRunResult | MacroRunProblem
+  # `index` counts the runs of this program and arguments an evaluation of one site has made: a site evaluated again by a
+  # later pass answers each of its runs from the earlier pass's, in order, and one evaluation that runs it three times
+  # (a loop) still runs it three times. The loader's runs wait in `@pending` for the semantic pass and are not a site's.
+  def run(file : String, args : Array(String), site : String = "", index : Int32 = 0) : MacroRunResult | MacroRunProblem
     key = MacroRunner.key_of(file, args)
-    unless site.empty?
-      if known = @sited[site + "#" + key]?
-        return known
-      end
-      made = run_unsited(file, args, key)
-      if made.is_a?(MacroRunResult)
-        @sited[site + "#" + key] = made.as(MacroRunResult)
-      end
-      return made
+    if site.empty? || @loading
+      return run_unsited(file, args, key)
     end
-    run_unsited(file, args, key)
+    sited = site + "#" + key
+    list = @sited[sited]?
+    if list.nil?
+      list = [] of MacroRunResult
+      @sited[sited] = list
+    end
+    known = list.as(Array(MacroRunResult))
+    return known[index] if index < known.size
+    made = run_unsited(file, args, key)
+    known << made.as(MacroRunResult) if made.is_a?(MacroRunResult)
+    made
   end
 
   def run_unsited(file : String, args : Array(String), key : String) : MacroRunResult | MacroRunProblem
@@ -750,6 +756,10 @@ module MacroRunCache
   # `file SIZE MTIME PATH` or `dir DIGEST PATH`; the path is the rest of the line, spaces and all.
   def self.line_holds?(line : String) : Bool
     parts = line.split(' ')
+    # A file a search of the path looked for before it found the one the build loaded: it must still be absent.
+    if parts[0] == "absent"
+      return parts.size >= 2 && !File.exists?(MacroRunCache.tail(parts, 1))
+    end
     return false if parts.size < 3
     if parts[0] == "file"
       return false if parts.size < 4
@@ -759,10 +769,6 @@ module MacroRunCache
     end
     if parts[0] == "dir"
       return MacroRunCache.directory_digest(MacroRunCache.tail(parts, 2)) == parts[1]
-    end
-    # A file a search of the path looked for before it found the one the build loaded: it must still be absent.
-    if parts[0] == "absent"
-      return !File.exists?(MacroRunCache.tail(parts, 1))
     end
     false
   end

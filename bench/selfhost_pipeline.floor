@@ -95,6 +95,7 @@ bench/fixtures/lowcall_block_typed_decl.iyi@windows-x86_64 run-equal
 bench/fixtures/lowcall_block_value.iyi run-equal
 bench/fixtures/lowcall_block_value.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_block_value.iyi@windows-x86_64 run-equal
+bench/fixtures/lowcall_block_yield_noreturn.iyi@linux-x86_64 run-equal
 bench/fixtures/lowcall_capture_none.iyi declarations
 bench/fixtures/lowcall_capture_none.iyi@linux-x86_64 declarations
 bench/fixtures/lowcall_capture_none.iyi@windows-x86_64 declarations

@@ -95,8 +95,9 @@ src/compiler/llvm/values.iyi 0
 src/compiler/loader.iyi 103
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
-src/compiler/lower/block.iyi 12
-src/compiler/lower/call.iyi 86
+src/compiler/lower/block.iyi 13
+# file shrank: the file holds 85 declarations and every one agrees; this row was 86 while the file held more
+src/compiler/lower/call.iyi 85
 src/compiler/lower/cast.iyi 52
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 36
@@ -224,7 +225,7 @@ src/compiler/semantic/literal_expander.iyi 68
 src/compiler/semantic/macro_bindings.iyi 18
 src/compiler/semantic/main_visitor.iyi 930
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
-src/compiler/semantic/match.iyi 70
+src/compiler/semantic/match.iyi 82
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
 src/compiler/semantic/math_interpreter.iyi 63
 src/compiler/semantic/method_lookup.iyi 32
@@ -275,7 +276,7 @@ src/compiler/types/filters.iyi 14
 src/compiler/types/indirection.iyi 8
 src/compiler/types/instances.iyi 15
 src/compiler/types/intersect.iyi 21
-src/compiler/types/lookup.iyi 36
+src/compiler/types/lookup.iyi 37
 src/compiler/types/merge.iyi 24
 src/compiler/types/rendering.iyi 9
 src/compiler/types/restrictions.iyi 7

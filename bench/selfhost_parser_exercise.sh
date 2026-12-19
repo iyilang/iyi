@@ -1262,6 +1262,8 @@ refusal_text_sources=(
   'x = "a@CR@b"'
   'x = %r(a@CR@b)'
   'x = 1 \@CR@y'
+  'x = [] of NamedTuple(a: Int32, a: String)'
+  'x = [] of NamedTuple("": Int32)'
 )
 refusal_texts=(
   "a space is mandatory between ':' and return type"
@@ -1277,6 +1279,8 @@ refusal_texts=(
   "expecting '\\n' after '\\r'"
   "expecting '\\n' after '\\r'"
   "expecting '\\n' after '\\r'"
+  "duplicated key: a"
+  "named argument cannot have an empty name"
 )
 for i in "${!refusal_text_sources[@]}"; do
   bad="${refusal_text_sources[$i]}"
@@ -2562,6 +2566,14 @@ prove_mutation "mutation 85: yield takes a curly-brace tuple argument without pa
     exps = [] of ASTNode' \
   '    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
     exps = [] of ASTNode' -- generic_rows_hold || status=1
+prove_mutation "mutation 86: a key written twice in a NamedTuple type is accepted" "$PARSER" \
+  $'      if named_args.any? { |arg| arg.name == name }\n        syntax_error("duplicated key: #{name}", @token.location)' \
+  $'      if false\n        syntax_error("duplicated key: #{name}", @token.location)' \
+  -- refusal_text_hold || status=1
+prove_mutation "mutation 87: a NamedTuple type key may be empty" "$PARSER" \
+  $'      if name.empty?\n        syntax_error("named argument cannot have an empty name", name_location)' \
+  $'      if false\n        syntax_error("named argument cannot have an empty name", name_location)' \
+  -- refusal_text_hold || status=1
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

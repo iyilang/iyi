@@ -52,7 +52,7 @@ import compiler/ir/inst::{CallAux, CallConv, Inst}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/lower/block::{NoReturnPhi, alloca_local, join_pointer}
+import compiler/lower/block::{NoReturnPhi, alloca_local, join_pointer, lower_never_made_operand}
 import compiler/lower/locals::{LocalOrder, reset_nil_slot, reset_nilable_locals}
 import compiler/lower/closure::{allocate_closure}
 import compiler/lower/context::{Lowerer, LowerContext, LowerVar, MarkEvent, MarkRecord, MarkStep, MarkWindow}
@@ -190,17 +190,6 @@ def never_made_call?(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Bool
     return true if named.any? { |arg| low.analysed.type_of?(arg.value).is_a?(NoReturnType) }
   end
   false
-end
-
-def lower_never_made_operand(low : Lowerer, operand : ASTNode) : Bool
-  wants = low.needs_value
-  low.needs_value = true
-  visit_node(low, operand)
-  low.needs_value = wants
-  return false unless block_ended?(low) || low.analysed.type_of?(operand).is_a?(NoReturnType)
-  low.builder.unreachable unless block_ended?(low)
-  low.last = llvm_nil(low)
-  true
 end
 
 # Hosted cleanup_transformer.cr:700-718 retains only the operands evaluated

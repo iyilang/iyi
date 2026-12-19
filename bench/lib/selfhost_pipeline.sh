@@ -3410,7 +3410,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_union_metaclass_restrict "no overload matches 'Pointer((Int32 | String).class)#[]='" || status=1
   prove_mutation "a union's metaclass argument is restricted as a plain metaclass" \
     "$REPO/src/compiler/semantic/match.iyi" \
-    ' || arg_type.is_a?(UnionMetaclassType))' ')' -- \
+    ' || arg_type.is_a?(UnionMetaclassType) || ArgRestriction.writes_named_tuple?(' ' || ArgRestriction.writes_named_tuple?(' -- \
     builds_mutation_check pipeline_union_metaclass_restrict "against the restriction Object.class is not ported" || status=1
   prove_mutation "a written metaclass takes a union's metaclass as any other" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -5822,7 +5822,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # A yield of a NoReturn expression never happens (hosted cleanup): its block parameter has no variable, and the
   # yield is cut at the expression. Without the cut the lowering finds no variable for the parameter.
   prove_mutation "a yield of a NoReturn expression is lowered as any other" "$REPO/src/compiler/lower/block.iyi" \
-    '    if t.nil? || t.as(Type).is_a?(NoReturnType)' '    if false && (t.nil? || t.as(Type).is_a?(NoReturnType))' \
+    '  if node.exps.any? { |exp| (exp_type = low.analysed.type_of?(exp)).nil? || exp_type.is_a?(NoReturnType) }' \
+    '  if false && node.exps.any? { |exp| (exp_type = low.analysed.type_of?(exp)).nil? || exp_type.is_a?(NoReturnType) }' \
     -- prelude_mutation pipeline_noreturn_yield || status=1
   prove_mutation "a NoReturn local is refused an alloca" "$REPO/src/compiler/lower/block.iyi" \
     $'  if t.is_a?(NoReturnType)\n    return\n  end\n  if t.is_a?(VoidType)' $'  if t.is_a?(NoReturnType) || t.is_a?(VoidType)' \

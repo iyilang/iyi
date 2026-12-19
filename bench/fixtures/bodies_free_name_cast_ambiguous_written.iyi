@@ -1,0 +1,13 @@
+# A literal that two written alternatives of a union take is ambiguous with or without a free variable beside it.
+import std/int
+import std/float
+
+def nta_amb_written(a : Int32 | Float64, b : Number)
+  :wide
+end
+
+def nta_amb_written(a : T?, b : T?) forall T
+  :free
+end
+
+nta_amb_written(2_i64, 1.5)

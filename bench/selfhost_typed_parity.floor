@@ -93,8 +93,9 @@ src/compiler/llvm/values.iyi 109
 src/compiler/loader.iyi 89
 src/compiler/lower/abi/aarch64.iyi 11
 src/compiler/lower/asm.iyi 28
-src/compiler/lower/block.iyi 49
-src/compiler/lower/call.iyi 164
+src/compiler/lower/block.iyi 50
+# file shrank: the file holds 163 nodes and every one matches; this row was 164 while the file held more
+src/compiler/lower/call.iyi 163
 src/compiler/lower/cast.iyi 91
 # file shrank: the file holds 66 nodes and every one matches; this row was 70 while the file held more
 src/compiler/lower/class_var.iyi 72
@@ -221,8 +222,7 @@ src/compiler/semantic/literal_expander.iyi 77
 src/compiler/semantic/macro_bindings.iyi 31
 # t13 batch: regex measured 924 on its own base (c5b293393, 919); master 918 and metaclass (919 -> 918) each hold one node less: 918 + 5 - 1 = 922, then allocate (919 -> 921) + 2 and the batch's own c340b5694 dead-yield code (replaced by allocate's at the merge) - 1: 923, measured
 src/compiler/semantic/main_visitor.iyi 982
-# file shrank: the file holds 89 nodes and every one matches; this row was 90 while the file held more
-src/compiler/semantic/match.iyi 89
+src/compiler/semantic/match.iyi 100
 src/compiler/semantic/math_interpreter.iyi 69
 src/compiler/semantic/method_lookup.iyi 45
 src/compiler/semantic/new.iyi 37
@@ -272,7 +272,7 @@ src/compiler/types/filters.iyi 30
 src/compiler/types/indirection.iyi 18
 src/compiler/types/instances.iyi 23
 src/compiler/types/intersect.iyi 33
-src/compiler/types/lookup.iyi 52
+src/compiler/types/lookup.iyi 53
 src/compiler/types/merge.iyi 38
 src/compiler/types/rendering.iyi 23
 src/compiler/types/restrictions.iyi 23

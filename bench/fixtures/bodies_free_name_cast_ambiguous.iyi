@@ -1,0 +1,9 @@
+# A literal that two alternatives of a union take, the bound variable's type and a written one, is an ambiguous call
+# (hosted AutocastType#check_restriction_exception), where the retry took the first.
+import std/int
+
+def nta_amb(a : T, b : T | Int32) forall T
+  {a, b}
+end
+
+nta_amb(4_u64, 3_u8)

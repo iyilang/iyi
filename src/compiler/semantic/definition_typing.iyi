@@ -276,17 +276,6 @@ class DefinitionProbeRunner
   end
 
   def storable?(type : Type) : Bool
-    if type.is_a?(NonGenericClassType) && type.namespace.is_a?(SemanticProgram)
-      id = type.object_id
-      return false if id == @program.types["Object"].object_id
-      return false if id == @program.types["Reference"].object_id
-      return false if id == @program.types["Value"].object_id
-      return false if id == @program.types["Number"].object_id
-      return false if id == @program.types["Int"].object_id
-      return false if id == @program.types["Float"].object_id
-      return false if id == @program.types["Struct"].object_id
-      return false if id == @program.types["Enum"].object_id
-    end
     TypeLookup.new(type_node_system(@program).instances).can_be_stored?(type)
   end
 

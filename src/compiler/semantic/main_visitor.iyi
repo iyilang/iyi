@@ -1478,6 +1478,10 @@ pub class MainVisitor < TypeNodeHost
     @target_consts[path]?
   end
 
+  def names_constant?(node : ASTNode) : Bool
+    node.is_a?(Path) && !target_const?(node.as(Path)).nil?
+  end
+
   def call_receiver?(call : Call) : Type?
     @call_receivers[call]?
   end
@@ -2851,6 +2855,13 @@ pub class MainVisitor < TypeNodeHost
   # iyi: a node of a kind this visitor does not type yet. The walk goes on into
   # its children, so the children are typed; the node itself is recorded.
   def visit(node : ASTNode) : Bool
+    untyped(node, "unsupported node: #{node_class_name(node)}")
+    true
+  end
+
+  # Hosted main_visitor.cr 2196-2202: `_` written as a type argument.
+  def visit(node : Underscore) : Bool
+    return refuse(node, "can't use underscore as generic type argument") if @in_type_args > 0
     untyped(node, "unsupported node: #{node_class_name(node)}")
     true
   end
@@ -6780,9 +6791,19 @@ pub class MainVisitor < TypeNodeHost
     signature.autocast_nodes = nil
     signature.named_autocast_nodes = nil
     if widened.matches.size > 1
-      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes)
+      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes, widened.matches.any? { |m| m.cast })
         return Matches.new([] of Match, false, error)
       end
+    end
+    # Hosted stops at the first def that matches a receiver once the cast arguments are compatible with it. When one
+    # of the matches needed a cast to a free variable's type and no argument is ambiguous between them, the first of
+    # each receiver is the call's target, not a dispatch over every def that takes the arguments.
+    if widened.matches.size > 1 && widened.matches.any? { |m| m.cast }
+      kept = [] of Match
+      widened.matches.each do |m|
+        kept << m unless kept.any? { |k| k.owner.object_id == m.owner.object_id }
+      end
+      widened = Matches.new(kept, true)
     end
     if widened.error.nil? && !widened.matches.empty?
       cover = arm_autocast_cover(signature, widened.matches, args, named_nodes)
@@ -6791,7 +6812,50 @@ pub class MainVisitor < TypeNodeHost
     widened
   end
 
-  def arm_autocast_ambiguity(matches : Array(Match), args : Array(ASTNode), named_nodes : Array(ASTNode)) : String?
+  # The literal that two matches cast to different types. Once a match needed the free-variable retry, the literal's
+  # record is hosted's (AutocastType#restrict): a parameter that is a number type the literal's own type equals is an
+  # exact match, which drops what was recorded and ignores the partial casts after it, and one it is cast to is a
+  # partial match; a parameter that is not a number type (a union of numbers is its alternatives) records nothing, nor
+  # does a free variable the literal's own type binds. So `f(2_i64, 3)` against `(T, T)` and `(Int32, Int32)` is not
+  # ambiguous, and `f(1_u8, 3)` against `(T, T)`, `(Int32, Int32)` and `(Int64, Int64)` is.
+  def arm_cast_ambiguity(matches : Array(Match), args : Array(ASTNode)) : String?
+    i = 0
+    while i < args.size
+      node = args[i]
+      type = type_of(node)
+      if NumericAutocast.supports?(node, type)
+        exact = false
+        partial = [] of Type
+        matches.each do |match|
+          next if i >= match.declared.size || i >= match.definition.args.size
+          written = match.definition.args[i].restriction
+          next if written.nil?
+          free = match.definition.free_vars
+          names_free = !free.nil? && FreeBindings.mentions?(written.as(ASTNode), free.as(Array(String)))
+          declared = match.declared[i]
+          members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
+          members.each do |member|
+            next unless NumericAutocast.integer_bits(member) > 0 || member.full_name == "Float32" || member.full_name == "Float64"
+            if member.full_name == type.full_name
+              next if names_free
+              exact = true
+              partial.clear
+            elsif !exact && NumericAutocast.accepts?(node, type, member)
+              partial << member unless partial.any? { |seen| seen.full_name == member.full_name }
+            end
+          end
+        end
+        if !exact && partial.size > 1
+          return NumericAutocast.ambiguity(node.to_s, partial.map { |member| member.full_name })
+        end
+      end
+      i += 1
+    end
+    nil
+  end
+
+  def arm_autocast_ambiguity(matches : Array(Match), args : Array(ASTNode), named_nodes : Array(ASTNode), cast : Bool = false) : String?
+    return arm_cast_ambiguity(matches, args) if cast
     i = 0
     while i < args.size
       names = [] of String
@@ -6904,6 +6968,7 @@ pub class MainVisitor < TypeNodeHost
           arm = match
           if match_owner != owner
             arm = Match.new(match.definition, match.arg_types, owner, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
+            arm.cast = match.cast
           end
           matches << arm
           return Matches.new(matches, true) if arm.exact && signature.autocast_nodes.nil?

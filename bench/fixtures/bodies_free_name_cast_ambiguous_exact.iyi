@@ -1,0 +1,18 @@
+# A free variable the literal's own type binds is no exact match for it: `(T, T)` beside `(Int32, Int32)` and
+# `(Int64, Int64)` leaves 1_u8 cast to two types, which is an ambiguous call (hosted AutocastType records an exact match
+# only when the parameter is the literal's own number type).
+import std/int
+
+def nta_amb_free(a : T, b : T) forall T
+  {a, b}
+end
+
+def nta_amb_free(a : Int32, b : Int32)
+  :int32
+end
+
+def nta_amb_free(a : Int64, b : Int64)
+  :int64
+end
+
+nta_amb_free(1_u8, 3)

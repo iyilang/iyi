@@ -1,6 +1,6 @@
 module compiler/semantic/restrictions
 
-import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, Path, ProcNotation, Self, Splat, Union, Visibility}
+import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, Path, ProcNotation, Self, Splat, Union, Visibility}
 import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
@@ -125,6 +125,17 @@ pub class ArgRestriction
         if base_type.is_a?(GenericClassType)
           if sized = ArgRestriction.static_array_in(ts, scope, generic_node, base_type.as(GenericClassType), instance, owner, self_type)
             return sized
+          end
+          if base_type.full_name == "NamedTuple"
+            entries = [] of NamedArgumentType
+            if named = generic_node.named_args
+              named.each do |entry|
+                member = ArgRestriction.lookup_bound(ts, scope, entry.value, owner, self_type)
+                return member if member.is_a?(LookupError)
+                entries << NamedArgumentType.new(entry.name, TypeQueries.virtual_type(member.as(Type)))
+              end
+            end
+            return ts.named_tuple_of(entries)
           end
           args = [] of Type
           generic_node.type_vars.each do |arg_node|
@@ -493,6 +504,9 @@ pub class ArgRestriction
     if node.is_a?(Generic) && arg_type.is_a?(GenericInstanceType)
       return ArgRestriction.restrict_generic(ts, scope, node.as(Generic), arg_type.as(GenericInstanceType), owner, free, bound, self_type)
     end
+    if ArgRestriction.writes_named_tuple?(node)
+      return ArgRestriction.restrict_generic_parents(ts, scope, node.as(Generic), arg_type, owner, free, bound, self_type)
+    end
     if node.is_a?(Metaclass) && FreeBindings.mentions?(node, free)
       return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)
     end
@@ -742,6 +756,9 @@ pub class ArgRestriction
     if base_type.full_name != inst.generic_type.full_name
       return ArgRestriction.restrict_generic_parents(ts, scope, node, inst, owner, free, bound, self_type)
     end
+    if inst.is_a?(NamedTupleInstanceType)
+      return ArgRestriction.restrict_named_tuple(ts, scope, node, inst.as(NamedTupleInstanceType), owner, free, bound, self_type)
+    end
     # A splatted type argument (`==(other : Tuple(*U))`) is the hosted splat path (restrictions.cr 1206-1261): it takes
     # the instance's arguments the others leave, as one tuple, which must restrict to itself (a free `U` is bound to
     # `Tuple(Int32, Int32)`). The port keeps a splat generic's arguments spread, which is hosted's `types`.
@@ -860,6 +877,43 @@ pub class ArgRestriction
     RestrictResult.no_match
   end
 
+  # A generic written with the name NamedTuple, bare or global: the one restriction hosted reads node by node
+  # (NamedTupleInstanceType#restrict(Generic)), so a member written `Int` or `Int32 | String` restricts the member's
+  # type instead of being looked up as a type argument.
+  def self.writes_named_tuple?(node : ASTNode) : Bool
+    return false unless node.is_a?(Generic)
+    name = node.as(Generic).name
+    return false unless name.is_a?(Path)
+    names = name.as(Path).names
+    names.size == 1 && names[0] == "NamedTuple"
+  end
+
+  # Whether the written named arguments carry the names the tuple has, in any order.
+  def self.same_names?(named : Array(NamedArgument), tuple : NamedTupleInstanceType) : Bool
+    return false if named.size != tuple.entries.size
+    named.all? { |entry| tuple.entries.any? { |own| own.name == entry.name } }
+  end
+
+  # Hosted NamedTupleInstanceType#restrict(Generic) (restrictions.cr 1409-1438): a written NamedTuple takes the tuple
+  # when it has the same names, in any order, and each member restricts by the type written for its name (a free
+  # variable written there is bound by it). The match is the tuple itself, as hosted answers `self`.
+  def self.restrict_named_tuple(ts : TypeSystem, scope : ModuleType, node : Generic, tuple : NamedTupleInstanceType, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
+    unless node.type_vars.empty?
+      return RestrictResult.failed("can only instantiate NamedTuple with named arguments")
+    end
+    named = node.named_args
+    if named.nil?
+      return tuple.entries.empty? ? RestrictResult.matched(tuple) : RestrictResult.no_match
+    end
+    return RestrictResult.no_match unless ArgRestriction.same_names?(named.as(Array(NamedArgument)), tuple)
+    named.as(Array(NamedArgument)).each do |entry|
+      inner = ArgRestriction.restrict_argument(ts, scope, entry.value, tuple.name_type(entry.name).as(Type), owner, free, bound, self_type)
+      return inner if inner.error
+      return RestrictResult.no_match if inner.type.nil?
+    end
+    RestrictResult.matched(tuple)
+  end
+
   # Hosted restrictions.cr 1240-1261: each written argument takes one of the instance's arguments, a splat the ones
   # the others leave, restricted as a tuple. A second splat is refused, as hosted does.
   def self.restrict_generic_splat(ts : TypeSystem, scope : ModuleType, node : Generic, inst : GenericInstanceType, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
@@ -929,6 +983,9 @@ pub class FreeBindings
       while i < generic_node.type_vars.size
         return true if FreeBindings.mentions?(generic_node.type_vars[i], free)
         i += 1
+      end
+      if named = generic_node.named_args
+        return true if named.any? { |entry| FreeBindings.mentions?(entry.value, free) }
       end
       return false
     end
@@ -1088,6 +1145,18 @@ pub class FreeBindings
 
   # The type arguments of *inst* bound to *node*'s, each in turn.
   def self.bind_instance(node : Generic, inst : GenericInstanceType, free : Array(String), bound : Hash(String, Type), ts : TypeSystem?) : Bool
+    if inst.is_a?(NamedTupleInstanceType)
+      # Hosted NamedTupleInstanceType#restrict(Generic) (restrictions.cr 1409-1438): the same names, each member against
+      # the type written for its name, in the order they were written.
+      named = node.named_args
+      return true if named.nil? || !node.type_vars.empty?
+      tuple = inst.as(NamedTupleInstanceType)
+      return true unless ArgRestriction.same_names?(named.as(Array(NamedArgument)), tuple)
+      named.as(Array(NamedArgument)).each do |entry|
+        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts)
+      end
+      return true
+    end
     if node.type_vars.any? { |tv| tv.is_a?(Splat) }
       return true if ts.nil?
       return FreeBindings.bind_splat_generic(node, inst, free, bound, ts.as(TypeSystem))
@@ -1152,7 +1221,7 @@ pub class FreeBindings
       a = 0
       while a < node.types.size
         alternative = node.types[a]
-        written = true if !FreeBindings.mentions?(alternative, free) && FreeBindings.writes?(alternative, members[m])
+        written = true if !FreeBindings.mentions?(alternative, free) && FreeBindings.writes?(alternative, members[m], ts)
         a += 1
       end
       left << members[m] unless written
@@ -1230,9 +1299,22 @@ pub class FreeBindings
   end
 
   # True when *alternative* is the path that names *member*'s type (`Nil` writes Nil).
-  def self.writes?(alternative : ASTNode, member : Type) : Bool
+  def self.writes?(alternative : ASTNode, member : Type, ts : TypeSystem? = nil) : Bool
+    # A union written in parentheses (`T | (Int8 | Int16)`) holds the member through any of its own alternatives.
+    if alternative.is_a?(Union)
+      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts) }
+    end
     return false unless alternative.is_a?(Path)
-    alternative.as(Path).names.join("::") == member.full_name
+    names = alternative.as(Path).names
+    return true if names.join("::") == member.full_name
+    # An abstract type written beside the free name (`b : T | Int`) takes the members that are its subtypes, as hosted's
+    # restrict does, so they are not left for the free variable to bind.
+    if ts && names.size == 1
+      if root = ts.program.types[names[0]]?
+        return member.subtype_of?(root.as(Type))
+      end
+    end
+    false
   end
 
   # The free variables bound by *definition*'s parameter restrictions against

@@ -1149,6 +1149,9 @@ if "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_diamond.iyi" > "$WORK
     '      next if seen.includes?(subtype.object_id)' '      next if false && seen.includes?(subtype.object_id)' -- module_diamond_mutation_check || status=1
   prove_mutation "a type's instance-variable table is rebuilt per path to it" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    memo[object_id] = all_ivars' '    nil' -- module_diamond_mutation_check || status=1
+  prove_mutation "the ancestors a name is looked up in are searched once per path to them" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    memo = Set(UInt64).new if memo.nil? && parents.size > 1\n    parents.each do |parent|\n      if answer = parent.type_var?(name)' \
+    $'    parents.each do |parent|\n      if answer = parent.type_var?(name)' -- module_diamond_mutation_check || status=1
 else
   echo "  FAIL: a call through a diamond of modules over an abstract def"
   echo "  hosted:"; cat "$WORK/module_diamond.hosted" "$WORK/module_diamond.hosted.err"
@@ -7706,7 +7709,7 @@ prove_mutation "a while loop drops the refusals of the passes it discards" "$REP
   '        earlier_refusals << r unless earlier_refusals.any? { |e| e.node.node_id == r.node.node_id && e.reason == r.reason }' \
   '        nil' -- loop_refusal_mutation_check || status=1
 
-echo "== 4j. A declaration's path prefix"
+echo "== 4n. A declaration's path prefix"
 # `class Inner::Extra` is declared in the type its prefix names, found as hosted's lookup_type_def_name_creating_modules
 # finds it (top_level_visitor.cr 3284-3314, path_lookup.cr lookup_path_item without the namespaces): the current type's
 # own types, its own name, its ancestors (the superclass chain, the included modules, a generic superclass through its
@@ -7722,11 +7725,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     status=1
   fi
   prove_mutation "the ancestors of the current type are not searched for a prefix" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      if match = lookup_type_def_path_item(parent, name, false, include_private, false)' \
-    $'      next if true\n      if match = lookup_type_def_path_item(parent, name, false, include_private, false)' -- \
+    '      if match = lookup_type_def_path_item(parent, name, false, include_private, false, memo)' \
+    $'      next if true\n      if match = lookup_type_def_path_item(parent, name, false, include_private, false, memo)' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a prefix is searched one ancestor level only" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      if match = lookup_type_def_path_item(parent, name, false, include_private, false)' \
+    '      if match = lookup_type_def_path_item(parent, name, false, include_private, false, memo)' \
     '      if match = (parent.is_a?(NamedType) ? parent.as(NamedType).lookup_type(name) : nil)' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a prefix does not find the current type's own name" "$REPO/src/compiler/semantic/top_level.iyi" \

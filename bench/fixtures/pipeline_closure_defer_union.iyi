@@ -1,0 +1,75 @@
+# A `defer` cleanup writes or reads a variable the scope assigns again, which has no declared type. Hosted types the
+# cleanup's proc's reads of it with every value assigned (main_visitor.cr check_mutably_closured, iyi_defer_read?), and
+# the scope's own reads, and the inline run of the cleanup as the scope is left, with the variable as the flow has it.
+# The port typed the proc's reads from the flow and refused each of these by name ("variable 'x' is captured by a proc
+# literal or captured block and assigned again").
+
+# The cleanup's read is the type the variable has at the `defer`; the scope assigns another one after it.
+def plain
+  x = 1
+  defer puts x
+  x = "s"
+  puts x
+end
+
+# A type overwritten before the `defer` is in the proc's union, and not in the inline run's flow.
+def flow_after
+  v0 = 2.5
+  v0 = 1
+  defer puts [v0].class
+  v0 = "s"
+end
+
+def flow_block
+  v0 = 1
+  v0 = 2.5
+  [1].each { |_i| v0 = "s" }
+  defer puts [v0].class
+end
+
+# The cleanup narrows the variable as the scope does, and a later cleanup writes it.
+def narrowed
+  d = 1 > 0 ? 1 : "a"
+  defer puts(d.is_a?(String) ? d.size : d)
+  defer d = 1 > 0 ? 9 : "q"
+  d = 4
+  puts d + 1
+end
+
+# Two cleanups read it, each with the type it has where its `defer` stands.
+def two_readers
+  y = 1
+  defer puts [y].class
+  y = "s"
+  defer puts [y].class
+  y = :a
+  puts y
+end
+
+# The cleanup writes the variable after reading it: its later reads are its own entries, typed from the value written.
+def own_write
+  w = 1
+  defer begin
+    puts [w].class
+    w = "t"
+    puts [w].class
+  end
+  w = 2.5
+end
+
+# The variable the cleanup narrows is a type short at the `defer`: hosted narrows it from every type assigned, the
+# branch read `n + 1` is an Int32 of the union, and only the cleanup's first read is bound to the union.
+def narrow_first
+  n = 1
+  defer puts(n.is_a?(Int32) ? n + 1 : 0)
+  n = "s"
+  puts n
+end
+
+plain
+flow_after
+flow_block
+narrowed
+two_readers
+own_write
+narrow_first

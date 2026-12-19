@@ -114,14 +114,15 @@ pub def class_body_leave(low : Lowerer, entered : Bool) : Nil
 end
 
 # The `@[ThreadLocal]` mark the annotation before a declaration left (lower.iyi). The declaration takes it: a mark on a
-# variable the analysis did not flag as thread-local would give a plain global, so it is refused by name.
+# variable the analysis did not flag as thread-local (a declared one, or an assigned one: thread_local_class_vars) would
+# give a plain global, so it is refused by name.
 pub def take_thread_local_annotation(low : Lowerer, cvar : MetaTypeVar) : Nil
   if !low.globals.thread_local_pending
     return
   end
   low.globals.thread_local_pending = false
   if !cvar.thread_local
-    refuse_port("lower: @[ThreadLocal] on class variable #{cvar.name}: the body pass does not flag an untyped declaration (main_visitor.iyi replace_class_var), so its global would not be thread-local (hosted class_var.cr declare_thread_local)")
+    refuse_port("lower: @[ThreadLocal] on class variable #{cvar.name}: the analysis did not flag it thread-local (top_level.iyi thread_local_class_vars, applied where instance_vars.iyi makes the variable), so its global would not be thread-local (hosted class_var.cr declare_thread_local)")
   end
 end
 

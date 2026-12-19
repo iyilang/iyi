@@ -1,0 +1,28 @@
+# A default argument is assigned through its parameter's restriction (hosted AssignWithRestriction): a number literal
+# that the restriction does not take is cast to its type, so `b : T = 5` is an Int64 when T is bound to Int64, and
+# `x : Int64 = 5` is an Int64. The port kept the literal's own width (Int32).
+def pick(a : T, b : T = 5) forall T
+  "pick #{typeof(a)} #{typeof(b)} #{b}"
+end
+
+def widths(x : Int64 = 5, y : Float64 = 1, z : UInt8 = 200, w : Int64? = 7_i64)
+  "widths #{typeof(x)} #{x} #{typeof(y)} #{y} #{typeof(z)} #{z} #{typeof(w)} #{w}"
+end
+
+class Cell(T)
+  def put(x : T = 5)
+    "put #{typeof(x)} #{x}"
+  end
+end
+
+puts pick(7_i64)
+puts pick(7)
+puts pick(1.5)
+puts pick(7_u8)
+puts pick(2_f32)
+puts widths
+puts widths(3)
+puts widths(w: 1_i64)
+puts Cell(Int64).new.put
+puts Cell(Float64).new.put
+puts Cell(UInt8).new.put

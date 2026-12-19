@@ -1,0 +1,15 @@
+import std/annotations::{Experimental}
+
+# Hosted reads a variable's first declaration: its annotations are the first one's. A second, annotated declaration is
+# one the port cannot tell apart, so the annotation is refused by name.
+class Twice
+  @x : Int32 = 1
+  @[Experimental("second")]
+  @x = 2
+
+  def report : Nil
+    puts({{ @type.instance_vars.first.annotation(Experimental) ? "annotated" : "plain" }})
+  end
+end
+
+Twice.new.report

@@ -1,0 +1,12 @@
+# The entry of compile_require_up, built from the directory next to it with the path `../sub/main.iyi`
+# (bench/selfhost_compile_exercise.sh): a file above the working directory and the one it requires in a third directory
+# are read where the loader found them, not where their normalised names point from the working directory. m, a, s, b, S, Z:
+# masbSZ.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(109)
+require "./a"
+require "../shared/s"
+LibC.putchar(90)

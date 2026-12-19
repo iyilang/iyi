@@ -1,0 +1,85 @@
+@[Unsafe("declares the external allocator and process exit")]
+lib LibC
+  fun malloc(size : UInt64) : Void*
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_malloc64(size : UInt64) : Void*
+  LibC.malloc(size)
+end
+
+fun __crystal_malloc_atomic64(size : UInt64) : Void*
+  LibC.malloc(size)
+end
+
+struct Proc
+  @[Primitive(:proc_call)]
+  def probe_call(*args : *T) : R
+  end
+end
+
+class First
+  def capture(&block : -> Int32) : Int32
+    block.probe_call
+  end
+
+  def with_value(value : Int32, &block : Int32 -> Int32) : Int32
+    block.probe_call(value)
+  end
+end
+
+class Second
+  def capture(&block : -> Int32) : Int32
+    block.probe_call &+ 1
+  end
+
+  def with_value(value : Int32, &block : Int32 -> Int32) : Int32
+    block.probe_call(value) &+ 100
+  end
+end
+
+def receiver(which : Int32) : First | Second
+  which == 0 ? First.new : Second.new
+end
+
+class Base
+  def capture(&block : -> Int32) : Int32
+    block.probe_call &+ 1000
+  end
+end
+
+class Derived < Base
+  def capture(&block : -> Int32) : Int32
+    block.probe_call &+ 2000
+  end
+end
+
+def virtual_receiver(derived : Bool) : Base
+  derived ? Derived.new : Base.new
+end
+
+def virtual_arms(derived : Bool, base : Int32) : Int32
+  virtual_receiver(derived).capture { base }
+end
+
+def plain(which : Int32) : Int32
+  receiver(which).capture { 3 }
+end
+
+def with_local(which : Int32, base : Int32) : Int32
+  receiver(which).capture { base &+ 40 }
+end
+
+def with_argument(which : Int32, base : Int32) : Int32
+  receiver(which).with_value(base) { |item| item &* 2 }
+end
+
+LibC.exit(1) unless plain(0) == 3
+LibC.exit(2) unless plain(1) == 4
+LibC.exit(3) unless with_local(0, 2) == 42
+LibC.exit(4) unless with_local(1, 2) == 43
+LibC.exit(5) unless with_argument(0, 6) == 12
+LibC.exit(6) unless with_argument(1, 6) == 112
+LibC.exit(7) unless virtual_arms(false, 5) == 1005
+LibC.exit(8) unless virtual_arms(true, 5) == 2005
+LibC.exit(0)

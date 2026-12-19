@@ -68,7 +68,13 @@ pub class CallCover
     while i < signature.arg_types.size
       restricted = false
       matches.each do |match|
-        if i < match.definition.args.size && match.definition.args[i].restriction
+        # A splatted argument is restricted by the splat parameter's restriction (hosted Cover#compute_fast_cover reads
+        # the parameter each argument meets, `Def#match`), so `*xs : Int32` given `n : Int32?` covers only the Int32.
+        param = i
+        if splat = match.definition.splat_index
+          param = splat if i >= splat
+        end
+        if param < match.definition.args.size && match.definition.args[param].restriction
           restricted = true
         end
       end

@@ -1,0 +1,12 @@
+# A union restriction that writes two free variables is hosted's error when its argument is restricted, whatever the
+# argument is (Type#restrict(Union): "can't specify more than one free var in union restriction"). The port took it as
+# the first overload for any argument; a fallback overload would have answered instead, had the port skipped it.
+def either(x : T | U) forall T, U
+  1
+end
+
+def either(x)
+  2
+end
+
+puts either(1)

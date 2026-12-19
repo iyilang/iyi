@@ -70,12 +70,14 @@ bench/fixtures/pipeline_double_splat_restricted.iyi
 bench/fixtures/pipeline_generic_merge_narrow.iyi
 bench/fixtures/pipeline_import_shorthand.iyi
 bench/fixtures/pipeline_macro_local_declared.iyi
+bench/fixtures/pipeline_named_tuple_type.iyi
 bench/fixtures/pipeline_type_names.iyi
 bench/fixtures/pipeline_unread_typed_block.iyi
 bench/fixtures/pipeline_unread_typed_block_splat_arity_broken.iyi
 bench/fixtures/pipeline_unread_typed_block_splat_broken.iyi
 bench/fixtures/pipeline_unsafe_asm.iyi
 bench/fixtures/pipeline_virtual_struct_union.iyi
+bench/fixtures/pipeline_yield_untyped_value.iyi
 bench/fixtures/sem_bodies_derive_types.iyi
 bench/fixtures/sem_bodies_ensure.iyi
 bench/fixtures/sem_bodies_libcall.iyi

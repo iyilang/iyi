@@ -1,0 +1,43 @@
+# A splat restricted by a free variable (`*xs : T`) binds it from its elements, as a positional parameter does, and
+# each element after the first is restricted by the type it is bound to (hosted method_lookup.cr 296-316): the port
+# left T unbound ("undefined constant T"), or ran the fallback. An element the restriction narrows is not an exact
+# match, so the fallback answers for the rest.
+def count(*xs : T) forall T
+  "count #{typeof(xs)} #{xs.size}"
+end
+
+def count(*xs)
+  "other"
+end
+
+def head(x : T, *xs : T) forall T
+  "head #{typeof(x)} #{typeof(xs)}"
+end
+
+def head(*xs)
+  "other"
+end
+
+def ints(*xs : Int32)
+  "ints #{xs.size}"
+end
+
+def ints(*xs)
+  "other"
+end
+
+[0, 1].each do |k|
+  v = k == 0 ? 1 : "s"
+  puts count(1)
+  puts count(1, 2)
+  puts count(1, "s")
+  puts count(v)
+  puts count(1, v)
+  puts count(v, v)
+  puts head(1)
+  puts head(1, 2)
+  puts head(v, 1)
+  puts head(1, v)
+  puts ints(1, v)
+  puts ints(v)
+end

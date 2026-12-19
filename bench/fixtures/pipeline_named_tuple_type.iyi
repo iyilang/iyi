@@ -1,0 +1,48 @@
+# `NamedTuple(x: Int32, y: String)` written as a type in an expression: the element type of a literal `of`, a
+# generic's argument, a type declared for a variable, an alias, a parameter's restriction and a return type. Hosted
+# types the named arguments as the type arguments they are (Generic#update, bindings.cr 649-680); entries keep the
+# order they are written in, and a union entry is kept as written.
+alias Point = NamedTuple(x: Int32, y: Int32)
+
+class Holder
+  @@seen : Hash(NamedTuple(id: Int32, name: String), Int32) = {} of NamedTuple(id: Int32, name: String) => Int32
+
+  def self.add(key : NamedTuple(id: Int32, name: String), n : Int32) : Int32
+    @@seen[key] = n
+    @@seen.size
+  end
+end
+
+def origin : NamedTuple(x: Int32, y: Int32)
+  {x: 0, y: 0}
+end
+
+def describe(p : NamedTuple(x: Int32, y: Int32 | Nil)) : String
+  "#{p[:x]},#{p[:y].inspect}"
+end
+
+by_point = {} of NamedTuple(x: Int32, y: Int32) => String
+by_point[{x: 1, y: 2}] = "one-two"
+by_point[origin] = "origin"
+puts by_point.size
+puts by_point.values.join(",")
+
+points = [] of Point
+points << {x: 3, y: 4}
+points << origin
+puts points.size
+puts points[0][:y]
+
+named : NamedTuple(a: Int32, b: String) = {a: 7, b: "seven"}
+puts named[:b]
+puts typeof(named)
+puts typeof(points)
+puts NamedTuple(a: String).class
+puts describe({x: 1, y: nil})
+puts describe({x: 1, y: 2})
+puts Holder.add({id: 1, name: "a"}, 10)
+puts Holder.add({id: 2, name: "b"}, 20)
+puts Holder.add({id: 1, name: "a"}, 30)
+nested = [] of Array(NamedTuple(k: Int32))
+nested << [{k: 1}]
+puts nested[0][0][:k]

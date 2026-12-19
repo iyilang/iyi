@@ -60,7 +60,7 @@ sem_bodies_interpolation.iyi	bare	10	10	8	8
 sem_bodies_ivar_read.iyi	bare	11	11	10	3
 sem_bodies_jumps.iyi	bare	20	20	10	10
 sem_bodies_libcall.iyi	bare	17	15	0	0
-sem_bodies_macro_annotations.iyi	bare	12	12	2	0
+sem_bodies_macro_annotations.iyi	bare	12	12	2	2
 sem_bodies_macro_bindings.iyi	bare	44	44	38	14
 sem_bodies_macro_empty.iyi	bare	18	18	8	8
 sem_bodies_macro_enum_facts.iyi	bare	6	6	1	0

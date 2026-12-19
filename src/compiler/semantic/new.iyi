@@ -286,7 +286,9 @@ def add_argless_pair(program : SemanticProgram, type : ModuleType) : Nil
   made = argless_new(loc)
   type.metaclass.add_def(made)
   program.record_generated_new(made)
-  type.add_def(argless_initialize(loc))
+  init = argless_initialize(loc)
+  type.add_def(init)
+  program.record_generated_initialize(init)
   nil
 end
 

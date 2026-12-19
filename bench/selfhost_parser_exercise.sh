@@ -1243,6 +1243,10 @@ done
 echo "== Refusal text parity: both parsers refuse each source with the same message"
 # Each row is a source and the message both refusals must carry. The blocks above compare accept and reject only;
 # these rows compare the text too.
+# A source row writes a carriage return as @CR@: a `$'\r'` in this array lost its byte under Git for Windows' bash.
+write_refusal_source() {
+  printf '%s\n' "$1" | awk '{ gsub(/@CR@/, "\r") } 1' > "$2"
+}
 refusal_text_sources=(
   '->(x):Int32 { 1 }'
   '-> :Int32 { 1 }'
@@ -1254,6 +1258,9 @@ refusal_text_sources=(
   'x = {} of String, (a + b) => Int32'
   'x = {} of String, self.name => Int32'
   'x = {} of String, ::Foo.new => Int32'
+  'x = "a@CR@b"'
+  'x = %r(a@CR@b)'
+  'x = 1 \@CR@y'
 )
 refusal_texts=(
   "a space is mandatory between ':' and return type"
@@ -1266,11 +1273,14 @@ refusal_texts=(
   "expecting token '=>', not ','"
   "expecting token '=>', not ','"
   "expecting token '=>', not ','"
+  "expecting '\\n' after '\\r'"
+  "expecting '\\n' after '\\r'"
+  "expecting '\\n' after '\\r'"
 )
 for i in "${!refusal_text_sources[@]}"; do
   bad="${refusal_text_sources[$i]}"
   want="${refusal_texts[$i]}"
-  printf '%s\n' "$bad" > "$WORK/refusal-text.iyi"
+  write_refusal_source "$bad" "$WORK/refusal-text.iyi"
   if "$WORK/exercise-plain$EXE" "$WORK_NATIVE/refusal-text.iyi" > "$WORK/refusal-text-port.log" 2>&1; then
     echo "  native accepted invalid: $bad"
     status=1
@@ -2122,7 +2132,7 @@ refusal_text_hold() {
   for i in "${!refusal_text_sources[@]}"; do
     bad="${refusal_text_sources[$i]}"
     want="${refusal_texts[$i]}"
-    printf '%s\n' "$bad" > "$WORK/mut-text.iyi"
+    write_refusal_source "$bad" "$WORK/mut-text.iyi"
     if "$WORK/mut-exercise$EXE" "$WORK_NATIVE/mut-text.iyi" > "$WORK/mut-text.log" 2>&1; then
       return 1
     fi

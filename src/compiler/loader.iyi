@@ -14,6 +14,7 @@ import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Require, Call, St
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger}
 import compiler/macros/engine::{MacroEngine}
 import compiler/foundation/working_dir::{hosted_working_dir}
+import std/dir::{Dir}
 
 lib LibC
   fun exit(status : Int32) : NoReturn
@@ -106,12 +107,20 @@ pub class IyiPath
   def find(mod_path : String, relative_to : String? = nil, header_root : String? = nil, expand : Bool = true) : String?
     candidates = [] of String
     if mod_path.starts_with?(".")
+      written = mod_path
       if rel = relative_to
-        candidates << Loader.join(rel, "#{mod_path}.iyi")
-        candidates << Loader.join(rel, "#{mod_path}.cr")
+        written = Loader.join(rel, mod_path)
+      end
+      if expand
+        # Hosted each_file_expansion (iyi_path.cr) for a relative `require`: the name with `.iyi` unless it ends with `.cr`
+        # (a name that ends with `.iyi` is that file), with `.cr` added unless it ends with it, then `name/basename.cr`.
+        candidates << (written.ends_with?(".iyi") ? written : "#{written}.iyi") unless written.ends_with?(".cr")
+        candidates << (written.ends_with?(".cr") ? written : "#{written}.cr")
+        stem = written.ends_with?(".cr") ? written[0, written.size - 3] : written
+        candidates << "#{written}/#{Loader.basename(stem)}.cr"
       else
-        candidates << "#{mod_path}.iyi"
-        candidates << "#{mod_path}.cr"
+        candidates << "#{written}.iyi"
+        candidates << "#{written}.cr"
       end
     else
       if rel = relative_to
@@ -135,9 +144,48 @@ pub class IyiPath
     candidates.each do |candidate|
       cleaned = Loader.clean_path(candidate)
       cleaned = Loader.collapse(cleaned) if expand
-      return cleaned if File.exists?(cleaned)
+      # A directory named like a candidate is no file (hosted asks File.file?).
+      return cleaned if File.exists?(cleaned) && !Dir.exists?(cleaned)
     end
     nil
+  end
+
+  # Every file a `require` of *mod_path* loads, in the order hosted loads them (IyiPath#find, iyi_path.cr), or nil when it
+  # names none. A relative name ending with `/*` or `/**` is a glob: the `.cr` files of the directory it names, sorted by
+  # name, and with `**` the files of each subdirectory after them, the subdirectories sorted and walked the same way. A
+  # `.iyi` file is no match, and a directory with no `.cr` file is a glob of nothing. Any other name is the one file `find`
+  # answers.
+  def find_all(mod_path : String, relative_to : String?, header_root : String? = nil) : Array(String)?
+    glob = mod_path.starts_with?(".") && (mod_path.ends_with?("/*") || mod_path.ends_with?("/**"))
+    unless glob
+      found = find(mod_path, relative_to, header_root)
+      return found.nil? ? nil : [found.as(String)]
+    end
+    rel = relative_to
+    return nil if rel.nil?
+    slash = Loader.last_index_of(mod_path, '/') || 0
+    # The directory is asked of the file system as written: a `..` after a directory that is missing, a file or a link
+    # means what the kernel says (hosted File.exists?), not what the text collapses to.
+    dir = Loader.clean_path(Loader.join(rel.as(String), mod_path[0, slash + 1]))
+    dir = "." if dir.empty?
+    return nil unless Dir.exists?(dir)
+    files = [] of String
+    gather_dir_files(dir, mod_path.ends_with?("/**"), files)
+    files
+  end
+
+  private def gather_dir_files(dir : String, recursive : Bool, into : Array(String)) : Nil
+    files = [] of String
+    dirs = [] of String
+    Dir.children(dir).each do |name|
+      if Dir.exists?(Loader.clean_path(Loader.join(dir, name)))
+        dirs << name if recursive
+      elsif name.ends_with?(".cr")
+        files << name
+      end
+    end
+    files.sorted.each { |name| into << Loader.collapse(Loader.clean_path(Loader.join(dir, name))) }
+    dirs.sorted.each { |name| gather_dir_files(Loader.clean_path(Loader.join(dir, name)), recursive, into) }
   end
 end
 
@@ -163,10 +211,17 @@ pub class ModuleInfo
   # The files this file's `require`s load first, by the text each is written with: hosted expands a require in place
   # and a file only the first time (semantic_visitor.cr visit(Require)), so a file's top-level code runs at the require
   # that loads it first (Loader.run_order).
-  property loads : Hash(String, String)
+  property loads : Hash(String, Array(String))
+  # How many files each of the file's requires and imports names, in the order they are written: a glob require names
+  # any number, the rest one. ModuleInfo#imports holds them end to end.
+  property widths : Array(Int32)
   # The texts of *loads* whose loading require is written in a body (ImportEntry#in_body). Hosted runs the file's code
   # there and nothing at a later require of it, so a later top-level require is no place for it either.
   property body_loads : Hash(String, Bool)
+  # The files each `require` of the file names, by the text it is written with, in the order hosted loads them and
+  # under the names the loader loaded them by (a glob names many, and one reached by two spellings is one name). The
+  # declarations pass reads its requires here (Compiler.typed_declare) instead of looking for the files itself.
+  property requires : Hash(String, Array(String))
   # Loader.header_entries of the tree as written, all entries and requires only: hosted's header block ends at a
   # macro site, and the typed pipeline splices the sites into `ast` before Loader.run_order reads it.
   property header : Int32
@@ -180,10 +235,23 @@ pub class ModuleInfo
     @imports : Array(String) = [] of String,
     @user_imports : Array(String) = [] of String,
   )
-    @loads = {} of String => String
+    @loads = {} of String => Array(String)
+    @widths = [] of Int32
     @body_loads = {} of String => Bool
+    @requires = {} of String => Array(String)
     @header = Loader.header_entries(@ast)
     @header_requires = Loader.header_entries(@ast, true)
+  end
+
+  # How many of ModuleInfo#imports the first *entries* requires and imports name.
+  def span(entries : Int32) : Int32
+    total = 0
+    i = 0
+    while i < entries && i < @widths.size
+      total = total + @widths[i]
+      i = i + 1
+    end
+    total
   end
 end
 
@@ -193,7 +261,12 @@ pub class Loader
   property iyi_path : IyiPath
   property modules : Hash(String, ModuleInfo)
   property order : Array(String)
+  # The files being loaded, outermost first.
   property import_stack : Array(String)
+  # The files being loaded that the entry or an `import` reached: an `import` of one of them is a cycle (hosted
+  # check_import_cycle, @iyi_importing). A file a `require` reached is not on it, and a `require` of any file being loaded
+  # loads nothing, as hosted marks a file required before it reads it (Program#run_requires).
+  property import_chain : Array(String)
   # Each loaded file's expanded name -> the spelling it was first loaded under. Hosted keys its loaded files by
   # File.expand_path (semantic_visitor.cr `requires`): the name joined to the working directory, then collapsed, so a
   # relative and an absolute spelling of one file are one key. The first spelling names the file.
@@ -211,6 +284,7 @@ pub class Loader
     @modules = Hash(String, ModuleInfo).new
     @order = [] of String
     @import_stack = [] of String
+    @import_chain = [] of String
     @spellings = Hash(String, String).new
     @working_dir = nil
     @header_root = nil
@@ -225,6 +299,7 @@ pub class Loader
     @modules = Hash(String, ModuleInfo).new
     @order = [] of String
     @import_stack = [] of String
+    @import_chain = [] of String
     @spellings = Hash(String, String).new
     @working_dir = hosted_working_dir
     @header_root = nil
@@ -239,9 +314,9 @@ pub class Loader
         STDERR.puts "Error: can't find the prelude 'iyi/prelude.iyi' on IYI_PATH"
         LibC.exit(1)
       end
-      resolve_file(Loader.clean_path(prelude_fn), nil)
+      resolve_file(Loader.clean_path(prelude_fn), nil, false)
     end
-    resolve_file(cleaned_root, nil)
+    resolve_file(cleaned_root, nil, true)
 
     result = [] of ModuleInfo
     @order.each do |fn|
@@ -391,16 +466,20 @@ pub class Loader
     fn
   end
 
-  private def resolve_file(filename : String, importing_file : String?) : Nil
+  # Loads *filename*. *by_import*: the entry or an `import` reaches it (the file joins import_chain while it loads).
+  private def resolve_file(filename : String, importing_file : String?, by_import : Bool) : Nil
     clean_fn = spelling(Loader.clean_path(filename))
     return if @modules.has_key?(clean_fn)
 
     if @import_stack.includes?(clean_fn)
-      cycle_start = @import_stack.index(clean_fn) || 0
+      # A file being loaded is already required, as hosted marks it before it parses it: another require of it, in
+      # a cycle or in itself, loads nothing. An `import` of a file the entry or an import is loading is a cycle.
+      return unless by_import && @import_chain.includes?(clean_fn)
+      cycle_start = @import_chain.index(clean_fn) || 0
       chain = [] of String
       i = cycle_start
-      while i < @import_stack.size
-        chain << module_display_name(@import_stack[i])
+      while i < @import_chain.size
+        chain << module_display_name(@import_chain[i])
         i = i + 1
       end
       chain << module_display_name(clean_fn)
@@ -420,6 +499,7 @@ pub class Loader
     end
 
     @import_stack << clean_fn
+    @import_chain << clean_fn if by_import
 
     parser = Parser.new(source, clean_fn)
     ast = parser.parse
@@ -429,8 +509,10 @@ pub class Loader
     Loader.collect_import_paths(ast, import_paths, @macro_engine, clean_fn, user_import_paths)
 
     imported_filenames = [] of String
-    loads = {} of String => String
+    loads = {} of String => Array(String)
+    widths = [] of Int32
     body_loads = {} of String => Bool
+    required = {} of String => Array(String)
     user_imported_filenames = [] of String
     relative_dir = Loader.dirname(clean_fn)
 
@@ -438,27 +520,46 @@ pub class Loader
       mod_path = entry.path
       # A require's path is read from the directory of the file that writes it; an import's module path from the entry
       # file's, whichever file writes it (hosted Program#iyi_import_root), as the declarations pass reads it.
-      resolved = @iyi_path.find(mod_path, entry.is_import ? @project_root : relative_dir, @header_root, !entry.is_import)
-      unless res_fn = resolved
+      found : Array(String)? = nil
+      if entry.is_import
+        if one = @iyi_path.find(mod_path, @project_root, @header_root, false)
+          found = [one]
+        end
+      else
+        found = @iyi_path.find_all(mod_path, relative_dir, @header_root)
+      end
+      unless found
         STDERR.puts "Error: can't find module '#{mod_path}'. A module's path is its file's path, so this one is `#{mod_path}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`"
         LibC.exit(1)
       end
-      clean_res = spelling(Loader.clean_path(res_fn))
-      user_imported_filenames << clean_res if entry.is_import
-      imported_filenames << clean_res
-      # A require reaching a file for the first time is the one that runs its code.
-      unless entry.is_import || @modules.has_key?(clean_res)
-        loads[mod_path] = clean_res
-        body_loads[mod_path] = true if entry.in_body
+      widths << found.size
+      named = [] of String
+      found.as(Array(String)).each do |res_fn|
+        clean_res = spelling(Loader.clean_path(res_fn))
+        named << clean_res
+        user_imported_filenames << clean_res if entry.is_import
+        imported_filenames << clean_res
+        # A require reaching a file for the first time is the one that runs its code: not one already loaded or being
+        # loaded (hosted adds a file to the required ones before it reads it).
+        unless entry.is_import || @modules.has_key?(clean_res) || @import_stack.includes?(clean_res)
+          list = loads[mod_path]? || [] of String
+          list << clean_res
+          loads[mod_path] = list
+          body_loads[mod_path] = true if entry.in_body
+        end
+        resolve_file(clean_res, clean_fn, entry.is_import)
       end
-      resolve_file(clean_res, clean_fn)
+      required[mod_path] = named unless entry.is_import || required.has_key?(mod_path)
     end
 
     @import_stack.pop
+    @import_chain.pop if by_import
     mod_name = module_display_name(clean_fn)
     info = ModuleInfo.new(mod_name, clean_fn, source, ast, imported_filenames, user_imported_filenames)
     info.loads = loads
+    info.widths = widths
     info.body_loads = body_loads
+    info.requires = required
     @modules[clean_fn] = info
     @order << clean_fn
   end
@@ -617,11 +718,8 @@ pub class Loader
     entry = modules[modules.size - 1]
     all = {} of String => ModuleInfo
     imported = Loader.imported_files(modules)
-    reached = {} of String => Bool
-    modules.each do |info|
-      all[info.filename] = info
-      info.imports.each { |fn| reached[fn] = true }
-    end
+    reached = Loader.reached_files(modules)
+    modules.each { |info| all[info.filename] = info }
 
     # Each imported module's code, and the entry's: the files it requires, in the order they run, then its own.
     groups = {} of String => Array(ModuleInfo)
@@ -642,8 +740,7 @@ pub class Loader
     end
     # The entry's dependencies its header block writes, then the rest: the files those require go after the
     # imported modules. "" names that group, as no file is called that.
-    header = entry.header
-    header = entry.imports.size if header > entry.imports.size
+    header = entry.span(entry.header)
     Loader.group_requires(entry.imports[0, header], all, imported, groups, visited, entry.filename)
     Loader.group_requires(entry.imports[header, entry.imports.size - header], all, imported, groups, visited, "")
     entry_group.each { |info| ordered << info }
@@ -696,6 +793,19 @@ pub class Loader
     ordered
   end
 
+  # The files some file's own `require` or `import` brings into the program: each is loaded by a require that runs it
+  # (ModuleInfo#loads) or is a module some file `import`s. The prelude a build loads before the program is neither
+  # (nothing requires it first), also when the entry writes `require "../../src/iyi/prelude"` itself: hosted's later
+  # require of a file it has loaded runs nothing, so the prelude still runs first, as the entry's first require.
+  def self.reached_files(modules : Array(ModuleInfo)) : Hash(String, Bool)
+    reached = {} of String => Bool
+    modules.each do |info|
+      info.loads.each_value { |list| list.each { |fn| reached[fn] = true } }
+      info.user_imports.each { |fn| reached[fn] = true }
+    end
+    reached
+  end
+
   # The files some file `import`s first, but for the entry (resolve returns it last): each is a module whose code runs as
   # one initialiser. A file a `require` loads before any import does (ModuleInfo#loads) runs at that require instead,
   # as hosted's import of a file already loaded adds no initialiser (semantic_visitor.cr visit(ImportDecl), `unseen`).
@@ -705,7 +815,7 @@ pub class Loader
       info.user_imports.each { |fn| imported[fn] = true }
     end
     modules.each do |info|
-      info.loads.each_value { |fn| imported.delete(fn) }
+      info.loads.each_value { |list| list.each { |fn| imported.delete(fn) } }
     end
     imported.delete(modules[modules.size - 1].filename) unless modules.empty?
     imported
@@ -726,11 +836,8 @@ pub class Loader
     entry = modules[modules.size - 1]
     imported = Loader.imported_files(modules)
     all = {} of String => ModuleInfo
-    reached = {} of String => Bool
-    modules.each do |info|
-      all[info.filename] = info
-      info.imports.each { |fn| reached[fn] = true }
-    end
+    reached = Loader.reached_files(modules)
+    modules.each { |info| all[info.filename] = info }
     placed = {} of String => Bool
     modules.each do |info|
       next if info.filename == entry.filename || reached.has_key?(info.filename) || imported.has_key?(info.filename)
@@ -750,9 +857,11 @@ pub class Loader
     Loader.splice(entry, cut, -1, all, imported, runtime, placed, into)
 
     modules.each do |info|
-      info.loads.each do |text, fn|
-        next if placed.has_key?(fn) || imported.has_key?(fn)
-        if code = runtime[fn]?
+      info.loads.each do |text, list|
+        list.each do |fn|
+          next if placed.has_key?(fn) || imported.has_key?(fn)
+          code = runtime[fn]?
+          next if code.nil?
           if code.any? { |node| !node.is_a?(Require) }
             return "can't run #{fn}'s top-level code where hosted runs it: #{info.filename} requires \"#{text}\" inside a class or module body (below a file's `module` line, every line after its leading requires and imports is the module's body), or a `{% for %}` or another macro construct other than a top-level `{% if %}` branch, and the port runs a required file's code only at a require written at the top level or in a top-level `{% if %}` branch, and only at the one that loads it first (hosted runs nothing at a later require of the same file)"
           end
@@ -773,11 +882,13 @@ pub class Loader
     while i < last
       node = nodes[i]
       if node.is_a?(Require)
-        if fn = info.loads[node.as(Require).string]?
-          unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)
-            placed[fn] = true
-            if dep = all[fn]?
-              Loader.splice(dep, 0, -1, all, imported, runtime, placed, into)
+        if list = info.loads[node.as(Require).string]?
+          list.each do |fn|
+            unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)
+              placed[fn] = true
+              if dep = all[fn]?
+                Loader.splice(dep, 0, -1, all, imported, runtime, placed, into)
+              end
             end
           end
         end

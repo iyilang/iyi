@@ -1387,8 +1387,12 @@ pub class Lexer
     end
   end
 
+  # Hosted lexer.cr handle_slash_r_slash_n_or_slash_n: a `\r` must be followed by `\n`.
   private def handle_slash_r_slash_n_or_slash_n : Bool
-    if current_char == '\r' && peek_next_char == '\n'
+    if current_char == '\r'
+      if peek_next_char != '\n'
+        raise_syntax_error("expecting '\\n' after '\\r'")
+      end
       next_char
       true
     else

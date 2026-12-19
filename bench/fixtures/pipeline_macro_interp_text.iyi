@@ -1,0 +1,39 @@
+annotation Tag
+end
+
+# Hosted prints an interpolation in a node it reads from the program as written (`"a#{1}"`), and a string a macro
+# hands back is written with a `#` that opens an interpolation escaped, so reading it again as source does not
+# interpolate. The port printed the text with the `#{` bare, which the program then evaluated (a1).
+@[Tag("a#{1}")]
+class K
+  @[Tag("v#{:b}")]
+  @x : String = "d#{1 + 2}e"
+
+  @[Tag("m#{1 + 2}")]
+  def m(a : String = "q#{3}") : String
+    "body#{1}"
+  end
+
+  def n : String
+    "n#{1}"
+  end
+
+  def report : Nil
+    {% for v in @type.instance_vars %}
+      puts({{ v.annotation(Tag).stringify }})
+      puts({{ v.default_value.stringify }})
+    {% end %}
+  end
+end
+
+puts({{ K.annotation(Tag).stringify }})
+puts({{ K.annotation(Tag)[0].stringify }})
+puts({{ K.annotation(Tag)[0] }})
+puts({{ K.methods.find { |d| d.name == "m" }.annotation(Tag).stringify }})
+puts({{ K.methods.find { |d| d.name == "m" }.body.stringify }})
+puts({{ K.methods.find { |d| d.name == "n" }.stringify }})
+puts({{ K.methods.find { |d| d.name == "m" }.args[0].default_value.stringify }})
+puts({{ "#{K.annotation(Tag)}" }})
+puts({{ "p\#{1}q" }})
+puts({{ "p\#$q\#@r" }})
+K.new.report

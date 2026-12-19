@@ -1,0 +1,7 @@
+module pipeline_macro_annotation_pub/tags
+
+pub annotation Shown
+end
+
+annotation Hidden
+end

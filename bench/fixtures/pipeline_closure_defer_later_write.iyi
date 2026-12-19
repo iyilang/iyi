@@ -1,0 +1,125 @@
+# A `defer` cleanup reads a local that a block, a proc, a loop or a nested `defer` writes after the `defer`. The cleanup's
+# inline run, as the scope is left, sees every write of the scope (hosted types the ensure's variables as the union of
+# the body's), a write made inside a block included. The port took a block's writes out of the flow the cleanup read
+# and typed `v1` below as Float64, reading a nil's bits as a float.
+def yielder(&)
+  yield
+end
+
+def block_each
+  v1 = 2.5
+  defer puts [v1].class
+  [1].each { |_i| v1 = nil }
+end
+
+def block_times
+  v2 = 1
+  defer puts [v2].class
+  2.times { |_i| v2 = "s" }
+end
+
+def block_char
+  v3 = 'c'
+  defer puts v3.to_s
+  [1].each { |_i| v3 = 2.5 }
+end
+
+def block_yielder(flag : Bool)
+  v4 = 1
+  defer puts [v4].class
+  if flag
+    yielder { v4 = :a }
+  end
+end
+
+def block_nested_defer
+  v5 = 1
+  defer puts [v5].class
+  [1].each do |_i|
+    defer v5 = :a
+  end
+end
+
+def loop_after
+  v6 = 1
+  defer puts [v6].class
+  i = 0
+  while i < 2
+    v6 = "s"
+    i += 1
+  end
+end
+
+def proc_after
+  v7 = 1
+  defer puts [v7].class
+  pr = -> { v7 = 2.5 }
+  pr.call
+end
+
+def block_before_and_after
+  v8 = 1
+  [1].each { |_i| v8 = "s" }
+  defer puts [v8].class
+  [1].each { |_i| v8 = nil }
+end
+
+# A block that writes the variable more than once, or leaves before its last write: every write is the cleanup's.
+def block_two_writes(flag : Bool)
+  v9 = 'c'
+  defer puts v9.to_s
+  [1].each do |_i|
+    v9 = 2.5
+    return if flag
+    v9 = 'd'
+  end
+end
+
+def block_nil_then_int
+  v10 = 2.5
+  defer puts [v10].class
+  [1].each { |_i| v10 = nil; v10 = 3 }
+end
+
+# A block that leaves early after its first write: the flow after the call is the union of the exits (Char | Float64), which
+# is the type the block's last write has, so the handler's variable (Char) still lacks the Float64.
+def block_next_exit
+  v13 = 'c'
+  defer puts [v13].class
+  [1, 2].each { |q| v13 = 2.5; next if q == 2; v13 = 'd' }
+end
+
+# A block a cleanup runs writes a variable of the scope the cleanup is in, a type the scope after the `defer` holds too: the
+# scope after the `defer` keeps its own, Float64 (the body ends with it), not the (Float64 | Nil) the cleanup's flow holds
+# (the body assigned the Nil on the way).
+def block_in_cleanup
+  v11 = 1.5
+  [1].each do |_i|
+    defer [2].each { |_j| v11 = 3.5 }
+    v11 = nil
+    v11 = 2.5
+  end
+  puts typeof(v11)
+end
+
+# The cleanup of an inner `defer` writes through a block a variable an outer `defer`'s cleanup reads.
+def block_in_outer_cleanup
+  v12 = [1]
+  defer puts typeof(v12)
+  defer [1].each { |_i| v12 = 2.5 }
+end
+
+block_each
+block_times
+block_char
+block_yielder(true)
+block_nested_defer
+loop_after
+proc_after
+block_before_and_after
+block_two_writes(true)
+block_two_writes(false)
+block_nil_then_int
+block_next_exit
+block_in_cleanup
+block_in_outer_cleanup

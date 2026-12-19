@@ -1,0 +1,24 @@
+# An array literal of such calls has no guess either (hosted gives the elements that have one the element type):
+# "can't infer the type of instance variable '@b' of K".
+class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def self.of(v : T)
+    new(v)
+  end
+end
+
+class K
+  def initialize
+    @b = [Box.of(1)]
+  end
+
+  def b
+    @b.size
+  end
+end
+
+puts K.new.b

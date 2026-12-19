@@ -1,0 +1,227 @@
+# Exercises `std/mldsa`.
+#
+# Run via:
+#     ./bin/iyi run bench/std_mldsa_exercise.iyi [-- data VECTORS.json]
+#
+# With no argument: every parameter set signs and verifies, a signature and
+# a key refuse one changed byte, the deterministic and hedged forms differ,
+# a key read from its own bytes signs the same, and the refusals of
+# `from_bytes`, `sign` and `verify` answer as documented. With
+# `data VECTORS.json` (bench/std_mldsa_fixture/acvp_ml_dsa.json, NIST's
+# ACVP vectors for ML-DSA, a subset): key generation byte for byte, signing
+# (external and internal interface, deterministic and hedged) byte for
+# byte, and verification, the valid case and the modified ones, as ACVP
+# answers it. With `oracle`: a line for a line on stdin, for
+# bench/std_mldsa_exercise.sh to drive against OpenSSL and `cryptography`:
+#
+#     g PARAMS SEED                 -> PUBLIC-KEY-HEX SECRET-KEY-HEX
+#     s PARAMS SEED MSG CTX RND     -> SIGNATURE-HEX
+#     v PARAMS PK MSG CTX SIG       -> true | false
+
+@[Unsafe("its hex and byte helpers read strings' bytes through to_unsafe and copy bytes into String.new's buffer, the way std/mldsa reads its input")]
+module bench/std_mldsa_exercise
+
+import std/mldsa::{MlDsaParams, MlDsaPrivateKey, MlDsaPublicKey, MlDsaError}
+import std/digest::{SHAKE256}
+import std/json::{JSON, Any}
+import std/file::{File}
+
+def check(cond : Bool, label : String) : Nil
+  raise "ASSERTION FAILED: #{label}" unless cond
+end
+
+def b(hex : String) : Array(UInt8)
+  p = hex.to_unsafe
+  Array(UInt8).new(hex.bytesize // 2) do |i|
+    hi = p[i * 2].to_i32 | 32
+    lo = p[i * 2 + 1].to_i32 | 32
+    hi = hi >= 97 ? hi - 87 : hi - 48
+    lo = lo >= 97 ? lo - 87 : lo - 48
+    (hi * 16 + lo).to_u8
+  end
+end
+
+def hex(bytes : Array(UInt8)) : String
+  digits = "0123456789abcdef".to_unsafe
+  String.new(bytes.size * 2) do |buf|
+    i = 0
+    while i < bytes.size
+      buf[i * 2] = digits[bytes[i] >> 4]
+      buf[i * 2 + 1] = digits[bytes[i] & 15_u8]
+      i = i + 1
+    end
+  end
+end
+
+# A deterministic stream of test bytes: SHAKE256 of a label.
+def drawn(label : String, count : Int32) : Array(UInt8)
+  SHAKE256.new.update(label).read(count)
+end
+
+def params(name : String) : MlDsaParams
+  found = MlDsaParams.named(name)
+  raise "no parameter set #{name}" unless found
+  found
+end
+
+def key_of(set : MlDsaParams, seed : Array(UInt8)) : MlDsaPrivateKey
+  key = MlDsaPrivateKey.from_seed(set, seed)
+  raise "from_seed refused: #{key.message}" if key.is_a?(MlDsaError)
+  key
+end
+
+def signature_of(key : MlDsaPrivateKey, message : Array(UInt8), context : Array(UInt8), rnd : Array(UInt8)) : Array(UInt8)
+  got = key.sign(message, context, rnd)
+  raise "sign refused: #{got.message}" if got.is_a?(MlDsaError)
+  got
+end
+
+args = Program.args
+
+if args.size > 0 && args[0] == "oracle"
+  while line = STDIN.gets
+    words = line.strip.split(' ')
+    next if words.empty? || words[0].empty?
+    set = params(words[1])
+    case words[0]
+    when "g"
+      key = key_of(set, b(words[2]))
+      puts "#{hex(key.public_key.bytes)} #{hex(key.bytes)}"
+    when "s"
+      puts hex(signature_of(key_of(set, b(words[2])), b(words[3]), b(words[4]), b(words[5])))
+    when "v"
+      pk = MlDsaPublicKey.from_bytes(set, b(words[2]))
+      if pk.is_a?(MlDsaError)
+        puts "refused: #{pk.message}"
+      else
+        puts pk.verify(b(words[3]), b(words[5]), b(words[4])) ? "true" : "false"
+      end
+    else
+      puts "refused: no such request #{words[0]}"
+    end
+    STDOUT.flush
+  end
+  exit 0
+end
+
+# Every case of an ACVP file, in the shape bench/std_mldsa_fixture holds.
+def acvp(vectors : Any) : Nil
+  puts "\n== acvp keyGen"
+  count = 0
+  vectors["keyGen"].as_a.each do |t|
+    id = t["tcId"].as_i
+    set = params(t["ps"].as_s)
+    key = key_of(set, b(t["seed"].as_s))
+    check hex(key.public_key.bytes) == t["pk"].as_s.downcase, "acvp keyGen #{id} (#{set.name}): the public key"
+    check hex(key.bytes) == t["sk"].as_s.downcase, "acvp keyGen #{id} (#{set.name}): the private key"
+    back = MlDsaPrivateKey.from_bytes(set, b(t["sk"].as_s))
+    check !back.is_a?(MlDsaError), "acvp keyGen #{id} (#{set.name}): the private key read back"
+    count = count + 1
+  end
+  puts "  #{count} key pairs, both keys of each, and the private key read back"
+
+  puts "\n== acvp sigGen"
+  count = 0
+  vectors["sigGen"].as_a.each do |t|
+    id = t["tcId"].as_i
+    set = params(t["ps"].as_s)
+    key = MlDsaPrivateKey.from_bytes(set, b(t["sk"].as_s))
+    check !key.is_a?(MlDsaError), "acvp sigGen #{id} (#{set.name}): the private key refused"
+    next if key.is_a?(MlDsaError)
+    rnd = t["deterministic"].as_bool ? Array(UInt8).new(32, 0_u8) : b(t["rnd"].as_s)
+    got = if t["interface"].as_s == "internal"
+            key.sign_internal(b(t["message"].as_s), rnd)
+          else
+            key.sign(b(t["message"].as_s), b(t["context"].as_s), rnd)
+          end
+    check !got.is_a?(MlDsaError), "acvp sigGen #{id} (#{set.name}): refused"
+    next if got.is_a?(MlDsaError)
+    check hex(got) == t["signature"].as_s.downcase, "acvp sigGen #{id} (#{set.name}, #{t["interface"].as_s}): the signature"
+    check key.public_key.verify(b(t["message"].as_s), got, b(t["context"].as_s)) || t["interface"].as_s == "internal", "acvp sigGen #{id}: verifies"
+    count = count + 1
+  end
+  puts "  #{count} signatures, byte for byte"
+
+  puts "\n== acvp sigVer"
+  valid = 0
+  modified = 0
+  vectors["sigVer"].as_a.each do |t|
+    id = t["tcId"].as_i
+    set = params(t["ps"].as_s)
+    pk = MlDsaPublicKey.from_bytes(set, b(t["pk"].as_s))
+    check !pk.is_a?(MlDsaError), "acvp sigVer #{id} (#{set.name}): the public key refused"
+    next if pk.is_a?(MlDsaError)
+    got = pk.verify(b(t["message"].as_s), b(t["signature"].as_s), b(t["context"].as_s))
+    check got == t["passed"].as_bool, "acvp sigVer #{id} (#{set.name}, #{t["reason"].as_s}): answered #{got}"
+    if t["passed"].as_bool
+      valid = valid + 1
+    else
+      modified = modified + 1
+    end
+  end
+  check valid > 0 && modified > 0, "acvp sigVer: both kinds of case"
+  puts "  #{valid} valid signatures and #{modified} modified ones"
+end
+
+acvp(JSON.parse(File.read(args[1]))) if args.size > 1 && args[0] == "data"
+
+["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"].each do |name|
+  set = params(name)
+  puts "\n== #{name}"
+  seed = drawn("#{name} seed", 32)
+  message = drawn("#{name} message", 100)
+  context = drawn("#{name} context", 20)
+  zeros = Array(UInt8).new(32, 0_u8)
+  rnd = drawn("#{name} rnd", 32)
+
+  key = key_of(set, seed)
+  check key.public_key.bytes.size == set.public_key_size, "#{name}: public key size"
+  check key.bytes.size == set.private_key_size, "#{name}: private key size"
+  sig = signature_of(key, message, context, zeros)
+  check sig.size == set.signature_size, "#{name}: signature size"
+  check key.public_key.verify(message, sig, context), "#{name}: a signature verifies"
+  puts "  key pair, signature and verification, #{set.public_key_size} / #{set.private_key_size} / #{set.signature_size} bytes"
+
+  check signature_of(key, message, context, zeros) == sig, "#{name}: the deterministic signature is repeatable"
+  hedged = signature_of(key, message, context, rnd)
+  check hedged != sig, "#{name}: a hedged signature differs from the deterministic one"
+  check key.public_key.verify(message, hedged, context), "#{name}: a hedged signature verifies"
+  puts "  deterministic repeats, hedged differs, both verify"
+
+  again = MlDsaPrivateKey.from_bytes(set, key.bytes)
+  check !again.is_a?(MlDsaError), "#{name}: from_bytes of its own bytes"
+  unless again.is_a?(MlDsaError)
+    check again.bytes == key.bytes, "#{name}: the key read back is the same key"
+    check signature_of(again, message, context, zeros) == sig, "#{name}: the key read back signs the same"
+  end
+  puts "  from_bytes of its own bytes, the same key and signature"
+
+  # One changed byte, anywhere, is no signature; a changed message, context, key.
+  pk = key.public_key
+  [0, set.c_tilde_size, set.c_tilde_size + 1000, set.signature_size - 1].each do |at|
+    bad = sig.dup
+    bad[at] = bad[at] ^ 1_u8
+    check !pk.verify(message, bad, context), "#{name}: byte #{at} changed"
+  end
+  check !pk.verify(message + [0_u8], sig, context), "#{name}: a longer message"
+  check !pk.verify(message, sig, context + [0_u8]), "#{name}: a longer context"
+  check !pk.verify(message, sig, [] of UInt8), "#{name}: no context"
+  other = key_of(set, drawn("#{name} other", 32))
+  check !other.public_key.verify(message, sig, context), "#{name}: another key"
+  puts "  a changed signature byte, message, context or key: false"
+
+  # The refusals.
+  check pk.verify(message, sig[0, sig.size - 1], context) == false, "#{name}: a signature a byte short"
+  check pk.verify(message, sig, Array(UInt8).new(256, 0_u8)) == false, "#{name}: a context of 256 bytes, verified"
+  check key.sign(message, Array(UInt8).new(256, 0_u8), zeros).is_a?(MlDsaError), "#{name}: a context of 256 bytes, signed"
+  check key.sign(message, context, zeros[0, 31]).is_a?(MlDsaError), "#{name}: 31 bytes of randomness"
+  check MlDsaPrivateKey.from_seed(set, seed[0, 31]).is_a?(MlDsaError), "#{name}: a 31-byte seed"
+  check MlDsaPrivateKey.from_bytes(set, key.bytes[0, key.bytes.size - 1]).is_a?(MlDsaError), "#{name}: a private key a byte short"
+  check MlDsaPublicKey.from_bytes(set, pk.bytes + [0_u8]).is_a?(MlDsaError), "#{name}: a public key a byte long"
+  broken = key.bytes.dup
+  broken[70] = broken[70] ^ 1_u8
+  check MlDsaPrivateKey.from_bytes(set, broken).is_a?(MlDsaError), "#{name}: a private key whose tr is one bit off"
+  puts "  wrong sizes, a context of 256, a broken tr: each refused"
+end
+
+puts "\nALL CHECKS PASSED"

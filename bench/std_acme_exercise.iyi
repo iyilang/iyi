@@ -28,11 +28,12 @@
 
 @[Unsafe("its byte helpers read strings' bytes through to_unsafe and copy them into String.new's buffer, to hand std/acme and std/x509 the DER they read")]
 import std/acme::{AcmeClient, AcmeJws, AcmeError, AcmeHttp01, AcmeTlsAlpn01, AcmeOrder, AcmeAuthorization, AcmeChallenge}
-import std/x509::{X509, X509Error, SigningKey, Certificate}
+import std/x509::{X509, X509Error, SigningKey, Certificate, MlDsaCertKey}
 import std/rsa::{RsaPublicKey, RsaPrivateKey, RsaHash}
 import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaHash}
 import std/p256::{P256PrivateKey}
 import std/p384::{P384PrivateKey}
+import std/mldsa::{MlDsaParams, MlDsaPrivateKey}
 import std/curve25519::{Ed25519PublicKey}
 import std/asn1::{Der, DerValue, Asn1Error}
 import std/http::{HTTP, Request, Response, Server}
@@ -200,6 +201,13 @@ def acme_identifier(der : Array(UInt8)) : {Bool, Array(UInt8)}?
 end
 
 def pure_checks : Nil
+  pq = SigningKey.new(MlDsaPrivateKey.from_seed(MlDsaParams.ml_dsa_65, Array(UInt8).new(32, 0_u8)).or_panic)
+  unsupported = AcmeClient.new("https://ca.example/directory", pq)
+  check unsupported.is_a?(AcmeError) && unsupported.message.includes?("ML-DSA account keys"), "an ML-DSA account key is refused before network access"
+  unsupported = AcmeJws.signature(pq, [1_u8])
+  check unsupported.is_a?(AcmeError) && unsupported.message.includes?("ML-DSA keys"), "an ML-DSA JWS key is refused"
+  unsupported = AcmeTlsAlpn01.certificate("localhost", "authorization", pq)
+  check unsupported.is_a?(AcmeError) && unsupported.message.includes?("ML-DSA certificate keys"), "an ML-DSA challenge key is refused"
   puts "== base64url without padding"
   [{"", ""}, {"f", "Zg"}, {"fo", "Zm8"}, {"foo", "Zm9v"}, {"foob", "Zm9vYg"}, {"fooba", "Zm9vYmE"}, {"foobar", "Zm9vYmFy"}].each do |pair|
     check AcmeJws.b64u(pair[0]) == pair[1], "base64url of #{pair[0].inspect} is #{pair[1]}, as RFC 4648 section 10 has it unpadded"
@@ -627,7 +635,8 @@ def field_b(object : Hash(String, Any), key : String) : Bool
 end
 
 # Whether two public keys are one key.
-def same_key?(a : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey, b : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey) : Bool
+def same_key?(a : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaCertKey, b : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaCertKey) : Bool
+  return false if a.is_a?(MlDsaCertKey) || b.is_a?(MlDsaCertKey)
   AcmeJws.jwk(a) == AcmeJws.jwk(b)
 end
 
@@ -649,6 +658,9 @@ def scripted(script : Script, certificate_pem : String) : Nil
   registered = client.register(["mailto:admin@iyi-acme.example"], terms_agreed: true)
   counters(script, "newAccount")
   check registered == "#{script.base}/acct/1", "newAccount answers the account's URL: #{registered}"
+  pq = SigningKey.new(MlDsaPrivateKey.from_seed(MlDsaParams.ml_dsa_65, Array(UInt8).new(32, 0_u8)).or_panic)
+  bad_roll = client.roll_key(pq)
+  check bad_roll.is_a?(AcmeError) && bad_roll.message.includes?("ML-DSA account keys"), "an ML-DSA rollover is refused"
   check script.terms, "termsOfServiceAgreed sent when agreed"
 
   refused = client.new_order(["bad.example"])
@@ -665,6 +677,8 @@ def scripted(script : Script, certificate_pem : String) : Nil
   check script.bad_nonce_sent == 1 && client.bad_nonce_retries == 1 && script.retried_with_sent, "a badNonce answer is sent again, once, with the nonce that answer carried"
   check order.is_a?(AcmeOrder), "newOrder answers the order: #{order}"
   order = order.as(AcmeOrder)
+  bad_finalization = client.finalize(order, pq)
+  check bad_finalization.is_a?(AcmeError) && bad_finalization.message.includes?("ML-DSA certificate keys"), "an ML-DSA certificate request is refused"
   check order.url == "#{script.base}/order/1" && order.status == "pending" && order.identifiers == ["a.example"], "the order's URL from Location, its status and names"
   read = client.authorization(order.authorizations[0])
   counters(script, "the authorization")

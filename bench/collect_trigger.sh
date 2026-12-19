@@ -318,17 +318,17 @@ if [ "$PARTITIONS" -eq 1 ]; then
 
   # The shared floor back at a thread's, MIN_BUDGET: a collection with a
   # few KB live leaves half the shared floor, busy or idle.
-  prove_fails "the shared floor at a thread's" lowfloor "floor:" \
+  prove_fails "the shared floor at a thread's" lowfloor "floor: a collection with" \
     "{ if (sub(/$SHARED_RETURN/, \"return grown_shared < MIN_BUDGET ? MIN_BUDGET : grown_shared\")) found = 1; print } END { if (!found) exit 3 }"
 
   # The old floor back, SHARED_MIN for every thread that filled a slice:
-  # four threads churning leave four floors.
-  prove_fails "floor counts the threads" threadfloor "floor:" \
+  # four workers and the main thread leave five floors.
+  prove_fails "floor counts the threads" threadfloor "floor: four threads filled" \
     "{ if (sub(/^ +allocating_threads\$/, \"          threads = allocating_threads\")) found++; if (sub(/$SHARED_RETURN/, \"return grown_shared < IyiHeap::SHARED_MIN * threads ? IyiHeap::SHARED_MIN * threads : grown_shared\")) found++; print } END { if (found != 2) exit 3 }"
 
-  # The floor counting every registered thread, idle or not: the four
-  # threads stop allocating, and the next budget is still five floors.
-  prove_fails "floor counts idle threads" idlefloor "floor:" \
+  # The floor counting every registered thread, idle or not: the workers
+  # stop allocating, but the next budget still counts them.
+  prove_fails "floor counts idle threads" idlefloor "floor: a collection with" \
     "{ if (sub(/$SHARED_RETURN/, \"return grown_shared < IyiHeap::SHARED_MIN * IyiThread.program_threads ? IyiHeap::SHARED_MIN * IyiThread.program_threads : grown_shared\")) found = 1; print } END { if (!found) exit 3 }"
 
   # The shared heap's rule from the program's start: a program with no
@@ -342,14 +342,14 @@ if [ "$PARTITIONS" -eq 1 ]; then
   prove_fails "the shared rule never taken" sharednever "floor:" \
     '{ if (sub(/if IyiHeap\.partitions_made\?$/, "if false")) found = 1; print } END { if (!found) exit 3 }'
 else
-  # The floor back at MIN_BUDGET whatever the threads: four threads
-  # registered, and the budget a collection leaves is a single thread's.
-  prove_fails "floor blind to the threads" nofloor "floor:" \
+  # The floor back at MIN_BUDGET whatever the threads: four workers and
+  # the main thread allocate, but their slices do not raise the floor.
+  prove_fails "floor blind to the threads" nofloor "floor: four threads filled" \
     '{ sub(/floor = MIN_BUDGET \* allocating_threads/, "floor = MIN_BUDGET"); print }'
 
-  # The floor counting every registered thread again, idle or not: the four
-  # threads stop allocating, and the next budget is still five threads'.
-  prove_fails "floor counts idle threads" idlefloor "floor:" \
+  # The floor counting every registered thread again, idle or not: the
+  # workers stop allocating, but the next budget still counts them.
+  prove_fails "floor counts idle threads" idlefloor "floor: a collection with" \
     '{ sub(/floor = MIN_BUDGET \* allocating_threads/, "floor = MIN_BUDGET * IyiThread.program_threads"); print }'
 fi
 

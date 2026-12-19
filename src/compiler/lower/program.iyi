@@ -271,7 +271,9 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   output_dir = File.real_path(File.dirname(File.expand_path(output)))
   relative_dir = OutputPath.new(output_dir).relative_to(temp_base).to_s
   temp = File.tempfile(File.join(relative_dir, ".iyi-link"))
-  defer File.delete(temp) if File.exists?(temp)
+  defer begin
+    File.delete(temp) if File.exists?(temp)
+  end
   File.write(temp, String.new(image.executable))
   File.chmod(temp, 493)
   File.rename(temp, output)

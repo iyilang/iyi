@@ -2676,20 +2676,15 @@ class ::File
     true
   end
 
-  # The file is deleted after the block if it is still there: the block
-  # may have renamed it into place - write to a temporary name, then
-  # rename, is what the name is for - and `delete` of a path that is gone
-  # panicked after the block had done its work.
-
   # Makes a file as `tempfile` does, calls the block with its path, and
   # deletes the file afterwards if it is still there, so the block may
-  # rename it into place.
-  #
-  # Today the file is already gone when the block runs: the path it is
-  # given names nothing, though it is still a fresh, unpredictable name.
+  # rename it into place - write to a temporary name, then rename, is what
+  # the name is for. The file exists while the block runs.
   def self.tempfile(prefix : String = "tmp", suffix : String = "", &block : String -> Nil) : Nil
     p = tempfile(prefix, suffix)
-    defer File.delete(p) if File.exists?(p)
+    defer begin
+      File.delete(p) if File.exists?(p)
+    end
     yield p
   end
 end

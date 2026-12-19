@@ -391,14 +391,23 @@ tb = File.tempfile("std_file_ex")
 assert_true ta != tb, "tempfile names differ"
 # The block form deletes the file after the block only if it is still
 # there: a block that renamed it into place - the reason to write to a
-# temporary name - panicked in the delete after it.
+# temporary name - panicked in the delete after it. The file also exists
+# while the block runs, rather than being deleted before it starts.
 kept_at = "#{ta}.kept"
 File.tempfile("std_file_ex") do |scratch|
+  assert_true File.exists?(scratch), "a tempfile exists while its block runs"
   File.write(scratch, "whole")
   File.rename(scratch, kept_at)
 end
 assert_true File.read(kept_at) == "whole", "a tempfile renamed in its block is kept"
 File.delete(kept_at)
+dropped_at = ""
+File.tempfile("std_file_ex") do |scratch|
+  dropped_at = scratch
+  File.write(scratch, "gone")
+  assert_str "gone", File.read(scratch), "a tempfile block reads what it wrote"
+end
+assert_true !File.exists?(dropped_at), "a tempfile block's file is deleted afterwards"
 
 # The two APIs agree when each variable wins, including a distinct TEMP
 # and TMP. Empty values are skipped.

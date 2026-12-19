@@ -1501,14 +1501,26 @@ generic_refusal_sources=(
   $'->1\n'
   $'[1, 2 3]\n'
   $'class A\n  1\nensure\n  2\nend\n'
+  $'def f\n  yield {1, 2}\nend\n'
+  $'def f\n  yield {a: 1}\nend\n'
 )
 generic_refusal_texts=(
   "unexpected token: \"1\""
   "expecting token ']', not '3'; the array literal that began at line 1 is still open"
   "expecting identifier 'end', not 'ensure'"
+  "unexpected token: \"{\""
+  "unexpected token: \"{\""
 )
+# `yield` reads its arguments without `allow_curly` (hosted parse_yield), so a tuple needs parentheses after it, where
+# `return`, `break` and `next` take one bare.
 generic_accepted_sources=(
   $'def f\nend\n'
+  $'def f\n  yield({1, 2})\nend\n'
+  $'def f\n  yield 1, 2\nend\n'
+  $'def f\n  yield [1, 2]\nend\n'
+  $'def f\n  return {1, 2}\nend\n'
+  $'[1].each { |x| next {x, 1} }\n'
+  $'[1].each { |x| break {x, 1} }\n'
 )
 if refusal_rows_run "$WORK/exercise-plain$EXE" generic_refusal_sources generic_refusal_texts generic_accepted_sources; then
   echo "  port: ${#generic_refusal_sources[@]} refusals name the token as hosted does"
@@ -2530,6 +2542,19 @@ run_proof_in "mutation 83: a type list's line does not break after a bar" "$PARS
   '      line_may_break = comma || bar' '      line_may_break = comma'
 run_proof_in "mutation 84: a string inside a type list's bracket ends the look" "$PARSER" \
   '        result = false unless depth > 0 && delimited_literal_ahead?' '        result = false'
+# Mutation 85: `yield` takes a curly-brace tuple bare, as `return` does.
+generic_rows_hold() {
+  if ! build_mutant_exercise; then
+    invalid_mutant "parser exercise failed to build"
+    return $?
+  fi
+  refusal_rows_run "$WORK/mut-exercise$EXE" generic_refusal_sources generic_refusal_texts generic_accepted_sources
+}
+prove_mutation "mutation 85: yield takes a curly-brace tuple argument without parentheses" "$PARSER" \
+  '    call_args = preserve_stop_on_do { parse_call_args(control: true) }
+    exps = [] of ASTNode' \
+  '    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
+    exps = [] of ASTNode' -- generic_rows_hold || status=1
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

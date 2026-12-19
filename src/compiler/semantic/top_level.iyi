@@ -4,6 +4,7 @@ import compiler/foundation/location::{Location}
 import compiler/foundation/errors::{refuse_port}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
+import compiler/syntax/ast::{AnnotationDef, UsingDecl}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, Union, Var, Visibility, VisibilityModifier}
 import compiler/syntax/ast::{Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
 import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
@@ -3705,6 +3706,10 @@ pub class SemanticProgram < NonGenericModuleType
   def thread_local_class_var?(owner : ModuleType, name : String) : Bool
     @thread_local_class_vars.includes?("#{owner.full_name} #{name}")
   end
+  # The casts (object_id) whose operand's type has nothing in common with the target, each with hosted's refusal
+  # (cleanup_transformer.cr transform(Cast): `can't cast Int32 to Float64`). Hosted refuses in code that survives its
+  # cleanup; the port's lowering refuses the ones it reaches, and a block no callee invokes is checked where it is typed.
+  getter impossible_casts : Hash(UInt64, String) = Hash(UInt64, String).new
 
   def add_symbol(name : String) : Nil
     return if @symbol_indexes.has_key?(name)
@@ -5829,6 +5834,7 @@ pub class TopLevelVisitor < Visitor
   property program : SemanticProgram
   property current_type : ModuleType
   property exp_nest : Int32
+  @in_expression : Int32 = 0
   getter pending_ivars : Array(PendingIvar)
   @file : String?
   property unit : ModuleType? = nil
@@ -5914,9 +5920,56 @@ pub class TopLevelVisitor < Visitor
     taken
   end
 
+  # Hosted SemanticVisitor#visit_any / end_visit_any / nesting_exp? / check_outside_exp: a declaration written inside an
+  # expression (a block, an `if`, an assignment's value, a call argument) is refused, `can't declare def dynamically`.
+  # `@in_expression` counts the enclosing nodes that are not declarations or lists of them. A macro call's expansion is
+  # read outside the call (expand_macro), and a constant's assignment is itself one of the nodes it counts.
+  def visit_any(node : ASTNode) : Bool
+    if @in_expression > 0
+      if what = TopLevelVisitor.declaration_name(node)
+        raise(what)
+      end
+    end
+    @in_expression = @in_expression + 1 if TopLevelVisitor.nesting_expression?(node)
+    true
+  end
+
+  # The refusal a node earns when it is written inside an expression, or nil when it declares nothing.
+  def self.declaration_name(node : ASTNode) : String?
+    return "can't declare class dynamically" if node.is_a?(ClassDef)
+    return "can't declare module dynamically" if node.is_a?(ModuleDef)
+    return "can't declare trait dynamically" if node.is_a?(TraitDef)
+    return "can't declare impl dynamically" if node.is_a?(ImplDef)
+    return "can't declare annotation dynamically" if node.is_a?(AnnotationDef)
+    return "can't declare alias dynamically" if node.is_a?(Alias)
+    return "can't declare macro dynamically" if node.is_a?(Macro)
+    return "can't declare def dynamically" if node.is_a?(Def)
+    return "can't include dynamically" if node.is_a?(Include)
+    return "can't extend dynamically" if node.is_a?(Extend)
+    return "can't declare lib dynamically" if node.is_a?(LibDef)
+    return "can't declare enum dynamically" if node.is_a?(EnumDef)
+    return "can't declare fun dynamically" if node.is_a?(FunDef)
+    return "can't import dynamically" if node.is_a?(ImportDecl)
+    return "can't require dynamically" if node.is_a?(Require)
+    return "can't declare constant dynamically" if node.is_a?(Assign) && node.as(Assign).target.is_a?(Path)
+    nil
+  end
+
+  # Hosted nesting_exp?: the nodes that declare, or hold declarations, do not make what is inside them an expression.
+  def self.nesting_expression?(node : ASTNode) : Bool
+    return false if node.is_a?(Expressions) || node.is_a?(LibDef) || node.is_a?(CStructOrUnionDef) || node.is_a?(ClassDef)
+    return false if node.is_a?(ModuleDef) || node.is_a?(FunDef) || node.is_a?(Def) || node.is_a?(Macro) || node.is_a?(Alias)
+    return false if node.is_a?(Include) || node.is_a?(Extend) || node.is_a?(EnumDef) || node.is_a?(VisibilityModifier)
+    return false if node.is_a?(MacroFor) || node.is_a?(MacroIf) || node.is_a?(MacroExpression) || node.is_a?(TypeDeclaration)
+    return false if node.is_a?(Require) || node.is_a?(AnnotationDef) || node.is_a?(TraitDef) || node.is_a?(ImplDef)
+    return false if node.is_a?(ModuleHeader) || node.is_a?(ImportDecl) || node.is_a?(UsingDecl) || node.is_a?(AssocTypeDecl)
+    true
+  end
+
   def initialize(@program : SemanticProgram, @file : String? = nil)
     @current_type = @program
     @exp_nest = 0
+    @in_expression = 0
     @pending_ivars = [] of PendingIvar
     @pending_annotations = [] of Annotation
     if file = @file
@@ -8150,9 +8203,10 @@ pub class TopLevelVisitor < Visitor
     base
   end
 
-  # Annotations stand only for the statement right after them (hosted semantic_visitor.cr end_visit_any): any other
-  # statement drops them, except a list, an annotation, a Nop, a call a macro expanded, and macro code.
+  # The expression count ends with its node (visit_any above). Annotations stand only for the statement right after them
+  # (hosted semantic_visitor.cr end_visit_any): any other statement drops them, except a list, an annotation, a Nop, a call a macro expanded, and macro code.
   def end_visit_any(node : ASTNode) : Nil
+    @in_expression = @in_expression - 1 if TopLevelVisitor.nesting_expression?(node)
     return if @pending_annotations.empty?
     return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)
     return if node.is_a?(MacroExpression) || node.is_a?(MacroIf) || node.is_a?(MacroFor)
@@ -9200,7 +9254,7 @@ pub class TopLevelVisitor < Visitor
       end
       tree = expanded.as(ASTNode)
       call.expanded = tree
-      tree.accept(self)
+      accept_expansion(tree)
       generated << tree
     end
     node.expanded = generated.size == 1 ? generated[0] : Expressions.new(generated)
@@ -9785,7 +9839,7 @@ pub class TopLevelVisitor < Visitor
       return Expressions.new([] of ASTNode)
     end
     node.expanded = expanded_ast
-    expanded_ast.accept(self)
+    accept_expansion(expanded_ast)
     expanded_ast
   end
 
@@ -9812,6 +9866,14 @@ pub class TopLevelVisitor < Visitor
       accept_nested(entry.value)
     end
     false
+  end
+
+  # What a macro call expands to is read outside the call (hosted expand_macro leaves the call's own count).
+  def accept_expansion(tree : ASTNode) : Nil
+    @in_expression = @in_expression - 1
+    tree.accept(self)
+    @in_expression = @in_expression + 1
+    nil
   end
 
   # A node inside a top-level expression, read for its macro calls. It is not a statement of the file, so its

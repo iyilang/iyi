@@ -1438,6 +1438,84 @@ prove_mutation "a generic class's instance is not abstract" "$REPO/src/compiler/
 prove_mutation "an assignment of a variable to itself is typed as any other" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    target == value' '    false' -- \
   after_typing_mutation_check pipeline_self_assign_broken "expression has no effect" || status=1
+
+echo "== 4i-dyn. A declaration written inside an expression is refused: a def in a block, a class in an if, a constant in a block"
+# Hosted's declarations pass counts the expressions a node is written in (semantic_visitor.cr nesting_exp?) and refuses
+# a def, class, constant or other declaration written in one, `can't declare def dynamically`, whether or not the
+# expression ever runs. The port's declarations pass kept no such count and declared them all.
+DYNAMIC_DECL_ROWS="def:def class:class const:constant"
+dynamic_decl_rows_refused() {
+  local row fixture text
+  for row in $DYNAMIC_DECL_ROWS; do
+    fixture="pipeline_dynamic_decl_${row%%:*}_broken"
+    text="can't declare ${row#*:} dynamically"
+    port_refuses_fixture "$1" "$fixture" "$text" || return $?
+  done
+  return 0
+}
+for row in $DYNAMIC_DECL_ROWS; do
+  fixture="pipeline_dynamic_decl_${row%%:*}_broken"
+  text="can't declare ${row#*:} dynamically"
+  if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
+     ! grep -Fq -- "Error: $text" "$WORK/$fixture.hosted"; then
+    echo "  FAIL: hosted did not refuse $fixture with '$text'"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$fixture" "$text"; then
+    echo "  $fixture refused by hosted and native: $text"
+  else
+    echo "  FAIL: the port did not refuse $fixture with '$text'"
+    status=1
+  fi
+done
+dynamic_decl_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/dynamic_decl_tool" || return 2
+  dynamic_decl_rows_refused "$WORK/dynamic_decl_tool$EXE"
+}
+prove_mutation "a declaration written inside an expression is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @in_expression = @in_expression + 1 if TopLevelVisitor.nesting_expression?(node)
+    true' \
+  '    true' -- dynamic_decl_mutation_check || status=1
+
+echo "== 4i-cast. A cast whose operand shares no type with its target is refused, in lowered code and in a block no yield runs"
+cast_impossible_rows_refused() {
+  local row
+  for row in "$@"; do
+    port_refuses_fixture "$WORK/cast_impossible_tool$EXE" "${row%%:*}" "${row#*:}" || return $?
+  done
+  return 0
+}
+cast_impossible_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/cast_impossible_tool" || return 2
+  cast_impossible_rows_refused "$@"
+}
+for fixture in pipeline_cast_impossible_broken pipeline_cast_unread_block_broken; do
+  case "$fixture" in
+    pipeline_cast_impossible_broken) text="can't cast Int32 to Float64" ;;
+    *) text="can't cast Int32 to String" ;;
+  esac
+  if "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
+     ! grep -Fq -- "Error: $text" "$WORK/$fixture.hosted"; then
+    echo "  FAIL: hosted did not refuse $fixture with '$text'"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$fixture" "$text"; then
+    echo "  $fixture refused by hosted and native: $text"
+  else
+    echo "  FAIL: the port did not refuse $fixture with '$text'"
+    status=1
+  fi
+done
+prove_mutation "a cast of a number to another number type is lowered" "$REPO/src/compiler/lower/lower.iyi" \
+  '  if refusal = low.analysed.program.impossible_casts[node.object_id]?
+    refuse_port(refusal)
+  end' \
+  '  nil' -- \
+  cast_impossible_mutation_check "pipeline_cast_impossible_broken:can't cast Int32 to Float64" || status=1
+prove_mutation "a cast in a block no yield runs is accepted" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil if @program.impossible_casts.empty?
+    finder = ImpossibleCastFinder.new(@program.impossible_casts)' \
+  '    return nil
+    finder = ImpossibleCastFinder.new(@program.impossible_casts)' -- \
+  cast_impossible_mutation_check "pipeline_cast_unread_block_broken:can't cast Int32 to String" || status=1
 # The other shapes of an assignment with no effect, each refused by both: a parameter, an instance and a class
 # variable in a def, `x ||= x`, a block parameter, and a def a literal-false branch calls before live code does.
 for shape in param ivar cvar or_assign block_arg dead_then_live; do
@@ -1915,39 +1993,6 @@ else
   echo "  FAIL: the port did not refuse pipeline_closure_widen_refused"
   status=1
 fi
-# A yielded block that assigns from a variable it widens later in its body: the port types the body once per yield, so
-# the earlier read keeps the narrower type; pipeline_closure_block_stale_refused's `v0` stays refused by name.
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_block_stale_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_block_stale_refused.iyi" > "$WORK/closure_block_stale.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_block_stale_refused"
-  cat "$WORK/closure_block_stale.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_block_stale_refused "$CLOSURE_ANY"; then
-  echo "  pipeline_closure_block_stale_refused built by hosted, refused by native: $CLOSURE_ANY"
-else
-  echo "  FAIL: the port did not refuse pipeline_closure_block_stale_refused"
-  status=1
-fi
-prove_mutation "a yielded block's write from a read it later widens takes the union" \
-  "$REPO/src/compiler/semantic/closures.iyi" '    return if stale.nil?' '    return' -- \
-  refuses_with_mutation_check pipeline_closure_block_stale_refused "$CLOSURE_ANY" || status=1
-# A yielded block that reads a variable and then widens it, in a program typed again for a closured variable: the
-# port's read keeps the narrower type (also without a closure, NEEDS.md), so such a program stays refused by name.
-YIELD_WIDEN="not ported: a yielded block reads variable 'v2' and then assigns it a wider type"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_closure_yield_widen_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_yield_widen_refused.iyi" > "$WORK/closure_yield_widen.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_yield_widen_refused"
-  cat "$WORK/closure_yield_widen.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_yield_widen_refused "$YIELD_WIDEN"; then
-  echo "  pipeline_closure_yield_widen_refused built by hosted, refused by native: $YIELD_WIDEN"
-else
-  echo "  FAIL: the port did not refuse pipeline_closure_yield_widen_refused"
-  status=1
-fi
-prove_mutation "a program typed again for closured reads builds a yielded block that widens what it read" \
-  "$REPO/src/compiler/semantic/closures.iyi" '    unless ClosuredHints.active.empty?' '    if false' -- \
-  refuses_with_mutation_check pipeline_closure_yield_widen_refused "$YIELD_WIDEN" || status=1
 prove_mutation "a block's write marks a closured variable as a closure's write does" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '      if mine.node.node_id != theirs.node.node_id' '      if true' -- \
@@ -2059,6 +2104,21 @@ closure_run_refusal_check() {
   cat "$WORK/$1.runcheck.mutant.err" >&2
   return "$rc"
 }
+# block_entry_run_mutation_check FIXTURE: as closure_run_mutation_check, where a mutant that refuses the program by name
+# ("not ported: a yielded block reads ...", the refusal the port gave before it typed a block with its exit types) is a
+# divergence as well.
+block_entry_run_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/closure_run_tool" || return 2
+  local rc=0
+  closure_run_check "$WORK/closure_run_tool$EXE" "$1" 2> "$WORK/$1.runcheck.mutant.err" || rc=$?
+  if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/$1.runcheck.mutant.err" &&
+     grep -q 'not ported: ' "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant's typed pipeline refuses it: $(grep -m1 'not ported: ' "$WORK/$1.runcheck.log" | cut -c1-160)"
+    return 1
+  fi
+  cat "$WORK/$1.runcheck.mutant.err" >&2
+  return "$rc"
+}
 # refused_with TOOL FIXTURE WORDS: 0 when TOOL refuses the fixture (no executable, no BUG:) with WORDS in its output while
 # the hosted compiler builds it, 1 when it builds it or refuses otherwise, 2 when hosted does not build it.
 refused_with() {
@@ -2165,6 +2225,21 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     echo "  FAIL: pipeline_closure_declared does not run as hosted's"
     status=1
   fi
+  # A yielded block that reads a variable it widens later, and one that assigns it from a variable it widens later: hosted
+  # binds the block's entry variable to its exit variable (main_visitor.cr visit(Block)), so the port types the block
+  # again with the joined type at its start and the program, which the port refused by name before, runs as hosted's.
+  for fixture in pipeline_closure_block_stale pipeline_closure_yield_widen; do
+    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
+      echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $fixture does not run as hosted's"
+      status=1
+    fi
+    prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start ($fixture)" \
+      "$REPO/src/compiler/semantic/main_visitor.iyi" \
+      "            revisit = true unless after.subtype_of?(entry)" "            revisit = false" -- \
+      block_entry_run_mutation_check "$fixture" || status=1
+  done
   prove_mutation "a declared local is no binding of its frame, so a proc's write to it makes a local of the proc's own" \
     "$REPO/src/compiler/semantic/closures.iyi" \
     $'    return true unless var_node.is_a?(Var)\n    variable = var_node.as(Var)' \

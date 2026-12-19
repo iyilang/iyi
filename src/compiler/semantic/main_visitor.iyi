@@ -727,6 +727,20 @@ end
 # cannot be typed and goes on, so one unsupported construct costs its own nodes
 # and not the file. A node with no type is never printed as typed, so it never
 # counts as matched.
+# The first cast in a tree that the declarations of `impossible` name (MainVisitor#refuse_impossible_cast_in).
+class ImpossibleCastFinder < Visitor
+  getter found : Cast?
+
+  def initialize(@impossible : Hash(UInt64, String))
+    @found = nil
+  end
+
+  def visit(node : Cast) : Bool
+    @found = node if @found.nil? && @impossible.has_key?(node.object_id)
+    true
+  end
+end
+
 pub class MainVisitor < TypeNodeHost
   # The passes a statement list settles its declared locals in before more of them (declared_settle_limit).
   SETTLE_PASSES = 32
@@ -898,6 +912,14 @@ pub class MainVisitor < TypeNodeHost
   # Scratch block typing leaves both unset.
   property jump_block_context : Hash(String, Type)? = nil
   property jump_block_exits : Array(Hash(String, Type))? = nil
+  # The flow at each `next` of the block body being typed: hosted binds it to the block's entry variables as it does the
+  # flow at the body's end (main_visitor.cr end_visit(Next)).
+  property block_next_states : Array(Hash(String, Type)) = [] of Hash(String, Type)
+  # The entry a block ended with in the typing of the outermost block it is written in, which types it again with the
+  # entry it learned (nested blocks that each widen a captured name would be typed twice at every level otherwise,
+  # twice to the power of the depth). Cleared when the outermost block is done.
+  property block_hints : Hash(UInt64, Hash(String, Type)) = Hash(UInt64, Hash(String, Type)).new
+  property block_hint_depth : Int32 = 0
   # A captured block's `next` returns from its proc when no inner jump boundary applies.
   # Keep this separate from current_def, which carries the writer's lookup bindings.
   property jump_proc : Def? = nil
@@ -2548,6 +2570,7 @@ pub class MainVisitor < TypeNodeHost
       end
     elsif block = @jump_block
       node.target = block
+      @block_next_states << @vars.dup
       if ctx = @jump_block_context
         merge_block_exit(ctx, @vars, block)
       end
@@ -5822,28 +5845,92 @@ pub class MainVisitor < TypeNodeHost
     # The caller's block is typed apart from the callee's flow: its rebinds are not the callee's branches'.
     saved_rebind_frames = @rebind_frames
     @rebind_frames = [] of RebindFrame
+    saved_next_states = @block_next_states
+    @block_next_states = [] of Hash(String, Type)
+    @block_hint_depth += 1
+    if hint = @block_hints[blk.object_id]?
+      hint.each do |name, learned|
+        next if blk.args.any? { |arg| arg.name == name }
+        if current = blk_vars[name]?
+          blk_vars[name] = @program.type_merge(current, learned)
+        end
+      end
+    end
+    block_entry = blk_vars.dup
     blk.body.accept(self)
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
     # its entry flow, like hosted's loop-carried variable bindings.
-    if @block_may_repeat
+    # Hosted binds the entry variable of every block to the variable the block leaves (main_visitor.cr:1348
+    # `bind_vars block_visitor.vars, node.vars`, skipped only for the same MetaVar, i.e. a name the block never
+    # writes): a read before the block's own write sees the entry type joined with what the block leaves, in a def
+    # that yields once as in one that yields in a loop. A block that leaves a captured name with another type is
+    # revisited too.
+    revisit = @block_may_repeat
+    unless revisit
       if ctx = callee_context_vars
-        ctx.each do |name, before|
+        ctx.each do |name, _|
+          next if blk.args.any? { |arg| arg.name == name }
+          # The type the block started with: a `next` already merged its flow into the writer's.
+          next unless entry = block_entry[name]?
           if after = @vars[name]?
-            blk_vars[name] = @program.type_merge(before, after)
+            revisit = true unless after.subtype_of?(entry)
+          end
+          @block_next_states.each do |state|
+            if after = state[name]?
+              revisit = true unless after.subtype_of?(entry)
+            end
           end
         end
-        blk.args.each do |arg|
-          if arg_type = type_of?(arg)
-            blk_vars[arg.name] = arg_type
-          end
-        end
-        @vars = blk_vars
-        @untyped_locals = entry_untyped_locals.dup
-        blk_vars.each_key { |name| @untyped_locals.delete(name) }
-        blk.body.accept(self)
       end
     end
+    # Hosted propagates the binding to a fixed point: a name the block leaves wider than the entry it was given (a chain
+    # `a = b` and `b = 2.5` widens `a` only once `b`'s widened entry is read) is typed again until no entry grows. Each
+    # pass adds a member to some entry's union, so the passes are bounded.
+    passes = 0
+    entry_now = block_entry
+    while revisit && (ctx = callee_context_vars) && passes < ctx.size * 4 + 4
+      passes += 1
+      ctx.each do |name, before|
+        base = entry_now[name]? || before
+        if after = @vars[name]?
+          blk_vars[name] = @program.type_merge(base, after)
+        end
+        @block_next_states.each do |state|
+          if after = state[name]?
+            blk_vars[name] = @program.type_merge(blk_vars[name], after)
+          end
+        end
+      end
+      blk.args.each do |arg|
+        if arg_type = type_of?(arg)
+          blk_vars[arg.name] = arg_type
+        end
+      end
+      entry_now = blk_vars.dup
+      @vars = blk_vars
+      @untyped_locals = entry_untyped_locals.dup
+      blk_vars.each_key { |name| @untyped_locals.delete(name) }
+      @block_next_states = [] of Hash(String, Type)
+      blk.body.accept(self)
+      revisit = false
+      ctx.each do |name, _|
+        next if blk.args.any? { |arg| arg.name == name }
+        next unless entry = entry_now[name]?
+        if after = @vars[name]?
+          revisit = true unless @program.type_merge(entry, after) == entry
+        end
+        @block_next_states.each do |state|
+          if after = state[name]?
+            revisit = true unless @program.type_merge(entry, after) == entry
+          end
+        end
+      end
+    end
+    @block_hints[blk.object_id] = entry_now
+    @block_hint_depth -= 1
+    @block_hints.clear if @block_hint_depth == 0
+    @block_next_states = saved_next_states
     @block_may_repeat = saved_block_may_repeat
     @rebind_frames = saved_rebind_frames
     @literal_def = saved_literal_def
@@ -6013,6 +6100,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       type_block_inputs(blk, inputs)
+      refuse_impossible_cast_in(blk)
       return nil
     end
     named = @program.remove_alias(lookup_def_return(restriction, rec_type, target_def))
@@ -6023,11 +6111,24 @@ pub class MainVisitor < TypeNodeHost
     proc_type = named.as(ProcInstanceType)
     proc_type.arg_types.each { |input| inputs << input }
     type_block_inputs(blk, inputs)
+    refuse_impossible_cast_in(blk)
     if bt = type_of?(blk)
       output = proc_type.return_type
       unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
         refuse(blk, "expected block to return #{output.full_name}, not #{bt.full_name}")
       end
+    end
+    nil
+  end
+
+  # Hosted's cleanup refuses an impossible cast in a block no yield runs as in any other code (`foo { |a| a.as(String) }`
+  # over `Int32`); no lowering reaches that block, so the cast it typed is looked up here.
+  def refuse_impossible_cast_in(blk : Block) : Nil
+    return nil if @program.impossible_casts.empty?
+    finder = ImpossibleCastFinder.new(@program.impossible_casts)
+    blk.body.accept(finder)
+    if found = finder.found
+      refuse(found.as(ASTNode), @program.impossible_casts[found.as(ASTNode).object_id])
     end
     nil
   end

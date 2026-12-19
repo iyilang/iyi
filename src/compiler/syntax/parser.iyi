@@ -2638,9 +2638,11 @@ pub class Parser < Lexer
     TupleLiteral.new(a).at(first).at_end(a.last)
   end
 
+  # Hosted parse_yield (parser.cr) reads its arguments with `parse_call_args control: true`, no `allow_curly`: `yield {1, 2}`
+  # is a syntax error there (a tuple needs parentheses), unlike `return {1, 2}`.
   def parse_yield(scope : ASTNode? = nil, location : Location = @token.location) : ASTNode
     next_token
-    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }
+    call_args = preserve_stop_on_do { parse_call_args(control: true) }
     exps = [] of ASTNode
     if call_args
       if a = call_args.args

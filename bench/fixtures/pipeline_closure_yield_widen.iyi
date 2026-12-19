@@ -1,0 +1,19 @@
+# Hosted builds this and prints `s` and `Array(Float64 | Int32)`: the block reads `v2` and then assigns it 2.5, and
+# hosted's binding widens that read. The port types the block again with the joined type at its start, so the read
+# is typed `Array(Float64 | Int32)` and the program runs as hosted's.
+def m(&)
+  yield 1
+end
+
+def run
+  v0 = "s"
+  p0 = -> { v0 = true }
+  puts v0.to_s
+  v2 = 1
+  m { |_i|
+    puts [v2].class
+    v2 = 2.5
+  }
+end
+
+run

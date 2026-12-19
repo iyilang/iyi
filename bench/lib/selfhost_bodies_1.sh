@@ -579,6 +579,33 @@ dead_untyped_no_retype_at_expected() {
   return "$rc"
 }
 
+# nested_blocks_bounded_at_expected FIXTURE SECONDS: the port compiles FIXTURE (blocks nested deep that each widen a
+# captured variable) in under SECONDS: a block typed again with the entry it learned costs the depth, typed again at every
+# level it costs two to the power of the depth.
+nested_blocks_bounded_at_expected() {
+  local target=()
+  case "$HOST_ID" in
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+  esac
+  "$IYI" build -o "$WORK_NATIVE/nested_blocks_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/nested_blocks_build.log" 2>&1 || { body_build_failed "$WORK/nested_blocks_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/nested_blocks_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local fixture="$REPO/bench/fixtures/$1.iyi" started=$SECONDS elapsed
+  rm -f "$WORK/nested_blocks_port$EXE"
+  if ! "$WORK/nested_blocks_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/nested_blocks_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/nested_blocks.port.err" 2>&1; then
+    echo "decisive: the port refused $1: $(grep -m1 -E 'Error|BUG|panic|refused|undefined' "$WORK/nested_blocks.port.err")"
+    return 1
+  fi
+  elapsed=$((SECONDS - started))
+  if [ "$elapsed" -ge "$2" ]; then
+    echo "decisive: the port took $elapsed s to compile $1, over the $2 s bound"
+    return 1
+  fi
+}
+
 # A `while` whose condition narrows a variable out has a body hosted types all the same, leaving what depends on the
 # variable untyped (an array literal of `t.v`, a block-less `b = blk` for a `blk` that is only nil in one instance of
 # the def): the port's build must run as hosted's does (where the port has no target the host runs, it must build it).
@@ -838,6 +865,33 @@ body_prove prove_mutation "a block parameter a live yield typed stays typed unde
 body_prove prove_mutation "a narrowed-out yield with an untyped value binds none of its typed values to the block's parameters" "$MAIN_VISITOR" \
   "    while binds && i < blk.args.size" \
   "    while i < blk.args.size" -- dead_untyped_no_retype_at_expected bodies_dead_yield_widen || status=1
+# A block's captured variable starts the block at the type of the writer's flow joined with what the block leaves it
+# (bodies_block_entry_widen): hosted binds the block's entry variable to its exit variable (main_visitor.cr visit(Block)),
+# for a callee that yields once as for one that yields in a loop.
+body_prove prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start" "$MAIN_VISITOR" \
+  "            revisit = true unless after.subtype_of?(entry)" \
+  "            revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
+body_prove prove_mutation "the flow at a next of a block is not joined to the block's start" "$MAIN_VISITOR" \
+  "      @block_next_states << @vars.dup" \
+  "      nil" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
+body_prove prove_mutation "a block's start is read from the writer's flow after its nexts merged into it" "$MAIN_VISITOR" \
+  "          next unless entry = block_entry[name]?" \
+  "          next unless entry = ctx[name]?" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
+# The block is typed again until no entry grows (bodies_block_entry_chain): hosted propagates the binding to a fixed point.
+body_prove prove_mutation "a block that widens a chain of captured variables is typed again only once" "$MAIN_VISITOR" \
+  "          revisit = true unless @program.type_merge(entry, after) == entry" \
+  "          revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_chain || status=1
+# Nested blocks that each widen a captured variable are typed in time that grows with the depth (bodies_block_entry_nested):
+# a block remembers the entry it learned within the typing of the outermost block it is written in.
+if nested_blocks_bounded_at_expected bodies_block_entry_nested 10; then
+  echo "  bodies_block_entry_nested compiles in the bound"
+else
+  echo "  FAIL: bodies_block_entry_nested does not compile in the bound"
+  status=1
+fi
+body_prove prove_mutation "a block typed again starts from no entry it learned" "$MAIN_VISITOR" \
+  "    @block_hints[blk.object_id] = entry_now" \
+  "    nil" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   "      if @dead_depth > 0 && @speculation.depth == 0" \
   "      if false" -- dead_refusal_at_expected || status=1

@@ -38,9 +38,10 @@ src/compiler/backend/llvm/translate.iyi 66
 # file shrank: the file holds 13 nodes and every one matches; this row was 22 while the file held more
 src/compiler/backend/native.iyi 13
 src/compiler/codegen/codegen.iyi 291
+src/compiler/collector_growth.iyi 4
 src/compiler/command/daemon.iyi 87
 src/compiler/command/driver.iyi 292
-src/compiler/command/execute.iyi 35
+src/compiler/command/execute.iyi 37
 src/compiler/command/test_runner.iyi 32
 src/compiler/compiler.iyi 103
 src/compiler/exception_handlers.iyi 24
@@ -247,7 +248,7 @@ src/compiler/syntax/transformer.iyi 119
 src/compiler/syntax/visitor.iyi 342
 src/compiler/tools/bind.iyi 76
 src/compiler/tools/compile.iyi 15
-src/compiler/tools/compile_native.iyi 52
+src/compiler/tools/compile_native.iyi 54
 src/compiler/tools/format.iyi 9
 # file shrank: the duplicate visit(Metaclass) the train5 merge kept went (oracle 354 -> 353, one matched node); the 41 unmatched nodes are unchanged; this row was 313 while the file held more
 src/compiler/tools/formatter.iyi 315

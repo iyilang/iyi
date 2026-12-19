@@ -20,6 +20,9 @@
 #
 # Pipeline phases run as tasks, and body typing nests along the call graph; this tool requests 1 GiB fiber stacks
 # through IyiFiber.stack_bytes before its first task. Other programs keep 256 KiB.
+#
+# IYI_GC_GROWTH=<percent> in the environment sets the collector's growth for this run of the compiler
+# (compiler/collector_growth); what the tool writes does not depend on it.
 
 @[Unsafe("declares the C library exit to set the process status; the tool handles no raw memory")]
 module compiler/tools/compile_native
@@ -34,6 +37,7 @@ import compiler/native/wasm/codegen::{compile_wasm}
 import compiler/native/emit::{to_bytes}
 import compiler/native/link/link::{LinkedImage}
 import compiler/compiler::{Compiler, CompilerConfig}
+import compiler/collector_growth::{set_collector_growth}
 import compiler/loader::{Loader}
 import compiler/backend/backend::{Backend}
 import std/file
@@ -93,6 +97,9 @@ module CompileNative
 
   def self.run : Nil
     IyiFiber.stack_bytes = PHASE_STACK_BYTES
+    if refusal = set_collector_growth
+      fail(refusal)
+    end
     args = Program.args
     if args.size < 3 || args[1] != "-o"
       fail("usage: iyi-compile-native <program.iyi|program.ir> -o <exe> [--backend native] [--target #{TARGET}] [-O0|-O3|--release]")

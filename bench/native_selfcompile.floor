@@ -6,6 +6,7 @@ src/compiler/backend/llvm/emit.iyi parse
 src/compiler/backend/llvm/import.iyi parse
 src/compiler/backend/llvm/translate.iyi parse
 src/compiler/backend/native.iyi verify
+src/compiler/collector_growth.iyi verify
 src/compiler/command/daemon.iyi verify
 src/compiler/command/driver.iyi verify
 src/compiler/command/execute.iyi verify

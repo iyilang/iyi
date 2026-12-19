@@ -3,6 +3,7 @@ module compiler/command/execute
 import compiler/command/driver::{CommandDriver, CommandResult, CompilerOptions}
 import compiler/command/test_runner::{TestRunner}
 import compiler/compiler::{Compiler, CompilerConfig}
+import compiler/collector_growth::{set_collector_growth}
 import compiler/loader::{Loader, IyiPath}
 import compiler/ir/opt/pipeline::{OptTier}
 import compiler/platform/target::{Target}
@@ -206,6 +207,9 @@ pub class CommandExecutor
 
   def self.compile(opts : CompilerOptions, output : String, config_path : String? = nil) : Int32
     IyiWorkers.count = opts.n_threads
+    if refusal = set_collector_growth
+      return fail(refusal)
+    end
     executable = Process.executable
     return fail("cannot resolve the compiler executable's path for the prelude") unless executable
     origin = File.dirname(File.real_path(executable))

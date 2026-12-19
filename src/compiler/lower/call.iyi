@@ -729,7 +729,11 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       raise "not ported: #{node.name} on #{runtime_type.full_name}, whose not-nil type is a generic class or union (hosted codegen/type_id.cr NilableType answers its static id; the port's dispatch over its including types diverges, 2274-co-v2d)"
     end
   end
-  arguments = call_args(low, node)
+  # The written arguments, evaluated once for every arm (hosted codegen_dispatch's `%argN`). An arm's magic defaults
+  # follow them and are the arm's own (hosted prepare_call_args appends them per target def), so they are not here:
+  # the call's arguments are the first arm's, which ends in that arm's.
+  expanded = call_args(low, node)
+  arguments = expanded[0, expanded.size - (targets[0].magic || [] of ASTNode).size]
   receiver_dynamic = runtime_type.is_a?(UnionType) || runtime_type.is_a?(VirtualType)
   arg_types = [] of Type
   arguments.each do |arg|
@@ -763,7 +767,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         pending_visit_node("a dispatched primitive def #{arm.definition.name} on #{arm.receiver.full_name} requires AST operands")
       end
     end
-    if arguments.size != arm.definition.args.size || !arm.definition.splat_index.nil?
+    if arguments.size + (arm.magic || [] of ASTNode).size != arm.definition.args.size || !arm.definition.splat_index.nil?
       pending_visit_node("a dispatched call with default arguments or a splat")
     end
   end
@@ -930,6 +934,15 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       end
       arm_values << passed
       i += 1
+    end
+    if magic = arm.magic
+      magic.each do |literal|
+        low.needs_value = true
+        visit_node(low, literal)
+        value = low.last
+        raise "BUG: a dispatched arm's magic default left no value" if value.nil?
+        arm_values << value.as(Value)
+      end
     end
     low.needs_value = phi_wants
     # Hosted codegen_dispatch types the arm's call as the arm def's type, merged with the block's `break` type when

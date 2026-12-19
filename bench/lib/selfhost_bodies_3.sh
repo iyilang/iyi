@@ -586,6 +586,8 @@ bodies_cast_class_nilable.iyi	can't cast to Reference yet
 bodies_free_name_cast_ambiguous.iyi	ambiguous call, implicit cast of 3_u8 matches all of UInt64, Int32
 bodies_free_name_cast_ambiguous_written.iyi	ambiguous call, implicit cast of 2_i64 matches all of Int32, Float64
 bodies_free_name_cast_ambiguous_exact.iyi	ambiguous call, implicit cast of 1_u8 matches all of Int32, Int64
+bodies_free_name_cast_ambiguous_closed.iyi	ambiguous call, implicit cast of 300 matches all of Int64, Float64
+bodies_free_name_cast_closed.iyi	Int64\nUInt8\nInt64\nInt16\n300
 bodies_named_tuple_overload_abstract.iyi	can't use Int as a generic type argument yet, use a more specific type
 bodies_super_dispatch_uncovered.iyi	expected argument #1 to 'SgBase#m' to be Int32, not (Int32 | String)
 bodies_super_proc_named_expansion.iyi	undefined method 'm:k' for Object
@@ -1231,6 +1233,15 @@ body_prove prove_mutation "a literal that two alternatives of a retried union ta
 body_prove prove_mutation "a literal that two written alternatives of a union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '              elsif partial.size > 1' \
   '              elsif false' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
+body_prove prove_mutation "a union that writes only bound variables binds nothing, so a literal that two of its alternatives take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
+  '    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }' \
+  '    names_left = true' -- typecheck_at_expected bodies_free_name_cast_ambiguous_closed.iyi || status=1
+body_prove prove_mutation "a literal is cast to the alternative of a union of bound variables it fits, not left to the rotation that binds from it" "$REPO/src/compiler/semantic/match.iyi" \
+  '    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }' \
+  '    names_left = true' -- typecheck_at_expected bodies_free_name_cast_closed.iyi || status=1
+body_prove prove_mutation "an argument whose own type fits an alternative of a union of bound variables takes it as it is" "$REPO/src/compiler/semantic/match.iyi" \
+  '      return type if fits' \
+  '      return nil if fits' -- typecheck_at_expected bodies_free_name_cast_closed.iyi || status=1
 body_prove prove_mutation "an instance is keyed by the types the match gave a cast argument" "$MAIN_VISITOR" \
   '      if cast.full_name != name && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' \
   '      if false && NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1

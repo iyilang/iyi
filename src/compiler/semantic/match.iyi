@@ -391,13 +391,17 @@ pub class CallMatch
       end
     end
     return type unless FreeBindings.mentions?(restriction, free)
+    # A union that writes only names bound already has none left to bind, so binding it succeeds for any argument:
+    # whether the argument fits is the alternatives' to say (hosted restricts the literal by each in turn).
+    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }
     trial = bound.dup
-    if FreeBindings.bind(restriction, type, free, trial, ts)
+    if names_left && FreeBindings.bind(restriction, type, free, trial, ts)
       trial.each { |name, bound_type| bound[name] = bound_type }
       return type
     end
-    if restriction.is_a?(Union) && node
+    if restriction.is_a?(Union)
       partial = [] of Type
+      fits = false
       alternatives = [] of ASTNode
       CallMatch.union_alternatives(restriction.as(Union), alternatives)
       alternatives.each do |alternative|
@@ -409,9 +413,15 @@ pub class CallMatch
           allowed = found.as(Type) unless found.is_a?(LookupError)
         end
         next if allowed.nil?
-        next unless NumericAutocast.accepts?(node.as(ASTNode), type, allowed.as(Type))
+        # An alternative the argument's own type fits takes it as it is; the casts to the others do not count.
+        if ts.restrict(type, allowed.as(Type))
+          fits = true
+          next
+        end
+        next unless node && NumericAutocast.accepts?(node.as(ASTNode), type, allowed.as(Type))
         partial << allowed.as(Type) unless partial.any? { |seen| seen.full_name == allowed.as(Type).full_name }
       end
+      return type if fits
       return nil if partial.empty?
       if partial.size > 1 && ambiguous.empty?
         ambiguous << NumericAutocast.ambiguity(node.as(ASTNode).to_s, partial.map { |member| member.full_name })

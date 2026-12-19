@@ -67,6 +67,14 @@ def nta_number_alt(a : T, b : T | Number) forall T
   :number
 end
 
+def nta_nested_alt(a : T, b : T | (Int8 | Int16)) forall T
+  :nested
+end
+
+def nta_nested_nil(a : T, b : (Int | Nil) | T) forall T
+  :nested
+end
+
 def nta_tuple_dash(x : Int32 | String)
   x
 end
@@ -88,3 +96,6 @@ i16 = 7_i16
 puts nta_abstract_alt(2.5, 2)
 puts nta_abstract_alt(i64, i16)
 puts nta_number_alt(i64, 7_i16)
+puts nta_nested_alt(i64, 7_i16)
+puts nta_nested_alt(i64, i16)
+puts nta_nested_nil(i64, i16)

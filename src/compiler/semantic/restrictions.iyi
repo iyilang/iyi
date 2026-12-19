@@ -1182,6 +1182,10 @@ pub class FreeBindings
 
   # True when *alternative* is the path that names *member*'s type (`Nil` writes Nil).
   def self.writes?(alternative : ASTNode, member : Type, ts : TypeSystem? = nil) : Bool
+    # A union written in parentheses (`T | (Int8 | Int16)`) holds the member through any of its own alternatives.
+    if alternative.is_a?(Union)
+      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts) }
+    end
     return false unless alternative.is_a?(Path)
     names = alternative.as(Path).names
     return true if names.join("::") == member.full_name

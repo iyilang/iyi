@@ -1,0 +1,19 @@
+# `Box.new(1)` names the uninstantiated generic as well: hosted guesses nothing for the variable.
+class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+end
+
+class K
+  def initialize
+    @b = Box.new(1)
+  end
+
+  def b
+    @b.v
+  end
+end
+
+puts K.new.b

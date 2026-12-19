@@ -1,0 +1,8 @@
+# A directory named like a candidate is no file (hosted IyiPath#find asks File.file?): `./x` is not the directory
+# `x.iyi`, it is `x.cr` (bench/selfhost_compile_exercise.sh): x, Z: xZ.
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+require "./compile_require_dirname/x"
+LibC.putchar(90)

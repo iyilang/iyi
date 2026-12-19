@@ -97,7 +97,7 @@ prove_mutation "a method's self is not the first parameter" "$REPO/src/compiler/
 prove_mutation "a lib call passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
   'func.as(Function).call_convention), func.as(Function), values, invoke_target?' 'func.as(Function).call_convention), func.as(Function), [] of Value, invoke_target?' -- lower_calls_check || status=1
 prove_mutation "a lib fun is declared with the iyi calling convention" "$REPO/src/compiler/lower/call.iyi" \
-  'made = low.module.add_function(real, fn_type, CallConv::C)' 'made = low.module.add_function(real, fn_type, CallConv::Iyi)' -- lower_calls_check || status=1
+  'made = low.module.add_function(callee, fn_type, CallConv::C)' 'made = low.module.add_function(callee, fn_type, CallConv::Iyi)' -- lower_calls_check || status=1
 # The mutant's first failing fixture is lowcall_clib_calloc: a nil result type leaves `a` undefined, which the IR printer
 # refuses. lowcall_block_lexical_locals no longer fails under it since a fun the module already defines is called with its
 # own type (main-return-type 512505616, as hosted codegen_call_or_invoke).

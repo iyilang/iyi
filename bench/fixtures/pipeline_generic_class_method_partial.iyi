@@ -1,0 +1,21 @@
+# A class method of a generic class that names only some of its type variables, called through the bare name: the
+# call binds those from its arguments (`A` here) and the body reads them; `B` stays unbound, as in hosted. The port
+# refused these as "expected argument #1 to be A" (no instance can be inferred without `B`). Hosted prints 1, x, 2 and 3.
+class Pair(A, B)
+  def self.first(a : A) : A
+    a
+  end
+
+  def self.wrap(a : A)
+    [a, a]
+  end
+
+  def self.twice(a : A, b : A)
+    a == b ? 3 : 4
+  end
+end
+
+puts Pair.first(1)
+puts Pair.first("x")
+puts Pair.wrap(7).size
+puts Pair.twice(1, 1)

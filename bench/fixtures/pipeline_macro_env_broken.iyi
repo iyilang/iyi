@@ -1,0 +1,2 @@
+# Broken: `env` takes one argument (hosted interpret_check_args_toplevel).
+puts({{ env }})

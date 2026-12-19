@@ -188,9 +188,26 @@ pub abstract class GenericInstanceType < Type
   @cached_name_base : String? = nil
   @cached_name_args : Array(String)? = nil
   @cached_generic_name : String? = nil
+  @generic_nest : Int32 = 1
 
   def initialize(program : SemanticProgram, @generic_type : Type, @type_vars : Hash(String, Type), @type_args : Array(Type) = [] of Type)
     super(program, @generic_type.namespace, @generic_type.name)
+    deepest = 0
+    @type_vars.each_value do |var|
+      nest = var.generic_nest
+      deepest = nest if nest > deepest
+    end
+    @type_args.each do |arg|
+      nest = arg.generic_nest
+      deepest = nest if nest > deepest
+    end
+    @generic_nest = 1 + deepest
+  end
+
+  # Hosted GenericInstanceType#generic_nest: one more than its deepest type argument. Made once, from arguments
+  # whose nest is known, so the count is O(arguments).
+  def generic_nest : Int32
+    @generic_nest
   end
 
   # Hosted types.cr:2369-2372 resolves each generic parent in this instance.
@@ -1143,6 +1160,25 @@ pub class TypeSplat < Type
 
   def full_name : String
     "*#{@splatted_type.full_name}"
+  end
+end
+
+# What a free variable written at a StaticArray's size is bound to (`other : StaticArray(U, M)`): hosted binds it to the
+# number, a NumberLiteral. It lives only in a def's free bindings, beside the types, and a path naming it is read as the
+# number (main_visitor visit(Path)). Never the type of an expression.
+pub class NumberValueType < Type
+  getter value : Int64
+
+  def initialize(program : SemanticProgram, @value : Int64)
+    super(program, nil, @value.to_s)
+  end
+
+  def macro_answerable? : Bool
+    false
+  end
+
+  def full_name : String
+    @value.to_s
   end
 end
 

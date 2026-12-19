@@ -1,0 +1,58 @@
+# A string a macro writes back as source text (`{{ s }}`, `{{ s.stringify }}`, a symbol with quotes) is the string
+# escaped as hosted's String#inspect does: an interpolation stays `#{...}`, a `#` before a `{` of the value is
+# `\#{`, a quote, a backslash and a control character are escaped.
+import std/regex::{Regex}
+
+macro show(s)
+  puts {{ s.stringify }}
+  puts {{ s.stringify.size }}
+end
+
+macro sym(s)
+  puts({{ s.symbolize }}.to_s)
+  puts {{ s.symbolize.stringify }}
+end
+
+macro lit(text)
+  puts {{ text }}
+  puts {{ text.size }}
+end
+
+macro ch(c)
+  puts {{ c.stringify }}
+end
+
+macro rx_source(r)
+  puts {{ r.source.stringify }}
+  puts {{ r.options.stringify }}
+end
+
+x = "b"
+show("a#{x}c")
+show("a#{x.size}\n\"q\"c")
+show("\#{b}")
+show("a\#{b}c#{x}")
+show("#{x}\#{x}")
+show("a#\
+{b}#{x}")
+show("tab\there\e[0m\0end")
+show("é日本\u200b\u{1F600}")
+show("#{x ? "q\"r" : "s"}")
+show("#{1 + 2}#{:a}")
+lit("a\#{b}c")
+lit("line\nbreak")
+lit("\#{")
+lit("\\#")
+show(%q(a#{b}))
+ch('\n')
+ch('\'')
+ch('"')
+ch('\\')
+ch('\u0001')
+ch('é')
+ch('#')
+sym("\#{b}")
+sym("a b\n")
+rx_source(/ab/imx)
+rx_source(/a#{x}c/m)
+rx_source(%r())

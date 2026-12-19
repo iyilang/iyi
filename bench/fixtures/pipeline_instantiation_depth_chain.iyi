@@ -1,0 +1,27 @@
+# A chain of 600 defs, each typing the next one in its body, the last typing the first again: hosted types it with no
+# limit on the nesting of instantiations (its own stack ends the compile near 900), so a program whose chain is deeper than
+# the port's old limits of 256 and 512 builds and prints. The port's last-resort limit (1024) stays above what hosted's
+# stack takes; a recursion that grows its types is stopped by the type nesting bound instead (pipeline_nest_*).
+abstract class Ty
+  def name : String
+    "ty"
+  end
+end
+
+class Mod < Ty
+  def v : Int32
+    1
+  end
+end
+
+{% for i in (0...600) %}
+def g_{{i}}(n : Int32) : Ty
+  if n > 0
+    x = g_{{(i + 1) % 600}}(n - 1)
+  end
+  Mod.new
+end
+{% end %}
+
+puts g_0(3).v
+puts g_599(1).v

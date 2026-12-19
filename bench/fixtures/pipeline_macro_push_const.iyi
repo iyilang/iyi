@@ -1,0 +1,6 @@
+# Hosted runs a top-level site where it is reached, in source order; the port expands a `{{ }}` inside an expression
+# after the later top-level sites, so a `<<` on a constant's array is refused by name (hosted prints 2 then 3).
+A = [1, 2]
+puts({{ A.size }})
+{% A << 3 %}
+puts({{ A.size }})

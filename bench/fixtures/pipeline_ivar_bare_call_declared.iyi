@@ -1,0 +1,44 @@
+# What hosted accepts of the same calls: a declared type, written on the variable or on the parameter that defaults it,
+# and a second assignment that hosted guesses. Hosted prints 1, 2 and 3.
+class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def self.of(v : T)
+    new(v)
+  end
+end
+
+class Declared
+  @b : Box(Int32) = Box.of(1)
+
+  def b
+    @b.v
+  end
+end
+
+class Defaulted
+  def initialize(@b : Box(Int32) = Box.of(2))
+  end
+
+  def b
+    @b.v
+  end
+end
+
+class Guessed
+  def initialize(flag : Bool)
+    @b = Box.of(1)
+    @b = Box(Int32).new(3) if flag
+  end
+
+  def b
+    @b.v
+  end
+end
+
+puts Declared.new.b
+puts Defaulted.new.b
+puts Guessed.new(true).b

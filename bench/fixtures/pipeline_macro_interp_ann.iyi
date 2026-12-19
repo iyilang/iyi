@@ -1,0 +1,10 @@
+annotation Tag
+end
+
+# Hosted keeps the interpolation of an annotation's argument; the interpreter evaluates the elements of an array it
+# is handed and would fold it to ["x1"], so the read of a collection holding one is refused.
+@[Tag(["x#{1}"])]
+class Marked
+end
+
+puts({{ Marked.annotation(Tag)[0].stringify }})

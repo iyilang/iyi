@@ -14,7 +14,7 @@ import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroTypeFacts}
-import compiler/syntax/ast::{ArrayLiteral, NamedTupleLiteral, NilLiteral}
+import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathPaths, MathValue}
@@ -91,6 +91,12 @@ pub abstract class Type
     @visibility = Visibility::Public
     @abstract = false
     @struct = false
+  end
+
+  # Hosted Type#generic_nest (types.cr): how deep generic instances nest in this type, 0 for any other type.
+  # A tuple, named tuple, generic instance or union of them is what `generic_type_too_nested?` bounds.
+  def generic_nest : Int32
+    0
   end
 
   # A rename can affect nested types too, so invalidate their cached names.
@@ -212,6 +218,12 @@ pub abstract class Type
   # arguments.
   def macro_name_facts : MacroTypeFacts
     MacroTypeKeys.keyed(self, MacroTypeFacts.new)
+  end
+
+  # The defs this type itself holds, in declaration order of their names (hosted `type.defs` flattened).
+  # *top_site*: the macro site stands in top-level code, where hosted has not typed the program yet.
+  def macro_methods(top_site : Bool) : Array(Def)
+    [] of Def
   end
 
   # The name this type takes inside a union. The hosted printer devirtualizes
@@ -535,6 +547,21 @@ end
 
 pub abstract class ModuleType < NamedType
   property iyi_unit : Bool = false
+
+  # A struct's argless `initialize` is generated here when the declarations are read, where hosted adds it when the
+  # program is typed (its default `new` pass skips value types and runs after the top-level sites): a top-level site
+  # does not see it there. A class's is not made until then, here too.
+  def macro_methods(top_site : Bool) : Array(Def)
+    methods = [] of Def
+    defs.each_value do |overloads|
+      overloads.each do |method|
+        next if top_site && struct? && @program.generated_initialize?(method)
+        methods << method
+      end
+    end
+    methods
+  end
+
   # The names this unit marked `pub` in any of their declarations (hosted ModuleType#exported_names,
   # types.cr 1121-1128): add-only, so an unmarked reopening of a `pub` type does not take it back.
   getter exported_names : Set(String) = Set(String).new
@@ -2391,6 +2418,11 @@ end
 pub class MetaclassType < ClassType
   getter instance_type : Type
 
+  # Hosted MetaclassType delegates generic_nest to its instance type (types.cr 3310).
+  def generic_nest : Int32
+    @instance_type.generic_nest
+  end
+
   # iyi: as the hosted MetaclassType is a ClassType (types.cr), the metaclass records its superclass too.
   # iyi: a metaclass is abstract when its instance type is (hosted MetaclassType delegates abstract?, types.cr 3310).
   def abstract? : Bool
@@ -3142,6 +3174,16 @@ pub class UnionType < Type
     super(program, nil, "Union")
   end
 
+  # Hosted UnionType#generic_nest: the deepest member.
+  def generic_nest : Int32
+    deepest = 0
+    @union_types.each do |member|
+      nest = member.generic_nest
+      deepest = nest if nest > deepest
+    end
+    deepest
+  end
+
   def union? : Bool
     true
   end
@@ -3363,6 +3405,33 @@ pub class DeriveType
     @type
   end
 
+  # Hosted TypeNode#union? (methods.cr:2399-2400): a described union, or a made one.
+  def macro_union? : Bool
+    return true if @members
+    type = @type
+    !type.nil? && type.as(Type).is_a?(UnionType)
+  end
+
+  # Hosted TypeNode#annotation (methods.cr:2453-2456, fetch_annotation 3907-3921): the annotations of
+  # *wanted*'s annotation type this type carries; nil when *wanted* is not an annotation type. A described
+  # instance, union or number is not made, so it carries none.
+  def macro_annotations(wanted : DeriveType) : Array(Annotation)?
+    kind = wanted.made_type
+    return nil unless kind.is_a?(AnnotationType)
+    mine = made_type
+    return [] of Annotation if mine.nil?
+    # A generic instance carries its generic's annotations (hosted GenericInstanceType delegates them).
+    if generic = mine.generic_base
+      mine = generic
+    end
+    if carried = mine.as(Type).annotations
+      if values = carried[kind.as(AnnotationType)]?
+        return values
+      end
+    end
+    [] of Annotation
+  end
+
   # The macro comparisons' question (hosted Type#implements?, types.cr:430-446). Two made types answer
   # by hosted's rules (Type#macro_implements?). A described instance or union, which the declarations
   # pass does not make, answers by its members and its generic; an instance it cannot compare with
@@ -3429,15 +3498,19 @@ pub class MacroTypeKeys
 
   # *facts* keyed for a made type, devirtualized as hosted devirtualizes both sides of the comparison.
   def self.keyed(type : Type, facts : MacroTypeFacts) : MacroTypeFacts
+    attach(key_of(type), type.program.nil_type, facts)
+  end
+
+  # The key of a made type, devirtualized as hosted devirtualizes both sides of a comparison; made once.
+  def self.key_of(type : Type) : UInt64
     plain = type.devirtualize
-    nil_type = type.program.nil_type
     if known = @@made[plain.object_id]?
-      return attach(known, nil_type, facts)
+      return known
     end
     @@described << DeriveType.plain(plain, false)
     key = @@described.size.to_u64
     @@made[plain.object_id] = key
-    attach(key, nil_type, facts)
+    key
   end
 
   # *facts* keyed for a derive's described type.
@@ -3452,6 +3525,9 @@ pub class MacroTypeKeys
     facts.same = ->(other : UInt64) : Bool { mine.macro_same?(@@described[other.to_i32 - 1]) }
     # Hosted Type#nilable? (types.cr:339-341): Nil itself, or a type Nil implements.
     facts.nilable = DeriveType.plain(nil_type, false).macro_implements?(mine)
+    facts.is_union = mine.macro_union?
+    facts.is_annotation_type = mine.made_type.is_a?(AnnotationType)
+    facts.annotation_of = ->(other : UInt64) : Array(Annotation)? { mine.macro_annotations(@@described[other.to_i32 - 1]) }
     facts.implements = ->(other : UInt64) : Bool? { mine.macro_implements?(@@described[other.to_i32 - 1]) }
     facts
   end
@@ -3513,6 +3589,49 @@ pub class SemanticProgram < NonGenericModuleType
   # The entry's file, whose unsafe operation is refused first when several modules have one.
   property entry_file : String = ""
   property merge_hook : TypeHook?
+  # The annotations written before each explicit instance variable, by the type that declares it and its name
+  # (record_ivar_annotations): what a macro's `annotation` on the variable reads.
+  @ivar_annotations : Hash(String, Array(Annotation)) = Hash(String, Array(Annotation)).new
+  @ivar_ambiguous : Set(String) = Set(String).new
+
+  def record_ivar_annotations(owner : Type, name : String, annotations : Array(Annotation)) : Nil
+    key = "#{owner.object_id} #{name}"
+    # Written again: hosted keeps the last typed declaration's annotations, which the port does not follow, so the first stays
+    # and the variable's annotations are not known to the port (macro_bindings.iyi refuses them by name).
+    if previous = @ivar_annotations[key]?
+      @ivar_ambiguous.add(key) unless previous.empty? && annotations.empty?
+      return nil
+    end
+    @ivar_annotations[key] = annotations
+    nil
+  end
+
+  # Whether a second annotated declaration of the variable was met (record_ivar_annotations).
+  def ivar_annotations_ambiguous?(owner : Type, name : String) : Bool
+    @ivar_ambiguous.includes?("#{owner.object_id} #{name}")
+  end
+
+  # The annotations written before the declaration of *var*, an instance variable of *name* of the type whose
+  # variables are read (*base* is the generic that type is an instance of, if it is): empty when none.
+  def ivar_annotations_of(var : MetaTypeVar, name : String, base : Type?) : Array(Annotation)
+    if owner = var.owner
+      if found = @ivar_annotations["#{owner.object_id} #{name}"]?
+        return found
+      end
+    end
+    if generic = base
+      if found = @ivar_annotations["#{generic.object_id} #{name}"]?
+        return found
+      end
+    end
+    [] of Annotation
+  end
+
+  # What record_ivar_annotations kept for *owner*'s own variable *name*: nil when *owner* wrote none of that name.
+  def ivar_annotations_recorded(owner : Type, name : String) : Array(Annotation)?
+    @ivar_annotations["#{owner.object_id} #{name}"]?
+  end
+
   # The explicit instance variables the top-level passes declared, for `resolve_declared_types`.
   getter declared_ivars : Array(DeclaredIvar)
   getter pending_ivars : Array(PendingIvar) = [] of PendingIvar
@@ -3575,6 +3694,17 @@ pub class SemanticProgram < NonGenericModuleType
   # The class variables (owner full name, space, name) whose assigned values no guess reads in hosted either
   # (declare_guessed_instance_vars): hosted refuses their assignment, "can't infer the type of class variable".
   getter uninferable_class_vars : Set(String) = Set(String).new
+  # The instance variables (owner full name, space, name) every assignment of which is a call no guess reads in hosted
+  # either: hosted refuses them, "can't infer the type of instance variable".
+  getter uninferable_ivars : Set(String) = Set(String).new
+  # The class variables (owner full name, space, name) an `@[ThreadLocal]` annotation precedes where they are
+  # assigned without a declared type: the class variable the guess makes of them is thread-local (hosted
+  # type_assign(ClassVar), main_visitor.cr 1125-1142).
+  getter thread_local_class_vars : Set(String) = Set(String).new
+
+  def thread_local_class_var?(owner : ModuleType, name : String) : Bool
+    @thread_local_class_vars.includes?("#{owner.full_name} #{name}")
+  end
 
   def add_symbol(name : String) : Nil
     return if @symbol_indexes.has_key?(name)
@@ -3791,6 +3921,7 @@ pub class SemanticProgram < NonGenericModuleType
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
   @generated_news : Set(UInt64)
+  @generated_initializes : Set(UInt64)
   # The owners and names of def lists placed before an alias of a union in their restrictions could resolve as
   # hosted's does (ModuleType#names_union_alias?); resolve_declared_types places them again.
   @alias_placed_owners : Array(ModuleType) = [] of ModuleType
@@ -3840,6 +3971,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The normalised tree the pipeline holds for each unit, by normalised path. It is registered before any unit is
   # declared, so a require that reaches a unit before its own turn reads this tree, not a second parse of the file.
   getter unit_trees : Hash(String, ASTNode)
+  # The files each unit's requires name, by the unit's normalised path and the text of the require, as the loader found
+  # them (ModuleInfo#requires), under normalised paths. A unit with no row here was not read through the loader.
+  getter unit_requires : Hash(String, Hash(String, Array(String)))
 
   def object_type : ClassType
     @object_type.as(ClassType)
@@ -4157,6 +4291,16 @@ pub class SemanticProgram < NonGenericModuleType
 
   def generated_new?(definition : Def) : Bool
     @generated_news.includes?(definition.node_id)
+  end
+
+  def record_generated_initialize(definition : Def) : Nil
+    keep_recorded(definition)
+    @generated_initializes.add(definition.node_id)
+    nil
+  end
+
+  def generated_initialize?(definition : Def) : Bool
+    @generated_initializes.includes?(definition.node_id)
   end
 
   def record_defaulted_protected(definition : Def) : Nil
@@ -4587,6 +4731,7 @@ pub class SemanticProgram < NonGenericModuleType
     @replacing_funs = [] of LibFun
     @def_owners = Hash(UInt64, ModuleType).new
     @generated_news = Set(UInt64).new
+    @generated_initializes = Set(UInt64).new
     @new_defaults_done = Set(UInt64).new
     @defaulted_protected = Set(UInt64).new
     @primitive_return_types = Hash(UInt64, Type).new
@@ -4608,6 +4753,7 @@ pub class SemanticProgram < NonGenericModuleType
     @loaded_files = Set(String).new
     @loaded_units = Hash(String, ModuleType).new
     @unit_trees = Hash(String, ASTNode).new
+    @unit_requires = Hash(String, Hash(String, Array(String))).new
     @object_type = nil
     @value_type = nil
     @reference_type = nil
@@ -5153,15 +5299,29 @@ pub class SemanticProgram < NonGenericModuleType
   def macro_path_lookup(scope : ModuleType) : Proc(Path, ASTNode?)
     ->(path : Path) : ASTNode? do
       found = lookup_type_path?(path, scope)
+      if found.is_a?(AliasType)
+        # `import std/annotations::{Deprecated}` names the annotation through an alias, which hosted's lookup
+        # removes (type_lookup.cr:176).
+        target = remove_alias(found)
+        found = target if target.is_a?(AnnotationType)
+      end
       if found.is_a?(Const)
         found.as(Const).value
       elsif found.is_a?(ModuleType)
         # Hosted interpreter.cr:555-568: a type reads as TypeNode.new(type), which `<`, `<=` and `nilable?` ask.
         node = TypeNode.new(found.as(ModuleType).macro_scope_name)
-        node.facts = found.as(ModuleType).macro_name_facts
+        facts = found.as(ModuleType).macro_name_facts
+        # Its methods are the ones it holds when the macro asks (hosted TypeNode#methods).
+        facts.methods_lookup = ->(top_site : Bool) : Array(Def) { found.as(ModuleType).macro_methods(top_site) }
+        node.facts = facts
         node
       elsif found.is_a?(NoReturnType) || found.is_a?(VoidType)
         node = TypeNode.new(found.to_s)
+        node.facts = found.macro_name_facts
+        node
+      elsif found.is_a?(AnnotationType)
+        # Hosted reads an annotation type as TypeNode.new(type) too, which `annotation` takes as its argument.
+        node = TypeNode.new(found.full_name)
         node.facts = found.macro_name_facts
         node
       end
@@ -5689,7 +5849,21 @@ pub class TopLevelVisitor < Visitor
   # once, after every file it read is declared, with the imports of the file that wrote it.
   # Resolving at the visit would move every later offset (the hosted declarations pass
   # keeps declaration order: TypeDeclarationVisitor).
+  @skipped_call : Call? = nil
+  @skip_failure : MacroFailure? = nil
+
+  # A `skip_file` that no statement of a body ended: refused, as the port always refused it.
+  def refuse_unended_skip : Nil
+    if failure = @skip_failure
+      @skipped_call = nil
+      @skip_failure = nil
+      raise failure.message
+    end
+    nil
+  end
+
   def finish : Nil
+    refuse_unended_skip
     saved = @program.current_imports
     @pending_ivars.each do |pi|
       pi.imports = saved if pi.imports.nil?
@@ -5781,9 +5955,25 @@ pub class TopLevelVisitor < Visitor
       i = 0
       while i < node.expressions.size
         node.expressions[i].accept(self)
+        if skipped = @skipped_call
+          # Hosted visit(Expressions) rescues SkipMacroException and deletes the statement and all after it. Only a
+          # call written as a statement of this body is ended here; a call met deeper (a value, a class body's
+          # only statement) stays refused. A require or import below would be loaded by the loader though
+          # hosted drops it, so that is refused too.
+          refuse_unended_skip unless skipped.object_id == node.expressions[i].object_id
+          dropped = node.expressions[i, node.expressions.size - i]
+          if dropped.any? { |gone| gone.is_a?(Require) || gone.is_a?(ImportDecl) }
+            refuse_unended_skip
+          end
+          @skipped_call = nil
+          @skip_failure = nil
+          node.expressions = node.expressions[0, i]
+          break
+        end
         i = i + 1
       end
     end
+    refuse_unended_skip
     @exp_nest = @exp_nest - 1
     if @exp_nest == 0
       finish
@@ -5823,11 +6013,25 @@ pub class TopLevelVisitor < Visitor
     unless name.starts_with?(".")
       refuse_port("require \"#{name}\" names a library; a unit reaches its files with a relative require or an import")
     end
-    base = "."
-    if here = @file
-      base = dir_of(here)
+    here = @file
+    record = here.nil? ? nil : @program.unit_requires[here.as(String)]?
+    if record.nil?
+      # A unit the loader did not read (a probe declaring one file): the file the name spells, relative to this one.
+      base = here.nil? ? "." : dir_of(here.as(String))
+      load_file(normalize_path("#{base}/#{name}.iyi"), @imported_unit)
+      return false
     end
-    load_file(normalize_path("#{base}/#{name}.iyi"), @imported_unit)
+    # The files the require names are the ones the loader found (ModuleInfo#requires): a name with an extension, a
+    # directory's `name/name.cr`, a glob's `.cr` files in the order hosted loads them, each under the name the loader
+    # loaded it by. A file already loaded, or being loaded (a require cycle), is not read again (load_file). The pass
+    # never looks at the file system: a path normalised here can name another file than the one the loader read.
+    files = record.as(Hash(String, Array(String)))[name]?
+    if files.nil?
+      refuse_port("require \"#{name}\" in #{here} was not resolved by the loader")
+    end
+    files.as(Array(String)).each do |file|
+      load_file(file, @imported_unit)
+    end
     false
   end
 
@@ -6331,6 +6535,28 @@ pub class TopLevelVisitor < Visitor
     false
   end
 
+  # The annotation type a written annotation names, nil when the path names none the declarations know.
+  def annotation_type_of?(ann : Annotation) : AnnotationType?
+    found = @program.lookup_type_path?(ann.path, @current_type)
+    if found.is_a?(AliasType)
+      found = @program.remove_alias(found)
+    end
+    return found.as(AnnotationType) if found.is_a?(AnnotationType)
+    nil
+  end
+
+  # The annotations written before a def or an instance variable, each marked with the key of its annotation type
+  # (Annotation#type_key) so a macro's `annotation(T)` finds them.
+  def resolve_annotation_keys(annotations : Array(Annotation)) : Array(Annotation)
+    annotations.each do |ann|
+      if kind = annotation_type_of?(ann)
+        ann.type_key = MacroTypeKeys.key_of(kind)
+      end
+    end
+    # A copy: the written annotations list is the one the next declaration keeps appending to.
+    annotations.dup
+  end
+
   # Hosted semantic_visitor.cr lookup_annotation (2297-2311): a bare `Primitive` or `Flags` in an annotation is the
   # program's own annotation, whatever the name means where it is written; any other path is lookup_type, which
   # removes an alias (type_lookup.cr:176), so `import std/annotations::{Deprecated}` (`alias Deprecated =
@@ -6445,6 +6671,13 @@ pub class TopLevelVisitor < Visitor
     if vis = node.visibility
       type.visibility = vis
     end
+    # Hosted visit(ModuleDef) takes the annotations written before the module (process_annotations), as a class does.
+    @pending_annotations.each do |written|
+      if kind = annotation_type_of?(written)
+        type.add_annotation(kind, written)
+      end
+    end
+    @pending_annotations = [] of Annotation
 
     old_type = @current_type
     @current_type = type
@@ -8268,6 +8501,32 @@ pub class TopLevelVisitor < Visitor
     refuse_port("a macro condition in an enum body that the port does not evaluate")
   end
 
+  # Hosted visit(AnnotationDef): `annotation Tag` makes an annotation type in its scope; one already there
+  # (a compiler annotation, a reopening) is kept.
+  def visit(node : AnnotationDef) : Bool
+    @pending_annotations = [] of Annotation
+    scope, name, existing = lookup_type_def(node, node.name)
+    if found = existing
+      unless found.is_a?(AnnotationType)
+        raise("#{name} is not an annotation, it's a #{found.type_desc}")
+      end
+    else
+      kind = AnnotationType.new(@program, scope, name)
+      if loc = node.location
+        kind.add_location(loc)
+      end
+      if vis = node.visibility
+        kind.visibility = vis
+      end
+      record_export(scope, name, node.visibility)
+      if iyi_unexported?(scope, node.visibility)
+        kind.visibility = Visibility::Private
+      end
+      scope.add_type(name, kind)
+    end
+    false
+  end
+
   # A lib, like `lib LibC`. Its funs are recorded as LibFun records. The hosted pass also
   # reads the lib's `@[Link]` libraries and call convention here, which are not ported yet.
   def visit(node : LibDef) : Bool
@@ -8297,6 +8556,10 @@ pub class TopLevelVisitor < Visitor
     annotations.each do |ann|
       if ann.path.names.last == "Link"
         lib_type.link_annotations << LinkAnnotationRecord.from(ann)
+      end
+      # Hosted keeps every annotation of the lib on its type (`annotation` reads them), as for a class.
+      if kind = annotation_type_of?(ann)
+        lib_type.add_annotation(kind, ann)
       end
     end
 
@@ -8561,6 +8824,7 @@ pub class TopLevelVisitor < Visitor
         end
       end
     end
+    node.annotations = resolve_annotation_keys(@pending_annotations) unless @pending_annotations.empty?
     @pending_annotations = [] of Annotation
     target_type : ModuleType
 
@@ -8680,9 +8944,15 @@ pub class TopLevelVisitor < Visitor
       end
       unsafe_reach_site(@pending_annotations, node.target.as(ClassVar).name)
       @program.note_class_var_claim(@current_type, node.target.as(ClassVar).name, reach_claim(@pending_annotations))
+      if @pending_annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
+        @program.thread_local_class_vars.add("#{@current_type.full_name} #{node.target.as(ClassVar).name}")
+      end
     end
     # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
     # read here, for the macro calls in it.
+    if node.target.is_a?(InstanceVar)
+      @program.record_ivar_annotations(@current_type, node.target.as(InstanceVar).name, resolve_annotation_keys(@pending_annotations))
+    end
     declare_local(node.target)
     accept_nested(node.value) unless node.target.is_a?(Path)
     if node.target.is_a?(Path)
@@ -8728,6 +8998,7 @@ pub class TopLevelVisitor < Visitor
         raise("can only declare instance variables of a non-generic class, not a main (<Program>)")
       end
       ivar_name = node.var.as(InstanceVar).name
+      @program.record_ivar_annotations(@current_type, ivar_name, resolve_annotation_keys(annotations))
       @pending_ivars << PendingIvar.new(@current_type, ivar_name, node.declared_type, node.value, true, true)
       @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
     elsif node.var.is_a?(ClassVar)
@@ -9503,7 +9774,16 @@ pub class TopLevelVisitor < Visitor
     lookup = @program.macro_path_lookup(scope)
     # `@type` names the expansion scope (hosted `macro_scope || @scope || current_type`, semantic_visitor.cr:2124).
     engine = MacroEngine.new(@program.normalizer.macro_flags)
-    expanded_ast = engine.expand(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals)
+    if expanded_ast.is_a?(MacroFailure)
+      failure = expanded_ast.as(MacroFailure)
+      raise failure.message unless failure.skipped
+      # Hosted raises SkipMacroException out of the call (semantic_visitor.cr expand_macro); the Expressions that
+      # holds it drops the call and everything after it (visit(Expressions)). Nothing the expansion wrote is read.
+      @skipped_call = node
+      @skip_failure = failure
+      return Expressions.new([] of ASTNode)
+    end
     node.expanded = expanded_ast
     expanded_ast.accept(self)
     expanded_ast

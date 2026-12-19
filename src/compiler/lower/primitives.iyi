@@ -162,9 +162,22 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
       low.needs_value = wants
       return
     end
-    raise "BUG: a primitive call has no receiver (hosted call.cr: codegen_primitive)" if sv.nil?
-    recv = sv.as(LowerVar).pointer
-    t1 = sv.as(LowerVar).type
+    recv : Value
+    t1 : Type
+    if sv.nil? && name == "pre_initialize"
+      # `pre_initialize(address)` in a class method (`unsafe_construct`): the owner is self, a metaclass whose id is not
+      # an operand (codegen_primitive_pre_initialize reads only the address).
+      ct = low.current_context.type
+      raise "BUG: pre_initialize has no enclosing type (hosted llvm_self)" if ct.nil?
+      meta = TypeQueries.metaclass?(ct.as(Type)) ? ct : TypeUnification.metaclass_of(ct.as(Type))
+      raise "BUG: no metaclass for #{ct.as(Type).full_name}" if meta.nil?
+      recv = type_id_value(low, meta.as(Type))
+      t1 = meta.as(Type)
+    else
+      raise "BUG: a primitive call has no receiver (hosted call.cr: codegen_primitive)" if sv.nil?
+      recv = sv.as(LowerVar).pointer
+      t1 = sv.as(LowerVar).type
+    end
   else
     visit_node(low, obj.as(ASTNode))
     got = low.last
@@ -208,6 +221,17 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     end
     inst = t1.is_a?(MetaclassType) ? t1.as(MetaclassType).instance_type : t1.as(VirtualMetaclassType).instance_type
     low.last = allocated_value(low, inst)
+    return
+  end
+  if name == "pre_initialize"
+    # Hosted codegen_primitive_pre_initialize (primitives.cr 1037-1046): the instance is built in the memory the argument
+    # points at. An abstract virtual base never gets here (its primitive carries the raising `extra`).
+    unless t1.is_a?(MetaclassType)
+      # An arm of a dispatch over a virtual metaclass builds the virtual type's base (hosted reads `context.type`, which
+      # for an abstract base leaves the subclass's own fields as the memory held them); not ported.
+      pending_visit_node("primitive pre_initialize on #{t1.full_name}, which is not a plain metaclass (hosted codegen_primitive_pre_initialize)")
+    end
+    low.last = pre_initialized_value(low, t1.as(MetaclassType).instance_type, values[1])
     return
   end
   if name == "struct_or_union_set"
@@ -1852,6 +1876,23 @@ pub def allocated_value(low : Lowerer, inst : Type) : Value?
     return load_aligned(low, low.typer.llvm_type(allocated_type), ptr, "")
   end
   ptr
+end
+
+# The hosted `pre_initialize_aggregate` (codegen.cr 2880-2890) on memory the caller owns: cleared, its declared defaults
+# run, and the type id stored in field 0 unless the header layout keeps it in front of the object. The value is the
+# address for a class, nil for a struct (initialised in place).
+pub def pre_initialized_value(low : Lowerer, base : Type, ptr : Value) : Value?
+  by_value = passed_by_value?(base)
+  struct_ir = by_value ? low.typer.llvm_type(base) : low.typer.llvm_struct_type(base)
+  zero_memory(low, ptr, struct_ir)
+  run_instance_vars_initializers(low, base, ptr)
+  return nil if block_ended?(low)
+  if !by_value && !low.typer.iyi_layout
+    zero = low.builder.const_int(low.module.types.int32, 0_i64)
+    slot = low.builder.inbounds_gep(struct_ir, ptr, [zero, zero] of Value)
+    store_aligned(low, type_id_value(low, base), slot)
+  end
+  by_value ? llvm_nil(low) : ptr
 end
 
 # Allocate and clear the instance, then run its declared defaults before

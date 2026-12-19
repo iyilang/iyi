@@ -1,0 +1,10 @@
+module pipeline_macro_annotation_hidden
+
+# Broken: an annotation its module does not mark `pub` is not reachable by a qualified name from another unit.
+import pipeline_macro_annotation_pub/tags
+
+@[PipelineMacroAnnotationPub::Tags::Hidden]
+class Marked
+end
+
+puts 1

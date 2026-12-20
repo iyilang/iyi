@@ -216,13 +216,13 @@ src/compiler/semantic/default_arguments.iyi 18
 src/compiler/semantic/definition_typing.iyi 27
 src/compiler/semantic/exhaustiveness.iyi 80
 src/compiler/semantic/inline_macros.iyi 43
-src/compiler/semantic/instance_vars.iyi 130
+src/compiler/semantic/instance_vars.iyi 132
 src/compiler/semantic/late_instances.iyi 14
 src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 18
-src/compiler/semantic/main_visitor.iyi 932
+src/compiler/semantic/main_visitor.iyi 934
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 70
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -236,7 +236,7 @@ src/compiler/semantic/share.iyi 61
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 214
-src/compiler/semantic/top_level.iyi 1060
+src/compiler/semantic/top_level.iyi 1061
 src/compiler/semantic/type_node_host.iyi 16
 src/compiler/semantic/type_nodes.iyi 31
 src/compiler/semantic/typed.iyi 197

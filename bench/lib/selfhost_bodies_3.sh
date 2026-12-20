@@ -796,19 +796,19 @@ body_prove prove_mutation "a definition probe's own path to a private type is no
   '    if !node.iyi_synthetic && (message = @program.private_path_error?(node, @current_type))' \
   '    if message = @program.private_path_error?(node, @current_type)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a class definition's name reaches its private type (reopening is not a reference)" "$MAIN_VISITOR" \
-  $'  def visit(node : ClassDef) : Bool\n    t = @program.declared_scopes[node.name]?' \
+  $'  def visit(node : ClassDef) : Bool\n    t = declared_scope(node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?' \
   $'  def visit(node : ClassDef) : Bool\n    t = @program.lookup_type_path?(node.name, @current_type)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a reopened private type's initializers are collected by its definition's name" "$MAIN_VISITOR" \
-  '      t = @program.declared_scopes[node.as(ClassDef).name]?' \
+  $'      t = declared_scope(node.as(ClassDef).name, owner)\n      raise("the class #{node.as(ClassDef).name} names no declared type where its initializers are collected") if t.nil?' \
   '      t = @program.lookup_type_path?(node.as(ClassDef).name, owner)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a module definition's name reaches its private module (reopening is not a reference)" "$MAIN_VISITOR" \
-  $'  def visit(node : ModuleDef) : Bool\n    t = @program.declared_scopes[node.name]?' \
+  $'  def visit(node : ModuleDef) : Bool\n    t = declared_scope(node.name, @current_type)\n    return refuse(node, "the module #{node.name} names no declared type where it is typed") if t.nil?' \
   $'  def visit(node : ModuleDef) : Bool\n    t = @program.lookup_type_path?(node.name, @current_type)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "a reopened private module's initializers are collected by its definition's name" "$MAIN_VISITOR" \
-  '      t = @program.declared_scopes[node.as(ModuleDef).name]?' \
+  $'      t = declared_scope(node.as(ModuleDef).name, owner)\n      raise("the module #{node.as(ModuleDef).name} names no declared type where its initializers are collected") if t.nil?' \
   '      t = @program.lookup_type_path?(node.as(ModuleDef).name, owner)' \
   -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "lowering enters a reopened private class by its definition's name" "$REPO/src/compiler/lower/class_var.iyi" \

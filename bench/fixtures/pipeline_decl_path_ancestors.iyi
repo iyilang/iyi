@@ -1,0 +1,144 @@
+# A prefix and a name written in a type body are looked up through the generic instances a type has as parents (a
+# type variable of the parent is the argument written for it, through every generic between), through the ancestors
+# of the namespaces around it, and through modules a reopening includes again, which keep their place in the
+# ancestors (hosted types.cr ModuleType#include).
+class Foo
+  class In
+  end
+
+  def self.hello : String
+    "hello"
+  end
+end
+
+class Box(T)
+end
+
+class Mid(U) < Box(U)
+end
+
+class FooBox < Box(Foo)
+  class T::X
+    def self.path : String
+      "#{self}"
+    end
+  end
+
+  class T::In::Y
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+class Fixed < Mid(Foo)
+  class T::Z
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+class Body < Mid(Foo)
+  def self.hello : String
+    T.hello
+  end
+end
+
+class Plain < Box(Foo)
+end
+
+class Sub < Plain
+  class T::W
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+module Mo(T)
+end
+
+class Inc
+  include Mo(Foo)
+
+  class T::V
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+class Typed < Mid(String)
+  def self.echo(x : T) : String
+    x
+  end
+end
+
+class Marker
+  def self.tag : String
+    "top"
+  end
+end
+
+class Up
+  class Marker
+    def self.tag : String
+      "up"
+    end
+  end
+end
+
+class Base < Up
+  class Slot
+    class Deep
+      TAG = Marker.tag
+    end
+  end
+end
+
+module M1
+  class A
+    def self.where : String
+      "M1"
+    end
+  end
+end
+
+module M2
+  class A
+    def self.where : String
+      "M2"
+    end
+  end
+end
+
+class K
+  include M1
+  include M2
+end
+
+class K
+  include M1
+
+  class A::X
+    def self.where : String
+      "X in M2::A"
+    end
+  end
+
+  def self.seen : String
+    A.where
+  end
+end
+
+puts Foo::X.path
+puts Foo::In::Y.path
+puts Foo::Z.path
+puts Foo::W.path
+puts Foo::V.path
+puts Typed.echo("typed")
+puts Body.hello
+puts Base::Slot::Deep::TAG
+puts M2::A::X.where
+puts K.seen

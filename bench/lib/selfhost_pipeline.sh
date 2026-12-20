@@ -1524,6 +1524,8 @@ pipeline_check_bang_no_error|`!` has no error to propagate: no member of Int32 i
 pipeline_check_import_reopened_late|undefined constant Late
 pipeline_macro_annotation_hidden|does not export
 pipeline_macro_env_broken|wrong number of arguments for macro '::env' (given 0, expected 1)
+pipeline_decl_path_alias_instance_broken|Real(Int32) can't be used as a namespace
+pipeline_decl_path_site_cvar_broken|class variable '@@cv' of Sub::A is not nilable (it's Int32) so it must have an initializer
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
   "          return \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\"" '          return nil' -- \
@@ -7733,12 +7735,14 @@ echo "== 4n. A declaration's path prefix"
 # Derived::Inner and the declaration never reached Base::Inner (pipeline_decl_path_prefix, which hosted runs). Each
 # mutation below puts one rule of the lookup back to the old reading, and the pipeline refuses the fixture.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  if closure_run_check "$WORK/tool$EXE" pipeline_decl_path_prefix; then
-    echo "  pipeline_decl_path_prefix runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_decl_path_prefix.runcheck.typed.out")"
-  else
-    echo "  FAIL: pipeline_decl_path_prefix does not run as hosted's"
-    status=1
-  fi
+  for decl_path_fixture in pipeline_decl_path_prefix pipeline_decl_path_macro_site pipeline_decl_path_ancestors; do
+    if closure_run_check "$WORK/tool$EXE" "$decl_path_fixture"; then
+      echo "  $decl_path_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$decl_path_fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $decl_path_fixture does not run as hosted's"
+      status=1
+    fi
+  done
   prove_mutation "the ancestors of the current type are not searched for a prefix" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      if match = lookup_type_def_path_item(parent, name, false, include_private, false, memo)' \
     $'      next if true\n      if match = lookup_type_def_path_item(parent, name, false, include_private, false, memo)' -- \
@@ -7752,8 +7756,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    if false && lookup_self && !scope.is_a?(SemanticProgram) && scope.name == name' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a prefix is searched in the namespaces around the type" "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'    imports ? @program.imported_type?(name) : nil\n  end' \
-    $'    if ns = scope.namespace\n      if match = lookup_type_def_path_item(ns, name, false, include_private, false)\n        return match\n      end\n    end\n    imports ? @program.imported_type?(name) : nil\n  end' -- \
+    $'    imports ? imported_type?(name) : nil\n  end' \
+    $'    if ns = scope.namespace\n      if match = lookup_type_def_path_item(ns, name, false, include_private, false)\n        return match\n      end\n    end\n    imports ? imported_type?(name) : nil\n  end' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a private type is not found as the first name of a prefix" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      return nil if found.private? && !include_private\n      return imports' \
@@ -7764,23 +7768,23 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      item = lookup_type_def_path_item(curr, prefix.names[i], first, true, first && imports)' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "the loop that makes the missing modules finds the first name's own name" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        found = lookup_type_def_path_item(base_type, name, false, true, i == 0 && imports)' \
-    '        found = lookup_type_def_path_item(base_type, name, i == 0, true, i == 0 && imports)' -- \
+    '        found = @program.lookup_type_def_path_item(base_type, name, false, true, i == 0 && imports)' \
+    '        found = @program.lookup_type_def_path_item(base_type, name, i == 0, true, i == 0 && imports)' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a type variable of a generic is a name a prefix finds" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'    if vars = scope.generic_type_vars\n      return nil if vars.includes?(name)\n    end\n    if found = scope.lookup_type(name)' \
     '    if found = scope.lookup_type(name)' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "an alias in a prefix is not followed" "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'    if owner.is_a?(AliasType)\n      aliased = @program.remove_alias_if_simple(owner)' \
-    $'    if false && owner.is_a?(AliasType)\n      aliased = @program.remove_alias_if_simple(owner)' -- \
+    $'    if owner.is_a?(AliasType)\n      aliased = remove_alias_if_simple(owner)' \
+    $'    if false && owner.is_a?(AliasType)\n      aliased = remove_alias_if_simple(owner)' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "an alias that is the whole prefix is not removed" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    target = @program.remove_alias_if_simple(target.as(Type)) if target' \
     '    target = target ? target.as(Type) : nil' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a class body is typed in the type its name looks up to from where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    t = @program.declared_scopes[node.name]?\n    # Unit assembly uses' \
+    $'    t = declared_scope(node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?\n    # Unit assembly uses' \
     $'    t = @program.lookup_type_path_any?(node.name, @current_type)\n    # Unit assembly uses' -- \
     decl_path_scope_mutation_check || status=1
   prove_mutation "a generic superclass's types are not found through a later name of a path" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -7795,6 +7799,46 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' \
     $'      holder = parent\n      if holder.is_a?(ModuleType)\n        vars = holder.as(ModuleType).generic_type_vars' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
+  prove_mutation "a definition an inline macro site expands again is not looked up where it is met" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    @program.declared_scopes[name]? || @program.declared_type_of?(name, owner)' \
+    '    @program.declared_scopes[name]?' -- \
+    closure_run_refusal_check pipeline_decl_path_macro_site || status=1
+  prove_mutation "a definition with a prefix an inline macro site expands again is not looked up where it is met" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      scope = lookup_type_def_path(prefix, base)\n      scope = remove_alias_if_simple(scope.as(Type)) if scope\n    end\n    return nil unless scope.is_a?(ModuleType)' \
+    $'      scope = nil\n    end\n    return nil unless scope.is_a?(ModuleType)' -- \
+    closure_run_refusal_check pipeline_decl_path_macro_site || status=1
+  prove_mutation "a type variable of a generic parent is no name to a prefix" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'        if written && index\n          if solved = generic_parent_argument(scope, written, index)\n            return solved\n          end\n        end\n        next' \
+    '        next' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a type variable of a parent's generic parent is the parent's parameter, not the argument written for it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        if held && written && match.is_a?(TypeParameterType)' \
+    '        if false && held && written && match.is_a?(TypeParameterType)' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a module an include repeats moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' \
+    '    return nil if false && @parents.any? { |parent| parent.object_id == mod.object_id }' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a name is not looked up in the ancestors of the namespaces around the type" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        match = ns.lookup_type(first_name) || lookup_path_item_in_parents(ns, first_name)' \
+    '        match = ns.lookup_type(first_name)' -- \
+    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a generic parent's answer in its own parameters is not the instance's argument (type position)" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'          if match.is_a?(TypeParameterType) && parent.generic_base\n            if solved = parent.type_var?(match.as(TypeParameterType).name)\n              return solved' \
+    $'          if false && match.is_a?(TypeParameterType) && parent.generic_base\n            if solved = parent.type_var?(match.as(TypeParameterType).name)\n              return solved' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a generic parent's answer in its own parameters is not the instance's argument (restriction)" "$REPO/src/compiler/types/lookup.iyi" \
+    $'          if match.is_a?(TypeParameterType) && parent.generic_base\n            if solved = parent.type_var?(match.as(TypeParameterType).name)\n              return solved' \
+    $'          if false && match.is_a?(TypeParameterType) && parent.generic_base\n            if solved = parent.type_var?(match.as(TypeParameterType).name)\n              return solved' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an alias of a generic instance is a namespace a prefix declares in" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))' \
+    '    if false && target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))' -- \
+    after_typing_mutation_check pipeline_decl_path_alias_instance_broken "Real(Int32) can't be used as a namespace" || status=1
+  prove_mutation "a class variable without an initializer in a class an inline macro site declares is not read" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    t = declared_scope(node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?' \
+    '    t = @program.declared_scopes[node.name]?' -- \
+    after_typing_mutation_check pipeline_decl_path_site_cvar_broken "class variable '"'"'@@cv'"'"' of Sub::A is not nilable (it's Int32) so it must have an initializer" || status=1
 else
   host_limited "selfhost_pipeline: pipeline_decl_path_prefix's run check needs a host that runs the programs it builds"
 fi

@@ -1337,6 +1337,8 @@ ivarinit_at_expected() {
     "after_self:instance variable '@count' of Counter must be Int32, not Nil" \
     "super_read:instance variable '@id' of Base must be Int32, not Nil" \
     "super_call_read:instance variable '@id' of Base must be Int32, not Nil" \
+    "while_true_break:instance variable '@a' of W must be Int32, not Nil" \
+    "return_order:\`return\` can't leave \`initialize\` before @a, @b are assigned" \
     "struct_conditional:instance variable '@left' of Pair must be Int32, not Nil" \
     "generic_conditional:instance variable '@value' of Box(Int32) must be Int32, not Nil" \
     "return_early:\`return\` can't leave \`initialize\` before @count is assigned"; do
@@ -1357,7 +1359,7 @@ ivarinit_at_expected() {
     fi
   done
   local ok_name
-  for ok_name in ok_both_branches ok_flow ok_super ok_nilable ok_return_after ok_self_after; do
+  for ok_name in ok_both_branches ok_flow ok_super ok_nilable ok_return_after ok_self_after ok_dead_branch ok_self_then_param; do
     fixture="$REPO/bench/fixtures/bodies_ivarinit_$ok_name.iyi"
     "$IYI" run "$(native_path "$fixture")" > "$WORK/ivarinit_$ok_name.hosted.out" 2> "$WORK/ivarinit_$ok_name.hosted.err" || { echo "INVALID PROOF: hosted did not run bodies_ivarinit_$ok_name" >&9; cat "$WORK/ivarinit_$ok_name.hosted.err" >&9; return 2; }
     rc=0
@@ -1421,6 +1423,19 @@ body_prove prove_mutation "a refusal names the type that declares the variable" 
 body_prove prove_mutation "a variable assigned in a proc literal is not refused" "$MAIN_VISITOR" \
   "    inner.init_block_depth = @init_block_depth + 1" \
   "    inner.init_block_depth = @init_block_depth" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "an assignment on a branch the argument types leave dead is not recorded" "$MAIN_VISITOR" \
+  "      elsif node.target.is_a?(InstanceVar) && initialize_scope?" \
+  "      elsif false && node.target.is_a?(InstanceVar) && initialize_scope?" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a variable the flow lost past a loop that only a break leaves is not refused" "$MAIN_VISITOR" \
+  "    unless @unreachable
+      @init_assigned_any.each do |name|" \
+  "    if false
+      @init_assigned_any.each do |name|" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "the variables a return leaves unset are listed in the order of the flow" "$MAIN_VISITOR" \
+  "    ordered_ivars(scope_type, all).each do |name|
+      ivar = all[name]" \
+  "    all.each_key do |name|
+      ivar = all[name]" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "a variable assigned on every path is refused" "$MAIN_VISITOR" \
   "    @vars[name] = ivar.type
     note_rebind(name)

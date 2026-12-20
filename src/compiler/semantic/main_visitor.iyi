@@ -3095,6 +3095,36 @@ pub class MainVisitor < TypeNodeHost
     type.all_instance_vars?
   end
 
+  # The names of *all* in the order hosted's all_instance_vars has them: the superclass's first, then the variables of the
+  # included modules, then the type's own, written declarations before guesses (ProgramInfo hosted_ivar_order).
+  def ordered_ivars(type : Type, all : Hash(String, MetaTypeVar)) : Array(String)
+    order = [] of String
+    collect_ivar_order(type, order, [] of UInt64)
+    all.each_key { |name| order << name unless order.includes?(name) }
+    order.select { |name| all.has_key?(name) }
+  end
+
+  def collect_ivar_order(type : Type, order : Array(String), seen : Array(UInt64)) : Nil
+    base : Type = type
+    base = base.as(GenericInstanceType).generic_type if base.is_a?(GenericInstanceType)
+    return nil unless base.is_a?(ModuleType)
+    return nil if seen.includes?(base.object_id)
+    seen << base.object_id
+    mod = base.as(ModuleType)
+    sup = mod.is_a?(ClassType) ? mod.as(ClassType).superclass : nil
+    if sup
+      collect_ivar_order(sup, order, seen)
+    end
+    mod.parents.each do |parent|
+      next if sup && parent.object_id == sup.object_id
+      collect_ivar_order(parent, order, seen)
+    end
+    if own = @program.hosted_ivar_order[mod.full_name]?
+      own.each { |name| order << name unless order.includes?(name) }
+    end
+    nil
+  end
+
   # The instance type whose `initialize` is being typed.
   def initialize_instance : Type
     t : Type = @scope || @current_type
@@ -3264,6 +3294,16 @@ pub class MainVisitor < TypeNodeHost
       ivar = scope_type.lookup_instance_var?(name)
       next if ivar.nil?
       refuse_ivar_nil(site, name, ivar.as(MetaTypeVar), scope_type)
+    end
+    # A variable the body assigns that the flow no longer holds (every path that reaches the end of the body, past a loop that
+    # only a `break` leaves, has gone round it) is bound to Nil as well.
+    unless @unreachable
+      @init_assigned_any.each do |name|
+        next if @vars.has_key?(name)
+        ivar = scope_type.lookup_instance_var?(name)
+        next if ivar.nil?
+        refuse_ivar_nil(site, name, ivar.as(MetaTypeVar), scope_type)
+      end
     end
     nil
   end
@@ -3610,6 +3650,14 @@ pub class MainVisitor < TypeNodeHost
         @untyped_locals[name] = "the value of '#{name}' cannot be typed"
         # Still a new binding (hosted: a MetaVar of its own), so no enclosing branch keeps the variable it had.
         note_rebind(name)
+      elsif node.target.is_a?(InstanceVar) && initialize_scope?
+        # A branch the call's argument types leave dead still assigns the variable (hosted binds it to the value that has
+        # no type): the flow holds it, and a branch that is live does not make it nilable.
+        scope_type = initialize_instance
+        ivar_name = node.target.as(InstanceVar).name
+        if ivar = scope_type.lookup_instance_var?(ivar_name)
+          check_initialize_assign(node, ivar_name, ivar, scope_type)
+        end
       end
       return false
     end
@@ -5761,7 +5809,8 @@ pub class MainVisitor < TypeNodeHost
     all = scope_all_ivars(scope_type)
     return nil if all.nil?
     unassigned = [] of String
-    all.each do |name, ivar|
+    ordered_ivars(scope_type, all).each do |name|
+      ivar = all[name]
       next if body_gives_ivar_value?(scope_type, name)
       if flow = @vars[name]?
         next unless flow.nilable?

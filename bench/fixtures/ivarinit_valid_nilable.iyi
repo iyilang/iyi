@@ -83,3 +83,25 @@ class String
     @length = 1
   end
 end
+
+# After `self` was used, a variable assigned from a parameter is left out of the initialize's assignments, as hosted
+# leaves it out, and is nilable; nothing is refused.
+class SinkOfSelf
+  def self.take(o)
+  end
+end
+
+class SelfThenParam
+  def initialize(x : Int32, s : String)
+    @a = x
+    SinkOfSelf.take(self)
+    @b = s
+  end
+end
+
+class SelfStoredThenParam
+  def initialize(name : String)
+    @me = [self]
+    @name = name
+  end
+end

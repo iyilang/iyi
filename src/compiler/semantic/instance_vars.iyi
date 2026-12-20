@@ -1145,11 +1145,16 @@ def compute_all_nonnil(program : SemanticProgram, owners : OwnerTable, pending_b
     program.declared_ivars.each do |di|
       declared << di.name if di.owner.object_id == og.owner.object_id && !declared.includes?(di.name)
     end
-    (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
-      declared << pi.name unless declared.includes?(pi.name)
-    end
     og.declared_names.clear
     declared.each { |name| og.declared_names << name }
+    # What hosted holds as written declarations (`@x : T` in a body): not the ones the port makes of an initialize
+    # parameter (`@x : T` or `@v = param`), which hosted guesses and records among the assignments of the initialize, where
+    # `self` having been used leaves them out.
+    (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
+      og.declared_names << pi.name unless og.declared_names.includes?(pi.name)
+      next if pi.virtual && !pi.explicit
+      declared << pi.name unless declared.includes?(pi.name)
+    end
     compute_nonnil(owners, og, declared)
   end
   nil
@@ -1383,6 +1388,11 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
             check_redeclared(og.owner, pi.name, supervar, arg_type)
             next
           end
+          # Hosted guesses an initialize parameter's variable with the initializers that assign it (add_to_initialize_info):
+          # one no initialize assigns before `self` goes out is Nil as well.
+          if arg_type && pi.virtual && !pi.explicit && nilable_ivar?(og, pi.name) && !arg_type.nilable?
+            arg_type = program.nilable_type(arg_type)
+          end
           mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer)
           mv.owner = pi.owner
           pi.owner.instance_vars[pi.name] = mv
@@ -1399,6 +1409,18 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   # Hosted process_instance_vars_declarations comes before check_class_var_errors, so a refusal here is the first.
   check_uninitialized_explicit(owners, pending_by_owner)
   check_nilable_instance_vars(owners)
+  # The order hosted declares each owner's variables in: the written declarations, then the guesses as the bodies assign them.
+  owners.each do |og|
+    order = [] of String
+    (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
+      order << pi.name if (pi.explicit || !pi.virtual) && !order.includes?(pi.name)
+    end
+    og.order.each { |name| order << name unless order.includes?(name) }
+    (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
+      order << pi.name unless order.includes?(pi.name)
+    end
+    program.hosted_ivar_order[og.owner.full_name] = order
+  end
   check_class_var_conflicts(program, owners)
   program.pending_ivars.clear
   nil

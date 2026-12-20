@@ -418,6 +418,19 @@ pub class Compiler
       @refusal = "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
       return nil
     end
+    # The cleanup of the typed program: a cast live code leaves impossible (hosted cleanup_transformer.cr transform(Cast)),
+    # judged with the types the last typing gave it.
+    casts = group do |g|
+      task = g.spawn do
+        typed.visitor.refuse_pending_casts
+      end
+      task.value
+    end
+    if casts.is_a?(Panicked)
+      typed_refusal_site(typed, casts.message)
+      typed_refuse("bodies", reached, casts.message)
+      return nil
+    end
     if @config.keep_going
       root_name = Compiler.module_name_from_path(root_filename)
       refused = [] of String

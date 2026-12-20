@@ -9241,6 +9241,11 @@ pub class TopLevelVisitor < Visitor
     end
     declare_local(node.target)
     accept_nested(node.value) unless node.target.is_a?(Path)
+    # Hosted type_assign (top_level_visitor.cr 2606-2620): more than the assignment's own expression around an instance
+    # variable's write.
+    if node.target.is_a?(InstanceVar) && @in_expression > 1
+      raise("can't use instance variables at the top level")
+    end
     if node.target.is_a?(Path)
       path = node.target.as(Path)
       scope = lookup_type_def_scope(node, path)

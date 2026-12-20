@@ -1,0 +1,45 @@
+module Tag
+end
+
+macro mkdef
+  def made : Int32
+    7
+  end
+end
+
+macro mkconst
+  MADE = 3
+end
+
+class K
+  include Tag
+  mkdef
+  mkconst
+  X = 1
+  begin
+    def inner : Int32
+      5
+    end
+  end
+  (def paren : Int32
+    11
+  end)
+  {% if true %}
+  def flagged : Int32
+    13
+  end
+  {% end %}
+  private def hidden : Int32
+    2
+  end
+
+  def sum : Int32
+    X &+ MADE &+ made &+ inner &+ paren &+ flagged &+ hidden
+  end
+end
+
+Y = 4
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  K.new.sum &+ Y
+end

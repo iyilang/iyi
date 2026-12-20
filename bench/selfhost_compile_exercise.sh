@@ -117,6 +117,7 @@ FIXTURES=(
   "bench/fixtures/compile_resolve_order.iyi"
   "bench/fixtures/compile_ivar_infer.iyi"
   "bench/fixtures/compile_stdout.iyi"
+  "bench/fixtures/compile_declarations_ok.iyi"
   "bench/fixtures/compile_new_magic.iyi"
 )
 
@@ -460,6 +461,15 @@ refusal_parity "implicit raise with no runtime" bench/fixtures/compile_implicit_
 refusal_parity "rescue" bench/fixtures/compile_rescue_refused.iyi
 # 8. An instance variable that no declaration names and no typed assignment gives a type to.
 refusal_parity "untyped instance variable store" bench/fixtures/compile_ivar_untyped_refused.iyi --prelude=empty
+# 8b. A declaration written inside a block, a branch or a macro's expansion in one, and an instance variable assigned in
+# a type body's block, are refused with the hosted sentences: a def, a class, a constant, an include.
+refusal_parity "a def in a block" bench/fixtures/compile_dynamic_def.iyi --prelude=empty
+refusal_parity "a class in a branch" bench/fixtures/compile_dynamic_class.iyi --prelude=empty
+refusal_parity "a constant in a block" bench/fixtures/compile_dynamic_const.iyi --prelude=empty
+refusal_parity "an include in a branch" bench/fixtures/compile_dynamic_include.iyi --prelude=empty
+refusal_parity "a def a macro writes in a block" bench/fixtures/compile_dynamic_macro.iyi --prelude=empty
+refusal_parity "an instance variable assigned in a type body's block" bench/fixtures/compile_dynamic_ivar.iyi --prelude=empty
+refusal_parity "a class variable assigned in a type body's block" bench/fixtures/compile_dynamic_cvar.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -785,6 +795,41 @@ mutate_compiler_source() {
   rebuild_clean_compile
 }
 
+# The declarations a block, a branch or a value holds are refused with the hosted sentences, and the ones a type body, a
+# list, a parenthesis, a macro's expansion or a flag holds are built (compile_declarations_ok is also in the parity set).
+check_dynamic_declarations() {
+  local kind rc expected
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  rc=0
+  rm -f "$WORK/dyn_ok$EXE"
+  port_compile "$WORK_NATIVE/dyn_ok$EXE" "$REPO_NATIVE/bench/fixtures/compile_declarations_ok.iyi" > "$WORK/dyn_ok.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -x "$WORK/dyn_ok$EXE" ]; then
+    set_why "compile_declarations_ok is refused: $(port_message "$WORK/dyn_ok.log")"
+    return 1
+  fi
+  for kind in def class const include macro ivar cvar; do
+    case "$kind" in
+      def | macro) expected="can't declare def dynamically" ;;
+      class) expected="can't declare class dynamically" ;;
+      const) expected="can't declare constant dynamically" ;;
+      include) expected="can't include dynamically" ;;
+      ivar) expected="can't use instance variables at the top level" ;;
+      cvar) expected="class variable '@@x' of K is not nilable (it's Int32) so it must have an initializer" ;;
+    esac
+    rm -f "$WORK/dyn_$kind$EXE"
+    rc=0
+    port_compile "$WORK_NATIVE/dyn_$kind$EXE" "$REPO_NATIVE/bench/fixtures/compile_dynamic_$kind.iyi" > "$WORK/dyn_$kind.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 1 ] || [ -e "$WORK/dyn_$kind$EXE" ] || [ "$(port_message "$WORK/dyn_$kind.log")" != "$expected" ]; then
+      set_why "compile_dynamic_$kind is not refused with the hosted sentence"
+      return 1
+    fi
+  done
+  return 0
+}
+
 # The clean compiler must pass every check a mutation below relies on, or a
 # failure under mutation would be caught for the wrong reason.
 clean_must_pass() {
@@ -814,6 +859,7 @@ clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_res
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
+clean_must_pass "declarations in a block are refused, those a body or an expansion holds are built" check_dynamic_declarations
 
 if [ "$baseline_ok" -eq 1 ]; then
 
@@ -1120,6 +1166,43 @@ mutate_compiler_source "a reopened method keeps its earlier definition" \
   '          l[i] = a_def' \
   '          l[i] = old' \
   -- check_compile_rc "$REPO/bench/fixtures/compile_resolve_order.iyi" 20
+
+# A declaration inside an expression is refused (hosted check_outside_exp); a type body, a list, a macro's expansion and a
+# constant's own assignment are not expressions around what they declare.
+TOP_LEVEL_SRC="$REPO/src/compiler/semantic/top_level.iyi"
+mutate_compiler_source "a declaration in a block, a branch or a value is accepted" \
+  "$TOP_LEVEL_SRC" \
+  '    raise("can'"'"'t #{op} dynamically") if @inside_exp > 0' \
+  '    nil' \
+  -- check_dynamic_declarations
+mutate_compiler_source "a macro's expansion is read inside the call that wrote it" \
+  "$TOP_LEVEL_SRC" \
+  $'    @inside_exp = @inside_exp - 1\n    expanded_ast.accept(self)\n    @inside_exp = @inside_exp + 1' \
+  $'    expanded_ast.accept(self)' \
+  -- check_dynamic_declarations
+mutate_compiler_source "a list of declarations is an expression around them" \
+  "$TOP_LEVEL_SRC" \
+  '    return false if node.is_a?(Expressions) || node.is_a?(LibDef)' \
+  '    return false if node.is_a?(LibDef)' \
+  -- check_dynamic_declarations
+mutate_compiler_source "a constant's assignment is an expression around the constant" \
+  "$TOP_LEVEL_SRC" \
+  $'      @inside_exp = @inside_exp - 1\n      check_outside_exp(node, "declare constant")\n      @inside_exp = @inside_exp + 1' \
+  $'      check_outside_exp(node, "declare constant")' \
+  -- check_dynamic_declarations
+mutate_compiler_source "an instance variable assigned in a type body's block is accepted" \
+  "$TOP_LEVEL_SRC" \
+  '    if node.target.is_a?(InstanceVar) && @inside_exp > 1' \
+  '    if false' \
+  -- check_dynamic_declarations
+
+# A class variable assigned in a block of a type body is no initializer (hosted ClassVarsInitializerVisitor reaches
+# statements, calls and macros, not blocks).
+mutate_compiler_source "a class variable assigned in a block of a type body is its initializer" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    if @outside_def && @initializer_nest == 0 && !@og.class_direct.includes?(target.name)' \
+  '    if false' \
+  -- check_dynamic_declarations
 
 mutate_compiler_source "missed import in resolver" \
   "$LOADER_SRC" \

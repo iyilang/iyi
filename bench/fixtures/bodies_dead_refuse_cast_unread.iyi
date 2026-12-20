@@ -1,0 +1,10 @@
+# The block's parameter is restricted, so hosted types the block although the callee never calls it: the cast of an
+# Int32 to a String is refused there.
+def foo(&block : Int32 -> Int32)
+  1
+end
+
+foo do |a|
+  a.as(String)
+  3
+end

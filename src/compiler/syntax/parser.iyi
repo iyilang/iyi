@@ -525,6 +525,13 @@ pub class Parser < Lexer
           atomic.args << arg
           atomic.end_location = arg.end_location
         else
+          # Hosted parser.cr 767-771: a constant is declared at the top level or in a type, not in a def, a fun, or the
+          # value of another constant.
+          if atomic.is_a?(Path) && (inside_def? || inside_fun? || @is_constant_assignment)
+            syntax_error("dynamic constant assignment. Constants can only be declared at the top level or inside other types.", location)
+          end
+          @is_constant_assignment = true if atomic.is_a?(Path)
+
           if atomic.is_a?(Var) && atomic.name == "self"
             syntax_error("can't change the value of self", location)
           end
@@ -571,6 +578,7 @@ pub class Parser < Lexer
                 parse_op_assign_no_control
               end
             end
+            @is_constant_assignment = false if atomic.is_a?(Path)
             push_var(atomic)
             atomic = Assign.new(atomic, atomic_value).at(location)
           end

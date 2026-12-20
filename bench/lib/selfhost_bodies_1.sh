@@ -502,9 +502,15 @@ dead_refusal_at_expected() {
   fi
   local name message fixture rc
   for name in after_yield after_call block captured output proc if else tail literal infer while while_cond recv_arg \
-    recv_call_arg generic_callee or or_right while_widen narrow_while narrow_while_widen; do
+    recv_call_arg generic_callee or or_right while_widen narrow_while narrow_while_widen cast_unread cast_yield cast_object \
+    yield_top ivar_top cvar_top; do
     case "$name" in
       generic_callee) message="undefined method 'nope2' for Int32" ;;
+      cast_unread | cast_yield) message="can't cast Int32 to String" ;;
+      cast_object) message="can't cast to Object yet" ;;
+      yield_top) message="can't use \`yield\` outside a method" ;;
+      ivar_top) message="can't use instance variables at the top level" ;;
+      cvar_top) message="can't use class variables at the top level" ;;
       output) message="expected block to return Int32, not String" ;;
       literal) message="undefined method 'nope' for Array(Int32)" ;;
       infer) message="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says" ;;
@@ -773,6 +779,34 @@ body_prove prove_mutation "what a narrowed-out block or the flow after it refuse
 body_prove prove_mutation "a captured block's body must fit its declared output" "$MAIN_VISITOR" \
   "                    unless expected.is_a?(VoidType) || return_fits?(bt, expected)" \
   "                    unless true" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a cast no filtering of the object by its target allows is refused where the cast is typed" "$MAIN_VISITOR" \
+  "    refuse_impossible_cast(node)" \
+  "    nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a cast of a local a loop assigns is not judged with the type before the loop's assignments" "$MAIN_VISITOR" \
+  "    message = nil if message && loop_assigned_object?(node)" \
+  "    nil" -- dead_untyped_literals_at_expected bodies_cast_loop_widened || status=1
+body_prove prove_mutation "a class variable assigned in a branch or block of a body keeps the last value it ran with" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'  def initializer_here? : Bool\n    @outside_def\n  end' \
+  $'  def initializer_here? : Bool\n    @outside_def && @initializer_nest == 0\n  end' -- dead_untyped_literals_at_expected bodies_cvar_nested_runs || status=1
+body_prove prove_mutation "a block is checked as the code that wrote it, not as the dead branch of the callee that yields it" "$MAIN_VISITOR" \
+  "      @inert_depth = owner.inert_depth" \
+  "      nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a cast to Object, Reference or Class is refused" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '  return "can'"'"'t cast to Object yet" if target == program.object_type' \
+  "  nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a yield outside any def is refused where it is typed" "$MAIN_VISITOR" \
+  '      return refuse(node, "can'"'"'t use `yield` outside a method")' \
+  "      return false" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "an instance variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
+  '      if target_type.is_a?(SemanticProgram)
+        return refuse(node, "can'"'"'t use instance variables at the top level")' \
+  '      if false
+        return refuse(node, "can'"'"'t use instance variables at the top level")' -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a class variable written in a def at the top level is refused where it is assigned" "$MAIN_VISITOR" \
+  '      if target_type.is_a?(SemanticProgram)
+        return refuse(node, "can'"'"'t use class variables at the top level")' \
+  '      if false
+        return refuse(node, "can'"'"'t use class variables at the top level")' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a proc literal a narrowed-out block writes still refuses what its body refused" "$MAIN_VISITOR" \
   "    inner.surface_dead_refusals(0) if @dead_depth > 0" \
   "    nil" -- dead_refusal_at_expected || status=1

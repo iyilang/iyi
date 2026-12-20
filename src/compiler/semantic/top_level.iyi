@@ -5,7 +5,7 @@ import compiler/foundation/errors::{refuse_port}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, Union, Var, Visibility, VisibilityModifier}
-import compiler/syntax/ast::{Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
+import compiler/syntax/ast::{Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar, UsingDecl}
 import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/transformer::{Transformer}
@@ -5831,6 +5831,9 @@ pub class TopLevelVisitor < Visitor
   property program : SemanticProgram
   property current_type : ModuleType
   property exp_nest : Int32
+  # Hosted `@exp_nest` (semantic_visitor.cr visit_any / nesting_exp?): how many expressions around the node being
+  # visited compute rather than declare. A declaration inside one is refused (check_outside_exp).
+  @inside_exp : Int32 = 0
   getter pending_ivars : Array(PendingIvar)
   @file : String?
   property unit : ModuleType? = nil
@@ -6011,6 +6014,7 @@ pub class TopLevelVisitor < Visitor
   # A `require "./x"` reads that file, relative to this one, as the hosted pass
   # does. A library name is not part of this unit and is refused.
   def visit(node : Require) : Bool
+    check_outside_exp(node, "require")
     name = node.string
     unless name.starts_with?(".")
       refuse_port("require \"#{name}\" names a library; a unit reaches its files with a relative require or an import")
@@ -6040,6 +6044,7 @@ pub class TopLevelVisitor < Visitor
   # `import a/b` reads `a/b.iyi` from the project root, then from IYI_PATH (the
   # order the hosted pass tries), and brings the listed types into this file.
   def visit(node : ImportDecl) : Bool
+    check_outside_exp(node, "import")
     written = node.path.join("/")
     if loc = node.location
       @program.file_imports[loc.filename] = @program.current_imports
@@ -6350,6 +6355,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : ClassDef) : Bool
+    check_outside_exp(node, "declare class")
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)
@@ -6634,6 +6640,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : ModuleDef) : Bool
+    check_outside_exp(node, "declare module")
     scope, name, existing = lookup_type_def(node, node.name)
 
     type : ModuleType
@@ -6699,6 +6706,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : TraitDef) : Bool
+    check_outside_exp(node, "declare trait")
     scope, name, existing = lookup_type_def(node, node.name)
 
     type : TraitType
@@ -6783,6 +6791,7 @@ pub class TopLevelVisitor < Visitor
   # without it, a generic target is refused. A second impl is refused before the body is
   # declared, and the answers to the trait's associated types are checked after it.
   def visit(node : ImplDef) : Bool
+    check_outside_exp(node, "declare impl")
     trait_type = @program.lookup_type_node(node.trait, @current_type)
     trait_label = impl_type_label(trait_type)
     unless trait_type.trait?
@@ -8152,9 +8161,33 @@ pub class TopLevelVisitor < Visitor
     base
   end
 
+  def visit_any(node : ASTNode) : Bool
+    @inside_exp = @inside_exp + 1 if nesting_exp?(node)
+    true
+  end
+
+  # Hosted nesting_exp? (semantic_visitor.cr 2048-2063): the declarations and the lists that hold them do not count.
+  def nesting_exp?(node : ASTNode) : Bool
+    return false if node.is_a?(Expressions) || node.is_a?(LibDef) || node.is_a?(CStructOrUnionDef) || node.is_a?(ClassDef)
+    return false if node.is_a?(ModuleDef) || node.is_a?(FunDef) || node.is_a?(Def) || node.is_a?(Macro) || node.is_a?(Alias)
+    return false if node.is_a?(Include) || node.is_a?(Extend) || node.is_a?(EnumDef) || node.is_a?(VisibilityModifier)
+    return false if node.is_a?(MacroFor) || node.is_a?(MacroIf) || node.is_a?(MacroExpression) || node.is_a?(TypeDeclaration)
+    return false if node.is_a?(Require) || node.is_a?(AnnotationDef) || node.is_a?(TraitDef) || node.is_a?(ImplDef)
+    return false if node.is_a?(ModuleHeader) || node.is_a?(ImportDecl) || node.is_a?(UsingDecl) || node.is_a?(AssocTypeDecl)
+    true
+  end
+
+  # Hosted check_outside_exp (semantic_visitor.cr 2077-2079): `def`, `class`, `include`, a constant and the other
+  # declarations are made where a file or a type body holds them, never in a block, a branch or a value.
+  def check_outside_exp(node : ASTNode, op : String) : Nil
+    raise("can't #{op} dynamically") if @inside_exp > 0
+    nil
+  end
+
   # Annotations stand only for the statement right after them (hosted semantic_visitor.cr end_visit_any): any other
   # statement drops them, except a list, an annotation, a Nop, a call a macro expanded, and macro code.
   def end_visit_any(node : ASTNode) : Nil
+    @inside_exp = @inside_exp - 1 if nesting_exp?(node)
     return if @pending_annotations.empty?
     return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)
     return if node.is_a?(MacroExpression) || node.is_a?(MacroIf) || node.is_a?(MacroFor)
@@ -8209,6 +8242,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : EnumDef) : Bool
+    check_outside_exp(node, "declare enum")
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)
@@ -8506,6 +8540,7 @@ pub class TopLevelVisitor < Visitor
   # Hosted visit(AnnotationDef): `annotation Tag` makes an annotation type in its scope; one already there
   # (a compiler annotation, a reopening) is kept.
   def visit(node : AnnotationDef) : Bool
+    check_outside_exp(node, "declare annotation")
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)
     if found = existing
@@ -8532,6 +8567,7 @@ pub class TopLevelVisitor < Visitor
   # A lib, like `lib LibC`. Its funs are recorded as LibFun records. The hosted pass also
   # reads the lib's `@[Link]` libraries and call convention here, which are not ported yet.
   def visit(node : LibDef) : Bool
+    check_outside_exp(node, "declare lib")
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)
@@ -8576,6 +8612,7 @@ pub class TopLevelVisitor < Visitor
   # Lib and global funs share the resolved signature read by call typing and
   # lowering. A global fun may also carry a body.
   def visit(node : FunDef) : Bool
+    check_outside_exp(node, "declare fun")
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     if node.body && !@current_type.is_a?(SemanticProgram)
@@ -8699,6 +8736,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Alias) : Bool
+    check_outside_exp(node, "declare alias")
     scope, name, existing = lookup_type_def(node, node.name)
 
     if ex = existing
@@ -8793,6 +8831,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Def) : Bool
+    check_outside_exp(node, "declare def")
     # iyi: an annotation before a def belongs to the def, not to a later class variable.
     @pending_annotations.each do |ann|
       primitive_body(node, ann) if ann.path.names.last == "Primitive"
@@ -8957,7 +8996,16 @@ pub class TopLevelVisitor < Visitor
     end
     declare_local(node.target)
     accept_nested(node.value) unless node.target.is_a?(Path)
+    # Hosted type_assign (top_level_visitor.cr 2606-2620): more than the assignment's own expression around an instance
+    # variable's write.
+    if node.target.is_a?(InstanceVar) && @inside_exp > 1
+      raise("can't use instance variables at the top level")
+    end
     if node.target.is_a?(Path)
+      # The assignment is its own expression; the constant is declared outside any other (top_level_visitor.cr 2559-2564).
+      @inside_exp = @inside_exp - 1
+      check_outside_exp(node, "declare constant")
+      @inside_exp = @inside_exp + 1
       path = node.target.as(Path)
       scope = lookup_type_def_scope(node, path)
       name = path.names.last
@@ -9029,6 +9077,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Include) : Bool
+    check_outside_exp(node, "include")
     type = @program.lookup_type_node(node.name, @current_type)
     if type.trait?
       raise("can't include #{type.full_name}, it's a trait. A type implements a trait by having an `impl #{type.full_name} for #{@current_type.full_name}`, which is what lets the orphan rule check it — see SPEC.md R-3")
@@ -9047,6 +9096,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Extend) : Bool
+    check_outside_exp(node, "extend")
     type = @program.lookup_type_node(node.name, @current_type)
     if type.trait?
       raise("can't extend #{type.full_name}, it's a trait. A type implements a trait by having an `impl #{type.full_name} for #{@current_type.full_name}`, which is what lets the orphan rule check it — see SPEC.md R-3")
@@ -9084,6 +9134,7 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Macro) : Bool
+    check_outside_exp(node, "declare macro")
     holder : ModuleType = @current_type
     # Hosted Program#add_macro (program.cr check_private): a `private macro` at the top level is its file's.
     if holder.is_a?(SemanticProgram) && node.visibility == Visibility::Private && (written = node.location)
@@ -9202,7 +9253,9 @@ pub class TopLevelVisitor < Visitor
       end
       tree = expanded.as(ASTNode)
       call.expanded = tree
+      @inside_exp = @inside_exp - 1
       tree.accept(self)
+      @inside_exp = @inside_exp + 1
       generated << tree
     end
     node.expanded = generated.size == 1 ? generated[0] : Expressions.new(generated)
@@ -9787,7 +9840,10 @@ pub class TopLevelVisitor < Visitor
       return Expressions.new([] of ASTNode)
     end
     node.expanded = expanded_ast
+    # Hosted expand_macro (semantic_visitor.cr:2134-2142) reads the expansion outside the call's own expression.
+    @inside_exp = @inside_exp - 1
     expanded_ast.accept(self)
+    @inside_exp = @inside_exp + 1
     expanded_ast
   end
 

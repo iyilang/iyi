@@ -439,6 +439,9 @@ pub class BlockOwner
   # How deep in branches a type filter narrowed out the block is written: the callee that yields it is typed
   # live, but the block's body stays in its writer's narrowed-out branch.
   getter dead_depth : Int32
+  # How deep in branches the cleanup never walks (a literal condition's dead branch) the block is written: its body
+  # is its writer's code, whatever branch of the callee yields it.
+  property inert_depth : Int32 = 0
   # iyi: the reach owner of the code the block is written in (MainVisitor#reach_owner): the block's reads and calls
   # are that code's, as hosted types a block with the visitor of the def it is written in.
   getter reach_owner : UInt64
@@ -3049,6 +3052,10 @@ pub class MainVisitor < TypeNodeHost
                     target_scope
                   end
     target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+    # A def written at the top level has no instance variables of its own (hosted lookup_instance_var: no scope).
+    if target_type.is_a?(SemanticProgram)
+      return refuse(node, "can't use instance variables at the top level")
+    end
     if target_type.is_a?(ModuleType)
       if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
@@ -3361,6 +3368,10 @@ pub class MainVisitor < TypeNodeHost
     target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
     # Hosted class_var_owner (types.cr:2386-2388): a generic instance's class variables are its generic type's.
     target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
+    # The class variables of a def written at the top level have no owner (hosted class_var_owner).
+    if target_type.is_a?(SemanticProgram)
+      return refuse(node, "can't use class variables at the top level")
+    end
     if target_type.is_a?(ModuleType)
       if cvar = target_type.as(ModuleType).lookup_class_var?(node.name)
         set_type(node, cvar.type)
@@ -3709,6 +3720,9 @@ pub class MainVisitor < TypeNodeHost
                       target_scope
                     end
       target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+      if target_type.is_a?(SemanticProgram)
+        return refuse(node, "can't use instance variables at the top level")
+      end
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
         # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
@@ -3769,6 +3783,9 @@ pub class MainVisitor < TypeNodeHost
                     end
       target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
       target_type = target_type.as(GenericInstanceType).generic_type if target_type.is_a?(GenericInstanceType)
+      if target_type.is_a?(SemanticProgram)
+        return refuse(node, "can't use class variables at the top level")
+      end
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
         if cvar = mod_type.lookup_class_var?(cvar_node.name)
@@ -5898,6 +5915,11 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Yield) : Bool
+    # Hosted main_visitor.cr visit(Yield): a yield outside any typed def (top-level code, a block or a proc literal
+    # written there) has no method to take its block from.
+    if @current_def.nil?
+      return refuse(node, "can't use `yield` outside a method")
+    end
     # Hosted main_visitor.cr visit(Yield): no yield inside a proc literal, captured block or defer.
     if reason = @fun_literal_context
       return refuse(node, reason)
@@ -6053,6 +6075,7 @@ pub class MainVisitor < TypeNodeHost
     old_next_types = @next_types
     old_return_types = @return_types
     old_def_node = @current_def
+    old_inert_depth = @inert_depth
     old_in_new = @current_in_new
     old_reach_owner = @reach_owner
     old_jump_proc = @jump_proc
@@ -6089,6 +6112,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       @current_def = owner.def_node
+      @inert_depth = owner.inert_depth
       @return_owner = owner.return_owner
       @current_in_new = owner.in_new
       @reach_owner = owner.reach_owner
@@ -6274,6 +6298,7 @@ pub class MainVisitor < TypeNodeHost
     @next_types = old_next_types
     @return_types = old_return_types
     @current_def = old_def_node
+    @inert_depth = old_inert_depth
     @current_in_new = old_in_new
     @reach_owner = old_reach_owner
     @jump_proc = old_jump_proc
@@ -9151,6 +9176,7 @@ pub class MainVisitor < TypeNodeHost
         writer_owner.literal_def = @literal_def
         writer_owner.literal_enclosing = @literal_enclosing
         writer_owner.with_scope = old_with_scope
+        writer_owner.inert_depth = @inert_depth
         @block_owners[blk] = writer_owner
       end
     end
@@ -13182,7 +13208,40 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Cast) : Bool
-    visit_cast(self, node)
+    result = visit_cast(self, node)
+    refuse_impossible_cast(node)
+    result
+  end
+
+  # Hosted cleanup_transformer.cr transform(Cast) (2597-2635): a cast to a pointer needs a pointer or a reference-like
+  # object, a cast of a pointer a pointer or reference-like target, and any other needs a type the object's filtered by
+  # the target to leave. The cleanup walks the code live code reaches, so a cast in a block the callee never invokes (a
+  # `&block : Int32 -> Int32` the body does not read) is refused as one in a body that runs.
+  def refuse_impossible_cast(node : Cast) : Nil
+    object_type = type_of?(node.obj)
+    return if object_type.nil?
+    to_type = type_of?(node.to)
+    return if to_type.nil?
+    return if TypeQueries.no_return?(object_type.as(Type))
+    object = object_type.as(Type)
+    target = to_type.as(Type)
+    possible = if TypeQueries.pointer?(target)
+                 TypeQueries.pointer?(object) || TypeQueries.reference_like?(object)
+               elsif TypeQueries.pointer?(object)
+                 TypeQueries.reference_like?(target)
+               else
+                 !type_node_system(@program).filter_by(object, target).nil?
+               end
+    return if possible
+    # Hosted runs the unsafe check before the cleanup: a pointer cast in a file that is not marked `@[Unsafe]` is refused
+    # there, with its own sentence (UnsafeCheck, after the bodies are typed).
+    # The unsafe check does not walk a `typeof`'s expressions.
+    if (TypeQueries.pointer?(target) || TypeQueries.pointer?(object)) && @typeof_nest == 0
+      written = node.location
+      return if written.nil? || !@program.unsafe_files.has_key?(written.as(Location).filename)
+    end
+    cleanup_refuse(node, "can't cast #{object.full_name} to #{target.full_name}")
+    nil
   end
 
   def visit(node : NilableCast) : Bool

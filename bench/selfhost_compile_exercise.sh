@@ -1079,8 +1079,8 @@ mutate_compiler_source "a module's unguessable variable is not looked for when t
 # An alias written as a generic argument (`include Typed(Count)`, `< AliasBase(Count)`) is the type it names.
 mutate_compiler_source "an alias is kept as the argument of a generic parent" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        args = node.type_vars.map { |arg| remove_alias_if_simple(lookup_type_node(arg, owner)) }' \
-  '        args = node.type_vars.map { |arg| lookup_type_node(arg, owner) }' \
+  '        args = node.type_vars.map { |arg| remove_alias_if_simple(parent_argument_type?(arg, owner, node, entry) || lookup_type_node(arg, parent_argument_scope(arg, owner, node))) }' \
+  '        args = node.type_vars.map { |arg| parent_argument_type?(arg, owner, node, entry) || lookup_type_node(arg, parent_argument_scope(arg, owner, node)) }' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
 
 # A require of a file being loaded loads nothing (hosted marks a file required before it parses it), so a require cycle, a

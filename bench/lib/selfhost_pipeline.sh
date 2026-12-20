@@ -6908,7 +6908,7 @@ fi
 # A require a macro writes in a body. Hosted refuses both fixtures (can't require inside type declarations; can't
 # require inside def). pipeline_require_again_impl requires r in an impl body and again at the top level: the port
 # parses the expansion as hosted does, inside a type (type_nest = 1, inline_macros.iyi expand_inline_macro), and its
-# parser refuses the require with hosted's sentence at the expansion's line and column; without that it read the
+# parser refuses the require with hosted's bare sentence; without that it read the
 # require, found r no place, and refused it by another sentence (the loader's, for a file whose code has none).
 # pipeline_require_in_def has the require in a def body: the port parses the expansion as the def's body, as hosted
 # does, and its parser refuses the require there with hosted's sentence at the expansion's line and column
@@ -6933,7 +6933,7 @@ require_body_mutation() {
   build_tool "$TOOL_SRC" "$WORK/req_tool" || return 2
   require_body_refusal "$WORK/req_tool$EXE" "$@"
 }
-REQ_IMPL_PATTERN="^iyi-compile-native: declarations: Syntax error in .*pipeline_require_again_impl\.iyi:2:5: can't require inside type declarations$"
+REQ_IMPL_PATTERN="^iyi-compile-native: declarations: can't require inside type declarations$"
 REQ_DEF_PATTERN="^iyi-compile-native: bodies: Syntax error in .*pipeline_require_in_def\.iyi:2:5: can't require inside def$"
 req_baseline=1
 for spec in "pipeline_require_again_impl|can't require inside type declarations|$REQ_IMPL_PATTERN" \

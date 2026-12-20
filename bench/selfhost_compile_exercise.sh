@@ -642,20 +642,20 @@ fi
 
 # 11. A file first required by a macro in a class or module body, and again at the top level. Hosted refuses the program
 # at the require (can't require inside type declarations: it reads a macro's expansion in a type with type_nest set), and
-# so does the port, with the same sentence at the expansion's own line and column. Not counted in the refusal summary.
+# so does the port, with the same bare sentence. Not counted in the refusal summary.
 require_again_refused() {
   local rc=0
   rm -f "$WORK/again_$1$EXE"
   port_compile "$WORK_NATIVE/again_$1$EXE" "$REPO_NATIVE/bench/fixtures/compile_require_again_$1_refused.iyi" > "$WORK/again_$1.log" 2>&1 || rc=$?
   [ "$rc" -ne 0 ] && [ ! -e "$WORK/again_$1$EXE" ] &&
-    grep -q "^iyi-compile-native: declarations: Syntax error in .*compile_require_again_$1_refused\.iyi:2:5: can't require inside type declarations$" "$WORK/again_$1.log"
+    grep -q "^iyi-compile-native: declarations: can't require inside type declarations$" "$WORK/again_$1.log"
 }
 require_macro_call_refused() {
   local rc=0
   rm -f "$WORK/macro_call_type$EXE"
   port_compile "$WORK_NATIVE/macro_call_type$EXE" "$REPO_NATIVE/bench/fixtures/require_macro_call_type_refused.iyi" > "$WORK/macro_call_type.log" 2>&1 || rc=$?
   [ "$rc" -ne 0 ] && [ ! -e "$WORK/macro_call_type$EXE" ] &&
-    grep -q "^iyi-compile-native: declarations: Syntax error in .*require_macro_call_type_refused\.iyi:1:3: can't require inside type declarations$" "$WORK/macro_call_type.log"
+    grep -q "^iyi-compile-native: declarations: can't require inside type declarations$" "$WORK/macro_call_type.log"
 }
 if require_macro_call_refused; then
   echo "  properly refused: a require a macro call writes in a class body, with hosted's sentence"

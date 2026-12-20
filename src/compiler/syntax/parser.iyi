@@ -3972,7 +3972,9 @@ pub class Parser < Lexer
   def parse_require : ASTNode
     location = @token.location
     if @type_nest > 0
-      syntax_error("can't require inside type declarations", @token.location)
+      # Hosted `raise "...", @token` (parser.cr parse_require) is printed as its bare sentence, with no `Syntax error in`
+      # location: a program refused for it says exactly that.
+      raise "can't require inside type declarations"
     end
     next_token_skip_space
     literal = parse_delimiter(want_skip_space: false)

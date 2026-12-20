@@ -1,0 +1,7 @@
+# R-3: a `.iyi` file does not declare under a prefix naming a type declared elsewhere. `Int32` is the compiler's own;
+# hosted refuses the declaration at its path (iyi_check_not_reopening, top_level_visitor.cr) where the port made a
+# module `Int32::Zed` of its own beside it.
+class Int32::Zed
+end
+
+puts 1

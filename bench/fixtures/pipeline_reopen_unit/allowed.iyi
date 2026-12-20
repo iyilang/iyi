@@ -1,0 +1,16 @@
+# Not refused, as hosted builds it: a `.cr` file may declare under any prefix (a qualified declaration is how Crystal
+# reopens), a private type of another file is no type here (it is in its own file's scope), and a `module array/extra`
+# header is the parser's own qualified declaration, not one the author wrote.
+require "./legacy.cr"
+require "./hidden.iyi"
+import array/extra::{Thing}
+
+class Hidden::Zed
+  def self.path : String
+    "#{self}"
+  end
+end
+
+puts Int32::Zed
+puts Hidden::Zed.path
+puts Thing

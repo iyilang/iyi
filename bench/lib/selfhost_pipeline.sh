@@ -8862,6 +8862,119 @@ else
   host_limited "selfhost_pipeline: pipeline_decl_path_prefix's run check needs a host that runs the programs it builds"
 fi
 
+echo "== 4o. R-3: a declaration under a prefix naming a type declared elsewhere"
+# Hosted iyi_check_not_reopening (top_level_visitor.cr 3190-3262): a `.iyi` file does not declare under a path whose
+# prefix names a type none of whose locations is this file, found as a type position finds it (the current type's
+# own types, its name, its ancestors, the file's imports, then each namespace around it; a generic's type variable ends
+# the search; later names in the type before them, not through a private one), and then from the program. A `.cr` file,
+# a declaration a macro wrote, a `module app/x` header, an alias this file declares, and a private type of another file
+# are not reopening. The port made a module of its own beside the type (`Int32::Zed`) and went on. Each mutation puts one
+# rule back to the old reading: the fixtures the rule refuses are built, or the ones it allows are refused.
+mkdir -p "$WORK/pipeline_reopen_unit"
+while IFS='|' read -r reopen_bad reopen_text; do
+  [ -n "$reopen_bad" ] || continue
+  if "$IYI" build -o "$WORK_NATIVE/$reopen_bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$reopen_bad.iyi" > "$WORK/$reopen_bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$reopen_text" "$WORK/$reopen_bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $reopen_bad with '$reopen_text'"
+    head -8 "$WORK/$reopen_bad.hosted"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$reopen_bad" "$reopen_text"; then
+    echo "  $reopen_bad refused by hosted and native: $reopen_text"
+  else
+    echo "  FAIL: the port did not refuse $reopen_bad with '$reopen_text'"
+    status=1
+  fi
+done <<'REOPEN_CHECKS'
+pipeline_reopen_std_broken|`Int32::Zed` already exists, and this file cannot add to it
+pipeline_reopen_nested_std_broken|`Array::Zed` already exists (declared in `
+pipeline_reopen_type_var_broken|`Array::Deep` already exists (declared in `
+pipeline_reopen_generic_arg_broken|`T::X` already exists, and this file cannot add to it
+pipeline_reopen_unit/imported_broken|`Base::Extra` already exists (declared in `
+pipeline_reopen_unit/ancestor_broken|`Slot::In` already exists (declared in `
+pipeline_reopen_unit/namespace_broken|`Slot::In` already exists (declared in `
+REOPEN_CHECKS
+reopen_text_std='`Int32::Zed` already exists, and this file cannot add to it'
+reopen_text_array='`Array::Deep` already exists (declared in `'
+reopen_text_slot='`Slot::In` already exists (declared in `'
+reopen_text_base='`Base::Extra` already exists (declared in `'
+reopen_text_nested='`Array::Zed` already exists (declared in `'
+reopen_text_arg='`T::X` already exists, and this file cannot add to it'
+# reopen_text_check FIXTURE TEXT: the mutant still refuses FIXTURE but not with TEXT (decisive, 1); with TEXT, 0.
+reopen_text_check() {
+  build_tool "$TOOL_SRC" "$WORK/after_typing_tool" || return 2
+  local rc=0
+  port_refuses_fixture "$WORK/after_typing_tool$EXE" "$1" "$2" || rc=$?
+  [ "$rc" -eq 2 ] && [ ! -e "$WORK/$1.refused$EXE" ] && grep -Fq 'already exists' "$WORK/$1.refused.log" && return 1
+  return "$rc"
+}
+# reopen_two_refusals_check FIXTURE TEXT FIXTURE TEXT: the mutant builds both fixtures (decisive, 1); otherwise what
+# port_refuses_fixture answered of the worse one.
+reopen_two_refusals_check() {
+  build_tool "$TOOL_SRC" "$WORK/after_typing_tool" || return 2
+  local first=0 second=0
+  port_refuses_fixture "$WORK/after_typing_tool$EXE" "$1" "$2" || first=$?
+  port_refuses_fixture "$WORK/after_typing_tool$EXE" "$3" "$4" || second=$?
+  [ "$first" -eq 1 ] && [ "$second" -eq 1 ] && return 1
+  [ "$first" -eq 2 ] || [ "$second" -eq 2 ] && return 2
+  return 0
+}
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for reopen_fixture in pipeline_reopen_allowed pipeline_reopen_unit/allowed; do
+    if closure_run_check "$WORK/tool$EXE" "$reopen_fixture"; then
+      echo "  $reopen_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$reopen_fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $reopen_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a .cr file's qualified declaration is checked" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return unless filename.ends_with?(".iyi")' '    return if false' -- \
+    closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
+  prove_mutation "a declaration a macro wrote is checked" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return if location.nil? || path.iyi_synthetic || location.macro_expansion' \
+    '    return if location.nil? || path.iyi_synthetic' -- \
+    closure_run_refusal_check pipeline_reopen_allowed || status=1
+  prove_mutation "a type this file declares is reopened by this file" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return if @program.declared_in_file?(existing, written_in)' '      return if false' -- \
+    closure_run_refusal_check pipeline_reopen_allowed || status=1
+  prove_mutation "an alias this file declares is the type it names" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    return if existing.nil?\n' $'    return if existing.nil?\n    existing = @program.remove_alias_if_simple(existing.as(Type))\n' -- \
+    closure_run_refusal_check pipeline_reopen_allowed || status=1
+  prove_mutation "a module header's qualified name is checked" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return if node.is_a?(ModuleDef) && node.as(ModuleDef).iyi_unit' '    return if false' -- \
+    closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
+  prove_mutation "a private type of another file is a type here" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      if i == 0 && item.private? && item.namespace.is_a?(SemanticProgram) && !declared_in_file?(item, written_in)' \
+    '      if false' -- \
+    closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
+else
+  host_limited "selfhost_pipeline: the run checks of R-3 need a host that runs the programs it builds"
+fi
+prove_mutation "a type without a location is not declared elsewhere" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return if existing.nil?' '    return if existing.nil? || existing.locations.nil?' -- \
+  after_typing_mutation_check pipeline_reopen_std_broken "$reopen_text_std" || status=1
+prove_mutation "the program is asked after the current type" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      found = @program.lookup_reopen_path(candidate, @current_type, written_in) || @program.lookup_reopen_path(candidate, @program, written_in)' \
+  '      found = @program.lookup_reopen_path(candidate, @current_type, written_in)' -- \
+  after_typing_mutation_check pipeline_reopen_type_var_broken "$reopen_text_array" || status=1
+prove_mutation "a generic's type variable ends the search" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        return nil if vars && vars.includes?(name)' '        nil' -- \
+  after_typing_mutation_check pipeline_reopen_type_var_broken "$reopen_text_array" || status=1
+prove_mutation "the namespaces around the type are searched" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return nil if outer.nil?' '      return nil if outer.nil? || curr.is_a?(ModuleType)' -- \
+  after_typing_mutation_check pipeline_reopen_unit/namespace_broken "$reopen_text_slot" || status=1
+prove_mutation "the ancestors of a type are searched" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if found = lookup_type_def_path_item(curr, name, own, true, holds_imports)' \
+  '      if found = ((curr.is_a?(NamedType) ? curr.as(NamedType).lookup_type(name) : nil) || (holds_imports ? imported_type?(name) : nil))' -- \
+  reopen_two_refusals_check pipeline_reopen_unit/ancestor_broken "$reopen_text_slot" pipeline_reopen_generic_arg_broken "$reopen_text_arg" || status=1
+prove_mutation "the names a file imports are searched" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      holds_imports = curr.is_a?(SemanticProgram) || (curr.is_a?(ModuleType) && curr.as(ModuleType).iyi_unit)' \
+  '      holds_imports = false' -- \
+  after_typing_mutation_check pipeline_reopen_unit/imported_broken "$reopen_text_base" || status=1
+prove_mutation "the refusal names the file that declares the type" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '}`)" unless first.macro_expansion' '}`)" unless true' -- \
+  reopen_text_check pipeline_reopen_nested_std_broken "$reopen_text_nested" || status=1
+
 echo
 if [ "$status" -eq 0 ]; then
   echo "== ALL CHECKS PASSED"

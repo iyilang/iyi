@@ -857,17 +857,13 @@ prove_mutation 'a spawn that reads a local under an untyped parent in a folded b
         return unless @untransformed' '      untyped("untyped call argument")
         return' -- check_site_mutation untyped_parent pooled m-untyped-parent "$cleanup" || exit 1
 prove_mutation 'the block of an untyped call in a folded branch is not walked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '    params.each { |name| @shadowed << name }
-    walk(body)' '    params.each { |name| @shadowed << name }
-    nil' -- \
-  check_boundary_mutation m-untyped-block untyped_parent_block || exit 1
+  '    walk(body)' '    nil' -- \
+  check_boundary_mutation m-untyped-block untyped_parent_block untyped_parent_block_param_closured || exit 1
 prove_mutation 'a spawn that reads a local in the block of an untyped call in a folded branch runs in parallel' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '    params.each { |name| @shadowed << name }
-    walk(body)' '    params.each { |name| @shadowed << name }
-    nil' -- check_site_mutation untyped_block pooled m-untyped-block-site "$cleanup" || exit 1
-prove_mutation 'the parameter of an untyped block in a folded branch is a capture' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '    return if @shadowed.includes?(node.name)' '    nil' -- \
-  check_boundary_mutation m-shadowed untyped_parent_block_param || exit 1
+  '    walk(body)' '    nil' -- check_site_mutation untyped_block pooled m-untyped-block-site "$cleanup" || exit 1
+prove_mutation 'the parameters of an untyped block in a folded branch are no names hosted meets' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    names.each { |name| variable(Var.new(name)) }' '    nil' -- \
+  check_boundary_mutation m-block-params untyped_parent_block_param_closured || exit 1
 prove_mutation 'a def a module file holds is a method of self'"'"'s type' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      return @self_type unless file_module' '      return @self_type' -- \
   check_boundary_mutation m-file-module owning_module_helper || exit 1

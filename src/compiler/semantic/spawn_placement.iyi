@@ -1550,8 +1550,6 @@ class SpawnWitnessWalk
   # Inside a branch hosted cleanup folded away and left untransformed: what it holds is kept as written.
   @untransformed : Bool = false
   @typeof_depth : Int32 = 0
-  # The parameters of a block or proc written in a folded branch that no one typed (no frame): locals of its own.
-  @shadowed : Array(String) = [] of String
 
   def initialize(@visitor : MainVisitor, @facts : ClosureFacts, @proc_frame : ClosureFrame, @in_def : Def?, @self_type : Type?)
     @frames = [@proc_frame] of ClosureFrame
@@ -1593,6 +1591,7 @@ class SpawnWitnessWalk
     if literal.is_a?(ProcLiteral)
       proc_def = literal.as(ProcLiteral).def
       if frame = @facts.frame?(proc_def)
+        declared_as_written(proc_def.args.map { |arg| arg.name }) unless @visitor.type_of?(proc_def.body)
         @frames << frame
         walk(proc_def.body)
         @frames.pop
@@ -1600,6 +1599,7 @@ class SpawnWitnessWalk
         walk_as_written(proc_def.body, proc_def.args.map { |arg| arg.name }, "missing proc frame")
       end
     elsif frame = @facts.frame?(block)
+      declared_as_written(block.args.map { |arg| arg.name }) unless @visitor.type_of?(block.body)
       @frames << frame
       walk(block.body)
       @frames.pop
@@ -1608,16 +1608,23 @@ class SpawnWitnessWalk
     end
   end
 
-  # A block or proc nobody typed, in a branch hosted left as written: its body is walked as written, with its parameters
-  # its own. Anywhere else a block with no frame is not known.
+  # A block or proc nobody typed, in a branch hosted left as written: its body is walked as written. Its parameters are
+  # no locals of its own to hosted's walk, which lists variables by name from the def's table and meets each parameter as
+  # a Var: one named like a closured local of the enclosing code is that local, used or not. Anywhere else a block with
+  # no frame is not known.
   def walk_as_written(body : ASTNode, params : Array(String), description : String) : Nil
     unless @untransformed
       unavailable(description)
       return
     end
-    params.each { |name| @shadowed << name }
+    declared_as_written(params)
     walk(body)
-    params.size.times { @shadowed.pop }
+  end
+
+  # The parameters hosted's walks meet as Vars when the block's body was never typed (see walk_as_written).
+  def declared_as_written(names : Array(String)) : Nil
+    return unless @untransformed
+    names.each { |name| variable(Var.new(name)) }
   end
 
   # Hosted trusted_share_block? (cleanup_transformer.cr:1732): *name* is the block parameter of the `@[Share]` def being
@@ -1633,7 +1640,6 @@ class SpawnWitnessWalk
     return if node.name == "self"
     return unless @proc_frame.closure
     return if trusted_argument?(node.name)
-    return if @shadowed.includes?(node.name)
     @frames.each do |frame|
       return if frame.local?(node.name)
     end
@@ -1877,6 +1883,7 @@ class SpawnWitnessWalk
     elsif node.is_a?(ProcLiteral)
       proc_def = node.as(ProcLiteral).def
       if frame = @facts.frame?(proc_def)
+        declared_as_written(proc_def.args.map { |arg| arg.name }) unless @visitor.type_of?(proc_def.body)
         @frames << frame
         walk(proc_def.body)
         @frames.pop

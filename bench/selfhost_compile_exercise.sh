@@ -568,6 +568,20 @@ require_again_refused() {
   [ "$rc" -ne 0 ] && [ ! -e "$WORK/again_$1$EXE" ] &&
     grep -q "^iyi-compile-native: declarations: Syntax error in .*compile_require_again_$1_refused\.iyi:2:5: can't require inside type declarations$" "$WORK/again_$1.log"
 }
+require_macro_call_refused() {
+  local rc=0
+  rm -f "$WORK/macro_call_type$EXE"
+  port_compile "$WORK_NATIVE/macro_call_type$EXE" "$REPO_NATIVE/bench/fixtures/require_macro_call_type_refused.iyi" > "$WORK/macro_call_type.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$WORK/macro_call_type$EXE" ] &&
+    grep -q "^iyi-compile-native: declarations: Syntax error in .*require_macro_call_type_refused\.iyi:1:3: can't require inside type declarations$" "$WORK/macro_call_type.log"
+}
+if require_macro_call_refused; then
+  echo "  properly refused: a require a macro call writes in a class body, with hosted's sentence"
+else
+  echo "  FAIL: a require a macro call writes in a class body was not refused with hosted's sentence"
+  cat "$WORK/macro_call_type.log"
+  status=1
+fi
 for body in class module; do
   if require_again_refused "$body"; then
     echo "  properly refused: a file first required in a $body body and again at the top level, with hosted's sentence"
@@ -1177,9 +1191,27 @@ check_require_again_refused() {
 }
 mutate_compiler_source "a require a macro writes in a type is read as one at the top level" \
   "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  '  parser.type_nest = 1 unless scope_name == "<Program>"' \
+  '  parser.type_nest = 1 if in_type' \
   '  nil' \
   -- check_require_again_refused
+
+# A macro call written in a class body, whose macro writes a require, is refused with hosted's sentence
+# (require_macro_call_type_refused): without type_nest on the call's expansion the port reads the require, finds r no place
+# and refuses it by another sentence.
+check_require_macro_call_refused() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  require_macro_call_refused && { set_why "require_macro_call_type_refused is still refused with hosted's sentence"; return 0; }
+  set_why "require_macro_call_type_refused is not refused with hosted's sentence"
+  return 1
+}
+mutate_compiler_source "a require a macro call writes in a type is read as one at the top level" \
+  "$REPO/src/compiler/macros/engine.iyi" \
+  '    parser.type_nest = 1 if inside_type' \
+  '    nil' \
+  -- check_require_macro_call_refused
 
 # A macro call is read inside a type by where the call is written, not by the type its macro is written in
 # (compile_require_macro_scope prints arZ): keyed on the macro's own type, `Mo.rq` at the top level is refused as a require

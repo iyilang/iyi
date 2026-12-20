@@ -6444,7 +6444,7 @@ for spec in "pipeline_require_again_impl|can't require inside type declarations|
 done
 if [ "$req_baseline" -eq 1 ]; then
   prove_mutation "a require a macro writes in a type is read as one at the top level" "$REPO/src/compiler/semantic/inline_macros.iyi" \
-    '  parser.type_nest = 1 unless scope_name == "<Program>"' '  nil' \
+    '  parser.type_nest = 1 if in_type' '  nil' \
     -- require_body_mutation pipeline_require_again_impl "$REQ_IMPL_PATTERN" || status=1
   prove_mutation "a require a macro writes in a def body is placed" "$REPO/src/compiler/semantic/inline_macros.iyi" \
     '  parser.def_nest = 1 if in_def' '  nil' \

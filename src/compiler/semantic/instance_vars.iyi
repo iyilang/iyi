@@ -8,7 +8,7 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody}
 import compiler/semantic/top_level::{InstanceVarInitializer, MetaclassType, PendingIvar, UnionType}
 import compiler/semantic/call_error::{CallError}
-import compiler/syntax/ast::{VisibilityModifier}
+import compiler/syntax/ast::{VisibilityModifier, Alias, EnumDef, Extend, Include, LibDef, Require}
 import compiler/semantic/type_nodes::{type_node_system}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/match::{CallSignature, Match}
@@ -96,6 +96,9 @@ class GuessVisitor < Visitor
   @program : SemanticProgram
   @og : OwnerGuesses
   @outside_def : Bool
+  # How many nodes the class body passes through on the way to the statement being visited that hosted's class
+  # variable initializer pass does not (initializer_path?).
+  @initializer_nest : Int32 = 0
   @initialize_info : InitializeInfo?
   @args : Hash(String, ASTNode?)
   @class_method : Bool
@@ -108,6 +111,27 @@ class GuessVisitor < Visitor
     @initialize_info = nil
     @class_method = false
     @args = Hash(String, ASTNode?).new
+  end
+
+  # Hosted ClassVarsInitializerVisitor#visit_any (class_vars_initializer_visitor.cr): a class variable's initializer is
+  # an assignment the class body reaches through its statements, its calls and its macros: one in a block, a branch,
+  # a loop or the value of another assignment is no initializer.
+  def visit_any(node : ASTNode) : Bool
+    @initializer_nest = @initializer_nest + 1 unless initializer_path?(node)
+    true
+  end
+
+  def end_visit_any(node : ASTNode) : Nil
+    @initializer_nest = @initializer_nest - 1 unless initializer_path?(node)
+  end
+
+  def initializer_path?(node : ASTNode) : Bool
+    return node.as(Assign).target.is_a?(ClassVar) if node.is_a?(Assign)
+    return node.as(TypeDeclaration).var.is_a?(ClassVar) if node.is_a?(TypeDeclaration)
+    node.is_a?(Expressions) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(EnumDef) || node.is_a?(Alias) ||
+      node.is_a?(Include) || node.is_a?(Extend) || node.is_a?(LibDef) || node.is_a?(Def) || node.is_a?(Macro) ||
+      node.is_a?(Call) || node.is_a?(Require) || node.is_a?(MacroExpression) || node.is_a?(MacroIf) ||
+      node.is_a?(MacroFor) || node.is_a?(VisibilityModifier)
   end
 
   # A nested class or module has a body of its own, which the pass visits as its
@@ -233,6 +257,10 @@ class GuessVisitor < Visitor
     false
   end
 
+  def initializer_here? : Bool
+    @outside_def && @initializer_nest == 0
+  end
+
   # Hosted type_guess_visitor.cr:296-307 records only guesses for class
   # variables that have no written declaration. Multiple guesses are merged.
   # The initializer is the last class-body value, guessed or not: hosted
@@ -246,14 +274,14 @@ class GuessVisitor < Visitor
       end
       if existing = @og.class_guesses[target.name]?
         existing.var_type = @program.type_merge(existing.type, type)
-        existing.initializer = value if @outside_def
+        existing.initializer = value if initializer_here?
       else
-        initializer = @outside_def ? value : nil
+        initializer = initializer_here? ? value : nil
         var = MetaTypeVar.new(target.name, type, initializer, target.location)
         var.owner = @og.owner
         @og.class_guesses[target.name] = var
       end
-    elsif @outside_def && (unguessed = @og.class_guesses[target.name]?)
+    elsif initializer_here? && (unguessed = @og.class_guesses[target.name]?)
       unguessed.initializer = value
     elsif hosted_guess_nil?(value, [] of UInt64)
       @og.class_unguessed << target.name unless @og.class_unguessed.includes?(target.name)

@@ -4148,6 +4148,9 @@ pub class SemanticProgram < NonGenericModuleType
   # Program#iyi_import_root (the entry's directory). A driver sets it; nil leaves the
   # project root and IYI_PATH.
   property entry_dir : String?
+  # The file each `import`'s module path named in the loader's resolution, by that path (Loader#import_files), under the
+  # name the loader loaded it by. Empty for a program the loader did not read; import_file then looks for the file.
+  property import_files : Hash(String, String)
   # Whether a refusal the pass can carry on past (an impl of an unresolved target) is
   # skipped instead of raised. The typed dump of a whole program sets it.
   property total_mode : Bool
@@ -4939,6 +4942,7 @@ pub class SemanticProgram < NonGenericModuleType
     @current_import_defs = Hash(String, Array(Def)).new
     @project_root = nil
     @entry_dir = nil
+    @import_files = Hash(String, String).new
     @total_mode = false
     @normalizer = NormalizerProgram.new(false)
     @carried_refusals = [] of String
@@ -6839,6 +6843,14 @@ pub class TopLevelVisitor < Visitor
   # path ends with that header), then IYI_PATH. A `.cr` file found at a root is Crystal's
   # library, which this pass does not read, so it is refused by name.
   def import_file(written : String) : String?
+    # The loader resolved this path already, as hosted does once for the whole program: the file it names is one file
+    # under the name it was first loaded by, however the roots spell it.
+    if resolved = @program.import_files[written]?
+      if resolved.ends_with?(".cr")
+        refuse_port("`#{written}` is Crystal's library (#{resolved}), which this pass does not read")
+      end
+      return normalize_path(resolved)
+    end
     roots = [] of String
     if dir = @program.entry_dir
       roots << dir

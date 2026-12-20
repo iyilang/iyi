@@ -350,6 +350,14 @@ INIT_REQUIRE_DIR="$REPO/bench/fixtures/compile_init_require"
 # is no UInt64, so 0.
 INIT_SPELLING_DIR="$REPO/bench/fixtures/compile_init_spelling"
 INIT_SPELLING_PATH="lib${path_separator}$REPO_NATIVE/src"
+# compile_path_abs is built with IYI_PATH naming two roots absolute, one inside the other (lib and lib/pkg): its file
+# lib/pkg/z.iyi, reached through the entry's directory and through both roots, is one file to hosted and is declared once.
+# compile_header_cwd's entry names its project root in its header (`module app/main` in src/app/main.iyi): the imports
+# are found from the directory above, from its own directory and from a sibling, whichever way the entry is written.
+INIT_ABS_DIR="$REPO/bench/fixtures/compile_path_abs"
+INIT_ABS_NATIVE="$REPO_NATIVE/bench/fixtures/compile_path_abs"
+INIT_ABS_PATH="$INIT_ABS_NATIVE/lib${path_separator}$INIT_ABS_NATIVE/lib/pkg${path_separator}$REPO_NATIVE/src"
+HEADER_CWD_DIR="$REPO/bench/fixtures/compile_header_cwd"
 # init_rank_build TAG CWD ENTRY [IYI_PATH]: the shipped build (to $WORK/cr_TAG) and the pure compiler's (to $WORK/iyi_TAG).
 # 0 when the shipped build ran, 1 otherwise.
 init_rank_shipped() {
@@ -390,7 +398,11 @@ check_init_rank_run() {
   init_rank_port init_rank "$INIT_RANK_DIR" main.iyi && init_rank_port init_rank_root "$REPO" "$INIT_RANK_ROOT_DIR/main.iyi" "$INIT_RANK_ROOT_PATH" \
     && init_rank_port init_require "$REPO" "$INIT_REQUIRE_DIR/main.iyi" \
     && init_rank_port init_spelling "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" " +1" \
-    && init_rank_port init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617
+    && init_rank_port init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617 \
+    && init_rank_port path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
+    && init_rank_port header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
+    && init_rank_port header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
+    && init_rank_port header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi
 }
 if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && init_rank_shipped init_rank_root "$REPO" "$INIT_RANK_ROOT_DIR/main.iyi" "$INIT_RANK_ROOT_PATH" \
@@ -400,8 +412,14 @@ if init_rank_shipped init_rank "$INIT_RANK_DIR" main.iyi \
    && init_rank_shipped init_seed_wrap "$INIT_SPELLING_DIR" main.iyi "$INIT_SPELLING_PATH" 18446744073709551617 \
    && [ "$(cat "$WORK/out_cr_init_require.txt")" = eaZ ] \
    && [ "$(cat "$WORK/out_cr_init_spelling.txt")" = UZYVE ] && [ "$(cat "$WORK/out_cr_init_seed_wrap.txt")" = ZUYVE ] \
+   && init_rank_shipped path_abs "$INIT_ABS_DIR" main.iyi "$INIT_ABS_PATH" 1 \
+   && init_rank_shipped header_cwd_up "$HEADER_CWD_DIR/src" app/main.iyi \
+   && init_rank_shipped header_cwd_in "$HEADER_CWD_DIR/src/app" main.iyi \
+   && init_rank_shipped header_cwd_dots "$HEADER_CWD_DIR/src/sub" ../app/main.iyi \
+   && [ "$(cat "$WORK/out_cr_path_abs.txt")" = ZUYE ] \
+   && [ "$(cat "$WORK/out_cr_header_cwd_up.txt")" = UQE ] && [ "$(cat "$WORK/out_cr_header_cwd_in.txt")" = UQE ] && [ "$(cat "$WORK/out_cr_header_cwd_dots.txt")" = UQE ] \
    && check_init_rank_run; then
-  echo "  compile_init_rank, compile_init_rank_root, compile_init_require, compile_init_spelling: identical stdout ($(cat "$WORK/out_cr_init_rank.txt"), $(cat "$WORK/out_cr_init_rank_root.txt"), $(cat "$WORK/out_cr_init_require.txt"), $(cat "$WORK/out_cr_init_spelling.txt"), $(cat "$WORK/out_cr_init_seed_wrap.txt"))"
+  echo "  compile_init_rank, compile_init_rank_root, compile_init_require, compile_init_spelling, compile_path_abs, compile_header_cwd: identical stdout ($(cat "$WORK/out_cr_path_abs.txt"), $(cat "$WORK/out_cr_header_cwd_in.txt"), $(cat "$WORK/out_cr_init_rank.txt"), $(cat "$WORK/out_cr_init_rank_root.txt"), $(cat "$WORK/out_cr_init_require.txt"), $(cat "$WORK/out_cr_init_spelling.txt"), $(cat "$WORK/out_cr_init_seed_wrap.txt"))"
 else
   echo "  FAIL: the initialiser order diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_init_rank.log" "$WORK/cr_init_rank_root.log" 2>/dev/null
@@ -1208,6 +1226,22 @@ mutate_compiler_source "a seed above the UInt64 range wraps" \
   "$LOADER_SRC" \
   '      return 0_u64 if seed > (0xffffffffffffffff_u64 - digit) // 10_u64' \
   '      return 0_u64 if false' \
+  -- check_init_rank
+
+# One file reached through roots that spell it differently is one file (compile_path_abs): the declarations pass reads the
+# file each import named from the loader, and looking again finds it by the root's own spelling, a second file, whose
+# constant CZ is then declared twice.
+mutate_compiler_source "the declarations pass looks an import up again" \
+  "$LOADER_SRC" \
+  '          @import_files[mod_path] = clean_res unless @import_files.has_key?(mod_path)' \
+  '          nil' \
+  -- check_init_rank
+# An entry's header names its root from the entry's path made absolute too (compile_header_cwd): `app/main.iyi` run from
+# `src` ends with no `/app/main.iyi` as written.
+mutate_compiler_source "an entry's header root is asked of the path as written only" \
+  "$LOADER_SRC" \
+  '      expanded = Loader.collapse(Loader.absolute(written, working_dir))' \
+  '      expanded = written' \
   -- check_init_rank
 
 # A glob asks the file system for its directory as written (compile_require_glob_dotdot): collapsing it first builds the

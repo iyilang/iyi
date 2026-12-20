@@ -121,6 +121,36 @@ end
 class AliasKid < AliasBase(Count)
 end
 
+# A parameter named differently at each level of a chain of modules, and a concrete argument in the middle of one: hosted
+# reads the default's `T` as each level's argument, however deep.
+module DeepA(T)
+  @size_deep : Int32 = sizeof(T)
+
+  def size_deep
+    @size_deep &+ 0
+  end
+end
+
+module DeepB(U)
+  include DeepA(U)
+end
+
+module DeepC(V)
+  include DeepB(V)
+end
+
+module DeepFixed(W)
+  include DeepB(Int64)
+end
+
+class DeepK(X)
+  include DeepC(X)
+end
+
+class DeepConstant(Y)
+  include DeepFixed(Y)
+end
+
 class WithDefaults
   include Defaults(Int32)
 end
@@ -254,6 +284,9 @@ out(collide.size_a)
 out(collide.size_b)
 out(WithAlias.new(6).value)
 out(AliasKid.new(7).value)
+out(DeepK(Int64).new.size_deep)
+out(DeepK(Bool).new.size_deep)
+out(DeepConstant(Bool).new.size_deep)
 wrapped = Wrapped.new
 out(wrapped.a)
 out(wrapped.b)

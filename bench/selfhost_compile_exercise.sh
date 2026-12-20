@@ -424,6 +424,7 @@ refusal_parity "implicit raise with no runtime" bench/fixtures/compile_implicit_
 refusal_parity "rescue" bench/fixtures/compile_rescue_refused.iyi
 # 8. An instance variable that no declaration names and no typed assignment gives a type to.
 refusal_parity "untyped instance variable store" bench/fixtures/compile_ivar_untyped_refused.iyi --prelude=empty
+refusal_parity "a variable of an included generic module no guess gives a type" bench/fixtures/compile_generic_guess_refused.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -691,6 +692,9 @@ check_refusal() {
       site='cg_raise\.iyi:7:'
       expected='iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic'
       ;;
+    compile_generic_guess_refused.iyi)
+      expected="can't infer the type of instance variable '@value' of GuessIncluder"
+      ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
@@ -777,6 +781,7 @@ clean_must_pass "a class that includes generic modules runs their initialize and
 clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi"
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
+clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
 
 if [ "$baseline_ok" -eq 1 ]; then
@@ -890,6 +895,29 @@ mutate_compiler_source "a module's default reads its own include's argument, not
   '            inner.initializer_type_vars = names' \
   '            inner.initializer_type_vars = binding.type_vars' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+# A bare parameter of an argument list is solved in the level below it, however deep the chain (DeepK: the parameters
+# are X, V, U, T), and a concrete argument is kept (DeepConstant).
+mutate_compiler_source "a bare parameter of an ancestor's argument is not solved in the level below" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          solved = env[bound.as(TypeParameterType).name]?' \
+  '          solved = nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+mutate_compiler_source "a concrete argument of an ancestor is read raw" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        elsif !TypeQueries.unbound?(bound)
+          solved = bound' \
+  '        elsif false
+          solved = bound' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+# A module whose guess is none leaves the including class without the variable.
+mutate_compiler_source "a module's unguessable variable is not looked for when the includer reads it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return true if uninferable_ivar?(parent, name, seen)' \
+  '      next if uninferable_ivar?(parent, name, seen)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
 
 # An alias written as a generic argument (`include Typed(Count)`, `< AliasBase(Count)`) is the type it names.
 mutate_compiler_source "an alias is kept as the argument of a generic parent" \

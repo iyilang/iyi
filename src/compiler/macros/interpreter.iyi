@@ -281,7 +281,7 @@ pub class MacroInterpreter
     tuple = receiver.is_a?(TupleLiteral)
     elements = tuple ? receiver.as(TupleLiteral).elements : receiver.as(ArrayLiteral).elements
     # Hosted binds the block parameter with define_var and leaves the last element bound after the call.
-    keys = collection_block(elements, block.as(Block), "map", false, true).as(ArrayLiteral).elements
+    keys = collection_block(elements, block.as(Block), "map", false).as(ArrayLiteral).elements
     return Nop.new if halted?
     order = [] of Int32
     elements.size.times { |index| order << index }
@@ -467,24 +467,17 @@ pub class MacroInterpreter
       end
       val = eval_block_body(block.body)
       if MacroMethods.truthy?(val)
-        if arg_name != ""
-          @vars.delete(arg_name)
-        end
         return elem
       end
       i = i + 1
-    end
-    if arg_name != ""
-      @vars.delete(arg_name)
     end
     NilLiteral.new
   end
 
   # Higher-order methods must evaluate the block in this interpreter's scope.
-  # *keep* leaves the block parameter bound to the last element, as hosted's define_var does.
-  def collection_block(elements : Array(ASTNode), block : Block, method : String, tuple : Bool, keep : Bool = false) : ASTNode
+  # The block parameter stays bound to the last element it saw, as hosted's define_var leaves it.
+  def collection_block(elements : Array(ASTNode), block : Block, method : String, tuple : Bool) : ASTNode
     name = block.args.empty? ? "" : block.args[0].name
-    previous = name == "" ? nil : @vars[name]?
     results = [] of ASTNode
     any = false
     i = 0
@@ -496,17 +489,13 @@ pub class MacroInterpreter
           any = true
           break
         end
+      elsif method == "select" || method == "reject"
+        # Hosted filter (methods.cr:3893-3905): the elements whose block value is truthy (select) or not (reject).
+        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")
       else
         results << value
       end
       i = i + 1
-    end
-    unless name == "" || keep
-      if old = previous
-        @vars[name] = old
-      else
-        @vars.delete(name)
-      end
     end
     return BoolLiteral.new(any) if method == "any?"
     return TupleLiteral.new(results) if tuple
@@ -1303,7 +1292,7 @@ pub class MacroInterpreter
         end_walk(receiver)
         return found
       end
-      if (cl.name == "map" || cl.name == "any?") && cl.args.empty? && cl.named_args.nil?
+      if (cl.name == "map" || cl.name == "any?" || cl.name == "select" || cl.name == "reject") && cl.args.empty? && cl.named_args.nil?
         if block = cl.block
           if receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral) || (cl.name == "map" && receiver.is_a?(RangeLiteral))
             begin_walk(receiver)

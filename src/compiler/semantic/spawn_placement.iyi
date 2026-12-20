@@ -1,6 +1,6 @@
 module compiler/semantic/spawn_placement
 
-import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
@@ -1430,6 +1430,10 @@ class SpawnWitnessWalk
       if named = generic.named_args
         named.each { |arg| walk(arg.value) }
       end
+    elsif node.is_a?(Union)
+      # A union type written in the block (`{} of Int32 | String => Bool` expands to `Hash(Int32 | String, Bool)`): the
+      # types it joins, as a generic's arguments are.
+      node.as(Union).types.each { |member| walk(member) }
     elsif node.is_a?(TypeOf)
       # `typeof(...)` written in the block, or in a literal's expansion (`{k => v}` is `Hash(typeof(k), typeof(v))`):
       # hosted's walks meet the constants, calls and instance variables inside it; a local named only there is no capture.

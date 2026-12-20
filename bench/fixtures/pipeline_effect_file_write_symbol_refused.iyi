@@ -1,0 +1,7 @@
+# The operation of `file_write` is a Symbol literal (validated before it asks where the def is).
+@[Effect(:file_write, "create")]
+def clock_now : Int32
+  1
+end
+
+puts clock_now

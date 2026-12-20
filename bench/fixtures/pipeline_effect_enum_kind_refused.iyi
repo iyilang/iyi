@@ -1,0 +1,8 @@
+# `@[Effect(:nope)]` on an enum names no kind: hosted validates the annotation before it says where `@[Effect]` is
+# permitted, so it refuses the kind, not the enum, and so does the port.
+@[Effect(:nope)]
+enum Marked
+  One
+end
+
+puts 1

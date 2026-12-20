@@ -15,7 +15,7 @@ import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/interpreter::{MacroFailure}
 import compiler/macros/ast::{TypeNode}
 import compiler/macros/methods::{MacroMethods}
-import compiler/macros/type_facts::{MacroAncestorFact, MacroTypeFacts}
+import compiler/macros/type_facts::{MacroAncestorFact, MacroMemberNode, MacroTypeFacts}
 import compiler/syntax/ast::{AnnotationDef, ArrayLiteral, NamedTupleLiteral, NilLiteral}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_hook_body, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/normalizer::{HookNodes, NormalizerProgram}
@@ -7113,12 +7113,15 @@ pub class TopLevelVisitor < Visitor
       unless kind.is_a?(AnnotationType)
         raise("#{ann.path} is not an annotation, it's a #{kind.type_desc}")
       end
-      refuse_effect_annotation if !effect_allowed && kind.object_id == @program.types["Effect"].object_id
+      refuse_effect_annotation(ann) if !effect_allowed && kind.object_id == @program.types["Effect"].object_id
     end
     nil
   end
 
-  def refuse_effect_annotation : Nil
+  # Hosted validates the annotation (Effects.validate_annotation) before it says where `@[Effect]` is permitted, so a
+  # malformed one on a class, struct, enum, module, constant or alias is refused as that.
+  def refuse_effect_annotation(ann : Annotation) : Nil
+    validate_effect_annotation(ann)
     raise("@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)")
   end
 
@@ -7128,7 +7131,7 @@ pub class TopLevelVisitor < Visitor
       unless annotation_type.is_a?(AnnotationType)
         raise("#{ann.path} is not an annotation")
       end
-      refuse_effect_annotation if annotation_type.object_id == @program.types["Effect"].object_id
+      refuse_effect_annotation(ann) if annotation_type.object_id == @program.types["Effect"].object_id
       type.add_annotation(annotation_type.as(AnnotationType), ann)
       if annotation_type.object_id == @program.types["Share"].object_id
         # A claim, kept for a module that says it handles what the compiler does not check
@@ -9369,6 +9372,15 @@ pub class TopLevelVisitor < Visitor
       end
       if annotation_type = @program.lookup_type_path?(ann.path, @current_type)
         node.raises = true if annotation_type.object_id == @program.types["Raises"].object_id
+        if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Effect"].object_id
+          # Hosted process_annotations validates the annotation (Effects.validate_annotation) before the def's own check
+          # (top_level_visitor.cr:1721-1723), so a malformed one is refused as that, in a user file too.
+          validate_effect_annotation(ann)
+          location = node.location
+          unless location && runtime_library_file?(location.filename)
+            raise("@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)")
+          end
+        end
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Share"].object_id
           node.share_annotated = true
         end
@@ -9473,8 +9485,7 @@ pub class TopLevelVisitor < Visitor
     # so a later `def self.new` finds it through `previous_def`. Its body is filled
     # by define_new_methods once the file is declared (see finish).
     if node.name == "initialize" && node.receiver.nil?
-      new_def = Def.new("new", node.args.map { |a| a.clone.as(Arg) }, Nop.new)
-      new_def.location = node.location
+      new_def = Def.new("new", node.args.map { |a| a.clone.as(Arg) }, Nop.new).at(node)
       new_def.splat_index = node.splat_index
       new_def.double_splat = node.double_splat
       # Hosted new.cr 144-148: only a captured block is forwarded, as captured (see new.iyi); the `new` of an
@@ -9866,6 +9877,120 @@ pub class TopLevelVisitor < Visitor
     Loader.collapse(Loader.absolute(filename, hosted_working_dir))
   end
 
+  # Hosted Effects.in_runtime_library_file? (effects.cr:41-113), which `@[Effect]` on a def asks of the file the def is written in
+  # (a macro's def, of the file that called it): whether *filename* belongs to the runtime library, by the first of these
+  # that holds:
+  # 1. it is under the prelude's directory (`iyi_prelude_dir`);
+  # 2. it is under `std/` beside that directory;
+  # 3. it is under a `/std/` that has `iyi/prelude.iyi` beside it;
+  # 4. it is under a `/iyi/` that has `iyi/prelude.iyi` beside it;
+  # 4b. it is `<IYI_PATH entry>/std/x.iyi` where a toolchain (the prelude's, or an IYI_PATH entry with `iyi/prelude.iyi`) has a
+  #     `std/x.iyi` of its own: an overlay of a runtime module;
+  # 5. (hosted) a `.iyimod` artifact of a std module: the port reads no artifact, so no file reaches it.
+  # The file is hosted's expanded filename (File.expand_path: relative to the working directory, `..` taken out, symlinks
+  # kept), spelled with `/`.
+  def runtime_library_file?(filename : String) : Bool
+    posix = TopLevelVisitor.posix_spelling(TopLevelVisitor.expanded_source(filename))
+    prelude_dir = @program.iyi_prelude_dir
+    if dir = prelude_dir
+      return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(dir)}/")
+      return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(Loader.dirname(dir))}/std/")
+    end
+    if std_at = TopLevelVisitor.last_index_of_text(posix, "/std/")
+      return true if File.file?("#{posix[0, std_at]}/iyi/prelude.iyi")
+    end
+    if iyi_at = TopLevelVisitor.last_index_of_text(posix, "/iyi/")
+      return true if File.file?("#{posix[0, iyi_at]}/iyi/prelude.iyi")
+    end
+    if overlay_at = TopLevelVisitor.last_index_of_text(posix, "/std/")
+      subpath = posix[overlay_at + 5, posix.size - overlay_at - 5]
+      root = TopLevelVisitor.real_posix(posix[0, overlay_at])
+      if @program.search_path.any? { |entry| TopLevelVisitor.real_posix(entry) == root }
+        toolchains = [] of String
+        if dir = prelude_dir
+          toolchains << Loader.dirname(dir)
+        end
+        @program.search_path.each do |entry|
+          toolchains << entry if File.file?(Loader.join(entry, "iyi/prelude.iyi"))
+        end
+        return true if toolchains.any? { |toolchain| File.file?(Loader.join(Loader.join(toolchain, "std"), subpath)) }
+      end
+    end
+    false
+  end
+
+  # The kinds `@[Effect(:kind)]` names (hosted EffectKind.from_symbol?); `shared_write` is the one kind hosted knows and disallows.
+  EFFECT_KINDS = ["file_read", "file_stat", "file_exists", "dir_list", "env_get", "env_all", "cwd", "host", "stdio", "exit", "file_write", "clock", "entropy", "timer", "network", "process", "signal", "runtime_timing", "code_location", "dir_stream", "host_state", "memory", "collector", "threads", "scheduler", "self_image", "console", "panic_backtrace", "temp_name", "observation_channel", "primitive"]
+  FILE_WRITE_OPS = ["create", "delete", "rename", "mkdir", "link", "symlink", "touch", "chmod"]
+
+  # Hosted Effects.validate_annotation (effects.cr:127-167): the arguments of an `@[Effect]`.
+  def validate_effect_annotation(ann : Annotation) : Nil
+    if (named = ann.named_args) && !named.empty?
+      raise("@[Effect] takes no named arguments")
+    end
+    if ann.args.empty?
+      raise("@[Effect] requires at least one argument specifying the effect kind")
+    end
+    first = ann.args[0]
+    unless first.is_a?(SymbolLiteral)
+      raise("expected first argument of @[Effect] to be a Symbol literal")
+    end
+    kind = first.as(SymbolLiteral).value
+    unless EFFECT_KINDS.includes?(kind)
+      raise("unknown or disallowed effect kind :#{kind}")
+    end
+    if kind == "file_write"
+      if ann.args.size < 2
+        raise("@[Effect(:file_write)] requires an operation argument (create, delete, rename, mkdir, link, symlink, touch, chmod)")
+      end
+      if ann.args.size > 2
+        raise("too many arguments for @[Effect(:file_write)] (expected 2)")
+      end
+      second = ann.args[1]
+      unless second.is_a?(SymbolLiteral)
+        raise("expected second argument of @[Effect(:file_write)] to be a Symbol literal")
+      end
+      op = second.as(SymbolLiteral).value
+      unless FILE_WRITE_OPS.includes?(op)
+        raise("unknown file_write operation :#{op} (expected create, delete, rename, mkdir, link, symlink, touch, or chmod)")
+      end
+    elsif ann.args.size > 1
+      raise("too many arguments for @[Effect(:#{kind})] (expected 1)")
+    end
+  end
+
+  # *name* with each `\` a `/` on a Windows host (hosted Path#to_posix).
+  def self.posix_spelling(name : String) : String
+    {% if flag?(:win32) %}
+      return name.split("\\").join("/")
+    {% end %}
+    name
+  end
+
+  # A directory in one spelling (hosted Effects.real_posix): resolved when it exists, written with `/`, no trailing one.
+  def self.real_posix(dir : String) : String
+    resolved = File.exists?(dir) ? File.real_path(dir) : dir
+    spelled = TopLevelVisitor.posix_spelling(resolved)
+    while spelled.size > 0 && spelled.ends_with?('/')
+      spelled = spelled[0, spelled.size - 1]
+    end
+    spelled
+  end
+
+  # The start of the last occurrence of *needle* in *text*.
+  def self.last_index_of_text(text : String, needle : String) : Int32?
+    i = text.size - needle.size
+    while i >= 0
+      k = 0
+      while k < needle.size && text[i + k] == needle[k]
+        k = k + 1
+      end
+      return i if k == needle.size
+      i = i - 1
+    end
+    nil
+  end
+
   # An expanded name with the working directory as hosted reads it, uncollapsed, and its separator taken off its front
   # (hosted Iyi.relative_filename), spelled as the host spells it. A working directory written with a trailing `/` or
   # a `..` takes nothing off, and the file keeps its full path, as in hosted.
@@ -9994,8 +10119,49 @@ pub class TopLevelVisitor < Visitor
   # ancestors `.ancestors` lists, and `<`, `<=`, `nilable?` asked of the type (MacroTypeKeys).
   def derive_type_node(described : DeriveType) : ASTNode
     node = derive_named_node(described.printed, described.generic || described.type)
-    MacroTypeKeys.described(described, @program.nil_type, node.facts.as(MacroTypeFacts))
+    facts = MacroTypeKeys.described(described, @program.nil_type, node.facts.as(MacroTypeFacts))
+    if members = described.members
+      # Hosted TypeNode#union_types: each member is a node of its own type.
+      nodes = [] of MacroMemberNode
+      derive_union_order(members).each do |member|
+        shaped = derive_type_node(member).as(TypeNode)
+        nodes << MacroMemberNode.new(shaped.name, shaped.type_args, shaped.sized, shaped.facts.as(MacroTypeFacts), shaped.member_facts)
+      end
+      facts.union_members = nodes
+    end
     node
+  end
+
+  # The members of a described union in the order hosted's `union_types` lists them. The union prints sorted by
+  # name with Nil last, but a reference-like type with Nil makes a nilable type that lists Nil first (hosted
+  # make_union_type; the port's build_union_of): a class instance (not one with subclasses, which is virtual), a
+  # generic class instance and a proc.
+  def derive_union_order(members : Array(DeriveType)) : Array(DeriveType)
+    return members unless members.size == 2
+    nil_at = members.index { |member| member.printed == "Nil" }
+    return members if nil_at.nil?
+    other = members[1 - nil_at.as(Int32)]
+    return members unless derive_nil_first?(other)
+    [members[nil_at.as(Int32)], other]
+  end
+
+  def derive_nil_first?(other : DeriveType) : Bool
+    return false if other.virtual
+    return true if other.printed.starts_with?("Proc(")
+    if generic = other.generic
+      # A generic class that is abstract, or has a subclass declared before this derive (of any instance, a generic
+      # one, or of a built-in generic), makes the instance a hierarchy type: its union lists Nil last.
+      return false if generic.abstract?
+      return false if generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?
+      return generic.subtype_of?(@program.reference_type)
+    end
+    type = other.type
+    return false if type.nil?
+    known = type.as(Type)
+    return false unless known.subtype_of?(@program.reference_type)
+    return false if known.virtual?
+    return false if known.is_a?(ClassType) && !known.is_a?(GenericClassType) && !known.as(ClassType).subclasses.empty?
+    true
   end
 
   def derive_named_node(name : String, holder : Type?) : TypeNode

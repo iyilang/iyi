@@ -1140,6 +1140,7 @@ pub class MainVisitor < TypeNodeHost
   property nil_resets : Set(String)
   # The locals of the storage being typed that have a written type (see DeclaredLocal), routed as var_unions is.
   property var_declared : Hash(String, DeclaredLocal)
+  @typeof_marks : Array(Int32) = [] of Int32
   # Every local declared with a value, in the order first typed (DeclaredLocal#flow), and the first statement of each
   # statement list from which a later write can widen one of its declarations (declared_settle_index, -1 for none).
   getter declared_log : Array(DeclaredLocal)
@@ -10217,9 +10218,11 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted codegen expands an omitted magic default at the call, not at the def.
-  # The literal is this call's coordinates, typed as the literal it is.
-  def materialized_magic(node : Call, magic : MagicConstant) : ASTNode
-    literal = magic.expand_node(node.location, node.end_location).at(node)
+  # The literal is this call's coordinates, typed as the literal it is. A generated `new` is the exception: hosted
+  # makes it `.at(initialize)`, so the call it forwards from is written where the `def initialize` is, and the
+  # coordinates are the def's (*anchor*).
+  def materialized_magic(node : Call, magic : MagicConstant, anchor : ASTNode = node) : ASTNode
+    literal = magic.expand_node(anchor.location, anchor.end_location).at(node)
     literal.accept(self)
     literal
   end
@@ -10278,7 +10281,7 @@ pub class MainVisitor < TypeNodeHost
         refuse_call(node, "not ported: omitted non-magic argument")
         return nil
       end
-      arguments << materialized_magic(node, value.as(MagicConstant))
+      arguments << materialized_magic(node, value.as(MagicConstant), @program.generated_new?(definition) ? definition : node)
       i += 1
     end
     CallExpansion.new(target, arguments)
@@ -12703,6 +12706,9 @@ pub class MainVisitor < TypeNodeHost
     end
     tuple = tuple_type_of(@program, types)
     return refuse(node, "tuple type too nested: #{tuple.full_name}") if generic_type_too_nested?(tuple.generic_nest)
+    # Hosted TupleLiteral#update (bindings.cr) bounds the size too. A def's splat parameter is such a literal in hosted (the
+    # call's expansion binds `a = {x, y}`), so a splat that grows each round (`def f(*a); f(*a, 1); end`) ends here.
+    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if types.size > 300
     set_type(node, tuple)
     false
   end
@@ -12724,6 +12730,7 @@ pub class MainVisitor < TypeNodeHost
     end
     named = named_tuple_type_of(@program, entries)
     return refuse(node, "named tuple type too nested: #{named.full_name}") if generic_type_too_nested?(named.generic_nest)
+    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 300
     set_type(node, named)
     false
   end
@@ -12764,6 +12771,28 @@ pub class MainVisitor < TypeNodeHost
   # --- asm: end ---
 
   # --- type nodes: begin ---
+  # What the scope held when a typeof began: how many locals typed (var_unions) and declared (var_declared).
+  def typeof_begin : Nil
+    @typeof_marks << @var_unions.size
+    @typeof_marks << @var_declared.size
+    nil
+  end
+
+  # The locals first typed inside the typeof go with it, the order the tables keep being the order they were added.
+  def typeof_end : Nil
+    declared_size = @typeof_marks.pop
+    unions_size = @typeof_marks.pop
+    if @var_unions.size > unions_size
+      added = @var_unions.keys
+      added.each_with_index { |name, index| @var_unions.delete(name) if index >= unions_size }
+    end
+    if @var_declared.size > declared_size
+      added = @var_declared.keys
+      added.each_with_index { |name, index| @var_declared.delete(name) if index >= declared_size }
+    end
+    nil
+  end
+
   # The type-argument bracket the type-node functions use (hosted `@in_type_args`).
   def bracket_type_args(delta : Int32) : Nil
     @in_type_args = @in_type_args + delta

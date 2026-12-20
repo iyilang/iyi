@@ -1,0 +1,54 @@
+# A derive's union of a generic class instance and Nil: hosted lists Nil last when the generic is abstract or has a
+# subclass (of any instance, a generic one, or of a built-in generic) declared before the derive, and Nil first
+# otherwise (Box). The port listed Nil first for every generic class instance.
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+macro tdump(declaration)
+  def self.tdump : String
+    r = ""
+    {% for field in declaration[:fields] %}
+      r = r + {{ field[:name] }} + "=" + {{ field[:type].union_types.stringify }} + ";"
+    {% end %}
+    r
+  end
+end
+
+abstract class AG(X)
+end
+
+class SG(X)
+end
+
+class SH < SG(String)
+end
+
+class TG(X)
+end
+
+class TH(Y) < TG(Y)
+end
+
+class Q < Array(Int32)
+end
+
+abstract class PA
+end
+
+struct P2
+  @a : AG(Int32)?
+  @b : SG(Int32)?
+  @c : TG(Int32)?
+  @d : Array(Int32)?
+  @e : Box(Int32)?
+  @f : PA?
+
+  def initialize(@a : AG(Int32)?, @b : SG(Int32)?, @c : TG(Int32)?, @d : Array(Int32)?, @e : Box(Int32)?, @f : PA?)
+  end
+
+  derive tdump
+end
+
+puts P2.tdump

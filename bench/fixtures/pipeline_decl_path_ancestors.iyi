@@ -75,6 +75,70 @@ class Typed < Mid(String)
   end
 end
 
+# The argument is looked up where the parent is written, before the type has a body or ancestors: a Foo the generic,
+# the subclass or the included module has is not the argument.
+class Box2(T)
+  class Foo
+  end
+end
+
+class FooBox2 < Box2(Foo)
+  class Foo
+  end
+
+  class T::X2
+    def self.path : String
+      "#{self}"
+    end
+  end
+
+  def self.arg : String
+    T.to_s
+  end
+end
+
+module Mo2(T)
+  class Foo
+  end
+end
+
+class Inc2
+  include Mo2(Foo)
+
+  class T::X3
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+class Inc3
+  class Foo
+  end
+
+  include Mo2(Foo)
+
+  class T::X4
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+# An instance included twice is included once, and two instances of one generic are two.
+module Mix(T)
+end
+
+module Plain2
+end
+
+class Twice
+  include Mix(Int32)
+  include Plain2
+  include Mix(Int32)
+  include Mix(String)
+end
+
 class Marker
   def self.tag : String
     "top"
@@ -142,3 +206,10 @@ puts Body.hello
 puts Base::Slot::Deep::TAG
 puts M2::A::X.where
 puts K.seen
+puts Foo::X2.path
+puts FooBox2.arg
+puts Foo::X3.path
+puts Twice.new.is_a?(Mix(Int32))
+puts Twice.new.is_a?(Mix(String))
+puts Twice.new.is_a?(Plain2)
+puts Inc3::Foo::X4.path

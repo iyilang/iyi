@@ -7711,16 +7711,17 @@ prove_mutation "a while loop drops the refusals of the passes it discards" "$REP
   '        earlier_refusals << r unless earlier_refusals.any? { |e| e.node.node_id == r.node.node_id && e.reason == r.reason }' \
   '        nil' -- loop_refusal_mutation_check || status=1
 
-# decl_path_scope_mutation_check: 1 when the tool rebuilt from the patched source leaves the body of a class declared
-# through its prefix untyped, so that lowering stops at a statement of it with no type ("BUG: the analysed program has no
-# type for the call to puts"), 0 when it builds the fixture and runs it as hosted's, 2 otherwise.
-decl_path_scope_mutation_check() {
+# decl_path_crash_mutation_check FIXTURE TEXT: 1 when the tool rebuilt from the patched source stops on FIXTURE with a BUG
+# that carries TEXT (a body left untyped, a pending include missing: the pipeline's own check of itself, which
+# closure_run_refusal_check does not take for a refusal), 0 when it builds the fixture and runs it as hosted's, 2
+# otherwise.
+decl_path_crash_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/decl_path_tool" || return 2
   local rc=0
-  closure_run_check "$WORK/decl_path_tool$EXE" pipeline_decl_path_prefix 2> "$WORK/decl_path.mutant.err" || rc=$?
+  closure_run_check "$WORK/decl_path_tool$EXE" "$1" 2> "$WORK/decl_path.mutant.err" || rc=$?
   if [ "$rc" -eq 2 ] && grep -q '^  INVALID: the typed pipeline did not build' "$WORK/decl_path.mutant.err" &&
-     grep -q 'BUG: the analysed program has no type for the call to puts' "$WORK/pipeline_decl_path_prefix.runcheck.log"; then
-    echo "  pipeline_decl_path_prefix: the mutant leaves the declared body untyped"
+     grep -Fq -- "$2" "$WORK/$1.runcheck.log"; then
+    echo "  $1: the mutant stops on: $2"
     return 1
   fi
   cat "$WORK/decl_path.mutant.err" >&2
@@ -7786,7 +7787,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a class body is typed in the type its name looks up to from where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    t = declared_scope(node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?\n    # Unit assembly uses' \
     $'    t = @program.lookup_type_path_any?(node.name, @current_type)\n    # Unit assembly uses' -- \
-    decl_path_scope_mutation_check || status=1
+    decl_path_crash_mutation_check pipeline_decl_path_prefix 'BUG: the analysed program has no type for the call to puts' || status=1
   prove_mutation "a generic superclass's types are not found through a later name of a path" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' \
     $'      holder = parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' -- \
@@ -7835,6 +7836,26 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'          if match.is_a?(TypeParameterType) && parent.generic_base\n            if solved = parent.type_var?(match.as(TypeParameterType).name)\n              return solved' \
     $'          if false && match.is_a?(TypeParameterType) && parent.generic_base\n            if solved = parent.type_var?(match.as(TypeParameterType).name)\n              return solved' -- \
     closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a scope a superclass argument is looked up in is the subclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        return cls.superclass_scope || owner if node.object_id == written.object_id' \
+    '        return owner if node.object_id == written.object_id' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a scope an include's argument is looked up in is the type, whatever ancestors it has" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    owner.namespace || owner\n  end' \
+    $'    owner\n  end' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a type an include's argument names in the including type is not the argument" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return owner if !path.global && path.names.size == 1 && owner.lookup_type(path.names[0])' \
+    '      return owner if false && !path.global && path.names.size == 1 && owner.lookup_type(path.names[0])' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an instance of a generic is the generic a type already includes" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    unless mod.is_a?(GenericModuleType) || mod.is_a?(GenericTraitType)\n      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }\n    end' \
+    '    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' -- \
+    decl_path_crash_mutation_check pipeline_decl_path_ancestors 'BUG: pending generic include is missing from Twice' || status=1
+  prove_mutation "a generic superclass's argument is looked up in the subclass when its instance is made" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        args = node.type_vars.map { |arg| lookup_type_node(arg, parent_argument_scope(arg, owner, node)) }' \
+    '        args = node.type_vars.map { |arg| lookup_type_node(arg, owner) }' -- \
+    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
   prove_mutation "an alias of a generic instance is a namespace a prefix declares in" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    if target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))' \
     '    if false && target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))' -- \

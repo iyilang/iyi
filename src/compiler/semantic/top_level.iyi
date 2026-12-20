@@ -1147,7 +1147,10 @@ pub abstract class ModuleType < NamedType
 
   def include(mod : Type) : Nil
     # Hosted ModuleType#include (types.cr 1240): a module already included keeps its place.
-    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }
+    # A generic is held alone until its instance is made, and each include of it is an instance of its own.
+    unless mod.is_a?(GenericModuleType) || mod.is_a?(GenericTraitType)
+      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }
+    end
     @program.bump_shape
     @parents.insert(0, mod)
     if mod.is_a?(NonGenericModuleType) || (mod.is_a?(TraitType) && !mod.is_a?(GenericTraitType))
@@ -5139,7 +5142,7 @@ pub class SemanticProgram < NonGenericModuleType
     unless argument.is_a?(Path)
       raise("a type variable of the generic parent #{written} bound to #{argument}, written as a declaration's prefix, is not ported (hosted answers it from the parent's instance)")
     end
-    found = lookup_type_node?(argument, type)
+    found = lookup_type_node?(argument, parent_argument_scope(argument, type, written))
     found = remove_alias_if_simple(found) if found.is_a?(AliasType)
     found
   end
@@ -5193,12 +5196,31 @@ pub class SemanticProgram < NonGenericModuleType
   def lookup_generic_superclass(node : Generic, base : Type, owner : ModuleType) : Type
     if hook = @merge_hook
       if plain_generic?(node, base)
-        args = node.type_vars.map { |arg| lookup_type_node(arg, owner) }
+        args = node.type_vars.map { |arg| lookup_type_node(arg, parent_argument_scope(arg, owner, node)) }
         return hook.instantiate_type(base, args)
       end
       return lookup_superclass_node(node, owner)
     end
     base
+  end
+
+  # The scope an argument of a generic parent is looked up in, `Foo` of `class FooBox < Box(Foo)` or `include Mo(Foo)`:
+  # where the parent is written (hosted looks it up before the type has a body or ancestors), the scope of the
+  # superclass for a superclass, the type's own types and then its namespace for an include. A generic type's own
+  # parameters are visible in it, so it is the scope for them.
+  def parent_argument_scope(argument : ASTNode, owner : ModuleType, written : Generic) : ModuleType
+    return owner unless owner.generic_type_vars.nil?
+    if owner.is_a?(ClassType)
+      cls = owner.as(ClassType)
+      if node = cls.superclass_node
+        return cls.superclass_scope || owner if node.object_id == written.object_id
+      end
+    end
+    if argument.is_a?(Path)
+      path = argument.as(Path)
+      return owner if !path.global && path.names.size == 1 && owner.lookup_type(path.names[0])
+    end
+    owner.namespace || owner
   end
 
   def resolve_pending_generic_superclasses : Nil
@@ -5251,6 +5273,21 @@ pub class SemanticProgram < NonGenericModuleType
         index += 1
       end
       raise "BUG: pending generic include is missing from #{pending.owner.full_name}" if index == parents.size
+    end
+    # An instance included twice is included once, where it was first (hosted ModuleType#include skips it): the
+    # declarations pass held the generic alone, which each include inserted.
+    @pending_generic_includes.each do |pending|
+      parents = pending.owner.parents
+      seen = Set(UInt64).new
+      position = parents.size - 1
+      while position >= 0
+        if seen.includes?(parents[position].object_id)
+          parents.delete_at(position)
+        else
+          seen.add(parents[position].object_id)
+        end
+        position -= 1
+      end
     end
     @current_imports = saved_imports
     @pending_generic_includes.clear

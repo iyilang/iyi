@@ -132,6 +132,10 @@ pub class ArgRestriction
             return arg if arg.is_a?(LookupError)
             args << arg.as(Type)
           end
+          generic = base_type.as(GenericClassType)
+          if generic.reference_storage && !generic.reference_storage_argument?(args[0])
+            return LookupError.new(generic.reference_storage_refusal(args[0]))
+          end
           return TypeLookup.new(ts.instances).instantiate(base_type, args)
         end
       end
@@ -429,6 +433,10 @@ pub class ArgRestriction
           arg = ArgRestriction.lookup_free(ts, scope, arg_node, owner, bound, self_type)
           return arg if arg.is_a?(LookupError)
           args << arg.as(Type)
+        end
+        generic = base_type.as(GenericClassType)
+        if generic.reference_storage && !generic.reference_storage_argument?(args[0])
+          return LookupError.new(generic.reference_storage_refusal(args[0]))
         end
         return TypeLookup.new(ts.instances).instantiate(base_type, args)
       end

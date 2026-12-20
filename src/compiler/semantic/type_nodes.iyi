@@ -320,6 +320,11 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     return nil
   end
 
+  if base_type.is_a?(GenericClassType) && base_type.as(GenericClassType).reference_storage && !base_type.as(GenericClassType).reference_storage_argument?(args[0])
+    visitor.refuse(node, base_type.as(GenericClassType).reference_storage_refusal(args[0]))
+    return nil
+  end
+
   lookup.instantiate(base_type, args)
 end
 

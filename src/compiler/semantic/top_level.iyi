@@ -2604,6 +2604,17 @@ pub class GenericClassType < ClassType
   # Hosted GenericReferenceStorageType (types.cr): `@[Primitive(:ReferenceStorageType)] struct ReferenceStorage(T)`, the
   # storage of an instance of T. Its instances are laid out as that instance and declare `@type_id`.
   property reference_storage : Bool = false
+
+  # Hosted GenericReferenceStorageType#new_generic_instance (types.cr 3073-3083): T is a type parameter or a class (not a struct,
+  # a module, a union, a metaclass or an unbound generic).
+  def reference_storage_argument?(t : Type) : Bool
+    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))
+  end
+
+  # The sentence hosted raises for an argument that is none (types.cr 3078).
+  def reference_storage_refusal(t : Type) : String
+    "Can't instantiate ReferenceStorage(#{@type_vars[0]}) with #{@type_vars[0]} = #{t.full_name} (#{@type_vars[0]} must be a reference type)"
+  end
   # The built-in instances (tuple, named tuple, proc, pointer, static array) by spelling. The
   # TypeQueries factories (types.iyi) make each once, as the hosted generic's instance table does.
   getter builtin_instances : Hash(String, Type)
@@ -3723,6 +3734,8 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted `Type#lookup_type?` answers nil for a path that reaches a private or unexported item
   # (TypeLookup raises only when asked to): set while a lookup asks that question.
   property private_paths_unresolved : Bool = false
+  # Set while a variable's declared type is resolved: hosted raises there when a type's instantiation is refused.
+  @strict_instantiation : Bool = false
   # The symbol names the program's typing met, each once, in the order it first typed them (hosted
   # Program#symbols, which MainVisitor#visit(SymbolLiteral) adds to): a symbol's value is its index here.
   getter symbols : Array(String) = [] of String
@@ -4673,7 +4686,10 @@ pub class SemanticProgram < NonGenericModuleType
   # The same lookup, or nil when a name is not in this program. Re-resolution uses it so a bare
   # file that names a prelude type keeps the type it already recorded instead of refusing.
   def declared_ivar_type?(restriction : ASTNode, owner : ModuleType, virtual : Bool) : Type?
+    saved_strict = @strict_instantiation
+    @strict_instantiation = true
     found = lookup_type_node?(restriction, owner)
+    @strict_instantiation = saved_strict
     return nil unless found
     resolved = remove_alias(found)
     if virtual
@@ -5238,6 +5254,13 @@ pub class SemanticProgram < NonGenericModuleType
               arg = lookup_type_node?(t, current_type)
               return nil unless arg
               type_args << (recursive_alias_now?(arg) ? arg : remove_alias(arg))
+            end
+            # Hosted's lookup_type? answers nil for a type its instantiation refuses (type_lookup.cr 287-389 rescue CodeError
+            # when it does not raise): a ReferenceStorage of a type that cannot be stored, as `def f(x : ReferenceStorage(Int32))`
+            # resolves when nothing calls it. A variable's declared type is resolved strictly (declared_ivar_type?).
+            # The instance is made with its arguments virtual (TypeSystem#instantiate_type), so a class with subclasses is refused.
+            if !@strict_instantiation && base_type.is_a?(GenericClassType) && base_type.as(GenericClassType).reference_storage && !base_type.as(GenericClassType).reference_storage_argument?(hook.virtual_of(type_args[0]))
+              return nil
             end
             return hook.instantiate_type(base_type, type_args)
           end

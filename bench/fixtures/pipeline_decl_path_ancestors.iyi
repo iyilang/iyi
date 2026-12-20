@@ -125,6 +125,76 @@ class Inc3
   end
 end
 
+# An include's argument is looked up from the type as it stands at the include: its ancestors then, the types it has
+# declared so far, and two instances of one generic are two, the later in front.
+class AncBase
+  class Foo
+  end
+end
+
+module G3(T)
+end
+
+class AncSub < AncBase
+  include G3(Foo)
+
+  class T::X6
+    def self.path : String
+      "#{self}"
+    end
+  end
+
+  def self.arg : String
+    T.to_s
+  end
+end
+
+class GenW(U) < Box(Foo)
+  class Foo
+  end
+
+  class T::X9
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+class Bar
+end
+
+module G4(T)
+end
+
+class Two
+  include G4(Foo)
+  include G4(Bar)
+
+  class T::X7
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+module G5(T)
+end
+
+class Shadow
+  include G5(Foo)
+
+  class Foo
+  end
+
+  include G5(Foo)
+
+  class T::X8
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
 # An instance included twice is included once, and two instances of one generic are two.
 module Mix(T)
 end
@@ -236,3 +306,9 @@ puts Twice.new.is_a?(Mix(String))
 puts Twice.new.is_a?(Plain2)
 puts Inc3::Foo::X4.path
 puts NA::A::X5.path
+puts AncBase::Foo::X6.path
+puts AncSub.arg
+puts Bar::X7.path
+puts Shadow::Foo::X8.path
+puts Shadow.new.is_a?(G5(Foo))
+puts Foo::X9.path

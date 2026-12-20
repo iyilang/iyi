@@ -5128,7 +5128,9 @@ pub class SemanticProgram < NonGenericModuleType
         end
       end
     end
-    @pending_generic_includes.each do |entry|
+    # Two instances of one generic leave the generic twice in the parents, the later include in front: hosted
+    # answers from the later.
+    @pending_generic_includes.reversed.each do |entry|
       return entry.node if entry.owner.object_id == type.object_id && entry.base.object_id == parent.object_id
     end
     nil
@@ -5142,9 +5144,71 @@ pub class SemanticProgram < NonGenericModuleType
     unless argument.is_a?(Path)
       raise("a type variable of the generic parent #{written} bound to #{argument}, written as a declaration's prefix, is not ported (hosted answers it from the parent's instance)")
     end
-    found = lookup_type_node?(argument, parent_argument_scope(argument, type, written))
+    found = parent_argument_type?(argument, type, written, pending_include_of(written))
     found = remove_alias_if_simple(found) if found.is_a?(AliasType)
     found
+  end
+
+  # Whether *owner* includes an instance of *base* written *written* already, the same instance: each argument names
+  # the same type where it is written (a Foo before and after a class Foo is declared is two).
+  def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String)) : Bool
+    probe = PendingGenericInclude.new(owner, written, base, @current_imports, ancestors, own_names)
+    @pending_generic_includes.any? do |entry|
+      next false unless entry.owner.object_id == owner.object_id && entry.base.object_id == base.object_id
+      next false unless entry.node.type_vars.size == written.type_vars.size
+      same = true
+      written.type_vars.each_with_index do |argument, index|
+        other = entry.node.type_vars[index]
+        if argument.is_a?(Path) && other.is_a?(Path)
+          now = parent_argument_type?(argument, owner, written, probe)
+          before = parent_argument_type?(other, owner, entry.node, entry)
+          same = false unless now && before && now.object_id == before.object_id
+        else
+          same = false unless argument.to_s == other.to_s
+        end
+      end
+      same
+    end
+  end
+
+  def pending_include_of(written : Generic) : PendingGenericInclude?
+    @pending_generic_includes.each do |entry|
+      return entry if entry.node.object_id == written.object_id
+    end
+    nil
+  end
+
+  # An argument of a generic parent as hosted looks it up: where the parent is written. For an include that is the
+  # type as it stood at the include (*entry*): the names of its own types so far, its ancestors then, and the
+  # namespace; for a superclass the scope the class is written in.
+  def parent_argument_type?(argument : ASTNode, owner : ModuleType, written : Generic, entry : PendingGenericInclude?) : Type?
+    if entry.nil? || !argument.is_a?(Path) || argument.as(Path).global
+      return lookup_type_node?(argument, parent_argument_scope(argument, owner, written))
+    end
+    names = argument.as(Path).names
+    first = names[0]
+    start : Type? = nil
+    vars = owner.generic_type_vars
+    if (vars && vars.includes?(first)) || entry.own_names.includes?(first)
+      start = owner.lookup_type(first)
+    else
+      entry.ancestors.each do |ancestor|
+        if answer = ancestor.type_var?(first)
+          start = answer
+          break
+        end
+        holder = ancestor.generic_base || ancestor
+        next unless holder.is_a?(ModuleType)
+        scope = holder.as(ModuleType)
+        start = scope.lookup_type(first) || lookup_path_item_in_parents(scope, first)
+        break if start
+      end
+      start = lookup_type_node?(Path.new([first], false), owner.namespace || self) if start.nil?
+    end
+    return start if start.nil? || names.size == 1
+    found = start
+    found = remove_alias_if_simple(found) if found.is_a?(AliasType)
+    lookup_path_names(names[1, names.size - 1], found.as(Type))
   end
 
   # Whether *alias_type* names a generic instance (`alias Cont = Real(Int32)`, through other aliases): hosted keeps
@@ -5193,10 +5257,10 @@ pub class SemanticProgram < NonGenericModuleType
 
   # Resolve the base in the enclosing scope, but the arguments in the
   # subclass, where that class's type parameters are visible.
-  def lookup_generic_superclass(node : Generic, base : Type, owner : ModuleType) : Type
+  def lookup_generic_superclass(node : Generic, base : Type, owner : ModuleType, entry : PendingGenericInclude? = nil) : Type
     if hook = @merge_hook
       if plain_generic?(node, base)
-        args = node.type_vars.map { |arg| lookup_type_node(arg, parent_argument_scope(arg, owner, node)) }
+        args = node.type_vars.map { |arg| parent_argument_type?(arg, owner, node, entry) || lookup_type_node(arg, parent_argument_scope(arg, owner, node)) }
         return hook.instantiate_type(base, args)
       end
       return lookup_superclass_node(node, owner)
@@ -5209,7 +5273,9 @@ pub class SemanticProgram < NonGenericModuleType
   # superclass for a superclass, the type's own types and then its namespace for an include. A generic type's own
   # parameters are visible in it, so it is the scope for them.
   def parent_argument_scope(argument : ASTNode, owner : ModuleType, written : Generic) : ModuleType
-    return owner unless owner.generic_type_vars.nil?
+    if vars = owner.generic_type_vars
+      return owner unless argument.is_a?(Path) && !argument.as(Path).global && !vars.includes?(argument.as(Path).names[0])
+    end
     if owner.is_a?(ClassType)
       cls = owner.as(ClassType)
       if node = cls.superclass_node
@@ -5260,7 +5326,7 @@ pub class SemanticProgram < NonGenericModuleType
     saved_imports = @current_imports
     @pending_generic_includes.reversed.each do |pending|
       @current_imports = pending.imports
-      resolved = lookup_generic_superclass(pending.node, pending.base, pending.owner)
+      resolved = lookup_generic_superclass(pending.node, pending.base, pending.owner, pending)
       parents = pending.owner.parents
       index = 0
       while index < parents.size
@@ -5737,8 +5803,12 @@ pub class PendingGenericInclude
   getter node : Generic
   getter base : Type
   getter imports : Hash(String, Type)
+  # The type as it stands at the include, which is where hosted looks the instance's arguments up: its ancestors and
+  # the names of its own types so far.
+  getter ancestors : Array(Type)
+  getter own_names : Array(String)
 
-  def initialize(@owner : ModuleType, @node : Generic, @base : Type, @imports : Hash(String, Type))
+  def initialize(@owner : ModuleType, @node : Generic, @base : Type, @imports : Hash(String, Type), @ancestors : Array(Type) = [] of Type, @own_names : Array(String) = [] of String)
   end
 end
 
@@ -9283,13 +9353,13 @@ pub class TopLevelVisitor < Visitor
 
     # Hosted ModuleType#include skips an instance the type includes already; the generic is held alone here, so an
     # instance written the same twice is the same instance.
-    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.pending_generic_includes.any? do |entry|
-      entry.owner.object_id == @current_type.object_id && entry.base.object_id == type.object_id && entry.node.to_s == node.name.to_s
-    end
+    ancestors = @current_type.parents.dup
+    own_names = @current_type.types.keys
+    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names)
     unless repeated
       @current_type.include(type)
       if node.name.is_a?(Generic) && @program.merge_hook.nil?
-        @program.pending_generic_includes << PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports)
+        @program.pending_generic_includes << PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
       end
     end
     refuse_unported_hook(node.name, type, "included")
@@ -9307,11 +9377,13 @@ pub class TopLevelVisitor < Visitor
     end
 
     meta = @current_type.metaclass
+    ancestors = meta.parents.dup
+    own_names = meta.types.keys
     meta.include(type)
     # As for an include: `extend Source(Int32)` binds T to Int32 for the metaclass
     # (hosted includes the instance), once a type system can make the instance.
     if node.name.is_a?(Generic) && @program.merge_hook.nil?
-      @program.pending_generic_includes << PendingGenericInclude.new(meta, node.name.as(Generic), type, @program.current_imports)
+      @program.pending_generic_includes << PendingGenericInclude.new(meta, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
     end
     refuse_unported_hook(node.name, type, "extended")
     false

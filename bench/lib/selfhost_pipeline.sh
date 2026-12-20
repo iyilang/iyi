@@ -7853,13 +7853,37 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' -- \
     decl_path_crash_mutation_check pipeline_decl_path_ancestors 'BUG: pending generic include is missing from Twice' || status=1
   prove_mutation "an instance of a generic a type includes again moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.pending_generic_includes.any? do |entry|' \
-    '    repeated = false && node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.pending_generic_includes.any? do |entry|' -- \
+    '    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names)' \
+    '    repeated = false && node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names)' -- \
     closure_run_refusal_check pipeline_decl_path_ancestors || status=1
   prove_mutation "a generic superclass's argument is looked up in the subclass when its instance is made" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        args = node.type_vars.map { |arg| lookup_type_node(arg, parent_argument_scope(arg, owner, node)) }' \
+    '        args = node.type_vars.map { |arg| parent_argument_type?(arg, owner, node, entry) || lookup_type_node(arg, parent_argument_scope(arg, owner, node)) }' \
     '        args = node.type_vars.map { |arg| lookup_type_node(arg, owner) }' -- \
     closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an include's argument is not looked up in the ancestors the type had at the include" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      entry.ancestors.each do |ancestor|' \
+    '      ([] of Type).each do |ancestor|' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an include's argument names a type the including type declares after the include" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if (vars && vars.includes?(first)) || entry.own_names.includes?(first)' \
+    '    if (vars && vars.includes?(first)) || owner.types.has_key?(first)' -- \
+    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "the first of two instances of one generic answers for it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    @pending_generic_includes.reversed.each do |entry|\n      return entry.node if entry.owner.object_id == type.object_id' \
+    $'    @pending_generic_includes.each do |entry|\n      return entry.node if entry.owner.object_id == type.object_id' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an instance written the same twice is the same instance, whatever its names are" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '          same = false unless now && before && now.object_id == before.object_id' \
+    '          same = false unless argument.to_s == other.to_s' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "an include's argument is looked up in the namespace when its instance is made" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        args = node.type_vars.map { |arg| parent_argument_type?(arg, owner, node, entry) || lookup_type_node(arg, parent_argument_scope(arg, owner, node)) }' \
+    '        args = node.type_vars.map { |arg| lookup_type_node(arg, parent_argument_scope(arg, owner, node)) }' -- \
+    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+  prove_mutation "a generic subclass's argument that names no parameter of it is looked up in the subclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return owner unless argument.is_a?(Path) && !argument.as(Path).global && !vars.includes?(argument.as(Path).names[0])' \
+    '      return owner' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
   prove_mutation "an alias of a generic instance is a namespace a prefix declares in" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    if target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))' \
     '    if false && target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))' -- \

@@ -1146,12 +1146,10 @@ pub abstract class ModuleType < NamedType
   end
 
   def include(mod : Type) : Nil
-    # Hosted ModuleType#include (types.cr 1239-1242): a module already among the parents keeps its place. A
-    # generic template is the one stand-in for an instance the declaration pass cannot make yet, and the
-    # instances of two includes of it differ (`include G(Int32)`, `include G(String)`): each stays until
-    # resolve_pending_generic_includes replaces it and drops the repeat of one instance.
+    # Hosted ModuleType#include (types.cr 1240): a module already included keeps its place.
+    # A generic is held alone until its instance is made, and each include of it is an instance of its own.
     unless mod.is_a?(GenericModuleType) || mod.is_a?(GenericTraitType)
-      return nil if @parents.any? { |known| known.object_id == mod.object_id }
+      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }
     end
     @program.bump_shape
     @parents.insert(0, mod)
@@ -4964,19 +4962,41 @@ pub class SemanticProgram < NonGenericModuleType
 
   # A name in a type's parents, each searched in its own types and then in its own parents (hosted
   # path_lookup.cr 156-162, the parent's lookup_path_item with no self and no namespace). A generic
-  # instance parent answers its type variables, as the first-name lookup in lookup_type_path? does.
-  def lookup_path_item_in_parents(type : ModuleType, name : String) : Type?
-    type.parents.each do |parent|
+  # instance parent answers its type variables first and then the types of its generic (path_lookup.cr
+  # GenericInstanceType#lookup_path_item), as the first-name lookup in lookup_type_path? does.
+  def lookup_path_item_in_parents(type : ModuleType, name : String, seen : Set(UInt64)? = nil) : Type?
+    parents = type.parents
+    # A diamond of modules reaches one type along many paths (each failing the same way): once a type has more than
+    # one parent, the types searched are remembered.
+    memo = seen
+    memo = Set(UInt64).new if memo.nil? && parents.size > 1
+    parents.each do |parent|
       if answer = parent.type_var?(name)
         return answer
       end
-      if parent.is_a?(NamedType)
-        if match = parent.as(NamedType).lookup_type(name)
+      holder = parent.generic_base || parent
+      if holder.is_a?(ModuleType)
+        scope = holder.as(ModuleType)
+        vars = scope.generic_type_vars
+        # Hosted GenericType#lookup_path_item: a type variable of the generic is no name, and ends its search. A
+        # parent that is the bare generic itself (the instance is made once a type system is installed) answers its
+        # type variable as the type parameter: `T` in `class Fixed < Cell(Int32)`.
+        next if vars && vars.includes?(name) && parent.generic_base
+        if searched = memo
+          next if searched.includes?(scope.object_id)
+          searched.add(scope.object_id)
+        end
+        if match = scope.lookup_type(name)
           return match
         end
-      end
-      if parent.is_a?(ModuleType)
-        if match = lookup_path_item_in_parents(parent.as(ModuleType), name)
+        if match = lookup_path_item_in_parents(scope, name, memo)
+          # An answer in the generic's own parameters is the instance's argument for it (hosted
+          # GenericInstanceType#lookup_path_item).
+          if match.is_a?(TypeParameterType) && parent.generic_base
+            if solved = parent.type_var?(match.as(TypeParameterType).name)
+              return solved
+            end
+          end
           return match
         end
       end
@@ -5394,10 +5414,8 @@ pub class SemanticProgram < NonGenericModuleType
       ns = current_type.namespace
       while ns
         break if ns.is_a?(SemanticProgram)
-        match = ns.lookup_type(first_name)
-        # Hosted path_lookup.cr 156-162, 180-183: at each namespace the lookup goes through the namespace's
-        # ancestors before it leaves the namespace, so `Marker` in `class Base < Up; class In` finds `Up::Marker`.
-        match = lookup_path_item_in_parents(ns, first_name) if match.nil?
+        # Hosted Type#lookup_path_item: a namespace's own types, then its ancestors', then its own namespace.
+        match = ns.lookup_type(first_name) || lookup_path_item_in_parents(ns, first_name)
         if match
           # iyi: a sibling unit module found by walking out loses to the program's type of the same name
           # (hosted path_lookup.cr:177-187): inside `Compiler::Lower::Asm`, `Compiler` is the program's.

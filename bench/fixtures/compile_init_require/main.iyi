@@ -1,0 +1,11 @@
+# mods/ie requires mods/ia, which the entry imports first. A require adds no edge between initialisers (hosted records
+# only an import on the module being imported), so the hash of the module paths alone orders them: e, then a, then Z: eaZ
+# (bench/selfhost_compile_exercise.sh). Counting the require as an edge runs a before e.
+import mods/ia
+import mods/ie
+
+lib LibC
+  fun putchar(c : Int32) : Int32
+end
+
+LibC.putchar(90)

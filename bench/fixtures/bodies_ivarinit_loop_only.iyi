@@ -1,0 +1,15 @@
+# A loop may not run: the variable is assigned only inside it.
+class Counter
+  def initialize(n : Int32)
+    while n > 0
+      @count = n
+      n -= 1
+    end
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+puts Counter.new(3).count

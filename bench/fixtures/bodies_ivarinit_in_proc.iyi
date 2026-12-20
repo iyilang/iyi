@@ -1,0 +1,13 @@
+# Nor is one inside a proc literal.
+class Counter
+  def initialize
+    set = -> { @count = 1 }
+    set.call
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+puts Counter.new.count

@@ -1,0 +1,12 @@
+# A `macro inherited` that declares a subclass of the class it runs for runs again for that subclass, and so on: hosted refuses it at
+# depth 64 ("macro expansion nested more than 64 deep"), and so does the port, in a second (it ran for minutes and gigabytes before
+# a class body was typed in the type its declaration found).
+class A
+  macro inherited
+    class Sub{{@type.name}} < {{@type.name}}
+    end
+  end
+end
+class B < A
+end
+puts 1

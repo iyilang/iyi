@@ -418,6 +418,21 @@ pub class GenericClassInstanceType < GenericInstanceType
     !@generic_type.struct?
   end
 
+  def macro_class? : Bool
+    true
+  end
+
+  # Hosted ReferenceStorageType: the instance of the generic marked `@[Primitive(:ReferenceStorageType)]`.
+  def reference_storage? : Bool
+    generic = @generic_type
+    generic.is_a?(GenericClassType) && generic.as(GenericClassType).reference_storage
+  end
+
+  # Hosted ReferenceStorageType#reference_type: the type whose instance the storage holds.
+  def reference_type : Type
+    @type_args[0]
+  end
+
   def struct? : Bool
     @generic_type.struct?
   end

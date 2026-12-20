@@ -1,0 +1,23 @@
+# A call on self before `super` reads an inherited variable the superclass has not assigned yet.
+class Base
+  def initialize
+    @id = 1
+  end
+end
+
+class Sub < Base
+  def initialize
+    show
+    super
+  end
+
+  def show
+    puts @id
+  end
+
+  def id : Int32
+    @id
+  end
+end
+
+puts Sub.new.id

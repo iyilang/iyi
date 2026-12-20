@@ -545,6 +545,19 @@ else
   status=1
 fi
 
+# Every variable of ivarinit_valid_nilable.iyi is assigned by an initialize, left to another one (`super`, `initialize`,
+# `previous_def`), written nilable, or given a value in the body, or its initialize is one a later def replaced: hosted
+# accepts it, so the port must.
+ivarinit_nilable_hosted_err=$("$WORK/dump_hosted$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_nilable.iyi" --expr 2>&1 | grep "^ERROR:" | head -1)
+"$WORK/exercise$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_nilable.iyi" --expr > "$WORK/ivarinit_nilable.out" 2>&1
+ivarinit_nilable_rc=$?
+if [ -z "$ivarinit_nilable_hosted_err" ] && [ "$ivarinit_nilable_rc" -eq 0 ]; then
+  echo "  bench/fixtures/ivarinit_valid_nilable.iyi: accepted, as hosted accepts it"
+else
+  echo "  bench/fixtures/ivarinit_valid_nilable.iyi: NOT ACCEPTED AS HOSTED ACCEPTS IT (hosted: ${ivarinit_nilable_hosted_err:-accepts}; port exit $ivarinit_nilable_rc: $(grep 'iyi: panic:' "$WORK/ivarinit_nilable.out" | head -1))"
+  status=1
+fi
+
 # Hosted check_automatic_cast turns a symbol written to a local of an enum type into the member; the port does not,
 # and refuses by name rather than with the mismatch text hosted never gives.
 SYMBOL_ENUM_REFUSAL="a symbol literal written to a local of type Color is autocast to its enum member by hosted check_automatic_cast, not ported"
@@ -695,6 +708,25 @@ check_ivarinit_valid_refused() {
     "instance variable '@"*"' of "*" was not initialized directly in all of the 'initialize' methods, rendering it nilable. Indirect initialization is not supported."|\
     "instance variable '@"*"' of "*" is already declared as "*|"can't declare instance variables in "*" because "*" extends it")
       echo "decisive: ivarinit_valid_ancestors: refused with \"$actual\", which hosted accepts"
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+# ivarinit_valid_nilable.iyi is valid for hosted, so a mutant that refuses it with an uninitialized-variable sentence is
+# caught (returns 1).
+check_ivarinit_nilable_valid_refused() {
+  if ! "$IYI" build -o "$WORK_NATIVE/mut-nilable$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
+    echo "INVALID MUTANT: visitor driver did not build"
+    return 0
+  fi
+  local actual
+  "$WORK/mut-nilable$EXE" "$REPO_NATIVE/bench/fixtures/ivarinit_valid_nilable.iyi" --expr > "$WORK/mut-nilable.out" 2>&1
+  actual=$(grep "iyi: panic:" "$WORK/mut-nilable.out" | head -1 | sed 's/.*iyi: panic: //')
+  case "$actual" in
+    "this 'initialize' doesn't "*|"instance variable "*" was inferred to be Nil"*)
+      echo "decisive: ivarinit_valid_nilable: refused with \"$actual\", which hosted accepts"
       return 1
       ;;
   esac
@@ -1352,8 +1384,10 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "instance variable lookup returns nil instead of inferred type" "$SEM_MAIN" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
+        check_initialize_read(node, ivar, target_type)
         set_type(node, ivar.type)" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
+        check_initialize_read(node, ivar, target_type)
         set_type(node, @program.nil_type)" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1447,6 +1481,102 @@ prove_mutation "the uninitialized instance variable refusal words hosted's sente
   -- check_err_text_diverge sem_err_ivar_uninitialized_struct || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# sem_err_ivar_nilable_*: an `initialize` that leaves a variable unassigned that another initializer, the class or an
+# ancestor gives a value (hosted check_nilable_instance_vars), and the variable only ever assigned nil.
+INST="$REPO/src/compiler/semantic/instance_vars.iyi"
+prove_mutation "an initialize that leaves out what the first ancestor assigns is not refused" "$INST" \
+  "        next if info.delegates? || info.macro_def
+        ancestor_names.each do |name|" \
+  "        next if true
+        ancestor_names.each do |name|" \
+  -- check_err_text_diverge sem_err_ivar_nilable_superclass || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an initialize that leaves out what another one assigns is not refused" "$INST" \
+  "        unless info.ivars.includes?(name)
+          og.nilable_infos[name] = info
+          break" \
+  "        unless true
+          og.nilable_infos[name] = info
+          break" \
+  -- check_err_text_diverge sem_err_ivar_nilable_overload || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a declared variable no initialize assigns is left out of the checked names" "$INST" \
+  "    declared.each do |name|
+      names << name unless names.includes?(name)
+    end
+    names.each do |name|" \
+  "    names.each do |name|" \
+  -- check_err_text_diverge sem_err_ivar_nilable_declared || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an assignment after self was used still counts for the initialize" "$INST" \
+  "    if !@found_self && (info = @initialize_info)" \
+  "    if (info = @initialize_info)" \
+  -- check_err_text_diverge sem_err_ivar_nilable_self_passed || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a def a later def calls previous_def of is dropped from the initializers" "$INST" \
+  "    if (replacement = node.next) && !replacement.calls_previous_def?" \
+  "    if (replacement = node.next)" \
+  -- check_err_text_diverge sem_err_ivar_nilable_previous_def || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a def a later def replaced still counts among the initializers" "$INST" \
+  "    if (replacement = node.next) && !replacement.calls_previous_def?" \
+  "    if false && (replacement = node.next) && !replacement.calls_previous_def?" \
+  -- check_ivarinit_nilable_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an initialize that calls another initialize is not taken to assign what it does not" "$INST" \
+  "        next if d && d.calls_initialize?" \
+  "        next if false" \
+  -- check_ivarinit_nilable_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the variables a runtime type carries are taken as the program's declarations" "$INST" \
+  "    program.declared_ivars.each do |di|
+      declared << di.name if di.owner.object_id == og.owner.object_id && !declared.includes?(di.name)
+    end" \
+  "    og.owner.instance_vars.each_key { |name| declared << name unless declared.includes?(name) }" \
+  -- check_ivarinit_nilable_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the variable an initialize parameter makes is a written declaration of the owner" "$INST" \
+  "      next if pi.virtual && !pi.explicit
+      declared << pi.name" \
+  "      declared << pi.name" \
+  -- check_ivarinit_nilable_valid_refused || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an ancestor that is a generic's instance is named without its arguments" "$INST" \
+  "        label = holder_label(og.owner, holder.as(ModuleType))" \
+  "        label = holder.as(ModuleType).full_name" \
+  -- check_err_text_diverge sem_err_ivar_nilable_generic_superclass || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "the setter sentence is worded otherwise" "$INST" \
+  "calls a setter, and does not assign the field, so this 'initialize' leaves" \
+  "calls a setter, and does not assign the field, so this 'initialize' keeps" \
+  -- check_err_text_diverge sem_err_ivar_nilable_self_setter || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a variable only ever assigned nil is accepted" "$INST" \
+  "      raise \"instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information\"" \
+  "      next" \
+  -- check_err_text_diverge sem_err_ivar_nil_only || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a struct's initializers are not checked" "$INST" \
+  "  hosted_owner_order(owners).each do |og|
+    og.nilable_infos.each do |name, info|" \
+  "  hosted_owner_order(owners).each do |og|
+    next if og.owner.struct?
+    og.nilable_infos.each do |name, info|" \
+  -- check_err_text_diverge sem_err_ivar_nilable_struct || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # The refusals are made in the order hosted reaches them: modules first, then by depth, then by name, and before the
 # class variable check.
 prove_mutation "owners of one depth are declared in the order of the file, not of their names" "$REPO/src/compiler/semantic/instance_vars.iyi" \
@@ -1462,9 +1592,9 @@ prove_mutation "a module's copy is declared with the classes, not before them" "
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "the class variable check comes before the declarations of instance variables" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "  compute_all_nonnil(owners, pending_by_owner)" \
+  "  compute_all_nonnil(program, owners, pending_by_owner)" \
   "  check_class_var_conflicts(program, owners)
-  compute_all_nonnil(owners, pending_by_owner)" \
+  compute_all_nonnil(program, owners, pending_by_owner)" \
   -- check_err_text_diverge sem_err_ivar_uninitialized_before_cvar || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2107,8 +2237,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Hosted checks a value written to a declared instance variable before binding it, and names the value's type alone
 # (sem_err_local_declared_ivar).
 prove_mutation "an instance variable's refusal names the declared type joined to the value's" "$SEM_MAIN" \
-  "must be #{ivar.type.full_name}, not #{val_type.full_name}\")"$'\n'"          end"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
-  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  "must be #{ivar.type.full_name}, not #{val_type.full_name}\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
   -- check_err_text_diverge sem_err_local_declared_ivar.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

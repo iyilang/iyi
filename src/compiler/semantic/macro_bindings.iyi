@@ -2,8 +2,8 @@ module compiler/semantic/macro_bindings
 
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
-import compiler/semantic/top_level::{ClassType, EnumType, MetaTypeVar, GenericClassType, GenericModuleType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, Type, UnionType}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, NumberValueType, TupleInstanceType, TypeQueries}
+import compiler/semantic/top_level::{ClassType, EnumType, MetaTypeVar, GenericClassType, GenericModuleType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, NumberValueType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
 import compiler/syntax/ast::{ASTNode, Annotation, Def}
 
 # The type parameters an inline macro site sees in the def being typed, as the
@@ -53,11 +53,7 @@ pub class MacroBindings
       collect_methods(owner.as(ModuleType), facts.methods)
       collect_ancestors(owner.as(ModuleType), facts)
       facts.instance_vars_known = true
-      owner.as(ModuleType).all_instance_vars.each do |name, var|
-        initial = initializer_of(owner, name, var)
-        var_type = var.type?
-        facts.instance_vars << MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.to_s : nil, written_annotations(owner, var, name), initial.value, initial.certain && !annotations_ambiguous?(owner, name))
-      end
+      instance_var_facts(owner).each { |fact| facts.instance_vars << fact }
     elsif owner.is_a?(GenericClassInstanceType)
       generic = owner.as(GenericClassInstanceType)
       facts.ancestors_known = true
@@ -74,12 +70,34 @@ pub class MacroBindings
         add_ancestor(superclass, facts)
       end
       facts.instance_vars_known = true
-      owner.as(GenericClassInstanceType).all_instance_vars.each do |name, var|
-        var_type = var.type?
-        facts.instance_vars << MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.to_s : nil, owner.program.ivar_annotations_of(var, name, generic.generic_type), nil, false)
-      end
+      instance_var_facts(owner).each { |fact| facts.instance_vars << fact }
     end
     facts
+  end
+
+  # The instance variables of *owner* as a macro sees them (hosted TypeNode.instance_vars, methods.cr:2639-2658), in the order
+  # the owning type records them; each variable's type is a node that carries what the type's own facts answer.
+  def self.instance_var_facts(owner : Type) : Array(MacroInstanceVarFact)
+    out = [] of MacroInstanceVarFact
+    if owner.is_a?(ModuleType)
+      owner.as(ModuleType).all_instance_vars.each do |name, var|
+        initial = initializer_of(owner, name, var)
+        out << ivar_fact(name, var, written_annotations(owner, var, name), initial.value, initial.certain && !annotations_ambiguous?(owner, name))
+      end
+    elsif owner.is_a?(GenericClassInstanceType)
+      generic = owner.as(GenericClassInstanceType)
+      generic.all_instance_vars.each do |name, var|
+        out << ivar_fact(name, var, owner.program.ivar_annotations_of(var, name, generic.generic_type), nil, false)
+      end
+    end
+    out
+  end
+
+  def self.ivar_fact(name : String, var : MetaTypeVar, annotations : Array(Annotation), default_value : ASTNode?, certain : Bool) : MacroInstanceVarFact
+    var_type = var.type?
+    fact = MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.devirtualize.to_s : nil, annotations, default_value, certain)
+    fact.type_facts = MacroTypeKeys.keyed(var_type.as(Type), MacroTypeFacts.new) unless var_type.nil?
+    fact
   end
 
   # What hosted `get_instance_var_initializer(name)` answers for a variable of *owner* (the type `@type` names): the
@@ -268,12 +286,26 @@ pub class MacroBindings
       end
       result.facts.as(MacroTypeFacts).union_members = nodes
     end
+    owner = type.devirtualize
+    if has_instance_vars?(owner)
+      # Hosted TypeNode.instance_vars: read when the macro asks, as the type then holds them; a virtual type holds its
+      # base type's.
+      result.facts.as(MacroTypeFacts).instance_vars_lookup = -> : Array(MacroInstanceVarFact) { instance_var_facts(owner) }
+    end
     result
   end
 
   def self.hierarchy_type?(type : Type) : Bool
     return true if type.virtual? || type.abstract?
     type.is_a?(ClassType) && !type.as(ClassType).subclasses.empty?
+  end
+
+  # A class or struct that is no tuple, proc, pointer or static array: what hosted's InstanceVarContainer is, with a
+  # `T.instance_vars` the port answers.
+  def self.has_instance_vars?(type : Type) : Bool
+    return false if type.is_a?(TupleInstanceType) || type.is_a?(NamedTupleInstanceType) || type.is_a?(PointerInstanceType) || type.is_a?(ProcInstanceType) || type.is_a?(StaticArrayInstanceType)
+    return type.macro_class? if type.is_a?(NonGenericClassType)
+    type.is_a?(GenericClassInstanceType)
   end
 
   def self.keyed_binding(name : String, printed : String, kind : String, types : Array(Type), splat : Bool) : MacroFreeBinding

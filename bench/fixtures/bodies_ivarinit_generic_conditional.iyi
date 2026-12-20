@@ -1,0 +1,12 @@
+# A generic class is checked per instance: the refusal names `Box(Int32)`.
+class Box(T)
+  def initialize(value : T, keep : Bool)
+    @value = value if keep
+  end
+
+  def value : T
+    @value
+  end
+end
+
+puts Box(Int32).new(1, true).value

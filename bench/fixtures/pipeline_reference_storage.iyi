@@ -1,0 +1,120 @@
+# `ReferenceStorage(T)` is storage exactly the size of an instance of T (hosted llvm_typer.cr, ReferenceStorageType): an object
+# is built in it with `unsafe_construct` and read back with `to_reference`. Its `==` and `hash` go field by field, a class
+# field by identity (the macro's `T.instance_vars` and `ivar.type.class?`), and the bytes hold what an instance of T holds
+# (a pointer the collector must see in a `Pointer(ReferenceStorage(T)).malloc` block, kept across two collections).
+@[Unsafe("the objects live in stack storage and in malloc'd blocks this program owns")]
+module pipeline_reference_storage
+
+import std/gc::{GC}
+import std/reference_storage::{ReferenceStorage}
+
+class Tally
+  property count : Int32 = 0
+end
+
+class Leaf
+end
+
+class Wide
+  property flag : UInt8 = 7_u8
+  property id : Int64 = 9_i64
+  property tail : UInt8 = 3_u8
+  property name : String = "wide"
+  property leaf : Leaf
+  property maybe : String?
+  def initialize(@leaf : Leaf)
+  end
+end
+
+class Base
+  property a : Int32 = 10
+end
+
+class Derived < Base
+  property b : Float64 = 2.5
+  property s : String = "derived"
+end
+
+class Box(T)
+  getter v : T
+  def initialize(@v : T)
+  end
+end
+
+struct Shelf
+  getter store : ReferenceStorage(Tally)
+  def initialize(@store : ReferenceStorage(Tally))
+  end
+end
+
+storage = uninitialized ReferenceStorage(Tally)
+tally = Tally.unsafe_construct(pointerof(storage))
+tally.count += 2
+puts tally.count
+puts storage.to_reference.count
+puts sizeof(ReferenceStorage(Tally)) == instance_sizeof(Tally)
+puts alignof(ReferenceStorage(Tally)) == instance_alignof(Tally)
+
+puts sizeof(ReferenceStorage(Wide)) == instance_sizeof(Wide)
+puts alignof(ReferenceStorage(Wide)) == instance_alignof(Wide)
+puts sizeof(ReferenceStorage(Wide))
+puts sizeof(ReferenceStorage(Derived)) == instance_sizeof(Derived)
+puts sizeof(ReferenceStorage(Box(String)))
+
+derived_storage = uninitialized ReferenceStorage(Derived)
+derived = Derived.unsafe_construct(pointerof(derived_storage))
+puts derived.a
+puts derived.b
+puts derived.s
+
+box_storage = uninitialized ReferenceStorage(Box(String))
+puts Box(String).unsafe_construct(pointerof(box_storage), "boxed").v
+
+leaf = Leaf.new
+other = Leaf.new
+a = uninitialized ReferenceStorage(Wide)
+b = uninitialized ReferenceStorage(Wide)
+c = uninitialized ReferenceStorage(Wide)
+d = uninitialized ReferenceStorage(Wide)
+Wide.unsafe_construct(pointerof(a), leaf).name = "hel" + "lo"
+Wide.unsafe_construct(pointerof(b), leaf).name = "hel" + "lo"
+Wide.unsafe_construct(pointerof(c), other).name = "hel" + "lo"
+Wide.unsafe_construct(pointerof(d), leaf)
+puts a == a
+puts a == b
+puts a == c
+puts a == d
+puts a.hash == a.hash
+puts a.hash == b.hash
+puts a.hash == c.hash
+puts a.to_s
+
+shelf_storage = uninitialized ReferenceStorage(Tally)
+Tally.unsafe_construct(pointerof(shelf_storage)).count = 4
+shelf = Shelf.new(shelf_storage)
+puts shelf.store.to_reference.count
+puts sizeof(Shelf) == instance_sizeof(Tally)
+
+n = 64
+block = Pointer(ReferenceStorage(Wide)).malloc(n.to_u64)
+n.times do |i|
+  wide = Wide.unsafe_construct((block + i).as(Pointer(UInt8)), leaf)
+  wide.name = "item-#{i}"
+  wide.maybe = "maybe-#{i * 2}"
+end
+GC.collect
+junk = [] of String
+4000.times { |i| junk << "junk-#{i}" * 3 }
+GC.collect
+more = [] of String
+4000.times { |i| more << "more-#{i}" * 3 }
+sum = 0
+n.times do |i|
+  wide = (block + i).value.to_reference
+  sum += wide.name.size
+  if kept = wide.maybe
+    sum += kept.size
+  end
+end
+puts sum
+puts junk.size + more.size

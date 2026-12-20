@@ -135,7 +135,7 @@ src/compiler/macros/ast.iyi 42
 src/compiler/macros/confinement.iyi 28
 src/compiler/macros/engine.iyi 58
 src/compiler/macros/interpreter.iyi 149
-src/compiler/macros/interpreter.iyi@windows 126
+src/compiler/macros/interpreter.iyi@windows 150
 src/compiler/macros/macro_parser.iyi 31
 # file shrank: the file holds 41 declarations and every one agrees; this row was 42 while the file held more
 src/compiler/macros/methods.iyi 46

@@ -4,13 +4,23 @@
 abstract class Animal
   LEGS = 4
   NAME = "animal"
-  def speak; "..."; end
-  private def secret; 1; end
-  protected def kin; 1; end
+
+  def speak
+    "..."
+  end
+
+  private def secret
+    1
+  end
+
+  protected def kin
+    1
+  end
 end
 
 class Dog < Animal
   SOUND = "woof"
+
   class Puppy < Dog; end
 
   puts({{ [@type.superclass, @type.abstract?, @type.subclasses, @type.constants, @type.has_method?(:speak)].stringify }})
@@ -21,12 +31,17 @@ class Dog < Animal
 end
 
 class Cat < Animal; end
+
 class Lion < Cat; end
+
 class Cub < Lion; end
 
 module Walks
   SPEED = 1 + 2
-  def walk; 1; end
+
+  def walk
+    1
+  end
 end
 
 module Swims; end
@@ -46,13 +61,18 @@ enum Color
 end
 
 struct Pt; end
+
 abstract struct Shape; end
+
 struct Circle < Shape; end
 
 module Outer
   VALUE = "v"
+
   class In1; end
+
   module In2; end
+
   X = In1
 end
 
@@ -61,13 +81,17 @@ class Base2
     puts({{ @type.superclass.subclasses.stringify }})
   end
 end
+
 class A2 < Base2; end
+
 class B2 < Base2; end
 
 class Late
   A = 1
 end
+
 puts({{ [Late.constants, Late.constant(:B), Late.has_constant?(:B), Late.constant(:A)].stringify }})
+
 class Late
   B = 2
 end

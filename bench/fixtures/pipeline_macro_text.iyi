@@ -4,6 +4,13 @@
 annotation Tag
 end
 
+annotation Pair
+end
+
+@[Pair({1, 2}, {a: 1}, {1 => 2}, 3)]
+class Pr
+end
+
 @[Tag("a", :s, :"a b", :"a?", :==, :"[]", :"1x", :"é", :_, :"", 'c', k: :"x y", j: "v")]
 class K
 end
@@ -24,7 +31,10 @@ macro show
   puts({{ "#{ann[0].stringify}" }})
   puts({{ "#{ann[0].id} #{ann.args}" }})
   puts({{ Color.methods.map(&.return_type).stringify }})
+  puts({{ Pr.annotation(Pair).args.stringify }})
+  puts({{ "#{Pr.annotation(Pair).args}|#{Pr.annotation(Pair)[0]}|#{Pr.annotation(Pair)[1]}|#{Pr.annotation(Pair)[2]}" }})
 end
+
 show
 
 class Probe
@@ -32,4 +42,5 @@ class Probe
     puts({{ @type.stringify }})
   end
 end
+
 Probe.new.show

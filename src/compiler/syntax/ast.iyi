@@ -1303,14 +1303,24 @@ pub class TupleLiteral < ASTNode
     h
   end
 
+  # Hosted ToSVisitor visit(TupleLiteral) (to_s.cr:1442-1456): `::Tuple.new` for an empty one, and a space inside the
+  # braces when the first element is itself written with braces, so that `{ {1, 2} }` does not read as `{{`.
   def to_s_text(sb : StringBuilder) : Nil
+    if @elements.empty?
+      sb << "::Tuple.new"
+      return
+    end
+    first = @elements[0]
+    space = first.is_a?(TupleLiteral) || first.is_a?(NamedTupleLiteral) || first.is_a?(HashLiteral)
     sb << "{"
+    sb << " " if space
     i = 0
     while i < @elements.size
       sb << ", " if i > 0
       @elements[i].to_s(sb)
       i = i + 1
     end
+    sb << " " if space
     sb << "}"
   end
 end

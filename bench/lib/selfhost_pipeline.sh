@@ -2641,6 +2641,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'          if ev.is_a?(MacroId)\n            interp_sb << ev.as(MacroId).value\n' \
     $'          if ev.is_a?(StringLiteral)\n            interp_sb << ev.as(StringLiteral).value\n          elsif ev.is_a?(MacroId)\n            interp_sb << ev.as(MacroId).value\n' -- \
     closure_run_mutation_check pipeline_macro_text || status=1
+  prove_mutation "a tuple whose first element is written with braces has no space inside its own" "$REPO/src/compiler/syntax/ast.iyi" \
+    '    space = first.is_a?(TupleLiteral) || first.is_a?(NamedTupleLiteral) || first.is_a?(HashLiteral)' \
+    '    space = false' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
   prove_mutation "an enum's predicate is declared to return a relative Bool" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        predicate = Def.new(pname, body: body, return_type: Path.global("Bool"))' \
     '        predicate = Def.new(pname, body: body, return_type: Path.new("Bool"))' -- \

@@ -1501,14 +1501,24 @@ generic_refusal_sources=(
   $'->1\n'
   $'[1, 2 3]\n'
   $'class A\n  1\nensure\n  2\nend\n'
+  $'def f\n  yield {1, 2}\nend\n'
+  $'def f\n  X = 1\nend\n'
+  $'X = (Y = 1)\n'
 )
 generic_refusal_texts=(
   "unexpected token: \"1\""
   "expecting token ']', not '3'; the array literal that began at line 1 is still open"
   "expecting identifier 'end', not 'ensure'"
+  "unexpected token: \"{\""
+  "dynamic constant assignment. Constants can only be declared at the top level or inside other types."
+  "dynamic constant assignment. Constants can only be declared at the top level or inside other types."
 )
+# A yield reads its values as a call does, without the `{` return, break and next take; a constant is declared at the top
+# level or in a type, not in a def or in the value of another constant.
 generic_accepted_sources=(
   $'def f\nend\n'
+  $'def f\n  yield({1, 2})\n  return {1, 2}\nend\n'
+  $'class A\n  X = 1\nend\nY = 2\n'
 )
 if refusal_rows_run "$WORK/exercise-plain$EXE" generic_refusal_sources generic_refusal_texts generic_accepted_sources; then
   echo "  port: ${#generic_refusal_sources[@]} refusals name the token as hosted does"
@@ -2143,6 +2153,15 @@ refusal_text_hold() {
   return 0
 }
 
+# A mutant whose generic refusal rows (the ones above) differ from the hosted parser's is caught.
+generic_rows_hold() {
+  if ! build_mutant_exercise; then
+    invalid_mutant "parser exercise failed to build"
+    return $?
+  fi
+  refusal_rows_run "$WORK/mut-exercise$EXE" generic_refusal_sources generic_refusal_texts generic_accepted_sources > "$WORK/mut-rows.log" 2>&1
+}
+
 LEXER="$REPO/src/compiler/syntax/lexer.iyi"
 run_proof_in "mutation 15: no string state push for a #{ interpolation in macro text" "$LEXER" \
   $'if peek_next_char == \'{\'\n            char = next_char\n            @macro_curly_count' \
@@ -2530,6 +2549,16 @@ run_proof_in "mutation 83: a type list's line does not break after a bar" "$PARS
   '      line_may_break = comma || bar' '      line_may_break = comma'
 run_proof_in "mutation 84: a string inside a type list's bracket ends the look" "$PARSER" \
   '        result = false unless depth > 0 && delimited_literal_ahead?' '        result = false'
+# Mutations 85-87: a yield reads its values as a call does, and a constant is not declared inside a def or another constant.
+prove_mutation "mutation 85: a yield takes the curly tuple return, break and next take" "$PARSER" \
+  '    call_args = preserve_stop_on_do { parse_call_args(control: true) }' \
+  '    call_args = preserve_stop_on_do { parse_call_args(allow_curly: true, control: true) }' -- generic_rows_hold || status=1
+prove_mutation "mutation 86: a constant is declared inside a def" "$PARSER" \
+  '          if atomic.is_a?(Path) && (inside_def? || inside_fun? || @is_constant_assignment)' \
+  '          if atomic.is_a?(Path) && (inside_fun? || @is_constant_assignment)' -- generic_rows_hold || status=1
+prove_mutation "mutation 87: a constant is declared inside the value of another" "$PARSER" \
+  '          @is_constant_assignment = true if atomic.is_a?(Path)' \
+  '          nil' -- generic_rows_hold || status=1
 echo
 echo "== Rebuilding and running restored parser exercise"
 "$IYI" build --release -o "$WORK_NATIVE/exercise-restored$EXE" "$REPO_NATIVE/bench/selfhost_parser_exercise.iyi"

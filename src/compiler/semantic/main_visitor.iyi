@@ -3125,10 +3125,12 @@ pub class MainVisitor < TypeNodeHost
         collect_initializers(expanded, owner, ivars, owners, cvars)
       end
     elsif node.is_a?(ClassDef)
-      t = @program.declared_scopes[node.as(ClassDef).name]?
+      t = declared_scope(node.as(ClassDef).name, owner)
+      raise("the class #{node.as(ClassDef).name} names no declared type where its initializers are collected") if t.nil?
       collect_initializers(node.as(ClassDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
     elsif node.is_a?(ModuleDef)
-      t = @program.declared_scopes[node.as(ModuleDef).name]?
+      t = declared_scope(node.as(ModuleDef).name, owner)
+      raise("the module #{node.as(ModuleDef).name} names no declared type where its initializers are collected") if t.nil?
       collect_initializers(node.as(ModuleDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
     elsif node.is_a?(Assign)
       collect_initializer(node.as(Assign).target, node.as(Assign).value, owner, ivars, owners, cvars)
@@ -5465,10 +5467,17 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # A definition's body is typed in the type its declaration found (hosted `node.resolved_type`), not in whatever
-  # its name looks up to from here: the declaration's lookup is not the one a type position makes.
+  # The type a class, module or trait definition declares or reopens (hosted `node.resolved_type`): what the
+  # declarations pass recorded for its name node, and for a definition in an inline macro site, which is expanded
+  # again here into nodes it never saw, the declaration's own lookup made again. Not the lookup a type position
+  # makes, which walks the namespaces around.
+  def declared_scope(name : Path, owner : ModuleType) : ModuleType?
+    @program.declared_scopes[name]? || @program.declared_type_of?(name, owner)
+  end
+
   def visit(node : ClassDef) : Bool
-    t = @program.declared_scopes[node.name]?
+    t = declared_scope(node.name, @current_type)
+    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?
     # Unit assembly uses ClassDef wrappers for module headers. Hosted
     # semantic_visitor.cr:1811-1828 visits either resolved module body.
     if t && t.is_a?(ModuleType)
@@ -5489,7 +5498,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : ModuleDef) : Bool
-    t = @program.declared_scopes[node.name]?
+    t = declared_scope(node.name, @current_type)
+    return refuse(node, "the module #{node.name} names no declared type where it is typed") if t.nil?
     if t && t.is_a?(ModuleType)
       old_type = @current_type
       @current_type = t.as(ModuleType)
@@ -5509,7 +5519,8 @@ pub class MainVisitor < TypeNodeHost
 
   # A trait's body is typed in the trait's own type (hosted semantic_visitor.cr 1849-1856).
   def visit(node : TraitDef) : Bool
-    t = @program.declared_scopes[node.name]?
+    t = declared_scope(node.name, @current_type)
+    return refuse(node, "the trait #{node.name} names no declared type where it is typed") if t.nil?
     if t && t.is_a?(TraitType)
       old_type = @current_type
       @current_type = t.as(TraitType)

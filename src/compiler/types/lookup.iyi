@@ -182,6 +182,13 @@ pub class TypeLookup
         vars = holder.as(ModuleType).generic_type_vars
         next if vars && vars.includes?(name) && parent.generic_base
         if match = find_item(holder.as(ModuleType), name, false, false)
+          # An answer in the generic's own parameters is the instance's argument for it (hosted
+          # GenericInstanceType#lookup_path_item): `T` under `class Fixed < Mid(String)`, `Mid(U) < Box(U)`.
+          if match.is_a?(TypeParameterType) && parent.generic_base
+            if solved = parent.type_var?(match.as(TypeParameterType).name)
+              return solved
+            end
+          end
           return match
         end
       end

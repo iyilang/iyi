@@ -1146,6 +1146,8 @@ pub abstract class ModuleType < NamedType
   end
 
   def include(mod : Type) : Nil
+    # Hosted ModuleType#include (types.cr 1240): a module already included keeps its place.
+    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }
     @program.bump_shape
     @parents.insert(0, mod)
     if mod.is_a?(NonGenericModuleType) || (mod.is_a?(TraitType) && !mod.is_a?(GenericTraitType))
@@ -4990,11 +4992,185 @@ pub class SemanticProgram < NonGenericModuleType
           return match
         end
         if match = lookup_path_item_in_parents(scope, name, memo)
+          # An answer in the generic's own parameters is the instance's argument for it (hosted
+          # GenericInstanceType#lookup_path_item).
+          if match.is_a?(TypeParameterType) && parent.generic_base
+            if solved = parent.type_var?(match.as(TypeParameterType).name)
+              return solved
+            end
+          end
           return match
         end
       end
     end
     nil
+  end
+
+  # Whether the names this file imports are in reach of a prefix looked up from *base*: hosted keeps a file's
+  # imports in the scope that wrote them (`using_modules?`), which a lookup without the namespaces reaches only from
+  # that scope itself, the program or the unit module the file's header made.
+  def declaration_scope_imports?(prefix : Path, base : Type) : Bool
+    return false if prefix.global
+    return true if base.is_a?(SemanticProgram)
+    base.is_a?(ModuleType) && base.as(ModuleType).iyi_unit
+  end
+
+  # Hosted Type#lookup_path (path_lookup.cr 48-77) with lookup_in_namespace false: the first name looks for the
+  # type's own name too, every later name is found in the type the name before it is, and a private type is
+  # found only as the first name.
+  def lookup_type_def_path(prefix : Path, base : Type) : Type?
+    imports = declaration_scope_imports?(prefix, base)
+    curr : Type = base
+    i = 0
+    while i < prefix.names.size
+      first = i == 0
+      item = lookup_type_def_path_item(curr, prefix.names[i], first, first, first && imports)
+      return nil if item.nil?
+      curr = item
+      i = i + 1
+    end
+    curr
+  end
+
+  # Hosted Type#lookup_path_item (path_lookup.cr 118-190) with lookup_in_namespace false, for the type *owner*: its
+  # own types, then (*lookup_self*) its own name, then its parents (each searched in its own types and theirs, as
+  # the parent's own lookup does), then (*imports*) the names this file imports. A generic's type variable is none
+  # of them; a generic instance answers its type variables before its generic's types, and a generic parent the
+  # declarations pass holds as the generic alone answers them from the arguments written for it.
+  def lookup_type_def_path_item(owner : Type, name : String, lookup_self : Bool, include_private : Bool, imports : Bool, seen : Set(UInt64)? = nil) : Type?
+    if owner.is_a?(AliasType)
+      aliased = remove_alias_if_simple(owner)
+      return nil if aliased.is_a?(AliasType)
+      return lookup_type_def_path_item(aliased, name, lookup_self, include_private, imports, seen)
+    end
+    if base = owner.generic_base
+      if answer = owner.type_var?(name)
+        return answer
+      end
+      match = lookup_type_def_path_item(base, name, lookup_self, include_private, imports, seen)
+      # An answer in the generic's own parameters is the instance's argument for it.
+      if match.is_a?(TypeParameterType)
+        if solved = owner.type_var?(match.as(TypeParameterType).name)
+          return solved
+        end
+      end
+      return match
+    end
+    return nil unless owner.is_a?(ModuleType)
+    scope = owner.as(ModuleType)
+    if vars = scope.generic_type_vars
+      return nil if vars.includes?(name)
+    end
+    if found = scope.lookup_type(name)
+      return nil if found.private? && !include_private
+      return imports ? imported_over_shell(found, name) : found
+    end
+    if lookup_self && !scope.is_a?(SemanticProgram) && scope.name == name
+      return scope
+    end
+    parents = scope.parents
+    memo = seen
+    memo = Set(UInt64).new if memo.nil? && parents.size > 1
+    parents.each do |parent|
+      if searched = memo
+        next if searched.includes?(parent.object_id)
+        searched.add(parent.object_id)
+      end
+      held = parent.generic_base.nil? ? bare_generic_vars(parent) : nil
+      written = held ? written_generic_parent(scope, parent) : nil
+      if held && held.includes?(name)
+        index = held.index(name)
+        if written && index
+          if solved = generic_parent_argument(scope, written, index)
+            return solved
+          end
+        end
+        next
+      end
+      if match = lookup_type_def_path_item(parent, name, false, include_private, false, memo)
+        # An answer in the parent's own parameters is what *scope* wrote for them.
+        if held && written && match.is_a?(TypeParameterType)
+          index = held.index(match.as(TypeParameterType).name)
+          if index
+            if solved = generic_parent_argument(scope, written, index)
+              return solved
+            end
+          end
+        end
+        return match
+      end
+    end
+    imports ? imported_type?(name) : nil
+  end
+
+  # The type variables of a parent that is a generic itself (the declarations pass holds `Box` for `< Box(Foo)`
+  # until a type system makes the instance), nil for any other parent or a generic with a splat.
+  def bare_generic_vars(parent : Type) : Array(String)?
+    return nil unless parent.is_a?(ModuleType)
+    vars = parent.as(ModuleType).generic_type_vars
+    return nil if vars.nil?
+    return nil unless parent.is_a?(GenericClassType) || parent.is_a?(GenericModuleType) || parent.is_a?(GenericTraitType)
+    return nil unless RestrictionResolver.generic_splat(parent).nil?
+    vars
+  end
+
+  # The generic instance *type* wrote for its parent *parent*, `< Box(Foo)` or `include M(Foo)`: the parent's
+  # arguments, which hosted holds as the instance.
+  def written_generic_parent(type : ModuleType, parent : Type) : Generic?
+    if type.is_a?(ClassType)
+      cls = type.as(ClassType)
+      if node = cls.superclass_node
+        if superclass = cls.superclass
+          return node if superclass.object_id == parent.object_id
+        end
+      end
+    end
+    @pending_generic_includes.each do |entry|
+      return entry.node if entry.owner.object_id == type.object_id && entry.base.object_id == parent.object_id
+    end
+    nil
+  end
+
+  # The argument at *index* of a parent *type* wrote, looked up in *type* where its own type variables are visible.
+  # An argument that is not a plain path is refused by name: this lookup answers only a type that names a type.
+  def generic_parent_argument(type : ModuleType, written : Generic, index : Int32) : Type?
+    return nil if index >= written.type_vars.size
+    argument = written.type_vars[index]
+    unless argument.is_a?(Path)
+      raise("a type variable of the generic parent #{written} bound to #{argument}, written as a declaration's prefix, is not ported (hosted answers it from the parent's instance)")
+    end
+    found = lookup_type_node?(argument, type)
+    found = remove_alias_if_simple(found) if found.is_a?(AliasType)
+    found
+  end
+
+  # Whether *alias_type* names a generic instance (`alias Cont = Real(Int32)`, through other aliases): hosted keeps
+  # the instance, which is no NamedType, and this program's alias value loses the arguments.
+  def alias_of_generic_instance?(alias_type : AliasType, depth : Int32 = 0) : Bool
+    return false if depth > 32
+    value = alias_type.value
+    return true if value.is_a?(Generic)
+    if value.is_a?(Path)
+      found = lookup_type_path_any?(value.as(Path), alias_type.namespace || self)
+      return alias_of_generic_instance?(found.as(AliasType), depth + 1) if found.is_a?(AliasType)
+    end
+    false
+  end
+
+  # The type a class, module or trait definition names, looked up again where its node is met a second time: an
+  # inline macro site's expansion makes new nodes, which the declarations pass never saw. The declaration's own
+  # lookup, making nothing; nil when no type is there.
+  def declared_type_of?(path : Path, current_type : ModuleType) : ModuleType?
+    base : Type = path.global ? self : current_type
+    scope : Type? = base
+    if path.names.size > 1
+      prefix = Path.new(path.names[0, path.names.size - 1], path.global)
+      scope = lookup_type_def_path(prefix, base)
+      scope = remove_alias_if_simple(scope.as(Type)) if scope
+    end
+    return nil unless scope.is_a?(ModuleType)
+    found = scope.as(ModuleType).lookup_type(path.names.last)
+    found.is_a?(ModuleType) ? found.as(ModuleType) : nil
   end
 
   # The superclass a class declares. A type system installed in the program
@@ -5397,7 +5573,8 @@ pub class SemanticProgram < NonGenericModuleType
       ns = current_type.namespace
       while ns
         break if ns.is_a?(SemanticProgram)
-        match = ns.lookup_type(first_name)
+        # Hosted Type#lookup_path_item: a namespace's own types, then its ancestors', then its own namespace.
+        match = ns.lookup_type(first_name) || lookup_path_item_in_parents(ns, first_name)
         if match
           # iyi: a sibling unit module found by walking out loses to the program's type of the same name
           # (hosted path_lookup.cr:177-187): inside `Compiler::Lower::Asm`, `Compiler` is the program's.
@@ -6316,16 +6493,20 @@ pub class TopLevelVisitor < Visitor
   def lookup_type_def_name_creating_modules(prefix : Path, path : Path) : Type
     base_type : Type = prefix.global ? @program : @current_type
     names = prefix.names
-    target = lookup_type_def_path(prefix, base_type)
+    target = @program.lookup_type_def_path(prefix, base_type)
+    # Hosted: an alias of a generic instance is the instance, which is no namespace (a NamedType).
+    if target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))
+      raise("#{target.as(AliasType).value} can't be used as a namespace")
+    end
     target = @program.remove_alias_if_simple(target.as(Type)) if target
 
     if target.nil?
-      imports = declaration_scope_imports?(prefix, base_type)
+      imports = @program.declaration_scope_imports?(prefix, base_type)
       next_type : Type = base_type
       i = 0
       while i < names.size
         name = names[i]
-        found = lookup_type_def_path_item(base_type, name, false, true, i == 0 && imports)
+        found = @program.lookup_type_def_path_item(base_type, name, false, true, i == 0 && imports)
         if found
           next_type = found
         else
@@ -6348,75 +6529,6 @@ pub class TopLevelVisitor < Visitor
       raise("#{named.full_name} can't be used as a namespace")
     end
     named
-  end
-
-  # Whether the names this file imports are in reach of a prefix looked up from *base*: hosted keeps a file's
-  # imports in the scope that wrote them (`using_modules?`), which a lookup without the namespaces reaches only from
-  # that scope itself, the program or the unit module the file's header made.
-  def declaration_scope_imports?(prefix : Path, base : Type) : Bool
-    return false if prefix.global
-    return true if base.is_a?(SemanticProgram)
-    base.is_a?(ModuleType) && base.as(ModuleType).iyi_unit
-  end
-
-  # Hosted Type#lookup_path (path_lookup.cr 48-77) with lookup_in_namespace false: the first name looks for the
-  # type's own name too, every later name is found in the type the name before it is, and a private type is
-  # found only as the first name.
-  def lookup_type_def_path(prefix : Path, base : Type) : Type?
-    imports = declaration_scope_imports?(prefix, base)
-    curr : Type = base
-    i = 0
-    while i < prefix.names.size
-      first = i == 0
-      item = lookup_type_def_path_item(curr, prefix.names[i], first, first, first && imports)
-      return nil if item.nil?
-      curr = item
-      i = i + 1
-    end
-    curr
-  end
-
-  # Hosted Type#lookup_path_item (path_lookup.cr 118-190) with lookup_in_namespace false, for the type *owner*: its
-  # own types, then (*lookup_self*) its own name, then its parents (each searched in its own types and theirs, as
-  # the parent's own lookup does), then (*imports*) the names this file imports. A generic's type variable is none
-  # of them, and a generic instance answers its type variables before its generic's types.
-  def lookup_type_def_path_item(owner : Type, name : String, lookup_self : Bool, include_private : Bool, imports : Bool, seen : Set(UInt64)? = nil) : Type?
-    if owner.is_a?(AliasType)
-      aliased = @program.remove_alias_if_simple(owner)
-      return nil if aliased.is_a?(AliasType)
-      return lookup_type_def_path_item(aliased, name, lookup_self, include_private, imports)
-    end
-    if base = owner.generic_base
-      if answer = owner.type_var?(name)
-        return answer
-      end
-      return lookup_type_def_path_item(base, name, lookup_self, include_private, imports)
-    end
-    return nil unless owner.is_a?(ModuleType)
-    scope = owner.as(ModuleType)
-    if vars = scope.generic_type_vars
-      return nil if vars.includes?(name)
-    end
-    if found = scope.lookup_type(name)
-      return nil if found.private? && !include_private
-      return imports ? @program.imported_over_shell(found, name) : found
-    end
-    if lookup_self && !scope.is_a?(SemanticProgram) && scope.name == name
-      return scope
-    end
-    parents = scope.parents
-    memo = seen
-    memo = Set(UInt64).new if memo.nil? && parents.size > 1
-    parents.each do |parent|
-      if searched = memo
-        next if searched.includes?(parent.object_id)
-        searched.add(parent.object_id)
-      end
-      if match = lookup_type_def_path_item(parent, name, false, include_private, false, memo)
-        return match
-      end
-    end
-    imports ? @program.imported_type?(name) : nil
   end
 
   def lookup_type_def(node : ASTNode, path : Path) : Tuple(ModuleType, String, Type?)

@@ -236,7 +236,7 @@ src/compiler/semantic/share.iyi 61
 src/compiler/semantic/share_boundary.iyi 22
 # file shrank: the file holds 120 declarations and every one agrees; this row was 121 while the file held more
 src/compiler/semantic/share_reach.iyi 120
-src/compiler/semantic/spawn_placement.iyi 257
+src/compiler/semantic/spawn_placement.iyi 258
 src/compiler/semantic/top_level.iyi 1061
 src/compiler/semantic/type_node_host.iyi 16
 src/compiler/semantic/type_nodes.iyi 31

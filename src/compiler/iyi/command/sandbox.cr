@@ -47,7 +47,7 @@ class Iyi::Command
     end
 
     abort! "run --sandbox: which file?", :USAGE_ERROR unless file
-    file = run_entry(file)
+    file = project_entry("run") if file == "." && Command.program_name == "iyi"
     abort! "run --sandbox: file '#{file}' does not exist", :USAGE_ERROR unless File.file?(file)
 
     cc = sandbox_wasi_cc

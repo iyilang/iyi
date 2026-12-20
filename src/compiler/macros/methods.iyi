@@ -694,6 +694,28 @@ pub class MacroMethods
         end
         return nil
       end
+      # Hosted TypeNode#union_types (methods.cr:2409-2410, 2739-2747): the members of a union as type nodes, or
+      # the type itself in an array when it is not a union.
+      if method == "union_types"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+        if known = tn.facts
+          union = known.is_union
+          if union == false
+            return ArrayLiteral.new([tn] of ASTNode)
+          end
+          if union == true && (members = known.union_members)
+            nodes = [] of ASTNode
+            members.each do |member|
+              node = TypeNode.new(member.name, member.type_args, member.sized)
+              node.facts = member.facts
+              node.member_facts = member.member_facts
+              nodes << node
+            end
+            return ArrayLiteral.new(nodes)
+          end
+        end
+        return nil
+      end
       # Hosted TypeNode#annotation (methods.cr:2453-2456, fetch_annotation 3907-3921): the last annotation of
       # the argument's annotation type the type carries, nil when it carries none. An argument that is not
       # an annotation type the caller keyed is left unanswered, so the site is refused by name.

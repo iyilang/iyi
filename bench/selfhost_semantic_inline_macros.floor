@@ -143,7 +143,7 @@ src/compiler/macros/runner.iyi 82
 src/compiler/macros/site_scan.iyi 49
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
-src/compiler/macros/type_facts.iyi 50
+src/compiler/macros/type_facts.iyi 60
 src/compiler/native/aarch64/abi.iyi 2
 src/compiler/native/aarch64/asm.iyi 69
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
@@ -223,7 +223,7 @@ src/compiler/semantic/late_instances.iyi 14
 src/compiler/semantic/lib_call.iyi 40
 src/compiler/semantic/literal_expander.iyi 68
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
-src/compiler/semantic/macro_bindings.iyi 18
+src/compiler/semantic/macro_bindings.iyi 19
 src/compiler/semantic/main_visitor.iyi 955
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 82
@@ -240,7 +240,7 @@ src/compiler/semantic/share.iyi 51
 src/compiler/semantic/share_reach.iyi 120
 src/compiler/semantic/spawn_placement.iyi 214
 src/compiler/semantic/top_level.iyi 1105
-src/compiler/semantic/type_node_host.iyi 17
+src/compiler/semantic/type_node_host.iyi 18
 src/compiler/semantic/type_nodes.iyi 33
 src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 61

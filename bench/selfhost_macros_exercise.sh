@@ -1849,6 +1849,35 @@ prove_mutation "ArrayLiteral#find never matches" "$INTERP" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+# ArrayLiteral#select keeps the elements whose block is truthy and #reject those whose is not
+# (macro_array_select_reject.iyi, hosted filter methods.cr:3893-3905). Swapping the test makes each keep what
+# the other does, so the sizes and elements printed change.
+prove_mutation "ArrayLiteral#select and #reject keep the opposite elements" "$INTERP" \
+  '        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")' \
+  '        results << elements[i] if MacroMethods.truthy?(value) != (method == "select")' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+# A block parameter stays bound to the last element the block saw (hosted define_var, macro_array_block_scope.iyi):
+# `{% x = 5 %}{% [1, 2].select { |x| x > 1 } %}{{ x }}` prints 2. Forgetting it after the walk prints 5 (select,
+# reject, any?, tuple) or leaves the name undefined (map), and after a find the same.
+prove_mutation "a block parameter is forgotten after the walk" "$INTERP" \
+  '    return BoolLiteral.new(any) if method == "any?"' \
+  '    @vars.delete(name) unless name == ""
+    return BoolLiteral.new(any) if method == "any?"' -- \
+  check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a block parameter is forgotten after a find" "$INTERP" \
+  '      if MacroMethods.truthy?(val)
+        return elem
+      end' \
+  '      if MacroMethods.truthy?(val)
+        @vars.delete(arg_name) unless arg_name == ""
+        return elem
+      end' -- \
+  check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # HashLiteral#[] returns the value of the matching key (macro_hash_index.iyi).
 # Always nil makes the expansion nil instead of the limit string.
 prove_mutation "HashLiteral#[] ignores the key" "$METHODS" \
@@ -1902,8 +1931,9 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The sort_by block parameter stays bound to the last element after the call (hosted define_var;
 # macro_array_sort_by.iyi prints 2, not the 5 bound before).
 prove_mutation "ArrayLiteral#sort_by restores its block parameter" "$INTERP" \
-  '    unless name == "" || keep' \
-  '    unless name == ""' \
+  '    return BoolLiteral.new(any) if method == "any?"' \
+  '    @vars.delete(name) unless name == ""
+    return BoolLiteral.new(any) if method == "any?"' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

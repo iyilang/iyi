@@ -487,6 +487,9 @@ pub def visit_cast(visitor : TypeNodeHost, node : Cast) : Bool
     return false
   end
   to_type = target.as(Type)
+  if reason = cast_target_refusal(visitor, to_type)
+    return visitor.refuse(node, reason)
+  end
   object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, true)
   upcast = cast_is_upcast(visitor, object_type, filtered, to_type)
@@ -515,6 +518,9 @@ pub def visit_nilable_cast(visitor : TypeNodeHost, node : NilableCast) : Bool
     return false
   end
   to_type = target.as(Type)
+  if reason = cast_target_refusal(visitor, to_type)
+    return visitor.refuse(node, reason)
+  end
   object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, false)
   upcast = cast_is_upcast(visitor, object_type, filtered, to_type)
@@ -527,6 +533,16 @@ pub def visit_nilable_cast(visitor : TypeNodeHost, node : NilableCast) : Bool
   end
   visitor.set_type(node, visitor.program.type_merge(TypeQueries.virtual_type(result), visitor.program.nil_type))
   false
+end
+
+# Hosted Cast#update and NilableCast#update (bindings.cr 477-486, 540-550): a cast to Object, Reference or Class is not
+# supported ("can't cast to Object yet").
+def cast_target_refusal(visitor : TypeNodeHost, target : Type) : String?
+  program = visitor.program
+  return "can't cast to Object yet" if target == program.object_type
+  return "can't cast to Reference yet" if target == program.reference_type
+  return "can't cast to Class yet" if target == program.types["Class"]
+  nil
 end
 
 # The object's type filtered by a cast's target (hosted `obj_type.filter_by(to_type)`),

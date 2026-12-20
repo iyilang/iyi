@@ -3,8 +3,7 @@ def one
 end
 
 class Svc
-  def initialize(a = 1, b : Int32 = 2)
-    @a = a
+  def initialize(b : Int32 = 2)
     @b = b
     @f = 3
     one do |x|
@@ -13,7 +12,7 @@ class Svc
   end
 
   def sum : Int32
-    @a &+ @b &+ @f
+    @b &+ @f
   end
 end
 

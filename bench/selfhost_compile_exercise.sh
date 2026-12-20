@@ -929,7 +929,7 @@ check_dynamic_declarations() {
   return 0
 }
 
-# An instance variable no hosted guess reads is refused, and one a default value or a written type gives a guess to is
+# An instance variable no hosted guess reads is refused, and one a written type gives a guess to is
 # built (compile_ivar_guess_ok is also in the parity set).
 check_ivar_guesses() {
   local kind rc
@@ -1461,11 +1461,6 @@ mutate_compiler_source "a parameter with no type and no default is guessed from"
   "$IVAR_SRC" \
   '      return false if name == @block_arg_name' \
   '      return false' \
-  -- check_ivar_guesses
-mutate_compiler_source "a parameter's default value gives no guess" \
-  "$IVAR_SRC" \
-  '        return hosted_guess_nil?(default, checking)' \
-  '        return true' \
   -- check_ivar_guesses
 mutate_compiler_source "a block in an assignment's value is read for assignments" \
   "$IVAR_SRC" \

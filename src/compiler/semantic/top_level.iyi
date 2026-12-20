@@ -5270,8 +5270,9 @@ pub class SemanticProgram < NonGenericModuleType
 
   # The scope an argument of a generic parent is looked up in, `Foo` of `class FooBox < Box(Foo)` or `include Mo(Foo)`:
   # where the parent is written (hosted looks it up before the type has a body or ancestors), the scope of the
-  # superclass for a superclass, the type's own types and then its namespace for an include. A generic type's own
-  # parameters are visible in it, so it is the scope for them.
+  # superclass for a superclass, the namespace for an include (a path the include's own lookup, parent_argument_type?,
+  # does not take: a generic written there). A generic type's own parameters are visible in it, so it is the scope
+  # for them.
   def parent_argument_scope(argument : ASTNode, owner : ModuleType, written : Generic) : ModuleType
     if vars = owner.generic_type_vars
       return owner unless argument.is_a?(Path) && !argument.as(Path).global && !vars.includes?(argument.as(Path).names[0])
@@ -5281,10 +5282,6 @@ pub class SemanticProgram < NonGenericModuleType
       if node = cls.superclass_node
         return cls.superclass_scope || owner if node.object_id == written.object_id
       end
-    end
-    if argument.is_a?(Path)
-      path = argument.as(Path)
-      return owner if !path.global && path.names.size == 1 && owner.lookup_type(path.names[0])
     end
     owner.namespace || owner
   end

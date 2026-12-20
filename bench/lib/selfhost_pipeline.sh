@@ -7840,14 +7840,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        return cls.superclass_scope || owner if node.object_id == written.object_id' \
     '        return owner if node.object_id == written.object_id' -- \
     closure_run_refusal_check pipeline_decl_path_ancestors || status=1
-  prove_mutation "a scope an include's argument is looked up in is the type, whatever ancestors it has" "$REPO/src/compiler/semantic/top_level.iyi" \
+  prove_mutation "a scope the argument of an include that names no path is looked up in is the type" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'    owner.namespace || owner\n  end' \
     $'    owner\n  end' -- \
-    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
-  prove_mutation "a type an include's argument names in the including type is not the argument" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      return owner if !path.global && path.names.size == 1 && owner.lookup_type(path.names[0])' \
-    '      return owner if false && !path.global && path.names.size == 1 && owner.lookup_type(path.names[0])' -- \
-    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
+    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
   prove_mutation "an instance of a generic is the generic a type already includes" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'    unless mod.is_a?(GenericModuleType) || mod.is_a?(GenericTraitType)\n      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }\n    end' \
     '    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' -- \

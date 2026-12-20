@@ -160,6 +160,20 @@ class GenW(U) < Box(Foo)
   end
 end
 
+module G6(T)
+end
+
+class NestedArg
+  include G6(Array(Foo))
+
+  class Foo
+  end
+
+  def self.arg : String
+    T.to_s
+  end
+end
+
 class Bar
 end
 
@@ -312,3 +326,4 @@ puts Bar::X7.path
 puts Shadow::Foo::X8.path
 puts Shadow.new.is_a?(G5(Foo))
 puts Foo::X9.path
+puts NestedArg.arg

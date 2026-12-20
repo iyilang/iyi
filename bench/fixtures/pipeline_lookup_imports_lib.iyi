@@ -31,3 +31,6 @@ pub class Shared
     "lib Shared"
   end
 end
+
+# A name a unit exports for another type: a later item of a path through it is looked up in the aliased type.
+pub alias UpAlias = Up

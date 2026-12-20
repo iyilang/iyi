@@ -3973,7 +3973,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a later path item is looked up in an alias's target" \
     "$REPO/src/compiler/types/lookup.iyi" \
     '      if owner.is_a?(AliasType)' '      if false' -- \
-    builds_mutation_check pipeline_std_tail "undefined constant File::Info" || status=1
+    closure_run_refusal_check pipeline_lookup_imports || status=1
   prove_mutation "super in a default-argument expansion looks up the written def's name" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    current = current.origin || current unless current.nil? || @literal_def' \

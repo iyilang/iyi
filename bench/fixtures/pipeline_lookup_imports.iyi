@@ -2,7 +2,7 @@
 # types and ancestors of the type and of every namespace between it and there (path_lookup.cr 118-176). An import is
 # not found before the own types of the class around the code, nor before the ancestors of that class, whether the
 # name is written in a body or in a type restriction.
-import pipeline_lookup_imports_lib::{Marker, Other, Up}
+import pipeline_lookup_imports_lib::{Marker, Other, Up, UpAlias}
 import pipeline_lookup_imports_unit::{run}
 
 class Shared
@@ -96,4 +96,12 @@ puts Own::Slot.probe
 puts FromLib::Slot.probe
 puts Plain::Slot.probe
 puts run
+
+class ThroughAlias
+  def self.take(x : UpAlias::Marker.class) : String
+    x.tag
+  end
+end
+
+puts ThroughAlias.take(UpAlias::Marker)
 puts Shared.tag

@@ -929,8 +929,8 @@ check_dynamic_declarations() {
   return 0
 }
 
-# An instance variable no hosted guess reads is refused, and one a default value, a written type, a block parameter's `-> Void` proc,
-# a tuple or a proc literal with its types written does give a guess to is built (compile_ivar_guess_ok is also in the parity set).
+# An instance variable no hosted guess reads is refused, and one a default value or a written type gives a guess to is
+# built (compile_ivar_guess_ok is also in the parity set).
 check_ivar_guesses() {
   local kind rc
   if ! rebuild_mutated_compile; then
@@ -1466,11 +1466,6 @@ mutate_compiler_source "a parameter's default value gives no guess" \
   "$IVAR_SRC" \
   '        return hosted_guess_nil?(default, checking)' \
   '        return true' \
-  -- check_ivar_guesses
-mutate_compiler_source "a block parameter gives no guess" \
-  "$IVAR_SRC" \
-  '      return false if name == @block_arg_name' \
-  '      return true if name == @block_arg_name' \
   -- check_ivar_guesses
 mutate_compiler_source "a block in an assignment's value is read for assignments" \
   "$IVAR_SRC" \

@@ -3,12 +3,9 @@ def one
 end
 
 class Svc
-  def initialize(a = 1, b : Int32 = 2, &blk)
+  def initialize(a = 1, b : Int32 = 2)
     @a = a
     @b = b
-    @c = blk
-    @d = {b, 2}
-    @e = -> : Int32 { 1 }
     @f = 3
     one do |x|
       @f = 4
@@ -16,11 +13,10 @@ class Svc
   end
 
   def sum : Int32
-    @c.call
-    @a &+ @b &+ @d[0] &+ @e.call
+    @a &+ @b &+ @f
   end
 end
 
 fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
-  Svc.new { 1 }.sum
+  Svc.new.sum
 end

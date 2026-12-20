@@ -150,6 +150,9 @@ pub class DefaultArguments
     wrapper.raises = rec_def.raises
     # Hosted default_arguments.cr:155 copies the annotations, so `@[NoPreempt]` keeps the expansion's loops unchecked.
     wrapper.no_preempt = rec_def.no_preempt
+    wrapper.share_serial = rec_def.share_serial
+    wrapper.share_crossing = rec_def.share_crossing
+    wrapper.share_elements = rec_def.share_elements
     wrapper
   end
 
@@ -329,6 +332,9 @@ pub class DefaultArguments
     wrapper.share_annotated = rec_def.share_annotated
     wrapper.no_preempt = rec_def.no_preempt
     wrapper.raises = rec_def.raises
+    wrapper.share_serial = rec_def.share_serial
+    wrapper.share_crossing = rec_def.share_crossing
+    wrapper.share_elements = rec_def.share_elements
     wrapper
   end
 

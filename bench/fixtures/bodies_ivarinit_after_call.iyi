@@ -1,0 +1,17 @@
+# A call on self that reads the variable before the `initialize` assigns it.
+class Counter
+  def initialize
+    report
+    @count = 1
+  end
+
+  def report
+    puts @count
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+puts Counter.new.count

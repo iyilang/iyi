@@ -24,6 +24,8 @@
 #     "    part K/N leaves: <label>" and return 0, with no file touched.
 #     mutation_leaves <label> answers it for a gate that does work before a
 #     proof (a clean baseline) and would skip that too.
+#     MUTATION_DEAL, a list of part numbers, deals by the checksum modulo its length instead of modulo N: a gate
+#     whose parts took unequal seconds moves some of its checksums from a slower part to a faster one.
 #     The part of a proof is a function of its label alone, never of the order
 #     the gate reaches it or of what ran before, so the N parts of one gate
 #     make every proof once between them whatever each part's other checks
@@ -101,7 +103,14 @@ mutation_leaves() {
     exit 2
   fi
   dealt="$(printf '%s' "$1" | cksum)"
-  [ $((${dealt%% *} % parts + 1)) -ne "$part" ]
+  dealt="${dealt%% *}"
+  if [ -n "${MUTATION_DEAL:-}" ]; then
+    # MUTATION_DEAL lists, for each value of the label's checksum modulo the list's length, the part that holds it.
+    local deal=($MUTATION_DEAL)
+    [ "${deal[$((dealt % ${#deal[@]}))]}" -ne "$part" ]
+  else
+    [ $((dealt % parts + 1)) -ne "$part" ]
+  fi
 }
 
 # _prove_mutation_run <all|first> <label> <file> <old> <new> -- <check...>

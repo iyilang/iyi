@@ -9,7 +9,7 @@ import compiler/platform/flags::{PlatformFlags}
 import compiler/macros/ast::{MacroId, MetaMacroVar, TypeNode}
 import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/confinement::{MacroConfinement}
-import compiler/macros/type_facts::{MacroTypeFacts}
+import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts}
 import std/file::{File}
 import std/text
 import std/file::{File}
@@ -519,6 +519,14 @@ pub class MacroMethods
   # written with (each resolved to its type's key, Annotation#type_key): the last one of the argument's
   # annotation type, nil when there is none. An argument that is not an annotation type the caller keyed is
   # left unanswered (nil), so the site is refused by name.
+  # The macro value of one instance variable a caller supplied (hosted MetaMacroVar, methods.cr:1771): its type is a node
+  # that carries the caller's facts of that type.
+  def self.meta_macro_var(variable : MacroInstanceVarFact) : MetaMacroVar
+    meta = MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value, variable.certain)
+    meta.type_facts = variable.type_facts
+    meta
+  end
+
   def self.keyed_annotation(carried : Array(Annotation)?, class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
     return nil unless plain_args?(class_name, method, args, named_args, block, 1, 1)
     return nil unless args[0].is_a?(TypeNode)
@@ -635,7 +643,9 @@ pub class MacroMethods
       return MacroId.new(variable.name) if method == "name"
       if method == "type"
         if name = variable.type_name
-          return TypeNode.new(name)
+          typed = TypeNode.new(name)
+          typed.facts = variable.type_facts
+          return typed
         end
         return NilLiteral.new
       end
@@ -735,6 +745,16 @@ pub class MacroMethods
         end
         return nil
       end
+      # Hosted TypeNode#class? and #struct? (methods.cr:2403-2406): a class type that is not a struct, and one that is,
+      # as the caller that keyed the node worked them out.
+      if method == "class?" || method == "struct?"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+        if known = tn.facts
+          answer = method == "class?" ? known.is_class : known.is_struct
+          return BoolLiteral.new(answer.as(Bool)) unless answer.nil?
+        end
+        return nil
+      end
       # Hosted TypeNode#nilable? (methods.cr:2407-2408): Nil, or a type Nil implements, as the caller that
       # keyed the node worked it out.
       if method == "nilable?"
@@ -798,7 +818,15 @@ pub class MacroMethods
         if facts.instance_vars_known && method == "instance_vars" && args.empty?
           variables = [] of ASTNode
           facts.instance_vars.each do |variable|
-            variables << MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value, variable.certain)
+            variables << meta_macro_var(variable)
+          end
+          return ArrayLiteral.new(variables)
+        end
+        # Hosted TypeNode.instance_vars (methods.cr:2639-2658) of a type a binding named, read when the macro asks.
+        if (ivars_lookup = facts.instance_vars_lookup) && method == "instance_vars" && args.empty?
+          variables = [] of ASTNode
+          ivars_lookup.call.each do |variable|
+            variables << meta_macro_var(variable)
           end
           return ArrayLiteral.new(variables)
         end

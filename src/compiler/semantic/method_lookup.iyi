@@ -1,8 +1,8 @@
 module compiler/semantic/method_lookup
 
 import compiler/syntax/ast::{ASTNode, Def, Nop, NumberLiteral}
-import compiler/semantic/top_level::{ClassType, GenericClassType, MetaclassType, ModuleType, TraitType, Type, UnionType}
-import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, VirtualType}
+import compiler/semantic/top_level::{ClassType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NonGenericModuleType, TraitType, Type, UnionType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, VirtualType}
 import compiler/types/type_system::{TypeSystem}
 import compiler/semantic/match::{CallMatch, CallSignature, Match, NumericAutocast}
 import compiler/semantic/cover::{CallCover}
@@ -76,9 +76,19 @@ pub class MethodLookup
         metas << parent.as(ModuleType).metaclass
       elsif parent.is_a?(GenericClassInstanceType)
         metas << parent.as(GenericClassInstanceType).metaclass
+      elsif parent.is_a?(GenericModuleInstanceType)
+        metas << parent.as(GenericModuleInstanceType).metaclass
       end
     end
     metas
+  end
+
+  # True for the metaclass of a module, a trait or an instance of a generic one.
+  def self.module_metaclass?(type : ModuleType) : Bool
+    return false unless type.is_a?(MetaclassType)
+    instance = type.as(MetaclassType).instance_type
+    instance.is_a?(NonGenericModuleType) || instance.is_a?(GenericModuleType) || instance.is_a?(TraitType) ||
+      instance.is_a?(GenericModuleInstanceType) || instance.is_a?(GenericTraitInstanceType)
   end
 
   # True when a lookup of *name* on *type* searches its parents: a `new` on a
@@ -86,6 +96,9 @@ pub class MethodLookup
   # other lookup does.
   def self.walks_parents?(type : ModuleType, name : String) : Bool
     return true if name != "new"
+    # A module's metaclass never looks a `new` up above itself (hosted Type#lookup_new_in_ancestors? is false for
+    # everything but a class): `include W` of `module W; include M(Int32)` does not reach M's `new`.
+    return false if module_metaclass?(type)
     instance = instance_module(type)
     return true if instance.nil?
     init = instance.as(ModuleType).defs["initialize"]?

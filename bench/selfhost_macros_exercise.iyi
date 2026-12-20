@@ -600,17 +600,34 @@ host_context_probe
     {% end %}
   end
 
+  # Process.quote is the platform's: a shell's quotes on unix, the command line's (CommandLineToArgvW) on Windows.
+  def self.expected_quote : String
+    {% if flag?(:win32) %}
+      "\"a b\" it's \"\" plain-.,/:=@%+_ x\\\"y a$b"
+    {% else %}
+      "'a b' 'it'\"'\"'s' '' plain-.,/:=@%+_ 'x\"y' 'a$b'"
+    {% end %}
+  end
+
+  def self.expected_spaced : String
+    {% if flag?(:win32) %}
+      "\"a b\""
+    {% else %}
+      "'a b'"
+    {% end %}
+  end
+
   # `run`'s own text and refusals, the parts that need no program built: the quoting and status of a failed run's command,
   # the location pragmas a program's output carries (hosted's lexer reads them, the engine turns them into marks), and the
   # refusal of a `run` where no compiler is attached.
   def self.test_run_text : Nil
     print "testing macro run quoting, pragmas and refusals... "
-    assert(MacroRunner.quote(["a b", "it's", "", "plain-.,/:=@%+_", "x\"y", "a$b"]) == "'a b' 'it'\"'\"'s' '' plain-.,/:=@%+_ 'x\"y' 'a$b'", "the command of a failed run is quoted as Process.quote quotes it")
+    assert(MacroRunner.quote(["a b", "it's", "", "plain-.,/:=@%+_", "x\"y", "a$b"]) == expected_quote, "the command of a failed run is quoted as Process.quote quotes it")
     assert(MacroRunner.quote([] of String) == "", "no arguments quote to nothing")
     done = MacroRunResult.new("out\n", "err\n\nlast", 3, 0, nil)
     assert(done.status_text == "3" && !done.success?, "a status is its exit code")
     message = MacroRunner.failure_message("./g", ["a b"], done)
-    assert(message == "Error executing run (exit code: 3): ./g 'a b'\n\nstdout:\n\n    out\n\n\nstderr:\n\n    err\n    \n    last\n\n", "the message of a failed run lists each stream, each line indented")
+    assert(message == "Error executing run (exit code: 3): ./g " + expected_spaced + "\n\nstdout:\n\n    out\n\n\nstderr:\n\n    err\n    \n    last\n\n", "the message of a failed run lists each stream, each line indented")
     quiet = MacroRunner.failure_message("./g", [] of String, MacroRunResult.new("", "", 7, 0, nil))
     assert(quiet == "Error executing run (exit code: 7): ./g \n\nGot no output.", "a failed run that wrote nothing says so")
     {% unless flag?(:win32) %}

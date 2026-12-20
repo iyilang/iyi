@@ -12698,6 +12698,9 @@ pub class MainVisitor < TypeNodeHost
     end
     tuple = tuple_type_of(@program, types)
     return refuse(node, "tuple type too nested: #{tuple.full_name}") if generic_type_too_nested?(tuple.generic_nest)
+    # Hosted TupleLiteral#update (bindings.cr) bounds the size too. A def's splat parameter is such a literal in hosted (the
+    # call's expansion binds `a = {x, y}`), so a splat that grows each round (`def f(*a); f(*a, 1); end`) ends here.
+    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if types.size > 300
     set_type(node, tuple)
     false
   end
@@ -12719,6 +12722,7 @@ pub class MainVisitor < TypeNodeHost
     end
     named = named_tuple_type_of(@program, entries)
     return refuse(node, "named tuple type too nested: #{named.full_name}") if generic_type_too_nested?(named.generic_nest)
+    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 300
     set_type(node, named)
     false
   end

@@ -188,7 +188,7 @@ group do |g|
       arr.size
     else
       h = {"q" => base}
-      h.size
+      h.size + {{ 1 }}
     end
   end
   nil_test = t.value.or(0)

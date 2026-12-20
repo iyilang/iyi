@@ -546,6 +546,8 @@ end
 
 def run(v : R) : Nil forall R
   bx = Box.new(1)
+  keep = -> { bx.n }
+  keep.call
   IyiThread.start do
     if v.is_a?(String)
       twice { |bx| bx + v.size }

@@ -881,6 +881,11 @@ body_prove prove_mutation "a block's start is read from the writer's flow after 
 body_prove prove_mutation "a block that widens a chain of captured variables is typed again only once" "$MAIN_VISITOR" \
   "          revisit = true unless @program.type_merge(entry, after) == entry" \
   "          revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_chain || status=1
+# The widening write may sit in a branch or loop the run does not reach, in a nested block after a read, or in a generic def
+# (bodies_block_entry_branch): the block's start is what the block leaves, not what the writes the run reaches leave.
+body_prove prove_mutation "a block that leaves a captured variable with another type in a branch is typed again with it at its start" "$MAIN_VISITOR" \
+  "            revisit = true unless after.subtype_of?(entry)" \
+  "            revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_branch || status=1
 # Nested blocks that each widen a captured variable are typed in time that grows with the depth (bodies_block_entry_nested):
 # a block remembers the entry it learned within the typing of the outermost block it is written in.
 if nested_blocks_bounded_at_expected bodies_block_entry_nested 10; then

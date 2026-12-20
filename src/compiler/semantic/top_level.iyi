@@ -9382,7 +9382,7 @@ pub class TopLevelVisitor < Visitor
     expanded : ASTNode | MacroFailure
     if written = call
       engine = MacroEngine.new(@program.normalizer.macro_flags)
-      expanded = engine.expand_or_failure(a_macro, written, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, inside_type: !scope.is_a?(Program))
+      expanded = engine.expand_or_failure(a_macro, written, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, inside_type: scope.macro_scope_name != "<Program>")
     else
       file = ""
       if loc = node.location
@@ -9603,7 +9603,7 @@ pub class TopLevelVisitor < Visitor
       end
       engine = MacroEngine.new(@program.normalizer.macro_flags)
       InlineMacroLedger.expanding_derive = true
-      expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup, @current_type.macro_scope_name, @current_type.macro_name_facts, in_derive: true, inside_type: !@current_type.is_a?(Program))
+      expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup, @current_type.macro_scope_name, @current_type.macro_name_facts, in_derive: true, inside_type: @current_type.macro_scope_name != "<Program>")
       if expanded.is_a?(MacroFailure)
         InlineMacroLedger.expanding_derive = false
         refuse_port("derive #{name}: its macro did not expand in this front end: #{expanded.as(MacroFailure).message}")
@@ -10189,7 +10189,7 @@ pub class TopLevelVisitor < Visitor
     lookup = @program.macro_path_lookup(scope)
     # `@type` names the expansion scope (hosted `macro_scope || @scope || current_type`, semantic_visitor.cr:2124).
     engine = MacroEngine.new(@program.normalizer.macro_flags)
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?, inside_type: !@current_type.is_a?(Program))
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?, inside_type: @current_type.macro_scope_name != "<Program>")
     if expanded_ast.is_a?(MacroFailure)
       failure = expanded_ast.as(MacroFailure)
       raise failure.message unless failure.skipped

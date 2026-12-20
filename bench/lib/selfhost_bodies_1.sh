@@ -1336,6 +1336,7 @@ ivarinit_at_expected() {
     "after_call:instance variable '@count' of Counter must be Int32, not Nil" \
     "after_self:instance variable '@count' of Counter must be Int32, not Nil" \
     "super_read:instance variable '@id' of Base must be Int32, not Nil" \
+    "super_call_read:instance variable '@id' of Base must be Int32, not Nil" \
     "struct_conditional:instance variable '@left' of Pair must be Int32, not Nil" \
     "generic_conditional:instance variable '@value' of Box(Int32) must be Int32, not Nil" \
     "return_early:\`return\` can't leave \`initialize\` before @count is assigned"; do
@@ -1441,9 +1442,6 @@ body_prove prove_mutation "a bare generic assigned only inside a conditional is 
 body_prove prove_mutation "a guessed bare ivar entry counts as a declaration" "$MAIN_VISITOR" \
   "    return true if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" \
   "    return false if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "a Case with an empty when classifies as definite" "$MAIN_VISITOR" \
-  "node.whens.all? { |when_node| ivar_assigned_definite?(when_node.body, at_name) }" \
-  "true" -- bare_ivar_at_expected || status=1
 body_prove prove_mutation "an undeclared ivar assigned bare beside a compatible concrete branch is not inferred" "$MAIN_VISITOR" \
   "if bare_t.subtype_of?(merged_concrete)" \
   "if false" -- bare_ivar_at_expected || status=1

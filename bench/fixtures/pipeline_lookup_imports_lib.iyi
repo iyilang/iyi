@@ -25,3 +25,9 @@ pub class Up
     end
   end
 end
+
+pub class Shared
+  def self.tag : String
+    "lib Shared"
+  end
+end

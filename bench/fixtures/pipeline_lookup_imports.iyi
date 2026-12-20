@@ -5,6 +5,12 @@
 import pipeline_lookup_imports_lib::{Marker, Other, Up}
 import pipeline_lookup_imports_unit::{run}
 
+class Shared
+  def self.tag : String
+    "entry Shared"
+  end
+end
+
 module Inc
   class Other
     def self.tag : String
@@ -90,3 +96,4 @@ puts Own::Slot.probe
 puts FromLib::Slot.probe
 puts Plain::Slot.probe
 puts run
+puts Shared.tag

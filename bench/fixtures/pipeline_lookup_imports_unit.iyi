@@ -1,8 +1,9 @@
 module pipeline_lookup_imports_unit
 
 # A unit's imports live in the unit module, so a type nested in it finds the unit's own types and the ancestors of the
-# classes around it before them (hosted Type#lookup_path_item: the namespaces, then the using modules of the scope).
-import pipeline_lookup_imports_lib::{Marker, Other}
+# classes around it before them, and them before the program's types (hosted Type#lookup_path_item: the namespaces,
+# then the using modules of the scope).
+import pipeline_lookup_imports_lib::{Marker, Other, Shared}
 
 class Holder
   class Marker
@@ -18,10 +19,11 @@ class Holder
   end
 end
 
+# The program's own Shared is not the one this unit imports: the unit module answers before the program does.
 class Plain
   class Slot
     def self.probe : String
-      "#{Marker.tag} #{Other.tag}"
+      "#{Marker.tag} #{Other.tag} #{Shared.tag}"
     end
   end
 end

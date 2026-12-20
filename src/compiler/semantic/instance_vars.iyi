@@ -69,6 +69,8 @@ pub class OwnerGuesses
   # Guessed class variables with a guessed assignment outside a def (hosted TypeInfo#outside_def); the others are
   # nilable.
   getter class_outside : Array(String)
+  # Class variables with an assignment hosted's initializer pass reaches (statements, calls, macros of the body).
+  getter class_direct : Array(String)
   getter order : Array(String)
   getter init_infos : Array(InitializeInfo)
   getter outside : Array(String)
@@ -84,6 +86,7 @@ pub class OwnerGuesses
     @ivar_unguessed = [] of String
     @ivar_unsure = [] of String
     @class_outside = [] of String
+    @class_direct = [] of String
     @order = [] of String
     @init_infos = [] of InitializeInfo
     @outside = [] of String
@@ -257,8 +260,10 @@ class GuessVisitor < Visitor
     false
   end
 
+  # A class body's assignment inside a branch, block or value still runs when the body does, so the last one is the value
+  # the variable starts with (as hosted runs the body); only one the initializer pass reaches counts as its initializer.
   def initializer_here? : Bool
-    @outside_def && @initializer_nest == 0
+    @outside_def
   end
 
   # Hosted type_guess_visitor.cr:296-307 records only guesses for class
@@ -268,6 +273,9 @@ class GuessVisitor < Visitor
   # from the guess, so a later `@@x = (A.f &+ 0)` replaces an earlier `@@x = 1`.
   def assign_class_var(target : ClassVar, value : ASTNode) : Nil
     return nil if @og.owner.class_vars[target.name]?
+    if @outside_def && @initializer_nest == 0 && !@og.class_direct.includes?(target.name)
+      @og.class_direct << target.name
+    end
     if type = guess_type(value)
       if @outside_def && !@og.class_outside.includes?(target.name)
         @og.class_outside << target.name
@@ -1103,6 +1111,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       var.var_type = program.type_merge(var.type, program.nil_type) unless og.class_outside.includes?(name)
       var.thread_local = true if program.thread_local_class_var?(og.owner, name)
       og.owner.class_vars[name] = var
+      program.nested_only_class_vars.add("#{og.owner.full_name} #{name}") if og.class_outside.includes?(name) && !og.class_direct.includes?(name)
     end
     og.class_unguessed.each do |name|
       next if og.owner.class_vars[name]? || og.class_unsure.includes?(name)

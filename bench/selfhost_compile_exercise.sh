@@ -1093,8 +1093,8 @@ mutate_compiler_source "an instance variable assigned in a type body's block is 
 # statements, calls and macros, not blocks).
 mutate_compiler_source "a class variable assigned in a block of a type body is its initializer" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    @outside_def && @initializer_nest == 0' \
-  '    @outside_def' \
+  '    if @outside_def && @initializer_nest == 0 && !@og.class_direct.includes?(target.name)' \
+  '    if false' \
   -- check_dynamic_declarations
 
 mutate_compiler_source "missed import in resolver" \

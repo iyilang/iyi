@@ -7738,12 +7738,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      hosts = scope.is_a?(SemanticProgram)' -- \
     closure_run_refusal_check pipeline_lookup_imports || status=1
   prove_mutation "the ancestors of the namespaces around a type are not searched" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        match = ns.lookup_type(first_name) || lookup_path_item_in_parents(ns, first_name)' \
-    '        match = ns.lookup_type(first_name)' -- \
+    '        found = lookup_path_item_in_parents(scope, first_name)' \
+    '        found = own ? lookup_path_item_in_parents(scope, first_name) : nil' -- \
     closure_run_refusal_check pipeline_lookup_ancestors || status=1
   prove_mutation "the ancestors of the type itself are not searched for a first name" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      t = lookup_path_item_in_parents(current_type, first_name)' \
-    '      t = nil' -- \
+    '        found = lookup_path_item_in_parents(scope, first_name)' \
+    '        found = own ? nil : lookup_path_item_in_parents(scope, first_name)' -- \
     closure_run_refusal_check pipeline_lookup_ancestors || status=1
   prove_mutation "an ancestor's own ancestors are not searched" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        if match = lookup_path_item_in_parents(scope, name, memo)' \

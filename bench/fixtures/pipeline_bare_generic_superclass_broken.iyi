@@ -1,7 +1,8 @@
 # A generic class written as a superclass without its type arguments is refused by hosted, whether or not anything
 # makes an instance of the subclass (top_level_visitor.cr 172-173): `class Sub < Box` names no class to inherit.
 class Box(T)
-  def initialize(@value : T)
+  def tag : String
+    "box"
   end
 end
 

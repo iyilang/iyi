@@ -57,7 +57,7 @@ pub class IyiPath
         if normalized == "$ORIGIN"
           expanded << Loader.clean_path(base)
         elsif normalized.starts_with?("$ORIGIN/")
-          expanded << Loader.clean_path(Loader.join(base, normalized[8, normalized.size - 8]))
+          expanded << Loader.clean_path(Loader.join(base, normalized[8, normalized.bytesize - 8]))
         else
           cleaned = Loader.clean_path(normalized)
           expanded << cleaned unless cleaned.empty?
@@ -87,11 +87,11 @@ pub class IyiPath
     end
     if h = header
       if h.starts_with?("module ")
-        mod_path = h[7, h.size - 7].strip
+        mod_path = h[7, h.bytesize - 7].strip
         unless mod_path.empty? || mod_path.includes?(" ")
           suffix = "/#{mod_path}.iyi"
           if path.ends_with?(suffix)
-            root = path[0, path.size - suffix.size]
+            root = path[0, path.bytesize - suffix.bytesize]
             return root.empty? ? "/" : root
           end
         end
@@ -116,7 +116,7 @@ pub class IyiPath
         # (a name that ends with `.iyi` is that file), with `.cr` added unless it ends with it, then `name/basename.cr`.
         candidates << (written.ends_with?(".iyi") ? written : "#{written}.iyi") unless written.ends_with?(".cr")
         candidates << (written.ends_with?(".cr") ? written : "#{written}.cr")
-        stem = written.ends_with?(".cr") ? written[0, written.size - 3] : written
+        stem = written.ends_with?(".cr") ? written[0, written.bytesize - 3] : written
         candidates << "#{written}/#{Loader.basename(stem)}.cr"
       else
         candidates << "#{written}.iyi"
@@ -407,8 +407,8 @@ pub class Loader
       lines = ml.value.split('\n')
       lines.each do |line|
         trimmed = line.strip
-        if trimmed.starts_with?("require \"") && trimmed.ends_with?("\"") && trimmed.size > 10
-          req_path = trimmed[9, trimmed.size - 10]
+        if trimmed.starts_with?("require \"") && trimmed.ends_with?("\"") && trimmed.bytesize > 10
+          req_path = trimmed[9, trimmed.bytesize - 10]
           into << ImportEntry.new(req_path, false, in_body)
         end
       end
@@ -448,7 +448,7 @@ pub class Loader
     if pr = @project_root
       prefix = pr + "/"
       if clean.starts_with?(prefix)
-        rel = clean[prefix.size, clean.size - prefix.size]
+        rel = clean[prefix.bytesize, clean.bytesize - prefix.bytesize]
         return Loader.strip_extension(rel)
       end
     end
@@ -567,7 +567,7 @@ pub class Loader
   # --- Path utility methods ---
 
   def self.last_index_of(s : String, c : Char) : Int32?
-    i = s.size - 1
+    i = s.bytesize - 1
     while i >= 0
       return i if s[i] == c
       i = i - 1
@@ -588,10 +588,17 @@ pub class Loader
     end
   end
 
+  # The last name of *path*, a trailing separator not counted (Crystal File.basename: `x/` is `x`, as hosted's
+  # each_file_expansion reads `require "./x/"` as `x//x.cr`).
   def self.basename(path : String) : String
+    stop = path.bytesize
+    while stop > 1 && path.byte_at(stop - 1) == 47_u8
+      stop = stop - 1
+    end
+    path = path[0, stop] if stop < path.bytesize
     idx = last_index_of(path, '/')
     if i = idx
-      path[i + 1, path.size - i - 1]
+      path[i + 1, path.bytesize - i - 1]
     else
       path
     end
@@ -633,18 +640,18 @@ pub class Loader
     {% if flag?(:win32) %}
       if path.size >= 3 && path[1] == ':' && path[2] == '/' && path[0].ascii_letter?
         root = path[0, 3]
-        rest = path[3, path.size - 3]
+        rest = path[3, path.bytesize - 3]
       elsif path.starts_with?("//")
         # A UNC path (`\\server\share\...` once clean_path has turned its separators): `//server/share/` is the
         # root, as hosted File.expand_path keeps it, and a `..` does not take the share off.
         slashes = 0
         k = 0
-        while k < path.size && slashes < 4
+        while k < path.bytesize && slashes < 4
           slashes = slashes + 1 if path[k] == '/'
           k = k + 1
         end
         root = path[0, k]
-        rest = path[k, path.size - k]
+        rest = path[k, path.bytesize - k]
       end
     {% end %}
     parts = [] of String
@@ -666,9 +673,9 @@ pub class Loader
 
   def self.strip_extension(name : String) : String
     if name.ends_with?(".iyi")
-      name[0, name.size - 4]
+      name[0, name.bytesize - 4]
     elsif name.ends_with?(".cr")
-      name[0, name.size - 3]
+      name[0, name.bytesize - 3]
     else
       name
     end
@@ -688,8 +695,13 @@ pub class Loader
     {% if flag?(:win32) %}
       s = windows_separators(path)
     {% end %}
+    # Each leading `./` goes with the separators after it: `.//x` is `x` (File.expand_path reads the empty names
+    # between separators as none), not the absolute `/x`.
     while s.starts_with?("./")
-      s = s[2, s.size - 2]
+      s = s[2, s.bytesize - 2]
+      while s.starts_with?('/')
+        s = s[1, s.bytesize - 1]
+      end
     end
     s
   end
@@ -957,7 +969,7 @@ pub class Loader
       index = index + 1
     end
     i = 0
-    while i < path.size
+    while i < path.bytesize
       hash = (hash ^ path.to_unsafe[i].to_u64) &* 0x100000001b3_u64
       i = i + 1
     end
@@ -971,7 +983,7 @@ pub class Loader
     seed = 0_u64
     if text = Program.env("IYI_INIT_SEED")
       i = 0
-      while i < text.size
+      while i < text.bytesize
         c = text.to_unsafe[i]
         return 0_u64 if c < 48_u8 || c > 57_u8
         seed = seed &* 10_u64 &+ (c - 48_u8).to_u64

@@ -297,6 +297,49 @@ else
 fi
 
 echo
+echo "== 2f. A require of a name with a non-ASCII character"
+# `./ü/ö` is the file ü/ö.iyi: hosted reads a path as bytes, and the loader cut its candidates by character count (the
+# string's `[]` counts bytes), looking for `ü/ö.iy`. Built on a host whose file names are UTF-8 (not Windows, whose
+# ANSI file calls are not asked here) from a directory of the gate's own, and compared with the shipped compiler's build.
+UTF8_DIR="$WORK/utf8_name"
+check_utf8_name_run() {
+  local run_rc=0
+  rm -f "$WORK/iyi_utf8$EXE"
+  (cd "$UTF8_DIR" && port_compile "$WORK_NATIVE/iyi_utf8$EXE" main.iyi) > "$WORK/iyi_utf8.log" 2>&1 || {
+    printf '%s\n' "the utf8 name fixture is refused: $(port_message "$WORK/iyi_utf8.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_utf8$EXE" > "$WORK/out_iyi_utf8.txt" 2> /dev/null || run_rc=$?
+  [ "$run_rc" -eq 0 ] && cmp -s "$WORK/out_iyi_utf8.txt" "$WORK/out_cr_utf8.txt" && return 0
+  printf '%s\n' "the utf8 name fixture printed $(cat "$WORK/out_iyi_utf8.txt") (rc=$run_rc), the shipped compiler's build $(cat "$WORK/out_cr_utf8.txt")" > "$WORK/why"
+  return 1
+}
+if [ "$HOST_OS" = windows ]; then
+  echo "  host-limited: not built on $HOST_ID"
+else
+  rm -rf "$UTF8_DIR"
+  mkdir -p "$UTF8_DIR/ü"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nrequire "./ü/ö"\nrequire "./é"\nrequire "./ü/*"\nLibC.putchar(90)\n' > "$UTF8_DIR/main.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(111)\n' > "$UTF8_DIR/ü/ö.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(101)\n' > "$UTF8_DIR/é.iyi"
+  printf 'lib LibC\n  fun putchar(c : Int32) : Int32\nend\n\nLibC.putchar(97)\n' > "$UTF8_DIR/ü/ä.cr"
+  set +e
+  (cd "$UTF8_DIR" && "$IYI" build --prelude=empty -o "$WORK_NATIVE/cr_utf8$EXE" main.iyi) > "$WORK/cr_utf8.log" 2>&1
+  shipped_utf8_build=$?
+  "$WORK/cr_utf8$EXE" > "$WORK/out_cr_utf8.txt" 2> /dev/null
+  shipped_utf8_rc=$?
+  set -e
+  if [ "$shipped_utf8_build" -eq 0 ] && [ "$shipped_utf8_rc" -eq 0 ] && check_utf8_name_run; then
+    echo "  non-ASCII names: identical stdout ($(cat "$WORK/out_cr_utf8.txt")) from ./ü/ö, ./é and ./ü/*"
+  else
+    echo "  FAIL: the non-ASCII name fixture diverged: shipped build=$shipped_utf8_build rc=$shipped_utf8_rc; $(cat "$WORK/why" 2>/dev/null)"
+    cat "$WORK/cr_utf8.log"
+    status=1
+  fi
+  rm -f "$WORK/why"
+fi
+
+echo
 echo "== 3. Dependency floor verification: the native linker's executables link no libgc and nothing beyond the floor"
 floor_matched=0
 for fixture in "${FIXTURES[@]}"; do
@@ -904,6 +947,38 @@ mutate_compiler_source "a require does not look for name/name.cr" \
   '        candidates << "#{written}/#{Loader.basename(stem)}.cr"' \
   '        candidates << "#{written}/#{Loader.basename(stem)}.crx"' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
+
+# A trailing separator is no name (compile_require_name: `./s/` is s/s.cr, File.basename reads `s/` as `s`) and `.//` is `./`:
+# without them the loader looks for `s//.cr` and `/t.iyi`.
+mutate_compiler_source "a require of a name with a trailing separator ends in an empty name" \
+  "$LOADER_SRC" \
+  '    while stop > 1 && path.byte_at(stop - 1) == 47_u8' \
+  '    while false' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
+mutate_compiler_source "a leading ./ keeps the separators after it" \
+  "$LOADER_SRC" \
+  "      while s.starts_with?('/')" \
+  '      while false' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_name.iyi" "$WORK/out_cr_compile_require_name.txt"
+
+# A non-ASCII name (section 2f): cutting a path by its character count instead of its bytes drops the end of a name that
+# holds one.
+check_utf8_name() {
+  if ! rebuild_mutated_compile; then
+    set_why "the mutated compiler did not build"
+    return 2
+  fi
+  check_utf8_name_run
+}
+if [ "$HOST_OS" = windows ]; then
+  echo "    host-limited: the non-ASCII name proof is not run on $HOST_ID"
+else
+  mutate_compiler_source "a path is cut by its character count" \
+    "$LOADER_SRC" \
+    '      s = s[2, s.bytesize - 2]' \
+    '      s = s[2, s.size - 2]' \
+    -- check_utf8_name
+fi
 
 # Hosted keys a loaded file by its expanded path: keying it by its collapsed spelling alone loads compile_cwd_spelling's
 # module twice, once by its absolute and once by its relative name, and runs its code twice.

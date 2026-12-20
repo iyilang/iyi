@@ -2,7 +2,7 @@ module compiler/semantic/instance_vars
 
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, CharLiteral, Call, Cast, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, NilLiteral, Nop, Not, NumberLiteral, Path, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, Var}
-import compiler/syntax/ast::{AlignOf, And, Case, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, Out, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
+import compiler/syntax/ast::{AlignOf, And, Block, Case, PointerOf, TypeOf, When, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, Out, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody, InstanceVarInitializer, MetaclassType, PendingIvar, UnionType, declare_finished_hooks}
@@ -13,7 +13,7 @@ import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/match::{CallSignature, Match}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/types/lookup::{LookupError}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedArgumentType, PointerInstanceType, TypeQueries}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedArgumentType, PointerInstanceType, TupleInstanceType, TypeQueries}
 
 # Instance variables typed only by assignment, as the hosted front end declares
 # them in its type declaration processor (`type_guess_visitor.cr` guesses each
@@ -135,6 +135,9 @@ class GuessVisitor < Visitor
   # The arguments of the scanned def hosted's guess_type(Var) reads nothing from: no restriction, no default, no splat,
   # and not the block parameter.
   @args_plain : Set(String)
+  # How deep in the value of an instance or class variable's assignment the pass is: hosted reads such a value only for
+  # its own guess, which does not enter a block or a proc literal.
+  @value_depth : Int32 = 0
   # The names of the splat and double splat parameters of the def being scanned, which hold a tuple and not the
   # restriction's type (hosted guess_type(Var) guesses them only from a splat restriction).
   @splat_args : Array(String)
@@ -201,6 +204,36 @@ class GuessVisitor < Visitor
   end
 
   def visit(node : FunDef) : Bool
+    false
+  end
+
+  # Hosted visit(InstanceSizeOf | SizeOf | InstanceAlignOf | AlignOf | OffsetOf | TypeOf | PointerOf): none of these
+  # reads the expression it holds.
+  def visit(node : TypeOf) : Bool
+    false
+  end
+
+  def visit(node : SizeOf) : Bool
+    false
+  end
+
+  def visit(node : InstanceSizeOf) : Bool
+    false
+  end
+
+  def visit(node : AlignOf) : Bool
+    false
+  end
+
+  def visit(node : InstanceAlignOf) : Bool
+    false
+  end
+
+  def visit(node : OffsetOf) : Bool
+    false
+  end
+
+  def visit(node : PointerOf) : Bool
     false
   end
 
@@ -315,8 +348,13 @@ class GuessVisitor < Visitor
   # written in, as a block's is. Its own parameters are no arguments of the scanned def.
   # Hosted visit(ProcLiteral) walks the body only: it is still the def being scanned, its `self` and its assignments.
   def visit(node : ProcLiteral) : Bool
-    node.def.body.accept(self)
+    node.def.body.accept(self) if @value_depth == 0
     false
+  end
+
+  # A block written in the value of an instance or class variable's assignment is not read (value_depth).
+  def visit(node : Block) : Bool
+    @value_depth == 0
   end
 
   def visit(node : Def) : Bool
@@ -399,6 +437,7 @@ class GuessVisitor < Visitor
       node.targets.each do |target|
         if target.is_a?(InstanceVar) && !@class_method
           note_assigned(target.as(InstanceVar).name)
+          note_unpaired_guess(target.as(InstanceVar).name, node.values.size == 1 ? node.values[0] : nil)
         end
       end
     end
@@ -410,12 +449,30 @@ class GuessVisitor < Visitor
       if value.is_a?(Var)
         target = paired ? node.targets[i] : nil
         value.accept(self) if target.is_a?(Var)
+      elsif paired
+        accept_value(node.targets[i], value)
       else
         value.accept(self)
       end
       i = i + 1
     end
     false
+  end
+
+  # Hosted process_multi_assign: `@x, @y = exp` guesses each variable only from a tuple type of the one value; any other
+  # guess, or no value to guess, leaves the variable with none from this statement.
+  def note_unpaired_guess(name : String, value : ASTNode?) : Nil
+    known = false
+    if single = value
+      guessed = guess_type(single)
+      known = guessed.nil? ? !hosted_guess_nil?(single, [] of UInt64) : guessed.is_a?(TupleInstanceType)
+    end
+    if known
+      @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)
+    else
+      @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)
+    end
+    nil
   end
 
   def visit(node : Assign) : Bool
@@ -438,8 +495,18 @@ class GuessVisitor < Visitor
       end
       return false
     end
-    value.accept(self)
+    accept_value(target, value)
     false
+  end
+
+  # Hosted process_assign reads the value only of a local's assignment, and of an instance variable the owner declares
+  # (process_assign_instance_var): the value of any other is looked at for its guess alone.
+  def accept_value(target : ASTNode, value : ASTNode) : Nil
+    guess_only = target.is_a?(ClassVar) || (target.is_a?(InstanceVar) && !@og.owner.instance_vars[target.as(InstanceVar).name]?)
+    @value_depth = @value_depth + 1 if guess_only
+    value.accept(self)
+    @value_depth = @value_depth - 1 if guess_only
+    nil
   end
 
   # `@x : Int32 = 1` in a body is an assignment as well as a declaration.
@@ -579,14 +646,42 @@ class GuessVisitor < Visitor
     return array_guess_nil?(node.as(ArrayLiteral), checking) if node.is_a?(ArrayLiteral)
     return false if node.is_a?(NumberLiteral) || node.is_a?(CharLiteral) || node.is_a?(BoolLiteral) || node.is_a?(NilLiteral)
     return false if node.is_a?(StringLiteral) || node.is_a?(StringInterpolation) || node.is_a?(SymbolLiteral)
-    return false if node.is_a?(HashLiteral) || node.is_a?(RangeLiteral) || node.is_a?(RegexLiteral) || node.is_a?(TupleLiteral)
-    return false if node.is_a?(NamedTupleLiteral) || node.is_a?(ProcLiteral) || node.is_a?(Cast) || node.is_a?(NilableCast)
-    return false if node.is_a?(UninitializedVar) || node.is_a?(InstanceVar) || node.is_a?(And) || node.is_a?(Or)
-    return false if node.is_a?(Case) || node.is_a?(Path) || node.is_a?(Assign) || node.is_a?(Not) || node.is_a?(IsA)
+    # Hosted guess_type of a literal made of other values has none when one of them has none (a tuple, a named tuple, a
+    # range) or when no key, or no value, has one (a hash without `of`); a proc literal needs its return type and every
+    # parameter type written (type_guess_visitor.cr 495-624).
+    return tuple_guess_nil?(node.as(TupleLiteral), checking) if node.is_a?(TupleLiteral)
+    return node.as(NamedTupleLiteral).entries.empty? || node.as(NamedTupleLiteral).entries.any? { |entry| hosted_guess_nil?(entry.value, checking) } if node.is_a?(NamedTupleLiteral)
+    return hosted_guess_nil?(node.as(RangeLiteral).from, checking) || hosted_guess_nil?(node.as(RangeLiteral).to, checking) if node.is_a?(RangeLiteral)
+    return hash_guess_nil?(node.as(HashLiteral), checking) if node.is_a?(HashLiteral)
+    if node.is_a?(ProcLiteral)
+      literal = node.as(ProcLiteral).def
+      return literal.return_type.nil? || literal.args.any? { |arg| arg.restriction.nil? }
+    end
+    # guess_from_two: the guess of `a && b` or `a || b` is none when neither side has one.
+    return hosted_guess_nil?(node.as(And).left, checking) && hosted_guess_nil?(node.as(And).right, checking) if node.is_a?(And)
+    return hosted_guess_nil?(node.as(Or).left, checking) && hosted_guess_nil?(node.as(Or).right, checking) if node.is_a?(Or)
+    if node.is_a?(Case)
+      branches = node.as(Case)
+      return branches.whens.all? { |branch| hosted_guess_nil?(branch.body, checking) } && (branches.else.nil? || hosted_guess_nil?(branches.else.as(ASTNode), checking))
+    end
+    return false if node.is_a?(RegexLiteral) || node.is_a?(Cast) || node.is_a?(NilableCast)
+    return false if node.is_a?(UninitializedVar) || node.is_a?(InstanceVar)
+    return false if node.is_a?(Path) || node.is_a?(Assign) || node.is_a?(Not) || node.is_a?(IsA)
     return false if node.is_a?(RespondsTo) || node.is_a?(SizeOf) || node.is_a?(InstanceSizeOf) || node.is_a?(AlignOf)
     return false if node.is_a?(InstanceAlignOf) || node.is_a?(OffsetOf) || node.is_a?(Nop)
     # Hosted guess_type(node : ASTNode) is nil for every other node (a class variable read, a loop, a yield).
     true
+  end
+
+  def tuple_guess_nil?(literal : TupleLiteral, checking : Array(UInt64)) : Bool
+    return false if literal.elements.any? { |element| element.is_a?(Splat) }
+    literal.elements.any? { |element| hosted_guess_nil?(element, checking) }
+  end
+
+  def hash_guess_nil?(literal : HashLiteral, checking : Array(UInt64)) : Bool
+    return false unless literal.name.nil? && literal.of.nil?
+    return true if literal.entries.empty?
+    literal.entries.all? { |entry| hosted_guess_nil?(entry.key, checking) } || literal.entries.all? { |entry| hosted_guess_nil?(entry.value, checking) }
   end
 
   def array_guess_nil?(literal : ArrayLiteral, checking : Array(UInt64)) : Bool

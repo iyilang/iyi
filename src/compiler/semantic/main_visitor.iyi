@@ -23,7 +23,7 @@ import compiler/semantic/top_level::{DeclarationOrder}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
-import compiler/semantic/instance_vars::{check_class_var_ancestors}
+import compiler/semantic/instance_vars::{ancestor_holders, check_class_var_ancestors, holder_label, instance_var_holder}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
 import compiler/semantic/cleanup::{literal_truthiness}
 import compiler/syntax/ast::{RegexOptions, Unreachable, Visibility}
@@ -777,6 +777,21 @@ pub class MainVisitor < TypeNodeHost
   # def's own owner (hosted Def#short_reference reads the owner of the def instance lookup_super_matches found).
   @return_owner : Type? = nil
   property current_call_block : Block?
+  # Hosted `@found_self_in_initialize_call` and `@used_ivars_in_calls_in_initialize` of the visitor typing an `initialize`:
+  # `self` went into a call, or the variables the self-calls it made read, before the instance variables it assigns after
+  # that; the first assignment of such a variable makes it nilable (check_initialize_assign). A block body starts both
+  # afresh, as hosted types it with a visitor of its own.
+  @init_found_self : Bool = false
+  @init_used_ivars : Array(String)? = nil
+  # The variables the body being typed assigned anywhere (hosted `@meta_vars` of the initialize).
+  @init_assigned_any : Array(String) = [] of String
+  # How many blocks the body being typed is written in (hosted `@block_nest`), and how many `typeof`s it is inside.
+  property init_block_depth : Int32 = 0
+  @typeof_nest : Int32 = 0
+  # The owners that give an instance variable a value in their body, by name (hosted has_instance_var_initializer?), and
+  # the number of initializers it was made from.
+  @ivar_initializer_owners : Hash(String, Array(ModuleType))? = nil
+  @ivar_initializer_count : Int32 = -1
   @clash_call : Call?
   property current_block_context_vars : Hash(String, Type)?
   property current_yield_nodes : Array(Yield)?
@@ -3036,17 +3051,261 @@ pub class MainVisitor < TypeNodeHost
     target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
     if target_type.is_a?(ModuleType)
       if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
+        check_initialize_read(node, ivar, target_type)
         set_type(node, ivar.type)
         return false
       end
     end
     if target_type.is_a?(GenericClassInstanceType)
       if ivar = target_type.as(GenericClassInstanceType).lookup_instance_var?(node.name)
+        check_initialize_read(node, ivar, target_type)
         set_type(node, ivar.type)
         return false
       end
     end
     refuse(node, "can't infer the type of instance variable '#{node.name}' of #{target_type.full_name}")
+  end
+
+  # Whether the type, or an ancestor whose body the guess pass read, has an assignment to the variable that hosted's guess
+  # makes no type of (the owner's guess is what an inheriting type sees).
+  def uninferable_ivar?(type : Type, name : String) : Bool
+    return false if @program.uninferable_ivars.empty?
+    return true if @program.uninferable_ivars.includes?("#{type.full_name} #{name}")
+    return false unless type.is_a?(ModuleType)
+    ancestor_holders(type.as(ModuleType), [] of ModuleType).each do |ancestor|
+      return true if @program.uninferable_ivars.includes?("#{ancestor.full_name} #{name}")
+    end
+    false
+  end
+
+  # Hosted is_initialize: the body being typed is an `initialize` (or the expansion of one for named arguments).
+  def initialize_scope? : Bool
+    return false if @scope.nil?
+    cd = @current_def || @literal_enclosing
+    return false if cd.nil?
+    return false unless cd.receiver.nil?
+    cd.name == "initialize" || cd.name.starts_with?("initialize:")
+  end
+
+  # Every instance variable of a type, those of its ancestors first.
+  def scope_all_ivars(type : Type) : Hash(String, MetaTypeVar)?
+    if type.is_a?(ModuleType)
+      return type.as(ModuleType).all_instance_vars
+    end
+    type.all_instance_vars?
+  end
+
+  # The instance type whose `initialize` is being typed.
+  def initialize_instance : Type
+    t : Type = @scope || @current_type
+    t = t.as(MetaclassType).instance_type if t.is_a?(MetaclassType)
+    t = t.as(VirtualType).base_type if t.is_a?(VirtualType)
+    t
+  end
+
+  # Hosted has_instance_var_initializer?: the type, or one of its ancestors, gives the variable a value in its body.
+  def body_gives_ivar_value?(type : Type, name : String) : Bool
+    initializers = @program.instance_var_initializers
+    if @ivar_initializer_count != initializers.size
+      index = Hash(String, Array(ModuleType)).new
+      initializers.each do |entry|
+        if list = index[entry.name]?
+          list << entry.owner
+        else
+          index[entry.name] = [entry.owner]
+        end
+      end
+      @ivar_initializer_owners = index
+      @ivar_initializer_count = initializers.size
+    end
+    index = @ivar_initializer_owners.as(Hash(String, Array(ModuleType)))
+    owners = index[name]?
+    return false if owners.nil?
+    base : Type = type
+    base = base.as(GenericInstanceType).generic_type if base.is_a?(GenericInstanceType)
+    return false unless base.is_a?(ModuleType)
+    holder = base.as(ModuleType)
+    owners.each { |owner| return true if owner.object_id == holder.object_id }
+    ancestor_holders(holder, [] of ModuleType).each do |ancestor|
+      owners.each { |owner| return true if owner.object_id == ancestor.object_id }
+    end
+    false
+  end
+
+  # The refusal hosted gives when an instance variable that is not nilable is bound to Nil (bindings.cr, a frozen type).
+  def refuse_ivar_nil(node : ASTNode, name : String, ivar : MetaTypeVar, scope_type : Type) : Nil
+    return nil if ivar.type.nilable?
+    refuse(node, "instance variable '#{name}' of #{ivar_owner_label(scope_type, name)} must be #{ivar.type.full_name}, not Nil")
+    nil
+  end
+
+  # The type the message names for a variable: the one that declares it.
+  def ivar_owner_label(scope_type : Type, name : String) : String
+    if scope_type.is_a?(ModuleType)
+      if holder = instance_var_holder(scope_type.as(ModuleType), name)
+        return holder.object_id == scope_type.object_id ? holder.full_name : holder_label(scope_type.as(ModuleType), holder)
+      end
+    end
+    scope_type.full_name
+  end
+
+  # Hosted visit(InstanceVar) in an `initialize`: a variable read before this initialize assigns it, with no value from
+  # the body, is Nil there.
+  def check_initialize_read(node : InstanceVar, ivar : MetaTypeVar, scope_type : Type) : Nil
+    return nil unless initialize_scope?
+    return nil if @typeof_nest > 0
+    return nil if @vars.has_key?(node.name)
+    return nil if body_gives_ivar_value?(scope_type, node.name)
+    refuse_ivar_nil(node, node.name, ivar, scope_type)
+  end
+
+  # An `out @x` or `@x = uninitialized T` in an `initialize` assigns the variable (hosted visit(Out), visit(UninitializedVar)).
+  def mark_initialize_assigned(var : InstanceVar) : Nil
+    return nil unless initialize_scope?
+    scope_type = initialize_instance
+    return nil if body_gives_ivar_value?(scope_type, var.name)
+    if ivar = scope_type.lookup_instance_var?(var.name)
+      @vars[var.name] = ivar.type
+      note_rebind(var.name)
+    end
+    nil
+  end
+
+  # Hosted check_super_or_previous_def_in_initialize and check_call_in_initialize.
+  def note_initialize_call(node : Call) : Nil
+    if node.obj.nil? && (node.name == "super" || node.name == "previous_def")
+      check_super_in_initialize(node)
+    end
+    check_call_in_initialize(node)
+  end
+
+  # A `super` or `previous_def` in an `initialize` assigns the variables of the ancestors (for `previous_def`, all of
+  # them): a variable that a call read before is nilable, any other is set from here on.
+  def check_super_in_initialize(node : Call) : Nil
+    scope_type = initialize_instance
+    all = scope_all_ivars(scope_type)
+    return nil if all.nil?
+    own = nil
+    if node.name == "super"
+      if scope_type.is_a?(ModuleType)
+        own = scope_type.as(ModuleType).instance_vars
+      elsif scope_type.is_a?(GenericClassInstanceType)
+        own = scope_type.as(GenericClassInstanceType).instance_vars
+      end
+    end
+    used = @init_used_ivars
+    all.each do |name, ivar|
+      next if own && own.has_key?(name)
+      if used && used.includes?(name)
+        refuse_ivar_nil(node, name, ivar, scope_type)
+      else
+        @vars[name] = ivar.type
+      end
+    end
+    nil
+  end
+
+  # A call on `self` (or with no receiver) in an `initialize` reads the variables its callees read and may pass `self` on:
+  # a variable assigned after either is set on no path before the call.
+  def check_call_in_initialize(node : Call) : Nil
+    return nil if @typeof_nest > 0
+    obj = node.obj
+    if obj.nil? || (obj.is_a?(Var) && obj.as(Var).name == "self")
+      return nil if node.name == "class" && node.args.empty?
+      collector = InitReadCollector.new(self, @vars)
+      node.accept(collector)
+      if collector.found_self
+        @init_found_self = true
+      elsif !collector.ivars.empty?
+        used = @init_used_ivars
+        if used.nil?
+          used = [] of String
+          @init_used_ivars = used
+        end
+        collector.ivars.each { |name| used << name unless used.includes?(name) }
+      end
+    else
+      unless @init_found_self
+        node.args.each do |arg|
+          if arg.is_a?(Var) && arg.as(Var).name == "self"
+            @init_found_self = true
+            return nil
+          end
+        end
+      end
+    end
+    nil
+  end
+
+  # The defs a typed call runs, for InitReadCollector.
+  def call_defs_of(node : Call) : Array(Def)
+    found = [] of Def
+    if single = @call_target_defs[node]?
+      found << single
+    end
+    if targets = @call_dispatch_targets[node]?
+      targets.each do |target|
+        d = target.definition
+        found << d unless found.any? { |known| known.object_id == d.object_id }
+      end
+    end
+    found
+  end
+
+  # Hosted bind_initialize_instance_vars: a variable the `initialize` assigns on some paths and not on others (its flow
+  # holds Nil: nil_if_read) is bound to Nil at the end of the body.
+  def check_initialize_end(site : ASTNode) : Nil
+    return nil unless initialize_scope?
+    scope_type = initialize_instance
+    check_macro_initialize(site, scope_type)
+    @vars.each do |name, flow|
+      next unless name.starts_with?("@")
+      next unless flow.nilable?
+      ivar = scope_type.lookup_instance_var?(name)
+      next if ivar.nil?
+      refuse_ivar_nil(site, name, ivar.as(MetaTypeVar), scope_type)
+    end
+    nil
+  end
+
+  # Hosted check_initialize_instance_vars_types (called for a macro def, whose body is only known once expanded): an
+  # initialize that does not call `super` or `initialize` must assign every variable that is not nilable and has no value
+  # in a body.
+  def check_macro_initialize(site : ASTNode, scope_type : Type) : Nil
+    return nil unless (cd = @current_def) && cd.macro_def
+    return nil if cd.calls_super? || cd.calls_initialize?
+    all = scope_all_ivars(scope_type)
+    return nil if all.nil?
+    all.each do |name, ivar|
+      next if body_gives_ivar_value?(scope_type, name)
+      next if ivar.type.nilable?
+      next if @init_assigned_any.includes?(name)
+      refuse(site, "instance variable '#{name}' of #{scope_type.full_name} was not initialized in this 'initialize', rendering it nilable")
+      return nil
+    end
+    nil
+  end
+
+  # Hosted type_assign(InstanceVar) in an `initialize`: the first assignment after `self` was handed to a call, after a
+  # call that read the variable, or in a block, is too late for the variable to be set on every path: it is nilable.
+  # The variable is then assigned for the rest of the flow.
+  # A variable the assignment itself declares (a module's, which the port types from its first assignment) is, in hosted,
+  # nilable when its guess saw `self` used in the initialize (the guess then leaves the assignment out), so `created` takes
+  # no account of `self` having gone to a call.
+  def check_initialize_assign(node : ASTNode, name : String, ivar : MetaTypeVar, scope_type : Type, created : Bool = false) : Nil
+    return nil unless initialize_scope?
+    return nil if body_gives_ivar_value?(scope_type, name)
+    @init_assigned_any << name unless @init_assigned_any.includes?(name)
+    unless @vars.has_key?(name)
+      used = @init_used_ivars
+      if (!created && @init_found_self) || (used && used.includes?(name)) || @init_block_depth > 0
+        refuse_ivar_nil(node, name, ivar, scope_type)
+      end
+    end
+    @vars[name] = ivar.type
+    note_rebind(name)
+    handler_assign(name, ivar.type)
+    nil
   end
 
   def visit(node : ClassVar) : Bool
@@ -3287,7 +3546,19 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Hosted visit(Assign): `@a = self` in an `initialize` hands `self` out before the variables it assigns after.
   def visit(node : Assign) : Bool
+    result = visit_assign(node)
+    if !@init_found_self
+      value = node.value
+      if value.is_a?(Var) && value.as(Var).name == "self" && initialize_scope?
+        @init_found_self = true
+      end
+    end
+    result
+  end
+
+  def visit_assign(node : Assign) : Bool
     # iyi: a constant whose value is one macro node is typed where a read of it types the value (visit(Path) expands
     # the site, see splice_const_value). The declaration is not walked as an expression: the macro refusal would
     # belong to no def. The assignment itself is Nil (hosted main_visitor.cr:1114-1117), so a type body that ends
@@ -3394,7 +3665,7 @@ pub class MainVisitor < TypeNodeHost
         mod_type = target_type.as(ModuleType)
         # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
         # reads this assignment's value (a call through a bare generic's name), so hosted refuses it.
-        if mod_type.lookup_instance_var?(ivar_node.name).nil? && @program.uninferable_ivars.includes?("#{mod_type.full_name} #{ivar_node.name}")
+        if mod_type.lookup_instance_var?(ivar_node.name).nil? && uninferable_ivar?(mod_type, ivar_node.name)
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{mod_type.full_name}")
         end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
@@ -3403,18 +3674,20 @@ pub class MainVisitor < TypeNodeHost
           # Hosted bind (bindings.cr 212-214) checks the value against the frozen type before binding it, and names
           # the value's type alone.
           unless val_type.subtype_of?(ivar.type)
-            return refuse(node, "instance variable '#{ivar_node.name}' of #{mod_type.full_name} must be #{ivar.type.full_name}, not #{val_type.full_name}")
+            return refuse(node, "instance variable '#{ivar_node.name}' of #{ivar_owner_label(mod_type, ivar_node.name)} must be #{ivar.type.full_name}, not #{val_type.full_name}")
           end
+          check_initialize_assign(node, ivar_node.name, ivar, mod_type)
           set_type(ivar_node, ivar.type)
         else
           ivar = MetaTypeVar.new(ivar_node.name, val_type, node.value)
           mod_type.instance_vars[ivar_node.name] = ivar
+          check_initialize_assign(node, ivar_node.name, ivar, mod_type, true)
           set_type(ivar_node, val_type)
         end
         set_type(node, val_type)
       elsif target_type.is_a?(GenericClassInstanceType)
         gen_type = target_type.as(GenericClassInstanceType)
-        if gen_type.lookup_instance_var?(ivar_node.name).nil? && @program.uninferable_ivars.includes?("#{gen_type.generic_type.full_name} #{ivar_node.name}")
+        if gen_type.lookup_instance_var?(ivar_node.name).nil? && uninferable_ivar?(gen_type.generic_type, ivar_node.name)
           return refuse(node, "can't infer the type of instance variable '#{ivar_node.name}' of #{gen_type.full_name}")
         end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
@@ -3423,9 +3696,12 @@ pub class MainVisitor < TypeNodeHost
           unless val_type.subtype_of?(ivar.type)
             return refuse(node, "instance variable '#{ivar_node.name}' of #{gen_type.full_name} must be #{ivar.type.full_name}, not #{val_type.full_name}")
           end
+          check_initialize_assign(node, ivar_node.name, ivar, gen_type)
           set_type(ivar_node, ivar.type)
         else
-          gen_type.instance_vars[ivar_node.name] = MetaTypeVar.new(ivar_node.name, val_type, node.value)
+          created = MetaTypeVar.new(ivar_node.name, val_type, node.value)
+          gen_type.instance_vars[ivar_node.name] = created
+          check_initialize_assign(node, ivar_node.name, created, gen_type, true)
           set_type(ivar_node, val_type)
         end
         set_type(node, val_type)
@@ -5455,6 +5731,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
+    check_initialize_return(node) if initialize_scope?
     node.target = @current_def
     if rts = @return_types
       note_settle_list(rts)
@@ -5463,6 +5740,39 @@ pub class MainVisitor < TypeNodeHost
     @unreachable = true
     set_type(node, @program.no_return_type)
     false
+  end
+
+  # Hosted iyi_check_initialize_exit: `new` answers the object whatever its `initialize` returns, so a `!` there drops the
+  # error, and a `return` before every variable is assigned builds the object with fields uninitialized.
+  def check_initialize_return(node : Return) : Nil
+    scope_type = initialize_instance
+    if node.from_propagate
+      error = "E"
+      if exp = node.exp
+        if t = child_type(exp)
+          error = t.full_name
+        end
+      end
+      refuse(node, "`!` can't propagate out of `initialize`\n\n`new` answers the object whatever `initialize` returns, so the #{error} would be dropped and the object built with the fields not assigned yet left uninitialized. Decide before building: write a constructor `def self.build(...) : #{scope_type.full_name} | #{error}` that propagates with `!` and then calls `new` with values that cannot fail \u{2014} see SPEC.md III.1.2.")
+      return nil
+    end
+    loc = node.location
+    return nil if loc.nil? || !loc.filename.ends_with?(".iyi")
+    all = scope_all_ivars(scope_type)
+    return nil if all.nil?
+    unassigned = [] of String
+    all.each do |name, ivar|
+      next if body_gives_ivar_value?(scope_type, name)
+      if flow = @vars[name]?
+        next unless flow.nilable?
+      end
+      next if ivar.type.nilable?
+      unassigned << name
+    end
+    return nil if unassigned.empty?
+    one = unassigned.size == 1
+    refuse(node, "`return` can't leave `initialize` before #{unassigned.join(", ")} #{one ? "is" : "are"} assigned\n\n`new` answers the object whatever `initialize` returns, so the object would be built with #{one ? "that field" : "those fields"} uninitialized. Assign #{one ? "it" : "them"} first, or decide before building with a constructor `def self.build(...) : #{scope_type.full_name} | E` that calls `new` only once it can \u{2014} see SPEC.md III.1.2.")
+    nil
   end
 
   # A definition's name resolves with private items included (hosted lookup_type_def_name_creating_modules,
@@ -5822,6 +6132,11 @@ pub class MainVisitor < TypeNodeHost
     # The caller's block is typed apart from the callee's flow: its rebinds are not the callee's branches'.
     saved_rebind_frames = @rebind_frames
     @rebind_frames = [] of RebindFrame
+    saved_init_found_self = @init_found_self
+    saved_init_used_ivars = @init_used_ivars
+    @init_found_self = false
+    @init_used_ivars = nil
+    @init_block_depth = @init_block_depth + 1
     blk.body.accept(self)
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
@@ -5844,6 +6159,9 @@ pub class MainVisitor < TypeNodeHost
         blk.body.accept(self)
       end
     end
+    @init_block_depth = @init_block_depth - 1
+    @init_found_self = saved_init_found_self
+    @init_used_ivars = saved_init_used_ivars
     @block_may_repeat = saved_block_may_repeat
     @rebind_frames = saved_rebind_frames
     @literal_def = saved_literal_def
@@ -8066,51 +8384,6 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Whether `stmt` assigns `at_name` from a concrete value: anything but a bare-generic
-  # parameter. A concrete assignment on another path is what an undeclared ivar's type is
-  # inferred from, and what makes a declared field definitely set.
-  def ivar_concrete_assign?(stmt : ASTNode, at_name : String, name : String, target_def : Def, rec_type : Type) : Bool
-    if stmt.is_a?(Assign)
-      asgn = stmt.as(Assign)
-      target = asgn.target
-      hit = (target.is_a?(InstanceVar) && target.as(InstanceVar).name == at_name) || (target.is_a?(ClassVar) && target.as(ClassVar).name == at_name)
-      return false unless hit
-      value = asgn.value
-      if value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1
-        value = value.as(Expressions).expressions[0]
-      end
-      return true unless value.is_a?(Var)
-      return !bare_restricted_param?(target_def, rec_type, value.as(Var).name)
-    end
-    if stmt.is_a?(Expressions)
-      stmt.as(Expressions).expressions.each do |child|
-        return true if ivar_concrete_assign?(child, at_name, name, target_def, rec_type)
-      end
-      return false
-    end
-    if stmt.is_a?(If)
-      node = stmt.as(If)
-      return ivar_concrete_assign?(node.then, at_name, name, target_def, rec_type) || ivar_concrete_assign?(node.else, at_name, name, target_def, rec_type)
-    end
-    if stmt.is_a?(While)
-      return ivar_concrete_assign?(stmt.as(While).body, at_name, name, target_def, rec_type)
-    end
-    if stmt.is_a?(Until)
-      return ivar_concrete_assign?(stmt.as(Until).body, at_name, name, target_def, rec_type)
-    end
-    if stmt.is_a?(Case)
-      node = stmt.as(Case)
-      if else_node = node.else
-        return true if ivar_concrete_assign?(else_node, at_name, name, target_def, rec_type)
-      end
-      node.whens.each do |when_node|
-        return true if ivar_concrete_assign?(when_node.body, at_name, name, target_def, rec_type)
-      end
-      return false
-    end
-    false
-  end
-
   # The type a parameter carries in this typing of its def, before the body is typed: the matched
   # call argument where the call bound one, else the argument node's type, else the restriction
   # resolved under the owner. A splat parameter binds a tuple, which this pre-body scan does not
@@ -8544,7 +8817,15 @@ pub class MainVisitor < TypeNodeHost
                 # (main_visitor.cr visit(ProcLiteral)): a with ... yield block around it lends it no scope.
                 saved_captured_with_scope = @with_scope
                 @with_scope = nil
+                saved_init_found_self = @init_found_self
+                saved_init_used_ivars = @init_used_ivars
+                @init_found_self = false
+                @init_used_ivars = nil
+                @init_block_depth = @init_block_depth + 1
                 blk.body.accept(self)
+                @init_block_depth = @init_block_depth - 1
+                @init_found_self = saved_init_found_self
+                @init_used_ivars = saved_init_used_ivars
                 @with_scope = saved_captured_with_scope
                 @literal_def = saved_literal_def
                 @literal_enclosing = saved_literal_enclosing
@@ -8798,6 +9079,14 @@ pub class MainVisitor < TypeNodeHost
     @break_types = nil
     @next_types = nil
     @return_types = [] of Type?
+    old_init_found_self = @init_found_self
+    old_init_used_ivars = @init_used_ivars
+    old_init_block_depth = @init_block_depth
+    old_init_assigned_any = @init_assigned_any
+    @init_found_self = false
+    @init_used_ivars = nil
+    @init_block_depth = 0
+    @init_assigned_any = [] of String
 
     if block
       # A yielded block also sees the names narrowed out in its writer's flow.
@@ -8959,14 +9248,6 @@ pub class MainVisitor < TypeNodeHost
                     refuse(param, "can't infer the type of instance variable '#{assigned_name}' of #{owner_type.full_name}")
                   end
                 end
-              end
-            elsif conditional_assign && declared_var && !assigned_name.starts_with?("@@") && target_def.name == "initialize" &&
-                  declared_var.initializer.nil? &&
-                  !(target_def.body && ivar_assigned_definite?(target_def.body.as(ASTNode), assigned_name) &&
-                  ivar_concrete_assign?(target_def.body.as(ASTNode), assigned_name, param.name, target_def, rec_type))
-              if (declared_type = declared_var.var_type) && declared_type != @program.nil_type &&
-                 !(declared_type.is_a?(UnionType) && declared_type.as(UnionType).union_types.any? { |member| member == @program.nil_type })
-                refuse(param, "instance variable '#{assigned_name}' of #{owner_type.full_name} must be #{declared_type.to_s}, not Nil")
               end
             end
           end
@@ -9313,6 +9594,11 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
+    check_initialize_end(site || call_node || target_def)
+    @init_found_self = old_init_found_self
+    @init_used_ivars = old_init_used_ivars
+    @init_block_depth = old_init_block_depth
+    @init_assigned_any = old_init_assigned_any
     @break_types = old_break_types
     @next_types = old_next_types
     @return_types = old_return_types
@@ -9576,7 +9862,15 @@ pub class MainVisitor < TypeNodeHost
     @untyped_locals = @dead_depth > 0 ? saved_untyped_locals.dup : Hash(String, String).new
     @while_break_vars = [] of Array(Hash(String, Type))
     @while_next_vars = [] of Array(Hash(String, Type))
+    saved_init_found_self = @init_found_self
+    saved_init_used_ivars = @init_used_ivars
+    @init_found_self = false
+    @init_used_ivars = nil
+    @init_block_depth = @init_block_depth + 1
     blk.body.accept(self)
+    @init_block_depth = @init_block_depth - 1
+    @init_found_self = saved_init_found_self
+    @init_used_ivars = saved_init_used_ivars
     answered = merge_jump_values(child_type(blk.body), @next_types)
     @vars = saved_vars
     @current_type = saved_current_type
@@ -9614,6 +9908,7 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : Out) : Bool
     if exp = node.exp
       if exp.is_a?(InstanceVar)
+        mark_initialize_assigned(exp.as(InstanceVar))
         exp.accept(self)
       end
     end
@@ -10710,6 +11005,7 @@ pub class MainVisitor < TypeNodeHost
     written = node.args
     written_named = node.named_args
     result = visit_call(node)
+    note_initialize_call(node) if initialize_scope?
     unless node.args.object_id == written.object_id
       @call_arguments[node] = node.args if @call_arguments[node]?.nil?
       node.args = written
@@ -12544,6 +12840,7 @@ pub class MainVisitor < TypeNodeHost
     inner.scope = @scope
     inner.literal_def = def_node
     inner.literal_enclosing = @literal_enclosing || @current_def
+    inner.init_block_depth = @init_block_depth + 1
     inner.fun_literal_context = def_node.iyi_defer? ? DEFER_YIELD_REFUSAL : PROC_YIELD_REFUSAL
     # Returns from the literal or its yielded blocks belong to this proc.
     inner.return_types = [] of Type?
@@ -12703,7 +13000,10 @@ pub class MainVisitor < TypeNodeHost
 
   def visit(node : TypeOf) : Bool
     note_cleanup_swap
-    visit_type_of(self, node)
+    @typeof_nest = @typeof_nest + 1
+    result = visit_type_of(self, node)
+    @typeof_nest = @typeof_nest - 1
+    result
   end
 
   def visit(node : SizeOf) : Bool
@@ -12779,6 +13079,7 @@ pub class MainVisitor < TypeNodeHost
     if declared_instance.is_a?(GenericModuleType)
       return refuse(node, "can't use #{declared_instance.full_name} as the type of an instance variable yet, use a more specific type")
     end
+    mark_initialize_assigned(var)
     var.accept(self)
     return false if child_type(var).nil?
     owner : Type = @scope || @current_type
@@ -13254,6 +13555,67 @@ private class IntegerLiteralCollector < Visitor
   def visit(node : NumberLiteral) : Bool
     @found << node if node.kind.signed? || node.kind.unsigned?
     false
+  end
+end
+
+# Hosted InstanceVarsCollector (main_visitor.cr): what a self-call of an `initialize` reads before the variables it has
+# assigned (an instance variable the flow does not hold yet), and whether it passes `self` on, through the calls it makes
+# to the defs of the type itself.
+class InitReadCollector < Visitor
+  getter ivars : Array(String)
+  getter found_self : Bool
+  @visitor : MainVisitor
+  @vars : Hash(String, Type)
+  @in_super : Int32
+  @visited : Array(UInt64)
+
+  def initialize(@visitor : MainVisitor, @vars : Hash(String, Type))
+    @ivars = [] of String
+    @found_self = false
+    @in_super = 0
+    @visited = [] of UInt64
+  end
+
+  def visit(node : InstanceVar) : Bool
+    unless @vars.has_key?(node.name)
+      @ivars << node.name unless @ivars.includes?(node.name)
+    end
+    false
+  end
+
+  def visit(node : Var) : Bool
+    @found_self = true if @in_super == 0 && node.name == "self"
+    false
+  end
+
+  def visit(node : Assign) : Bool
+    node.value.accept(self)
+    false
+  end
+
+  def visit(node : Call) : Bool
+    obj = node.obj
+    if obj.is_a?(Var) && obj.as(Var).name == "self" && node.name == "class" && node.args.empty?
+      return false
+    end
+    if obj && !(obj.is_a?(Var) && obj.as(Var).name == "self")
+      return true
+    end
+    # Hosted follows the defs typed for this very type (`owner == @scope`): every self-call but a `super`, which is typed
+    # for the ancestor it was found in.
+    @visitor.call_defs_of(node).each do |target|
+      next if obj.nil? && node.name == "super"
+      next if @visited.includes?(target.object_id)
+      @visited << target.object_id
+      target.body.accept(self)
+    end
+    if obj.nil? && node.name == "super"
+      @in_super += 1
+      node.accept_children(self)
+      @in_super -= 1
+      return false
+    end
+    true
   end
 end
 

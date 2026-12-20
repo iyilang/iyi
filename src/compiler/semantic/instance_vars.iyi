@@ -2,10 +2,10 @@ module compiler/semantic/instance_vars
 
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, BoolLiteral, CharLiteral, Call, Cast, ClassDef, ClassVar, Def, Expressions, FunDef, Generic, If, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, NilLiteral, Nop, Not, NumberLiteral, Path, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, Var}
-import compiler/syntax/ast::{AlignOf, And, Case, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
+import compiler/syntax/ast::{AlignOf, And, Case, HashLiteral, InstanceAlignOf, InstanceSizeOf, NamedTupleLiteral, MultiAssign, NilableCast, OffsetOf, Or, Out, ProcLiteral, RangeLiteral, RegexLiteral, RespondsTo, SizeOf, TupleLiteral, UninitializedVar}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody}
+import compiler/semantic/top_level::{ClassType, DeclarationOrder, DeclaredIvar, GenericClassType, GenericModuleType, LibFun, LibType, MetaTypeVar, ModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeBody}
 import compiler/semantic/top_level::{InstanceVarInitializer, MetaclassType, PendingIvar, UnionType}
 import compiler/semantic/call_error::{CallError}
 import compiler/syntax/ast::{VisibilityModifier}
@@ -14,7 +14,7 @@ import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/match::{CallSignature, Match}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/types/lookup::{LookupError}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedArgumentType, TypeQueries}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedArgumentType, PointerInstanceType, TypeQueries}
 
 # Instance variables typed only by assignment, as the hosted front end declares
 # them in its type declaration processor (`type_guess_visitor.cr` guesses each
@@ -46,10 +46,22 @@ pub class InitializeInfo
   getter ivars : Array(String)
   # Hosted `Def#macro_def?`: the def's body reads `@type` in a macro expression.
   property macro_def : Bool
+  # The `initialize` itself (hosted InitializeInfo#def), whose `super`, `initialize` and `previous_def` calls say what it
+  # leaves to another initializer, and which a refusal names.
+  property definition : Def?
 
   def initialize
     @ivars = [] of String
     @macro_def = false
+    @definition = nil
+  end
+
+  # Hosted `calls_super? || calls_previous_def? || calls_initialize?`: another initializer assigns what this one does not.
+  def delegates? : Bool
+    if d = @definition
+      return d.calls_super? || d.calls_previous_def? || d.calls_initialize?
+    end
+    false
   end
 end
 
@@ -73,6 +85,9 @@ pub class OwnerGuesses
   getter init_infos : Array(InitializeInfo)
   getter outside : Array(String)
   property nonnil : Array(String)?
+  # Hosted `@nilable_instance_vars[owner]`: the variables some initialize the owner uses leaves unassigned, with that
+  # initialize, in the order hosted found them.
+  getter nilable_infos : Hash(String, InitializeInfo)
   # Hosted `@has_macro_def`: every initialize the owner uses is a macro def, which is assumed to assign everything.
   property macro_def : Bool
 
@@ -88,6 +103,7 @@ pub class OwnerGuesses
     @init_infos = [] of InitializeInfo
     @outside = [] of String
     @nonnil = nil
+    @nilable_infos = Hash(String, InitializeInfo).new
     @macro_def = false
   end
 end
@@ -97,7 +113,13 @@ class GuessVisitor < Visitor
   @og : OwnerGuesses
   @outside_def : Bool
   @initialize_info : InitializeInfo?
+  # Hosted `@found_self`: `self` was used in the def being scanned, so an instance variable assigned after it is not
+  # assigned by this initialize (add_to_initialize_info).
+  @found_self : Bool
   @args : Hash(String, ASTNode?)
+  # The names of the splat and double splat parameters of the def being scanned, which hold a tuple and not the
+  # restriction's type (hosted guess_type(Var) guesses them only from a splat restriction).
+  @splat_args : Array(String)
   @class_method : Bool
   # The type whose class method's body hosted's guess reads (its `@type_override`), nil in the owner's own body.
   @guess_current : Type?
@@ -106,8 +128,10 @@ class GuessVisitor < Visitor
     @guess_current = nil
     @outside_def = true
     @initialize_info = nil
+    @found_self = false
     @class_method = false
     @args = Hash(String, ASTNode?).new
+    @splat_args = [] of String
   end
 
   # A nested class or module has a body of its own, which the pass visits as its
@@ -140,39 +164,157 @@ class GuessVisitor < Visitor
     false
   end
 
-  # A call a macro expanded into is code of this body; the call itself is not.
+  # A call a macro expanded into is code of this body; the call itself is not. `self.class` passes no self along
+  # (hosted self_dot_class?); an `out @x` argument assigns the variable, whatever the callee is
+  # (hosted guess_type_call_lib_out).
   def visit(node : Call) : Bool
-    if expanded = node.expanded
+    # Hosted expands a macro call in a class body where it is (the top-level pass) and one in a def when the def is
+    # typed, after this scan: a call in a def is scanned as written.
+    if (expanded = node.expanded) && @outside_def
       expanded.accept(self)
       return false
+    end
+    return false if !@outside_def && self_dot_class?(node)
+    unless @outside_def
+      node.args.each_with_index do |arg, index|
+        if arg.is_a?(Out) && arg.as(Out).exp.is_a?(InstanceVar) && !@class_method
+          ivar = arg.as(Out).exp.as(InstanceVar)
+          note_assigned(ivar.name)
+          guess_lib_out(node, index, ivar)
+        end
+      end
     end
     true
   end
 
+  # Hosted process_lib_out: `LibFoo.fun(out @x)` guesses @x as what the fun's pointer parameter points to.
+  def guess_lib_out(node : Call, index : Int32, target : InstanceVar) : Nil
+    obj = node.obj
+    return nil unless obj.is_a?(Path)
+    return nil if @og.owner.instance_vars[target.name]?
+    found = @program.lookup_type_node?(obj, @og.owner)
+    return nil unless found.is_a?(LibType)
+    lib_fun = found.as(LibType).lookup_fun(node.name)
+    return nil if lib_fun.nil?
+    types = lib_fun.as(LibFun).arg_types
+    return nil if index >= types.size
+    pointer = types[index]
+    return nil unless pointer.is_a?(PointerInstanceType)
+    type = pointer.as(PointerInstanceType).element_type
+    name = target.name
+    if existing = @og.guesses[name]?
+      existing.type = @program.type_merge(existing.type, type)
+      existing.outside_def = true if @outside_def
+    else
+      @og.guesses[name] = GuessedIvar.new(type, @outside_def, target.location)
+      @og.order << name
+    end
+    nil
+  end
+
+  # Hosted check_var_is_self: a def that names `self` is past the point where it assigns nothing more.
+  def visit(node : Var) : Bool
+    @found_self = true if node.name == "self"
+    false
+  end
+
+  # Hosted visit(UninitializedVar) and process_uninitialized_instance_var: `@x = uninitialized T` assigns the variable
+  # and guesses it as T.
+  def visit(node : UninitializedVar) : Bool
+    var = node.var
+    if var.is_a?(InstanceVar) && !@class_method
+      name = var.as(InstanceVar).name
+      note_assigned(name)
+      if @outside_def && !@og.outside.includes?(name)
+        @og.outside << name
+      end
+      return false if @og.owner.instance_vars[name]?
+      if found = @program.lookup_type_node?(node.declared_type, @og.owner)
+        type = found
+        if hook = @program.merge_hook
+          type = hook.virtual_of(found)
+        end
+        if existing = @og.guesses[name]?
+          existing.type = @program.type_merge(existing.type, type)
+          existing.outside_def = true if @outside_def
+        else
+          @og.guesses[name] = GuessedIvar.new(type, @outside_def, var.location)
+          @og.order << name
+        end
+      end
+    end
+    false
+  end
+
+  # Hosted add_to_initialize_info: once `self` was used in the def an assignment is no longer this initialize's.
+  def note_assigned(name : String) : Nil
+    if !@found_self && (info = @initialize_info)
+      info.ivars << name unless info.ivars.includes?(name)
+    end
+    nil
+  end
+
+  # Hosted check_has_self: a value that holds `self` anywhere but is not `self` itself (a bare `self` is read by the
+  # visit of the value where hosted visits it).
+  def check_has_self(value : ASTNode) : Nil
+    return nil if value.is_a?(Var)
+    finder = HasSelfVisitor.new
+    value.accept(finder)
+    @found_self = true if finder.has_self
+    nil
+  end
+
+  # Hosted visit(ProcLiteral) walks the body only: it is still the def being scanned, its `self` and its assignments.
+  def visit(node : ProcLiteral) : Bool
+    node.def.body.accept(self)
+    false
+  end
+
   def visit(node : Def) : Bool
+    # Hosted visit(Def): a def a later def replaced, and that one does not call `previous_def`, never runs.
+    if (replacement = node.next) && !replacement.calls_previous_def?
+      return false
+    end
+    saved_found_self = @found_self
+    @found_self = false
     saved_class_method = @class_method
     @class_method = !node.receiver.nil?
     saved_outside = @outside_def
     saved_info = @initialize_info
     saved_args = @args
+    saved_splat_args = @splat_args
     @outside_def = false
     @args = Hash(String, ASTNode?).new
-    node.args.each do |arg|
+    @splat_args = [] of String
+    node.args.each_with_index do |arg, index|
       @args[arg.name] = arg.restriction
+      if (splat = node.splat_index) && splat == index && !arg.restriction.is_a?(Splat)
+        @splat_args << arg.name
+      end
+    end
+    if dsplat = node.double_splat
+      @args[dsplat.name] = dsplat.restriction
+      @splat_args << dsplat.name
+    end
+    if block_arg = node.block_arg
+      @args[block_arg.name] = block_arg.restriction
     end
 
     @initialize_info = nil
     if node.name == "initialize" && !@class_method
       info = InitializeInfo.new
       info.macro_def = node.macro_def
+      info.definition = node
       @og.init_infos << info
       @initialize_info = info
     end
 
     node.body.accept(self)
 
+    @found_self = saved_found_self
     @initialize_info = saved_info
     @args = saved_args
+    @splat_args = saved_splat_args
     @outside_def = saved_outside
     @class_method = saved_class_method
     false
@@ -184,7 +326,9 @@ class GuessVisitor < Visitor
     node.targets.each do |target|
       @args.delete(target.as(Var).name) if target.is_a?(Var)
     end
-    if node.targets.size == node.values.size
+    paired = node.targets.size == node.values.size
+    node.values.each { |value| check_has_self(value) }
+    if paired
       i = 0
       while i < node.targets.size
         target = node.targets[i]
@@ -198,28 +342,48 @@ class GuessVisitor < Visitor
     else
       node.targets.each do |target|
         if target.is_a?(InstanceVar) && !@class_method
-          if info = @initialize_info
-            info.ivars << target.as(InstanceVar).name unless info.ivars.includes?(target.as(InstanceVar).name)
-          end
+          note_assigned(target.as(InstanceVar).name)
         end
       end
     end
-    node.values.each { |value| value.accept(self) }
+    # Hosted visits a value only where it is assigned to a local (a bare `self` there is a use of it) or where no
+    # pairing exists and the value is no bare variable; the others were checked for `self` above.
+    i = 0
+    while i < node.values.size
+      value = node.values[i]
+      if value.is_a?(Var)
+        target = paired ? node.targets[i] : nil
+        value.accept(self) if target.is_a?(Var)
+      else
+        value.accept(self)
+      end
+      i = i + 1
+    end
     false
   end
 
   def visit(node : Assign) : Bool
     target = node.target
+    value = node.value
     if target.is_a?(Var)
       @args.delete(target.as(Var).name)
     end
+    check_has_self(value)
     if target.is_a?(InstanceVar) && !@class_method
-      assign_instance_var(target.as(InstanceVar), node.value)
+      assign_instance_var(target.as(InstanceVar), value)
     elsif target.is_a?(ClassVar)
-      assign_class_var(target.as(ClassVar), node.value)
+      assign_class_var(target.as(ClassVar), value)
     end
-    # The value may assign too: `@x = @y = 1`.
-    true
+    # The value may assign too: `@x = @y = 1`. A bare variable, `self` among them, is visited only where hosted
+    # visits it: assigned to a local, or to an instance variable that has a written type.
+    if value.is_a?(Var)
+      if target.is_a?(Var) || (target.is_a?(InstanceVar) && @og.owner.instance_vars[target.as(InstanceVar).name]?)
+        value.accept(self)
+      end
+      return false
+    end
+    value.accept(self)
+    false
   end
 
   # `@x : Int32 = 1` in a body is an assignment as well as a declaration.
@@ -227,6 +391,7 @@ class GuessVisitor < Visitor
     var = node.var
     if var.is_a?(InstanceVar) && !@class_method
       if value = node.value
+        check_has_self(value)
         assign_instance_var(var.as(InstanceVar), value)
       end
     end
@@ -337,6 +502,7 @@ class GuessVisitor < Visitor
     # not one of them (a local, a parameter of the class method a call names) has no guess.
     if node.is_a?(Var)
       return false if node.as(Var).name == "self"
+      return true if @splat_args.includes?(node.as(Var).name)
       return !@args.has_key?(node.as(Var).name)
     end
     # Hosted guess_type(ArrayLiteral): the elements that have a guess give the element type; with none, there is none.
@@ -363,9 +529,7 @@ class GuessVisitor < Visitor
     if @outside_def && !@og.outside.includes?(name)
       @og.outside << name
     end
-    if info = @initialize_info
-      info.ivars << name unless info.ivars.includes?(name)
-    end
+    note_assigned(name)
 
     # An explicit declaration of the owner wins over any guess.
     return nil if @og.owner.instance_vars[name]?
@@ -378,7 +542,7 @@ class GuessVisitor < Visitor
         @og.guesses[name] = GuessedIvar.new(type, @outside_def, target.location)
         @og.order << name
       end
-    elsif (value.is_a?(Call) || value.is_a?(ArrayLiteral)) && hosted_guess_nil?(value, [] of UInt64)
+    elsif hosted_guess_nil?(value, [] of UInt64)
       @og.ivar_unguessed << name unless @og.ivar_unguessed.includes?(name)
     else
       @og.ivar_unsure << name unless @og.ivar_unsure.includes?(name)
@@ -464,6 +628,7 @@ class GuessVisitor < Visitor
         end
         return @og.owner
       end
+      return nil if @splat_args.includes?(name)
       if restriction = @args[name]?
         if t = @program.lookup_type_node?(restriction, @og.owner)
           resolved = @program.remove_alias(t)
@@ -727,6 +892,31 @@ class ReturnGatherer < Visitor
   end
 end
 
+# Hosted HasSelfVisitor: whether a node holds `self`, a call on `self.class` apart.
+class HasSelfVisitor < Visitor
+  getter has_self : Bool
+
+  def initialize
+    @has_self = false
+  end
+
+  def visit(node : Call) : Bool
+    return false if self_dot_class?(node)
+    true
+  end
+
+  def visit(node : Var) : Bool
+    @has_self = true if node.name == "self"
+    false
+  end
+end
+
+# Hosted self_dot_class?: `self.class` hands the class and not the object on.
+def self_dot_class?(node : Call) : Bool
+  obj = node.obj
+  obj.is_a?(Var) && obj.as(Var).name == "self" && node.name == "class" && node.args.empty?
+end
+
 # Every owner's record, in the order the owners were first seen, with an index
 # by the owner's full name. Owners are compared by `Type#==`, which for a
 # module type is identity or an equal full name, so the index finds the record
@@ -805,7 +995,7 @@ end
 # Hosted Type#ancestors as the types whose bodies are in the program: each parent (the included modules, latest
 # first, then the superclass) followed by its own ancestors, each once. A generic instance parent (`< Base(Int32)`,
 # `include Mixin(Int32)`) is the generic's body.
-def ancestor_holders(type : ModuleType, found : Array(ModuleType)) : Array(ModuleType)
+pub def ancestor_holders(type : ModuleType, found : Array(ModuleType)) : Array(ModuleType)
   type.parents.each do |parent|
     holder = parent
     if holder.is_a?(GenericInstanceType)
@@ -850,27 +1040,56 @@ def compute_nonnil(owners : OwnerTable, og : OwnerGuesses, declared : Array(Stri
   outside = outside_names(owners, og.owner)
   infos = initialize_infos_for(owners, og.owner)
   og.macro_def = false
+  og.nilable_infos.clear
   if infos
     og.macro_def = infos.all? { |info| info.macro_def }
-    og.owner.instance_vars.keys.each do |name|
-      names << name unless names.includes?(name)
+    inherited : Array(String)? = nil
+    holders = ancestor_holders(og.owner, [] of ModuleType)
+    if holders.size > 0
+      if ancestor = owner_for(owners, holders[0])
+        inherited = ancestor.nonnil
+      end
     end
-    declared.each do |name|
-      names << name unless names.includes?(name)
+    # Hosted compute_non_nilable_instance_vars_multi: an initialize that leaves what the first ancestor assigns to
+    # another initializer (`super`, `initialize`, `previous_def`, a macro def) or to the body is fine; the others are
+    # remembered, to be refused if the variable turns out not to be nilable.
+    if ancestor_names = inherited
+      infos.each do |info|
+        next if info.delegates? || info.macro_def
+        ancestor_names.each do |name|
+          next if outside.includes?(name)
+          og.nilable_infos[name] = info unless info.ivars.includes?(name)
+        end
+      end
     end
     infos.each do |info|
       info.ivars.each do |name|
         names << name unless names.includes?(name)
       end
     end
-    holders = ancestor_holders(og.owner, [] of ModuleType)
-    if holders.size > 0
-      if ancestor = owner_for(owners, holders[0])
-        if inherited = ancestor.nonnil
-          inherited.each do |name|
-            names << name unless names.includes?(name)
-          end
+    og.owner.instance_vars.keys.each do |name|
+      names << name unless names.includes?(name)
+    end
+    declared.each do |name|
+      names << name unless names.includes?(name)
+    end
+    names.each do |name|
+      infos.each do |info|
+        d = info.definition
+        next if d && d.calls_initialize?
+        next if info.macro_def
+        next if d && d.calls_previous_def?
+        next if outside.includes?(name)
+        next if d && d.calls_super? && inherited && inherited.includes?(name)
+        unless info.ivars.includes?(name)
+          og.nilable_infos[name] = info
+          break
         end
+      end
+    end
+    if ancestor_names = inherited
+      ancestor_names.each do |name|
+        names << name unless names.includes?(name)
       end
     end
   end
@@ -975,7 +1194,10 @@ def declare_guessed(program : SemanticProgram, owners : OwnerTable, og : OwnerGu
     if nilable_ivar?(og, name)
       type = program.nilable_type(type)
     end
-    next if type.nil_type?
+    # Hosted raise_nil_instance_var: a variable only ever assigned nil says nothing about its type.
+    if type.nil_type?
+      raise "instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information"
+    end
 
     og.owner.instance_vars[name] = MetaTypeVar.new(name, type, nil, guess.location)
   end
@@ -1152,6 +1374,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   program.current_imports = saved_imports
   # Hosted process_instance_vars_declarations comes before check_class_var_errors, so a refusal here is the first.
   check_uninitialized_explicit(owners, pending_by_owner)
+  check_nilable_instance_vars(owners)
   check_class_var_conflicts(program, owners)
   program.pending_ivars.clear
   nil
@@ -1189,6 +1412,120 @@ def check_uninitialized_explicit(owners : OwnerTable, pending_by_owner : Hash(St
       next if declared.nil?
       check_declared_initialized(owners, og, pi.name, declared.type)
     end
+  end
+  nil
+end
+
+# Hosted check_nilable_instance_vars (type_declaration_processor.cr): a variable some `initialize` of the owner leaves
+# unassigned while another initializer or the owner's own declaration gives it a value is refused unless it is nilable
+# by the written type; the owners are taken in hosted's order and each owner's variables as hosted found them.
+def check_nilable_instance_vars(owners : OwnerTable) : Nil
+  hosted_owner_order(owners).each do |og|
+    og.nilable_infos.each do |name, info|
+      holder = instance_var_holder(og.owner, name)
+      ivar = holder ? og.owner.lookup_instance_var?(name) : nil
+      if ivar.nil?
+        raise_at_initialize(info, "this 'initialize' doesn't initialize instance variable '#{name}', rendering it nilable")
+      elsif ivar.type.nilable?
+        raise_doesnt_explicitly(info, name, holder.as(ModuleType), ivar.type) if nilable_ivar?(og, name)
+      elsif holder.as(ModuleType).object_id == og.owner.object_id
+        raise_doesnt_explicitly(info, name, holder.as(ModuleType), ivar.type)
+      else
+        label = holder_label(og.owner, holder.as(ModuleType))
+        raise_at_initialize(info, "this 'initialize' doesn't initialize instance variable '#{name}' of #{label}, with #{og.owner} < #{label}, rendering it nilable")
+      end
+    end
+  end
+  nil
+end
+
+# The owner, *type* or the first of its ancestors, whose instance variables hold *name* (hosted lookup_instance_var?).
+# How *type* names its ancestor *holder*: a generic's instance it inherits or includes is named with its arguments
+# (`B(Int32)`), as hosted's `ivar.owner` is that instance.
+pub def holder_label(type : ModuleType, holder : ModuleType) : String
+  if found = holder_instance_name(type, holder, [] of UInt64)
+    return found
+  end
+  holder.full_name
+end
+
+def holder_instance_name(type : ModuleType, holder : ModuleType, seen : Array(UInt64)) : String?
+  return nil if seen.includes?(type.object_id)
+  seen << type.object_id
+  type.parents.each do |parent|
+    target = parent
+    target = parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)
+    next unless target.is_a?(ModuleType)
+    return parent.full_name if target.object_id == holder.object_id
+    if found = holder_instance_name(target.as(ModuleType), holder, seen)
+      return found
+    end
+  end
+  nil
+end
+
+pub def instance_var_holder(type : ModuleType, name : String) : ModuleType?
+  current : ModuleType? = type
+  seen = [] of UInt64
+  while holder = current
+    return holder if holder.instance_vars.has_key?(name)
+    # Hosted gives every type that includes a module its own copy of the module's variables, so the includer is the
+    # one that holds them.
+    return holder if module_holds_ivar?(holder, name, seen)
+    seen.clear
+    current = nil
+    if holder.is_a?(ClassType)
+      above = holder.as(ClassType).superclass
+      if above.is_a?(GenericInstanceType)
+        above = above.as(GenericInstanceType).generic_type
+      end
+      current = above.as(ModuleType) if above.is_a?(ModuleType)
+    end
+  end
+  nil
+end
+
+# Whether a module *type* includes, directly or through another module, declares *name*.
+def module_holds_ivar?(type : ModuleType, name : String, seen : Array(UInt64)) : Bool
+  type.parents.each do |parent|
+    target = parent
+    target = parent.as(GenericInstanceType).generic_type if parent.is_a?(GenericInstanceType)
+    next unless target.is_a?(ModuleType)
+    next if target.is_a?(ClassType)
+    next if seen.includes?(target.object_id)
+    seen << target.object_id
+    return true if target.as(ModuleType).instance_vars.has_key?(name)
+    return true if module_holds_ivar?(target.as(ModuleType), name, seen)
+  end
+  false
+end
+
+def raise_at_initialize(info : InitializeInfo, message : String) : Nil
+  raise message
+end
+
+# Hosted raise_doesnt_explicitly_initializes. A `.iyi` initialize that writes `self.x = v` calls a setter and leaves the
+# field unset (the sentence for the other fix would make a field that is never nil nilable).
+def raise_doesnt_explicitly(info : InitializeInfo, name : String, holder : ModuleType, type : Type) : Nil
+  field = name.lchop('@')
+  if (d = info.definition) && (loc = d.location) && loc.filename.ends_with?(".iyi")
+    if value = self_setter_value(d.body, field)
+      raise "`self.#{field} = #{value}` calls a setter, and does not assign the field, so this 'initialize' leaves '#{name}' of #{holder} unset: write `#{name} = #{value}`, or take it as `def initialize(#{name} : #{type})`"
+    end
+  end
+  raise "this 'initialize' doesn't explicitly initialize instance variable '#{name}' of #{holder}, rendering it nilable\n\nThe instance variable '#{name}' is initialized in other 'initialize' methods,\nand by not initializing it here it's not clear if the variable is supposed\nto be nilable or if this is a mistake.\n\nTo fix this error, either assign nil to it here:\n\n  #{name} = nil\n\nOr declare it as nilable outside at the type level:\n\n  #{name} : (#{type})?"
+end
+
+# Hosted iyi_self_setter_value: the value of the first top-level statement `self.field = value`.
+def self_setter_value(body : ASTNode, field : String) : String?
+  statements = body.is_a?(Expressions) ? body.as(Expressions).expressions : [body]
+  statements.each do |statement|
+    next unless statement.is_a?(Call)
+    call = statement.as(Call)
+    next unless call.name == "#{field}=" && call.args.size == 1
+    receiver = call.obj
+    next unless receiver.is_a?(Var) && receiver.as(Var).name == "self"
+    return call.args[0].to_s
   end
   nil
 end

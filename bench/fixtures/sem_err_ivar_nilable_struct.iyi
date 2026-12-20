@@ -1,0 +1,11 @@
+# A struct is checked as a class is.
+struct Pair
+  def initialize(a : Int32)
+    @a = a
+    @b = 1
+  end
+
+  def initialize(a : Int32, b : Int32)
+    @a = a
+  end
+end

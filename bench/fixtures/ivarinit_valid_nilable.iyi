@@ -1,0 +1,77 @@
+# Hosted accepts each: every variable is assigned, delegated to another initializer, or nilable by what is written.
+class Delegating
+  def initialize(@a : Int32)
+    @b = 1
+  end
+
+  def initialize
+    initialize(1)
+  end
+end
+
+class Parent
+  def initialize
+    @id = 1
+  end
+end
+
+class Child < Parent
+  def initialize
+    super
+    @name = "c"
+  end
+end
+
+class Redefined
+  def initialize
+    @gone = 1
+  end
+
+  def initialize
+    @kept = 1
+  end
+end
+
+class Nilable
+  @x : Int32?
+
+  def initialize
+  end
+
+  def initialize(v : Int32)
+    @x = v
+  end
+end
+
+class ExplicitNil
+  def initialize(c : Bool)
+    if c
+      @x = 1
+    else
+      @x = nil
+    end
+  end
+end
+
+class SelfPassed
+  def initialize
+    Registry.add(self)
+    @x = 1
+  end
+end
+
+class Registry
+  def self.add(r)
+  end
+end
+
+class Defaulted
+  @x = 5
+
+  def initialize
+  end
+
+  def initialize(v : Int32)
+    @x = v
+  end
+end

@@ -1,0 +1,27 @@
+module pipeline_lookup_imports_lib
+
+# The unit pipeline_lookup_imports reads: names it imports, and a class that has a Marker of its own.
+
+pub class Marker
+  def self.tag : String
+    "lib Marker"
+  end
+
+  def who : String
+    "lib instance"
+  end
+end
+
+pub class Other
+  def self.tag : String
+    "lib Other"
+  end
+end
+
+pub class Up
+  class Marker
+    def self.tag : String
+      "lib Up::Marker"
+    end
+  end
+end

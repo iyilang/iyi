@@ -7712,15 +7712,31 @@ echo "== 4n. A name in a body is looked up through the ancestors around it"
 # only, so `Marker` in `class Base < Up; class Slot` bound the top-level Marker where hosted binds `Up::Marker` (and a
 # parent's parent was not searched). A module a type includes again keeps its place among the ancestors (types.cr
 # ModuleType#include). A generic instance among the ancestors answers with its generic's types, for a body and for a type
-# restriction. pipeline_lookup_ancestors prints each lookup's answer, which hosted runs. A generic class written as a
+# restriction. pipeline_lookup_ancestors prints each lookup's answer, which hosted runs. The names a file imports are looked
+# up where hosted keeps them, after the types and ancestors between the code and the program or the unit module
+# (pipeline_lookup_imports): the port looked an import up before any namespace around the code. A generic class written as a
 # superclass with no type arguments is refused (pipeline_bare_generic_superclass_broken). Each mutation puts one rule back.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  if closure_run_check "$WORK/tool$EXE" pipeline_lookup_ancestors; then
-    echo "  pipeline_lookup_ancestors runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_lookup_ancestors.runcheck.typed.out")"
-  else
-    echo "  FAIL: pipeline_lookup_ancestors does not run as hosted's"
-    status=1
-  fi
+  for lookup_fixture in pipeline_lookup_ancestors pipeline_lookup_imports; do
+    if closure_run_check "$WORK/tool$EXE" "$lookup_fixture"; then
+      echo "  $lookup_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$lookup_fixture.runcheck.typed.out")"
+    else
+      echo "  FAIL: $lookup_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "a file's imports are looked up before the namespaces around the code, for a body" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      if found.nil? && hosts && imports_open' \
+    '      if found.nil? && imports_open' -- \
+    closure_run_refusal_check pipeline_lookup_imports || status=1
+  prove_mutation "a file's imports are looked up before the namespaces around the code, for a type restriction" "$REPO/src/compiler/types/lookup.iyi" \
+    '      elsif hosts && imports_open' \
+    '      elsif imports_open' -- \
+    closure_run_refusal_check pipeline_lookup_imports || status=1
+  prove_mutation "a unit module does not keep the imports of its file" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit' \
+    '      hosts = scope.is_a?(SemanticProgram)' -- \
+    closure_run_refusal_check pipeline_lookup_imports || status=1
   prove_mutation "the ancestors of the namespaces around a type are not searched" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        match = ns.lookup_type(first_name) || lookup_path_item_in_parents(ns, first_name)' \
     '        match = ns.lookup_type(first_name)' -- \

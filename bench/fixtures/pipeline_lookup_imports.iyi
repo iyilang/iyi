@@ -1,0 +1,92 @@
+# The names a file imports are looked up where hosted keeps them: in the program (or a unit's module), after the own
+# types and ancestors of the type and of every namespace between it and there (path_lookup.cr 118-176). An import is
+# not found before the own types of the class around the code, nor before the ancestors of that class, whether the
+# name is written in a body or in a type restriction.
+import pipeline_lookup_imports_lib::{Marker, Other, Up}
+import pipeline_lookup_imports_unit::{run}
+
+module Inc
+  class Other
+    def self.tag : String
+      "Inc::Other"
+    end
+  end
+end
+
+class Up2
+  class Marker
+    def self.tag : String
+      "Up2::Marker"
+    end
+
+    def who : String
+      "Up2 instance"
+    end
+  end
+end
+
+# The ancestors of the namespace: a superclass's Marker and an included module's Other, not the imported ones.
+class Base < Up2
+  include Inc
+
+  class Slot
+    def self.take(x : Marker) : String
+      x.who
+    end
+
+    def self.probe : String
+      "#{Marker.tag} #{Other.tag} #{take(Marker.new)}"
+    end
+  end
+end
+
+# The namespace's own type.
+class Own
+  class Marker
+    def self.tag : String
+      "Own::Marker"
+    end
+
+    def who : String
+      "Own instance"
+    end
+  end
+
+  class Slot
+    def self.take(x : Marker) : String
+      x.who
+    end
+
+    def self.probe : String
+      "#{Marker.tag} #{take(Marker.new)} #{Other.tag}"
+    end
+  end
+end
+
+# The ancestor of an imported class: its types, and then the imported names.
+class FromLib < Up
+  class Slot
+    def self.probe : String
+      "#{Marker.tag} #{Other.tag}"
+    end
+  end
+end
+
+# Nothing around the code has the name: the import answers.
+class Plain
+  class Slot
+    def self.take(x : Marker) : String
+      x.who
+    end
+
+    def self.probe : String
+      "#{Marker.tag} #{Other.tag} #{take(Marker.new)}"
+    end
+  end
+end
+
+puts Base::Slot.probe
+puts Own::Slot.probe
+puts FromLib::Slot.probe
+puts Plain::Slot.probe
+puts run

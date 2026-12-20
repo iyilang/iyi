@@ -1178,7 +1178,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
           program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, program.current_imports)
         end
       end
-      if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
+      if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType) || og.owner.is_a?(GenericModuleType)
         declare_guessed(program, owners, og)
       end
     end

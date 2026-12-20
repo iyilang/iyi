@@ -225,7 +225,7 @@ src/compiler/semantic/macro_bindings.iyi 32
 src/compiler/semantic/main_visitor.iyi 1006
 src/compiler/semantic/match.iyi 100
 src/compiler/semantic/math_interpreter.iyi 69
-src/compiler/semantic/method_lookup.iyi 45
+src/compiler/semantic/method_lookup.iyi 46
 src/compiler/semantic/new.iyi 37
 src/compiler/semantic/normalizer.iyi 96
 src/compiler/semantic/recursive_struct_checker.iyi 14

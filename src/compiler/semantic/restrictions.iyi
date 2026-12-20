@@ -202,7 +202,7 @@ pub class ArgRestriction
   def self.defining_instance(scope : ModuleType, owner : Type?) : GenericInstanceType?
     return nil if owner.nil?
     declared = TypeQueries.instance_type(scope)
-    return nil unless declared.is_a?(GenericClassType)
+    return nil unless declared.is_a?(GenericClassType) || declared.is_a?(GenericModuleType)
     receiver = TypeQueries.instance_type(owner.as(Type)).devirtualize
     return nil if receiver.is_a?(GenericClassType) || receiver.is_a?(GenericModuleType)
     if receiver.is_a?(GenericInstanceType)

@@ -118,6 +118,7 @@ FIXTURES=(
   "bench/fixtures/compile_ivar_infer.iyi"
   "bench/fixtures/compile_stdout.iyi"
   "bench/fixtures/compile_new_magic.iyi"
+  "bench/fixtures/compile_generic_include.iyi"
 )
 
 matched=0
@@ -460,6 +461,7 @@ refusal_parity "implicit raise with no runtime" bench/fixtures/compile_implicit_
 refusal_parity "rescue" bench/fixtures/compile_rescue_refused.iyi
 # 8. An instance variable that no declaration names and no typed assignment gives a type to.
 refusal_parity "untyped instance variable store" bench/fixtures/compile_ivar_untyped_refused.iyi --prelude=empty
+refusal_parity "a variable of an included generic module no guess gives a type" bench/fixtures/compile_generic_guess_refused.iyi --prelude=empty
 
 # 9. A require in a module's body, below the module's first code. Hosted runs the required file's code there; the port
 # runs a required file's code only at a top-level require, so it refuses the program by name rather than run that code
@@ -727,6 +729,9 @@ check_refusal() {
       site='cg_raise\.iyi:7:'
       expected='iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic'
       ;;
+    compile_generic_guess_refused.iyi)
+      expected="can't infer the type of instance variable '@value' of GuessIncluder"
+      ;;
     compile_raise_norescue.iyi)
       expected="undefined method 'raise' for top-level"
       alternate="undefined method 'raisx' for top-level"
@@ -810,9 +815,11 @@ clean_must_pass "compile_diamond expects 52" check_compile_rc "$REPO/bench/fixtu
 clean_must_pass "fixture arithmetic expects 26" check_fixture_rc "$REPO/bench/fixtures/compile_arith.iyi" 26
 clean_must_pass "stdout fixture matches hosted" check_stdout_parity "$REPO/bench/fixtures/compile_stdout.iyi" "$WORK/oracle_stdout.txt"
 clean_must_pass "a generated new's magic defaults are the def initialize's lines, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
+clean_must_pass "a class that includes generic modules runs their initialize and defaults, as hosted" check_compiler_stdout "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
 clean_must_pass "rescue refusal" check_refusal "$REPO/bench/fixtures/compile_rescue_refused.iyi"
 clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iyi"
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
+clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
 clean_must_pass "a require in a macro branch that also holds code runs where hosted runs it" check_compiler_stdout "$REPO/bench/fixtures/compile_require_macro_mixed.iyi" "$WORK/out_cr_compile_require_macro_mixed.txt"
 
 if [ "$baseline_ok" -eq 1 ]; then
@@ -914,6 +921,78 @@ mutate_compiler_source "the initialize call a new forwards is written at the def
   '    init.at(anchor)' \
   '    init.at(anchor.location)' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
+
+# A class that includes a generic module instance finds the `new` the module's initialize made on the instance's
+# metaclass, where hosted looks a `new` up through the metaclasses of the parents (compile_generic_include).
+mutate_compiler_source "a generic module instance is skipped by the walk of the metaclasses a new is looked up in" \
+  "$REPO/src/compiler/semantic/method_lookup.iyi" \
+  '      elsif parent.is_a?(GenericModuleInstanceType)
+        metas << parent.as(GenericModuleInstanceType).metaclass' \
+  '      elsif false
+        metas << parent.as(GenericModuleInstanceType).metaclass' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+# A module's metaclass never searches above itself for a `new`, so a module reached through another module is not
+# searched (hosted lookup_new_in_ancestors? is false off a class): the last cases of compile_generic_include.
+mutate_compiler_source "a module's metaclass looks a new up in its own parents" \
+  "$REPO/src/compiler/semantic/method_lookup.iyi" \
+  '    return false if module_metaclass?(type)' \
+  '    return false if module_metaclass?(type) && type.object_id == 0' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+# `T` of a module's initialize is the module instance's argument for the including class, as for a generic class.
+mutate_compiler_source "the parameter of a generic module's def is not read in the instance the includer holds" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return nil unless declared.is_a?(GenericClassType) || declared.is_a?(GenericModuleType)' \
+  '    return nil unless declared.is_a?(GenericClassType)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+# A variable a generic module only assigns (`@b = 7`) is declared by its guess, as a generic class's is.
+mutate_compiler_source "a generic module's guessed variable is never declared" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType) || og.owner.is_a?(GenericModuleType)
+        declare_guessed(program, owners, og)' \
+  '      if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
+        declare_guessed(program, owners, og)' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+# Hosted types a module's default in the including class and reads its parameter's name there (the last included
+# module's `T` wins): SizeA and SizeB both read the size of the one `T`.
+mutate_compiler_source "a module's default reads its own include's argument, not the name the including class finds first" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            inner.initializer_type_vars = names' \
+  '            inner.initializer_type_vars = binding.type_vars' \
+  -- check_compiler_stdout "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+# A bare parameter of an argument list is solved in the level below it, however deep the chain (DeepK: the parameters
+# are X, V, U, T), and a concrete argument is kept (DeepConstant).
+mutate_compiler_source "a bare parameter of an ancestor's argument is not solved in the level below" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          solved = env[bound.as(TypeParameterType).name]?' \
+  '          solved = nil' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+mutate_compiler_source "a concrete argument of an ancestor is read raw" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        elsif !TypeQueries.unbound?(bound)
+          solved = bound' \
+  '        elsif false
+          solved = bound' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
+
+# A module whose guess is none leaves the including class without the variable.
+mutate_compiler_source "a module's unguessable variable is not looked for when the includer reads it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return true if uninferable_ivar?(parent, name, seen)' \
+  '      next if uninferable_ivar?(parent, name, seen)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
+
+# An alias written as a generic argument (`include Typed(Count)`, `< AliasBase(Count)`) is the type it names.
+mutate_compiler_source "an alias is kept as the argument of a generic parent" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        args = node.type_vars.map { |arg| remove_alias_if_simple(lookup_type_node(arg, owner)) }' \
+  '        args = node.type_vars.map { |arg| lookup_type_node(arg, owner) }' \
+  -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_generic_include.iyi" "$WORK/out_cr_compile_generic_include.txt"
 
 # A require of a file being loaded loads nothing (hosted marks a file required before it parses it), so a require cycle, a
 # file requiring itself and a file requiring the entry are no-ops: compile_require_cycle prints mabcCBAZ. Exiting on

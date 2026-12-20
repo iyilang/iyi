@@ -227,7 +227,7 @@ src/compiler/semantic/main_visitor.iyi 905
 src/compiler/semantic/match.iyi 83
 # file shrank: the file holds 64 declarations and every one agrees; this row was 67 while the file held more
 src/compiler/semantic/math_interpreter.iyi 74
-src/compiler/semantic/method_lookup.iyi 33
+src/compiler/semantic/method_lookup.iyi 34
 src/compiler/semantic/new.iyi 20
 src/compiler/semantic/normalizer.iyi 79
 src/compiler/semantic/recursive_struct_checker.iyi 11

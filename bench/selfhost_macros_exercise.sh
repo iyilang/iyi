@@ -1404,7 +1404,7 @@ check_census_filename() {
   invalid_mutant "the census did not reject the unreadable concurrency file"
 }
 if prove_mutation "hosted census parser ignores the .iyi filename" "$WORK/dump_hosted_macro.cr" \
-  'parser.filename = filename if sites' \
+  'parser.filename = site_name(filename) if sites' \
   'parser.filename = "" if sites' \
   -- check_census_filename; then
   echo "    decisive: the census rejects the unreadable and unpaired concurrency file"

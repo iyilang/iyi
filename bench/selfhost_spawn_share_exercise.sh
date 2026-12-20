@@ -877,6 +877,23 @@ prove_mutation 'the block of a call with an untyped operand is as typed as a cal
 prove_mutation 'the parameters of an untyped block in a folded branch are no names hosted meets' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    names.each { |name| variable(Var.new(name)) }' '    nil' -- \
   check_boundary_mutation m-block-params untyped_parent_block_param_closured untyped_parent_block_param_closured_yield || exit 1
+prove_mutation 'a parameter met by name inside a block nobody typed is a closured read' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    depth = @as_written
+    @as_written = 0' '    depth = @as_written' -- \
+  check_boundary_mutation m-declared-depth untyped_nested_block_param || exit 1
+prove_mutation 'a macro site in a folded branch is not known' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        walk(expanded)
+      end
+      return
+    end
+    if node.is_a?(Call)' '        walk(expanded)
+      else
+        unavailable("conditionally retained expansion")
+      end
+      return
+    end
+    if node.is_a?(Call)' -- \
+  check_boundary_mutation m-macro-unknown macro_sibling_in_folded_branch || exit 1
 prove_mutation 'a def a module file holds is a method of self'"'"'s type' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      return @self_type unless file_module' '      return @self_type' -- \
   check_boundary_mutation m-file-module owning_module_helper || exit 1

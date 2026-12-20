@@ -1632,7 +1632,12 @@ class SpawnWitnessWalk
   # The parameters hosted's walks meet as Vars when the block's body was never typed (see walk_as_written).
   def declared_as_written(names : Array(String)) : Nil
     return unless @untransformed
+    # A parameter is met by name only: a closured local of the same name makes it a capture, an unclosured one none, even
+    # inside a block hosted inlined (where a name read is a closured read).
+    depth = @as_written
+    @as_written = 0
     names.each { |name| variable(Var.new(name)) }
+    @as_written = depth
   end
 
   # Hosted trusted_share_block? (cleanup_transformer.cr:1732): *name* is the block parameter of the `@[Share]` def being
@@ -1784,12 +1789,10 @@ class SpawnWitnessWalk
 
   def walk(node : ASTNode) : Nil
     if expanded = @visitor.expansions[node]?
-      # What a literal expands to (`[] of Int32`, `{k => v}`, an interpolation) names what the literal writes; the code a
-      # macro site expands to in a branch hosted left as written is not what hosted's walks meet.
+      # What a literal expands to (`[] of Int32`, `{k => v}`, an interpolation) names what the literal writes. A macro
+      # site in a branch hosted left as written stays the macro nodes it was: its expansion is not what hosted's walks meet.
       if !@untransformed || !(node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim))
         walk(expanded)
-      else
-        unavailable("conditionally retained expansion")
       end
       return
     end

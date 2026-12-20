@@ -180,6 +180,10 @@ group do |g|
 end
 puts union_test
 
+macro site_one(x)
+  1
+end
+
 nn = nil
 nil_test = 0
 group do |g|
@@ -188,7 +192,7 @@ group do |g|
       arr.size
     else
       h = {"q" => base}
-      h.size + {{ 1 }}
+      h.size + site_one(h)
     end
   end
   nil_test = t.value.or(0)

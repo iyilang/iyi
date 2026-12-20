@@ -623,6 +623,53 @@ def run(v : R) : Nil forall R
 end
 run(3)
 
+#=== untyped_nested_block_param: builds
+def twice
+  yield 1
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |i| twice { |bx| bx + v.size } }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_nested_block_param_closured: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def twice
+  yield 1
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  keep = -> { bx.n }
+  keep.call
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |i| twice { |bx| bx + v.size } }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== macro_sibling_in_folded_branch: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      {{ 1 }} + v.size
+      bx.n
+    end
+    nil
+  end.join
+end
+run(3)
+
 #=== untyped_operand_block: builds
 def both(a : Int32)
   yield a

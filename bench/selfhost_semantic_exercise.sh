@@ -1585,9 +1585,9 @@ prove_mutation "a module's copy is declared with the classes, not before them" "
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "the class variable check comes before the declarations of instance variables" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "  compute_all_nonnil(owners, pending_by_owner)" \
+  "  compute_all_nonnil(program, owners, pending_by_owner)" \
   "  check_class_var_conflicts(program, owners)
-  compute_all_nonnil(owners, pending_by_owner)" \
+  compute_all_nonnil(program, owners, pending_by_owner)" \
   -- check_err_text_diverge sem_err_ivar_uninitialized_before_cvar || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

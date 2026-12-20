@@ -85,7 +85,16 @@
   flow, a `Std::ReferenceStorage` layout, an allocate or an instance or class
   variable initialised through a bare generic's name, and whatever a macro
   method cannot match are refused by name instead of miscompiled or run
-  differently.
+  differently. Macros also answer `TypeNode#superclass`, `#abstract?`,
+  `#subclasses`, `#all_subclasses`, `#includers`, `#constants`, `#constant`,
+  `#has_constant?`, `#has_method?`, `#all_methods`, `#class`, `#instance` and
+  `Def#visibility` as hosted does, in hosted's order, and refuse by name a
+  site that would read a type, constant or def hosted has not declared yet;
+  symbols print quoted as `Symbol.needs_quotes?` says (`:"a?"`, `:==`), a
+  string a macro interpolates keeps its quotes (`"#{ann[0]}"` is `"a"`), a
+  tuple holding a tuple prints `{ {1, 2} }`, and `@@n += 1` in a subclass of
+  the class that declares `@@n` is refused as hosted refuses it
+  (T17MacroGaps).
 - **`iyi doc` and `iyi mod context` show a module's overview** (#316): the
   comment above its `module` line, printed as comment lines right under
   that line (the `mod context` text pack keeps its first paragraph) and

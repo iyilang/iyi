@@ -1,0 +1,201 @@
+# Objects that hold a `ReferenceStorage(T)` field keep what the stored T points at across collections: the field is laid
+# out as the whole instance of T (typer.iyi), so the pointer words of T's fields are the holder's. Hosted walks the
+# storage's own `@type_id` only (type_layouts.cr gc_field_offsets), frees the strings and objects the stored T points at and
+# corrupts or crashes (hosted's undefined behaviour); the port is memory-safe, so this fixture is compared with its
+# `.expected` output, never with hosted's. Every holder reads the stored object inside its own method, so the check never
+# runs through a reference into a copy that has gone out of scope.
+@[Unsafe("the objects live in storage the holders own")]
+module pipeline_reference_storage_holder
+
+import std/gc::{GC}
+import std/static_array
+import std/reference_storage::{ReferenceStorage}
+
+class Leaf
+  property text : String
+  def initialize(@text : String)
+  end
+end
+
+class W
+  property name : String
+  property leaf : Leaf
+  property tags : Array(String)
+  def initialize(@name : String, @leaf : Leaf, @tags : Array(String))
+  end
+
+  def ok?(i : Int32) : Bool
+    @name == "n" + i.to_s * 4 && @leaf.text == "l" + i.to_s * 4 && @tags.size == 2 && @tags[1] == "t" + i.to_s * 3
+  end
+end
+
+class Outer
+  property tag : Int32
+  @inner : ReferenceStorage(W)
+  def initialize(@tag : Int32, @inner : ReferenceStorage(W))
+  end
+
+  def inner_ok?(i : Int32) : Bool
+    @inner.to_reference.ok?(i)
+  end
+end
+
+def build(i : Int32) : ReferenceStorage(W)
+  storage = uninitialized ReferenceStorage(W)
+  W.unsafe_construct(pointerof(storage), "n" + i.to_s * 4, Leaf.new("l" + i.to_s * 4), ["a", "t" + i.to_s * 3])
+  storage
+end
+
+def build_outer(i : Int32) : ReferenceStorage(Outer)
+  storage = uninitialized ReferenceStorage(Outer)
+  Outer.unsafe_construct(pointerof(storage), i, build(i))
+  storage
+end
+
+struct Slot
+  getter store : ReferenceStorage(W)
+  def initialize(@store : ReferenceStorage(W))
+  end
+end
+
+class Direct
+  @s : ReferenceStorage(W)
+  def initialize(@s : ReferenceStorage(W))
+  end
+
+  def ok?(i : Int32) : Bool
+    @s.to_reference.ok?(i)
+  end
+end
+
+class InStruct
+  @slot : Slot
+  def initialize(@slot : Slot)
+  end
+
+  def ok?(i : Int32) : Bool
+    @slot.store.to_reference.ok?(i)
+  end
+end
+
+class Generic(T)
+  @s : ReferenceStorage(T)
+  def initialize(@s : ReferenceStorage(T))
+  end
+
+  def stored : ReferenceStorage(T)
+    @s
+  end
+end
+
+class Parent
+  @s : ReferenceStorage(W)
+  def initialize(@s : ReferenceStorage(W))
+  end
+
+  def ok?(i : Int32) : Bool
+    @s.to_reference.ok?(i)
+  end
+end
+
+class Child < Parent
+  property extra : String = "child"
+end
+
+class InTuple
+  @t : Tuple(Int32, ReferenceStorage(W))
+  def initialize(@t : Tuple(Int32, ReferenceStorage(W)))
+  end
+
+  def ok?(i : Int32) : Bool
+    @t[1].to_reference.ok?(i)
+  end
+end
+
+class Maybe
+  @s : ReferenceStorage(W)?
+  def initialize(@s : ReferenceStorage(W)?)
+  end
+
+  def ok?(i : Int32) : Bool
+    if kept = @s
+      kept.to_reference.ok?(i)
+    else
+      false
+    end
+  end
+end
+
+class Either
+  @s : ReferenceStorage(W) | Int32
+  def initialize(@s : ReferenceStorage(W) | Int32)
+  end
+
+  def ok?(i : Int32) : Bool
+    kept = @s
+    if kept.is_a?(ReferenceStorage(W))
+      kept.to_reference.ok?(i)
+    else
+      false
+    end
+  end
+end
+
+class Pair
+  @a : StaticArray(ReferenceStorage(W), 2)
+  def initialize(first : ReferenceStorage(W), second : ReferenceStorage(W))
+    @a = StaticArray(ReferenceStorage(W), 2).new(first)
+    @a[1] = second
+  end
+
+  def ok?(i : Int32) : Bool
+    @a[0].to_reference.ok?(i) && @a[1].to_reference.ok?(i)
+  end
+end
+
+class Nested
+  @o : ReferenceStorage(Outer)
+  def initialize(@o : ReferenceStorage(Outer))
+  end
+
+  def ok?(i : Int32) : Bool
+    @o.to_reference.inner_ok?(i)
+  end
+end
+
+def churn : Int32
+  junk = [] of String
+  6000.times { |i| junk << "x" + (i % 10).to_s * 5 }
+  GC.collect
+  junk.size
+end
+
+count = 30
+direct = (0...count).map { |i| Direct.new(build(i)) }
+in_struct = (0...count).map { |i| InStruct.new(Slot.new(build(i))) }
+generic = (0...count).map { |i| Generic(W).new(build(i)) }
+child = (0...count).map { |i| Child.new(build(i)) }
+in_tuple = (0...count).map { |i| InTuple.new({i, build(i)}) }
+maybe = (0...count).map { |i| Maybe.new(build(i)) }
+either = (0...count).map { |i| Either.new(build(i)) }
+pair = (0...count).map { |i| Pair.new(build(i), build(i)) }
+nested = (0...count).map { |i| Nested.new(build_outer(i)) }
+GC.collect
+churn
+churn
+
+def bad(count : Int32, &block : Int32 -> Bool) : Int32
+  bad = 0
+  count.times { |i| bad += 1 unless yield i }
+  bad
+end
+
+puts "direct #{bad(count) { |i| direct[i].ok?(i) }}"
+puts "in struct #{bad(count) { |i| in_struct[i].ok?(i) }}"
+puts "generic #{bad(count) { |i| generic[i].stored.to_reference.ok?(i) }}"
+puts "inherited #{bad(count) { |i| child[i].ok?(i) && child[i].extra == "child" }}"
+puts "in tuple #{bad(count) { |i| in_tuple[i].ok?(i) }}"
+puts "nilable #{bad(count) { |i| maybe[i].ok?(i) }}"
+puts "union #{bad(count) { |i| either[i].ok?(i) }}"
+puts "static array #{bad(count) { |i| pair[i].ok?(i) }}"
+puts "nested #{bad(count) { |i| nested[i].ok?(i) }}"

@@ -410,6 +410,10 @@ pub class TypeLookup
     return args if args.is_a?(LookupError)
     type_args = args.as(Array(Type))
 
+    if base_type.is_a?(GenericClassType) && base_type.as(GenericClassType).reference_storage && !base_type.as(GenericClassType).reference_storage_argument?(type_args[0])
+      return LookupError.new(base_type.as(GenericClassType).reference_storage_refusal(type_args[0]))
+    end
+
     instantiate(base_type, type_args)
   end
 

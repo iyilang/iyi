@@ -1,0 +1,68 @@
+# Hosted resolves a def's argument restriction when a call is matched against it, and `lookup_type?` under `rescue CodeError`
+# (definition_typing.cr 478-482) when it probes the def, so a `ReferenceStorage(T)` of a type that cannot be stored (an
+# integer, a metaclass, a class with subclasses) in a restriction no call reaches builds, and a call that does not match it
+# takes the overload that does. The same type written as a variable's type or in a body is refused (the _refused fixtures).
+@[Unsafe("the restrictions name storage types that are never built")]
+module pipeline_reference_storage_dead_restriction
+
+import std/reference_storage::{ReferenceStorage}
+
+class Animal
+  def name : String
+    "animal"
+  end
+end
+
+class Dog < Animal
+  def name : String
+    "dog"
+  end
+end
+
+class Plain
+  getter id : Int32 = 7
+end
+
+def unused_int(x : ReferenceStorage(Int32)) : Int32
+  1
+end
+
+def unused_virtual(x : ReferenceStorage(Animal)) : Int32
+  2
+end
+
+def unused_metaclass(x : ReferenceStorage(Plain.class)) : Int32
+  3
+end
+
+def unused_struct(x : ReferenceStorage(Int32) | Nil) : Int32
+  4
+end
+
+class Holder
+  def self.unused(x : ReferenceStorage(Int32)) : Int32
+    5
+  end
+
+  def unused_too(x : ReferenceStorage(Dog)) : Int32
+    6
+  end
+end
+
+def pick(x : ReferenceStorage(Int32)) : Int32
+  10
+end
+
+def pick(x : Int32) : Int32
+  20
+end
+
+def built(x : ReferenceStorage(Plain)) : Int32
+  x.to_reference.id
+end
+
+storage = uninitialized ReferenceStorage(Plain)
+Plain.unsafe_construct(pointerof(storage))
+puts pick(5)
+puts built(storage)
+puts "built"

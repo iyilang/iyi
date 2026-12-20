@@ -5119,13 +5119,16 @@ fi
 # A macro's `run` builds the program it names, starts it with the arguments and splices what it prints
 # (pipeline_macro_run: a program that runs another, `@caller`, the value as code, text and a condition; the compile
 # builds the programs with the tool itself, `--prelude --release` as hosted builds them).
-# A program that requires the prelude itself runs it first, as a build's own load does (pipeline_prelude_explicit_require).
+# A program that requires the prelude itself runs it first, as a build's own load does (pipeline_prelude_explicit_require),
+# and objects built in `ReferenceStorage(T)`, storage the size of an instance of T, with `T.instance_vars` and `class?` /
+# `struct?` of each variable's type asked by macro (pipeline_reference_storage, pipeline_reference_storage_param,
+# pipeline_macro_type_instance_vars).
 PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
-pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds"
+pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds pipeline_reference_storage pipeline_reference_storage_param pipeline_reference_storage_dead_restriction pipeline_macro_type_instance_vars"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -5180,6 +5183,40 @@ prelude_mutation_no_binds() {
   cp "$keep" "$file"; rm -f "$keep"
   return "$rc"
 }
+# Fixtures whose hosted output is undefined behaviour (hosted frees what a ReferenceStorage field's object points at): the
+# port is memory-safe, so each prints bench/fixtures/NAME.expected, never hosted's output.
+EXPECTED_RUNS="pipeline_reference_storage_holder"
+# expected_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE exits 0 printing bench/fixtures/FIXTURE.expected; 1 when TOOL
+# refuses it by name, its executable ends by a signal or prints otherwise; 2 when either fails another way.
+expected_run() {
+  local tool="$1" fixture="$2" rc=0
+  rm -f "$WORK/$fixture.expected$EXE"
+  (cd "$REPO" && "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.expected$EXE" \
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/$fixture.expected.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 1 ] && [ ! -e "$WORK/$fixture.expected$EXE" ] && grep -q '^iyi-compile-native: ' "$WORK/$fixture.expected.log"; then
+      echo "decisive: $fixture refused: $(grep '^iyi-compile-native: ' "$WORK/$fixture.expected.log" | head -1 | cut -c1-160)"
+      return 1
+    fi
+    return 2
+  fi
+  run_fixture "$WORK/$fixture.expected$EXE" "$fixture.expected" || return 2
+  if [ "$RUN_KIND" = signal ]; then
+    echo "decisive: $fixture ends by signal $RUN_STATUS"
+    return 1
+  fi
+  [ "$RUN_KIND" = exit ] || return 2
+  if [ "$RUN_STATUS" = 0 ] && cmp -s "$WORK/$fixture.expected.out" "$REPO/bench/fixtures/$fixture.expected"; then
+    return 0
+  fi
+  echo "decisive: $fixture prints $(tr '\n' ' ' < "$WORK/$fixture.expected.out" | cut -c1-160)"
+  return 1
+}
+# expected_mutation FIXTURE: expected_run with the tool rebuilt from the patched source.
+expected_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/prelude_tool" || return 2
+  expected_run "$WORK/prelude_tool$EXE" "$1"
+}
 prelude_runs_baseline=0
 allocate_abstract_baseline=0
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
@@ -5201,6 +5238,16 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     else
       echo "  FAIL: $fixture does not print what hosted prints (rc $rc)"
       cat "$WORK/$fixture.prelude.log"
+      status=1; prelude_runs_baseline=0
+    fi
+  done
+  for fixture in $EXPECTED_RUNS; do
+    rc=0; expected_run "$WORK/tool$EXE" "$fixture" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "  $fixture prints what its .expected file says"
+    else
+      echo "  FAIL: $fixture does not print what its .expected file says (rc $rc)"
+      cat "$WORK/$fixture.expected.log"
       status=1; prelude_runs_baseline=0
     fi
   done
@@ -5873,23 +5920,91 @@ fi
 prove_mutation "an overload comparison that rests on a recursive alias is answered" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if recursive = cycle_in(a) || cycle_in(b)' '    if (recursive = cycle_in(a) || cycle_in(b)) && false' -- \
   refuses_with_mutation_check pipeline_alias_recursive_overload_refused "$ALIAS_CYCLE_REFUSED" || status=1
-# `ReferenceStorage(T)` is laid out as the size of an instance of T in hosted; the port's empty struct would be a value of no
-# bytes under a silently wrong object, so its layout is refused by name.
-REFSTORE_REFUSED="the size of the instance) is not ported yet"
-if ! "$IYI" build -o "$WORK_NATIVE/pipeline_reference_storage_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_reference_storage_refused.iyi" > "$WORK/refstore_refused.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_reference_storage_refused"
-  cat "$WORK/refstore_refused.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_reference_storage_refused "$REFSTORE_REFUSED"; then
-  echo "  pipeline_reference_storage_refused built by hosted, refused by native: $REFSTORE_REFUSED"
-else
-  echo "  FAIL: the port did not refuse pipeline_reference_storage_refused"
-  status=1
-fi
-prove_mutation "a ReferenceStorage value is laid out as the empty struct it is declared as" "$REPO/src/compiler/lower/typer.iyi" \
-  '.generic_type.full_name == "Std::ReferenceStorage::ReferenceStorage"' '.generic_type.full_name == "Std::ReferenceStorage::ReferenceStorageNot"' -- \
-  refuses_with_mutation_check pipeline_reference_storage_refused "$REFSTORE_REFUSED" || status=1
+# `ReferenceStorage(T)` holds an instance of a class: hosted refuses a value type or a struct as T when the type is written
+# (GenericReferenceStorageType#new_generic_instance), and a malformed `@[Primitive(:ReferenceStorageType)]` declaration with
+# its own sentences (top_level_visitor.cr visit(ClassDef)). The port refuses each with hosted's sentence.
+for pair in "reference_storage_value_refused:Can't instantiate ReferenceStorage(T) with T = Int32 (T must be a reference type)" \
+            "reference_storage_struct_refused:Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageStructRefused::Pt (T must be a reference type)" \
+            "reference_storage_ivar_refused:Can't instantiate ReferenceStorage(T) with T = Int32 (T must be a reference type)" \
+            "reference_storage_metaclass_refused:Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageMetaclassRefused::Plain.class (T must be a reference type)" \
+            "reference_storage_virtual_refused:Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageVirtualRefused::Animal+ (T must be a reference type)" \
+            "primitive_unknown_refused:BUG: Unknown primitive type \"Nothing\"" \
+            "primitive_args_refused:expected Primitive annotation to have one argument" \
+            "primitive_symbol_refused:expected Primitive argument to be a symbol literal" \
+            "primitive_class_refused:BUG: Expected ReferenceStorageType to be a struct type" \
+            "primitive_abstract_refused:BUG: Expected ReferenceStorageType to be a non-abstract type" \
+            "primitive_plain_refused:BUG: Expected ReferenceStorageType to be a generic type" \
+            "primitive_pair_refused:BUG: Expected ReferenceStorageType to have a single generic type parameter" \
+            "primitive_splat_refused:BUG: Expected ReferenceStorageType to have no splat parameter" \
+            "primitive_parent_refused:BUG: Expected reference_storage_type to inherit from Value"; do
+  bad="pipeline_${pair%%:*}"
+  expected="${pair#*:}"
+  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    cat "$WORK/$bad.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+TOP_LEVEL="$REPO/src/compiler/semantic/top_level.iyi"
+prove_mutation "a ReferenceStorage of a value type is built" "$TOP_LEVEL" \
+  '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+  '    t.is_a?(TypeParameterType) || true' -- \
+  refuses_with_mutation_check pipeline_reference_storage_value_refused "Can't instantiate ReferenceStorage(T) with T = Int32 (T must be a reference type)" || status=1
+prove_mutation "a ReferenceStorage of a struct is built" "$TOP_LEVEL" \
+  '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+  '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.is_a?(GenericClassType))' -- \
+  refuses_with_mutation_check pipeline_reference_storage_struct_refused "Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageStructRefused::Pt (T must be a reference type)" || status=1
+prove_mutation "a ReferenceStorage of a metaclass is built" "$TOP_LEVEL" \
+  '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+  '    t.is_a?(TypeParameterType) || (t.class? && !t.struct? && !t.is_a?(GenericClassType))' -- \
+  refuses_with_mutation_check pipeline_reference_storage_metaclass_refused "Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageMetaclassRefused::Plain.class (T must be a reference type)" || status=1
+prove_mutation "a ReferenceStorage of a virtual type is built" "$TOP_LEVEL" \
+  '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+  '    t.is_a?(TypeParameterType) || t.virtual? || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' -- \
+  refuses_with_mutation_check pipeline_reference_storage_virtual_refused "Can't instantiate ReferenceStorage(T) with T = PipelineReferenceStorageVirtualRefused::Animal+ (T must be a reference type)" || status=1
+prove_mutation "a primitive annotation with other than one argument is accepted" "$TOP_LEVEL" \
+  '      if ann.args.size != 1
+        raise("expected Primitive annotation to have one argument")' '      if false
+        raise("expected Primitive annotation to have one argument")' -- \
+  refuses_with_mutation_check pipeline_primitive_args_refused "expected Primitive annotation to have one argument" || status=1
+prove_mutation "a primitive annotation's argument need not be a symbol" "$TOP_LEVEL" \
+  '      unless arg.is_a?(SymbolLiteral)
+        raise("expected Primitive argument to be a symbol literal")' '      if false
+        raise("expected Primitive argument to be a symbol literal")' -- \
+  refuses_with_mutation_check pipeline_primitive_symbol_refused "expected Primitive argument to be a symbol literal" || status=1
+prove_mutation "an unknown primitive type is accepted" "$TOP_LEVEL" \
+  '      unless value == "ReferenceStorageType"' '      unless value == "ReferenceStorageType" || true' -- \
+  refuses_with_mutation_check pipeline_primitive_unknown_refused 'BUG: Unknown primitive type "Nothing"' || status=1
+prove_mutation "a ReferenceStorage declared as a class is accepted" "$TOP_LEVEL" \
+  '        if !node.struct
+          raise("BUG: Expected ReferenceStorageType to be a struct type")' '        if false
+          raise("BUG: Expected ReferenceStorageType to be a struct type")' -- \
+  refuses_with_mutation_check pipeline_primitive_class_refused "BUG: Expected ReferenceStorageType to be a struct type" || status=1
+prove_mutation "an abstract ReferenceStorage is accepted" "$TOP_LEVEL" \
+  '        elsif node.abstract
+          raise("BUG: Expected ReferenceStorageType to be a non-abstract type")' '        elsif false
+          raise("BUG: Expected ReferenceStorageType to be a non-abstract type")' -- \
+  refuses_with_mutation_check pipeline_primitive_abstract_refused "BUG: Expected ReferenceStorageType to be a non-abstract type" || status=1
+prove_mutation "a ReferenceStorage with no type variable is refused with another sentence" "$TOP_LEVEL" \
+  'raise("BUG: Expected ReferenceStorageType to be a generic type")' 'raise("BUG: Expected a ReferenceStorageType to be a generic type")' -- \
+  refuses_with_mutation_check pipeline_primitive_plain_refused "BUG: Expected ReferenceStorageType to be a generic type" || status=1
+prove_mutation "a ReferenceStorage with two type variables is accepted" "$TOP_LEVEL" \
+  '        elsif tvs.size != 1' '        elsif false' -- \
+  refuses_with_mutation_check pipeline_primitive_pair_refused "BUG: Expected ReferenceStorageType to have a single generic type parameter" || status=1
+prove_mutation "a ReferenceStorage with a splat type variable is accepted" "$TOP_LEVEL" \
+  '        elsif node.splat_index
+          raise("BUG: Expected ReferenceStorageType to have no splat parameter")' '        elsif false
+          raise("BUG: Expected ReferenceStorageType to have no splat parameter")' -- \
+  refuses_with_mutation_check pipeline_primitive_splat_refused "BUG: Expected ReferenceStorageType to have no splat parameter" || status=1
+prove_mutation "a ReferenceStorage that is not a Value is accepted" "$TOP_LEVEL" \
+  '      if created_new_type && reference_storage && sc_cls.object_id != @program.value_type.object_id' '      if false && created_new_type && reference_storage && sc_cls.object_id != @program.value_type.object_id' -- \
+  refuses_with_mutation_check pipeline_primitive_parent_refused "BUG: Expected reference_storage_type to inherit from Value" || status=1
 # A recursion whose type arguments grow one level per call is stopped by hosted at the nesting bound of 300 (a tuple, a
 # named tuple or a generic instance nested deeper is "too nested"), and by the port at the same bound, with hosted's
 # sentence, in the time of 300 calls. A type nested exactly 300 deep builds in both (pipeline_nest_300_builds).
@@ -6291,6 +6406,83 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     set_type(node, instance)' '    end
     set_type(node, instance)' \
     -- prelude_mutation pipeline_pre_initialize || status=1
+  # `ReferenceStorage(T)` is declared a storage of T (`@type_id` its one variable, `reference_storage` on its generic), laid out as
+  # the instance struct of T, and holds what an instance of T holds (the collector scans a `Pointer(ReferenceStorage(T)).malloc`
+  # block). `==` and `hash` read each variable's type through the macro (`class?`: a class by identity, any other by `==`).
+  prove_mutation "a ReferenceStorage value is laid out as the one variable it is declared with" "$REPO/src/compiler/lower/typer.iyi" \
+    '    if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).reference_storage?' \
+    '    if type.is_a?(GenericClassInstanceType) && type.as(GenericClassInstanceType).reference_storage? && false' \
+    -- prelude_mutation pipeline_reference_storage || status=1
+  prove_mutation "a ReferenceStorage declares no @type_id" "$TOP_LEVEL" \
+    '        storage.instance_vars["@type_id"] = MetaTypeVar.new("@type_id", @program.int32_type)' \
+    '        storage.instance_vars["@type_id_none"] = MetaTypeVar.new("@type_id_none", @program.int32_type)' \
+    -- prelude_mutation pipeline_reference_storage || status=1
+  prove_mutation "a ReferenceStorage generic is not marked" "$TOP_LEVEL" \
+    '        storage.reference_storage = true' '        storage.reference_storage = false' \
+    -- prelude_mutation pipeline_reference_storage || status=1
+  prove_mutation "a ReferenceStorage holds no inner pointers" "$REPO/src/compiler/lower/layouts.iyi" \
+    '    reference = type.as(GenericClassInstanceType).reference_type' \
+    '    return false
+    reference = type.as(GenericClassInstanceType).reference_type' \
+    -- prelude_mutation pipeline_reference_storage || status=1
+  # A holder's `ReferenceStorage(T)` field is the whole instance of T: its pointer words are the holder's to scan.
+  prove_mutation "a ReferenceStorage field's pointers are not scanned" "$REPO/src/compiler/lower/layouts.iyi" \
+    '    if field_type.is_a?(GenericClassInstanceType) && field_type.as(GenericClassInstanceType).reference_storage?' \
+    '    if field_type.is_a?(GenericClassInstanceType) && field_type.as(GenericClassInstanceType).reference_storage? && false' \
+    -- expected_mutation pipeline_reference_storage_holder || status=1
+  prove_mutation "a ReferenceStorage of a type parameter is refused when written" "$TOP_LEVEL" \
+    '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+    '    (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
+    -- prelude_mutation pipeline_reference_storage_param || status=1
+  # An uncalled def's restriction, or one a call does not match, is never instantiated.
+  prove_mutation "a restriction of a ReferenceStorage of an integer is refused where its def is declared" "$TOP_LEVEL" \
+    '            if !@strict_instantiation && base_type.is_a?(GenericClassType)' \
+    '            if false && !@strict_instantiation && base_type.is_a?(GenericClassType)' \
+    -- prelude_mutation pipeline_reference_storage_dead_restriction || status=1
+  prove_mutation "a restriction of a ReferenceStorage of a class with subclasses is refused where its def is declared" "$TOP_LEVEL" \
+    'reference_storage_argument?(hook.virtual_of(type_args[0]))' 'reference_storage_argument?(type_args[0])' \
+    -- prelude_mutation pipeline_reference_storage_dead_restriction || status=1
+  prove_mutation "a restriction of a ReferenceStorage of an integer is refused where a call is matched" "$REPO/src/compiler/types/lookup.iyi" \
+    '    if base_type.is_a?(GenericClassType) && base_type.as(GenericClassType).reference_storage && !base_type.as(GenericClassType).reference_storage_argument?(type_args[0])' \
+    '    if false && base_type.is_a?(GenericClassType) && base_type.as(GenericClassType).reference_storage && !base_type.as(GenericClassType).reference_storage_argument?(type_args[0])' \
+    -- prelude_mutation pipeline_reference_storage_dead_restriction || status=1
+  prove_mutation "a variable's ReferenceStorage of an integer is no longer refused" "$TOP_LEVEL" \
+    '    @strict_instantiation = true' '    @strict_instantiation = false' \
+    -- refuses_with_mutation_check pipeline_reference_storage_ivar_refused "Can't instantiate ReferenceStorage(T) with T = Int32 (T must be a reference type)" || status=1
+  prove_mutation "T.instance_vars is not answered for a parameter's class" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    if has_instance_vars?(owner)' '    if false && has_instance_vars?(owner)' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a macro's T.instance_vars is read from the facts of a keyed type" "$REPO/src/compiler/macros/methods.iyi" \
+    '        if (ivars_lookup = facts.instance_vars_lookup) && method == "instance_vars" && args.empty?' \
+    '        if (ivars_lookup = facts.instance_vars_lookup) && method == "instance_vars!" && args.empty?' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "class? and struct? of a type node are not answered" "$REPO/src/compiler/macros/methods.iyi" \
+    '      if method == "class?" || method == "struct?"' '      if method == "class?!" || method == "struct?!"' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "the type of an instance variable carries no facts" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    fact.type_facts = MacroTypeKeys.keyed(var_type.as(Type), MacroTypeFacts.new) unless var_type.nil?' \
+    '    fact.type_facts = MacroTypeKeys.keyed(var_type.as(Type), MacroTypeFacts.new) if false' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "the type of an instance variable is printed virtual" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'var_type ? var_type.devirtualize.to_s : nil' 'var_type ? var_type.to_s : nil' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a virtual type is a class for class?" "$TOP_LEVEL" \
+    '    if type.virtual?
+      # Hosted TypeNode#class?' '    if false && type.virtual?
+      # Hosted TypeNode#class?' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a class type is no class for class?" "$TOP_LEVEL" \
+    '      facts.is_class = class_like.as(Bool) && !is_value' '      facts.is_class = false' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a struct type is no struct for struct?" "$TOP_LEVEL" \
+    '      facts.is_struct = is_value' '      facts.is_struct = false' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a primitive type is a class for class? and struct?" "$TOP_LEVEL" \
+    '    return true unless primitives.includes?(name)' '    return true' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
+  prove_mutation "a class that shares a primitive's name is no class for class?" "$TOP_LEVEL" \
+    '    found.nil? || found.object_id != object_id' '    false' \
+    -- prelude_mutation pipeline_macro_type_instance_vars || status=1
   # A literal class variable of a top-level enum is left to the declarations pass; read as a member the unit assembly
   # makes a constant of it and the lowering refuses "an assignment to a path that names a type or a module".
   prove_mutation "an enum's class variable assignment is converted as a member" "$REPO/src/compiler/compiler.iyi" \

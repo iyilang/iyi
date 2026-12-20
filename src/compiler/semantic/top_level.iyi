@@ -424,6 +424,12 @@ pub abstract class Type
     subtype_of?(other)
   end
 
+  # Hosted `class?` (types.cr 300, 1619, 2297, 2579), which TypeNode#class? and #struct? ask: true for a non-generic class
+  # that is not a primitive (a `Nil` is one), a generic class and an instance of one; false for every other type.
+  def macro_class? : Bool
+    false
+  end
+
   # The macro engine's TypeNode comparisons (hosted macros/methods.cr:2536-2556) ask hosted's
   # Type#implements? (types.cr:430-446), whose rules are not subtype_of?'s: a generic instance also
   # implements what its generic does, a proc's result may widen to Nil, and a type's parents are the
@@ -2629,6 +2635,15 @@ pub class NonGenericClassType < ClassType
   # `extern_union?` for a union.
   property extern : Bool = false
   property extern_union : Bool = false
+
+  # The hosted program makes `Nil`, `Bool`, `Char`, the integers, the floats and `Symbol` PrimitiveTypes, for which
+  # `class?` is false; the port declares them as plain classes of the program's own table.
+  def macro_class? : Bool
+    primitives = ["Nil", "Bool", "Char", "Symbol", "Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128", "Float32", "Float64"]
+    return true unless primitives.includes?(name)
+    found = program.types[name]?
+    found.nil? || found.object_id != object_id
+  end
 end
 
 # Built-ins the hosted Program creates as their own kinds. They live here, not in
@@ -2695,6 +2710,20 @@ pub class GenericClassType < ClassType
   getter type_vars : Array(String)
   getter instantiated_types : Array(Type)
   property splat_index : Int32?
+  # Hosted GenericReferenceStorageType (types.cr): `@[Primitive(:ReferenceStorageType)] struct ReferenceStorage(T)`, the
+  # storage of an instance of T. Its instances are laid out as that instance and declare `@type_id`.
+  property reference_storage : Bool = false
+
+  # Hosted GenericReferenceStorageType#new_generic_instance (types.cr 3073-3083): T is a type parameter or a class (not a struct,
+  # a module, a union, a metaclass or an unbound generic).
+  def reference_storage_argument?(t : Type) : Bool
+    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))
+  end
+
+  # The sentence hosted raises for an argument that is none (types.cr 3078).
+  def reference_storage_refusal(t : Type) : String
+    "Can't instantiate ReferenceStorage(#{@type_vars[0]}) with #{@type_vars[0]} = #{t.full_name} (#{@type_vars[0]} must be a reference type)"
+  end
   # The built-in instances (tuple, named tuple, proc, pointer, static array) by spelling. The
   # TypeQueries factories (types.iyi) make each once, as the hosted generic's instance table does.
   getter builtin_instances : Hash(String, Type)
@@ -2720,6 +2749,10 @@ pub class GenericClassType < ClassType
 
   def generic_type_vars : Array(String)?
     @type_vars
+  end
+
+  def macro_class? : Bool
+    true
   end
 
   # Hosted prints the uninstantiated generic with its type variables, a splat one starred (types.cr:2225-2235):
@@ -3521,6 +3554,14 @@ pub class DeriveType
     !type.nil? && type.as(Type).is_a?(UnionType)
   end
 
+  # Hosted TypeNode#class? and #struct? (methods.cr:2403-2406) of a made type; nil for one the declarations did not make.
+  def macro_class_kind : Bool?
+    return nil if @generic || @members
+    type = @type
+    return nil if type.nil?
+    type.as(Type).macro_class?
+  end
+
   # Hosted TypeNode#annotation (methods.cr:2453-2456, fetch_annotation 3907-3921): the annotations of
   # *wanted*'s annotation type this type carries; nil when *wanted* is not an annotation type. A described
   # instance, union or number is not made, so it carries none.
@@ -3607,7 +3648,14 @@ pub class MacroTypeKeys
 
   # *facts* keyed for a made type, devirtualized as hosted devirtualizes both sides of the comparison.
   def self.keyed(type : Type, facts : MacroTypeFacts) : MacroTypeFacts
-    attach(key_of(type), type.program.nil_type, facts)
+    attached = attach(key_of(type), type.program.nil_type, facts)
+    if type.virtual?
+      # Hosted TypeNode#class? and #struct? ask the type itself, and a virtual type (`Leaf+`, a class with subclasses) is
+      # neither (hosted types.cr: VirtualType has no class?); every other answer is the devirtualized type's.
+      attached.is_class = false
+      attached.is_struct = false
+    end
+    attached
   end
 
   # The key of a made type, devirtualized as hosted devirtualizes both sides of a comparison; made once.
@@ -3635,6 +3683,12 @@ pub class MacroTypeKeys
     # Hosted Type#nilable? (types.cr:339-341): Nil itself, or a type Nil implements.
     facts.nilable = DeriveType.plain(nil_type, false).macro_implements?(mine)
     facts.is_union = mine.macro_union?
+    class_like = mine.macro_class_kind
+    unless class_like.nil?
+      is_value = class_like.as(Bool) && mine.made_type.as(Type).struct?
+      facts.is_class = class_like.as(Bool) && !is_value
+      facts.is_struct = is_value
+    end
     facts.is_annotation_type = mine.made_type.is_a?(AnnotationType)
     facts.annotation_of = ->(other : UInt64) : Array(Annotation)? { mine.macro_annotations(@@described[other.to_i32 - 1]) }
     facts.implements = ->(other : UInt64) : Bool? { mine.macro_implements?(@@described[other.to_i32 - 1]) }
@@ -3789,6 +3843,8 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted `Type#lookup_type?` answers nil for a path that reaches a private or unexported item
   # (TypeLookup raises only when asked to): set while a lookup asks that question.
   property private_paths_unresolved : Bool = false
+  # Set while a variable's declared type is resolved: hosted raises there when a type's instantiation is refused.
+  @strict_instantiation : Bool = false
   # The symbol names the program's typing met, each once, in the order it first typed them (hosted
   # Program#symbols, which MainVisitor#visit(SymbolLiteral) adds to): a symbol's value is its index here.
   getter symbols : Array(String) = [] of String
@@ -4752,7 +4808,10 @@ pub class SemanticProgram < NonGenericModuleType
   # The same lookup, or nil when a name is not in this program. Re-resolution uses it so a bare
   # file that names a prelude type keeps the type it already recorded instead of refusing.
   def declared_ivar_type?(restriction : ASTNode, owner : ModuleType, virtual : Bool) : Type?
+    saved_strict = @strict_instantiation
+    @strict_instantiation = true
     found = lookup_type_node?(restriction, owner)
+    @strict_instantiation = saved_strict
     return nil unless found
     resolved = remove_alias(found)
     if virtual
@@ -5317,6 +5376,13 @@ pub class SemanticProgram < NonGenericModuleType
               arg = lookup_type_node?(t, current_type)
               return nil unless arg
               type_args << (recursive_alias_now?(arg) ? arg : remove_alias(arg))
+            end
+            # Hosted's lookup_type? answers nil for a type its instantiation refuses (type_lookup.cr 287-389 rescue CodeError
+            # when it does not raise): a ReferenceStorage of a type that cannot be stored, as `def f(x : ReferenceStorage(Int32))`
+            # resolves when nothing calls it. A variable's declared type is resolved strictly (declared_ivar_type?).
+            # The instance is made with its arguments virtual (TypeSystem#instantiate_type), so a class with subclasses is refused.
+            if !@strict_instantiation && base_type.is_a?(GenericClassType) && base_type.as(GenericClassType).reference_storage && !base_type.as(GenericClassType).reference_storage_argument?(hook.virtual_of(type_args[0]))
+              return nil
             end
             return hook.instantiate_type(base_type, type_args)
           end
@@ -6620,10 +6686,34 @@ pub class TopLevelVisitor < Visitor
     end
   end
 
+  # Hosted visit(ClassDef) (top_level_visitor.cr 66-84): `@[Primitive(:ReferenceStorageType)]` is the one primitive type
+  # a class may be.
+  def class_reference_storage?(annotations : Array(Annotation)) : Bool
+    special = false
+    annotations.each do |ann|
+      kind = lookup_annotation_type(ann.path)
+      next unless kind.is_a?(AnnotationType) && kind.object_id == @program.types["Primitive"].object_id
+      if ann.args.size != 1
+        raise("expected Primitive annotation to have one argument")
+      end
+      arg = ann.args[0]
+      unless arg.is_a?(SymbolLiteral)
+        raise("expected Primitive argument to be a symbol literal")
+      end
+      value = arg.as(SymbolLiteral).value
+      unless value == "ReferenceStorageType"
+        raise("BUG: Unknown primitive type #{value.inspect}")
+      end
+      special = true
+    end
+    special
+  end
+
   def visit(node : ClassDef) : Bool
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     scope, name, existing = lookup_type_def(node, node.name)
+    reference_storage = class_reference_storage?(annotations)
 
     created_new_type = false
     type : ClassType
@@ -6670,7 +6760,25 @@ pub class TopLevelVisitor < Visitor
       type = cls
     else
       created_new_type = true
-      if tv = node.type_vars
+      if reference_storage
+        # Hosted top_level_visitor.cr 119-139.
+        tvs = node.type_vars
+        if !node.struct
+          raise("BUG: Expected ReferenceStorageType to be a struct type")
+        elsif node.abstract
+          raise("BUG: Expected ReferenceStorageType to be a non-abstract type")
+        elsif tvs.nil?
+          raise("BUG: Expected ReferenceStorageType to be a generic type")
+        elsif tvs.size != 1
+          raise("BUG: Expected ReferenceStorageType to have a single generic type parameter")
+        elsif node.splat_index
+          raise("BUG: Expected ReferenceStorageType to have no splat parameter")
+        end
+        storage = GenericClassType.new(@program, scope, name, tvs, node.splat_index)
+        storage.reference_storage = true
+        storage.instance_vars["@type_id"] = MetaTypeVar.new("@type_id", @program.int32_type)
+        type = storage
+      elsif tv = node.type_vars
         type = GenericClassType.new(@program, scope, name, tv, node.splat_index)
       else
         type = NonGenericClassType.new(@program, scope, name)
@@ -6747,6 +6855,10 @@ pub class TopLevelVisitor < Visitor
 
       if sc_cls.struct? && !sc_cls.abstract?
         raise("can't extend non-abstract struct #{sc_cls.full_name}")
+      end
+
+      if created_new_type && reference_storage && sc_cls.object_id != @program.value_type.object_id
+        raise("BUG: Expected reference_storage_type to inherit from Value")
       end
 
       # Hosted adds the class to its superclass's subclasses after the body (top_level_visitor.cr

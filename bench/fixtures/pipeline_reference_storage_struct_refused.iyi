@@ -1,0 +1,12 @@
+# A struct is no reference type either: hosted refuses `ReferenceStorage(Pt)` with the struct's name.
+@[Unsafe("the storage is declared only to be refused")]
+module pipeline_reference_storage_struct_refused
+
+import std/reference_storage::{ReferenceStorage}
+
+struct Pt
+  property x : Int32 = 0
+end
+
+storage = uninitialized ReferenceStorage(Pt)
+puts sizeof(ReferenceStorage(Pt))

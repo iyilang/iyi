@@ -1468,12 +1468,12 @@ mutate_compiler_source "a macro call is read inside the type its macro is writte
   '    parser.type_nest = 1 unless scope_name == "<Program>"' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_macro_scope.iyi" "$WORK/out_cr_compile_require_macro_scope.txt"
 
-# A require of a file already loaded, written below a module header's first code, loads nothing: the lowering must
-# emit nothing for it (compile_require_header prints ceaMZ). Without that it stops at the Require.
-mutate_compiler_source "a require left in a module's body stops the lowering" \
-  "$REPO/src/compiler/lower/lower.iyi" \
-  '  if node.is_a?(Require)' \
-  '  if false' \
+# A require of a file already loaded, written below a module header's first code, loads nothing: the module's lowering
+# leaves it out (compile_require_header prints ceaMZ). Left in, it stops the lowering at the Require.
+mutate_compiler_source "a require left in a module's body reaches the lowering" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      next if child.is_a?(Require)' \
+  '      next if false' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_header.iyi" "$WORK/out_cr_compile_require_header.txt"
 
 # A file that declares and is first required below a module header's first code is refused by name

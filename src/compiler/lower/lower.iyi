@@ -27,7 +27,7 @@ import compiler/syntax/ast::{ReadInstanceVar}
 import compiler/syntax/ast::{ExceptionHandler, Case, Unreachable}
 import compiler/syntax/ast::{MacroIf, MacroFor, MacroExpression, MacroVerbatim}
 import compiler/syntax/ast::{Include, Extend}
-import compiler/syntax/ast::{ModuleHeader, UsingDecl, Require}
+import compiler/syntax/ast::{ModuleHeader, UsingDecl}
 import compiler/syntax/ast::{SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf}
 import compiler/types/types::{TupleInstanceType}
 import compiler/lower/helpers::{build_string_constant}
@@ -915,15 +915,6 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # A module header only describes the file's scope; the hosted parser removes it.
     # UsingDecl only imports names, and the hosted visitor emits nothing for it.
     # Unit initializers are separate nodes, assembled in dependency order.
-    return
-  end
-  if node.is_a?(Require)
-    # Hosted generates the code a require loaded where it is written (its `expanded` tree) and nothing for one that
-    # loaded none. Loader.run_order has put the code of every file a top-level require loads in the require's place, so
-    # a Require met here is one that loads nothing: a file already loaded or being loaded, written in the body of the
-    # entry's `module` header (hosted runs it as a no-op there). A require that loads a file with code of its own in a
-    # body has no place and is refused by name by Loader.run_order, before the lowering.
-    low.last = llvm_nil(low)
     return
   end
   if node.is_a?(Alias) || node.is_a?(Macro) || node.is_a?(Annotation) || node.is_a?(AnnotationDef)

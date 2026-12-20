@@ -781,6 +781,10 @@ pub class Compiler
         annotations << child
         next
       end
+      # A `require` written below a header's first code loads nothing (a file already loaded) or is refused by name
+      # (Loader.run_order): there is nothing of it to lower. Hosted generates the code a require loaded where it is
+      # written, and nothing for one that loaded none.
+      next if child.is_a?(Require)
       classes.clear
       funs.clear
       defs.clear

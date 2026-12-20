@@ -8908,6 +8908,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' \
     '      nil' -- \
     closure_run_refusal_check pipeline_lookup_ancestors || status=1
+  prove_mutation "a generic instance a generic module includes twice is included twice" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?' \
+    '    repeated = false && node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?' -- \
+    closure_run_refusal_check pipeline_lookup_ancestors || status=1
   prove_mutation "a generic instance's types are not found among the ancestors of a body" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' \
     $'      holder = parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' -- \
@@ -8933,6 +8937,28 @@ prove_mutation "a generic class with no type arguments is a superclass" "$REPO/s
   '        if superclass.is_a?(GenericClassType)' \
   '        if false && superclass.is_a?(GenericClassType)' -- \
   after_typing_mutation_check pipeline_bare_generic_superclass_broken "$bare_generic" || status=1
+bare_module="generic type arguments must be specified when including Tagged(T)"
+for bare_fixture in pipeline_bare_generic_include_broken pipeline_bare_generic_extend_broken; do
+  if "$IYI" build -o "$WORK_NATIVE/$bare_fixture.hosted$EXE" \
+       "$REPO_NATIVE/bench/fixtures/$bare_fixture.iyi" > "$WORK/$bare_fixture.hosted" 2>&1 ||
+     ! grep -Fq -- "$bare_module" "$WORK/$bare_fixture.hosted"; then
+    echo "  FAIL: hosted did not refuse $bare_fixture with '$bare_module'"
+    status=1
+  elif port_refuses_fixture "$WORK/tool$EXE" "$bare_fixture" "$bare_module"; then
+    echo "  $bare_fixture refused by hosted and native: $bare_module"
+  else
+    echo "  FAIL: the port did not refuse $bare_fixture with '$bare_module'"
+    status=1
+  fi
+done
+prove_mutation "a generic module with no type arguments is included" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return nil unless name.is_a?(Path) && type.is_a?(GenericModuleType)' \
+  '    return nil' -- \
+  after_typing_mutation_check pipeline_bare_generic_include_broken "$bare_module" || status=1
+prove_mutation "a generic module with no type arguments is extended" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return nil unless name.is_a?(Path) && type.is_a?(GenericModuleType)' \
+  '    return nil' -- \
+  after_typing_mutation_check pipeline_bare_generic_extend_broken "$bare_module" || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

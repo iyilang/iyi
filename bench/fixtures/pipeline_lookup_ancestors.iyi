@@ -233,6 +233,40 @@ class Deep
   end
 end
 
+# A generic module that includes the same generic instance twice: the repeat is skipped as in a class, whatever the
+# owner's own type variable is, and the module's includer finds the later include's types first.
+module GA2(T)
+  class Pick
+    def self.tag : String
+      "GA2"
+    end
+  end
+end
+
+module GB2(T)
+  class Pick
+    def self.tag : String
+      "GB2"
+    end
+  end
+end
+
+module HM(T)
+  include GA2(T)
+  include GB2(T)
+  include GA2(T)
+end
+
+class UsesHM
+  include HM(Int32)
+
+  class Slot
+    def self.probe : String
+      Pick.tag
+    end
+  end
+end
+
 # A constant is found the same way.
 class Konst
   KC = "Konst"
@@ -260,3 +294,4 @@ puts IntBox::Slot.probe
 puts GenRe::Slot.probe
 puts Deep::Slot.probe
 puts UsesKonst::Slot::In.probe
+puts UsesHM::Slot.probe

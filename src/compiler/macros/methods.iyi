@@ -615,83 +615,83 @@ pub class MacroMethods
       return BoolLiteral.new(known.as(Bool)) unless known.nil?
     when "superclass"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
-      if answer = facts.superclass_of
-        return answer.call
+      if answer_superclass = facts.superclass_of
+        return answer_superclass.call
       end
     when "subclasses", "all_subclasses"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
       return refuse_in_derive(method) if @@in_derive
-      if answer = facts.subclasses_of
-        if found = answer.call(method == "all_subclasses")
-          return node_list(found)
+      if answer_subclasses = facts.subclasses_of
+        if found_subclasses = answer_subclasses.call(method == "all_subclasses")
+          return node_list(found_subclasses)
         end
       end
     when "includers"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
       return refuse_in_derive(method) if @@in_derive
-      if answer = facts.includers_of
-        if found = answer.call
-          return node_list(found)
+      if answer_includers = facts.includers_of
+        if found_includers = answer_includers.call
+          return node_list(found_includers)
         end
       end
     when "constants"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
-      if answer = facts.constant_names
-        if names = answer.call
-          items = [] of ASTNode
-          names.each { |name| items << MacroId.new(name) }
-          return node_list(items)
+      if answer_constants = facts.constant_names
+        if names_constants = answer_constants.call
+          items_constants = [] of ASTNode
+          names_constants.each { |name| items_constants << MacroId.new(name) }
+          return node_list(items_constants)
         end
       end
     when "constant"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 1, 1)
       return nil unless args[0].is_a?(StringLiteral) || args[0].is_a?(SymbolLiteral) || args[0].is_a?(MacroId)
-      if answer = facts.constant_of
-        return answer.call(to_macro_id(args[0]))
+      if answer_constant = facts.constant_of
+        return answer_constant.call(to_macro_id(args[0]))
       end
     when "has_constant?"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 1, 1)
       return nil unless args[0].is_a?(StringLiteral) || args[0].is_a?(SymbolLiteral) || args[0].is_a?(MacroId)
-      if answer = facts.constant_names
-        if names = answer.call
-          return BoolLiteral.new(names.includes?(to_macro_id(args[0])))
+      if answer_has_constant = facts.constant_names
+        if names_has_constant = answer_has_constant.call
+          return BoolLiteral.new(names_has_constant.includes?(to_macro_id(args[0])))
         end
       end
     when "all_methods"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
-      if answer = facts.all_methods_of
-        if found = answer.call(!@@site.nil?)
-          items = [] of ASTNode
-          found.each do |item|
+      if answer_allmethods = facts.all_methods_of
+        if found_allmethods = answer_allmethods.call(!@@site.nil?)
+          items_allmethods = [] of ASTNode
+          found_allmethods.each do |item|
             if def_after_site?(item)
               return refuse("TypeNode#all_methods on #{tn.name}: a def is written after this top-level site (or in another file, whose order against it the port does not know), which hosted expands before it and the port after (not ported)")
             end
-            items << item
+            items_allmethods << item
           end
-          return ArrayLiteral.new(items)
+          return ArrayLiteral.new(items_allmethods)
         end
       end
     when "has_method?"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 1, 1)
       return nil unless args[0].is_a?(StringLiteral) || args[0].is_a?(SymbolLiteral) || args[0].is_a?(MacroId)
-      if answer = facts.has_method_of
-        found = answer.call(to_macro_id(args[0]), !@@site.nil?)
-        found.each do |item|
+      if answer_has_method = facts.has_method_of
+        found_has_method = answer_has_method.call(to_macro_id(args[0]), !@@site.nil?)
+        found_has_method.each do |item|
           if def_after_site?(item)
             return refuse("TypeNode#has_method? on #{tn.name}: a def is written after this top-level site (or in another file, whose order against it the port does not know), which hosted expands before it and the port after (not ported)")
           end
         end
-        return BoolLiteral.new(!found.empty?)
+        return BoolLiteral.new(!found_has_method.empty?)
       end
     when "class"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
-      if answer = facts.metaclass_of
-        return answer.call
+      if answer_class = facts.metaclass_of
+        return answer_class.call
       end
     when "instance"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
-      if answer = facts.instance_of
-        return answer.call
+      if answer_instance = facts.instance_of
+        return answer_instance.call
       end
     end
     nil

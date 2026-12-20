@@ -88,7 +88,8 @@ pub class OwnerGuesses
   # Hosted `@nilable_instance_vars[owner]`: the variables some initialize the owner uses leaves unassigned, with that
   # initialize, in the order hosted found them.
   getter nilable_infos : Hash(String, InitializeInfo)
-  # The variables a class-body call that was not expanded names with a type (`property x : T`).
+  # The variables a class body declares with a written type (`@x : T`), or names with one in a call that was not expanded
+  # here (`property x : T`): the declaration may not be one this pass could make, but it is one.
   getter macro_declared : Array(String)
   # The variables the owner's written declarations name, the ones this pass could not declare included.
   getter declared_names : Array(String)
@@ -402,6 +403,9 @@ class GuessVisitor < Visitor
   # `@x : Int32 = 1` in a body is an assignment as well as a declaration.
   def visit(node : TypeDeclaration) : Bool
     var = node.var
+    if @outside_def && var.is_a?(InstanceVar)
+      @og.macro_declared << var.as(InstanceVar).name unless @og.macro_declared.includes?(var.as(InstanceVar).name)
+    end
     if var.is_a?(InstanceVar) && !@class_method
       if value = node.value
         check_has_self(value)

@@ -1404,7 +1404,7 @@ check_census_filename() {
   invalid_mutant "the census did not reject the unreadable concurrency file"
 }
 if prove_mutation "hosted census parser ignores the .iyi filename" "$WORK/dump_hosted_macro.cr" \
-  'parser.filename = filename if sites' \
+  'parser.filename = site_name(filename) if sites' \
   'parser.filename = "" if sites' \
   -- check_census_filename; then
   echo "    decisive: the census rejects the unreadable and unpaired concurrency file"
@@ -2296,10 +2296,19 @@ prove_mutation "a program is looked for beside no file" "$INTERP" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "an empty argument is not quoted in a failed run's command" "$RUNNER" \
-  "    return \"''\" if arg.empty?" \
-  "    return arg if arg.empty?" \
-  -- check_macros_still_match || status=1
+# The quoting is the platform's (Process.quote): the empty argument is the `''` of quote_posix on unix, and the quotes
+# quote_windows puts on an argument that is empty or holds a space on Windows.
+if [ "$HOST_OS" = windows ]; then
+  prove_mutation "an empty argument is not quoted in a failed run's command" "$RUNNER" \
+    '    need_quotes = arg.empty? || arg.includes?(" ")' \
+    '    need_quotes = arg.includes?(" ")' \
+    -- check_macros_still_match || status=1
+else
+  prove_mutation "an empty argument is not quoted in a failed run's command" "$RUNNER" \
+    "    return \"''\" if arg.empty?" \
+    "    return arg if arg.empty?" \
+    -- check_macros_still_match || status=1
+fi
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a program that is not found is not an 'error executing macro' sentence" "$INTERP" \

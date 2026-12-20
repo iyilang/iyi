@@ -6294,12 +6294,14 @@ jobs:
   # on Windows and more than 9,000 s for one on Linux. In run 50611946162, with
   # five parts, they took 3,489 to 6,799 s on Linux and 3,195 to 5,631 s on
   # Windows, and Windows shard 9 was cancelled with part 1 beside
-  # selfhost_lower_primitives and selfhost_typed_parity. The pipeline gate is
-  # six parts of the mutation proofs (dealt by checksum, with the slow ones
-  # moved) and the table gate now, and the weights are the larger of the
-  # seconds of the four runs, each a share of its host's job limit
-  # (bench/selfhost_gates.weights): by them the longest shard is 128 minutes on
-  # Linux and 134 on Windows (selfhost_lower_core_2 alone took 7,739 s there).
+  # selfhost_lower_primitives and selfhost_typed_parity. Run 50632284330, with
+  # six parts, was green on Linux, and Windows shard 6 was cancelled with part 2
+  # (5,922 s) and selfhost_bodies_1a (6,839 s) in one lane. The pipeline gate
+  # is six parts of the mutation proofs (dealt by checksum) and the table gate,
+  # and the weights are the larger of the seconds of the five runs, each a share
+  # of its host's job limit (bench/selfhost_gates.weights), the parts' from the
+  # last run alone: by them no Windows lane holds two gates of more than 4,000
+  # s and the longest shard is 139 minutes on Linux and 134 on Windows.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build]

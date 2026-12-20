@@ -1,0 +1,75 @@
+# A class, module or struct a type body's inline `{% for %}`, `{% if %}` or `{% begin %}` site declares is typed where
+# the site is expanded again, in nodes the declarations pass never saw: the definition names the type its declaration
+# found (hosted keeps it on the node, `resolved_type`), a prefix included, so its body runs, its getter and class
+# variable are typed and its class variable without an initializer is refused (pipeline_decl_path_site_cvar_broken).
+class Foo
+  def self.make
+    4
+  end
+end
+
+class Base
+  class Slot
+  end
+end
+
+class SubFor
+  {% for n in %w(A B) %}
+    class {{n.id}}
+      puts "body {{n.id}}"
+    end
+  {% end %}
+end
+
+class SubIf
+  {% if true %}
+    class C
+      puts "body C"
+    end
+  {% else %}
+    class D
+    end
+  {% end %}
+end
+
+class SubGetter
+  {% for n in %w(G) %}
+    class {{n.id}}
+      getter y : Int32 = 7
+    end
+  {% end %}
+end
+
+class SubCvar
+  {% for n in %w(V) %}
+    class {{n.id}}
+      @@cv = Foo.make
+
+      def self.cv : Int32
+        @@cv
+      end
+    end
+  {% end %}
+end
+
+class SubSlot < Base
+  {% for n in %w(In) %}
+    class Slot::{{n.id}}
+      puts "body slot"
+    end
+  {% end %}
+end
+
+class SubStruct
+  {% begin %}
+    struct P
+      puts "struct body"
+      getter x : Int32 = 1
+    end
+  {% end %}
+end
+
+puts SubGetter::G.new.y
+puts SubCvar::V.cv
+puts Base::Slot::In.to_s
+puts SubStruct::P.new.x

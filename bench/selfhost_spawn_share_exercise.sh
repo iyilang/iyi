@@ -439,6 +439,13 @@ prove_mutation 'a local named only in a typeof is a capture' "$SP" \
   '      next if capture.typeof_only' '      nil' -- check_site_mutation typeof_only as-written m-typeof "$cleanup" || exit 1
 prove_mutation "a tuple literal's elements are not walked" "$SP" \
   '      elements = node.as(TupleLiteral).elements' '      elements = [] of ASTNode' -- check_site_mutation tuple_capture pooled m-tuple "$cleanup" || exit 1
+prove_mutation 'the keyword self written in a plain spawn block captures self' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    return if node.name == "self"
+    return unless @proc_frame.closure' '    if node.name == "self"
+      capture_self
+      return
+    end
+    return unless @proc_frame.closure' -- check_site_mutation self_keyword as-written m-self-kw "$cleanup" || exit 1
 prove_mutation 'a generic type written in the block is not known' "$SP" \
   '    elsif node.is_a?(Generic)' '    elsif false && node.is_a?(Generic)' -- check_site_mutation generic_path 'unproven:Generic' m-generic "$cleanup" || exit 1
 
@@ -552,4 +559,287 @@ prove_mutation 'a spawn with named parts is not a spawn' "$REPO/src/compiler/sem
 prove_mutation 'a plain spawn is not a spawn' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '  name == "spawn" || name.starts_with?("spawn:")' '  name.starts_with?("spawn:")' -- check_names_mutation names-named stays own unit || exit 1
 check_fixture "$process" "$REPO/src/std/process.iyi" process || exit 1
+
+# The Share boundary (hosted cleanup_transformer.cr check_share_boundary, SPEC.md III.4.4): a block that crosses one
+# - `g.spawn(unit: :new)`'s, `spawn(in: u)`'s, `IyiThread.start`'s, a `@[Share]` def's, an owning type's lock's - may
+# capture only Share values, and the arguments a `@[Share]` def hands to other threads must be Share. Hosted refuses
+# the program otherwise, so each case of the fixture is a program of its own, split at its `#=== name: expectation`
+# lines: it builds, or it is refused with the words the line gives, and the native compiler must do the same, the
+# words in its refusal as in hosted's.
+boundary_dir="$WORK/boundary"
+mkdir -p "$boundary_dir"
+# run_boundary_cases COMPILER NAMES...: every case (or the named ones) through hosted, once, and through COMPILER;
+# prints a line per case, exit 1 when the native side differs from the expectation, 2 when hosted does.
+run_boundary_cases() {
+  local compiler="$1"; shift
+  "$PY" - "$(native_path "$IYI")" "$(native_path "$compiler")" "$(native_path "$REPO/bench/fixtures/shareboundary_cases.iyi")" "$(native_path "$boundary_dir")" "$@" <<'PY'
+import concurrent.futures, os, re, subprocess, sys
+iyi, compiler, fixture, work = sys.argv[1:5]
+only = set(sys.argv[5:])
+parts = re.split(r'^#=== ', open(fixture).read(), flags=re.M)[1:]
+common, cases = '', []
+for part in parts:
+    head, _, body = part.partition('\n')
+    name, _, expect = head.partition(': ')
+    if name == 'common':
+        common = body
+    else:
+        cases.append((name, expect.strip(), body))
+if not cases:
+    raise SystemExit('FAIL: no cases in the fixture')
+if len({name for name, _, _ in cases}) != len(cases):
+    raise SystemExit('FAIL: a case name is used twice')
+unknown = only - {name for name, _, _ in cases}
+if unknown:
+    raise SystemExit(f'FAIL: no such case {sorted(unknown)}')
+tag = 'native-' + os.path.basename(compiler).replace('.exe', '')
+def words_of(expect):
+    return expect[len('refuses '):] if expect.startswith('refuses ') else None
+def run(case):
+    name, expect, body = case
+    path = os.path.join(work, name + '.iyi')
+    lines = body.split('\n')
+    # A case that opens with `@[Unsafe(...)]` (the program is marked unsafe) and/or `module name` (its defs are a
+    # module's) has those lines above the common section.
+    head = 0
+    while head < len(lines) and (lines[head].startswith('@[Unsafe(') or lines[head].startswith('module ')):
+        head += 1
+    text = '\n'.join(lines[:head]) + '\n' + common + '\n'.join(lines[head:])
+    with open(path, 'w') as f:
+        f.write(text)
+    cache = os.path.join(work, name + '.hosted.txt')
+    if not os.path.exists(cache):
+        h = subprocess.run([iyi, 'build', '-o', os.path.join(work, name + '.hosted'), path], capture_output=True, text=True, cwd=work, timeout=900)
+        with open(cache, 'w') as f:
+            f.write(f'{h.returncode}\n{h.stdout}{h.stderr}')
+    hrc, _, htext = open(cache).read().partition('\n')
+    n = subprocess.run([compiler, path, '-o', os.path.join(work, name + '.' + tag), '--pipeline', 'typed', '--prelude'], capture_output=True, text=True, cwd=work, timeout=900)
+    ntext = n.stdout + n.stderr
+    words = words_of(expect)
+    if words is None:
+        hosted_ok = hrc == '0'
+        native_ok = n.returncode == 0
+    else:
+        hosted_ok = hrc != '0' and words in htext
+        native_ok = n.returncode != 0 and words in ntext
+    return name, hosted_ok, native_ok, hrc, n.returncode, ntext
+selected = [case for case in cases if not only or case[0] in only]
+invalid = failed = False
+with concurrent.futures.ThreadPoolExecutor(int(os.environ.get('BOUNDARY_PAR', '4'))) as pool:
+    for name, hosted_ok, native_ok, hrc, nrc, ntext in pool.map(run, selected):
+        if not hosted_ok:
+            print(f'INVALID {name}: hosted (rc {hrc}) does not do what the case says')
+            invalid = True
+        elif not native_ok:
+            print(f'FAIL {name}: native rc {nrc}: ' + re.sub(r'\s+', ' ', ntext)[:300])
+            failed = True
+        else:
+            print(f'{name}: hosted and native agree')
+print(f'{len(selected)} cases')
+sys.exit(2 if invalid else 1 if failed else 0)
+PY
+}
+build_compiler "$WORK/boundary-compiler$EXE" "$WORK/boundary-compiler.log" || { echo 'FAIL: native compiler tool did not build'; cat "$WORK/boundary-compiler.log"; exit 1; }
+run_boundary_cases "$WORK/boundary-compiler$EXE" || { echo 'FAIL: Share boundary cases'; exit 1; }
+
+# A mutant is caught only if it compiles and the cases it should change no longer agree with hosted.
+check_boundary_mutation() {
+  local tag="$1"; shift
+  if ! build_compiler "$WORK/$tag-compiler$EXE" "$WORK/$tag.build"; then
+    echo "INVALID: $tag compiler did not build"; cat "$WORK/$tag.build"; return 2
+  fi
+  local out rc=0
+  out="$(run_boundary_cases "$WORK/$tag-compiler$EXE" "$@")" || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    printf '%s\n' "$out" | grep '^FAIL ' | head -3
+    return 1
+  fi
+  printf '%s\n' "$out" | tail -n 3
+  echo "INVALID: $tag still agrees with hosted on $*"
+  return 0
+}
+prove_mutation "an owning type's block asks nothing" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    return unless thread || definition.as(Def).share_annotated || !crossing.nil? || !definition.as(Def).share_elements.nil? || !owning.nil?' \
+  '    return unless thread || definition.as(Def).share_annotated || !crossing.nil? || !definition.as(Def).share_elements.nil?' -- \
+  check_boundary_mutation m-owning lock_box_capture get_answer_box mutex_new_array lock_const_array unit_new_box lock_self_ivar || exit 1
+prove_mutation 'IyiThread.start is no boundary' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    return false unless definition.name == "start" && owner.is_a?(MetaclassType)' '    return false unless owner.is_a?(MetaclassType) && definition.name == "never"' -- \
+  check_boundary_mutation m-thread thread_box thread_assigned_after thread_const_array thread_self_ivar thread_forwarded new_nested_inner || exit 1
+prove_mutation 'a spawn(unit: :new) block asks nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        proof = spawn_boundary_proof(call, "new")' '        proof = ShareProof.new(nil, nil)' -- \
+  check_boundary_mutation m-new new_box_local new_generic_wrap new_const_array new_assigned_after new_self_ivar new_forwarded_proc new_class_var_written || exit 1
+prove_mutation 'a spawn(in: u) block asks nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        proof = spawn_boundary_proof(call, "in")' '        proof = ShareProof.new(nil, nil)' -- \
+  check_boundary_mutation m-in in_box_local in_answer_array in_forwarded_proc || exit 1
+prove_mutation 'what a task of a Unit answers is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      answer = unit_answer_proof(call)
+      return answer if answer.reason || answer.uncertain' '      answer = ShareProof.new(nil, nil)' -- \
+  check_boundary_mutation m-answer in_answer_array || exit 1
+prove_mutation 'what a block behind a lock answers is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        if why = proven.reason
+          answer = ' '        if why = (false ? proven.reason : nil)
+          answer = ' -- \
+  check_boundary_mutation m-lock-answer get_answer_box || exit 1
+prove_mutation 'the arguments a @[Share] def hands to other threads are not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    proof = crossing_proof(call, definition, owner)
+    return proof if proof.reason || proof.uncertain' '    proof = ShareProof.new(nil, nil)' -- \
+  check_boundary_mutation m-crossing sdef_crossing_box sdef_crossing_serial_box sdef_crossing_named || exit 1
+prove_mutation 'the values a @[Share] def hands its block are not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    proof = elements_proof(call, definition, owner)
+    return proof if proof.reason || proof.uncertain' '    proof = ShareProof.new(nil, nil)' -- \
+  check_boundary_mutation m-elements sdef_elements_box sdef_elements_twin parallel_box_element parallel_forwarded_box || exit 1
+prove_mutation 'any number keeps a call on the caller'"'"'s thread' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    literal.kind != NumberKind::F32 && literal.kind != NumberKind::F64 && literal.value == "1"' \
+  '    literal.kind != NumberKind::F32 && literal.kind != NumberKind::F64' -- \
+  check_boundary_mutation m-serial-any sdef_serial_two || exit 1
+prove_mutation 'a def whose serial parameter is not given the literal 1 is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    return false unless value && value.is_a?(NumberLiteral)' '    return true unless value && value.is_a?(NumberLiteral)' -- \
+  check_boundary_mutation m-serial-var sdef_serial_variable sdef_serial_default || exit 1
+prove_mutation 'a proc given as a block is always the def'"'"'s own block' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      if forwarded.is_a?(Var) && walk_trusted?(forwarded.as(Var).name)' '      if forwarded.is_a?(Var)' -- \
+  check_boundary_mutation m-forwarded new_forwarded_proc in_forwarded_proc thread_forwarded lock_forwarded sdef_forwarded || exit 1
+prove_mutation 'a block parameter the def assigns is still its own block' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '  return false unless kept || crossed
+  assigned = AssignedNames.new
+  definition.body.accept(assigned)
+  !assigned.names.includes?(name)' '  kept || crossed' -- \
+  check_boundary_mutation m-trusted sdef_block_reassigned || exit 1
+prove_mutation 'the keyword self written in a block captures self' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    return if node.name == "self"
+    return unless @proc_frame.closure' '    if node.name == "self"
+      capture_self
+      return
+    end
+    return unless @proc_frame.closure' -- \
+  check_boundary_mutation m-self-keyword new_self_keyword plain_self_keyword || exit 1
+prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        if why = assigned_once_reason(walk, capture, proc_def, start, boundary)' '        if why = (false ? assigned_once_reason(walk, capture, proc_def, start, boundary) : nil)' -- \
+  check_boundary_mutation m-assigned new_assigned_after new_assigned_inside new_in_loop thread_assigned_after thread_assigned_inside sdef_assigned_inside || exit 1
+prove_mutation 'a refused call inside a block is not the one named' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      if inner
+        own.reason = inner' '      if inner
+        own.reason = own.reason' -- \
+  check_boundary_mutation m-inner new_nested_inner new_nested_inner_unit || exit 1
+prove_mutation 'a call is named by the type that declares its def, not the type it is called on' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    return receiver if receiver
+    owner = @visitor.program.def_owner(definition)' '    owner = @visitor.program.def_owner(definition)
+    return owner.as(Type) if owner' -- \
+  check_boundary_mutation m-owner parallel_box_element parallel_box_capture parallel_forwarded_box || exit 1
+prove_mutation 'the self of an owning type'"'"'s block is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    if self_type = walk.self_capture
+      proof = @share.proof(self_type)
+      if why = proof.reason
+        return ShareProof.new("#{subject} captures `self : #{self_type}`, which is not Share: #{why}; #{consequence}", nil)' \
+  '    if self_type = (false ? walk.self_capture : nil)
+      proof = @share.proof(self_type)
+      if why = proof.reason
+        return ShareProof.new("#{subject} captures `self : #{self_type}`, which is not Share: #{why}; #{consequence}", nil)' -- \
+  check_boundary_mutation m-owning-self lock_self_ivar || exit 1
+prove_mutation 'a def'"'"'s @[Share(crossing:)] is not read' "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          node.share_crossing = crossing' '          nil' -- \
+  check_boundary_mutation m-crossing-parse sdef_crossing_box sdef_crossing_serial_box || exit 1
+prove_mutation 'a block of a @[Share] def that keeps one is not a boundary' "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    node.share_annotated = block_kept' '    node.share_annotated = false' -- \
+  check_boundary_mutation m-share-block sdef_box sdef_serial_two sdef_assigned_inside || exit 1
+prove_mutation 'a @[Share] def that keeps no block is accepted' "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    unless block_kept || !node.share_crossing.nil?' '    unless true' -- \
+  check_boundary_mutation m-share-no-block share_no_block || exit 1
+prove_mutation 'a call no one typed in a branch hosted folded away stops the block being known' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    unavailable(description) unless @untransformed' '    unavailable(description)' -- \
+  check_boundary_mutation m-untyped new_dead_untyped_branch || exit 1
+prove_mutation 'an untyped call in a folded branch hides its typed operands' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      untyped("untyped call argument")
+        return unless @untransformed' '      untyped("untyped call argument")
+        return' -- \
+  check_boundary_mutation m-untyped-arg untyped_parent_thread untyped_parent_new untyped_parent_lock untyped_parent_else untyped_parent_operand || exit 1
+prove_mutation 'an untyped call in a folded branch is not walked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      untyped("untyped Call `#{node.name}` at #{node.location}")
+      return unless @untransformed' '      untyped("untyped Call `#{node.name}` at #{node.location}")
+      return' -- \
+  check_boundary_mutation m-untyped-call untyped_parent_call_itself || exit 1
+prove_mutation 'an untyped condition in a folded branch hides what it guards' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        untyped("untyped If condition")
+        return unless @untransformed' '        untyped("untyped If condition")
+        return' -- \
+  check_boundary_mutation m-untyped-if untyped_parent_if_cond || exit 1
+prove_mutation 'an untyped loop condition in a folded branch hides its body' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        untyped("untyped While condition")
+        return unless @untransformed' '        untyped("untyped While condition")
+        return' -- \
+  check_boundary_mutation m-untyped-while untyped_parent_while_cond || exit 1
+prove_mutation 'a statement nobody typed in a folded branch hides those after it' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '          break unless @untransformed
+        end
+        walk(child)' '          break
+        end
+        walk(child)' -- \
+  check_boundary_mutation m-untyped-statement untyped_parent_statement || exit 1
+prove_mutation 'an assignment of an untyped value in a folded branch is not walked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        untyped("untyped assignment value")
+        return unless @untransformed' '        untyped("untyped assignment value")
+        return' -- \
+  check_boundary_mutation m-untyped-assign untyped_parent_assign || exit 1
+prove_mutation 'an untyped tuple element in a folded branch hides the others' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        untyped("untyped tuple element")
+        return unless @untransformed' '        untyped("untyped tuple element")
+        return' -- \
+  check_boundary_mutation m-untyped-tuple untyped_parent_tuple || exit 1
+prove_mutation 'a receiverless call in a subclass of an owning type is the parent'"'"'s' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    if call.obj.nil? && @self_type && owner && !owner.is_a?(SemanticProgram)
+      # A def a file'"'"'s module holds (every top-level def of a module file) is no method of self'"'"'s type.
+      file_module = owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit
+      return @self_type unless file_module
+    end' '    nil' -- \
+  check_boundary_mutation m-self-owner subclass_owning_receiverless owning_receiverless_forwarded || exit 1
+prove_mutation 'a parenthesised 1 is not the serial literal' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    while value && value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1' '    while false && value && value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1' -- \
+  check_boundary_mutation m-serial-paren sdef_serial_parenthesised || exit 1
+prove_mutation 'a spawn that reads a local under an untyped parent in a folded branch runs in parallel' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      untyped("untyped call argument")
+        return unless @untransformed' '      untyped("untyped call argument")
+        return' -- check_site_mutation untyped_parent pooled m-untyped-parent "$cleanup" || exit 1
+prove_mutation 'the block of an untyped call in a folded branch is not walked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    @as_written += 1 if inlined
+    walk(body)' '    @as_written += 1 if inlined
+    nil' -- \
+  check_boundary_mutation m-untyped-block untyped_parent_block || exit 1
+prove_mutation 'a spawn that reads a local in the block of an untyped call in a folded branch runs in parallel' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    @as_written += 1 if inlined
+    walk(body)' '    @as_written += 1 if inlined
+    nil' -- check_site_mutation untyped_block pooled m-untyped-block-site "$cleanup" || exit 1
+prove_mutation 'a name read in a block nobody typed is no closured read' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        return unless binding.captured || @as_written > 0' '        return unless binding.captured' -- \
+  check_boundary_mutation m-inlined-read untyped_parent_block || exit 1
+prove_mutation 'a parameter of a block nobody typed does not shadow the enclosing local of its name' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    return if @shadowed.includes?(node.name)' '    nil' -- \
+  check_boundary_mutation m-param-shadow untyped_parent_block_param || exit 1
+prove_mutation 'the block of a call with an untyped operand is as typed as a call with all typed' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      walk_block(block, !operands_untyped)' '      walk_block(block, true)' -- \
+  check_boundary_mutation m-operand-inlined untyped_operand_block || exit 1
+prove_mutation 'the parameters of an untyped block in a folded branch are no names hosted meets' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    names.each { |name| variable(Var.new(name)) }' '    nil' -- \
+  check_boundary_mutation m-block-params untyped_parent_block_param_closured untyped_parent_block_param_closured_yield || exit 1
+prove_mutation 'a parameter met by name inside a block nobody typed is a closured read' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    depth = @as_written
+    @as_written = 0' '    depth = @as_written' -- \
+  check_boundary_mutation m-declared-depth untyped_nested_block_param || exit 1
+prove_mutation 'a macro site in a folded branch is not known' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        walk(expanded)
+      end
+      return
+    end
+    if node.is_a?(Call)' '        walk(expanded)
+      else
+        unavailable("conditionally retained expansion")
+      end
+      return
+    end
+    if node.is_a?(Call)' -- \
+  check_boundary_mutation m-macro-unknown macro_sibling_in_folded_branch || exit 1
+prove_mutation 'a def a module file holds is a method of self'"'"'s type' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      return @self_type unless file_module' '      return @self_type' -- \
+  check_boundary_mutation m-file-module owning_module_helper || exit 1
+prove_mutation 'a def a module file holds is a method of its type in the words' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    function = metaclass || (owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit)' '    function = metaclass' -- \
+  check_boundary_mutation m-function-name module_function_name || exit 1
 printf '%s\n' 'spawn Share placement: hosted/native comparisons and mutation passed'

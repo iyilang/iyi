@@ -1,0 +1,12 @@
+# `self.x = v` calls the setter and leaves the field unset: the refusal says so (an iyi file).
+class Point
+  property x : Int32
+
+  def initialize(x : Int32)
+    self.x = x
+  end
+
+  def initialize
+    @x = 0
+  end
+end

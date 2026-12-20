@@ -1,0 +1,329 @@
+# A prefix and a name written in a type body are looked up through the generic instances a type has as parents (a
+# type variable of the parent is the argument written for it, through every generic between), through the ancestors
+# of the namespaces around it, and through modules a reopening includes again, which keep their place in the
+# ancestors (hosted types.cr ModuleType#include).
+class Foo
+  class In
+  end
+
+  def self.hello : String
+    "hello"
+  end
+end
+
+class Box(T)
+end
+
+class Mid(U) < Box(U)
+end
+
+class FooBox < Box(Foo)
+  class T::X
+    def self.path : String
+      "#{self}"
+    end
+  end
+
+  class T::In::Y
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+class Fixed < Mid(Foo)
+  class T::Z
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+class Body < Mid(Foo)
+  def self.hello : String
+    T.hello
+  end
+end
+
+class Plain < Box(Foo)
+end
+
+class Sub < Plain
+  class T::W
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+module Mo(T)
+end
+
+class Inc
+  include Mo(Foo)
+
+  class T::V
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+class Typed < Mid(String)
+  def self.echo(x : T) : String
+    x
+  end
+end
+
+# The argument is looked up where the parent is written, before the type has a body or ancestors: a Foo the generic,
+# the subclass or the included module has is not the argument.
+class Box2(T)
+  class Foo
+  end
+end
+
+class FooBox2 < Box2(Foo)
+  class Foo
+  end
+
+  class T::X2
+    def self.path : String
+      "#{self}"
+    end
+  end
+
+  def self.arg : String
+    T.to_s
+  end
+end
+
+module Mo2(T)
+  class Foo
+  end
+end
+
+class Inc2
+  include Mo2(Foo)
+
+  class T::X3
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+class Inc3
+  class Foo
+  end
+
+  include Mo2(Foo)
+
+  class T::X4
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+# An include's argument is looked up from the type as it stands at the include: its ancestors then, the types it has
+# declared so far, and two instances of one generic are two, the later in front.
+class AncBase
+  class Foo
+  end
+end
+
+module G3(T)
+end
+
+class AncSub < AncBase
+  include G3(Foo)
+
+  class T::X6
+    def self.path : String
+      "#{self}"
+    end
+  end
+
+  def self.arg : String
+    T.to_s
+  end
+end
+
+class GenW(U) < Box(Foo)
+  class Foo
+  end
+
+  class T::X9
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+module G6(T)
+end
+
+class NestedArg
+  include G6(Array(Foo))
+
+  class Foo
+  end
+
+  def self.arg : String
+    T.to_s
+  end
+end
+
+class Bar
+end
+
+module G4(T)
+end
+
+class Two
+  include G4(Foo)
+  include G4(Bar)
+
+  class T::X7
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+module G5(T)
+end
+
+class Shadow
+  include G5(Foo)
+
+  class Foo
+  end
+
+  include G5(Foo)
+
+  class T::X8
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+# An instance included twice is included once, and two instances of one generic are two.
+module Mix(T)
+end
+
+module Plain2
+end
+
+module MA(T)
+  class A
+  end
+end
+
+module NA
+  class A
+  end
+end
+
+class Again
+  include MA(Int32)
+  include NA
+  include MA(Int32)
+
+  class A::X5
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
+class Twice
+  include Mix(Int32)
+  include Plain2
+  include Mix(Int32)
+  include Mix(String)
+end
+
+class Marker
+  def self.tag : String
+    "top"
+  end
+end
+
+class Up
+  class Marker
+    def self.tag : String
+      "up"
+    end
+  end
+end
+
+class Base < Up
+  class Slot
+    class Deep
+      TAG = Marker.tag
+    end
+  end
+end
+
+module M1
+  class A
+    def self.where : String
+      "M1"
+    end
+  end
+end
+
+module M2
+  class A
+    def self.where : String
+      "M2"
+    end
+  end
+end
+
+class K
+  include M1
+  include M2
+end
+
+class K
+  include M1
+
+  class A::X
+    def self.where : String
+      "X in M2::A"
+    end
+  end
+
+  def self.seen : String
+    A.where
+  end
+end
+
+puts Foo::X.path
+puts Foo::In::Y.path
+puts Foo::Z.path
+puts Foo::W.path
+puts Foo::V.path
+puts Typed.echo("typed")
+puts Body.hello
+puts Base::Slot::Deep::TAG
+puts M2::A::X.where
+puts K.seen
+puts Foo::X2.path
+puts FooBox2.arg
+puts Foo::X3.path
+puts Twice.new.is_a?(Mix(Int32))
+puts Twice.new.is_a?(Mix(String))
+puts Twice.new.is_a?(Plain2)
+puts Inc3::Foo::X4.path
+puts NA::A::X5.path
+puts AncBase::Foo::X6.path
+puts AncSub.arg
+puts Bar::X7.path
+puts Shadow::Foo::X8.path
+puts Shadow.new.is_a?(G5(Foo))
+puts Foo::X9.path
+puts NestedArg.arg

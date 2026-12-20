@@ -54,7 +54,25 @@
   `__DIR__`) called through `new` is the def's own end line, as hosted gives
   it (it was built as 0), and a `return` written at the top level, in a
   block there, or in a branch that never runs is refused with hosted's
-  "can't return from top level".
+  "can't return from top level". A declaration written with a path prefix
+  (`class Inner::Extra` inside a subclass, or in a type that includes a
+  module) is made in the type the prefix finds through the type's ancestors,
+  as hosted does, instead of in a new module under the current type; a class
+  body is typed in the type its declaration found, so a recursive `inherited`
+  hook is refused at depth 64 as hosted refuses it, in under a second
+  instead of running for minutes. A class or struct that includes a generic
+  module (`include M(Int32)`) runs the module's `initialize` and instance
+  variable defaults as hosted does (`K.new(7)` and defaults that name the
+  module's type parameter no longer refuse or print the wrong value), and a
+  module reached through another module is not searched for a `new`.
+  Imported modules' initialisers run in the order hosted gives them: ranked
+  by the module path their `import` wrote, not by the file's name below the
+  entry's directory, and a `require` between modules is no ordering edge; an
+  enum declared twice with a new member is refused as hosted refuses it.
+  Programs that build objects in `ReferenceStorage(T)` (`std/reference_storage`,
+  with its field-by-field `==` and `hash`) build, and macros can ask
+  `T.instance_vars` of a type parameter's class and `class?`/`struct?` of
+  any type.
   Macros answer `Assign#target`, `TypeNode#annotation`/`#union?`/`#methods`/
   `#union_types`, `ArrayLiteral#<<`/`#select`/`#reject`,
   `RegexLiteral#source`/`#options`,
@@ -1126,6 +1144,22 @@
   declared type is now typed where the declaration stands, as hosted types
   it. Fixtures: `pipeline_typeof_declaration` and its broken copy (pipeline
   sections 4i, 4i-c).
+
+- **The self-hosted compiler refuses a block that crosses a thread or a
+  unit with a value that is not Share, as the hosted one does** (Serdar
+  Dogruyol). `g.spawn(unit: :new) { }`, `g.spawn(in: unit) { }`,
+  `IyiThread.start { }`, the block of a `@[Share]` def and the block an
+  owning type runs behind its lock (`Mutex#lock`, `Unit.new`) built whatever
+  they captured: a `Box` with a setter, an array, a constant or class
+  variable that is not Share, `self`, a proc passed as the block, a local
+  assigned after the block crosses. Each is refused with hosted's sentence,
+  and so are what a task of a `Unit` or a block behind a lock answers, the
+  arguments a `@[Share(crossing: ...)]` def hands to other threads and the
+  values a `@[Share(elements: ...)]` def hands its block. A def's
+  `@[Share(serial:, crossing:, elements:)]` is read, and a malformed one
+  refused, as on hosted. A block that only writes the keyword
+  `self` (`self.helper`) no longer counts as capturing it, so a plain spawn
+  it holds runs in parallel as on hosted. Fixture: `shareboundary_cases`.
 
 ### Changed
 

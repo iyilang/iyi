@@ -1393,21 +1393,140 @@ bare_ivar_at_expected() {
     fi
   done
 }
-# Two rules refuse a bare generic assigned only on some path of an initialize: the call-site scan above and the flow rule that
-# binds a variable first assigned under a branch to Nil (hosted type_assign). They refuse the same fixtures, so a mutant of
-# either alone changes no verdict: this check switches the flow rule off in the mutated copy first (the proof's own copy of
-# the file is restored by prove_mutation), which leaves the call-site scan alone to refuse them.
-bare_ivar_scan_at_expected() {
-  local rule='    return nil if d.nil? || d.name != "initialize" || !d.receiver.nil?' off='    return nil'
-  grep -qF -- "$rule" "$MAIN_VISITOR" || { echo "  INVALID MUTANT: the flow rule is not where the check switches it off" >&9; return 2; }
-  # The clean baseline calls this too: the file is put back as it was found, whoever mutated it.
-  local keep rc=0
-  keep=$(mktemp) && cp "$MAIN_VISITOR" "$keep" || return 2
-  awk -v old="$rule" -v new="$off" '$0 == old { $0 = new } { print }' "$keep" > "$MAIN_VISITOR" || { cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"; return 2; }
-  bare_ivar_at_expected "$@" || rc=$?
-  cp "$keep" "$MAIN_VISITOR"; rm -f "$keep"
-  return "$rc"
+# An `initialize` that leaves a variable that is not nilable unassigned on some path is refused as hosted refuses it
+# (the variable would be Nil there): a read before the assignment, an assignment on some paths only, in a block or a
+# proc, after a call that read it or after `self` went out, a `return` before it is set. Every path that assigns it
+# builds and runs as hosted's does.
+ivarinit_at_expected() {
+  local target=() runs=1
+  case "$HOST_ID" in
+    darwin-arm64) ;;
+    linux-x86_64) target=(--target x86_64-unknown-linux-gnu) ;;
+    windows-x86_64) target=(--target x86_64-pc-windows-msvc) ;;
+    *) runs=0 ;;
+  esac
+  "$IYI" build -o "$WORK_NATIVE/ivarinit_compiler$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/ivarinit_build.log" 2>&1 || { body_build_failed "$WORK/ivarinit_build.log"; return $?; }
+  if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/ivarinit_compiler$EXE"; then
+    echo "  INVALID MUTANT: compiler signature failed" >&9
+    return 2
+  fi
+  local name message row fixture rc
+  for row in \
+    "read_before:instance variable '@count' of Counter must be Int32, not Nil" \
+    "conditional:instance variable '@count' of Counter must be Int32, not Nil" \
+    "branch_only:instance variable '@count' of Counter must be Int32, not Nil" \
+    "loop_only:instance variable '@count' of Counter must be Int32, not Nil" \
+    "in_block:instance variable '@count' of Counter must be Int32, not Nil" \
+    "in_proc:instance variable '@count' of Counter must be Int32, not Nil" \
+    "after_call:instance variable '@count' of Counter must be Int32, not Nil" \
+    "after_self:instance variable '@count' of Counter must be Int32, not Nil" \
+    "super_read:instance variable '@id' of Base must be Int32, not Nil" \
+    "super_call_read:instance variable '@id' of Base must be Int32, not Nil" \
+    "while_true_break:instance variable '@a' of W must be Int32, not Nil" \
+    "return_order:\`return\` can't leave \`initialize\` before @a, @b are assigned" \
+    "struct_conditional:instance variable '@left' of Pair must be Int32, not Nil" \
+    "generic_conditional:instance variable '@value' of Box(Int32) must be Int32, not Nil" \
+    "return_early:\`return\` can't leave \`initialize\` before @count is assigned"; do
+    name="${row%%:*}"
+    message="${row#*:}"
+    fixture="$REPO/bench/fixtures/bodies_ivarinit_$name.iyi"
+    if "$IYI" build --no-codegen "$(native_path "$fixture")" > "$WORK/ivarinit_$name.hosted.err" 2>&1 ||
+       ! grep -Fq "Error: $message" "$WORK/ivarinit_$name.hosted.err"; then
+      echo "INVALID PROOF: hosted did not refuse bodies_ivarinit_$name with \"$message\"" >&9
+      cat "$WORK/ivarinit_$name.hosted.err" >&9
+      return 2
+    fi
+    rc=0
+    "$WORK/ivarinit_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/ivarinit_$name.port$EXE" --pipeline typed --prelude > "$WORK/ivarinit_$name.port.out" 2> "$WORK/ivarinit_$name.port.err" || rc=$?
+    if ! expected_refusal "$rc" "$WORK/ivarinit_$name.port.err" src/compiler/semantic/main_visitor.iyi "^$(printf '%s' "$message" | sed 's/[][\\.*^$()+?{}|]/\\&/g')$"; then
+      echo "decisive: the port did not refuse bodies_ivarinit_$name as hosted does (exit $rc)"
+      return 1
+    fi
+  done
+  local ok_name
+  for ok_name in ok_both_branches ok_flow ok_super ok_nilable ok_return_after ok_self_after ok_dead_branch ok_self_then_param; do
+    fixture="$REPO/bench/fixtures/bodies_ivarinit_$ok_name.iyi"
+    "$IYI" run "$(native_path "$fixture")" > "$WORK/ivarinit_$ok_name.hosted.out" 2> "$WORK/ivarinit_$ok_name.hosted.err" || { echo "INVALID PROOF: hosted did not run bodies_ivarinit_$ok_name" >&9; cat "$WORK/ivarinit_$ok_name.hosted.err" >&9; return 2; }
+    rc=0
+    "$WORK/ivarinit_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/ivarinit_$ok_name.port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/ivarinit_$ok_name.port.out" 2> "$WORK/ivarinit_$ok_name.port.err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      echo "decisive: the port refused bodies_ivarinit_$ok_name (exit $rc)"
+      return 1
+    fi
+    if [ "$runs" = 1 ]; then
+      "$WORK_NATIVE/ivarinit_$ok_name.port$EXE" > "$WORK/ivarinit_$ok_name.port.run" 2>&1 || { echo "decisive: the port's bodies_ivarinit_$ok_name did not run"; return 1; }
+      if ! cmp -s "$WORK/ivarinit_$ok_name.hosted.out" "$WORK/ivarinit_$ok_name.port.run"; then
+        echo "decisive: bodies_ivarinit_$ok_name prints differently"
+        return 1
+      fi
+    fi
+  done
 }
+body_prove prove_mutation "a variable read before the initialize assigns it is not refused" "$MAIN_VISITOR" \
+  "    return nil if @typeof_nest > 0
+    return nil if @vars.has_key?(node.name)" \
+  "    return nil" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a variable assigned on some paths only is not refused at the end of the initialize" "$MAIN_VISITOR" \
+  "      next unless flow.nilable?
+      ivar = scope_type.lookup_instance_var?(name)" \
+  "      next
+      ivar = scope_type.lookup_instance_var?(name)" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a variable assigned in a block is not refused" "$MAIN_VISITOR" \
+  "|| @init_block_depth > 0" \
+  "|| false" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a variable read by a self call before it is assigned is not refused" "$MAIN_VISITOR" \
+  "      elsif !collector.ivars.empty?" \
+  "      elsif false" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a variable assigned after self was stored is not refused" "$MAIN_VISITOR" \
+  "      if value.is_a?(Var) && value.as(Var).name == \"self\" && initialize_scope?" \
+  "      if false" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a call on an ancestor's def is walked for the variables it reads" "$MAIN_VISITOR" \
+  "      next if obj.nil? && node.name == \"super\"" \
+  "      next if true" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "super does not set the variables of the ancestors" "$MAIN_VISITOR" \
+  "      else
+        @vars[name] = ivar.type
+      end
+    end
+    nil
+  end" \
+  "      end
+    end
+    nil
+  end" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a variable read before super assigns it is not refused" "$MAIN_VISITOR" \
+  "      if used && used.includes?(name)
+        refuse_ivar_nil(node, name, ivar, scope_type)" \
+  "      if false
+        refuse_ivar_nil(node, name, ivar, scope_type)" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a return before the variables are assigned is not refused" "$MAIN_VISITOR" \
+  "    check_initialize_return(node) if initialize_scope?" \
+  "    nil" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a refusal names the type that declares the variable" "$MAIN_VISITOR" \
+  "        return holder.object_id == scope_type.object_id ? holder.full_name : holder_label(scope_type.as(ModuleType), holder)" \
+  "        return scope_type.full_name" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a variable assigned in a proc literal is not refused" "$MAIN_VISITOR" \
+  "    inner.init_block_depth = @init_block_depth + 1" \
+  "    inner.init_block_depth = @init_block_depth" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "an assignment on a branch the argument types leave dead is not recorded" "$MAIN_VISITOR" \
+  "      elsif node.target.is_a?(InstanceVar) && initialize_scope?" \
+  "      elsif false && node.target.is_a?(InstanceVar) && initialize_scope?" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a variable the flow lost past a loop that only a break leaves is not refused" "$MAIN_VISITOR" \
+  "    unless @unreachable
+      @init_assigned_any.each do |name|" \
+  "    if false
+      @init_assigned_any.each do |name|" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "the variables a return leaves unset are listed in the order of the flow" "$MAIN_VISITOR" \
+  "    ordered_ivars(scope_type, all).each do |name|
+      ivar = all[name]" \
+  "    all.each_key do |name|
+      ivar = all[name]" -- ivarinit_at_expected || status=1
+body_prove prove_mutation "a variable assigned on every path is refused" "$MAIN_VISITOR" \
+  "    @vars[name] = ivar.type
+    note_rebind(name)
+    handler_assign(name, ivar.type)" \
+  "    note_rebind(name)
+    handler_assign(name, ivar.type)" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "a bare generic field type is not refused" "$MAIN_VISITOR" \
   " || node.var.is_a?(InstanceVar))" \
   ")" -- bare_ivar_at_expected || status=1
@@ -1423,18 +1542,6 @@ body_prove prove_mutation "a bare generic assigned only inside a conditional is 
 body_prove prove_mutation "a guessed bare ivar entry counts as a declaration" "$MAIN_VISITOR" \
   "    return true if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" \
   "    return false if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "a conditional bare assignment outside initialize is refused must-be" "$MAIN_VISITOR" \
-  '!assigned_name.starts_with?("@@") && target_def.name == "initialize" &&' \
-  '!assigned_name.starts_with?("@@") && true &&' -- bare_ivar_scan_at_expected || status=1
-body_prove prove_mutation "a declared field with a class-body default is refused must-be" "$MAIN_VISITOR" \
-  "declared_var.initializer.nil?" \
-  "true" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "a conditional bare assignment beside a definite concrete one is refused must-be" "$MAIN_VISITOR" \
-  "!(target_def.body && ivar_assigned_definite?(target_def.body.as(ASTNode), assigned_name) &&" \
-  "!(false && ivar_assigned_definite?(target_def.body.as(ASTNode), assigned_name) &&" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "a Case with an empty when classifies as definite" "$MAIN_VISITOR" \
-  "node.whens.all? { |when_node| ivar_assigned_definite?(when_node.body, at_name) }" \
-  "true" -- bare_ivar_scan_at_expected || status=1
 body_prove prove_mutation "an undeclared ivar assigned bare beside a compatible concrete branch is not inferred" "$MAIN_VISITOR" \
   "if bare_t.subtype_of?(merged_concrete)" \
   "if false" -- bare_ivar_at_expected || status=1

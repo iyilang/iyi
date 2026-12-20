@@ -1,0 +1,11 @@
+# A class's metaclass is no reference type either: hosted refuses `ReferenceStorage(Plain.class)` when it is written in a body.
+@[Unsafe("the storage is declared only to be refused")]
+module pipeline_reference_storage_metaclass_refused
+
+import std/reference_storage::{ReferenceStorage}
+
+class Plain
+end
+
+storage = uninitialized ReferenceStorage(Plain.class)
+puts sizeof(ReferenceStorage(Plain.class))

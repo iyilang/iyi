@@ -1,0 +1,14 @@
+# A variable the `initialize` reads before it assigns it is Nil there: hosted refuses with
+# "instance variable '@count' of Counter must be Int32, not Nil".
+class Counter
+  def initialize
+    before = @count
+    @count = 1
+  end
+
+  def count : Int32
+    @count
+  end
+end
+
+puts Counter.new.count

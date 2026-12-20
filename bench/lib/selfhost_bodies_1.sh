@@ -755,6 +755,9 @@ body_prove prove_mutation "a captured block's body must fit its declared output"
 body_prove prove_mutation "a cast no filtering of the object by its target allows is refused where the cast is typed" "$MAIN_VISITOR" \
   "    refuse_impossible_cast(node)" \
   "    nil" -- dead_refusal_at_expected || status=1
+body_prove prove_mutation "a cast of a local a loop assigns is not judged with the type before the loop's assignments" "$MAIN_VISITOR" \
+  "    message = nil if message && loop_assigned_object?(node)" \
+  "    nil" -- dead_untyped_literals_at_expected bodies_cast_loop_widened || status=1
 body_prove prove_mutation "a block is checked as the code that wrote it, not as the dead branch of the callee that yields it" "$MAIN_VISITOR" \
   "      @inert_depth = owner.inert_depth" \
   "      nil" -- dead_refusal_at_expected || status=1

@@ -6136,6 +6136,60 @@ pub class TopLevelVisitor < Visitor
     end
   end
 
+  # Hosted top_level_visitor.cr 1690-1718: `@[Share]` on a def says its block crosses threads (SPEC.md III.4.13): what the
+  # block captures is checked at every call, as a parallel task's block is. Only a def that keeps its block has one to
+  # send anywhere - or that hands arguments named by `crossing` to other threads. `serial: workers` names the parameter
+  # whose literal `1` at a call keeps the def on the caller's thread; `elements:` says the values the def hands its block
+  # are read on several threads at once, so the block's parameters must be Share too.
+  def process_def_share(node : Def, ann : Annotation) : Nil
+    unless ann.args.empty?
+      raise("Share on a def takes only named arguments, 'serial', 'crossing' and 'elements': it says the block the def keeps may run on other threads")
+    end
+    if named_args = ann.named_args
+      named_args.each do |named_arg|
+        value = named_arg.value
+        if named_arg.name == "serial"
+          param : String? = nil
+          if value.is_a?(Call)
+            call = value.as(Call)
+            param = call.name if call.obj.nil? && call.args.empty? && call.block.nil?
+          end
+          if param.nil? || !node.args.any? { |arg| arg.external_name == param.as(String) }
+            raise("Share's 'serial' names a parameter of `#{node.name}`, as `serial: workers`: a call that passes it the literal 1 keeps the def on one thread")
+          end
+          node.share_serial = param
+        elsif named_arg.name == "crossing"
+          valid = value.is_a?(NamedTupleLiteral) && value.as(NamedTupleLiteral).entries.all? { |entry| entry.value.is_a?(StringLiteral) && node.args.any? { |arg| arg.external_name == entry.key } }
+          unless valid
+            raise("Share's 'crossing' names parameters of `#{node.name}` it hands to other threads, each with what to pass instead of a value that is not Share: `crossing: {tls: \"Pass `config.frozen`\"}`")
+          end
+          crossing = Hash(String, String).new
+          value.as(NamedTupleLiteral).entries.each { |entry| crossing[entry.key] = entry.value.as(StringLiteral).value }
+          node.share_crossing = crossing
+        elsif named_arg.name == "elements"
+          block_named = false
+          if block_arg = node.block_arg
+            block_named = block_arg.name != ""
+          end
+          unless value.is_a?(StringLiteral) && block_named
+            raise("Share's 'elements' says the values `#{node.name}` hands its block are read on other threads, with what to do instead when they are not Share: `elements: \"Make them Share\"`, on a def that keeps its block, `&block : T -> R`")
+          end
+          node.share_elements = value.as(StringLiteral).value
+        else
+          raise("unknown Share named argument on a def, valid arguments are: 'serial', 'crossing', 'elements'")
+        end
+      end
+    end
+    block_kept = false
+    if block_arg = node.block_arg
+      block_kept = block_arg.name != ""
+    end
+    unless block_kept || !node.share_crossing.nil?
+      raise("Share on a def says the block it keeps may run on other threads, and `#{node.name}` keeps no block: name one, `&block : A -> R`")
+    end
+    node.share_annotated = block_kept
+  end
+
   # `@[Primitive(:name)]` makes a def's body the compiler's own primitive, located at
   # the def: the hosted process_def_primitive_annotation (top_level_visitor.cr 2160-2180),
   # which also records the def as an operation only a module marked `@[Unsafe]` may write.
@@ -9070,7 +9124,7 @@ pub class TopLevelVisitor < Visitor
           end
         end
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Share"].object_id
-          node.share_annotated = true
+          process_def_share(node, ann)
         end
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["NoPreempt"].object_id
           # Hosted top_level_visitor.cr:1725-1729.

@@ -230,17 +230,18 @@ src/compiler/semantic/new.iyi 37
 src/compiler/semantic/normalizer.iyi 96
 src/compiler/semantic/recursive_struct_checker.iyi 14
 src/compiler/semantic/restrictions.iyi 82
-src/compiler/semantic/share.iyi 71
+src/compiler/semantic/share.iyi 73
 src/compiler/semantic/share_reach.iyi 137
-src/compiler/semantic/spawn_placement.iyi 240
+src/compiler/semantic/spawn_placement.iyi 295
 src/compiler/semantic/top_level.iyi 1158
 src/compiler/semantic/type_node_host.iyi 28
 src/compiler/semantic/type_nodes.iyi 49
+src/compiler/semantic/share_boundary.iyi 22
 src/compiler/semantic/typed.iyi 198
 # file shrank: the file holds 79 nodes and every one matches; this row was 81 while the file held more
 src/compiler/semantic/unsafe_check.iyi 80
 src/compiler/stage1.iyi 8
-src/compiler/syntax/ast.iyi 1319
+src/compiler/syntax/ast.iyi 1320
 src/compiler/syntax/lexer.iyi 206
 src/compiler/syntax/parser.iyi 357
 src/compiler/syntax/token.iyi 82

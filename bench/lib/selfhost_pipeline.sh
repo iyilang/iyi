@@ -7852,6 +7852,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'    unless mod.is_a?(GenericModuleType) || mod.is_a?(GenericTraitType)\n      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }\n    end' \
     '    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' -- \
     decl_path_crash_mutation_check pipeline_decl_path_ancestors 'BUG: pending generic include is missing from Twice' || status=1
+  prove_mutation "an instance of a generic a type includes again moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.pending_generic_includes.any? do |entry|' \
+    '    repeated = false && node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.pending_generic_includes.any? do |entry|' -- \
+    closure_run_refusal_check pipeline_decl_path_ancestors || status=1
   prove_mutation "a generic superclass's argument is looked up in the subclass when its instance is made" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        args = node.type_vars.map { |arg| lookup_type_node(arg, parent_argument_scope(arg, owner, node)) }' \
     '        args = node.type_vars.map { |arg| lookup_type_node(arg, owner) }' -- \

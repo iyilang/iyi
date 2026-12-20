@@ -5274,21 +5274,6 @@ pub class SemanticProgram < NonGenericModuleType
       end
       raise "BUG: pending generic include is missing from #{pending.owner.full_name}" if index == parents.size
     end
-    # An instance included twice is included once, where it was first (hosted ModuleType#include skips it): the
-    # declarations pass held the generic alone, which each include inserted.
-    @pending_generic_includes.each do |pending|
-      parents = pending.owner.parents
-      seen = Set(UInt64).new
-      position = parents.size - 1
-      while position >= 0
-        if seen.includes?(parents[position].object_id)
-          parents.delete_at(position)
-        else
-          seen.add(parents[position].object_id)
-        end
-        position -= 1
-      end
-    end
     @current_imports = saved_imports
     @pending_generic_includes.clear
     nil
@@ -9296,9 +9281,16 @@ pub class TopLevelVisitor < Visitor
       raise("#{type.full_name} is not a module, it's a #{type.type_desc}")
     end
 
-    @current_type.include(type)
-    if node.name.is_a?(Generic) && @program.merge_hook.nil?
-      @program.pending_generic_includes << PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports)
+    # Hosted ModuleType#include skips an instance the type includes already; the generic is held alone here, so an
+    # instance written the same twice is the same instance.
+    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.pending_generic_includes.any? do |entry|
+      entry.owner.object_id == @current_type.object_id && entry.base.object_id == type.object_id && entry.node.to_s == node.name.to_s
+    end
+    unless repeated
+      @current_type.include(type)
+      if node.name.is_a?(Generic) && @program.merge_hook.nil?
+        @program.pending_generic_includes << PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports)
+      end
     end
     refuse_unported_hook(node.name, type, "included")
     false

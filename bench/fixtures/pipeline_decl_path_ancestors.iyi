@@ -132,6 +132,28 @@ end
 module Plain2
 end
 
+module MA(T)
+  class A
+  end
+end
+
+module NA
+  class A
+  end
+end
+
+class Again
+  include MA(Int32)
+  include NA
+  include MA(Int32)
+
+  class A::X5
+    def self.path : String
+      "#{self}"
+    end
+  end
+end
+
 class Twice
   include Mix(Int32)
   include Plain2
@@ -213,3 +235,4 @@ puts Twice.new.is_a?(Mix(Int32))
 puts Twice.new.is_a?(Mix(String))
 puts Twice.new.is_a?(Plain2)
 puts Inc3::Foo::X4.path
+puts NA::A::X5.path

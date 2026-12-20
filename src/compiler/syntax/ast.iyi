@@ -865,8 +865,35 @@ pub class SymbolLiteral < ASTNode
     h
   end
 
+  # Hosted Symbol.needs_quotes? (symbol.cr:65-100): an operator or `_` is written bare, and so is a name of letters,
+  # digits and `_` that does not start with a digit; anything else (a `?`, `!` or `=` suffix, an empty or non-ASCII
+  # text) is quoted.
+  def self.needs_quotes?(value : String) : Bool
+    case value
+    when "+", "-", "*", "&+", "&-", "&*", "/", "//", "==", "<", "<=", ">", ">=", "!", "!=", "=~", "!~"
+      return false
+    when "&", "|", "^", "~", "**", "&**", ">>", "<<", "%", "[]", "<=>", "===", "[]?", "[]=", "_"
+      return false
+    end
+    return true if value.bytesize == 0
+    i = 0
+    while i < value.bytesize
+      c = value.byte_at(i).unsafe_chr
+      digit = c >= '0' && c <= '9'
+      return true if i == 0 && digit
+      return true unless digit || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+      i = i + 1
+    end
+    false
+  end
+
+  # The symbol as the hosted printer writes it: `:` and the value, quoted when it needs quotes.
+  def self.text_of(value : String) : String
+    needs_quotes?(value) ? ":" + value.inspect : ":" + value
+  end
+
   def to_s_text(sb : StringBuilder) : Nil
-    sb << ":" << @value
+    sb << SymbolLiteral.text_of(@value)
   end
 end
 

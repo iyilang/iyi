@@ -103,6 +103,11 @@ pub class MacroInterpreter
   property macro_file : String = ""
   # A site in top-level code, not a def body (see MacroMethods.site).
   property top_site : Bool = false
+  # Where the declarations hosted has read end for this site, when the site's own place is not it (a hook's body is written
+  # in its macro, and runs where the class or def that set it off is). Nil: the site's own place.
+  property site_at : Location? = nil
+  # Whether every declaration is read when the site expands (a `finished` hook).
+  property all_declared : Bool = false
   # The file shown for the macro's place (a generated expansion's is the file that called): what a `run` looks its program up
   # beside, as hosted's `@location.original_filename`. `macro_file` is the file that wrote the macro, which judges its package.
   property location_file : String = ""
@@ -1324,9 +1329,13 @@ pub class MacroInterpreter
         end
         eval_named = values
       end
-      MacroMethods.site = @top_site ? cl.location : nil
+      MacroMethods.site = @top_site ? (@site_at || cl.location) : nil
+      MacroMethods.all_declared = @all_declared
+      MacroMethods.in_derive = @in_derive
       value = MacroMethods.interpret_method(@flags, receiver, cl.name, eval_args, eval_named, cl.block)
       MacroMethods.site = nil
+      MacroMethods.all_declared = false
+      MacroMethods.in_derive = false
       if value
         return value
       end
@@ -1391,10 +1400,10 @@ pub class MacroInterpreter
         if e.is_a?(StringLiteral)
           interp_sb << e.as(StringLiteral).value
         else
+          # Hosted interpreter.cr visit(StringInterpolation): every piece that is not written text is its node's `to_s`,
+          # so a string value is quoted (`"#{ann[0]}"` is `"a"` with its quotes) and a name is bare.
           ev = evaluate(e)
-          if ev.is_a?(StringLiteral)
-            interp_sb << ev.as(StringLiteral).value
-          elsif ev.is_a?(MacroId)
+          if ev.is_a?(MacroId)
             interp_sb << ev.as(MacroId).value
           else
             ev.to_s(interp_sb)

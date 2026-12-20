@@ -1508,6 +1508,8 @@ pipeline_hook_arity_broken|wrong number of parameters for macro 'inherited' (giv
 pipeline_hook_method_added_arity_broken|wrong number of parameters for macro 'method_added' (given 0, expected 1)
 pipeline_hook_effect_class_broken|@[Effect] is only permitted on defs in runtime library files
 pipeline_hook_effect_enum_broken|@[Effect] is only permitted on defs in runtime library files
+pipeline_cvar_subclass_broken|can't infer the type of class variable '@@n' of B
+pipeline_macro_first_arity_broken|wrong number of arguments for macro 'ArrayLiteral#first' (given 1, expected 0)
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
   "          return \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\"" '          return nil' -- \
@@ -2254,7 +2256,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    annotations.dup' '    annotations' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "a struct's generated initialize is listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        next if top_site && struct? && @program.generated_initialize?(method)' '        nil' -- \
+    '        next if top_site && (@program.generated_initialize?(method) || @program.generated_new?(method))' '        nil' -- \
     closure_run_mutation_check pipeline_macro_annotations || status=1
   prove_mutation "an inherited variable takes the annotations of the most derived class that writes it" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     '    chain.reverse_each do |step|' '    chain.each do |step|' -- \
@@ -2533,6 +2535,119 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
 else
   host_limited "selfhost_pipeline: the macro hooks' run checks need a host that runs the programs they build"
 fi
+# What a macro reads of a type besides its name (pipeline_macro_links; hosted macros/methods.cr TypeNode#superclass,
+# #abstract?, #subclasses, #all_subclasses, #includers, #constants, #constant, #has_constant?, #has_method?,
+# #all_methods, #class, #instance and Def#visibility): at a top-level site, in a type body (where a class whose body holds
+# the site is not yet its superclass's subclass) and in a def. The port refused each by name. A site that would read a
+# type, constant or def declared after it is refused by name, as methods already was.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  for links_fixture in pipeline_macro_links pipeline_macro_text; do
+    if closure_run_check "$WORK/tool$EXE" "$links_fixture"; then
+      echo "  $links_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$links_fixture.runcheck.typed.out" | cut -c1-240)"
+    else
+      echo "  FAIL: $links_fixture does not run as hosted's"
+      status=1
+    fi
+  done
+  prove_mutation "TypeNode#abstract? answers false" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    facts.abstract = type.abstract?' \
+    '    facts.abstract = false' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a superclass is no superclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      return node(sc, scope)\n' \
+    $'      return NilLiteral.new\n' -- \
+    closure_run_refusal_check pipeline_macro_links || status=1
+  prove_mutation "a subclass whose body holds the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      next if open.any? { |held| held.object_id == sub.object_id }' \
+    '      nil' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "all_subclasses stops at the direct ones" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      collect_subclasses(sub, all, found, open) if all' \
+    '      collect_subclasses(sub, false, found, open) if all' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a module has no includers" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    return [] of Type if self.is_a?(ClassType) || self.is_a?(EnumType)\n    @including_types' \
+    '    [] of Type' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "constants lists none of the table" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      when 0\n        names << name\n' \
+    $'      when 0\n        nil\n' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a constant reads as nil" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return entry.as(Const).value if entry.is_a?(Const)' \
+    '    return NilLiteral.new if entry.is_a?(Const)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "has_constant? answers false" "$REPO/src/compiler/macros/methods.iyi" \
+    '          return BoolLiteral.new(names.includes?(to_macro_id(args[0])))' \
+    '          return BoolLiteral.new(false)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "has_method? answers the opposite" "$REPO/src/compiler/macros/methods.iyi" \
+    '        return BoolLiteral.new(!found.empty?)' \
+    '        return BoolLiteral.new(found.empty?)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "all_methods leaves out the ancestors' defs" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      defs = defs + holder.as(ModuleType).macro_methods(top_site)' \
+    '      nil' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a type's class is the type" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    node(type.as(ModuleType).metaclass, scope)' \
+    '    node(type, scope)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "the defs typing adds are listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        next if top_site && (@program.generated_initialize?(method) || @program.generated_new?(method))' \
+    '        nil' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "has_method? finds the defs typing adds at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      found.reject { |held| top_site && (type.program.generated_initialize?(held) || type.program.generated_new?(held)) }' \
+    '      found' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a primitive's metaclass has an allocate" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        next if method.name == "allocate" && method.body.is_a?(Primitive) && macro_primitive_metaclass?' \
+    '        nil' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "Def#visibility is always public" "$REPO/src/compiler/macros/methods.iyi" \
+    '        return SymbolLiteral.new("private") if shown == Visibility::Private' \
+    '        nil' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a metaclass's instance is the metaclass" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return node(type.as(MetaclassType).instance_type, scope) if type.is_a?(MetaclassType)' \
+    '    return node(type, scope) if type.is_a?(MetaclassType)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a subclass declared after the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      when 0\n        seen << member\n' \
+    $'      else\n        seen << member\n' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a constant declared after the site is read" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'    when 1\n      return NilLiteral.new\n' \
+    $'    when 1\n      nil\n' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a constant declared after the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
+    $'      when 0\n        names << name\n' \
+    $'      else\n        names << name\n' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a hook's site is the macro's own place" "$REPO/src/compiler/semantic/inline_macros.iyi" \
+    '  report = engine.site_report(body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, finished ? nil : at.location, finished)' \
+    '  report = engine.site_report(body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, nil, finished)' -- \
+    closure_run_mutation_check pipeline_macro_links || status=1
+  prove_mutation "a symbol that is not a plain name is written bare" "$REPO/src/compiler/syntax/ast.iyi" \
+    $'    return true if value.bytesize == 0\n' \
+    $'    return false if value.bytesize == 0\n' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
+  prove_mutation "an operator symbol is quoted" "$REPO/src/compiler/syntax/ast.iyi" \
+    '    when "&", "|", "^", "~", "**", "&**", ">>", "<<", "%", "[]", "<=>", "===", "[]?", "[]=", "_"' \
+    '    when "&", "|", "^", "~", "**", "&**", ">>", "<<", "%", "<=>", "===", "[]?", "[]=", "_"' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
+  prove_mutation "a string value is interpolated unquoted" "$REPO/src/compiler/macros/interpreter.iyi" \
+    $'          if ev.is_a?(MacroId)\n            interp_sb << ev.as(MacroId).value\n' \
+    $'          if ev.is_a?(StringLiteral)\n            interp_sb << ev.as(StringLiteral).value\n          elsif ev.is_a?(MacroId)\n            interp_sb << ev.as(MacroId).value\n' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
+  prove_mutation "an enum's predicate is declared to return a relative Bool" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        predicate = Def.new(pname, body: body, return_type: Path.global("Bool"))' \
+    '        predicate = Def.new(pname, body: body, return_type: Path.new("Bool"))' -- \
+    closure_run_mutation_check pipeline_macro_text || status=1
+else
+  host_limited "selfhost_pipeline: the macro type relatives' run checks need a host that runs the programs they build"
+fi
 prove_mutation "a hook macro takes any parameters" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if given != expected' '    if false' -- \
   after_typing_mutation_check pipeline_hook_arity_broken "wrong number of parameters for macro 'inherited' (given 1, expected 0)" || status=1
@@ -2551,6 +2666,14 @@ prove_mutation "an annotation before an instance variable names any type" "$REPO
 prove_mutation "env takes any number of arguments" "$REPO/src/compiler/macros/interpreter.iyi" \
   '    if node.args.size != count' '    if false' -- \
   after_typing_mutation_check pipeline_macro_env_arity_broken "wrong number of arguments for macro '::env' (given 2, expected 1)" || status=1
+prove_mutation "an array's first takes a count" "$REPO/src/compiler/macros/methods.iyi" \
+  $'      when "first"\n        return nil unless plain_args?("ArrayLiteral", method, args, named_args, block, 0, 0)' \
+  '      when "first"' -- \
+  after_typing_mutation_check pipeline_macro_first_arity_broken "wrong number of arguments for macro 'ArrayLiteral#first' (given 1, expected 0)" || status=1
+prove_mutation "a class body's value no guess reads is assigned to a class variable only the superclass declares" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if @scope.nil? && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")' \
+  '          if false' -- \
+  after_typing_mutation_check pipeline_cvar_subclass_broken "can't infer the type of class variable '@@n' of B" || status=1
 
 # A `defer` whose cleanup writes a local the scope reads (hosted MetaVar#iyi_defer_only?, main_visitor.cr 4183): a
 # variable only cleanups close over keeps the scope's narrowing, since a cleanup runs as the scope is left, and a

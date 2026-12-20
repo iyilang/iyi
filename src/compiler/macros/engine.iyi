@@ -223,7 +223,7 @@ pub class MacroEngine
   # variables of the def the site is written in (hosted macros.cr 143-147:
   # expand_macro(node, scope, path_lookup, free_vars, a_def)). None at the top
   # level and in a type body. `top_level_names` answers `@top_level.has_constant?`.
-  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil, top_site : Bool = false, macro_def : Def? = nil) : MacroReport
+  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil, top_site : Bool = false, macro_def : Def? = nil, site_at : Location? = nil, all_declared : Bool = false) : MacroReport
     interp = MacroInterpreter.new(nil, flags, scope_name, host_flags_now, path_lookup)
     interp.inline_site = true
     interp.run_site = site_run_key(site) unless @site_in_def
@@ -233,6 +233,8 @@ pub class MacroEngine
     interp.temp_names = @temp_names
     interp.macro_file = MacroEngine.file_of(site.location)
     interp.top_site = top_site
+    interp.site_at = site_at
+    interp.all_declared = all_declared
     interp.location_file = MacroEngine.shown_file_of(site.location)
     interp.type_facts = facts
     interp.top_level_names = top_level_names

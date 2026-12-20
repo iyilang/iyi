@@ -1,7 +1,7 @@
 module compiler/semantic/macro_bindings
 
 import compiler/macros/interpreter::{MacroFreeBinding}
-import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroTypeFacts}
+import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
 import compiler/semantic/top_level::{ClassType, EnumType, MetaTypeVar, GenericClassType, GenericModuleType, MacroTypeKeys, MetaclassType, ModuleType, Type, UnionType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, NumberValueType, TupleInstanceType, TypeQueries}
 import compiler/syntax/ast::{ASTNode, Annotation, Def}
@@ -244,22 +244,40 @@ pub class MacroBindings
   def self.binding(name : String, type : Type, splat : Bool) : MacroFreeBinding
     result = if type.is_a?(NamedTupleInstanceType)
                entries = [] of String
-               type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{entry.name}:#{entry.type.to_s}" }
+               type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{entry.name}:#{entry.type.devirtualize.to_s}" }
                MacroFreeBinding.new(name, type.to_s, "named_tuple", entries, splat)
              elsif type.is_a?(TupleInstanceType)
                keyed_binding(name, type.to_s, "tuple", type.as(TupleInstanceType).tuple_types, splat)
              elsif type.is_a?(UnionType)
                keyed_binding(name, type.to_s, "union", type.as(UnionType).union_types, splat)
              else
-               MacroFreeBinding.new(name, type.to_s, "type", [] of String, splat)
+               MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)
              end
     result.facts = MacroTypeKeys.keyed(type, MacroTypeFacts.new)
+    # A hierarchy type with Nil is listed Nil first when hosted made the union from the type as written (`A?` passed as a
+    # type) and Nil last when it made it from a variable's type (`[] of A?`); the port makes both the second, so
+    # the order of that union is not known and its members are left unanswered. A hierarchy type is a virtual type,
+    # or a class that has subclasses or is abstract (the plain class a `T.class` argument binds).
+    if type.is_a?(UnionType) && !(type.as(UnionType).union_types.size == 2 && type.as(UnionType).union_types.any? { |member| member.full_name == "Nil" } && type.as(UnionType).union_types.any? { |member| hierarchy_type?(member) })
+      # Hosted TypeNode#union_types: each member is a node of its own type (keyed, so `<` and `nilable?` ask it).
+      nodes = [] of MacroMemberNode
+      type.as(UnionType).union_types.each do |member|
+        shape = binding(member.to_s, member, false)
+        nodes << MacroMemberNode.new(shape.printed, shape.members, shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts.as(MacroTypeFacts), shape.member_facts)
+      end
+      result.facts.as(MacroTypeFacts).union_members = nodes
+    end
     result
+  end
+
+  def self.hierarchy_type?(type : Type) : Bool
+    return true if type.virtual? || type.abstract?
+    type.is_a?(ClassType) && !type.as(ClassType).subclasses.empty?
   end
 
   def self.keyed_binding(name : String, printed : String, kind : String, types : Array(Type), splat : Bool) : MacroFreeBinding
     members = [] of String
-    types.each { |member| members << member.to_s }
+    types.each { |member| members << member.devirtualize.to_s }
     result = MacroFreeBinding.new(name, printed, kind, members, splat)
     types.each do |member|
       result.member_facts << MacroTypeKeys.keyed(member, MacroTypeFacts.new)

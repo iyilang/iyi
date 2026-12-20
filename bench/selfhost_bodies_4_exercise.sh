@@ -233,7 +233,7 @@ body_prove prove_mutation "a type parameter is not read as the binding instance'
   '        if bound = vars[""]?' -- typed_fixture_at_floor \
   "$REPO/bench/fixtures/sem_bodies_module_free_var.iyi" || status=1
 body_prove prove_mutation "a call-site __LINE__ expands as a string" "$MAIN_VISITOR" \
-  'literal = magic.expand_node(node.location, node.end_location).at(node)' \
+  'literal = magic.expand_node(anchor.location, anchor.end_location).at(node)' \
   'literal = StringLiteral.new("?").at(node)' -- bodies_at_floor || status=1
 body_prove prove_mutation "if x narrows a truthy variable in its then branch" "$MAIN_VISITOR" \
   "    filter_vars(cond_type_filters)

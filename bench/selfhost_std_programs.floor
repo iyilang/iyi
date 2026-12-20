@@ -48,7 +48,7 @@ bench/std_ini_exercise.iyi	passes
 bench/std_int_exercise.iyi	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered in this slice
 bench/std_io_exercise.iyi	passes
 bench/std_iterator_exercise.iyi	passes
-bench/std_json_exercise.iyi	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union_types' is not ported
+bench/std_json_exercise.iyi	passes
 bench/std_kernel_exercise.iyi	passes
 bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
@@ -161,7 +161,7 @@ bench/std_ini_exercise.iyi@linux-x86_64	passes
 bench/std_int_exercise.iyi@linux-x86_64	passes
 bench/std_io_exercise.iyi@linux-x86_64	passes
 bench/std_iterator_exercise.iyi@linux-x86_64	passes
-bench/std_json_exercise.iyi@linux-x86_64	refused	iyi: panic: macro control expansion: macro method 'TypeNode#union_types' is not ported
+bench/std_json_exercise.iyi@linux-x86_64	passes
 bench/std_kernel_exercise.iyi@linux-x86_64	passes
 bench/std_lazy_exercise.iyi@linux-x86_64	passes
 bench/std_levenshtein_exercise.iyi@linux-x86_64	passes

@@ -637,6 +637,7 @@ end
 # Type filters do not apply: the port has none yet.
 pub def visit_type_of(visitor : TypeNodeHost, node : TypeOf) : Bool
   saved = visitor.vars.dup
+  visitor.typeof_begin
   depth = visitor.type_args_depth
   visitor.bracket_type_args(-depth)
   types = [] of Type
@@ -657,6 +658,7 @@ pub def visit_type_of(visitor : TypeNodeHost, node : TypeOf) : Bool
   saved.each do |name, t|
     visitor.vars[name] = t
   end
+  visitor.typeof_end
   # Hosted binds the typeof to its expressions, so in a branch the type filters left unreachable one that depends
   # on the narrowed-out variable adds nothing and the typeof has the others' type: `[t.v, i]` expands to
   # `Array(typeof(t.v, i))`, an Array(Int32). With none typed it has no type.

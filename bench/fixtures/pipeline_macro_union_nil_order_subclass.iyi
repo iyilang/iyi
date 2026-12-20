@@ -1,0 +1,13 @@
+# As pipeline_macro_union_nil_order_abstract, with a concrete class that has a subclass: `Dog?` passed as a type lists
+# [Nil, Dog] in hosted. The port refuses the macro method by name.
+class Dog
+end
+
+class Puppy < Dog
+end
+
+def members(t : T.class) : String forall T
+  {{ T.union_types.stringify }}
+end
+
+puts members(Dog?)

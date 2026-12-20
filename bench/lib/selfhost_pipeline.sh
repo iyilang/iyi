@@ -2220,6 +2220,106 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_typenode's run check needs a host that runs the programs it builds"
 fi
 
+# TypeNode#union_types and ArrayLiteral#select / #reject (pipeline_macro_union_types; hosted macros/methods.cr:2409-2410,
+# 2739-2747, 3577-3584, 3893-3905), and a typeof's own locals (hosted main_visitor.cr:3190-3216): a union's members are
+# nodes of their own types, a type that is no union lists itself, a derive's union lists Nil first with a nilable
+# reference type, and the same local declared in two typeofs is no redeclaration. std_json's `read_union` reads
+# `T.union_types` (corpus 2072).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_union_types; then
+    echo "  pipeline_macro_union_types runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_union_types.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_macro_union_types does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "TypeNode#union_types of a type that is no union lists nothing" "$REPO/src/compiler/macros/methods.iyi" \
+    '            return ArrayLiteral.new([tn] of ASTNode)' '            return ArrayLiteral.new([] of ASTNode)' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a union's member nodes carry no type of their own" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'shape.facts.as(MacroTypeFacts), shape.member_facts)' 'MacroTypeFacts.new, shape.member_facts)' -- \
+    builds_mutation_check pipeline_macro_union_types "macro method 'TypeNode#<' is not ported" || status=1
+  prove_mutation "a tuple member of a union is not a tuple node" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts' 'false, shape.facts' -- \
+    builds_mutation_check pipeline_macro_union_types "undefined method 'size' for TypeNode of type Tuple(Int32)" || status=1
+  prove_mutation "a type bound to a macro variable prints its virtual type with the +" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    'MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)' \
+    'MacroFreeBinding.new(name, type.to_s, "type", [] of String, splat)' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a derive's union lists Nil last whatever the other member is" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    return members unless derive_nil_first?(other)' '    return members' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a derive's union lists the members it was written with" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      derive_union_order(members).each do |member|' '      members.each do |member|' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+  prove_mutation "a typeof keeps the locals it declared" "$REPO/src/compiler/semantic/type_nodes.iyi" \
+    '  visitor.typeof_end' '  visitor.typeof_begin' -- \
+    builds_mutation_check pipeline_macro_union_types "variable 'member' already declared with type NoReturn" || status=1
+  prove_mutation "ArrayLiteral#reject keeps what the block answers true for" "$REPO/src/compiler/macros/interpreter.iyi" \
+    '        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")' \
+    '        results << elements[i] if MacroMethods.truthy?(value)' -- \
+    closure_run_mutation_check pipeline_macro_union_types || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_union_types's run check needs a host that runs the programs it builds"
+fi
+
+# A union type written in a spawned block (pipeline_spawn_union_type): the witness walk meets the Union node of
+# `{} of Int32 | String => Bool` and walks the types it joins, as hosted's walks do (std_json_exercise, corpus 2072).
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_spawn_union_type; then
+    echo "  pipeline_spawn_union_type runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_spawn_union_type.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_spawn_union_type does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "the spawn witness walk does not know a union type written in the block" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+    '    elsif node.is_a?(Union)' '    elsif node.is_a?(Union) && false' -- \
+    closure_run_mutation_check pipeline_spawn_union_type || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_spawn_union_type's run check needs a host that runs the programs it builds"
+fi
+
+# The order of `union_types` for a nilable hierarchy type (pipeline_macro_union_derive_order, a derive's field types;
+# pipeline_macro_union_nil_order_abstract and _subclass, `A?` passed as a type). Hosted lists Nil last for a generic
+# class instance whose generic is abstract or has a subclass declared before the derive, and for a class that is
+# abstract or has subclasses when it is a derive's field type; the same classes written as a type argument list Nil
+# first, which the port cannot tell from a variable's type, so it refuses those macro calls by name.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_union_derive_order; then
+    echo "  pipeline_macro_union_derive_order runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_macro_union_derive_order.runcheck.typed.out" | cut -c1-160)"
+  else
+    echo "  FAIL: pipeline_macro_union_derive_order does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a derive's union of an abstract generic class instance lists Nil first" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return false if generic.abstract?' '      return false if generic.abstract? && false' -- \
+    closure_run_mutation_check pipeline_macro_union_derive_order || status=1
+  prove_mutation "a derive's union of a generic class instance with a subclass lists Nil first" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      return false if generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' \
+    '      return false if false && generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?' -- \
+    closure_run_mutation_check pipeline_macro_union_derive_order || status=1
+  for order_fixture in pipeline_macro_union_nil_order_abstract pipeline_macro_union_nil_order_subclass; do
+    if [ ! -x "$WORK/$order_fixture.hosted$EXE" ] &&
+       ! "$IYI" build -o "$WORK_NATIVE/$order_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$order_fixture.iyi" > "$WORK/$order_fixture.hosted.log" 2>&1; then
+      echo "  FAIL: hosted did not build $order_fixture"
+      cat "$WORK/$order_fixture.hosted.log"
+      status=1
+    elif port_refuses_fixture "$WORK/tool$EXE" "$order_fixture" "macro method 'TypeNode#union_types' is not ported"; then
+      echo "  $order_fixture is refused by name"
+    else
+      echo "  FAIL: the port did not refuse $order_fixture by name"
+      status=1
+    fi
+  done
+  prove_mutation "an abstract class with Nil is answered as if its order were known" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    return true if type.virtual? || type.abstract?' '    return false' -- \
+    after_typing_mutation_check pipeline_macro_union_nil_order_abstract "macro method 'TypeNode#union_types' is not ported" || status=1
+  prove_mutation "a class with a subclass and Nil is answered as if its order were known" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+    '    type.is_a?(ClassType) && !type.as(ClassType).subclasses.empty?' '    false' -- \
+    after_typing_mutation_check pipeline_macro_union_nil_order_subclass "macro method 'TypeNode#union_types' is not ported" || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_union_derive_order's run check needs a host that runs the programs it builds"
+fi
+
 # TypeNode#union?, TypeNode#annotation (a class, an enum, a lib), Def#annotation and MetaMacroVar#annotation
 # (pipeline_macro_annotations; hosted macros/methods.cr:2399, 2453, 2023, 1593): each answers from the type, def or
 # instance variable the annotations were written on. The port refused each by name (std_json, std_annotations).
@@ -2548,11 +2648,19 @@ prove_mutation "a method_added hook takes any parameters" "$REPO/src/compiler/se
   '    if given != expected' '    if false' -- \
   after_typing_mutation_check pipeline_hook_method_added_arity_broken "wrong number of parameters for macro 'method_added' (given 0, expected 1)" || status=1
 prove_mutation "@[Effect] is read on a class" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      refuse_effect_annotation if annotation_type.object_id == @program.types["Effect"].object_id' '      nil' -- \
+  '      refuse_effect_annotation(ann) if annotation_type.object_id == @program.types["Effect"].object_id' '      nil' -- \
   after_typing_mutation_check pipeline_hook_effect_class_broken "@[Effect] is only permitted on defs in runtime library files" || status=1
 prove_mutation "@[Effect] is read on an enum" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      refuse_effect_annotation if !effect_allowed && kind.object_id == @program.types["Effect"].object_id' '      nil' -- \
+  '      refuse_effect_annotation(ann) if !effect_allowed && kind.object_id == @program.types["Effect"].object_id' '      nil' -- \
   after_typing_mutation_check pipeline_hook_effect_enum_broken "@[Effect] is only permitted on defs in runtime library files" || status=1
+prove_mutation "@[Effect] on a class is refused before its arguments are validated" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      refuse_effect_annotation(ann) if annotation_type.object_id == @program.types["Effect"].object_id' \
+  '      raise("@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)") if annotation_type.object_id == @program.types["Effect"].object_id' -- \
+  refuses_with_mutation_check pipeline_effect_class_noargs_refused "@[Effect] requires at least one argument specifying the effect kind" || status=1
+prove_mutation "@[Effect] on an enum is refused before its arguments are validated" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      refuse_effect_annotation(ann) if !effect_allowed && kind.object_id == @program.types["Effect"].object_id' \
+  '      raise("@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)") if !effect_allowed && kind.object_id == @program.types["Effect"].object_id' -- \
+  refuses_with_mutation_check pipeline_effect_enum_kind_refused "unknown or disallowed effect kind :nope" || status=1
 prove_mutation "an annotation before an instance variable names any type" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    check_pending_annotations(!node.target.is_a?(Path)) if node.target.is_a?(InstanceVar) || node.target.is_a?(ClassVar) || node.target.is_a?(Path)' '    nil' -- \
   after_typing_mutation_check pipeline_macro_ann_unknown_broken "undefined constant Nope" || status=1
@@ -5025,7 +5133,7 @@ pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_
 pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
-pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require"
+pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds"
 # prelude_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE prints what hosted's prints
 # ($WORK/FIXTURE.prelude.hosted.out); 1 when TOOL refuses it by name or its executable prints otherwise; 2 when either
 # fails another way.
@@ -5898,6 +6006,213 @@ prove_mutation "a splat def's recursion with growing types is not bounded" "$REP
 prove_mutation "a splat def's recursion is bounded whatever its types" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return false unless TypeQueries.has_in_type_vars?(expansions[i], expansions[i - 1])' '      return false if false' -- \
   prelude_mutation pipeline_splat_nest_builds || status=1
+# Hosted bounds the tuples a program builds (TupleLiteral#update, NamedTupleLiteral#update): at most 300 elements, in a
+# literal and in the splat parameter a call's arguments make (hosted expands the parameter into a literal), so `def f(*a); f(*a, 1); end` is refused
+# at its 301st argument in a second (it ran for minutes, and gigabytes, before the port counted). The type a program writes
+# (`Tuple(Int32, ..., Int32)`) is not bounded, only the nesting of one is (pipeline_tuple_type_301_builds). The sentences are
+# hosted's, with the size in them; 300 elements build in both (pipeline_tuple_size_300_builds).
+for pair in "tuple_size_301_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_return_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_splat_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_splat_grow_refused:tuple size cannot be greater than 300 (size is 301)" \
+            "tuple_size_splat_double_refused:tuple size cannot be greater than 300 (size is 512)" \
+            "named_tuple_size_301_refused:named tuple size cannot be greater than 300 (size is 301)" \
+            "named_tuple_size_dsplat_refused:named tuple size cannot be greater than 300 (size is 301)"; do
+  bad="pipeline_${pair%%:*}"
+  expected="${pair#*:}"
+  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    cat "$WORK/$bad.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+prove_mutation "a tuple's size is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if types.size > 300' \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if false' -- \
+  refuses_with_mutation_check pipeline_tuple_size_301_refused "tuple size cannot be greater than 300 (size is 301)" || status=1
+prove_mutation "a tuple of 300 elements is too big" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if types.size > 300' \
+  '    return refuse(node, "tuple size cannot be greater than 300 (size is #{types.size})") if types.size > 299' -- \
+  prelude_mutation pipeline_tuple_size_300_builds || status=1
+prove_mutation "a named tuple's size is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 300' \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if false' -- \
+  refuses_with_mutation_check pipeline_named_tuple_size_301_refused "named tuple size cannot be greater than 300 (size is 301)" || status=1
+prove_mutation "a named tuple of 300 keys is too big" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 300' \
+  '    return refuse(node, "named tuple size cannot be greater than 300 (size is #{entries.size})") if entries.size > 299' -- \
+  prelude_mutation pipeline_tuple_size_300_builds || status=1
+# `@[Effect]` belongs to the runtime library (hosted Effects.in_runtime_library_file?): a def carries it only in a file the runtime
+# owns, and the annotation's own arguments are validated before that question is asked, in a user's file too. Each refusal
+# has hosted's sentence (pipeline_effect_*_refused); an annotation a program declares under the name is its own
+# (pipeline_effect_own_builds).
+EFFECT_ONLY="@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)"
+for pair in "user:$EFFECT_ONLY" \
+            "macro:$EFFECT_ONLY" \
+            "file_write_ok:$EFFECT_ONLY" \
+            "noargs:@[Effect] requires at least one argument specifying the effect kind" \
+            "class_noargs:@[Effect] requires at least one argument specifying the effect kind" \
+            "enum_kind:unknown or disallowed effect kind :nope" \
+            "named:@[Effect] takes no named arguments" \
+            "nosymbol:expected first argument of @[Effect] to be a Symbol literal" \
+            "kind:unknown or disallowed effect kind :clocks" \
+            "shared_write:unknown or disallowed effect kind :shared_write" \
+            "many:too many arguments for @[Effect(:clock)] (expected 1)" \
+            "file_write_noop:@[Effect(:file_write)] requires an operation argument (create, delete, rename, mkdir, link, symlink, touch, chmod)" \
+            "file_write_many:too many arguments for @[Effect(:file_write)] (expected 2)" \
+            "file_write_symbol:expected second argument of @[Effect(:file_write)] to be a Symbol literal" \
+            "file_write_op:unknown file_write operation :truncate (expected create, delete, rename, mkdir, link, symlink, touch, or chmod)"; do
+  bad="pipeline_effect_${pair%%:*}_refused"
+  expected="${pair#*:}"
+  if "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
+     ! grep -Fq -- "$expected" "$WORK/$bad.hosted"; then
+    echo "  FAIL: hosted did not refuse $bad with '$expected'"
+    cat "$WORK/$bad.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$bad" "$expected"; then
+    echo "  $bad refused by hosted and native: $expected"
+  else
+    echo "  FAIL: the port did not refuse $bad with '$expected'"
+    status=1
+  fi
+done
+# Which files are the runtime's: five rules, each a tree of its own under $WORK/effect_rules (a toolchain is a directory with
+# `iyi/prelude.iyi` and `std/`; a fake prelude file is enough for the rules that look for one beside a file). A case is a program
+# in that tree built by hosted and by the tool, which must agree: both build it, or both refuse it with the sentence.
+EFFECT_DIR="$WORK/effect_rules"
+EFFECT_SEP=":"
+[ "$HOST_OS" = windows ] && EFFECT_SEP=";"
+effect_rules_setup() {
+  local d="$EFFECT_DIR" def="@[Effect(:clock)]
+def stamp : Int32
+  1
+end
+puts stamp"
+  rm -rf "$d"; mkdir -p "$d/e/u" "$d/e/t3/std" "$d/e/t3n/std/a/std" "$d/e/t3n/iyi" "$d/e/t3/iyi" "$d/e/t3d/std" "$d/e/t3d/iyi/prelude.iyi" \
+    "$d/e/t4/iyi" "$d/ov/std" "$d/tc/iyi" "$d/tc/std/r2/std"
+  cp -R "$REPO/src/iyi/." "$d/tc/iyi/" || return 1
+  mkdir -p "$d/tc/iyi/r1/iyi"
+  printf '%s\n' "$def" > "$d/e/u/m.iyi"
+  printf 'require "./u/m"\n' > "$d/e/main_user.iyi"
+  printf '%s\n' "$def" > "$d/e/t3/std/x.iyi"; echo "# a prelude beside" > "$d/e/t3/iyi/prelude.iyi"
+  printf 'require "./t3/std/x"\n' > "$d/e/main_rule3_std.iyi"
+  printf '%s\n' "$def" > "$d/e/t3n/std/a/std/b.iyi"; echo "# a prelude beside the first std only" > "$d/e/t3n/iyi/prelude.iyi"
+  printf 'require "./t3n/std/a/std/b"\n' > "$d/e/main_rule3_last.iyi"
+  printf '%s\n' "$def" > "$d/e/t3d/std/b.iyi"
+  printf 'require "./t3d/std/b"\n' > "$d/e/main_rule3_dir.iyi"
+  printf '%s\n' "$def" > "$d/e/t4/iyi/y.iyi"; echo "# a prelude in the directory" > "$d/e/t4/iyi/prelude.iyi"
+  printf 'require "./t4/iyi/y"\n' > "$d/e/main_rule4_iyi.iyi"
+  { cat "$REPO/src/std/mutex.iyi"; printf '\n@[Effect(:clock)]\npub def ov_extra : Int32\n  1\nend\n'; } > "$d/ov/std/mutex.iyi"
+  printf 'module std/ghost\n\n@[Effect(:clock)]\npub def ghost_f : Int32\n  1\nend\n' > "$d/ov/std/ghost.iyi"
+  printf 'import std/mutex::{ov_extra}\nputs ov_extra\n' > "$d/e/main_rule4b_overlay.iyi"
+  printf 'import std/ghost::{ghost_f}\nputs ghost_f\n' > "$d/e/main_rule4b_ghost.iyi"
+  printf 'module iyi/r1/iyi/f\n\n@[Effect(:clock)]\npub def rf : Int32\n  1\nend\n' > "$d/tc/iyi/r1/iyi/f.iyi"
+  printf 'import iyi/r1/iyi/f::{rf}\nputs rf\n' > "$d/e/main_rule1_prelude.iyi"
+  printf 'module std/r2/std/g\n\n@[Effect(:clock)]\npub def rg : Int32\n  1\nend\n' > "$d/tc/std/r2/std/g.iyi"
+  printf 'import std/r2/std/g::{rg}\nputs rg\n' > "$d/e/main_rule2_std.iyi"
+  printf '%s\n' "$def" > "$d/tc/std/r2/entry.iyi"
+}
+# effect_rule_case TOOL NAME: 0 when hosted and TOOL agree on main_NAME.iyi, and with what the case expects.
+effect_rule_case() {
+  local tool="$1" name="$2" ip="$REPO_NATIVE/src" cwd="$EFFECT_DIR/e" entry="main_$2.iyi" expect=builds hrc=0 prc=0
+  case "$name" in
+    user|rule3_last|rule3_dir) expect="$EFFECT_ONLY" ;;
+    rule4b_ghost) expect="$EFFECT_ONLY"; ip="$(native_path "$EFFECT_DIR/ov")$EFFECT_SEP$REPO_NATIVE/src" ;;
+    rule4b_overlay) ip="$(native_path "$EFFECT_DIR/ov")$EFFECT_SEP$REPO_NATIVE/src" ;;
+    rule1_prelude|rule2_std) ip="$(native_path "$EFFECT_DIR/tc")" ;;
+    rule2_relative) ip="$(native_path "$EFFECT_DIR/tc")"; cwd="$EFFECT_DIR/tc/std/r2"; entry="entry.iyi" ;;
+  esac
+  (cd "$cwd" && IYI_PATH="$ip" "$IYI" build -o "$WORK_NATIVE/effect.$name.hosted$EXE" "$entry") > "$WORK/effect.$name.hosted.log" 2>&1 || hrc=$?
+  (cd "$cwd" && IYI_PATH="$ip" "$tool" "$entry" -o "$WORK_NATIVE/effect.$name.port$EXE" --pipeline typed --prelude --probe-phase) \
+    > "$WORK/effect.$name.port.log" 2>&1 || prc=$?
+  if [ "$expect" = builds ]; then
+    [ "$hrc" -eq 0 ] && [ "$prc" -eq 0 ] && return 0
+  else
+    [ "$hrc" -ne 0 ] && grep -Fq -- "$expect" "$WORK/effect.$name.hosted.log" && [ "$prc" -eq 1 ] &&
+      grep -Fq -- "$expect" "$WORK/effect.$name.port.log" && return 0
+  fi
+  if [ "$hrc" -le 1 ] && [ "$prc" -le 1 ]; then
+    echo "decisive: effect rule case $name: hosted exits $hrc, the tool exits $prc (the case expects: $expect)"
+    return 1
+  fi
+  cat "$WORK/effect.$name.hosted.log" "$WORK/effect.$name.port.log"
+  return 2
+}
+EFFECT_CASES="user rule3_std rule3_last rule3_dir rule4_iyi rule4b_overlay rule4b_ghost rule1_prelude rule2_std rule2_relative"
+effect_rules_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/effect_tool" || return 2
+  local name rc
+  for name in "$@"; do
+    rc=0; effect_rule_case "$WORK/effect_tool$EXE" "$name" || rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+  done
+  return 0
+}
+if effect_rules_setup; then
+  for name in $EFFECT_CASES; do
+    if effect_rule_case "$WORK/tool$EXE" "$name"; then
+      echo "  effect rule case $name: hosted and native agree"
+    else
+      echo "  FAIL: effect rule case $name"
+      status=1
+    fi
+  done
+else
+  echo "  FAIL: the effect rule trees could not be made"
+  status=1
+fi
+EFFECT_FILE="$REPO/src/compiler/semantic/top_level.iyi"
+prove_mutation "an @[Effect] in a user's file is accepted" "$EFFECT_FILE" \
+  '          unless location && runtime_library_file?(location.filename)' '          unless location' -- \
+  refuses_with_mutation_check pipeline_effect_user_refused "$EFFECT_ONLY" || status=1
+prove_mutation "an @[Effect]'s arguments are not validated" "$EFFECT_FILE" \
+  '          validate_effect_annotation(ann)' '          nil' -- \
+  refuses_with_mutation_check pipeline_effect_noargs_refused "@[Effect] requires at least one argument specifying the effect kind" || status=1
+prove_mutation "an @[Effect] takes named arguments" "$EFFECT_FILE" \
+  '    if (named = ann.named_args) && !named.empty?' '    if false && (named = ann.named_args) && !named.empty?' -- \
+  refuses_with_mutation_check pipeline_effect_named_refused "@[Effect] takes no named arguments" || status=1
+prove_mutation "an unknown effect kind is accepted" "$EFFECT_FILE" \
+  '    unless EFFECT_KINDS.includes?(kind)' '    unless EFFECT_KINDS.includes?(kind) || kind == "clocks"' -- \
+  refuses_with_mutation_check pipeline_effect_kind_refused "unknown or disallowed effect kind :clocks" || status=1
+prove_mutation "shared_write is an effect kind an annotation may name" "$EFFECT_FILE" \
+  '"observation_channel", "primitive"]' '"observation_channel", "primitive", "shared_write"]' -- \
+  refuses_with_mutation_check pipeline_effect_shared_write_refused "unknown or disallowed effect kind :shared_write" || status=1
+prove_mutation "file_write is a kind like any other" "$EFFECT_FILE" \
+  '    if kind == "file_write"' '    if kind == "file_writes"' -- \
+  refuses_with_mutation_check pipeline_effect_file_write_many_refused "too many arguments for @[Effect(:file_write)] (expected 2)" || status=1
+prove_mutation "a kind other than file_write takes any number of arguments" "$EFFECT_FILE" \
+  '    elsif ann.args.size > 1' '    elsif ann.args.size > 5' -- \
+  refuses_with_mutation_check pipeline_effect_many_refused "too many arguments for @[Effect(:clock)] (expected 1)" || status=1
+prove_mutation "a file under the prelude's directory is not the runtime's" "$EFFECT_FILE" \
+  '      return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(dir)}/")' '      return true if false' -- \
+  effect_rules_mutation rule1_prelude || status=1
+prove_mutation "a file under std beside the prelude's directory is not the runtime's" "$EFFECT_FILE" \
+  '      return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(Loader.dirname(dir))}/std/")' '      return true if false' -- \
+  effect_rules_mutation rule2_std || status=1
+prove_mutation "a file under a std with a prelude beside it is not the runtime's" "$EFFECT_FILE" \
+  '      return true if File.file?("#{posix[0, std_at]}/iyi/prelude.iyi")' '      return true if false' -- \
+  effect_rules_mutation rule3_std || status=1
+prove_mutation "a prelude directory is a prelude file" "$EFFECT_FILE" \
+  '      return true if File.file?("#{posix[0, std_at]}/iyi/prelude.iyi")' '      return true if File.exists?("#{posix[0, std_at]}/iyi/prelude.iyi")' -- \
+  effect_rules_mutation rule3_dir || status=1
+prove_mutation "a file under an iyi with a prelude beside it is not the runtime's" "$EFFECT_FILE" \
+  '      return true if File.file?("#{posix[0, iyi_at]}/iyi/prelude.iyi")' '      return true if false' -- \
+  effect_rules_mutation rule4_iyi || status=1
+prove_mutation "an overlay of a runtime module is not the runtime's" "$EFFECT_FILE" \
+  '        return true if toolchains.any? { |toolchain| File.file?(Loader.join(Loader.join(toolchain, "std"), subpath)) }' '        return false' -- \
+  effect_rules_mutation rule4b_overlay || status=1
+prove_mutation "a std file no toolchain has a module for is the runtime's" "$EFFECT_FILE" \
+  '        return true if toolchains.any? { |toolchain| File.file?(Loader.join(Loader.join(toolchain, "std"), subpath)) }' '        return true' -- \
+  effect_rules_mutation rule4b_ghost || status=1
+prove_mutation "the file of a def is read as written, not as expanded" "$EFFECT_FILE" \
+  '    posix = TopLevelVisitor.posix_spelling(TopLevelVisitor.expanded_source(filename))' '    posix = TopLevelVisitor.posix_spelling(filename)' -- \
+  effect_rules_mutation rule2_relative || status=1
 # `&blk : Box -> String`: hosted refuses an uninstantiated generic as a block parameter's input (call.cr
 # match_block_arg), and the port refuses it with the same sentence.
 BLOCK_GENERIC_REFUSED="can't use Box as a Proc argument type yet, use a more specific type"

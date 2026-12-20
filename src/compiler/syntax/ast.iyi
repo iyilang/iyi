@@ -1298,7 +1298,9 @@ pub class MagicConstant < ASTNode
     MagicConstant.new(@name)
   end
 
-  # Defaults use the call's coordinates, never the declaration's location.
+  # A regular def's omitted defaults take the call's coordinates; those of an
+  # `initialize` called through the generated `new` take the `initialize`
+  # def's own (the caller passes the generated `new` as the anchor).
   # Location currently represents source or generated-text lines, without the
   # hosted VirtualFile's macro-expansion provenance.
   def expand_node(location : Location?, end_location : Location?) : ASTNode

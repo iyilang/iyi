@@ -1,0 +1,7 @@
+# `@[Effect]` on a class names no kind: hosted validates the annotation before it says where `@[Effect]` is permitted,
+# so it refuses the missing kind, not the class, and so does the port.
+@[Effect]
+class Marked
+end
+
+puts 1

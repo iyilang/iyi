@@ -43,9 +43,21 @@
   (`pre_initialize`) and a top-level enum's class variables are typed and
   lowered as hosted's. A runaway instantiation (a type argument growing one
   level per call) stops at hosted's type nesting bound of 300 with its "too
-  nested" message, and plain instantiation chains up to 1024 deep build.
-  Macros answer `Assign#target`, `TypeNode#annotation`/`#union?`/`#methods`,
-  `ArrayLiteral#<<`, `RegexLiteral#source`/`#options`,
+  nested" message, and plain instantiation chains up to 1024 deep build. A
+  tuple or named tuple of more than 300 elements (a literal, or the splat
+  parameter a call's arguments make) is refused with hosted's "tuple size
+  cannot be greater than 300" instead of built, and `def f(*a); f(*a, 1);
+  end` ends there in seconds rather than running for minutes and gigabytes.
+  `@[Effect]` on a def in a file the runtime library does not own is refused
+  with hosted's sentence, and a malformed one with the reason hosted gives.
+  An `initialize`'s omitted `__END_LINE__` (and `__LINE__`, `__FILE__`,
+  `__DIR__`) called through `new` is the def's own end line, as hosted gives
+  it (it was built as 0), and a `return` written at the top level, in a
+  block there, or in a branch that never runs is refused with hosted's
+  "can't return from top level".
+  Macros answer `Assign#target`, `TypeNode#annotation`/`#union?`/`#methods`/
+  `#union_types`, `ArrayLiteral#<<`/`#select`/`#reject`,
+  `RegexLiteral#source`/`#options`,
   `StringInterpolation#expressions`, the `env`/`skip_file` programs and
   annotation and instance-variable default reads as hosted does, and a node
   a macro writes back is hosted's text: blocks, parentheses, proc literals,

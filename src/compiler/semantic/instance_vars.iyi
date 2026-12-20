@@ -833,10 +833,6 @@ class GuessVisitor < Visitor
         end
         return nil
       end
-      # No written type: the default value gives the guess (hosted guess_type(Var)).
-      if default = @arg_defaults[name]?
-        return guess_type(default)
-      end
       return nil
     end
     if node.is_a?(InstanceVar)

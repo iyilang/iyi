@@ -797,7 +797,7 @@ for fixture in bodies_inert_cast_unread bodies_inert_cast_yield bodies_inert_cas
     "      nil" -- dead_untyped_literals_at_expected "$fixture" || status=1
 done
 body_prove prove_mutation "a cast to Object, Reference or Class is refused" "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  '  return "can'"'"'t cast to Object yet" if target == program.object_type' \
+  '  return "can'"'"'t cast to Object yet" if id == program.types["Object"].object_id' \
   "  nil" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a yield outside any def is refused where it is typed" "$MAIN_VISITOR" \
   '      return refuse(node, "can'"'"'t use `yield` outside a method")' \

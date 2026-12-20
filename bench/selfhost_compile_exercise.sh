@@ -1464,8 +1464,8 @@ mutate_compiler_source "a parameter with no type and no default is guessed from"
   -- check_ivar_guesses
 mutate_compiler_source "a block in an assignment's value is read for assignments" \
   "$IVAR_SRC" \
-  '    @value_depth == 0' \
-  '    true' \
+  '    return true if @value_depth == 0' \
+  '    return true' \
   -- check_ivar_guesses
 mutate_compiler_source "a tuple with an element that has no guess is guessed from" \
   "$IVAR_SRC" \

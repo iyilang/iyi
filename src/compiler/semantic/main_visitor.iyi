@@ -3510,6 +3510,12 @@ pub class MainVisitor < TypeNodeHost
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
         if cvar = mod_type.lookup_class_var?(cvar_node.name)
+          # Hosted types a class body's class variable values per owner (class_vars_initializer_visitor.cr:60-96): an owner
+          # with no class variable of its own by that name, as an ancestor's is not, cannot infer one from a value no guess
+          # reads (`@@n += 1` in a subclass's body).
+          if @scope.nil? && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
+            return refuse(node, "can't infer the type of class variable '#{cvar_node.name}' of #{mod_type.full_name}")
+          end
           val_type = assign_autocast(node.value, val_type, cvar.type)
           return false if val_type.nil?
           unless val_type.subtype_of?(cvar.type) || (cvar.type.is_a?(UnionType) && TypeRestrictions.matches_restriction?(@program, val_type, cvar.type))

@@ -1172,27 +1172,27 @@ mutate_compiler_source "a reopened method keeps its earlier definition" \
 TOP_LEVEL_SRC="$REPO/src/compiler/semantic/top_level.iyi"
 mutate_compiler_source "a declaration in a block, a branch or a value is accepted" \
   "$TOP_LEVEL_SRC" \
-  '    raise("can'"'"'t #{op} dynamically") if @inside_exp > 0' \
-  '    nil' \
+  $'    if @in_expression > 0\n      if what = TopLevelVisitor.declaration_name(node)' \
+  $'    if false\n      if what = TopLevelVisitor.declaration_name(node)' \
   -- check_dynamic_declarations
 mutate_compiler_source "a macro's expansion is read inside the call that wrote it" \
   "$TOP_LEVEL_SRC" \
-  $'    @inside_exp = @inside_exp - 1\n    expanded_ast.accept(self)\n    @inside_exp = @inside_exp + 1' \
-  $'    expanded_ast.accept(self)' \
+  '    @in_expression = @in_expression - 1 if call_site' \
+  '    nil' \
   -- check_dynamic_declarations
 mutate_compiler_source "a list of declarations is an expression around them" \
   "$TOP_LEVEL_SRC" \
   '    return false if node.is_a?(Expressions) || node.is_a?(LibDef)' \
   '    return false if node.is_a?(LibDef)' \
   -- check_dynamic_declarations
-mutate_compiler_source "a constant's assignment is an expression around the constant" \
+mutate_compiler_source "a constant written in an expression is not refused" \
   "$TOP_LEVEL_SRC" \
-  $'      @inside_exp = @inside_exp - 1\n      check_outside_exp(node, "declare constant")\n      @inside_exp = @inside_exp + 1' \
-  $'      check_outside_exp(node, "declare constant")' \
+  '    return "can'"'"'t declare constant dynamically" if node.is_a?(Assign) && node.as(Assign).target.is_a?(Path)' \
+  '    nil' \
   -- check_dynamic_declarations
 mutate_compiler_source "an instance variable assigned in a type body's block is accepted" \
   "$TOP_LEVEL_SRC" \
-  '    if node.target.is_a?(InstanceVar) && @inside_exp > 1' \
+  '    if node.target.is_a?(InstanceVar) && @in_expression > 1' \
   '    if false' \
   -- check_dynamic_declarations
 

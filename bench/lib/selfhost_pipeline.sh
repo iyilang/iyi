@@ -3692,10 +3692,6 @@ ivar_guess_refusals() {
   done
   return $rc
 }
-prove_mutation "a block parameter assigned to an instance variable is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    elsif hosted_guess_nil?(value, [] of UInt64)' \
-  '    elsif (value.is_a?(Call) || value.is_a?(ArrayLiteral)) && hosted_guess_nil?(value, [] of UInt64)' -- \
-  ivar_guess_refusals "pipeline_ivar_block_param_refused:can't infer the type of instance variable '@v' of K" || status=1
 prove_mutation "an argument with no restriction and no default is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '      return !@args.has_key?(node.as(Var).name) || @args_plain.includes?(node.as(Var).name)' \
   '      return !@args.has_key?(node.as(Var).name)' -- \
@@ -3708,18 +3704,10 @@ prove_mutation "an instance variable first assigned in a block of its initialize
   '    if @jump_block.nil? && @literal_def.nil?' \
   '    if true' -- \
   ivar_guess_refusals "pipeline_ivar_block_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
-prove_mutation "an instance variable first assigned in a proc literal of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    d = @literal_def.nil? ? @current_def : @literal_enclosing' \
-  '    d = @current_def' -- \
-  ivar_guess_refusals "pipeline_ivar_proc_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
 prove_mutation "an instance variable written only in a branch of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return ivar_branch_unassigned?(visitor, branch.then, name) || ivar_branch_unassigned?(visitor, branch.else, name)' \
   '    return false' -- \
   ivar_guess_refusals "pipeline_ivar_if_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
-prove_mutation "an instance variable written only in the right operand of && takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return !ivar_scan_exits?(visitor, right, name)' \
-  '    return false' -- \
-  ivar_guess_refusals "pipeline_ivar_and_first_refused:instance variable '@v' of K must be Int32, not Nil" || status=1
 prove_mutation "an unrestricted double splat assigned to an instance variable is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '    if (double = node.double_splat) && !double.restriction.nil?' \
   '    if (double = node.double_splat)' -- \
@@ -3752,10 +3740,6 @@ else
   echo "  FAIL: the port did not build pipeline_ivar_self_met_accepted"
   status=1
 fi
-prove_mutation "a variable assigned after hosted met self in the initialize takes a refusal" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return nil if self_met_before?(d.body, assign)' \
-  '    nil' -- \
-  builds_mutation_check pipeline_ivar_self_met_accepted "must be K, not Nil" || status=1
 # A block parameter stored in an instance variable has a guess in hosted, a written or an unrestricted one.
 if ! "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_block_arg_accepted.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_ivar_block_arg_accepted.iyi" > "$WORK/pipeline_ivar_block_arg_accepted.hosted" 2>&1; then

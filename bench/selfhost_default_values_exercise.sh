@@ -11,14 +11,17 @@ WORK_NATIVE="$(native_path "$WORK")"
 export IYI_PATH="$REPO_NATIVE/src"
 IYI="$REPO/bin/iyi"
 
-# `__FILE__` is spelled as hosted spells it (File.expand_path): with `\` on a Windows host, which an IR string constant
-# writes as `\5c`. `__DIR__` keeps the path as the command line gave it.
+# `__FILE__` and `__DIR__` are spelled as hosted spells them: with `\` on a Windows host, which an IR string constant
+# writes as `\5c`. An IR string constant ends with `\00`.
 file_in_ir() {
   if [ "$HOST_ID" = windows-x86_64 ]; then
-    printf '%s' "$1" | sed 's|/|\\5c|g'
+    printf '%s' "$1" | sed 's|[/\\]|\\5c|g'
   else
     printf '%s' "$1"
   fi
+}
+dir_in_ir() {
+  printf '%s\\00' "$(file_in_ir "$1")"
 }
 "$IYI" build -o "$WORK_NATIVE/native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi"
 
@@ -27,7 +30,7 @@ fixture="$REPO_NATIVE/bench/fixtures/bodies_magic_payload.iyi"
 grep -F 'call iyicc i32 (i32) @"*magic_line<Int32>:Int32"(i32 17)' "$WORK/magic.ir"
 grep -F 'call iyicc i32 (i32) @"*magic_end<Int32>:Int32"(i32 20)' "$WORK/magic.ir"
 grep -F "$(file_in_ir "$fixture")" "$WORK/magic.ir"
-grep -F "$REPO_NATIVE/bench/fixtures\\00" "$WORK/magic.ir"
+grep -F "$(dir_in_ir "$REPO_NATIVE/bench/fixtures")" "$WORK/magic.ir"
 grep -F 'call iyicc ptr (ptr) @"*magic_file<String>:String"' "$WORK/magic.ir"
 grep -F 'call iyicc ptr (ptr) @"*magic_dir<String>:String"' "$WORK/magic.ir"
 
@@ -127,13 +130,13 @@ printf '\x13\x14\x28\x19\x0c\x0d\x07\x1b\x0b\x1c\x0c\x21\x1e\x1e' > "$WORK/cross
 "$IYI" build --prelude empty -o "$WORK_NATIVE/cross.hosted$EXE" "$caller_native"
 "$WORK/native$EXE" "$caller_native" -o "$WORK_NATIVE/cross.ir" --pipeline typed --emit ir
 grep -F "$(file_in_ir "$caller_native")" "$WORK/cross.ir"
-grep -F "$caller_dir_native\\00" "$WORK/cross.ir"
+grep -F "$(dir_in_ir "$caller_dir_native")" "$WORK/cross.ir"
 # Hosted names a required file by its expanded path: `require "./magic_site/helper"` gives
 # .../fixtures/magic_site/helper.iyi for __FILE__, with no `./` left in it.
 helper_file="$caller_dir_native/magic_site/helper.iyi"
 helper_dir_magic="$caller_dir_native/magic_site"
 grep -F "$(file_in_ir "$helper_file")" "$WORK/cross.ir"
-grep -F "$helper_dir_magic\\00" "$WORK/cross.ir"
+grep -F "$(dir_in_ir "$helper_dir_magic")" "$WORK/cross.ir"
 grep -F 'kept' "$WORK/cross.ir"
 if [ "$HOST_ID" = darwin-arm64 ]; then
   "$WORK/native$EXE" "$caller_native" -o "$WORK_NATIVE/cross.native" --pipeline typed
@@ -184,10 +187,131 @@ cmp "$WORK/union.expected" "$WORK/union.hosted.out"
 grep -F 'i32 43' "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __LINE__ value 43 in the IR'; exit 1; }
 grep -F 'i32 44' "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __END_LINE__ value 44 in the IR'; exit 1; }
 grep -F "$(file_in_ir "$fixture")" "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __FILE__ value in the IR'; exit 1; }
-grep -F "$REPO_NATIVE/bench/fixtures\\00" "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __DIR__ value in the IR'; exit 1; }
+grep -F "$(dir_in_ir "$REPO_NATIVE/bench/fixtures")" "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __DIR__ value in the IR'; exit 1; }
 if [ "$HOST_ID" = darwin-arm64 ]; then
   "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/union.native" --pipeline typed
   "$WORK/union.native" > "$WORK/union.native.out"
   cmp "$WORK/union.hosted.out" "$WORK/union.native.out"
 fi
 echo 'union dispatch arms take their own magic defaults'
+
+# File names. Hosted names each file it parses: a file the command line or a `require` names is File.expand_path's (on a
+# Windows host absolute with `\` throughout, however the command line spelled it), and a file an `import` finds through
+# IYI_PATH is the root as written joined to the module path, in the host's separator. `__FILE__`, `__DIR__`, a default
+# argument and the files a program requires or imports all read those names. Every name hosted prints for the fixture
+# (its RUN output) is a string constant of the port's IR, and no other constant names a fixture file.
+. "$REPO/bench/lib/mutation.sh"
+names_dir="$REPO_NATIVE/bench/fixtures"
+names_main="$names_dir/magic_names/main.iyi"
+names_sep=:
+[ "$HOST_OS" = windows ] && names_sep=';'
+names_path="$REPO_NATIVE/src${names_sep}$names_dir/magic_names/lib"
+names_tool="$WORK/native$EXE"
+
+# names_case LABEL IYI_PATH ENTRY: the program runs from bench/fixtures.
+names_case() {
+  local label="$1" ipath="$2" entry="$3" hosted="$WORK/names.$1.hosted" line
+  if [ ! -s "$hosted" ]; then
+    if ! (cd "$names_dir" && IYI_PATH="$ipath" "$IYI" run "$entry") > "$hosted" 2> "$WORK/names.$label.err"; then
+      echo "file names ($label): hosted cannot run $entry:"
+      cat "$WORK/names.$label.err"
+      exit 1
+    fi
+  fi
+  if ! (cd "$names_dir" && IYI_PATH="$ipath" "$names_tool" "$entry" -o "$WORK_NATIVE/names.$label.ir" --pipeline typed --prelude --emit ir) > "$WORK/names.$label.log" 2>&1; then
+    echo "file names ($label): the port cannot build $entry:"
+    tail -5 "$WORK/names.$label.log"
+    return 2
+  fi
+  : > "$WORK/names.$label.want"
+  while IFS= read -r line; do
+    printf 'c"%s\\00"\n' "$(file_in_ir "${line%$'\r'}")" >> "$WORK/names.$label.want"
+  done < "$hosted"
+  sort -u "$WORK/names.$label.want" -o "$WORK/names.$label.want"
+  grep -a -o 'c"[^"]*magic_names[^"]*"' "$WORK/names.$label.ir" | sort -u > "$WORK/names.$label.got" || true
+  if ! cmp -s "$WORK/names.$label.want" "$WORK/names.$label.got"; then
+    echo "file names ($label): the names of $entry in the IR are not the names hosted prints"
+    echo "  hosted prints:"
+    sed 's/^/    /' "$WORK/names.$label.want"
+    echo "  the IR holds:"
+    sed 's/^/    /' "$WORK/names.$label.got"
+    return 1
+  fi
+  return 0
+}
+
+names_native_main="$names_main"
+[ "$HOST_OS" = windows ] && names_native_main="$(cygpath -w "$names_main")"
+names_case absolute "$names_path" "$names_main"
+if [ "$(head -n 1 "$WORK/names.absolute.hosted" | tr -d '\r')" != "$names_native_main" ]; then
+  echo "file names: hosted names the entry '$(head -n 1 "$WORK/names.absolute.hosted")', not its expanded path '$names_native_main'"
+  exit 1
+fi
+if [ "$HOST_OS" = windows ]; then
+  names_case backslash "$names_path" "$(cygpath -w "$names_main")"
+  names_case relative "$names_path" 'magic_names/main.iyi'
+  names_case relative_backslash "$names_path" 'magic_names\main.iyi'
+  names_case dot_slash "$names_path" './magic_names/main.iyi'
+  names_case dot_backslash "$names_path" '.\magic_names\main.iyi'
+  names_case dotdot "$names_path" 'magic_names/../magic_names/main.iyi'
+  # A search root written relative is kept as written: hosted names the imported file `magic_names\lib\where\names.iyi`.
+  names_case relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/main.iyi'
+  if ! grep -F 'magic_names\lib\where\names.iyi' "$WORK/names.relative_root.hosted" > /dev/null; then
+    echo "file names: hosted does not keep a relative search root as written"
+    exit 1
+  fi
+else
+  names_case relative_root "$REPO_NATIVE/src${names_sep}magic_names/lib" "$names_main"
+  host_limited 'file names: the entry spellings (relative, ./, backslash) are checked on Windows, where the port names a file as File.expand_path; elsewhere the port keeps a relative entry as written'
+fi
+echo 'file names: __FILE__, __DIR__, defaults, required and imported files are named as hosted names them'
+
+# The mutants change code a Windows host runs (HostNames is not recorded elsewhere), so the proofs run there.
+names_mutant_check() {
+  local mutant="$WORK_NATIVE/names-mutant$EXE" label
+  rm -f "$mutant" "$WORK"/names.mutant_*
+  if ! "$IYI" build -o "$mutant" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/names.mutant.build" 2>&1; then
+    echo "names mutant did not build:"
+    tail -5 "$WORK/names.mutant.build"
+    return 2
+  fi
+  names_tool="$mutant"
+  for label in absolute relative relative_root; do
+    cp "$WORK/names.$label.hosted" "$WORK/names.mutant_$label.hosted"
+  done
+  names_case mutant_absolute "$names_path" "$names_main" > "$WORK/names.mutant.out" && names_case mutant_relative "$names_path" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" && names_case mutant_relative_root "$REPO_NATIVE/src;magic_names/lib" 'magic_names/main.iyi' >> "$WORK/names.mutant.out"
+  local rc=$?
+  names_tool="$WORK/native$EXE"
+  [ "$rc" = 2 ] && return 2
+  return "$rc"
+}
+if [ "$HOST_OS" = windows ]; then
+  names_status=0
+  prove_mutation "a required file or the entry keeps the name it was written under" "$REPO/src/compiler/loader.iyi" \
+    '        HostNames.record(clean_fn, File.expand_path(clean_fn))' \
+    '        HostNames.record(clean_fn, clean_fn)' \
+    -- names_mutant_check || names_status=1
+  prove_mutation "an imported file keeps the front end's separators" "$REPO/src/compiler/loader.iyi" \
+    'HostNames.record(clean_fn, HostNames.native(import_name))' \
+    'HostNames.record(clean_fn, import_name)' \
+    -- names_mutant_check || names_status=1
+  prove_mutation "a statement's __FILE__ reads the name the parser was given" "$REPO/src/compiler/syntax/parser.iyi" \
+    'file = @host_paths ? HostNames.of(loc.filename) : loc.filename' \
+    'file = loc.filename' \
+    -- names_mutant_check || names_status=1
+  prove_mutation "a statement's __DIR__ reads the name the parser was given" "$REPO/src/compiler/syntax/parser.iyi" \
+    'dir = @host_paths ? MagicConstant.expand_host_dir(loc) : MagicConstant.expand_dir(loc)' \
+    'dir = MagicConstant.expand_dir(loc)' \
+    -- names_mutant_check || names_status=1
+  prove_mutation "a default argument's __FILE__ reads the front end's name" "$REPO/src/compiler/syntax/ast.iyi" \
+    '    HostNames.of(location.filename)' \
+    '    location.filename' \
+    -- names_mutant_check || names_status=1
+  prove_mutation "a default argument's __DIR__ reads the front end's name" "$REPO/src/compiler/syntax/ast.iyi" \
+    '    if dir = HostNames.dir_of(location.filename)' \
+    '    if dir = HostNames.dir_of("")' \
+    -- names_mutant_check || names_status=1
+  [ "$names_status" = 0 ] || exit 1
+else
+  host_limited 'file names: the mutation proofs rebuild the tool on a Windows host, the only one that records host names'
+fi

@@ -4,7 +4,8 @@
 #   builds                  hosted compiles the case, and so must the native compiler
 #   refuses <words>         hosted refuses the case with a message holding <words>, and the native compiler must refuse
 #                           it with a message holding the same words
-# A case opening with an `@[Unsafe(...)]` line has it above the common section, as the program's first statement.
+# A case opening with `@[Unsafe(...)]` and/or `module name` lines has them above the common section, as the program's
+# first statements.
 import std/mutex::{Mutex}
 import std/unit::{Unit}
 import std/parallel
@@ -521,6 +522,73 @@ def run(v : R) : Nil forall R
   end.join
 end
 run(3)
+
+#=== untyped_parent_block: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
+def twice(&block : Int32 -> Int32) : Int32
+  block.call(1)
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |i| bx.n + v.size }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== untyped_parent_block_param: builds
+def twice(&block : Int32 -> Int32) : Int32
+  block.call(1)
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |bx| bx + v.size }
+    end
+    nil
+  end.join
+end
+run(3)
+
+#=== owning_module_helper: builds
+@[Unsafe("the cell is an owning type of its own, as a Mutex is")]
+module owning_helper
+@[Share(owns: true)]
+class Cell(T)
+  def initialize(@value : T)
+  end
+
+  def run(b : Box) : Int32
+    helper_with { |n| n + b.n }
+  end
+end
+
+def helper_with(&block : Int32 -> Int32) : Int32
+  block.call(1)
+end
+
+puts Cell.new(1).run(Box.new(2))
+
+#=== module_function_name: refuses the block SdefFile.each_shared keeps, which may run on other threads captures `b : SdefFile::Box`, which is not Share
+module sdef_file
+@[Share]
+def each_shared(&block : -> Nil) : Nil
+  block.call
+end
+
+class User
+  def go
+    b = Box.new(1)
+    each_shared { b.n; nil }
+  end
+end
+
+User.new.go
 
 #=== in_box_local: refuses the block spawn(in: counter) runs in another unit captures `b : Box`, which is not Share
 b = Box.new(1)

@@ -657,8 +657,12 @@ def run(case):
     name, expect, body = case
     path = os.path.join(work, name + '.iyi')
     lines = body.split('\n')
-    # A case that opens with an `@[Unsafe(...)]` marks the program unsafe: it goes above the common section.
-    text = lines[0] + '\n' + common + '\n'.join(lines[1:]) if lines[0].startswith('@[Unsafe(') else common + body
+    # A case that opens with `@[Unsafe(...)]` (the program is marked unsafe) and/or `module name` (its defs are a
+    # module's) has those lines above the common section.
+    head = 0
+    while head < len(lines) and (lines[head].startswith('@[Unsafe(') or lines[head].startswith('module ')):
+        head += 1
+    text = '\n'.join(lines[:head]) + '\n' + common + '\n'.join(lines[head:])
     with open(path, 'w') as f:
         f.write(text)
     cache = os.path.join(work, name + '.hosted.txt')
@@ -840,7 +844,9 @@ prove_mutation 'an untyped tuple element in a folded branch hides the others' "$
   check_boundary_mutation m-untyped-tuple untyped_parent_tuple || exit 1
 prove_mutation 'a receiverless call in a subclass of an owning type is the parent'"'"'s' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    if call.obj.nil? && @self_type && owner && !owner.is_a?(SemanticProgram)
-      return @self_type
+      # A def a file'"'"'s module holds (every top-level def of a module file) is no method of self'"'"'s type.
+      file_module = owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit
+      return @self_type unless file_module
     end' '    nil' -- \
   check_boundary_mutation m-self-owner subclass_owning_receiverless owning_receiverless_forwarded || exit 1
 prove_mutation 'a parenthesised 1 is not the serial literal' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
@@ -850,4 +856,22 @@ prove_mutation 'a spawn that reads a local under an untyped parent in a folded b
   '      untyped("untyped call argument")
         return unless @untransformed' '      untyped("untyped call argument")
         return' -- check_site_mutation untyped_parent pooled m-untyped-parent "$cleanup" || exit 1
+prove_mutation 'the block of an untyped call in a folded branch is not walked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    params.each { |name| @shadowed << name }
+    walk(body)' '    params.each { |name| @shadowed << name }
+    nil' -- \
+  check_boundary_mutation m-untyped-block untyped_parent_block || exit 1
+prove_mutation 'a spawn that reads a local in the block of an untyped call in a folded branch runs in parallel' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    params.each { |name| @shadowed << name }
+    walk(body)' '    params.each { |name| @shadowed << name }
+    nil' -- check_site_mutation untyped_block pooled m-untyped-block-site "$cleanup" || exit 1
+prove_mutation 'the parameter of an untyped block in a folded branch is a capture' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    return if @shadowed.includes?(node.name)' '    nil' -- \
+  check_boundary_mutation m-shadowed untyped_parent_block_param || exit 1
+prove_mutation 'a def a module file holds is a method of self'"'"'s type' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      return @self_type unless file_module' '      return @self_type' -- \
+  check_boundary_mutation m-file-module owning_module_helper || exit 1
+prove_mutation 'a def a module file holds is a method of its type in the words' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    function = metaclass || (owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit)' '    function = metaclass' -- \
+  check_boundary_mutation m-function-name module_function_name || exit 1
 printf '%s\n' 'spawn Share placement: hosted/native comparisons and mutation passed'

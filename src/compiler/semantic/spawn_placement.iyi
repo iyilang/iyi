@@ -786,7 +786,9 @@ class SpawnSiteCollector < Visitor
     # declares, called inside its subclass, is the subclass's (not owning) and not the parent's. A top-level def stays the
     # program's.
     if call.obj.nil? && @self_type && owner && !owner.is_a?(SemanticProgram)
-      return @self_type
+      # A def a file's module holds (every top-level def of a module file) is no method of self's type.
+      file_module = owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit
+      return @self_type unless file_module
     end
     owner ? owner.as(Type) : nil
   end
@@ -808,7 +810,9 @@ class SpawnSiteCollector < Visitor
     metaclass = owner.is_a?(MetaclassType)
     type : Type = metaclass ? owner.as(MetaclassType).instance_type : owner.as(Type)
     short = type.to_s.split("(").first.split("::").last
-    metaclass ? "#{short}.#{name}" : "#{short}##{name}"
+    # A def a file's module holds is a function of that module, as hosted's metaclass owner makes it: `Mod.name`.
+    function = metaclass || (owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit)
+    function ? "#{short}.#{name}" : "#{short}##{name}"
   end
 
   # The argument a call gives the parameter named *param* (by its external name): named, or by position; nil when the
@@ -1546,6 +1550,8 @@ class SpawnWitnessWalk
   # Inside a branch hosted cleanup folded away and left untransformed: what it holds is kept as written.
   @untransformed : Bool = false
   @typeof_depth : Int32 = 0
+  # The parameters of a block or proc written in a folded branch that no one typed (no frame): locals of its own.
+  @shadowed : Array(String) = [] of String
 
   def initialize(@visitor : MainVisitor, @facts : ClosureFacts, @proc_frame : ClosureFrame, @in_def : Def?, @self_type : Type?)
     @frames = [@proc_frame] of ClosureFrame
@@ -1591,15 +1597,27 @@ class SpawnWitnessWalk
         walk(proc_def.body)
         @frames.pop
       else
-        untyped("missing proc frame")
+        walk_as_written(proc_def.body, proc_def.args.map { |arg| arg.name }, "missing proc frame")
       end
     elsif frame = @facts.frame?(block)
       @frames << frame
       walk(block.body)
       @frames.pop
     else
-      untyped("missing block frame")
+      walk_as_written(block.body, block.args.map { |arg| arg.name }, "missing block frame")
     end
+  end
+
+  # A block or proc nobody typed, in a branch hosted left as written: its body is walked as written, with its parameters
+  # its own. Anywhere else a block with no frame is not known.
+  def walk_as_written(body : ASTNode, params : Array(String), description : String) : Nil
+    unless @untransformed
+      unavailable(description)
+      return
+    end
+    params.each { |name| @shadowed << name }
+    walk(body)
+    params.size.times { @shadowed.pop }
   end
 
   # Hosted trusted_share_block? (cleanup_transformer.cr:1732): *name* is the block parameter of the `@[Share]` def being
@@ -1615,6 +1633,7 @@ class SpawnWitnessWalk
     return if node.name == "self"
     return unless @proc_frame.closure
     return if trusted_argument?(node.name)
+    return if @shadowed.includes?(node.name)
     @frames.each do |frame|
       return if frame.local?(node.name)
     end
@@ -1742,7 +1761,9 @@ class SpawnWitnessWalk
 
   def walk(node : ASTNode) : Nil
     if expanded = @visitor.expansions[node]?
-      unless @untransformed
+      # What a literal expands to (`[] of Int32`, `{k => v}`, an interpolation) names what the literal writes; the code a
+      # macro site expands to in a branch hosted left as written is not what hosted's walks meet.
+      if !@untransformed || !(node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim))
         walk(expanded)
       else
         unavailable("conditionally retained expansion")
@@ -1860,7 +1881,7 @@ class SpawnWitnessWalk
         walk(proc_def.body)
         @frames.pop
       else
-        unavailable("missing proc frame")
+        walk_as_written(proc_def.body, proc_def.args.map { |arg| arg.name }, "missing proc frame")
       end
     elsif node.is_a?(Cast)
       walk(node.as(Cast).obj)

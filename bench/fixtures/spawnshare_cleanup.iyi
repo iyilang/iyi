@@ -296,6 +296,18 @@ class Folded
     end
   end
 
+  def self.twice(&block : Int32 -> Int32) : Int32
+    block.call(1)
+  end
+
+  def self.blocked(v : R) : Int32 forall R
+    box = [1]
+    group do |g|
+      t = g.spawn { v.is_a?(String) ? Folded.twice { |i| box.size + v.size } : 0 } # hosted: stays; site: untyped_block
+      t.value.or(0)
+    end
+  end
+
   def self.own(v : R) : Int32 forall R
     group do |g|
       t = g.spawn { # hosted: parallel; site: untyped_own
@@ -306,4 +318,4 @@ class Folded
     end
   end
 end
-puts Folded.plain(3) + Folded.own(3)
+puts Folded.plain(3) + Folded.blocked(3) + Folded.own(3)

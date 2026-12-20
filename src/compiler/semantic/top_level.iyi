@@ -6459,6 +6459,10 @@ pub class TopLevelVisitor < Visitor
       else
         superclass = @program.lookup_superclass_node(sc_node, @current_type)
         superclass_display = superclass.full_name
+        # Hosted top_level_visitor.cr 172-173: a generic class written without its type arguments is no superclass.
+        if superclass.is_a?(GenericClassType)
+          raise("generic type arguments must be specified when inheriting #{superclass.to_s}")
+        end
       end
 
       if superclass == @program.enum_type

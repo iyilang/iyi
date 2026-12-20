@@ -31,10 +31,8 @@ end
 # Not ported, and refused by name where they can be written: `typeof` (it needs
 # typed bodies), `_`, a constant size of StaticArray, the import wall
 # (`iyi_check_import_reach`), `using` modules, private types, and a type
-# parameter solved through an inherited generic. Walking the parents of a
-# generic instance is not ported either: the parents searched are the
-# parents of the scope's own type, as the simplified lookup does. The gate's
-# fixtures do not write any of these.
+# parameter solved through an inherited generic. The gate's fixtures do not
+# write any of these.
 pub class TypeLookup
   getter instances : TypeInstances
   # The type `self` names, when it is not the scope's own: a def's return and
@@ -177,8 +175,18 @@ pub class TypeLookup
       if answer = parent.type_var?(name)
         return answer
       end
-      if parent.is_a?(ModuleType)
-        if match = find_item(parent.as(ModuleType), name, false, false)
+      holder = parent.generic_base || parent
+      if holder.is_a?(ModuleType)
+        vars = holder.as(ModuleType).generic_type_vars
+        next if vars && vars.includes?(name) && parent.generic_base
+        if match = find_item(holder.as(ModuleType), name, false, false)
+          # An answer in the generic's own parameters is the instance's argument for it (hosted
+          # GenericInstanceType#lookup_path_item): `T` under `class Fixed < Mid(String)`, `Mid(U) < Box(U)`.
+          if match.is_a?(TypeParameterType) && parent.generic_base
+            if solved = parent.type_var?(match.as(TypeParameterType).name)
+              return solved
+            end
+          end
           return match
         end
       end
